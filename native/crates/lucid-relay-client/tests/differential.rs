@@ -37,6 +37,8 @@ mod relay_auth;
 mod relay_presence;
 #[path = "differential/relay_token_cache.rs"]
 mod relay_token_cache;
+#[path = "differential/remote_entitlement.rs"]
+mod remote_entitlement;
 #[path = "differential/share_awareness.rs"]
 mod share_awareness;
 #[path = "differential/signaling.rs"]

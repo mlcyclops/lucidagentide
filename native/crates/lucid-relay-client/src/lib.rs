@@ -22,6 +22,7 @@ pub mod qr;
 pub mod relay_auth;
 pub mod relay_presence;
 pub mod relay_token_cache;
+pub mod remote_entitlement;
 pub mod share_awareness;
 pub mod signaling;
 pub mod store;

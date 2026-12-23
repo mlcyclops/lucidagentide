@@ -32,6 +32,7 @@ Rust port of the relay client modules of `desktop/`. Library only, no async runt
 | `desktop/collab/sync_state.ts` | `301de0113ce1a81fb3d1636568eab41d660af271` | `src/sync_state.rs` |
 | `desktop/collab/turn_journal.ts` | `2345cf26fd73d4464020071df9c7c9d02608d10d` | `src/turn_journal.rs` |
 | `desktop/collab/pwa_history.ts` | `d692c99a46acd19a5d39d8506cc20b7a7a03c487` | `src/pwa_history.rs` |
+| `desktop/collab/remote_entitlement.ts` | `39bfbc142fec0635d8f9acb7f590a1d898c06520` | `src/remote_entitlement.rs` |
 
 `src/support.rs` has no TS original: the `Clock`, `Fetch`, `HttpRequest` and `HttpResponse` seams that stand in
 for the global `fetch` and `Date.now`, plus small JS-compatible helpers (`atob`, `encodeURIComponent`, `trim`,
@@ -666,3 +667,21 @@ Source: desktop/collab/pwa_history.test.ts (7 `it`) -> tests/ts_pwa_history.rs (
 
 Differential (diff/pwa_history.ts): serialize 43 (every posture, the byte cap minus one, at and plus one,
 shedding and dropping), parse 28.
+
+# remote_entitlement mapping
+
+Source: desktop/collab/remote_entitlement.test.ts (21 `it`) -> tests/ts_remote_entitlement.rs (21 tests plus
+`Debug` redaction). No network: `Fetch` is a script.
+
+- `RELAY_NOT_ENTITLED_REASON` is defined here until `relay_client.ts` is ported; the differential pins it to the
+  TS export.
+- `remoteGate(bool, bool)` takes `Account` and `Admission`.
+- The checkout request has a 30 s timeout (`CHECKOUT_TIMEOUT_MS`); the TS has none. Bounding the response size is
+  the `Fetch` implementation's job.
+- A claims payload or reply nested over 512 levels reads as malformed: no claims, no URL.
+
+Kept: the checkout URL is returned whatever its scheme, and a falsy `error` (`false`, `0`, `""`, `null`) is not an
+error.
+
+Differential (diff/remote_entitlement.ts): the reason 1, decodeClaims (with entitlementActive) 69, denied 20, gate 4,
+checkout 47 with every recorded request.

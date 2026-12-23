@@ -111648,5 +111648,1479 @@
       "roomId": "room-abc",
       "output": null
     }
+  ],
+  "remote_entitlement": [
+    {
+      "fn": "reason",
+      "output": "signed in but not entitled to remote access"
+    },
+    {
+      "fn": "decode",
+      "token": "h.e30.s",
+      "output": "{}",
+      "active": false
+    },
+    {
+      "fn": "decode",
+      "token": "h.e30=.s",
+      "output": "{}",
+      "active": false
+    },
+    {
+      "fn": "decode",
+      "token": "h.W10.s",
+      "output": "{}",
+      "active": false
+    },
+    {
+      "fn": "decode",
+      "token": "h.W10=.s",
+      "output": "{}",
+      "active": false
+    },
+    {
+      "fn": "decode",
+      "token": "h.WyJwcmVtaXVtIl0.s",
+      "output": "{}",
+      "active": false
+    },
+    {
+      "fn": "decode",
+      "token": "h.WyJwcmVtaXVtIl0=.s",
+      "output": "{}",
+      "active": false
+    },
+    {
+      "fn": "decode",
+      "token": "h.MQ.s",
+      "output": null,
+      "active": false
+    },
+    {
+      "fn": "decode",
+      "token": "h.MQ==.s",
+      "output": null,
+      "active": false
+    },
+    {
+      "fn": "decode",
+      "token": "h.bnVsbA.s",
+      "output": null,
+      "active": false
+    },
+    {
+      "fn": "decode",
+      "token": "h.bnVsbA==.s",
+      "output": null,
+      "active": false
+    },
+    {
+      "fn": "decode",
+      "token": "h.dHJ1ZQ.s",
+      "output": null,
+      "active": false
+    },
+    {
+      "fn": "decode",
+      "token": "h.dHJ1ZQ==.s",
+      "output": null,
+      "active": false
+    },
+    {
+      "fn": "decode",
+      "token": "h.Ingi.s",
+      "output": null,
+      "active": false
+    },
+    {
+      "fn": "decode",
+      "token": "h.Ingi.s",
+      "output": null,
+      "active": false
+    },
+    {
+      "fn": "decode",
+      "token": "h..s",
+      "output": null,
+      "active": false
+    },
+    {
+      "fn": "decode",
+      "token": "h..s",
+      "output": null,
+      "active": false
+    },
+    {
+      "fn": "decode",
+      "token": "h.ew.s",
+      "output": null,
+      "active": false
+    },
+    {
+      "fn": "decode",
+      "token": "h.ew==.s",
+      "output": null,
+      "active": false
+    },
+    {
+      "fn": "decode",
+      "token": "h.eyJwcmVtaXVtIjp0cnVlfQ.s",
+      "output": "{\"premium\":true}",
+      "active": true
+    },
+    {
+      "fn": "decode",
+      "token": "h.eyJwcmVtaXVtIjp0cnVlfQ==.s",
+      "output": "{\"premium\":true}",
+      "active": true
+    },
+    {
+      "fn": "decode",
+      "token": "h.eyJhZG1pbiI6dHJ1ZSwicHJlbWl1bSI6ZmFsc2V9.s",
+      "output": "{\"premium\":false,\"admin\":true}",
+      "active": true
+    },
+    {
+      "fn": "decode",
+      "token": "h.eyJhZG1pbiI6dHJ1ZSwicHJlbWl1bSI6ZmFsc2V9.s",
+      "output": "{\"premium\":false,\"admin\":true}",
+      "active": true
+    },
+    {
+      "fn": "decode",
+      "token": "h.eyJwcmVtaXVtIjoidHJ1ZSIsImFkbWluIjoxfQ.s",
+      "output": "{\"premium\":\"true\",\"admin\":1}",
+      "active": false
+    },
+    {
+      "fn": "decode",
+      "token": "h.eyJwcmVtaXVtIjoidHJ1ZSIsImFkbWluIjoxfQ==.s",
+      "output": "{\"premium\":\"true\",\"admin\":1}",
+      "active": false
+    },
+    {
+      "fn": "decode",
+      "token": "h.eyJwcmVtaXVtIjpmYWxzZX0.s",
+      "output": "{\"premium\":false}",
+      "active": false
+    },
+    {
+      "fn": "decode",
+      "token": "h.eyJwcmVtaXVtIjpmYWxzZX0=.s",
+      "output": "{\"premium\":false}",
+      "active": false
+    },
+    {
+      "fn": "decode",
+      "token": "h.eyJwcmVtaXVtIjp0cnVlLCJwcmVtaXVtIjpmYWxzZX0.s",
+      "output": "{\"premium\":false}",
+      "active": false
+    },
+    {
+      "fn": "decode",
+      "token": "h.eyJwcmVtaXVtIjp0cnVlLCJwcmVtaXVtIjpmYWxzZX0=.s",
+      "output": "{\"premium\":false}",
+      "active": false
+    },
+    {
+      "fn": "decode",
+      "token": "h.eyJwcmVtaXVtIjpmYWxzZSwicHJlbWl1bSI6dHJ1ZX0.s",
+      "output": "{\"premium\":true}",
+      "active": true
+    },
+    {
+      "fn": "decode",
+      "token": "h.eyJwcmVtaXVtIjpmYWxzZSwicHJlbWl1bSI6dHJ1ZX0=.s",
+      "output": "{\"premium\":true}",
+      "active": true
+    },
+    {
+      "fn": "decode",
+      "token": "h.eyJQcmVtaXVtIjp0cnVlfQ.s",
+      "output": "{}",
+      "active": false
+    },
+    {
+      "fn": "decode",
+      "token": "h.eyJQcmVtaXVtIjp0cnVlfQ==.s",
+      "output": "{}",
+      "active": false
+    },
+    {
+      "fn": "decode",
+      "token": "h.eyJuZXN0ZWQiOnsicHJlbWl1bSI6dHJ1ZX19.s",
+      "output": "{}",
+      "active": false
+    },
+    {
+      "fn": "decode",
+      "token": "h.eyJuZXN0ZWQiOnsicHJlbWl1bSI6dHJ1ZX19.s",
+      "output": "{}",
+      "active": false
+    },
+    {
+      "fn": "decode",
+      "token": "h.eyJlbWFpbCI6ImFAYi5pbyIsImV4cCI6MTcwMDAwMDAwMCwicHJlbWl1bSI6dHJ1ZX0.s",
+      "output": "{\"premium\":true,\"email\":\"a@b.io\",\"exp\":1700000000}",
+      "active": true
+    },
+    {
+      "fn": "decode",
+      "token": "h.eyJlbWFpbCI6ImFAYi5pbyIsImV4cCI6MTcwMDAwMDAwMCwicHJlbWl1bSI6dHJ1ZX0=.s",
+      "output": "{\"premium\":true,\"email\":\"a@b.io\",\"exp\":1700000000}",
+      "active": true
+    },
+    {
+      "fn": "decode",
+      "token": "h.eyJlbWFpbCI6IsOpQPCfmIAuaW8ifQ.s",
+      "output": "{\"email\":\"Ã©@ð.io\"}",
+      "active": false
+    },
+    {
+      "fn": "decode",
+      "token": "h.eyJlbWFpbCI6IsOpQPCfmIAuaW8ifQ==.s",
+      "output": "{\"email\":\"Ã©@ð.io\"}",
+      "active": false
+    },
+    {
+      "fn": "decode",
+      "token": "h.eyJhIjoiXHVkODAwIiwicHJlbWl1bSI6dHJ1ZX0.s",
+      "output": "{\"premium\":true}",
+      "active": true
+    },
+    {
+      "fn": "decode",
+      "token": "h.eyJhIjoiXHVkODAwIiwicHJlbWl1bSI6dHJ1ZX0=.s",
+      "output": "{\"premium\":true}",
+      "active": true
+    },
+    {
+      "fn": "decode",
+      "token": "h.eyJhIjoxZTQwMCwiYWRtaW4iOnRydWV9.s",
+      "output": "{\"admin\":true}",
+      "active": true
+    },
+    {
+      "fn": "decode",
+      "token": "h.eyJhIjoxZTQwMCwiYWRtaW4iOnRydWV9.s",
+      "output": "{\"admin\":true}",
+      "active": true
+    },
+    {
+      "fn": "decode",
+      "token": "h.IAkNCnsiYWRtaW4iOnRydWV9IA.s",
+      "output": "{\"admin\":true}",
+      "active": true
+    },
+    {
+      "fn": "decode",
+      "token": "h.IAkNCnsiYWRtaW4iOnRydWV9IA==.s",
+      "output": "{\"admin\":true}",
+      "active": true
+    },
+    {
+      "fn": "decode",
+      "token": "h.77u_eyJhZG1pbiI6dHJ1ZX0.s",
+      "output": null,
+      "active": false
+    },
+    {
+      "fn": "decode",
+      "token": "h.77u/eyJhZG1pbiI6dHJ1ZX0=.s",
+      "output": null,
+      "active": false
+    },
+    {
+      "fn": "decode",
+      "token": "h.eyJwcmVtaXVtIjp0cnVlfXg.s",
+      "output": null,
+      "active": false
+    },
+    {
+      "fn": "decode",
+      "token": "h.eyJwcmVtaXVtIjp0cnVlfXg=.s",
+      "output": null,
+      "active": false
+    },
+    {
+      "fn": "decode",
+      "token": "h.eyJzIjoiPj4-Pz8_fn5-IiwiYWRtaW4iOnRydWV9.s",
+      "output": "{\"admin\":true}",
+      "active": true
+    },
+    {
+      "fn": "decode",
+      "token": "h.eyJzIjoiPj4+Pz8/fn5+IiwiYWRtaW4iOnRydWV9.s",
+      "output": "{\"admin\":true}",
+      "active": true
+    },
+    {
+      "fn": "decode",
+      "token": "",
+      "output": null,
+      "active": false
+    },
+    {
+      "fn": "decode",
+      "token": "a",
+      "output": null,
+      "active": false
+    },
+    {
+      "fn": "decode",
+      "token": "a.b",
+      "output": null,
+      "active": false
+    },
+    {
+      "fn": "decode",
+      "token": "a.b.c.d",
+      "output": null,
+      "active": false
+    },
+    {
+      "fn": "decode",
+      "token": "..",
+      "output": null,
+      "active": false
+    },
+    {
+      "fn": "decode",
+      "token": ".x.",
+      "output": null,
+      "active": false
+    },
+    {
+      "fn": "decode",
+      "token": "a..c",
+      "output": null,
+      "active": false
+    },
+    {
+      "fn": "decode",
+      "token": ".eyJwcmVtaXVtIjp0cnVlfQ.",
+      "output": "{\"premium\":true}",
+      "active": true
+    },
+    {
+      "fn": "decode",
+      "token": "h.eyJwcmVtaXVtIjp0cnVlfQ.s.t",
+      "output": null,
+      "active": false
+    },
+    {
+      "fn": "decode",
+      "token": "h.eyJwcmVtaXVtIjp0cnVlfQ",
+      "output": null,
+      "active": false
+    },
+    {
+      "fn": "decode",
+      "token": "h.eyJw cmVtaXVtIjp0cnVlfQ.s",
+      "output": null,
+      "active": false
+    },
+    {
+      "fn": "decode",
+      "token": "h.eyJw\n\t  cmVtaXVtIjp0cnVlfQ.s",
+      "output": "{\"premium\":true}",
+      "active": true
+    },
+    {
+      "fn": "decode",
+      "token": "h.eyJwcmVtaXVtIjp0cnVlfQ=.s",
+      "output": "{\"premium\":true}",
+      "active": true
+    },
+    {
+      "fn": "decode",
+      "token": "h.eyJwcmVtaXVtIjp0cnVlfQ===.s",
+      "output": null,
+      "active": false
+    },
+    {
+      "fn": "decode",
+      "token": "h.eyJwcmVtaXVtIjp0cnVlfQA.s",
+      "output": null,
+      "active": false
+    },
+    {
+      "fn": "decode",
+      "token": "h.@@@.s",
+      "output": null,
+      "active": false
+    },
+    {
+      "fn": "decode",
+      "token": "h.éééé.s",
+      "output": null,
+      "active": false
+    },
+    {
+      "fn": "decode",
+      "token": "h.A.s",
+      "output": null,
+      "active": false
+    },
+    {
+      "fn": "decode",
+      "token": "h.AAAAA.s",
+      "output": null,
+      "active": false
+    },
+    {
+      "fn": "denied",
+      "phase": "ended",
+      "note": "signed in but not entitled to remote access",
+      "output": true
+    },
+    {
+      "fn": "denied",
+      "phase": "ended",
+      "note": "signed in but not entitled to remote access ",
+      "output": false
+    },
+    {
+      "fn": "denied",
+      "phase": "ended",
+      "note": "room closed",
+      "output": false
+    },
+    {
+      "fn": "denied",
+      "phase": "ended",
+      "note": "",
+      "output": false
+    },
+    {
+      "fn": "denied",
+      "phase": "ended",
+      "note": null,
+      "output": false
+    },
+    {
+      "fn": "denied",
+      "phase": "live",
+      "note": "signed in but not entitled to remote access",
+      "output": false
+    },
+    {
+      "fn": "denied",
+      "phase": "live",
+      "note": "signed in but not entitled to remote access ",
+      "output": false
+    },
+    {
+      "fn": "denied",
+      "phase": "live",
+      "note": "room closed",
+      "output": false
+    },
+    {
+      "fn": "denied",
+      "phase": "live",
+      "note": "",
+      "output": false
+    },
+    {
+      "fn": "denied",
+      "phase": "live",
+      "note": null,
+      "output": false
+    },
+    {
+      "fn": "denied",
+      "phase": "Ended",
+      "note": "signed in but not entitled to remote access",
+      "output": false
+    },
+    {
+      "fn": "denied",
+      "phase": "Ended",
+      "note": "signed in but not entitled to remote access ",
+      "output": false
+    },
+    {
+      "fn": "denied",
+      "phase": "Ended",
+      "note": "room closed",
+      "output": false
+    },
+    {
+      "fn": "denied",
+      "phase": "Ended",
+      "note": "",
+      "output": false
+    },
+    {
+      "fn": "denied",
+      "phase": "Ended",
+      "note": null,
+      "output": false
+    },
+    {
+      "fn": "denied",
+      "phase": "",
+      "note": "signed in but not entitled to remote access",
+      "output": false
+    },
+    {
+      "fn": "denied",
+      "phase": "",
+      "note": "signed in but not entitled to remote access ",
+      "output": false
+    },
+    {
+      "fn": "denied",
+      "phase": "",
+      "note": "room closed",
+      "output": false
+    },
+    {
+      "fn": "denied",
+      "phase": "",
+      "note": "",
+      "output": false
+    },
+    {
+      "fn": "denied",
+      "phase": "",
+      "note": null,
+      "output": false
+    },
+    {
+      "fn": "gate",
+      "signedIn": true,
+      "denied": true,
+      "output": "subscribe"
+    },
+    {
+      "fn": "gate",
+      "signedIn": true,
+      "denied": false,
+      "output": "connect"
+    },
+    {
+      "fn": "gate",
+      "signedIn": false,
+      "denied": true,
+      "output": "signin"
+    },
+    {
+      "fn": "gate",
+      "signedIn": false,
+      "denied": false,
+      "output": "signin"
+    },
+    {
+      "fn": "checkout",
+      "base": "https://f.example",
+      "token": "tok",
+      "packId": null,
+      "status": 200,
+      "body": "{\"result\":{\"url\":\"https://c.example/s\"}}",
+      "calls": [
+        {
+          "url": "https://f.example/createCheckout",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok"
+          },
+          "body": "{\"data\":{\"packId\":\"remote-access\"}}"
+        }
+      ],
+      "output": "https://c.example/s"
+    },
+    {
+      "fn": "checkout",
+      "base": "https://f.example",
+      "token": "tok",
+      "packId": null,
+      "status": 200,
+      "body": "",
+      "calls": [
+        {
+          "url": "https://f.example/createCheckout",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok"
+          },
+          "body": "{\"data\":{\"packId\":\"remote-access\"}}"
+        }
+      ],
+      "output": null
+    },
+    {
+      "fn": "checkout",
+      "base": "https://f.example",
+      "token": "tok",
+      "packId": null,
+      "status": 200,
+      "body": "not json",
+      "calls": [
+        {
+          "url": "https://f.example/createCheckout",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok"
+          },
+          "body": "{\"data\":{\"packId\":\"remote-access\"}}"
+        }
+      ],
+      "output": null
+    },
+    {
+      "fn": "checkout",
+      "base": "https://f.example",
+      "token": "tok",
+      "packId": null,
+      "status": 200,
+      "body": "null",
+      "calls": [
+        {
+          "url": "https://f.example/createCheckout",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok"
+          },
+          "body": "{\"data\":{\"packId\":\"remote-access\"}}"
+        }
+      ],
+      "output": null
+    },
+    {
+      "fn": "checkout",
+      "base": "https://f.example",
+      "token": "tok",
+      "packId": null,
+      "status": 200,
+      "body": "[]",
+      "calls": [
+        {
+          "url": "https://f.example/createCheckout",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok"
+          },
+          "body": "{\"data\":{\"packId\":\"remote-access\"}}"
+        }
+      ],
+      "output": null
+    },
+    {
+      "fn": "checkout",
+      "base": "https://f.example",
+      "token": "tok",
+      "packId": null,
+      "status": 200,
+      "body": "1",
+      "calls": [
+        {
+          "url": "https://f.example/createCheckout",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok"
+          },
+          "body": "{\"data\":{\"packId\":\"remote-access\"}}"
+        }
+      ],
+      "output": null
+    },
+    {
+      "fn": "checkout",
+      "base": "https://f.example",
+      "token": "tok",
+      "packId": null,
+      "status": 200,
+      "body": "\"s\"",
+      "calls": [
+        {
+          "url": "https://f.example/createCheckout",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok"
+          },
+          "body": "{\"data\":{\"packId\":\"remote-access\"}}"
+        }
+      ],
+      "output": null
+    },
+    {
+      "fn": "checkout",
+      "base": "https://f.example",
+      "token": "tok",
+      "packId": null,
+      "status": 200,
+      "body": "{}",
+      "calls": [
+        {
+          "url": "https://f.example/createCheckout",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok"
+          },
+          "body": "{\"data\":{\"packId\":\"remote-access\"}}"
+        }
+      ],
+      "output": null
+    },
+    {
+      "fn": "checkout",
+      "base": "https://f.example",
+      "token": "tok",
+      "packId": null,
+      "status": 200,
+      "body": "{\"result\":null}",
+      "calls": [
+        {
+          "url": "https://f.example/createCheckout",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok"
+          },
+          "body": "{\"data\":{\"packId\":\"remote-access\"}}"
+        }
+      ],
+      "output": null
+    },
+    {
+      "fn": "checkout",
+      "base": "https://f.example",
+      "token": "tok",
+      "packId": null,
+      "status": 200,
+      "body": "{\"result\":[]}",
+      "calls": [
+        {
+          "url": "https://f.example/createCheckout",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok"
+          },
+          "body": "{\"data\":{\"packId\":\"remote-access\"}}"
+        }
+      ],
+      "output": null
+    },
+    {
+      "fn": "checkout",
+      "base": "https://f.example",
+      "token": "tok",
+      "packId": null,
+      "status": 200,
+      "body": "{\"result\":{}}",
+      "calls": [
+        {
+          "url": "https://f.example/createCheckout",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok"
+          },
+          "body": "{\"data\":{\"packId\":\"remote-access\"}}"
+        }
+      ],
+      "output": null
+    },
+    {
+      "fn": "checkout",
+      "base": "https://f.example",
+      "token": "tok",
+      "packId": null,
+      "status": 200,
+      "body": "{\"result\":{\"url\":\"\"}}",
+      "calls": [
+        {
+          "url": "https://f.example/createCheckout",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok"
+          },
+          "body": "{\"data\":{\"packId\":\"remote-access\"}}"
+        }
+      ],
+      "output": null
+    },
+    {
+      "fn": "checkout",
+      "base": "https://f.example",
+      "token": "tok",
+      "packId": null,
+      "status": 200,
+      "body": "{\"result\":{\"url\":5}}",
+      "calls": [
+        {
+          "url": "https://f.example/createCheckout",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok"
+          },
+          "body": "{\"data\":{\"packId\":\"remote-access\"}}"
+        }
+      ],
+      "output": null
+    },
+    {
+      "fn": "checkout",
+      "base": "https://f.example",
+      "token": "tok",
+      "packId": null,
+      "status": 200,
+      "body": "{\"result\":{\"url\":true}}",
+      "calls": [
+        {
+          "url": "https://f.example/createCheckout",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok"
+          },
+          "body": "{\"data\":{\"packId\":\"remote-access\"}}"
+        }
+      ],
+      "output": null
+    },
+    {
+      "fn": "checkout",
+      "base": "https://f.example",
+      "token": "tok",
+      "packId": null,
+      "status": 200,
+      "body": "{\"result\":{\"url\":\" \"}}",
+      "calls": [
+        {
+          "url": "https://f.example/createCheckout",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok"
+          },
+          "body": "{\"data\":{\"packId\":\"remote-access\"}}"
+        }
+      ],
+      "output": " "
+    },
+    {
+      "fn": "checkout",
+      "base": "https://f.example",
+      "token": "tok",
+      "packId": null,
+      "status": 200,
+      "body": "﻿{\"result\":{\"url\":\"https://c.example/s\"}}",
+      "calls": [
+        {
+          "url": "https://f.example/createCheckout",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok"
+          },
+          "body": "{\"data\":{\"packId\":\"remote-access\"}}"
+        }
+      ],
+      "output": "https://c.example/s"
+    },
+    {
+      "fn": "checkout",
+      "base": "https://f.example",
+      "token": "tok",
+      "packId": null,
+      "status": 200,
+      "body": "{\"error\":null,\"result\":{\"url\":\"u\"}}",
+      "calls": [
+        {
+          "url": "https://f.example/createCheckout",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok"
+          },
+          "body": "{\"data\":{\"packId\":\"remote-access\"}}"
+        }
+      ],
+      "output": "u"
+    },
+    {
+      "fn": "checkout",
+      "base": "https://f.example",
+      "token": "tok",
+      "packId": null,
+      "status": 200,
+      "body": "{\"error\":false,\"result\":{\"url\":\"u\"}}",
+      "calls": [
+        {
+          "url": "https://f.example/createCheckout",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok"
+          },
+          "body": "{\"data\":{\"packId\":\"remote-access\"}}"
+        }
+      ],
+      "output": "u"
+    },
+    {
+      "fn": "checkout",
+      "base": "https://f.example",
+      "token": "tok",
+      "packId": null,
+      "status": 200,
+      "body": "{\"error\":0,\"result\":{\"url\":\"u\"}}",
+      "calls": [
+        {
+          "url": "https://f.example/createCheckout",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok"
+          },
+          "body": "{\"data\":{\"packId\":\"remote-access\"}}"
+        }
+      ],
+      "output": "u"
+    },
+    {
+      "fn": "checkout",
+      "base": "https://f.example",
+      "token": "tok",
+      "packId": null,
+      "status": 200,
+      "body": "{\"error\":-0,\"result\":{\"url\":\"u\"}}",
+      "calls": [
+        {
+          "url": "https://f.example/createCheckout",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok"
+          },
+          "body": "{\"data\":{\"packId\":\"remote-access\"}}"
+        }
+      ],
+      "output": "u"
+    },
+    {
+      "fn": "checkout",
+      "base": "https://f.example",
+      "token": "tok",
+      "packId": null,
+      "status": 200,
+      "body": "{\"error\":\"\",\"result\":{\"url\":\"u\"}}",
+      "calls": [
+        {
+          "url": "https://f.example/createCheckout",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok"
+          },
+          "body": "{\"data\":{\"packId\":\"remote-access\"}}"
+        }
+      ],
+      "output": "u"
+    },
+    {
+      "fn": "checkout",
+      "base": "https://f.example",
+      "token": "tok",
+      "packId": null,
+      "status": 200,
+      "body": "{\"error\":true,\"result\":{\"url\":\"u\"}}",
+      "calls": [
+        {
+          "url": "https://f.example/createCheckout",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok"
+          },
+          "body": "{\"data\":{\"packId\":\"remote-access\"}}"
+        }
+      ],
+      "output": null
+    },
+    {
+      "fn": "checkout",
+      "base": "https://f.example",
+      "token": "tok",
+      "packId": null,
+      "status": 200,
+      "body": "{\"error\":1,\"result\":{\"url\":\"u\"}}",
+      "calls": [
+        {
+          "url": "https://f.example/createCheckout",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok"
+          },
+          "body": "{\"data\":{\"packId\":\"remote-access\"}}"
+        }
+      ],
+      "output": null
+    },
+    {
+      "fn": "checkout",
+      "base": "https://f.example",
+      "token": "tok",
+      "packId": null,
+      "status": 200,
+      "body": "{\"error\":1e400,\"result\":{\"url\":\"u\"}}",
+      "calls": [
+        {
+          "url": "https://f.example/createCheckout",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok"
+          },
+          "body": "{\"data\":{\"packId\":\"remote-access\"}}"
+        }
+      ],
+      "output": null
+    },
+    {
+      "fn": "checkout",
+      "base": "https://f.example",
+      "token": "tok",
+      "packId": null,
+      "status": 200,
+      "body": "{\"error\":\"x\",\"result\":{\"url\":\"u\"}}",
+      "calls": [
+        {
+          "url": "https://f.example/createCheckout",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok"
+          },
+          "body": "{\"data\":{\"packId\":\"remote-access\"}}"
+        }
+      ],
+      "output": null
+    },
+    {
+      "fn": "checkout",
+      "base": "https://f.example",
+      "token": "tok",
+      "packId": null,
+      "status": 200,
+      "body": "{\"error\":{},\"result\":{\"url\":\"u\"}}",
+      "calls": [
+        {
+          "url": "https://f.example/createCheckout",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok"
+          },
+          "body": "{\"data\":{\"packId\":\"remote-access\"}}"
+        }
+      ],
+      "output": null
+    },
+    {
+      "fn": "checkout",
+      "base": "https://f.example",
+      "token": "tok",
+      "packId": null,
+      "status": 200,
+      "body": "{\"error\":[],\"result\":{\"url\":\"u\"}}",
+      "calls": [
+        {
+          "url": "https://f.example/createCheckout",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok"
+          },
+          "body": "{\"data\":{\"packId\":\"remote-access\"}}"
+        }
+      ],
+      "output": null
+    },
+    {
+      "fn": "checkout",
+      "base": "https://f.example",
+      "token": "tok",
+      "packId": null,
+      "status": 200,
+      "body": "{\"result\":{\"url\":\"https://c.example/s\"}}",
+      "calls": [
+        {
+          "url": "https://f.example/createCheckout",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok"
+          },
+          "body": "{\"data\":{\"packId\":\"remote-access\"}}"
+        }
+      ],
+      "output": "https://c.example/s"
+    },
+    {
+      "fn": "checkout",
+      "base": "https://f.example",
+      "token": "tok",
+      "packId": null,
+      "status": 201,
+      "body": "{\"result\":{\"url\":\"https://c.example/s\"}}",
+      "calls": [
+        {
+          "url": "https://f.example/createCheckout",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok"
+          },
+          "body": "{\"data\":{\"packId\":\"remote-access\"}}"
+        }
+      ],
+      "output": "https://c.example/s"
+    },
+    {
+      "fn": "checkout",
+      "base": "https://f.example",
+      "token": "tok",
+      "packId": null,
+      "status": 299,
+      "body": "{\"result\":{\"url\":\"https://c.example/s\"}}",
+      "calls": [
+        {
+          "url": "https://f.example/createCheckout",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok"
+          },
+          "body": "{\"data\":{\"packId\":\"remote-access\"}}"
+        }
+      ],
+      "output": "https://c.example/s"
+    },
+    {
+      "fn": "checkout",
+      "base": "https://f.example",
+      "token": "tok",
+      "packId": null,
+      "status": 300,
+      "body": "{\"result\":{\"url\":\"https://c.example/s\"}}",
+      "calls": [
+        {
+          "url": "https://f.example/createCheckout",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok"
+          },
+          "body": "{\"data\":{\"packId\":\"remote-access\"}}"
+        }
+      ],
+      "output": null
+    },
+    {
+      "fn": "checkout",
+      "base": "https://f.example",
+      "token": "tok",
+      "packId": null,
+      "status": 400,
+      "body": "{\"result\":{\"url\":\"https://c.example/s\"}}",
+      "calls": [
+        {
+          "url": "https://f.example/createCheckout",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok"
+          },
+          "body": "{\"data\":{\"packId\":\"remote-access\"}}"
+        }
+      ],
+      "output": null
+    },
+    {
+      "fn": "checkout",
+      "base": "https://f.example",
+      "token": "tok",
+      "packId": null,
+      "status": 401,
+      "body": "{\"result\":{\"url\":\"https://c.example/s\"}}",
+      "calls": [
+        {
+          "url": "https://f.example/createCheckout",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok"
+          },
+          "body": "{\"data\":{\"packId\":\"remote-access\"}}"
+        }
+      ],
+      "output": null
+    },
+    {
+      "fn": "checkout",
+      "base": "https://f.example",
+      "token": "tok",
+      "packId": null,
+      "status": 403,
+      "body": "{\"result\":{\"url\":\"https://c.example/s\"}}",
+      "calls": [
+        {
+          "url": "https://f.example/createCheckout",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok"
+          },
+          "body": "{\"data\":{\"packId\":\"remote-access\"}}"
+        }
+      ],
+      "output": null
+    },
+    {
+      "fn": "checkout",
+      "base": "https://f.example",
+      "token": "tok",
+      "packId": null,
+      "status": 500,
+      "body": "{\"result\":{\"url\":\"https://c.example/s\"}}",
+      "calls": [
+        {
+          "url": "https://f.example/createCheckout",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok"
+          },
+          "body": "{\"data\":{\"packId\":\"remote-access\"}}"
+        }
+      ],
+      "output": null
+    },
+    {
+      "fn": "checkout",
+      "base": "",
+      "token": "tok",
+      "packId": null,
+      "status": 200,
+      "body": "{\"result\":{\"url\":\"https://c.example/s\"}}",
+      "calls": [],
+      "output": null
+    },
+    {
+      "fn": "checkout",
+      "base": "/",
+      "token": "tok",
+      "packId": null,
+      "status": 200,
+      "body": "{\"result\":{\"url\":\"https://c.example/s\"}}",
+      "calls": [
+        {
+          "url": "/createCheckout",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok"
+          },
+          "body": "{\"data\":{\"packId\":\"remote-access\"}}"
+        }
+      ],
+      "output": "https://c.example/s"
+    },
+    {
+      "fn": "checkout",
+      "base": "https://f.example/",
+      "token": "tok",
+      "packId": null,
+      "status": 200,
+      "body": "{\"result\":{\"url\":\"https://c.example/s\"}}",
+      "calls": [
+        {
+          "url": "https://f.example/createCheckout",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok"
+          },
+          "body": "{\"data\":{\"packId\":\"remote-access\"}}"
+        }
+      ],
+      "output": "https://c.example/s"
+    },
+    {
+      "fn": "checkout",
+      "base": "https://f.example//",
+      "token": "tok",
+      "packId": null,
+      "status": 200,
+      "body": "{\"result\":{\"url\":\"https://c.example/s\"}}",
+      "calls": [
+        {
+          "url": "https://f.example//createCheckout",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok"
+          },
+          "body": "{\"data\":{\"packId\":\"remote-access\"}}"
+        }
+      ],
+      "output": "https://c.example/s"
+    },
+    {
+      "fn": "checkout",
+      "base": "https://f.example/a/b",
+      "token": "tok",
+      "packId": null,
+      "status": 200,
+      "body": "{\"result\":{\"url\":\"https://c.example/s\"}}",
+      "calls": [
+        {
+          "url": "https://f.example/a/b/createCheckout",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok"
+          },
+          "body": "{\"data\":{\"packId\":\"remote-access\"}}"
+        }
+      ],
+      "output": "https://c.example/s"
+    },
+    {
+      "fn": "checkout",
+      "base": "https://f.example",
+      "token": null,
+      "packId": null,
+      "status": 200,
+      "body": "{\"result\":{\"url\":\"https://c.example/s\"}}",
+      "calls": [],
+      "output": null
+    },
+    {
+      "fn": "checkout",
+      "base": "https://f.example",
+      "token": "",
+      "packId": null,
+      "status": 200,
+      "body": "{\"result\":{\"url\":\"https://c.example/s\"}}",
+      "calls": [],
+      "output": null
+    },
+    {
+      "fn": "checkout",
+      "base": "https://f.example",
+      "token": " ",
+      "packId": null,
+      "status": 200,
+      "body": "{\"result\":{\"url\":\"https://c.example/s\"}}",
+      "calls": [
+        {
+          "url": "https://f.example/createCheckout",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer  "
+          },
+          "body": "{\"data\":{\"packId\":\"remote-access\"}}"
+        }
+      ],
+      "output": "https://c.example/s"
+    },
+    {
+      "fn": "checkout",
+      "base": "https://f.example",
+      "token": "a b",
+      "packId": null,
+      "status": 200,
+      "body": "{\"result\":{\"url\":\"https://c.example/s\"}}",
+      "calls": [
+        {
+          "url": "https://f.example/createCheckout",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer a b"
+          },
+          "body": "{\"data\":{\"packId\":\"remote-access\"}}"
+        }
+      ],
+      "output": "https://c.example/s"
+    },
+    {
+      "fn": "checkout",
+      "base": "https://f.example",
+      "token": "tok",
+      "packId": "",
+      "status": 200,
+      "body": "{\"result\":{\"url\":\"https://c.example/s\"}}",
+      "calls": [
+        {
+          "url": "https://f.example/createCheckout",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok"
+          },
+          "body": "{\"data\":{\"packId\":\"\"}}"
+        }
+      ],
+      "output": "https://c.example/s"
+    },
+    {
+      "fn": "checkout",
+      "base": "https://f.example",
+      "token": "tok",
+      "packId": "other\"pack\\",
+      "status": 200,
+      "body": "{\"result\":{\"url\":\"https://c.example/s\"}}",
+      "calls": [
+        {
+          "url": "https://f.example/createCheckout",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok"
+          },
+          "body": "{\"data\":{\"packId\":\"other\\\"pack\\\\\"}}"
+        }
+      ],
+      "output": "https://c.example/s"
+    },
+    {
+      "fn": "checkout",
+      "base": "https://f.example",
+      "token": "tok",
+      "packId": null,
+      "status": 200,
+      "body": null,
+      "calls": [
+        {
+          "url": "https://f.example/createCheckout",
+          "method": "POST",
+          "headers": {
+            "content-type": "application/json",
+            "authorization": "Bearer tok"
+          },
+          "body": "{\"data\":{\"packId\":\"remote-access\"}}"
+        }
+      ],
+      "output": null
+    }
   ]
 }
