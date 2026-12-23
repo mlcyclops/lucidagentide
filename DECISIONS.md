@@ -30409,7 +30409,7 @@ The port plan says UI views are egui native views (ADR-R002), not embedded brows
 6. A scan's record says which scanner answered it.
 7. The speed of one call, through the client, is measured on all three systems.
 8. Invariant 2 is amended.
-## ADR-R009 -- The Rust engine uses the machine policy file only when an administrator alone can write it (2026-12-23)
+## ADR-R009 -- The machine policy file counts only when an administrator alone can write it (2026-12-23)
 
 **Status:** Proposed. **Relates:** ADR-0068, ADR-0844, ADR-R001.
 
@@ -30428,7 +30428,7 @@ The port plan says UI views are egui native views (ADR-R002), not embedded brows
 
 **Proof.** `cargo test -p lucid-policy`: the cases in `native/fixtures/policy_cases/machine_file_owner.json` and `repeated_keys.json`, and on Windows real files: one of the system, one in the user's temp folder, and one in a new folder under `C:\ProgramData`, as it is, with more rights for users, and through a junction.
 
-**Consequences.** Whoever deploys the file sets its rights with it: owner root and mode 0644 in folders with mode 0755, or on Windows a file that an administrator creates in a folder an administrator created.
+**Consequences.** Whoever deploys the file sets its rights with it: owner root and mode 0644 in folders with mode 0755, or on Windows a file and a folder that Administrators own. Windows can make the person who creates a file its owner, also when that person is an administrator. A file or folder made by hand may therefore belong to a person and is refused until an administrator hands it over, for the folder and for the file: `icacls <path> /setowner *S-1-5-32-544`.
 
 ### ADR-R001 amendment 2 -- `lucid-design`, a crate for the Design engine (2026-12-23)
 

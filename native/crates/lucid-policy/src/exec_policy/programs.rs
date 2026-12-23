@@ -19,7 +19,7 @@ use super::fatal::{
     is_awk, is_code_flag, is_interpreter, is_runner, is_shell, is_stdin_file, launched,
     own_program, utf16le_from_base64,
 };
-use super::{git, is_reach_out};
+use super::{git, is_reach_out, windows};
 use crate::command_words::{Line, Word, assignment, read_line, resolve_program};
 use crate::jsutil::{is_js_ws, js_trim};
 
@@ -557,9 +557,11 @@ fn texts(words: &[Word]) -> Vec<&str> {
 // ---- the walk -----------------------------------------------------------------------------------
 
 /// The programs the line `raw` names, wherever they stand, with [`UNKNOWN_PROGRAM`] when they cannot all be known. A
-/// script file goes by its name. `line` is `raw` as read.
-pub(super) fn every_program(raw: &str, line: &Line<'_>) -> Vec<String> {
+/// script file goes by its name. `line` is `raw` as read. With `windows`, a command inside a word is known only when the
+/// shells of Windows all read it the same way.
+pub(super) fn every_program(raw: &str, line: &Line<'_>, windows: bool) -> Vec<String> {
     let mut walk = Walk {
+        windows,
         out: Vec::new(),
         seen: HashSet::new(),
         left: MAX_READ,
@@ -569,6 +571,7 @@ pub(super) fn every_program(raw: &str, line: &Line<'_>) -> Vec<String> {
 }
 
 struct Walk {
+    windows: bool,
     out: Vec<String>,
     seen: HashSet<String>,
     left: usize,
@@ -641,6 +644,7 @@ impl Walk {
         }
         self.seen.insert(src.to_owned());
         self.unknown_if(holds_other_code(src));
+        self.unknown_if(self.windows && whole.is_none() && windows::readings(src).is_none());
         let (own, plain, other);
         let mut line = if let Some(line) = whole {
             line

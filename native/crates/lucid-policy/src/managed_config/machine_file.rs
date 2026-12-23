@@ -519,7 +519,7 @@ mod windows {
             assert!(why.is_some(), "the user can write there");
         }
 
-        /// A folder under `C:\ProgramData` with a policy file, removed on drop.
+        /// A folder under `C:\ProgramData` with a policy file that Administrators own, removed on drop.
         struct Folder(PathBuf);
 
         impl Folder {
@@ -529,6 +529,11 @@ mod windows {
                 std::fs::create_dir(&folder).expect("a folder");
                 let made = Self(folder);
                 std::fs::write(made.file(), "{}").expect("write");
+                // What an administrator makes by hand can belong to that person.
+                for place in [&made.0, &made.file()] {
+                    let place = place.to_str().expect("UTF-8");
+                    run("icacls", &[place, "/setowner", "*S-1-5-32-544"]);
+                }
                 made
             }
             fn file(&self) -> PathBuf {
@@ -572,6 +577,8 @@ mod windows {
                 return;
             }
             let made = Folder::new("real");
+            // The file passes, so what is refused below is the way to it.
+            assert_eq!(found(&made.file()), None);
             let link = made.0.with_extension("link");
             let (link, target) = (
                 link.to_str().expect("UTF-8"),
