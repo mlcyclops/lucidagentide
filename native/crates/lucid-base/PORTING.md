@@ -1,6 +1,6 @@
 # Porting notes: lucid-base
 
-Rust port of 20 modules from `desktop/*.ts` (the pure, Electron-free base of the engine). One `src/<name>.rs` per TypeScript module, same snake_case name. Library only, no async runtime. `mxc_runtime.ts` is out of scope this round (it imports other crates).
+Rust port of 26 modules from `desktop/` (the pure, Electron-free base of the engine). One `src/<name>.rs` per TypeScript module, same snake_case name. Library only, no async runtime. `mxc_runtime.ts` is out of scope this round (it imports other crates).
 
 ## Checks
 
@@ -15,6 +15,7 @@ bun native/crates/lucid-base/diff/gen.ts && git diff --exit-code native/crates/l
 - TS defaults that read the process (`process.env`, `process.platform`, `Date.now`, `os.homedir()`) are explicit parameters, so every function is testable without touching the host. The one exception is `Default for CompactionWatch`, which uses the system clock.
 - `unknown` and JSON-shaped inputs are `&serde_json::Value`. Env maps are `&HashMap<String, String>`.
 - `node:path` rules that the TS selects by platform string (`path.posix`, `path.win32`) live in the private `jsnode` module (join, normalize, basename, extname, dirname, resolve), plus JS `trim()` and `Number()` helpers. It carries its own unit tests.
+- `child` runs the programs the crate starts: a timeout, a byte cap per stream, and the child is killed when it passes either. A read error on a pipe fails the run, whatever was read before it. A timeout too large for the clock starts nothing. `child::run_bounded` (stdout only, the whole process group killed on unix) has the interface `port/workspace-modules-2` uses; `addon_seam` and `native_dialog` use the crate-private `child::run` under it (stdin, both streams, output kept at a timeout).
 - Numbers that the TS contract defines on NaN or infinity stay `f64` (`health_watch`, `parent_watch`).
 - Test naming: `ts_<file>_<test name snake_case>` for a ported TS test, `char_<module>_<behavior>` for a characterization test (modules with no TS tests: `atomic_file`, `process_view`, `version`). Differential: `tests/differential/` runs the Rust port on `tests/fixtures/differential.json`, which `diff/gen.ts` writes from the original TS modules.
 
@@ -22,6 +23,7 @@ bun native/crates/lucid-base/diff/gen.ts && git diff --exit-code native/crates/l
 
 - `url` (runtime): `url_policy` needs the WHATWG parser behind `new URL()`. `origin_guard` keeps its own subset.
 - `serde_json` (runtime): the TS calls `JSON.parse` on `package.json`, the run ledger, health bodies, connector replies and `Get-Process` output; std has no JSON parser. Nothing else: no regex crate (the few patterns are matched by hand), no random crate (the temp-file suffix comes from `RandomState`), no async runtime.
+- `libc` (runtime, unix): `kill(2)` for the process group of `child::run_bounded`.
 
 ## Modules
 
@@ -453,7 +455,7 @@ Differential: pathWithin 31 (absolute roots only).
 - Kept quirk: root `/` rejects every descendant, because the check is `startsWith(r + sep)` = `"//"`; only `/` itself (or `..`) passes.
 - Lexical only: symlinks inside the root that point outside are NOT caught (same as TS).
 - `\` is an ordinary character on POSIX (`a\..\..\b` stays inside); `~` is not expanded.
-- Relative roots resolve against the process cwd; not differentially checked (machine-specific path in output).
+- Relative roots resolve against the process cwd, which is asked for only then: an absolute root works from a removed folder (`char_path_guard_absolute_paths_need_no_current_folder`). Not differentially checked (machine-specific path in output).
 
 **Behavior notes and kept quirks**
 
@@ -720,6 +722,10 @@ Source: `desktop/addon_seam.ts` @ `e756ab026f700ce208bbb26138d5e2a6478881a1`
 - run_connector treats a JSON array reply as an object (ok false, "connector reported failure"); run_connector_reply treats it as no reply ("connector reply was not JSON: [1,2]" on exit 0). Kept.
 - The sync form ignores the JSON line of a failing connector (detail is the raw line); the async form parses it whatever the exit code (diff cases failJson*).
 - A connector name with "../" escapes connectors/ (dir is lexically normalized); kept (diff case "../escape").
+
+**Intended differences**
+
+- Stricter than the original: a connector that prints more than 8 MiB on one stream (`MAX_CONNECTOR_OUTPUT_BYTES`) is killed and reported as a failure.
 - The TS test name "a connector that fails, or replies with garbage, is reported as failure" ends with an em dash clause in the original; quoted here with a comma.
 
 - `Bun.spawnSync` and `Bun.spawn` become `std::process::Command` with piped output, two drain threads, and a poll loop that kills the child at `timeout`. Output is collected only until that deadline (plus 100 ms), so a process the connector left holding a pipe cannot block the caller. `runConnectorReply` is blocking here (no async runtime in this crate; the TS is async only to keep the event loop free).
@@ -874,6 +880,75 @@ Source: `desktop/system_profile.ts` @ `3e23971442e054befb452c5fd04a7074a0089b32`
 
 - REAL_IO (os.cpus/totalmem/freemem) and realExec (execFileSync): machine dependent and not ported; sampleSystem and topProcesses are checked through injected io/exec in the fixture.
 
+### model_families
+
+Source: `desktop/renderer/model_families.ts` @ `d19c2619` (staging/rust-integration, identical on master)
+
+**Test mapping**: `tests/ts_model_families.rs` carries all 95 `it` blocks of `model_families.test.ts`, one test each, named `ts_model_families_<TS test name in snake_case>`. Differential (`diff/cases/model_families.ts`, seeded): 900 ids through every predicate and the preference ladder, 300 special-variant names, about 1900 comparator pairs, 250 random lists through every list function, all restart hints.
+
+- The TS regexes are hand matchers (no regex dependency). `/i` checks fold ASCII only, `toLowerCase()` sites fold Unicode, `\b`, `\w`, `\d` are ASCII.
+- `DEFAULT_MODEL_PREFERENCE` entries are `Preference` values with `matches(bare_id)` (TS `RegExp.test`).
+- `ModelFamily` has no `match` field; the rules live in `family_of`.
+- `{ value: string }` generics (`topModel`, `preferredDefaultModel`) take any `T: ModelValue`.
+- List functions return references into the input; only `pending_local_models` builds new options.
+- `LocalProviderRef.models` is the list of ids (TS `{ id }[]`).
+
+**Intended differences**
+
+- Stricter than the original: `isUnconfiguredAmbientModel` looks the prefix up in a closed set.
+- `localeCompare` is reproduced for ASCII (ICU root order, lowercase before uppercase). Non-ASCII characters sort after ASCII by code point, and control characters are not ignored.
+
+**Other copies in `lucid-ui`**: `areas/settings/cards/sovereignty.rs` has its own `is_china_model`, which can move to this one as it is. `areas/providers/picker_families.rs` cannot yet (below).
+
+**Not on this base**: open PR #912 (P-MODEL.13, targets master) replaces the Claude preference entries with line rules. `lucid-ui` `areas/providers/picker_families.rs` already follows #912; this module follows the TS on staging. When #912 reaches staging, `DEFAULT_MODEL_PREFERENCE` and its tests need the same change.
+
+### ui_pref_keys
+
+Source: `desktop/renderer/ui_pref_keys.ts` @ `d19c2619`. No TS test file: `tests/ts_ui_pref_keys.rs` ports the one assertion in `kgw_tour_model.test.ts` and adds characterization tests of each branch; the differential compares the key list, the bound and `sanitizeUiPrefs`.
+
+- `isUiPrefKey` and `isUiPrefValue` take `&str` (a non-string is excluded by the type). `UiPrefKey` is `&'static str`.
+- `sanitizeUiPrefs` returns `(key, value)` pairs in `UI_PREF_KEYS` order (the TS object's insertion order).
+- The value bound counts UTF-16 units, as `String.length` does.
+
+### image_data_url
+
+Source: `desktop/renderer/image_data_url.ts` @ `d19c2619`. Tests: the four image-data-URL tests of `composer_attachments.test.ts` (`ts_composer_attachments_*`), characterization tests, and a differential over about 300 URLs.
+
+- `parseImageDataUrl` returns a borrow of the payload; its `Debug` prints the length only.
+- `DATA_URL_RE` is not exported: the shape is matched by hand.
+- Other copies of the parser live in `lucid-ui` (`areas/chat/images.rs`, `areas/ask_lucid/image_card.rs`, `areas/fleet/model/lane_view_model.rs`); they can move to this one, with a conversion where they return their own type. `image_card.rs` also changes behavior: it trims with Rust `trim`, so it refuses a leading U+FEFF that the TS and this module accept, and accepts a leading U+0085 that they refuse.
+
+### net_status
+
+Source: `desktop/renderer/net_status.ts` @ `d19c2619`. Tests: `tests/ts_net_status.rs` carries the 10 tests of `net_status.test.ts` plus characterization tests (latency text, labels, readiness, `hostOf`, `Debug` redaction); differential over 250 sample windows, 400 view and prompt states, every failure reason on a healthy and a slow link, the probe table and 20 URLs.
+
+- `browserOnline: boolean` is the `OsNet` enum (`From<bool>`).
+- `NetView::to_json` is the `/api/net-status` wire form.
+- The regexes are matched by hand, folding ASCII only.
+- `ProbeOpts` URLs can carry credentials, so its `Debug` hides them.
+- `fmtLatency` rounds an exact tie up as `toFixed` does.
+- `lucid-ui` `areas/settings/security/net_status.rs` is a second port of the same file (the UI's copy), and `lucid-api` has its own `NetView` wire struct.
+
+### native_dialog
+
+Source: `desktop/native_dialog.ts` @ `d19c2619`. Tests: `tests/ts_native_dialog.rs` carries the 5 tests of `native_dialog.test.ts`, then the pick flows of the three platforms with a scripted runner and `run_to_text` against a real `sh`; differential over the script text, stdout and stderr parsing, the AppleScript source and the linux argv.
+
+- `pickFolderNative(opts)` is `pick_folder_native`; `pick_folder_native_with` takes the platform, the environment, the one-dialog flag and the runner. Both block the calling thread.
+- `runToText` is `run_to_text(argv, RunOptions)`; the TS `env` entry set to `undefined` is `None` (removed). `Debug` on `RunOptions` and `RunOutput` hides the text.
+- `linuxPickCommands` takes `$HOME` as a parameter.
+
+**Intended differences**
+
+- Stricter than the original: a bare program name is resolved on the absolute entries of the child's `PATH` (`exe_path::absolute_program`).
+- Stricter than the original: a stream longer than 1 MiB kills the child and fails the run (`exit_code` -1, streams empty).
+- Stricter than the original: at the timeout the child gets SIGKILL.
+- Each stream is decoded whole; the TS decodes chunk by chunk, which breaks a multi-byte character split across two chunks.
+- A NUL in the title on win32: node's `spawn` throws, so the TS answers unsupported with no reason and never tries the helper; here the run fails, the helper is tried, and the answer is unsupported with a reason. From reading the code, no Windows run.
+- Stricter than the original: after the child exits, its pipes are read for one second more.
+- A cut through a surrogate pair stops before the character (the TS keeps a lone surrogate).
+
+**Untested here**: the win32 and darwin dialogs (scripted runner only) and the `cfg(windows)` `CREATE_NO_WINDOW` line, which no Windows build has compiled.
+
 ## Security review notes (parity kept)
 
 - atomic_file: the temp file is opened without O_EXCL (TS atomic_file.ts:32 does the same; kept).
@@ -888,4 +963,5 @@ Source: `desktop/system_profile.ts` @ `3e23971442e054befb452c5fd04a7074a0089b32`
 - `desktop/mxc_runtime.ts`: out of scope for this crate (imports other crates; later wave).
 - `system_profile`: `REAL_IO` (needs per-core CPU times, which std lacks) and `realExec` (spawning is the caller's job): both are injected.
 - `version`: the 900 lines of release-note comments (no behavior).
+- `tools/appcontainer/lucid_appcontainer.test.ts`, "--pick-folder speaks the engine's picker markers": the helper's side stays TypeScript. The differential fixtures pin `PICKED_MARK` and `CANCEL_MARK`, but nothing here compares them with the helper's constants.
 - `addon_seam::run_connector_reply`: the TS is `async`; the port blocks, because this crate has no async runtime and the original only used async to keep a UI event loop free.
