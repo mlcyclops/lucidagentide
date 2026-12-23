@@ -2,7 +2,7 @@
 resolver = "3"
 members = ["crates/*", "xtask"]
 # Own lock files, profiles and workflows (ADR-R001 item 7).
-exclude = ["lucid-relay", "lucid-holder"]
+exclude = ["lucid-relay", "lucid-holder", "lucid-scanner"]
 
 [workspace.package]
 version = "0.1.0"

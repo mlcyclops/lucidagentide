@@ -1,11 +1,14 @@
 # egui_kittest config, found by walking up from each crate's test cwd.
-# Baselines are rendered on the Linux CI row, so pixel comparison is enforced
-# there only. macOS and Windows render through other wgpu backends whose
-# antialiasing differs by a few pixels; those rows still render every snapshot
-# and run the test assertions but never fail on pixel diffs.
+# Baselines are rendered on Linux, which compares them with the default threshold.
 
+# macOS renders every snapshot and runs the test assertions, but does not fail on pixel differences:
+# Metal's antialiasing differs by a few pixels.
 [mac]
 max_failed_pixels = 9223372036854775807
 
+# Windows draws with WARP, which rounds blended colours a little differently. Measured over all
+# snapshots on windows-latest: 215 differ at the default threshold (0.6), four at 3.0 (WORKSPACE-230,
+# which drew a scaled picture and no longer does). 5.0 is about
+# 3 of 255 grey levels, and no pixel may differ by more, so text, layout or a changed colour still fails.
 [windows]
-max_failed_pixels = 9223372036854775807
+threshold = 5.0

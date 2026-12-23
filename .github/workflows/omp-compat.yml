@@ -111,6 +111,11 @@ jobs:
         if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
         run: bun x tsc --noEmit
 
+      # ADR-R008: harness/security/scanner_beside.test.ts runs the real program (and fails under CI when it is missing).
+      - name: Build lucid-scanner (Rust)
+        if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
+        run: cargo build --release --locked --manifest-path native/lucid-scanner/Cargo.toml
+
       - name: Full harness test suite
         if: ${{ !cancelled() && steps.candidate.outcome == 'success' }}
         run: bun test harness
