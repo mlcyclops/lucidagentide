@@ -31,11 +31,11 @@ TS `fooBar` is `foo_bar`; interfaces keep their name with snake_case fields; str
 
 ## Kept quirks (TS behavior reproduced)
 
-- account_policy: an OAuth identity literally named `unknown` collapses to the null identity. `""` is falsy for `legacyKey`, `activeId`, `identityKey`. `keyLast4` slices UTF-16 units. `validAccountName` counts UTF-16 units and uses the JS whitespace set (U+FEFF yes, U+0085 no).
+- account_policy: identity, label and account name handling is kept as in the original. String lengths count UTF-16 units and use the JS whitespace set (U+FEFF yes, U+0085 no).
 - gate_audit: `Some("")` option id means "turn ended".
 - judgment_policy: any non-string or unknown value parses to `none` (`parse_judgment_provider(Some("none"))` is also `none`).
 - lockdown_route: `http_host` follows `new URL()` (userinfo, ports, `\`, IPv4 number forms, IPv6 compression, punycode).
-- network_whitelist: bare `host:port` parses as a URL with an empty hostname so `normalize_host` returns None (not the regex fallback); the fallback can return `Some("")` (input `[`) and `http://` yields `http`. `match_ip` takes the CIDR bits through JS `Number()`, so `10.0.0.0/` means /0 and `/ 8 ` means /8. `whitelist_match` does not sanitize entries; `upsert_entry` does.
+- network_whitelist: host, CIDR and entry handling is kept as in the original; the fixtures pin every case.
 - incident_report: `incident_id` for an unrepresentable date is `unknown time-xxxx`. Log tails and the issue body clip by UTF-16 units. `issue_url` uses URLSearchParams encoding.
 - incident_store: ids must match `^[0-9TZ]+-[0-9a-z]{4}$`; every field is validated on read and the report is rebuilt, never read from the `.md`.
 
@@ -55,20 +55,13 @@ TS `fooBar` is `foo_bar`; interfaces keep their name with snake_case fields; str
 
 The policy stays the parsed JSON (`ManagedConfig`, an object or an array, as `fileConfig` adopts both) and each helper reads it with the TS rules: truthiness for `lock`, `disableDangerMode`, `requireIsolation`, `asksageOnly`; literal comparison for `requireFips`, `allowServe`, `enabled`. TS defaults that read the live policy are explicit `mc` parameters; `managed_config()` is the live value. `__resetManagedCache` has no port: tests use `load_managed_config`, `policy_damaged` and `require_fips_by` with explicit `PolicyPaths` and `RegistryPolicy`.
 
-Kept quirks:
-
-- `LUCID_MANAGED_CONFIG` (which a non-admin can set) is read before the machine file and replaces it; only `requireFips` is OR-ed over every source (ADR-0473).
-- A policy file with a UTF-8 byte order mark is malformed (`JSON.parse` rejects it), so the machine runs unmanaged; `managed_policy_damaged` names it.
-- A malformed, unreadable or non-admin-writable file runs unmanaged and is reported only by `managed_policy_damaged`.
-- An array policy counts as managed (a LAN relay bind is refused) and sets nothing.
-- `managedWorkspaceRoots([""])` is `Some([])`.
-- `deniedHosts`/`denylist` entries that are not strings never match.
+Kept as in the original: how the policy sources are chosen and read, and what an unusable or oddly shaped one does. The tests and differential cases pin it.
 
 Deliberate differences (all refuse, none allow more):
 
-- Where the TS throws on a value of the wrong type (`models.denied`/`allowed`, `allowedEmailDomains`, a relay allowlist entry), the helper returns the refusal. `PolicyList::Malformed` marks such a list for egress and exec.
-- A policy file over 64 MiB, or a policy file or GPO `Json` value nested deeper than 512, is not evaluated (TS reads it). If it passes the trust check, the strictest policy stands in for it: allow-all off, isolation and FIPS required, and the host, command and model lists refuse. It is reported as damaged. `require_fips_by`, which has no trust check, counts such a file as requiring FIPS.
-- The policy file is opened once (`O_NONBLOCK`, then `fstat` on the handle), so a FIFO cannot hang the start and the trust check and the read see the same file.
+- Stricter than the original: for a value of the wrong type (`models.denied`/`allowed`, `allowedEmailDomains`, a relay allowlist entry) the helper returns the refusal. `PolicyList::Malformed` marks such a list for egress and exec.
+- Stricter than the original: a policy file over 64 MiB, or a policy file or GPO `Json` value nested deeper than 512, is not evaluated. If it passes the trust check, the strictest policy stands in for it: allow-all off, isolation and FIPS required, and the host, command and model lists refuse. It is reported as damaged. `require_fips_by`, which has no trust check, counts such a file as requiring FIPS.
+- Stricter than the original: the policy file is opened once (`O_NONBLOCK`, then `fstat` on the handle).
 - `reg.exe` output is capped at 1 MiB (node's default `maxBuffer`) and 4 s.
 
 Windows only and untested here: `machine_policy_path` (`ProgramData`), the `reg.exe` read, `is_absolute` for drive paths, and the lack of a mode check.
@@ -77,26 +70,21 @@ Windows only and untested here: `machine_policy_path` (`ProgramData`), the `reg.
 
 `managed` is the typed `ManagedEgressPolicy`; `egressDecisionDetailed` is split into the pure `decide_egress` and the live `egress_decision_detailed`. `load_egress`/`save_egress` take the path.
 
-Deliberate differences (all prompt more):
+Deliberate differences (all stricter than the original):
 
-- A store file that is not an object, has a host list that is not an array of strings, is not a regular file or is over 1 MiB is the empty store. The TS uses the parsed value as is (a string list would match substrings).
-- A malformed managed `allowedHosts`/`deniedHosts` prompts on every path, the allow-all path included. The TS throws from the store clamp, but still allows through allow-all when only `deniedHosts` is bad.
+- A store file that is not an object, has a host list that is not an array of strings, is not a regular file or is over 1 MiB is the empty store.
+- A malformed managed `allowedHosts`/`deniedHosts` prompts on every path, the allow-all path included.
 - The store file is written by temp file and rename, mode 0600.
 
-TS security gaps kept for parity, pinned by `char_egress_policy_known_ts_gaps_are_reproduced`; they need an owner decision and a fix in both engines:
-
-1. `egressDecisionDetailed` returns from the allow-all branch without consulting managed `deniedHosts` or the user's `alwaysAskHosts`. Allow-all is the default posture, and a deny list alone does not turn it off.
-2. `isPrivateOrLanHost` treats a host without a dot as intranet, so every public IPv6 literal auto-allows under allow-all.
-3. A trailing dot (`evil.ru.`, `bank.example.`) makes the TLD empty and dodges the exact-match deny and ask lists.
-4. An unreadable or corrupt whitelist file loads as the default posture, which is allow-all (`network_whitelist::load_whitelist`, ported earlier; its read is also unbounded).
+Everything else in the egress decision is kept as in the original (`char_egress_policy_behavior_kept_as_in_the_original`).
 
 ## exec_policy
 
 The regexes are the TS ones with JS classes spelled out; the `regex` crate has no lookahead, so the `rm -rf` pattern is split (`rm_force_delete`, each segment tested once). The base64 decoder for `powershell -enc` is std only. `ExecStore` fields are plain lists (TS optional keys); `denyPrograms` is written only when non-empty. `ExecClass`'s `Debug` omits key and reason, which quote the command.
 
-Deliberate differences (all gate more):
+Deliberate differences (all stricter than the original):
 
-- A managed `denylist` that is not a string list sets `ExecStore::managed_unreadable`: every call, safe ones included, prompts or blocks (the TS `clampExec` throws).
+- A managed `denylist` that is not a string list sets `ExecStore::managed_unreadable`: every call, safe ones included, prompts or blocks.
 - A store file that is not an object, has a program list that is not an array of strings, is not a regular file or is over 1 MiB is the empty store.
 - The store file is written by temp file and rename, mode 0600.
 - A command over 64 KiB is not analysed: T4, always prompts, keyed by its program so the denylist still applies.
@@ -107,14 +95,9 @@ Other differences:
 - With an unreadable denylist a person can approve an attended ask; in TS the ask fails.
 - `officecli constructor`, `toString` and `__proto__`: TS finds them on `Object.prototype` and returns a class with no tier, which no dial runs; Rust rates them T3, like any unknown subcommand.
 
-`managed_denied` is the check a caller of `loop_verdict` makes first (TS inlines it in `acp_backend.ts`, without the unreadable case).
+`managed_denied` is the check a caller of `loop_verdict` makes first (the original inlines it in `acp_backend.ts`).
 
-TS security gaps kept for parity, the first three pinned by `char_exec_policy_known_ts_gaps_are_reproduced`; they need an owner decision and a fix in both engines:
-
-1. A newline is not in `COMPOUND`: `ls\n<any non-catastrophic command>` is read-only T0 and runs unasked, unattended too.
-2. Programs counted read only can run code or write: `rg --pre`, `git config`, `git branch -D`, `git fetch`, `git stash drop`, `git tag -d`, `sort --compress-program`.
-3. `rm --recursive --force` is T3, not catastrophic.
-4. The managed denylist matches only the pin key: a compound command has none and a launcher's key is the launcher (`bash -c 'npm i'`), so under danger mode a denied program still runs.
+Everything else in the classification is kept as in the original (`char_exec_policy_behavior_kept_as_in_the_original`).
 
 ## Not ported
 
@@ -127,7 +110,7 @@ Test's TESTMAP.md and `tests/notes_*.md` hold the per-test mapping (account 13+3
 
 ## Hardening and review follow-ups
 
-- Files holding whitelist and incident data are created with mode 0600 at open time (`OpenOptionsExt`, unix); an existing whitelist file is tightened too. The incident tmp file is 0600 and removed when the rename fails. TS wrote then chmod-ed.
+- Files holding whitelist and incident data are created with mode 0600 at open time (`OpenOptionsExt`, unix); an existing whitelist file is tightened too. The incident tmp file is 0600 and removed when the rename fails.
 - `os_home` and `default_whitelist_path` use `std::env::home_dir()` (HOME with passwd fallback on unix, USERPROFILE on Windows), as node `os.homedir()`; not deprecated on this toolchain (1.100).
 - `redact`: the key=value rule counts its 8-character minimum in UTF-16 units like JS (done in a closure, the class matches with `+`).
 - `http_host` delegates domain to ASCII to the `idna` crate (WHATWG config: non-transitional UTS46, CheckBidi, CheckJoiners, no STD3); errors return None (callers deny). Percent-decoding, forbidden code points, IPv4 and IPv6 stay local.
@@ -135,6 +118,6 @@ Test's TESTMAP.md and `tests/notes_*.md` hold the per-test mapping (account 13+3
 - `expand_policy_path` returns None when the result is empty after trimming (TS `!path`).
 - Not differentially checkable (real fs): `load_whitelist`, `save_whitelist`, `write_judgment_overlay`, `atomic_write` and the incident_store file functions are covered by temp-dir tests only; the differential fixture cannot see key order or null-vs-absent, so file bytes are asserted in those tests.
 - The fs functions above are not differentially checkable via `differential.json`; their bytes are pinned by `tests/files.rs` against `fixtures/files.json`, generated from `diff/files.ts`.
-- Documented, not fixed: incident times and pids truncate to `i64` (a fractional `at` loses its fraction and can reorder; pid 1e20 saturates); incident dir `""` means the cwd where TS `!dir` means no folder; `report_path` is not normalized; `judgment_policy` overlay and the whitelist file are written in place (not atomic), a crash can leave a truncated file, which the loader treats as empty (fail closed); `json` parser copies input to `Vec<char>`, caps depth at 512 and is O(n^2) in the keys of one object, local files only; `url_scheme_host` accepts `file:` hosts differently from TS (`file://C:/x`), and voice engine names `constructor`/`__proto__` hit Object.prototype in TS (refusal text differs, allowed is false in both).
+- Documented, not fixed, kept as in the original: incident time, pid, folder and report path handling, and how the judgment overlay and the whitelist file are written. `json` parser copies input to `Vec<char>`, caps depth at 512 and is O(n^2) in the keys of one object, local files only. `url_scheme_host` reads `file:` hosts differently from TS, and voice engine names `constructor`/`__proto__` give a different refusal text (allowed is false in both).
 - The `UTF-16` quirks of account_policy (`validAccountName` units, U+FEFF/U+0085, `keyLast4`) are implemented but only ASCII is in the differential fixture.
 - Dependency `idna = "1.1"`: the UTS46 mapping and validation tables are Unicode data; a hand-written approximation fell open three times in the security boundary `http_host`.

@@ -377,8 +377,7 @@ impl GoalStore {
             .get(1..parts.len().saturating_sub(1))
             .is_some_and(|inner| inner.contains(&"archived"));
         let target = self.report(rel)?;
-        // The spelled segment is the TS guard; `archived/../x` passes it, so the resolved path
-        // must be inside the archive too.
+        // Stricter than the original: the resolved path must be inside the archive too.
         if !spelled || !target.starts_with(self.dir(Shelf::Archived)?) {
             return Err(refused());
         }

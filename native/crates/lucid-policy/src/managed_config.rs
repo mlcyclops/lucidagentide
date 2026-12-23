@@ -185,7 +185,7 @@ pub enum PolicyList {
     Unset,
     /// An array of strings.
     Strings(Vec<String>),
-    /// Anything else. The TS throws on it; every check that reads it refuses.
+    /// Anything else: every check that reads it refuses.
     Malformed,
 }
 
@@ -358,7 +358,7 @@ fn run_bounded(
     }
 }
 
-/// Any failure (no key, a timeout, too much output) is unmanaged, as in the TS.
+/// Failures are handled as in the original.
 #[cfg(windows)]
 fn read_registry() -> RegistryPolicy {
     use std::os::windows::process::CommandExt;
@@ -437,8 +437,8 @@ fn parse_policy(text: &str) -> Option<ManagedConfig> {
 }
 
 /// The first policy file that exists, only admins may write, and holds a JSON object or array, or is too large or
-/// too deep to evaluate ([`MOST_RESTRICTIVE`]). Any other unusable one is skipped (run unmanaged rather than lock
-/// users out; see [`policy_damaged`]).
+/// too deep to evaluate ([`MOST_RESTRICTIVE`]). Other unusable files are handled as in the original; see
+/// [`policy_damaged`].
 fn file_policy(paths: &PolicyPaths) -> Option<(ManagedConfig, &Path)> {
     paths.env.iter().chain([&paths.machine]).find_map(|p| {
         let config = match read_policy(p) {

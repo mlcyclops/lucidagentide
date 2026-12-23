@@ -128,7 +128,7 @@ pub(crate) fn run(m: &Value) {
             .iter()
             .map(|st| store_value(&clamp_egress(st, managed)))
             .collect();
-        // Where the TS threw, nothing may auto-allow.
+        // Stricter than the original: nothing may auto-allow.
         let want_clamped: Vec<Value> = arr(get(want, "clamped"))
             .iter()
             .zip(&clamped)
@@ -161,7 +161,7 @@ pub(crate) fn run(m: &Value) {
             ("entries", entries(&urls, &wl, managed, false)),
             ("loopEntries", entries(&urls, &wl, managed, true)),
         ]);
-        // The TS keeps allow-all under a malformed deny list; the port ends it.
+        // Stricter than the original: a malformed deny list ends allow-all.
         let malformed =
             s(get(input, "managed")).is_some_and(|t| t.contains(r#""deniedHosts":"bank.example""#));
         let want_posture = if malformed {

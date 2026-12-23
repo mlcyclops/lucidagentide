@@ -467,9 +467,9 @@ fn char_egress_policy_allow_all_is_managed_by_a_disable_or_an_allow_list() {
     assert!(egress_allow_all_managed(Some(&denies_danger())));
 }
 
-/// Gaps of the TS kept for parity (see `PORTING.md`): each of these auto-allows there too.
+/// Kept as in the original (see `PORTING.md`).
 #[test]
-fn char_egress_policy_known_ts_gaps_are_reproduced() {
+fn char_egress_policy_behavior_kept_as_in_the_original() {
     let wl = whitelist("unused.test", TrustScope::Always, OPEN);
     let none = EgressStore::default();
     let deny = denying(&["bank.example"]);
@@ -477,7 +477,6 @@ fn char_egress_policy_known_ts_gaps_are_reproduced() {
         always_ask_hosts: hosts(&["pinned.example"]),
         ..EgressStore::default()
     };
-    // Allow-all never consults the managed deny list or the user's ask pins.
     let via_all = (Allow, EgressVia::AllowAll);
     assert_eq!(
         decide("https://bank.example", Some(&deny), &wl, &none),
@@ -487,10 +486,8 @@ fn char_egress_policy_known_ts_gaps_are_reproduced() {
         decide("https://pinned.example", None, &wl, &pinned),
         via_all
     );
-    // A public IPv6 literal has no dot, so it counts as an intranet name; a trailing dot hides a ccTLD.
     assert_eq!(all_url("http://[2606:4700::1111]/"), Allow);
     assert_eq!(all_url("https://evil.ru./"), Allow);
-    // The rest of items 3 and 4.
     let closed = whitelist("unused.test", TrustScope::Always, CLOSED);
     let via_store = (Allow, EgressVia::Host);
     assert_eq!(

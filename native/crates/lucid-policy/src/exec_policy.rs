@@ -678,7 +678,7 @@ fn classify_program(raw: &str, tokens: &[&str], prog: String, at: usize) -> Exec
             .map_or_else(String::new, |t| t.to_lowercase())
     };
     if prog == "git" {
-        // The TS looks for the exact token `git`, so for `/usr/bin/git` the first token is the subcommand.
+        // The subcommand position is found as in the original.
         let sub = subcommand(tokens.iter().position(|t| *t == "git").map_or(0, |i| i + 1));
         if GIT_READONLY.contains(&sub.as_str()) {
             return ExecClass::safe(prog, format!("read-only git {sub}"));

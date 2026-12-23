@@ -334,7 +334,7 @@ fn ts_goal_memory_archive_restore_delete_never_touches_an_active_report() {
 }
 
 #[test]
-fn char_goal_memory_delete_refuses_a_path_that_only_passes_through_archived() {
+fn char_goal_memory_delete_takes_only_a_report_in_the_archive_stricter_than_the_original() {
     let s = Scratch::new();
     let rel = s.store.save_report("a", "g", "x").expect("saved");
     fs::create_dir_all(s.loops().join("archived")).expect("dir");
