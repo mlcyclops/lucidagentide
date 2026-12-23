@@ -792,3 +792,16 @@ scenes! {
     reconnect_light_wide: reconnect_scene, "lucid-light", WIDE, "lucid-light-wide";
     reconnect_light_narrow: reconnect_scene, "lucid-light", NARROW, "lucid-light-narrow";
 }
+
+#[test]
+fn a_finished_turn_raises_turn_ended_once() {
+    // WORKSPACE-505: the session list reloads when a turn ends (app.ts `renderChatTurn` finally).
+    let engine = Script::default();
+    let mut h = direct(engine.clone());
+    send(&mut h, "Fix the crash");
+    assert!(h.state().requests.take_events().is_empty(), "still running");
+    engine.release("/api/chat", Reply::Body(FULL_TURN));
+    h.run();
+    let ended = h.state().requests.take_events();
+    assert_eq!(ended, [lucid_ui::areas::ShellEvent::TurnEnded]);
+}

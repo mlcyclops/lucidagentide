@@ -321,6 +321,8 @@ pub enum RecoveryMsg {
     MovedOn,
     /// [`AreaCtx::recovery_remedy`].
     Remedy(RunId, Outcome),
+    /// A chat turn ended, however it ended (the `finally` of `renderChatTurn`, app.ts).
+    TurnEnded,
 }
 
 /// A native file dialog an area asks for ([`AreaCtx::file_dialog`]), as the Electron

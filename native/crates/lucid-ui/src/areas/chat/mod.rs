@@ -52,11 +52,9 @@ use self::turn_end::{BACK_IN_COMPOSER, CONNECTION_LOST, MAY_STILL_RUN, NOT_SENT_
 use self::views::images::{Download, downloads_dir, save};
 use self::views::queue::{QueueAct, stack_ui};
 use self::views::subagent::{RunView, parse_runs};
-use super::jobs::recovery::machine::Trigger;
-use super::jobs::recovery::{Outcome, RunOpts};
 use super::{
-    Area, AreaCtx, AreaId, EngineCall, EngineError, EngineStream, RecoveryEvent, ShellEvent,
-    StreamCall, StreamItem,
+    Area, AreaCtx, AreaId, EngineCall, EngineError, EngineStream, ShellEvent, StreamCall,
+    StreamItem,
 };
 
 /// Status checks after a refused send, one a second.
@@ -559,6 +557,7 @@ impl ChatArea {
 
     /// app.ts `finishHud` for the turn at entry `i`.
     fn finish_view(&mut self, i: usize, ctx: &AreaCtx<'_>, now: f64) {
+        ctx.raise(ShellEvent::TurnEnded);
         if let Some(v) = self.turns.get_mut(&i) {
             let ms = v.hud.elapsed_ms(now);
             v.hud.finish(now);
