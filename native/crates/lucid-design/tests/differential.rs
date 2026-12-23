@@ -8,6 +8,10 @@
     reason = "a fixture of the wrong shape fails the test"
 )]
 
+#[path = "diff/agent_view.rs"]
+mod agent_view;
+#[path = "diff/anim.rs"]
+mod anim;
 #[path = "diff/blend.rs"]
 mod blend;
 #[path = "diff/color.rs"]
@@ -49,4 +53,14 @@ fn sniff_matches_typescript() {
 #[test]
 fn svg_check_matches_typescript() {
     svg_check::run(&fixture("svg_check"));
+}
+
+#[test]
+fn anim_matches_typescript() {
+    anim::run(&fixture("anim"));
+}
+
+#[test]
+fn agent_view_matches_typescript() {
+    agent_view::run(&fixture("agent_view"));
 }
