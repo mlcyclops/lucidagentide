@@ -16,3 +16,16 @@ around `:11618` and `:12194`), `desktop/renderer/viz_artifact_popup.ts:13`.
 
 The `wry` host is `examples/host`, a standalone Cargo project (CI has no WebKitGTK). Rebuild the
 spike: `podman build -t spikeweb examples/host/env && cd examples/host && env/run.sh cargo build --release && ./runall.sh`.
+
+## TypeScript copied
+
+Read by `tools/port_drift.ts`; the form is in `docs/parity/README.md`. Each blob is the source in the tree of the
+commit in the last column, the one that brought the port in.
+
+| TypeScript source | blob | as of |
+|---|---|---|
+| `desktop/navigation_policy.ts` | `c7cf4dad3b7c832dc8c56bc948427b0302cdd2eb` | `72b8c7a3f7` |
+| `desktop/plugins/ports.ts` | `ebb4e18e398dbd933e259c5c2e952f86c6a36288` | `72b8c7a3f7` |
+| `desktop/preview_resolve.ts` | `37d41999ed3f9bbf4f640ba41293db5716f07fb5` | `72b8c7a3f7` |
+| `desktop/renderer/app.ts` | `7d0a8c5473e169a95b33b977cb4687b8280a4bac` | `72b8c7a3f7` |
+| `desktop/renderer/viz_artifact_popup.ts` | `bba921e383fda3b0206cdf7653f71da33bd9acb9` | `72b8c7a3f7` |
