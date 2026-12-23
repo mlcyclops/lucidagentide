@@ -361,6 +361,12 @@ fn observe(run: &Shared<EngineRun>, ending: &AtomicBool) {
     }
 }
 
+/// Waits while the lock dialog is up: false when it closed without clearing the way, as it does
+/// when the window goes first.
+fn may_go(may_start: Option<Receiver<()>>) -> bool {
+    may_start.is_none_or(|open| open.recv().is_ok())
+}
+
 /// Starts the engine on a thread of its own, so that the window is there at once. The receiver gets
 /// the engine side, its health wait under way.
 fn start_engine(
@@ -371,8 +377,7 @@ fn start_engine(
 ) -> (JoinHandle<()>, Receiver<Result<Wire, String>>) {
     let (tx, rx) = mpsc::channel();
     let thread = std::thread::spawn(move || {
-        // Closed without a word when the window goes while the lock is still there.
-        if may_start.is_some_and(|open| open.recv().is_err()) {
+        if !may_go(may_start) {
             return;
         }
         let w = wire(&launch, &ctx, &end);
@@ -565,6 +570,64 @@ mod tests {
                 std::fs::remove_dir_all(dir).expect("cleanup");
             }
         }
+    }
+
+    #[test]
+    fn the_engine_starts_only_when_the_lock_dialog_cleared_the_way() {
+        assert!(may_go(None), "no lock");
+        let (open, may_start) = mpsc::channel();
+        let waiting = std::thread::spawn(move || may_go(Some(may_start)));
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!waiting.is_finished(), "waits while the dialog is up");
+        open.send(()).expect("open");
+        assert!(waiting.join().expect("join"));
+        let (open, may_start) = mpsc::channel::<()>();
+        drop(open);
+        assert!(!may_go(Some(may_start)), "the window went first");
+    }
+
+    /// Text only, no picture: the dialog stands in front of the splash until its button is used.
+    #[cfg(unix)]
+    #[test]
+    fn a_left_over_lock_shows_before_the_engine_starts() {
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable as _;
+
+        let dir = std::env::temp_dir().join(format!("lucid-app-window-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let host = Command::new("uname").arg("-n").output().expect("uname");
+        let host = String::from_utf8(host.stdout).expect("host name");
+        // No system gives a process this number.
+        let target = format!("{}-2147483646", host.trim());
+        std::os::unix::fs::symlink(target, dir.join("SingletonLock")).expect("lock");
+
+        let (gate, may_start) = leftover::Gate::find(&dir, "LUCID").expect("a lock");
+        let (_engine, arriving) = mpsc::channel();
+        let app = App {
+            shell: Shell::new(Box::new(NoEngine)),
+            locked: Some(gate),
+            arriving: Some(arriving),
+            make_shell: Box::new(Shell::new),
+            wire: None,
+            failed: None,
+            product: "LUCID",
+            last_check: Instant::now(),
+            relaunch: RelaunchCell::default(),
+            restarting: None,
+        };
+        let mut h = Harness::builder()
+            .with_size(egui::Vec2::from(START_SIZE))
+            .with_step_dt(0.0)
+            .build_ui_state(|ui, app: &mut App| app.frame(ui), app);
+        h.run_steps(2);
+        assert_eq!(h.query_all_by_label("Starting the engine…").count(), 0);
+        assert!(may_start.try_recv().is_err(), "not before the click");
+        h.get_by_label("Clean up and start").click();
+        h.run_steps(3);
+        let _ = h.get_by_label("Starting the engine…");
+        assert_eq!(may_start.try_recv(), Ok(()));
+        std::fs::remove_dir_all(dir).expect("cleanup");
     }
 
     /// Text only, no picture: the notice stays until it is dismissed.
