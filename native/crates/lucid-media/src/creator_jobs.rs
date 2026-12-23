@@ -4,6 +4,7 @@
 //! Port of `desktop/creator_jobs.ts` (CREATOR-1, ADR-0292): the durable, append-only Creator job ledger.
 //! Pure fold plus guarded operations over injected IO ([`JobIo`]).
 
+use lucid_base::json;
 use serde::{Deserialize, Serialize};
 
 use crate::jsutil::{join, slice_utf16};
@@ -194,7 +195,7 @@ pub fn fold_jobs(jsonl: &str) -> Vec<CreatorJob> {
         if raw.is_empty() {
             continue;
         }
-        let Ok(rec) = serde_json::from_str::<Value>(raw) else {
+        let Ok(rec) = json::parse(raw) else {
             continue;
         };
         let (Some(op), Some(id)) = (
