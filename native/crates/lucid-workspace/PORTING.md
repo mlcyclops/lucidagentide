@@ -214,3 +214,13 @@ Same layout as the second batch: `tests/ts_<module>.rs`, `diff/cases_<module>.ts
   - When several waiters wake on one `end_turn`, which gets the file first is unspecified (TS: in the order they started waiting).
   - `set_is_running` keeps the first probe (TS: an assignable property).
 - Untested: `cfg(windows)` as the host (`PathRules::HOST`); the Windows rules themselves are tested on Linux.
+
+### git_sweep (desktop/git_sweep.ts)
+
+- 18 of 18 TS tests. `char_` tests: 3. Differential: 4000 generated command lines through `gitSweeps`, 300 `sweepDecision` inputs.
+- The module runs no git and deletes nothing: it parses a command line and words a refusal.
+- API: `git_sweeps(&str) -> Vec<GitSweep>`, `sweep_decision(&[GitSweep], &Owner, &[DirtyFile]) -> Option<String>` (`None` allows, `Some` is the reason; TS `{ block, reason }`), `SweepKind`, `Owner`, `DirtyFile`.
+- `Owner` belongs to `desktop/checkout_owners.ts`, which is not ported; whoever ports it should move the type there.
+- `GitSweep`'s `Debug` prints no part of the command line (`git -c http.extraHeader=...` carries a token). `sweep_decision`'s text quotes the refused segment, as the TS does.
+- Difference: a command word that is a JavaScript `Object` member (`constructor`, `toString`, `__proto__`) counts as a wrapper like `nohup` in the TS, whose wrapper table is a plain object; here it is an ordinary program name.
+- Kept: a `-C ""` drops an earlier `-C` directory; `git commit -ma` reads as `-a`.

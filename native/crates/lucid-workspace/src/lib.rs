@@ -15,6 +15,8 @@ pub mod fleet_resources;
 mod fsread;
 /// Git broker port.
 pub mod git_broker;
+/// Sweeping git commands in a shared checkout (port of `desktop/git_sweep.ts`).
+pub mod git_sweep;
 /// JavaScript semantics helpers shared by the ports.
 pub(crate) mod js;
 /// The runtime copy held lanes run from (port of `desktop/lane_runtime.ts`).
