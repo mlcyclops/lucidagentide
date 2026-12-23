@@ -214,7 +214,7 @@ pub fn delete_user_command(name: &str, workspace: &Path) -> bool {
 
 fn save(workspace: &Path, command: &UserCommand) -> io::Result<()> {
     fs::create_dir_all(workspace)?;
-    let workspace = fs::canonicalize(workspace)?;
+    let workspace = real_file::real_path(workspace)?;
     let folder = real_folder(&workspace, &[".omp", "commands"])
         .map_err(|_| io::Error::other("the workspace's .omp/commands is not a real folder"))?;
     let _lock = lock::writer(&workspace.join(".omp"), "skills", LOCK_WAIT)?;

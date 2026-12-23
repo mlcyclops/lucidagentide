@@ -389,7 +389,7 @@ fn valid_version(version: &str) -> bool {
 
 /// Windows keeps every part of `path` as it is written: no character it refuses or reads as a drive or
 /// a stream, no dot or space at the end that it drops, no device name, none over 255 UTF-16 units.
-fn windows_keeps(path: &str) -> bool {
+pub(crate) fn windows_keeps(path: &str) -> bool {
     path.split(['/', '\\'])
         .filter(|part| !matches!(*part, "" | "." | ".."))
         .all(|part| {

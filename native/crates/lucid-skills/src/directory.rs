@@ -246,7 +246,7 @@ impl Directory<'_> {
             return failed("unsafe skill path");
         };
         // A linked `SKILL.md` is read through its link, as omp reads it.
-        let body = fs::canonicalize(&file)
+        let body = real_file::real_path(&file)
             .ok()
             .and_then(|f| head(&f, BODY_BYTES))
             .unwrap_or_default();
@@ -281,7 +281,7 @@ impl Directory<'_> {
     #[must_use]
     pub fn file_for_publish(&self, name: &str, host: &dyn SkillsHost) -> Option<(String, String)> {
         let (skill, _) = self.find(name, host)?;
-        let file = fs::canonicalize(within(&skill.base_dir, &skill.file_path)?).ok()?;
+        let file = real_file::real_path(&within(&skill.base_dir, &skill.file_path)?).ok()?;
         let max = u64::try_from(MAX_TEXT_BYTES).unwrap_or(u64::MAX);
         let bytes = capped(&file, max)?;
         Some((skill.name, String::from_utf8_lossy(&bytes).into_owned()))
@@ -340,7 +340,7 @@ impl Directory<'_> {
         };
         // Stricter than the original: a `SKILL.md` that cannot be read whole is never scanned as empty.
         let content = within(&skill.base_dir, &skill.file_path)
-            .and_then(|f| fs::canonicalize(f).ok())
+            .and_then(|f| real_file::real_path(&f).ok())
             .and_then(|f| capped(&f, MAX_SCANNED_BYTES));
         let Some(content) = content else {
             quarantine("the skill could not be read", "unreadable");

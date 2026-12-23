@@ -26,7 +26,7 @@ use crate::gov::{REGISTRY_MARKER, TrustLabel};
 use crate::host::{Block, SkillsHost};
 use crate::skill_publish::{
     LOCK_WAIT, SkillResource, manifest_signing_text, now_iso, resource_tree_problem,
-    safe_resource_path, sha256_hex, swap_in, tag, valid_name,
+    safe_resource_path, sha256_hex, swap_in, tag, valid_name, windows_keeps,
 };
 use crate::values::text;
 use crate::{lock, real_file};
@@ -310,7 +310,12 @@ pub fn install_registry_skill(
         files.clear();
     }
     // A path must have been given as text, not merely read as it.
-    let plain = |r: &Value| r.get("path").and_then(Value::as_str).is_some_and(safe_resource_path);
+    // On Windows a path it would not keep as written (a device name among them) is refused too.
+    let plain = |r: &Value| {
+        r.get("path")
+            .and_then(Value::as_str)
+            .is_some_and(|p| safe_resource_path(p) && (!cfg!(windows) || windows_keeps(p)))
+    };
     if covered && !offered.iter().all(plain) {
         return stopped("validate", "a file path of this skill is not a plain path inside its folder");
     }
@@ -447,7 +452,7 @@ fn write(
     mut marker: Marker<'_>,
 ) -> io::Result<(PathBuf, Option<String>)> {
     fs::create_dir_all(workspace)?;
-    let workspace = fs::canonicalize(workspace)?;
+    let workspace = real_file::real_path(workspace)?;
     let root = real_folder(&workspace, &[".omp", "skills"]).map_err(|_| {
         io::Error::other("the workspace's .omp/skills is not a real folder, so nothing was installed")
     })?;

@@ -23,7 +23,15 @@ impl TempDir {
         let dir = std::env::temp_dir().join(format!("lucid-skl-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("a temp dir");
-        Self(std::fs::canonicalize(&dir).expect("canonical"))
+        Self(plain(std::fs::canonicalize(&dir).expect("canonical")))
+    }
+}
+
+/// Windows' `\\?\` form, in which `/` does not separate, made the usual one.
+pub(crate) fn plain(path: PathBuf) -> PathBuf {
+    match path.to_str().and_then(|p| p.strip_prefix(r"\\?\")) {
+        Some(rest) => PathBuf::from(rest),
+        None => path,
     }
 }
 

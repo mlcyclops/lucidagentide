@@ -17,7 +17,7 @@ use crate::gov::TrustLabel;
 use crate::host::{Block, SkillsHost};
 use crate::registry_install::real_folder;
 use crate::skill_publish::{LOCK_WAIT, tag};
-use crate::lock;
+use crate::{lock, real_file};
 
 /// How one import went (`SkillImportResult`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -109,7 +109,7 @@ pub(crate) fn replace_file(path: &Path, data: &[u8]) -> io::Result<()> {
 
 fn write(workspace: &Path, slug: &str, content: &str) -> io::Result<()> {
     fs::create_dir_all(workspace)?;
-    let workspace = fs::canonicalize(workspace)?;
+    let workspace = real_file::real_path(workspace)?;
     let folder = real_folder(&workspace, &[".omp", "skills", slug])
         .map_err(|_| io::Error::other("the workspace's .omp/skills is not a real folder"))?;
     let _lock = lock::writer(&workspace.join(".omp"), "skills", LOCK_WAIT)?;
