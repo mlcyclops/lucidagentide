@@ -4,3 +4,9 @@
 //! `lucid-design`: the Design editor's pure pixel and document engine, a port of
 //! `harness/creator/design/*.ts`. No egui, no file system, no network. Anything read from a file or a
 //! model reply is untrusted and an unknown or broken input is refused (AGENTS.md invariant 3).
+
+pub mod color;
+mod jsnum;
+pub mod limits;
+pub mod types;
+pub mod util;
