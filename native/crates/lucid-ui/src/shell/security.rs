@@ -41,6 +41,8 @@ const DISMISS: &str = "/api/security/dismiss";
 const DISMISS_ALL: &str = "/api/security/dismiss-all";
 /// How long "Dismiss all" stays armed: the old panel redrew, and disarmed, every 4 s.
 const ARMED_SECS: f64 = 4.0;
+/// A card at least this wide holds a block's detail beside its two buttons.
+const META_BESIDE: f32 = 330.0;
 
 const INTRO: &str = "Every tool call the agent makes - shell commands, file writes, and any \
     fetched or imported text - is scanned for hidden-Unicode prompt injection (zero-width \
@@ -528,6 +530,21 @@ impl SecurityPanel {
                     ui.label(RichText::new(str_of(b, "tool")).size(12.5).strong());
                     cut(ui, RichText::new(str_of(b, "reason")).size(12.5));
                 });
+                // Beside the buttons while it fits, else on its own line: never cut to nothing.
+                let findings = str_of(b, "findings");
+                let findings = if findings.is_empty() {
+                    "no detail"
+                } else {
+                    findings
+                };
+                let meta = RichText::new(format!("{findings} \u{b7} {}", age(str_of(b, "at"))))
+                    .monospace()
+                    .size(10.5)
+                    .color(color(p, "txt-4"));
+                let own_line = ui.available_width() < META_BESIDE;
+                if own_line {
+                    cut(ui, meta.clone());
+                }
                 ui.horizontal(|ui| {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if active {
@@ -555,24 +572,11 @@ impl SecurityPanel {
                                 act: Act::Approve(id.clone()),
                             });
                         }
-                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                            let findings = str_of(b, "findings");
-                            let findings = if findings.is_empty() {
-                                "no detail"
-                            } else {
-                                findings
-                            };
-                            cut(
-                                ui,
-                                RichText::new(format!(
-                                    "{findings} \u{b7} {}",
-                                    age(str_of(b, "at"))
-                                ))
-                                .monospace()
-                                .size(10.5)
-                                .color(color(p, "txt-4")),
-                            );
-                        });
+                        if !own_line {
+                            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                                cut(ui, meta);
+                            });
+                        }
                     });
                 });
             });
