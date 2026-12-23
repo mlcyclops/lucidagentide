@@ -18,5 +18,6 @@ pub mod console_host;
 pub mod eta_backtest;
 pub mod fleet_goal;
 mod js;
+pub mod lanes;
 mod state_file;
 pub mod turn_progress;

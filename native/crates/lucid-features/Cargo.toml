@@ -22,6 +22,19 @@ regex = "1"
 serde.workspace = true
 serde_json.workspace = true
 uuid.workspace = true
+# The lane channel's MAC and the holder handshake's proof (lanes/channel.rs, lanes/holder.rs).
+hmac = "0.12"
+sha2 = "0.10"
+getrandom.workspace = true
+url.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+# The holder's endpoint is a named pipe read and written at once; the holder listens with the same crate.
+interprocess = "2"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }
 
 [lints]
 workspace = true
