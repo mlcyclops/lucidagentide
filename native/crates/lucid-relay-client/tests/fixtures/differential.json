@@ -72029,5 +72029,1044 @@
         "chips": false
       }
     }
+  ],
+  "tool_describe": [
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "read"
+      },
+      "output": {
+        "doing": "Reading a file",
+        "verb": "Reading",
+        "informative": false
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "read",
+        "kind": "other",
+        "title": "read"
+      },
+      "output": {
+        "doing": "Reading a file",
+        "verb": "Reading",
+        "informative": false
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "tool",
+        "kind": "read"
+      },
+      "output": {
+        "doing": "Reading a file",
+        "verb": "Reading",
+        "informative": false
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "grep"
+      },
+      "output": {
+        "doing": "Searching the workspace",
+        "verb": "Searching",
+        "informative": false
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "grep",
+        "kind": "other",
+        "title": "grep"
+      },
+      "output": {
+        "doing": "Searching the workspace",
+        "verb": "Searching",
+        "informative": false
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "tool",
+        "kind": "grep"
+      },
+      "output": {
+        "doing": "Searching the workspace",
+        "verb": "Searching",
+        "informative": false
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "edit"
+      },
+      "output": {
+        "doing": "Editing a file",
+        "verb": "Editing",
+        "informative": false
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "edit",
+        "kind": "other",
+        "title": "edit"
+      },
+      "output": {
+        "doing": "Editing a file",
+        "verb": "Editing",
+        "informative": false
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "tool",
+        "kind": "edit"
+      },
+      "output": {
+        "doing": "Editing a file",
+        "verb": "Editing",
+        "informative": false
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "write"
+      },
+      "output": {
+        "doing": "Writing a file",
+        "verb": "Writing",
+        "informative": false
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "write",
+        "kind": "other",
+        "title": "write"
+      },
+      "output": {
+        "doing": "Writing a file",
+        "verb": "Writing",
+        "informative": false
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "tool",
+        "kind": "write"
+      },
+      "output": {
+        "doing": "Writing a file",
+        "verb": "Writing",
+        "informative": false
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "bash"
+      },
+      "output": {
+        "doing": "Running a shell command",
+        "verb": "Running",
+        "informative": false
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "bash",
+        "kind": "other",
+        "title": "bash"
+      },
+      "output": {
+        "doing": "Running a shell command",
+        "verb": "Running",
+        "informative": false
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "tool",
+        "kind": "bash"
+      },
+      "output": {
+        "doing": "Running a shell command",
+        "verb": "Running",
+        "informative": false
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "fetch"
+      },
+      "output": {
+        "doing": "Fetching a web resource",
+        "verb": "Fetching",
+        "informative": false
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "fetch",
+        "kind": "other",
+        "title": "fetch"
+      },
+      "output": {
+        "doing": "Fetching a web resource",
+        "verb": "Fetching",
+        "informative": false
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "tool",
+        "kind": "fetch"
+      },
+      "output": {
+        "doing": "Fetching a web resource",
+        "verb": "Fetching",
+        "informative": false
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "task"
+      },
+      "output": {
+        "doing": "Delegating to subagents",
+        "verb": "Delegating",
+        "informative": false
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "task",
+        "kind": "other",
+        "title": "task"
+      },
+      "output": {
+        "doing": "Delegating to subagents",
+        "verb": "Delegating",
+        "informative": false
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "tool",
+        "kind": "task"
+      },
+      "output": {
+        "doing": "Delegating to subagents",
+        "verb": "Delegating",
+        "informative": false
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "other"
+      },
+      "output": {
+        "doing": "Working with a tool",
+        "verb": "Working with",
+        "informative": false
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "other",
+        "kind": "other",
+        "title": "other"
+      },
+      "output": {
+        "doing": "Working with a tool",
+        "verb": "Working with",
+        "informative": false
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "tool",
+        "kind": "other"
+      },
+      "output": {
+        "doing": "Working with a tool",
+        "verb": "Working with",
+        "informative": false
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": ""
+      },
+      "output": {
+        "doing": "Working with a tool",
+        "verb": "Working with",
+        "informative": false
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "",
+        "kind": "other",
+        "title": ""
+      },
+      "output": {
+        "doing": "Working with a tool",
+        "verb": "Working with",
+        "informative": false
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "tool",
+        "kind": ""
+      },
+      "output": {
+        "doing": "Working with a tool",
+        "verb": "Working with",
+        "informative": false
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "bash",
+        "title": "",
+        "input": "ls"
+      },
+      "output": {
+        "doing": "Running ls",
+        "verb": "Running",
+        "informative": true
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "read file",
+        "kind": "Two Words",
+        "title": ""
+      },
+      "output": {
+        "doing": "Working with a tool",
+        "verb": "Working with",
+        "informative": false
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "bash",
+        "title": "  ",
+        "input": "ls"
+      },
+      "output": {
+        "doing": "Running ls",
+        "verb": "Running",
+        "informative": true
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "read file",
+        "kind": "Two Words",
+        "title": "  "
+      },
+      "output": {
+        "doing": "Working with a tool",
+        "verb": "Working with",
+        "informative": false
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "bash",
+        "title": "one",
+        "input": "ls"
+      },
+      "output": {
+        "doing": "Running ls",
+        "verb": "Running",
+        "informative": true
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "read file",
+        "kind": "Two Words",
+        "title": "one"
+      },
+      "output": {
+        "doing": "Working with a tool",
+        "verb": "Working with",
+        "informative": false
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "bash",
+        "title": "two words",
+        "input": "ls"
+      },
+      "output": {
+        "doing": "two words",
+        "verb": "Running",
+        "informative": true
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "read file",
+        "kind": "Two Words",
+        "title": "two words"
+      },
+      "output": {
+        "doing": "Working with a tool",
+        "verb": "Working with",
+        "informative": false
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "bash",
+        "title": " Bash ",
+        "input": "ls"
+      },
+      "output": {
+        "doing": "Running ls",
+        "verb": "Running",
+        "informative": true
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "read file",
+        "kind": "Two Words",
+        "title": " Bash "
+      },
+      "output": {
+        "doing": "Working with a tool",
+        "verb": "Working with",
+        "informative": false
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "bash",
+        "title": "Read file",
+        "input": "ls"
+      },
+      "output": {
+        "doing": "Read file",
+        "verb": "Running",
+        "informative": true
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "read file",
+        "kind": "Two Words",
+        "title": "Read file"
+      },
+      "output": {
+        "doing": "Read file",
+        "verb": "Working with",
+        "informative": true
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "bash",
+        "title": "a﻿b",
+        "input": "ls"
+      },
+      "output": {
+        "doing": "a﻿b",
+        "verb": "Running",
+        "informative": true
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "read file",
+        "kind": "Two Words",
+        "title": "a﻿b"
+      },
+      "output": {
+        "doing": "a﻿b",
+        "verb": "Working with",
+        "informative": true
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "bash",
+        "title": "﻿bash﻿",
+        "input": "ls"
+      },
+      "output": {
+        "doing": "Running ls",
+        "verb": "Running",
+        "informative": true
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "read file",
+        "kind": "Two Words",
+        "title": "﻿bash﻿"
+      },
+      "output": {
+        "doing": "Working with a tool",
+        "verb": "Working with",
+        "informative": false
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "bash",
+        "title": "xy",
+        "input": "ls"
+      },
+      "output": {
+        "doing": "Running ls",
+        "verb": "Running",
+        "informative": true
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "read file",
+        "kind": "Two Words",
+        "title": "xy"
+      },
+      "output": {
+        "doing": "Working with a tool",
+        "verb": "Working with",
+        "informative": false
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "bash",
+        "title": "read file",
+        "input": "ls"
+      },
+      "output": {
+        "doing": "read file",
+        "verb": "Running",
+        "informative": true
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "read file",
+        "kind": "Two Words",
+        "title": "read file"
+      },
+      "output": {
+        "doing": "Working with a tool",
+        "verb": "Working with",
+        "informative": false
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "bash",
+        "intent": "",
+        "title": "A title"
+      },
+      "output": {
+        "doing": "A title",
+        "verb": "Running",
+        "informative": true
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "bash",
+        "intent": " ",
+        "title": "A title"
+      },
+      "output": {
+        "doing": "A title",
+        "verb": "Running",
+        "informative": true
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "bash",
+        "intent": "﻿",
+        "title": "A title"
+      },
+      "output": {
+        "doing": "A title",
+        "verb": "Running",
+        "informative": true
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "bash",
+        "intent": "do it",
+        "title": "A title"
+      },
+      "output": {
+        "doing": "do it",
+        "verb": "Running",
+        "informative": true
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "bash",
+        "intent": "\n x \n",
+        "title": "A title"
+      },
+      "output": {
+        "doing": "x",
+        "verb": "Running",
+        "informative": true
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "write",
+        "path": "",
+        "input": "fallback"
+      },
+      "output": {
+        "doing": "Writing fallback",
+        "verb": "Writing",
+        "informative": true
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "write",
+        "path": " ",
+        "input": "fallback"
+      },
+      "output": {
+        "doing": "Writing fallback",
+        "verb": "Writing",
+        "informative": true
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "write",
+        "path": "a.ts",
+        "input": "fallback"
+      },
+      "output": {
+        "doing": "Writing a.ts",
+        "verb": "Writing",
+        "informative": true
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "write",
+        "path": "  b.ts \n",
+        "input": "fallback"
+      },
+      "output": {
+        "doing": "Writing b.ts",
+        "verb": "Writing",
+        "informative": true
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "read",
+        "input": ""
+      },
+      "output": {
+        "doing": "Reading a file",
+        "verb": "Reading",
+        "informative": false
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "read",
+        "input": "   "
+      },
+      "output": {
+        "doing": "Reading a file",
+        "verb": "Reading",
+        "informative": false
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "read",
+        "input": "\n\n  first \r\nsecond"
+      },
+      "output": {
+        "doing": "Reading first",
+        "verb": "Reading",
+        "informative": true
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "read",
+        "input": "﻿ padded"
+      },
+      "output": {
+        "doing": "Reading padded",
+        "verb": "Reading",
+        "informative": true
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "read",
+        "input": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      },
+      "output": {
+        "doing": "Reading xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "verb": "Reading",
+        "informative": true
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "read",
+        "input": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      },
+      "output": {
+        "doing": "Reading xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…",
+        "verb": "Reading",
+        "informative": true
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "read",
+        "input": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx😀zz"
+      },
+      "output": {
+        "doing": "Reading xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx�…",
+        "verb": "Reading",
+        "informative": true
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "read",
+        "input": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+      },
+      "output": {
+        "doing": "Reading 😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+        "verb": "Reading",
+        "informative": true
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "read",
+        "input": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+      },
+      "output": {
+        "doing": "Reading 😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀�…",
+        "verb": "Reading",
+        "informative": true
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "read",
+        "input": "{"
+      },
+      "output": {
+        "doing": "Reading a file",
+        "verb": "Reading",
+        "informative": false
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "read",
+        "input": "{}"
+      },
+      "output": {
+        "doing": "Reading a file",
+        "verb": "Reading",
+        "informative": false
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "read",
+        "input": "{ \"path\": 1 }"
+      },
+      "output": {
+        "doing": "Reading a file",
+        "verb": "Reading",
+        "informative": false
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "read",
+        "input": "{\"path\":\"  \",\"file_path\":\"f\"}"
+      },
+      "output": {
+        "doing": "Reading f",
+        "verb": "Reading",
+        "informative": true
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "read",
+        "input": "{\"url\":\"u\",\"command\":\"c\"}"
+      },
+      "output": {
+        "doing": "Reading u",
+        "verb": "Reading",
+        "informative": true
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "read",
+        "input": "{\"pattern\":\"p\\nq\"}"
+      },
+      "output": {
+        "doing": "Reading p",
+        "verb": "Reading",
+        "informative": true
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "read",
+        "input": "{\"query\":\"q\\r\\nr\"}"
+      },
+      "output": {
+        "doing": "Reading q\r",
+        "verb": "Reading",
+        "informative": true
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "read",
+        "input": "{\"name\":\"n\"}"
+      },
+      "output": {
+        "doing": "Reading n",
+        "verb": "Reading",
+        "informative": true
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "read",
+        "input": "{\"path\":\"a\",\"path\":\"b\"}"
+      },
+      "output": {
+        "doing": "Reading b",
+        "verb": "Reading",
+        "informative": true
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "read",
+        "input": "{\"path\":\"a\",\"path\":2}"
+      },
+      "output": {
+        "doing": "Reading a file",
+        "verb": "Reading",
+        "informative": false
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "read",
+        "input": "{\"path\":\"a\"} trailing"
+      },
+      "output": {
+        "doing": "Reading a file",
+        "verb": "Reading",
+        "informative": false
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "read",
+        "input": "{\"path\":\"a\",}"
+      },
+      "output": {
+        "doing": "Reading a file",
+        "verb": "Reading",
+        "informative": false
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "read",
+        "input": "{\"path\":\"\\ud83d\\ude00\"}"
+      },
+      "output": {
+        "doing": "Reading 😀",
+        "verb": "Reading",
+        "informative": true
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "read",
+        "input": "{\"other\":\"\\ud83d\",\"path\":\"ok\"}"
+      },
+      "output": {
+        "doing": "Reading ok",
+        "verb": "Reading",
+        "informative": true
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "read",
+        "input": "{\"n\":1e400,\"path\":\"big\"}"
+      },
+      "output": {
+        "doing": "Reading big",
+        "verb": "Reading",
+        "informative": true
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "read",
+        "input": "{\"nest\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]],\"path\":\"deep\"}"
+      },
+      "output": {
+        "doing": "Reading deep",
+        "verb": "Reading",
+        "informative": true
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "read",
+        "input": "{\"path\":\"yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\"}"
+      },
+      "output": {
+        "doing": "Reading yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy…",
+        "verb": "Reading",
+        "informative": true
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "read",
+        "input": "[\"path\"]"
+      },
+      "output": {
+        "doing": "Reading [\"path\"]",
+        "verb": "Reading",
+        "informative": true
+      }
+    },
+    {
+      "fn": "describeTool",
+      "input": {
+        "name": "read",
+        "input": "{\"Path\":\"A\"}"
+      },
+      "output": {
+        "doing": "Reading a file",
+        "verb": "Reading",
+        "informative": false
+      }
+    }
   ]
 }

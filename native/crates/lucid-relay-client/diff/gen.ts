@@ -22,6 +22,7 @@ import { cases as store } from "./store.ts";
 import { cases as headed_browser_reveal } from "./headed_browser_reveal.ts";
 import { cases as linediff } from "./linediff.ts";
 import { cases as answer_chips } from "./answer_chips.ts";
+import { cases as tool_describe } from "./tool_describe.ts";
 const modules = {
   browser_keys,
   cli_forwarder,
@@ -42,6 +43,7 @@ const modules = {
   headed_browser_reveal,
   linediff,
   answer_chips,
+  tool_describe,
 };
 const out: Record<string, unknown[]> = {};
 for (const [name, fn] of Object.entries(modules)) out[name] = await fn();

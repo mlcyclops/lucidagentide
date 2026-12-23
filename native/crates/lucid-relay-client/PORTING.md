@@ -26,6 +26,7 @@ Rust port of the relay client modules of `desktop/`. Library only, no async runt
 | `desktop/headed_browser_reveal.ts` | `b58294ac0548750b413b1ff7fbc820c4cbae87bc` | `src/headed_browser_reveal.rs` |
 | `desktop/renderer/linediff.ts` | `65f9ddda4eb3916ca209dc88524de462fb46291e` | `src/linediff.rs` |
 | `desktop/renderer/answer_chips.ts` | `8b100a0e63d41a17e6c13d1d5412d81d8317e859` | `src/answer_chips.rs` |
+| `desktop/renderer/tool_describe.ts` | `9e1932fdc395a3058ee9d8dd57ccae307b3e1a24` | `src/tool_describe.rs` |
 
 `src/support.rs` has no TS original: the `Clock`, `Fetch`, `HttpRequest` and `HttpResponse` seams that stand in
 for the global `fetch` and `Date.now`, plus small JS-compatible helpers (`atob`, `encodeURIComponent`, `trim`,
@@ -41,6 +42,7 @@ for the global `fetch` and `Date.now`, plus small JS-compatible helpers (`atob`,
 | `aes-gcm`, `pbkdf2`, `hmac` | The PIN-encrypted Drive envelope: PBKDF2-HMAC-SHA256 (210000 iterations) then AES-256-GCM. |
 | `base64` | Standard and URL-safe base64 for the envelope and share links. |
 | `argon2` | Pairing token hashes; PHC strings interoperate with `Bun.password` (Argon2id, m=65536, t=2, p=1). |
+| `lucid-policy` | `json::Value`, the `JSON.parse` reader, for tool arguments (half emoji and huge numbers parse as in JS). |
 | `getrandom` | OS randomness for room ids, salts, ivs, tokens. |
 
 ## Behavior notes
@@ -521,3 +523,19 @@ fences, CRLF, NBSP, BOM and astral chars; also shouldInterleave and chipsInterle
 Duplicates (this crate cannot depend on `lucid-ui`): `lucid-ui/src/areas/chat/answer.rs` (chip half from line
 ~143) and `lucid-ui/src/areas/fleet/lane/transcript.rs`. `chat/answer.rs` differs from the TS: offsets are bytes,
 the detail cut counts chars, and `str::split_whitespace` / `trim` are not the JS whitespace set.
+
+# tool_describe mapping
+
+Source: desktop/renderer/tool_describe.test.ts (4 tests) -> tests/ts_tool_describe.rs (4 tests plus argument
+parsing and `Debug` redaction).
+
+- Arguments are read with `lucid_policy::json::Value`. It stops at 512 levels of nesting where `JSON.parse` does
+  not: such an object reads as clipped (no subject).
+- A cut inside a surrogate pair shows U+FFFD.
+
+Differential (diff/tool_describe.ts): describeTool 84 (kinds, bare and prose titles, JS whitespace, path
+precedence, every subject key, broken and odd JSON, UTF-16 cuts).
+
+Duplicates (this crate cannot depend on `lucid-ui`): `lucid-ui/src/areas/chat/steps.rs` (from line ~14) and
+`lucid-ui/src/areas/fleet/lane/transcript.rs`. `chat/steps.rs` differs from the TS: Rust `trim` and
+`char::is_whitespace`, and `serde_json`, which refuses a half emoji anywhere in the arguments.

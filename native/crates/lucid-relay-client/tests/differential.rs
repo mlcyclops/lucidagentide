@@ -37,6 +37,8 @@ mod share_awareness;
 mod signaling;
 #[path = "differential/store.rs"]
 mod store;
+#[path = "differential/tool_describe.rs"]
+mod tool_describe;
 
 use serde_json::Value;
 
@@ -253,4 +255,15 @@ fn differential_answer_chips() {
         c.len()
     );
     answer_chips::run(&c);
+}
+
+#[test]
+fn differential_tool_describe() {
+    let c = cases("tool_describe");
+    assert!(
+        c.len() >= 10,
+        "tool_describe needs at least 10 cases, has {}",
+        c.len()
+    );
+    tool_describe::run(&c);
 }
