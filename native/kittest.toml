@@ -4,6 +4,10 @@
 # antialiasing differs by a few pixels; those rows still render every snapshot
 # and run the test assertions but never fail on pixel diffs.
 
+# The software renderer rounds gradients and shadows by one step more or less depending on
+# the CPU, so a picture made on one Linux host can miss by a pixel or two on another.
+max_failed_pixels = 16
+
 [mac]
 max_failed_pixels = 9223372036854775807
 
