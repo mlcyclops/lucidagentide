@@ -718,6 +718,7 @@
         { "file": "data:lane-holders/*.lane.json", "by": ["desktop/lane_holder.ts"] },
         { "file": "data:lane-holders/engine-endpoint.json", "by": ["harness/omp/engine_endpoint.ts"] },
         { "file": "data:lane-runtime/**", "by": ["desktop/lane_runtime.ts"] },
+        { "file": "data:lane-runtime/.stage.lock", "by": ["desktop/lane_runtime.ts"] },
         { "file": "data:egress-proxy-port", "by": ["desktop/acp_backend.ts"] },
         { "file": "temp:lucid-egress-*/resolv.conf", "by": ["harness/runs/egress_proxy.ts"] },
         { "file": "data:sandbox-grants.json", "by": ["desktop/sandbox_grants.ts"] },
