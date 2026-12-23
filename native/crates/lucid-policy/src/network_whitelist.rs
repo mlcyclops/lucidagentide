@@ -655,7 +655,11 @@ pub fn whitelist_match<'a>(
 
 /// Whether the entry, alone, grants the normalized `host` in this context.
 pub(crate) fn entry_applies(e: &WhitelistEntry, host: &str, ctx: &WhitelistContext) -> bool {
-    let project = ctx.project.as_deref().map(norm_project).filter(|p| !p.is_empty());
+    let project = ctx
+        .project
+        .as_deref()
+        .map(norm_project)
+        .filter(|p| !p.is_empty());
     in_scope(e, project.as_deref(), ctx) && entry_matches(e, host)
 }
 
@@ -1215,12 +1219,7 @@ pub(crate) fn write_whitelist(path: &Path, store: &WhitelistStore) -> io::Result
     } else {
         clean
     };
-    write_store_file(
-        path,
-        store_json(&clean).pretty().as_bytes(),
-        keep,
-        "",
-    )
+    write_store_file(path, store_json(&clean).pretty().as_bytes(), keep, "")
 }
 
 /// Saves a whole store the user made (JSON, 2-space indent, atomic, 0600) under the lock of the file. Work nobody

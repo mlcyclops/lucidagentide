@@ -31,7 +31,10 @@ fn entry_v(e: &WhitelistEntry) -> Value {
         ("auth", e.auth.as_ref().map_or(Value::Null, auth_v)),
         ("addedAt", e.added_at.map_or(Value::Null, vn)),
         ("localAddress", e.local_address.map_or(Value::Null, vb)),
-        ("loopbackAddress", e.loopback_address.map_or(Value::Null, vb)),
+        (
+            "loopbackAddress",
+            e.loopback_address.map_or(Value::Null, vb),
+        ),
         ("noLookup", e.no_lookup.map_or(Value::Null, vb)),
     ])
 }

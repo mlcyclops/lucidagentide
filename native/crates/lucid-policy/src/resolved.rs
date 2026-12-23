@@ -143,9 +143,8 @@ impl<'a> Judge<'a> {
         }
         let ctx = self.lists.ctx;
         let whitelist = self.lists.whitelist;
-        let entry = || {
-            egress_whitelist_entry(Some(whitelist), &target, self.lists.managed, ctx).is_some()
-        };
+        let entry =
+            || egress_whitelist_entry(Some(whitelist), &target, self.lists.managed, ctx).is_some();
         if both().any(is_metadata_host) {
             if entry() {
                 return Ok(());
@@ -335,13 +334,13 @@ impl ProxyEnv {
     }
 
     /// The values of the variables, empty for one that is not set.
-    pub fn from_values(all_proxy: &str, http_proxy: &str, https_proxy: &str, no_proxy: &str) -> Self {
+    pub fn from_values(all: &str, http: &str, https: &str, excluded: &str) -> Self {
         Self(
             Matcher::builder()
-                .all(all_proxy)
-                .http(http_proxy)
-                .https(https_proxy)
-                .no(no_proxy)
+                .all(all)
+                .http(http)
+                .https(https)
+                .no(excluded)
                 .build(),
         )
     }
@@ -417,15 +416,19 @@ pub async fn decide_looked_up(
 /// Calls `f` with the live policy and the user's files, each read once. A list whose path cannot be known (no home
 /// folder) is one that cannot be read.
 pub(crate) fn with_live_lists<T>(ctx: &WhitelistContext, f: impl FnOnce(Lists<'_>) -> T) -> T {
-    let managed = managed_config().policy.config().and_then(|c| c.egress_policy());
-    let whitelist =
-        default_whitelist_path().map_or_else(unreadable_store, |p| load_whitelist(&p));
-    let egress = default_egress_path().map_or_else(
+    let managed = managed_config()
+        .policy
+        .config()
+        .and_then(crate::managed_config::ManagedConfig::egress_policy);
+    let whitelist = default_whitelist_path()
+        .as_deref()
+        .map_or_else(unreadable_store, load_whitelist);
+    let egress = default_egress_path().as_deref().map_or_else(
         || EgressStore {
             unreadable: true,
             ..EgressStore::default()
         },
-        |p| load_egress(&p),
+        load_egress,
     );
     f(Lists {
         ctx,
@@ -464,7 +467,10 @@ pub enum Checked {
 
 /// Why a request LUCID sends itself is not sent.
 #[derive(Debug)]
-#[expect(clippy::exhaustive_enums, reason = "the two failures of the TS function")]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "the two failures of the TS function"
+)]
 pub enum CheckError {
     /// The name did not resolve in time.
     Lookup(io::Error),

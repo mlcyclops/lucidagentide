@@ -26,7 +26,8 @@ use lucid_policy::resolved::{
 
 const URL: &str = "https://git.corp.example/";
 const CORP: &str = r#"{"version":1,"posture":{"allowAll":false,"allowWebSearch":true},"entries":[{"id":"g","kind":"domain","pattern":"git.corp.example","zone":"external","scope":"always"}]}"#;
-const EMPTY: &str = r#"{"version":1,"posture":{"allowAll":false,"allowWebSearch":true},"entries":[]}"#;
+const EMPTY: &str =
+    r#"{"version":1,"posture":{"allowAll":false,"allowWebSearch":true},"entries":[]}"#;
 
 fn store(json: &str) -> WhitelistStore {
     sanitize_store(&Value::parse(json).expect("a store"))
@@ -130,7 +131,10 @@ async fn the_ask_path_looks_the_name_up_once_and_judges_the_addresses() {
         )
     );
     // A name refused by itself is not looked up.
-    assert_eq!(verdict(&home.ask("https://example.org/", &resolve).await), "prompt");
+    assert_eq!(
+        verdict(&home.ask("https://example.org/", &resolve).await),
+        "prompt"
+    );
     assert_eq!(*asked.lock().expect("lock"), ["git.corp.example"]);
 }
 
@@ -157,7 +161,10 @@ async fn an_answer_for_the_local_network_does_not_cover_the_name_moving_to_this_
     home.record(URL, EgressChoice::AllowSite, a.remember);
     assert_eq!(verdict(&home.ask(URL, &local).await), "allow");
     let c = home.ask(URL, &here).await;
-    assert_eq!((verdict(&c), c.remember), ("prompt", Some(RememberKind::Loopback)));
+    assert_eq!(
+        (verdict(&c), c.remember),
+        ("prompt", Some(RememberKind::Loopback))
+    );
 }
 
 #[tokio::test]
@@ -172,7 +179,9 @@ async fn always_ask_takes_back_an_answer_for_the_local_network() {
     let kept = load_whitelist(&home.netwl())
         .entries
         .iter()
-        .filter(|e| e.local_address.is_some() || e.loopback_address.is_some() || e.no_lookup.is_some())
+        .filter(|e| {
+            e.local_address.is_some() || e.loopback_address.is_some() || e.no_lookup.is_some()
+        })
         .count();
     assert_eq!(kept, 0);
 }
@@ -244,8 +253,13 @@ async fn a_request_a_proxy_from_the_environment_carries_is_judged_by_name_with_n
     };
     let (resolve, asked) = at(&["10.1.2.3"]);
     let proxy = ProxyEnv::from_values("", "", "http://proxy.corp.example:3128", "");
-    assert_eq!(verdict(&decide_looked_up(URL, lists, &resolve, &proxy).await), "allow");
-    let checked = checked_address(URL, lists, &resolve, &proxy).await.expect("sent");
+    assert_eq!(
+        verdict(&decide_looked_up(URL, lists, &resolve, &proxy).await),
+        "allow"
+    );
+    let checked = checked_address(URL, lists, &resolve, &proxy)
+        .await
+        .expect("sent");
     assert_eq!(checked, Checked::AsIs);
     assert_eq!(*asked.lock().expect("lock"), Vec::<String>::new());
 }
@@ -277,7 +291,11 @@ fn the_proxy_variables_are_read_as_the_http_client_reads_them() {
     ];
     for (all, http, https, no, url, carried) in cases {
         let env = ProxyEnv::from_values(all, http, https, no);
-        assert_eq!(env.carries(url), carried, "{all:?} {http:?} {https:?} {no:?} {url}");
+        assert_eq!(
+            env.carries(url),
+            carried,
+            "{all:?} {http:?} {https:?} {no:?} {url}"
+        );
     }
 }
 
@@ -311,7 +329,10 @@ async fn an_address_typed_as_is_is_judged_as_itself_and_sent_as_it_is() {
     let (resolve, asked) = at(&["10.1.2.3"]);
     for url in ["https://10.0.0.5/a.jpeg", "https://169.254.169.254/a.jpeg"] {
         assert!(
-            matches!(home.check(url, &resolve).await, Err(CheckError::Refused { .. })),
+            matches!(
+                home.check(url, &resolve).await,
+                Err(CheckError::Refused { .. })
+            ),
             "{url}"
         );
     }
@@ -335,7 +356,9 @@ async fn a_local_address_is_refused_while_the_always_ask_list_cannot_be_read() {
 async fn a_lookup_that_does_not_finish_ends_at_the_time_limit() {
     let never: Resolver = Arc::new(|_| Box::pin(std::future::pending()));
     let start = tokio::time::Instant::now();
-    let err = look_up(&never, "slow.example.com").await.expect_err("timed out");
+    let err = look_up(&never, "slow.example.com")
+        .await
+        .expect_err("timed out");
     assert_eq!(err.kind(), io::ErrorKind::TimedOut);
     assert_eq!(start.elapsed(), LOOKUP_TIMEOUT);
     let (none, _) = at(&[]);
@@ -345,13 +368,21 @@ async fn a_lookup_that_does_not_finish_ends_at_the_time_limit() {
 #[tokio::test]
 async fn the_system_resolver_answers_for_this_machine() {
     let start = Instant::now();
-    let found = look_up(&system_resolver(), "localhost").await.expect("localhost");
+    let found = look_up(&system_resolver(), "localhost")
+        .await
+        .expect("localhost");
     assert!(found.iter().all(|a| a.ip().is_loopback()), "{found:?}");
     assert!(start.elapsed() < Duration::from_secs(5));
 }
 
 fn entry(pattern: &str) -> WhitelistEntry {
-    WhitelistEntry::new("a", EntryKind::Domain, pattern, NetZone::Internal, TrustScope::Always)
+    WhitelistEntry::new(
+        "a",
+        EntryKind::Domain,
+        pattern,
+        NetZone::Internal,
+        TrustScope::Always,
+    )
 }
 
 #[test]
@@ -395,7 +426,10 @@ fn of_several_addresses_the_most_serious_reason_is_shown() {
         (d.question, d.refused.is_some())
     };
     let meta = "git.corp.example is at 169.254.169.254, the address of a cloud metadata service";
-    assert_eq!(shown(&["10.1.2.3", "169.254.169.254"]).0.as_deref(), Some(meta));
+    assert_eq!(
+        shown(&["10.1.2.3", "169.254.169.254"]).0.as_deref(),
+        Some(meta)
+    );
     assert_eq!(
         shown(&["10.1.2.3", "127.0.0.1"]).0.as_deref(),
         Some("git.corp.example is at 127.0.0.1 on your local network")
@@ -438,7 +472,10 @@ fn an_ipv4_address_inside_an_ipv6_one_is_held_back_as_that_address() {
             format!("::{a}.{b}.{c}.{d}"),
         ]
     };
-    for address in forms([10, 1, 2, 3]).iter().chain(&forms([169, 254, 169, 254])) {
+    for address in forms([10, 1, 2, 3])
+        .iter()
+        .chain(&forms([169, 254, 169, 254]))
+    {
         let ask = address_verdict("example.com", address, lists).expect_err(address);
         assert_eq!(ask.rank, Rank::Listed, "{address}: {ask:?}");
     }
@@ -466,7 +503,16 @@ fn a_text_that_is_not_an_address_holds_the_request_back() {
         whitelist: &whitelist,
         egress: &egress,
     };
-    for text in ["", "example.com", "1.2.3", "010.1.1.1", "0x7f.1", " 8.8.8.8", "[::1]", "::g"] {
+    for text in [
+        "",
+        "example.com",
+        "1.2.3",
+        "010.1.1.1",
+        "0x7f.1",
+        " 8.8.8.8",
+        "[::1]",
+        "::g",
+    ] {
         let ask = address_verdict("example.com", text, lists).expect_err(text);
         assert_eq!(ask.rank, Rank::Listed, "{text:?}");
     }
@@ -492,4 +538,27 @@ fn an_ipv6_address_reads_the_same_with_a_dotted_tail_and_a_hex_one() {
     let hex = address_verdict("example.com", "64:ff9b:1:b75f::a01:203", lists);
     assert!(dotted.is_err());
     assert_eq!(dotted, hex);
+}
+
+#[test]
+fn a_managed_list_that_cannot_be_read_holds_back_every_address() {
+    let (ctx, whitelist, egress) = (
+        WhitelistContext::default(),
+        store(EMPTY),
+        EgressStore::default(),
+    );
+    let bad = ManagedEgressPolicy {
+        denied_hosts: lucid_policy::managed_config::PolicyList::Strings(vec![
+            "exa mple.org".into(),
+        ]),
+        ..ManagedEgressPolicy::default()
+    };
+    let lists = Lists {
+        ctx: &ctx,
+        managed: Some(&bad),
+        whitelist: &whitelist,
+        egress: &egress,
+    };
+    let ask = address_verdict("example.com", "93.184.215.14", lists).expect_err("held back");
+    assert_eq!(ask.rank, Rank::Listed);
 }

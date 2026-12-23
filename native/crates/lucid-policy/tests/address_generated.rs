@@ -3,6 +3,8 @@
 //! 10,000 generated addresses and 2,000 names with several of them, judged here and by the TypeScript rules
 //! (`diff/gen_addresses.ts` wrote `fixtures/addresses.json`).
 
+use std::borrow::Cow;
+
 use lucid_policy::address::blocked_address;
 use lucid_policy::egress_policy::{EgressStore, extract_host};
 use lucid_policy::json::Value;
@@ -10,7 +12,7 @@ use lucid_policy::managed_config::{ManagedConfig, ManagedEgressPolicy};
 use lucid_policy::network_whitelist::{
     WhitelistContext, WhitelistStore, embedded_ipv4, empty_store, sanitize_store,
 };
-use lucid_policy::resolved::{AddressAsk, Lists, address_verdict, decide_resolved};
+use lucid_policy::resolved::{AddressAsk, Lists, Rank, address_verdict, decide_resolved};
 use serde_json::{Value as Json, json};
 
 const FIXTURE: &str = include_str!("fixtures/addresses.json");
@@ -68,16 +70,29 @@ fn code(verdict: Result<(), AddressAsk>, host: &str) -> String {
     let Err(ask) = verdict else {
         return String::new();
     };
-    let rank = ask.rank as u8 + 1;
+    let rank = match ask.rank {
+        Rank::Local => 1,
+        Rank::Loopback => 2,
+        Rank::Listed => 3,
+        Rank::Refused => 4,
+    };
     let kept = ask.remember.map_or("-", |k| k.as_str());
     let sentence = ask.refused.or(ask.question).unwrap_or_default();
-    format!("{rank} {kept} {}", sentence.replacen(&format!("{host} "), "", 1))
+    format!(
+        "{rank} {kept} {}",
+        sentence.replacen(&format!("{host} "), "", 1)
+    )
 }
 
 #[test]
 fn generated_addresses_are_judged_as_in_typescript() {
     let file: Json = serde_json::from_str(FIXTURE).expect("the fixture parses");
-    let setups: Vec<Setup> = file["setups"].as_array().expect("setups").iter().map(setup).collect();
+    let setups: Vec<Setup> = file["setups"]
+        .as_array()
+        .expect("setups")
+        .iter()
+        .map(setup)
+        .collect();
     let ctx = WhitelistContext::default();
     let lists = |s: &Setup| (s.whitelist.clone(), s.egress.clone(), s.managed.clone());
     let rows = file["rows"].as_array().expect("rows");
@@ -99,7 +114,7 @@ fn generated_addresses_are_judged_as_in_typescript() {
             bare.to_owned()
         };
         let embedded = extract_host(&target)
-            .and_then(|h| embedded_ipv4(&h).map(|v4| v4.into_owned()))
+            .and_then(|h| embedded_ipv4(&h).map(Cow::into_owned))
             .unwrap_or_default();
         let got = [
             code(address_verdict(host, address, input), host),
@@ -138,6 +153,11 @@ fn generated_addresses_are_judged_as_in_typescript() {
         failed.is_empty(),
         "{} differ\n{}",
         failed.len(),
-        failed.iter().take(25).cloned().collect::<Vec<_>>().join("\n")
+        failed
+            .iter()
+            .take(25)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n")
     );
 }

@@ -5,8 +5,8 @@ mod common;
 
 use common::*;
 use lucid_base::url_policy::plugin_origin;
-use lucid_skills::guides_manifest::{GUIDE_FILES, guide_file};
 use lucid_policy::address::blocked_address;
+use lucid_skills::guides_manifest::{GUIDE_FILES, guide_file};
 use lucid_skills::kgw_url_fetch::*;
 use lucid_skills::mcp::{EnvVar, PluginMcpRegistry, PluginMcpServer};
 use serde_json::{Value, json};

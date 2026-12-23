@@ -480,11 +480,14 @@ fn local_providers_runtime_a_server_typed_by_name_gets_the_marks_of_where_it_is_
         (3.0, "93.184.215.14", (None, None)),
         (4.0, "10.1.2.3", (Some(true), None)),
     ] {
-        assert_eq!(register_with(&[gpu.clone()], now, &file, &at(address)), 1);
+        assert_eq!(
+            register_with(std::slice::from_ref(&gpu), now, &file, &at(address)),
+            1
+        );
         assert_eq!(marks(), want, "{address}");
     }
     // A name that cannot be looked up at a later start keeps what the entry has.
-    assert_eq!(register(&[gpu.clone()], 5.0, &file), 1);
+    assert_eq!(register(&[gpu], 5.0, &file), 1);
     assert_eq!(marks(), (Some(true), None));
     // An address typed as is needs no lookup.
     let literal = LocalProviderDef {

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Port of `desktop/egress_policy.ts` (ADR-0062, ADR-0094, ADR-0106, ADR-0108, ADR-0843): whether a URL an agent
+//! Port of `desktop/egress_policy.ts` (ADR-0062, ADR-0094, ADR-0106, ADR-0108, ADR-0843, ADR-0857): whether a URL an agent
 //! wants to reach is auto-allowed or must go to the user. A target without a host, and a store file or managed list
 //! that cannot be read, prompt.
 
@@ -556,7 +556,10 @@ fn store_from(v: &Value) -> EgressStore {
     let allow_hosts = list("allowHosts");
     let always_ask_hosts = list("alwaysAskHosts");
     let arrays = pins != Some(&Value::Null)
-        && !matches!(PolicyList::from_value(v.get("allowHosts")), PolicyList::Malformed);
+        && !matches!(
+            PolicyList::from_value(v.get("allowHosts")),
+            PolicyList::Malformed
+        );
     match (allow_hosts, always_ask_hosts) {
         (Some(allow_hosts), Some(always_ask_hosts)) if arrays && bad_pins.is_empty() => {
             EgressStore {
@@ -638,9 +641,11 @@ pub fn network_list_problems() -> Vec<String> {
     let dropped = live_whitelist().dropped;
     pins.iter()
         .map(|p| format!("The always-ask entry \"{p}\" cannot be read."))
-        .chain(dropped.iter().map(|p| {
-            format!("The whitelist entry \"{p}\" cannot be read, so it is not used.")
-        }))
+        .chain(
+            dropped
+                .iter()
+                .map(|p| format!("The whitelist entry \"{p}\" cannot be read, so it is not used.")),
+        )
         .collect()
 }
 

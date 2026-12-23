@@ -28,11 +28,11 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::timeout;
 
-use crate::egress_policy::{
-    EgressDecision, EgressVerdict, EgressVia, extract_host, is_ip_literal,
-};
+use crate::egress_policy::{EgressDecision, EgressVerdict, EgressVia, extract_host, is_ip_literal};
 use crate::network_whitelist::{MAX_AUTHORITY, WhitelistContext};
-use crate::resolved::{Resolver, decide_resolved, look_up, system_resolver, texts, with_live_lists};
+use crate::resolved::{
+    Resolver, decide_resolved, look_up, system_resolver, texts, with_live_lists,
+};
 
 /// The longest DNS name, without its trailing dot.
 const MAX_NAME: usize = 253;
@@ -70,7 +70,10 @@ pub enum Channel {
 
 /// Why a request was allowed or refused: the audit record.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[expect(clippy::exhaustive_structs, reason = "the TS `EgressProxyDecision` object")]
+#[expect(
+    clippy::exhaustive_structs,
+    reason = "the TS `EgressProxyDecision` object"
+)]
 pub struct ProxyDecision {
     /// Through or not.
     pub action: Action,
@@ -129,7 +132,11 @@ pub fn block_audit(event: &ProxyEvent) -> Option<BlockAudit> {
     if d.action != Action::Deny {
         return None;
     }
-    let host = if d.host.is_empty() { "(unparsed)" } else { &d.host };
+    let host = if d.host.is_empty() {
+        "(unparsed)"
+    } else {
+        &d.host
+    };
     let (kind, tool, what) = match event.channel {
         Channel::Dns => ("dns_query_blocked", "subprocess-dns", "DNS"),
         Channel::Connect => ("subprocess_egress_blocked", "subprocess-connect", "CONNECT"),
@@ -211,10 +218,7 @@ pub fn judge_target(target: &str, decide: &Decide, addresses: &[String]) -> Prox
     let (action, reason) = match (d.verdict, d.refused, d.question) {
         (EgressVerdict::Allow, ..) => (Action::Allow, "allowed".to_owned()),
         (_, Some(refused), _) => (Action::Deny, format!("refused: {refused}")),
-        (_, None, Some(question)) => (
-            Action::Deny,
-            format!("prompt-not-auto-allowed: {question}"),
-        ),
+        (_, None, Some(question)) => (Action::Deny, format!("prompt-not-auto-allowed: {question}")),
         (_, None, None) => (Action::Deny, "prompt-not-auto-allowed".to_owned()),
     };
     ProxyDecision {
@@ -308,7 +312,10 @@ fn system_upstream(resolv_conf: &Path) -> Option<SocketAddr> {
 
 /// Where a running proxy listens.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[expect(clippy::exhaustive_structs, reason = "the TS `EgressProxyEndpoint` object")]
+#[expect(
+    clippy::exhaustive_structs,
+    reason = "the TS `EgressProxyEndpoint` object"
+)]
 pub struct Endpoint {
     /// The listening address.
     pub host: IpAddr,
@@ -460,7 +467,11 @@ impl EgressProxy {
 
     /// The kept events, oldest first.
     pub fn events(&self) -> Vec<ProxyEvent> {
-        let events = self.shared.events.lock().unwrap_or_else(PoisonError::into_inner);
+        let events = self
+            .shared
+            .events
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         events.iter().cloned().collect()
     }
 
@@ -475,12 +486,9 @@ impl EgressProxy {
     }
 }
 
+/// Dropping the stop sender ends both accept tasks, and each drops its set of connections, which ends them.
 impl Drop for EgressProxy {
     fn drop(&mut self) {
-        // Aborting an accept task drops its set of connections, which ends them.
-        for task in &self.tasks {
-            task.abort();
-        }
         if let Some(folder) = self.endpoint.resolv_conf.parent() {
             // Only the temp folder this proxy made.
             let _ = fs::remove_dir_all(folder);
@@ -608,9 +616,9 @@ async fn read_head(client: &mut TcpStream) -> Head {
 /// none or the authority is too long.
 pub fn host_from_absolute_uri(line: &str) -> String {
     let uri = line.split_ascii_whitespace().nth(1).unwrap_or_default();
-    let authority = uri.split_once("://").map(|(_, rest)| {
-        rest.split(['/', '?', '#']).next().unwrap_or_default()
-    });
+    let authority = uri
+        .split_once("://")
+        .map(|(_, rest)| rest.split(['/', '?', '#']).next().unwrap_or_default());
     match authority {
         Some(a) if !a.is_empty() && a.len() <= MAX_AUTHORITY => url::Url::parse(uri)
             .ok()
@@ -638,7 +646,10 @@ async fn serve_client(shared: Arc<Shared>, mut client: TcpStream, _permit: Owned
     match head {
         Head::Cut => {}
         Head::TooLong(buf) if is_connect(&buf) && first_line(&buf).len() > MAX_CONNECT_LINE => {
-            shared.record(Channel::Connect, ProxyDecision::refused("", "unsupported-request"));
+            shared.record(
+                Channel::Connect,
+                ProxyDecision::refused("", "unsupported-request"),
+            );
             answer(client, LINE_TOO_LONG).await;
         }
         Head::TooLong(buf) => {
@@ -646,7 +657,10 @@ async fn serve_client(shared: Arc<Shared>, mut client: TcpStream, _permit: Owned
         }
         Head::Complete(buf, body) => {
             if is_connect(&buf) && first_line(&buf).len() > MAX_CONNECT_LINE {
-                shared.record(Channel::Connect, ProxyDecision::refused("", "unsupported-request"));
+                shared.record(
+                    Channel::Connect,
+                    ProxyDecision::refused("", "unsupported-request"),
+                );
                 answer(client, LINE_TOO_LONG).await;
             } else if let Some(target) = connect_target(&buf) {
                 tunnel(&shared, client, &target, &buf[body..]).await;
@@ -663,9 +677,9 @@ fn connect_target(buf: &[u8]) -> Option<String> {
         .split(u8::is_ascii_whitespace)
         .filter(|w| !w.is_empty());
     let (method, target, version) = (words.next()?, words.next()?, words.next()?);
-    let http1 = version
-        .get(..8)
-        .is_some_and(|v| v.eq_ignore_ascii_case(b"HTTP/1.0") || v.eq_ignore_ascii_case(b"HTTP/1.1"));
+    let http1 = version.get(..8).is_some_and(|v| {
+        v.eq_ignore_ascii_case(b"HTTP/1.0") || v.eq_ignore_ascii_case(b"HTTP/1.1")
+    });
     (method.eq_ignore_ascii_case(b"CONNECT") && http1)
         .then(|| target.iter().map(|&b| char::from(b)).collect())
 }
@@ -703,9 +717,15 @@ fn is_hop_header(line: &[u8]) -> bool {
         return false;
     };
     let name = line[..colon].trim_ascii_end();
-    ["host", "connection", "proxy-connection", "keep-alive", "proxy-authorization"]
-        .iter()
-        .any(|h| name.eq_ignore_ascii_case(h.as_bytes()))
+    [
+        "host",
+        "connection",
+        "proxy-connection",
+        "keep-alive",
+        "proxy-authorization",
+    ]
+    .iter()
+    .any(|h| name.eq_ignore_ascii_case(h.as_bytes()))
 }
 
 /// One absolute-form plain HTTP request (`GET http://host:port/path HTTP/1.1`), the shape local model servers get from
@@ -718,7 +738,9 @@ async fn forward(shared: &Shared, client: TcpStream, buf: &[u8], body: usize) {
         (Some(method), Some(uri), Some(version), None)
             if !method.is_empty()
                 && method.bytes().all(|b| b.is_ascii_alphabetic())
-                && uri.get(..7).is_some_and(|s| s.eq_ignore_ascii_case("http://"))
+                && uri
+                    .get(..7)
+                    .is_some_and(|s| s.eq_ignore_ascii_case("http://"))
                 && !uri.contains(|c: char| c.is_whitespace())
                 && (version.eq_ignore_ascii_case("HTTP/1.0")
                     || version.eq_ignore_ascii_case("HTTP/1.1")) =>
@@ -749,7 +771,9 @@ async fn forward(shared: &Shared, client: TcpStream, buf: &[u8], body: usize) {
     let host_port = url
         .port()
         .map_or_else(|| host.to_owned(), |port| format!("{host}:{port}"));
-    let (decision, addresses) = shared.decide_dial(&host_port, url.port().unwrap_or(80)).await;
+    let (decision, addresses) = shared
+        .decide_dial(&host_port, url.port().unwrap_or(80))
+        .await;
     if decision.action == Action::Deny {
         answer(client, &forbidden(&decision)).await;
         return;
@@ -791,7 +815,8 @@ async fn dial(
 ) {
     let mut upstream = None;
     for &address in addresses {
-        if let Ok(Ok(stream)) = timeout(shared.options.limits.dial, TcpStream::connect(address)).await
+        if let Ok(Ok(stream)) =
+            timeout(shared.options.limits.dial, TcpStream::connect(address)).await
         {
             upstream = Some(stream);
             break;
@@ -801,7 +826,8 @@ async fn dial(
         answer(client, BAD_GATEWAY).await;
         return;
     };
-    if upstream.write_all(to_upstream).await.is_err() || client.write_all(to_client).await.is_err() {
+    if upstream.write_all(to_upstream).await.is_err() || client.write_all(to_client).await.is_err()
+    {
         return;
     }
     let (mut from_client, mut back) = client.split();
@@ -834,7 +860,10 @@ async fn serve_dns(shared: Arc<Shared>, socket: Arc<UdpSocket>, mut stop: watch:
         let packet = &buf[..len];
         let Some(query) = dns::parse_query(packet) else {
             let name = dns::question_name(packet);
-            shared.record(Channel::Dns, ProxyDecision::refused(&name, "unparseable-host"));
+            shared.record(
+                Channel::Dns,
+                ProxyDecision::refused(&name, "unparseable-host"),
+            );
             let _ = socket.send_to(&dns::refusal(packet), from).await;
             continue;
         };
@@ -890,7 +919,10 @@ impl Relay {
         refused: Vec<u8>,
         _permit: OwnedSemaphorePermit,
     ) {
-        let waited = timeout(self.shared.options.limits.upstream, ask(upstream, &sent, self.limit));
+        let waited = timeout(
+            self.shared.options.limits.upstream,
+            ask(upstream, &sent, self.limit),
+        );
         let reply = match waited.await {
             Ok(Ok(answer)) => {
                 // Addresses the decision refuses for this name are left out of the answer.
@@ -941,7 +973,10 @@ mod tests {
         let file = dir.join("resolv.conf");
         fs::write(&file, "search x\n# nameserver 9.9.9.9\nnameserver fe80::1%eth0\nnameserver 10.0.0.2\nnameserver 10.0.0.3\n")
             .expect("write");
-        assert_eq!(system_upstream(&file), Some("10.0.0.2:53".parse().expect("address")));
+        assert_eq!(
+            system_upstream(&file),
+            Some("10.0.0.2:53".parse().expect("address"))
+        );
         fs::write(&file, "search x\n").expect("write");
         assert_eq!(system_upstream(&file), None);
         assert_eq!(system_upstream(&dir.join("missing")), None);

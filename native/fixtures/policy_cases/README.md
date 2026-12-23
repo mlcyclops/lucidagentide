@@ -7,7 +7,8 @@ file is here and point the test at it.
 
 | File | Source commit | Blob | Test in `crates/lucid-policy/tests` |
 | --- | --- | --- | --- |
-| `network.json` | d107cf160c80ba38b1988cea72b0b92f2c2368c7 | 5ab0a6ee0329fb2f5237f31dba83d48f76d1a12c | `network_cases.rs` |
+| `network.json` | e41333d41 | 05e63c0639331a1f33e5a6e488b6c4019010967f | `network_cases.rs` |
+| `resolved.json` | e41333d41 | d316420a273bb7b30ad7e99b92767276fa99b655 | `resolved_cases.rs` |
 | `policy_file.json` | fe31dcd8554ae877f1af1c09e25d1e9183830ea5 | 92ae10fd8d7b2f58e91714bc6760f2115b8d2b0e | `policy_file_cases.rs` |
 | `commands.json` | 24028bb3fa9ac756c7721e32b38cf9b67844a9b4 | e1cf9fd1c88f2d216f508e20587b1fa03b81c70b | `command_cases.rs` |
 | `commands_more.json` | 24028bb3fa9ac756c7721e32b38cf9b67844a9b4 | 994be8ffcf1d3d7db4cd023639980e55fb6faaa1 | `command_cases.rs` |
@@ -43,6 +44,13 @@ asking when they did `before`, unless the entry has a `reason`.
 - `stored_files`: the text of a store file (null: missing), what loading it gives, and whether
   `https://example.org/` asks when the other store file is `other`.
 - `quiet`: everyday targets that do not ask with the default settings.
+
+## resolved.json
+
+`cases`: a target, the addresses its name resolves to, the lists (`whitelist`, `egress`, `managed`) and the decision
+(`verdict`). An empty `addresses` list means no lookup was made. `question`: the sentence shown when the name is at an
+address on the local network. `public_addresses`: addresses a resolver gives for the quiet targets, which still do not
+ask.
 
 ## policy_file.json
 

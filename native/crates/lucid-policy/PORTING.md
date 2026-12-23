@@ -9,17 +9,21 @@ Rust port of policy modules from `desktop/*.ts`. Library only, no async.
 | incident_report | desktop/incident_report.ts | 883276a7e0bb2f8627e88ebb8700742ea2a84aa9 |
 | judgment_policy | desktop/judgment_policy.ts | bf455d343fd81b31afc1aca9420d13452d55f1ce |
 | lockdown_route | desktop/lockdown_route.ts | 81751c9cef35ca0d374413be096f840a65d361ea |
-| network_whitelist | desktop/network_whitelist.ts | 7069aa69abeba6b885c2c86914908be54573dd5f |
+| network_whitelist | desktop/network_whitelist.ts | 1ed74050ac18b5ac06a5bb0d1d4a8bb983914b5d |
 | sandbox_control | desktop/sandbox_control.ts | 973fe5e52b723187e23f87935dd2e0710cb08ce9 |
 | incident_store | desktop/incident_store.ts | d8e5ac66a09fd279b03a761bfd212687ecb34f73 |
 | managed_config | desktop/managed_config.ts | 886768a58237cd7ad472fb657a953aa204ce7706 |
-| egress_policy | desktop/egress_policy.ts | 955e8e9aa020ae7a11414f845ea85a63b7a4577f |
+| egress_policy, resolved | desktop/egress_policy.ts | 07412125c37ac08b3b3543a47802bac835d704f0 |
+| egress_policy (`is_local_file_target`) | desktop/local_file_target.ts | 823e8a510ae79622a5237ed411e0ccaffcaedb54 |
+| egress_proxy | harness/runs/egress_proxy.ts | c59d0eaa32687e48a4143006716762c0fe23dc31 |
+| address (`blockedAddress` only) | desktop/kgw_url_fetch.ts | 9899ff808c7ccf9595b47cebc7c917416c56b468 |
+| store_lock (`withFileLock` as the network lists use it) | desktop/engine_vault.ts | dadd47fa8e76a865d33cb15fd58d9365b38a08ed |
 | env_names | desktop/env_name_reserved.ts | 514be2530342380f01e40cc0a9329048e4df2cc6 |
 | env_names | desktop/env_name_policy.ts | 5465aefcb3ace46b11224c652e093f4b0c8274c0 |
 | exec_policy | desktop/exec_policy.ts | 74e11a5c12593d1c4165f6eefb07ebe1824870c9 |
 | command_words | desktop/command_words.ts | 7de16bd36b1af6edcedfa1ca89b67e5848cf739b |
 
-`network_whitelist` and `egress_policy` follow commit d107cf160c80ba38b1988cea72b0b92f2c2368c7 (the network rules of ADR-0843), not the copies under `desktop/` on this branch. Their differential fixtures are generated from that commit: put its two files in place of `desktop/network_whitelist.ts` and `desktop/egress_policy.ts`, run `bun native/crates/lucid-policy/diff/gen.ts`, then restore them. The rules as data are in `native/fixtures/policy_cases/`.
+`network_whitelist`, `egress_policy`, `resolved`, `egress_proxy`, `address` and `store_lock` follow commit e41333d41 (the network rules of ADR-0843 at c3bc990c8, and ADR-0857 on top), not the copies under `desktop/` and `harness/` on this branch. Their differential fixtures are generated from that commit: put its `network_whitelist.ts`, `egress_policy.ts`, `kgw_url_fetch.ts`, `local_file_target.ts` and `managed_config.ts` in place under `desktop/`, run `bun native/crates/lucid-policy/diff/gen_addresses.ts` and `bun native/crates/lucid-policy/diff/gen.ts` (which also needs the `exec_policy` sources below; its `exec_policy` section is kept as it is), then restore them. The rules as data are in `native/fixtures/policy_cases/`.
 
 `managed_config` follows commit fe31dcd8554ae877f1af1c09e25d1e9183830ea5 (the policy file rules of ADR-0844); its differential fixtures are generated from that commit in the same way. `exec_policy` and `command_words` follow commit 24028bb3fa9ac756c7721e32b38cf9b67844a9b4 (the command ratings of ADR-0841), with the rules under exec_policy below on top.
 
@@ -75,11 +79,21 @@ What the Rust code does (ADR-R009):
 
 On Windows only: `machine_policy_path`, `query::read`, `is_absolute` for drive paths. CI compares the PowerShell query with `reg.exe` on a real key there (`the_powershell_query_prints_a_key_as_reg_exe_does`).
 
-## network_whitelist and egress_policy
+## network_whitelist, egress_policy, resolved
+
+`egressDecide` with `addresses` is `decide_resolved`, `addressVerdict` is `address_verdict` (an `Err` holds why), `egressDecisionResolved` is `decide_looked_up` over lists handed in and `egress_decision_resolved` over the live ones, `checkedAddress` is `checked_address`. Lookups are a `Resolver` handed in; `system_resolver` is tokio's. `updateWhitelist` is `update_whitelist` for work nobody asked for and `edit_whitelist` for a change the user makes; `recordEgress` answers `io::Result`.
+
+What the Rust code does:
+
+- **`NO_PROXY`** is read by the matcher of the HTTP client the Rust app uses (reqwest, through `hyper-util`), built the way reqwest builds it, so what is judged by name is what the client hands to the proxy (`the_proxy_variables_are_read_as_the_http_client_reads_them`). That client reads the variables differently from Bun's `fetch`: an entry with a port matches no host, and a trailing dot counts.
+- `ProxyEnv::carries` treats `ws` and `wss` as `http` and `https`.
+- **A request LUCID sends itself** gets the checked addresses (`Checked::Pinned`); pinning them in the client (`resolve_to_addrs` with no proxy) belongs to the callers, none of which is wired yet.
+- An IPv6 address reads the same with a dotted or a hex tail (`an_ipv6_address_reads_the_same_with_a_dotted_tail_and_a_hex_one`). Bun's URL parser refuses a dotted tail after four groups and `::`, a spelling no resolver writes, so the 10,000 generated addresses write those in hex.
+- The list lock is the one the TypeScript engine takes (`<file>.lock`, its body and its limits), so both engines keep each other out. Within one process writers also wait for one another before they take it.
 
 With no home folder and no explicit path, the live functions read both stores as unreadable: every host asks and both toggles are off. `engine_data_root` gives no root when neither an explicit home nor a home folder exists.
 
-`managed` is the typed `ManagedEgressPolicy`; `egressDecide` is `decide_egress` and the live `egressDecisionDetailed` is `egress_decision_detailed`. The load and save functions take the path, `writeStoreFile` is private behind `save_whitelist` and `record_egress` (`record_egress_at` for explicit paths), and `extract_host` is `normalize_host`. A store's `unreadable` mark is a `bool`. `managedHostProblem` returns `Option<ManagedHostProblem>`.
+`managed` is the typed `ManagedEgressPolicy`; `egressDecide` without addresses is `decide_egress` and the live `egressDecisionDetailed` is `egress_decision_detailed`. The load and save functions take the path, `writeStoreFile` is private behind `edit_whitelist`, `save_whitelist` and `record_egress` (`record_egress_at` for explicit paths), and `extract_host` is `normalize_host`. A store's `unreadable` mark is a `bool`. `managedHostProblem` returns `Option<ManagedHostProblem>`.
 
 What the Rust code does:
 
@@ -87,6 +101,19 @@ What the Rust code does:
 - `ipv6_groups` puts a group that is not wholly hex in no address range (first test above).
 - The egress file is written from outside the crate only by recording a choice on the store as loaded (the `compile_fail` example on `record_egress_at`).
 - `save_whitelist` over a file that cannot be read writes both toggles off unless the store was loaded from it (`a_store_not_loaded_from_a_file_that_cannot_be_read_is_saved_with_both_toggles_off`).
+
+## egress_proxy
+
+`EgressProxy::start` binds both listeners and serves them as tasks on the caller's tokio runtime; the value is the running proxy, and `stop` or dropping it ends them. `decideEgress` is `judge_target`, `normalizeHost` is `target_host`, `defaultDecide` is `live_decide`, `egressBlockAudit` is `block_audit`, and `egress_proxy::dns` holds the wire format. A decision cannot throw, so there is no `decision-error`.
+
+What the Rust code does:
+
+- **Limits** (`Limits`): 512 connections, then 503 (`one_connection_over_the_limit_is_answered_503`); 256 DNS queries waiting upstream, then REFUSED (`one_query_over_the_limit_is_refused`); 30 s for a request head (`a_client_that_does_not_send_its_head_in_time_is_closed`), 64 KiB of it, 8 KiB of a CONNECT line; 5 s to look a name up and to dial each address; 4 s for the upstream.
+- **A CONNECT head is read whole** before the tunnel opens, and only what follows it goes to the destination.
+- **The DNS relay** takes only an answer from the server it asked, with the id and question it sent (`an_answer_with_another_id_or_question_is_not_taken`), and reads no name longer than 255 bytes.
+- **The upstream** is the first nameserver of `/etc/resolv.conf`; with none an allowed query is refused. There is no public fallback. On Windows there is no such file: the DNS listener matters only where its `resolv.conf` is bound over a child's, which is Linux.
+
+Not ported: the process-wide instance (`ensureEgressProxy`, `runningEgressProxyUrl`, `stopEgressProxy`). The engine that starts sandboxes will own the value; nothing in the Rust app starts it yet. The audit sink of `desktop/egress_audit.ts` is not ported either.
 
 ## env_names
 
@@ -119,7 +146,7 @@ What the Rust code does:
 
 ## Test map
 
-Test's TESTMAP.md and `tests/notes_*.md` hold the per-test mapping (account 13+3 ignored, gate_audit 3, incident_report 10, judgment 12, lockdown 28, network 25, network_cases 5 (the shared case file), network_store 18, sandbox 14, incident_store 16 characterization, command_cases 14 (the shared case files), command_rules 20, env_name_cases 6 (the shared case file), policy_file 25, policy_file_cases 3 (the shared case files), plus `differential.rs` over `tests/fixtures/differential.json`, regenerated by `bun native/crates/lucid-policy/diff/gen.ts`).
+Test's TESTMAP.md and `tests/notes_*.md` hold the per-test mapping (account 13+3 ignored, gate_audit 3, incident_report 10, judgment 12, lockdown 28, network 25, network_cases 5 (the shared case file), network_store 18, sandbox 14, incident_store 16 characterization, command_cases 14 (the shared case files), command_rules 20, env_name_cases 6 (the shared case file), policy_file 25, policy_file_cases 3 (the shared case files), resolved_cases 3 (the shared case file), resolved_rules 21, address 1, address_generated 1 (10,000 addresses and 2,000 lists of them), egress_proxy 32, live_lists 1, plus `differential.rs` over `tests/fixtures/differential.json`, regenerated by `bun native/crates/lucid-policy/diff/gen.ts`).
 
 ## Hardening and review follow-ups
 

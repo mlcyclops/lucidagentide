@@ -13,8 +13,8 @@ use lucid_policy::egress_policy::{
 };
 use lucid_policy::network_whitelist::{
     EntryKind, NetZone, PartialEgressPosture, TrustScope, WhitelistContext, WhitelistEntry,
-    empty_store, load_whitelist, normalize_host, parse_host_entry, remove_entry, save_whitelist,
-    set_posture, upsert_entry, edit_whitelist, update_whitelist,
+    edit_whitelist, empty_store, load_whitelist, normalize_host, parse_host_entry, remove_entry,
+    save_whitelist, set_posture, update_whitelist, upsert_entry,
 };
 
 #[test]
@@ -492,7 +492,13 @@ fn an_always_ask_entry_that_cannot_be_read_marks_the_egress_file_and_is_named() 
 fn a_posture_of_the_wrong_type_makes_the_whitelist_unreadable() {
     let t = Tmp::new("posture");
     let path = t.0.join("netwl.json");
-    for posture in ["null", "false", "[]", r#"{"allowAll":"false"}"#, r#"{"allowWebSearch":0}"#] {
+    for posture in [
+        "null",
+        "false",
+        "[]",
+        r#"{"allowAll":"false"}"#,
+        r#"{"allowWebSearch":0}"#,
+    ] {
         fs::write(&path, format!(r#"{{"entries":[],"posture":{posture}}}"#)).expect("write");
         assert!(load_whitelist(&path).unreadable, "{posture}");
     }
@@ -522,10 +528,16 @@ fn hold(path: &Path, ts: i64) {
 #[test]
 fn a_lock_older_than_five_seconds_or_dated_ahead_is_taken_over() {
     let t = Tmp::new("stale");
-    for (name, ts) in [("old", ms_from_now(-6000)), ("ahead", ms_from_now(3_600_000))] {
+    for (name, ts) in [
+        ("old", ms_from_now(-6000)),
+        ("ahead", ms_from_now(3_600_000)),
+    ] {
         let path = t.0.join(format!("{name}.json"));
         hold(&path, ts);
-        assert!(update_whitelist(&path, |s| upsert_entry(&s, &entry())), "{name}");
+        assert!(
+            update_whitelist(&path, |s| upsert_entry(&s, &entry())),
+            "{name}"
+        );
         assert!(!lock_of(&path).exists(), "{name}: released");
     }
 }

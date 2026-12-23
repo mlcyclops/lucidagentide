@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 //! The egress proxy on loopback. Port of `harness/runs/egress_proxy.test.ts`, `egress_proxy_resolved.test.ts` and
 //! `egress_proxy_answers.test.ts`, with the limits this side adds. The rules and the resolver are handed in; every
-//! socket is on 127.0.0.1 or ::1 with a port the system gives.
+//! socket is on `127.0.0.1` or `::1` with a port the system gives.
 
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -21,13 +21,9 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::time::timeout;
 
-fn decision(allow: bool, question: Option<String>) -> EgressDecision {
+fn decision(verdict: EgressVerdict, question: Option<String>) -> EgressDecision {
     EgressDecision {
-        verdict: if allow {
-            EgressVerdict::Allow
-        } else {
-            EgressVerdict::Prompt
-        },
+        verdict,
         via: EgressVia::Host,
         entry: None,
         question,
@@ -36,13 +32,23 @@ fn decision(allow: bool, question: Option<String>) -> EgressDecision {
     }
 }
 
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "the condition of a test rule"
+)]
+fn when(allow: bool) -> EgressVerdict {
+    if allow {
+        EgressVerdict::Allow
+    } else {
+        EgressVerdict::Prompt
+    }
+}
+
 /// Allows `names` by name; when addresses are given, only when every one is `good`.
 fn rules(names: &'static [&'static str], good: fn(&str) -> bool) -> Decide {
     Arc::new(move |host, addresses| {
-        decision(
-            names.contains(&host) && addresses.iter().all(|a| good(a)),
-            None,
-        )
+        let allow = names.contains(&host) && addresses.iter().all(|a| good(a));
+        decision(when(allow), None)
     })
 }
 
@@ -153,7 +159,11 @@ fn only_an_allow_passes_and_the_reason_says_why_not() {
     let decide = only(&["pypi.org"]);
     let allowed = judge_target("PyPI.org:443", &decide, &[]);
     assert_eq!(
-        (allowed.action, allowed.host.as_str(), allowed.reason.as_str()),
+        (
+            allowed.action,
+            allowed.host.as_str(),
+            allowed.reason.as_str()
+        ),
         (Action::Allow, "pypi.org", "allowed")
     );
     let denied = judge_target("s0m3b64.attacker.cn", &decide, &[]);
@@ -161,17 +171,20 @@ fn only_an_allow_passes_and_the_reason_says_why_not() {
         (denied.action, denied.reason.as_str()),
         (Action::Deny, "prompt-not-auto-allowed")
     );
-    let asks: Decide = Arc::new(|_, _| decision(false, Some("why".into())));
+    let asks: Decide = Arc::new(|_, _| decision(EgressVerdict::Prompt, Some("why".into())));
     assert_eq!(
         judge_target("a.example", &asks, &[]).reason,
         "prompt-not-auto-allowed: why"
     );
     let refuses: Decide = Arc::new(|_, _| {
-        let mut d = decision(false, None);
+        let mut d = decision(EgressVerdict::Prompt, None);
         d.refused = Some("blocked".into());
         d
     });
-    assert_eq!(judge_target("a.example", &refuses, &[]).reason, "refused: blocked");
+    assert_eq!(
+        judge_target("a.example", &refuses, &[]).reason,
+        "refused: blocked"
+    );
     for bad in ["", "   ", "has space", "a/b", "\0"] {
         let d = judge_target(bad, &decide, &[]);
         assert_eq!(
@@ -228,7 +241,11 @@ fn the_live_rules_follow_the_network_target_rules() {
         "metadata.google.internal.",
         "[fd00:ec2::254]:80",
     ] {
-        assert_eq!(judge_target(target, &decide, &[]).action, Action::Deny, "{target}");
+        assert_eq!(
+            judge_target(target, &decide, &[]).action,
+            Action::Deny,
+            "{target}"
+        );
     }
 }
 
@@ -245,7 +262,12 @@ fn a_refusal_becomes_an_audit_record_and_an_allow_does_not() {
     };
     let dns_block = block_audit(&event(Channel::Dns, "attacker.cn", Action::Deny)).expect("audit");
     assert_eq!(
-        (dns_block.kind, dns_block.tool, dns_block.host.as_str(), dns_block.reason.as_str()),
+        (
+            dns_block.kind,
+            dns_block.tool,
+            dns_block.host.as_str(),
+            dns_block.reason.as_str()
+        ),
         (
             "dns_query_blocked",
             "subprocess-dns",
@@ -255,15 +277,29 @@ fn a_refusal_becomes_an_audit_record_and_an_allow_does_not() {
     );
     let connect_block = block_audit(&event(Channel::Connect, "", Action::Deny)).expect("audit");
     assert_eq!(
-        (connect_block.kind, connect_block.tool, connect_block.host.as_str()),
-        ("subprocess_egress_blocked", "subprocess-connect", "(unparsed)")
+        (
+            connect_block.kind,
+            connect_block.tool,
+            connect_block.host.as_str()
+        ),
+        (
+            "subprocess_egress_blocked",
+            "subprocess-connect",
+            "(unparsed)"
+        )
     );
-    assert_eq!(block_audit(&event(Channel::Dns, "pypi.org", Action::Allow)), None);
+    assert_eq!(
+        block_audit(&event(Channel::Dns, "pypi.org", Action::Allow)),
+        None
+    );
 }
 
 #[test]
 fn the_host_of_an_absolute_request_line_is_read_for_the_record() {
-    assert_eq!(host_from_absolute_uri("GET http://evil.example/path HTTP/1.1"), "evil.example");
+    assert_eq!(
+        host_from_absolute_uri("GET http://evil.example/path HTTP/1.1"),
+        "evil.example"
+    );
     assert_eq!(host_from_absolute_uri("GET /relative HTTP/1.1"), "");
     let long = format!("GET http://{}.example/ HTTP/1.1", "a".repeat(2000));
     assert_eq!(host_from_absolute_uri(&long), "");
@@ -285,17 +321,18 @@ async fn the_dialed_address_is_the_checked_one_when_the_resolver_changes_its_ans
             if !addresses.is_empty() {
                 record.lock().expect("lock").push(addresses.to_vec());
             }
-            decision(
-                host == "pinned.example.com" && addresses.iter().all(|a| a == "127.0.0.1"),
-                None,
-            )
+            let allow = host == "pinned.example.com" && addresses.iter().all(|a| a == "127.0.0.1");
+            decision(when(allow), None)
         });
         let (resolve, calls) = resolver(&[&["127.0.0.1"], &["::1"]]);
         let mut o = options(decide);
         o.resolve = resolve;
         let proxy = start(o).await;
         let reply = through(http(&proxy), &request).await;
-        assert!(reply.contains("checked") && !reply.contains("second"), "{reply}");
+        assert!(
+            reply.contains("checked") && !reply.contains("second"),
+            "{reply}"
+        );
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         assert_eq!(*seen.lock().expect("lock"), [["127.0.0.1"]]);
     }
@@ -318,14 +355,17 @@ async fn a_name_with_one_refused_address_is_refused_and_not_dialed() {
     o.resolve = resolver(&[&["127.0.0.1", "169.254.169.254"]]).0;
     let proxy = start(o).await;
     let reply = through(http(&proxy), &connect("pinned.example.com", port)).await;
-    assert!(reply.starts_with("HTTP/1.1 403") && !reply.contains("dialed"), "{reply}");
+    assert!(
+        reply.starts_with("HTTP/1.1 403") && !reply.contains("dialed"),
+        "{reply}"
+    );
 }
 
 #[tokio::test]
 async fn a_refusal_names_the_host_and_the_event_keeps_the_address() {
     let question = "git.corp.example is at 10.1.2.3 on your local network";
     let decide: Decide = Arc::new(move |_, addresses| {
-        decision(addresses.is_empty(), Some(question.to_owned()))
+        decision(when(addresses.is_empty()), Some(question.to_owned()))
     });
     let mut o = options(decide);
     o.resolve = resolver(&[&["10.1.2.3"]]).0;
@@ -371,7 +411,9 @@ async fn a_lookup_that_fails_is_refused() {
 
 #[tokio::test]
 async fn a_plain_request_is_rewritten_to_origin_form_and_the_body_streams_through() {
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.expect("bound");
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .await
+        .expect("bound");
     let port = listener.local_addr().expect("address").port();
     let (seen, got) = tokio::sync::oneshot::channel();
     let body = "x".repeat(200_000);
@@ -381,13 +423,21 @@ async fn a_plain_request_is_rewritten_to_origin_form_and_the_body_streams_throug
         let mut request = Vec::new();
         let mut chunk = [0; 8192];
         while !request.windows(4).any(|w| w == b"\r\n\r\n")
-            || request.len() < request.windows(4).position(|w| w == b"\r\n\r\n").expect("head") + 4 + length
+            || request.len()
+                < request
+                    .windows(4)
+                    .position(|w| w == b"\r\n\r\n")
+                    .expect("head")
+                    + 4
+                    + length
         {
             let n = c.read(&mut chunk).await.expect("read");
             assert!(n > 0, "cut short");
             request.extend_from_slice(&chunk[..n]);
         }
-        c.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\ndata: FIRST\n\n").await.expect("write");
+        c.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\ndata: FIRST\n\n")
+            .await
+            .expect("write");
         // The second part only goes out once the client has the first: a proxy that buffers would end here.
         tokio::time::sleep(Duration::from_millis(100)).await;
         c.write_all(b"data: SECOND\n\n").await.expect("write");
@@ -398,17 +448,26 @@ async fn a_plain_request_is_rewritten_to_origin_form_and_the_body_streams_throug
         "POST http://user:pw@127.0.0.1:{port}/a/../api/chat?stream=1 HTTP/1.1\r\nHost: wrong\r\nProxy-Connection: keep-alive\r\nProxy-Authorization : Basic x\r\nContent-Length: {length}\r\n\r\n{body}"
     );
     let reply = through(http(&proxy), request.as_bytes()).await;
-    assert!(reply.contains("data: FIRST") && reply.contains("data: SECOND"), "{reply}");
+    assert!(
+        reply.contains("data: FIRST") && reply.contains("data: SECOND"),
+        "{reply}"
+    );
     let request = String::from_utf8(got.await.expect("seen")).expect("text");
     let (head, sent) = request.split_once("\r\n\r\n").expect("head");
     assert_eq!(
         head,
-        format!("POST /api/chat?stream=1 HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: {length}\r\nConnection: close")
+        format!(
+            "POST /api/chat?stream=1 HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: {length}\r\nConnection: close"
+        )
     );
     assert_eq!(sent, body);
     let event = last(&proxy);
     assert_eq!(
-        (event.channel, event.decision.action, event.decision.host.as_str()),
+        (
+            event.channel,
+            event.decision.action,
+            event.decision.host.as_str()
+        ),
         (Channel::Connect, Action::Allow, "127.0.0.1")
     );
 }
@@ -423,8 +482,13 @@ async fn anything_but_connect_and_absolute_http_is_refused_and_logged() {
         "CONNECT 127.0.0.1:1 SPDY/3\r\n\r\n",
     ] {
         let reply = through(http(&proxy), request.as_bytes()).await;
-        assert!(reply.starts_with("HTTP/1.1 400 Bad Request"), "{request:?}: {reply}");
-        assert!(reply.contains("only CONNECT tunnels and absolute-form http:// requests are mediated"));
+        assert!(
+            reply.starts_with("HTTP/1.1 400 Bad Request"),
+            "{request:?}: {reply}"
+        );
+        assert!(
+            reply.contains("only CONNECT tunnels and absolute-form http:// requests are mediated")
+        );
         let event = last(&proxy);
         assert_eq!(
             (event.decision.action, event.decision.reason.as_str()),
@@ -432,20 +496,28 @@ async fn anything_but_connect_and_absolute_http_is_refused_and_logged() {
         );
     }
     // A head that never ends.
-    let huge = format!("GET http://127.0.0.1/ HTTP/1.1\r\nX-Pad: {}", "a".repeat(70_000));
+    let huge = format!(
+        "GET http://127.0.0.1/ HTTP/1.1\r\nX-Pad: {}",
+        "a".repeat(70_000)
+    );
     let reply = through(http(&proxy), huge.as_bytes()).await;
     assert!(reply.starts_with("HTTP/1.1 431"), "{reply}");
     let long_line = format!("CONNECT {}:443 HTTP/1.1\r\n\r\n", "a".repeat(9000));
     let reply = through(http(&proxy), long_line.as_bytes()).await;
     assert!(reply.contains("the CONNECT line is too long"), "{reply}");
-    let long_authority = format!("GET http://{}@127.0.0.1/ HTTP/1.1\r\n\r\n", "u".repeat(1100));
+    let long_authority = format!(
+        "GET http://{}@127.0.0.1/ HTTP/1.1\r\n\r\n",
+        "u".repeat(1100)
+    );
     let reply = through(http(&proxy), long_authority.as_bytes()).await;
     assert!(reply.starts_with("HTTP/1.1 431"), "{reply}");
 }
 
 /// A listener that counts every dial it gets.
 async fn counting_listener() -> (u16, Arc<AtomicUsize>) {
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.expect("bound");
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .await
+        .expect("bound");
     let port = listener.local_addr().expect("address").port();
     let dials = Arc::new(AtomicUsize::new(0));
     let count = Arc::clone(&dials);
@@ -466,11 +538,16 @@ async fn a_refused_target_is_never_dialed() {
         format!("GET http://127.0.0.1:{port}/v1/models HTTP/1.1\r\n\r\n").into_bytes(),
     ] {
         let reply = through(http(&proxy), &request).await;
-        assert!(reply.starts_with("HTTP/1.1 403 Forbidden") && reply.contains("127.0.0.1 denied"), "{reply}");
+        assert!(
+            reply.starts_with("HTTP/1.1 403 Forbidden") && reply.contains("127.0.0.1 denied"),
+            "{reply}"
+        );
         assert_eq!(last(&proxy).decision.host, "127.0.0.1");
     }
     // Accepts are in order: after a dial of our own is counted, an earlier one would be too.
-    let _own = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await.expect("dial");
+    let _own = TcpStream::connect((Ipv4Addr::LOCALHOST, port))
+        .await
+        .expect("dial");
     while dials.load(Ordering::SeqCst) == 0 {
         tokio::task::yield_now().await;
     }
@@ -479,11 +556,17 @@ async fn a_refused_target_is_never_dialed() {
 
 #[tokio::test]
 async fn an_allowed_target_that_does_not_answer_gets_502() {
-    let dead = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.expect("bound");
+    let dead = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .await
+        .expect("bound");
     let port = dead.local_addr().expect("address").port();
     drop(dead);
     let proxy = start(options(only(&["127.0.0.1"]))).await;
-    let reply = through(http(&proxy), format!("GET http://127.0.0.1:{port}/ HTTP/1.1\r\n\r\n").as_bytes()).await;
+    let reply = through(
+        http(&proxy),
+        format!("GET http://127.0.0.1:{port}/ HTTP/1.1\r\n\r\n").as_bytes(),
+    )
+    .await;
     assert!(reply.starts_with("HTTP/1.1 502 Bad Gateway"), "{reply}");
 }
 
@@ -496,8 +579,14 @@ async fn bytes_a_client_sends_with_its_connect_reach_the_destination() {
     let mut c = TcpStream::connect(http(&proxy)).await.expect("proxy");
     c.write_all(&request).await.expect("sent");
     let mut got = String::new();
-    timeout(Duration::from_secs(5), c.read_to_string(&mut got)).await.expect("in time").expect("read");
-    assert!(got.contains("200 Connection Established") && got.ends_with("early"), "{got}");
+    timeout(Duration::from_secs(5), c.read_to_string(&mut got))
+        .await
+        .expect("in time")
+        .expect("read");
+    assert!(
+        got.contains("200 Connection Established") && got.ends_with("early"),
+        "{got}"
+    );
 }
 
 // ---- limits ------------------------------------------------------------------------------------
@@ -514,7 +603,11 @@ async fn one_connection_over_the_limit_is_answered_503() {
     let mut third = TcpStream::connect(http(&proxy)).await.expect("proxy");
     let mut reply = Vec::new();
     let _ = timeout(Duration::from_secs(5), third.read_to_end(&mut reply)).await;
-    assert!(reply.starts_with(b"HTTP/1.1 503"), "{}", String::from_utf8_lossy(&reply));
+    assert!(
+        reply.starts_with(b"HTTP/1.1 503"),
+        "{}",
+        String::from_utf8_lossy(&reply)
+    );
     // A place comes free when a connection ends.
     drop(held.pop());
     let answered = timeout(Duration::from_secs(5), async {
@@ -535,13 +628,16 @@ async fn a_client_that_does_not_send_its_head_in_time_is_closed() {
     o.limits.head = Duration::from_millis(300);
     let proxy = start(o).await;
     let mut c = TcpStream::connect(http(&proxy)).await.expect("proxy");
-    c.write_all(b"CONNECT slow.example:443 HTTP/1.1\r\n").await.expect("sent");
+    c.write_all(b"CONNECT slow.example:443 HTTP/1.1\r\n")
+        .await
+        .expect("sent");
     let start = Instant::now();
     let mut reply = Vec::new();
     let read = timeout(Duration::from_secs(5), c.read_to_end(&mut reply)).await;
-    assert!(read.is_ok() && reply.is_empty(), "{reply:?}");
+    assert!(read.is_ok(), "not closed");
+    assert_eq!(reply, Vec::<u8>::new());
     assert!(start.elapsed() >= Duration::from_millis(250));
-    assert!(proxy.events().is_empty());
+    assert_eq!(proxy.events(), Vec::new());
 }
 
 #[tokio::test]
@@ -557,8 +653,16 @@ async fn the_events_kept_are_the_newest_and_a_long_name_is_cut() {
     for host in ["a.example", "b.example"] {
         through(http(&proxy), &connect(host, 1)).await;
     }
-    through(http(&proxy), format!("CONNECT {} HTTP/1.1\r\n\r\n", "x".repeat(2000)).as_bytes()).await;
-    let hosts: Vec<String> = proxy.events().into_iter().map(|e| e.decision.host).collect();
+    through(
+        http(&proxy),
+        format!("CONNECT {} HTTP/1.1\r\n\r\n", "x".repeat(2000)).as_bytes(),
+    )
+    .await;
+    let hosts: Vec<String> = proxy
+        .events()
+        .into_iter()
+        .map(|e| e.decision.host)
+        .collect();
     assert_eq!(hosts, ["b.example".to_owned(), "x".repeat(253)]);
     assert_eq!(seen.load(Ordering::SeqCst), 3);
 }
@@ -577,7 +681,10 @@ async fn after_stop_or_drop_nothing_resolves_or_connects() {
         assert!(conf.contains("\nnameserver 127.0.0.1\n"), "{conf}");
         // A tunnel that is open when the proxy ends is cut.
         let mut tunnel = TcpStream::connect(http_at).await.expect("proxy");
-        tunnel.write_all(&connect("127.0.0.1", port)).await.expect("sent");
+        tunnel
+            .write_all(&connect("127.0.0.1", port))
+            .await
+            .expect("sent");
         let mut first = [0; 64];
         assert!(tunnel.read(&mut first).await.expect("read") > 0);
         if stop {
@@ -591,7 +698,9 @@ async fn after_stop_or_drop_nothing_resolves_or_connects() {
         assert!(!endpoint.resolv_conf.exists());
         // The ports are free again.
         timeout(Duration::from_secs(5), async {
-            while TcpListener::bind(http_at).await.is_err() || UdpSocket::bind(dns_at).await.is_err() {
+            while TcpListener::bind(http_at).await.is_err()
+                || UdpSocket::bind(dns_at).await.is_err()
+            {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
         })
@@ -602,25 +711,33 @@ async fn after_stop_or_drop_nothing_resolves_or_connects() {
 
 #[tokio::test]
 async fn a_dns_port_that_is_taken_falls_back_and_a_taken_http_port_releases_everything() {
-    let taken_udp = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.expect("bound");
+    let taken_udp = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
+        .await
+        .expect("bound");
     let dns_port = taken_udp.local_addr().expect("address").port();
     let bind = Bind {
         dns_port,
         ..Bind::default()
     };
-    let proxy = EgressProxy::start(options(only(&[])), bind).await.expect("started");
+    let proxy = EgressProxy::start(options(only(&[])), bind)
+        .await
+        .expect("started");
     assert_ne!(proxy.endpoint().dns_port, dns_port);
     proxy.stop().await;
     drop(taken_udp);
 
-    let holder = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.expect("bound");
+    let holder = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .await
+        .expect("bound");
     let bind = Bind {
         dns_port,
         http_port: holder.local_addr().expect("address").port(),
         ..Bind::default()
     };
     assert!(EgressProxy::start(options(only(&[])), bind).await.is_err());
-    UdpSocket::bind((Ipv4Addr::LOCALHOST, dns_port)).await.expect("released");
+    UdpSocket::bind((Ipv4Addr::LOCALHOST, dns_port))
+        .await
+        .expect("released");
 }
 
 // ---- DNS ---------------------------------------------------------------------------------------
@@ -672,7 +789,9 @@ fn answer_to(q: &[u8], records: &[Vec<u8>]) -> Vec<u8> {
 async fn upstream(
     reply: impl Fn(&[u8]) -> Vec<Vec<u8>> + Send + 'static,
 ) -> (SocketAddr, Arc<AtomicUsize>) {
-    let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.expect("bound");
+    let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
+        .await
+        .expect("bound");
     let at = socket.local_addr().expect("address");
     let asked = Arc::new(AtomicUsize::new(0));
     let count = Arc::clone(&asked);
@@ -693,7 +812,9 @@ fn answering(records: Vec<Vec<u8>>) -> impl Fn(&[u8]) -> Vec<Vec<u8>> + Send + '
 }
 
 async fn ask(to: SocketAddr, q: &[u8]) -> Vec<u8> {
-    let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.expect("bound");
+    let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
+        .await
+        .expect("bound");
     socket.send_to(q, to).await.expect("sent");
     let mut buf = vec![0; 65535];
     let n = timeout(Duration::from_secs(8), socket.recv(&mut buf))
@@ -728,16 +849,31 @@ async fn a_refused_query_gets_refused_and_the_upstream_is_never_asked() {
     let proxy = dns_proxy(only(&[]), at).await;
     let q = query("secret.attacker.cn", 1, 0);
     let reply = ask(dns_at(&proxy), &q).await;
-    assert_eq!((rcode(&reply), answers(&reply), &reply[..2]), (5, 0, &q[..2]));
+    assert_eq!(
+        (rcode(&reply), answers(&reply), &reply[..2]),
+        (5, 0, &q[..2])
+    );
     assert!(reply[2] & 0x80 != 0);
     assert_eq!(asked.load(Ordering::SeqCst), 0);
     let event = last(&proxy);
-    assert_eq!((event.channel, event.decision.action), (Channel::Dns, Action::Deny));
-    // A label with a dot in it, and a packet that is not a query.
-    for packet in [query("a", 1, 0).iter().enumerate().map(|(i, &b)| if i == 13 { b'.' } else { b }).collect::<Vec<u8>>(), vec![1, 2, 3]] {
-        let reply = ask(dns_at(&proxy), &packet).await;
-        assert_eq!(last(&proxy).decision.reason, "unparseable-host", "{reply:?}");
-    }
+    assert_eq!(
+        (event.channel, event.decision.action),
+        (Channel::Dns, Action::Deny)
+    );
+    // A packet that is not a query.
+    let reply = ask(dns_at(&proxy), &[1, 2, 3]).await;
+    assert_eq!(
+        last(&proxy).decision.reason,
+        "unparseable-host",
+        "{reply:?}"
+    );
+    assert_eq!(asked.load(Ordering::SeqCst), 0);
+    // One label with a dot in it does not read as the two labels of an allowed name.
+    let proxy = dns_proxy(only(&["example.com"]), at).await;
+    let mut dotted = query("example-com", 1, 0);
+    dotted[20] = b'.';
+    assert_eq!(rcode(&ask(dns_at(&proxy), &dotted).await), 5);
+    assert_eq!(last(&proxy).decision.reason, "unparseable-host");
     assert_eq!(asked.load(Ordering::SeqCst), 0);
 }
 
@@ -767,7 +903,11 @@ async fn a_dns_answer_leaves_out_the_addresses_that_would_be_refused() {
     let proxy = dns_proxy(rules(&["example.com"], |a| !a.starts_with("169.254.")), at).await;
     let reply = ask(dns_at(&proxy), &query("example.com", 1, 0)).await;
     assert_eq!(
-        (answers(&reply), holds(&reply, &PUBLIC), holds(&reply, &META)),
+        (
+            answers(&reply),
+            holds(&reply, &PUBLIC),
+            holds(&reply, &META)
+        ),
         (1, true, false)
     );
 }
@@ -780,7 +920,11 @@ async fn svcb_https_and_every_type_questions_are_answered_empty_without_asking()
         for kind in [64, 65, 255] {
             let q = query("example.com", kind, 0);
             let reply = ask(dns_at(&proxy), &q).await;
-            assert_eq!((rcode(&reply), answers(&reply), reply.len()), (0, 0, q.len()), "{kind}");
+            assert_eq!(
+                (rcode(&reply), answers(&reply), reply.len()),
+                (0, 0, q.len()),
+                "{kind}"
+            );
         }
     }
     assert_eq!(asked.load(Ordering::SeqCst), 0);
@@ -847,7 +991,12 @@ async fn an_answer_with_another_id_or_question_is_not_taken() {
         other_name[13] = b'x';
         let mut a_query = answer_to(q, &[rr(1, &[8, 8, 8, 8])]);
         a_query[2] &= 0x7f;
-        vec![other_id, other_name, a_query, answer_to(q, &[rr(1, &PUBLIC)])]
+        vec![
+            other_id,
+            other_name,
+            a_query,
+            answer_to(q, &[rr(1, &PUBLIC)]),
+        ]
     })
     .await;
     let proxy = dns_proxy(only(&["example.com"]), at).await;
@@ -857,7 +1006,9 @@ async fn an_answer_with_another_id_or_question_is_not_taken() {
 
 #[tokio::test]
 async fn an_upstream_that_is_silent_missing_or_unreadable_means_refused() {
-    let silent = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.expect("bound");
+    let silent = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
+        .await
+        .expect("bound");
     let mut o = options(only(&["example.com"]));
     o.upstream = Some(silent.local_addr().expect("address"));
     o.limits.upstream = Duration::from_millis(300);
@@ -865,7 +1016,10 @@ async fn an_upstream_that_is_silent_missing_or_unreadable_means_refused() {
     let reply = ask(dns_at(&proxy), &query("example.com", 1, 0)).await;
     assert_eq!(rcode(&reply), 5);
     let proxy = start(options(only(&["example.com"]))).await;
-    assert_eq!(rcode(&ask(dns_at(&proxy), &query("example.com", 1, 0)).await), 5);
+    assert_eq!(
+        rcode(&ask(dns_at(&proxy), &query("example.com", 1, 0)).await),
+        5
+    );
     // An answer whose records are cut short.
     let (at, _) = upstream(|q| {
         let mut a = answer_to(q, &[rr(1, &PUBLIC)]);
@@ -874,12 +1028,17 @@ async fn an_upstream_that_is_silent_missing_or_unreadable_means_refused() {
     })
     .await;
     let proxy = dns_proxy(only(&["example.com"]), at).await;
-    assert_eq!(rcode(&ask(dns_at(&proxy), &query("example.com", 1, 0)).await), 5);
+    assert_eq!(
+        rcode(&ask(dns_at(&proxy), &query("example.com", 1, 0)).await),
+        5
+    );
 }
 
 #[tokio::test]
 async fn one_query_over_the_limit_is_refused() {
-    let silent = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.expect("bound");
+    let silent = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
+        .await
+        .expect("bound");
     let mut o = options(only(&["example.com"]));
     o.upstream = Some(silent.local_addr().expect("address"));
     o.limits = Limits {
@@ -888,7 +1047,9 @@ async fn one_query_over_the_limit_is_refused() {
         ..o.limits
     };
     let proxy = start(o).await;
-    let first = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.expect("bound");
+    let first = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
+        .await
+        .expect("bound");
     let q = query("example.com", 1, 0);
     first.send_to(&q, dns_at(&proxy)).await.expect("sent");
     let mut seen = [0; 512];
@@ -904,7 +1065,10 @@ fn damaged_messages_are_read_without_a_panic() {
     let q = query("example.com", 1, 1232);
     let records = vec![
         rr(5, b"\x01a\xc0\x0c"),
-        rr(6, b"\xc0\x0c\xc0\x0c\0\0\0\x01\0\0\0\x02\0\0\0\x03\0\0\0\x04\0\0\0\x05"),
+        rr(
+            6,
+            b"\xc0\x0c\xc0\x0c\0\0\0\x01\0\0\0\x02\0\0\0\x03\0\0\0\x04\0\0\0\x05",
+        ),
         rr(15, b"\0\x0a\xc0\x0c"),
         rr(1, &PUBLIC),
         rr(28, &[0x20; 16]),
@@ -933,6 +1097,39 @@ fn damaged_messages_are_read_without_a_panic() {
             }
         }
     }
+    // A name that grows past 255 bytes through pointers.
+    let mut long = answer_to(&q, &[]);
+    long[7] = 2;
+    let first = u8::try_from(long.len() + 12).expect("small");
+    let mut data = vec![];
+    for _ in 0..3 {
+        data.push(60);
+        data.extend([b'a'; 60]);
+    }
+    data.extend([0xc0, 12]);
+    long.extend([
+        0xc0,
+        12,
+        0,
+        16,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        u8::try_from(data.len()).expect("small"),
+    ]);
+    long.extend(&data);
+    let mut owner = vec![60];
+    owner.extend([b'b'; 60]);
+    owner.extend([60]);
+    owner.extend([b'c'; 60]);
+    owner.extend([0xc0, first]);
+    long.extend(&owner);
+    long.extend([0, 1, 0, 1, 0, 0, 0, 0, 0, 4, 1, 2, 3, 4]);
+    assert_eq!(dns::filter_answer(&long, &mut |_| true, 4096), None);
     // A name that points at itself.
     let mut looped = answer_to(&q, &[]);
     looped[7] = 1;

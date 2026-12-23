@@ -159,7 +159,10 @@ pub fn answers_query(answer: &[u8], sent: &[u8]) -> bool {
     let same_name = read_name(answer, HEADER).is_some_and(|(got, got_end)| {
         got_end == end
             && got.len() == labels.len()
-            && got.iter().zip(&labels).all(|(a, b)| a.eq_ignore_ascii_case(b))
+            && got
+                .iter()
+                .zip(&labels)
+                .all(|(a, b)| a.eq_ignore_ascii_case(b))
     });
     answer.len() >= end + 4
         && answer.get(..2) == sent.get(..2)
@@ -242,8 +245,12 @@ pub fn filter_answer(
                 left_out = true;
                 continue;
             }
-            (1, 4) => Some(IpAddr::from(Ipv4Addr::from(<[u8; 4]>::try_from(bytes).ok()?))),
-            (28, 16) => Some(IpAddr::from(Ipv6Addr::from(<[u8; 16]>::try_from(bytes).ok()?))),
+            (1, 4) => Some(IpAddr::from(Ipv4Addr::from(
+                <[u8; 4]>::try_from(bytes).ok()?,
+            ))),
+            (28, 16) => Some(IpAddr::from(Ipv6Addr::from(
+                <[u8; 16]>::try_from(bytes).ok()?,
+            ))),
             (1 | 28, _) => return None,
             _ => None,
         };
@@ -255,7 +262,10 @@ pub fn filter_answer(
         }
         record.clear();
         if owner.len() == question.len()
-            && owner.iter().zip(&question).all(|(a, b)| a.eq_ignore_ascii_case(b))
+            && owner
+                .iter()
+                .zip(&question)
+                .all(|(a, b)| a.eq_ignore_ascii_case(b))
         {
             record.extend([0xc0, 12]);
         } else {
@@ -285,14 +295,14 @@ pub fn filter_answer(
         }
     }
     // Nothing left out: the resolver's own bytes up to the end of the answers (its pointers only point back).
-    if !left_out {
-        out.clear();
-        out.extend_from_slice(answer.get(..at)?);
-    } else {
+    if left_out {
         if cut {
             out[2] |= 0x02; // TC
         }
         out[6..8].copy_from_slice(&kept.to_be_bytes());
+    } else {
+        out.clear();
+        out.extend_from_slice(answer.get(..at)?);
     }
     out[8..HEADER].fill(0);
     Some(out)

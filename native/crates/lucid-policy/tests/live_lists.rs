@@ -19,16 +19,30 @@ fn choices_and_list_problems_go_through_the_files_under_home() {
     fs::create_dir_all(&omp).expect("home");
     // SAFETY: the only test in this binary, so no other thread reads the environment.
     unsafe { std::env::set_var("HOME", &home) };
-    for name in ["http_proxy", "https_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"] {
+    for name in [
+        "http_proxy",
+        "https_proxy",
+        "all_proxy",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+    ] {
         // SAFETY: as above, single-threaded test binary.
         unsafe { std::env::remove_var(name) };
     }
 
-    record_egress("https://localhost/", EgressChoice::AllowSite, Some(RememberKind::Loopback))
-        .expect("saved");
+    record_egress(
+        "https://localhost/",
+        EgressChoice::AllowSite,
+        Some(RememberKind::Loopback),
+    )
+    .expect("saved");
     let whitelist = default_whitelist_path().expect("path");
     assert!(whitelist.starts_with(&home));
-    assert_eq!(load_whitelist(&whitelist).entries[0].loopback_address, Some(true));
+    assert_eq!(
+        load_whitelist(&whitelist).entries[0].loopback_address,
+        Some(true)
+    );
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
