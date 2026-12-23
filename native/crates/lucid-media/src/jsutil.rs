@@ -48,6 +48,40 @@ pub(crate) fn tail_utf16(s: &str, max: usize) -> &str {
     s
 }
 
+/// Untrusted film or model text as data: C0 and C1 controls, bidi overrides, zero-width and BOM characters
+/// dropped, runs of spaces collapsed, at most `max` UTF-16 units. TS `untrustedText`.
+pub(crate) fn untrusted_text(text: &str, max: usize) -> String {
+    let mut out = String::new();
+    let mut units = 0;
+    let mut space = false;
+    for c in text.chars() {
+        if matches!(c, '\0'..='\u{1f}' | '\u{7f}'..='\u{9f}' | '\u{200b}'..='\u{200f}'
+            | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')
+        {
+            if matches!(c, '\t' | '\n' | '\r') {
+                space = !out.is_empty();
+            }
+            continue;
+        }
+        if c == ' ' {
+            space = !out.is_empty();
+            continue;
+        }
+        if space {
+            out.push(' ');
+            units += 1;
+            space = false;
+        }
+        out.push(c);
+        units += c.len_utf16();
+        if units >= max {
+            break;
+        }
+    }
+    out.truncate(prefix_utf16(&out, max).len());
+    out
+}
+
 /// JS `Math.round`: ties go towards positive infinity.
 pub(crate) fn js_round(x: f64) -> f64 {
     (x + 0.5).floor()

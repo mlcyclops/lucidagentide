@@ -19,6 +19,8 @@ mod creator_library;
 mod creator_mixer;
 #[path = "differential/creator_monitor.rs"]
 mod creator_monitor;
+#[path = "differential/creator_openfilm.rs"]
+mod creator_openfilm;
 #[path = "differential/creator_preamble.rs"]
 mod creator_preamble;
 #[path = "differential/figma_client.rs"]
@@ -139,4 +141,8 @@ fn differential_creator_image() {
 #[test]
 fn differential_creator_hyperframes() {
     creator_hyperframes::run(&load());
+}
+#[test]
+fn differential_creator_openfilm() {
+    creator_openfilm::run(&load());
 }

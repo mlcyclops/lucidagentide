@@ -11,7 +11,7 @@ use std::io;
 
 use lucid_media::creator_blender::SpawnResult;
 use lucid_media::creator_hyperframes::{
-    HyperframesDeclared, HyperframesDeps, HyperframesPlan, HyperframesPlanInput,
+    DirEntry, HyperframesDeclared, HyperframesDeps, HyperframesPlan, HyperframesPlanInput,
     HyperframesRunOptions, HyperframesRunResult, HyperframesSpawn, HyperframesSpawnOptions,
     HyperframesStage, RenderFiles, find_external_refs, hyperframes_env, hyperframes_version_argv,
     plan_hyperframes_render, preflight_hyperframes, run_hyperframes_render,
@@ -255,6 +255,12 @@ impl RenderFiles for Files {
             .cloned()
             .ok_or_else(|| io::ErrorKind::NotFound.into())
     }
+    fn file_size(&mut self, _path: &str) -> io::Result<u64> {
+        Ok(1)
+    }
+    fn list_dir(&mut self, _dir: &str) -> io::Result<Vec<DirEntry>> {
+        Ok(Vec::new())
+    }
 }
 
 fn files(list: &[(String, &str)]) -> Files {
@@ -313,6 +319,12 @@ impl RenderFiles for RunFiles<'_> {
     }
     fn read_bytes(&mut self, _path: &str, _max_bytes: u64) -> io::Result<Vec<u8>> {
         Ok(vec![0, 0, 0, 24, 102, 116, 121, 112])
+    }
+    fn file_size(&mut self, _path: &str) -> io::Result<u64> {
+        Ok(1)
+    }
+    fn list_dir(&mut self, _dir: &str) -> io::Result<Vec<DirEntry>> {
+        Ok(Vec::new())
     }
 }
 

@@ -807,9 +807,23 @@ Names are the TS names in snake case. `checkHyperframesLauncher`, the argv and p
 Differences:
 - Stricter than the original: a shell launcher name is matched with trailing dots and spaces removed (Windows ignores them); `RenderFiles` reads take a size limit (16 MiB for a page, the artifact limit for a video).
 - A URL or an error tail cut inside a surrogate pair drops the dangling half.
+- Stricter than the original: under lockdown, when `index.html` itself is clean, the whole project is scanned with the OpenFilm walk, and an external URL or an item that cannot be scanned refuses the run.
 - `format` and `quality` are text, checked by the planner as in TS.
 
 Tests: `tests/ts_creator_hyperframes.rs` (12 of 12 TS tests); differential: plan, version argv, external refs, env and preflight.
+
+## creator_openfilm
+
+TS: `desktop/creator_openfilm.ts`, blob `0be31c83ff0fe4e30df69eeb04be31cf9e44bcad`. Rust: `src/creator_openfilm.rs`.
+
+Names are the TS names in snake case. `OpenfilmDeclared` is `HyperframesDeclared`, the format enum is `HyperframesFormat` and the spawn trait is `HyperframesSpawn` (TS `OpenfilmSpawn = HyperframesSpawn`). The file calls are `RenderFiles` plus `OpenfilmFiles` (`ensure_dir`, and `create_marker` for the TS `writeText(marker, "")`). `OPENFILM_SCAN_LIMITS` is three constants. `preflight_openfilm` takes the project folder, the only plan field it reads.
+
+Differences:
+- Stricter than the original: under lockdown every quoted URL anywhere in a page counts (event handlers, unclosed or oddly closed scripts). A launcher name is read with trailing dots and spaces removed. The marker is created without following links. Reads take a size limit.
+- Text cut at a UTF-16 limit drops half a surrogate pair.
+- Unlocked behaviour and notes are as in TS.
+
+Tests: `tests/ts_creator_openfilm.rs` (23 of 23 TS tests and 1 `char_`); differential: both plans, version argv, look parsing, external refs and URL literals, sheet paths, env.
 
 ## Implementation notes
 

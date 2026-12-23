@@ -23,6 +23,7 @@ use crate::creator_image::{
     ArtifactIo, ArtifactKind, CreatorArtifact, MAX_MEDIA_BYTES, StoreArtifactInput, store_artifact,
 };
 use crate::creator_jobs::{JobIo, JobOutcome, finish_job, record_job_artifact};
+use crate::creator_openfilm::scan_project;
 use crate::jsutil::{js_trim, slice_utf16, tail_utf16};
 
 /// Subcommands that reach a cloud service. Never run, wherever they appear.
@@ -31,7 +32,7 @@ pub const HYPERFRAMES_REFUSED_WORDS: [&str; 8] = [
 ];
 
 /// Env keys the child may inherit: what Chrome, `FFmpeg` and node need to start, nothing that holds a secret.
-const ENV_ALLOW: [&str; 31] = [
+const ENV_ALLOW: &[&str] = &[
     "PATH",
     "Path",
     "PATHEXT",
@@ -132,7 +133,7 @@ pub(crate) fn allowed_env(base: &[(OsString, OsString)], allow: &[&'static str])
 
 /// The allowlist above, then the two opt-outs, which nothing can override.
 pub fn hyperframes_env(base: &[(OsString, OsString)]) -> ChildEnv {
-    let mut env = allowed_env(base, &ENV_ALLOW);
+    let mut env = allowed_env(base, ENV_ALLOW);
     env.insert("HYPERFRAMES_NO_TELEMETRY", "1".into());
     env.insert("DO_NOT_TRACK", "1".into());
     env
@@ -434,6 +435,27 @@ pub trait HyperframesSpawn {
     ) -> Result<SpawnResult, String>;
 }
 
+/// One name in a folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DirEntry {
+    /// The name, not the path.
+    pub name: String,
+    /// What it is, without following a link.
+    pub kind: DirEntryKind,
+}
+
+/// What a folder entry is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum DirEntryKind {
+    /// A plain file.
+    File,
+    /// A plain folder.
+    Dir,
+    /// A link, junction, device or anything else.
+    Other,
+}
+
 /// The project and output files a render reads. A read of more than `max_bytes` is an error, and so is
 /// anything that is not a regular file (check the opened handle, not the path).
 pub trait RenderFiles {
@@ -451,6 +473,18 @@ pub trait RenderFiles {
     ///
     /// Missing, unreadable or too big.
     fn read_bytes(&mut self, path: &str, max_bytes: u64) -> io::Result<Vec<u8>>;
+    /// A file's size.
+    ///
+    /// # Errors
+    ///
+    /// Missing or unreadable.
+    fn file_size(&mut self, path: &str) -> io::Result<u64>;
+    /// A folder's entries. An error, not a partial list, when the folder is too big to list.
+    ///
+    /// # Errors
+    ///
+    /// Missing, unreadable or too big.
+    fn list_dir(&mut self, dir: &str) -> io::Result<Vec<DirEntry>>;
 }
 
 /// The seams a render needs.
@@ -551,6 +585,16 @@ pub fn preflight_hyperframes(
     };
     let refs = find_external_refs(&html);
     if refs.is_empty() {
+        // Stricter than the original: under lockdown the rest of the project is scanned as OpenFilm's is,
+        // because Chrome also loads what index.html pulls in.
+        if locked {
+            scan_project(files, &normal(dir))
+                .refuse_locked("the project", "Headless Chrome", "render")
+                .map_err(|error| HyperframesRefusal {
+                    stage: HyperframesStage::ExternalRefs,
+                    error,
+                })?;
+        }
         return Ok(String::new());
     }
     let shown = first_refs(&refs);

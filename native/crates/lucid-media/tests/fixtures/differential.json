@@ -40830,6 +40830,2717 @@
    }
   ]
  },
+ "creator_openfilm": {
+  "look": [
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film"
+    },
+    "output": {
+     "ok": true,
+     "plan": {
+      "kind": "look",
+      "argv": [
+       "/usr/bin/node",
+       "/of/openfilm.mjs",
+       "look"
+      ],
+      "projectDir": "/p/film"
+     }
+    }
+   },
+   {
+    "input": {
+     "exe": "",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film"
+    },
+    "output": {
+     "ok": false,
+     "error": "No OpenFilm executable is declared. Add it in Creator Studio first."
+    }
+   },
+   {
+    "input": {
+     "exe": "x\u0001",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film"
+    },
+    "output": {
+     "ok": false,
+     "error": "The OpenFilm executable path carries control characters."
+    }
+   },
+   {
+    "input": {
+     "exe": "o.cmd",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film"
+    },
+    "output": {
+     "ok": false,
+     "error": "o.cmd is a shell launcher. Declare node plus node_modules/openfilm/bin/openfilm.mjs as the first arg, so no shell interprets the argv."
+    }
+   },
+   {
+    "input": {
+     "exe": "/u/npx",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film"
+    },
+    "output": {
+     "ok": false,
+     "error": "/u/npx is a package runner that fetches code at run time. Install openfilm once, then declare node plus node_modules/openfilm/bin/openfilm.mjs."
+    }
+   },
+   {
+    "input": {
+     "exe": "C:\\n\\NPM.exe",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film"
+    },
+    "output": {
+     "ok": false,
+     "error": "C:\\n\\NPM.exe is a package runner that fetches code at run time. Install openfilm once, then declare node plus node_modules/openfilm/bin/openfilm.mjs."
+    }
+   },
+   {
+    "input": {
+     "exe": "npx.js.exe",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film"
+    },
+    "output": {
+     "ok": true,
+     "plan": {
+      "kind": "look",
+      "argv": [
+       "npx.js.exe",
+       "/of/openfilm.mjs",
+       "look"
+      ],
+      "projectDir": "/p/film"
+     }
+    }
+   },
+   {
+    "input": {
+     "exe": "/u/dlx.bin",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film"
+    },
+    "output": {
+     "ok": false,
+     "error": "/u/dlx.bin is a package runner that fetches code at run time. Install openfilm once, then declare node plus node_modules/openfilm/bin/openfilm.mjs."
+    }
+   },
+   {
+    "input": {
+     "exe": ".npx",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film"
+    },
+    "output": {
+     "ok": true,
+     "plan": {
+      "kind": "look",
+      "argv": [
+       ".npx",
+       "/of/openfilm.mjs",
+       "look"
+      ],
+      "projectDir": "/p/film"
+     }
+    }
+   },
+   {
+    "input": {
+     "exe": "/u/.hidden",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film"
+    },
+    "output": {
+     "ok": true,
+     "plan": {
+      "kind": "look",
+      "argv": [
+       "/u/.hidden",
+       "/of/openfilm.mjs",
+       "look"
+      ],
+      "projectDir": "/p/film"
+     }
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "Doctor"
+     ],
+     "projectDir": "/p/film"
+    },
+    "output": {
+     "ok": false,
+     "error": "The declared args name the \"Doctor\" subcommand, which LUCID never runs: only look and render do."
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      " skills "
+     ],
+     "projectDir": "/p/film"
+    },
+    "output": {
+     "ok": false,
+     "error": "The declared args name the \"skills\" subcommand, which LUCID never runs: only look and render do."
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "getter"
+     ],
+     "projectDir": "/p/film"
+    },
+    "output": {
+     "ok": true,
+     "plan": {
+      "kind": "look",
+      "argv": [
+       "/usr/bin/node",
+       "getter",
+       "look"
+      ],
+      "projectDir": "/p/film"
+     }
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "a"
+     ],
+     "projectDir": "/p/film"
+    },
+    "output": {
+     "ok": false,
+     "error": "A declared OpenFilm arg carries control characters."
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film",
+     "at": 0
+    },
+    "output": {
+     "ok": true,
+     "plan": {
+      "kind": "look",
+      "argv": [
+       "/usr/bin/node",
+       "/of/openfilm.mjs",
+       "look",
+       "0"
+      ],
+      "projectDir": "/p/film"
+     }
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film",
+     "at": 0
+    },
+    "output": {
+     "ok": true,
+     "plan": {
+      "kind": "look",
+      "argv": [
+       "/usr/bin/node",
+       "/of/openfilm.mjs",
+       "look",
+       "0"
+      ],
+      "projectDir": "/p/film"
+     }
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film",
+     "at": 1.0005
+    },
+    "output": {
+     "ok": true,
+     "plan": {
+      "kind": "look",
+      "argv": [
+       "/usr/bin/node",
+       "/of/openfilm.mjs",
+       "look",
+       "1"
+      ],
+      "projectDir": "/p/film"
+     }
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film",
+     "at": 2.0004999
+    },
+    "output": {
+     "ok": true,
+     "plan": {
+      "kind": "look",
+      "argv": [
+       "/usr/bin/node",
+       "/of/openfilm.mjs",
+       "look",
+       "2"
+      ],
+      "projectDir": "/p/film"
+     }
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film",
+     "at": 1000000
+    },
+    "output": {
+     "ok": true,
+     "plan": {
+      "kind": "look",
+      "argv": [
+       "/usr/bin/node",
+       "/of/openfilm.mjs",
+       "look",
+       "1000000"
+      ],
+      "projectDir": "/p/film"
+     }
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film",
+     "at": 1000000.5
+    },
+    "output": {
+     "ok": false,
+     "error": "at must be a finite number of seconds from 0 to 1000000."
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film",
+     "at": 1e-9
+    },
+    "output": {
+     "ok": true,
+     "plan": {
+      "kind": "look",
+      "argv": [
+       "/usr/bin/node",
+       "/of/openfilm.mjs",
+       "look",
+       "0"
+      ],
+      "projectDir": "/p/film"
+     }
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film",
+     "at": -0.0001
+    },
+    "output": {
+     "ok": false,
+     "error": "at must be a finite number of seconds from 0 to 1000000."
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film",
+     "at": 0.1
+    },
+    "output": {
+     "ok": true,
+     "plan": {
+      "kind": "look",
+      "argv": [
+       "/usr/bin/node",
+       "/of/openfilm.mjs",
+       "look",
+       "0.1"
+      ],
+      "projectDir": "/p/film"
+     }
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film",
+     "range": [
+      0,
+      1
+     ]
+    },
+    "output": {
+     "ok": true,
+     "plan": {
+      "kind": "look",
+      "argv": [
+       "/usr/bin/node",
+       "/of/openfilm.mjs",
+       "look",
+       "0-1"
+      ],
+      "projectDir": "/p/film"
+     }
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film",
+     "range": [
+      1.0001,
+      1.0004
+     ]
+    },
+    "output": {
+     "ok": false,
+     "error": "range must end after it starts."
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film",
+     "range": [
+      1,
+      1.001
+     ]
+    },
+    "output": {
+     "ok": true,
+     "plan": {
+      "kind": "look",
+      "argv": [
+       "/usr/bin/node",
+       "/of/openfilm.mjs",
+       "look",
+       "1-1.001"
+      ],
+      "projectDir": "/p/film"
+     }
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film",
+     "range": [
+      -1,
+      2
+     ]
+    },
+    "output": {
+     "ok": false,
+     "error": "range must be two finite numbers of seconds from 0 to 1000000."
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film",
+     "range": [
+      0,
+      2000000
+     ]
+    },
+    "output": {
+     "ok": false,
+     "error": "range must be two finite numbers of seconds from 0 to 1000000."
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film",
+     "at": 1,
+     "range": [
+      0,
+      1
+     ]
+    },
+    "output": {
+     "ok": false,
+     "error": "Look at one time or one range, not both."
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film",
+     "count": 1
+    },
+    "output": {
+     "ok": true,
+     "plan": {
+      "kind": "look",
+      "argv": [
+       "/usr/bin/node",
+       "/of/openfilm.mjs",
+       "look",
+       "--count",
+       "1"
+      ],
+      "projectDir": "/p/film"
+     }
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film",
+     "count": 200
+    },
+    "output": {
+     "ok": true,
+     "plan": {
+      "kind": "look",
+      "argv": [
+       "/usr/bin/node",
+       "/of/openfilm.mjs",
+       "look",
+       "--count",
+       "200"
+      ],
+      "projectDir": "/p/film"
+     }
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film",
+     "count": 0
+    },
+    "output": {
+     "ok": false,
+     "error": "count must be a whole number from 1 to 200."
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film",
+     "count": 1.5
+    },
+    "output": {
+     "ok": false,
+     "error": "count must be a whole number from 1 to 200."
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film",
+     "count": -1
+    },
+    "output": {
+     "ok": false,
+     "error": "count must be a whole number from 1 to 200."
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film",
+     "at": 3,
+     "count": 5
+    },
+    "output": {
+     "ok": true,
+     "plan": {
+      "kind": "look",
+      "argv": [
+       "/usr/bin/node",
+       "/of/openfilm.mjs",
+       "look",
+       "3",
+       "--count",
+       "5"
+      ],
+      "projectDir": "/p/film"
+     }
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": ""
+    },
+    "output": {
+     "ok": false,
+     "error": "Name the OpenFilm project folder (the one holding film.html)."
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "rel"
+    },
+    "output": {
+     "ok": false,
+     "error": "The project folder must be an absolute path."
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/.."
+    },
+    "output": {
+     "ok": false,
+     "error": "The project folder must not climb with `..`."
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p",
+     "roots": [
+      "/q"
+     ]
+    },
+    "output": {
+     "ok": false,
+     "error": "That project folder is outside the workspace roots your organization allows."
+    }
+   }
+  ],
+  "render": [
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": true,
+     "plan": {
+      "kind": "render",
+      "argv": [
+       "/usr/bin/node",
+       "/of/openfilm.mjs",
+       "render",
+       "--out",
+       "/o/r.mp4",
+       "--fps",
+       "30",
+       "--workers",
+       "1"
+      ],
+      "projectDir": "/p/film",
+      "outPath": "/o/r.mp4",
+      "format": "mp4",
+      "mime": "video/mp4"
+     }
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film",
+     "outPath": "/o/R.WEBM",
+     "format": "webm"
+    },
+    "output": {
+     "ok": true,
+     "plan": {
+      "kind": "render",
+      "argv": [
+       "/usr/bin/node",
+       "/of/openfilm.mjs",
+       "render",
+       "--out",
+       "/o/R.WEBM",
+       "--fps",
+       "30",
+       "--workers",
+       "1",
+       "--alpha"
+      ],
+      "projectDir": "/p/film",
+      "outPath": "/o/R.WEBM",
+      "format": "webm",
+      "mime": "video/webm"
+     }
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film",
+     "outPath": "/o/r.mov",
+     "format": "mov",
+     "fourK": true
+    },
+    "output": {
+     "ok": true,
+     "plan": {
+      "kind": "render",
+      "argv": [
+       "/usr/bin/node",
+       "/of/openfilm.mjs",
+       "render",
+       "--out",
+       "/o/r.mov",
+       "--fps",
+       "30",
+       "--workers",
+       "1",
+       "--alpha",
+       "--4k"
+      ],
+      "projectDir": "/p/film",
+      "outPath": "/o/r.mov",
+      "format": "mov",
+      "mime": "video/quicktime"
+     }
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film",
+     "outPath": "/o/r.mp4",
+     "format": "gif"
+    },
+    "output": {
+     "ok": false,
+     "error": "format must be one of mp4, webm, mov."
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film",
+     "outPath": "/o/r.mp4",
+     "fps": 1
+    },
+    "output": {
+     "ok": true,
+     "plan": {
+      "kind": "render",
+      "argv": [
+       "/usr/bin/node",
+       "/of/openfilm.mjs",
+       "render",
+       "--out",
+       "/o/r.mp4",
+       "--fps",
+       "1",
+       "--workers",
+       "1"
+      ],
+      "projectDir": "/p/film",
+      "outPath": "/o/r.mp4",
+      "format": "mp4",
+      "mime": "video/mp4"
+     }
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film",
+     "outPath": "/o/r.mp4",
+     "fps": 240
+    },
+    "output": {
+     "ok": true,
+     "plan": {
+      "kind": "render",
+      "argv": [
+       "/usr/bin/node",
+       "/of/openfilm.mjs",
+       "render",
+       "--out",
+       "/o/r.mp4",
+       "--fps",
+       "240",
+       "--workers",
+       "1"
+      ],
+      "projectDir": "/p/film",
+      "outPath": "/o/r.mp4",
+      "format": "mp4",
+      "mime": "video/mp4"
+     }
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film",
+     "outPath": "/o/r.mp4",
+     "fps": 0.999
+    },
+    "output": {
+     "ok": false,
+     "error": "fps must be a number from 1 to 240."
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film",
+     "outPath": "/o/r.mp4",
+     "fps": 240.1
+    },
+    "output": {
+     "ok": false,
+     "error": "fps must be a number from 1 to 240."
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film",
+     "outPath": "/o/r.mp4",
+     "fps": 23.976023
+    },
+    "output": {
+     "ok": true,
+     "plan": {
+      "kind": "render",
+      "argv": [
+       "/usr/bin/node",
+       "/of/openfilm.mjs",
+       "render",
+       "--out",
+       "/o/r.mp4",
+       "--fps",
+       "23.976",
+       "--workers",
+       "1"
+      ],
+      "projectDir": "/p/film",
+      "outPath": "/o/r.mp4",
+      "format": "mp4",
+      "mime": "video/mp4"
+     }
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film",
+     "outPath": "/o/r.mp4",
+     "fps": 1.0005
+    },
+    "output": {
+     "ok": true,
+     "plan": {
+      "kind": "render",
+      "argv": [
+       "/usr/bin/node",
+       "/of/openfilm.mjs",
+       "render",
+       "--out",
+       "/o/r.mp4",
+       "--fps",
+       "1",
+       "--workers",
+       "1"
+      ],
+      "projectDir": "/p/film",
+      "outPath": "/o/r.mp4",
+      "format": "mp4",
+      "mime": "video/mp4"
+     }
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film",
+     "outPath": "/o/r.mp4",
+     "blur": true
+    },
+    "output": {
+     "ok": true,
+     "plan": {
+      "kind": "render",
+      "argv": [
+       "/usr/bin/node",
+       "/of/openfilm.mjs",
+       "render",
+       "--out",
+       "/o/r.mp4",
+       "--fps",
+       "30",
+       "--workers",
+       "1",
+       "--blur"
+      ],
+      "projectDir": "/p/film",
+      "outPath": "/o/r.mp4",
+      "format": "mp4",
+      "mime": "video/mp4"
+     }
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film",
+     "outPath": "/o/r.mp4",
+     "fourK": true,
+     "blur": true
+    },
+    "output": {
+     "ok": true,
+     "plan": {
+      "kind": "render",
+      "argv": [
+       "/usr/bin/node",
+       "/of/openfilm.mjs",
+       "render",
+       "--out",
+       "/o/r.mp4",
+       "--fps",
+       "30",
+       "--workers",
+       "1",
+       "--4k",
+       "--blur"
+      ],
+      "projectDir": "/p/film",
+      "outPath": "/o/r.mp4",
+      "format": "mp4",
+      "mime": "video/mp4"
+     }
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film",
+     "outPath": ""
+    },
+    "output": {
+     "ok": false,
+     "error": "The render output path must be absolute."
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film",
+     "outPath": "r.mp4"
+    },
+    "output": {
+     "ok": false,
+     "error": "The render output path must be absolute."
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film",
+     "outPath": "/o/../r.mp4"
+    },
+    "output": {
+     "ok": false,
+     "error": "The render output path must be absolute."
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film",
+     "outPath": "/o/r\n.mp4"
+    },
+    "output": {
+     "ok": false,
+     "error": "The render output path must be absolute."
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film",
+     "outPath": "/o/r.mp4x"
+    },
+    "output": {
+     "ok": false,
+     "error": "The render output path must end in .mp4."
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film",
+     "outPath": "/o/mp4"
+    },
+    "output": {
+     "ok": false,
+     "error": "The render output path must end in .mp4."
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "rel",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": false,
+     "error": "The project folder must be an absolute path."
+    }
+   },
+   {
+    "input": {
+     "exe": "",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film",
+     "outPath": "/o/r.mp4"
+    },
+    "output": {
+     "ok": false,
+     "error": "No OpenFilm executable is declared. Add it in Creator Studio first."
+    }
+   }
+  ],
+  "version": [
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film"
+    },
+    "output": {
+     "ok": true,
+     "argv": [
+      "/usr/bin/node",
+      "/of/openfilm.mjs",
+      "--version"
+     ]
+    }
+   },
+   {
+    "input": {
+     "exe": "",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film"
+    },
+    "output": {
+     "ok": false,
+     "error": "No OpenFilm executable is declared. Add it in Creator Studio first."
+    }
+   },
+   {
+    "input": {
+     "exe": "x\u0001",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film"
+    },
+    "output": {
+     "ok": false,
+     "error": "The OpenFilm executable path carries control characters."
+    }
+   },
+   {
+    "input": {
+     "exe": "o.cmd",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film"
+    },
+    "output": {
+     "ok": false,
+     "error": "o.cmd is a shell launcher. Declare node plus node_modules/openfilm/bin/openfilm.mjs as the first arg, so no shell interprets the argv."
+    }
+   },
+   {
+    "input": {
+     "exe": "/u/npx",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film"
+    },
+    "output": {
+     "ok": false,
+     "error": "/u/npx is a package runner that fetches code at run time. Install openfilm once, then declare node plus node_modules/openfilm/bin/openfilm.mjs."
+    }
+   },
+   {
+    "input": {
+     "exe": "C:\\n\\NPM.exe",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film"
+    },
+    "output": {
+     "ok": false,
+     "error": "C:\\n\\NPM.exe is a package runner that fetches code at run time. Install openfilm once, then declare node plus node_modules/openfilm/bin/openfilm.mjs."
+    }
+   },
+   {
+    "input": {
+     "exe": "npx.js.exe",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film"
+    },
+    "output": {
+     "ok": true,
+     "argv": [
+      "npx.js.exe",
+      "/of/openfilm.mjs",
+      "--version"
+     ]
+    }
+   },
+   {
+    "input": {
+     "exe": "/u/dlx.bin",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film"
+    },
+    "output": {
+     "ok": false,
+     "error": "/u/dlx.bin is a package runner that fetches code at run time. Install openfilm once, then declare node plus node_modules/openfilm/bin/openfilm.mjs."
+    }
+   },
+   {
+    "input": {
+     "exe": ".npx",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film"
+    },
+    "output": {
+     "ok": true,
+     "argv": [
+      ".npx",
+      "/of/openfilm.mjs",
+      "--version"
+     ]
+    }
+   },
+   {
+    "input": {
+     "exe": "/u/.hidden",
+     "prefixArgs": [
+      "/of/openfilm.mjs"
+     ],
+     "projectDir": "/p/film"
+    },
+    "output": {
+     "ok": true,
+     "argv": [
+      "/u/.hidden",
+      "/of/openfilm.mjs",
+      "--version"
+     ]
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "Doctor"
+     ],
+     "projectDir": "/p/film"
+    },
+    "output": {
+     "ok": false,
+     "error": "The declared args name the \"Doctor\" subcommand, which LUCID never runs: only look and render do."
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      " skills "
+     ],
+     "projectDir": "/p/film"
+    },
+    "output": {
+     "ok": false,
+     "error": "The declared args name the \"skills\" subcommand, which LUCID never runs: only look and render do."
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "getter"
+     ],
+     "projectDir": "/p/film"
+    },
+    "output": {
+     "ok": true,
+     "argv": [
+      "/usr/bin/node",
+      "getter",
+      "--version"
+     ]
+    }
+   },
+   {
+    "input": {
+     "exe": "/usr/bin/node",
+     "prefixArgs": [
+      "a"
+     ],
+     "projectDir": "/p/film"
+    },
+    "output": {
+     "ok": false,
+     "error": "A declared OpenFilm arg carries control characters."
+    }
+   }
+  ],
+  "look_out": [
+   {
+    "input": {
+     "stdout": "",
+     "code": 0
+    },
+    "output": {
+     "ok": false,
+     "exitCode": 0,
+     "head": "",
+     "errors": [],
+     "warnings": [],
+     "passed": [],
+     "notes": [],
+     "files": []
+    }
+   },
+   {
+    "input": {
+     "stdout": "",
+     "code": 1
+    },
+    "output": {
+     "ok": false,
+     "exitCode": 1,
+     "head": "",
+     "errors": [],
+     "warnings": [],
+     "passed": [],
+     "notes": [],
+     "files": []
+    }
+   },
+   {
+    "input": {
+     "stdout": "",
+     "code": null
+    },
+    "output": {
+     "ok": false,
+     "exitCode": null,
+     "head": "",
+     "errors": [],
+     "warnings": [],
+     "passed": [],
+     "notes": [],
+     "files": []
+    }
+   },
+   {
+    "input": {
+     "stdout": "noise\nfilm 1\n✓ a\n        more\n        and more\n! w\n        cont\n✗ e\n♪ 0  s\n✎ edit\n→ a.png\n        ignored\n→ /abs/b.png\n→ \n→ C:\\c.png\nplain\n        lost",
+     "code": 0
+    },
+    "output": {
+     "ok": false,
+     "exitCode": 0,
+     "head": "film 1",
+     "errors": [
+      "e"
+     ],
+     "warnings": [
+      "w cont"
+     ],
+     "passed": [
+      "a more and more"
+     ],
+     "notes": [
+      "♪ 0 s",
+      "✎ edit"
+     ],
+     "files": [
+      "/p/film/a.png",
+      "/abs/b.png",
+      "C:\\c.png"
+     ]
+    }
+   },
+   {
+    "input": {
+     "stdout": "noise\nfilm 1\n✓ a\n        more\n        and more\n! w\n        cont\n✗ e\n♪ 0  s\n✎ edit\n→ a.png\n        ignored\n→ /abs/b.png\n→ \n→ C:\\c.png\nplain\n        lost",
+     "code": 1
+    },
+    "output": {
+     "ok": false,
+     "exitCode": 1,
+     "head": "film 1",
+     "errors": [
+      "e"
+     ],
+     "warnings": [
+      "w cont"
+     ],
+     "passed": [
+      "a more and more"
+     ],
+     "notes": [
+      "♪ 0 s",
+      "✎ edit"
+     ],
+     "files": [
+      "/p/film/a.png",
+      "/abs/b.png",
+      "C:\\c.png"
+     ]
+    }
+   },
+   {
+    "input": {
+     "stdout": "noise\nfilm 1\n✓ a\n        more\n        and more\n! w\n        cont\n✗ e\n♪ 0  s\n✎ edit\n→ a.png\n        ignored\n→ /abs/b.png\n→ \n→ C:\\c.png\nplain\n        lost",
+     "code": null
+    },
+    "output": {
+     "ok": false,
+     "exitCode": null,
+     "head": "film 1",
+     "errors": [
+      "e"
+     ],
+     "warnings": [
+      "w cont"
+     ],
+     "passed": [
+      "a more and more"
+     ],
+     "notes": [
+      "♪ 0 s",
+      "✎ edit"
+     ],
+     "files": [
+      "/p/film/a.png",
+      "/abs/b.png",
+      "C:\\c.png"
+     ]
+    }
+   },
+   {
+    "input": {
+     "stdout": "film x\r\n✗\r\n✗   \n!    spaced   out   \n",
+     "code": 0
+    },
+    "output": {
+     "ok": false,
+     "exitCode": 0,
+     "head": "film x",
+     "errors": [
+      "",
+      ""
+     ],
+     "warnings": [
+      "spaced out"
+     ],
+     "passed": [],
+     "notes": [],
+     "files": []
+    }
+   },
+   {
+    "input": {
+     "stdout": "film x\r\n✗\r\n✗   \n!    spaced   out   \n",
+     "code": 1
+    },
+    "output": {
+     "ok": false,
+     "exitCode": 1,
+     "head": "film x",
+     "errors": [
+      "",
+      ""
+     ],
+     "warnings": [
+      "spaced out"
+     ],
+     "passed": [],
+     "notes": [],
+     "files": []
+    }
+   },
+   {
+    "input": {
+     "stdout": "film x\r\n✗\r\n✗   \n!    spaced   out   \n",
+     "code": null
+    },
+    "output": {
+     "ok": false,
+     "exitCode": null,
+     "head": "film x",
+     "errors": [
+      "",
+      ""
+     ],
+     "warnings": [
+      "spaced out"
+     ],
+     "passed": [],
+     "notes": [],
+     "files": []
+    }
+   },
+   {
+    "input": {
+     "stdout": "film 2\n→ sub\\x.png\n→ ./y.png",
+     "code": 0
+    },
+    "output": {
+     "ok": true,
+     "exitCode": 0,
+     "head": "film 2",
+     "errors": [],
+     "warnings": [],
+     "passed": [],
+     "notes": [],
+     "files": [
+      "/p/film/sub/x.png",
+      "/p/film/./y.png"
+     ]
+    }
+   },
+   {
+    "input": {
+     "stdout": "film 2\n→ sub\\x.png\n→ ./y.png",
+     "code": 1
+    },
+    "output": {
+     "ok": false,
+     "exitCode": 1,
+     "head": "film 2",
+     "errors": [],
+     "warnings": [],
+     "passed": [],
+     "notes": [],
+     "files": [
+      "/p/film/sub/x.png",
+      "/p/film/./y.png"
+     ]
+    }
+   },
+   {
+    "input": {
+     "stdout": "film 2\n→ sub\\x.png\n→ ./y.png",
+     "code": null
+    },
+    "output": {
+     "ok": false,
+     "exitCode": null,
+     "head": "film 2",
+     "errors": [],
+     "warnings": [],
+     "passed": [],
+     "notes": [],
+     "files": [
+      "/p/film/sub/x.png",
+      "/p/film/./y.png"
+     ]
+    }
+   },
+   {
+    "input": {
+     "stdout": "filmx\n✓ no",
+     "code": 0
+    },
+    "output": {
+     "ok": false,
+     "exitCode": 0,
+     "head": "",
+     "errors": [],
+     "warnings": [],
+     "passed": [],
+     "notes": [],
+     "files": []
+    }
+   },
+   {
+    "input": {
+     "stdout": "filmx\n✓ no",
+     "code": 1
+    },
+    "output": {
+     "ok": false,
+     "exitCode": 1,
+     "head": "",
+     "errors": [],
+     "warnings": [],
+     "passed": [],
+     "notes": [],
+     "files": []
+    }
+   },
+   {
+    "input": {
+     "stdout": "filmx\n✓ no",
+     "code": null
+    },
+    "output": {
+     "ok": false,
+     "exitCode": null,
+     "head": "",
+     "errors": [],
+     "warnings": [],
+     "passed": [],
+     "notes": [],
+     "files": []
+    }
+   },
+   {
+    "input": {
+     "stdout": "film hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh",
+     "code": 0
+    },
+    "output": {
+     "ok": true,
+     "exitCode": 0,
+     "head": "film hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh",
+     "errors": [],
+     "warnings": [],
+     "passed": [],
+     "notes": [],
+     "files": []
+    }
+   },
+   {
+    "input": {
+     "stdout": "film hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh",
+     "code": 1
+    },
+    "output": {
+     "ok": false,
+     "exitCode": 1,
+     "head": "film hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh",
+     "errors": [],
+     "warnings": [],
+     "passed": [],
+     "notes": [],
+     "files": []
+    }
+   },
+   {
+    "input": {
+     "stdout": "film hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh",
+     "code": null
+    },
+    "output": {
+     "ok": false,
+     "exitCode": null,
+     "head": "film hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh",
+     "errors": [],
+     "warnings": [],
+     "passed": [],
+     "notes": [],
+     "files": []
+    }
+   },
+   {
+    "input": {
+     "stdout": "film 3\n✗ eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+     "code": 0
+    },
+    "output": {
+     "ok": false,
+     "exitCode": 0,
+     "head": "film 3",
+     "errors": [
+      "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+     ],
+     "warnings": [],
+     "passed": [],
+     "notes": [],
+     "files": []
+    }
+   },
+   {
+    "input": {
+     "stdout": "film 3\n✗ eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+     "code": 1
+    },
+    "output": {
+     "ok": false,
+     "exitCode": 1,
+     "head": "film 3",
+     "errors": [
+      "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+     ],
+     "warnings": [],
+     "passed": [],
+     "notes": [],
+     "files": []
+    }
+   },
+   {
+    "input": {
+     "stdout": "film 3\n✗ eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+     "code": null
+    },
+    "output": {
+     "ok": false,
+     "exitCode": null,
+     "head": "film 3",
+     "errors": [
+      "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+     ],
+     "warnings": [],
+     "passed": [],
+     "notes": [],
+     "files": []
+    }
+   },
+   {
+    "input": {
+     "stdout": "film 4\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n        tail",
+     "code": 0
+    },
+    "output": {
+     "ok": true,
+     "exitCode": 0,
+     "head": "film 4",
+     "errors": [],
+     "warnings": [],
+     "passed": [
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p"
+     ],
+     "notes": [],
+     "files": []
+    }
+   },
+   {
+    "input": {
+     "stdout": "film 4\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n        tail",
+     "code": 1
+    },
+    "output": {
+     "ok": false,
+     "exitCode": 1,
+     "head": "film 4",
+     "errors": [],
+     "warnings": [],
+     "passed": [
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p"
+     ],
+     "notes": [],
+     "files": []
+    }
+   },
+   {
+    "input": {
+     "stdout": "film 4\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n✓ p\n        tail",
+     "code": null
+    },
+    "output": {
+     "ok": false,
+     "exitCode": null,
+     "head": "film 4",
+     "errors": [],
+     "warnings": [],
+     "passed": [
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p",
+      "p"
+     ],
+     "notes": [],
+     "files": []
+    }
+   },
+   {
+    "input": {
+     "stdout": "film 5\n✗ \u0007bell‮flip⁦iso​zero\ttab nbsp",
+     "code": 0
+    },
+    "output": {
+     "ok": false,
+     "exitCode": 0,
+     "head": "film 5",
+     "errors": [
+      "bellflipisozero tab nbsp"
+     ],
+     "warnings": [],
+     "passed": [],
+     "notes": [],
+     "files": []
+    }
+   },
+   {
+    "input": {
+     "stdout": "film 5\n✗ \u0007bell‮flip⁦iso​zero\ttab nbsp",
+     "code": 1
+    },
+    "output": {
+     "ok": false,
+     "exitCode": 1,
+     "head": "film 5",
+     "errors": [
+      "bellflipisozero tab nbsp"
+     ],
+     "warnings": [],
+     "passed": [],
+     "notes": [],
+     "files": []
+    }
+   },
+   {
+    "input": {
+     "stdout": "film 5\n✗ \u0007bell‮flip⁦iso​zero\ttab nbsp",
+     "code": null
+    },
+    "output": {
+     "ok": false,
+     "exitCode": null,
+     "head": "film 5",
+     "errors": [
+      "bellflipisozero tab nbsp"
+     ],
+     "warnings": [],
+     "passed": [],
+     "notes": [],
+     "files": []
+    }
+   }
+  ],
+  "refs": [
+   {
+    "input": {
+     "name": "a.html",
+     "text": "<img src=\"https://a/1\"><script>x(\"https://b/2\")</script><style>@import \"https://c/3\";</style><p>\"https://not/scanned\"</p>"
+    },
+    "output": {
+     "refs": [
+      "https://a/1",
+      "https://c/3",
+      "https://b/2"
+     ],
+     "literals": [
+      "https://a/1",
+      "https://b/2",
+      "https://c/3",
+      "https://not/scanned"
+     ]
+    }
+   },
+   {
+    "input": {
+     "name": "a.HTM",
+     "text": "<SCRIPT type=x>'//d/4'</SCRIPT ><script>`https://e/5`"
+    },
+    "output": {
+     "refs": [
+      "//d/4"
+     ],
+     "literals": [
+      "//d/4",
+      "https://e/5"
+     ]
+    }
+   },
+   {
+    "input": {
+     "name": "a.html",
+     "text": "<scripts>\"https://no\"</scripts><style>a{}</style>"
+    },
+    "output": {
+     "refs": [],
+     "literals": [
+      "https://no"
+     ]
+    }
+   },
+   {
+    "input": {
+     "name": "a.css",
+     "text": "a{b:url(\"https://f/6\")} @import 'https://g/7'; x:\"//h/8\""
+    },
+    "output": {
+     "refs": [
+      "https://f/6",
+      "https://g/7",
+      "//h/8"
+     ],
+     "literals": [
+      "https://f/6",
+      "https://g/7",
+      "//h/8"
+     ]
+    }
+   },
+   {
+    "input": {
+     "name": "a.js",
+     "text": "\"http://www.w3.org/2000/svg\" 'HTTPS://WWW.W3.ORG/1999/xlink' \"https://www.w3.org/other\" \"  https://i/9\""
+    },
+    "output": {
+     "refs": [
+      "https://www.w3.org/other",
+      "https://i/9"
+     ],
+     "literals": [
+      "https://www.w3.org/other",
+      "https://i/9"
+     ]
+    }
+   },
+   {
+    "input": {
+     "name": "a.mjs",
+     "text": "src = \"https://jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj\"; k=\"//l/10\" + 'x//y'"
+    },
+    "output": {
+     "refs": [
+      "https://jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj",
+      "//l/10"
+     ],
+     "literals": [
+      "https://jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj",
+      "//l/10"
+     ]
+    }
+   },
+   {
+    "input": {
+     "name": "a.txt",
+     "text": "\"https://m/11\""
+    },
+    "output": {
+     "refs": [
+      "https://m/11"
+     ],
+     "literals": [
+      "https://m/11"
+     ]
+    }
+   },
+   {
+    "input": {
+     "name": "noext",
+     "text": "\"https://n/12\""
+    },
+    "output": {
+     "refs": [
+      "https://n/12"
+     ],
+     "literals": [
+      "https://n/12"
+     ]
+    }
+   }
+  ],
+  "sheet": [
+   {
+    "input": "/p/film/.film/cache/look/a.png",
+    "output": true
+   },
+   {
+    "input": "/p/film/.film/cache/look/A.PNG",
+    "output": true
+   },
+   {
+    "input": "/P/FILM/.film/cache/look/a.png",
+    "output": true
+   },
+   {
+    "input": "/p/film/.film/cache/look/.png",
+    "output": true
+   },
+   {
+    "input": "/p/film/.film/cache/look/",
+    "output": false
+   },
+   {
+    "input": "/p/film/.film/cache/look/./a.png",
+    "output": false
+   },
+   {
+    "input": "/p/film/.film/cache/look/../a.png",
+    "output": false
+   },
+   {
+    "input": "/p/film/.film/cache/lookx/a.png",
+    "output": false
+   },
+   {
+    "input": "rel/.film/cache/look/a.png",
+    "output": false
+   },
+   {
+    "input": "\\p\\film\\.film\\cache\\look\\a.png",
+    "output": true
+   },
+   {
+    "input": "/p/film/.film/cache/look/a.jpg",
+    "output": false
+   }
+  ],
+  "env": [
+   {
+    "input": {
+     "base": {
+      "PATH": "/b",
+      "HOME": "/h",
+      "OS": "x",
+      "TZ": "UTC",
+      "USER": "u",
+      "HTTPS_PROXY": "p",
+      "SECRET": "s",
+      "OPENFILM_HOME": "/bad",
+      "LANG": "",
+      "WAYLAND_DISPLAY": "w"
+     },
+     "locked": false
+    },
+    "output": {
+     "PATH": "/b",
+     "OS": "x",
+     "HOME": "/h",
+     "USER": "u",
+     "TZ": "UTC",
+     "WAYLAND_DISPLAY": "w",
+     "OPENFILM_NO_BROWSER": "1",
+     "OPENFILM_NO_UPDATE_CHECK": "1",
+     "DO_NOT_TRACK": "1",
+     "OPENFILM_HOME": "/l/home"
+    }
+   },
+   {
+    "input": {
+     "base": {
+      "PATH": "/b",
+      "HOME": "/h",
+      "OS": "x",
+      "TZ": "UTC",
+      "USER": "u",
+      "HTTPS_PROXY": "p",
+      "SECRET": "s",
+      "OPENFILM_HOME": "/bad",
+      "LANG": "",
+      "WAYLAND_DISPLAY": "w"
+     },
+     "locked": true
+    },
+    "output": {
+     "PATH": "/b",
+     "OS": "x",
+     "HOME": "/h",
+     "USER": "u",
+     "TZ": "UTC",
+     "WAYLAND_DISPLAY": "w",
+     "OPENFILM_NO_BROWSER": "1",
+     "OPENFILM_NO_UPDATE_CHECK": "1",
+     "DO_NOT_TRACK": "1",
+     "OPENFILM_HOME": "/l/home",
+     "PLAYWRIGHT_DOWNLOAD_HOST": "http://127.0.0.1:9",
+     "PLAYWRIGHT_CHROMIUM_DOWNLOAD_HOST": "http://127.0.0.1:9"
+    }
+   }
+  ]
+ },
  "creator_preamble": {
   "creatorModePreamble": [
    {

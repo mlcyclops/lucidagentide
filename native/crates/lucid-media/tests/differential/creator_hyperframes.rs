@@ -35,6 +35,12 @@ impl RenderFiles for Files {
     fn read_bytes(&mut self, _path: &str, _max: u64) -> io::Result<Vec<u8>> {
         Ok(Vec::new())
     }
+    fn file_size(&mut self, _path: &str) -> io::Result<u64> {
+        Ok(1)
+    }
+    fn list_dir(&mut self, _dir: &str) -> io::Result<Vec<DirEntry>> {
+        Ok(Vec::new())
+    }
 }
 
 fn plan(input: &Value) -> Result<HyperframesPlan, String> {
