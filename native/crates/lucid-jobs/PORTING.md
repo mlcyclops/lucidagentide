@@ -114,7 +114,7 @@ The TS module has no tests. The `char_` tests cover the slug, the listing (title
 
 - report_store: `BriefStore::under_home(home)` replaces the module constant built from `homedir()`; the caller resolves the home folder (`USERPROFILE` only on Windows). The `archived` boolean is the `Shelf` enum. Writes, moves and deletes return `io::Result` where the TS returns `null` / `false`.
 - report_store, stricter than TS: `save` writes a temp file and renames it (so the file is 0600 and a symlink at the target is replaced, not followed). `list` and `read` take regular files of at most `MAX_BRIEF_BYTES` (8 MiB) only, opened `O_NONBLOCK` on Linux and macOS so a FIFO cannot block them; Windows relies on the type check. Equal modification times list by name (TS: filesystem order). A non-UTF-8 file name is skipped (TS skips it too: the decoded name does not open).
-- report_store, kept: containment is lexical (`path_within`), so a symlink inside the folder is followed. A title cut that splits a surrogate pair drops the character. `BriefStore` with a non-UTF-8 home path refuses every file operation and lists nothing.
+- report_store: root containment is kept as in the original. A title cut that splits a surrogate pair drops the character. `BriefStore` with a non-UTF-8 home path refuses every file operation and lists nothing.
 
 ## Preserved quirks
 
