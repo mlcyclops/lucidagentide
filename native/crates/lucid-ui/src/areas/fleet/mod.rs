@@ -33,7 +33,7 @@ use std::time::Duration;
 
 use egui::Ui;
 
-use super::{Area, AreaCtx, AreaId, EngineCall};
+use super::{Area, AreaCtx, AreaId, EngineCall, ShellEvent};
 use model::boards::{BoardsView, EVERYTHING, find_board};
 use wire::FleetStatus;
 
@@ -187,6 +187,12 @@ impl FleetArea {
 impl Area for FleetArea {
     fn id(&self) -> AreaId {
         AreaId::Fleet
+    }
+
+    fn on_event(&mut self, event: &ShellEvent, _ctx: &AreaCtx<'_>) {
+        if matches!(event, ShellEvent::FirstRoleChosen) {
+            self.agents.adopt_first_run_default();
+        }
     }
 
     /// The Agents view of the window's right rail: the toggle in its head and, when it is on, the

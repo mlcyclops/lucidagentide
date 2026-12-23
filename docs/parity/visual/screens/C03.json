@@ -36,6 +36,11 @@
     }
    },
    {
+    "click": {
+     "label": "Show Agents"
+    }
+   },
+   {
     "type": {
      "role": "MultilineTextInput"
     },

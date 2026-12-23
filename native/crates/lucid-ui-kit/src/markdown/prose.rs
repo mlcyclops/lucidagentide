@@ -96,6 +96,8 @@ fn margins(b: &Block) -> (f32, f32) {
         Block::Heading { .. } => (20.0, 9.0),
         Block::Code { .. } => (0.0, 14.0),
         Block::Rule => (18.0, 18.0),
+        // `li { margin: 4px 0 }`: the first one's top margin reaches out through the list's.
+        Block::List { .. } => (4.0, 12.0),
         _ => (0.0, 12.0),
     }
 }
@@ -111,8 +113,10 @@ impl Flow<'_> {
         let mut owed = lead;
         for (i, b) in bs.iter().enumerate() {
             let (top, bottom) = margins(b);
-            if let Some(owed) = owed {
-                ui.add_space(owed.max(top));
+            match owed {
+                Some(owed) => ui.add_space(owed.max(top)),
+                None if matches!(b, Block::List { .. }) => ui.add_space(top),
+                None => {}
             }
             let inner = self.block(ui, b, id.with(i), depth);
             owed = Some(bottom.max(inner));
@@ -249,7 +253,11 @@ impl Flow<'_> {
             Sense::click_and_drag()
         } - Sense::FOCUSABLE;
         let (rect, r) = ui.allocate_exact_size(g.size(), sense);
-        r.widget_info(|| WidgetInfo::labeled(Role::Label, true, g.text()));
+        // A text that is one link is read out as the link alone.
+        let chars = g.text().chars().count();
+        if !line.links.iter().any(|(at, _)| at.len() == chars) {
+            r.widget_info(|| WidgetInfo::labeled(Role::Label, true, g.text()));
+        }
         for (i, (at, url)) in line.links.iter().enumerate() {
             self.link(ui, rect.min, line, (at, url), id.with(("link", i)));
         }
@@ -338,8 +346,9 @@ impl Flow<'_> {
         let line = PROSE.line_px();
         let mut owed: Option<f32> = None;
         for (n, item) in (start.unwrap_or(1)..).zip(items) {
-            // `li { margin: 4px 0 }`; the first one's collapses with the list's own top.
-            ui.add_space(owed.map_or(4.0, |o| o.max(4.0)));
+            if let Some(owed) = owed {
+                ui.add_space(owed.max(4.0));
+            }
             let all = ui.available_rect_before_wrap();
             let room = Rect::from_min_max(all.min + vec2(INDENT, 0.0), all.max);
             let mut rest = 0.0;

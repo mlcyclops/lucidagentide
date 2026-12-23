@@ -401,7 +401,8 @@ impl<'a> Fold<'a> {
             .max(self.body_width)
             .min(inner_max)
             .ceil();
-        let count_h = count.as_ref().map_or(0.0, |c| c.0.size().y + 2.0);
+        // `.thoughts-count`: one line of 10.5px mono, 1px above and below it.
+        let count_h = count.as_ref().map_or(0.0, |_| COUNT_H);
         let head_h = m.topf()
             + m.bottomf()
             + icon
@@ -441,8 +442,7 @@ impl<'a> Fold<'a> {
         }
         if let Some((g, w)) = count {
             right -= gap + w;
-            let pill =
-                Rect::from_center_size(pos2(right + w / 2.0, mid), vec2(w, g.size().y + 2.0));
+            let pill = Rect::from_center_size(pos2(right + w / 2.0, mid), vec2(w, COUNT_H));
             p.rect_filled(pill, 999.0, l.accent_dim);
             p.galley(pill.center() - g.size() / 2.0, g, l.accent_2);
         }
@@ -494,6 +494,7 @@ impl<'a> Fold<'a> {
     }
 }
 
+const COUNT_H: f32 = 15.0;
 /// `.thoughts-count`: 10.5px, 600, mono (it inherits the head's font).
 const COUNT: TypeStyle = MICRO.weight(600.0).spacing(0.0).mono();
 

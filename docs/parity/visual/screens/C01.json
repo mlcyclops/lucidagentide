@@ -13,6 +13,11 @@
     }
    },
    {
+    "click": {
+     "label": "Show Agents"
+    }
+   },
+   {
     "type": {
      "role": "MultilineTextInput"
     },
@@ -20,6 +25,11 @@
    },
    {
     "key": "Enter"
+   },
+   {
+    "click": {
+     "label": "Conversation"
+    }
    }
   ]
  },

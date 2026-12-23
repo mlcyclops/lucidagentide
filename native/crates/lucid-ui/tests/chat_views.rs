@@ -95,6 +95,11 @@ impl Engine for RouteEngine {
             reply(Ok(r#"{"ok":true,"data":{"enabled":true,"files":10,"bytes":26214400,"retentionDays":7}}"#.to_owned()));
             return;
         }
+        // Nor is the profile, asked once for the name that signs the user's messages.
+        if path == "/api/settings" {
+            reply(Err(EngineError::NotStarted));
+            return;
+        }
         self.calls.lock().expect("calls").push(call);
         if path == "/api/chat" {
             match self.chat {
@@ -448,7 +453,10 @@ fn chips_between_prose_replace_the_window() {
     type_enter(&mut h, "test **it**");
     // APPA-209: the user prompt renders its inline markdown (no literal asterisks).
     assert!(h.query_by_label_contains("**it**").is_none());
-    assert!(h.query_by_label("it").is_some());
+    assert!(
+        h.query_by_label("test it").is_some(),
+        "read out as one text"
+    );
     assert!(h.query_by_label("bash cargo test -p lucid-ui").is_some());
     assert!(h.query_by_label("I read the parser first.").is_some());
     assert!(h.query_by_label("The tests pass now.").is_some());
@@ -481,7 +489,12 @@ fn settled_turn_views() {
             .is_none()
     );
     assert!(h.query_by_label("Keep the tail after the loop.").is_some());
-    // Every call fired before the prose, so no chips: the step window stays.
+    // Every call fired before the prose, so no chips: the step window stays, folded to its summary.
+    assert!(
+        h.query_by_label_contains("Running the chat tests")
+            .is_none()
+    );
+    open_steps(&mut h);
     assert!(
         h.query_by_label("Running the chat tests \u{b7} 1 m 5 s")
             .is_some()
@@ -554,14 +567,26 @@ fn settled_turn_views() {
     std::fs::remove_dir_all(&dir).expect("cleanup");
 }
 
+/// Opens the settled step window by its summary ("5 steps ...").
+fn open_steps<S: 'static>(h: &mut Harness<'static, S>) {
+    h.get_by(|n| {
+        n.role() == Role::DisclosureTriangle && n.label().is_some_and(|l| l.contains(" step"))
+    })
+    .click();
+    h.run();
+}
+
 /// CHAT-135, CHAT-136, CHAT-137, CHAT-138.
 #[test]
 fn step_window_folds_short_calls() {
     let mut h = direct(RouteEngine::new(Some(STEPS)), 0.25);
     type_enter(&mut h, "check");
-    h.get_by_label("Read 2 files, processing 1").click();
+    open_steps(&mut h);
+    // Neighbours fold together; a long call has its own row, and what follows it folds anew.
+    h.get_by_label("Read 2 files").click();
     h.run();
-    // The repeat of the first read counts as processing, listed with the quick calls.
+    h.get_by_label("Processing (1)").click();
+    h.run();
     assert_eq!(h.get_all_by_label("Reading src/a.ts").count(), 2);
     let row = "Running the chat tests \u{b7} 1 m 5 s";
     assert!(h.query_by_label("cargo test -p lucid-ui").is_none());

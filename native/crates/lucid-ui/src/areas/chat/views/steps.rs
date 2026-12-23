@@ -389,10 +389,10 @@ mod tests {
         };
         assert_eq!(
             shown(false),
-            ["Read 2 files", "1 m 5 s", "processing 1", "running"]
+            ["Read 2 files", "1 m 5 s", "Processing (1)", "running"]
         );
         // A call that just started shows in the head only.
-        assert_eq!(shown(true), ["Read 2 files", "1 m 5 s", "processing 1"]);
+        assert_eq!(shown(true), ["Read 2 files", "1 m 5 s", "Processing (1)"]);
     }
 
     #[test]

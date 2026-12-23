@@ -292,6 +292,9 @@ pub trait Area: fmt::Debug {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ShellEvent {
+    /// The first-run role step is over (`promptForRole` in app.ts): this install had no role before. The
+    /// right rail lands on the Agents then, unless a view was already chosen (`adoptFirstRunDefault`).
+    FirstRoleChosen,
     /// A workspace folder was opened.
     WorkspaceOpened(PathBuf),
     /// Show a snippet in the Editor panel (`openIde`, "View in IDE" on a chat code block).
