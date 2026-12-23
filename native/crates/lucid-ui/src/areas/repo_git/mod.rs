@@ -31,7 +31,7 @@ use self::search::Search;
 use self::sessions::{Listing, model_names, reply_data};
 use self::setup::SetupOffer;
 use self::switch::Switcher;
-use super::{Area, AreaCtx, AreaId, EngineCall, ShellEvent};
+use super::{Area, AreaCtx, AreaId, EngineCall, FloatingDialog, ShellEvent};
 
 /// The list cache, under the renderer's `localStorage` key (`swr_cache.ts`).
 const CACHE_KEY: &str = "lucid.sessions";
@@ -423,6 +423,19 @@ impl Area for RepoGitArea {
         self.switcher
             .rect(window)
             .or_else(|| self.setup.rect(window))
+    }
+
+    fn floating_dialog(&mut self) -> Option<FloatingDialog> {
+        if let Some(title) = self.switcher.title() {
+            return Some(FloatingDialog {
+                title,
+                modal: false,
+            });
+        }
+        Some(FloatingDialog {
+            title: self.setup.title()?.to_owned(),
+            modal: true,
+        })
     }
 
     fn floating_ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) -> bool {

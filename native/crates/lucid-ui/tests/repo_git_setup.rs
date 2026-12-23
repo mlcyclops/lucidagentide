@@ -36,6 +36,19 @@ struct World {
     asked: bool,
     init: &'static str,
     calls: Vec<(String, String)>,
+    /// The folder `/api/workspace` says the engine is in.
+    current: &'static str,
+    /// Keep profile replies in `held` instead of answering.
+    hold_profile: bool,
+    held: Vec<Held>,
+}
+
+struct Held(EngineReply, String);
+
+impl std::fmt::Debug for Held {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Held")
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -49,6 +62,9 @@ impl Fake {
             asked: false,
             init: CREATED,
             calls: Vec::new(),
+            current: "/work/app",
+            hold_profile: false,
+            held: Vec::new(),
         })))
     }
 
@@ -68,10 +84,10 @@ impl Engine for Fake {
         let body = call.body.clone().unwrap_or_default();
         w.calls.push((call.path.clone(), body));
         let answer = match call.path.as_str() {
-            "/api/workspace" => Some(
-                r#"{"ok":true,"data":{"current":"/work/app","name":"app","isGit":false,"recent":[]}}"#
-                    .to_owned(),
-            ),
+            "/api/workspace" => Some(format!(
+                r#"{{"ok":true,"data":{{"current":"{}","name":"app","isGit":false,"recent":[]}}}}"#,
+                w.current
+            )),
             "/api/workspace/setup-profile" => Some(format!(
                 r#"{{"ok":true,"data":{{"path":"/work/app","isGit":false,{},"hasAgentsFramework":{},"fileCount":3,"asked":{}}}}}"#,
                 w.folder, w.framework, w.asked
@@ -86,6 +102,12 @@ impl Engine for Fake {
             }
             _ => None,
         };
+        if w.hold_profile && call.path == "/api/workspace/setup-profile" {
+            if let Some(body) = answer {
+                w.held.push(Held(reply, body));
+            }
+            return;
+        }
         drop(w);
         reply(answer.ok_or_else(|| EngineError::Failed("HTTP 500".into())));
     }
@@ -208,7 +230,10 @@ fn a_dismissed_offer_is_recorded_and_not_repeated() {
         }
         assert!(!offered(&h), "{way}");
         assert_eq!(fake.sent("/api/workspace/setup-dismiss").len(), 1, "{way}");
+        // The card only reports a switch when the engine names another folder.
+        lock(&fake.0).current = "/work/other";
         open_folder(&mut h);
+        assert_eq!(fake.sent("/api/workspace/setup-profile").len(), 2, "{way}");
         assert!(!offered(&h), "{way}");
     }
 }
@@ -248,6 +273,133 @@ fn a_failed_setup_says_why() {
     click(&mut h, SCAN);
     assert!(has(&h, "Workspace setup failed"));
     assert!(has(&h, "AGENTS.md: permission denied"));
+}
+
+/// A real pointer click: an accessibility click would reach through a modal.
+fn point_and_click(h: &mut Window, label: &str) {
+    let at = h.get_by_label(label).rect().center();
+    h.hover_at(at);
+    h.run_steps(2);
+    h.drag_at(at);
+    h.run_steps(2);
+    h.drop_at(at);
+    h.run_steps(8);
+}
+
+/// Folder switches sent to the engine.
+fn switches(fake: &Fake) -> usize {
+    fake.sent("/api/workspace")
+        .iter()
+        .filter(|body| !body.is_empty())
+        .count()
+}
+
+#[test]
+fn nothing_behind_the_offer_is_usable() {
+    let fake = Fake::new(CODE);
+    let mut h = window(&fake);
+    open_folder(&mut h);
+    assert_eq!(switches(&fake), 1);
+    point_and_click(&mut h, "Open");
+    assert_eq!(switches(&fake), 1);
+    assert!(offered(&h));
+}
+
+#[test]
+fn an_answer_for_a_folder_the_engine_left_is_dropped() {
+    for answer in [SCAN, "Not now"] {
+        let fake = Fake::new(CODE);
+        let mut h = window(&fake);
+        open_folder(&mut h);
+        lock(&fake.0).current = "/work/clone";
+        click(&mut h, answer);
+        assert!(!offered(&h), "{answer}");
+        assert_eq!(
+            fake.sent("/api/workspace/agents-init"),
+            Vec::<String>::new(),
+            "{answer}"
+        );
+        assert_eq!(
+            fake.sent("/api/workspace/setup-dismiss"),
+            Vec::<String>::new(),
+            "{answer}"
+        );
+    }
+}
+
+#[test]
+fn escape_that_closes_a_popup_keeps_the_offer() {
+    let fake = Fake::new(CODE);
+    lock(&fake.0).hold_profile = true;
+    let mut h = window(&fake);
+    open_folder(&mut h);
+    // The "Switching workspace" toast lies over the theme list until it expires.
+    h.run_steps(60);
+    let theme = h
+        .get_by_role_and_label(Role::ComboBox, "Theme")
+        .rect()
+        .center();
+    h.hover_at(theme);
+    h.run_steps(2);
+    h.drag_at(theme);
+    h.run_steps(2);
+    h.drop_at(theme);
+    h.run_steps(8);
+    assert!(egui::Popup::is_any_open(&h.ctx), "the theme list is open");
+    let held = std::mem::take(&mut lock(&fake.0).held);
+    for Held(reply, body) in held {
+        reply(Ok(body));
+    }
+    h.run_steps(8);
+    assert!(offered(&h));
+    h.key_press(Key::Escape);
+    h.run_steps(8);
+    assert!(offered(&h));
+    assert_eq!(
+        fake.sent("/api/workspace/setup-dismiss"),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn the_offer_is_a_named_dialog() {
+    let mut h = window(&Fake::new(CODE));
+    open_folder(&mut h);
+    h.get_by_role_and_label(Role::Dialog, "Existing project detected");
+}
+
+#[test]
+fn a_new_application_is_set_up_without_a_scan() {
+    let fake = Fake::new(EMPTY);
+    let mut h = window(&fake);
+    open_folder(&mut h);
+    click(&mut h, "Build a new application");
+    click(&mut h, SET_UP);
+    assert_eq!(
+        fake.sent("/api/workspace/agents-init"),
+        [r#"{"purpose":"app","scan":false}"#]
+    );
+}
+
+#[test]
+fn a_late_profile_of_an_earlier_open_is_ignored() {
+    let fake = Fake::new(EMPTY);
+    lock(&fake.0).hold_profile = true;
+    let mut h = window(&fake);
+    open_folder(&mut h);
+    lock(&fake.0).folder = CODE;
+    lock(&fake.0).current = "/work/other";
+    open_folder(&mut h);
+    let mut held = std::mem::take(&mut lock(&fake.0).held);
+    assert_eq!(switches(&fake), 2, "{:?}", fake.sent("/api/workspace"));
+    assert_eq!(held.len(), 2);
+    held.reverse();
+    for Held(reply, body) in held {
+        reply(Ok(body));
+        h.run_steps(8);
+    }
+    assert!(has(&h, "Existing project detected"));
+    assert!(!has(&h, "Set up this new workspace"));
 }
 
 /// Four stills of one state; the dialog's own boxes pass the layout audit.
@@ -330,5 +482,5 @@ fn stills_of_the_framework_step() {
 
 #[test]
 fn stills_of_the_initialized_toast() {
-    stills("402", CODE, &[], |h| click(h, SCAN));
+    stills("402", CODE, &["Dismiss notification"], |h| click(h, SCAN));
 }

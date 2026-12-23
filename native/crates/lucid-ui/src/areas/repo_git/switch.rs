@@ -27,6 +27,9 @@ use crate::session_switch::{
 
 /// Widest the dialog draws.
 pub(super) const DIALOG_W: f32 = 460.0;
+const CONSENT_TITLE: &str = "Open an imported session?";
+const NEW_TITLE: &str = "Start a new session?";
+const CANNOT_CHECK: &str = "Cannot check the active turn: the engine did not answer";
 /// Its height before it was measured once.
 const DIALOG_H: f32 = 240.0;
 /// Room kept under the dialog, so it sits above the composer.
@@ -203,6 +206,20 @@ impl Switcher {
 
     pub(super) fn has_dialog(&self) -> bool {
         self.dialog.is_some()
+    }
+
+    /// The heading of the open dialog.
+    pub(super) fn title(&self) -> Option<String> {
+        Some(
+            match self.dialog.as_ref()? {
+                Dialog::Consent { .. } => CONSENT_TITLE,
+                Dialog::ConfirmNew => NEW_TITLE,
+                Dialog::Sheet { copy, .. } => &copy.title,
+                Dialog::Unconfirmed { .. } => UNCONFIRMED,
+                Dialog::CannotCheck { .. } => CANNOT_CHECK,
+            }
+            .to_owned(),
+        )
     }
 
     /// Starts a new operation: earlier replies and the dialog are dropped.
@@ -637,7 +654,7 @@ fn draw_dialog(ui: &mut Ui, ctx: &AreaCtx<'_>, dialog: &mut Dialog) -> Option<Ch
         Dialog::Consent { .. } => {
             heading(
                 ui,
-                "Open an imported session?",
+                CONSENT_TITLE,
                 "It came from a history file, so its content is untrusted. It passed the scanner, but opening it gives its turns to the model as context.",
             );
             pick(ui, "Cancel", Choice::Close);
@@ -646,7 +663,7 @@ fn draw_dialog(ui: &mut Ui, ctx: &AreaCtx<'_>, dialog: &mut Dialog) -> Option<Ch
         Dialog::ConfirmNew => {
             heading(
                 ui,
-                "Start a new session?",
+                NEW_TITLE,
                 "The current conversation leaves the composer view. It stays in Sessions history, so you can reopen it.",
             );
             pick(ui, "Start new session", Choice::StartNew);
@@ -680,11 +697,7 @@ fn draw_dialog(ui: &mut Ui, ctx: &AreaCtx<'_>, dialog: &mut Dialog) -> Option<Ch
             pick(ui, "Reconnect", Choice::Reconnect);
         }
         Dialog::CannotCheck { .. } => {
-            heading(
-                ui,
-                "Cannot check the active turn: the engine did not answer",
-                "",
-            );
+            heading(ui, CANNOT_CHECK, "");
             pick(ui, "Reconnect", Choice::Reconnect);
             pick(ui, "Stay here", Choice::Close);
         }

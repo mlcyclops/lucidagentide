@@ -12,6 +12,7 @@ mod nav;
 pub use mounts::Reveal;
 pub use nav::Nav;
 
+use egui::accesskit::Role;
 use egui::{
     Align, Area as EguiArea, Button, CentralPanel, ComboBox, Frame, Id, Key, KeyboardShortcut,
     Layout, Modal, Modifiers, Order, Panel, Rect, RichText, ScrollArea, Ui, UiBuilder, vec2,
@@ -483,26 +484,47 @@ impl Shell {
         let Some(rect) = area.floating_rect(window, &ctx) else {
             return (true, None);
         };
-        let resp = EguiArea::new(Id::unique(layer))
-            .order(Order::Foreground)
-            .fixed_pos(rect.min)
-            .show(ui.ctx(), |ui| {
-                Frame::window(ui.style())
-                    .show(ui, |ui| {
-                        ui.scope_builder(
-                            UiBuilder::new().max_rect(Rect::from_min_size(
-                                ui.cursor().min,
-                                rect.size() - Frame::window(ui.style()).total_margin().sum(),
-                            )),
-                            |ui| area.floating_ui(ui, &ctx),
-                        )
-                        .inner
-                    })
-                    .inner
-            });
+        let dialog = area.floating_dialog();
+        let modal = dialog.as_ref().is_some_and(|d| d.modal);
+        let frame = Frame::window(ui.style());
+        let size = rect.size() - frame.total_margin().sum();
+        let framed = |ui: &mut Ui| {
+            frame.show(ui, |ui| {
+                if let Some(d) = &dialog {
+                    ui.ctx().accesskit_node_builder(ui.unique_id(), |n| {
+                        n.set_role(Role::Dialog);
+                        n.set_label(d.title.as_str());
+                        if d.modal {
+                            n.set_modal();
+                        }
+                    });
+                }
+                if modal {
+                    ui.set_width(size.x);
+                }
+                ui.scope_builder(
+                    UiBuilder::new().max_rect(Rect::from_min_size(ui.cursor().min, size)),
+                    |ui| area.floating_ui(ui, &ctx),
+                )
+                .inner
+            })
+        };
+        // The rect is the frame's: a modal's own also covers the backdrop, the whole window.
+        let (shown, layer_id) = if modal {
+            let resp = Modal::new(Id::unique(layer))
+                .frame(Frame::NONE)
+                .show(ui.ctx(), framed);
+            (resp.inner, resp.response.layer_id)
+        } else {
+            let resp = EguiArea::new(Id::unique(layer))
+                .order(Order::Foreground)
+                .fixed_pos(rect.min)
+                .show(ui.ctx(), framed);
+            (resp.inner, resp.response.layer_id)
+        };
         // Over any overlay too: Ask Lucid opens over any popup (P-ASKLUCID.3).
-        ui.ctx().move_to_top(resp.response.layer_id);
-        (resp.inner, Some(resp.response.rect))
+        ui.ctx().move_to_top(layer_id);
+        (shown.inner, Some(shown.response.rect))
     }
 
     fn titlebar(&mut self, ui: &mut Ui, palette: &'static Palette) {

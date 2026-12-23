@@ -4,6 +4,8 @@
 //! The workspace setup offer (`desktop/renderer/app.ts` `maybeOfferWorkspaceSetup`): after a folder
 //! with no `.agents` framework is opened, offer to lay one down. The engine profiles the folder,
 //! writes the files and remembers, per folder, that it was offered (`desktop/workspace_setup.ts`).
+//! Its write routes take no folder, so an answer is sent only while the engine is still in the
+//! folder the offer was made for: a clone switches folders without a click.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -22,6 +24,10 @@ const DIALOG_H: f32 = 260.0;
 /// Characters of an engine error a toast shows.
 const ERROR_CHARS: usize = 180;
 const NO_FILES: &str = "Could not create the .agents files.";
+const EXISTING_TITLE: &str = "Existing project detected";
+const FRAMEWORK_TITLE: &str = "Set up the .agents framework?";
+const NEW_FOLDER_TITLE: &str = "Set up this new workspace";
+const FOLDER_TITLE: &str = "Set up this workspace";
 
 /// Replies not yet landed: `None` is still waiting.
 type Slot<T> = Arc<Mutex<Option<T>>>;
@@ -49,8 +55,14 @@ enum Step {
 
 #[derive(Debug, Clone, Copy)]
 enum Choice {
-    Dismiss,
     Pick(Purpose),
+    Answer(Answer),
+}
+
+/// What ends the offer.
+#[derive(Debug, Clone, Copy)]
+enum Answer {
+    Dismiss,
     Accept(Purpose, Scan),
 }
 
@@ -69,6 +81,13 @@ pub(super) struct SetupOffer {
     result: Slot<Result<AgentsInitResult, String>>,
     step: Option<Step>,
     height: Option<f32>,
+    /// The folder the offer on screen is for.
+    folder: String,
+    /// An answer waiting to learn which folder the engine is in, and that folder once it landed.
+    pending: Option<(Answer, String)>,
+    current: Slot<Option<String>>,
+    /// A popup was open on the last frame: its Esc is not for the dialog.
+    popup: bool,
 }
 
 impl SetupOffer {
@@ -95,13 +114,29 @@ impl SetupOffer {
             && !p.asked
             && !p.content.has_agents_framework
         {
+            self.folder.clone_from(&p.path);
             self.step = Some(Step::Landed(Box::new(p)));
         }
         self.step.is_some()
     }
 
-    /// Reports a finished setup (`accept`).
+    /// The heading of the open dialog.
+    pub(super) fn title(&self) -> Option<&'static str> {
+        Some(match self.step.as_ref()? {
+            Step::Existing { .. } => EXISTING_TITLE,
+            Step::Framework(_) => FRAMEWORK_TITLE,
+            Step::Choose { empty: true } => NEW_FOLDER_TITLE,
+            Step::Choose { empty: false } | Step::Landed(_) => FOLDER_TITLE,
+        })
+    }
+
+    /// Sends a checked answer and reports a finished setup (`accept`).
     pub(super) fn land(&mut self, ctx: &AreaCtx<'_>) {
+        if let Some(current) = take(&self.current)
+            && let Some((answer, folder)) = self.pending.take()
+        {
+            self.send(answer, current.as_deref() == Some(&folder), ctx);
+        }
         let Some(result) = take(&self.result) else {
             return;
         };
@@ -144,8 +179,11 @@ impl SetupOffer {
             return true;
         };
         ui.set_width(ui.available_width());
-        let escaped = ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
-        let choice = draw(ui, step).or(escaped.then_some(Choice::Dismiss));
+        let popup = egui::Popup::is_any_open(ui.ctx());
+        let had_popup = std::mem::replace(&mut self.popup, popup);
+        let escaped =
+            !popup && !had_popup && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+        let choice = draw(ui, step).or(escaped.then_some(Choice::Answer(Answer::Dismiss)));
         let height = ui.min_rect().height() + 16.0;
         if self.height.replace(height) != Some(height) {
             ui.ctx().request_repaint();
@@ -155,29 +193,57 @@ impl SetupOffer {
                 self.step = Some(Step::Framework(purpose));
                 ui.ctx().request_repaint();
             }
-            Some(Choice::Dismiss) => {
+            Some(Choice::Answer(answer)) => {
                 self.step = None;
-                ctx.engine().call(
-                    EngineCall::post("/api/workspace/setup-dismiss", "{}"),
-                    Box::new(|_| {}),
-                );
-            }
-            Some(Choice::Accept(purpose, scan)) => {
-                self.step = None;
-                self.accept(purpose, scan, ctx);
+                self.check_folder(answer, ctx);
             }
             None => {}
         }
         self.step.is_none()
     }
 
-    fn accept(&self, purpose: Purpose, scan: Scan, ctx: &AreaCtx<'_>) {
-        let body = json!({ "purpose": purpose.key(), "scan": scan == Scan::Yes });
-        let slot = Arc::clone(&self.result);
+    /// Asks which folder the engine is in before `answer` is sent.
+    fn check_folder(&mut self, answer: Answer, ctx: &AreaCtx<'_>) {
+        self.pending = Some((answer, self.folder.clone()));
+        self.current = Slot::default();
+        let slot = Arc::clone(&self.current);
         ctx.engine().call(
-            EngineCall::post("/api/workspace/agents-init", body.to_string()),
-            Box::new(move |r| put(&slot, init_result(r.ok().as_deref()))),
+            EngineCall::get("/api/workspace"),
+            Box::new(move |r| {
+                let data = r.ok().as_deref().and_then(reply_data);
+                put(
+                    &slot,
+                    data.and_then(|d| d.get("current")?.as_str().map(str::to_owned)),
+                );
+            }),
         );
+    }
+
+    fn send(&self, answer: Answer, same_folder: bool, ctx: &AreaCtx<'_>) {
+        match answer {
+            Answer::Dismiss if same_folder => ctx.engine().call(
+                EngineCall::post("/api/workspace/setup-dismiss", "{}"),
+                Box::new(|_| {}),
+            ),
+            Answer::Accept(purpose, scan) if same_folder => {
+                let body = json!({ "purpose": purpose.key(), "scan": scan == Scan::Yes });
+                let slot = Arc::clone(&self.result);
+                ctx.engine().call(
+                    EngineCall::post("/api/workspace/agents-init", body.to_string()),
+                    Box::new(move |r| put(&slot, init_result(r.ok().as_deref()))),
+                );
+            }
+            // Unrecorded, so the folder is offered again when it is next opened.
+            Answer::Dismiss => {}
+            Answer::Accept(..) => ctx.toast(
+                ToastOpts::new(
+                    "Workspace setup skipped",
+                    "The open folder changed or could not be checked, so nothing was written.",
+                )
+                .tone(ToastTone::Warn)
+                .timeout(6000.0),
+            ),
+        }
     }
 }
 
@@ -226,7 +292,7 @@ fn actions(ui: &mut Ui, go: &str, accept: Choice) -> Option<Choice> {
     ui.horizontal(|ui| {
         let mut choice = None;
         if button(ui, "Not now").clicked() {
-            choice = Some(Choice::Dismiss);
+            choice = Some(Choice::Answer(Answer::Dismiss));
         }
         if button(ui, go).clicked() {
             choice = Some(accept);
@@ -242,7 +308,7 @@ fn draw(ui: &mut Ui, step: &Step) -> Option<Choice> {
         // Resolved before drawing.
         Step::Landed(_) => None,
         Step::Existing { stack } => {
-            title(ui, "Existing project detected");
+            title(ui, EXISTING_TITLE);
             let detected = if stack.is_empty() {
                 String::new()
             } else {
@@ -263,11 +329,11 @@ fn draw(ui: &mut Ui, step: &Step) -> Option<Choice> {
             actions(
                 ui,
                 "Scan and set up .agents",
-                Choice::Accept(Purpose::App, Scan::Yes),
+                Choice::Answer(Answer::Accept(Purpose::App, Scan::Yes)),
             )
         }
         Step::Framework(purpose) => {
-            title(ui, "Set up the .agents framework?");
+            title(ui, FRAMEWORK_TITLE);
             para(
                 ui,
                 "The .agents folder is a portable context layer that lives inside the workspace: agents record their context, progress, decisions, and skills there as plain files.",
@@ -283,16 +349,16 @@ fn draw(ui: &mut Ui, step: &Step) -> Option<Choice> {
             actions(
                 ui,
                 "Set up .agents framework",
-                Choice::Accept(*purpose, Scan::No),
+                Choice::Answer(Answer::Accept(*purpose, Scan::No)),
             )
         }
         Step::Choose { empty } => {
             title(
                 ui,
                 if *empty {
-                    "Set up this new workspace"
+                    NEW_FOLDER_TITLE
                 } else {
-                    "Set up this workspace"
+                    FOLDER_TITLE
                 },
             );
             para(
@@ -319,7 +385,7 @@ fn draw(ui: &mut Ui, step: &Step) -> Option<Choice> {
                 }
             }
             if button(ui, "Skip").clicked() {
-                choice = Some(Choice::Dismiss);
+                choice = Some(Choice::Answer(Answer::Dismiss));
             }
             choice
         }

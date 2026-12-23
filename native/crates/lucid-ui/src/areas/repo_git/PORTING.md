@@ -106,5 +106,6 @@ Differences from the Electron app:
 
 Differences from the Electron app:
 
-- The dialog floats like the session switch dialog: no backdrop, the window behind stays usable, no icons.
+- No icons yet (the visual kit brings them).
 - Opening another folder while the offer shows replaces it with that folder's offer.
+- Before either write the engine's current folder is read again: a clone switches folders without a click.
