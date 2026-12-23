@@ -302,3 +302,10 @@ fn char_env_file_debug_never_prints_a_value() {
     let shown = format!("{p:?} {:?}", p.entries());
     assert!(!shown.contains("fake-"), "{shown}");
 }
+
+#[test]
+fn char_env_file_object_member_names_are_ordinary() {
+    for name in ["constructor", "toString", "__proto__"] {
+        assert_eq!(slot(name).slot, EnvSlotKind::Workspace, "{name}");
+    }
+}
