@@ -496,15 +496,11 @@ fn stills(row: &str, fake: impl Fn() -> Fake, arrange: impl Fn(&mut Window)) {
         let mut h = window_at(&fake(), theme, size);
         arrange(&mut h);
         h.run_steps(60);
-        // The dialog floats over the list and the chat on purpose (the sheet is not modal), so what
-        // it covers is audited among themselves, apart from it.
+        // The dialog floats over the list on purpose (the sheet is not modal), so the rows are
+        // audited among themselves, apart from it.
         let mut boxes = collect_boxes(&h);
         if h.state().prompt().is_some() {
-            let listed = |name: &str| {
-                ["\"Session: ", "\"Archived (", "\"Timeline - "]
-                    .iter()
-                    .any(|n| name.contains(n))
-            };
+            let listed = |name: &str| name.contains("\"Session: ") || name.contains("\"Archived (");
             for b in boxes.iter_mut().filter(|b| listed(&b.name)) {
                 b.rect = b.rect.translate(egui::vec2(10_000.0, 0.0));
             }

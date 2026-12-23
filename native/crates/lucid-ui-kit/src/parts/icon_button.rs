@@ -28,6 +28,8 @@ pub enum IconButtonKind {
     WindowClose,
     /// `.rail-btn`: 40px, for the activity rail.
     Rail,
+    /// `.ctool.ctool-icon`: a tool under the prompt box.
+    Tool,
     /// `.send-btn`: the accent gradient.
     Send,
     /// `.send-btn.stop`.
@@ -45,6 +47,7 @@ impl IconButtonKind {
             Self::Window => &l.icon_window,
             Self::WindowClose => &l.icon_window_close,
             Self::Rail => &l.icon_rail,
+            Self::Tool => &l.icon_tool,
             Self::Send => &l.icon_send,
             Self::Stop => &l.icon_stop,
             Self::Toast => &l.icon_toast,
@@ -56,7 +59,7 @@ impl IconButtonKind {
         match self {
             Self::Ghost => 16.0,
             Self::Boxed | Self::WindowClose | Self::Toast => 14.0,
-            Self::Small | Self::Window => 15.0,
+            Self::Small | Self::Window | Self::Tool => 15.0,
             Self::Rail => 20.0,
             Self::Send | Self::Stop => 18.0,
         }
@@ -141,14 +144,24 @@ impl Widget for IconButton<'_> {
     fn ui(self, ui: &mut Ui) -> Response {
         let l = look(ui.ctx());
         let part = self.kind.part(l);
-        let size = vec2(
-            part.size.x,
-            if part.size.y > 0.0 {
-                part.size.y
-            } else {
-                l.button.height()
-            },
-        );
+        let size = if self.kind == IconButtonKind::Tool {
+            // `.ctool-icon` has no size of its own: its padding goes around the glyph.
+            let glyph = self.glyph.unwrap_or(self.kind.glyph());
+            let edge = 2.0 * part.rest.border.width;
+            vec2(
+                glyph + part.pad.left + part.pad.right + edge,
+                glyph + part.pad.top + part.pad.bottom + edge,
+            )
+        } else {
+            vec2(
+                part.size.x,
+                if part.size.y > 0.0 {
+                    part.size.y
+                } else {
+                    l.button.height()
+                },
+            )
+        };
         let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
         let name = tip_name(self.tip);
         debug_assert!(

@@ -181,6 +181,11 @@ fn harness_with(
                 .inner_margin(12)
                 .show(ui, |ui| {
                     ui.set_min_size(ui.available_size());
+                    // The window's right rail, where the shell has the Fleet area draw the Agents.
+                    egui::Panel::right("rail")
+                        .resizable(false)
+                        .exact_size(94.0)
+                        .show(ui, |ui| s.area.metrics_ui(ui, &ctx));
                     s.area.ui(ui, &ctx);
                 });
             s.toasts

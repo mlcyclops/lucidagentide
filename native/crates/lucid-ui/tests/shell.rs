@@ -213,10 +213,11 @@ fn look() {
                 ("vault", Some(AreaId::Vault)),
                 ("orbit", Some(AreaId::Orbit)),
                 ("ask", Some(AreaId::AskLucid)),
+                ("agents", None),
             ] {
                 let mut shell = Shell::new(Box::new(NoEngine));
                 shell.set_theme(theme);
-                if let Some(id) = open {
+                if let Some(id) = open.filter(|id| *id != AreaId::AskLucid) {
                     shell.set_nav(shell.nav().open(id));
                 }
                 let scale = shell.scale();
@@ -225,8 +226,27 @@ fn look() {
                     .with_pixels_per_point(scale)
                     // The bundled skills' "→" is in no font the app loads yet.
                     .allow_missing_glyphs()
-                    .build_ui_state(|ui, shell: &mut Shell| shell.ui(ui), shell);
+                    .build_ui_state(
+                        move |ui, shell: &mut Shell| {
+                            // The kit's fonts, which the app turns on later (PR B).
+                            if !lucid_ui_kit::look::enabled(ui.ctx()) {
+                                lucid_ui_kit::look::enable(ui.ctx());
+                                ui.ctx().request_repaint();
+                                return;
+                            }
+                            shell.set_theme(theme);
+                            shell.ui(ui);
+                        },
+                        shell,
+                    );
                 hn.run_steps(6);
+                if let Some((_, button)) = [("agents", "Show Agents"), ("ask", "Ask Lucid")]
+                    .into_iter()
+                    .find(|(n, _)| *n == name)
+                {
+                    press(&mut hn, button);
+                    hn.run_steps(4);
+                }
                 let image = hn.render().expect("render");
                 let file = format!("{dir}/{name}-{theme}-{w}.png");
                 image.save(file).expect("save");

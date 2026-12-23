@@ -35,3 +35,19 @@ pub(crate) fn set_settings_panel(ctx: &Context, panel: bool) {
 pub(super) fn settings_panel(ctx: &Context) -> bool {
     ctx.data(|d| d.get_temp(settings())).unwrap_or(false)
 }
+
+fn agents() -> Id {
+    Id::unique("lucid-agents-view")
+}
+
+/// The right rail shows the Agents instead of the metrics (`.agents-view`).
+pub(crate) fn set_agents_view(ctx: &Context, shown: bool) {
+    if agents_view(ctx) != shown {
+        ctx.data_mut(|d| d.insert_temp(agents(), shown));
+        ctx.request_repaint();
+    }
+}
+
+pub(super) fn agents_view(ctx: &Context) -> bool {
+    ctx.data(|d| d.get_temp(agents())).unwrap_or(false)
+}

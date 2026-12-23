@@ -3038,6 +3038,67 @@ pub(crate) static RULES: &[(&str, &[(&str, &str)])] = &[
     ),
     (".cfg-search .ic", &[("color", "var(--txt-4)")]),
     (
+        ".ctool",
+        &[
+            ("-webkit-app-region", "no-drag"),
+            ("display", "inline-flex"),
+            ("align-items", "center"),
+            ("gap", "6px"),
+            ("flex", "none"),
+            ("white-space", "nowrap"),
+            (
+                "background",
+                "linear-gradient(180deg,var(--bg-3),var(--bg-2))",
+            ),
+            ("border", "1px solid var(--line)"),
+            ("border-radius", "8px"),
+            ("padding", "5px 10px"),
+            ("color", "var(--txt-2)"),
+            ("font-size", "12px"),
+            ("font-weight", "500"),
+            ("font-family", "inherit"),
+            ("cursor", "pointer"),
+            ("box-shadow", "inset 0 1px 0 rgb(var(--tint-rgb) / .04)"),
+            (
+                "transition",
+                "background var(--t) var(--ease),border-color var(--t) var(--ease),color var(--t) var(--ease), box-shadow var(--t) var(--ease),transform var(--t-fast) var(--ease-out)",
+            ),
+        ],
+    ),
+    (
+        ".ctool:hover",
+        &[
+            (
+                "background",
+                "linear-gradient(180deg,var(--bg-4),var(--bg-3))",
+            ),
+            ("border-color", "var(--line-strong)"),
+            ("color", "var(--txt)"),
+            ("transform", "translateY(-1px)"),
+            (
+                "box-shadow",
+                "0 4px 12px -5px rgb(var(--sh-rgb) / .55),inset 0 1px 0 rgb(var(--tint-rgb) / .06)",
+            ),
+        ],
+    ),
+    (
+        ".ctool:active",
+        &[
+            ("transform", "translateY(.5px) scale(.97)"),
+            ("box-shadow", "inset 0 2px 4px rgb(var(--sh-rgb) / .3)"),
+            ("transition-duration", "var(--t-fast)"),
+        ],
+    ),
+    (
+        ".ctool.on",
+        &[
+            ("border-color", "var(--accent)"),
+            ("color", "var(--txt)"),
+            ("background", "var(--accent-dim)"),
+        ],
+    ),
+    (".ctool-icon", &[("padding", "5px 8px")]),
+    (
         ".tb-search",
         &[
             ("-webkit-app-region", "no-drag"),

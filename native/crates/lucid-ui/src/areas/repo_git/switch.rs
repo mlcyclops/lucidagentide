@@ -30,7 +30,7 @@ const DIALOG_W: f32 = 460.0;
 /// Its height before it was measured once.
 const DIALOG_H: f32 = 240.0;
 /// Room kept under the dialog, so it sits above the composer.
-const DIALOG_LIFT: f32 = 110.0;
+const DIALOG_LIFT: f32 = 160.0;
 
 const UNCONFIRMED: &str =
     "The engine did not confirm the session switch. Reconnect to check before sending.";

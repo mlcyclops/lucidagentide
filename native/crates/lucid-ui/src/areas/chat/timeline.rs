@@ -13,6 +13,7 @@ use egui::{
     Align, Color32, Context, CornerRadius, Id, Key, Label, Layout, Rect, RichText, Sense, Shape,
     TextEdit, TextWrapMode, Ui, UiBuilder, WidgetInfo, pos2, vec2,
 };
+use lucid_ui_kit::parts::{IconButton, IconButtonKind};
 use lucid_ui_kit::widgets::{button, icon_button, one_line_label, tooltip};
 
 use super::timeline_model::{
@@ -573,19 +574,7 @@ impl TimelineDock {
 /// The toolbar's clock icon button ("clock" in the kit's icon table, painted: the bundled fonts
 /// have no clock glyph). Named by [`TOGGLE_TIP`].
 pub fn toggle_button(ui: &mut Ui) -> egui::Response {
-    let resp = ui.allocate_response(vec2(28.0, 28.0), Sense::click());
-    let stroke = if resp.hovered() || resp.has_focus() {
-        ui.visuals().widgets.hovered.fg_stroke
-    } else {
-        ui.visuals().widgets.inactive.fg_stroke
-    };
-    let c = resp.rect.center();
-    let p = ui.painter();
-    p.circle_stroke(c, 7.0, stroke);
-    p.line_segment([c, c + vec2(0.0, -4.0)], stroke);
-    p.line_segment([c, c + vec2(3.0, 1.9)], stroke);
-    resp.widget_info(|| WidgetInfo::labeled(egui::Role::Button, true, TOGGLE_TIP));
-    tooltip(resp, TOGGLE_TIP)
+    ui.add(IconButton::new("clock", TOGGLE_TIP).kind(IconButtonKind::Tool))
 }
 
 /// A row count as a width factor (counts are at most a page).

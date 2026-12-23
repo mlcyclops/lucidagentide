@@ -123,10 +123,14 @@ impl Shell {
 
     /// The dialog (`#settings`, `.modal`) or drawer (`.plg-drawer`) over the window. Esc, its
     /// close button, or a press outside it closes it, unless something is drawn above it.
-    pub(super) fn overlay_ui(&mut self, ui: &Ui, p: &'static Palette, window: Rect) {
-        let Some(top) = self.nav.overlay() else {
-            return;
-        };
+    /// Returns what it drew and where.
+    pub(super) fn overlay_ui(
+        &mut self,
+        ui: &Ui,
+        p: &'static Palette,
+        window: Rect,
+    ) -> Option<(AreaId, Rect)> {
+        let top = self.nav.overlay()?;
         // `#settings[data-layout="panel"]`: `min(560px, 92vw)` at the right, under the title bar.
         let panel = top == AreaId::Settings && signals::settings_panel(ui.ctx());
         let drawer = form(top) == Form::Drawer || panel;
@@ -208,6 +212,7 @@ impl Shell {
             self.nav = self.nav.back();
             ui.ctx().request_repaint();
         }
+        Some((top, rect))
     }
 
     /// The Fleet dock (`.share-dock.fleet-dock`): floats over the chat; its head moves it, its

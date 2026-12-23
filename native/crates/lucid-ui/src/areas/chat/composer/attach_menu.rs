@@ -14,6 +14,7 @@ use std::path::Path;
 
 use egui::accesskit::Role;
 use egui::{Button, Key, Modifiers, Response, RichText, Ui, WidgetInfo, vec2};
+use lucid_ui_kit::parts::{IconButton, IconButtonKind};
 use lucid_ui_kit::widgets::popover_place::Side;
 use lucid_ui_kit::widgets::tip_text::tip_value;
 use lucid_ui_kit::widgets::{Popover, button, one_line_label, text_field, tooltip};
@@ -209,28 +210,19 @@ impl PlusMenu {
     }
 
     /// Draws the "+" button (and its menu while open). Returns a pick.
-    /// `row_h` is the bar row's height last frame, so the button sits centered on it.
     pub fn button_ui(
         &mut self,
         ui: &mut Ui,
         cfg: &PlusMenuConfig,
-        row_h: f32,
     ) -> Option<PlusEvent> {
-        // Padded to the bar row's height so it centers with the field drawn after it.
-        let btn = ui
-            .vertical(|ui| {
-                ui.add_space(((row_h - 28.0) / 2.0).max(0.0));
-                ui.add(
-                    Button::new(RichText::new("+").size(17.0))
-                        .selected(self.open)
-                        .frame(self.open)
-                        .min_size(vec2(28.0, 28.0)),
-                )
-            })
-            .inner;
+        let tip = plus_button_tip(cfg);
+        let btn = ui.add(
+            IconButton::new("plus", &tip)
+                .kind(IconButtonKind::Tool)
+                .selected(self.open),
+        );
         let enabled = btn.enabled();
         btn.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, PLUS_BUTTON_NAME));
-        let btn = tooltip(btn, &plus_button_tip(cfg));
         if self.return_focus {
             self.return_focus = false;
             btn.request_focus();

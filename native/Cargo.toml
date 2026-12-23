@@ -25,6 +25,7 @@ lucid-media = { path = "crates/lucid-media" }
 lucid-session = { path = "crates/lucid-session" }
 lucid-relay-client = { path = "crates/lucid-relay-client" }
 lucid-api = { path = "crates/lucid-api" }
+lucid-features = { path = "crates/lucid-features" }
 lucid-shell = { path = "crates/lucid-shell" }
 lucid-updater = { path = "crates/lucid-updater" }
 lucid-webview = { path = "crates/lucid-webview" }
@@ -35,6 +36,7 @@ lucid-ui = { path = "crates/lucid-ui" }
 egui = { version = "0.38", default-features = false, features = ["default_fonts"] }
 egui_extras = { version = "0.38", default-features = false, features = ["svg"] }
 egui_kittest = { version = "0.38", features = ["snapshot", "wgpu"] }
+png = "0.18"
 pulldown-cmark = { version = "0.13", default-features = false }
 syntect = { version = "5.3", default-features = false, features = ["default-syntaxes", "regex-fancy"] }
 two-face = { version = "0.5", default-features = false, features = ["syntect-fancy"] }

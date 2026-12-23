@@ -35,6 +35,7 @@ use lucid_ui_kit::widgets::{ToastOpts, ToastStack, ToastTone};
 use self::frame::ZOOM_STEP;
 use self::paint::color;
 use self::places::{Form, form};
+use crate::areas::ask_lucid::screen::{self, Surface};
 use crate::areas::jobs::about::UpdateState;
 use crate::areas::{
     self, Area, AreaCtx, AreaId, Engine, FileDialogs, MemPrefs, NoDialogs, Relaunch,
@@ -99,6 +100,51 @@ pub const SHORTCUTS: &[Shortcut] = &[
     command(Key::Minus, false, ShortcutAction::ZoomOut),
     command(Key::Num0, false, ShortcutAction::ZoomReset),
 ];
+
+/// Where the parts of the window are this frame.
+#[derive(Debug)]
+struct Regions {
+    /// The area that is open: the side panel's content, or the center.
+    main: Rect,
+    /// The conversation with its message box, or the area in its place.
+    center: Rect,
+    rail: Rect,
+    sidebar: Option<Rect>,
+    inspector: Option<Rect>,
+    side: Option<Rect>,
+    status: Rect,
+}
+
+/// The window's own regions as Ask Lucid names them, in the order it reads them. Ask Lucid as
+/// the main area is not something it reads.
+fn regions(main: AreaId, r: &Regions, titlebar: Rect) -> impl Iterator<Item = Surface> {
+    let center = match form(main) {
+        Form::Center => main,
+        _ => AreaId::Chat,
+    };
+    let body = [
+        r.side.map(|rect| surface(main.title(), "", rect)),
+        (center != AreaId::AskLucid).then(|| surface(center.title(), "", r.center)),
+        r.sidebar.map(|rect| surface("Sessions", "", rect)),
+        Some(surface("Navigation rail", "", r.rail)),
+        r.inspector.map(|rect| surface("Inspector", "", rect)),
+    ];
+    let bars = [("Title bar", titlebar), ("Status bar", r.status)].map(|(kind, rect)| Surface {
+        chrome: true,
+        ..surface(kind, "", rect)
+    });
+    body.into_iter().flatten().chain(bars)
+}
+
+/// A region of the window as Ask Lucid names it.
+fn surface(kind: &'static str, title: &'static str, rect: Rect) -> Surface {
+    Surface {
+        kind,
+        title,
+        rect,
+        chrome: false,
+    }
+}
 
 /// The whole window: navigation, the areas, the theme and the toasts.
 #[derive(Debug)]
@@ -259,19 +305,22 @@ impl Shell {
 
     /// Shows `id` in its place, or closes it when it already shows: a press on its button.
     fn open_area(&mut self, id: AreaId) {
-        if form(id) == Form::Sidebar {
-            self.toggle_sidebar();
-        } else {
-            self.nav = self.nav.press(id);
+        match id {
+            // Ask Lucid docks or floats over whatever is open; it never replaces it.
+            AreaId::AskLucid => self.floating = (self.floating != Some(id)).then_some(id),
+            _ if form(id) == Form::Sidebar => self.toggle_sidebar(),
+            _ => self.nav = self.nav.press(id),
         }
     }
 
     /// Shows `id` in its place.
     fn show_area(&mut self, id: AreaId) {
-        if form(id) == Form::Sidebar {
-            self.frame.show_sidebar(true, self.prefs.as_ref());
-        } else {
-            self.nav = self.nav.open(id);
+        match id {
+            AreaId::AskLucid => self.floating = Some(id),
+            _ if form(id) == Form::Sidebar => {
+                self.frame.show_sidebar(true, self.prefs.as_ref());
+            }
+            _ => self.nav = self.nav.open(id),
         }
     }
 
@@ -303,7 +352,7 @@ impl Shell {
             self.applied = Some(self.theme.id);
         }
         self.frame.load(self.prefs.as_ref());
-        let window = ui.max_rect();
+        let mut window = ui.max_rect();
         let time = ui.input(|i| i.time);
         let now_ms = self.mounts.now_ms(time);
         self.frame_start(palette, time);
@@ -320,7 +369,7 @@ impl Shell {
 
         // Under Settings the bar is drawn last instead, so the window can still be moved.
         let bar_on_top = self.nav.overlay() == Some(AreaId::Settings);
-        Panel::top("lucid-titlebar")
+        let titlebar = Panel::top("lucid-titlebar")
             .frame(Frame::NONE)
             .exact_size(titlebar::HEIGHT)
             .resizable(false)
@@ -328,16 +377,26 @@ impl Shell {
                 if !bar_on_top {
                     self.titlebar(ui, palette);
                 }
-            });
+            })
+            .response
+            .rect;
+        let whole = window;
+        self.reserve_ask_lucid(ui, palette, &mut window);
         let mut avoid = Vec::new();
+        let mut surfaces = Vec::new();
         let rect = if form(self.nav.main()) == Form::Full {
             CentralPanel::default()
                 .frame(Frame::NONE.fill(color(palette, "bg-0")))
                 .show(ui, |ui| self.full_view(ui, palette))
                 .inner
         } else {
-            self.body(ui, palette, now_ms, &mut avoid)
+            let r = self.body(ui, palette, now_ms, &mut avoid);
+            surfaces.extend(regions(self.nav.main(), &r, titlebar));
+            r.main
         };
+        if surfaces.is_empty() {
+            surfaces.push(surface(self.nav.main().title(), "", rect));
+        }
         // An area hosting an `EmbeddedView` (Preview) places it in this rect.
         let covered = self.nav.main_covered()
             || self.floating.is_some()
@@ -346,54 +405,69 @@ impl Shell {
             || self.mounts.about.is_open();
         self.main_rect = (!covered).then_some(rect);
 
-        avoid.extend(self.dock_ui(ui, palette, window));
-        self.overlay_ui(ui, palette, window);
+        // In front first, as Ask Lucid reads them.
+        if let Some(dock) = self.dock_ui(ui, palette, window) {
+            avoid.push(dock);
+            surfaces.insert(0, surface(AreaId::Fleet.title(), "", dock));
+        }
+        if let Some((id, rect)) = self.overlay_ui(ui, palette, window) {
+            surfaces.insert(0, surface("Dialog", id.title(), rect));
+        }
         if bar_on_top {
             let bar = EguiArea::new(Id::unique("lucid-titlebar-top"))
                 .order(Order::Foreground)
-                .fixed_pos(window.min)
+                .fixed_pos(whole.min)
                 .show(ui.ctx(), |ui| {
-                    let bar = vec2(window.width(), titlebar::HEIGHT);
+                    let bar = vec2(whole.width(), titlebar::HEIGHT);
                     ui.set_min_size(bar);
-                    let bar = UiBuilder::new().max_rect(Rect::from_min_size(window.min, bar));
+                    let bar = UiBuilder::new().max_rect(Rect::from_min_size(whole.min, bar));
                     ui.scope_builder(bar, |ui| self.titlebar(ui, palette));
                 });
             ui.ctx().move_to_top(bar.response.layer_id);
         }
-        avoid.extend(self.float_ui(ui, palette, window));
+        avoid.extend(self.float_ui(ui, palette, whole));
         self.mounts_ui(ui, palette, &avoid, now_ms);
         self.search(ui, palette);
         self.frame_end(ui, palette);
+        screen::publish(
+            ui.ctx(),
+            screen::Layout {
+                surfaces,
+                skip: self.toasts.layer_ids().collect(),
+            },
+        );
     }
 
     /// Everything between the title bar and the bottom edge: the status bar, the rail, the
-    /// sidebar, the side panel or the inspector, and the center. Returns the rect of the area
-    /// that is open.
+    /// sidebar, the side panel or the inspector, and the center.
     fn body(
         &mut self,
         ui: &mut Ui,
         palette: &'static Palette,
         now_ms: i64,
         avoid: &mut Vec<Rect>,
-    ) -> Rect {
-        Panel::bottom("lucid-status")
+    ) -> Regions {
+        let status = Panel::bottom("lucid-status")
             .frame(Frame::NONE)
             .exact_size(statusbar::HEIGHT)
             .resizable(false)
-            .show(ui, |ui| self.status(ui, palette));
+            .show(ui, |ui| self.status(ui, palette))
+            .response
+            .rect;
         let rail = Panel::left("lucid-rail")
             .frame(Frame::NONE)
             .exact_size(rail::WIDTH)
             .resizable(false)
-            .show(ui, |ui| self.rail(ui, palette));
-        avoid.push(rail.response.rect);
-        self.sidebar(ui, palette);
+            .show(ui, |ui| self.rail(ui, palette))
+            .response
+            .rect;
+        avoid.push(rail);
+        let sidebar = self.sidebar(ui, palette);
         let main = self.nav.main();
-        let side = if form(main) == Form::Side {
-            Some(self.side_panel(ui, palette, main))
+        let (side, inspector) = if form(main) == Form::Side {
+            (Some(self.side_panel(ui, palette, main)), None)
         } else {
-            self.inspector(ui, palette);
-            None
+            (None, Some(self.inspector(ui, palette)))
         };
 
         let Self {
@@ -414,9 +488,10 @@ impl Shell {
         };
         let area = &mut areas[slot(center)];
         let ground = Frame::new().fill(color(palette, "bg-0"));
-        if center == AreaId::Chat {
+        let window_w = ui.ctx().content_rect().width();
+        let composer = (center == AreaId::Chat).then(|| {
             // `.composer-wrap`: `padding: 10px 26px 18px`.
-            let composer = Panel::bottom("lucid-composer")
+            Panel::bottom("lucid-composer")
                 .frame(ground.inner_margin(egui::Margin {
                     left: 26,
                     right: 26,
@@ -425,23 +500,45 @@ impl Shell {
                 }))
                 .show_separator_line(false)
                 .resizable(false)
-                .show(ui, |ui| area.composer_ui(ui, &ctx));
-            avoid.push(composer.response.rect);
-        }
+                .show(ui, |ui| {
+                    // `.composer-row`: `max-width: min(1080px, 94vw); margin: 0 auto`.
+                    let all = ui.available_rect_before_wrap();
+                    let w = all.width().min(1080.0).min(window_w * 0.94);
+                    let left = (all.center().x - w / 2.0).round();
+                    let column = Rect::from_x_y_ranges(left..=left + w, all.y_range());
+                    ui.scope_builder(UiBuilder::new().max_rect(column), |ui| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        area.composer_ui(ui, &ctx);
+                    });
+                })
+                .response
+                .rect
+        });
+        avoid.extend(composer);
         // Recovery notices: the thread tail in the conversation, and visible from every area.
-        if mounts.recovery.has_ui() {
+        let recovery = mounts.recovery.has_ui().then(|| {
             Panel::bottom("lucid-recovery")
                 .frame(ground.inner_margin(egui::Margin::symmetric(26, 6)))
                 .show_separator_line(false)
                 .resizable(false)
-                .show(ui, |ui| mounts.recovery.draw(ui, &ctx, now_ms));
-        }
+                .show(ui, |ui| mounts.recovery.draw(ui, &ctx, now_ms))
+                .response
+                .rect
+        });
         let rect = CentralPanel::default()
             .frame(ground.inner_margin(egui::Margin::symmetric(26, 8)))
             .show(ui, |ui| area.ui(ui, &ctx))
             .response
             .rect;
-        side.unwrap_or(rect)
+        Regions {
+            main: side.unwrap_or(rect),
+            center: composer.into_iter().chain(recovery).fold(rect, Rect::union),
+            rail,
+            sidebar,
+            inspector,
+            side,
+            status,
+        }
     }
 
     /// What the shell mounts itself, over every area: What's new, About, the update card and the
@@ -574,6 +671,39 @@ impl Shell {
         drawn
     }
 
+    /// Ask Lucid docked at the right or the bottom takes its room from the window, so nothing lies
+    /// under him (`--ask-r`, `--ask-b`). Cuts it off `ui` and `window`.
+    fn reserve_ask_lucid(&mut self, ui: &mut Ui, palette: &'static Palette, window: &mut Rect) {
+        if self.floating != Some(AreaId::AskLucid) {
+            return;
+        }
+        let under_bar = window.with_min_y(window.top() + titlebar::HEIGHT);
+        let ctx = AreaCtx::new(palette, &self.requests, self.engine.as_ref())
+            .with_prefs(self.prefs.as_ref());
+        let Some(dock) = self.areas[slot(AreaId::AskLucid)].floating_rect(under_bar, &ctx) else {
+            return;
+        };
+        if dock.bottom() < under_bar.bottom() || dock.right() < under_bar.right() {
+            return;
+        }
+        // The rect includes the half of the edge handle that sticks out, 3 px.
+        if dock.left() <= under_bar.left() {
+            let h = (window.bottom() - dock.top() - 3.0).max(0.0);
+            Panel::bottom("lucid-ask-room")
+                .frame(Frame::NONE)
+                .exact_size(h)
+                .show(ui, |_| {});
+            window.max.y -= h;
+        } else if dock.top() <= under_bar.top() {
+            let w = (window.right() - dock.left() - 3.0).max(0.0);
+            Panel::right("lucid-ask-room")
+                .frame(Frame::NONE)
+                .exact_size(w)
+                .show(ui, |_| {});
+            window.max.x -= w;
+        }
+    }
+
     /// Draws area `id` in the rect it asks for, on top of every layer drawn so far. Returns
     /// whether it closed (no rect, or its own close) and where it was drawn.
     fn draw_floating(
@@ -595,12 +725,17 @@ impl Shell {
             .order(Order::Foreground)
             .fixed_pos(rect.min)
             .show(ui.ctx(), |ui| {
-                Frame::window(ui.style())
+                // Ask Lucid draws its own frame.
+                let frame = match id {
+                    AreaId::AskLucid => Frame::NONE,
+                    _ => Frame::window(ui.style()),
+                };
+                frame
                     .show(ui, |ui| {
                         ui.scope_builder(
                             UiBuilder::new().max_rect(Rect::from_min_size(
                                 ui.cursor().min,
-                                rect.size() - Frame::window(ui.style()).total_margin().sum(),
+                                rect.size() - frame.total_margin().sum(),
                             )),
                             |ui| area.floating_ui(ui, &ctx),
                         )

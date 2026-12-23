@@ -6,8 +6,8 @@
 //! buttons, resize handles, header drag with the snap preview, Alt+Arrow keys, the minimized pill
 //! with its unread dot and working state, the header figure, and the warm-up call on open.
 //!
-//! No shell seam lets an area draw over the others yet, so the area's own rect stands in for the
-//! window viewport and a strip at its top stands in for the title bar with the "Ask Lucid" chip.
+//! The shell floats it over the window ([`float_rect`], [`float`]). Drawn as an area ([`show`]) the
+//! area's own rect stands in for the window viewport and a strip at its top for the title bar.
 
 use std::time::Duration;
 
@@ -41,6 +41,8 @@ const EDGE: f32 = 6.0;
 const TOOL: f32 = 28.0;
 /// Height of the pill.
 const PILL_H: f32 = 38.0;
+/// Room for the pill's text in any font.
+const PILL_ROOM: f32 = 130.0;
 /// Pixels a docked header is pulled before it undocks.
 const PULL: f32 = 8.0;
 /// How often an animated figure or pill repaints.
@@ -133,6 +135,8 @@ pub struct DockWindow {
     was_working: bool,
     /// The header's height last frame.
     head_h: f32,
+    /// The pass the shell last floated it over the window, if it does.
+    floated: Option<u64>,
     /// A widget in the dock or on its edge had focus at the end of last frame.
     focus_in: bool,
     /// The question field takes the focus the next time the panel is drawn (set by `open`).
@@ -251,6 +255,16 @@ impl DockWindow {
         s.mode = mode;
         s.minimized = false;
         self.dirty = true;
+    }
+
+    /// Where a pill `width` wide sits in the viewport.
+    fn pill_at(&self, width: f32) -> egui::Vec2 {
+        let (w, h) = (pt(self.vp.w), pt(self.vp.h));
+        if self.laid == DockMode::Bottom {
+            vec2((w - width) / 2.0, h - 14.0 - PILL_H)
+        } else {
+            vec2(w - 18.0 - width, h - 22.0 - PILL_H)
+        }
     }
 
     /// The free area under the title strip, in viewport coordinates.
@@ -451,9 +465,6 @@ impl DockWindow {
 /// rest. This is the area's `ui`.
 pub(super) fn show(p: &mut AskLucid, ui: &mut Ui, ctx: &AreaCtx<'_>) {
     let full = ui.max_rect();
-    let now = ui.input(|i| i.time);
-    let pal = ctx.palette();
-    let color = |t: &str, fallback: Color32| pal.color(t).unwrap_or(fallback);
     let w = &mut p.window;
     w.origin = full.min;
     w.vp = Viewport {
@@ -493,7 +504,58 @@ pub(super) fn show(p: &mut AskLucid, ui: &mut Ui, ctx: &AreaCtx<'_>) {
     if toggle || chip {
         p.toggle_dock(ctx);
     }
+    // The area is the viewport: it fills its rect even with only the pill on it.
+    ui.expand_to_include_rect(full);
+    draw(p, ui, ctx);
+}
 
+/// Where the dock lies over the app's window, whose part under the title bar is `window`: the
+/// panel with the half of its handles that sticks out, or the pill. Showing it is opening it.
+pub(super) fn float_rect(p: &mut AskLucid, window: Rect, ctx: &AreaCtx<'_>) -> Rect {
+    let w = &mut p.window;
+    w.origin = window.min - vec2(0.0, BAR_H);
+    w.vp = Viewport {
+        w: f64::from(window.width()),
+        h: f64::from(window.height() + BAR_H),
+    };
+    if w.state.is_none() {
+        let stored = ctx.prefs().get(STORAGE_KEY);
+        w.state = Some(parse_dock_state(stored.as_deref(), w.vp));
+    }
+    if !w.open {
+        p.open_dock(ctx);
+    }
+    let w = &mut p.window;
+    let shown = w.lay_out();
+    if p.dock_minimized() {
+        let size = vec2(PILL_ROOM, PILL_H);
+        return Rect::from_min_size(p.window.origin + p.window.pill_at(size.x), size);
+    }
+    p.window.screen(shown).expand(EDGE / 2.0)
+}
+
+/// Draws the dock or its pill where [`float_rect`] put it. True once it is closed.
+pub(super) fn float(p: &mut AskLucid, ui: &mut Ui, ctx: &AreaCtx<'_>) -> bool {
+    p.window.floated = Some(ui.ctx().cumulative_pass_nr());
+    ui.expand_to_include_rect(ui.max_rect());
+    draw(p, ui, ctx);
+    !p.window.open
+}
+
+/// The window stopped drawing the dock without closing it (its title bar button, the shortcut):
+/// an answer that lands from here on is unread.
+pub(super) fn drop_float(p: &mut AskLucid, pass: u64) {
+    if p.window.floated.is_some_and(|at| pass > at + 2) {
+        p.window.floated = None;
+        p.close_dock();
+    }
+}
+
+/// The dock or its pill, and what goes on behind them.
+fn draw(p: &mut AskLucid, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+    let now = ui.input(|i| i.time);
+    let pal = ctx.palette();
+    let color = |t: &str, fallback: Color32| pal.color(t).unwrap_or(fallback);
     p.poll(now);
     let working = p.is_working();
     let w = &mut p.window;
@@ -503,8 +565,6 @@ pub(super) fn show(p: &mut AskLucid, ui: &mut Ui, ctx: &AreaCtx<'_>) {
     w.was_working = working;
     p.window.dot |= p.is_unread();
 
-    // The area is the viewport: it fills its rect even with only the pill on it.
-    ui.expand_to_include_rect(full);
     let shown = p.window.open && !p.dock_minimized();
     if shown {
         // Fitted to the viewport only while shown, as `dock.ts` does: a closed dock keeps its
@@ -596,6 +656,7 @@ fn window_ui(
             });
         },
     );
+    p.set_screen_own(rect);
     p.window.active = false;
     if p.take_close_request() {
         p.close_dock();
@@ -748,7 +809,6 @@ fn handle_cursor(dir: &str) -> egui::CursorIcon {
 
 /// The minimized pill: "Ask Lucid", the unread dot, and a breathing border while working.
 fn pill_ui(p: &mut AskLucid, ui: &mut Ui, now: f64, color: &dyn Fn(&str, Color32) -> Color32) {
-    let vp = p.window.vp;
     let font = egui::TextStyle::Button.resolve(ui.style());
     let text = ui.painter().layout_no_wrap(
         "Ask Lucid".to_owned(),
@@ -756,13 +816,7 @@ fn pill_ui(p: &mut AskLucid, ui: &mut Ui, now: f64, color: &dyn Fn(&str, Color32
         color("txt", ui.visuals().text_color()),
     );
     let size = vec2(text.size().x + 26.0, PILL_H);
-    let bottom = p.window.laid == DockMode::Bottom;
-    let min = if bottom {
-        pos2((pt(vp.w) - size.x) / 2.0, pt(vp.h) - 14.0 - size.y)
-    } else {
-        pos2(pt(vp.w) - 18.0 - size.x, pt(vp.h) - 22.0 - size.y)
-    };
-    let rect = Rect::from_min_size(p.window.origin + min.to_vec2(), size);
+    let rect = Rect::from_min_size(p.window.origin + p.window.pill_at(size.x), size);
     let resp = ui.interact(rect, ui.scope_id().with("ask-lucid-pill"), Sense::click());
     let working = p.is_working();
     let dot = p.window.dot;

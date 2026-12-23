@@ -7,6 +7,7 @@ pub mod answer;
 pub mod approvals;
 pub mod composer;
 pub mod events;
+mod hero;
 pub mod hud;
 pub mod images;
 mod jsnum;
@@ -21,6 +22,7 @@ pub mod subagent;
 pub mod timeline;
 pub mod timeline_model;
 pub mod toolfail;
+mod tools;
 pub mod transcript;
 pub mod turn_end;
 pub mod views;
@@ -1011,14 +1013,6 @@ impl Area for ChatArea {
     fn composer_ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         let now = ui.input(|i| i.time);
         self.drain(ctx, now);
-        // The tools row.
-        ui.horizontal(|ui| {
-            let t = timeline::toggle_button(ui);
-            if t.clicked() {
-                self.timeline.toggle(t.id, ctx);
-            }
-            self.each_part(|p, chat| p.tools_ui(chat, ui, ctx));
-        });
         if self.approvals.has_dock() {
             let mut radar = false;
             let picked = self.approvals.dock_ui(ui, &mut |_| radar = true);
@@ -1093,6 +1087,7 @@ impl Area for ChatArea {
             }
             None => {}
         }
+        self.tools_row(ui, ctx);
     }
 }
 

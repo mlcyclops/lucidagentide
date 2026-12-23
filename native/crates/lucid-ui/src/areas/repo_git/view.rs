@@ -13,9 +13,10 @@ use egui::{
     WidgetInfo, pos2, vec2,
 };
 use lucid_api::sessions::Lanes;
-use lucid_ui_kit::parts::{IconButton, IconButtonKind};
+use lucid_ui_kit::parts::{IconButton, IconButtonKind, SearchInput};
 use lucid_ui_kit::theme::Palette;
-use lucid_ui_kit::widgets::{button, text_field_hint, tooltip};
+use lucid_ui_kit::type_scale::TypeStyle;
+use lucid_ui_kit::widgets::tooltip;
 
 use super::archive::Unread;
 use super::glyph::{self, Glyph};
@@ -123,10 +124,11 @@ pub(super) fn workspace_bar(ui: &mut Ui, palette: &Palette, bar: &WsBar) -> bool
             painter,
             square(inner.right() - 12.0, top, 12.0),
             Glyph::Sliders,
-            dim,
+            accent.gamma_multiply(0.5),
         );
         let room = inner.right() - 20.0 - text_x;
-        let galley = glyph::one_line(ui, name, font, txt, room);
+        let bold = TypeStyle::new(12.5).weight(600.0);
+        let galley = bold.one_line(ui.ctx(), name, txt, room);
         painter.galley(pos2(text_x, top - galley.size().y / 2.0), galley, txt);
         if let Some((left, push)) = repo {
             let y = inner.bottom() - 7.0;
@@ -216,7 +218,6 @@ const SEARCH_NAME: &str = "Search sessions by title or by what was said";
 const SEARCH_ERROR: &str =
     "Search did not answer. The engine may be restarting; try again in a moment.";
 /// Side of the search glyph and of the Agents button.
-const GLYPH: f32 = 14.0;
 const TOGGLE: f32 = 28.0;
 
 pub(super) fn draw(
@@ -231,10 +232,12 @@ pub(super) fn draw(
     ui.horizontal(|ui| {
         let ink = palette.color("txt-3").unwrap_or(Color32::GRAY);
         let head = RichText::new("SESSIONS").size(11.0).color(ink);
-        ui.add_space(4.0);
+        // `.side-head { padding: 13px 14px 8px }`, of which the sidebar has 8.
+        ui.add_space(6.0);
         ui.label(head.extra_letter_spacing(1.4));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 12.0;
+            ui.add_space(6.0);
             let small = |icon, tip| IconButton::new(icon, tip).kind(IconButtonKind::Small);
             if ui.add(small("expand", "Collapse panel")).clicked() {
                 signals::collapse_sidebar(ui.ctx());
@@ -545,7 +548,10 @@ fn action_button(
 
 /// A wrapped quiet paragraph (`.side-empty`).
 fn note(ui: &mut Ui, text: &str) {
-    ui.add(Label::new(RichText::new(text).weak()).wrap());
+    let ink = lucid_ui_kit::look::look(ui.ctx()).txt_4;
+    egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(12, 14))
+        .show(ui, |ui| TypeStyle::new(12.0).line(1.6).label(ui, text, ink));
 }
 
 /// The search box (Esc clears it) and the Agents toggle.
@@ -556,32 +562,26 @@ fn find_bar(ui: &mut Ui, palette: &Palette, bar: Bar<'_>) -> Option<Act> {
         hidden,
     } = bar;
     let mut act = None;
-    let dim = color(palette, "txt-3", ui);
     ui.horizontal(|ui| {
-        let (glyph, _) = ui.allocate_exact_size(vec2(GLYPH, TOGGLE), Sense::hover());
-        let lens = glyph.center() - vec2(1.5, 1.5);
-        let stroke = Stroke::new(1.4, dim);
-        ui.painter().circle_stroke(lens, 4.5, stroke);
-        ui.painter()
-            .line_segment([lens + vec2(3.3, 3.3), lens + vec2(6.5, 6.5)], stroke);
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if agents_toggle(ui, palette, spokes, hidden).clicked() {
-                act = Some(Act::ToggleSpokes);
-            }
-            ui.spacing_mut().text_edit_width = ui.available_width();
-            let field = text_field_hint(ui, text, SEARCH_NAME, "Search sessions");
-            // egui drops focus on Escape before this runs.
-            if (field.has_focus() || field.lost_focus())
-                && !text.is_empty()
-                && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
-            {
-                text.clear();
-                field.request_focus();
-                act = Some(Act::Typed);
-            } else if field.changed() {
-                act = Some(Act::Typed);
-            }
-        });
+        // `.sess-find`: `gap: 6px; padding: 0 12px`, of which the sidebar has 8.
+        ui.spacing_mut().item_spacing.x = 6.0;
+        ui.add_space(4.0);
+        let w = ui.available_width() - TOGGLE - 6.0 - 4.0;
+        let field = ui.add(SearchInput::new(text, SEARCH_NAME, "Search sessions").width(w));
+        // egui drops focus on Escape before this runs.
+        if (field.has_focus() || field.lost_focus())
+            && !text.is_empty()
+            && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+        {
+            text.clear();
+            field.request_focus();
+            act = Some(Act::Typed);
+        } else if field.changed() {
+            act = Some(Act::Typed);
+        }
+        if agents_toggle(ui, palette, spokes, hidden).clicked() {
+            act = Some(Act::ToggleSpokes);
+        }
     });
     act
 }

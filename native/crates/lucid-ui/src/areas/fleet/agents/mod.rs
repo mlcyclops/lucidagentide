@@ -212,7 +212,12 @@ pub(super) struct Agents {
 const ADD_ID: &str = "\u{1}add";
 
 impl Agents {
-    /// Draws the rail at the right of `ui` and runs its polls. `status` is the Fleet poll's last
+    /// Whether the rail shows the Agents (`view === "agents"`).
+    pub(super) fn is_shown(&self) -> bool {
+        self.shown
+    }
+
+    /// Draws the toggle and the list into the right rail `ui` and runs its polls. `status` is the Fleet poll's last
     /// answer.
     pub(super) fn ui(
         &mut self,
@@ -239,6 +244,7 @@ impl Agents {
                 .request_repaint_after(std::time::Duration::from_secs_f64(POLL_S));
         }
         self.land(ui.ctx(), ctx, status, now);
+        crate::shell::signals::set_agents_view(ui.ctx(), self.shown);
         view::draw(ui, ctx, self, now);
     }
 

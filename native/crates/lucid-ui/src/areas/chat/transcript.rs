@@ -575,11 +575,7 @@ impl Transcript {
         hook: &mut dyn FnMut(&mut Ui, Slot<'_>),
     ) -> Option<Download> {
         if self.entries.is_empty() {
-            ui.with_layout(Layout::top_down(Align::Center), |ui| {
-                ui.add_space(ui.available_height() * 0.35);
-                ui.heading(EMPTY_TITLE);
-                one_line_label(ui, EMPTY_DETAIL);
-            });
+            super::hero::ui(ui, EMPTY_TITLE, EMPTY_DETAIL);
             return None;
         }
         let mut out = None;
@@ -587,6 +583,7 @@ impl Transcript {
             .auto_shrink([false, false])
             .stick_to_bottom(true)
             .show(ui, |ui| {
+                lucid_ui_kit::clip::report_clip(ui);
                 if let Some(note) = &self.head_note {
                     ui.vertical_centered(|ui| {
                         ui.add(egui::Label::new(RichText::new(note).small().weak()).truncate());

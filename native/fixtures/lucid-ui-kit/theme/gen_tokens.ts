@@ -81,6 +81,7 @@ body | .btn-mini | .btn-mini:hover | .btn-mini.ok:hover | .btn-mini.danger | .bt
 .insp-tab.active.mem | .insp-tab.active::after
 .prov-key | .prov-key:hover | .prov-key:focus | .prov-key::placeholder
 .cfg-search | .cfg-search input | .cfg-search .ic
+.ctool | .ctool:hover | .ctool:active | .ctool.on | .ctool-icon
 .tb-search | .tb-search:hover | .tb-search kbd | .composer | .composer:focus-within | .composer textarea
 .sess | .sess:hover | .sess.active | .sess.active::before | .sess .t | .sess .m
 .cfg-opt | .cfg-opt:hover | .cfg-opt.on | .cfg-opt .id | .fb-item | .fb-item:hover

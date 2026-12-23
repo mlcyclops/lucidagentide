@@ -606,6 +606,10 @@ look! {
         };
         /// `.rail-btn.active::before`: the bar at the rail's edge.
         rail_bar: Text [".rail-btn.active::before"];
+        /// `.ctool.ctool-icon`: a tool under the prompt box.
+        icon_tool: Control [".ctool", ".ctool-icon"] {
+            hover: [".ctool:hover"], pressed: [".ctool:active"], selected: [".ctool.on"],
+        };
         /// `.send-btn`.
         icon_send: Control [".send-btn"] {
             hover: [".send-btn:hover"], pressed: [".send-btn:active"], disabled: [".send-btn:disabled"],

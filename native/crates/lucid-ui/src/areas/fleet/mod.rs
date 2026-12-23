@@ -189,6 +189,29 @@ impl Area for FleetArea {
         AreaId::Fleet
     }
 
+    /// The Agents view of the window's right rail: the toggle in its head and, when it is on, the
+    /// Agents in place of the metrics. It works with the Fleet panel closed too.
+    fn metrics_ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        let now = ui.input(|i| i.time);
+        let panel_polls = self
+            .fleet
+            .drawn_at
+            .is_some_and(|t| now - t <= 2.0 * POLL.as_secs_f64());
+        if self.agents.is_shown() && !panel_polls {
+            self.poll(now, ctx);
+            self.land();
+            ui.ctx().request_repaint_after(POLL);
+        }
+        if self.fleet.offline {
+            self.agents.lanes_loaded = agents::LanesLoaded::Yes;
+        }
+        self.agents.ui(ui, ctx, self.fleet.last.as_ref());
+        if let Some(lane) = self.agents.take_reveal() {
+            dock::reveal(&mut self.fleet, &lane);
+            ctx.open(AreaId::Fleet);
+        }
+    }
+
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         if self.fleet.current.is_empty() {
             EVERYTHING.clone_into(&mut self.fleet.current);
@@ -233,13 +256,6 @@ impl Area for FleetArea {
         }
         // The review dialog takes Esc before the dock reads it as minimize.
         self.review.ui(ui, ctx);
-        if self.fleet.offline {
-            self.agents.lanes_loaded = agents::LanesLoaded::Yes;
-        }
-        self.agents.ui(ui, ctx, self.fleet.last.as_ref());
-        if let Some(lane) = self.agents.take_reveal() {
-            dock::reveal(&mut self.fleet, &lane);
-        }
         dock::land(&mut self.fleet, ctx);
         if dock::minimized(&self.fleet) {
             dock::pill(ui, ctx.palette(), &mut self.fleet);

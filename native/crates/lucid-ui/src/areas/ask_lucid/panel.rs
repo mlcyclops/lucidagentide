@@ -20,6 +20,7 @@ use lucid_ui_kit::widgets::{button, one_line_label, tooltip};
 use super::attach::{self, Attach, Sent};
 use super::cards::{self, Cards};
 use super::recs::{Asked, Picked, Recs, WelcomeItem, welcome_items};
+use super::screen::Captured;
 use super::wire::{
     ASK_PATH, ASK_SUGGESTIONS, Ask, BRIEF_QUESTION, COULD_NOT_REACH, Phase, Reply, Role, Turn,
     bare_model, parse_answer, phase_line, request_body, seen_line, wait_clock,
@@ -72,7 +73,10 @@ enum Entry {
 #[derive(Debug)]
 struct Pending {
     /// The answer's NDJSON lines; dropping it ends this question's read and nothing else.
-    stream: EngineStream,
+    /// `None` while the screen is being read.
+    stream: Option<EngineStream>,
+    /// The question's JSON until it is posted.
+    body: String,
     asked_at: f64,
     sent: Sent,
 }
@@ -96,6 +100,8 @@ pub struct AskLucid {
     recs: Recs,
     /// The dock window around the panel (`window.rs`).
     pub(super) window: super::window::DockWindow,
+    /// Reads the screen that goes with a question.
+    screen: super::screen::ScreenReader,
     /// Kept from the last draw: [`Area::background`] gets no `egui` to ask for a repaint.
     egui: Option<egui::Context>,
 }
@@ -111,6 +117,7 @@ impl AskLucid {
     pub fn new() -> Self {
         Self {
             egui: None,
+            screen: super::screen::ScreenReader::default(),
             turns: Vec::new(),
             log: Vec::new(),
             input: String::new(),
@@ -201,22 +208,55 @@ impl AskLucid {
         self.status = Status::Working;
         self.model.clear();
         self.phase = phase_line("reading", "");
-        let body = sent.add_to_body(request_body(&text, &self.turns, ask));
+        let body = request_body(&text, &self.turns, ask);
         self.turns.push(Turn {
             role: Role::User,
             text,
         });
-        let stream = ctx.engine().stream(StreamCall::Lines {
-            path: ASK_PATH.to_owned(),
-            body,
-        });
+        // The screen is read at the moment of asking, so "this" means what the user sees now:
+        // the question goes out once this frame's text and picture are in.
         self.pending = Some(Pending {
-            stream,
+            stream: None,
+            body,
             asked_at: now,
             sent,
         });
+        match &self.egui {
+            Some(egui) => {
+                self.screen.arm(egui, ctx.prefs(), now);
+            }
+            None => self.post(ctx, &Captured::default(), now),
+        }
+    }
+
+    /// Sends the question that waits for the screen, once it has been read.
+    pub(super) fn poll_screen(&mut self, ctx: &AreaCtx<'_>, now: f64) {
+        if self.pending.as_ref().is_none_or(|p| p.stream.is_some()) {
+            return;
+        }
+        let Some(egui) = &self.egui else { return };
+        match self.screen.take(egui, now) {
+            Some(captured) => self.post(ctx, &captured, now),
+            None => egui.request_repaint_after(TICK),
+        }
+    }
+
+    fn post(&mut self, ctx: &AreaCtx<'_>, captured: &Captured, now: f64) {
+        let Some(p) = &mut self.pending else { return };
+        let body = p
+            .sent
+            .add_to_body(captured.add_to_body(std::mem::take(&mut p.body)));
+        p.stream = Some(ctx.engine().stream(StreamCall::Lines {
+            path: ASK_PATH.to_owned(),
+            body,
+        }));
         // A reply that came back before `stream` returned lands this frame.
         self.poll(now);
+    }
+
+    /// Where Ask Lucid is drawn: left out of what Lucid reads, painted over in the picture.
+    pub(super) fn set_screen_own(&self, rect: egui::Rect) {
+        self.screen.set_own(rect);
     }
 
     /// The header figure's state at `now` (ASK-013).
@@ -248,7 +288,8 @@ impl AskLucid {
     /// Lands what arrived since the last frame: phase lines as they come, then the reply.
     pub(super) fn poll(&mut self, now: f64) {
         let Some(p) = &self.pending else { return };
-        for item in p.stream.poll() {
+        let Some(stream) = &p.stream else { return };
+        for item in stream.poll() {
             match item {
                 StreamItem::Line(line) => {
                     let answer = parse_answer(&line);
@@ -269,6 +310,9 @@ impl AskLucid {
     /// Stops waiting for the question that is out. The chat turn is not touched.
     fn stop(&mut self) {
         let Some(p) = self.pending.take() else { return };
+        if let Some(egui) = &self.egui {
+            self.screen.cancel(egui);
+        }
         self.turns.pop(); // never answered, so not history
         self.attach.unanswered(p.sent);
         self.log.push(Entry::Note(STOPPED_NOTE.to_owned()));
@@ -354,6 +398,13 @@ impl AskLucid {
     /// Draws the panel into `ui`, filling it.
     pub fn show(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         let now = ui.input(|i| i.time);
+        self.egui.get_or_insert_with(|| ui.ctx().clone());
+        self.screen.attach(ui.ctx());
+        self.screen.set_own(ui.max_rect());
+        if let Some(surfaces) = super::screen::rec_surfaces(ui.ctx()) {
+            self.recs.surfaces = surfaces;
+        }
+        self.poll_screen(ctx, now);
         self.poll(now);
         self.attach.poll(ctx);
         self.recs.tick(ui, ctx, now);
@@ -666,7 +717,28 @@ impl Area for AskLucid {
         super::window::show(self, ui, ctx);
     }
 
+    fn floating_rect(&mut self, window: egui::Rect, ctx: &AreaCtx<'_>) -> Option<egui::Rect> {
+        Some(super::window::float_rect(self, window, ctx))
+    }
+
+    fn floating_ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) -> bool {
+        self.egui.get_or_insert_with(|| ui.ctx().clone());
+        super::window::float(self, ui, ctx)
+    }
+
     fn background(&mut self, ctx: &AreaCtx<'_>) {
+        if let Some(egui) = self.egui.clone() {
+            let now = egui.input(|i| i.time);
+            super::window::drop_float(self, egui.cumulative_pass_nr());
+            self.poll_screen(ctx, now);
+            // Sampled whether or not the panel is shown (`followScreenForLucid`).
+            if let Some(surfaces) = super::screen::rec_surfaces(&egui) {
+                self.recs.surfaces = surfaces;
+                if let Some(wait) = self.recs.sample(now) {
+                    egui.request_repaint_after(Duration::from_secs_f64(wait));
+                }
+            }
+        }
         if self.poll_hidden(ctx)
             && let Some(egui) = &self.egui
         {

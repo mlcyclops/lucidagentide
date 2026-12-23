@@ -11,12 +11,12 @@ use egui::{
 use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::widgets::tooltip;
 
-use super::Shell;
 use super::frame::{INSPECTOR_W, Inspector, Tab, Tile};
 use super::paint::{self, color};
 use super::sidebar::{Drag, resizer};
 use super::titlebar::{Look, QUIET, icon_button};
-use crate::areas::AreaCtx;
+use super::{Shell, signals, slot};
+use crate::areas::{AreaCtx, AreaId};
 
 /// `.inspector.rail .metrics-rail`: `padding: 8px 6px 8px 13px`, tiles at least 48 wide, at most
 /// 168 in all.
@@ -84,7 +84,7 @@ impl Shell {
     }
 
     /// Draws the inspector at the right edge of `ui`.
-    pub(super) fn inspector(&mut self, ui: &mut Ui, p: &'static Palette) {
+    pub(super) fn inspector(&mut self, ui: &mut Ui, p: &'static Palette) -> Rect {
         let open = matches!(self.frame.inspector, Inspector::Open(_));
         let tiles = if open { Vec::new() } else { self.frame.tiles() };
         let width = if open {
@@ -99,7 +99,8 @@ impl Shell {
                     let n = number_line(ui, t, plain).size().x;
                     n.max(label_line(ui, t, plain).size().x)
                 })
-                .fold(32.0, f32::max);
+                // `.rail-head`: two buttons side by side.
+                .fold(56.0, f32::max);
             (widest + 14.0 + RAIL_PAD.0 + RAIL_PAD.1).clamp(RAIL_W.0, RAIL_W.1)
         };
         Panel::right("lucid-inspector")
@@ -118,21 +119,31 @@ impl Shell {
                 } else {
                     self.metrics(ui, p, all, &tiles);
                 }
-            });
+            })
+            .response
+            .rect
     }
 
     fn metrics(&mut self, ui: &mut Ui, p: &'static Palette, all: Rect, tiles: &[Tile]) {
-        if !ui.rect_contains_pointer(all) {
-            ui.multiply_opacity(0.55);
-        }
+        let agents = signals::agents_view(ui.ctx());
         let inner = Rect::from_min_max(
             all.min + vec2(RAIL_PAD.0, 8.0),
             all.max - vec2(RAIL_PAD.1, 8.0),
         );
+        // The Fleet area draws the Agents toggle in the head and, when it is on, the Agents.
         ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
+            let ctx = AreaCtx::new(p, &self.requests, self.engine.as_ref())
+                .with_prefs(self.prefs.as_ref())
+                .with_time(ui.input(|i| i.time));
+            self.areas[slot(AreaId::Fleet)].metrics_ui(ui, &ctx);
+        });
+        ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
+            if !ui.rect_contains_pointer(all) {
+                ui.multiply_opacity(0.55);
+            }
             ui.spacing_mut().item_spacing.y = TILE_GAP;
             let (row, _) = ui.allocate_exact_size(vec2(inner.width(), 30.0), Sense::hover());
-            let at = Rect::from_center_size(row.center(), vec2(32.0, 30.0));
+            let at = Rect::from_center_size(row.center() - vec2(19.0, 0.0), vec2(32.0, 30.0));
             let look = Look {
                 glyph: 16.0,
                 radius: 8,
@@ -152,6 +163,9 @@ impl Shell {
             if expand.clicked() {
                 self.frame.inspector = Inspector::Open(self.frame.inspector.tab());
             }
+            if agents {
+                return;
+            }
             ScrollArea::vertical()
                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                 .auto_shrink(false)
@@ -162,7 +176,7 @@ impl Shell {
                     }
                     let ctx = AreaCtx::new(p, &self.requests, self.engine.as_ref())
                         .with_prefs(self.prefs.as_ref());
-                    for a in &mut self.areas {
+                    for a in self.areas.iter_mut().filter(|a| a.id() != AreaId::Fleet) {
                         a.metrics_ui(ui, &ctx);
                     }
                 });

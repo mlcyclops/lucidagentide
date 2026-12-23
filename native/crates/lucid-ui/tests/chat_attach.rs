@@ -922,6 +922,7 @@ fn ask_lucid_menu_is_reduced() {
         |ui, s: &mut Ask| {
             let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &s.requests, &s.engine);
             let _: Option<ComposerAction> = s.c.ui_with(ui, false, &ctx);
+            s.c.plus_ui(ui, &ctx);
         },
         state,
     );

@@ -47,12 +47,12 @@ impl Shell {
         self.frame.show_sidebar(open, self.prefs.as_ref());
     }
 
-    pub(super) fn sidebar(&mut self, ui: &mut Ui, p: &'static Palette) {
+    pub(super) fn sidebar(&mut self, ui: &mut Ui, p: &'static Palette) -> Option<Rect> {
         if !self.frame.sidebar.open {
-            return;
+            return None;
         }
         let bg = color(p, "bg-1");
-        Panel::left("lucid-sidebar")
+        let shown = Panel::left("lucid-sidebar")
             .frame(Frame::NONE)
             .exact_size(self.frame.sidebar.width)
             .resizable(false)
@@ -67,12 +67,13 @@ impl Shell {
                 );
                 Frame::new()
                     .inner_margin(Margin {
-                        left: 10,
-                        right: 10,
+                        left: 8,
+                        right: 8,
                         top: 10,
                         bottom: 8,
                     })
                     .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
                         let ctx = AreaCtx::new(p, &self.requests, self.engine.as_ref())
                             .with_prefs(self.prefs.as_ref());
                         self.areas[slot(AreaId::RepoGit)].ui(ui, &ctx);
@@ -91,5 +92,6 @@ impl Shell {
                     None => {}
                 }
             });
+        Some(shown.response.rect)
     }
 }

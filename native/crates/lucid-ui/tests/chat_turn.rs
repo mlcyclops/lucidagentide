@@ -26,7 +26,7 @@ use lucid_ui::areas::{
     StreamCall,
 };
 use lucid_ui::shell::{MIN_SIZE, Shell};
-use lucid_ui_kit::audit::{MIN_GAP, audit_boxes, collect_boxes};
+use lucid_ui_kit::audit::audit_harness;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 
 const WIDE: Vec2 = Vec2::new(1320.0, 860.0);
@@ -685,11 +685,7 @@ fn shell(engine: Script, theme: &str, size: Vec2) -> Harness<'static, Shell> {
 }
 
 fn snap(h: &mut Harness<'static, Shell>, name: &str) {
-    // What the thread scrolled away lies under the title bar, clipped: no neighbor of its controls.
-    let mut boxes = collect_boxes(h);
-    let answers = ["\"Allow\"", "\"Deny\""];
-    boxes.retain(|b| b.rect.top() > 48.0 || !answers.iter().any(|a| b.name.contains(a)));
-    let report = audit_boxes(&boxes, MIN_GAP);
+    let report = audit_harness(h);
     assert!(report.is_clean(), "{name}: {report:?}");
     let out = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../docs/parity/evidence");
     h.snapshot_options(name, &SnapshotOptions::new().output_path(out));
