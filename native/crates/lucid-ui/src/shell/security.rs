@@ -246,7 +246,11 @@ impl SecurityPanel {
         let mut open = self.folds.get(id).copied().unwrap_or(default_open);
         let was = open;
         ui.push_id(id, |ui| {
-            section_sub(ui, title, sub, count, &mut open, |ui| body(self, ui));
+            section_sub(ui, title, sub, count, &mut open, |ui| {
+                // The kit's section body has no gaps of its own.
+                ui.spacing_mut().item_spacing.y = 6.0;
+                body(self, ui);
+            });
         });
         if open != was {
             self.folds.insert(id, open);
@@ -418,6 +422,7 @@ impl SecurityPanel {
             true,
             |panel, ui| {
                 if active.len() > 1 {
+                    ui.add_space(4.0);
                     panel.dismiss_all(ui, active, &mut pressed);
                 }
                 if active.is_empty() {
@@ -490,7 +495,6 @@ impl SecurityPanel {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_secs_f64(ARMED_SECS));
         }
-        ui.add_space(3.0);
     }
 
     /// One `.liveblk` card. A dismissed one is muted and keeps only "Approve & retry".
@@ -632,11 +636,11 @@ impl SecurityPanel {
             let cols = [
                 Col::new("artifact_id", "artifact", Width::Flex),
                 Col::new("source", "source", Width::Flex),
-                Col::pill("trust_label", "trust", 86.0),
+                Col::pill("trust_label", "trust", 94.0),
                 if q.last.0 == "verdict" {
                     Col::pill(q.last.0, q.last.1, 86.0)
                 } else {
-                    Col::new(q.last.0, q.last.1, Width::Fixed(34.0))
+                    Col::new(q.last.0, q.last.1, Width::Fixed(28.0))
                 },
             ];
             if q.active.is_empty() {
@@ -921,20 +925,29 @@ impl Col {
 
 const CELL_GAP: f32 = 7.0;
 /// The column of the row's button.
-const ACTION_W: f32 = 86.0;
-/// Below this a row's button goes under the row, so the cells stay readable.
-const NARROW_TABLE: f32 = 360.0;
+const ACTION_W: f32 = 98.0;
+/// With less than this for a text cell, the button goes under its row.
+const MIN_SHARE: f32 = 56.0;
 
-/// One line of cells, `action` points wide at the end (0 for none).
-fn cells(ui: &mut Ui, cols: &[Col], action: f32, mut cell: impl FnMut(&mut Ui, Option<&Col>)) {
-    let all = ui.available_width();
-    let action = if all < NARROW_TABLE { 0.0 } else { action };
+/// The width of a text cell, and of the button column (0 when it does not fit beside them).
+fn widths(all: f32, cols: &[Col], action: f32) -> (f32, f32) {
     let (fixed, flex) = cols.iter().fold((0.0, 0.0), |(w, n), c| match c.width {
         Width::Fixed(x) => (w + x, n),
         Width::Flex => (w, n + 1.0),
     });
     let gaps = CELL_GAP * f32::from(u8::try_from(cols.len()).unwrap_or(u8::MAX));
-    let share = ((all - fixed - action - gaps) / f32::max(flex, 1.0)).max(24.0);
+    let share = |action: f32| (all - fixed - action - gaps) / f32::max(flex, 1.0);
+    let action = if share(action) < MIN_SHARE {
+        0.0
+    } else {
+        action
+    };
+    (share(action).max(24.0), action)
+}
+
+/// One line of cells, `action` points wide at the end (0 for none).
+fn cells(ui: &mut Ui, cols: &[Col], action: f32, mut cell: impl FnMut(&mut Ui, Option<&Col>)) {
+    let (share, action) = widths(ui.available_width(), cols, action);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = CELL_GAP;
         for c in cols {
@@ -981,7 +994,7 @@ fn record(
     action: f32,
     mut act: impl FnMut(&mut Ui),
 ) {
-    let below = action > 0.0 && ui.available_width() < NARROW_TABLE;
+    let below = action > 0.0 && widths(ui.available_width(), cols, action).1 <= 0.0;
     cells(ui, cols, action, |ui, c| {
         let Some(c) = c else {
             act(ui);
@@ -999,7 +1012,9 @@ fn record(
     if below {
         act(ui);
     }
+    ui.add_space(2.0);
     rule(ui, color(p, "line-soft"));
+    ui.add_space(2.0);
 }
 
 /// Read-only rows under their header.

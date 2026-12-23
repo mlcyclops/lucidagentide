@@ -255,7 +255,12 @@ fn still_empty_queues_at_the_electron_size() {
 
 fn still(theme: &str, size: Vec2, tag: &str) {
     let name = format!("SECURITY-266-after-{theme}-{tag}");
-    let (mut h, _) = harness(theme, size, serving(&reply()));
+    let mut body = reply();
+    let state = json!({ "isolated": false, "platform": "linux" });
+    body["data"]["sandbox"] = posture(&state)["data"]["sandbox"].clone();
+    let (mut h, _) = harness(theme, size, serving(&body));
+    h.remove_cursor();
+    h.run();
     let report = audit_harness(&h);
     assert!(report.is_clean(), "{name}: {report:?}");
     // The inspector is the right panel: nothing of it may spill left of its edge or off window.
@@ -280,8 +285,17 @@ fn still(theme: &str, size: Vec2, tag: &str) {
 fn still_live(theme: &str, size: Vec2, tag: &str) {
     let name = format!("SECURITY-127-after-{theme}-{tag}");
     let mut body = two_blocks();
-    body["data"]["sandbox"] = switchable()["data"]["sandbox"].clone();
-    let (h, _) = harness(theme, size, serving(&body));
+    // The Linux host of the Electron picture: the posture row and no switch.
+    let state = json!({ "isolated": false, "platform": "linux" });
+    body["data"]["sandbox"] = posture(&state)["data"]["sandbox"].clone();
+    let (mut h, _) = harness(theme, size, serving(&body));
+    h.remove_cursor();
+    h.run();
+    if tag == "narrow" {
+        // The blocks lie under the fold of the smallest window.
+        h.get_by_label("Dismiss all 2").scroll_to_me();
+        h.run();
+    }
     let report = audit_harness(&h);
     assert!(report.is_clean(), "{name}: {report:?}");
     h.snapshot_options(&name, &SnapshotOptions::new().output_path(EVIDENCE));
