@@ -188,7 +188,7 @@ Modules ported after the first seven. Each has `tests/ts_<module>.rs` (one `ts_`
 
 ### fleet_boards (desktop/fleet_boards.ts)
 
-- 19 of 19 TS tests. `char_` tests: 4. Differential cases: 150 operation scripts of 30 steps, stored files, request bodies and the written bytes (identical).
+- 19 of 19 TS tests. `char_` tests: 4. Differential cases: 50 operation scripts of 30 steps, stored files, request bodies and the written bytes (identical).
 - API: pure `create_board`, `rename_board`, `remove_board`, `move_board`, `add_agents`, `drop_agents`, `set_layout`, `prune_boards` returning `Result<Boards, BoardsError>` (`Display` is the TS refusal text); `parse_agents_body`, `parse_prune_body`, `parse_boards`, `is_agent_key`; `BoardsStore::{open, read, update}`. `BoardLayout::from_name` stands in for `isBoardLayout`, `Boards::default()` for `emptyBoards()`.
 - Writes use `lucid_base::atomic_file` (temp file, fsync, rename, 0600).
 - The wire types of the same data for clients are in `lucid-api/src/fleet.rs`; the renderer rules in `lucid-ui/src/areas/fleet/model/boards.rs`. Neither is the engine store.

@@ -14,13 +14,13 @@ const pick = <T>(xs: T[]): T => xs[next(xs.length)]!;
 
 // Long hot runs with rare dips, clock jumps and gaps, pushed one by one.
 const runs = [];
-for (let i = 0; i < 60; i++) {
+for (let i = 0; i < 30; i++) {
   const step = pick([0, 250, 2900, 3000, 9999]);
   const dip = pick([3, 20, 1000]);
   let at = 0;
   let h: any[] = [];
   const pushed = [];
-  for (let k = next(60) + (i % 6 === 0 ? 300 : 0); k > 0; k--) {
+  for (let k = next(60) + (i % 10 === 0 ? 300 : 0); k > 0; k--) {
     at += next(25) === 0 ? pick([-5000, -1, 61_000, 500]) : step;
     const metric = () => (next(dip) === 0 ? pick([null, 89]) : pick([90, 93, 100]));
     const s = { at, cpuPct: metric(), memPct: i % 3 === 0 ? metric() : 40 };

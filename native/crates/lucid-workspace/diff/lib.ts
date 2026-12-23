@@ -17,7 +17,9 @@ export function emit(module: string, sections: Record<string, unknown[]>): void 
   const dest = resolve(import.meta.dir, "..", "tests", "fixtures", `diff_${module}.json`);
   mkdirSync(dirname(dest), { recursive: true });
   // em/en dashes are written as JSON escapes so no dash character appears in the repo
-  const text = JSON.stringify(sections, null, 1).replace(/[\u2013\u2014]/g, (c) => `\\u${c.charCodeAt(0).toString(16)}`);
+  // One record per line keeps the file small and a diff readable.
+  const body = Object.entries(sections).map(([k, records]) => `${JSON.stringify(k)}: [\n${records.map((r) => JSON.stringify(r)).join(",\n")}\n]`);
+  const text = `{\n${body.join(",\n")}\n}`.replace(/[\u2013\u2014]/g, (c) => `\\u${c.charCodeAt(0).toString(16)}`);
   writeFileSync(dest, `${text}\n`);
   console.log("wrote", dest, Object.entries(sections).map(([k, v]) => `${k}=${v.length}`).join(" "));
 }

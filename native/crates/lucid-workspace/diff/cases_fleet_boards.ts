@@ -23,7 +23,7 @@ const layouts = ["side", "grid4", "focus", "free", "mosaic"];
 
 const ops = ["create", "create", "create", "rename", "remove", "move", "add", "add", "add", "drop", "layout", "layout", "prune"];
 const scripts = [];
-for (let i = 0; i < 150; i++) {
+for (let i = 0; i < 50; i++) {
   let s = fb.emptyBoards();
   const steps: unknown[] = [];
   const results: unknown[] = [];

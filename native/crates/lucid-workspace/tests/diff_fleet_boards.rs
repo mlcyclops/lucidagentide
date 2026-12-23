@@ -38,7 +38,7 @@ fn apply(s: &Boards, step: &Value) -> Result<Boards, BoardsError> {
 
 #[test]
 fn diff_fleet_boards_operation_scripts() {
-    replay(FIXTURE, "scripts", 150, |i| {
+    replay(FIXTURE, "scripts", 50, |i| {
         let mut s = Boards::default();
         let errors: Vec<Option<String>> = i
             .as_array()

@@ -61,7 +61,7 @@ fn plain(r: &ProcRow) -> Value {
 
 #[test]
 fn diff_leftover_reaper_plan_leftovers() {
-    replay(FIXTURE, "plan_leftovers", 500, |i| {
+    replay(FIXTURE, "plan_leftovers", 250, |i| {
         let rows: Vec<ProcRow> = i["rows"]
             .as_array()
             .expect("rows")

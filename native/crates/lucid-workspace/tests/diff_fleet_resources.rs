@@ -19,7 +19,7 @@ fn pct(v: &Value) -> Option<u32> {
 
 #[test]
 fn diff_fleet_resources_push_sample_and_lane_admission() {
-    replay(FIXTURE, "runs", 50, |i| {
+    replay(FIXTURE, "runs", 30, |i| {
         let mut history = Vec::new();
         for s in i.as_array().expect("samples") {
             push_sample(

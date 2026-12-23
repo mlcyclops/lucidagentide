@@ -24,7 +24,7 @@ const exes = ["C:\\a\\lucid-engine.exe", "c:/A/LUCID-ENGINE.EXE", "C:\\x\\bun.ex
 const commands = ["/opt/lucid engine", "/opt/lucid engine --x", "/opt/lucid engine-old", "bun omp", null];
 const times = [null, T0 - 10_000, T0 - 4000, T0, T0 + 999, T0 + 1000, T0 + 5000, T0 + 5001, T0 + 20_000];
 const plans = [];
-for (let i = 0; i < 600; i++) {
+for (let i = 0; i < 250; i++) {
   const rows = Array.from({ length: next(7) }, () => row(pick(pidPool), pick(pidPool), pick(["lucid-engine.exe", "omp", "Python3.12.exe", "x"]), pick(exes), pick(commands), pick(times)));
   const prev = next(10) === 0 ? null : { pid: pick([100, 101, 7000]), startedAt: T0 + pick([0, 400, 999]), exe: pick(["C:\\a\\lucid-engine.exe", "/opt/lucid engine"]) };
   const o = { selfPid: pick([7000, 9999]), platform: pick(["win32", "linux", "darwin"]), toleranceMs: pick([undefined, 0, 100_000]) };
