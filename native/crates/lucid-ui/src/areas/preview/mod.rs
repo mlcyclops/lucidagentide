@@ -6,6 +6,7 @@
 
 mod device;
 mod doc;
+mod markup;
 mod menu;
 mod pan;
 mod tabs;
@@ -19,6 +20,7 @@ use lucid_ui_kit::widgets::{ToastOpts, ToastTone, tooltip};
 
 use self::device::Device;
 use self::doc::{Loaded, Target};
+use self::markup::{Markup, Tool};
 use self::menu::{Menu, MenuPress};
 use self::pan::Pan;
 use self::tabs::{Strip, StripPress};
@@ -189,6 +191,8 @@ pub struct PreviewArea {
     /// The Browse dialog that is open.
     browse: Option<DialogTicket>,
     pan: Pan,
+    /// The drawing over the shown tab.
+    markup: Markup,
 }
 
 impl Default for PreviewArea {
@@ -211,6 +215,7 @@ impl Default for PreviewArea {
             menu: None,
             browse: None,
             pan: Pan::Off,
+            markup: Markup::default(),
         }
     }
 }
@@ -269,6 +274,10 @@ impl PreviewArea {
         if tab == self.tab {
             self.sync_field = true;
             self.pan = Pan::Off;
+            // A file that loads in front of you starts with a clean layer.
+            if !self.doc().path.is_empty() {
+                self.markup.clear();
+            }
         } else if tab == Tab::Agent {
             // A background load badges the tab instead of taking the view.
             self.agent_dot = true;
@@ -343,8 +352,8 @@ impl PreviewArea {
         preview_layout(f64::from(size.x), f64::from(size.y), None, mode).zoom
     }
 
-    /// The shown document, in a device's frame when one is picked.
-    fn body(&self, ui: &mut Ui) {
+    /// The shown document, in a device's frame when one is picked, under the markup layer.
+    fn body(&self, ui: &mut Ui, markup: &mut Markup) {
         let zoom = self.zoom(ui);
         let doc = self.doc();
         let loading;
@@ -372,7 +381,9 @@ impl PreviewArea {
                     pan: self.pan,
                 };
                 device::frame(ui, size, scale, self.pan, |ui| {
+                    let surface = ui.max_rect();
                     view::body(ui, &page, scale, doc.load, at);
+                    markup.show(ui, surface, scale);
                 });
             }
             _ => {
@@ -380,7 +391,11 @@ impl PreviewArea {
                     device: None,
                     pan: self.pan,
                 };
+                let surface = ui.available_rect_before_wrap();
                 view::body(ui, &page, zoom, doc.load, at);
+                if !matches!(page, Page::Note(_)) {
+                    markup.show(ui, surface, zoom);
+                }
             }
         }
     }
@@ -500,6 +515,10 @@ impl PreviewArea {
                 pan = if on { Pan::Off } else { Pan::On };
             }
         });
+        // Pan and drawing both take the drag, so turning one on puts the other down.
+        if pan == Pan::On && self.pan != Pan::On {
+            self.markup.tool = Tool::Off;
+        }
         self.pan = pan;
         match press {
             Some(StripPress::Show(tab)) => self.switch(tab),
@@ -561,7 +580,8 @@ impl Area for PreviewArea {
         self.doc_mut().land(ui);
         let shown = self.zoom(ui);
         let mut picked = self.device;
-        let menu = &mut self.menu;
+        let (menu, markup) = (&mut self.menu, &mut self.markup);
+        let armed = markup.tool;
         let mut chosen = None;
         let doc = match self.tab {
             Tab::Yours => &self.yours,
@@ -569,10 +589,13 @@ impl Area for PreviewArea {
             Tab::AskLucid => &self.ask,
         };
         let (press, group) = view::header(ui, &doc.name, doc.mode, shown, |ui| {
-            chosen = menu::show(ui, menu);
+            chosen = menu::show(ui, menu, markup);
             device::button(ui, &mut picked, menu);
         });
         self.device = picked;
+        if self.markup.tool != armed && self.markup.tool != Tool::Off {
+            self.pan = Pan::Off;
+        }
         match chosen {
             Some(MenuPress::Browse) => self.browse(ctx),
             None => {}
@@ -596,6 +619,8 @@ impl Area for PreviewArea {
         }
         self.doc_mut().land(ui);
         ui.separator();
-        self.body(ui);
+        let mut markup = std::mem::take(&mut self.markup);
+        self.body(ui, &mut markup);
+        self.markup = markup;
     }
 }

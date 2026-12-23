@@ -1,6 +1,6 @@
 # Preview panel port (`areas/preview`)
 
-Sources: `desktop/renderer/app.ts` (preview panel, pan, Browse, the overflow menu), `desktop/preview_file.ts`, `desktop/preview_inline.ts`,
+Sources: `desktop/renderer/app.ts` (preview panel, pan, Browse, the overflow menu, the markup canvas), `desktop/preview_file.ts`, `desktop/preview_inline.ts`,
 `desktop/preview_resolve.ts`, `desktop/renderer/preview_zoom.ts`, `desktop/renderer/preview_tabs.ts`,
 `desktop/renderer/preview_session.ts`.
 
@@ -8,7 +8,7 @@ Ported: the path field and Open (and Enter), markdown, text and raster images fr
 `GET /api/preview/file`, the engine's refusal reasons, the 1 MB text cut, the zoom group and
 Ctrl/Meta+wheel; the Yours, Agent and Ask Lucid tabs (badge, close, Copy path menu, the tab picked on
 open, the Agent tab dropped with a new conversation); the Device menu and its phone and tablet frames, on
-every tab; pan mode (drag, arrow keys, Escape, window blur) and the overflow menu with Browse.
+every tab; pan mode (drag, arrow keys, Escape, window blur) and the overflow menu with Browse; the markup layer (pen, rectangle, text, five colours, cursor, clear).
 
 ## Not wired yet
 
@@ -43,6 +43,11 @@ Intended differences:
 - Show in folder (`#prevReveal`) is absent, as in the original where the shell cannot reveal. It needs
   `AreaCtx::show_in_folder` over the shell's `Reveal` (`shell/mounts.rs`).
 - A web address or a non-path is no longer kept as the tab's file (`showEmpty`), so Pan stays off for it.
+- Markup is kept as shapes, not pixels: shrinking the panel keeps what fell outside, where the canvas
+  dropped it. The swatches are named Red to White instead of their hex values, and Clear reads "Clear
+  markup". The text is the app's regular face, not semibold. Without Screenshot to chat the drawing stays
+  in the panel.
+- The layer covers a loaded page only; an empty tab or a message takes no drawing.
 - One document per tab is drawn; there is no hidden frame to keep loaded, so switching tabs does not keep
   the scroll position of the tab left.
 
