@@ -22,7 +22,7 @@ pub mod toast_stack;
 mod controls;
 mod palette;
 mod popover;
-mod text_field;
+pub(crate) mod text_field;
 mod toast;
 
 pub use controls::{button, icon_button, one_line_label, tooltip};
