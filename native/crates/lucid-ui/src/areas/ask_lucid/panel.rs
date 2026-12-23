@@ -6,12 +6,12 @@
 //! and the composer. The shell owns where it sits (`dock.rs` geometry); this draws into the `Ui`
 //! it is given.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use egui::{
-    Button, CentralPanel, Color32, Frame, Key, Margin, Modifiers, Panel, RichText, ScrollArea,
-    TextEdit, TextWrapMode, Ui, vec2,
+    Align, Button, CentralPanel, Color32, Frame, Key, Layout, Margin, Modifiers, Panel, RichText,
+    ScrollArea, TextEdit, TextWrapMode, Ui, vec2,
 };
 use lucid_ui_kit::markdown::{self, Doc};
 use lucid_ui_kit::widgets::tip_text::tip_value;
@@ -21,10 +21,10 @@ use super::attach::{self, Attach, Sent};
 use super::cards::{self, Cards};
 use super::recs::{Asked, Picked, Recs, WelcomeItem, welcome_items};
 use super::wire::{
-    ASK_PATH, ASK_SUGGESTIONS, Ask, BRIEF_QUESTION, COULD_NOT_REACH, Phase, Role, Turn, bare_model,
-    parse_answer, phase_line, request_body, seen_line, wait_clock,
+    ASK_PATH, ASK_SUGGESTIONS, Ask, BRIEF_QUESTION, COULD_NOT_REACH, Phase, Reply, Role, Turn,
+    bare_model, parse_answer, phase_line, request_body, seen_line, wait_clock,
 };
-use crate::areas::{Area, AreaCtx, AreaId, EngineCall, EngineError};
+use crate::areas::{Area, AreaCtx, AreaId, EngineStream, StreamCall, StreamItem};
 
 /// The header's status line when nothing is happening (`stateLine("idle")`).
 // Screen context is not sent yet, so "your screen" is left out until it is (review #965).
@@ -39,8 +39,8 @@ const COPIED_S: f64 = 1.4;
 const ASK_W: f32 = 56.0;
 /// How often the waiting line's timer ticks (`setInterval(.., 500)`).
 const TICK: Duration = Duration::from_millis(500);
-
-type Slot = Arc<Mutex<Option<Result<String, EngineError>>>>;
+/// The line left in the conversation by Stop.
+const STOPPED_NOTE: &str = "Stopped.";
 
 /// The header state (`MiniState`).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -71,7 +71,8 @@ enum Entry {
 
 #[derive(Debug)]
 struct Pending {
-    slot: Slot,
+    /// The answer's NDJSON lines; dropping it ends this question's read and nothing else.
+    stream: EngineStream,
     asked_at: f64,
     sent: Sent,
 }
@@ -205,18 +206,16 @@ impl AskLucid {
             role: Role::User,
             text,
         });
-        let slot: Slot = Arc::default();
-        let sink = Arc::clone(&slot);
+        let stream = ctx.engine().stream(StreamCall::Lines {
+            path: ASK_PATH.to_owned(),
+            body,
+        });
         self.pending = Some(Pending {
-            slot,
+            stream,
             asked_at: now,
             sent,
         });
-        ctx.engine().call(
-            EngineCall::post(ASK_PATH, body),
-            Box::new(move |r| *sink.lock().expect("lock poisoned") = Some(r)),
-        );
-        // A reply that came back before `call` returned lands this frame.
+        // A reply that came back before `stream` returned lands this frame.
         self.poll(now);
     }
 
@@ -246,18 +245,39 @@ impl AskLucid {
         busy
     }
 
+    /// Lands what arrived since the last frame: phase lines as they come, then the reply.
     pub(super) fn poll(&mut self, now: f64) {
         let Some(p) = &self.pending else { return };
-        let Some(res) = p.slot.lock().expect("lock poisoned").take() else {
-            return;
-        };
-        let sent = self.pending.take().map(|p| p.sent).unwrap_or_default();
-        // quirk: every failed call reads as "could not be reached", as the bridge's `catch` returns null.
-        let answer = res.ok().map(|b| parse_answer(&b));
-        let (phases, reply) = answer.map_or((Vec::new(), None), |a| (a.phases, a.reply));
-        for ph in &phases {
-            self.on_phase(ph);
+        for item in p.stream.poll() {
+            match item {
+                StreamItem::Line(line) => {
+                    let answer = parse_answer(&line);
+                    for ph in &answer.phases {
+                        self.on_phase(ph);
+                    }
+                    if answer.reply.is_some() {
+                        return self.settle(answer.reply, now);
+                    }
+                }
+                // quirk: every failed call reads as "could not be reached", as the bridge's `catch` returns null.
+                StreamItem::End(_) => return self.settle(None, now),
+                StreamItem::Event(_) | StreamItem::Stopped(_) => {}
+            }
         }
+    }
+
+    /// Stops waiting for the question that is out. The chat turn is not touched.
+    fn stop(&mut self) {
+        let Some(p) = self.pending.take() else { return };
+        self.turns.pop(); // never answered, so not history
+        self.attach.unanswered(p.sent);
+        self.log.push(Entry::Note(STOPPED_NOTE.to_owned()));
+        self.status = Status::Idle;
+    }
+
+    /// Ends the question that is out with `reply`; `None` when none came.
+    fn settle(&mut self, reply: Option<Reply>, now: f64) {
+        let sent = self.pending.take().map(|p| p.sent).unwrap_or_default();
         let answered = reply.as_ref().is_some_and(|r| r.answer().is_some());
         // Each card keeps the images of the question it answers, for edit_image.
         let images: Vec<Arc<str>> = sent
@@ -580,14 +600,30 @@ impl AskLucid {
             });
             self.add_lucid(n, String::new());
         }
+        self.waiting_ui(ui, now);
+        picked
+    }
+
+    /// The waiting line under the question that is out: the timer, the phase and Stop.
+    fn waiting_ui(&mut self, ui: &mut Ui, now: f64) {
+        let mut stop = false;
         if let Some(p) = &self.pending {
+            // Laid out from the right: Stop takes its room first, so a long phase truncates
+            // instead of pushing it out, and the labels center on its height.
             ui.horizontal(|ui| {
-                ui.label(RichText::new("...").weak());
-                ui.label(RichText::new(wait_clock((now - p.asked_at) * 1000.0)).weak());
-                one_line_label(ui, &self.phase);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    stop = tooltip(button(ui, "Stop"), "Stop waiting for this answer").clicked();
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        ui.label(RichText::new("...").weak());
+                        ui.label(RichText::new(wait_clock((now - p.asked_at) * 1000.0)).weak());
+                        one_line_label(ui, &self.phase);
+                    });
+                });
             });
         }
-        picked
+        if stop {
+            self.stop();
+        }
     }
 
     fn schedule_repaint(&self, ui: &Ui, now: f64) {

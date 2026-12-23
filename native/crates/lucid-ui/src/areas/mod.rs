@@ -940,11 +940,21 @@ pub trait Engine: fmt::Debug {
     /// Starts a turn stream and returns at once (`streamChat` / `attachChat` with `readChat`,
     /// `desktop/renderer/bridge.ts`). The area polls the handle each frame; an implementation that
     /// delivers from another thread requests an egui repaint per event. The default, for engines
-    /// that cannot stream, ends the stream at once with [`EngineError::NotStarted`].
+    /// that cannot stream, delivers a [`StreamCall::Lines`] body all at once through
+    /// [`Engine::call`], and ends a turn stream at once with [`EngineError::NotStarted`].
     fn stream(&self, call: StreamCall) -> EngineStream {
-        let _ = call;
         let (stream, sink) = EngineStream::new();
-        sink.finish(Err(EngineError::NotStarted));
+        match call {
+            StreamCall::Lines { path, body } => self.call(
+                EngineCall::post(path, body),
+                Box::new(move |r| {
+                    sink.finish(r.map(|b| b.lines().for_each(|l| sink.line(l.to_owned()))));
+                }),
+            ),
+            StreamCall::Send(_) | StreamCall::Attach { .. } => {
+                sink.finish(Err(EngineError::NotStarted));
+            }
+        }
         stream
     }
 }
@@ -961,6 +971,15 @@ pub enum StreamCall {
         /// The turn to adopt.
         turn_id: Option<String>,
     },
+    /// `POST` the JSON `body` to `path` and read the NDJSON answer line by line, outside the chat
+    /// turn (`askLucidStream`). Stopping it is dropping the [`EngineStream`]: only this read ends,
+    /// and no chat turn is cancelled.
+    Lines {
+        /// The route.
+        path: String,
+        /// The JSON request body.
+        body: String,
+    },
 }
 
 /// One thing an [`EngineStream`] delivered.
@@ -973,6 +992,8 @@ pub enum StreamCall {
 pub enum StreamItem {
     /// A turn event, as `lucid_api` reads it off the stream.
     Event(lucid_api::ChatEvent),
+    /// One line of a [`StreamCall::Lines`] answer, without its newline.
+    Line(String),
     /// The stream ended: no event follows, delivered once. `Err` carries the user-facing line; the
     /// engine may still be running the turn, so it stays recoverable with [`StreamCall::Attach`],
     /// except after [`EngineError::NotStarted`], when nothing was sent.
@@ -1073,6 +1094,14 @@ impl StreamSink {
         let mut s = lock_stream(&self.0);
         if !s.ended {
             s.items.push_back(StreamItem::Event(event));
+        }
+    }
+
+    /// Queues one line of a [`StreamCall::Lines`] answer; ignored once the stream ended.
+    pub fn line(&self, line: String) {
+        let mut s = lock_stream(&self.0);
+        if !s.ended {
+            s.items.push_back(StreamItem::Line(line));
         }
     }
 

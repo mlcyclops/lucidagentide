@@ -13,10 +13,12 @@
 //
 //   lucid-relay collab [--host=0.0.0.0] [--port=8790] [--tls-cert=f --tls-key=f]
 //     (or HOST, PORT, TLS_CERT, TLS_KEY, MAX_ROOMS, MAX_PEERS_PER_ROOM, MAX_FRAME_BYTES, IDLE_TIMEOUT_SEC,
-//      RELAY_PWA_REDIRECT, RELAY_AUTH and the rest of relay_auth.ts / relay_presence.ts's environment)
+//      RELAY_PWA_REDIRECT, RELAY_AUTH and the rest of relay_auth.ts / relay_presence.ts's environment; a managed
+//      policy, LUCID_MANAGED_CONFIG or the machine file, may refuse the bind: collab_policy.rs)
 
 use crate::codec::{iso_time, js_number, stringify};
 use crate::collab_auth::{auth_from_env, AuthGate, Verdict};
+use crate::collab_policy::{authorize_bind, managed_config};
 use crate::collab_presence::{Presence, Principal};
 use crate::http_client::HttpClient;
 use crate::server::{tls_within, ConnLimits, CONN_LIMITS};
@@ -55,6 +57,18 @@ pub const MAX_QUEUE_BYTES: usize = 16 * 1024 * 1024;
 const QUEUE_OVERHEAD: usize = 64;
 /// How long a 1013 close gets to reach a peer over its queue before the socket is dropped.
 const OVERFLOW_CLOSE_WAIT: Duration = Duration::from_secs(1);
+
+/// How long before the idle timeout a silent socket is pinged: Bun's `idleTimeout` (uWS
+/// calculateIdleTimeoutComponents) counts the pong's wait inside it, 16, 8 or 4 s by its size, and here never more
+/// than half of it.
+fn ping_margin(idle: Duration) -> Duration {
+    let margin = match idle.as_secs() {
+        32.. => 16,
+        16.. => 8,
+        _ => 4,
+    };
+    Duration::from_secs(margin).min(idle / 2)
+}
 
 /// `[lucid-relay] <ISO time> <message>[ <JSON detail>]` on stdout, as serve.ts logs.
 pub fn log(message: &str, detail: Option<Value>) {
@@ -659,8 +673,15 @@ where
     });
     let id = broker.open(room_id, role, Outbox { tx, queued, cap: broker.limits.max_queue, over: over_tx });
     let mut pinged = false;
+    let margin = ping_margin(broker.limits.idle);
     loop {
-        let wait = if closing.load(Ordering::SeqCst) { CLOSE_WAIT } else { broker.limits.idle };
+        let wait = if closing.load(Ordering::SeqCst) {
+            CLOSE_WAIT
+        } else if pinged {
+            margin
+        } else {
+            broker.limits.idle - margin
+        };
         let next = tokio::select! {
             biased;
             // Over its queue: the reader stops at once, the writer sends the 1013.
@@ -669,7 +690,7 @@ where
         };
         match next {
             Err(_) => {
-                // Idle: one ping, then drop the socket if the peer still says nothing (Bun's sendPings).
+                // Idle: one ping, then the drop at the idle timeout if the peer still says nothing (Bun's sendPings).
                 if pinged || closing.load(Ordering::SeqCst) {
                     break;
                 }
@@ -795,6 +816,10 @@ pub fn main(argv: &[String]) -> ! {
             fail(1, &format!("failed to start: port {} is not 0 to 65535", crate::codec::js_number_string(port)));
         }
         let acceptor = tls.as_ref().map(|(c, k)| crate::server::tls_acceptor(c, k).unwrap_or_else(|e| fail(1, &format!("failed to start: {e}"))));
+        // ADR-0193: a managed policy may forbid this bind, and then nothing listens.
+        if let Err(reason) = authorize_bind(&host, port as u16, managed_config(&env).as_ref()) {
+            fail(1, &format!("failed to start: relay bind refused: {reason}"));
+        }
         let bind = if host.is_empty() { "0.0.0.0" } else { host.as_str() };
         let listener = tokio::net::TcpListener::bind((bind, port as u16)).await.unwrap_or_else(|e| fail(1, &format!("failed to start: {e}")));
         let bound = listener.local_addr().map(|a| a.port()).unwrap_or(port as u16);
@@ -963,5 +988,44 @@ mod tests {
         let ended = ended.expect("the closed guest's socket ended");
         assert!(ended.is_none_or(|code| code == 1013), "closed with {ended:?}");
         assert!(frames < sent, "{frames} of {sent} frames");
+    }
+
+    /// The relay's side of an in-memory socket runs `run_socket` as a host; the client's side is returned.
+    async fn host_in_memory(broker: &Arc<Broker>) -> WebSocketStream<tokio::io::DuplexStream> {
+        let (server, client) = tokio::io::duplex(64 * 1024);
+        let server = WebSocketStream::from_raw_socket(server, WsRole::Server, None).await;
+        tokio::spawn(run_socket(broker.clone(), server, "room-idle".into(), Role::Host));
+        WebSocketStream::from_raw_socket(client, WsRole::Client, None).await
+    }
+
+    fn broker_with_idle(secs: u64) -> Arc<Broker> {
+        let limits = Limits { max_rooms: 8.0, max_peers: 8.0, max_frame: 64 * 1024, idle: Duration::from_secs(secs), max_queue: MAX_QUEUE_BYTES };
+        Arc::new(Broker::new(limits, None, None, None))
+    }
+
+    // IDLE_TIMEOUT_SEC is the whole silence allowed, as Bun's idleTimeout: not that twice. The clock is paused.
+    #[tokio::test(start_paused = true)]
+    async fn a_silent_socket_is_dropped_at_the_idle_timeout_and_not_before() {
+        let broker = broker_with_idle(32);
+        // Never polled, so it never answers a ping.
+        let _silent = host_in_memory(&broker).await;
+        tokio::time::sleep(Duration::from_millis(31_900)).await;
+        assert_eq!(broker.counts().0, 1, "dropped before the idle timeout");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(broker.counts().0, 0, "still open after the idle timeout");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_peer_that_answers_the_ping_stays_past_the_idle_timeout() {
+        let broker = broker_with_idle(32);
+        let mut client = host_in_memory(&broker).await;
+        let started = tokio::time::Instant::now();
+        assert!(matches!(client.next().await, Some(Ok(Message::Ping(_)))));
+        assert_eq!(started.elapsed().as_secs(), 16, "Bun pings 16 s before a 32 s timeout");
+        // Reading on sends the pong, and every later one.
+        let reader = tokio::spawn(async move { while let Some(Ok(_)) = client.next().await {} });
+        tokio::time::sleep(Duration::from_secs(100)).await;
+        assert_eq!(broker.counts().0, 1);
+        assert!(!reader.is_finished());
     }
 }

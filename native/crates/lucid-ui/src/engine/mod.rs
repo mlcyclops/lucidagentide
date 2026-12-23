@@ -14,7 +14,7 @@ use lucid_api::{ApiError, Chat, Client};
 use tokio::sync::watch;
 
 use crate::areas::{
-    Engine, EngineCall, EngineError, EngineReply, EngineStream, Method, StreamCall,
+    Engine, EngineCall, EngineError, EngineReply, EngineStream, Method, StreamCall, StreamSink,
 };
 
 /// Wakes the UI thread (egui's `Context::request_repaint`).
@@ -112,6 +112,45 @@ impl ApiEngine {
     }
 }
 
+impl ApiEngine {
+    /// Feeds `sink` each line of the answer as it arrives. The status is not checked, as
+    /// `askLucidStream` reads the body of a refusal too.
+    async fn read_lines(
+        client: &Client,
+        path: &str,
+        body: String,
+        sink: &StreamSink,
+        repaint: &Repaint,
+    ) -> Result<(), EngineError> {
+        let transport = |e| failed(&ApiError::Transport(e));
+        let mut res = client
+            .post_bytes(path, body.into_bytes())
+            .send()
+            .await
+            .map_err(transport)?;
+        let mut buf = Vec::new();
+        while let Some(chunk) = res.chunk().await.map_err(transport)? {
+            // Only the new bytes can hold a newline.
+            let mut from = buf.len();
+            buf.extend_from_slice(&chunk);
+            let mut done = 0;
+            while let Some(nl) = buf[from..].iter().position(|&b| b == b'\n') {
+                sink.line(String::from_utf8_lossy(&buf[done..from + nl]).into_owned());
+                from += nl + 1;
+                done = from;
+            }
+            if done > 0 {
+                buf.drain(..done);
+                repaint();
+            }
+        }
+        if !buf.is_empty() {
+            sink.line(String::from_utf8_lossy(&buf).into_owned());
+        }
+        Ok(())
+    }
+}
+
 impl Engine for ApiEngine {
     fn call(&self, call: EngineCall, reply: EngineReply) {
         let client = self.client.clone();
@@ -152,6 +191,17 @@ impl Engine for ApiEngine {
                     return stream;
                 }
             },
+            StreamCall::Lines { path, body } => {
+                let client = self.client.clone();
+                let detached = sink.clone();
+                let reader = self.rt.spawn(async move {
+                    let r = Self::read_lines(&client, &path, body, &sink, &repaint).await;
+                    sink.finish(r);
+                    repaint();
+                });
+                detached.on_detach(move || reader.abort());
+                return stream;
+            }
         };
         let turn = turn.while_up(self.running.subscribe());
         let stop = turn.stop();
@@ -484,5 +534,48 @@ mod tests {
             rx.recv_timeout(Duration::from_secs(10)).expect("reply"),
             Err(EngineError::Failed(_))
         ));
+    }
+
+    /// The first line is delivered while the server still holds the rest of the answer back.
+    #[test]
+    fn a_lines_stream_delivers_each_line_as_it_arrives() {
+        let l = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = l.local_addr().expect("addr").port();
+        let (go, wait) = mpsc::channel::<()>();
+        std::thread::spawn(move || {
+            let (mut s, _) = l.accept().expect("accept");
+            let _ = s.read(&mut [0_u8; 8192]);
+            let _ = write!(s, "HTTP/1.1 200 OK\r\nconnection: close\r\n\r\none\ntw");
+            let _ = wait.recv_timeout(Duration::from_secs(10));
+            let _ = write!(s, "o\nthree");
+        });
+        let (e, _) = engine(port);
+        let s = e.stream(StreamCall::Lines {
+            path: "/api/x".into(),
+            body: "{}".into(),
+        });
+        let mut got = Vec::new();
+        let mut until = |n: usize| {
+            for _ in 0..1000 {
+                got.extend(s.poll());
+                if got.len() >= n {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            got.clone()
+        };
+        let line = |l: &str| StreamItem::Line(l.to_owned());
+        assert_eq!(until(1), [line("one")]);
+        go.send(()).expect("server waits");
+        assert_eq!(
+            until(4),
+            [
+                line("one"),
+                line("two"),
+                line("three"),
+                StreamItem::End(Ok(()))
+            ]
+        );
     }
 }

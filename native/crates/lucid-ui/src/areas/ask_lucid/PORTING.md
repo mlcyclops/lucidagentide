@@ -38,8 +38,12 @@ the engine's; the area is its client.
 
 ## Notes
 
-- The engine reply is one body string through `Engine::call`; the NDJSON phase stream is parsed after it lands,
-  so live phase text appears only once an `Engine` that streams exists (lucid-api, PR #929).
+- A question goes out with `Engine::stream` (`StreamCall::Lines`): each NDJSON line lands on the frame it arrives,
+  so the phase shows while Lucid works. The engine sends the answer as one `reply` line (no token events), as in
+  Electron.
+- Stop (in the waiting line) is a difference: the Electron panel has none. It drops the question's own stream, so
+  only that read ends; `/api/chat/cancel` is never called and the chat turn keeps running. The engine finishes
+  the side completion it started and its reply is discarded.
 - Quirks of the original kept as they are are marked `// quirk:` in the code.
 
 ## Panel (`panel.rs`, `wire.rs`)
@@ -51,8 +55,9 @@ the engine's; the area is its client.
   (`text`, `history`, `brief`, `stream`); `serde_json` without `preserve_order` would sort them.
 - The `requests` golden restates the body shape of `desktop/renderer/bridge.ts:2044` (`{...body, stream: true}`) by
   hand in `panel_gen.ts`; it is not captured from the bridge itself.
-- The refusal path (`blank_question`) assumes `Engine::call` hands a non-streamed JSON answer back as `Ok(body)`,
-  as dev.ts:7530 answers a refused question with a plain `json(...)` body, not an HTTP error.
+- The refusal path (`blank_question`) assumes the stream delivers a non-streamed JSON answer as a line,
+  as dev.ts:7530 answers a refused question with a plain `json(...)` body. A streamed read hands every body's lines on, whatever
+  the status, as `askLucidStream` does.
 - Links in an answer go through `AreaCtx::open_external`: the kit's `markdown::show_links` hands back
   the clicked URL and opens nothing itself.
 - Dock state from localStorage: `JSON.parse` reads `1e400` as Infinity; serde_json rejects the whole text. The
@@ -83,7 +88,7 @@ the engine's; the area is its client.
 | ASK-036 | done | `shift_enter_is_a_newline_and_blank_input_sends_nothing` (placeholder, 38 px minimum) |
 | ASK-037 | done | `shift_enter_is_a_newline_and_blank_input_sends_nothing`, `text_and_enter_in_one_frame_send_that_text` |
 | ASK-038 | done | `enter_sends_and_answer_lands_with_meta` (disabled while busy) |
-| ASK-054 | done | `enter_sends_and_answer_lands_with_meta` (phase text and m:ss) |
+| ASK-054 | partial | `each_phase_line_shows_before_the_reply_ends`; left: the dots do not move, the first line omits the screen |
 | ASK-055 | done | `enter_sends_and_answer_lands_with_meta`, `answer_links_open_through_open_external`, evidence ASK-055 |
 | ASK-056 | partial | `copy_reads_copied`; left: "Copy blocked" and right-click copy (see Differences) |
 | ASK-057 | done | `enter_sends_and_answer_lands_with_meta` (golden `seenLine`) |
