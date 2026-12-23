@@ -2461,6 +2461,7 @@ dependencies = [
 name = "lucid-session"
 version = "0.1.0"
 dependencies = [
+ "lucid-base",
  "serde_json",
 ]
 
