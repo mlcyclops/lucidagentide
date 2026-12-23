@@ -18,6 +18,11 @@ pub(crate) fn is_ws(c: char) -> bool {
     )
 }
 
+/// A JS line terminator: where `.` stops and `^`/`$` anchor with the `m` flag.
+pub(crate) fn is_line_end(c: char) -> bool {
+    matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}')
+}
+
 pub(crate) fn trim(s: &str) -> &str {
     s.trim_matches(is_ws)
 }

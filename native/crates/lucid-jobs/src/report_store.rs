@@ -226,16 +226,12 @@ fn slug(role: &str) -> String {
     out
 }
 
-fn is_line_end(c: char) -> bool {
-    matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}')
-}
-
 /// The trimmed capture of the first match of `/^#\s+(.+)$/m`.
 fn title_of(markdown: &str) -> Option<&str> {
     let line_starts = std::iter::once(0).chain(
         markdown
             .char_indices()
-            .filter(|&(_, c)| is_line_end(c))
+            .filter(|&(_, c)| js::is_line_end(c))
             .map(|(i, c)| i + c.len_utf8()),
     );
     for start in line_starts {
@@ -247,11 +243,11 @@ fn title_of(markdown: &str) -> Option<&str> {
             continue;
         }
         if !after.is_empty() {
-            return after.split(is_line_end).next().map(js::trim);
+            return after.split(js::is_line_end).next().map(js::trim);
         }
         // `\s+` ran to the end: it gives back one blank for `(.+)` if one past the first is not
         // a line end.
-        if rest.chars().skip(1).any(|c| !is_line_end(c)) {
+        if rest.chars().skip(1).any(|c| !js::is_line_end(c)) {
             return Some("");
         }
     }
@@ -266,7 +262,7 @@ fn id_and_role(name: &str) -> (&str, &str) {
             !id.is_empty()
                 && id.bytes().all(|b| b.is_ascii_alphanumeric())
                 && !role.is_empty()
-                && !role.contains(is_line_end)
+                && !role.contains(js::is_line_end)
         })
         .unwrap_or((name, ""))
 }

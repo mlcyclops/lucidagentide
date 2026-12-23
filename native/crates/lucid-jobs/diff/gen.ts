@@ -11,6 +11,8 @@ import { describeCron, firesBetween, nextFire, parseCron } from "../../../../des
 import { addTurnSpend, normalizeBudget, overBudget } from "../../../../desktop/loop_budget.ts";
 import { estimateGoalCost, estimateGoalTokens, formatTokens, formatUSD } from "../../../../desktop/loop_estimate.ts";
 import { parseGoalVerdict } from "../../../../desktop/goal_verdict.ts";
+import { enc } from "./cases_common.ts";
+import loopReportCases from "./cases_loop_report.ts";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -26,7 +28,6 @@ if (!process.env.LUCID_GEN_SCRATCH) {
 if (homedir() !== scratch) throw new Error("homedir() is not the scratch dir; refusing to touch the real home");
 const reports = await import("../../../../desktop/report_store.ts");
 
-const enc = (x: number): unknown => Number.isNaN(x) ? { $: "NaN" } : x === Infinity ? { $: "Infinity" } : x === -Infinity ? { $: "-Infinity" } : Object.is(x, -0) ? { $: "-0" } : x;
 const N = Number.NaN, INF = Infinity;
 const u = (y: number, mo: number, d: number, h = 0, mi = 0, s = 0, ms = 0) => Date.UTC(y, mo - 1, d, h, mi, s, ms);
 
@@ -203,7 +204,11 @@ for (const ops of opScen) {
 }
 rmSync(scratch, { recursive: true, force: true });
 
+// ---- one file per later module
+for (const cases of [loopReportCases]) Object.assign(out, cases());
+
 const body = Object.entries(out).map(([k, v]) => `${JSON.stringify(k)}: [\n${v.map((c) => "  " + JSON.stringify(c)).join(",\n")}\n]`).join(",\n");
-if (/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(body)) throw new Error("lone surrogate in fixture: serde_json cannot read it");
+// JSON.stringify writes a lone surrogate as a `\udXXX` escape (an odd run of backslashes), a pair as raw text.
+if (/(?<!\\)(?:\\\\)*\\ud[89a-f][0-9a-f]{2}/.test(body)) throw new Error("lone surrogate in fixture: serde_json cannot read it");
 writeFileSync(new URL("../tests/fixtures/differential.json", import.meta.url), `{\n${body}\n}\n`);
 console.log(Object.entries(out).map(([k, v]) => `${k}=${v.length}`).join(" "));

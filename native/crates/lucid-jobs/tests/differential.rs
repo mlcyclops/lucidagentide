@@ -7,7 +7,11 @@ use lucid_jobs::cron::*;
 use lucid_jobs::goal_verdict::parse_goal_verdict;
 use lucid_jobs::loop_budget::*;
 use lucid_jobs::loop_estimate::*;
+use lucid_jobs::loop_report::*;
+#[cfg(unix)]
 use lucid_jobs::report_store::{BriefStore, Shelf};
+use lucid_policy::exec_policy::{DialType, LoopDial};
+use lucid_policy::managed_config::RiskTier;
 use serde_json::Value;
 
 fn fixture(section: &str) -> Vec<Value> {
@@ -273,9 +277,11 @@ fn diff_format_tokens() {
     });
 }
 
+#[cfg(unix)]
 /// A brief store in a fresh temp home, removed on drop.
 struct BriefHome(std::path::PathBuf);
 
+#[cfg(unix)]
 impl BriefHome {
     fn new(tag: &str) -> Self {
         let dir =
@@ -306,12 +312,14 @@ impl BriefHome {
     }
 }
 
+#[cfg(unix)]
 impl Drop for BriefHome {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
+#[cfg(unix)]
 /// The fixture's `archived` flag.
 fn shelf(archived: &Value) -> Shelf {
     if archived.as_bool() == Some(true) {
@@ -424,5 +432,167 @@ fn diff_brief_ops() {
         (got_all == want)
             .then_some(())
             .ok_or_else(|| format!("{}: got {got_all} want {want}", c["ops"]))
+    });
+}
+
+// ---- loop_report ---------------------------------------------------------------------------------
+
+fn text(v: &Value) -> &str {
+    v.as_str().unwrap_or_else(|| panic!("not a string: {v}"))
+}
+
+fn small(v: &Value) -> u32 {
+    u32::try_from(v.as_u64().unwrap_or_else(|| panic!("not a count: {v}"))).expect("fits u32")
+}
+
+fn items(v: &Value) -> &[Value] {
+    v.as_array().unwrap_or_else(|| panic!("not an array: {v}"))
+}
+
+fn tallies(v: &Value) -> Vec<(String, u32)> {
+    items(v)
+        .iter()
+        .map(|p| (text(&p[0]).to_owned(), small(&p[1])))
+        .collect()
+}
+
+fn tier(v: &Value) -> RiskTier {
+    RiskTier::parse(text(v)).expect("tier")
+}
+
+fn blocks(v: &Value) -> Vec<LoopBlock> {
+    items(v)
+        .iter()
+        .map(|b| LoopBlock {
+            iter: small(&b["iter"]),
+            tool: text(&b["tool"]).to_owned(),
+            tier: tier(&b["tier"]),
+            reason: match text(&b["reason"]) {
+                "risk-dial" => BlockReason::RiskDial,
+                "catastrophic" => BlockReason::Catastrophic,
+                "managed-deny" => BlockReason::ManagedDeny,
+                "security-gate" => BlockReason::SecurityGate,
+                "call-budget" => BlockReason::CallBudget,
+                other => panic!("bad reason {other}"),
+            },
+        })
+        .collect()
+}
+
+fn dial(v: &Value) -> Option<LoopDial> {
+    let rows = v.as_object()?;
+    Some(
+        rows.iter()
+            .map(|(k, v)| {
+                let row = DialType::ALL.into_iter().find(|t| t.as_str() == k);
+                (row.expect("dial type"), tier(v))
+            })
+            .collect(),
+    )
+}
+
+fn loop_metrics(m: &Value) -> LoopMetrics {
+    let opt = |k: &str| m[k].as_f64();
+    LoopMetrics {
+        goal: text(&m["goal"]).to_owned(),
+        condition: text(&m["condition"]).to_owned(),
+        command: m["command"].as_str().map(str::to_owned),
+        outcome: match text(&m["outcome"]) {
+            "met" => LoopOutcome::Met,
+            "stopped" => LoopOutcome::Stopped,
+            "cancelled" => LoopOutcome::Cancelled,
+            "error" => LoopOutcome::Error,
+            other => panic!("bad outcome {other}"),
+        },
+        outcome_reason: text(&m["outcomeReason"]).to_owned(),
+        iterations: small(&m["iterations"]),
+        max_iters: small(&m["maxIters"]),
+        duration_ms: num(&m["durationMs"]),
+        tool_calls: tallies(&m["toolCalls"]),
+        loc: m["loc"].as_object().map(|_| LocStat {
+            added: small(&m["loc"]["added"]),
+            removed: small(&m["loc"]["removed"]),
+            files: small(&m["loc"]["files"]),
+        }),
+        errors: items(&m["errors"])
+            .iter()
+            .map(|e| LoopError {
+                iter: small(&e["iter"]),
+                detail: text(&e["detail"]).to_owned(),
+            })
+            .collect(),
+        blocks: blocks(&m["blocks"]),
+        dial: dial(&m["dial"]),
+        websites: items(&m["websites"])
+            .iter()
+            .map(|u| text(u).to_owned())
+            .collect(),
+        per_iteration: items(&m["perIteration"])
+            .iter()
+            .map(|it| IterStat {
+                n: small(&it["n"]),
+                tools: small(&it["tools"]),
+                errors: small(&it["errors"]),
+                done: it["done"].as_bool().expect("done"),
+                reason: text(&it["reason"]).to_owned(),
+            })
+            .collect(),
+        spend_usd: opt("spendUsd"),
+        peak_context_tokens: opt("peakContextTokens"),
+        budget_usd: opt("budgetUsd"),
+    }
+}
+
+/// `run` for a function of one case that returns a string.
+fn run_text(section: &str, f: impl Fn(&Value) -> String) {
+    run(section, |c| eq(f(c), text(&c["expected"]).to_owned()));
+}
+
+#[test]
+fn diff_report_text_helpers() {
+    run_text("report_normalize", |c| normalize_tool_name(text(&c["raw"])));
+    run_text("report_stall", |c| stall_signature(text(&c["reason"])));
+    run_text("report_spend", |c| format_spend(num(&c["n"])));
+    run_text("report_duration", |c| format_duration(num(&c["n"])));
+    run_text("report_bar", |c| {
+        bar(small(&c["value"]), small(&c["max"]), small(&c["width"]))
+    });
+    run_text("report_pie", |c| {
+        mermaid_pie(text(&c["title"]), &tallies(&c["data"]))
+    });
+    run_text("report_xy", |c| {
+        let x: Vec<&str> = items(&c["x"]).iter().map(text).collect();
+        let values: Vec<u32> = items(&c["values"]).iter().map(small).collect();
+        mermaid_bar(text(&c["title"]), &x, &values, text(&c["y"]))
+    });
+    run_text("report_blocks", |c| {
+        render_blocks(&blocks(&c["blocks"]), dial(&c["dial"]).as_ref())
+    });
+}
+
+#[test]
+fn diff_report_collectors() {
+    run("report_urls", |c| {
+        let cap = usize::try_from(small(&c["cap"])).expect("cap fits usize");
+        eq(
+            Value::from(extract_urls(text(&c["text"]), cap)),
+            c["expected"].clone(),
+        )
+    });
+    run("report_numstat", |c| {
+        let l = parse_numstat(text(&c["out"]));
+        eq(
+            serde_json::json!({"added": l.added, "removed": l.removed, "files": l.files}),
+            c["expected"].clone(),
+        )
+    });
+}
+
+#[test]
+fn diff_report_full() {
+    run("report_full", |c| {
+        let m = loop_metrics(&c["metrics"]);
+        eq(render_loop_report(&m), text(&c["expected"]).to_owned())?;
+        eq(summarize_loop(&m), text(&c["summary"]).to_owned())
     });
 }

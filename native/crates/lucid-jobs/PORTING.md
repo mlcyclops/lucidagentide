@@ -9,6 +9,7 @@
 | src/loop_budget.rs | desktop/loop_budget.ts | 5c0f514ecf4b78f7dd4edefb5156d1fed823331a |
 | src/loop_estimate.rs | desktop/loop_estimate.ts | 371381322326fa576a1800d2812cf413ce740375 |
 | src/report_store.rs | desktop/report_store.ts | 830a6075fea04eecb896c5651bb5dae4add3eb10 |
+| src/loop_report.rs | desktop/loop_report.ts | a8fed1c8f2b7f96c79f18d3cdf35ee46aee7e4a0 |
 
 ## Test mapping
 
@@ -74,6 +75,12 @@ The TS DST tests guard on `tzHonored`; Rust uses the jiff bundled tzdb so the gu
 | estimateGoalCost: scales and clamps | `ts_loop_estimate_estimate_goal_cost_scales_with_iterations_and_clamps` |
 | formatUSD: whole cents | `ts_loop_estimate_format_usd_rounds_to_whole_cents` |
 
+### desktop/loop_report.test.ts -> tests/ts_loop_report.rs
+
+All 25 TS tests, `ts_loop_report_<describe>_<name>`. `char_` tests: redacting `Debug`, the spend row and cap, the
+"more" rows past 50, a UTF-16 cut through a surrogate pair. Differential cases: `diff/cases_loop_report.ts`
+(`report_*` sections: fixed edge inputs plus seeded random text for the URL, stall and tool-name scanners).
+
 ### Differential (tests/differential.rs, tests/fixtures/differential.json)
 
 Regenerate from the repo root: `bun native/crates/lucid-jobs/diff/gen.ts`. f64 results compare bit for bit.
@@ -115,6 +122,8 @@ The TS module has no tests. The `char_` tests cover the slug, the listing (title
 - report_store: `BriefStore::under_home(home)` replaces the module constant built from `homedir()`; the caller resolves the home folder (`USERPROFILE` only on Windows). The `archived` boolean is the `Shelf` enum. Writes, moves and deletes return `io::Result` where the TS returns `null` / `false`.
 - report_store, stricter than TS: `save` writes a temp file and renames it (so the file is 0600 and a symlink at the target is replaced, not followed). `list` and `read` take regular files of at most `MAX_BRIEF_BYTES` (8 MiB) only, opened `O_NONBLOCK` on Linux and macOS so a FIFO cannot block them; Windows relies on the type check. Equal modification times list by name (TS: filesystem order). A non-UTF-8 file name is skipped (TS skips it too: the decoded name does not open).
 - report_store, kept: containment is lexical (`path_within`), so a symlink inside the folder is followed. A title cut that splits a surrogate pair drops the character. `BriefStore` with a non-UTF-8 home path refuses every file operation and lists nothing.
+
+- loop_report: the regexes are written out by hand (`.?` in `web.?search` takes one UTF-16 unit, `\b` after `rm` is ASCII). `render_blocks`, `bar` and the Mermaid helpers take typed values; TS default arguments (`cap` 50, `width` 20, `yTitle` "Count") are passed by the caller. Counts are `u32` (saturating in `parse_numstat`, where JS adds doubles). Tool tallies are a `Vec<(String, u32)>` in first-seen order; JS would list an integer-like tool name ("7") first among equal counts. `LoopBlock`, `LoopError`, `IterStat` and `LoopMetrics` have hand-written `Debug` that leaves out free text. Report text is not sanitized beyond the TS (the goal and command go in as they are).
 
 ## Preserved quirks
 
