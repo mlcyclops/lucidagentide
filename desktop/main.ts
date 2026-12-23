@@ -421,7 +421,7 @@ async function stopCurrentEngine(events: IncidentEvent[]): Promise<{ processes: 
       : running() ? "The engine process did not exit when stopped." : `Stopped the engine and ${Math.max(0, stopped - 1)} process(es) under it.${unproven.length ? ` ${unproven.length} process(es) under it started after the process list was read and were left running.` : ""}`,
   });
   appendEngineLog(processes.map((p) => `- ${p.action}: pid ${p.pid} ${p.name} (${p.role})\n`).join("")
-    || (runningAfterListing ? `- Stopped engine pid ${child.pid} by its process handle.\n` : `- Engine pid ${child.pid} had already exited; nothing it started was found running.\n`));
+    || (runningAfterListing ? `- Stopped engine pid ${child.pid} by its process handle.\n` : `- Engine pid ${child.pid} had already exited; no process that could be linked to it was found.\n`));
   return { processes, verified: walked && !running() && processes.every((p) => p.action === "stopped") };
 }
 

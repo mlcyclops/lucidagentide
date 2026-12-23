@@ -63,6 +63,25 @@ describe.skipIf(process.platform === "win32")("stopProcesses signals", () => {
     }
   });
 
+  test("a start time that moves in a later listing reports stop-failed, with no SIGKILL", async () => {
+    const child = Bun.spawn(["sh", "-c", "trap '' TERM; echo ready; exec sleep 30"], { stdout: "pipe" });
+    try {
+      await child.stdout.getReader().read();
+      const me = (await listProcesses(process.platform)).find((r) => r.pid === child.pid)!;
+      let calls = 0;
+      const list = async (): Promise<ProcRow[]> => {
+        const rows = await listProcesses(process.platform);
+        return ++calls === 1 ? rows : rows.map((r) => (r.pid === child.pid ? { ...r, startedAt: r.startedAt! + 1000 } : r));
+      };
+      const fate = await stopProcesses([me], { graceMs: 300, list });
+      expect(fate.get(child.pid)).toBe("stop-failed");
+      expect(child.exitCode).toBeNull();
+      expect(child.signalCode).toBeNull();
+    } finally {
+      child.kill("SIGKILL");
+    }
+  });
+
   test("a target whose pid now shows another start time is not signalled", async () => {
     const child = Bun.spawn(["sleep", "30"]);
     try {

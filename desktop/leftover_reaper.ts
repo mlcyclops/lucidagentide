@@ -364,10 +364,12 @@ export function taskkillArgs(pids: number[]): string[] {
 const same = (a: ProcRow, b: ProcRow): boolean => a.startedAt !== null && a.pid === b.pid && a.startedAt === b.startedAt;
 
 /** Which of `targets` are still alive as the SAME process (pid and creation time), or null when the
- *  listing failed: a failed listing proves nothing either way. */
-async function survivors(list: () => Promise<ProcRow[]>, targets: ProcRow[]): Promise<ProcRow[] | null> {
+ *  listing failed: a failed listing proves nothing either way. A pid still listed under another start time
+ *  goes into `moved`: it is not ours to signal and not observed stopped. */
+async function survivors(list: () => Promise<ProcRow[]>, targets: ProcRow[], moved: Set<number>): Promise<ProcRow[] | null> {
   try {
     const now = await list();
+    for (const t of targets) if (!now.some((r) => same(r, t)) && now.some((r) => r.pid === t.pid)) moved.add(t.pid);
     return targets.filter((t) => now.some((r) => same(r, t)));
   } catch {
     return null;
@@ -411,20 +413,20 @@ export async function stopProcesses(
     for (const t of known) if (!left.includes(t) && now.some((r) => r.pid === t.pid)) moved.add(t.pid);
     for (const t of left) { try { process.kill(t.pid, "SIGTERM"); } catch { /* gone or not permitted */ } }
   }
-  let seen = await survivors(list, left);
+  let seen = await survivors(list, left, moved);
   const deadline = Date.now() + grace;
   while ((seen === null || seen.length) && Date.now() < deadline) {
     await pause(250);
-    seen = await survivors(list, seen ?? left);
+    seen = await survivors(list, seen ?? left, moved);
   }
   let observed = seen !== null;
   if (seen !== null) left = seen;
   if (left.length && platform !== "win32") {
-    const fresh = await survivors(list, left);
+    const fresh = await survivors(list, left, moved);
     if (fresh !== null) {
       for (const t of fresh) { try { process.kill(t.pid, "SIGKILL"); } catch { /* gone */ } }
       await pause(300);
-      const after = await survivors(list, fresh);
+      const after = await survivors(list, fresh, moved);
       observed = after !== null;
       left = after ?? fresh;
     }
