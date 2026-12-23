@@ -70,7 +70,7 @@ fn plain(r: &ProcRow) -> Value {
     Value::Object(o)
 }
 
-/// What the TS puts in `targets`. Ours differ in one way: the orphans of a dead engine are unproven.
+/// Stricter than the original: the orphans of a dead engine are unproven, not targets.
 fn ts_targets(plan: &LeftoverPlan) -> &[LeftoverTarget] {
     let (picked, empty) = if plan.engine_verdict == EngineVerdict::AliveOurs {
         (&plan.targets, &plan.unproven)
