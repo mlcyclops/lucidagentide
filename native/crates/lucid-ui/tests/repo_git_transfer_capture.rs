@@ -49,8 +49,10 @@ fn saved(h: &mut Screen) {
 
 /// Picks `size` bytes of `{}` (the rest a hole) and imports them.
 fn import(h: &mut Screen, size: u64) {
-    let name = format!("lucid-still-{}-{size}.json", std::process::id());
-    let path = std::env::temp_dir().join(name);
+    // The name is drawn in the stills, so only the folder varies between runs.
+    let dir = std::env::temp_dir().join(format!("lucid-still-{}-{size}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let path = dir.join("history.lucidhistory.json");
     std::fs::write(&path, "{}").expect("write");
     let file = std::fs::File::options()
         .write(true)
@@ -60,14 +62,14 @@ fn import(h: &mut Screen, size: u64) {
     h.state_mut()
         .dialogs
         .script
-        .push_back(FileDialogResult::Picked(path.clone()));
+        .push_back(FileDialogResult::Picked(path));
     click(h, BUTTON);
     click(h, "Import history\u{2026}");
     h.run_steps(4);
     // Where the menu item was is a session row: off it, so its buttons do not show.
     h.remove_cursor();
     h.run_steps(3);
-    let _ = std::fs::remove_file(path);
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
