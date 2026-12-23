@@ -9,7 +9,8 @@ publish.workspace = true
 [dependencies]
 flate2 = "1"
 serde = { workspace = true }
-serde_json = { workspace = true }
+# A saved document must read back to the numbers JavaScript read.
+serde_json = { workspace = true, features = ["float_roundtrip"] }
 thiserror = { workspace = true }
 
 [dev-dependencies]

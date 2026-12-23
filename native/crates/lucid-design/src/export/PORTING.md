@@ -30,6 +30,8 @@ Differential cases: `diff/cases_*.ts`, regenerated with `bun native/crates/lucid
 - `AbortSignal` is an `AtomicBool`; the abort is `ExportError::Aborted`.
 - `encodePngAsync` is `encode_png`; `encodeApng` and `encodeAnimatedGif` are not async. `filterRows` and
   `deflateBytes` are not public: nothing outside the encoders calls them.
+- `encode_apng` and `encode_animated_gif` take any `Borrow<RasterData>` frames, so a held frame is passed
+  again by reference, as TypeScript passes the same object.
 - `number | number[]` delays are `Delays::All` / `Delays::PerFrame`. An unknown dither or palette mode is
   unrepresentable.
 - `encode_apng` refuses a frame whose compressed data would pass the PNG chunk limit (2^31 - 1 bytes);
@@ -39,7 +41,8 @@ Differential cases: `diff/cases_*.ts`, regenerated with `bun native/crates/lucid
 - `export_svg` takes `raster_href` and `SvgOptions`; `precision` is `u32`, so a negative one cannot be asked.
   Line caps, joins and blend modes are enums, so the TypeScript's re-checks of them have no counterpart.
 - `SvgNode` is a struct, so "malformed nodes are skipped" (`svg_import.test.ts`) and the `invalid node
-  dropped` warning cannot happen. It drops iteratively: a tree's depth is the file's choice. Nothing in Rust
-  builds the tree yet; Electron does it in `desktop/renderer/svg_sanitize.ts` with DOMPurify, and the Rust
-  caller must sanitize the same way before this module sees it.
+  dropped` warning cannot happen. It drops iteratively and its `Debug` shows one node: a tree's depth is
+  the file's choice. Nothing in Rust builds the tree yet; Electron does it in
+  `desktop/renderer/svg_sanitize.ts` with DOMPurify, and the Rust caller must sanitize the same way before
+  this module sees it.
 - A text or label cap never splits a surrogate pair.

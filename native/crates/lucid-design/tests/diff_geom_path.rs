@@ -75,7 +75,6 @@ fn path_matches_typescript() {
         json!(transform_path(&cmds(&input[0]), &matrix))
     });
     each(m, "format", |input| {
-        // The value travels as text: serde_json can misread a 17 digit number by one ulp.
         let v: f64 = text(&input[0]).parse().expect("number");
         json!(format_path_number(v, precision(&input[1])))
     });

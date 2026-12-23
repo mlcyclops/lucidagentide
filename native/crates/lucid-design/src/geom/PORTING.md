@@ -36,9 +36,6 @@ On Linux x86_64, `Math.hypot`, `sin`, `cos`, `tan`, `atan2` and `pow` of Bun 1.4
 Rust's on 200,000 random inputs, and every differential case agrees within 1e-9. Windows and macOS libm
 are not checked.
 
-`serde_json` without `float_roundtrip` can read a number with more than 15 significant digits one ulp
-off, so the differential inputs are rounded to 3 decimals.
-
 ## Test map
 
 | TypeScript | Rust |

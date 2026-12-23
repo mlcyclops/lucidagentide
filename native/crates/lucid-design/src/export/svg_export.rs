@@ -23,7 +23,7 @@ use super::{ExportError, invalid};
 use crate::anim::{LayerState, frame_times, layer_matrix, layer_state_at};
 use crate::color::normalize_color;
 use crate::geom::js_max;
-use crate::geom::path::{format_path_number, serialize_path};
+use crate::geom::path::{IDENTITY, format_path_number, serialize_path};
 use crate::jsnum::js_round;
 use crate::limits::{MAX_LAYERS, MAX_SHAPES, MAX_TEXT};
 use crate::svg_check::svg_safety_check;
@@ -129,8 +129,6 @@ fn matrix_attr(m: &[f64; 6], precision: u32) -> String {
     let values = m.map(|v| fmt(v, precision.max(6)));
     format!("matrix({})", values.join(" "))
 }
-
-const IDENTITY: [f64; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
 
 /// The paint attributes, each with a leading space.
 fn paint_attrs(paint: &VPaint, p: u32) -> String {

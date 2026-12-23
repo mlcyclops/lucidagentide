@@ -32,6 +32,12 @@ The geometry modules (`geom`) and the resize, encode and import modules (`export
   insertion order. The JSON value is the same.
 - Integral numbers are written without `.0`, as `JSON.stringify` writes them. Numbers past 2^53 and
   exponent spellings (`1e+21`) follow `serde_json`.
+- The crate turns on `serde_json`'s `float_roundtrip`, so text parsed by any caller in the same build reads
+  to the doubles `JSON.parse` reads. Without it about one long number in ten is one ulp off.
+- A document broken in two places is refused by both, but may name the other place: the tree check walks
+  `layers` sorted by id, TypeScript in insertion order.
+- An image buffer sized by the request (`read_rect`, `read_mask_rect`, `resample_lanczos3`) that does not
+  fit in memory is `TileError::Memory` / `ExportError::Memory`, where TypeScript throws a `RangeError`.
 - The crate takes `serde_json::Value`, so callers parse. `lucid_api::json::parse_json` already turns lone
   surrogate escapes into U+FFFD; a Rust string cannot hold one, so `clean_text` has no lone-surrogate branch.
 - `ByteWriter` methods take the Rust type of their width, so there is no masking or wrapping. `clamp`,
@@ -74,6 +80,7 @@ were written.
 | `anim.test.ts` (10) | `tests/ts_anim.rs` (10) |
 | `agent_view.test.ts` (3) | `tests/ts_agent_view.rs` (3, plus truncation notes) |
 | none for `util.ts` | `tests/util.rs`, one per branch |
+| none | `tests/out_of_memory.rs` (Linux: each refusal under `ulimit -v`) |
 
 `tests/differential.rs` compares against `tests/fixtures/differential.json`, written from the TypeScript by
 `bun native/crates/lucid-design/diff/gen.ts`: document JSON byte for byte, every field of a full document

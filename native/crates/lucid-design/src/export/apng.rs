@@ -19,6 +19,7 @@ use super::{ExportError, dim, invalid};
 use crate::jsnum::js_round;
 use crate::limits::{MAX_FRAMES, MAX_RASTER_PIXELS, MAX_SIDE};
 use crate::types::RasterData;
+use std::borrow::Borrow;
 
 /// The longest chunk the PNG specification allows.
 const MAX_CHUNK_BYTES: usize = 0x7fff_ffff;
@@ -39,13 +40,14 @@ pub enum Delays<'a> {
 /// Validates a frame list shared by the animated encoders: count, equal size, side limit and the total
 /// pixel budget (`frames * w * h <= 4 * maxRasterPixels`). Returns the common size.
 pub(super) fn check_animation_frames(
-    frames: &[RasterData],
+    frames: &[impl Borrow<RasterData>],
     max_frames: usize,
     label: &str,
 ) -> Result<(u32, u32), ExportError> {
     let Some(first) = frames.first() else {
         return Err(invalid(format!("{label}: at least one frame is required")));
     };
+    let first: &RasterData = first.borrow();
     if frames.len() > max_frames {
         return Err(invalid(format!(
             "{label}: {} frames exceeds the {max_frames} frame limit",
@@ -60,6 +62,7 @@ pub(super) fn check_animation_frames(
         )));
     }
     for (i, f) in frames.iter().enumerate().skip(1) {
+        let f: &RasterData = f.borrow();
         assert_frame(f, &format!("{label} frame {i}"))?;
         if f.width != w || f.height != h {
             return Err(invalid(format!(
@@ -145,7 +148,7 @@ fn frame_control(seq: u32, w: u32, h: u32, ms: f64) -> [u8; 26] {
     reason = "clamped to 0..2^31-1 first"
 )]
 pub fn encode_apng(
-    frames: &[RasterData],
+    frames: &[impl Borrow<RasterData>],
     delays: Delays<'_>,
     loop_count: f64,
 ) -> Result<Vec<u8>, ExportError> {
@@ -169,6 +172,7 @@ pub fn encode_apng(
     let mut filtered = Vec::new();
     let mut seq = 0_u32;
     for (i, (frame, ms)) in frames.iter().zip(delays).enumerate() {
+        let frame: &RasterData = frame.borrow();
         push_chunk(&mut png, *b"fcTL", &[&frame_control(seq, w, h, ms)]);
         seq += 1;
         filter_rows(&frame.rgba, row_bytes, &zero, &mut filtered);

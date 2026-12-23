@@ -526,3 +526,12 @@ fn quantize_never_exceeds_max_colors_and_is_deterministic() {
     assert!(a.colors <= 16);
     assert_eq!(a, quantize_rgba(&[&g], 16, 128.0).expect("quantize"));
 }
+
+#[test]
+fn a_held_frame_is_borrowed_not_copied() {
+    let frame = raster(3, 2, |x, y| [x, y, 9, 255]);
+    let opts = options(Delays::All(10.0), GifPaletteMode::Global);
+    let held = encode_animated_gif(&[&frame, &frame], opts).expect("encode");
+    let owned = encode_animated_gif(&[frame.clone(), frame], opts).expect("encode");
+    assert_eq!(held, owned);
+}

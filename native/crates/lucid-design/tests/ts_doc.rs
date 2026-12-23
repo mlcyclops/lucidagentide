@@ -508,3 +508,46 @@ fn refuses_ops_past_the_layer_depth_and_key_caps() {
     // Replacing a key adds none.
     assert_eq!(run(&keyed, key(0.5), Actor::User).applied, 1);
 }
+
+#[test]
+fn seventeen_digit_numbers_come_back_as_they_were_written() {
+    let base = serde_json::to_string(&sample_doc()).unwrap();
+    assert_eq!(base.matches(r#""x":10,"y":20"#).count(), 1);
+    // As `JSON.stringify` writes them. Without `float_roundtrip` serde_json reads the first one ulp off.
+    for n in [
+        "-999.9999998826601",
+        "0.30000000000000004",
+        "123.45678901234568",
+    ] {
+        let text = base.replace(r#""x":10,"y":20"#, &format!(r#""x":{n},"y":20"#));
+        let doc = validate_doc(&serde_json::from_str(&text).unwrap()).unwrap();
+        assert_eq!(serde_json::to_string(&doc).unwrap(), text);
+    }
+}
+
+#[test]
+fn a_refused_delete_names_the_locked_layer_the_typescript_names() {
+    let mut doc = sample_doc();
+    let mut child = doc.layers["r2"].clone();
+    child.locked = true;
+    for id in ["a", "b", "c"] {
+        child.id = id.to_owned();
+        doc.layers.insert(id.to_owned(), child.clone());
+    }
+    doc.layers.remove("r2");
+    let group = doc.layers.get_mut("g1").unwrap();
+    let lucid_design::types::LayerData::Group { children } = &mut group.data else {
+        panic!("g1 is a group")
+    };
+    *children = vec!["a".to_owned(), "b".to_owned(), "c".to_owned()];
+    // The TypeScript walks a stack and a `Set`, so the last child comes first. Each call builds new sets.
+    for _ in 0..50 {
+        let r = run(&doc, json!([{"op": "delete", "id": "g1"}]), Actor::Agent);
+        assert_eq!(r.applied, 0);
+        assert!(
+            r.errors[0].ends_with("descendant c is locked"),
+            "{:?}",
+            r.errors
+        );
+    }
+}

@@ -45,8 +45,6 @@ For more information, please refer to http://unlicense.org/
     reason = "the TypeScript's `(a + b) / 2`, overflow included"
 )]
 
-use std::collections::HashMap;
-
 use super::{js_max, js_min};
 use crate::color::to_hex;
 use crate::limits::{MAX_PATH_CMDS, MAX_SHAPES};
@@ -738,13 +736,7 @@ pub fn trace_raster(src: &RasterData, options: &TraceOptions) -> Result<Vec<VSha
         };
         let paths = path_scan(&mut layer, min_area.floor());
         let fill = to_hex(&[rgba[0].into(), rgba[1].into(), rgba[2].into(), 255.0]);
-        let mut traced = HashMap::new();
-        let mut segments_of = |k: usize| -> Vec<Segment> {
-            traced
-                .entry(k)
-                .or_insert_with(|| trace_path(&internodes(&paths[k].points), tolerance))
-                .clone()
-        };
+        let segments_of = |k: usize| trace_path(&internodes(&paths[k].points), tolerance);
         for (k, path) in paths.iter().enumerate() {
             if path.is_hole || polygon_area(&path.points) < min_area {
                 continue;

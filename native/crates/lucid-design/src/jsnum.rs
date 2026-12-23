@@ -13,6 +13,17 @@ pub(crate) fn js_round(v: f64) -> f64 {
     if v - floor >= 0.5 { floor + 1.0 } else { floor }
 }
 
+/// `Math.round` then clamp to a byte, as writing into a `Uint8ClampedArray` does. NaN is 0.
+#[expect(
+    clippy::as_conversions,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "clamped to 0..=255 first"
+)]
+pub(crate) fn to_u8(v: f64) -> u8 {
+    js_round(v).clamp(0.0, 255.0) as u8
+}
+
 /// An `f64` in JavaScript's JSON form. NaN and the infinities become `null` through `serialize_f64`.
 pub(crate) struct Js(pub(crate) f64);
 

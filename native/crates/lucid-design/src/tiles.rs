@@ -13,7 +13,7 @@ use std::fmt;
 
 use crate::limits::{MAX_RASTER_PIXELS, MAX_SIDE};
 use crate::types::{MaskData, RasterData};
-use crate::util::index;
+use crate::util::{index, try_filled};
 
 /// Side of a tile in pixels.
 pub const TILE: u32 = 256;
@@ -67,6 +67,9 @@ pub enum TileError {
     /// A buffer that does not match its stated width and height.
     #[error("{0} buffer length does not match its dimensions")]
     Length(&'static str),
+    /// The machine cannot hold the image that was asked for.
+    #[error("not enough memory for the image")]
+    Memory,
 }
 
 /// A rectangle in whole pixels.
@@ -474,7 +477,8 @@ impl TileStore {
         layer_h: u32,
         rect: PixelRect,
     ) -> Result<RasterData, TileError> {
-        let mut rgba = vec![0; plane_len(rect.w, rect.h, 4, "rect")?];
+        let len = plane_len(rect.w, rect.h, 4, "rect")?;
+        let mut rgba = try_filled(len).ok_or(TileError::Memory)?;
         self.read_plane(key, (layer_w, layer_h), rect, 4, &mut rgba)?;
         Ok(RasterData {
             width: rect.w,
@@ -495,7 +499,8 @@ impl TileStore {
         mask_h: u32,
         rect: PixelRect,
     ) -> Result<MaskData, TileError> {
-        let mut alpha = vec![0; plane_len(rect.w, rect.h, 1, "rect")?];
+        let len = plane_len(rect.w, rect.h, 1, "rect")?;
+        let mut alpha = try_filled(len).ok_or(TileError::Memory)?;
         self.read_plane(key, (mask_w, mask_h), rect, 1, &mut alpha)?;
         Ok(MaskData {
             width: rect.w,

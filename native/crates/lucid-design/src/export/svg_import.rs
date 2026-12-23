@@ -11,14 +11,15 @@
 //! back. Hostile input yields warnings, never an error.
 
 use std::collections::{HashMap, HashSet};
+use std::fmt;
 
 use crate::color::{Rgba, named_color, parse_color, to_hex};
-use crate::geom::path::{Matrix2D, parse_path_data, scan_number_end};
+use crate::geom::path::{IDENTITY, Matrix2D, is_wsp, multiply, parse_path_data, scan_number_end};
 use crate::limits::{MAX_PATH_CMDS, MAX_SHAPES, MAX_TEXT};
 use crate::types::{
     FontFamily, LineCap, LineJoin, PathCmd, Rect, ShapeKind, ShapeText, VPaint, VShape,
 };
-use crate::util::{clean_text, js_trim};
+use crate::util::{clean_text, js_trim, utf16_prefix};
 
 /// Elements nested deeper than this are dropped.
 pub const SVG_IMPORT_MAX_DEPTH: usize = 64;
@@ -30,10 +31,8 @@ const MAX_SCALAR_ATTR: usize = 256;
 /// Transform lists and point lists may be long but not unbounded.
 const MAX_LIST_ATTR: usize = 1 << 20;
 
-const IDENTITY: Matrix2D = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
-
 /// One element of the tree the caller parsed.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct SvgNode {
     /// Element name, any case. `#text` and `#comment` nodes are skipped.
     pub tag: String,
@@ -43,6 +42,17 @@ pub struct SvgNode {
     pub children: Vec<SvgNode>,
     /// The element's own text.
     pub text: Option<String>,
+}
+
+/// Formatting a tree must not recurse either, so only the node itself is shown.
+impl fmt::Debug for SvgNode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SvgNode")
+            .field("tag", &self.tag)
+            .field("attrs", &self.attrs.len())
+            .field("children", &self.children.len())
+            .finish_non_exhaustive()
+    }
 }
 
 /// Dropping a tree must not recurse: its depth is the file's choice.
@@ -107,25 +117,9 @@ impl Warnings {
     }
 }
 
-fn is_wsp(c: u8) -> bool {
-    matches!(c, b' ' | b'\t' | b'\n' | b'\r' | 0x0c)
-}
-
 /// `s.length > max` in UTF-16 units. A string has at least as many bytes as units.
 fn longer_than(s: &str, max: usize) -> bool {
     s.len() > max && s.encode_utf16().count() > max
-}
-
-/// `s.slice(0, max)` in UTF-16 units, without splitting a surrogate pair.
-fn units_prefix(s: &str, max: usize) -> &str {
-    let mut units = 0;
-    for (at, c) in s.char_indices() {
-        units += c.len_utf16();
-        if units > max {
-            return &s[..at];
-        }
-    }
-    s
 }
 
 fn attr<'a>(node: &'a SvgNode, name: &str) -> Option<&'a str> {
@@ -187,17 +181,6 @@ fn parse_number_list(s: &str, max_count: usize) -> Option<Vec<f64>> {
         out.push(v);
         i = end;
     }
-}
-
-fn multiply(a: &Matrix2D, b: &Matrix2D) -> Matrix2D {
-    [
-        a[0] * b[0] + a[2] * b[1],
-        a[1] * b[0] + a[3] * b[1],
-        a[0] * b[2] + a[2] * b[3],
-        a[1] * b[2] + a[3] * b[3],
-        a[0] * b[4] + a[2] * b[5] + a[4],
-        a[1] * b[4] + a[3] * b[5] + a[5],
-    ]
 }
 
 fn finite(m: &[f64]) -> bool {
@@ -427,7 +410,7 @@ fn collect_text(root: &SvgNode, depth_left: usize) -> String {
         };
         visited += 1;
         if let Some(text) = &node.text {
-            let part = units_prefix(text, cap - units);
+            let part = utf16_prefix(text, cap - units);
             raw.push_str(part);
             units = if part.len() < text.len() {
                 cap
@@ -451,7 +434,7 @@ fn font_family(raw: Option<&str>) -> FontFamily {
     let Some(raw) = raw else {
         return FontFamily::SansSerif;
     };
-    let f = units_prefix(raw, MAX_SCALAR_ATTR).to_lowercase();
+    let f = utf16_prefix(raw, MAX_SCALAR_ATTR).to_lowercase();
     let has = |words: &[&str]| words.iter().any(|w| f.contains(w));
     if has(&["mono", "courier", "consolas"]) {
         FontFamily::Monospace
@@ -467,7 +450,7 @@ fn font_family(raw: Option<&str>) -> FontFamily {
 /// First number of an x or y attribute (which may be a list on `<text>`).
 fn first_number(node: &SvgNode, name: &str) -> f64 {
     attr(node, name)
-        .and_then(|v| parse_number_list(units_prefix(v, MAX_SCALAR_ATTR), 64))
+        .and_then(|v| parse_number_list(utf16_prefix(v, MAX_SCALAR_ATTR), 64))
         .and_then(|list| list.first().copied())
         .unwrap_or(0.0)
 }

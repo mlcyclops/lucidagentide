@@ -18,7 +18,7 @@ use serde::Serialize;
 
 use crate::anim::layer_matrix;
 use crate::doc::{Flat, flatten_layers};
-use crate::geom::path::path_bbox;
+use crate::geom::path::{IDENTITY, Matrix2D as Matrix, multiply, path_bbox};
 use crate::jsnum::{self, js_round};
 use crate::limits::MAX_HINTS;
 use crate::types::{
@@ -146,20 +146,6 @@ pub struct AgentManifest {
     pub timeline: ManifestTimeline,
     /// Rules, plus a line per truncated list.
     pub notes: Vec<String>,
-}
-
-type Matrix = [f64; 6];
-const IDENTITY: Matrix = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
-
-fn mul(p: Matrix, q: Matrix) -> Matrix {
-    [
-        p[0] * q[0] + p[2] * q[1],
-        p[1] * q[0] + p[3] * q[1],
-        p[0] * q[2] + p[2] * q[3],
-        p[1] * q[2] + p[3] * q[3],
-        p[0] * q[4] + p[2] * q[5] + p[4],
-        p[1] * q[4] + p[3] * q[5] + p[5],
-    ]
 }
 
 #[derive(Clone, Copy)]
@@ -353,7 +339,7 @@ pub fn build_agent_manifest(doc: &Doc) -> AgentManifest {
             .and_then(|p| matrices.get(p).copied());
         matrices.insert(
             &f.layer.id,
-            mul(parent.unwrap_or(IDENTITY), layer_matrix(f.layer, None)),
+            multiply(&parent.unwrap_or(IDENTITY), &layer_matrix(f.layer, None)),
         );
     }
     // Bottom up: the reversed order visits children before their group.

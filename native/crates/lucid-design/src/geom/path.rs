@@ -25,6 +25,20 @@ pub const MAX_PATH_DATA_LENGTH: usize = 4 * 1024 * 1024;
 /// SVG `matrix(a b c d e f)`: `x' = a*x + c*y + e`, `y' = b*x + d*y + f`.
 pub type Matrix2D = [f64; 6];
 
+pub(crate) const IDENTITY: Matrix2D = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+
+/// The matrix that applies `b`, then `a`.
+pub(crate) fn multiply(a: &Matrix2D, b: &Matrix2D) -> Matrix2D {
+    [
+        a[0] * b[0] + a[2] * b[1],
+        a[1] * b[0] + a[3] * b[1],
+        a[0] * b[2] + a[2] * b[3],
+        a[1] * b[2] + a[3] * b[3],
+        a[0] * b[4] + a[2] * b[5] + a[4],
+        a[1] * b[4] + a[3] * b[5] + a[5],
+    ]
+}
+
 /// Why path data was refused. The text is the TypeScript's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
@@ -51,7 +65,7 @@ fn byte(s: &[u8], i: usize) -> u8 {
     s.get(i).copied().unwrap_or(0)
 }
 
-const fn is_wsp(c: u8) -> bool {
+pub(crate) const fn is_wsp(c: u8) -> bool {
     matches!(c, b' ' | b'\t' | b'\n' | b'\r' | 0x0c)
 }
 

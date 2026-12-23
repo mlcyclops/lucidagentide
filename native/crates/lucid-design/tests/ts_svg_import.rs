@@ -417,3 +417,15 @@ fn warnings_are_deduplicated_and_capped() {
     let kids = (0..500).map(|i| leaf(&format!("x-{i}"), &[])).collect();
     assert_eq!(svg_nodes_to_shapes(&svg(kids)).warnings.len(), 50);
 }
+
+#[test]
+fn debug_of_a_deep_tree_does_not_recurse() {
+    let mut node = leaf("rect", &[("width", "1")]);
+    for _ in 0..100_000 {
+        node = el("g", &[("id", "a")], vec![node]);
+    }
+    assert_eq!(
+        format!("{node:?}"),
+        r#"SvgNode { tag: "g", attrs: 1, children: 1, .. }"#
+    );
+}

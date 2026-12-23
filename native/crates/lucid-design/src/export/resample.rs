@@ -8,10 +8,11 @@
 //! downscale factor, which makes it an area (anti-aliasing) filter instead of a point sampler.
 
 use super::imaging::is_frame;
-use super::{ExportError, dim, invalid, to_u8};
-use crate::jsnum::js_round;
+use super::{ExportError, dim, invalid};
+use crate::jsnum::{js_round, to_u8};
 use crate::limits::{MAX_RASTER_PIXELS, MAX_SIDE};
 use crate::types::RasterData;
+use crate::util::try_filled;
 
 const LANCZOS_A: f64 = 3.0;
 
@@ -114,13 +115,19 @@ pub fn resample_lanczos3(src: &RasterData, w: u32, h: u32) -> Result<RasterData,
         return Ok(RasterData {
             width: w,
             height: h,
-            rgba: src.rgba.clone(),
+            rgba: {
+                let mut rgba = Vec::new();
+                rgba.try_reserve_exact(src.rgba.len())
+                    .map_err(|_| ExportError::Memory)?;
+                rgba.extend_from_slice(&src.rgba);
+                rgba
+            },
         });
     }
     let (sw, sh) = (dim(src.width), dim(src.height));
     let (dw, dh) = (dim(w), dim(h));
     // Premultiply (color scaled by alpha / 255, still in 0..255 units).
-    let mut pre = vec![0.0_f32; sw * sh * 4];
+    let mut pre: Vec<f32> = try_filled(sw * sh * 4).ok_or(ExportError::Memory)?;
     for (d, s) in pre
         .as_chunks_mut::<4>()
         .0
@@ -136,7 +143,7 @@ pub fn resample_lanczos3(src: &RasterData, w: u32, h: u32) -> Result<RasterData,
     }
     // Horizontal pass: sw x sh -> w x sh.
     let hx = build_weights(sw, dw);
-    let mut mid = vec![0.0_f32; dw * sh * 4];
+    let mut mid: Vec<f32> = try_filled(dw * sh * 4).ok_or(ExportError::Memory)?;
     for (row, out) in pre.chunks_exact(sw * 4).zip(mid.chunks_exact_mut(dw * 4)) {
         for (x, d) in out.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let weights = &hx.weights[x * hx.taps..][..hx.count[x]];
@@ -156,7 +163,7 @@ pub fn resample_lanczos3(src: &RasterData, w: u32, h: u32) -> Result<RasterData,
     }
     // Vertical pass: w x sh -> w x h, then un-premultiply and clamp.
     let vy = build_weights(sh, dh);
-    let mut out = vec![0_u8; dw * dh * 4];
+    let mut out: Vec<u8> = try_filled(dw * dh * 4).ok_or(ExportError::Memory)?;
     let stride = dw * 4;
     for (y, row) in out.chunks_exact_mut(stride).enumerate() {
         let weights = &vy.weights[y * vy.taps..][..vy.count[y]];

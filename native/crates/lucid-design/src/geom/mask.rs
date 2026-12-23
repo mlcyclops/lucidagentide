@@ -13,7 +13,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::{js_max, js_min};
 use crate::export::box_blur3;
-use crate::jsnum::js_round;
+use crate::jsnum::{js_round, to_u8};
 use crate::limits::{MAX_LABEL, MAX_PATH_CMDS, MAX_POINTS_PER_STROKE, MAX_STROKES_PER_HINT};
 use crate::types::{
     BrushStroke, HintIntent, MaskData, MaskHint, RasterData, Rect, StrokeMode, StrokePoint,
@@ -161,7 +161,7 @@ impl Canvas<'_> {
                     let u = (r - d) / band;
                     u * u * (3.0 - 2.0 * u)
                 };
-                let v = js_round(coverage * 255.0) as u8;
+                let v = to_u8(coverage * 255.0);
                 match self.mode {
                     StrokeMode::Add => *pixel = v.max(*pixel),
                     StrokeMode::Subtract => *pixel = (255 - v).min(*pixel),
@@ -286,12 +286,6 @@ pub fn rasterize_stroke(
 ///
 /// # Errors
 /// [`MaskError`] for a malformed mask or a bad radius.
-#[expect(
-    clippy::as_conversions,
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "clamped to 0..=255 first"
-)]
 pub fn feather_mask(mask: &MaskData, radius: f64) -> Result<MaskData, MaskError> {
     let (w, h) = dims(mask, "mask")?;
     if !radius.is_finite() || radius < 0.0 {
@@ -302,10 +296,7 @@ pub fn feather_mask(mask: &MaskData, radius: f64) -> Result<MaskData, MaskError>
     }
     let mut plane: Vec<f32> = mask.alpha.iter().map(|&a| f32::from(a)).collect();
     box_blur3(&mut plane, w, h, radius);
-    let alpha = plane
-        .iter()
-        .map(|&v| js_round(v.into()).clamp(0.0, 255.0) as u8)
-        .collect();
+    let alpha = plane.iter().map(|&v| to_u8(v.into())).collect();
     Ok(MaskData {
         width: mask.width,
         height: mask.height,

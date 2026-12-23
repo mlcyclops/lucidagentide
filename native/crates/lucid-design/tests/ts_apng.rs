@@ -139,3 +139,11 @@ fn a_single_png_inflates_back_to_the_pixels() {
     );
     assert_eq!(unfilter(&idat(&cs), 17, 11), f.rgba);
 }
+
+#[test]
+fn a_held_frame_is_borrowed_not_copied() {
+    let frame = raster(3, 2, 4);
+    let held = encode_apng(&[&frame, &frame], Delays::All(10.0), 0.0).expect("encode");
+    let owned = encode_apng(&[frame.clone(), frame], Delays::All(10.0), 0.0).expect("encode");
+    assert_eq!(held, owned);
+}

@@ -52,6 +52,15 @@ pub fn is_plain_record(v: &Value) -> Option<&Map<String, Value>> {
         .filter(|o| !FORBIDDEN_KEYS.iter().any(|k| o.contains_key(*k)))
 }
 
+/// `len` default values, or `None` when there is no memory for them. For buffers whose size a request
+/// chooses: `vec!` would end the process.
+pub(crate) fn try_filled<T: Clone + Default>(len: usize) -> Option<Vec<T>> {
+    let mut out = Vec::new();
+    out.try_reserve_exact(len).ok()?;
+    out.resize(len, T::default());
+    Some(out)
+}
+
 /// A buffer offset from arithmetic whose operands were already clipped to the buffer.
 pub(crate) fn index(v: i64) -> usize {
     usize::try_from(v).expect("clipped to the buffer")

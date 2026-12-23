@@ -29,11 +29,12 @@ use std::rc::Rc;
 
 use super::apng::{Delays, check_animation_frames, frame_delays};
 use super::imaging::lzw_encode;
-use super::{ExportError, dim, invalid, to_u8};
-use crate::jsnum::js_round;
+use super::{ExportError, dim, invalid};
+use crate::jsnum::{js_round, to_u8};
 use crate::limits::MAX_GIF_FRAMES;
 use crate::types::RasterData;
 use crate::util::ByteWriter;
+use std::borrow::Borrow;
 
 const BINS: usize = 32_768;
 /// A power of two, more than twice 256 keys.
@@ -226,7 +227,7 @@ fn make_cube(hist: &[Moments], lo: [usize; 3], hi: [usize; 3]) -> Cube {
     }
 }
 
-/// Index and squared distance of the nearest of `colors` to `c`; the first wins a tie.
+/// Index of the nearest of `colors` to `c`; the first wins a tie.
 fn nearest(colors: &[[f64; 3]], c: [f64; 3]) -> usize {
     let mut best = 0;
     let mut distance = f64::INFINITY;
@@ -726,7 +727,7 @@ fn change(prev: &Frame, next: &Frame, w: usize, h: usize, mode: GifPaletteMode) 
     reason = "clamped to 16 bits first"
 )]
 pub fn encode_animated_gif(
-    frames: &[RasterData],
+    frames: &[impl Borrow<RasterData>],
     opts: GifOptions<'_>,
 ) -> Result<Vec<u8>, ExportError> {
     let (width, height) = check_animation_frames(frames, MAX_GIF_FRAMES, "encodeAnimatedGif")?;
@@ -752,7 +753,10 @@ pub fn encode_animated_gif(
     out.u16le(le16(h));
     let mut global = None;
     if mode == GifPaletteMode::Global {
-        let bufs: Vec<&[u8]> = frames.iter().map(|f| f.rgba.as_slice()).collect();
+        let bufs: Vec<&[u8]> = frames
+            .iter()
+            .map(|f| Borrow::<RasterData>::borrow(f).rgba.as_slice())
+            .collect();
         let (palette, mapper) = build_palette(&bufs, tb)?;
         let bits = table_bits(palette.colors);
         // Global table, color resolution 8, background index 0, no pixel aspect.
@@ -773,6 +777,7 @@ pub fn encode_animated_gif(
     let mut emitted = false;
     let mut first_has_transparency = false;
     for (source, delay_ms) in frames.iter().zip(delays) {
+        let source: &RasterData = source.borrow();
         let (palette, indices) = if let Some((palette, mapper)) = &mut global {
             let indices = map_frame(&source.rgba, w, palette, mapper, tb, opts.dither);
             (Rc::clone(palette), indices)

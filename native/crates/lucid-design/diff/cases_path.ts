@@ -53,7 +53,7 @@ export default function cases(): Record<string, Case[]> {
   const parse: Case[] = strings.map((d) => ({ input: d, output: P.parsePathData(d) }));
   const good: PathCmd[][] = parse.flatMap((c) => {
     const r = c.output as P.PathParseResult;
-    // inputs are rounded so serde_json reads them back exactly
+    // rounded like the generated inputs
     return r.ok && r.cmds.length > 0 ? [JSON.parse(JSON.stringify(r.cmds, round3)) as PathCmd[]] : [];
   });
 

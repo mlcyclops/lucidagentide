@@ -27,8 +27,6 @@ pub use svg_import::{
     svg_nodes_to_shapes,
 };
 
-use crate::jsnum::js_round;
-
 /// Why a resize or an encode was refused.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
@@ -39,21 +37,13 @@ pub enum ExportError {
     /// The caller cancelled the encode.
     #[error("PNG encoding aborted")]
     Aborted,
+    /// The machine cannot hold the image that was asked for.
+    #[error("not enough memory for the image")]
+    Memory,
 }
 
 fn invalid(message: impl Into<String>) -> ExportError {
     ExportError::Invalid(message.into())
-}
-
-/// `Math.round` then clamp to a byte, as writing into a `Uint8ClampedArray` does. NaN is 0.
-#[expect(
-    clippy::as_conversions,
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "clamped to 0..=255 first"
-)]
-fn to_u8(v: f64) -> u8 {
-    js_round(v).clamp(0.0, 255.0) as u8
 }
 
 /// A pixel dimension as an index.

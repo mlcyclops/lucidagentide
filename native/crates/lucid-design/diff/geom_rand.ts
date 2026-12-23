@@ -1,7 +1,6 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
-// Seeded inputs for the geom differential cases. Numbers keep at most 3 decimals so serde_json reads
-// them back bit for bit.
+// Seeded inputs for the geom differential cases. Numbers keep at most 3 decimals.
 
 export type Case = { input: unknown; output: unknown };
 

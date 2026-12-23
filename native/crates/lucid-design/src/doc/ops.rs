@@ -356,14 +356,16 @@ fn subtree_height(doc: &Doc, id: &str) -> usize {
     max
 }
 
-/// `id` and everything under it.
-fn descendants(doc: &Doc, id: &str) -> HashSet<String> {
-    let mut out = HashSet::new();
+/// `id` and everything under it, in the order the TypeScript's `Set` holds them.
+fn descendants<'a>(doc: &'a Doc, id: &'a str) -> Vec<&'a str> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
     let mut stack = vec![id];
     while let Some(cur) = stack.pop() {
-        if !out.insert(cur.to_owned()) {
+        if !seen.insert(cur) {
             continue;
         }
+        out.push(cur);
         if let Some(l) = doc.layers.get(cur) {
             stack.extend(l.children().iter().map(String::as_str));
         }
@@ -515,10 +517,11 @@ fn delete(doc: &mut Doc, id: &str, actor: Actor, path: Arguments<'_>) -> Checked
     let parent = editable(doc, id, actor, Edit::Geometry, path)?
         .parent_id
         .clone();
-    let gone = descendants(doc, id);
-    if let Some(locked) = locked_for(doc, actor, gone.iter().map(String::as_str)) {
+    let walk = descendants(doc, id);
+    if let Some(locked) = locked_for(doc, actor, walk.iter().copied()) {
         return fail(path, format_args!("descendant {locked} is locked"));
     }
+    let gone: HashSet<String> = walk.into_iter().map(str::to_owned).collect();
     let mut list = siblings(doc, parent.as_deref()).to_vec();
     list.retain(|x| x != id);
     set_siblings(doc, parent.as_deref(), list);
