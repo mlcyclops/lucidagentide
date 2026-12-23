@@ -348,7 +348,7 @@ fn observe(run: &Shared<EngineRun>, ending: &AtomicBool) {
 
 /// Starts the engine on a thread of its own, so that the window is there at once. The receiver gets
 /// the engine side, its health wait under way.
-fn boot(
+fn start_engine(
     launch: Launch,
     ctx: Arc<OnceLock<egui::Context>>,
     end: Ending,
@@ -392,7 +392,7 @@ fn main() -> eframe::Result {
     let ending = Ending::default();
     let (thread, arriving, failed) = match launch {
         Ok(l) => {
-            let (thread, rx) = boot(l, Arc::clone(&ctx_cell), ending.clone());
+            let (thread, rx) = start_engine(l, Arc::clone(&ctx_cell), ending.clone());
             (Some(thread), Some(rx), None)
         }
         Err(why) => (None, None, Some(why)),
