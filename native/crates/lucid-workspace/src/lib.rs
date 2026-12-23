@@ -27,6 +27,8 @@ pub mod lane_runtime;
 pub mod path_rules;
 /// The cross-repo activity annex (port of `harness/brief/repo_activity.ts`).
 pub mod repo_activity;
+/// The multi-repo collector of the report (port of `desktop/repo_collect.ts`).
+pub mod repo_collect;
 /// A repo's identity read from its files (port of `desktop/repo_fs.ts`).
 pub mod repo_fs;
 /// Which repo a session works on and where its commits go (port of `desktop/repo_identity.ts`).

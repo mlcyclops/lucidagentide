@@ -257,3 +257,35 @@ Other differences:
 - An entry whose name is not Unicode refuses the copy with its own message.
 
 Untested: every `cfg(windows)` path (type-checked for `x86_64-pc-windows-gnu`), the macOS case folding, a real second volume (the tests make the rename fail with `CrossesDevices`).
+
+### repo_activity (harness/brief/repo_activity.ts)
+
+- 30 of 30 TS tests (the `test.each` rows are one Rust test). Three `foldActivity` tests also assert on `renderEngineeringBrief`; those assertions belong to `engineering_update.ts`, which is not ported. `char_` tests: 4. Differential: remote URLs, `clean`, `parseCommits`, `parsePrJson`, `buildRepoActivity`, the annex and `foldActivity`.
+- API: `parse_remote_url`, `without_user_info`, `parse_commits`, `parse_pr_json`, `build_repo_activity`, `clean`, `render_repo_activity_annex`, `fold_activity`, with their records. `EngineeringUpdate`, `UpdateItem` and `ActivityLine` are the records of `engineering_update.ts`; `parseGitChanges` of `change_graph.ts` is a private function here. Whoever ports those modules should take them over.
+- Stricter than the original (`char_repo_activity_`): the repo's URL is kept without user info, query or fragment, and a host never holds user info (`a_remote_url_is_kept_without_user_info_or_query`); untrusted text makes no markdown link or image (`untrusted_text_makes_no_link_or_image`); `RepoRaw` and `BranchLog` print no URL or output in `Debug` (`debug_prints_no_url_or_output`); a URL with a scheme is never read as `git@host:path`.
+- Differences: a PR number that is not a whole number drops the entry; line counts past `u64` saturate; a string cut inside a surrogate pair ends in U+FFFD.
+
+### repo_collect (desktop/repo_collect.ts)
+
+- 14 of 14 TS tests. `char_` tests: 9.
+- API: `ReportCollector::{collect_repo_activity, gh_available}`, `list_report_repos`, `report_repo_paths`, `add_report_repo`, `reachout_audit_events`, `report_period`, `period_start`, and the `ReportHost` trait. The host gives the settings, `cloneRepo` (`desktop/workspace.ts`, not ported) and the audit sink; `git` and `gh` default to a lookup on PATH.
+- git and gh run through `lucid_base::child::run_bounded`, at most 16 MiB of output each.
+
+Stricter than the original:
+
+| Rust does | Tests (`char_repo_collect_`) |
+| --- | --- |
+| git runs with hooks, the file-system monitor and signature display off | `hooks_and_monitors_of_a_repo_are_not_run` |
+| a repo whose own settings hold anything but plain ones is not fetched; the entry says so and local history is still read | `a_repo_whose_settings_name_a_program_is_not_fetched` |
+| a branch name is never read as an option | `a_branch_named_like_an_option_is_only_a_branch` |
+| the picker gives the remote URL without user info | `the_picker_lists_each_existing_repo_once_without_user_info` |
+| only an `https://`, `http://`, `git@` or `ssh://` URL reaches `clone_repo` | `adding_a_repo_checks_it_and_keeps_20` |
+| reading history opens no transport | none |
+
+Other differences:
+
+- The reason of a failed fetch is `git fetch failed` or `git fetch timed out`: the bounded runner does not give back stderr.
+- With no git, an entry says `git is not installed`.
+- Git for Windows outside PATH is not searched for (`gitExe` of `harness/runs/sandbox_exec.ts` is not ported).
+
+Untested: every `cfg(windows)` path. The `gh` tests use a shell script and run on unix only.

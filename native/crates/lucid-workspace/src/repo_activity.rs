@@ -5,7 +5,7 @@
 //! `harness/brief/repo_activity.ts`, P-REPORT.9, and of `parseGitChanges` in `change_graph.ts`).
 //!
 //! Pure: `repo_collect` runs git and gh and passes their output in; this module parses and renders.
-//! Commit subjects, PR titles and author names are written by others: [`clean`] makes every one
+//! Commit subjects, PR titles and author names are written by others: `clean` makes every one
 //! inert before it enters the markdown.
 
 use std::collections::{HashMap, HashSet};
