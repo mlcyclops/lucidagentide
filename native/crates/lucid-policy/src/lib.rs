@@ -7,6 +7,7 @@ pub mod account_policy;
 pub mod address;
 mod command_words;
 pub mod egress_policy;
+pub mod egress_proxy;
 pub mod env_names;
 pub mod exec_policy;
 mod fsread;

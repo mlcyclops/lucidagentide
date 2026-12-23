@@ -414,12 +414,12 @@ pub async fn decide_looked_up(
     }
 }
 
-/// [`decide_looked_up`] over the live policy, the user's files, the system resolver and the environment
-/// (`egressDecisionResolved`). The lists are read once.
-pub async fn egress_decision_resolved(url: &str, ctx: &WhitelistContext) -> EgressDecision {
+/// Calls `f` with the live policy and the user's files, each read once. A list whose path cannot be known (no home
+/// folder) is one that cannot be read.
+pub(crate) fn with_live_lists<T>(ctx: &WhitelistContext, f: impl FnOnce(Lists<'_>) -> T) -> T {
     let managed = managed_config().policy.config().and_then(|c| c.egress_policy());
-    let whitelist = default_whitelist_path()
-        .map_or_else(unreadable_store, |p| load_whitelist(&p));
+    let whitelist =
+        default_whitelist_path().map_or_else(unreadable_store, |p| load_whitelist(&p));
     let egress = default_egress_path().map_or_else(
         || EgressStore {
             unreadable: true,
@@ -427,6 +427,21 @@ pub async fn egress_decision_resolved(url: &str, ctx: &WhitelistContext) -> Egre
         },
         |p| load_egress(&p),
     );
+    f(Lists {
+        ctx,
+        managed: managed.as_ref(),
+        whitelist: &whitelist,
+        egress: &egress,
+    })
+}
+
+/// [`decide_looked_up`] over the live policy, the user's files, the system resolver and the environment
+/// (`egressDecisionResolved`). The lists are read once.
+pub async fn egress_decision_resolved(url: &str, ctx: &WhitelistContext) -> EgressDecision {
+    // The files are read now; the future that borrows them lives no longer than this call.
+    let (managed, whitelist, egress) = with_live_lists(ctx, |l| {
+        (l.managed.cloned(), l.whitelist.clone(), l.egress.clone())
+    });
     let lists = Lists {
         ctx,
         managed: managed.as_ref(),
