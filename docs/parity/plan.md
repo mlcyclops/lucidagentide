@@ -112,7 +112,7 @@ rows belong to.
 | Unit | Source | Lines | Target (owned) | Host |
 | --- | --- | --- | --- | --- |
 | Fleet Orbit | `renderer/orbit_*`, `fleet_orbit.ts` | 3,600 | `lucid-ui/src/areas/orbit/` | frmwrk |
-| Design editor | `renderer/design_*` | 4,780 | `lucid-ui/src/areas/design/` | frmwrk |
+| Design editor | `renderer/design_*`, `harness/creator/design/*` | 11,700 | `lucid-ui/src/areas/design/`, `lucid-design/` (ADR-R001 amendment 2) | frmwrk |
 | Creator | `renderer/creator_*`, `pdfjs_*` | 4,200 | `lucid-ui/src/areas/creator/` | frmwrk |
 | Knowledge World | `renderer/kgw_*` (73 modules), `world_*`, `scenes/` | 45,200 | `lucid-scene/src/kgw/`, `lucid-ui/src/areas/kgw/` | frmwrk |
 | Agent Worlds and Visualize | `renderer/viz_*` (37 modules), `scene_*`, `games/` | 25,000 | `lucid-scene/src/viz/`, `lucid-ui/src/areas/viz/` | frmwrk |
