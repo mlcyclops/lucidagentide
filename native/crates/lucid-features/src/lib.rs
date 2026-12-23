@@ -13,6 +13,7 @@ pub mod attention;
 pub mod attention_center;
 pub mod browser_control;
 pub mod browser_snapshot;
+pub mod call_pulse;
 pub mod console_host;
 pub mod fleet_goal;
 mod js;
