@@ -813,7 +813,7 @@ export function policyQueryScript(key: string): string {
   return [
     "$ErrorActionPreference = 'Stop'; try {",
     "if (-not (Test-Path -LiteralPath 'HKLM:\\Software\\Policies')) { exit 3 }",
-    `$k = '${key.replace("\\", ":\\")}'`,
+    `$k = '${key.replace(/^HKLM(?=\\)/, "HKLM:")}'`,
     `if (-not (Test-Path -LiteralPath $k)) { '${PS_ABSENT}'; exit 0 }`,
     "foreach ($i in @(Get-Item -LiteralPath $k) + @(Get-ChildItem -LiteralPath $k -Recurse)) {",
     "$i.Name; $all = Get-ItemProperty -LiteralPath $i.PSPath",
