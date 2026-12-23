@@ -180,14 +180,16 @@ fn ts_leftover_reaper_the_current_main_and_its_descendants_are_never_selected_ev
     ];
     let p = plan(&rows, Some(&prev()));
     assert_eq!(p.engine_verdict, EngineVerdict::Gone);
-    assert_eq!(pids(&p), [101]);
+    // Rust returns the orphans of a gone engine as unproven (see PORTING.md).
+    assert_eq!(p.targets, []);
+    assert_eq!(unproven(&p), [101]);
     let names_main = EngineRecord {
         pid: u64::from(SELF),
         started_at: T0,
         exe: BUN_EXE.into(),
     };
     let own = plan(&[win(SELF, 1, "bun.exe", BUN_EXE, 0.0)], Some(&names_main));
-    assert_eq!(own.targets, []);
+    assert_eq!((own.targets, own.unproven), (Vec::new(), Vec::new()));
 }
 
 #[test]
@@ -203,8 +205,10 @@ fn ts_leftover_reaper_orphaned_children_of_the_dead_engine_are_selected_with_the
     .concat();
     let p = plan(&rows, Some(&prev()));
     assert_eq!(p.engine_verdict, EngineVerdict::Gone);
-    assert_eq!(pids(&p), [101, 102]);
-    assert!(target(&p, 101).why.contains("orphaned child"));
+    // Rust returns the orphans of a gone engine as unproven (see PORTING.md).
+    assert_eq!(p.targets, []);
+    assert_eq!(unproven(&p), [101, 102]);
+    assert!(p.unproven[0].why.contains("orphaned child"));
 }
 
 #[test]
@@ -215,7 +219,8 @@ fn ts_leftover_reaper_when_a_stranger_now_holds_the_engine_pid_only_orphans_crea
         win(101, 100, "omp.exe", "C:\\x\\omp.exe", 900.0),
         win(180, 100, "chrome.exe", "C:\\chrome.exe", 21_000.0),
     ];
-    assert_eq!(pids(&plan(&rows, Some(&prev()))), [101]);
+    let p = plan(&rows, Some(&prev()));
+    assert_eq!((pids(&p), unproven(&p)), (vec![101], Vec::new()));
 }
 
 #[test]
@@ -372,6 +377,49 @@ fn fake(rows: Vec<ProcRow>) -> Fake {
     }
 }
 
+fn unproven(plan: &LeftoverPlan) -> Vec<u32> {
+    plan.unproven.iter().map(|t| t.row.pid).collect()
+}
+
+/// Windows keeps the parent pid of a program that has exited, so naming the engine's old pid and being
+/// younger than the record proves nothing once nobody holds that pid.
+#[test]
+fn char_leftover_reaper_orphans_of_a_gone_engine_are_never_selected_for_stopping() {
+    let explorer = "C:\\Windows\\explorer.exe";
+    let rows = [
+        win(2100, 100, "explorer.exe", explorer, 80_000_000.0),
+        win(2200, 2100, "WINWORD.EXE", "C:\\WINWORD.EXE", 80_100_000.0),
+        win(
+            SELF,
+            2100,
+            "lucid-app.exe",
+            "C:\\lucid-app.exe",
+            80_200_000.0,
+        ),
+    ];
+    let p = plan(&rows, Some(&prev()));
+    assert_eq!(p.engine_verdict, EngineVerdict::Gone);
+    assert_eq!(p.targets, []);
+    assert_eq!(unproven(&p), [2100, 2200]);
+}
+
+#[test]
+fn char_leftover_reaper_an_unknown_start_time_never_gets_sigkill_nor_counts_as_stopped() {
+    let known = row(10, 1, "x", None, Some(T0));
+    let unknown = row(10, 1, "x", None, None);
+    for (target, now) in [(&unknown, &unknown), (&unknown, &known), (&known, &unknown)] {
+        let mut t = fake(vec![now.clone()]);
+        let fate = stop_processes(&mut t, std::slice::from_ref(target), "linux", None);
+        assert_eq!(fate, [(10, StopFate::StopFailed)], "{target:?} {now:?}");
+        assert_eq!(t.signals, [(10, Signal::Term)], "{target:?} {now:?}");
+    }
+    // Gone from the table is gone, whatever its start time was.
+    let mut t = fake(vec![unknown.clone()]);
+    t.dies = vec![10];
+    let fate = stop_processes(&mut t, &[unknown], "linux", None);
+    assert_eq!(fate, [(10, StopFate::Stopped)]);
+}
+
 #[test]
 fn char_leftover_reaper_sigkill_waits_for_the_grace_period() {
     let targets = [10, 11].map(|pid| row(pid, 1, "x", None, Some(T0)));
@@ -394,6 +442,10 @@ fn char_leftover_reaper_an_unobservable_stop_is_never_reported_as_stopped() {
         t.list_fails = true;
         let fate = stop_processes(&mut t, &targets, platform, Some(Duration::ZERO));
         assert_eq!(fate, [(10, StopFate::StopFailed)], "{platform}");
+        assert!(
+            t.signals.iter().all(|(_, s)| *s == Signal::Term),
+            "SIGKILL without a listing that shows the target"
+        );
     }
 }
 

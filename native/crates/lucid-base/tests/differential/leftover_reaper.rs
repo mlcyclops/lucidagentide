@@ -70,6 +70,17 @@ fn plain(r: &ProcRow) -> Value {
     Value::Object(o)
 }
 
+/// What the TS puts in `targets`. Ours differ in one way: the orphans of a gone engine are unproven.
+fn ts_targets(plan: &LeftoverPlan) -> &[LeftoverTarget] {
+    let (picked, empty) = if plan.engine_verdict == EngineVerdict::Gone {
+        (&plan.unproven, &plan.targets)
+    } else {
+        (&plan.targets, &plan.unproven)
+    };
+    assert_eq!(empty.as_slice(), [], "only one list is ever filled");
+    picked
+}
+
 #[test]
 fn diff_leftover_reaper_plan_leftovers() {
     replay("plan_leftovers", 250, |i| {
@@ -92,8 +103,7 @@ fn diff_leftover_reaper_plan_leftovers() {
             platform,
             i["toleranceMs"].as_f64(),
         );
-        let targets: Vec<Value> = plan
-            .targets
+        let targets: Vec<Value> = ts_targets(&plan)
             .iter()
             .map(|t| json!({"pid": t.row.pid, "role": t.role, "why": t.why}))
             .collect();
@@ -180,8 +190,8 @@ fn golden_leftover_reaper_roles_and_plans() {
         let plan = plan_leftovers(&table, prev.as_ref(), pid(&c["selfPid"]), platform, None);
         assert_eq!(plan.engine_verdict.as_str(), want["engineVerdict"], "{c}");
         let targets = want["targets"].as_array().expect("targets");
-        assert_eq!(plan.targets.len(), targets.len(), "{c}");
-        for (got, want) in plan.targets.iter().zip(targets) {
+        assert_eq!(ts_targets(&plan).len(), targets.len(), "{c}");
+        for (got, want) in ts_targets(&plan).iter().zip(targets) {
             assert_eq!(got.row, row(want), "{c}");
             assert_eq!(got.role, want["role"], "{c}");
             assert_eq!(got.why, st(&want["why"]), "{c}");

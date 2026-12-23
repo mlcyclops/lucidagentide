@@ -9,13 +9,15 @@
 //!    start.
 //! 2. The engine's descendants are ours, walked by parent pid with a creation-order check on every
 //!    edge: Windows never clears a parent pid, so a recycled one can only "look like" a child.
-//! 3. When the engine is gone, processes still naming its pid that were created after its recorded
-//!    start (and before any process now holding that pid) are its orphans, plus their descendants.
+//! 3. When a stranger holds the dead engine's pid, processes still naming that pid that were created
+//!    after the engine's recorded start and before the stranger are its orphans, plus their
+//!    descendants. When nobody holds the pid, such processes are only `unproven`: Windows keeps the
+//!    parent pid of a program that has exited, so the pid may have been somebody else's since.
 //! 4. Never the current process or its descendants, never pids 0-4, never anything picked by name.
 //!
 //! Every selected pid is named explicitly. win32 runs one `taskkill /F` without `/T`, which would
 //! walk parent pids with no creation-order check. POSIX sends SIGTERM, waits, then SIGKILLs the
-//! survivors. Liveness is re-checked by (pid, creation time). All calls here block.
+//! survivors that a fresh listing shows with the same pid and creation time. All calls here block.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
@@ -98,7 +100,7 @@ impl EngineVerdict {
     }
 }
 
-/// A process proven to be the previous run's.
+/// A process of the previous run: proven, or unproven (see [`LeftoverPlan`]).
 #[derive(Debug, Clone, PartialEq)]
 #[expect(clippy::exhaustive_structs, reason = "mirrors the TS record")]
 pub struct LeftoverTarget {
@@ -106,7 +108,7 @@ pub struct LeftoverTarget {
     pub row: ProcRow,
     /// What LUCID used it for.
     pub role: &'static str,
-    /// Why it is provably ours, for the incident and `engine.log`.
+    /// What ties it to the previous run, for the incident and `engine.log`.
     pub why: String,
 }
 
@@ -116,8 +118,11 @@ pub struct LeftoverTarget {
 pub struct LeftoverPlan {
     /// The previous engine's fate.
     pub engine_verdict: EngineVerdict,
-    /// Roots first, then descendants in walk order.
+    /// Proven ours, so safe to stop: roots first, then descendants in walk order.
     pub targets: Vec<LeftoverTarget>,
+    /// May be ours, in the same order: orphans of an engine whose pid nobody holds any more, and what
+    /// they started. Never stop one without asking the user.
+    pub unproven: Vec<LeftoverTarget>,
 }
 
 /// Start-time tolerance of the ownership proof.
@@ -258,6 +263,7 @@ pub fn plan_leftovers(
         return LeftoverPlan {
             engine_verdict: EngineVerdict::NoRecord,
             targets: Vec::new(),
+            unproven: Vec::new(),
         };
     };
     let tolerance = tolerance_ms.unwrap_or(START_TOLERANCE_MS);
@@ -304,9 +310,15 @@ pub fn plan_leftovers(
             }
         }
     }
+    let (targets, unproven) = if engine_verdict == EngineVerdict::Gone {
+        (Vec::new(), picker.targets)
+    } else {
+        (picker.targets, Vec::new())
+    };
     LeftoverPlan {
         engine_verdict,
-        targets: picker.targets,
+        targets,
+        unproven,
     }
 }
 
@@ -682,24 +694,43 @@ impl StopFate {
     }
 }
 
-/// The same process: pid and creation time.
-fn same(a: &ProcRow, b: &ProcRow) -> bool {
-    a.pid == b.pid && a.started_at == b.started_at
+/// A stop target the last listing did not show to be gone.
+struct Survivor<'a> {
+    target: &'a ProcRow,
+    /// The listing showed this very process: same pid, same known creation time.
+    proven: bool,
 }
 
-/// Which of `targets` are still alive. A failed listing counts them all as alive.
-fn survivors(ops: &mut impl ProcessOps, targets: Vec<ProcRow>) -> Vec<ProcRow> {
-    match ops.list(None) {
-        Ok(now) => targets
-            .into_iter()
-            .filter(|t| now.iter().any(|r| same(r, t)))
-            .collect(),
-        Err(_) => targets,
-    }
+/// Which of `targets` may still be alive. A listing that failed, or an unknown creation time on
+/// either side, proves neither that a target is gone nor that its pid is still the same process.
+fn survivors<'a>(
+    ops: &mut impl ProcessOps,
+    targets: impl Iterator<Item = &'a ProcRow>,
+) -> Vec<Survivor<'a>> {
+    let Ok(now) = ops.list(None) else {
+        return targets
+            .map(|target| Survivor {
+                target,
+                proven: false,
+            })
+            .collect();
+    };
+    targets
+        .filter_map(|target| {
+            let row = now.iter().find(|r| r.pid == target.pid)?;
+            let known = row.started_at.is_some() && target.started_at.is_some();
+            let equal = row.started_at == target.started_at;
+            (equal || !known).then_some(Survivor {
+                target,
+                proven: known && equal,
+            })
+        })
+        .collect()
 }
 
 /// Stops exactly `targets` and returns each pid's fate, in target order. win32: one `taskkill /F`.
-/// POSIX: SIGTERM, up to `grace` (default 3s) for them to go, then SIGKILL.
+/// POSIX: SIGTERM, up to `grace` (default 3s) for them to go, then SIGKILL for those that a listing
+/// still shows as the same process.
 pub fn stop_processes(
     ops: &mut impl ProcessOps,
     targets: &[ProcRow],
@@ -717,24 +748,23 @@ pub fn stop_processes(
             ops.signal(t.pid, Signal::Term);
         }
     }
-    let mut left = survivors(ops, targets.to_vec());
+    let mut left = survivors(ops, targets.iter());
     let deadline = ops.now() + grace.unwrap_or(Duration::from_secs(3));
     while !left.is_empty() && ops.now() < deadline {
         ops.pause(Duration::from_millis(250));
-        left = survivors(ops, left);
+        left = survivors(ops, left.iter().map(|s| s.target));
     }
-    if !left.is_empty() && !windows {
-        for t in &left {
-            ops.signal(t.pid, Signal::Kill);
+    if !windows && left.iter().any(|s| s.proven) {
+        for s in left.iter().filter(|s| s.proven) {
+            ops.signal(s.target.pid, Signal::Kill);
         }
         ops.pause(Duration::from_millis(300));
-        left = survivors(ops, left);
+        left = survivors(ops, left.iter().map(|s| s.target));
     }
     targets
         .iter()
         .map(|t| {
-            let alive = left.iter().any(|l| same(l, t));
-            let fate = if alive {
+            let fate = if left.iter().any(|s| s.target.pid == t.pid) {
                 StopFate::StopFailed
             } else {
                 StopFate::Stopped

@@ -337,7 +337,10 @@ pub struct StoppedProcess {
 pub struct StopReport {
     /// Every process found and its fate.
     pub processes: Vec<StoppedProcess>,
-    /// Table read, engine gone, every process confirmed stopped.
+    /// Processes an engine that had already exited may have left. They still run: nothing proves
+    /// that they are ours, so only the user may decide to stop them.
+    pub unproven: Vec<LeftoverTarget>,
+    /// Table read, engine gone, every process confirmed stopped, nothing unproven left.
     pub verified: bool,
     /// The incident event text.
     pub event: String,
@@ -407,22 +410,34 @@ enum EngineEnd {
     StillRunning,
 }
 
-fn stop_texts(pid: u32, end: EngineEnd, processes: &[StoppedProcess]) -> (String, String) {
+fn stop_texts(
+    pid: u32,
+    end: EngineEnd,
+    processes: &[StoppedProcess],
+    unproven: &[LeftoverTarget],
+) -> (String, String) {
     let was_running = end != EngineEnd::AlreadyExited;
     let stopped = processes
         .iter()
         .filter(|p| p.fate == StopFate::Stopped)
         .count();
     let event = if end == EngineEnd::AlreadyExited {
-        let tail = if processes.is_empty() {
-            String::new()
-        } else {
-            format!(
+        let mut event = "The engine process had already exited.".to_owned();
+        if !processes.is_empty() {
+            let _ = write!(
+                event,
                 " Stopped {stopped} of {} process(es) it left running.",
                 processes.len()
-            )
-        };
-        format!("The engine process had already exited.{tail}")
+            );
+        }
+        if !unproven.is_empty() {
+            let _ = write!(
+                event,
+                " Left {} process(es) running that it may have started.",
+                unproven.len()
+            );
+        }
+        event
     } else if end == EngineEnd::StillRunning {
         "The engine process did not exit when stopped.".to_owned()
     } else {
@@ -431,17 +446,22 @@ fn stop_texts(pid: u32, end: EngineEnd, processes: &[StoppedProcess]) -> (String
             stopped.saturating_sub(1)
         )
     };
-    let mut log = processes.iter().fold(String::new(), |mut s, p| {
-        let _ = writeln!(
-            s,
-            "- {}: pid {} {} ({})",
-            p.fate.as_str(),
-            p.target.row.pid,
-            p.target.row.name,
-            p.target.role
+    let mut log = String::new();
+    let lines = processes
+        .iter()
+        .map(|p| (p.fate.as_str(), &p.target))
+        .chain(
+            unproven
+                .iter()
+                .map(|t| ("left running, not proven ours", t)),
         );
-        s
-    });
+    for (fate, t) in lines {
+        let _ = writeln!(
+            log,
+            "- {fate}: pid {} {} ({})",
+            t.row.pid, t.row.name, t.role
+        );
+    }
     if log.is_empty() {
         log = if was_running {
             format!("- Stopped engine pid {pid} by its process handle.\n")
@@ -662,12 +682,14 @@ impl<S: Spawner, N: EngineNet, P: ProcessOps> Supervisor<S, N, P> {
 
     /// `stopCurrentEngine` (`desktop/main.ts:373`): stop the current engine and everything under it
     /// (walked with the creation-order check, each pid named), or, if it already exited, what the
-    /// ledger record proves it left. `verified` only when the table was read, the engine is gone and
-    /// every process was confirmed stopped.
+    /// ledger record proves it left. What may be its orphan but is not proven to be keeps running and
+    /// is reported. `verified` only when the table was read, the engine is gone, every process was
+    /// confirmed stopped and nothing unproven is left.
     pub fn stop(&mut self) -> StopReport {
         let Some(pid) = self.pid() else {
             return StopReport {
                 processes: Vec::new(),
+                unproven: Vec::new(),
                 verified: true,
                 event: String::new(),
                 log: String::new(),
@@ -675,6 +697,7 @@ impl<S: Spawner, N: EngineNet, P: ProcessOps> Supervisor<S, N, P> {
         };
         let was_running = self.exit().is_none();
         let mut targets: Vec<LeftoverTarget> = Vec::new();
+        let mut unproven = Vec::new();
         let mut walked = false;
         if let Ok(rows) = self.procs.list(None) {
             if was_running {
@@ -697,8 +720,9 @@ impl<S: Spawner, N: EngineNet, P: ProcessOps> Supervisor<S, N, P> {
                 }
             } else {
                 if let Some(rec) = &self.record {
-                    targets = plan_leftovers(&rows, Some(rec), self.self_pid, &self.platform, None)
-                        .targets;
+                    let plan =
+                        plan_leftovers(&rows, Some(rec), self.self_pid, &self.platform, None);
+                    (targets, unproven) = (plan.targets, plan.unproven);
                 }
                 walked = true;
             }
@@ -740,10 +764,15 @@ impl<S: Spawner, N: EngineNet, P: ProcessOps> Supervisor<S, N, P> {
                 (true, false) => EngineEnd::Stopped,
             },
             &processes,
+            &unproven,
         );
-        let verified = walked && !running && processes.iter().all(|p| p.fate == StopFate::Stopped);
+        let verified = walked
+            && !running
+            && unproven.is_empty()
+            && processes.iter().all(|p| p.fate == StopFate::Stopped);
         StopReport {
             processes,
+            unproven,
             verified,
             event,
             log,
@@ -1035,7 +1064,7 @@ mod tests {
     }
 
     #[test]
-    fn stop_of_an_exited_engine_reaps_its_orphans_by_the_record() {
+    fn stop_of_an_exited_engine_reports_its_orphans_and_leaves_them_running() {
         let world = Shared::default();
         let mut s = sup(&world, vec![], None);
         s.start();
@@ -1045,12 +1074,44 @@ mod tests {
             g.rows.retain(|r| r.pid != 1);
         }
         let r = s.stop();
-        assert!(r.verified);
+        assert!(!r.verified, "{r:?}");
+        assert_eq!(r.processes, []);
+        assert_eq!(
+            r.unproven
+                .iter()
+                .map(|t| (t.row.pid, t.role))
+                .collect::<Vec<_>>(),
+            [(501, "agent (omp)")]
+        );
         assert_eq!(
             r.event,
-            "The engine process had already exited. Stopped 1 of 1 process(es) it left running."
+            "The engine process had already exited. Left 1 process(es) running that it may have started."
         );
+        assert_eq!(
+            r.log,
+            "- left running, not proven ours: pid 501 omp (agent (omp))\n"
+        );
+        assert_eq!(w(&world).rows.len(), 1);
         assert_eq!(w(&world).killed, 0);
+    }
+
+    #[test]
+    fn stop_of_an_exited_engine_that_left_nothing_is_verified() {
+        let world = Shared::default();
+        let mut s = sup(&world, vec![], None);
+        s.start();
+        {
+            let mut g = w(&world);
+            g.alive = false;
+            g.rows.clear();
+        }
+        let r = s.stop();
+        assert!(r.verified, "{r:?}");
+        assert_eq!(r.event, "The engine process had already exited.");
+        assert_eq!(
+            r.log,
+            "- Engine pid 1 had already exited; nothing it started was found running.\n"
+        );
     }
 
     #[test]

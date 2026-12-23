@@ -1,12 +1,12 @@
 # Porting notes: lucid-base
 
-Rust port of 20 modules from `desktop/*.ts` (the pure, Electron-free base of the engine). One `src/<name>.rs` per TypeScript module, same snake_case name. Library only, no async runtime. `mxc_runtime.ts` is out of scope this round (it imports other crates).
+Rust port of 21 modules from `desktop/*.ts` (the pure, Electron-free base of the engine). One `src/<name>.rs` per TypeScript module, same snake_case name. Library only, no async runtime. `mxc_runtime.ts` is out of scope this round (it imports other crates).
 
 ## Checks
 
 ```
 cd native && cargo fmt -p lucid-base --check && cargo clippy -p lucid-base --all-targets -- -D warnings && cargo test -p lucid-base
-bun native/crates/lucid-base/diff/gen.ts && git diff --exit-code native/crates/lucid-base/tests/fixtures
+bun native/crates/lucid-base/diff/gen.ts && bun native/crates/lucid-base/diff/cases_leftover_reaper.ts && git diff --exit-code native/crates/lucid-base/tests/fixtures
 ```
 
 ## Conventions shared by every module
@@ -21,9 +21,27 @@ bun native/crates/lucid-base/diff/gen.ts && git diff --exit-code native/crates/l
 ## Dependencies
 
 - `url` (runtime): `url_policy` needs the WHATWG parser behind `new URL()`. `origin_guard` keeps its own subset.
-- `serde_json` (runtime): the TS calls `JSON.parse` on `package.json`, the run ledger, health bodies, connector replies and `Get-Process` output; std has no JSON parser. Nothing else: no regex crate (the few patterns are matched by hand), no random crate (the temp-file suffix comes from `RandomState`), no async runtime.
+- `serde_json` (runtime): the TS calls `JSON.parse` on `package.json`, the run ledger, health bodies, connector replies and `Get-Process` output; std has no JSON parser.
+- `libc` (runtime, unix): `kill(2)` for `leftover_reaper` and for the process group of `child::run_bounded`. Nothing else: no regex crate (the few patterns are matched by hand), no random crate (the temp-file suffix comes from `RandomState`), no async runtime.
 
 ## Modules
+
+### leftover_reaper
+
+Source: `desktop/leftover_reaper.ts`. Used by `lucid-shell` (`Supervisor`, run ledger) and `lucid-app` (startup recovery).
+
+- 13 of 13 TS tests in `tests/ts_leftover_reaper.rs`, named after their titles. `char_` tests: 10, two of which stop real children of the test process.
+- Differential: `diff/cases_leftover_reaper.ts` writes `tests/fixtures/diff_leftover_reaper.json`; the shell's golden cases are `native/fixtures/lucid-shell/engine/reaper.json`. Both are replayed by `tests/differential/leftover_reaper.rs`.
+- API: `plan_leftovers`, `strict_descendants`, `role_of`, `engine_record_from_probe`, `process_list_spec`, `parse_process_list`, `read_process_list`, `taskkill_args`, `stop_processes` over the `ProcessOps` trait, which also carries the clock (`pause`, `now`). `SystemProcesses` is the real one. The engine record is `run_ledger::EngineRecord`. All calls block.
+- `child::run_bounded` runs the queries: stdout capped (16 MiB here), a deadline (15 s here), stderr discarded, and the whole process group killed on either limit.
+- Wanted difference: when nobody holds the recorded engine's pid, processes that name it as parent are returned in `LeftoverPlan::unproven`, not in `targets`. TS returns them as targets. Callers never stop an unproven process by themselves; a dialog may ask. This stays until the run ledger records the engine's children.
+- Differences, all toward "do not claim a stop or a match": a full listing that succeeds but names no process, or output that does not parse, is an error (TS returns an empty table). SIGKILL goes only to a process that the last listing showed with the same pid and the same known creation time; an unknown creation time or a failed listing reads as `stop-failed`, never as a match. A lone surrogate in the win32 JSON becomes U+FFFD instead of failing the whole table. Rows whose pid is not an integer in `u32` are dropped.
+- Added at the OS boundary: `SystemProcesses` never signals pid 0-4, its own pid or anything that is not one positive `pid_t`, and calls `kill(2)` itself.
+- POSIX `ps` gets `TZ=UTC0` beside `LC_ALL=C` and `lstart` is read as UTC (std has no time zone database; the TS reads local time).
+- Kept: a `ps` line whose command holds a line terminator is dropped; dates roll over as in `Date` (`Feb 31` is Mar 2, `25:61:61` is the next day); a year `00`..`99` means 19xx.
+- `Debug` of `ProcRow` redacts the command line.
+- `json.rs` is a private helper for this module until the shared JSON reader is here.
+- Untested: every `cfg(windows)` path (PowerShell query, `taskkill`, window flags) and macOS `ps`.
 
 ### url_policy
 
