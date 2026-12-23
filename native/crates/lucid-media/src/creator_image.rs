@@ -889,10 +889,10 @@ impl fmt::Debug for ComfyResponse {
     }
 }
 
-/// The HTTP the client needs.
+/// The HTTP the clients need.
 pub trait ComfyTransport {
     /// Send one request. The implementor keeps to `timeout_ms` and `max_bytes`, and never carries the
-    /// `authorization` header over a redirect to another origin.
+    /// request's headers (`authorization`, `xi-api-key`) over a redirect to another origin.
     ///
     /// # Errors
     ///

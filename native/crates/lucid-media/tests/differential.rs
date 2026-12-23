@@ -29,6 +29,8 @@ mod creator_monitor;
 mod creator_openfilm;
 #[path = "differential/creator_preamble.rs"]
 mod creator_preamble;
+#[path = "differential/creator_probe.rs"]
+mod creator_probe;
 #[path = "differential/figma_client.rs"]
 mod figma_client;
 #[path = "differential/mix.rs"]
@@ -163,4 +165,8 @@ fn differential_creator_dgx() {
 #[test]
 fn differential_creator_dgx_vision() {
     creator_dgx_vision::run(&load());
+}
+#[test]
+fn differential_creator_probe() {
+    creator_probe::run(&load());
 }

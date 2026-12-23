@@ -20,6 +20,7 @@ pub mod creator_mixer;
 pub mod creator_monitor;
 pub mod creator_openfilm;
 pub mod creator_preamble;
+pub mod creator_probe;
 pub mod dgx_client;
 pub mod figma_client;
 pub mod imaging;

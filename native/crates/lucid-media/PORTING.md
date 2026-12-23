@@ -864,6 +864,18 @@ Differences:
 
 Tests: `tests/ts_creator_dgx_vision.rs` (20 of 20 TS tests and 1 `char_`); differential: requests, results, health, job views, the ledger, untrusted text, input images, base64.
 
+## creator_probe
+
+TS: `desktop/creator_probe.ts`, blob `99e26e0316b5ae74f412921048a8b10072b56903`. Rust: `src/creator_probe.rs`.
+
+Names are the TS names in snake case. `ProbeDeps` is the trait `ProbeHost`, whose supertrait `ComfyTransport` is the TS `fetchImpl`. An absent `driftSession` or `whistle` is a method answering `None`. `probeDgxHealth`'s provider literal is `DgxService`. `probe_http_service` takes the paths and the attested list; the TS default paths are written at the two callers.
+
+Differences:
+- Stricter than the original: only a 2xx counts as an answer (a 3xx that reaches the probe attests nothing); no request to an address that is not `http(s)` without credentials; an address holding `@` is not repeated in a line; Drift's 2xx without a result is unreachable, as in `creator_drift`.
+- A provider added to the closed set later is skipped with "Nothing probes this provider."
+
+Tests: `tests/ts_creator_probe.rs` (44 of 44 TS tests and 1 `char_`); differential: every provider against scripted replies, `ComfyUI` and `ElevenLabs` attestation, freshness.
+
 ## Implementation notes
 
 Written by the implementer; per module, what the Rust does beyond the TS notes above. Not ported items stay in each module section.
