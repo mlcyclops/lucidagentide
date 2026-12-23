@@ -11,6 +11,7 @@ pub mod hud;
 pub mod images;
 mod jsnum;
 pub mod judgment;
+pub(crate) mod parts;
 pub mod queue;
 mod session;
 pub mod stall;
@@ -32,7 +33,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use egui::{Key, OutputCommand, Ui, vec2};
 use lucid_api::{ImageInput, SendPrompt};
-use lucid_ui_kit::markdown::CodeView;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, one_line_label};
 use serde_json::Value as Json;
 
@@ -119,10 +119,14 @@ struct TurnView {
     reason = "independent per-turn flags (snapshot, rejoin, loss, Stop, run edge, slow toast)"
 )]
 pub struct ChatArea {
+    /// The slices of the conversation (`parts/mod.rs`). A new slice goes there, not here.
+    parts: Vec<Box<dyn parts::ChatPart>>,
+    /// A part's hook runs: the list is out of the area (`each_part`).
+    parts_out: bool,
+    /// The thread started over inside a part's hook: the parts hear of it once that round ends.
+    reset_pending: bool,
     transcript: Transcript,
     composer: Composer,
-    /// Text arrived from another area: focus the composer on its next draw.
-    focus_composer: bool,
     inbox: Inbox,
     /// Bumped on every Send and Stop; replies tagged with an older value are stale.
     seq: u64,
@@ -180,11 +184,13 @@ pub struct ChatArea {
 impl Default for ChatArea {
     fn default() -> Self {
         Self {
+            parts: parts::all(),
+            parts_out: false,
+            reset_pending: false,
             transcript: Transcript::new(),
             composer: Composer::new(
                 ComposerOpts::default().with_attachments(PlusMenuConfig::full()),
             ),
-            focus_composer: false,
             inbox: Arc::default(),
             seq: 0,
             stream: None,
@@ -309,7 +315,11 @@ impl ChatArea {
             .unwrap_or_default();
         for item in items {
             match item {
-                StreamItem::Event(e) => self.on_event(&e.into(), ctx, now),
+                StreamItem::Event(e) => {
+                    let e = e.into();
+                    self.on_event(&e, ctx, now);
+                    self.each_part(|p, chat| p.on_turn_event(chat, &e, ctx, now));
+                }
                 StreamItem::End(r) => self.on_end(r, ctx, now),
                 StreamItem::Stopped(r) => self.on_stopped(r, ctx, now),
                 // The chat opens turn streams only.
@@ -879,27 +889,6 @@ fn cursor(ui: &mut Ui, now: f64) {
     }
 }
 
-/// "View in IDE" on a code block (app.ts:21302-21310).
-fn raise_view_code(ui: &Ui, ctx: &AreaCtx<'_>) {
-    let Some(code) = ui
-        .ctx()
-        .data_mut(|d| d.remove_temp::<CodeView>(transcript::view_code_id()))
-    else {
-        return;
-    };
-    let title = if code.lang.is_empty() {
-        "Snippet".to_owned()
-    } else {
-        format!("Snippet \u{b7} {}", code.lang)
-    };
-    ctx.raise(ShellEvent::OpenInIde {
-        title,
-        code: code.text,
-        language: code.lang,
-    });
-    ui.ctx().request_repaint();
-}
-
 impl Area for ChatArea {
     fn id(&self) -> AreaId {
         AreaId::Chat
@@ -908,36 +897,15 @@ impl Area for ChatArea {
     fn on_event(&mut self, event: &ShellEvent, ctx: &AreaCtx<'_>) {
         match event {
             ShellEvent::Recovery(e) => self.on_recovery(e, ctx),
-            // The Editor's "Send to chat" (`setIdeHooks`, app.ts): append to the draft, never
-            // replace it.
-            ShellEvent::SendToChat(text) => {
-                let add = text.trim_start();
-                let draft = self.composer.text();
-                let next = if draft.is_empty() {
-                    add.to_owned()
-                } else {
-                    format!("{}\n{add}", draft.trim_end())
-                };
-                self.composer.set_text(next);
-                self.focus_composer = true;
-                ctx.toast(
-                    ToastOpts::new(
-                        "Added to the composer",
-                        "Review it and press send when ready.",
-                    )
-                    .timeout(2500.0),
-                );
-            }
             ShellEvent::WorkspaceOpened(_)
             | ShellEvent::SessionSwitching
             | ShellEvent::SessionOpened { .. }
             | ShellEvent::SessionReset
             | ShellEvent::SessionKept => self.on_session_event(event, ctx),
-            ShellEvent::OpenInIde { .. }
-            | ShellEvent::RightSurfaceOpened
-            | ShellEvent::TurnEnded
-            | ShellEvent::SettingsTarget(_) => {}
+            // Every other event is a part's or another area's: a new one needs no arm here.
+            _ => {}
         }
+        self.each_part(|p, chat| p.on_shell_event(chat, event, ctx));
     }
 
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
@@ -1036,7 +1004,7 @@ impl Area for ChatArea {
             }
         }
         self.timeline.ui(ui.ctx(), ctx);
-        raise_view_code(ui, ctx);
+        self.each_part(|p, chat| p.thread_ui(chat, ui, ctx));
         if let Some(d) = download {
             self.download(&d, ctx);
         }
@@ -1045,6 +1013,7 @@ impl Area for ChatArea {
     /// The turn's stream is read whatever area is open, so a lost connection is seen at once.
     fn background(&mut self, ctx: &AreaCtx<'_>) {
         self.drain(ctx, ctx.time());
+        self.each_part(|p, chat| p.background(chat, ctx));
     }
 
     fn composer_ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
@@ -1056,6 +1025,7 @@ impl Area for ChatArea {
             if t.clicked() {
                 self.timeline.toggle(t.id, ctx);
             }
+            self.each_part(|p, chat| p.tools_ui(chat, ui, ctx));
         });
         if self.approvals.has_dock() {
             let mut radar = false;
@@ -1106,17 +1076,7 @@ impl Area for ChatArea {
         {
             self.stage_composer(ctx);
         }
-        if std::mem::take(&mut self.focus_composer) {
-            let id = self.composer.field_id();
-            ui.memory_mut(|m| m.request_focus(id));
-            // The caret goes after what arrived, as assigning `textarea.value` leaves it.
-            let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
-            let end = egui::text::CCursor::new(self.composer.text().chars().count());
-            state
-                .cursor
-                .set_char_range(Some(egui::text::CCursorRange::one(end)));
-            state.store(ui.ctx(), id);
-        }
+        self.each_part(|p, chat| p.composer_ui(chat, ui, ctx));
         match self.composer.ui_with(ui, running, ctx) {
             Some(ComposerAction::Send(text)) => {
                 // Sent, not re-staged: an Update's old slot no longer applies.
