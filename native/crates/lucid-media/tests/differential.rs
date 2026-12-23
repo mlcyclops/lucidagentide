@@ -11,6 +11,8 @@ mod creator_jobs;
 mod creator_library;
 #[path = "differential/creator_mixer.rs"]
 mod creator_mixer;
+#[path = "differential/creator_monitor.rs"]
+mod creator_monitor;
 #[path = "differential/creator_preamble.rs"]
 mod creator_preamble;
 #[path = "differential/figma_client.rs"]
@@ -115,4 +117,8 @@ fn differential_creator_mixer() {
 #[test]
 fn differential_mix() {
     mix::run(&load());
+}
+#[test]
+fn differential_creator_monitor() {
+    creator_monitor::run(&load());
 }

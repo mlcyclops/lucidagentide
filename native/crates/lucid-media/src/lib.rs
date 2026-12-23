@@ -8,6 +8,7 @@ pub mod creator_editor;
 pub mod creator_jobs;
 pub mod creator_library;
 pub mod creator_mixer;
+pub mod creator_monitor;
 pub mod creator_preamble;
 pub mod figma_client;
 mod jsutil;

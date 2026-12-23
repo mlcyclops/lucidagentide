@@ -723,6 +723,21 @@ Differences:
 - A source declaring 0 Hz, no channels, under 8 bits or a rate above `i32::MAX` is `not a readable RIFF/WAVE file`; TS names the rate, channel count or depth (`source "x" is 4-bit; only 16-bit PCM is supported`). A source with no channels or under 8 bits at another rate also loses the TS sample rate message.
 - A save whose ledger append fails is an error (see creator_library).
 
+## creator_monitor
+
+TS: `desktop/creator_monitor.ts`, sha `b3242159a7dbc1f9817b47849aef1fa6210a9616`.
+
+Every export is ported under its snake_case name; `ExecIo` is `trait GpuExec` (any `FnMut(&[&str]) -> io::Result<String>`), `ProfileIo`, `cpu_totals`, `busy_pct`, `fmt_mb` and `ProcGroup` come from `lucid_base::system_profile`, and `CreatorJobNeed` is a struct. TS default arguments (`linePct`, `sustainMs`, `delayMs`, `platform`) are plain arguments. The structs serialize with the TS names, and whole numbers without `.0`.
+
+TS tests: all 28 are `ts_creator_monitor_*`; 2 `char_` tests (refusal messages and the redacted `Debug`, the route's JSON). Differential: every export is compared as JSON (`parseNvidiaSmi` 12, `parsePrometheusText` 9, `gpuFromDcgm` 7, `telemetryFromAgentJson` 11, `validateRemoteTarget` 12, `creatorAdmission` and the window functions).
+
+Differences:
+- `RemoteTargetDef`'s `Debug` hides `url` and `vaultRef`.
+- `SECRET_SHAPE` is a second copy of the pattern in `desktop/creator_registry.ts` (lucid-policy, not ported). Use that port's when it lands.
+- A wanted metric named like an `Object.prototype` member (`constructor`) makes TS `parsePrometheusText` throw; Rust reads it like any name. `parse_prometheus_text` returns names in byte order, TS in first-seen order.
+- DCGM device keys that are not numbers sort after the numbers, in first-seen order. The TS comparator returns NaN for them, so its order is the engine's.
+- The local GPU exec, the remote fetch and their timeouts stay with the caller, as in TS.
+
 ## Implementation notes
 
 Written by the implementer; per module, what the Rust does beyond the TS notes above. Not ported items stay in each module section.

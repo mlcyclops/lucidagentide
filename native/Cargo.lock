@@ -2413,6 +2413,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "icu_normalizer",
+ "lucid-base",
  "regex",
  "serde",
  "serde_json",

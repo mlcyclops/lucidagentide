@@ -1,7 +1,9 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! JS string helpers shared by the creator modules.
+//! JS string and number helpers shared by the creator modules.
+
+use serde::Serializer;
 
 /// TS `parts.join("/")` then collapse runs of `/`.
 pub(crate) fn join(parts: &[&str]) -> String {
@@ -69,4 +71,38 @@ pub(crate) fn to_fixed(x: f64, digits: u8) -> f64 {
         return ((x * scale).floor() + 1.0) / scale;
     }
     format!("{x:.*}", usize::from(digits)).parse().unwrap_or(x)
+}
+
+/// Serialize a JS number as `JSON.stringify` writes it: no `.0` on a whole number, `null` for NaN and the
+/// infinities.
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's serialize_with passes a reference"
+)]
+pub(crate) fn ser_num<S: Serializer>(x: &f64, s: S) -> Result<S::Ok, S::Error> {
+    /// Every whole number up to here is exact in both `f64` and `i64`.
+    const MAX_EXACT: f64 = 9_007_199_254_740_992.0;
+    if x.fract() == 0.0 && x.abs() <= MAX_EXACT {
+        #[expect(
+            clippy::as_conversions,
+            clippy::cast_possible_truncation,
+            reason = "a whole number within 2^53"
+        )]
+        let whole = *x as i64;
+        s.serialize_i64(whole)
+    } else {
+        s.serialize_f64(*x)
+    }
+}
+
+/// [`ser_num`] for a number that may be `null`.
+#[expect(
+    clippy::ref_option,
+    reason = "serde's serialize_with passes a reference"
+)]
+pub(crate) fn ser_opt_num<S: Serializer>(x: &Option<f64>, s: S) -> Result<S::Ok, S::Error> {
+    match x {
+        Some(v) => ser_num(v, s),
+        None => s.serialize_none(),
+    }
 }
