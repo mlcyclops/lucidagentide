@@ -18,6 +18,9 @@ around `:11618` and `:12194`), `desktop/renderer/viz_artifact_popup.ts:13`.
 Its content sits in a sandboxed iframe inside `frame.html`, so it has an origin of its own there. `examples/host` is the
 earlier spike, a standalone Cargo project. Rebuild it: `podman build -t spikeweb examples/host/env && cd examples/host && env/run.sh cargo build --release && ./runall.sh`.
 
+The whole old window in a web view, opened on demand beside the Rust window: `examples/old_pages`, with its numbers and
+open points in `docs/parity/evidence/OLD-WINDOW.md`.
+
 ## TypeScript copied
 
 Read by `tools/port_drift.ts`; the form is in `docs/parity/README.md`. Each blob is the source in the tree of the
