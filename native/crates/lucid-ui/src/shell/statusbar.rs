@@ -141,7 +141,7 @@ impl Shell {
         match act {
             Some(NetPopAction::CheckNow) => {
                 let now = ui.input(|i| i.time) * 1000.0;
-                let (model, _) = self.frame.model_id();
+                let model = self.frame.model().0.to_owned();
                 let ctx = AreaCtx::new(p, &self.requests, self.engine.as_ref());
                 self.frame.net().poll(
                     &ctx,
