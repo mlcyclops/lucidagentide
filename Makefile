@@ -2355,6 +2355,12 @@ demo-P-SEASON.2: ## P-SEASON.2 (ADR-0835): picking a theme in Settings while a h
 	node --check desktop/scripts/demo_p_season_2.mjs
 	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_season_2.mjs; else echo "demo-P-SEASON.2: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
 
+.PHONY: demo-P-POLICY.5
+demo-P-POLICY.5: ## P-POLICY.5 (ADR-0844): the machine file and Group Policy win over LUCID_MANAGED_CONFIG; a policy that is present and cannot be read is the strictest policy, and the window says so at start and in Settings; a setting of the wrong type has its strictest value. Real-UI proof (how to start the QA engine: desktop/scripts/demo_p_policy_5.mjs): LUCID_DEMO_POLICY=damaged|ignored LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7811/
+	$(BUN) test $(TEST_IGNORES) desktop/policy_file.test.ts desktop/policy_registry.test.ts desktop/policy_settings.test.ts desktop/policy_goal_loop.test.ts desktop/managed_config.test.ts desktop/git_ai.test.ts desktop/compliance_report.test.ts desktop/exec_policy.test.ts desktop/egress_policy.test.ts harness/crypto/fips_crypto.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_policy_5.mjs
+	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_policy_5.mjs; else echo "demo-P-POLICY.5: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
 .PHONY: demo-P-ATTACH.2
 demo-P-ATTACH.2: ## P-ATTACH.2 (ADR-0836): a file dropped anywhere on the chat attaches once; document text is sanitized (zero-width, bidi controls) before the scan and the chip says how much was removed; tag-character text still blocks, in words. Real-UI proof (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7811): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7811/ node desktop/scripts/demo_p_attach_2.mjs
 	$(BUN) test $(TEST_IGNORES) desktop/attachments.test.ts desktop/renderer/attach_ui.test.ts harness/adr_numbering.test.ts

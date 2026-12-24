@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from "bun:test";
 import * as manager from "./manager.ts";
-import { CollabManager, type CollabManagerDeps, type RelayTarget } from "./manager.ts";
+import { asServedNow, CollabManager, hostingRelayAuthz, type CollabManagerDeps, type RelayTarget } from "./manager.ts";
 import { recordCollabAudit, recordCollabShareStopped } from "./collab_audit.ts";
 import type { HostTransport } from "./host.ts";
 import type { LucidCollabFrame } from "./frames.ts";
@@ -14,28 +14,27 @@ import type { RelayControlMessage } from "@oh-my-pi/pi-wire";
 import type { ManagedConfig, RelayAuthz } from "../managed_config.ts";
 
 const fns: Record<string, unknown> = { ...manager };
-type HostingAuthz = (wsBase: string, serving: string | null, mc: ManagedConfig | null) => RelayAuthz;
-const hostingAuthz = fns.hostingAuthz as HostingAuthz | undefined;
+const hostingAuthz = (wsBase: string, serving: string | null, mc: ManagedConfig | null): RelayAuthz =>
+  hostingRelayAuthz(asServedNow({ wsBase, httpBase: "", label: "", source: "external" }, serving), mc);
 const isHostedRelay = fns.isHostedRelay as ((wsBase: string) => boolean) | undefined;
 const isRelayWsUrl = fns.isRelayWsUrl as ((url: string) => boolean) | undefined;
 
 const POLICY: ManagedConfig = { orgName: "Acme", collab: { allowedRelays: ["relay.corp.example"] } } as ManagedConfig;
 
 describe("this device's own relay is decided from the relay it serves now", () => {
-  it("is exported", () => { expect(typeof hostingAuthz).toBe("function"); });
   it("the relay it serves is its own", () => {
-    expect(hostingAuthz!("ws://127.0.0.1:8790", "ws://127.0.0.1:8790", POLICY).ok).toBe(true);
+    expect(hostingAuthz("ws://127.0.0.1:8790", "ws://127.0.0.1:8790", POLICY).ok).toBe(true);
   });
   it("the same address once it stopped serving needs allowedRelays", () => {
-    const a = hostingAuthz!("ws://127.0.0.1:8790", null, POLICY);
+    const a = hostingAuthz("ws://127.0.0.1:8790", null, POLICY);
     expect(a.ok).toBe(false);
     expect(a.reason).toBe("relay 127.0.0.1 is not in the approved relay list (Acme)");
   });
   it("another port on loopback needs allowedRelays", () => {
-    expect(hostingAuthz!("ws://127.0.0.1:8791", "ws://127.0.0.1:8790", POLICY).ok).toBe(false);
+    expect(hostingAuthz("ws://127.0.0.1:8791", "ws://127.0.0.1:8790", POLICY).ok).toBe(false);
   });
   it("a listed relay is allowed", () => {
-    expect(hostingAuthz!("wss://relay.corp.example", null, POLICY).ok).toBe(true);
+    expect(hostingAuthz("wss://relay.corp.example", null, POLICY).ok).toBe(true);
   });
 });
 

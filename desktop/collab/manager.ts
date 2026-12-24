@@ -19,21 +19,16 @@ import { generateRoomId, mintRoomLinks } from "./link.ts"; // P-COLLAB.19 (ADR-0
 import { generateRoomKey, generateWriteToken, importRoomKey } from "./crypto.ts";
 import type { ChatEvent } from "../renderer/chat_events.ts";
 import type { CollabOptions, CollabParticipant, CollabTranscriptTurn, PromptAudio, SttSource } from "./frames.ts";
-import { authorizeRelayBind, authorizeRelayConnect, managedPolicyNow, type ManagedConfig, type RelayAuthz } from "../managed_config.ts";
+import { authorizeRelayBind, authorizeRelayConnect, collabSettingProblem, managedPolicyNow, type ManagedConfig, type RelayAuthz } from "../managed_config.ts";
 
 /** An authorized relay endpoint: `wsBase` is the origin (no path); `httpBase` its http(s) form for links.
  *  `pwaBase` (P-REMOTE.2b): when set (the hosted rendezvous), the browser invite points at the phone PWA
  *  (`<pwaBase>/#<roomId>.<secret>`) instead of the relay host, so scanning it on a phone opens the PWA. */
 export interface RelayTarget { wsBase: string; httpBase: string; label: string; source: string; pwaBase?: string; gated?: boolean }
 
-/** P-COLLAB.22: the hosting check for `wsBase`, where `serving` is the address of the relay this device serves
- *  right now (null when none). Only that relay counts as this device's own; the same address after it stopped
- *  serving is an external relay like any other. */
-export function hostingAuthz(wsBase: string, serving: string | null, mc: ManagedConfig | null, damaged: string | null = null): RelayAuthz {
-  return hostingRelayAuthz(asServedNow({ wsBase, httpBase: "", label: "", source: "external" }, serving), mc, damaged);
-}
-
-/** `relay` labelled "embedded" exactly when it is the relay this device serves now (`serving`), else "external". */
+/** P-COLLAB.22: `relay` labelled "embedded" exactly when it is the relay this device serves right now (`serving`, its
+ *  address, null when none), else "external". Only that relay counts as this device's own; the same address after it
+ *  stopped serving is an external relay like any other. */
 export function asServedNow(relay: RelayTarget, serving: string | null): RelayTarget {
   return { ...relay, source: serving && sameOrigin(relay.wsBase, serving) ? "embedded" : relay.source === "embedded" ? "external" : relay.source };
 }
@@ -66,20 +61,6 @@ function isRelayOrigin(url: string): boolean {
   try { const u = new URL(url); return !u.username && !u.password && !u.search && !u.hash && !/[?#]/.test(url); } catch { return false; }
 }
 
-/** P-COLLAB.22: the collab setting of `mc` that has the wrong type, as a reason naming it, or null. */
-function collabSettingProblem(mc: ManagedConfig | null): string | null {
-  const c: unknown = (mc as { collab?: unknown } | null)?.collab;
-  if (c === undefined || c === null) return null;
-  const org = mc?.orgName ?? "your organization";
-  if (typeof c !== "object" || Array.isArray(c)) return `the collab setting of ${org}'s policy is not a set of collaboration settings, so sharing is turned off`;
-  const s = c as Record<string, unknown>;
-  const strings = (v: unknown) => v === undefined || (Array.isArray(v) && v.every((x) => typeof x === "string"));
-  if (!strings(s.allowedRelays)) return `the allowedRelays setting of ${org}'s policy is not a list of relay addresses, so sharing is turned off`;
-  if (!strings(s.allowedBinds)) return `the allowedBinds setting of ${org}'s policy is not a list of addresses, so sharing is turned off`;
-  if (s.allowServe !== undefined && typeof s.allowServe !== "boolean") return `the allowServe setting of ${org}'s policy is not true or false, so sharing is turned off`;
-  return null;
-}
-
 /** P-COLLAB.22 (ADR-0847): may a share be hosted through `relay` under managed policy `mc`? A relay must pass
  *  the join path's allowedRelays check (same reason text). This device's own embedded relay is governed by
  *  allowServe + allowedBinds instead: loopback is allowed, any other bind only when allowedBinds lists it. */
@@ -97,9 +78,11 @@ export function hostingRelayAuthz(relay: RelayTarget, mc: ManagedConfig | null, 
 }
 
 /** The hosting check for `relay` against the administrator's policy sources as they are at this call (the
- *  policy file is read again each time), with `serving` as in `hostingAuthz`. */
+ *  policy file is read again each time), with `serving` as in `asServedNow`. */
 export function hostingRelayAuthzNow(relay: RelayTarget, serving: string | null): RelayAuthz {
   const now = managedPolicyNow();
+  // The loaded policy holds the strictest value for a setting of the wrong type, so the setting is named here.
+  if (now.collabProblem) return { ok: false, reason: now.collabProblem };
   return hostingRelayAuthz(asServedNow(relay, serving), now.config, now.damaged);
 }
 

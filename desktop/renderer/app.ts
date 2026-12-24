@@ -5339,7 +5339,8 @@ function emailDomainOk(em: string): boolean {
 /** #778 (ADR-0752): the boot cinematic sits above a first-run modal; its Esc-to-skip wins until it is gone. */
 const underBootCine = () => !!document.getElementById("bootCine");
 function promptForEmailIfMissing(onDone?: () => void): void {
-  if (state.attribution?.decided || document.getElementById("emailGate")) { onDone?.(); return; }
+  // A policy that cannot be read accepts no email domain: asking would hold the window behind a question without an answer.
+  if (state.managed?.damaged || state.attribution?.decided || document.getElementById("emailGate")) { onDone?.(); return; }
   const a = state.attribution;
   const ws = a?.workstation ?? "this workstation";
   const allowSkip = a ? a.allowSkip : true;          // managed policy can disable skipping
@@ -6384,9 +6385,24 @@ function startTour(role: UserRole): void {
   place();
 }
 
+// P-POLICY.5 (ADR-0844): what the user sees when the company policy cannot be read, or the variable's file is not used.
+const POLICY_DAMAGED = "Until it is repaired, the strictest settings apply: commands and websites ask or are refused, and most models, agent lanes, scheduled jobs, file attachments and sharing are off. Ask your administrator to repair the policy, then restart LUCID.";
+const POLICY_IGNORED = "is not used, because this computer has an administrator's policy. Ask your administrator if this is not expected.";
+function policyNotes(): string {
+  const { damaged, reason, ignoredVariablePath: ignored } = state.managed ?? {};
+  return (damaged ? `<div class="set-note warn" data-policy-note="damaged">${icon("shield", 12)} <span><b>The company policy cannot be read:</b> <code class="policy-path">${esc(damaged)}</code> (${esc(reason ?? "")}). ${POLICY_DAMAGED}</span></div>` : "")
+    + (ignored ? `<div class="set-note" data-policy-note="ignored">${icon("info", 12)} The policy file <code class="policy-path">${esc(ignored)}</code> (LUCID_MANAGED_CONFIG) ${POLICY_IGNORED}</div>` : "");
+}
+/** Said once at start; Settings keeps showing it. */
+function announcePolicy(): void {
+  const { damaged, reason, ignoredVariablePath: ignored } = state.managed ?? {};
+  const actions = [{ label: "Open Settings", kind: "ok" as const, run: () => openSettingsTo("profile") }, { label: "Close" }];
+  if (ignored) showToast({ tone: "info", title: "A policy file is not used", desc: `${ignored} ${POLICY_IGNORED}`, actions, timeout: 12_000 });
+  if (damaged) showToast({ tone: "danger", title: "The company policy cannot be read", desc: `${damaged} (${reason}). ${POLICY_DAMAGED}`, actions, timeout: 0 });
+}
 function secProfile(s: { username: string; email?: string; attribution?: import("./bridge.ts").ProfileSettings["attribution"] } | null): string {
   const a = s?.attribution;
-  const managedLine = a?.managed
+  const managedLine = a?.managed && !state.managed?.damaged
     ? `<div class="set-note">${icon("shield", 12)} Managed by <b>${esc(a.orgName || "your organization")}</b>${a.requireEmail ? " - a corporate email is required" : ""}${a.allowedDomains?.length ? ` (${a.allowedDomains.map((d) => "@" + esc(d)).join(", ")})` : ""}.</div>`
     : "";
   const idLine = a
@@ -6404,7 +6420,7 @@ function secProfile(s: { username: string; email?: string; attribution?: import(
   return setCard("profile", "Profile", "", `<div class="prov-grid"><div class="prov-row prov-field"><label class="prov-field-label" for="setUsername">Name</label><input id="setUsername" class="prov-key" placeholder="e.g. Ada Lovelace" value="${esc(s?.username ?? "")}" /></div>
     <div class="prov-row prov-field"><label class="prov-field-label" for="setEmail">Email</label><input id="setEmail" class="prov-key" type="email" inputmode="email" autocomplete="email" placeholder="Optional, for code-activity attribution" value="${esc(s?.email ?? "")}" />
       <button class="btn-mini ok" id="saveUsername">${icon("check", 12)} Save</button></div></div>
-    ${managedLine}${idLine}
+    ${policyNotes()}${managedLine}${idLine}
     ${roleRow}`, true);
 }
 function secProviders(auth: import("./bridge.ts").AuthStatus | null): string {
@@ -7546,7 +7562,7 @@ function secOverview(): string {
   const tiles = overviewTiles().map((t) => `<button class="set-tile" type="button" data-set-jump="${t.sec}" aria-label="${esc(`${t.title}: ${t.badge}. Open its settings`)}">
     <span class="set-tile-h">${icon(t.icon, 15)}<b class="set-tile-t">${esc(t.title)}</b><span class="set-tile-b t-${t.tone}">${esc(t.badge)}</span></span>
     <span class="set-tile-d">${esc(t.detail)}</span></button>`).join("");
-  return setCard("overview", "What's connected", "click a tile to open its card", `<div class="set-tiles">${tiles}</div>`, false);
+  return setCard("overview", "What's connected", "click a tile to open its card", `${policyNotes()}<div class="set-tiles">${tiles}</div>`, false);
 }
 /** Repaint the Overview once per frame however many hydrations land in it, keeping a focused tile focused. */
 let setOverviewQueued = false;
@@ -7588,20 +7604,21 @@ function mcpQuickTile(e: McpCatalogEntry): string {
 }
 function secMcpQuick(): string {
   const org = orgMcpCatalog();
-  const entries = org.length ? org : MCP_COMMUNITY_CATALOG;
+  const listed = org.length > 0 || !!state.managed?.mcpListed;
+  const entries = listed ? org : MCP_COMMUNITY_CATALOG;
   const cats = [...new Set(entries.map((e) => e.category))];
   const cat = cats.some((c) => c === mcpQuickCat) ? mcpQuickCat : "all";
   const chips = ["all", ...cats].map((c) => `<button class="mcpq-chip${c === cat ? " on" : ""}" type="button" data-mcpq-cat="${esc(c)}" aria-pressed="${c === cat}">${esc(c === "all" ? "All" : MCP_CATEGORY_LABEL[c as McpCatalogEntry["category"]] ?? c)}</button>`).join("");
   const tiles = entries.filter((e) => cat === "all" || e.category === cat).map(mcpQuickTile).join("");
-  const source = org.length
+  const source = listed
     ? `<div class="mcpq-src">${icon("shield", 13)}<span>Authorized by ${esc(state.managed?.orgName || "your organization")}</span></div>`
     : `<div class="mcpq-src">${icon("check", 13)}<span>Community catalog: official vendor endpoints only</span></div>`;
-  const note = `<div class="set-note">${icon("info", 12)} ${org.length ? "Your organization's policy lists these servers." : "Every entry is the vendor's own endpoint, checked against the vendor's own documentation page; look-alike servers are left out."} Connecting adds the server to <b>MCP connectors</b> below, where you can turn it off or remove it. Tool output is still scanned by the security gate.</div>`;
+  const note = `<div class="set-note">${icon("info", 12)} ${listed ? "Your organization's policy lists these servers." : "Every entry is the vendor's own endpoint, checked against the vendor's own documentation page; look-alike servers are left out."} Connecting adds the server to <b>MCP connectors</b> below, where you can turn it off or remove it. Tool output is still scanned by the security gate.</div>`;
   return setCard("mcpQuick", "Quick connect", "official MCP servers", `${source}<div class="mcpq-chips" role="group" aria-label="Filter by category">${chips}</div><div class="mcpq-grid">${tiles || `<div class="empty">Nothing in this category.</div>`}</div>${note}`, false);
 }
 async function mcpQuickConnect(id: string): Promise<void> {
   const org = orgMcpCatalog();
-  const e = (org.length ? org : MCP_COMMUNITY_CATALOG).find((x) => x.id === id);
+  const e = (org.length || state.managed?.mcpListed ? org : MCP_COMMUNITY_CATALOG).find((x) => x.id === id);
   if (!e || !catalogEntryIsOfficial(e)) return; // never connect an entry that fails the official-domain check
   let token: string | undefined;
   if (e.auth === "token") {
@@ -23277,7 +23294,11 @@ void bridge.getSettings().then((s) => { // your saved name → the "You" label o
       window.matchMedia("(prefers-reduced-motion: reduce)").matches,
     );
   }
-  runOnboarding(); // ADR-0088/0089 + P-GOVCUI.1: role pick → email → gov/CUI setup → first-run tour, in sequence
+  void bridge.managed().catch(() => null).then((m) => {
+    if (m) state.managed = m;
+    announcePolicy(); // P-POLICY.5 (ADR-0844): before the first-run questions, which read the policy
+    runOnboarding(); // ADR-0088/0089 + P-GOVCUI.1: role pick → email → gov/CUI setup → first-run tour, in sequence
+  });
 });
 refresh();
 void bridge.chatBackground().then((c) => { if (c) { state.chatBg = c; applyChatBg(c); } }); // P-APPEAR.1: paint the saved chat background

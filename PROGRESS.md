@@ -7206,3 +7206,6 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-23):** P-FLEET.L21 (ADR-0846): a typed clone token stays with the host it was typed for in both New agent forms, the engine refuses it elsewhere, the auth header is scoped to the address origin with same-origin rename follow, and the Settings token goes only to the public hosts.
 - **stubbed:** the Rust app on staging still sends `pat` without `patHost`.
 - **next:** send `patHost` from lucid-api workspace clone and fleet spawn on staging.
+- **shipped (2026-12-23):** P-POLICY.5 (ADR-0844): the machine file and Group Policy win over `LUCID_MANAGED_CONFIG`; a policy that is present and cannot be read is the strictest policy, and the window says so with the reason at start and in Settings; every setting of the wrong type has its strictest value; shared cases for the Rust engine, `demo_p_policy_5.mjs` wide and narrow, dark and light.
+- **stubbed:** none.
+- **next:** the Rust engine reads `desktop/fixtures/policy_cases/policy_file.json` and follows the same rules.

@@ -5255,6 +5255,7 @@ body.lucid-capturing .pick-layer{visibility:hidden}
 .prov-grid>.prov-field>.prov-field-label:has(+.prov-field-label){grid-column:1}
 .prov-grid>.prov-field>.prov-field-label+.prov-field-label{grid-column:2 / -1}
 #settings .set-tiles{gap:var(--set-gap-card)}
+#settings .set-note+.set-tiles{margin-top:var(--set-gap-card)} /* P-POLICY.5: the policy note above the tiles */
 .set-coll.open .set-coll-body{display:block;animation:setCollOpen var(--t-slow) var(--ease-out)}
 @keyframes setCollOpen{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
 /* skeleton shimmer while a section hydrates - calm, premium sweep */
@@ -5280,6 +5281,7 @@ body.lucid-capturing .pick-layer{visibility:hidden}
 .set-note.ok{color:var(--txt-2);border-color:color-mix(in srgb,var(--green) 30%,var(--line-soft));
   background:color-mix(in srgb,var(--green-dim) 60%,var(--bg-2))}
 .set-note code{font-family:var(--mono);color:var(--accent-2);font-size:11px}
+.set-note .policy-path{overflow-wrap:anywhere} /* P-POLICY.5: a long path wraps inside the note */
 /* P-JEV.5 (ADR-0416): the Judgment card's ban list. Each row is a grid (label, badge, reason), the reason
    ellipsizes on one line (invariant #11), and the note's icon is absolute so the prose never flexes. */
 .set-note.warn{border-color:color-mix(in srgb,var(--amber) 40%,var(--line-soft));background:color-mix(in srgb,var(--amber-dim) 50%,var(--bg-2))}
