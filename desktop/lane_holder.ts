@@ -482,7 +482,8 @@ export class HolderPool {
    *  amendment 3): nor is the engine's agent token. The lane calls back on its channel (engineFetch drops the `t` of
    *  every URL anyway), and a token in its environment would let a call without the channel headers act as the main
    *  session (host git in the main workspace), so it is taken out before the mapping and the sandbox see the environment. */
-  async launch(laneId: string, cmd: string, args: string[], cwd: string, given: Record<string, string | undefined>, contain?: LaunchContain): Promise<LaunchedHolder> {
+  // P-SEC.STARTFOLDER1 (ADR-0858): `cwd` is the folder the agent starts in, `workspace` the lane's own.
+  async launch(laneId: string, cmd: string, args: string[], cwd: string, given: Record<string, string | undefined>, contain?: LaunchContain, workspace: string = cwd): Promise<LaunchedHolder> {
     const env = withoutAgentToken(given);
     const holderId = `${laneId}-${randomBytes(2).toString("hex")}`;
     if (!HOLDER_ID_RE.test(holderId)) throw new Error(`lane id "${laneId}" cannot name a holder`);
@@ -492,7 +493,7 @@ export class HolderPool {
     // so an update can replace the install folder while this lane lives on. No copy: the install folder, as before.
     const copy = this.runtime ? await this.runtime.prepare() : null;
     const holder = copy ? this.runtime!.holderIn(copy) : null;
-    let plan: HeldSpawn = copy && holder ? this.runtime!.map(copy, cmd, args, env, cwd) : { cmd, args, env };
+    let plan: HeldSpawn = copy && holder ? this.runtime!.map(copy, cmd, args, env, workspace) : { cmd, args, env };
     // P-SANDBOX.21 (ADR-0826): contained after the mapping, so the container's grants name the files the agent
     // really runs; the container runtime itself (wxc-exec, the helper) then runs from the copy too when it has one.
     if (contain) {
