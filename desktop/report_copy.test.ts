@@ -448,6 +448,19 @@ describe("the user's own settings reach the fetch", () => {
     expect((await collect([d]))[0]!.fetch).toEqual({ ok: false, reason: "the host asks for a login, and your git settings give none for it" });
   }, 60_000);
 
+  test.skipIf(!tools)("no answer about them: nothing is fetched, and the report says so", async () => {
+    const d = cloneServed();
+    const tip = advance().slice(0, 7);
+    const real = Bun.which("git")!;
+    program("git", `case "$*" in *--show-scope*) exit 1;; esac\nexec "${real}" "$@"`);
+    try {
+      const [a] = await collect([d]);
+      expect(a!.fetch).toEqual({ ok: false, reason: "not fetched: git gave no answer about your own git settings" });
+      expect(JSON.stringify(a)).not.toContain(tip);
+      expect(copyDirs()).toEqual([]);
+    } finally { rmSync(join(root, "bin", "git")); }
+  }, 30_000);
+
   test.skipIf(!tools)("a header for one address, sent once and not kept in the copy", async () => {
     const d = guarded();
     const secret = btoa("u:pw-1");

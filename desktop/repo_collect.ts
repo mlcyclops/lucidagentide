@@ -307,9 +307,10 @@ async function collectOne(s: RepoSelection, opts: CollectOptions, since: string,
   if (!existsSync(repo) || !isGitRepo(repo)) return notRead("not a git repository");
   // 1) the user's own branches. The first call also decides whether host git reads this repository at all.
   const mine: GitRead = (args, stdin) => userGit(repo, args, stdin);
-  const [own, origin, user] = await Promise.all([readBranches(mine, ["refs/heads", "refs/remotes"]), readRepoOrigin(repo), userSettings(repo, GIT_TIMEOUT_MS)]);
+  const [own, origin, settings] = await Promise.all([readBranches(mine, ["refs/heads", "refs/remotes"]), readRepoOrigin(repo), userSettings(repo, GIT_TIMEOUT_MS)]);
   if (own.why && !own.refs.length) return notRead(own.why.text);
   if (!origin) return notRead("its git settings could not be read");
+  const user = settings ?? [];
   const { shown, address, otherHost } = originAddress(origin.rawUrl, user);
   const ref = parseRemoteUrl(shown);
   const gaps: RepoGap[] = [];
@@ -318,7 +319,9 @@ async function collectOne(s: RepoSelection, opts: CollectOptions, since: string,
   // 2) the origin's branches: fetched into LUCID's copy (opt-in), else as the user last fetched them
   let fetchOk = true, fetchReason: string | undefined;
   let logs: RepoRaw["branchLogs"] | null = null;
-  const fetched = (s.fetch ?? opts.fetch) && !!address;
+  const wanted = s.fetch ?? opts.fetch;
+  // The fetch runs with the user's own proxy, address and transfer settings, or not at all.
+  const fetched = wanted && !!address && !!settings;
   if (fetched) {
     logs = await withCopy(copyName(repo, origin.sha256), async (dir) => {
       const f = await fetchCopy(dir, origin, address, user, own.tips, FETCH_TIMEOUT_MS);
@@ -334,7 +337,9 @@ async function collectOne(s: RepoSelection, opts: CollectOptions, since: string,
     }).catch((e: unknown) => { fetchOk = false; fetchReason = `LUCID could not keep its copy: ${String((e as Error)?.message ?? e).slice(0, 120)}`; return null; });
   } else if (!origin.rawUrl) {
     fetchOk = false; fetchReason = "no remote configured";
-  } else if (!address && (s.fetch ?? opts.fetch)) {
+  } else if (wanted && !settings) {
+    fetchOk = false; fetchReason = "not fetched: git gave no answer about your own git settings";
+  } else if (!address && wanted) {
     fetchOk = false;
     fetchReason = otherHost ? "the login your insteadOf setting adds is not for this host" : "only https and ssh addresses are fetched, without % in the login or host";
   }

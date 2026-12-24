@@ -63,10 +63,11 @@ const wanted = (key: string, e: GitConfigEntry): boolean =>
   /^(credential|http|ssh|url)$/.test(e.section) ? e.name !== "followredirects" : /^(core\.sshcommand|(transfer|fetch)\.fsckobjects|fetch\.fsck\..+)$/.test(key);
 
 /** The user's own (global and system) settings a fetch and its address need, as git finds them for the folder `repo`: an
- *  included file, also one for this folder or this origin only, counts. Empty when git gave no answer. */
-export async function userSettings(repo: string, timeoutMs: number): Promise<GitConfigEntry[]> {
+ *  included file, also one for this folder or this origin only, counts. Null when git gave no answer or not all of
+ *  it: the caller does not fetch then. */
+export async function userSettings(repo: string, timeoutMs: number): Promise<GitConfigEntry[] | null> {
   const r = await hostGit(repo, ["config", "--show-scope", "--includes", "--list", "-z"], { timeoutMs, top: true });
-  if (!r.ok || r.capped) return [];
+  if (!r.ok || r.capped) return null;
   const out: GitConfigEntry[] = [], fields = r.out.split("\0");
   for (let i = 0; i + 1 < fields.length; i += 2) {
     if (fields[i] !== "global" && fields[i] !== "system") continue;
