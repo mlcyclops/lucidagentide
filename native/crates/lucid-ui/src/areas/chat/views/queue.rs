@@ -8,8 +8,8 @@
 
 use egui::{Align, Layout, Sense, Ui, vec2};
 use lucid_ui_kit::look::look;
-use lucid_ui_kit::parts::{Button, keyed};
 use lucid_ui_kit::parts::thread::boxed;
+use lucid_ui_kit::parts::{Button, keyed};
 use lucid_ui_kit::type_scale::{CAPTION, TINY, TypeStyle};
 use lucid_ui_kit::widgets::tooltip;
 

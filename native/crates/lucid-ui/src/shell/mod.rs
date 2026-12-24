@@ -693,6 +693,9 @@ impl Shell {
         let ctx = AreaCtx::new(palette, &self.requests, self.engine.as_ref())
             .with_prefs(self.prefs.as_ref())
             .with_time(time);
+        for e in &events {
+            self.frame.on_event(e);
+        }
         for a in &mut self.areas {
             for e in &events {
                 a.on_event(e, &ctx);

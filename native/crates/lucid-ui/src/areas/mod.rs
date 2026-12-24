@@ -25,6 +25,7 @@ use self::jobs::recovery::{Outcome, RunId, RunOpts};
 
 pub mod ask_lucid;
 pub mod chat;
+pub(crate) mod context_meter;
 pub mod creator;
 pub mod design;
 pub mod fleet;

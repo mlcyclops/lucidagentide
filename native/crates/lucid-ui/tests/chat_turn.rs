@@ -839,7 +839,9 @@ fn a_finished_turn_raises_turn_ended_once() {
     assert!(h.state().requests.take_events().is_empty(), "still running");
     engine.release("/api/chat", Reply::Body(FULL_TURN));
     h.run();
-    let ended = h.state().requests.take_events();
+    // The turn's usage samples travel as slice events; only the turn's own are counted here.
+    let mut ended = h.state().requests.take_events();
+    ended.retain(|e| !matches!(e, lucid_ui::areas::ShellEvent::Slice(_)));
     assert_eq!(ended, [lucid_ui::areas::ShellEvent::TurnEnded]);
 }
 
