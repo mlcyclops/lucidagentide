@@ -1,13 +1,15 @@
 # Engine behaviors a user can observe
 
-These rows are not part of the parity gate. They describe what the engine does that a user can see or find on
-disk: `desktop/dev.ts` and the modules under `desktop/` that import omp or the harness directly, at `master`
-83896e85. The engine stays TypeScript on Bun ([`README.md`](README.md)), so none of this is ported. The Rust app
-still has to show the result of each one, and a row here is the reminder to check that it does. The rows of the
-controls and views that show them are in [`inventory.md`](inventory.md).
+These rows describe what the engine does that a user can see or find on disk: `desktop/dev.ts` and the modules
+under `desktop/` that import omp or the harness directly, at `master` 83896e85. The rows cite 77 modules outside
+`desktop/renderer/`. The engine moves to Rust too (ADR-R001 amendment 3), so every row here is open work and counts
+beside the rows of [`inventory.md`](inventory.md). A row with nothing on screen is proven by a test, not a picture.
+`cargo xtask parity` does not read this file yet. The sources that move last are listed in
+[`modules.md`](modules.md). Until the cutover ships, the TypeScript engine runs all 77 modules, and the Rust app
+still has to show the result of each row. The rows of the controls and views that show them are in `inventory.md`.
 
 The format is the inventory's, so `bun tools/parity_inventory_check.ts docs/parity/engine-behaviors.md` checks
-this file too. Status and OS columns are placeholders here.
+this file too.
 
 Rows: 1300. Parity: 0. Partial: 4. Missing: 1296. Retired: 0.
 

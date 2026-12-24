@@ -1,11 +1,13 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 // @ts-ignore .mjs without types
 import * as post from "./post.mjs";
+// @ts-ignore .ts helper next to the tests
+import { missing, testNeeding } from "./test_needs.ts";
 
 let dir: string;
 const run = (args: string[]) => {
@@ -21,18 +23,23 @@ const dims = (png: string) => {
   const [w, h] = r.stdout.toString().trim().split(",").map(Number);
   return { w, h };
 };
+const VIDEO = process.env.LUCID_PARITY_VIDEO_TESTS === "1"; // no video is encoded by a test unless this is set (owner order of 2026-12-21)
+const NO_VIDEO = !VIDEO || missing(["ffmpeg", "ffprobe"]).length > 0;
+const STILL = ["ffmpeg", "ffprobe", "fc-match"]; // a still is drawn by ffmpeg, measured by ffprobe and captioned in a font fc-match finds
 
 beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), "parity-post-"));
-  run(["-f", "lavfi", "-i", "testsrc=s=640x360:r=30:d=2", "-c:v", "libx264", "-pix_fmt", "yuv420p", join(dir, "small.mp4")]);
-  run(["-f", "lavfi", "-i", "color=c=black:s=640x360:r=30:d=1", "-c:v", "libx264", "-pix_fmt", "yuv420p", join(dir, "blank.mp4")]);
+  if (missing(["ffmpeg"]).length) return; // the fixtures are made with ffmpeg; every test that reads one names it as a need
   run(["-f", "lavfi", "-i", "testsrc=s=640x360:r=1:d=1", "-frames:v", "1", join(dir, "ok.png")]);
   run(["-f", "lavfi", "-i", "color=c=0x202020:s=640x360", "-frames:v", "1", join(dir, "blank.png")]);
+  if (!VIDEO) return;
+  run(["-f", "lavfi", "-i", "testsrc=s=640x360:r=30:d=2", "-c:v", "libx264", "-pix_fmt", "yuv420p", join(dir, "small.mp4")]);
+  run(["-f", "lavfi", "-i", "color=c=black:s=640x360:r=30:d=1", "-c:v", "libx264", "-pix_fmt", "yuv420p", join(dir, "blank.mp4")]);
   run(["-f", "lavfi", "-i", "testsrc2=s=1920x1080:r=30:d=3,noise=alls=100:allf=t", "-c:v", "libx264", "-preset", "ultrafast", "-qp", "4", "-pix_fmt", "yuv420p", join(dir, "big.mp4")]);
 });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-describe("probeClip", () => {
+describe.skipIf(NO_VIDEO)("probeClip", () => {
   test("reports frames fps size codec pix_fmt bytes seconds", async () => {
     const p = await post.probeClip(join(dir, "small.mp4"));
     expect(p.frames).toBe(60);
@@ -47,17 +54,17 @@ describe("probeClip", () => {
 });
 
 describe("isBlank", () => {
-  test("true for uniform clip and png", async () => {
-    expect(await post.isBlank(join(dir, "blank.mp4"))).toBe(true);
+  testNeeding(["ffmpeg"], "true for a uniform png, false for a test pattern", async () => {
     expect(await post.isBlank(join(dir, "blank.png"))).toBe(true);
-  });
-  test("false for a test pattern clip and png", async () => {
-    expect(await post.isBlank(join(dir, "small.mp4"))).toBe(false);
     expect(await post.isBlank(join(dir, "ok.png"))).toBe(false);
+  });
+  test.skipIf(NO_VIDEO)("clips: true for a uniform clip, false for a test pattern", async () => {
+    expect(await post.isBlank(join(dir, "blank.mp4"))).toBe(true);
+    expect(await post.isBlank(join(dir, "small.mp4"))).toBe(false);
   });
 });
 
-describe("fitSize", () => {
+describe.skipIf(NO_VIDEO)("fitSize", () => {
   test("brings an oversized clip under 10 MB, same frames and fps", async () => {
     const f = join(dir, "big.mp4");
     const before = await post.probeClip(f);
@@ -79,7 +86,7 @@ describe("fitSize", () => {
 
 describe("annotateStill", () => {
   const box = { x: 100, y: 80, w: 200, h: 100 };
-  test("draws the box border and a caption strip", async () => {
+  testNeeding(STILL, "draws the box border and a caption strip", async () => {
     const out = join(dir, "ann.png");
     await post.annotateStill(join(dir, "ok.png"), out, { box, caption: "Settings opens", id: "SHELL-BOOT" });
     const i = dims(join(dir, "ok.png"));
@@ -105,7 +112,7 @@ describe("annotateStill", () => {
     expect(o.h > i.h || bottomChanged).toBe(true);
     expect(o.w).toBeGreaterThanOrEqual(i.w);
   });
-  test("survives caption with : ' \" % and backslash", async () => {
+  testNeeding(STILL, "survives caption with : ' \" % and backslash", async () => {
     const out = join(dir, "ann2.png");
     await post.annotateStill(join(dir, "ok.png"), out, { box, caption: "a:b 'c' \"d\" 100% \\e", id: "SHELL-BOOT" });
     expect(existsSync(out)).toBe(true);
@@ -115,7 +122,7 @@ describe("annotateStill", () => {
 });
 
 describe("writeIndex", () => {
-  test("merges entries across calls and keeps the side", async () => {
+  testNeeding(["symlinks"], "merges entries across calls and keeps the side", async () => {
     const ev = join(dir, "ev-index");
     mkdirSync(ev, { recursive: true });
     const e = (n: number) => ({ rows: ["SHELL-001"], title: "t", caption: "c", mp4: "x.mp4", png: "x.png", frames: n, fps: 30, seconds: 1, bytes: 1 });
@@ -133,6 +140,20 @@ describe("writeIndex", () => {
     const idx2 = JSON.parse(readFileSync(join(ev, "index-before.json"), "utf8"));
     expect(Object.keys(idx2.entries).sort()).toEqual(["A-1", "B-2", "C-3"]);
   });
+  testNeeding(["symlinks"], "a stills index says mode stills and carries no frame data", async () => {
+    const ev = join(dir, "ev-index-stills");
+    mkdirSync(ev, { recursive: true });
+    const e = (commit: string) => ({ rows: ["SHELL-001"], title: "t", caption: "c", mode: "stills", png: "x.png", stills: ["x.png", "x-menu.png"], commit });
+    await post.writeIndex(ev, { side: "after", backend: "native", mode: "stills", commit: "abc", frameStepped: false, entries: { "A-1": e("abc"), "B-2": e("abc") } });
+    await post.writeIndex(ev, { side: "after", backend: "native", mode: "stills", commit: "def", frameStepped: false, entries: { "B-2": e("def") } });
+    const idx = JSON.parse(readFileSync(join(ev, "index-after.json"), "utf8"));
+    expect(idx.mode).toBe("stills");
+    expect("frame_stepped" in idx).toBe(false);
+    expect(idx.commit).toBe("def");
+    expect(idx.entries["A-1"]).toEqual(e("abc")); // merge by id: the earlier run's record and its commit stay
+    expect(idx.entries["B-2"].commit).toBe("def");
+    expect(JSON.stringify(idx)).not.toMatch(/frames|fps|mp4/);
+  });
 });
 
 describe("compare and contactSheet", () => {
@@ -141,34 +162,126 @@ describe("compare and contactSheet", () => {
     mkdirSync(ev, { recursive: true });
     return ev;
   };
-  test("compare fails naming the missing side", async () => {
+  testNeeding(["ffmpeg"], "compare fails naming the missing side", async () => {
     const ev = mk("ev-cmp-missing");
     copyFileSync(join(dir, "ok.png"), join(ev, "X-1-before.png"));
-    copyFileSync(join(dir, "small.mp4"), join(ev, "X-1-before.mp4"));
     let msg = "";
     try { await post.compare(ev, "X-1"); } catch (e: any) { msg = String(e.message); }
     expect(msg).toContain("after");
     expect(existsSync(join(ev, "X-1-compare.png"))).toBe(false);
   });
-  test("compare succeeds with both sides", async () => {
+  testNeeding(STILL, "compare builds the side-by-side PNG from the two stills and no clip, even with clips lying there", async () => {
     const ev = mk("ev-cmp-both");
     for (const s of ["before", "after"]) {
       copyFileSync(join(dir, "ok.png"), join(ev, `X-1-${s}.png`));
-      copyFileSync(join(dir, "small.mp4"), join(ev, `X-1-${s}.mp4`));
+      writeFileSync(join(ev, `X-1-${s}.mp4`), "left by an earlier --video run");
     }
     await post.compare(ev, "X-1");
     const out = join(ev, "X-1-compare.png");
     expect(existsSync(out)).toBe(true);
     expect(dims(out).w).toBeGreaterThan(dims(join(dir, "ok.png")).w);
     expect(await post.isBlank(out)).toBe(false);
+    expect(existsSync(join(ev, "X-1-compare.mp4"))).toBe(false);
   });
-  test("contactSheet writes a non-blank sheet", async () => {
+  testNeeding(STILL, "contactSheet writes a non-blank sheet with one tile per still, extra stills included", async () => {
     const ev = mk("ev-sheet");
     copyFileSync(join(dir, "ok.png"), join(ev, "A-1-before.png"));
+    copyFileSync(join(dir, "ok.png"), join(ev, "A-1-before-menu-open.png"));
     copyFileSync(join(dir, "ok.png"), join(ev, "B-2-before.png"));
+    copyFileSync(join(dir, "ok.png"), join(ev, "B-2-after.png")); // the other side, and a comparison: not on this sheet
+    copyFileSync(join(dir, "ok.png"), join(ev, "B-2-after-before-drag.png")); // an after still whose name has "before" in it
+    copyFileSync(join(dir, "ok.png"), join(ev, "B-2-compare.png"));
     await post.contactSheet(ev, "before");
     const out = join(ev, "contact-sheet-before.png");
-    expect(existsSync(out)).toBe(true);
+    expect(dims(out)).toEqual({ w: 3 * 480, h: 330 });
     expect(await post.isBlank(out)).toBe(false);
+    await post.contactSheet(ev, "before"); // a second build does not take the first sheet for a still
+    expect(dims(out)).toEqual({ w: 3 * 480, h: 330 });
+  });
+});
+
+describe("writeIndex across runs", () => {
+  const e = (n: number, extra: any = {}) => ({ rows: ["SHELL-001"], title: "t", caption: "c", mp4: "x.mp4", png: "x.png", frames: n, fps: 30, seconds: 1, bytes: 1, frame_stepped: true, ...extra });
+  const mk = (name: string) => { const ev = join(dir, name); mkdirSync(ev, { recursive: true }); return ev; };
+  const read = (ev: string) => JSON.parse(readFileSync(join(ev, "index-before.json"), "utf8"));
+  testNeeding(["symlinks"], "runs writing at the same time lose no record", async () => {
+    const ev = mk("ev-index-race");
+    await post.writeIndex(ev, { side: "before", backend: "electron", commit: "abc", frameStepped: true, entries: { "OLD-1": e(9) } });
+    await Promise.all(Array.from({ length: 14 }, (_, i) =>
+      post.writeIndex(ev, { side: "before", backend: "electron", commit: "abc", frameStepped: true, entries: { [`RUN-${i}`]: e(30 + i) } })));
+    const idx = read(ev);
+    expect(Object.keys(idx.entries).length).toBe(15);
+    expect(idx.entries["OLD-1"].frames).toBe(9);
+    expect(idx.entries["RUN-13"].frames).toBe(43);
+    expect(readdirSync(ev).filter((f) => /\.lock$|\.tmp$/.test(f))).toEqual([]);
+  });
+  testNeeding(["symlinks"], "an --only re-record replaces its own record and keeps the others", async () => {
+    const ev = mk("ev-index-only");
+    await post.writeIndex(ev, { side: "before", backend: "electron", commit: "abc", frameStepped: true, entries: { "A-1": e(30), "B-2": e(40) } });
+    await post.writeIndex(ev, { side: "before", backend: "electron", commit: "def", frameStepped: true, entries: { "B-2": e(41) } });
+    const idx = read(ev);
+    expect(idx.entries["A-1"].frames).toBe(30);
+    expect(idx.entries["B-2"].frames).toBe(41);
+    expect(idx.commit).toBe("def");
+  });
+  testNeeding(["symlinks"], "frame_stepped stays false while an earlier live record is in the index", async () => {
+    const ev = mk("ev-index-live");
+    await post.writeIndex(ev, { side: "before", backend: "electron", commit: "abc", frameStepped: false, entries: { "LIVE-1": e(30, { frame_stepped: false }) } });
+    await post.writeIndex(ev, { side: "before", backend: "electron", commit: "abc", frameStepped: true, entries: { "A-1": e(30) } });
+    expect(read(ev).frame_stepped).toBe(false);
+  });
+  testNeeding(["symlinks"], "an unreadable index is reported and left as it is", async () => {
+    const ev = mk("ev-index-bad");
+    writeFileSync(join(ev, "index-before.json"), "{ not json");
+    await expect(post.writeIndex(ev, { side: "before", backend: "electron", commit: "abc", frameStepped: true, entries: { "A-1": e(30) } })).rejects.toThrow(/index-before\.json/);
+    expect(readFileSync(join(ev, "index-before.json"), "utf8")).toBe("{ not json");
+  });
+});
+
+describe("retryTransient", () => {
+  const failing = (code: string, times: number) => {
+    let calls = 0;
+    const rename = async () => { if (++calls <= times) throw Object.assign(new Error(code), { code }); return "renamed"; };
+    return { rename, calls: () => calls };
+  };
+
+  for (const code of ["EPERM", "EACCES", "EBUSY"]) {
+    test(`a rename that answers ${code} twice goes through on the third try`, async () => {
+      const f = failing(code, 2);
+      expect(await post.retryTransient(f.rename)).toBe("renamed");
+      expect(f.calls()).toBe(3);
+    });
+  }
+
+  test("a rename that never stops answering EPERM fails after a bounded number of tries", async () => {
+    const f = failing("EPERM", Infinity);
+    await expect(post.retryTransient(f.rename)).rejects.toMatchObject({ code: "EPERM" });
+    expect(f.calls()).toBe(51);
+  });
+
+  test("any other error fails on the first try", async () => {
+    const f = failing("ENOENT", Infinity);
+    await expect(post.retryTransient(f.rename)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(f.calls()).toBe(1);
+  });
+});
+
+describe("writeIndex lock", () => {
+  const rec = { rows: ["SHELL-001"], title: "t", caption: "c", mp4: "x.mp4", png: "x.png", frames: 30, fps: 30, seconds: 1, bytes: 1, frame_stepped: true };
+  testNeeding(["true", "symlinks"], "a lock left by a dead run is taken over and removed", async () => {
+    const ev = join(dir, "ev-index-stale-lock");
+    mkdirSync(ev, { recursive: true });
+    const dead = Bun.spawnSync(["true"]).pid;
+    symlinkSync(String(dead), join(ev, "index-before.json.lock"));
+    await post.writeIndex(ev, { side: "before", backend: "electron", commit: "abc", frameStepped: true, entries: { "A-1": rec } });
+    expect(JSON.parse(readFileSync(join(ev, "index-before.json"), "utf8")).entries["A-1"].frames).toBe(30);
+    expect(readdirSync(ev).filter((f) => /\.(lock|break|tmp)$/.test(f))).toEqual([]);
+  });
+  testNeeding(["symlinks"], "a valid JSON file that is not an index is reported and left as it is", async () => {
+    const ev = join(dir, "ev-index-array");
+    mkdirSync(ev, { recursive: true });
+    writeFileSync(join(ev, "index-before.json"), "[]");
+    await expect(post.writeIndex(ev, { side: "before", backend: "electron", commit: "abc", frameStepped: true, entries: { "A-1": rec } })).rejects.toThrow(/not a JSON index/);
+    expect(readFileSync(join(ev, "index-before.json"), "utf8")).toBe("[]");
   });
 });

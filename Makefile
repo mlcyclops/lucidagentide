@@ -744,6 +744,14 @@ demo-P-BENCH.2a: ## P-BENCH.2a (ADR-0591): the long-context dev set - 24 generat
 bench-devset: ## P-BENCH.2a (ADR-0591): score a local model on the long-context dev set. Usage: make bench-devset ARGS="--base-url http://localhost:11434/v1 --model <id> --context <tokens> [--label <name>] [--lengths 8000,64000] [--mode both] [--out results.json]"
 	$(BUN) run desktop/scripts/bench_devset.ts $(ARGS)
 
+.PHONY: demo-P-PARITY.BENCH1
+demo-P-PARITY.BENCH1: ## P-PARITY.BENCH1: one-iteration smoke of the parity bench against the real Electron release build (PARITY_APP_CMD overrides desktop/release/linux-unpacked/lucidagentide-desktop; ports 7958/9358): exits 0 and the result JSON has every required metric, host fields, a verified 1440x900 window, and nothing left running. Not part of make test.
+	$(BUN) run desktop/scripts/demo_parity_bench_1.mjs
+
+.PHONY: bench-parity
+bench-parity: ## Parity bench (Electron now, Rust later, same command). Usage: make bench-parity ARGS="--app-cmd <binary> --driver electron|none --label <name> --install-dir <dir> [--runs 10] [--out result.json]"
+	$(BUN) run desktop/scripts/bench_parity.mjs $(ARGS)
+
 .PHONY: demo-P-MINI.1
 demo-P-MINI.1: ## P-MINI.1 (ADR-0580): mini Lucid visits and sits down to type - the seated typing scene (hands alternating, lit keys), his seat on the prompt bar top and never over the prompt, the Developer's first new session of a launch always visited, another role visited at most three times a day and never within thirty minutes, and the Off / Sometimes / Always preference with the LUCID Agent role keeping him
 	$(BUN) run desktop/scripts/demo_p_mini_1.ts
@@ -1421,6 +1429,10 @@ demo-P-PREVIEW-YOURS-PAN: ## Companion syntax/isolation gate; actual drag proof:
 .PHONY: demo-P-GATE-PATH.1
 demo-P-GATE-PATH.1: ## P-GATE-PATH.1 (ADR-0356): the packaged engine handed omp `B:\~BUN\harness\omp\security_extension.ts` (Bun's VIRTUAL compiled root) on every spawn, so omp logged "Cannot find module" and ran UNGATED while every surface reported healthy. Proves: a virtualized source dir falls through to the on-disk binary's repo (Windows AND posix shapes), the probe tests the gate KEYSTONE not a bare root, a throwing probe is a failed probe, an unresolvable install is unproven + names every path tried, every omp -e asset acp_backend names is really on disk, the refusal is diagnosable from its own message, a gate-less argv refuses a fleet lane BY NAME and leaves no orphan lane, and the forbidden `join(import.meta.dir, "..")` cannot return to any of the four files whose paths cross a process boundary (comment-stripped, with a guard against the stripper going vacuous)
 	$(BUN) test ./desktop/repo_root.test.ts ./desktop/fleet_lanes.test.ts ./harness/launcher/lucid_acp.test.ts
+
+.PHONY: demo-P-OMPPROBE.1
+demo-P-OMPPROBE.1: ## P-OMPPROBE.1: the security gate still sees every tool call - real omp acp, fake model, real gate, proof by files on disk; run it on a new omp version before raising the pin (OMP=x.y.z)
+	$(BUN) run harness/omp/gate_probe/run.ts $(if $(OMP),--omp $(OMP))
 
 .PHONY: demo-P-OMP-BOOT.1
 demo-P-OMP-BOOT.1: ## P-OMP-BOOT.1 (ADR-0357): the v2.2.0 install shipped an omp shim it never proved runnable. `runtime.ts:findOmp()` was `firstExisting([...])` and the packaged shim ALWAYS exists, so needsBootstrap() said there was nothing to do and LUCID_OMP_BIN could name a path nobody had run. (ADR-0358 corrects the attribution: this was a real defect but the field outage was the 6s probe budget, see demo-P-OMP-BOOT.2.) Proves: main's install candidates ride the ONE probed resolver (ordered after envBin, deduped, null/blank dropped), an existing-but-unrunnable bundled shim loses to a managed one, nothing-runnable reports UNPROVEN so provisioning actually runs, the boot report NAMES every path tried and carries the remedy with no stack frames or credential-shaped strings, isOmpSpawnFailure recognizes all three real v2.2.0 messages plus the v2.0.0 target shape while NEVER swallowing an unrelated ENOENT/EPERM (a first pass matched `.omp\agent\agent.db` and would have hidden real errors), and a source guard that runtime.ts cannot return to existence-based resolution or to prepending a relative dir onto the agent's PATH
@@ -2185,6 +2197,10 @@ demo-P-SANDBOX.GRANT1: ## P-SANDBOX.GRANT1 (ADR-0824): a sandbox folder approval
 demo-P-SEC.SPAWNPATH1: ## P-SEC.SPAWNPATH1 (ADR-0833): host spawns never run an exe from the child's working folder - git, gh, omp and every Windows system tool are named by absolute path (System32 or PATH's absolute entries), a git.exe/gh.exe planted in the spawn folder never runs (Windows real-process proof), the sandbox helper and a remote agent command are located by absolute path, the Azure CLI runs from a Program Files (x86) path, and no desktop/, harness/, tools/ or plugins/ source spawns a deny-listed bare name
 	$(BUN) test $(TEST_IGNORES) desktop/exe_path.test.ts desktop/spawn_plant.test.ts desktop/spawn_bare_name.test.ts desktop/omp_bin.test.ts harness/runs/sandbox_exec.test.ts harness/omp/azure_entra.test.ts harness/mcp/acp_client.test.ts harness/launcher/lucid_acp.test.ts tools/appcontainer/lucid_appcontainer.test.ts harness/adr_numbering.test.ts
 
+.PHONY: demo-P-SEC.STARTFOLDER1
+demo-P-SEC.STARTFOLDER1: ## P-SEC.STARTFOLDER1 (ADR-0858): omp starts in LUCID's start folder and goes to the workspace with --cwd - the folder's own rule, what each kind of start sees, omp's worker threads and helper processes, the sandbox plans, and a scan over every start of omp and bun
+	$(BUN) test $(TEST_IGNORES) desktop/start_folder.test.ts desktop/start_folder_sites.test.ts harness/omp/start_preload.test.ts harness/omp/dotenv_read.test.ts harness/omp/omp_reentry.test.ts harness/runs/sandbox_start_folder.test.ts desktop/omp_bin.test.ts harness/launcher/lucid_acp.test.ts harness/launcher/launch_env.test.ts harness/launcher/herd_cli.test.ts desktop/browser_relay_host.test.ts harness/adr_numbering.test.ts
+
 .PHONY: demo-P-AUTH.RELOGIN1
 demo-P-AUTH.RELOGIN1: ## P-AUTH.RELOGIN1 (ADR-0640): a sign-in omp dropped (or that vanished) gets a callout under the model pill and a Login row under the picker's model name; logging back in restores the displaced model. Real-UI proof: LUCID_DEMO_CDP_URL=ws://... LUCID_DEMO_URL=http://127.0.0.1:<port>/ node desktop/scripts/demo_p_auth_relogin_1.mjs against a seeded QA engine (ADR-0640)
 	$(BUN) test $(TEST_IGNORES) desktop/oauth_relogin.test.ts desktop/renderer/relogin.test.ts desktop/release_cleanup.test.ts desktop/auth_vault.test.ts tools/ux_pr_gate.test.ts harness/adr_numbering.test.ts
@@ -2385,6 +2401,13 @@ demo-P-ULTRA.1: ## P-ULTRA.1 (ADR-0808): omp 19.4.10 and the Google AI Ultra pla
 	@if [ -n "$$LUCID_DEMO_CDP_URL" ] && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_ultra_1.mjs; else echo "demo-P-ULTRA.1: set LUCID_DEMO_CDP_URL and LUCID_DEMO_URL to run the real-UI proof"; fi
 
 .PHONY: demo-P-PARITY-CAPTURE
-demo-P-PARITY-CAPTURE: ## P-PARITY-CAPTURE (ADR-R001 parity gate): the capture harness (desktop/scripts/parity_capture, manifest docs/parity/captures/manifest.json) records one entry frame-stepped on the electron backend (isolated QA engine on port 7881, managed headless Chromium) and the zenity stand-in on the native backend (private Xvfb, AT-SPI), and asserts clip, annotated still, frame count and non-blank output. Linux only; needs node, bun, chromium, ffmpeg, Xvfb, xdotool and ~/.agents/skills/frame-stepped-capture
+demo-P-PARITY-CAPTURE: ## P-PARITY-CAPTURE (ADR-R001 parity gate): the capture harness (desktop/scripts/parity_capture, manifest docs/parity/captures/manifest.json) in stills mode, its default (no video is recorded or encoded): it is interrupted once by SIGTERM and must leave its engine and Chromium ports free, then walks two entries on the electron backend (isolated QA engine on port 7881, managed headless Chromium; one entry's target is below the fold and must be scrolled into view, and it takes an extra still) and the zenity stand-in on the native backend (private Xvfb, AT-SPI), and asserts that every annotated still exists, is 1440x944 and is not blank, that the index says mode stills, and that no clip was written. Linux only; needs node, bun, chromium, ffmpeg (image filters), ImageMagick, Xvfb, xdotool and ~/.agents/skills/frame-stepped-capture (virtual clock)
 	$(BUN) test $(TEST_IGNORES) desktop/scripts/parity_capture
 	node desktop/scripts/demo_p_parity_capture.mjs
+
+.PHONY: demo-P-FLEET.ASK1
+demo-P-FLEET.ASK1: ## P-FLEET.ASK1 (ADR-0862): an answer to a Fleet request names the request, an allow counts 500 ms after it opened, and every window sends the id it painted. Needs `bun run build-holder` (Rust). Real-UI proof (every window, wide and narrow, both themes, spacing audited, own engine): CHROME_PATH=<a Chromium> after `cd desktop && bun run build-renderer`
+	cd desktop && $(BUN) run build-holder
+	$(BUN) test $(TEST_IGNORES) desktop/fleet_answer.test.ts desktop/fleet_lanes.test.ts desktop/lane_holder.test.ts desktop/controller/remote_approval.test.ts desktop/collab/fleet_remote.test.ts desktop/collab/ask_press.test.ts desktop/collab/pwa_view.test.ts desktop/collab/lane_event_adapter.test.ts desktop/renderer/viz_model.test.ts desktop/renderer/kgw_asks.test.ts harness/launcher/hub_tui.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_fleet_ask_1.mjs
+	@if [ -n "$$CHROME_PATH" ]; then $(BUN) desktop/scripts/demo_p_fleet_ask_1.mjs; else echo "demo-P-FLEET.ASK1: set CHROME_PATH to a Chromium to run the real-UI proof"; fi

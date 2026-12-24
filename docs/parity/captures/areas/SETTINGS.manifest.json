@@ -1,0 +1,6244 @@
+{
+  "version": 1,
+  "defaults": {
+    "width": 1440,
+    "height": 900,
+    "fps": 30,
+    "theme": "dark",
+    "fixed_time": "2026-01-15T10:00:00Z"
+  },
+  "entries": [
+    {
+      "id": "SETTINGS-OVERVIEW",
+      "rows": [
+        "SETTINGS-175",
+        "SETTINGS-190",
+        "SETTINGS-229",
+        "SETTINGS-230",
+        "SETTINGS-231",
+        "SETTINGS-232",
+        "SETTINGS-233",
+        "SETTINGS-234",
+        "SETTINGS-235",
+        "SETTINGS-236",
+        "SETTINGS-237",
+        "SETTINGS-238",
+        "SETTINGS-239",
+        "SETTINGS-240",
+        "SETTINGS-241",
+        "SETTINGS-432",
+        "SETTINGS-615",
+        "SETTINGS-616",
+        "SETTINGS-617",
+        "SETTINGS-618",
+        "SETTINGS-619",
+        "APPA-593",
+        "APPB-187",
+        "APPB-188",
+        "APPB-189",
+        "APPB-190",
+        "APPB-191",
+        "APPB-192",
+        "APPB-193",
+        "APPB-194",
+        "APPB-195",
+        "APPB-196",
+        "APPB-197",
+        "APPB-198",
+        "APPB-267"
+      ],
+      "title": "Overview tiles: what is connected at a glance",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Overview"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "heading",
+          "name": "Overview"
+        },
+        "caption": "Overview tiles: what is connected at a glance"
+      }
+    },
+    {
+      "id": "SETTINGS-WORKSPACE",
+      "rows": [
+        "SETTINGS-108",
+        "SETTINGS-114",
+        "SETTINGS-121",
+        "SETTINGS-122",
+        "SETTINGS-123",
+        "SETTINGS-133",
+        "SETTINGS-144",
+        "SETTINGS-146",
+        "SETTINGS-176",
+        "SETTINGS-196",
+        "SETTINGS-242",
+        "SETTINGS-243",
+        "SETTINGS-244",
+        "SETTINGS-245",
+        "SETTINGS-246",
+        "SETTINGS-247",
+        "SETTINGS-253",
+        "SETTINGS-535",
+        "SETTINGS-669",
+        "SETTINGS-676",
+        "SETTINGS-679",
+        "SETTINGS-686",
+        "SETTINGS-690",
+        "SETTINGS-694",
+        "APPC-179",
+        "APPC-180",
+        "APPC-181",
+        "APPC-182",
+        "APPC-183",
+        "APPC-184",
+        "APPC-185",
+        "APPC-188",
+        "APPD-412",
+        "APPD-413",
+        "APPD-414",
+        "APPD-415",
+        "APPD-416",
+        "APPD-417",
+        "APPD-501"
+      ],
+      "title": "Workspace card: folder, clone a git repo",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Workspace"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Workspace"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Workspace"
+        },
+        "caption": "Workspace card: folder, clone a git repo"
+      }
+    },
+    {
+      "id": "SETTINGS-PROFILE",
+      "rows": [
+        "SETTINGS-248",
+        "SETTINGS-249",
+        "SETTINGS-250",
+        "SETTINGS-251",
+        "SETTINGS-252",
+        "SETTINGS-265",
+        "SETTINGS-533",
+        "APPB-037",
+        "APPB-042",
+        "APPB-043",
+        "APPB-044",
+        "APPB-045",
+        "APPB-046",
+        "APPB-047",
+        "APPD-430",
+        "APPD-431",
+        "APPD-467"
+      ],
+      "title": "Profile card: name and work email",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Profile"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Name",
+            "exact": true,
+            "selector": "#setUsername"
+          },
+          "text": "Ada Lovelace"
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Email",
+            "exact": true,
+            "selector": "#setEmail"
+          },
+          "text": "ada.lovelace@example.com"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "group",
+          "name": "(by selector) Profile card",
+          "exact": true,
+          "selector": "#setBody [data-sec=\"profile\"]"
+        },
+        "caption": "Profile card: name and work email"
+      }
+    },
+    {
+      "id": "SETTINGS-PERSONAL",
+      "rows": [
+        "SETTINGS-254",
+        "SETTINGS-255",
+        "SETTINGS-256",
+        "SETTINGS-257",
+        "SETTINGS-258",
+        "SETTINGS-259",
+        "SETTINGS-260",
+        "SETTINGS-261",
+        "SETTINGS-262",
+        "SETTINGS-263",
+        "SETTINGS-264",
+        "SETTINGS-567",
+        "SETTINGS-591",
+        "SETTINGS-595",
+        "SETTINGS-597",
+        "SETTINGS-609",
+        "SETTINGS-611",
+        "SETTINGS-612",
+        "APPB-211",
+        "APPB-212",
+        "APPB-213",
+        "APPB-239",
+        "APPB-240",
+        "APPB-241",
+        "APPD-357",
+        "APPD-444",
+        "APPD-445",
+        "APPD-446",
+        "APPD-447",
+        "APPD-448",
+        "APPD-449",
+        "APPD-450",
+        "APPD-451",
+        "APPD-452",
+        "APPD-453",
+        "APPD-454",
+        "APPD-455",
+        "APPD-456",
+        "APPD-457",
+        "APPD-458",
+        "APPA-592",
+        "APPB-242",
+        "APPB-410"
+      ],
+      "title": "Personalization card: private, opt-in, off until enabled",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Personalization"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "group",
+          "name": "(by selector) Personalization card",
+          "exact": true,
+          "selector": "#setBody [data-sec=\"personal\"]"
+        },
+        "caption": "Personalization card: private and opt-in; nothing is stored until you enable it"
+      }
+    },
+    {
+      "id": "SETTINGS-PROVIDERS",
+      "rows": [
+        "SETTINGS-002",
+        "SETTINGS-003",
+        "SETTINGS-004",
+        "SETTINGS-005",
+        "SETTINGS-006",
+        "SETTINGS-007",
+        "SETTINGS-008",
+        "SETTINGS-009",
+        "SETTINGS-010",
+        "SETTINGS-011",
+        "SETTINGS-012",
+        "SETTINGS-013",
+        "SETTINGS-014",
+        "SETTINGS-015",
+        "SETTINGS-016",
+        "SETTINGS-017",
+        "SETTINGS-018",
+        "SETTINGS-019",
+        "SETTINGS-020",
+        "SETTINGS-021",
+        "SETTINGS-022",
+        "SETTINGS-023",
+        "SETTINGS-024",
+        "SETTINGS-025",
+        "SETTINGS-026",
+        "SETTINGS-037",
+        "SETTINGS-038",
+        "SETTINGS-039",
+        "SETTINGS-040",
+        "SETTINGS-041",
+        "SETTINGS-042",
+        "SETTINGS-043",
+        "SETTINGS-044",
+        "SETTINGS-046",
+        "SETTINGS-049",
+        "SETTINGS-050",
+        "SETTINGS-051",
+        "SETTINGS-052",
+        "SETTINGS-053",
+        "SETTINGS-054",
+        "SETTINGS-055",
+        "SETTINGS-056",
+        "SETTINGS-057",
+        "SETTINGS-058",
+        "SETTINGS-059",
+        "SETTINGS-060",
+        "SETTINGS-061",
+        "SETTINGS-062",
+        "SETTINGS-063",
+        "SETTINGS-064",
+        "SETTINGS-066",
+        "SETTINGS-067",
+        "SETTINGS-068",
+        "SETTINGS-069",
+        "SETTINGS-070",
+        "SETTINGS-071",
+        "SETTINGS-072",
+        "SETTINGS-073",
+        "SETTINGS-074",
+        "SETTINGS-075",
+        "SETTINGS-076",
+        "SETTINGS-077",
+        "SETTINGS-078",
+        "SETTINGS-079",
+        "SETTINGS-080",
+        "SETTINGS-081",
+        "SETTINGS-082",
+        "SETTINGS-083",
+        "SETTINGS-084",
+        "SETTINGS-086",
+        "SETTINGS-087",
+        "SETTINGS-088",
+        "SETTINGS-089",
+        "SETTINGS-090",
+        "SETTINGS-091",
+        "SETTINGS-092",
+        "SETTINGS-142",
+        "SETTINGS-151",
+        "SETTINGS-152",
+        "SETTINGS-194",
+        "SETTINGS-266",
+        "SETTINGS-268",
+        "SETTINGS-404",
+        "SETTINGS-410",
+        "SETTINGS-467",
+        "SETTINGS-482",
+        "SETTINGS-516",
+        "SETTINGS-518",
+        "SETTINGS-529",
+        "SETTINGS-537",
+        "SETTINGS-539",
+        "SETTINGS-540",
+        "SETTINGS-544",
+        "SETTINGS-621",
+        "SETTINGS-629",
+        "SETTINGS-637",
+        "APPA-547",
+        "APPA-548",
+        "APPA-549",
+        "APPA-550",
+        "APPA-551",
+        "APPA-552",
+        "APPA-553",
+        "APPA-554",
+        "APPA-555",
+        "APPA-556",
+        "APPA-557",
+        "APPA-558",
+        "APPA-559",
+        "APPA-561",
+        "APPA-568",
+        "APPA-575",
+        "APPA-582",
+        "APPB-048",
+        "APPB-050",
+        "APPB-051",
+        "APPB-217",
+        "APPB-220",
+        "APPD-398",
+        "APPD-420",
+        "APPD-421",
+        "APPD-422",
+        "APPD-424",
+        "APPD-425",
+        "APPD-464",
+        "APPD-465",
+        "APPD-466",
+        "APPD-561",
+        "APPD-614",
+        "APPD-617",
+        "APPD-618",
+        "APPD-622",
+        "APPD-629",
+        "APPD-631",
+        "APPD-632",
+        "APPD-633",
+        "APPB-052",
+        "APPB-186",
+        "APPD-387",
+        "APPD-459"
+      ],
+      "title": "Providers card lists the U.S. frontier providers",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Providers"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Providers"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Providers"
+        },
+        "caption": "Providers card lists the U.S. frontier providers"
+      }
+    },
+    {
+      "id": "SETTINGS-ASKSAGE",
+      "rows": [
+        "SETTINGS-001",
+        "SETTINGS-093",
+        "SETTINGS-094",
+        "SETTINGS-095",
+        "SETTINGS-096",
+        "SETTINGS-097",
+        "SETTINGS-098",
+        "SETTINGS-099",
+        "SETTINGS-100",
+        "SETTINGS-101",
+        "SETTINGS-102",
+        "SETTINGS-103",
+        "SETTINGS-104",
+        "SETTINGS-105",
+        "SETTINGS-267",
+        "SETTINGS-483",
+        "SETTINGS-521",
+        "SETTINGS-532",
+        "SETTINGS-542",
+        "SETTINGS-707",
+        "APPA-584",
+        "APPA-587",
+        "APPB-055",
+        "APPB-056",
+        "APPB-057",
+        "APPB-058",
+        "APPB-059",
+        "APPB-210",
+        "APPC-140",
+        "APPC-311",
+        "APPD-426",
+        "APPD-427",
+        "APPD-460",
+        "APPD-461"
+      ],
+      "title": "AskSage gateway key card",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "AskSage gov gateway"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "AskSage gov gateway"
+        },
+        "caption": "AskSage gateway key card"
+      }
+    },
+    {
+      "id": "SETTINGS-LOCALPROV",
+      "rows": [
+        "SETTINGS-431",
+        "SETTINGS-433",
+        "SETTINGS-434",
+        "SETTINGS-435",
+        "SETTINGS-436",
+        "SETTINGS-437",
+        "SETTINGS-438",
+        "SETTINGS-439",
+        "SETTINGS-440",
+        "SETTINGS-441",
+        "SETTINGS-442",
+        "SETTINGS-443",
+        "SETTINGS-444",
+        "SETTINGS-445",
+        "SETTINGS-446",
+        "SETTINGS-447",
+        "SETTINGS-448",
+        "SETTINGS-449",
+        "SETTINGS-450",
+        "SETTINGS-451",
+        "SETTINGS-452",
+        "SETTINGS-453",
+        "SETTINGS-454",
+        "SETTINGS-455",
+        "SETTINGS-456",
+        "SETTINGS-457",
+        "SETTINGS-458",
+        "SETTINGS-459",
+        "SETTINGS-460",
+        "SETTINGS-461",
+        "SETTINGS-462",
+        "SETTINGS-463",
+        "SETTINGS-464",
+        "SETTINGS-465",
+        "SETTINGS-466",
+        "SETTINGS-468",
+        "SETTINGS-469",
+        "SETTINGS-470",
+        "SETTINGS-471",
+        "SETTINGS-472",
+        "SETTINGS-473",
+        "SETTINGS-474",
+        "SETTINGS-475",
+        "SETTINGS-476",
+        "SETTINGS-477",
+        "SETTINGS-478",
+        "SETTINGS-479",
+        "SETTINGS-480",
+        "SETTINGS-481",
+        "SETTINGS-484",
+        "SETTINGS-486",
+        "SETTINGS-487",
+        "SETTINGS-489",
+        "SETTINGS-490",
+        "SETTINGS-491",
+        "SETTINGS-492",
+        "SETTINGS-493",
+        "SETTINGS-494",
+        "SETTINGS-495",
+        "SETTINGS-496",
+        "SETTINGS-497",
+        "SETTINGS-498",
+        "SETTINGS-499",
+        "SETTINGS-500",
+        "SETTINGS-501",
+        "SETTINGS-504",
+        "SETTINGS-522",
+        "SETTINGS-523",
+        "SETTINGS-528",
+        "SETTINGS-538",
+        "SETTINGS-559",
+        "SETTINGS-560",
+        "SETTINGS-561",
+        "SETTINGS-696",
+        "APPB-214",
+        "APPB-215",
+        "APPB-216",
+        "APPB-218",
+        "APPB-219",
+        "APPB-222",
+        "APPB-224",
+        "APPB-227",
+        "APPB-228",
+        "APPB-229",
+        "APPB-236",
+        "APPD-376",
+        "APPD-377",
+        "APPD-399",
+        "APPD-400",
+        "APPD-401",
+        "APPD-407",
+        "APPD-408",
+        "APPD-409",
+        "APPD-410",
+        "APPD-411",
+        "APPD-582",
+        "APPD-619"
+      ],
+      "title": "Local Providers: self-hosted endpoints",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Local Providers"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Local Providers"
+        },
+        "caption": "Local Providers: self-hosted endpoints"
+      }
+    },
+    {
+      "id": "SETTINGS-MOREPROV",
+      "rows": [
+        "SETTINGS-027",
+        "SETTINGS-028",
+        "SETTINGS-029",
+        "SETTINGS-030",
+        "SETTINGS-031",
+        "SETTINGS-032",
+        "SETTINGS-033",
+        "SETTINGS-034",
+        "SETTINGS-269",
+        "SETTINGS-412",
+        "APPB-063",
+        "APPD-356"
+      ],
+      "title": "More providers: third-party and custom",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "More providers"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More providers"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "More providers"
+        },
+        "caption": "More providers: third-party and custom"
+      }
+    },
+    {
+      "id": "SETTINGS-SOVEREIGNTY",
+      "rows": [
+        "SETTINGS-270",
+        "SETTINGS-530",
+        "SETTINGS-531",
+        "APPB-053",
+        "APPB-054",
+        "APPD-418"
+      ],
+      "title": "Restricted-origin models card",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Restricted-origin models"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "group",
+          "name": "(by selector) Restricted-origin card",
+          "exact": true,
+          "selector": "#setBody [data-sec=\"sovereignty\"] .set-coll-h"
+        },
+        "caption": "Restricted-origin models card"
+      },
+      "prerequisite": "Run in its own --only run (own --port and --out) with QA_AGENT_MODEL=deepseek/deepseek-chat in the engine environment: the card renders only when a China-origin model is listed. Not yet captured."
+    },
+    {
+      "id": "SETTINGS-SUBAGENTS",
+      "rows": [
+        "SETTINGS-271",
+        "APPB-077",
+        "APPB-078",
+        "APPD-381",
+        "APPD-383"
+      ],
+      "title": "Subagents: per-call model",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Subagents"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Subagents"
+        },
+        "caption": "Subagents: per-call model"
+      }
+    },
+    {
+      "id": "SETTINGS-JUDGMENT",
+      "rows": [
+        "SETTINGS-036",
+        "SETTINGS-272",
+        "APPA-545",
+        "APPB-073",
+        "APPB-074",
+        "APPB-075",
+        "APPB-076",
+        "APPD-380",
+        "APPD-406"
+      ],
+      "title": "Judgment backend card",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Judgment"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Judgment"
+        },
+        "caption": "Judgment backend card"
+      }
+    },
+    {
+      "id": "SETTINGS-COMPRESSION",
+      "rows": [
+        "SETTINGS-273",
+        "APPB-060",
+        "APPD-428"
+      ],
+      "title": "Token compression card",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Token compression"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Token compression"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Token compression"
+        },
+        "caption": "Token compression card"
+      }
+    },
+    {
+      "id": "SETTINGS-QUICKCONNECT",
+      "rows": [
+        "SETTINGS-274",
+        "SETTINGS-275",
+        "SETTINGS-276",
+        "SETTINGS-277",
+        "SETTINGS-278",
+        "SETTINGS-279",
+        "SETTINGS-280",
+        "SETTINGS-281",
+        "SETTINGS-282",
+        "SETTINGS-283",
+        "SETTINGS-284",
+        "SETTINGS-285",
+        "SETTINGS-286",
+        "SETTINGS-287",
+        "SETTINGS-288",
+        "SETTINGS-289",
+        "SETTINGS-290",
+        "SETTINGS-291",
+        "SETTINGS-292",
+        "SETTINGS-293",
+        "SETTINGS-294",
+        "SETTINGS-295",
+        "SETTINGS-296",
+        "SETTINGS-297",
+        "SETTINGS-298",
+        "SETTINGS-299",
+        "SETTINGS-300",
+        "SETTINGS-301",
+        "SETTINGS-302",
+        "SETTINGS-303",
+        "SETTINGS-304",
+        "SETTINGS-305",
+        "SETTINGS-306",
+        "SETTINGS-307",
+        "SETTINGS-308",
+        "SETTINGS-309",
+        "SETTINGS-310",
+        "SETTINGS-311",
+        "SETTINGS-312",
+        "SETTINGS-313",
+        "SETTINGS-314",
+        "SETTINGS-315",
+        "SETTINGS-316",
+        "SETTINGS-317",
+        "APPB-090",
+        "APPB-199",
+        "APPB-200",
+        "APPB-201",
+        "APPB-275",
+        "APPB-202"
+      ],
+      "title": "Quick connect catalog of official MCP servers",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Quick connect"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "box": [
+          404,
+          149,
+          864,
+          699
+        ],
+        "caption": "Quick connect catalog of official MCP servers"
+      }
+    },
+    {
+      "id": "SETTINGS-MCP",
+      "rows": [
+        "SETTINGS-178",
+        "SETTINGS-318",
+        "SETTINGS-319",
+        "SETTINGS-320",
+        "SETTINGS-321",
+        "SETTINGS-413",
+        "SETTINGS-507",
+        "APPB-086",
+        "APPB-087",
+        "APPB-088",
+        "APPB-089",
+        "APPD-432",
+        "APPD-433",
+        "APPD-434"
+      ],
+      "title": "MCP connectors: add an MCP server",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "MCP connectors"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "MCP connectors"
+        },
+        "caption": "MCP connectors: add an MCP server"
+      }
+    },
+    {
+      "id": "SETTINGS-AGENTS",
+      "rows": [
+        "SETTINGS-127",
+        "SETTINGS-323",
+        "SETTINGS-324",
+        "SETTINGS-325",
+        "SETTINGS-326",
+        "SETTINGS-408",
+        "SETTINGS-693",
+        "APPB-091",
+        "APPB-092",
+        "APPB-093",
+        "APPD-435",
+        "APPD-436",
+        "APPD-437"
+      ],
+      "title": "Remote agents behind the firewall",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Remote agents"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Remote agents"
+        },
+        "caption": "Remote agents behind the firewall"
+      }
+    },
+    {
+      "id": "SETTINGS-RELAY",
+      "rows": [
+        "SETTINGS-165",
+        "SETTINGS-168",
+        "SETTINGS-327",
+        "APPB-269",
+        "APPB-271",
+        "APPB-272",
+        "APPB-273",
+        "APPB-274",
+        "APPD-355"
+      ],
+      "title": "Chrome browser relay card",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Chrome browser relay"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Chrome browser relay"
+        },
+        "caption": "Chrome browser relay card"
+      }
+    },
+    {
+      "id": "SETTINGS-EMBEDDINGS",
+      "rows": [
+        "SETTINGS-124",
+        "SETTINGS-179",
+        "SETTINGS-328",
+        "SETTINGS-329",
+        "SETTINGS-330",
+        "SETTINGS-331",
+        "SETTINGS-332",
+        "APPB-175",
+        "APPB-176",
+        "APPB-177",
+        "APPB-178",
+        "APPB-179",
+        "APPB-180",
+        "APPB-181",
+        "APPB-183"
+      ],
+      "title": "Semantic search embeddings settings",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Semantic search"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Semantic search"
+        },
+        "caption": "Semantic search embeddings settings"
+      }
+    },
+    {
+      "id": "SETTINGS-VAULT",
+      "rows": [
+        "SETTINGS-110",
+        "SETTINGS-111",
+        "SETTINGS-154",
+        "SETTINGS-333",
+        "SETTINGS-342",
+        "SETTINGS-488",
+        "SETTINGS-563",
+        "SETTINGS-564",
+        "SETTINGS-569",
+        "SETTINGS-570",
+        "SETTINGS-571",
+        "SETTINGS-572",
+        "SETTINGS-573",
+        "SETTINGS-575",
+        "SETTINGS-576",
+        "SETTINGS-577",
+        "SETTINGS-578",
+        "SETTINGS-579",
+        "SETTINGS-580",
+        "SETTINGS-581",
+        "SETTINGS-582",
+        "SETTINGS-583",
+        "SETTINGS-584",
+        "SETTINGS-588",
+        "SETTINGS-589",
+        "SETTINGS-590",
+        "SETTINGS-592",
+        "SETTINGS-593",
+        "SETTINGS-594",
+        "SETTINGS-596",
+        "SETTINGS-598",
+        "SETTINGS-599",
+        "SETTINGS-600",
+        "SETTINGS-602",
+        "SETTINGS-603",
+        "SETTINGS-604",
+        "SETTINGS-605",
+        "SETTINGS-606",
+        "SETTINGS-607",
+        "SETTINGS-608",
+        "SETTINGS-610",
+        "SETTINGS-614",
+        "SETTINGS-643",
+        "SETTINGS-644",
+        "SETTINGS-652",
+        "APPB-096",
+        "APPB-110",
+        "APPB-128",
+        "APPB-238",
+        "APPB-266",
+        "APPD-440"
+      ],
+      "title": "Credential vault: names only, backup and restore",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Credential vault"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Credential vault"
+        },
+        "caption": "Credential vault: names only, backup and restore"
+      }
+    },
+    {
+      "id": "SETTINGS-VAULTDEST",
+      "rows": [
+        "SETTINGS-620",
+        "SETTINGS-622",
+        "SETTINGS-623",
+        "SETTINGS-624",
+        "SETTINGS-625",
+        "SETTINGS-626",
+        "SETTINGS-627",
+        "SETTINGS-628",
+        "SETTINGS-630",
+        "SETTINGS-631",
+        "SETTINGS-632",
+        "SETTINGS-633",
+        "SETTINGS-634",
+        "SETTINGS-635",
+        "SETTINGS-636",
+        "SETTINGS-638",
+        "SETTINGS-639",
+        "SETTINGS-640",
+        "SETTINGS-641",
+        "SETTINGS-642",
+        "SETTINGS-645",
+        "SETTINGS-646",
+        "SETTINGS-647",
+        "SETTINGS-648",
+        "SETTINGS-649",
+        "SETTINGS-650",
+        "SETTINGS-653",
+        "SETTINGS-654",
+        "SETTINGS-656",
+        "SETTINGS-657",
+        "SETTINGS-658",
+        "SETTINGS-659",
+        "SETTINGS-660"
+      ],
+      "title": "Vault destinations (Enterprise add-on)",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Vault destinations"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Vault destinations"
+        },
+        "caption": "Vault destinations (Enterprise add-on)"
+      }
+    },
+    {
+      "id": "SETTINGS-VAULTENV",
+      "rows": [
+        "SETTINGS-180",
+        "SETTINGS-661",
+        "SETTINGS-662",
+        "SETTINGS-663",
+        "SETTINGS-664",
+        "SETTINGS-665",
+        "SETTINGS-666",
+        "SETTINGS-667",
+        "SETTINGS-668",
+        "SETTINGS-671",
+        "SETTINGS-672",
+        "SETTINGS-673",
+        "SETTINGS-674",
+        "SETTINGS-675",
+        "SETTINGS-680",
+        "SETTINGS-683",
+        "SETTINGS-684",
+        "SETTINGS-685",
+        "SETTINGS-687",
+        "SETTINGS-691",
+        "SETTINGS-695",
+        "SETTINGS-705",
+        "SETTINGS-706",
+        "APPD-338"
+      ],
+      "title": "Import from .env card",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Import from .env"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Import from .env"
+        },
+        "caption": "Import from .env card"
+      }
+    },
+    {
+      "id": "SETTINGS-WHITELIST",
+      "rows": [
+        "SETTINGS-109",
+        "SETTINGS-112",
+        "SETTINGS-334",
+        "SETTINGS-335",
+        "SETTINGS-336",
+        "SETTINGS-337",
+        "SETTINGS-338",
+        "SETTINGS-339",
+        "SETTINGS-340",
+        "SETTINGS-341",
+        "SETTINGS-343",
+        "SETTINGS-344",
+        "SETTINGS-345",
+        "SETTINGS-346",
+        "SETTINGS-505",
+        "SETTINGS-508",
+        "APPB-094",
+        "APPB-095",
+        "APPB-097",
+        "APPB-098",
+        "APPB-099",
+        "APPB-100",
+        "APPB-101",
+        "APPB-102",
+        "APPB-103",
+        "APPB-104",
+        "APPB-105",
+        "APPB-106",
+        "APPB-107",
+        "APPB-108",
+        "APPB-109",
+        "APPB-111",
+        "APPB-112",
+        "APPB-113",
+        "APPB-114",
+        "APPB-115",
+        "APPB-116",
+        "APPB-117",
+        "APPB-118",
+        "APPB-119",
+        "APPB-120",
+        "APPB-121",
+        "APPB-122",
+        "APPB-123",
+        "APPB-124",
+        "APPB-125",
+        "APPB-126",
+        "APPB-127",
+        "APPD-438",
+        "APPD-439",
+        "APPD-441",
+        "APPD-442",
+        "APPD-443",
+        "APPD-471"
+      ],
+      "title": "Network whitelist",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Network Whitelist"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Network Whitelist"
+        },
+        "caption": "Network whitelist"
+      }
+    },
+    {
+      "id": "SETTINGS-VOICE",
+      "rows": [
+        "SETTINGS-035",
+        "SETTINGS-181",
+        "SETTINGS-347",
+        "SETTINGS-348",
+        "SETTINGS-349",
+        "SETTINGS-350",
+        "SETTINGS-351",
+        "SETTINGS-352",
+        "SETTINGS-353",
+        "SETTINGS-354",
+        "SETTINGS-355",
+        "SETTINGS-356",
+        "APPA-546",
+        "APPB-030",
+        "APPB-064",
+        "APPB-065",
+        "APPB-066",
+        "APPB-067",
+        "APPB-068",
+        "APPB-069",
+        "APPB-070",
+        "APPB-071",
+        "APPB-072",
+        "APPB-079",
+        "APPB-080",
+        "APPB-082",
+        "APPB-083",
+        "APPB-084",
+        "APPB-085",
+        "APPB-147",
+        "APPC-357",
+        "APPD-378",
+        "APPD-379",
+        "APPD-382",
+        "APPD-384",
+        "APPD-385",
+        "APPD-386",
+        "APPD-393",
+        "APPD-402",
+        "APPD-403",
+        "APPD-404",
+        "APPD-405",
+        "APPD-423"
+      ],
+      "title": "Voice settings: read aloud and dictation",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Voice"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "combobox",
+          "name": "(by selector) TTS engine",
+          "exact": true,
+          "selector": "#voiceTts"
+        },
+        "caption": "Voice card: STT engine for dictation above, TTS engine for read aloud (boxed)"
+      }
+    },
+    {
+      "id": "SETTINGS-THEME",
+      "rows": [
+        "SETTINGS-182",
+        "SETTINGS-358",
+        "SETTINGS-359",
+        "SETTINGS-360",
+        "SETTINGS-361",
+        "SETTINGS-362",
+        "SETTINGS-363",
+        "APPA-002",
+        "APPA-004",
+        "APPA-006",
+        "APPA-008",
+        "APPB-151",
+        "APPB-152",
+        "APPB-156",
+        "APPB-157",
+        "APPB-158",
+        "APPB-160",
+        "APPB-161",
+        "APPB-162",
+        "APPD-359",
+        "APPD-360",
+        "APPD-361",
+        "APPD-388",
+        "APPD-389",
+        "APPD-390",
+        "APPB-153"
+      ],
+      "title": "Theme tiles, light and dark",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Theme"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Theme"
+        },
+        "caption": "Theme tiles, light and dark"
+      }
+    },
+    {
+      "id": "SETTINGS-CHATBG",
+      "rows": [
+        "SETTINGS-364",
+        "SETTINGS-365",
+        "APPA-087",
+        "APPB-134",
+        "APPB-135",
+        "APPB-137",
+        "APPB-138",
+        "APPB-139",
+        "APPB-140",
+        "APPD-362",
+        "APPD-363",
+        "APPD-391",
+        "APPD-392",
+        "APPD-607"
+      ],
+      "title": "Chat background options",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Chat background"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Chat background"
+        },
+        "caption": "Chat background options"
+      }
+    },
+    {
+      "id": "SETTINGS-CHATSCROLL",
+      "rows": [
+        "SETTINGS-366",
+        "APPB-141",
+        "APPD-364"
+      ],
+      "title": "Chat scrolling options",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Chat scrolling"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Chat scrolling"
+        },
+        "caption": "Chat scrolling options"
+      }
+    },
+    {
+      "id": "SETTINGS-WORKINGSTATUS",
+      "rows": [
+        "SETTINGS-367",
+        "SETTINGS-368",
+        "SETTINGS-369",
+        "APPA-282",
+        "APPB-142",
+        "APPB-143",
+        "APPB-144",
+        "APPD-365",
+        "APPD-366",
+        "APPD-375"
+      ],
+      "title": "Working status card",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Working status"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Working status"
+        },
+        "caption": "Working status card"
+      }
+    },
+    {
+      "id": "SETTINGS-NOTIFICATIONS",
+      "rows": [
+        "SETTINGS-370",
+        "SETTINGS-371",
+        "SETTINGS-372",
+        "SETTINGS-373",
+        "APPB-145",
+        "APPD-367"
+      ],
+      "title": "Notifications card",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Notifications"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Notifications"
+        },
+        "caption": "Notifications card"
+      }
+    },
+    {
+      "id": "SETTINGS-MINILUCID",
+      "rows": [
+        "SETTINGS-374",
+        "SETTINGS-375",
+        "SETTINGS-376",
+        "SETTINGS-377",
+        "SETTINGS-378",
+        "APPB-009",
+        "APPB-146",
+        "APPB-148",
+        "APPD-368",
+        "APPD-369",
+        "APPD-372",
+        "APPD-373",
+        "APPD-374"
+      ],
+      "title": "Mini Lucid card",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Mini Lucid"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Mini Lucid"
+        },
+        "caption": "Mini Lucid card"
+      }
+    },
+    {
+      "id": "SETTINGS-FLOATING",
+      "rows": [
+        "SETTINGS-379",
+        "SETTINGS-380",
+        "APPB-149",
+        "APPB-150",
+        "APPD-370",
+        "APPD-371"
+      ],
+      "title": "Floating Agents card",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Floating Agents"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Floating Agents"
+        },
+        "caption": "Floating Agents card"
+      }
+    },
+    {
+      "id": "SETTINGS-TRIVIA",
+      "rows": [
+        "SETTINGS-381",
+        "SETTINGS-382",
+        "SETTINGS-383",
+        "SETTINGS-384",
+        "APPB-163",
+        "APPB-164",
+        "APPB-165",
+        "APPB-166",
+        "APPB-167",
+        "APPB-168",
+        "APPB-169",
+        "APPB-170",
+        "APPB-171",
+        "APPC-277",
+        "APPC-288",
+        "APPD-394",
+        "APPD-395",
+        "APPD-396",
+        "APPD-397"
+      ],
+      "title": "Trivia Wire toggle and sources",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Trivia Wire"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Trivia Wire"
+        },
+        "caption": "Trivia Wire toggle and sources"
+      }
+    },
+    {
+      "id": "SETTINGS-LAYOUT",
+      "rows": [
+        "SETTINGS-164",
+        "SETTINGS-167",
+        "SETTINGS-172",
+        "SETTINGS-385",
+        "APPA-120",
+        "APPB-208",
+        "APPB-270"
+      ],
+      "title": "Settings window layout choice",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Settings window"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Settings window"
+        },
+        "caption": "Settings window layout choice"
+      }
+    },
+    {
+      "id": "SETTINGS-DEVELOPER",
+      "rows": [
+        "SETTINGS-116",
+        "SETTINGS-157",
+        "SETTINGS-183",
+        "SETTINGS-386",
+        "SETTINGS-387",
+        "SETTINGS-388",
+        "SETTINGS-389",
+        "SETTINGS-390",
+        "SETTINGS-391",
+        "SETTINGS-392",
+        "SETTINGS-393",
+        "SETTINGS-394",
+        "APPB-061",
+        "APPB-062",
+        "APPC-249",
+        "APPD-429"
+      ],
+      "title": "Developer card: logs and diagnostics",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Developer"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Developer"
+        },
+        "caption": "Developer card: logs and diagnostics"
+      }
+    },
+    {
+      "id": "SETTINGS-SEARCH",
+      "rows": [
+        "SETTINGS-185",
+        "SETTINGS-188",
+        "SETTINGS-565",
+        "APPA-119",
+        "APPB-268",
+        "APPB-265"
+      ],
+      "title": "Settings search",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "vault"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "searchbox",
+          "name": "Search settings"
+        },
+        "caption": "Search settings lists matching cards"
+      }
+    },
+    {
+      "id": "SETTINGS-PALETTE",
+      "rows": [
+        "SETTINGS-197",
+        "SETTINGS-198",
+        "SETTINGS-199",
+        "SETTINGS-200",
+        "SETTINGS-201",
+        "SETTINGS-202",
+        "SETTINGS-203",
+        "SETTINGS-204",
+        "SETTINGS-205",
+        "SETTINGS-206",
+        "SETTINGS-207",
+        "SETTINGS-208",
+        "SETTINGS-209",
+        "SETTINGS-210",
+        "SETTINGS-211",
+        "SETTINGS-212",
+        "SETTINGS-213",
+        "SETTINGS-214",
+        "SETTINGS-215",
+        "SETTINGS-216",
+        "SETTINGS-217",
+        "SETTINGS-218",
+        "SETTINGS-219",
+        "SETTINGS-220",
+        "SETTINGS-221",
+        "SETTINGS-222",
+        "SETTINGS-223",
+        "SETTINGS-224",
+        "SETTINGS-225",
+        "SETTINGS-226",
+        "SETTINGS-227",
+        "SETTINGS-228",
+        "SETTINGS-547",
+        "APPD-543"
+      ],
+      "title": "Command palette Settings entries",
+      "setup": [],
+      "steps": [
+        {
+          "do": "key",
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Search views, settings, sessions, agents and commands"
+          },
+          "text": "Settings:"
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "textbox",
+          "name": "Search views, settings, sessions, agents and commands"
+        },
+        "caption": "Palette lists Settings: deep links"
+      }
+    },
+    {
+      "id": "SETTINGS-HUB",
+      "rows": [
+        "SETTINGS-545",
+        "SETTINGS-546",
+        "SETTINGS-549",
+        "SETTINGS-550",
+        "SETTINGS-551",
+        "SETTINGS-552",
+        "SETTINGS-553",
+        "SETTINGS-554",
+        "SETTINGS-555",
+        "SETTINGS-556",
+        "SETTINGS-557",
+        "SETTINGS-558",
+        "APPA-603",
+        "APPD-596",
+        "APPD-608",
+        "APPD-609",
+        "APPD-610",
+        "APPD-611",
+        "APPD-612",
+        "APPD-613",
+        "APPD-615",
+        "APPD-616",
+        "APPD-621"
+      ],
+      "title": "Provider Hub",
+      "setup": [],
+      "steps": [
+        {
+          "do": "key",
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Search views, settings, sessions, agents and commands"
+          },
+          "text": "Connect a provider"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "scroll",
+          "container": {
+            "role": "generic",
+            "name": "(by selector) hub body",
+            "exact": true,
+            "selector": "#provHubBody"
+          },
+          "dy": 420
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "box": [
+          398,
+          652,
+          644,
+          184
+        ],
+        "caption": "Provider Hub: frontier tiles above, Local & self-hosted tiles boxed"
+      }
+    },
+    {
+      "id": "SETTINGS-WINDOW",
+      "rows": [
+        "SETTINGS-161",
+        "SETTINGS-162",
+        "SETTINGS-163",
+        "SETTINGS-166",
+        "SETTINGS-169",
+        "SETTINGS-170",
+        "SETTINGS-171",
+        "SETTINGS-173",
+        "SETTINGS-174",
+        "SETTINGS-177",
+        "SETTINGS-184",
+        "SETTINGS-186",
+        "SETTINGS-187",
+        "SETTINGS-189",
+        "SETTINGS-191",
+        "SETTINGS-192",
+        "SETTINGS-193",
+        "SETTINGS-195",
+        "APPA-118",
+        "APPA-121",
+        "APPA-122",
+        "APPA-056",
+        "APPB-184",
+        "APPB-264"
+      ],
+      "title": "Settings window opens from the rail, category nav and empty search",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "button",
+            "name": "Models & providers"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "zzzzqq"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": 3,
+      "annotate": {
+        "target": {
+          "role": "group",
+          "name": "(by selector) category nav",
+          "exact": true,
+          "selector": "#setNav"
+        },
+        "caption": "Settings window with the category nav; hovering a category shows its blurb"
+      },
+      "stills": [
+        {
+          "after_step": 5,
+          "name": "no-match",
+          "annotate": {
+            "target": {
+              "role": "searchbox",
+              "name": "Search settings"
+            },
+            "caption": "A query with no match: the nav column shows the empty state"
+          }
+        }
+      ]
+    },
+    {
+      "id": "SETTINGS-PROVACCOUNT",
+      "rows": [
+        "APPA-560",
+        "APPA-565",
+        "APPA-566",
+        "APPA-570",
+        "APPA-571",
+        "APPA-572",
+        "APPA-576",
+        "APPA-577",
+        "APPA-580",
+        "APPA-581"
+      ],
+      "title": "OpenAI provider accordion: OAuth, device code, key field, named accounts",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Providers"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "OpenAI · ChatGPT",
+            "selector": "details[data-prov-acc=\"openai\"] > summary"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "scroll",
+          "container": {
+            "role": "generic",
+            "name": "(by selector) settings body",
+            "exact": true,
+            "selector": "#setBody"
+          },
+          "dy": 330
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Account name",
+            "selector": "#acctName-openai"
+          },
+          "text": "Work"
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "OPENAI_API_KEY",
+            "nth": 0,
+            "selector": "#acctKey-openai"
+          },
+          "text": "sk-parity-fake-0000000000001111"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Add account"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2.0
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Rename this account",
+            "nth": 0
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.0
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Cancel",
+            "exact": true
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "(by selector) OpenAI key field",
+            "exact": true,
+            "selector": ".prov-key[data-env=\"OPENAI_API_KEY\"]"
+          },
+          "text": "sk-parity-fake-0000000000002222"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "(by selector) OpenAI key Save",
+            "exact": true,
+            "selector": "[data-savekey=\"OPENAI_API_KEY\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2.0
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Clear",
+          "selector": "[data-clearkey=\"OPENAI_API_KEY\"]"
+        },
+        "caption": "Saved key shows its last 4 and a Clear button"
+      },
+      "stills": [
+        {
+          "after_step": 9,
+          "name": "accordion-open",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Connect via OAuth"
+            },
+            "caption": "Not connected: Connect via OAuth, device code, key field, account hint"
+          }
+        },
+        {
+          "after_step": 13,
+          "name": "account-added",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Rename this account",
+              "nth": 0
+            },
+            "caption": "Added key account row: switch dot, name with last4, rename and remove"
+          }
+        },
+        {
+          "after_step": 15,
+          "name": "rename-prompt",
+          "annotate": {
+            "target": {
+              "role": "dialog",
+              "name": "Rename account"
+            },
+            "caption": "Rename account prompt"
+          }
+        }
+      ]
+    },
+    {
+      "id": "SETTINGS-PROVAZURE",
+      "rows": [
+        "APPA-573",
+        "APPA-574"
+      ],
+      "title": "Azure OpenAI card: extra config fields and sign-in select",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Providers"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Azure · OpenAI",
+            "selector": "details[data-prov-acc=\"azure\"] > summary"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "scroll",
+          "container": {
+            "role": "generic",
+            "name": "(by selector) settings body",
+            "exact": true,
+            "selector": "#setBody"
+          },
+          "dy": 300
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "textbox",
+          "name": "(by selector) Azure API version",
+          "exact": true,
+          "selector": "#prov-azure-AZURE_OPENAI_API_VERSION"
+        },
+        "caption": "Azure card: Sign-in select, resource name, base URL and API version (boxed)"
+      }
+    },
+    {
+      "id": "SETTINGS-PERSONALSTORE",
+      "rows": [
+        "APPB-243",
+        "APPB-244",
+        "APPB-246",
+        "APPB-247",
+        "APPB-249",
+        "APPB-251",
+        "APPB-252",
+        "APPB-253",
+        "APPB-255",
+        "APPB-260",
+        "APPB-261",
+        "APPB-262",
+        "APPB-263"
+      ],
+      "title": "Personalization store: create, unlocked, CUI compartment, lock",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Personalization"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "checkbox",
+            "name": "Learn about me to tailor responses",
+            "selector": "#personalToggle"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "New passphrase (min 8 chars)",
+            "selector": "#personalPass"
+          },
+          "text": "parity-pass-1"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Create",
+            "selector": "#personalSetup"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2.0
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "CUI",
+            "selector": "[data-pscope=\"cui\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Switch to CUI"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.8
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "New CUI passphrase (min 8)",
+            "selector": "#cuiPass"
+          },
+          "text": "parity-cui-1"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Create CUI store",
+            "selector": "#cuiSetup"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2.0
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Lock CUI",
+            "selector": "#cuiLock"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Lock",
+            "selector": "#personalLock"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Unlock",
+          "selector": "#personalUnlock"
+        },
+        "caption": "Locked store: passphrase field and Unlock"
+      },
+      "stills": [
+        {
+          "after_step": 7,
+          "name": "setup",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Create",
+              "selector": "#personalSetup"
+            },
+            "caption": "Enabled, not configured: new passphrase and Create"
+          }
+        },
+        {
+          "after_step": 10,
+          "name": "unlocked",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Lock",
+              "selector": "#personalLock"
+            },
+            "caption": "Unlocked: compartments, graph stats, Richer graph toggle, change passphrase, Lock"
+          }
+        },
+        {
+          "after_step": 14,
+          "name": "cui-setup",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Create CUI store",
+              "selector": "#cuiSetup"
+            },
+            "caption": "CUI compartment needs its own store and passphrase"
+          }
+        },
+        {
+          "after_step": 17,
+          "name": "cui-unlocked",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Lock CUI",
+              "selector": "#cuiLock"
+            },
+            "caption": "CUI unlocked: Lock CUI and Destroy CUI records"
+          }
+        },
+        {
+          "after_step": 19,
+          "name": "cui-locked",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Unlock CUI",
+              "selector": "#cuiUnlock"
+            },
+            "caption": "CUI locked: passphrase and Unlock CUI"
+          }
+        }
+      ]
+    },
+    {
+      "id": "SETTINGS-LPFORM",
+      "rows": [
+        "APPB-223",
+        "APPB-230",
+        "APPB-231",
+        "APPB-232"
+      ],
+      "title": "Local provider add form: test, discover and add outcomes",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Local Providers"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Add a local provider",
+            "selector": "[data-lp-addtoggle]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.0
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Test connection",
+            "selector": "[data-lp-test-form]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Discover models",
+            "selector": "[data-lp-discover-form]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Name (e.g. Hybrid/Private Cloud LLM)",
+            "selector": "#lpName"
+          },
+          "text": "Parity box"
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Base URL (e.g. http://localhost:11434/v1)",
+            "selector": "#lpBaseUrl"
+          },
+          "text": "http://127.0.0.1:9/v1"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Test connection",
+            "selector": "[data-lp-test-form]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3.0
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Model ids, comma-separated (e.g. llama3.1:8b, gemma3:12b)",
+            "selector": "#lpModels"
+          },
+          "text": "parity-model"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Add provider",
+            "selector": "[data-lp-add]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2.0
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Local Providers"
+        },
+        "caption": "Local provider added: takes effect on next restart"
+      },
+      "stills": [
+        {
+          "after_step": 9,
+          "name": "test-blank",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Test connection",
+              "selector": "[data-lp-test-form]"
+            },
+            "caption": "Test with blank URL: Enter a base URL first"
+          }
+        },
+        {
+          "after_step": 11,
+          "name": "discover-blank",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Discover models",
+              "selector": "[data-lp-discover-form]"
+            },
+            "caption": "Discover with blank URL toast"
+          }
+        },
+        {
+          "after_step": 15,
+          "name": "not-reachable",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Test connection",
+              "selector": "[data-lp-test-form]"
+            },
+            "caption": "Unreachable endpoint: Not reachable with a host/port hint"
+          }
+        }
+      ]
+    },
+    {
+      "id": "SETTINGS-MCPQTOKEN",
+      "rows": [
+        "APPB-204",
+        "APPB-207"
+      ],
+      "title": "Quick connect token field for a token server",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Quick connect"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Quick connect"
+          },
+          "optional": true
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Developer tools",
+            "selector": "[data-mcpq-cat=\"developer\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Connect",
+            "nth": 0,
+            "selector": "[data-mcpq-connect=\"github\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.0
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Connect",
+            "nth": 0,
+            "selector": "[data-mcpq-connect=\"github\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.0
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "textbox",
+          "name": "GitHub token"
+        },
+        "caption": "Connect with empty token: Paste the token first"
+      },
+      "stills": [
+        {
+          "after_step": 11,
+          "name": "token-field",
+          "annotate": {
+            "target": {
+              "role": "textbox",
+              "name": "GitHub token"
+            },
+            "caption": "Token servers ask for the token inline"
+          }
+        }
+      ]
+    },
+    {
+      "id": "SETTINGS-PROVKEYCLEAR",
+      "title": "Provider key saved, Clear button shown",
+      "rows": [
+        "APPD-462"
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Providers"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "OpenAI · ChatGPT",
+            "selector": "details[data-prov-acc=\"openai\"] > summary"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "(by selector) OpenAI key field",
+            "exact": true,
+            "selector": ".prov-key[data-env=\"OPENAI_API_KEY\"]"
+          },
+          "text": "sk-parity-fake-0000"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "(by selector) OpenAI key Save",
+            "exact": true,
+            "selector": "[data-savekey=\"OPENAI_API_KEY\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "(by selector) OpenAI key Clear",
+            "exact": true,
+            "selector": "[data-clearkey=\"OPENAI_API_KEY\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": 10,
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "(by selector) OpenAI key Clear",
+          "exact": true,
+          "selector": "[data-clearkey=\"OPENAI_API_KEY\"]"
+        },
+        "caption": "Saved provider key row shows Clear (data-clearkey)"
+      }
+    },
+    {
+      "id": "SETTINGS-PROVGUIDE",
+      "title": "Provider plan guide opened from provider card",
+      "rows": [
+        "APPD-463"
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Providers"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "OpenAI · ChatGPT",
+            "selector": "details[data-prov-acc=\"openai\"] > summary"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "(by selector) OpenAI plan guide",
+            "exact": true,
+            "selector": "[data-guide=\"openai\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "box": [
+          668,
+          46,
+          768,
+          818
+        ],
+        "caption": "Provider setup guide opens in the Preview panel (data-guide)"
+      }
+    },
+    {
+      "id": "SETTINGS-RISKGATE",
+      "title": "Risk-gated sign-in warning box",
+      "rows": [
+        "APPD-623"
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Providers"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Google · Antigravity (AI Pro / Ultra)",
+            "selector": "details[data-prov-acc=\"antigravity-cli\"] > summary"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "(by selector) Antigravity sign-in",
+            "exact": true,
+            "selector": "[data-prov-acc=\"antigravity-cli\"] [data-oauth]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Cancel"
+        },
+        "caption": "Risk gate: accept checkbox enables Continue, Cancel removes the box"
+      }
+    },
+    {
+      "id": "SETTINGS-NET-SEGMENT",
+      "rows": [
+        "SETTINGS-395",
+        "SETTINGS-396",
+        "SETTINGS-397"
+      ],
+      "title": "Status-bar network segment: boot stand-by text, latency, tooltip",
+      "setup": [],
+      "steps": [
+        {
+          "do": "settle",
+          "seconds": 0.3
+        },
+        {
+          "do": "settle",
+          "seconds": 9
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "button",
+            "name": "Network:",
+            "selector": "#netSeg"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": "end",
+      "stills": [
+        {
+          "after_step": 0,
+          "name": "boot",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Network:",
+              "selector": "#netSeg"
+            },
+            "caption": "Right after launch: boot stand-by text until the link counts as stable"
+          }
+        },
+        {
+          "after_step": 1,
+          "name": "settled",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Network:",
+              "selector": "#netSeg"
+            },
+            "caption": "Segment right of the context ring: dot plus round-trip latency"
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "tooltip",
+          "name": "Network",
+          "selector": "#tip"
+        },
+        "caption": "Tooltip: Network title, round trip to the probed host, Click for latency details"
+      }
+    },
+    {
+      "id": "SETTINGS-NET-POPOVER",
+      "rows": [
+        "SETTINGS-395",
+        "SETTINGS-398",
+        "SETTINGS-399",
+        "SETTINGS-400",
+        "SETTINGS-403"
+      ],
+      "title": "Network popover: measurements, Getting ready checklist, Check now, keyboard reopen",
+      "setup": [],
+      "steps": [
+        {
+          "do": "settle",
+          "seconds": 9
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Network:",
+            "selector": "#netSeg"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Check now",
+            "exact": true,
+            "selector": "[data-net-check]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        }
+      ],
+      "still_at": 4,
+      "stills": [
+        {
+          "after_step": 2,
+          "name": "opened",
+          "annotate": {
+            "target": {
+              "role": "dialog",
+              "name": "(by selector) network popover",
+              "exact": true,
+              "selector": ".popover:has(.net-pop)"
+            },
+            "caption": "Click opens it: tone title, detail, sparkline, provider host and round trips"
+          }
+        },
+        {
+          "after_step": 8,
+          "name": "keyboard",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Network:",
+              "selector": "#netSeg"
+            },
+            "caption": "Escape closes it; Enter on the focused segment opens it again"
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "dialog",
+          "name": "(by selector) network popover",
+          "exact": true,
+          "selector": ".popover:has(.net-pop)"
+        },
+        "caption": "After Check now: Getting ready checklist (engine, network, models, settings)"
+      }
+    },
+    {
+      "id": "SETTINGS-PICKER-NOPROVIDER",
+      "rows": [
+        "SETTINGS-562",
+        "SETTINGS-411"
+      ],
+      "title": "No provider connected: picker opens with Login expanded, warm poll settled",
+      "setup": [],
+      "steps": [
+        {
+          "do": "settle",
+          "seconds": 9
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Model · mode · thinking",
+            "exact": true,
+            "selector": "#modelBadge"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "stills": [
+        {
+          "after_step": 0,
+          "name": "statusbar",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Network:",
+              "selector": "#netSeg"
+            },
+            "caption": "No provider: the status bar does not keep saying Loading models"
+          }
+        },
+        {
+          "after_step": 2,
+          "name": "empty-list",
+          "annotate": {
+            "target": {
+              "role": "group",
+              "name": "(by selector) picker model list",
+              "exact": true,
+              "selector": "#cfgModelList"
+            },
+            "caption": "No spinner left: No models yet. Connect a provider, then Refresh."
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "group",
+          "name": "(by selector) picker Login list",
+          "exact": true,
+          "selector": ".cfg-login"
+        },
+        "caption": "No chat provider configured: the picker's Login list is open by default"
+      }
+    },
+    {
+      "id": "SETTINGS-NORESP-HINT",
+      "rows": [
+        "SETTINGS-541"
+      ],
+      "title": "No-response card restart hint, mild variant (no cloud provider)",
+      "setup": [],
+      "steps": [
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "[usage-limit] Write the release notes and changelog"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 6
+        }
+      ],
+      "still_at": "end",
+      "stills": [
+        {
+          "after_step": 3,
+          "name": "hint",
+          "annotate": {
+            "target": {
+              "role": "group",
+              "name": "(by selector) restart hint",
+              "exact": true,
+              "selector": "[data-noresp-restart-hint]"
+            },
+            "caption": "No cloud provider: mild hint, Still not responding? Restart LUCID..."
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Refresh providers"
+        },
+        "caption": "No response card: Refresh providers (boxed) re-reads providers; Pick another model"
+      }
+    },
+    {
+      "id": "SETTINGS-NORESP-HINT-STRONG",
+      "rows": [
+        "SETTINGS-541"
+      ],
+      "title": "No-response card restart hint, strong variant (cloud key saved, no models listed)",
+      "setup": [],
+      "steps": [
+        {
+          "do": "key",
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Search views, settings, sessions, agents and commands"
+          },
+          "text": "Connect a provider"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "xAI · Grok"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "XAI_API_KEY",
+            "exact": true,
+            "selector": "input[data-env=\"XAI_API_KEY\"]"
+          },
+          "text": "xai-qa-dummy-key-0000"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "(by selector) Save XAI_API_KEY",
+            "exact": true,
+            "selector": "[data-savekey=\"XAI_API_KEY\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "[usage-limit] Write the release notes and changelog"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 6
+        }
+      ],
+      "still_at": "end",
+      "stills": [
+        {
+          "after_step": 10,
+          "name": "key-saved",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "xAI · Grok"
+            },
+            "caption": "QA only: a dummy xAI key makes one cloud provider count as connected"
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "group",
+          "name": "(by selector) restart hint",
+          "exact": true,
+          "selector": "[data-noresp-restart-hint]"
+        },
+        "caption": "Cloud provider but no models listed: strong hint, Refresh providers or restart"
+      }
+    },
+    {
+      "id": "SETTINGS-GOAL-ESTIMATE",
+      "rows": [
+        "SETTINGS-517"
+      ],
+      "title": "/goal cost estimate and its tooltip",
+      "setup": [],
+      "steps": [
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "/goal"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "generic",
+            "name": "(by selector) goal estimate",
+            "exact": true,
+            "selector": "#goalEstimate"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": "end",
+      "stills": [
+        {
+          "after_step": 3,
+          "name": "estimate",
+          "annotate": {
+            "target": {
+              "role": "generic",
+              "name": "(by selector) goal estimate",
+              "exact": true,
+              "selector": "#goalEstimate"
+            },
+            "caption": "Lower-left estimate: ~$ cost, ~tokens and loop count"
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "tooltip",
+          "name": "Estimated run cost",
+          "selector": "#tip"
+        },
+        "caption": "Estimated run cost tip: list or metered prices after ~35% prompt-cache savings"
+      }
+    },
+    {
+      "id": "SETTINGS-VIZ-GPU",
+      "rows": [
+        "SETTINGS-513",
+        "SETTINGS-514"
+      ],
+      "title": "Visualize quality chip names the detected GPU in Auto mode",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Visualize agents and token flow"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "dialog",
+            "name": "Visualize: agents, subagents and token flow"
+          },
+          "timeout_s": 15
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "View options: layout and quality"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "button",
+            "name": "Quality",
+            "selector": "[data-viz-quality]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": "end",
+      "stills": [
+        {
+          "after_step": 4,
+          "name": "chip",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Quality",
+              "selector": "[data-viz-quality]"
+            },
+            "caption": "Auto names the GPU it probed and the tier it picked (software here)"
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "tooltip",
+          "name": "Quality",
+          "selector": "#tip"
+        },
+        "caption": "Quality tip ends with GPU: name and class; a software renderer lowers Auto"
+      }
+    },
+    {
+      "id": "SETTINGS-ORBIT-LITE",
+      "rows": [
+        "SETTINGS-515"
+      ],
+      "title": "Fleet Orbit picks Lite on a software renderer",
+      "setup": [],
+      "steps": [
+        {
+          "do": "key",
+          "keys": "Control+Alt+ArrowDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "button",
+            "name": "Lite",
+            "exact": true,
+            "selector": "[data-orbit-mode]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": "end",
+      "stills": [
+        {
+          "after_step": 1,
+          "name": "lite",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Lite",
+              "exact": true,
+              "selector": "[data-orbit-mode]"
+            },
+            "caption": "Headless Chromium has no GPU: Orbit opens in Lite on its own"
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "tooltip",
+          "name": "Motion vs Lite",
+          "selector": "#tip"
+        },
+        "caption": "Motion vs Lite tip: auto-picked for a software renderer, a click overrules it"
+      }
+    },
+    {
+      "id": "SETTINGS-PICKER-HOVERCARD",
+      "rows": [
+        "SETTINGS-536"
+      ],
+      "prerequisite": "Run in its own --only run (own --port and --out, fresh Chromium profile) with QA_AGENT_MODEL=xai/grok-5-mini in the environment of cli.mjs capture, so the fake agent reports one model the picker can list. Keep the entry order: HOVERCARD, FAVS, SEARCH.",
+      "title": "Hover card for an uncatalogued model infers its ratings",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Model · mode · thinking",
+            "exact": true,
+            "selector": "#modelBadge"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "generic",
+            "name": "(by selector) model row",
+            "exact": true,
+            "selector": "#cfgModelList [data-model]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "generic",
+          "name": "(by selector) model hover card",
+          "exact": true,
+          "selector": ".modeltip"
+        },
+        "caption": "Uncatalogued grok-5-mini: stars and token expense inferred from its tier"
+      }
+    },
+    {
+      "id": "SETTINGS-PICKER-FAVS",
+      "rows": [
+        "SETTINGS-524",
+        "SETTINGS-525",
+        "SETTINGS-526"
+      ],
+      "prerequisite": "Run in its own --only run (own --port and --out, fresh Chromium profile) with QA_AGENT_MODEL=xai/grok-5-mini in the environment of cli.mjs capture, so the fake agent reports one model the picker can list. Keep the entry order: HOVERCARD, FAVS, SEARCH.",
+      "title": "Star a model: Favorites section, star tooltip, persistence across reopen",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Model · mode · thinking",
+            "exact": true,
+            "selector": "#modelBadge"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "button",
+            "name": "Star",
+            "exact": true,
+            "selector": "#cfgModelList [data-fav]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Star",
+            "exact": true,
+            "selector": "#cfgModelList [data-fav]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Model · mode · thinking",
+            "exact": true,
+            "selector": "#modelBadge"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Unstar",
+            "exact": true,
+            "selector": "#cfgModelList [data-fav].on"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        }
+      ],
+      "still_at": 9,
+      "stills": [
+        {
+          "after_step": 3,
+          "name": "star-tip",
+          "annotate": {
+            "target": {
+              "role": "tooltip",
+              "name": "Star",
+              "selector": "#tip"
+            },
+            "caption": "Row star tip: Star, pin to a Favorites section at the top of the picker"
+          }
+        },
+        {
+          "after_step": 5,
+          "name": "starred",
+          "annotate": {
+            "target": {
+              "role": "group",
+              "name": "(by selector) Favorites section",
+              "exact": true,
+              "selector": ".cfg-fam-favs"
+            },
+            "caption": "Starred: Favorites section (count 1) above the families; row stays in xAI Grok"
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "group",
+          "name": "(by selector) Favorites section",
+          "exact": true,
+          "selector": ".cfg-fam-favs"
+        },
+        "caption": "Picker closed and reopened: the star and the Favorites section persist"
+      }
+    },
+    {
+      "id": "SETTINGS-PICKER-SEARCH",
+      "rows": [
+        "SETTINGS-519",
+        "SETTINGS-520"
+      ],
+      "prerequisite": "Run in its own --only run (own --port and --out, fresh Chromium profile) with QA_AGENT_MODEL=xai/grok-5-mini in the environment of cli.mjs capture, so the fake agent reports one model the picker can list. Keep the entry order: HOVERCARD, FAVS, SEARCH.",
+      "title": "Picker search placeholder, filter, empty state; family header collapse",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Model · mode · thinking",
+            "exact": true,
+            "selector": "#modelBadge"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "xAI Grok"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Search models"
+          },
+          "text": "grok"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "key",
+          "keys": "Control+a"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Search models"
+          },
+          "text": "zzz"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "key",
+          "keys": "Control+a"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.4
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "xAI Grok"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.4
+        }
+      ],
+      "still_at": 9,
+      "stills": [
+        {
+          "after_step": 1,
+          "name": "placeholder",
+          "annotate": {
+            "target": {
+              "role": "textbox",
+              "name": "Search models"
+            },
+            "caption": "Search box names the model count: Search 1 models..."
+          }
+        },
+        {
+          "after_step": 3,
+          "name": "collapsed",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "xAI Grok"
+            },
+            "caption": "Family header click collapses xAI Grok (kept in localStorage)"
+          }
+        },
+        {
+          "after_step": 5,
+          "name": "filtered",
+          "annotate": {
+            "target": {
+              "role": "group",
+              "name": "(by selector) picker model list",
+              "exact": true,
+              "selector": "#cfgModelList"
+            },
+            "caption": "Typing filters by id and name; searching force-expands the collapsed family"
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "group",
+          "name": "(by selector) picker model list",
+          "exact": true,
+          "selector": "#cfgModelList"
+        },
+        "caption": "No match: No models match \"zzz\""
+      }
+    },
+    {
+      "id": "SETTINGS-NET-OFFLINE",
+      "rows": [
+        "SETTINGS-395",
+        "SETTINGS-398"
+      ],
+      "prerequisite": "Run in its own --only run (own --port and --out) with QA_AGENT_MODEL=asksage/gpt-5.6-luna in the environment of cli.mjs capture: an AskSage model makes the network probe use the AskSage base URL, which the steps point at a closed local port (127.0.0.1:9) to stage an outage. Needs internet for the recovery part.",
+      "title": "Probe host unreachable: segment Offline, popover with failed bars",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "AskSage gov gateway"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "AskSage base URL"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "Control+a"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "AskSage base URL"
+          },
+          "text": "http://127.0.0.1:9/server"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Save URL",
+            "exact": true
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Dismiss notification"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Close settings",
+            "exact": true
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Network:",
+            "selector": "#netSeg"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Check now",
+            "exact": true,
+            "selector": "[data-net-check]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Check now",
+            "exact": true,
+            "selector": "[data-net-check]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        }
+      ],
+      "still_at": "end",
+      "stills": [
+        {
+          "after_step": 11,
+          "name": "staged",
+          "annotate": {
+            "target": {
+              "role": "textbox",
+              "name": "AskSage base URL"
+            },
+            "caption": "QA staging: AskSage base URL set to a closed local port (probe target)"
+          }
+        },
+        {
+          "after_step": 20,
+          "name": "segment",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Network:",
+              "selector": "#netSeg"
+            },
+            "caption": "Status-bar segment reads Offline with a red dot"
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "dialog",
+          "name": "(by selector) network popover",
+          "exact": true,
+          "selector": ".popover:has(.net-pop)"
+        },
+        "caption": "Network: offline; failed checks drawn as red bars, 100% of the last probes"
+      }
+    },
+    {
+      "id": "SETTINGS-NET-HOLD",
+      "rows": [
+        "SETTINGS-405",
+        "SETTINGS-406",
+        "SETTINGS-407"
+      ],
+      "prerequisite": "Run in its own --only run (own --port and --out) with QA_AGENT_MODEL=asksage/gpt-5.6-luna in the environment of cli.mjs capture: an AskSage model makes the network probe use the AskSage base URL, which the steps point at a closed local port (127.0.0.1:9) to stage an outage. Needs internet for the recovery part.",
+      "title": "Offline send hold: stand-by card, Stop waiting, auto-send once stable",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "AskSage gov gateway"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "AskSage base URL"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "Control+a"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "AskSage base URL"
+          },
+          "text": "http://127.0.0.1:9/server"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Save URL",
+            "exact": true
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Dismiss notification"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Close settings",
+            "exact": true
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Network:",
+            "selector": "#netSeg"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Check now",
+            "exact": true,
+            "selector": "[data-net-check]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Check now",
+            "exact": true,
+            "selector": "[data-net-check]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "Write the release notes and changelog"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Stop waiting"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "Draft the release notes"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "AskSage gov gateway"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "AskSage base URL"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "Control+a"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Save URL",
+            "exact": true
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Dismiss notification"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Close settings",
+            "exact": true
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 12
+        },
+        {
+          "do": "settle",
+          "seconds": 8
+        }
+      ],
+      "still_at": "end",
+      "stills": [
+        {
+          "after_step": 26,
+          "name": "held",
+          "annotate": {
+            "target": {
+              "role": "group",
+              "name": "(by selector) stand-by card",
+              "exact": true,
+              "selector": ".netwait-card"
+            },
+            "caption": "Offline Send: prompt held in a stand-by card, live status and wait time"
+          }
+        },
+        {
+          "after_step": 28,
+          "name": "stopped",
+          "annotate": {
+            "target": {
+              "role": "group",
+              "name": "(by selector) stand-by card",
+              "exact": true,
+              "selector": ".netwait-card"
+            },
+            "caption": "Stop waiting: nothing more is sent; the message stays above"
+          }
+        },
+        {
+          "after_step": 32,
+          "name": "second-held",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Send now"
+            },
+            "caption": "A second held prompt with Send now and Stop waiting"
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "group",
+          "name": "(by selector) chat thread",
+          "exact": true,
+          "selector": "#thread"
+        },
+        "caption": "Link stable again: the held prompt went out on its own and the reply streams"
+      }
+    },
+    {
+      "id": "SETTINGS-NET-HELD-TOASTS",
+      "rows": [
+        "SETTINGS-401"
+      ],
+      "prerequisite": "Run in its own --only run (own --port and --out) with QA_AGENT_MODEL=asksage/gpt-5.6-luna in the environment of cli.mjs capture: an AskSage model makes the network probe use the AskSage base URL, which the steps point at a closed local port (127.0.0.1:9) to stage an outage. Needs internet for the recovery part.",
+      "title": "Warnings raised during an outage are held: badge, held list, Clear held notices",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "AskSage gov gateway"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "AskSage base URL"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "Control+a"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "AskSage base URL"
+          },
+          "text": "http://127.0.0.1:9/server"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Save URL",
+            "exact": true
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Dismiss notification"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Close settings",
+            "exact": true
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Network:",
+            "selector": "#netSeg"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Check now",
+            "exact": true,
+            "selector": "[data-net-check]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Check now",
+            "exact": true,
+            "selector": "[data-net-check]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Local Providers"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Add a local provider"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "(by selector) Test connection in the add form",
+            "exact": true,
+            "selector": "[data-lp-test-form]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Dismiss notification"
+          },
+          "optional": true
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Close settings",
+            "exact": true
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Network:",
+            "selector": "#netSeg"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Clear held notices",
+            "exact": true
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        }
+      ],
+      "still_at": "end",
+      "stills": [
+        {
+          "after_step": 35,
+          "name": "badge",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Network:",
+              "selector": "#netSeg"
+            },
+            "caption": "A warning raised while offline is held: count badge on the segment"
+          }
+        },
+        {
+          "after_step": 37,
+          "name": "held-list",
+          "annotate": {
+            "target": {
+              "role": "dialog",
+              "name": "(by selector) network popover",
+              "exact": true,
+              "selector": ".popover:has(.net-pop)"
+            },
+            "caption": "Held while the connection was down (1), with Clear held notices"
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "dialog",
+          "name": "(by selector) network popover",
+          "exact": true,
+          "selector": ".popover:has(.net-pop)"
+        },
+        "caption": "Clear held notices empties the list and the badge"
+      }
+    },
+    {
+      "id": "SETTINGS-VAULTLIST",
+      "rows": [
+        "SETTINGS-566",
+        "SETTINGS-568",
+        "SETTINGS-574",
+        "SETTINGS-585",
+        "SETTINGS-586",
+        "SETTINGS-587"
+      ],
+      "title": "Credential vault with seeded provider keys: list, status, last 4, remove confirm and result",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Providers"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "DisclosureTriangle",
+            "name": "OpenAI · ChatGPT",
+            "selector": "#setBody details[data-prov-acc=\"openai\"] > summary"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "OPENAI_API_KEY",
+            "nth": 1,
+            "selector": "#setBody .prov-key[data-env=\"OPENAI_API_KEY\"]"
+          },
+          "text": "sk-parity-fake-0000000000002222"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "(by selector) Save OPENAI_API_KEY",
+            "selector": "#setBody [data-savekey=\"OPENAI_API_KEY\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2.0
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "DisclosureTriangle",
+            "name": "Google · Gemini",
+            "selector": "#setBody details[data-prov-acc=\"google\"] > summary"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "GEMINI_API_KEY",
+            "nth": 1,
+            "selector": "#setBody .prov-key[data-env=\"GEMINI_API_KEY\"]"
+          },
+          "text": "gm-short"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "(by selector) Save GEMINI_API_KEY",
+            "selector": "#setBody [data-savekey=\"GEMINI_API_KEY\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2.0
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Credential vault"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "generic",
+            "name": "(by selector) last-4 badge of OPENAI_API_KEY",
+            "selector": "#setBody [data-vault-ref=\"key:OPENAI_API_KEY\"] .abadge[data-tip^=\"Last 4\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.0
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "button",
+            "name": "(by selector) Remove OPENAI_API_KEY",
+            "selector": "#setBody [data-vault-remove=\"key:OPENAI_API_KEY\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.0
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "(by selector) Remove OPENAI_API_KEY",
+            "selector": "#setBody [data-vault-remove=\"key:OPENAI_API_KEY\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.0
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "(by selector) Remove in the confirm toast",
+            "selector": "#toasts .toast.warn .acts button.danger"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2.0
+        }
+      ],
+      "still_at": 19,
+      "annotate": {
+        "target": {
+          "role": "generic",
+          "name": "(by selector) vault list",
+          "selector": "#setBody [data-sec=\"vault\"] .vault-list"
+        },
+        "caption": "Vault list loads on open: label, kind, last 4, source, ref, where used, dates"
+      },
+      "stills": [
+        {
+          "after_step": 19,
+          "name": "status-note",
+          "annotate": {
+            "target": {
+              "role": "generic",
+              "name": "(by selector) vault status note",
+              "selector": "#setBody [data-sec=\"vault\"] .set-coll-body > .set-note:first-child"
+            },
+            "caption": "OK status: AES-256-GCM under the OS key store, crypto module, names only"
+          }
+        },
+        {
+          "after_step": 19,
+          "name": "short-value",
+          "annotate": {
+            "target": {
+              "role": "generic",
+              "name": "(by selector) GEMINI_API_KEY row",
+              "selector": "#setBody [data-vault-ref=\"key:GEMINI_API_KEY\"]"
+            },
+            "caption": "An 8-character value gets no last-4 badge"
+          }
+        },
+        {
+          "after_step": 21,
+          "name": "last4-tip",
+          "annotate": {
+            "target": {
+              "role": "tooltip",
+              "name": "(by selector) tooltip",
+              "selector": "#tip.show"
+            },
+            "caption": "Last-4 badge tooltip: only the last four characters are ever shown"
+          }
+        },
+        {
+          "after_step": 23,
+          "name": "remove-tip",
+          "annotate": {
+            "target": {
+              "role": "tooltip",
+              "name": "(by selector) tooltip",
+              "selector": "#tip.show"
+            },
+            "caption": "Remove tooltip: anything using it stops working until entered again"
+          }
+        },
+        {
+          "after_step": 25,
+          "name": "remove-confirm",
+          "annotate": {
+            "target": {
+              "role": "alert",
+              "name": "(by selector) remove confirm toast",
+              "selector": "#toasts .toast.warn"
+            },
+            "caption": "Confirm toast names the ref, Cancel and a red Remove, no timeout"
+          }
+        },
+        {
+          "after_step": 27,
+          "name": "removed",
+          "annotate": {
+            "target": {
+              "role": "status",
+              "name": "(by selector) removed toast",
+              "selector": "#toasts .toast.ok"
+            },
+            "caption": "Secret removed toast with the ref; the list repaints without the row"
+          }
+        }
+      ]
+    },
+    {
+      "id": "SETTINGS-VAULTROTATE",
+      "rows": [
+        "SETTINGS-579",
+        "SETTINGS-580",
+        "SETTINGS-581",
+        "SETTINGS-582",
+        "SETTINGS-584"
+      ],
+      "title": "Credential vault Rotate: tooltip, popover, empty refusal, Enter rotates in place",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Providers"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "DisclosureTriangle",
+            "name": "OpenAI · ChatGPT",
+            "selector": "#setBody details[data-prov-acc=\"openai\"] > summary"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "OPENAI_API_KEY",
+            "nth": 1,
+            "selector": "#setBody .prov-key[data-env=\"OPENAI_API_KEY\"]"
+          },
+          "text": "sk-parity-fake-0000000000002222"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "(by selector) Save OPENAI_API_KEY",
+            "selector": "#setBody [data-savekey=\"OPENAI_API_KEY\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2.0
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Credential vault"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "button",
+            "name": "(by selector) Rotate OPENAI_API_KEY",
+            "selector": "#setBody [data-vault-rotate=\"key:OPENAI_API_KEY\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.0
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "(by selector) Rotate OPENAI_API_KEY",
+            "selector": "#setBody [data-vault-rotate=\"key:OPENAI_API_KEY\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.0
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "(by selector) Rotate in the popover",
+            "selector": ".popover [data-q=\"rotate\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.0
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "(by selector) new value in the popover",
+            "selector": ".popover input[data-q=\"secret\"]"
+          },
+          "text": "sk-parity-fake-rotated-00009999"
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 2.0
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "status",
+          "name": "(by selector) rotated toast",
+          "selector": "#toasts .toast.ok"
+        },
+        "caption": "Enter rotates: Secret rotated, new last 4, same reference, list refreshed"
+      },
+      "stills": [
+        {
+          "after_step": 16,
+          "name": "rotate-tip",
+          "annotate": {
+            "target": {
+              "role": "tooltip",
+              "name": "(by selector) tooltip",
+              "selector": "#tip.show"
+            },
+            "caption": "Rotate tooltip: replaced in place, the reference stays the same"
+          }
+        },
+        {
+          "after_step": 18,
+          "name": "popover",
+          "annotate": {
+            "target": {
+              "role": "dialog",
+              "name": "(by selector) rotate popover",
+              "selector": ".popover"
+            },
+            "caption": "Rotate secret popover: ref, masked new value, Rotate, fail-closed note"
+          }
+        },
+        {
+          "after_step": 20,
+          "name": "empty-value",
+          "annotate": {
+            "target": {
+              "role": "status",
+              "name": "(by selector) newest toast",
+              "selector": "#toasts .toast"
+            },
+            "caption": "Rotate with an empty field: Paste a value toast, popover stays open"
+          }
+        }
+      ]
+    },
+    {
+      "id": "SETTINGS-VAULTDESKTOP",
+      "rows": [
+        "SETTINGS-119"
+      ],
+      "title": "Vault-needing field in a window without the desktop vault bridge says Vault is desktop-only",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Workspace"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Git access token",
+            "selector": "#wsGitPat"
+          },
+          "text": "ghp_parityFakeToken0000000000000000001"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "(by selector) Save git token",
+            "selector": "#wsGitPatSave"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.0
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "alert",
+          "name": "(by selector) danger toast",
+          "selector": "#toasts .toast.danger"
+        },
+        "caption": "No desktop vault bridge here: Vault is desktop-only, nothing stored"
+      }
+    },
+    {
+      "id": "SETTINGS-VAULTREFUSE",
+      "rows": [
+        "SETTINGS-118"
+      ],
+      "title": "Whitelist credential refused fail-closed when OS encryption is unavailable",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Network Whitelist"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Pattern",
+            "selector": "#wlPattern"
+          },
+          "text": "api.example.com"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "DisclosureTriangle",
+            "name": "Requires an auth token? (optional)",
+            "selector": "#setBody details.wl-auth > summary"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Auth label",
+            "selector": "#wlAuthLabel"
+          },
+          "text": "prod-gateway"
+        },
+        {
+          "do": "key",
+          "keys": "Shift+Tab"
+        },
+        {
+          "do": "key",
+          "keys": "a"
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Token, password or API key",
+            "selector": "#wlAuthSecret"
+          },
+          "text": "parity-fake-secret-1234"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "(by selector) Add to whitelist",
+            "selector": "#wlAdd"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.0
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "status",
+          "name": "(by selector) newest toast",
+          "selector": "#toasts .toast"
+        },
+        "caption": "os-encryption-unavailable: Couldn't store secret, fail-closed, entry not added"
+      }
+    },
+    {
+      "id": "SETTINGS-LPSECRETGUARD",
+      "rows": [
+        "SETTINGS-485"
+      ],
+      "title": "Local provider form refuses a pasted secret",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Local Providers"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Add a local provider",
+            "selector": "[data-lp-addtoggle]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.0
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Name (e.g. Hybrid/Private Cloud LLM)",
+            "selector": "#lpName"
+          },
+          "text": "sk-parity0123456789abcdefghijklmnop"
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Base URL (e.g. http://localhost:11434/v1)",
+            "selector": "#lpBaseUrl"
+          },
+          "text": "http://127.0.0.1:9/v1"
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Model ids, comma-separated (e.g. llama3.1:8b, gemma3:12b)",
+            "selector": "#lpModels"
+          },
+          "text": "parity-model"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Add provider",
+            "selector": "[data-lp-add]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.0
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "textbox",
+          "name": "Name (e.g. Hybrid/Private Cloud LLM)",
+          "selector": "#lpName"
+        },
+        "caption": "A key pasted into the Name field is refused and points to the vault"
+      }
+    }
+  ]
+}

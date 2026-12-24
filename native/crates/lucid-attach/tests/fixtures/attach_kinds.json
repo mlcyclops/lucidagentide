@@ -1,0 +1,1385 @@
+{
+  "ext_table": [
+    [
+      "pdf",
+      "pdf",
+      "PDF document",
+      "pdf"
+    ],
+    [
+      "docx",
+      "word",
+      "Word document",
+      "docx"
+    ],
+    [
+      "xlsx",
+      "sheet",
+      "Excel workbook",
+      "xlsx"
+    ],
+    [
+      "csv",
+      "sheet",
+      "CSV spreadsheet",
+      "utf8"
+    ],
+    [
+      "tsv",
+      "sheet",
+      "TSV spreadsheet",
+      "utf8"
+    ],
+    [
+      "pptx",
+      "slides",
+      "PowerPoint presentation",
+      "pptx"
+    ],
+    [
+      "md",
+      "markdown",
+      "Markdown document",
+      "utf8"
+    ],
+    [
+      "markdown",
+      "markdown",
+      "Markdown document",
+      "utf8"
+    ],
+    [
+      "txt",
+      "text",
+      "Plain text",
+      "utf8"
+    ],
+    [
+      "log",
+      "text",
+      "Log file",
+      "utf8"
+    ],
+    [
+      "rtf",
+      "text",
+      "Rich text",
+      "utf8"
+    ],
+    [
+      "json",
+      "data",
+      "JSON data",
+      "utf8"
+    ],
+    [
+      "jsonl",
+      "data",
+      "JSON Lines data",
+      "utf8"
+    ],
+    [
+      "yaml",
+      "data",
+      "YAML data",
+      "utf8"
+    ],
+    [
+      "yml",
+      "data",
+      "YAML data",
+      "utf8"
+    ],
+    [
+      "toml",
+      "data",
+      "TOML data",
+      "utf8"
+    ],
+    [
+      "xml",
+      "data",
+      "XML data",
+      "utf8"
+    ],
+    [
+      "ini",
+      "data",
+      "INI settings",
+      "utf8"
+    ],
+    [
+      "sql",
+      "data",
+      "SQL script",
+      "utf8"
+    ],
+    [
+      "html",
+      "web",
+      "HTML page",
+      "utf8"
+    ],
+    [
+      "htm",
+      "web",
+      "HTML page",
+      "utf8"
+    ],
+    [
+      "css",
+      "web",
+      "CSS stylesheet",
+      "utf8"
+    ],
+    [
+      "svg",
+      "web",
+      "SVG drawing",
+      "utf8"
+    ],
+    [
+      "ts",
+      "code",
+      "TypeScript source",
+      "utf8"
+    ],
+    [
+      "tsx",
+      "code",
+      "TypeScript React source",
+      "utf8"
+    ],
+    [
+      "js",
+      "code",
+      "JavaScript source",
+      "utf8"
+    ],
+    [
+      "jsx",
+      "code",
+      "JavaScript React source",
+      "utf8"
+    ],
+    [
+      "mjs",
+      "code",
+      "JavaScript module",
+      "utf8"
+    ],
+    [
+      "py",
+      "code",
+      "Python source",
+      "utf8"
+    ],
+    [
+      "rs",
+      "code",
+      "Rust source",
+      "utf8"
+    ],
+    [
+      "go",
+      "code",
+      "Go source",
+      "utf8"
+    ],
+    [
+      "java",
+      "code",
+      "Java source",
+      "utf8"
+    ],
+    [
+      "kt",
+      "code",
+      "Kotlin source",
+      "utf8"
+    ],
+    [
+      "cs",
+      "code",
+      "C# source",
+      "utf8"
+    ],
+    [
+      "c",
+      "code",
+      "C source",
+      "utf8"
+    ],
+    [
+      "h",
+      "code",
+      "C header",
+      "utf8"
+    ],
+    [
+      "cpp",
+      "code",
+      "C++ source",
+      "utf8"
+    ],
+    [
+      "hpp",
+      "code",
+      "C++ header",
+      "utf8"
+    ],
+    [
+      "rb",
+      "code",
+      "Ruby source",
+      "utf8"
+    ],
+    [
+      "php",
+      "code",
+      "PHP source",
+      "utf8"
+    ],
+    [
+      "swift",
+      "code",
+      "Swift source",
+      "utf8"
+    ],
+    [
+      "sh",
+      "code",
+      "Shell script",
+      "utf8"
+    ],
+    [
+      "ps1",
+      "code",
+      "PowerShell script",
+      "utf8"
+    ],
+    [
+      "bat",
+      "code",
+      "Batch script",
+      "utf8"
+    ],
+    [
+      "png",
+      "image",
+      "PNG image",
+      "image"
+    ],
+    [
+      "jpg",
+      "image",
+      "JPEG image",
+      "image"
+    ],
+    [
+      "jpeg",
+      "image",
+      "JPEG image",
+      "image"
+    ],
+    [
+      "webp",
+      "image",
+      "WebP image",
+      "image"
+    ],
+    [
+      "gif",
+      "image",
+      "GIF image",
+      "image"
+    ]
+  ],
+  "refused_table": [
+    [
+      "doc",
+      "Save it as .docx and add it again: the old Word format cannot be read safely."
+    ],
+    [
+      "xls",
+      "Save it as .xlsx or .csv and add it again: the old Excel format cannot be read safely."
+    ],
+    [
+      "ppt",
+      "Save it as .pptx and add it again: the old PowerPoint format cannot be read safely."
+    ],
+    [
+      "exe",
+      "Programs cannot be attached."
+    ],
+    [
+      "dll",
+      "Programs cannot be attached."
+    ],
+    [
+      "msi",
+      "Installers cannot be attached."
+    ],
+    [
+      "zip",
+      "Archives cannot be attached: add the files inside it instead."
+    ],
+    [
+      "7z",
+      "Archives cannot be attached: add the files inside it instead."
+    ],
+    [
+      "rar",
+      "Archives cannot be attached: add the files inside it instead."
+    ]
+  ],
+  "limits": {
+    "files": 10,
+    "bytes": 26214400,
+    "promptCharsPerFile": 40000,
+    "promptCharsTotal": 120000,
+    "extractChars": 4000000,
+    "retentionDays": 7,
+    "folderFiles": 25
+  },
+  "names": [
+    {
+      "name": "a.pdf",
+      "ext": "pdf",
+      "info": {
+        "kind": "pdf",
+        "label": "PDF document",
+        "extract": "pdf"
+      },
+      "refusal": null
+    },
+    {
+      "name": "a.PDF",
+      "ext": "pdf",
+      "info": {
+        "kind": "pdf",
+        "label": "PDF document",
+        "extract": "pdf"
+      },
+      "refusal": null
+    },
+    {
+      "name": "report.docx",
+      "ext": "docx",
+      "info": {
+        "kind": "word",
+        "label": "Word document",
+        "extract": "docx"
+      },
+      "refusal": null
+    },
+    {
+      "name": "b.xlsx",
+      "ext": "xlsx",
+      "info": {
+        "kind": "sheet",
+        "label": "Excel workbook",
+        "extract": "xlsx"
+      },
+      "refusal": null
+    },
+    {
+      "name": "c.csv",
+      "ext": "csv",
+      "info": {
+        "kind": "sheet",
+        "label": "CSV spreadsheet",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "d.tsv",
+      "ext": "tsv",
+      "info": {
+        "kind": "sheet",
+        "label": "TSV spreadsheet",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "e.pptx",
+      "ext": "pptx",
+      "info": {
+        "kind": "slides",
+        "label": "PowerPoint presentation",
+        "extract": "pptx"
+      },
+      "refusal": null
+    },
+    {
+      "name": "f.md",
+      "ext": "md",
+      "info": {
+        "kind": "markdown",
+        "label": "Markdown document",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "g.markdown",
+      "ext": "markdown",
+      "info": {
+        "kind": "markdown",
+        "label": "Markdown document",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "h.txt",
+      "ext": "txt",
+      "info": {
+        "kind": "text",
+        "label": "Plain text",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "i.log",
+      "ext": "log",
+      "info": {
+        "kind": "text",
+        "label": "Log file",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "j.rtf",
+      "ext": "rtf",
+      "info": {
+        "kind": "text",
+        "label": "Rich text",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "k.json",
+      "ext": "json",
+      "info": {
+        "kind": "data",
+        "label": "JSON data",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "l.jsonl",
+      "ext": "jsonl",
+      "info": {
+        "kind": "data",
+        "label": "JSON Lines data",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "m.yaml",
+      "ext": "yaml",
+      "info": {
+        "kind": "data",
+        "label": "YAML data",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "n.yml",
+      "ext": "yml",
+      "info": {
+        "kind": "data",
+        "label": "YAML data",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "o.toml",
+      "ext": "toml",
+      "info": {
+        "kind": "data",
+        "label": "TOML data",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "p.xml",
+      "ext": "xml",
+      "info": {
+        "kind": "data",
+        "label": "XML data",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "q.ini",
+      "ext": "ini",
+      "info": {
+        "kind": "data",
+        "label": "INI settings",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "r.sql",
+      "ext": "sql",
+      "info": {
+        "kind": "data",
+        "label": "SQL script",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "s.html",
+      "ext": "html",
+      "info": {
+        "kind": "web",
+        "label": "HTML page",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "t.htm",
+      "ext": "htm",
+      "info": {
+        "kind": "web",
+        "label": "HTML page",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "u.css",
+      "ext": "css",
+      "info": {
+        "kind": "web",
+        "label": "CSS stylesheet",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "v.svg",
+      "ext": "svg",
+      "info": {
+        "kind": "web",
+        "label": "SVG drawing",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "w.ts",
+      "ext": "ts",
+      "info": {
+        "kind": "code",
+        "label": "TypeScript source",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "x.tsx",
+      "ext": "tsx",
+      "info": {
+        "kind": "code",
+        "label": "TypeScript React source",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "y.js",
+      "ext": "js",
+      "info": {
+        "kind": "code",
+        "label": "JavaScript source",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "z.jsx",
+      "ext": "jsx",
+      "info": {
+        "kind": "code",
+        "label": "JavaScript React source",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "a.mjs",
+      "ext": "mjs",
+      "info": {
+        "kind": "code",
+        "label": "JavaScript module",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "b.py",
+      "ext": "py",
+      "info": {
+        "kind": "code",
+        "label": "Python source",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "c.rs",
+      "ext": "rs",
+      "info": {
+        "kind": "code",
+        "label": "Rust source",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "d.go",
+      "ext": "go",
+      "info": {
+        "kind": "code",
+        "label": "Go source",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "e.java",
+      "ext": "java",
+      "info": {
+        "kind": "code",
+        "label": "Java source",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "f.kt",
+      "ext": "kt",
+      "info": {
+        "kind": "code",
+        "label": "Kotlin source",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "g.cs",
+      "ext": "cs",
+      "info": {
+        "kind": "code",
+        "label": "C# source",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "h.c",
+      "ext": "c",
+      "info": {
+        "kind": "code",
+        "label": "C source",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "i.h",
+      "ext": "h",
+      "info": {
+        "kind": "code",
+        "label": "C header",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "j.cpp",
+      "ext": "cpp",
+      "info": {
+        "kind": "code",
+        "label": "C++ source",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "k.hpp",
+      "ext": "hpp",
+      "info": {
+        "kind": "code",
+        "label": "C++ header",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "l.rb",
+      "ext": "rb",
+      "info": {
+        "kind": "code",
+        "label": "Ruby source",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "m.php",
+      "ext": "php",
+      "info": {
+        "kind": "code",
+        "label": "PHP source",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "n.swift",
+      "ext": "swift",
+      "info": {
+        "kind": "code",
+        "label": "Swift source",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "o.sh",
+      "ext": "sh",
+      "info": {
+        "kind": "code",
+        "label": "Shell script",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "p.ps1",
+      "ext": "ps1",
+      "info": {
+        "kind": "code",
+        "label": "PowerShell script",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "q.bat",
+      "ext": "bat",
+      "info": {
+        "kind": "code",
+        "label": "Batch script",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "r.png",
+      "ext": "png",
+      "info": {
+        "kind": "image",
+        "label": "PNG image",
+        "extract": "image"
+      },
+      "refusal": null
+    },
+    {
+      "name": "s.jpg",
+      "ext": "jpg",
+      "info": {
+        "kind": "image",
+        "label": "JPEG image",
+        "extract": "image"
+      },
+      "refusal": null
+    },
+    {
+      "name": "t.jpeg",
+      "ext": "jpeg",
+      "info": {
+        "kind": "image",
+        "label": "JPEG image",
+        "extract": "image"
+      },
+      "refusal": null
+    },
+    {
+      "name": "u.webp",
+      "ext": "webp",
+      "info": {
+        "kind": "image",
+        "label": "WebP image",
+        "extract": "image"
+      },
+      "refusal": null
+    },
+    {
+      "name": "v.gif",
+      "ext": "gif",
+      "info": {
+        "kind": "image",
+        "label": "GIF image",
+        "extract": "image"
+      },
+      "refusal": null
+    },
+    {
+      "name": "a.doc",
+      "ext": "doc",
+      "info": {
+        "kind": "other",
+        "label": ".doc file",
+        "extract": "utf8"
+      },
+      "refusal": "Save it as .docx and add it again: the old Word format cannot be read safely."
+    },
+    {
+      "name": "a.xls",
+      "ext": "xls",
+      "info": {
+        "kind": "other",
+        "label": ".xls file",
+        "extract": "utf8"
+      },
+      "refusal": "Save it as .xlsx or .csv and add it again: the old Excel format cannot be read safely."
+    },
+    {
+      "name": "a.ppt",
+      "ext": "ppt",
+      "info": {
+        "kind": "other",
+        "label": ".ppt file",
+        "extract": "utf8"
+      },
+      "refusal": "Save it as .pptx and add it again: the old PowerPoint format cannot be read safely."
+    },
+    {
+      "name": "a.exe",
+      "ext": "exe",
+      "info": {
+        "kind": "other",
+        "label": ".exe file",
+        "extract": "utf8"
+      },
+      "refusal": "Programs cannot be attached."
+    },
+    {
+      "name": "a.dll",
+      "ext": "dll",
+      "info": {
+        "kind": "other",
+        "label": ".dll file",
+        "extract": "utf8"
+      },
+      "refusal": "Programs cannot be attached."
+    },
+    {
+      "name": "a.msi",
+      "ext": "msi",
+      "info": {
+        "kind": "other",
+        "label": ".msi file",
+        "extract": "utf8"
+      },
+      "refusal": "Installers cannot be attached."
+    },
+    {
+      "name": "a.zip",
+      "ext": "zip",
+      "info": {
+        "kind": "other",
+        "label": ".zip file",
+        "extract": "utf8"
+      },
+      "refusal": "Archives cannot be attached: add the files inside it instead."
+    },
+    {
+      "name": "a.7z",
+      "ext": "7z",
+      "info": {
+        "kind": "other",
+        "label": ".7z file",
+        "extract": "utf8"
+      },
+      "refusal": "Archives cannot be attached: add the files inside it instead."
+    },
+    {
+      "name": "a.rar",
+      "ext": "rar",
+      "info": {
+        "kind": "other",
+        "label": ".rar file",
+        "extract": "utf8"
+      },
+      "refusal": "Archives cannot be attached: add the files inside it instead."
+    },
+    {
+      "name": "A.ZIP",
+      "ext": "zip",
+      "info": {
+        "kind": "other",
+        "label": ".zip file",
+        "extract": "utf8"
+      },
+      "refusal": "Archives cannot be attached: add the files inside it instead."
+    },
+    {
+      "name": "",
+      "ext": "",
+      "info": {
+        "kind": "other",
+        "label": "File",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "noext",
+      "ext": "",
+      "info": {
+        "kind": "other",
+        "label": "File",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": ".bashrc",
+      "ext": "",
+      "info": {
+        "kind": "other",
+        "label": "File",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": ".gitignore",
+      "ext": "",
+      "info": {
+        "kind": "other",
+        "label": "File",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "a.",
+      "ext": "",
+      "info": {
+        "kind": "other",
+        "label": "File",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "a..",
+      "ext": "",
+      "info": {
+        "kind": "other",
+        "label": "File",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "a.b.",
+      "ext": "",
+      "info": {
+        "kind": "other",
+        "label": "File",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": ".",
+      "ext": "",
+      "info": {
+        "kind": "other",
+        "label": "File",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "..",
+      "ext": "",
+      "info": {
+        "kind": "other",
+        "label": "File",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "...",
+      "ext": "",
+      "info": {
+        "kind": "other",
+        "label": "File",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "archive.tar.gz",
+      "ext": "gz",
+      "info": {
+        "kind": "other",
+        "label": ".gz file",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "x.gz",
+      "ext": "gz",
+      "info": {
+        "kind": "other",
+        "label": ".gz file",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "x.unknown",
+      "ext": "unknown",
+      "info": {
+        "kind": "other",
+        "label": ".unknown file",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "a.b.c.TXT",
+      "ext": "txt",
+      "info": {
+        "kind": "text",
+        "label": "Plain text",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "C:\\Users\\me\\Doc.PDF",
+      "ext": "pdf",
+      "info": {
+        "kind": "pdf",
+        "label": "PDF document",
+        "extract": "pdf"
+      },
+      "refusal": null
+    },
+    {
+      "name": "/home/u/notes.md",
+      "ext": "md",
+      "info": {
+        "kind": "markdown",
+        "label": "Markdown document",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "dir.d/file",
+      "ext": "",
+      "info": {
+        "kind": "other",
+        "label": "File",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "dir.d\\file",
+      "ext": "",
+      "info": {
+        "kind": "other",
+        "label": "File",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "dir.pdf/file",
+      "ext": "",
+      "info": {
+        "kind": "other",
+        "label": "File",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "dir.pdf\\",
+      "ext": "",
+      "info": {
+        "kind": "other",
+        "label": "File",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "a/b/.hidden",
+      "ext": "",
+      "info": {
+        "kind": "other",
+        "label": "File",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "weird name.docx",
+      "ext": "docx",
+      "info": {
+        "kind": "word",
+        "label": "Word document",
+        "extract": "docx"
+      },
+      "refusal": null
+    },
+    {
+      "name": "x.__proto__",
+      "ext": "__proto__",
+      "info": {
+        "kind": "other",
+        "label": ".__proto__ file",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "x.constructor",
+      "ext": "constructor",
+      "info": {
+        "kind": "other",
+        "label": ".constructor file",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "x.toString",
+      "ext": "tostring",
+      "info": {
+        "kind": "other",
+        "label": ".tostring file",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "x.hasOwnProperty",
+      "ext": "hasownproperty",
+      "info": {
+        "kind": "other",
+        "label": ".hasownproperty file",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "x.ÜX",
+      "ext": "üx",
+      "info": {
+        "kind": "other",
+        "label": ".üx file",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "x.İ",
+      "ext": "i̇",
+      "info": {
+        "kind": "other",
+        "label": ".i̇ file",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "file.TSX",
+      "ext": "tsx",
+      "info": {
+        "kind": "code",
+        "label": "TypeScript React source",
+        "extract": "utf8"
+      },
+      "refusal": null
+    },
+    {
+      "name": "a b.c d",
+      "ext": "c d",
+      "info": {
+        "kind": "other",
+        "label": ".c d file",
+        "extract": "utf8"
+      },
+      "refusal": null
+    }
+  ],
+  "bytes": [
+    {
+      "n": 0,
+      "out": "0 B"
+    },
+    {
+      "n": 1,
+      "out": "1 B"
+    },
+    {
+      "n": 2,
+      "out": "2 B"
+    },
+    {
+      "n": 811,
+      "out": "811 B"
+    },
+    {
+      "n": 812,
+      "out": "812 B"
+    },
+    {
+      "n": 1023,
+      "out": "1023 B"
+    },
+    {
+      "n": 1024,
+      "out": "1.0 KB"
+    },
+    {
+      "n": 1025,
+      "out": "1.0 KB"
+    },
+    {
+      "n": 1280,
+      "out": "1.3 KB"
+    },
+    {
+      "n": 1536,
+      "out": "1.5 KB"
+    },
+    {
+      "n": 1792,
+      "out": "1.8 KB"
+    },
+    {
+      "n": 2048,
+      "out": "2.0 KB"
+    },
+    {
+      "n": 5120,
+      "out": "5.0 KB"
+    },
+    {
+      "n": 10239,
+      "out": "10.0 KB"
+    },
+    {
+      "n": 10240,
+      "out": "10 KB"
+    },
+    {
+      "n": 10752,
+      "out": "11 KB"
+    },
+    {
+      "n": 11264,
+      "out": "11 KB"
+    },
+    {
+      "n": 14540,
+      "out": "14 KB"
+    },
+    {
+      "n": 1048575,
+      "out": "1024 KB"
+    },
+    {
+      "n": 1048576,
+      "out": "1.0 MB"
+    },
+    {
+      "n": 1310720,
+      "out": "1.3 MB"
+    },
+    {
+      "n": 1572864,
+      "out": "1.5 MB"
+    },
+    {
+      "n": 3250586,
+      "out": "3.1 MB"
+    },
+    {
+      "n": 26214400,
+      "out": "25.0 MB"
+    },
+    {
+      "n": 1073741824,
+      "out": "1024.0 MB"
+    },
+    {
+      "n": 1000000000000,
+      "out": "953674.3 MB"
+    },
+    {
+      "n": 0.5,
+      "out": "0.5 B"
+    },
+    {
+      "n": 1.5,
+      "out": "1.5 B"
+    },
+    {
+      "n": 1023.5,
+      "out": "1023.5 B"
+    },
+    {
+      "n": "NaN",
+      "out": ""
+    },
+    {
+      "n": "Infinity",
+      "out": ""
+    },
+    {
+      "n": "-Infinity",
+      "out": ""
+    },
+    {
+      "n": -1,
+      "out": ""
+    },
+    {
+      "n": -0.5,
+      "out": ""
+    }
+  ]
+}

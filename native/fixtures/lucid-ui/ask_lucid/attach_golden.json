@@ -1,0 +1,760 @@
+{
+  "kinds": [
+    {
+      "name": "report.PDF",
+      "ext": "pdf",
+      "kind": "pdf",
+      "label": "PDF document",
+      "extract": "pdf",
+      "refusal": null
+    },
+    {
+      "name": "notes.md",
+      "ext": "md",
+      "kind": "markdown",
+      "label": "Markdown document",
+      "extract": "utf8",
+      "refusal": null
+    },
+    {
+      "name": "a.tar.gz",
+      "ext": "gz",
+      "kind": "other",
+      "label": ".gz file",
+      "extract": "utf8",
+      "refusal": null
+    },
+    {
+      "name": ".env",
+      "ext": "",
+      "kind": "other",
+      "label": "File",
+      "extract": "utf8",
+      "refusal": null
+    },
+    {
+      "name": "photo.JPG",
+      "ext": "jpg",
+      "kind": "image",
+      "label": "JPEG image",
+      "extract": "image",
+      "refusal": null
+    },
+    {
+      "name": "old.doc",
+      "ext": "doc",
+      "kind": "other",
+      "label": ".doc file",
+      "extract": "utf8",
+      "refusal": "Save it as .docx and add it again: the old Word format cannot be read safely."
+    },
+    {
+      "name": "setup.exe",
+      "ext": "exe",
+      "kind": "other",
+      "label": ".exe file",
+      "extract": "utf8",
+      "refusal": "Programs cannot be attached."
+    },
+    {
+      "name": "x.7z",
+      "ext": "7z",
+      "kind": "other",
+      "label": ".7z file",
+      "extract": "utf8",
+      "refusal": "Archives cannot be attached: add the files inside it instead."
+    },
+    {
+      "name": "README",
+      "ext": "",
+      "kind": "other",
+      "label": "File",
+      "extract": "utf8",
+      "refusal": null
+    },
+    {
+      "name": "dir/sub/data.yaml",
+      "ext": "yaml",
+      "kind": "data",
+      "label": "YAML data",
+      "extract": "utf8",
+      "refusal": null
+    },
+    {
+      "name": "weird.qqq",
+      "ext": "qqq",
+      "kind": "other",
+      "label": ".qqq file",
+      "extract": "utf8",
+      "refusal": null
+    },
+    {
+      "name": "trailing.",
+      "ext": "",
+      "kind": "other",
+      "label": "File",
+      "extract": "utf8",
+      "refusal": null
+    }
+  ],
+  "bytes": [
+    {
+      "n": 0,
+      "s": "0 B"
+    },
+    {
+      "n": 812,
+      "s": "812 B"
+    },
+    {
+      "n": 1023,
+      "s": "1023 B"
+    },
+    {
+      "n": 1024,
+      "s": "1.0 KB"
+    },
+    {
+      "n": 10239,
+      "s": "10.0 KB"
+    },
+    {
+      "n": 10240,
+      "s": "10 KB"
+    },
+    {
+      "n": 14540,
+      "s": "14 KB"
+    },
+    {
+      "n": 1048575,
+      "s": "1024 KB"
+    },
+    {
+      "n": 3250585,
+      "s": "3.1 MB"
+    },
+    {
+      "n": 10752,
+      "s": "11 KB"
+    },
+    {
+      "n": 1310720,
+      "s": "1.3 MB"
+    },
+    {
+      "n": 2560,
+      "s": "2.5 KB"
+    },
+    {
+      "n": -1,
+      "s": ""
+    }
+  ],
+  "policies": [
+    {
+      "in": null,
+      "out": {
+        "enabled": false,
+        "files": 0,
+        "bytes": 0,
+        "retentionDays": 7
+      }
+    },
+    {
+      "in": {
+        "enabled": true,
+        "files": 500,
+        "bytes": 1000000000000,
+        "retentionDays": 30
+      },
+      "out": {
+        "enabled": true,
+        "files": 10,
+        "bytes": 26214400,
+        "retentionDays": 30
+      }
+    },
+    {
+      "in": {
+        "enabled": true,
+        "files": 3.7,
+        "bytes": 1000.9,
+        "retentionDays": 0
+      },
+      "out": {
+        "enabled": true,
+        "files": 3,
+        "bytes": 1000,
+        "retentionDays": 7
+      }
+    },
+    {
+      "in": {
+        "enabled": true,
+        "files": 0,
+        "bytes": 10,
+        "retentionDays": 7
+      },
+      "out": {
+        "enabled": false,
+        "files": 0,
+        "bytes": 10,
+        "retentionDays": 7
+      }
+    },
+    {
+      "in": {
+        "enabled": false,
+        "files": 4,
+        "bytes": 10,
+        "retentionDays": 7
+      },
+      "out": {
+        "enabled": false,
+        "files": 4,
+        "bytes": 10,
+        "retentionDays": 7
+      }
+    }
+  ],
+  "routed": [
+    {
+      "name": "logo.svg",
+      "mime": "image/svg+xml",
+      "routed": false
+    },
+    {
+      "name": "photo.heic",
+      "mime": "image/heic",
+      "routed": false
+    },
+    {
+      "name": "photo.jpg",
+      "mime": "image/jpeg",
+      "routed": true
+    },
+    {
+      "name": "",
+      "mime": "image/png",
+      "routed": true
+    },
+    {
+      "name": "notes.md",
+      "mime": "image/png",
+      "routed": false
+    },
+    {
+      "name": "a.GIF",
+      "mime": "image/GIF",
+      "routed": true
+    },
+    {
+      "name": "a.png",
+      "mime": "",
+      "routed": false
+    }
+  ],
+  "folders": [
+    {
+      "n": 0,
+      "note": ""
+    },
+    {
+      "n": 1,
+      "note": "A folder was not added: drop the files themselves."
+    },
+    {
+      "n": 3,
+      "note": "3 folders were not added: drop the files themselves."
+    }
+  ],
+  "shots": [
+    {
+      "skip": null,
+      "line": ""
+    },
+    {
+      "skip": "sent",
+      "line": ""
+    },
+    {
+      "skip": "off",
+      "line": ""
+    },
+    {
+      "skip": "none",
+      "line": ""
+    },
+    {
+      "skip": "screen-not-sent",
+      "line": ""
+    },
+    {
+      "skip": "screen-withheld",
+      "line": "No picture was sent: the screen did not pass the security scan."
+    },
+    {
+      "skip": "secret-on-screen",
+      "line": "No picture was sent: the screen shows something shaped like a key or token."
+    },
+    {
+      "skip": "model-refused",
+      "line": "No picture was sent: this model did not accept one."
+    }
+  ],
+  "attached": [
+    {
+      "attached": null,
+      "line": ""
+    },
+    {
+      "attached": "sent",
+      "line": ""
+    },
+    {
+      "attached": "model-refused",
+      "line": "This model cannot read images, so Lucid answered from your text alone. Pick a model that reads images to ask about a picture."
+    }
+  ],
+  "accept": [
+    {
+      "count": 0,
+      "url": "data:image/png;base64,iVBORw0KGgo=",
+      "name": " shot.png ",
+      "ok": true,
+      "reason": null,
+      "mime": "image/png",
+      "bytes": 8,
+      "kept": "shot.png"
+    },
+    {
+      "count": 0,
+      "url": "data:image/jpg;base64,/9j/4AA=",
+      "name": "",
+      "ok": true,
+      "reason": null,
+      "mime": "image/jpeg",
+      "bytes": 5,
+      "kept": null
+    },
+    {
+      "count": 0,
+      "url": "data:text/html;base64,PGI+",
+      "name": "x.html",
+      "ok": false,
+      "reason": "only PNG, JPEG, WebP or GIF images can be attached",
+      "mime": null,
+      "bytes": null,
+      "kept": null
+    },
+    {
+      "count": 6,
+      "url": "data:image/png;base64,iVBORw0KGgo=",
+      "name": "seventh.png",
+      "ok": false,
+      "reason": "up to 6 images per message",
+      "mime": null,
+      "bytes": null,
+      "kept": null
+    },
+    {
+      "count": 0,
+      "url": "big",
+      "name": "huge.png",
+      "ok": false,
+      "reason": "each image must be under 12 MB",
+      "mime": null,
+      "bytes": null,
+      "kept": null
+    }
+  ],
+  "card": [
+    {
+      "view": null,
+      "saved": null,
+      "state": {
+        "kind": "none",
+        "line": "LUCID could not check which image models are connected. Try again in a moment.",
+        "settings": false
+      }
+    },
+    {
+      "view": {
+        "options": []
+      },
+      "saved": null,
+      "state": {
+        "kind": "none",
+        "line": "No image model is connected. Add an OpenAI, Google Gemini or xAI API key in Settings, Providers.",
+        "settings": true
+      }
+    },
+    {
+      "view": {
+        "options": [
+          {
+            "id": "gpt-image-2.6-sunburst",
+            "label": "gpt-image-2.6-sunburst label",
+            "provider": "openai",
+            "why": "gpt-image-2.6-sunburst why",
+            "recommended": true
+          }
+        ],
+        "blocked": "CUI lockdown is on."
+      },
+      "saved": "gpt-image-2.6-sunburst",
+      "state": {
+        "kind": "none",
+        "line": "CUI lockdown is on.",
+        "settings": false
+      }
+    },
+    {
+      "view": {
+        "options": [
+          {
+            "id": "gemini-nano-banana-2.1",
+            "label": "gemini-nano-banana-2.1 label",
+            "provider": "openai",
+            "why": "gemini-nano-banana-2.1 why",
+            "recommended": false
+          }
+        ]
+      },
+      "saved": null,
+      "state": {
+        "kind": "choice",
+        "option": {
+          "id": "gemini-nano-banana-2.1",
+          "label": "gemini-nano-banana-2.1 label",
+          "provider": "openai",
+          "why": "gemini-nano-banana-2.1 why",
+          "recommended": false
+        },
+        "others": 0
+      }
+    },
+    {
+      "view": {
+        "options": [
+          {
+            "id": "gpt-image-2.6-sunburst",
+            "label": "gpt-image-2.6-sunburst label",
+            "provider": "openai",
+            "why": "gpt-image-2.6-sunburst why",
+            "recommended": true
+          },
+          {
+            "id": "gemini-nano-banana-2.1",
+            "label": "gemini-nano-banana-2.1 label",
+            "provider": "openai",
+            "why": "gemini-nano-banana-2.1 why",
+            "recommended": false
+          },
+          {
+            "id": "grok-imagine-image-2.0",
+            "label": "grok-imagine-image-2.0 label",
+            "provider": "openai",
+            "why": "grok-imagine-image-2.0 why",
+            "recommended": false
+          }
+        ]
+      },
+      "saved": "grok-imagine-image-2.0",
+      "state": {
+        "kind": "choice",
+        "option": {
+          "id": "grok-imagine-image-2.0",
+          "label": "grok-imagine-image-2.0 label",
+          "provider": "openai",
+          "why": "grok-imagine-image-2.0 why",
+          "recommended": false
+        },
+        "others": 2
+      }
+    },
+    {
+      "view": {
+        "options": [
+          {
+            "id": "gemini-nano-banana-2.1",
+            "label": "gemini-nano-banana-2.1 label",
+            "provider": "openai",
+            "why": "gemini-nano-banana-2.1 why",
+            "recommended": false
+          }
+        ]
+      },
+      "saved": "gpt-image-2.6-sunburst",
+      "state": {
+        "kind": "choice",
+        "option": {
+          "id": "gemini-nano-banana-2.1",
+          "label": "gemini-nano-banana-2.1 label",
+          "provider": "openai",
+          "why": "gemini-nano-banana-2.1 why",
+          "recommended": false
+        },
+        "others": 0
+      }
+    },
+    {
+      "view": {
+        "options": [
+          {
+            "id": "gpt-image-2.6-sunburst",
+            "label": "gpt-image-2.6-sunburst label",
+            "provider": "openai",
+            "why": "gpt-image-2.6-sunburst why",
+            "recommended": true
+          },
+          {
+            "id": "gemini-nano-banana-2.1",
+            "label": "gemini-nano-banana-2.1 label",
+            "provider": "openai",
+            "why": "gemini-nano-banana-2.1 why",
+            "recommended": false
+          }
+        ]
+      },
+      "saved": "gone",
+      "state": {
+        "kind": "ask",
+        "options": [
+          {
+            "id": "gpt-image-2.6-sunburst",
+            "label": "gpt-image-2.6-sunburst label",
+            "provider": "openai",
+            "why": "gpt-image-2.6-sunburst why",
+            "recommended": true
+          },
+          {
+            "id": "gemini-nano-banana-2.1",
+            "label": "gemini-nano-banana-2.1 label",
+            "provider": "openai",
+            "why": "gemini-nano-banana-2.1 why",
+            "recommended": false
+          }
+        ]
+      }
+    },
+    {
+      "view": {
+        "options": [
+          {
+            "id": "gpt-image-2.6-sunburst",
+            "label": "gpt-image-2.6-sunburst label",
+            "provider": "openai",
+            "why": "gpt-image-2.6-sunburst why",
+            "recommended": true
+          },
+          {
+            "id": "gemini-nano-banana-2.1",
+            "label": "gemini-nano-banana-2.1 label",
+            "provider": "openai",
+            "why": "gemini-nano-banana-2.1 why",
+            "recommended": false
+          },
+          {
+            "id": "grok-imagine-image-2.0",
+            "label": "grok-imagine-image-2.0 label",
+            "provider": "openai",
+            "why": "grok-imagine-image-2.0 why",
+            "recommended": false
+          }
+        ]
+      },
+      "saved": null,
+      "state": {
+        "kind": "ask",
+        "options": [
+          {
+            "id": "gpt-image-2.6-sunburst",
+            "label": "gpt-image-2.6-sunburst label",
+            "provider": "openai",
+            "why": "gpt-image-2.6-sunburst why",
+            "recommended": true
+          },
+          {
+            "id": "gemini-nano-banana-2.1",
+            "label": "gemini-nano-banana-2.1 label",
+            "provider": "openai",
+            "why": "gemini-nano-banana-2.1 why",
+            "recommended": false
+          },
+          {
+            "id": "grok-imagine-image-2.0",
+            "label": "grok-imagine-image-2.0 label",
+            "provider": "openai",
+            "why": "grok-imagine-image-2.0 why",
+            "recommended": false
+          }
+        ]
+      }
+    }
+  ],
+  "saved": [
+    {
+      "value": "gpt-image-1",
+      "read": "gpt-image-1"
+    },
+    {
+      "value": "<script>",
+      "read": null
+    },
+    {
+      "value": "",
+      "read": null
+    },
+    {
+      "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "read": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "read": null
+    },
+    {
+      "value": "x:y.z-1_2",
+      "read": "x:y.z-1_2"
+    }
+  ],
+  "action": [
+    {
+      "n": 1,
+      "r": {
+        "ok": true,
+        "data": "iVBORw0KGgo=",
+        "mimeType": "image/png"
+      }
+    },
+    {
+      "n": 2,
+      "r": {
+        "ok": true,
+        "data": "/9j/4AA=",
+        "mimeType": "image/jpeg"
+      }
+    },
+    {
+      "n": 0,
+      "r": {
+        "ok": false,
+        "error": "The image this card names is no longer in the conversation. Attach it again and ask once more."
+      }
+    },
+    {
+      "n": 3,
+      "r": {
+        "ok": false,
+        "error": "That image could not be read."
+      }
+    },
+    {
+      "n": -1,
+      "r": {
+        "ok": false,
+        "error": "The image this card names is no longer in the conversation. Attach it again and ask once more."
+      }
+    },
+    {
+      "n": 1.5,
+      "r": {
+        "ok": false,
+        "error": "The image this card names is no longer in the conversation. Attach it again and ask once more."
+      }
+    }
+  ],
+  "paths": [
+    {
+      "path": "C:\\Users\\operator\\.omp\\ask-lucid\\images\\2026-11-15\\m3x-1a2b.png",
+      "parts": [
+        "C:\\",
+        "Users\\",
+        "operator\\",
+        ".omp\\",
+        "ask-lucid\\",
+        "images\\",
+        "2026-11-15\\",
+        "m3x-1a2b.png"
+      ],
+      "name": "m3x-1a2b.png"
+    },
+    {
+      "path": "/home/u/.omp/ask-lucid/images/x.webp",
+      "parts": [
+        "/",
+        "home/",
+        "u/",
+        ".omp/",
+        "ask-lucid/",
+        "images/",
+        "x.webp"
+      ],
+      "name": "x.webp"
+    },
+    {
+      "path": "",
+      "parts": [],
+      "name": ""
+    },
+    {
+      "path": "plain.png",
+      "parts": [
+        "plain.png"
+      ],
+      "name": "plain.png"
+    },
+    {
+      "path": "a//b\\\\c",
+      "parts": [
+        "a//",
+        "b\\\\",
+        "c"
+      ],
+      "name": "c"
+    }
+  ],
+  "stageOk": "{\"ok\":true,\"data\":{\"ok\":true,\"attachment\":{\"id\":\"att-0123456789abcdef01\",\"name\":\"notes.md\",\"ext\":\"md\",\"kind\":\"markdown\",\"label\":\"Markdown document\",\"bytes\":29,\"sourcePath\":\"/home/u/notes.md\",\"stagedPath\":\"/tmp/al-attach-golden/2026-12-21/att-0123456789abcdef01/notes.md\",\"chars\":29,\"truncated\":false}}}",
+  "stageRefused": "{\"ok\":false,\"data\":{\"ok\":false,\"error\":\"tool.exe: Programs cannot be attached.\"},\"error\":\"tool.exe: Programs cannot be attached.\"}",
+  "stageOff": "{\"ok\":false,\"error\":\"File attachments are turned off by your organization's policy.\",\"data\":{\"ok\":false,\"error\":\"File attachments are turned off by your organization's policy.\"}}",
+  "stageRequest": "{\"name\":\"notes.md\",\"dataBase64\":\"AAEC+vv8/f7/TQ==\",\"sourcePath\":\"/home/u/notes.md\"}",
+  "stageBytes": [
+    0,
+    1,
+    2,
+    250,
+    251,
+    252,
+    253,
+    254,
+    255,
+    77
+  ],
+  "menu": [
+    {
+      "id": "files",
+      "label": "Add files or photos",
+      "tip": "Add files or photos|Documents, code, data or images. Each file is copied into LUCID's own folder (kept 7 days) and scanned before it can go with your prompt."
+    },
+    {
+      "id": "knowledge",
+      "label": "Knowledge",
+      "tip": "Knowledge|Ground answers on your own notes and documents."
+    }
+  ],
+  "lockdown": {
+    "body": "{\"type\":\"phase\",\"phase\":\"reading\"}\n{\"type\":\"phase\",\"phase\":\"scanning\"}\n{\"type\":\"reply\",\"data\":{\"ok\":false,\"error\":\"CUI lockdown is on and no allowed model is set up for Ask Lucid.\",\"seen\":{\"lanes\":0,\"tasks\":0,\"hits\":0,\"screen\":0,\"activity\":0,\"sessions\":0},\"withheld\":[],\"actions\":[],\"actionsDropped\":0}}\n",
+    "error": "CUI lockdown is on and no allowed model is set up for Ask Lucid.",
+    "audited": "CUI lockdown is on and no allowed model is set up for Ask Lucid."
+  },
+  "notes": {
+    "body": "{\"type\":\"reply\",\"data\":{\"ok\":true,\"reply\":\"I answered from your text.\",\"model\":\"anthropic/claude-haiku-4-5\",\"seen\":{\"lanes\":1,\"tasks\":0,\"hits\":0,\"screen\":2},\"withheld\":[],\"picture\":\"secret-on-screen\",\"attached\":\"model-refused\"}}",
+    "meta": "Saw your screen (2 surfaces), 1 agent, 0 orbit tasks and 0 knowledge pages. Answered by anthropic/claude-haiku-4-5.",
+    "lines": [
+      "No picture was sent: the screen shows something shaped like a key or token.",
+      "This model cannot read images, so Lucid answered from your text alone. Pick a model that reads images to ask about a picture."
+    ]
+  }
+}

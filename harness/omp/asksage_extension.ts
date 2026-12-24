@@ -10,8 +10,7 @@
 // a custom baseUrl + headers, so AskSage drops in as two providers (one per API
 // route). See DECISIONS.md ADR-0007.
 //
-// Load it ALONGSIDE the security gate (both -e flags; omp's -e is repeatable):
-//   omp acp -e harness/omp/security_extension.ts -e harness/omp/asksage_extension.ts
+// Loaded by harness/omp/convenience_extensions.ts, next to the security gate.
 //
 // Models registered here surface automatically over ACP as `model` config options,
 // so the desktop picker shows them with no hardcoded list. Reads the key + base URL

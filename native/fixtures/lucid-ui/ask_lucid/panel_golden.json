@@ -1,0 +1,330 @@
+{
+  "answered": {
+    "body": "{\"type\":\"phase\",\"phase\":\"reading\"}\n{\"type\":\"phase\",\"phase\":\"scanning\"}\n{\"type\":\"phase\",\"phase\":\"asking\",\"model\":\"anthropic/claude-haiku-4-5\"}\n{\"type\":\"phase\",\"phase\":\"starting\"}\n{\"type\":\"phase\",\"phase\":\"writing\"}\n{\"type\":\"reply\",\"data\":{\"ok\":true,\"reply\":\"**Two agents** are on the fleet.\\n\\n- `api` is running the tests\\n- `ui` is idle\\n\\nNothing is waiting on you.\",\"model\":\"claude-haiku-4-5\",\"timing\":{\"readMs\":2500,\"scanMs\":1250,\"modelMs\":1250,\"totalMs\":6250},\"seen\":{\"lanes\":2,\"tasks\":0,\"hits\":0,\"screen\":0,\"activity\":0,\"sessions\":0},\"withheld\":[],\"actions\":[],\"actionsDropped\":0}}\n",
+    "ok": true,
+    "reply": "**Two agents** are on the fleet.\n\n- `api` is running the tests\n- `ui` is idle\n\nNothing is waiting on you.",
+    "error": null,
+    "meta": "Saw 2 agents, 0 orbit tasks and 0 knowledge pages. Answered by claude-haiku-4-5 in 6.3 s."
+  },
+  "model_unavailable": {
+    "body": "{\"type\":\"phase\",\"phase\":\"reading\"}\n{\"type\":\"phase\",\"phase\":\"scanning\"}\n{\"type\":\"phase\",\"phase\":\"asking\",\"model\":\"anthropic/claude-haiku-4-5\"}\n{\"type\":\"phase\",\"phase\":\"starting\"}\n{\"type\":\"phase\",\"phase\":\"writing\"}\n{\"type\":\"reply\",\"data\":{\"ok\":false,\"error\":\"Lucid could not answer right now. Check that a model provider is connected in Settings, then try again.\",\"seen\":{\"lanes\":2,\"tasks\":0,\"hits\":0,\"screen\":0,\"activity\":0,\"sessions\":0},\"withheld\":[],\"actions\":[],\"actionsDropped\":0}}\n",
+    "ok": false,
+    "reply": null,
+    "error": "Lucid could not answer right now. Check that a model provider is connected in Settings, then try again.",
+    "meta": "Saw 2 agents, 0 orbit tasks and 0 knowledge pages."
+  },
+  "provider_http": {
+    "body": "{\"type\":\"phase\",\"phase\":\"reading\"}\n{\"type\":\"phase\",\"phase\":\"scanning\"}\n{\"type\":\"phase\",\"phase\":\"asking\",\"model\":\"anthropic/claude-haiku-4-5\"}\n{\"type\":\"phase\",\"phase\":\"starting\"}\n{\"type\":\"phase\",\"phase\":\"writing\"}\n{\"type\":\"reply\",\"data\":{\"ok\":false,\"error\":\"The model provider did not answer (HTTP 403: it rejected the credentials). Check the provider in Settings, then try again.\",\"seen\":{\"lanes\":2,\"tasks\":0,\"hits\":0,\"screen\":0,\"activity\":0,\"sessions\":0},\"withheld\":[],\"actions\":[],\"actionsDropped\":0}}\n",
+    "ok": false,
+    "reply": null,
+    "error": "The model provider did not answer (HTTP 403: it rejected the credentials). Check the provider in Settings, then try again.",
+    "meta": "Saw 2 agents, 0 orbit tasks and 0 knowledge pages."
+  },
+  "provider_rate": {
+    "body": "{\"type\":\"phase\",\"phase\":\"reading\"}\n{\"type\":\"phase\",\"phase\":\"scanning\"}\n{\"type\":\"phase\",\"phase\":\"asking\",\"model\":\"anthropic/claude-haiku-4-5\"}\n{\"type\":\"phase\",\"phase\":\"starting\"}\n{\"type\":\"phase\",\"phase\":\"writing\"}\n{\"type\":\"reply\",\"data\":{\"ok\":false,\"error\":\"The model provider did not answer (HTTP 429: it is rate limiting requests). Check the provider in Settings, then try again.\",\"seen\":{\"lanes\":2,\"tasks\":0,\"hits\":0,\"screen\":0,\"activity\":0,\"sessions\":0},\"withheld\":[],\"actions\":[],\"actionsDropped\":0}}\n",
+    "ok": false,
+    "reply": null,
+    "error": "The model provider did not answer (HTTP 429: it is rate limiting requests). Check the provider in Settings, then try again.",
+    "meta": "Saw 2 agents, 0 orbit tasks and 0 knowledge pages."
+  },
+  "stream_failed": {
+    "body": "{\"type\":\"phase\",\"phase\":\"reading\"}\n{\"type\":\"error\",\"message\":\"The chat stream failed.\"}\n{\"type\":\"done\"}\n",
+    "ok": false,
+    "reply": null,
+    "error": null,
+    "meta": ""
+  },
+  "blank_question": {
+    "body": "{\"ok\":false,\"error\":\"Type a question first.\",\"data\":{\"ok\":false,\"error\":\"Type a question first.\",\"seen\":{\"lanes\":0,\"tasks\":0,\"hits\":0,\"screen\":0,\"activity\":0,\"sessions\":0},\"withheld\":[],\"actions\":[],\"actionsDropped\":0}}",
+    "ok": false,
+    "reply": null,
+    "error": "Type a question first.",
+    "meta": "Saw 0 agents, 0 orbit tasks and 0 knowledge pages."
+  },
+  "seen_lines": [
+    {
+      "reply": {
+        "seen": {
+          "lanes": 1,
+          "tasks": 1,
+          "hits": 1
+        },
+        "withheld": []
+      },
+      "line": "Saw 1 agent, 1 orbit task and 1 knowledge page."
+    },
+    {
+      "reply": {
+        "seen": {
+          "lanes": 3,
+          "tasks": 0,
+          "hits": 2,
+          "screen": 4,
+          "activity": 2,
+          "sessions": 5
+        },
+        "withheld": [
+          "screen",
+          "history",
+          "other"
+        ],
+        "model": "claude-haiku-4-5",
+        "picture": "sent",
+        "timing": {
+          "readMs": 0,
+          "scanMs": 0,
+          "modelMs": 0,
+          "totalMs": 1250
+        }
+      },
+      "line": "Saw your screen (4 surfaces, with a picture), 3 agents (2 conversations read), 5 sessions, 0 orbit tasks and 2 knowledge pages. Withheld by the security scan: your screen, the earlier turns, other. Answered by claude-haiku-4-5 in 1.3 s."
+    },
+    {
+      "reply": {
+        "seen": {
+          "lanes": 0,
+          "tasks": 2,
+          "hits": 0,
+          "screen": 1,
+          "activity": 1,
+          "sessions": 1
+        },
+        "withheld": [
+          "fleet"
+        ],
+        "model": "m",
+        "picture": "too-big",
+        "timing": {
+          "readMs": 0,
+          "scanMs": 0,
+          "modelMs": 0,
+          "totalMs": 1450
+        }
+      },
+      "line": "Saw your screen (1 surface), 0 agents (1 conversation read), 1 session, 2 orbit tasks and 0 knowledge pages. Withheld by the security scan: the fleet agents. Answered by m in 1.4 s."
+    },
+    {
+      "reply": {
+        "seen": {
+          "lanes": 2,
+          "tasks": 2,
+          "hits": 2
+        },
+        "withheld": [],
+        "model": "m",
+        "timing": {
+          "readMs": 0,
+          "scanMs": 0,
+          "modelMs": 0,
+          "totalMs": 0
+        }
+      },
+      "line": "Saw 2 agents, 2 orbit tasks and 2 knowledge pages. Answered by m."
+    },
+    {
+      "reply": {
+        "seen": {
+          "lanes": 2,
+          "tasks": 2,
+          "hits": 2
+        },
+        "withheld": [],
+        "model": "m",
+        "timing": {
+          "readMs": 0,
+          "scanMs": 0,
+          "modelMs": 0,
+          "totalMs": 2750
+        }
+      },
+      "line": "Saw 2 agents, 2 orbit tasks and 2 knowledge pages. Answered by m in 2.8 s."
+    }
+  ],
+  "phase_lines": [
+    {
+      "phase": "reading",
+      "model": "",
+      "line": "Reading your screen, the fleet and the knowledge graph"
+    },
+    {
+      "phase": "reading",
+      "model": "claude-haiku-4-5",
+      "line": "Reading your screen, the fleet and the knowledge graph"
+    },
+    {
+      "phase": "scanning",
+      "model": "",
+      "line": "Checking what he read with the security scanner"
+    },
+    {
+      "phase": "scanning",
+      "model": "claude-haiku-4-5",
+      "line": "Checking what he read with the security scanner"
+    },
+    {
+      "phase": "queued",
+      "model": "",
+      "line": "Waiting for another Lucid task to finish"
+    },
+    {
+      "phase": "queued",
+      "model": "claude-haiku-4-5",
+      "line": "Waiting for another Lucid task to finish"
+    },
+    {
+      "phase": "starting",
+      "model": "",
+      "line": "Starting the model"
+    },
+    {
+      "phase": "starting",
+      "model": "claude-haiku-4-5",
+      "line": "Starting claude-haiku-4-5"
+    },
+    {
+      "phase": "writing",
+      "model": "",
+      "line": "the model is writing"
+    },
+    {
+      "phase": "writing",
+      "model": "claude-haiku-4-5",
+      "line": "claude-haiku-4-5 is writing"
+    },
+    {
+      "phase": "asking",
+      "model": "",
+      "line": "Asking the model"
+    },
+    {
+      "phase": "asking",
+      "model": "claude-haiku-4-5",
+      "line": "Asking claude-haiku-4-5"
+    },
+    {
+      "phase": "other",
+      "model": "",
+      "line": "Asking the model"
+    },
+    {
+      "phase": "other",
+      "model": "claude-haiku-4-5",
+      "line": "Asking claude-haiku-4-5"
+    }
+  ],
+  "wait_clock": [
+    {
+      "ms": 0,
+      "line": "0:00"
+    },
+    {
+      "ms": 999,
+      "line": "0:00"
+    },
+    {
+      "ms": 7000,
+      "line": "0:07"
+    },
+    {
+      "ms": 72500,
+      "line": "1:12"
+    },
+    {
+      "ms": 600000,
+      "line": "10:00"
+    }
+  ],
+  "requests": [
+    {
+      "text": "Is anything waiting on me?",
+      "turns": [],
+      "brief": false,
+      "body": "{\"text\":\"Is anything waiting on me?\",\"history\":[],\"stream\":true}"
+    },
+    {
+      "text": "And now?",
+      "turns": [
+        {
+          "role": "user",
+          "text": "turn \"0\"\n\\é"
+        },
+        {
+          "role": "lucid",
+          "text": "turn \"1\"\n\\é"
+        },
+        {
+          "role": "user",
+          "text": "turn \"2\"\n\\é"
+        },
+        {
+          "role": "lucid",
+          "text": "turn \"3\"\n\\é"
+        },
+        {
+          "role": "user",
+          "text": "turn \"4\"\n\\é"
+        },
+        {
+          "role": "lucid",
+          "text": "turn \"5\"\n\\é"
+        },
+        {
+          "role": "user",
+          "text": "turn \"6\"\n\\é"
+        },
+        {
+          "role": "lucid",
+          "text": "turn \"7\"\n\\é"
+        },
+        {
+          "role": "user",
+          "text": "turn \"8\"\n\\é"
+        },
+        {
+          "role": "lucid",
+          "text": "turn \"9\"\n\\é"
+        },
+        {
+          "role": "user",
+          "text": "turn \"10\"\n\\é"
+        },
+        {
+          "role": "lucid",
+          "text": "turn \"11\"\n\\é"
+        },
+        {
+          "role": "user",
+          "text": "turn \"12\"\n\\é"
+        },
+        {
+          "role": "lucid",
+          "text": "turn \"13\"\n\\é"
+        }
+      ],
+      "brief": false,
+      "body": "{\"text\":\"And now?\",\"history\":[{\"role\":\"user\",\"text\":\"turn \\\"2\\\"\\n\\\\é\"},{\"role\":\"lucid\",\"text\":\"turn \\\"3\\\"\\n\\\\é\"},{\"role\":\"user\",\"text\":\"turn \\\"4\\\"\\n\\\\é\"},{\"role\":\"lucid\",\"text\":\"turn \\\"5\\\"\\n\\\\é\"},{\"role\":\"user\",\"text\":\"turn \\\"6\\\"\\n\\\\é\"},{\"role\":\"lucid\",\"text\":\"turn \\\"7\\\"\\n\\\\é\"},{\"role\":\"user\",\"text\":\"turn \\\"8\\\"\\n\\\\é\"},{\"role\":\"lucid\",\"text\":\"turn \\\"9\\\"\\n\\\\é\"},{\"role\":\"user\",\"text\":\"turn \\\"10\\\"\\n\\\\é\"},{\"role\":\"lucid\",\"text\":\"turn \\\"11\\\"\\n\\\\é\"},{\"role\":\"user\",\"text\":\"turn \\\"12\\\"\\n\\\\é\"},{\"role\":\"lucid\",\"text\":\"turn \\\"13\\\"\\n\\\\é\"}],\"stream\":true}"
+    },
+    {
+      "text": "Brief me on what is going on: what needs me, what is running, what finished, and what you would do next.",
+      "turns": [
+        {
+          "role": "user",
+          "text": "turn \"0\"\n\\é"
+        },
+        {
+          "role": "lucid",
+          "text": "turn \"1\"\n\\é"
+        }
+      ],
+      "brief": true,
+      "body": "{\"text\":\"Brief me on what is going on: what needs me, what is running, what finished, and what you would do next.\",\"history\":[{\"role\":\"user\",\"text\":\"turn \\\"0\\\"\\n\\\\é\"},{\"role\":\"lucid\",\"text\":\"turn \\\"1\\\"\\n\\\\é\"}],\"brief\":true,\"stream\":true}"
+    }
+  ],
+  "suggestions": [
+    "What are my fleet agents doing right now?",
+    "Is anything waiting on me?",
+    "Where does the Fleet Orbit goal stand?",
+    "What does the knowledge graph say about this project?"
+  ],
+  "brief_question": "Brief me on what is going on: what needs me, what is running, what finished, and what you would do next."
+}

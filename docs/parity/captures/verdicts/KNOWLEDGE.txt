@@ -1,0 +1,21 @@
+KNOWLEDGE-DECRYPTING FAIL Blocked toast overlaps the boxed KG panel and hides header controls
+KNOWLEDGE-EMPTY FAIL shows "Graph rendering is paused to save power", not "Nothing learned yet"; Store created toast covers header
+KNOWLEDGE-ENGINE-SEARCH PASS
+KNOWLEDGE-FLAT-DRAG FAIL Orbit view is selected, not Flat, and nothing shows a node being dragged
+KNOWLEDGE-GRAPH PASS
+KNOWLEDGE-LENS PASS
+KNOWLEDGE-LIVE FAIL no chat-learned fact or new node is identifiable; graph just shows a few existing nodes
+KNOWLEDGE-OFF PASS
+KNOWLEDGE-ORBIT PASS
+KNOWLEDGE-ORBIT-DRAG FAIL single frame with no baseline, rotation is not visible
+KNOWLEDGE-ORBIT-HOVER FAIL no hover ring on any node and no pointer
+KNOWLEDGE-ORBIT-HUD PASS
+KNOWLEDGE-ORBIT-RELATE FAIL box is on the relate bar, not the "Relate needs Flat view" hint; hover tooltip overlaps the box
+KNOWLEDGE-ORBIT-SELECT FAIL box is on the empty search field, not on the selected node or HUD
+KNOWLEDGE-PERF FAIL Store created toast covers the boxed performance chip
+KNOWLEDGE-RESIZE PASS
+KNOWLEDGE-SEARCH FAIL no ranked results list is shown, only the query and node highlights
+KNOWLEDGE-SEARCH-BLUR FAIL Find a node tooltip covers the results list
+KNOWLEDGE-VAULT FAIL box is on the KG rail icon, not on the vault export toast
+KNOWLEDGE-WORLD FAIL Knowledge World tour overlay covers the world; box straddles the View and close buttons
+SHELL-ABOUT-MODAL PASS

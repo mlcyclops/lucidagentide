@@ -1,0 +1,1 @@
+{"ok":true,"data":{"path":"/home/ada/projects","parent":"/home/ada","home":"/home/ada","isGit":false,"dirs":[{"name":"lucid-app","path":"/home/ada/projects/lucid-app","isGit":true},{"name":"a-very-long-folder-name-that-has-to-end-in-an-ellipsis-instead-of-wrapping-onto-a-second-line","path":"/home/ada/projects/long","isGit":true}]}}

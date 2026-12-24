@@ -1,0 +1,450 @@
+[
+ {
+  "input": "https://aistudio.google.com/apikey",
+  "external": "https://aistudio.google.com/apikey",
+  "plugin_origin": null,
+  "admin": "external",
+  "open_outside_app": true
+ },
+ {
+  "input": "http://example.com",
+  "external": "http://example.com/",
+  "plugin_origin": null,
+  "admin": "deny",
+  "open_outside_app": true
+ },
+ {
+  "input": "HTTPS://Example.COM/A?b=1#c",
+  "external": "https://example.com/A?b=1#c",
+  "plugin_origin": null,
+  "admin": "external",
+  "open_outside_app": true
+ },
+ {
+  "input": "HtTp://x.y",
+  "external": "http://x.y/",
+  "plugin_origin": null,
+  "admin": "deny",
+  "open_outside_app": true
+ },
+ {
+  "input": "https://example.com:443/",
+  "external": "https://example.com/",
+  "plugin_origin": null,
+  "admin": "external",
+  "open_outside_app": true
+ },
+ {
+  "input": "http://example.com:80/x",
+  "external": "http://example.com/x",
+  "plugin_origin": null,
+  "admin": "deny",
+  "open_outside_app": true
+ },
+ {
+  "input": "http://example.com:8080",
+  "external": "http://example.com:8080/",
+  "plugin_origin": null,
+  "admin": "deny",
+  "open_outside_app": true
+ },
+ {
+  "input": "https://user:pw@example.com/",
+  "external": null,
+  "plugin_origin": null,
+  "admin": "deny",
+  "open_outside_app": false
+ },
+ {
+  "input": "https://user@example.com/",
+  "external": null,
+  "plugin_origin": null,
+  "admin": "deny",
+  "open_outside_app": false
+ },
+ {
+  "input": "https://:pw@example.com/",
+  "external": null,
+  "plugin_origin": null,
+  "admin": "deny",
+  "open_outside_app": false
+ },
+ {
+  "input": "javascript:alert(1)",
+  "external": null,
+  "plugin_origin": null,
+  "admin": "deny",
+  "open_outside_app": false
+ },
+ {
+  "input": "JavaScript:alert(1)",
+  "external": null,
+  "plugin_origin": null,
+  "admin": "deny",
+  "open_outside_app": false
+ },
+ {
+  "input": "file:///etc/passwd",
+  "external": null,
+  "plugin_origin": null,
+  "admin": "deny",
+  "open_outside_app": false
+ },
+ {
+  "input": "FILE:///c:/x",
+  "external": null,
+  "plugin_origin": null,
+  "admin": "deny",
+  "open_outside_app": false
+ },
+ {
+  "input": "data:text/html,<b>x",
+  "external": null,
+  "plugin_origin": null,
+  "admin": "deny",
+  "open_outside_app": false
+ },
+ {
+  "input": "lucid://auth?t=1",
+  "external": null,
+  "plugin_origin": null,
+  "admin": "deny",
+  "open_outside_app": false
+ },
+ {
+  "input": "mailto:a@b.co",
+  "external": null,
+  "plugin_origin": null,
+  "admin": "deny",
+  "open_outside_app": false
+ },
+ {
+  "input": "https://example.com/\u0000",
+  "external": null,
+  "plugin_origin": null,
+  "admin": "deny",
+  "open_outside_app": false
+ },
+ {
+  "input": "https://example.com/ x",
+  "external": null,
+  "plugin_origin": null,
+  "admin": "deny",
+  "open_outside_app": false
+ },
+ {
+  "input": " https://example.com",
+  "external": null,
+  "plugin_origin": null,
+  "admin": "deny",
+  "open_outside_app": false
+ },
+ {
+  "input": "https://example.com\t",
+  "external": null,
+  "plugin_origin": null,
+  "admin": "deny",
+  "open_outside_app": false
+ },
+ {
+  "input": "https:\\\\example.com",
+  "external": null,
+  "plugin_origin": null,
+  "admin": "deny",
+  "open_outside_app": false
+ },
+ {
+  "input": "https://ex\\ample.com",
+  "external": null,
+  "plugin_origin": null,
+  "admin": "deny",
+  "open_outside_app": false
+ },
+ {
+  "input": "   ",
+  "external": null,
+  "plugin_origin": null,
+  "admin": "deny",
+  "open_outside_app": false
+ },
+ {
+  "input": "",
+  "external": null,
+  "plugin_origin": null,
+  "admin": "deny",
+  "open_outside_app": false
+ },
+ {
+  "input": "https://",
+  "external": null,
+  "plugin_origin": null,
+  "admin": "deny",
+  "open_outside_app": false
+ },
+ {
+  "input": "https:///x",
+  "external": "https://x/",
+  "plugin_origin": null,
+  "admin": "external",
+  "open_outside_app": true
+ },
+ {
+  "input": "http:example.com",
+  "external": null,
+  "plugin_origin": null,
+  "admin": "deny",
+  "open_outside_app": false
+ },
+ {
+  "input": "https:example.com",
+  "external": null,
+  "plugin_origin": null,
+  "admin": "deny",
+  "open_outside_app": false
+ },
+ {
+  "input": "https:/example.com",
+  "external": null,
+  "plugin_origin": null,
+  "admin": "deny",
+  "open_outside_app": false
+ },
+ {
+  "input": "https://[::1]/",
+  "external": "https://[::1]/",
+  "plugin_origin": null,
+  "admin": "external",
+  "open_outside_app": true
+ },
+ {
+  "input": "http://[::1]:5319/x",
+  "external": "http://[::1]:5319/x",
+  "plugin_origin": null,
+  "admin": "deny",
+  "open_outside_app": true
+ },
+ {
+  "input": "http://[2001:db8::1]:8080/",
+  "external": "http://[2001:db8::1]:8080/",
+  "plugin_origin": null,
+  "admin": "deny",
+  "open_outside_app": true
+ },
+ {
+  "input": "http://localhost:5319/",
+  "external": "http://localhost:5319/",
+  "plugin_origin": null,
+  "admin": "deny",
+  "open_outside_app": true
+ },
+ {
+  "input": "http://127.0.0.1:5319/api",
+  "external": "http://127.0.0.1:5319/api",
+  "plugin_origin": null,
+  "admin": "deny",
+  "open_outside_app": false
+ },
+ {
+  "input": "http://localhost:47200/home",
+  "external": "http://localhost:47200/home",
+  "plugin_origin": "http://localhost:47200",
+  "admin": "allow",
+  "open_outside_app": true
+ },
+ {
+  "input": "http://127.0.0.1:47899/",
+  "external": "http://127.0.0.1:47899/",
+  "plugin_origin": "http://127.0.0.1:47899",
+  "admin": "deny",
+  "open_outside_app": true
+ },
+ {
+  "input": "http://127.0.0.1:47900/",
+  "external": "http://127.0.0.1:47900/",
+  "plugin_origin": null,
+  "admin": "deny",
+  "open_outside_app": true
+ },
+ {
+  "input": "http://localhost:47199/",
+  "external": "http://localhost:47199/",
+  "plugin_origin": "http://localhost:47199",
+  "admin": "deny",
+  "open_outside_app": true
+ },
+ {
+  "input": "http://LOCALHOST:47200/",
+  "external": "http://localhost:47200/",
+  "plugin_origin": "http://localhost:47200",
+  "admin": "allow",
+  "open_outside_app": true
+ },
+ {
+  "input": "https://localhost:47200/",
+  "external": "https://localhost:47200/",
+  "plugin_origin": null,
+  "admin": "external",
+  "open_outside_app": true
+ },
+ {
+  "input": "http://localhost/",
+  "external": "http://localhost/",
+  "plugin_origin": null,
+  "admin": "deny",
+  "open_outside_app": true
+ },
+ {
+  "input": "http://0x7f.1:47200/",
+  "external": "http://127.0.0.1:47200/",
+  "plugin_origin": "http://127.0.0.1:47200",
+  "admin": "deny",
+  "open_outside_app": true
+ },
+ {
+  "input": "http://127.1:47200/",
+  "external": "http://127.0.0.1:47200/",
+  "plugin_origin": "http://127.0.0.1:47200",
+  "admin": "deny",
+  "open_outside_app": true
+ },
+ {
+  "input": "https://bücher.example/ü",
+  "external": "https://xn--bcher-kva.example/%C3%BC",
+  "plugin_origin": null,
+  "admin": "external",
+  "open_outside_app": true
+ },
+ {
+  "input": "https://xn--bcher-kva.example/",
+  "external": "https://xn--bcher-kva.example/",
+  "plugin_origin": null,
+  "admin": "external",
+  "open_outside_app": true
+ },
+ {
+  "input": "https://example.com/%zz",
+  "external": "https://example.com/%zz",
+  "plugin_origin": null,
+  "admin": "external",
+  "open_outside_app": true
+ },
+ {
+  "input": "https://example.com/a/../b",
+  "external": "https://example.com/b",
+  "plugin_origin": null,
+  "admin": "external",
+  "open_outside_app": true
+ },
+ {
+  "input": "https://example.com:65536/",
+  "external": null,
+  "plugin_origin": null,
+  "admin": "deny",
+  "open_outside_app": false
+ },
+ {
+  "input": "https://example.com:0/",
+  "external": "https://example.com:0/",
+  "plugin_origin": null,
+  "admin": "external",
+  "open_outside_app": true
+ },
+ {
+  "input": "http://a b.com/",
+  "external": null,
+  "plugin_origin": null,
+  "admin": "deny",
+  "open_outside_app": false
+ },
+ {
+  "input": "https://example.com/",
+  "external": null,
+  "plugin_origin": null,
+  "admin": "deny",
+  "open_outside_app": false
+ },
+ {
+  "input": "https://example.com/ ",
+  "external": "https://example.com/%C2%A0",
+  "plugin_origin": null,
+  "admin": "external",
+  "open_outside_app": true
+ },
+ {
+  "input": "ftp://example.com/",
+  "external": null,
+  "plugin_origin": null,
+  "admin": "deny",
+  "open_outside_app": false
+ },
+ {
+  "input": "ws://example.com/",
+  "external": null,
+  "plugin_origin": null,
+  "admin": "deny",
+  "open_outside_app": false
+ },
+ {
+  "input": "http://%41.com/",
+  "external": "http://a.com/",
+  "plugin_origin": null,
+  "admin": "deny",
+  "open_outside_app": true
+ },
+ {
+  "input": "https://example.com?q=a b",
+  "external": null,
+  "plugin_origin": null,
+  "admin": "deny",
+  "open_outside_app": false
+ },
+ {
+  "input": "https://exa mple.com",
+  "external": null,
+  "plugin_origin": null,
+  "admin": "deny",
+  "open_outside_app": false
+ },
+ {
+  "input": "https://example.com#frag",
+  "external": "https://example.com/#frag",
+  "plugin_origin": null,
+  "admin": "external",
+  "open_outside_app": true
+ },
+ {
+  "input": "http://localhost:47200",
+  "external": "http://localhost:47200/",
+  "plugin_origin": "http://localhost:47200",
+  "admin": "allow",
+  "open_outside_app": true
+ },
+ {
+  "input": "http://localhost:047200/",
+  "external": "http://localhost:47200/",
+  "plugin_origin": "http://localhost:47200",
+  "admin": "allow",
+  "open_outside_app": true
+ },
+ {
+  "input": "http://localhost:+47200/",
+  "external": null,
+  "plugin_origin": null,
+  "admin": "deny",
+  "open_outside_app": false
+ },
+ {
+  "input": "http://1.2.3.4:47200/",
+  "external": "http://1.2.3.4:47200/",
+  "plugin_origin": null,
+  "admin": "deny",
+  "open_outside_app": true
+ },
+ {
+  "input": "https://[::ffff:127.0.0.1]/",
+  "external": "https://[::ffff:7f00:1]/",
+  "plugin_origin": null,
+  "admin": "external",
+  "open_outside_app": true
+ }
+]

@@ -1,0 +1,213 @@
+# lucid-features porting notes
+
+Feature areas of the engine that do not touch omp (ADR-R001). Each TypeScript module is `src/<name>.rs`, its ported tests are `tests/ts_<name>.rs`, and `tests/differential.rs` replays outputs recorded from the real TypeScript. Regenerate the fixtures from the repo root with `bun native/crates/lucid-features/diff/gen.ts`.
+
+`ask_lucid_screen` and `ask_lucid_briefing` were ported first and keep their tests inside the source file.
+
+## TypeScript copied
+
+Read by `tools/port_drift.ts`; the form is in `docs/parity/README.md`. Each blob is the source in the tree of the
+commit in the last column, the one that brought the port in.
+
+| TypeScript source | blob | as of |
+|---|---|---|
+| `desktop/aos.ts` | `cd2a118cdb719d1538cce0812a46405c7aaa33cb` | `fca777babf` |
+| `desktop/ask_lucid_actions.ts` | `3a76b35d1edd9ef5d88647d36b0b1069ef2b8a59` | `c02b8bbcf0` |
+| `desktop/ask_lucid_briefing.ts` | `8720724621b702952acde4bb0ee4afe3ecb6723a` | `15553c74a0` |
+| `desktop/ask_lucid_features.ts` | `18c714d73b6c8e6882f84522c345a47a72944ef0` | `d961498a14` |
+| `desktop/ask_lucid_followups.ts` | `5d6f686d987e2b00428373e13ee86ef1d3b6a811` | `d961498a14` |
+| `desktop/ask_lucid_screen.ts` | `c3f7dd2167ae4154ec0aea8a0b3592cfe0a4b8bb` | `15553c74a0` |
+| `desktop/browser_control.ts` | `8e71cf96f5b5710c918092ecd3b388ef9f89c94c` | `71d22c03f8` |
+| `desktop/browser_snapshot.ts` | `cd37d44a97f55c5fff0ac99d374bc64ac065624f` | `3ba8dd40e0` |
+| `desktop/console_host.ts` | `817225c855f6fa4e8e42d72efa3a2ca92bbc8722` | `f27e8447eb` |
+| `desktop/fleet_goal.ts` | `97d6af758c4497df67cff91d5fc50d1d4b9fe844` | `489ce3b5c1` |
+| `desktop/vault_destinations.ts` | `f11cb5a8468131363a1e53db92f873e25841dde8` | `6984c7b88c` |
+| `desktop/vault_env.ts` | `d511a0604f9baadd49cd7e05156acc000a9ebfd1` | `6984c7b88c` |
+| `desktop/vault_env_import.ts` | `c2bab1f7dbc3efb5338275d51a7f637c39c3070b` | `6984c7b88c` |
+| `desktop/vault_lifecycle.ts` | `c3fa4c999160c46523c0d2a53061d2fdf2fa28bf` | `6984c7b88c` |
+| `harness/mcp/registry.ts` | `8428074f4aabdbed6c7dd572efafe164b37d2089` | `6984c7b88c` |
+
+## Shared
+
+- JSON is read with `lucid_base::json::parse` and numbers are rounded with `lucid_base::number::to_fixed`.
+- `serde_json` still differs from `JSON.parse` on numbers beyond f64 (JS reads `Infinity`) and nesting deeper than 127: the whole document fails here.
+- Lengths count UTF-16 units as in TS.
+- `attention_center` reads its file with `lucid_policy::json`, which keeps an unpaired surrogate (as U+FFFD) and an endless number.
+
+## ask_lucid_actions (`desktop/ask_lucid_actions.ts`)
+
+- An `AskAction` is an enum of parameters plus `id`, `label`, `why` and `risk`. It serializes to the TS shape and has no `Deserialize`, so `validate_action` is the only way the engine builds one.
+- The `lucid-actions` fence regex needs a back-reference, so `split_fenced` scans lines, in linear time. `ask_lucid_followups` shares it.
+- `KnownIds::images` is a count (TS `images?: number`, absent is 0).
+- A lone surrogate inside a proposed text becomes U+FFFD (TS keeps it).
+- `Debug` of actions and replies prints ids and lengths, not the texts.
+- `lucid-ui/src/areas/ask_lucid/cards.rs` already carries the card side of the same labels (`Kind::label`, `Risk::label`, `setting_label`, detail rows). The UI crate does not depend on this one, so both exist.
+
+Tests: 26 of the 38 in `ask_lucid_actions.test.ts` are ported. Two of them check less: the brief test reads `ASK_ACTIONS_BRIEF` (`ASK_LUCID_SYSTEM` stays in TypeScript) and the label test leaves out the renderer's `droppedLine`. The 12 not ported test code that stays in TypeScript: 8 `answerAskLucid` service tests (`ask_lucid_service.ts` is a gate decision) and 4 that read the sources of `dev.ts`, the renderer and the validator.
+
+## ask_lucid_followups (`desktop/ask_lucid_followups.ts`)
+
+- The module has no test file. The 6 "follow-up questions" tests of `desktop/renderer/lucid_recs.test.ts` are ported (the brief test against `ASK_FOLLOWUPS_BRIEF` alone; `followupRecs` is the UI's).
+- Duplicate questions are compared with Rust `to_lowercase`, as TS `toLowerCase`.
+
+## ask_lucid_features (`desktop/ask_lucid_features.ts`)
+
+- TS `view?` and `setting?` are one `FeatureOffer`, so every entry has exactly one way in by type; the TS "explain it" row, which no entry reaches, is gone.
+- `FeatureSignals.lanes` is a count.
+
+Tests: 14 of the 24 in `ask_lucid_features.test.ts` are ported, and 2 in part: "the brief names the new kind" without `ASK_LUCID_SYSTEM`, and the question text of one `rank` test (`renderer/lucid_recs.ts` is the UI's). Not ported: 1 catalog test that reads `renderer/app.ts`, the other `rank` test, 2 `answerAskLucid` service tests and the 4 "confirm handler" source tests.
+
+## aos (`desktop/aos.ts`)
+
+- Functions that returned a new object change the goal in place and say whether they did, so the store still skips unchanged writes. `control`, `set_criterion`, `set_task_check` and `cancel_task` change nothing when they refuse.
+- `control`, `set_criterion` and `set_task_check` take `AosControl` and `AosMark` instead of raw strings and booleans.
+- Integers serialize without `.0`, as `JSON.stringify` writes them. Other magnitudes below 1e-5 or from 1e16 up are spelled differently (`5e-6` for TS `0.000005`, `1e+16` for TS `10000000000000000`); they read back equal, and only there do the goal file's bytes differ from the TS one.
+- `parse_goal` is stricter than TS on values only a hand edit produces: the status and budget caps must have their real types, unknown fields are dropped instead of kept, a task's optional fields of the wrong type read as absent, and unreadable attempt counts allow no further retry.
+- Stricter than the original: a task depending on a task that is not there (hand edit) is cancelled.
+- Stricter than the original: `parse_check_verdict` stops after reading 4 MiB in all and then fails every check. A balanced object that is JSON but that `serde_json` cannot hold (nesting over 128, a number beyond f64) ends the search and fails every check, so no later or inner object answers for it.
+- A UTF-16 cut (result tail, error head, verdict detail) drops a surrogate pair it would split; TS keeps half.
+- `Debug` of goals, criteria, tasks, checks and dispatches prints ids and lengths, not titles, criteria, blocked reasons, prompts, commands or results.
+- `lucid-api::fleet::AosSnapshot` is the client's opaque wire view of the same snapshot.
+
+Tests: all 24 of `aos.test.ts`, plus branch tests. Differential: seeded runs of up to 36 operations each, compared step by step including the goal file text.
+
+## fleet_goal (`desktop/fleet_goal.ts`)
+
+- No timer and no promises: the engine that owns a `FleetGoal` calls `beat()` at start and every `AOS_INTERVAL_S`, `dispatch` starts a turn and returns at once with a `DispatchTicket`, and the engine reports the end with `turn_ended` (as `chat_stream` leaves `tick` to its caller). `turn_ended` takes the ticket, which is not `Clone`, so a turn is reported once.
+- `lanes` returns a `Result`; an error is what a throwing tick is in TS (`consecutive_errors` and the `[aos] heartbeat tick failed` line on stderr).
+- The write is `lucid_base::atomic_file::write_atomic` (random temp suffix and fsync, where TS names the temp by pid).
+- The goal file is read only when it is a regular file of at most 16 MiB (`state_file::read_capped`, which never blocks on a FIFO).
+- Stricter than the original: dismissing reports a failed delete other than "not found".
+- On Windows the home folder is `USERPROFILE` (`lucid_session::util::home_dir`); untested here. Without a home, `fleet_goal_path` is `None`.
+- New dependency: `uuid` (already a workspace dependency) for the goal id, TS `randomUUID`.
+
+Tests: all 6 of `fleet_goal.test.ts`, plus disk and dispatch edges.
+
+## browser_snapshot (`desktop/browser_snapshot.ts`)
+
+- The page scripts are the TS template literals as evaluated; the differential holds them and every built script byte for byte.
+- `BrowserAction::from_value` is stricter than `isBrowserAction`: the optional fields must be strings (or absent), `kind` must be a string, and `node` must be a whole number no larger than 2^53. Fields the type does not name are dropped.
+- `BrowserPage::from_value` also requires `w`, `h`, both scroll numbers, a `fingerprint` and only valid actions; `is_browser_page_shape` is the TS check.
+- `BrowserFreshness::from_value` reads an `act` body's `fresh`; it keeps `guard: null` apart from a missing guard and drops fields the type does not name.
+- Freshness values are compared as parsed JSON. Both sides must go through the same parser, since `serde_json` may differ from JavaScript in the last digit of a long float.
+- `Debug` of actions, pages and freshness prints no label, value, address or text.
+
+Tests: all 12 of `browser_snapshot.test.ts`. The 2 "parses as a JS expression" tests are covered by holding the scripts to the TS bytes, which the TS tests parse; no JavaScript engine runs here. Untested: behaviour inside a live page (the TS leaves it to its smoke run).
+
+## browser_control (`desktop/browser_control.ts`)
+
+- The module globals are one `BrowserControl` to share behind an `Arc`; `resetBrowserControl` (a test seam) is a new instance.
+- `waitBrowserResult`'s promise is `wait_result`, which registers at once, then `BrowserWaiter::wait`, which blocks the calling thread for at most the timeout (as `chat_gate::when_idle`). Dropping the waiter unregisters it.
+- `BrowserCommandResult` is built by the caller; parsing the window's POST body stays with the route (`BrowserPage::from_value` for the page).
+- `Debug` prints no typed text, key combination, address, title, picture or error message.
+- `lucid-api::remote::BrowserStatusView` is the client's view of the status route.
+
+Tests: all 12 of `browser_control.test.ts`, plus expiry, dropped waiter and `Debug`.
+
+## console_host (`desktop/console_host.ts`)
+
+- `bun:ffi` becomes `extern "system"` declarations of the same kernel32 and user32 calls under `cfg(windows)` (no new dependency); the reasons "FFI unavailable" and "probe threw" cannot happen.
+- The Windows sequence runs against a `Console` trait, so its branches are tested on any platform. `ConsoleEvidence` carries `windows` for TS `platform`, and the terminal flag of `shouldAllocateConsole`.
+- On Windows, Rust `is_terminal` is also true for an MSYS or Cygwin pseudo-terminal (judged by pipe name). TS `isTTY` is likely false there (not checked), so a windowless engine started from Git Bash would report a terminal here and allocate no console. Development runs only.
+- Untested: the Windows calls themselves (no Windows host). Nothing calls `ensure_hidden_console` yet, and `lucid-shell/src/engine/mod.rs` `hide_window` still always passes `CREATE_NO_WINDOW`; an omp spawn should ask `omp_windows_hide`.
+
+Tests: all 7 of `console_host.test.ts`, plus the sequence's branches.
+
+## attention (`desktop/attention.ts`)
+
+- `lucid-shell/src/os/attention.rs` already carries the desktop notifier's slice (`AttentionKind`, `NOTIFY_KINDS`, `AttentionPrefs::parse`, `wants_os_notification`, `attention_text`) and `lucid-ui/src/areas/jobs/attention/mod.rs` `age` is `attentionAge`. This crate depends on neither, so both exist.
+- `lucid_relay_client::fleet_status::newly_stuck` reads only the liveness verdict, so the `stuck` flag a phone guest receives is folded into it here.
+- `AttentionPrefs::kinds` is indexed like `NOTIFY_KINDS`. `turns` is a `u64`.
+- `Debug` of events and lanes leaves the names out.
+- `attention_age` of a time that is not a number reads "now" (TS "NaNd").
+
+Tests: all 14 of `attention.test.ts`, plus wording and age.
+
+## attention_center (`desktop/attention_center.ts`)
+
+- No timer: the owner calls `observe` every `ATTENTION_TICK_MS` and shares the center behind a `Mutex`. `fleet_loaded` takes lane ids.
+- The saved file is `attention-inbox.json`, the TS format byte for byte: `{"v":1,"epoch":"..","seq":n,"items":[{"lane_id","lane_name","kind","at","notify","seq"}]}` and a newline, written by temp file and rename (`lucid_base::atomic_file`).
+- It is read only when it is a regular file of at most 256 KiB, and reading never blocks on a FIFO.
+- A lane name is cut at 200 UTF-16 units when read back; a surrogate pair across the cut is dropped (TS keeps half). A lone surrogate becomes U+FFFD. JSON nested deeper than 512 starts empty (TS reads it).
+- `attention_routes.ts` is not ported.
+
+Tests: 10 of the 15 in `attention_center.test.ts`; the other 5 test `attention_routes.ts`. Added: the file bytes and hand-edited values.
+
+## call_pulse (`desktop/call_pulse.ts`)
+
+- A process table row (`ProcRow` of `leftover_reaper.ts`) reaches the module through the `PulseProc` trait, so it needs no reaper type.
+- `call_pulse_proc.ts` (`workerProcesses`, `stopCallProcesses`) is not ported.
+- `stopped_call_note` of a time that is not a number says "about 1 min" (TS "NaN").
+- `turn_pending.ts` was ported before, as `lucid-session/src/turn_pending.rs` with all its tests; `oldest_call_start` reads its `OpenCalls`.
+
+Tests: 7 of the 8 in `call_pulse.test.ts` (the other is `workerProcesses`), plus branch tests.
+
+## turn_progress (`desktop/turn_progress.ts`)
+
+- `ProgressInput::new(history)` gives an idle worker; the caller sets the rest. `estimate_from_samples` takes the floor and basis that TS defaults to 2 and "any".
+- `ledger_turns` reads a line with `lucid_policy::json`; a model or session id with a lone surrogate reads with U+FFFD, and a label or scope cut never splits a pair (TS keeps half).
+- `Debug` of `OpenStep` and `Liveness` prints lengths, since labels carry command text.
+- The client side already has parts of it: `human_ms` in `lucid-ui/src/areas/chat/subagent.rs` and `areas/fleet/lane/transcript.rs`, and the line and aging rules in `areas/fleet/lane/progress.rs` and `areas/chat/hud.rs`. `lucid-api::fleet::ProgressView` is the client's view of the serialized shape.
+
+Tests: all 25 of `turn_progress.test.ts`, plus wording and the wire shape.
+
+## eta_backtest (`desktop/eta_backtest.ts`)
+
+- `synthetic_turns` uses the platform `ln`, `cos` and `exp`, then rounds to whole ms; the differential holds four corpora to the TS ones.
+
+Tests: all 3 of `eta_backtest.test.ts`.
+
+## vault_env (`desktop/vault_env.ts`)
+
+- The TS changes `process.env`. `VaultEnv` is a value: what the process was started with and the changes on top. `apply_to` gives them to a child, `get` and `set` read and change one name. The environment of the running process stays as it is.
+- The settings (embeddings, Creator refs, Local Providers) are read through a closure at each refresh; `settings_store.ts` is not part of this crate.
+- A key the process was started with is used at every refresh while its provider keeps its vault entry and host. The report's `names` are those from the vault.
+- Beside `LUCID_GIT_PAT_<HOST>` goes `LUCID_GIT_HOST_<HOST>`, the host the token was saved for, or `LUCID_GIT_LABEL_HOST_<HOST>` when only the entry's label names one (`lucid_vault::cred_env`). `redact_names` leaves both out.
+- `apply_to` is for the start of an agent alone; no other child gets these variables. `VaultEnv` holds the values as text for the life of the engine, so the engine is started with core dumps off.
+- The TS logs the names after each change; here the caller has them in `VaultEnvReport`.
+
+The TS has no tests of its own; there are 7 `char_vault_env_*`.
+
+## vault_env_import (`desktop/vault_env_import.ts`)
+
+- The module state is `EnvFiles`. The git program is a parameter, since `sandbox_exec.ts` is not ported.
+- `materialize` starts one thread that sleeps until its time is over, or until the file is written again or blanked. Dropping `EnvFiles` blanks what it wrote.
+- The journal `vault-env-materialized.json` is the TS one; each engine blanks what the other wrote.
+- `.gitignore` keeps its bytes and its mode. A `.env` that is not UTF-8 is read and not written.
+- A blank after an import is made in the text that was imported; a file that changed meanwhile is reported in `file_problem`.
+- An imported git token gets its host.
+- Every blank also overwrites and removes the temporary files of that `.env` (`.env.<pid>.<8 hex digits>.tmp`), and nothing else.
+- When a digest cannot be computed, no value is blanked, the entry stays in the journal and counts as failed. A journal that is not understood is not written over, and no `.env` is filled while it is there. An entry that is not understood is kept. The journal's folder is made with mode 0700.
+- A file counts as the repository's (`tracked`) when git says so, and also when git gives no clear answer and the workspace or a folder above it has a `.git`.
+- The timer ends by the time that passed or by the wall clock, whichever comes first. It looks at both at least once a minute.
+- `startup_cleanup` runs before anything else in the engine, and `shutdown_cleanup` on every way out.
+
+Tests: 25 `ts_*` for the tests that are not about routes or the start of an agent, 14 `char_*`, and 2 `diff_*` that run the TS under Bun on the same workspace, vault and journal (need `bun` and `git` on PATH).
+
+## vault_destinations (`desktop/vault_destinations.ts`)
+
+- The settings are the `DestinationSettings` trait over the raw JSON list, the connector the `KmsConnector` trait (`AddonConnector` is the add-on's).
+- Calls block. The automatic backup runs on one thread that ends when nothing waits; `flush_auto_backup` is for a clean shutdown.
+- Entries of one push go out in the order of their names there.
+- The problems of a refused input come in the order of the sorted field names.
+- `scrub_values` finds a value as it is, inside JSON and in base64, and each of these also percent-encoded or as a web form writes it, in any mix.
+- Saving a destination, turning on its automatic backup, an import and `materialize` are actions of a person, never a tool of the model.
+
+Tests: 14 `ts_dest_*` for `vault_destinations.test.ts` without its route tests and the one against an installed add-on, 3 `char_dest_*`, 1 `char_lifecycle_*`, and 1 `diff_*` for the pure functions beside the TS under Bun.
+
+## settings_vault
+
+Joins `lucid-settings` and the vault, which `desktop/settings_store.ts` does in one file: `SettingsVault` is the vault the owner of the settings file keeps its secrets in, and the owner is the `DestinationSettings` of the vault destinations.
+
+Tests: 2 `char_settings_vault_*`.
+
+## vault_lifecycle (`desktop/vault_lifecycle.ts`)
+
+- `startup_cleanup` and `shutdown_cleanup` take the `EnvFiles` and the `HostEnv`. The caller logs the counts.
+
+## remote_agents (`harness/mcp/registry.ts`)
+
+- Entries are JSON values, so a field of another build stays. The file is written by temp file and rename; a file that cannot be read or is not understood is an error for a write. Other fields of the file and entries of another shape are kept.
+- `lucidBinPath` is the caller's.
+
+Tests: the 6 of `registry.test.ts` as 5 `ts_registry_*`, and 3 `char_registry_*`.

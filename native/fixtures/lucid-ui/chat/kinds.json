@@ -1,0 +1,1081 @@
+{
+ "names": [
+  {
+   "name": "file.pdf",
+   "ext": "pdf",
+   "kind": {
+    "kind": "pdf",
+    "label": "PDF document",
+    "extract": "pdf"
+   },
+   "refusal": null
+  },
+  {
+   "name": "file.docx",
+   "ext": "docx",
+   "kind": {
+    "kind": "word",
+    "label": "Word document",
+    "extract": "docx"
+   },
+   "refusal": null
+  },
+  {
+   "name": "file.xlsx",
+   "ext": "xlsx",
+   "kind": {
+    "kind": "sheet",
+    "label": "Excel workbook",
+    "extract": "xlsx"
+   },
+   "refusal": null
+  },
+  {
+   "name": "file.csv",
+   "ext": "csv",
+   "kind": {
+    "kind": "sheet",
+    "label": "CSV spreadsheet",
+    "extract": "utf8"
+   },
+   "refusal": null
+  },
+  {
+   "name": "file.tsv",
+   "ext": "tsv",
+   "kind": {
+    "kind": "sheet",
+    "label": "TSV spreadsheet",
+    "extract": "utf8"
+   },
+   "refusal": null
+  },
+  {
+   "name": "file.pptx",
+   "ext": "pptx",
+   "kind": {
+    "kind": "slides",
+    "label": "PowerPoint presentation",
+    "extract": "pptx"
+   },
+   "refusal": null
+  },
+  {
+   "name": "file.md",
+   "ext": "md",
+   "kind": {
+    "kind": "markdown",
+    "label": "Markdown document",
+    "extract": "utf8"
+   },
+   "refusal": null
+  },
+  {
+   "name": "file.markdown",
+   "ext": "markdown",
+   "kind": {
+    "kind": "markdown",
+    "label": "Markdown document",
+    "extract": "utf8"
+   },
+   "refusal": null
+  },
+  {
+   "name": "file.txt",
+   "ext": "txt",
+   "kind": {
+    "kind": "text",
+    "label": "Plain text",
+    "extract": "utf8"
+   },
+   "refusal": null
+  },
+  {
+   "name": "file.log",
+   "ext": "log",
+   "kind": {
+    "kind": "text",
+    "label": "Log file",
+    "extract": "utf8"
+   },
+   "refusal": null
+  },
+  {
+   "name": "file.rtf",
+   "ext": "rtf",
+   "kind": {
+    "kind": "text",
+    "label": "Rich text",
+    "extract": "utf8"
+   },
+   "refusal": null
+  },
+  {
+   "name": "file.json",
+   "ext": "json",
+   "kind": {
+    "kind": "data",
+    "label": "JSON data",
+    "extract": "utf8"
+   },
+   "refusal": null
+  },
+  {
+   "name": "file.jsonl",
+   "ext": "jsonl",
+   "kind": {
+    "kind": "data",
+    "label": "JSON Lines data",
+    "extract": "utf8"
+   },
+   "refusal": null
+  },
+  {
+   "name": "file.yaml",
+   "ext": "yaml",
+   "kind": {
+    "kind": "data",
+    "label": "YAML data",
+    "extract": "utf8"
+   },
+   "refusal": null
+  },
+  {
+   "name": "file.yml",
+   "ext": "yml",
+   "kind": {
+    "kind": "data",
+    "label": "YAML data",
+    "extract": "utf8"
+   },
+   "refusal": null
+  },
+  {
+   "name": "file.toml",
+   "ext": "toml",
+   "kind": {
+    "kind": "data",
+    "label": "TOML data",
+    "extract": "utf8"
+   },
+   "refusal": null
+  },
+  {
+   "name": "file.xml",
+   "ext": "xml",
+   "kind": {
+    "kind": "data",
+    "label": "XML data",
+    "extract": "utf8"
+   },
+   "refusal": null
+  },
+  {
+   "name": "file.ini",
+   "ext": "ini",
+   "kind": {
+    "kind": "data",
+    "label": "INI settings",
+    "extract": "utf8"
+   },
+   "refusal": null
+  },
+  {
+   "name": "file.sql",
+   "ext": "sql",
+   "kind": {
+    "kind": "data",
+    "label": "SQL script",
+    "extract": "utf8"
+   },
+   "refusal": null
+  },
+  {
+   "name": "file.html",
+   "ext": "html",
+   "kind": {
+    "kind": "web",
+    "label": "HTML page",
+    "extract": "utf8"
+   },
+   "refusal": null
+  },
+  {
+   "name": "file.htm",
+   "ext": "htm",
+   "kind": {
+    "kind": "web",
+    "label": "HTML page",
+    "extract": "utf8"
+   },
+   "refusal": null
+  },
+  {
+   "name": "file.css",
+   "ext": "css",
+   "kind": {
+    "kind": "web",
+    "label": "CSS stylesheet",
+    "extract": "utf8"
+   },
+   "refusal": null
+  },
+  {
+   "name": "file.svg",
+   "ext": "svg",
+   "kind": {
+    "kind": "web",
+    "label": "SVG drawing",
+    "extract": "utf8"
+   },
+   "refusal": null
+  },
+  {
+   "name": "file.ts",
+   "ext": "ts",
+   "kind": {
+    "kind": "code",
+    "label": "TypeScript source",
+    "extract": "utf8"
+   },
+   "refusal": null
+  },
+  {
+   "name": "file.tsx",
+   "ext": "tsx",
+   "kind": {
+    "kind": "code",
+    "label": "TypeScript React source",
+    "extract": "utf8"
+   },
+   "refusal": null
+  },
+  {
+   "name": "file.js",
+   "ext": "js",
+   "kind": {
+    "kind": "code",
+    "label": "JavaScript source",
+    "extract": "utf8"
+   },
+   "refusal": null
+  },
+  {
+   "name": "file.jsx",
+   "ext": "jsx",
+   "kind": {
+    "kind": "code",
+    "label": "JavaScript React source",
+    "extract": "utf8"
+   },
+   "refusal": null
+  },
+  {
+   "name": "file.mjs",
+   "ext": "mjs",
+   "kind": {
+    "kind": "code",
+    "label": "JavaScript module",
+    "extract": "utf8"
+   },
+   "refusal": null
+  },
+  {
+   "name": "file.py",
+   "ext": "py",
+   "kind": {
+    "kind": "code",
+    "label": "Python source",
+    "extract": "utf8"
+   },
+   "refusal": null
+  },
+  {
+   "name": "file.rs",
+   "ext": "rs",
+   "kind": {
+    "kind": "code",
+    "label": "Rust source",
+    "extract": "utf8"
+   },
+   "refusal": null
+  },
+  {
+   "name": "file.go",
+   "ext": "go",
+   "kind": {
+    "kind": "code",
+    "label": "Go source",
+    "extract": "utf8"
+   },
+   "refusal": null
+  },
+  {
+   "name": "file.java",
+   "ext": "java",
+   "kind": {
+    "kind": "code",
+    "label": "Java source",
+    "extract": "utf8"
+   },
+   "refusal": null
+  },
+  {
+   "name": "file.kt",
+   "ext": "kt",
+   "kind": {
+    "kind": "code",
+    "label": "Kotlin source",
+    "extract": "utf8"
+   },
+   "refusal": null
+  },
+  {
+   "name": "file.cs",
+   "ext": "cs",
+   "kind": {
+    "kind": "code",
+    "label": "C# source",
+    "extract": "utf8"
+   },
+   "refusal": null
+  },
+  {
+   "name": "file.c",
+   "ext": "c",
+   "kind": {
+    "kind": "code",
+    "label": "C source",
+    "extract": "utf8"
+   },
+   "refusal": null
+  },
+  {
+   "name": "file.h",
+   "ext": "h",
+   "kind": {
+    "kind": "code",
+    "label": "C header",
+    "extract": "utf8"
+   },
+   "refusal": null
+  },
+  {
+   "name": "file.cpp",
+   "ext": "cpp",
+   "kind": {
+    "kind": "code",
+    "label": "C++ source",
+    "extract": "utf8"
+   },
+   "refusal": null
+  },
+  {
+   "name": "file.hpp",
+   "ext": "hpp",
+   "kind": {
+    "kind": "code",
+    "label": "C++ header",
+    "extract": "utf8"
+   },
+   "refusal": null
+  },
+  {
+   "name": "file.rb",
+   "ext": "rb",
+   "kind": {
+    "kind": "code",
+    "label": "Ruby source",
+    "extract": "utf8"
+   },
+   "refusal": null
+  },
+  {
+   "name": "file.php",
+   "ext": "php",
+   "kind": {
+    "kind": "code",
+    "label": "PHP source",
+    "extract": "utf8"
+   },
+   "refusal": null
+  },
+  {
+   "name": "file.swift",
+   "ext": "swift",
+   "kind": {
+    "kind": "code",
+    "label": "Swift source",
+    "extract": "utf8"
+   },
+   "refusal": null
+  },
+  {
+   "name": "file.sh",
+   "ext": "sh",
+   "kind": {
+    "kind": "code",
+    "label": "Shell script",
+    "extract": "utf8"
+   },
+   "refusal": null
+  },
+  {
+   "name": "file.ps1",
+   "ext": "ps1",
+   "kind": {
+    "kind": "code",
+    "label": "PowerShell script",
+    "extract": "utf8"
+   },
+   "refusal": null
+  },
+  {
+   "name": "file.bat",
+   "ext": "bat",
+   "kind": {
+    "kind": "code",
+    "label": "Batch script",
+    "extract": "utf8"
+   },
+   "refusal": null
+  },
+  {
+   "name": "file.png",
+   "ext": "png",
+   "kind": {
+    "kind": "image",
+    "label": "PNG image",
+    "extract": "image"
+   },
+   "refusal": null
+  },
+  {
+   "name": "file.jpg",
+   "ext": "jpg",
+   "kind": {
+    "kind": "image",
+    "label": "JPEG image",
+    "extract": "image"
+   },
+   "refusal": null
+  },
+  {
+   "name": "file.jpeg",
+   "ext": "jpeg",
+   "kind": {
+    "kind": "image",
+    "label": "JPEG image",
+    "extract": "image"
+   },
+   "refusal": null
+  },
+  {
+   "name": "file.webp",
+   "ext": "webp",
+   "kind": {
+    "kind": "image",
+    "label": "WebP image",
+    "extract": "image"
+   },
+   "refusal": null
+  },
+  {
+   "name": "file.gif",
+   "ext": "gif",
+   "kind": {
+    "kind": "image",
+    "label": "GIF image",
+    "extract": "image"
+   },
+   "refusal": null
+  },
+  {
+   "name": "x.doc",
+   "ext": "doc",
+   "kind": {
+    "kind": "other",
+    "label": ".doc file",
+    "extract": "utf8"
+   },
+   "refusal": "Save it as .docx and add it again: the old Word format cannot be read safely."
+  },
+  {
+   "name": "x.xls",
+   "ext": "xls",
+   "kind": {
+    "kind": "other",
+    "label": ".xls file",
+    "extract": "utf8"
+   },
+   "refusal": "Save it as .xlsx or .csv and add it again: the old Excel format cannot be read safely."
+  },
+  {
+   "name": "x.ppt",
+   "ext": "ppt",
+   "kind": {
+    "kind": "other",
+    "label": ".ppt file",
+    "extract": "utf8"
+   },
+   "refusal": "Save it as .pptx and add it again: the old PowerPoint format cannot be read safely."
+  },
+  {
+   "name": "x.exe",
+   "ext": "exe",
+   "kind": {
+    "kind": "other",
+    "label": ".exe file",
+    "extract": "utf8"
+   },
+   "refusal": "Programs cannot be attached."
+  },
+  {
+   "name": "x.dll",
+   "ext": "dll",
+   "kind": {
+    "kind": "other",
+    "label": ".dll file",
+    "extract": "utf8"
+   },
+   "refusal": "Programs cannot be attached."
+  },
+  {
+   "name": "x.msi",
+   "ext": "msi",
+   "kind": {
+    "kind": "other",
+    "label": ".msi file",
+    "extract": "utf8"
+   },
+   "refusal": "Installers cannot be attached."
+  },
+  {
+   "name": "x.zip",
+   "ext": "zip",
+   "kind": {
+    "kind": "other",
+    "label": ".zip file",
+    "extract": "utf8"
+   },
+   "refusal": "Archives cannot be attached: add the files inside it instead."
+  },
+  {
+   "name": "x.7z",
+   "ext": "7z",
+   "kind": {
+    "kind": "other",
+    "label": ".7z file",
+    "extract": "utf8"
+   },
+   "refusal": "Archives cannot be attached: add the files inside it instead."
+  },
+  {
+   "name": "x.rar",
+   "ext": "rar",
+   "kind": {
+    "kind": "other",
+    "label": ".rar file",
+    "extract": "utf8"
+   },
+   "refusal": "Archives cannot be attached: add the files inside it instead."
+  },
+  {
+   "name": "README",
+   "ext": "",
+   "kind": {
+    "kind": "other",
+    "label": "File",
+    "extract": "utf8"
+   },
+   "refusal": null
+  },
+  {
+   "name": ".env",
+   "ext": "",
+   "kind": {
+    "kind": "other",
+    "label": "File",
+    "extract": "utf8"
+   },
+   "refusal": null
+  },
+  {
+   "name": "a.",
+   "ext": "",
+   "kind": {
+    "kind": "other",
+    "label": "File",
+    "extract": "utf8"
+   },
+   "refusal": null
+  },
+  {
+   "name": "Report.PDF",
+   "ext": "pdf",
+   "kind": {
+    "kind": "pdf",
+    "label": "PDF document",
+    "extract": "pdf"
+   },
+   "refusal": null
+  },
+  {
+   "name": "dir/sub.d/notes",
+   "ext": "",
+   "kind": {
+    "kind": "other",
+    "label": "File",
+    "extract": "utf8"
+   },
+   "refusal": null
+  },
+  {
+   "name": "C:\\Users\\me\\Plan.DOCX",
+   "ext": "docx",
+   "kind": {
+    "kind": "word",
+    "label": "Word document",
+    "extract": "docx"
+   },
+   "refusal": null
+  },
+  {
+   "name": "photo.HEIC",
+   "ext": "heic",
+   "kind": {
+    "kind": "other",
+    "label": ".heic file",
+    "extract": "utf8"
+   },
+   "refusal": null
+  },
+  {
+   "name": "archive.tar.gz",
+   "ext": "gz",
+   "kind": {
+    "kind": "other",
+    "label": ".gz file",
+    "extract": "utf8"
+   },
+   "refusal": null
+  },
+  {
+   "name": "weird.ExT",
+   "ext": "ext",
+   "kind": {
+    "kind": "other",
+    "label": ".ext file",
+    "extract": "utf8"
+   },
+   "refusal": null
+  },
+  {
+   "name": "",
+   "ext": "",
+   "kind": {
+    "kind": "other",
+    "label": "File",
+    "extract": "utf8"
+   },
+   "refusal": null
+  }
+ ],
+ "bytes": [
+  {
+   "n": 0,
+   "out": "0 B"
+  },
+  {
+   "n": 1,
+   "out": "1 B"
+  },
+  {
+   "n": 812,
+   "out": "812 B"
+  },
+  {
+   "n": 1023,
+   "out": "1023 B"
+  },
+  {
+   "n": 1024,
+   "out": "1.0 KB"
+  },
+  {
+   "n": 1280,
+   "out": "1.3 KB"
+  },
+  {
+   "n": 1331,
+   "out": "1.3 KB"
+  },
+  {
+   "n": 10239,
+   "out": "10.0 KB"
+  },
+  {
+   "n": 10240,
+   "out": "10 KB"
+  },
+  {
+   "n": 14540,
+   "out": "14 KB"
+  },
+  {
+   "n": 524288,
+   "out": "512 KB"
+  },
+  {
+   "n": 1048575,
+   "out": "1024 KB"
+  },
+  {
+   "n": 1048576,
+   "out": "1.0 MB"
+  },
+  {
+   "n": 3250585,
+   "out": "3.1 MB"
+  },
+  {
+   "n": 26214400,
+   "out": "25.0 MB"
+  },
+  {
+   "n": 26214401,
+   "out": "25.0 MB"
+  },
+  {
+   "n": 1073741824,
+   "out": "1024.0 MB"
+  }
+ ],
+ "policy": [
+  {
+   "in": null,
+   "out": {
+    "enabled": false,
+    "files": 0,
+    "bytes": 0,
+    "retentionDays": 7
+   }
+  },
+  {
+   "in": {
+    "enabled": true,
+    "files": 10,
+    "bytes": 26214400,
+    "retentionDays": 7
+   },
+   "out": {
+    "enabled": true,
+    "files": 10,
+    "bytes": 26214400,
+    "retentionDays": 7
+   }
+  },
+  {
+   "in": {
+    "enabled": true,
+    "files": 50,
+    "bytes": 1000000000000,
+    "retentionDays": 30
+   },
+   "out": {
+    "enabled": true,
+    "files": 10,
+    "bytes": 26214400,
+    "retentionDays": 30
+   }
+  },
+  {
+   "in": {
+    "enabled": true,
+    "files": 3.7,
+    "bytes": 1048576.9,
+    "retentionDays": 0
+   },
+   "out": {
+    "enabled": true,
+    "files": 3,
+    "bytes": 1048576,
+    "retentionDays": 7
+   }
+  },
+  {
+   "in": {
+    "enabled": false,
+    "files": 10,
+    "bytes": 1000,
+    "retentionDays": 7
+   },
+   "out": {
+    "enabled": false,
+    "files": 10,
+    "bytes": 1000,
+    "retentionDays": 7
+   }
+  },
+  {
+   "in": {
+    "enabled": true,
+    "files": 0,
+    "bytes": 1000,
+    "retentionDays": 2
+   },
+   "out": {
+    "enabled": false,
+    "files": 0,
+    "bytes": 1000,
+    "retentionDays": 2
+   }
+  },
+  {
+   "in": {
+    "enabled": true,
+    "files": -2,
+    "bytes": -5,
+    "retentionDays": -1
+   },
+   "out": {
+    "enabled": false,
+    "files": 0,
+    "bytes": 0,
+    "retentionDays": 7
+   }
+  }
+ ],
+ "routed": [
+  {
+   "name": "a.png",
+   "mime": "image/png",
+   "out": true
+  },
+  {
+   "name": "a",
+   "mime": "image/jpeg",
+   "out": true
+  },
+  {
+   "name": "a.svg",
+   "mime": "image/svg+xml",
+   "out": false
+  },
+  {
+   "name": "a.heic",
+   "mime": "image/heic",
+   "out": false
+  },
+  {
+   "name": "a.txt",
+   "mime": "image/png",
+   "out": false
+  },
+  {
+   "name": "A.JPG",
+   "mime": "IMAGE/JPEG",
+   "out": true
+  }
+ ],
+ "hidden": [
+  {
+   "p": "a/b.txt",
+   "out": false
+  },
+  {
+   "p": ".git/config",
+   "out": true
+  },
+  {
+   "p": "x/.env",
+   "out": true
+  },
+  {
+   "p": "a/./b",
+   "out": false
+  },
+  {
+   "p": ".",
+   "out": false
+  },
+  {
+   "p": "src\\.cache\\x",
+   "out": true
+  }
+ ],
+ "tips": [
+  {
+   "v": {
+    "name": "notes.txt",
+    "ext": "txt",
+    "kind": "text",
+    "label": "Plain text",
+    "bytes": 812,
+    "state": "staging"
+   },
+   "days": 7,
+   "out": "notes.txt|Source: Not available in the browser\nType: .txt (Plain text)\nSize: 812 B\nCopying and scanning"
+  },
+  {
+   "v": {
+    "name": "notes.txt",
+    "ext": "txt",
+    "kind": "text",
+    "label": "Plain text",
+    "bytes": 812,
+    "sourcePath": "/home/me/notes.txt",
+    "state": "staging"
+   },
+   "days": 1,
+   "out": "notes.txt|Source: /home/me/notes.txt\nType: .txt (Plain text)\nSize: 812 B\nCopying and scanning"
+  },
+  {
+   "v": {
+    "name": "bad.exe",
+    "ext": "exe",
+    "kind": "other",
+    "label": ".exe file",
+    "bytes": 2048,
+    "state": "blocked",
+    "reason": "Programs cannot be attached."
+   },
+   "days": 7,
+   "out": "bad.exe|Source: Not available in the browser\nType: .exe (.exe file)\nSize: 2.0 KB\nBlocked: Programs cannot be attached."
+  },
+  {
+   "v": {
+    "name": "x|y.md",
+    "ext": "md",
+    "kind": "markdown",
+    "label": "Markdown document",
+    "bytes": 5,
+    "state": "blocked"
+   },
+   "days": 7,
+   "out": "x\\|y.md|Source: Not available in the browser\nType: .md (Markdown document)\nSize: 5 B\nBlocked: It could not be attached."
+  },
+  {
+   "v": {
+    "id": "att_1",
+    "name": "report.pdf",
+    "ext": "pdf",
+    "kind": "pdf",
+    "label": "PDF document",
+    "bytes": 1331,
+    "stagedPath": "/s/report.pdf",
+    "chars": 1234567,
+    "truncated": true,
+    "state": "ready",
+    "sourcePath": "/u/report.pdf",
+    "pages": 12,
+    "hiddenRemoved": 1
+   },
+   "days": 7,
+   "out": "report.pdf|Source: /u/report.pdf\nType: .pdf (PDF document)\nSize: 1.3 KB\nCopy: /s/report.pdf (kept 7 days)\nPages: 12\nText: 1,234,567 characters (the prompt carries the first part; the agent can read the rest from the copy)\nCleaned: 1 invisible character (zero-width or text-direction marks) removed before the scan"
+  },
+  {
+   "v": {
+    "id": "att_1",
+    "name": "report.pdf",
+    "ext": "pdf",
+    "kind": "pdf",
+    "label": "PDF document",
+    "bytes": 1331,
+    "stagedPath": "/s/report.pdf",
+    "chars": 1,
+    "truncated": false,
+    "state": "ready",
+    "hiddenRemoved": 3
+   },
+   "days": 2,
+   "out": "report.pdf|Source: Not available in the browser\nType: .pdf (PDF document)\nSize: 1.3 KB\nCopy: /s/report.pdf (kept 2 days)\nText: 1 character\nCleaned: 3 invisible characters (zero-width or text-direction marks) removed before the scan"
+  },
+  {
+   "v": {
+    "name": "pick.html",
+    "display": "div#main > p",
+    "ext": "html",
+    "kind": "web",
+    "label": "HTML page",
+    "bytes": 99,
+    "state": "ready",
+    "chars": 10
+   },
+   "days": 7,
+   "out": "div#main > p|File: pick.html\nSource: Not available in the browser\nType: .html (HTML page)\nSize: 99 B\nText: 10 characters"
+  },
+  {
+   "v": {
+    "name": "lane.ts",
+    "ext": "ts",
+    "kind": "code",
+    "label": "TypeScript source",
+    "bytes": 300,
+    "state": "sent"
+   },
+   "days": 7,
+   "out": "lane.ts|Type: .ts (TypeScript source)\nSize: 300 B"
+  },
+  {
+   "v": {
+    "name": "s.csv",
+    "ext": "csv",
+    "kind": "sheet",
+    "label": "CSV spreadsheet",
+    "bytes": 30,
+    "state": "sending",
+    "stagedPath": "/c",
+    "chars": 0,
+    "truncated": false
+   },
+   "days": 7,
+   "out": "s.csv|Source: Not available in the browser\nType: .csv (CSV spreadsheet)\nSize: 30 B\nCopy: /c (kept 7 days)\nText: 0 characters"
+  }
+ ],
+ "missing": [
+  {
+   "n": 0,
+   "out": null
+  },
+  {
+   "n": 1,
+   "out": "1 attached file is no longer available; add it again."
+  },
+  {
+   "n": 2,
+   "out": "2 attached files are no longer available; add them again."
+  },
+  {
+   "n": 1500,
+   "out": "1,500 attached files are no longer available; add them again."
+  }
+ ],
+ "folderDrop": [
+  {
+   "n": 0,
+   "f": true,
+   "out": ""
+  },
+  {
+   "n": 1,
+   "f": true,
+   "out": "A folder was not added: use + then Add folder to add the files inside."
+  },
+  {
+   "n": 3,
+   "f": true,
+   "out": "3 folders were not added: use + then Add folder to add the files inside."
+  },
+  {
+   "n": 1,
+   "f": false,
+   "out": "A folder was not added: drop the files themselves."
+  },
+  {
+   "n": 2,
+   "f": false,
+   "out": "2 folders were not added: drop the files themselves."
+  }
+ ]
+}

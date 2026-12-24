@@ -1,0 +1,356 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! The surfaces an area opens in: the side panel beside the chat, the dock floating over it, the
+//! full view, the drawer and the dialog (`docs/parity/visual/places.md`).
+
+use egui::{
+    Align2, Area as EguiArea, Color32, CursorIcon, FontId, Frame, Id, Key, Modal, Modifiers, Order,
+    Panel, Rect, Sense, Stroke, Ui, UiBuilder, UiKind, pos2, vec2,
+};
+use lucid_ui_kit::theme::Palette;
+
+use super::paint::{self, color};
+use super::places::{self, Form, form};
+use super::titlebar::{self, Look, QUIET, icon_button};
+use super::{Shell, rail, signals, slot, statusbar};
+use crate::areas::{AreaCtx, AreaId};
+
+/// `.set-head`: `padding: 13px 16px` around a 30 px button, and the line below.
+const HEAD_H: f32 = 48.0;
+/// `.set-close`.
+const CLOSE: Look = Look {
+    glyph: 16.0,
+    radius: 8,
+    ..QUIET
+};
+/// The part of a dock that moves it: `.share-dock-head`.
+const DOCK_HEAD_H: f32 = 42.0;
+/// `.share-dock-rz`.
+const EDGE: f32 = 7.0;
+
+/// Where the docks are; the window's bottom right until the user moves them.
+#[derive(Debug, Default)]
+pub(super) struct Docks {
+    fleet: Option<Rect>,
+}
+
+/// `.set-head`: icon, title and the close button. True when closed.
+fn head(ui: &mut Ui, p: &Palette, id: AreaId) -> bool {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), HEAD_H), Sense::hover());
+    let y = rect.center().y;
+    let painter = ui.painter();
+    painter.hline(
+        rect.x_range(),
+        rect.bottom() - 0.5,
+        Stroke::new(1.0, color(p, "line-soft")),
+    );
+    paint::icon(
+        painter,
+        pos2(rect.left() + 24.5, y),
+        17.0,
+        id.icon(),
+        color(p, "accent-2"),
+    );
+    let font = FontId::proportional(14.0);
+    let room = rect.width() - 42.0 - 60.0;
+    let title = paint::line(ui, id.title(), font, color(p, "txt"), 0.0, room);
+    paint::put(painter, rect.left() + 42.0, y, title);
+    close(ui, p, pos2(rect.right() - 31.0, y), id)
+}
+
+/// `.set-close` around `center`.
+fn close(ui: &Ui, p: &Palette, center: egui::Pos2, id: AreaId) -> bool {
+    let at = Rect::from_center_size(center, vec2(30.0, 30.0));
+    let name = format!("Close {}", id.title());
+    icon_button(ui, p, (at, at), "close", &name, "Close", CLOSE).clicked()
+}
+
+/// `.modal-ov`. It also blurs what is under it by 3 px, which egui cannot do.
+pub(super) fn modal_scrim(p: &Palette) -> Color32 {
+    paint::alpha(p, "scrim-rgb", 0.6)
+}
+
+impl Shell {
+    fn draw_area(&mut self, ui: &mut Ui, p: &'static Palette, id: AreaId) {
+        let ctx = AreaCtx::new(p, &self.requests, self.engine.as_ref())
+            .with_prefs(self.prefs.as_ref())
+            .with_time(ui.input(|i| i.time));
+        self.areas[slot(id)].ui(ui, &ctx);
+    }
+
+    /// `.kg`, `#preview`: a column beside the chat. Returns the rect of the area's content.
+    pub(super) fn side_panel(&mut self, ui: &mut Ui, p: &'static Palette, id: AreaId) -> Rect {
+        let window = ui.ctx().content_rect().width();
+        let width = places::side_width(id, window, ui.available_width());
+        Panel::right("lucid-side")
+            .frame(Frame::new().fill(color(p, "bg-1")))
+            .exact_size(width.round())
+            .resizable(false)
+            .show(ui, |ui| {
+                let all = ui.max_rect();
+                ui.painter().vline(
+                    all.left() + 0.5,
+                    all.y_range(),
+                    Stroke::new(1.0, color(p, "line-soft")),
+                );
+                ui.spacing_mut().item_spacing.y = 0.0;
+                if head(ui, p, id) {
+                    self.nav = self.nav.to_chat();
+                }
+                let body = ui.available_rect_before_wrap().shrink2(vec2(14.0, 10.0));
+                ui.scope_builder(UiBuilder::new().max_rect(body), |ui| {
+                    ui.reset_style();
+                    self.draw_area(ui, p, id);
+                });
+                body
+            })
+            .inner
+    }
+
+    /// `.orbit-view`, `.viz-view`: everything under the title bar.
+    pub(super) fn full_view(&mut self, ui: &mut Ui, p: &'static Palette) -> Rect {
+        let id = self.nav.main();
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let free = !egui::Popup::is_any_open(ui.ctx()) && self.nav.overlay().is_none();
+        let esc = free && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+        if head(ui, p, id) || esc {
+            self.nav = self.nav.to_chat();
+            ui.ctx().request_repaint();
+        }
+        let body = ui.available_rect_before_wrap().shrink2(vec2(16.0, 12.0));
+        ui.scope_builder(UiBuilder::new().max_rect(body), |ui| {
+            ui.reset_style();
+            self.draw_area(ui, p, id);
+        });
+        body
+    }
+
+    /// The dialog (`#settings`, `.modal`) or drawer (`.plg-drawer`) over the window. Esc, its
+    /// close button, or a press outside it closes it, unless something is drawn above it.
+    /// Returns what it drew and where.
+    pub(super) fn overlay_ui(
+        &mut self,
+        ui: &Ui,
+        p: &'static Palette,
+        window: Rect,
+    ) -> Option<(AreaId, Rect)> {
+        let top = self.nav.overlay()?;
+        // `#settings[data-layout="panel"]`: `min(560px, 92vw)` at the right, under the title bar.
+        let panel = top == AreaId::Settings && signals::settings_panel(ui.ctx());
+        let drawer = form(top) == Form::Drawer || panel;
+        let rect = if panel {
+            let w = (window.width() * 0.92).min(560.0);
+            window
+                .with_min_y(window.top() + titlebar::HEIGHT)
+                .with_min_x((window.right() - w).round())
+        } else if drawer {
+            let work = Rect::from_min_max(
+                window.min + vec2(rail::WIDTH, titlebar::HEIGHT),
+                window.max - vec2(0.0, statusbar::HEIGHT),
+            );
+            // `drawerGeometry`: `max(320, min(1180, 88vw, room))`.
+            let w = (window.width() * 0.88).min(1180.0).min(work.width());
+            work.with_min_x(work.right() - w.max(320.0))
+        } else {
+            let size = places::dialog_size(top, window.size());
+            // Settings centers under the title bar, the others in the window.
+            let center = if top == AreaId::Settings {
+                window.center() + vec2(0.0, titlebar::HEIGHT / 2.0)
+            } else {
+                window.center()
+            };
+            let at = Rect::from_center_size(center.round(), size.round());
+            // The title bar stays in reach above every dialog.
+            let under = window.top() + titlebar::HEIGHT;
+            at.translate(vec2(0.0, (under - at.top()).max(0.0)))
+        };
+        let id = Id::unique("lucid-overlay");
+        let scrim = match (drawer, top) {
+            (true, _) => Color32::TRANSPARENT,
+            (false, AreaId::Settings) => paint::alpha(p, "scrim-rgb", 0.55),
+            (false, _) => modal_scrim(p),
+        };
+        let resp = Modal::new(id)
+            .area(
+                EguiArea::new(id)
+                    .kind(UiKind::Modal)
+                    .order(Order::Foreground)
+                    .fixed_pos(rect.min),
+            )
+            .backdrop_color(scrim)
+            .frame(Frame::NONE)
+            .show(ui.ctx(), |ui| {
+                ui.set_min_size(rect.size());
+                let painter = ui.painter();
+                let sh = paint::alpha(p, "sh-rgb", 0.58);
+                paint::shadow(painter, rect, 14, (18, 44, 12.0), sh);
+                let radius = if drawer { 0 } else { 14 };
+                painter.rect_filled(rect, radius, color(p, "bg-1"));
+                paint::border(painter, rect, radius, color(p, "line-strong"));
+                let inner = UiBuilder::new().max_rect(rect.shrink(1.0));
+                ui.scope_builder(inner, |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    // Settings draws its own head, with room at the right for the button.
+                    let own_head = top == AreaId::Settings;
+                    let closed = if own_head {
+                        close(ui, p, rect.right_top() + vec2(-32.0, 29.0), top)
+                    } else {
+                        head(ui, p, top)
+                    };
+                    let pad = if own_head {
+                        egui::Vec2::ZERO
+                    } else {
+                        vec2(18.0, 12.0)
+                    };
+                    let body = ui.available_rect_before_wrap().shrink2(pad);
+                    ui.scope_builder(UiBuilder::new().max_rect(body), |ui| {
+                        ui.reset_style();
+                        self.draw_area(ui, p, top);
+                    });
+                    closed
+                })
+                .inner
+            });
+        // Esc or a press outside belongs to a float or dialog drawn above the overlay.
+        let on_top =
+            self.floating.is_some() || self.prompt.is_some() || self.frame.search.is_open();
+        if resp.inner || (!on_top && resp.should_close()) {
+            self.nav = self.nav.back();
+            ui.ctx().request_repaint();
+        }
+        Some((top, rect))
+    }
+
+    /// The Fleet dock (`.share-dock.fleet-dock`): floats over the chat; its head moves it, its
+    /// edges resize it. Returns where it is.
+    pub(super) fn dock_ui(&mut self, ui: &Ui, p: &'static Palette, window: Rect) -> Option<Rect> {
+        let id = self.nav.dock()?;
+        if form(self.nav.main()) == Form::Full {
+            return None;
+        }
+        if signals::is_dock_pill(ui.ctx()) {
+            return Some(self.dock_pill_ui(ui, p, window, id));
+        }
+        let rect = places::clamp_dock(
+            self.docks
+                .fleet
+                .unwrap_or_else(|| places::fleet_dock(window)),
+            window,
+        );
+        let mut next = None;
+        let mut closed = false;
+        let layer = Id::unique("lucid-dock");
+        EguiArea::new(layer)
+            .order(Order::Middle)
+            .fixed_pos(rect.min)
+            .show(ui.ctx(), |ui| {
+                ui.set_min_size(rect.size());
+                let painter = ui.painter();
+                let sh = paint::alpha(p, "sh-rgb", 0.5);
+                paint::shadow(painter, rect, 12, (18, 48, 0.0), sh);
+                painter.rect_filled(rect, 12, color(p, "bg-1"));
+                paint::border(painter, rect, 12, color(p, "line"));
+                // Before the content, so its controls win the press.
+                let grip = rect.with_max_y(rect.top() + DOCK_HEAD_H);
+                let r = ui
+                    .interact(grip, layer.with("grip"), Sense::drag())
+                    .on_hover_cursor(CursorIcon::Grab);
+                if r.dragged() {
+                    next = Some(places::clamp_dock(rect.translate(r.drag_delta()), window));
+                } else if r.drag_stopped() {
+                    next = Some(places::snap_dock(rect, window, rail::WIDTH));
+                }
+                // The area draws its own head and padding, up to the border (`.share-dock-head`).
+                let inner = UiBuilder::new().max_rect(rect.shrink(1.0));
+                ui.scope_builder(inner, |ui| {
+                    ui.set_clip_rect(rect.shrink(1.0).intersect(ui.clip_rect()));
+                    self.draw_area(ui, p, id);
+                });
+                if let Some(r) = resize(ui, layer, rect) {
+                    next = Some(places::clamp_dock(r, window));
+                }
+                // The area takes Esc first and minimizes to its pill; this closes a dock whose area
+                // left the key alone. The agents keep running.
+                closed = ui.rect_contains_pointer(rect)
+                    && !egui::Popup::is_any_open(ui.ctx())
+                    && self.nav.overlay().is_none()
+                    && self.prompt.is_none()
+                    && ui.input(|i| i.key_pressed(Key::Escape))
+                    && ui.memory(|m| m.focused().is_none());
+            });
+        if let Some(r) = next {
+            self.docks.fleet = Some(r);
+            ui.ctx().request_repaint();
+        }
+        if closed {
+            self.nav = self.nav.undock();
+        }
+        Some(rect)
+    }
+
+    /// The minimized Fleet dock (`#fleetDockPill`): the area draws its pill at the right end of the status
+    /// bar and covers nothing else. Returns where it is.
+    fn dock_pill_ui(&mut self, ui: &Ui, p: &'static Palette, window: Rect, id: AreaId) -> Rect {
+        let at = window.right_bottom() - vec2(14.0, statusbar::HEIGHT / 2.0);
+        EguiArea::new(Id::unique("lucid-dock-pill"))
+            .order(Order::Middle)
+            .pivot(Align2::RIGHT_CENTER)
+            .fixed_pos(at)
+            .show(ui.ctx(), |ui| self.draw_area(ui, p, id))
+            .response
+            .rect
+    }
+}
+
+/// `.share-dock-rz`: the eight strips on a dock's edge. Returns the new rect while one is dragged.
+fn resize(ui: &Ui, layer: Id, rect: Rect) -> Option<Rect> {
+    let mut out = None;
+    for (x, y) in [
+        (-1, 0),
+        (1, 0),
+        (0, -1),
+        (0, 1),
+        (-1, -1),
+        (1, -1),
+        (-1, 1),
+        (1, 1),
+    ] {
+        let corner = x != 0 && y != 0;
+        let t = if corner { 15.0 } else { EDGE };
+        let span = |side: i8, min: f32, max: f32| match side {
+            -1 => min..=min + t,
+            1 => max - t..=max,
+            _ => min + 8.0..=max - 8.0,
+        };
+        let strip = Rect::from_x_y_ranges(
+            span(x, rect.left(), rect.right()),
+            span(y, rect.top(), rect.bottom()),
+        );
+        let cursor = match (x, y) {
+            (_, 0) => CursorIcon::ResizeHorizontal,
+            (0, _) => CursorIcon::ResizeVertical,
+            _ if x == y => CursorIcon::ResizeNwSe,
+            _ => CursorIcon::ResizeNeSw,
+        };
+        let r = ui
+            .interact(strip, layer.with(("edge", x, y)), Sense::drag())
+            .on_hover_cursor(cursor);
+        if r.dragged() {
+            let d = r.drag_delta();
+            let mut to = rect;
+            match x {
+                -1 => to.min.x = (to.min.x + d.x).min(to.max.x - places::DOCK_MIN.x),
+                1 => to.max.x += d.x,
+                _ => {}
+            }
+            match y {
+                -1 => to.min.y = (to.min.y + d.y).min(to.max.y - places::DOCK_MIN.y),
+                1 => to.max.y += d.y,
+                _ => {}
+            }
+            out = Some(to);
+        }
+    }
+    out
+}
