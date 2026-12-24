@@ -14,6 +14,8 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use lucid_base::omp_helper::IDLE_GRACE;
+
 use super::front_door::StartLine;
 use super::js;
 use super::launch_keys::{Nonce, Token};
@@ -555,13 +557,23 @@ pub fn repo_root(resources_path: Option<&Path>, app_path: &Path) -> PathBuf {
     )
 }
 
-/// The whole `startDevServer` spawn: [`resolve_engine_spawn`] plus [`engine_env`].
-pub fn plan(spawn: EngineSpawn, repo_root: &Path, env: &EngineEnvInputs<'_>) -> SpawnPlan {
+/// Tells omp's helper how long to stay when the app has closed ([`IDLE_GRACE`]), unless the user has set that.
+fn set_idle_grace(env: &mut EnvPlan) {
+    let (name, ms) = IDLE_GRACE;
+    if env.get(name).is_none() {
+        env.set(name, ms);
+    }
+}
+
+/// The whole `startDevServer` spawn: [`resolve_engine_spawn`] plus [`engine_env`] and `set_idle_grace`.
+pub fn plan(spawn: EngineSpawn, repo_root: &Path, inputs: &EngineEnvInputs<'_>) -> SpawnPlan {
+    let mut env = engine_env(inputs);
+    set_idle_grace(&mut env);
     SpawnPlan {
         program: spawn.cmd,
         args: spawn.args,
         cwd: repo_root.to_owned(),
-        env: engine_env(env),
+        env,
         compiled: spawn.compiled,
         line: None,
     }
@@ -778,6 +790,14 @@ mod tests {
     }
 
     #[test]
+    fn the_users_own_idle_grace_stays() {
+        let mut env = EnvPlan::default();
+        env.set("OMP_DAEMON_IDLE_GRACE_MS", "9");
+        set_idle_grace(&mut env);
+        assert_eq!(env.get("OMP_DAEMON_IDLE_GRACE_MS"), Some("9"));
+    }
+
+    #[test]
     fn plan_env_is_complete_ordered_and_redacted() {
         let main_token = Token::new("MAIN-SECRET-0123".into());
         let vault_token = Token::new("VAULT-SECRET-4567".into());
@@ -848,6 +868,7 @@ mod tests {
             ("LUCID_HOST_EXE", "lucid-app"),
             ("LUCID_ELECTRON_EXE", "/b/bun"),
             ("LUCID_FIGMA_TOKEN", "FIGMA-SECRET"),
+            ("OMP_DAEMON_IDLE_GRACE_MS", "1000"),
         ] {
             assert_eq!(e.get(k), Some(v), "{k}");
         }
