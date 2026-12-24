@@ -6,8 +6,10 @@
 //! `promptGovSetup`, `app.ts:5452-5545`). Cosmetic onboarding: the real control is lockdown and
 //! the engine's fail-closed clamp.
 
-use egui::{RichText, Ui};
-use lucid_ui_kit::widgets::{button, secret_field, text_field, tooltip};
+use egui::Ui;
+use lucid_ui_kit::look::look;
+use lucid_ui_kit::parts::{Button, ButtonKind, TextInput, dialog_actions, dialog_header};
+use lucid_ui_kit::type_scale::{LABEL, NOTE, ROW_TITLE};
 
 use crate::areas::AreaCtx;
 
@@ -25,6 +27,7 @@ pub const ASKSAGE_TOKEN_STEPS: [&str; 4] = [
     "Scroll to \"Manage your API Keys\" and generate a new API key.",
     "Copy the key (treat it like a password) and paste it below.",
 ];
+const KEY_ROOM: usize = 1024;
 /// The lockdown toggle's label (`desktop/lockdown_route.ts:27`).
 pub const LOCKDOWN_LABEL: &str = "CUI lockdown";
 
@@ -75,7 +78,17 @@ pub fn decide_gov_onboarding(input: GovOnboardingInput) -> GovOnboardingStep {
     }
 }
 
-/// The saves "Set up CUI mode" performs.
+/// The bytes of `s`, every one of them overwritten, for the caller to drop.
+fn blanked(s: String) -> Vec<u8> {
+    let mut bytes = s.into_bytes();
+    let whole = bytes.capacity();
+    bytes.clear();
+    bytes.resize(whole, 0);
+    // Without a reader the compiler may leave the writes out.
+    std::hint::black_box(bytes)
+}
+
+/// The saves "Set up CUI mode" performs. The key is overwritten when it is dropped.
 #[derive(Clone, PartialEq, Eq)]
 pub struct GovSetupPlan {
     /// Trimmed key to save, or `None` to leave it.
@@ -94,6 +107,23 @@ impl std::fmt::Debug for GovSetupPlan {
             .field("base_url", &self.base_url)
             .field("enable_lockdown", &self.enable_lockdown)
             .finish()
+    }
+}
+
+impl Drop for GovSetupPlan {
+    fn drop(&mut self) {
+        self.key.take().map(blanked);
+    }
+}
+
+impl GovSetupPlan {
+    /// The body of `POST /api/auth/key`. The plan holds no key afterwards.
+    pub fn take_key_body(&mut self) -> String {
+        let key = self.key.take().unwrap_or_default();
+        let fields = [("env", "ASKSAGE_API_KEY"), ("key", key.as_str())];
+        let body = serde_json::to_string(&std::collections::BTreeMap::from(fields));
+        blanked(key);
+        body.unwrap_or_default()
     }
 }
 
@@ -123,35 +153,6 @@ pub enum GovAnswer {
     No,
 }
 
-/// The question dialog body (`app.ts:5452-5476`). Returns the answer once clicked.
-pub fn gov_question_ui(ui: &mut Ui) -> Option<GovAnswer> {
-    ui.label(
-        RichText::new("Do you handle Government CUI?")
-            .strong()
-            .size(16.0),
-    );
-    ui.label("Are you a Government or GovCon user who works with CUI (Controlled Unclassified Information)? If so, LUCID can route every turn through the accredited AskSage gov gateway and hide commercial providers - so nothing you type reaches a commercial model. Not handling CUI? Choose standard use; you can switch on gov lockdown any time in Settings.");
-    let mut out = None;
-    ui.spacing_mut().item_spacing.y = 8.0;
-    if tooltip(
-        button(ui, "Yes - set up CUI (gov) mode"),
-        "Route through AskSage gov gateway (lockdown). We'll help you get a token.",
-    )
-    .clicked()
-    {
-        out = Some(GovAnswer::Yes);
-    }
-    if tooltip(
-        button(ui, "No - standard use"),
-        "Use any connected provider. Turn on gov lockdown later if you need it.",
-    )
-    .clicked()
-    {
-        out = Some(GovAnswer::No);
-    }
-    out
-}
-
 /// What the setup dialog asks the host to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -164,10 +165,18 @@ pub enum GovSetupOutcome {
 }
 
 /// The "Set up CUI (gov) mode" dialog (`promptGovSetup`). The host persists the endpoint when it opens it.
+/// The typed key is overwritten when the dialog is dropped.
 pub struct GovSetupDialog {
     key: String,
     base: String,
     error: bool,
+    focus_key: bool,
+}
+
+impl Drop for GovSetupDialog {
+    fn drop(&mut self) {
+        blanked(std::mem::take(&mut self.key));
+    }
 }
 
 impl std::fmt::Debug for GovSetupDialog {
@@ -184,6 +193,7 @@ impl std::fmt::Debug for GovSetupDialog {
             )
             .field("base", &self.base)
             .field("error", &self.error)
+            .field("focus_key", &self.focus_key)
             .finish()
     }
 }
@@ -191,9 +201,11 @@ impl std::fmt::Debug for GovSetupDialog {
 impl Default for GovSetupDialog {
     fn default() -> Self {
         Self {
-            key: String::new(),
+            // Room for any key, so typing leaves no shorter copies behind.
+            key: String::with_capacity(KEY_ROOM),
             base: CIV_ASKSAGE_BASE.to_owned(),
             error: false,
+            focus_key: false,
         }
     }
 }
@@ -204,13 +216,24 @@ impl GovSetupDialog {
         self.error
     }
 
+    /// Puts the keyboard focus on the key field in the next frame, after a save that failed.
+    pub fn focus_key(&mut self) {
+        self.focus_key = true;
+    }
+
     /// Draws the dialog body; returns the outcome once a button is clicked.
     pub fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) -> Option<GovSetupOutcome> {
-        ui.label(RichText::new("Set up CUI (gov) mode").strong().size(16.0));
-        ui.label("Lockdown routes every turn through the accredited AskSage gov gateway and hides commercial providers. You just need your AskSage API key.");
-        ui.label(RichText::new("How to get your AskSage API token").strong());
+        let l = look(ui.ctx());
+        dialog_header(
+            ui,
+            "shield",
+            "Set up CUI (gov) mode",
+            "Lockdown routes every turn through the accredited AskSage gov gateway and hides commercial providers. You just need your AskSage API key.",
+        );
+        ui.spacing_mut().item_spacing.y = 7.0;
+        ROW_TITLE.label(ui, "How to get your AskSage API token", l.txt);
         for (i, s) in ASKSAGE_TOKEN_STEPS.iter().enumerate() {
-            ui.label(format!("{}. {s}", i + 1));
+            NOTE.label(ui, &format!("{}. {s}", i + 1), l.txt_2);
         }
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
@@ -218,45 +241,50 @@ impl GovSetupDialog {
                 ("Open AskSage", ASKSAGE_ACCOUNT_URL),
                 ("Docs", ASKSAGE_DOCS_URL),
             ] {
-                if tooltip(button(ui, label), url).clicked() && ctx.open_external(url).is_err() {
+                if ui.add(Button::new(label).tip(url)).clicked() && ctx.open_external(url).is_err()
+                {
                     ctx.toast(lucid_ui_kit::widgets::ToastOpts::new("Link refused", url));
                 }
             }
         });
-        let w = ui.available_width().min(420.0);
-        ui.label("AskSage API key");
-        let before = self.key.clone();
-        ui.add_sized([w, 24.0], |ui: &mut Ui| {
-            secret_field(ui, &mut self.key, "AskSage API key")
-        });
-        if self.key != before {
+        ui.add_space(3.0);
+        LABEL.label(ui, "AskSage API key", l.txt_3);
+        let field = ui.add(TextInput::new(&mut self.key, "AskSage API key").secret());
+        if field.changed() {
             self.error = false;
         }
-        ui.label("Gov (CIV) routing endpoint (prefilled for you)");
-        ui.add_sized([w, 24.0], |ui: &mut Ui| {
-            text_field(ui, &mut self.base, "Gov (CIV) routing endpoint")
-        });
-        // The original draws U+2192 arrows here; the kit font has no arrow glyph, so ">" stands in.
-        ui.label(format!("This lives in Settings > AskSage gov gateway > \"{LOCKDOWN_LABEL}\". We'll take you there so you know where it is."));
-        if self.error {
-            ui.colored_label(ui.visuals().error_fg_color, "Paste your AskSage API key to turn on lockdown, or choose \u{201c}I'll add it later\u{201d}.");
+        if ui.is_enabled() && std::mem::take(&mut self.focus_key) {
+            field.request_focus();
         }
-        let mut out = None;
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-            if button(ui, "I'll add it later").clicked() {
-                out = Some(GovSetupOutcome::Later(plan_gov_setup("", &self.base)));
+        LABEL.label(
+            ui,
+            "Gov (CIV) routing endpoint (prefilled for you)",
+            l.txt_3,
+        );
+        ui.add(TextInput::new(&mut self.base, "Gov (CIV) routing endpoint"));
+        // The original draws U+2192 arrows here; the kit font has no arrow glyph, so ">" stands in.
+        let note = format!(
+            "This lives in Settings > AskSage gov gateway > \"{LOCKDOWN_LABEL}\". We'll take you there so you know where it is."
+        );
+        NOTE.label(ui, &note, l.txt_3);
+        if self.error {
+            NOTE.label(ui, "Paste your AskSage API key to turn on lockdown, or choose \u{201c}I'll add it later\u{201d}.", l.red);
+        }
+        let buttons = [
+            Button::new("I'll add it later"),
+            Button::new("Save & turn on Lockdown")
+                .kind(ButtonKind::Ok)
+                .icon("check"),
+        ];
+        match dialog_actions(ui, buttons)? {
+            0 => Some(GovSetupOutcome::Later(plan_gov_setup("", &self.base))),
+            _ if self.key.trim().is_empty() => {
+                self.error = true;
+                self.focus_key = true;
+                None
             }
-            if button(ui, "Save & turn on Lockdown").clicked() {
-                let plan = plan_gov_setup(&self.key, &self.base);
-                if plan.enable_lockdown {
-                    out = Some(GovSetupOutcome::Save(plan));
-                } else {
-                    self.error = true;
-                }
-            }
-        });
-        out
+            _ => Some(GovSetupOutcome::Save(plan_gov_setup(&self.key, &self.base))),
+        }
     }
 }
 
@@ -273,5 +301,32 @@ pub fn gov_setup_toast(o: &GovSetupOutcome) -> lucid_ui_kit::widgets::ToastOpts 
                 "Add your AskSage API key under AskSage gov gateway, then turn on \u{201c}{LOCKDOWN_LABEL}\u{201d}."
             ),
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{blanked, plan_gov_setup};
+
+    #[test]
+    fn a_dropped_key_leaves_only_zeros() {
+        let mut key = String::with_capacity(64);
+        key.push_str("sk-fixture-0000");
+        key.truncate(4);
+        let at = key.as_ptr();
+        let bytes = blanked(key);
+        assert_eq!(bytes.as_ptr(), at, "the same memory");
+        assert!(bytes.len() >= 64 && bytes.iter().all(|b| *b == 0));
+    }
+
+    #[test]
+    fn the_key_leaves_the_plan_with_its_body() {
+        let mut plan = plan_gov_setup(" k\"1\\ ", "");
+        let body: serde_json::Value = serde_json::from_str(&plan.take_key_body()).expect("json");
+        assert_eq!(
+            body,
+            serde_json::json!({ "env": "ASKSAGE_API_KEY", "key": "k\"1\\" })
+        );
+        assert_eq!(plan.key, None);
     }
 }

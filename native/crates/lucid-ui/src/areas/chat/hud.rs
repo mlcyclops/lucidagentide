@@ -18,9 +18,11 @@ use super::events::ChatEvent;
 use super::stall::{SlowPending, slow_phase_label};
 use super::steps::{ToolCall, describe_tool};
 use super::subagent::human_ms;
+use super::turn_end::{Remedies, Remedy};
 use super::views::common::{
     HUD, PartSize, animate, caps, close_button, named, part_button, text_width,
 };
+use crate::areas::AreaCtx;
 
 /// The note the Check-in card's button sends into the running turn (app.ts `STATUS_ASK`).
 pub const STATUS_ASK: &str = "Please give a brief status update: what is finished, what you are doing now, what remains. Then continue.";
@@ -376,6 +378,8 @@ pub struct Progress {
     pub label: String,
     /// The sentence under it.
     pub detail: String,
+    /// The engine can end what the stuck call started.
+    pub can_stop_call: bool,
     /// An open call flat this long (shown in the quiet default too).
     pub flat_ms: Option<f64>,
     /// How far along the turn is against the recent ones, in percent.
@@ -415,6 +419,8 @@ impl Progress {
             state: ls("state"),
             label: ls("label"),
             detail: ls("detail"),
+            can_stop_call: l.and_then(|l| l.get("canStopCall")).and_then(Json::as_bool)
+                == Some(true),
             flat_ms: l.and_then(|l| l.get("flatMs")).and_then(Json::as_f64),
             percent: p["estimate"]["percent"].as_f64(),
             typical_ms: p["estimate"]["typicalMs"].as_f64(),
@@ -520,10 +526,18 @@ pub enum Detail {
 pub enum HudAction {
     /// Check-in's "Ask agent for a status update".
     AskStatus,
+    /// "Restart agent" on a dead or likely stuck turn.
+    Restart,
+    /// "Stop command" on a likely stuck tool call.
+    StopCall,
 }
 
 /// One turn's HUD.
 #[derive(Debug)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent flags of one turn"
+)]
 pub struct Hud {
     started: f64,
     ended: Option<f64>,
@@ -541,6 +555,9 @@ pub struct Hud {
     detail: Detail,
     pending: Vec<SlowPending>,
     checkin_open: bool,
+    /// The card opened on this frame's click, which therefore does not close it.
+    checkin_fresh: bool,
+    remedies: Remedies,
 }
 
 impl Hud {
@@ -564,6 +581,32 @@ impl Hud {
             detail: Detail::Quiet,
             pending: Vec::new(),
             checkin_open: false,
+            checkin_fresh: false,
+            remedies: Remedies::default(),
+        }
+    }
+
+    /// The startup card's Restart agent is waiting for the engine.
+    pub(super) fn restarting(&self) -> bool {
+        self.remedies.busy(Remedy::Restart)
+    }
+
+    /// Restarts the agent process.
+    pub(super) fn restart(&mut self, ctx: &AreaCtx<'_>, now: f64) {
+        self.remedies.ask(Remedy::Restart, ctx, now);
+    }
+
+    /// Lands the engine's answers to Restart agent and Stop command.
+    pub(super) fn poll(&mut self, ctx: &AreaCtx<'_>, now: f64, restarted: Option<&str>) {
+        self.remedies.poll(ctx, now, restarted);
+    }
+
+    /// Sends what one of the trouble buttons asked for.
+    pub(super) fn run(&mut self, action: &HudAction, ctx: &AreaCtx<'_>, now: f64) {
+        match action {
+            HudAction::Restart => self.restart(ctx, now),
+            HudAction::StopCall => self.remedies.ask(Remedy::StopCall, ctx, now),
+            HudAction::AskStatus => {}
         }
     }
 
@@ -840,7 +883,6 @@ impl Hud {
     /// Draws the HUD line, the strip and the Check-in card. Ticks once a second while running.
     pub fn ui(&mut self, ui: &mut Ui, staged: usize) -> Option<HudAction> {
         let now = ui.input(|i| i.time);
-        let mut act = None;
         let running = self.ended.is_none();
         if running {
             let ms = self.elapsed_ms(now);
@@ -857,14 +899,120 @@ impl Hud {
             );
         }
         self.line_ui(ui, now, swap);
-        if let Some((line, alive)) = self.strip_lines(now) {
+        let mut act = if let Some((line, alive)) = self.strip_lines(now) {
             self.strip_ui(ui, &line, &alive, now);
-        }
+            self.trouble_buttons(ui)
+        } else {
+            self.trouble_row(ui)
+        };
         if self.checkin_open {
             ui.add_space(12.0);
-            act = self.checkin_ui(ui, now, staged);
+            act = self.checkin_ui(ui, now, staged).or(act);
         }
         act
+    }
+
+    /// What is wrong, if the user can act on it: a gone agent process, or (while the turn runs) a
+    /// tool call marked likely stuck.
+    fn trouble(&self) -> Option<&Progress> {
+        let (p, _) = self.progress.as_ref()?;
+        match p.state.as_str() {
+            "dead" => Some(p),
+            "stuck" if self.ended.is_none() => Some(p),
+            _ => None,
+        }
+    }
+
+    /// Stop command (a stuck call the engine can end) and Restart agent.
+    fn trouble_buttons(&self, ui: &mut Ui) -> Option<HudAction> {
+        let p = self.trouble()?;
+        let stop = p.state == "stuck" && p.can_stop_call && !self.remedies.stopped;
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            self.remedy_buttons(ui, stop)
+        })
+        .inner
+    }
+
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "whether Stop command shows"
+    )]
+    fn remedy_buttons(&self, ui: &mut Ui, stop: bool) -> Option<HudAction> {
+        let l = look(ui.ctx());
+        let mut act = None;
+        let button = |ui: &mut Ui, busy: bool, label: &str, tip: &str| {
+            ui.add_enabled_ui(!busy, |ui| {
+                let r = part_button(ui, &l.button, None, label, PartSize::Fit);
+                if tip.is_empty() {
+                    r.clicked()
+                } else {
+                    tooltip(r, tip).clicked()
+                }
+            })
+            .inner
+        };
+        if stop {
+            let busy = self.remedies.busy(Remedy::StopCall);
+            let label = if busy {
+                "Stopping\u{2026}"
+            } else {
+                "Stop command"
+            };
+            let tip = "Stop command|Ends only the processes this tool call started. The agent is told why and continues; the turn keeps running.";
+            if button(ui, busy, label, tip) {
+                act = Some(HudAction::StopCall);
+            }
+        }
+        let busy = self.restarting();
+        let label = if busy {
+            "Restarting\u{2026}"
+        } else {
+            "Restart agent"
+        };
+        if button(ui, busy, label, "") {
+            act = Some(HudAction::Restart);
+        }
+        act
+    }
+
+    /// `.hud-dead`: the quiet line that stands in for the strip while it is closed.
+    fn trouble_row(&self, ui: &mut Ui) -> Option<HudAction> {
+        let p = self.trouble()?;
+        let stuck = p.state == "stuck";
+        let note = if stuck {
+            format!(
+                "The running tool call is {}. It may be waiting on something that will never answer.",
+                p.label
+            )
+        } else {
+            "The agent process exited. Restart it here; the conversation is kept.".to_owned()
+        };
+        let stop = stuck && p.can_stop_call && !self.remedies.stopped;
+        let l = look(ui.ctx());
+        ui.add_space(6.0);
+        egui::Frame::new()
+            .fill(alpha(l.red, 0.08))
+            .stroke(egui::Stroke::new(1.0, alpha(l.red, 0.45)))
+            .corner_radius(7)
+            .inner_margin(egui::Margin::symmetric(8, 5))
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    let buttons = if stop { 220.0 } else { 110.0 };
+                    let room = (ui.available_width() - buttons).max(40.0);
+                    let g = CAPTION.one_line(ui.ctx(), &note, l.red_txt, room);
+                    let (rect, r) = ui.allocate_exact_size(g.size(), Sense::hover());
+                    named(&r, egui::Role::Label, &note);
+                    ui.painter().galley(rect.min, g, l.red_txt);
+                    let _ = tooltip(r, if stuck { &p.detail } else { &note });
+                    self.remedy_buttons(ui, stop)
+                })
+                .inner
+            })
+            .inner
     }
 
     /// `.hud`: glyph, clock, phase, tokens, context and, while the turn runs, Details and Check in, in one
@@ -945,6 +1093,7 @@ impl Hud {
                     "Check in|A quick status card: elapsed time, current phase, pending work, staged prompts",
                 ) {
                     self.checkin_open = !self.checkin_open;
+                    self.checkin_fresh = self.checkin_open;
                 }
             }
             if let Some(p) = &ring {
@@ -1087,29 +1236,41 @@ impl Hud {
             .map(|t| text_width(ui, LABEL, t))
             .fold(254.0, f32::max)
             .min(most);
-        boxed(ui, &l.checkin, None, |ui| {
-            ui.set_width(width);
-            ui.horizontal(|ui| {
-                caps(ui, title, "Check-in", l.txt_4);
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if close_button(ui, "Close") {
-                        self.checkin_open = false;
-                    }
+        let card = ui.scope(|ui| {
+            boxed(ui, &l.checkin, None, |ui| {
+                ui.set_width(width);
+                ui.horizontal(|ui| {
+                    caps(ui, title, "Check-in", l.txt_4);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if close_button(ui, "Close") {
+                            self.checkin_open = false;
+                        }
+                    });
                 });
+                ui.add_space(4.0);
+                for t in &lines {
+                    ui.add_space(1.0);
+                    LABEL.line_label(ui, t, l.txt_2);
+                    ui.add_space(1.0);
+                }
+                ui.add_space(6.0);
+                let ask = "Ask agent for a status update";
+                if part_button(ui, &l.button, Some(("send", 11.0)), ask, PartSize::Fit).clicked() {
+                    self.checkin_open = false;
+                    act = Some(HudAction::AskStatus);
+                }
             });
-            ui.add_space(4.0);
-            for t in &lines {
-                ui.add_space(1.0);
-                LABEL.line_label(ui, t, l.txt_2);
-                ui.add_space(1.0);
-            }
-            ui.add_space(6.0);
-            let ask = "Ask agent for a status update";
-            if part_button(ui, &l.button, Some(("send", 11.0)), ask, PartSize::Fit).clicked() {
-                self.checkin_open = false;
-                act = Some(HudAction::AskStatus);
-            }
         });
+        // app.ts `checkinAway`: a click elsewhere closes the card. The Check in button toggles it.
+        let away = ui.input(|i| {
+            i.pointer.any_click()
+                && i.pointer
+                    .interact_pos()
+                    .is_some_and(|p| !card.response.rect.contains(p))
+        });
+        if away && !std::mem::take(&mut self.checkin_fresh) {
+            self.checkin_open = false;
+        }
         act
     }
 }

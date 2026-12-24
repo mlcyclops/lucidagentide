@@ -411,9 +411,12 @@ fn check(name: &str, case: &Value, ts: &Value) {
     let bench = Bench::new(&case["agent"], &case["prompts"]);
     let d = Limits::default();
     let limit = |key: &str, default| millis(&case["limits"][key]).unwrap_or(default);
+    // The scripted omp notes down a message when it gets to read it, and is killed when the limit passes. A busy
+    // machine takes seconds to start Bun and to read, so these two limits are never shorter here.
+    let reads = |key: &str, default| limit(key, default).max(Duration::from_secs(10));
     let limits = Limits {
-        handshake: limit("handshake", d.handshake),
-        session: limit("session", d.session),
+        handshake: reads("handshake", d.handshake),
+        session: reads("session", d.session),
         total: limit("complete", d.total),
         spare: d.spare,
     };

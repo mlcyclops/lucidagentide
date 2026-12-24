@@ -286,8 +286,8 @@ impl Sink {
 struct Side {
     client: AcpClient,
     sink: Arc<Mutex<Option<Sink>>>,
-    /// Where it started. Goes with the last user of the process.
-    _folder: Arc<StartFolder>,
+    /// Where it started. Removed once the end of the process is confirmed, else with the last user.
+    folder: Arc<Mutex<Option<StartFolder>>>,
 }
 
 impl Side {
@@ -332,8 +332,19 @@ impl Side {
         Self {
             client: AcpClient::new(spawn, handlers, log),
             sink,
-            _folder: Arc::new(folder),
+            folder: Arc::new(Mutex::new(Some(folder))),
         }
+    }
+
+    /// End the process; true once that is confirmed, and then its folder is gone, whoever else still has this.
+    fn stop(&self) -> bool {
+        if !self.client.stop() {
+            return false;
+        }
+        // Removed under the lock: a second caller returns only after it is gone.
+        let mut folder = locked(&self.folder);
+        drop(folder.take());
+        true
     }
 
     fn call(
@@ -865,7 +876,7 @@ impl Inner {
 
     /// End this process. Once that is confirmed nothing here keeps it or its folder.
     fn end(&self, side: &Side) -> bool {
-        if !side.client.stop() {
+        if !side.stop() {
             return false;
         }
         let spare = locked(&self.spare).take_if(|spare| spare.side.is(side));
@@ -1070,5 +1081,26 @@ struct Listening<'a>(&'a Side);
 impl Drop for Listening<'_> {
     fn drop(&mut self) {
         locked(&self.0.sink).take();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A thread that ends a timed-out process can still have it when the engine is dropped.
+    #[test]
+    fn the_start_folder_goes_when_the_process_ends_not_with_the_last_holder() {
+        let base = std::env::temp_dir().join(format!("lucid-side-{}", std::process::id()));
+        std::fs::create_dir_all(&base).expect("base");
+        let folder = StartFolder::new(&base.join("own")).expect("made");
+        let path = folder.path().to_owned();
+        let spawn = AcpSpawn::new("never-started", Vec::new(), path.clone());
+        let side = Side::new(spawn, folder, None);
+        let other = side.clone();
+        assert!(side.stop());
+        assert!(!path.exists(), "{path:?}");
+        drop(other);
+        std::fs::remove_dir_all(&base).expect("clean up");
     }
 }
