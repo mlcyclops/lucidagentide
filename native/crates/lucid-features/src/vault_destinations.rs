@@ -542,14 +542,13 @@ fn spelled(form: &[u8], text: &[u8]) -> Option<Result<usize, usize>> {
     let mut rest = text;
     for (read, b) in form.iter().enumerate() {
         rest = match rest {
-            [] => return Some(Err(read)),
             [b'%', high, low, after @ ..]
                 if digit(*high) == Some(u32::from(b >> 4))
                     && digit(*low) == Some(u32::from(b & 15)) =>
             {
                 after
             }
-            [b'%'] => return Some(Err(read)),
+            [] | [b'%'] => return Some(Err(read)),
             [b'%', high] if digit(*high) == Some(u32::from(b >> 4)) => return Some(Err(read)),
             [c, after @ ..] if c == b || (*b == b' ' && *c == b'+') => after,
             _ => return None,

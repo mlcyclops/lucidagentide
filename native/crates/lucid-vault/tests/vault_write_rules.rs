@@ -132,24 +132,21 @@ fn a_holder_that_ended_owns_no_lock_before_its_parent_noticed() {
         .arg("60")
         .spawn()
         .unwrap();
-    let stat = || {
-        let line = fs::read_to_string(format!("/proc/{}/stat", child.id())).unwrap();
+    let pid = child.id();
+    let fields = || {
+        let line = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
         let rest = line.rsplit_once(") ").unwrap().1.to_owned();
-        let fields: Vec<String> = rest.split(' ').map(str::to_owned).collect();
-        fields
+        rest.split(' ').map(str::to_owned).collect::<Vec<_>>()
     };
     let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap();
-    let start = format!("{}:{}", boot.trim(), stat()[19]);
-    let body = json!({"pid": child.id(), "token": "o", "ts": now_ms() - 120_000, "start": start});
+    let start = format!("{}:{}", boot.trim(), fields()[19]);
+    let body = json!({"pid": pid, "token": "o", "ts": now_ms() - 120_000, "start": start});
     fs::write(&lock, body.to_string()).unwrap();
     with_file_lock(&lock, quick(100), || Ok(())).expect_err("it runs");
-    // SAFETY: signals the child made above, whose number is ours until it is waited for.
-    assert_eq!(
-        unsafe { libc::kill(child.id().try_into().unwrap(), libc::SIGKILL) },
-        0
-    );
+    // Not waited for yet.
+    child.kill().unwrap();
     let since = Instant::now();
-    while stat()[0] != "Z" {
+    while fields()[0] != "Z" {
         assert!(since.elapsed() < Duration::from_secs(10), "still there");
         std::thread::sleep(Duration::from_millis(5));
     }

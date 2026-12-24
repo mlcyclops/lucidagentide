@@ -982,7 +982,7 @@ fn char_git_a_file_counts_as_the_repositorys_while_git_gives_no_clear_answer() {
     let env = format!("OPENAI_API_KEY=sk-FAKEfakeFAKEfake00000007G\nGITHUB_TOKEN={GH}\n");
     let append = |file: PathBuf, more: &str| {
         let text = fs::read_to_string(&file).unwrap_or_default();
-        fs::write(file, text + more).unwrap();
+        fs::write(file, format!("{text}{more}")).unwrap();
     };
     for case in ["config", "elsewhere", "history", "below", "no git"] {
         let mut b = Bench::new();
