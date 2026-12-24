@@ -1663,7 +1663,7 @@ fn char_agent_folder_a_stage_folder_already_there_is_refused_and_left_alone() {
 #[cfg(unix)]
 #[test]
 fn char_agent_folder_a_socket_in_the_folder_refuses_the_copy() {
-    let t = tmp();
+    let t = lucid_base::short_folder::ShortFolder::new().unwrap();
     let r = s(t.path());
     let from = join(&r, "a");
     fs::create_dir(&from).unwrap();
