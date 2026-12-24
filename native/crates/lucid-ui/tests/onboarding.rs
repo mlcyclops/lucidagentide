@@ -694,6 +694,10 @@ fn onboarding_a_double_click_answers_one_step() {
     assert!(!has(&h, "Connect an AI provider"));
 }
 
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "as egui's own events say it"
+)]
 fn key(h: &mut Harness<'_, Shell>, key: Key, pressed: bool) {
     h.input_mut().events.push(Event::Key {
         key,
