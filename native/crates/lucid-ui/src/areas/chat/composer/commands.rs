@@ -197,7 +197,9 @@ pub fn leading_args<'a>(text: &'a str, name: &str) -> Option<&'a str> {
     let head = text.strip_prefix('/')?;
     let word = head.get(..name.len())?;
     let rest = &head[name.len()..];
-    (word.eq_ignore_ascii_case(name) && !rest.starts_with(is_word)).then(|| rest.trim_start())
+    // A name also holds hyphens: `/pr-review` is not `/pr`.
+    let longer = rest.starts_with(|c| is_word(c) || c == '-');
+    (word.eq_ignore_ascii_case(name) && !longer).then(|| rest.trim_start())
 }
 
 #[cfg(test)]
@@ -241,5 +243,7 @@ mod tests {
         assert_eq!(slash_token("/x "), None);
         assert_eq!(leading_args("/Command  do x", "command"), Some("do x"));
         assert_eq!(leading_args("/commands", "command"), None);
+        assert_eq!(leading_args("/command-x do", "command"), None);
+        assert_eq!(leading_args("/pr-review 42", "pr-review"), Some("42"));
     }
 }

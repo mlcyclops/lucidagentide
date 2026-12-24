@@ -15,6 +15,7 @@ use lucid_ui_kit::type_scale::{self, TypeStyle};
 use lucid_ui_kit::widgets::linediff::{DiffKind, PatchLineType, line_diff, patch_line_type};
 
 use super::super::answer::ChipCode;
+use crate::areas::settings::form::clicked_once;
 use lucid_ui_kit::widgets::tooltip;
 
 /// `.thoughts-head`, `.subagent-head`: 12px mono in a button.
@@ -369,7 +370,8 @@ pub(in super::super) fn close_button(ui: &mut Ui, tip: &str) -> bool {
     let at = Rect::from_center_size(rect.center(), Vec2::splat(12.0));
     paint_icon(p, at, "close", if hot { l.txt } else { l.txt_4 });
     let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
-    lucid_ui_kit::widgets::tooltip(r, tip).clicked()
+    // What it closes leaves, and the next one may move under the pointer.
+    clicked_once(&lucid_ui_kit::widgets::tooltip(r, tip))
 }
 
 /// A button drawn as `part`: an optional glyph and its label, one line.

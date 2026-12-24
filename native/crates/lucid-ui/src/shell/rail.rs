@@ -293,7 +293,7 @@ impl Shell {
                 top += high + GAP;
                 let on = self.nav.overlay() == Some(AreaId::Settings);
                 if button(ui, p, slot(top), "sliders", "Settings", on).clicked() {
-                    self.open_area(AreaId::Settings);
+                    self.open_area(ui.ctx(), AreaId::Settings);
                 }
             });
         let Some(i) = pressed else { return };
@@ -303,7 +303,7 @@ impl Shell {
                 self.nav = super::Nav::default();
                 self.frame.inspector = Inspector::Rail(self.frame.inspector.tab());
             }
-            Press::Open(id) => self.open_area(id),
+            Press::Open(id) => self.open_area(ui.ctx(), id),
             Press::Inspect(tab) => self.inspect(tab),
             Press::Later => {
                 let name = name_of(i.tip);

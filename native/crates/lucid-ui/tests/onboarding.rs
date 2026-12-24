@@ -363,8 +363,8 @@ fn onboarding_gov_setup_saves_key_then_lockdown_and_shows_consent() {
     );
     assert_eq!(
         fake.posts("/api/config/refresh").len(),
-        1,
-        "the new key brings its models"
+        0,
+        "the engine restarted the agent for the key itself"
     );
     assert!(has(&h, DOD_TITLE));
     // The consent banner closes on its button.

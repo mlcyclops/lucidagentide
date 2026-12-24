@@ -59,7 +59,7 @@ pub(super) fn draw(ui: &mut Ui, p: &Palette, f: &mut Fleet) {
             });
         });
     // The risk modal takes Esc before the dock reads it as minimize.
-    actions::risk_modal(ui.ctx(), &mut f.acts);
+    actions::risk_modal(ui.ctx(), &mut f.acts, f.last.as_ref().map(|s| &s.lanes[..]));
     if menu_was_open {
         // A popup open as the frame began took this Esc to close; it never minimizes too.
         ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));

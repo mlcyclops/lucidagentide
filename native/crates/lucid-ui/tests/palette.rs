@@ -208,6 +208,12 @@ fn shell_270_no_model_is_offered_without_the_policy_or_under_lockdown() {
         },
     ] {
         let mut h = harness(&fake);
+        if fake.lockdown {
+            // The consent notice covers the window until it is agreed to.
+            h.run_steps(3);
+            h.get_by_label("OK - I Agree").click();
+            h.run_steps(4);
+        }
         search(&mut h, "Model: Sonnet");
         assert!(h.query_by_label("Model: Sonnet Five").is_none());
         press(&mut h, Key::Enter);

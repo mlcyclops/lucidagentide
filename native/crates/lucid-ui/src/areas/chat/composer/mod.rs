@@ -33,6 +33,7 @@ use self::kinds::StagedAttachment;
 use self::slash::{Prepared, Slash};
 use self::tray::{AddFrom, PickedFile, Settler, Tray, base64, folder_drop_note, mime_of};
 use super::super::{AreaCtx, AreaId};
+use crate::areas::settings::form::clicked_once;
 
 /// The drop highlight's label (`bindFileDrop`).
 pub const DROP_LABEL: &str = "Drop files to attach";
@@ -167,6 +168,11 @@ impl Composer {
     /// Ends [`Composer::pause`].
     pub fn resume(&mut self) {
         self.paused = false;
+    }
+
+    /// Whether [`Composer::pause`] holds Send.
+    pub(in super::super) fn is_paused(&self) -> bool {
+        self.paused
     }
 
     /// The file tray (queued prompts take and restore its files).
@@ -319,9 +325,12 @@ impl Composer {
                                 ui.set_max_width(120.0);
                                 tooltip(one_line_label(ui, thumb_tip(a)), thumb_tip(a));
                             });
-                            if lucid_ui_kit::widgets::icon_button(ui, "\u{d7}", REMOVE_IMAGE_LABEL)
-                                .clicked()
-                            {
+                            let x = lucid_ui_kit::widgets::icon_button(
+                                ui,
+                                "\u{d7}",
+                                REMOVE_IMAGE_LABEL,
+                            );
+                            if clicked_once(&x) {
                                 remove = Some(a.id.clone());
                             }
                         });
@@ -570,6 +579,15 @@ impl Composer {
     /// Replaces the prompt.
     pub fn set_text(&mut self, text: impl Into<String>) {
         self.text = text.into();
+    }
+
+    /// Puts `text` back ahead of anything typed since.
+    pub(in super::super) fn put_back_text(&mut self, mut text: String) {
+        if !self.text.trim().is_empty() {
+            text.push('\n');
+            text.push_str(&self.text);
+        }
+        self.text = text;
     }
 
     /// The egui id of the text field (focus checks by callers).
