@@ -6,7 +6,6 @@
 mod chat_fake;
 mod chat_flow_fake;
 
-
 use chat_flow_fake::*;
 
 #[test]
