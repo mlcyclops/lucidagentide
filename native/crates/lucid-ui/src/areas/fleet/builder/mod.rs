@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use egui::{Button, Color32, Frame, Key, Label, Margin, RichText, ScrollArea, TextEdit, Ui, vec2};
 use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::widgets::{
-    ToastOpts, ToastTone, icon_button, one_line_label, text_field, tooltip,
+    ToastOpts, ToastTone, field_id, icon_button, one_line_label, text_field, tooltip,
 };
 use serde_json::{Value, json};
 
@@ -1195,6 +1195,7 @@ impl Builder {
             let r = if multi {
                 ui.add(
                     TextEdit::multiline(&mut v)
+                        .id(field_id(ui, name))
                         .desired_rows(4)
                         .desired_width(f32::INFINITY),
                 )
@@ -1278,6 +1279,7 @@ impl Builder {
         ui.label("Task each run");
         let task = ui.add(
             TextEdit::multiline(&mut self.sched_task)
+                .id(field_id(ui, "Task each run"))
                 .desired_rows(3)
                 .desired_width(f32::INFINITY),
         );
@@ -1410,6 +1412,7 @@ impl Builder {
         ui.label("Task for the agent");
         let task = ui.add(
             TextEdit::multiline(&mut self.run_task)
+                .id(field_id(ui, "Task for the agent"))
                 .hint_text("e.g. What is the capital of France?")
                 .desired_rows(3)
                 .desired_width(f32::INFINITY),
@@ -1647,6 +1650,7 @@ fn timeout_field(ui: &mut Ui, n: &mut Value, id: &str, edit: &mut Option<(String
         };
         let r = ui.add(
             TextEdit::singleline(buf)
+                .id(field_id(ui, "Timeout (s)"))
                 .hint_text("default")
                 .desired_width(80.0),
         );
@@ -1769,7 +1773,11 @@ fn branch_choices(
             let mut v = text(e, "label").to_owned();
             ui.add(Label::new(format!("Choice \u{bb} {to}")).truncate());
             if ui
-                .add(TextEdit::singleline(&mut v).hint_text("e.g. yes / no / escalate"))
+                .add(
+                    TextEdit::singleline(&mut v)
+                        .id(field_id(ui, text(e, "id")))
+                        .hint_text("e.g. yes / no / escalate"),
+                )
                 .changed()
             {
                 edge_labels.push((text(e, "id").to_owned(), v));

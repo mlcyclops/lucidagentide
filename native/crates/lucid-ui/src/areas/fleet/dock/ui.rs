@@ -14,7 +14,7 @@ use lucid_ui_kit::parts::form::Chip;
 use lucid_ui_kit::parts::thread::chevron;
 use lucid_ui_kit::parts::{Button, ButtonKind, Chosen, paint_part, set_face};
 use lucid_ui_kit::type_scale::{MICRO, ROW, SMALL, TypeStyle};
-use lucid_ui_kit::widgets::{Popover, tooltip};
+use lucid_ui_kit::widgets::{Popover, field_id, tooltip};
 
 use super::layout::{
     self, CARD_GAP, CARD_MIN_H, CardRect, CardSize, FitWeight, default_card_w, focus_plan,
@@ -1152,11 +1152,13 @@ fn group_menu(ui: &Ui, d: &mut Dock, lane: &Lane, anchor: Rect) {
                     .text
                     .job(ui.ctx(), "New group\u{2026}", l.txt_4, f32::INFINITY);
             let room = ui.available_width() - w - 6.0;
+            let new = field_id(ui, "New group");
             let field = boxed_line(
                 ui,
                 &l.spawn_input,
                 room,
                 TextEdit::singleline(&mut buf)
+                    .id(new)
                     .hint_text(hint)
                     .char_limit(40),
             );

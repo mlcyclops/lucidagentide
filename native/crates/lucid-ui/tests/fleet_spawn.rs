@@ -70,6 +70,8 @@ struct FakeEngine {
     held: Mutex<Vec<(Method, String, EngineReply)>>,
     put: &'static str,
     spawn: Option<String>,
+    /// The `/api/fleet/status` answer.
+    status: String,
     asked: Arc<Mutex<Vec<Asked>>>,
 }
 
@@ -107,7 +109,11 @@ impl FakeEngine {
     /// The table; `None` holds a spawn unanswered.
     fn answer(&self, method: Method, path: &str) -> Option<String> {
         Some(match (method, path) {
-            (Method::Get, "/api/fleet/status") => EMPTY.to_owned(),
+            (Method::Get, "/api/fleet/status") => self.status.clone(),
+            (Method::Post, "/api/fleet/watch") => r#"{"ok":true,"data":{}}"#.to_owned(),
+            (Method::Get, p) if p.starts_with("/api/fleet/transcript") => {
+                r#"{"ok":true,"data":[]}"#.to_owned()
+            }
             (Method::Get, "/api/fleet/boards") => BOARDS_NONE.to_owned(),
             (Method::Get, "/api/workspace") => self.workspace.to_owned(),
             (Method::Get, "/api/vault/list") => VAULT_LIST.to_owned(),
@@ -170,6 +176,7 @@ fn harness_with(
             held: Mutex::default(),
             put: PUT_OK,
             spawn,
+            status: EMPTY.to_owned(),
             asked: Arc::default(),
         },
         palette,
@@ -777,4 +784,168 @@ fn spawn_repo_placeholder_stills() {
             results.extend_harness(&mut h);
         }
     }
+}
+
+/// The status with one agent in `state`, as the engine lists it while its spawn has not answered yet.
+fn with_agent(state: &str) -> String {
+    let mut v: Value = serde_json::from_str(EMPTY).expect("json");
+    v["data"]["lanes"] = json!([{
+        "id": "l9", "name": "helper", "cwd": "/home/me/projects/lucidagentide", "model": "xai/grok-4.3",
+        "status": state, "turns": 0, "respawns": 0, "queued": [], "promoted": false,
+        "lastActivityAt": 1_766_300_500_000_u64,
+    }]);
+    v.to_string()
+}
+
+/// Types `text` into whatever has the focus, one key a frame, and calls `at` before each.
+fn keys(
+    h: &mut Harness<'static, State>,
+    text: &str,
+    mut at: impl FnMut(&mut Harness<'static, State>, usize),
+) {
+    for (i, c) in text.chars().enumerate() {
+        at(h, i);
+        h.event(egui::Event::Text(c.to_string()));
+        h.step();
+    }
+    h.run_steps(3);
+}
+
+/// Answers the oldest held call of `path`.
+fn release_one(h: &Harness<'_, State>, path: &str) {
+    let mut held = h.state().engine.held.lock().expect("lock");
+    let at = held
+        .iter()
+        .position(|(_, p, _)| p == path)
+        .expect("held call");
+    let (method, path, reply) = held.remove(at);
+    drop(held);
+    let body = h.state().engine.answer(method, &path).expect("body");
+    reply(Ok(body));
+}
+
+fn text_of(h: &Harness<'_, State>, label: &str) -> String {
+    h.get_by_label(label).value().unwrap_or_default()
+}
+
+const NAME_FIELD: &str = "A name for this agent";
+const PROMPT_FIELD: &str = "Prompt this agent";
+
+#[test]
+fn spawn_the_name_typed_while_the_form_loads_is_kept() {
+    const LOADS: [&str; 6] = [
+        "/api/config",
+        "/api/vault/list",
+        "/api/asksage",
+        "/api/managed",
+        "/api/local-providers",
+        "/api/auth",
+    ];
+    let mut h = harness_with("lucid-dark", WIDE, WORKSPACE, None, |e| {
+        e.hold = LOADS.to_vec();
+        e.asksage = ASKSAGE_ONLY;
+    });
+    h.get_by_label(NAME_FIELD).focus();
+    h.step();
+    keys(&mut h, "helper for docs", |h, i| {
+        if let Some(path) = LOADS.get(i / 2).filter(|_| i % 2 == 1) {
+            release_one(h, path);
+        }
+    });
+    assert_eq!(text_of(&h, NAME_FIELD), "helper for docs");
+    assert!(h.get_by_label(NAME_FIELD).is_focused());
+}
+
+#[test]
+fn spawn_the_name_typed_while_the_agent_starts_is_kept() {
+    let mut h = harness_with("lucid-dark", WIDE, WORKSPACE, Some(refused(HELD)), |e| {
+        e.hold = vec!["/api/fleet/spawn"];
+    });
+    click_spawn(&mut h);
+    h.get_by_label(NAME_FIELD).focus();
+    h.step();
+    keys(&mut h, "helper", |h, i| {
+        if i == 3 {
+            release_one(h, "/api/fleet/spawn");
+        }
+    });
+    h.get_by_label(HELD);
+    assert_eq!(text_of(&h, NAME_FIELD), "helper");
+}
+
+#[test]
+fn spawn_the_url_and_the_token_are_typed_key_by_key() {
+    let mut h = harness("lucid-dark", WIDE, WORKSPACE, Some(OK.into()));
+    h.get_by_label("Clone from a URL").click();
+    h.run();
+    for (label, text) in [(REPO_FIELD, URL), (TOKEN_FIELD, PAT)] {
+        h.get_by_label(label).focus();
+        h.step();
+        keys(&mut h, text, |_, _| {});
+        assert!(h.get_by_label(label).is_focused(), "{label}");
+    }
+    assert_eq!(text_of(&h, REPO_FIELD), URL);
+    click_spawn(&mut h);
+    assert_eq!(spawn_bodies(&h)[0]["pat"], PAT);
+}
+
+#[test]
+fn spawn_the_prompt_typed_while_the_agent_starts_is_kept() {
+    let text = "Please say hello from the lane";
+    for answered_at in 0..text.len() {
+        let mut h = harness_with("lucid-dark", WIDE, WORKSPACE, Some(OK.into()), |e| {
+            e.hold = vec!["/api/fleet/spawn"];
+        });
+        h.get_by_label("Spawn").click();
+        h.run_steps(2);
+        // The next poll lists the agent; its spawn has not answered.
+        h.state_mut().engine.status = with_agent("starting");
+        h.run_steps(15);
+        h.get_by_label(PROMPT_FIELD).focus();
+        h.step();
+        keys(&mut h, text, |h, i| {
+            if i == answered_at {
+                h.state_mut().engine.status = with_agent("awaiting-input");
+                release_one(h, "/api/fleet/spawn");
+            }
+        });
+        assert!(h.query_by_label(NAME_FIELD).is_none(), "the form closed");
+        assert_eq!(text_of(&h, PROMPT_FIELD), text, "answered at {answered_at}");
+        assert!(h.get_by_label(PROMPT_FIELD).is_focused());
+    }
+}
+
+#[test]
+fn spawn_success_gives_the_focus_back_only_when_the_form_had_it() {
+    let mut h = harness_with("lucid-dark", WIDE, WORKSPACE, Some(OK.into()), |e| {
+        e.hold = vec!["/api/fleet/spawn"];
+    });
+    h.get_by_label(NAME_FIELD).focus();
+    h.step();
+    h.key_press(egui::Key::Enter);
+    h.step();
+    release_one(&h, "/api/fleet/spawn");
+    h.run_steps(4);
+    assert!(h.query_by_label(NAME_FIELD).is_none(), "the form closed");
+    assert!(h.get_by_label("+ Agent").is_focused());
+}
+
+#[test]
+fn spawn_the_name_typed_while_an_agent_comes_up_is_kept() {
+    let mut h = harness_with("lucid-dark", WIDE, NO_WORKSPACE, None, |e| {
+        e.hold = vec!["/api/workspace", "/api/fleet/status"];
+    });
+    h.get_by_label(NAME_FIELD).focus();
+    h.step();
+    // The head of the panel, above the form, gains its readings and then "Next that needs you".
+    keys(&mut h, "helper for docs", |h, i| match i {
+        3 => release_one(h, "/api/workspace"),
+        6 => {
+            h.state_mut().engine.status = with_agent("needs-approval");
+            release_one(h, "/api/fleet/status");
+        }
+        _ => {}
+    });
+    h.get_by_label_contains("Next that needs you");
+    assert_eq!(text_of(&h, NAME_FIELD), "helper for docs");
 }

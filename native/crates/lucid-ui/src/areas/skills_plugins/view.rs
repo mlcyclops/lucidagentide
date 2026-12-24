@@ -9,7 +9,7 @@ use egui::{
     Align, Color32, CornerRadius, Frame, Id, Label, Layout, Modal, RichText, ScrollArea, Stroke,
     TextEdit, Ui, WidgetInfo,
 };
-use lucid_ui_kit::widgets::{button, icon_button, one_line_label, tooltip};
+use lucid_ui_kit::widgets::{button, field_id, icon_button, one_line_label, tooltip};
 
 use super::dir::{SkillDirRow, counts, findings_text, groups};
 use super::gov::{Trust, readiness_checklist, trust_tip};
@@ -568,6 +568,7 @@ fn candidate(ui: &mut Ui, ctx: &AreaCtx<'_>, i: usize, c: &mut Candidate, acts: 
             let name = format!("Skill body: {}", c.name);
             let resp = ui.add(
                 TextEdit::multiline(&mut c.body)
+                    .id(field_id(ui, &name))
                     .code_editor()
                     .desired_rows(8)
                     .desired_width(f32::INFINITY)

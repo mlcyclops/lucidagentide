@@ -46,6 +46,21 @@ pub fn secret_field(ui: &mut Ui, value: &mut String, name: &str) -> Response {
     field(ui, value, name, "", Kind::Secret)
 }
 
+/// The id of the text field `name` in `ui`, the same whatever is drawn before it. egui numbers a
+/// field that has none by the widgets in front of it, so it loses the focus, and the keys that
+/// follow, as soon as one more of them shows. The second field of that name in the same place
+/// counts on.
+pub fn field_id(ui: &Ui, name: &str) -> Id {
+    let id = ui.scope_id().with(("lucid-field", name));
+    let pass = ui.ctx().cumulative_pass_nr();
+    let nth = ui.data_mut(|d| {
+        let seen = d.get_temp_mut_or_default::<(u64, u32)>(id);
+        *seen = (pass, if seen.0 == pass { seen.1 + 1 } else { 1 });
+        seen.1
+    });
+    if nth == 1 { id } else { id.with(nth) }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
     Plain,
@@ -82,6 +97,7 @@ impl<'a> Field<'a> {
     /// egui's stock text edit.
     fn show_stock(self, ui: &mut Ui) -> Response {
         let edit = TextEdit::singleline(self.value)
+            .id(field_id(ui, self.name))
             .hint_text(self.placeholder)
             .password(self.kind == Kind::Secret);
         let resp = ui.add(edit);
@@ -107,6 +123,7 @@ impl<'a> Field<'a> {
         margin.left = margin.left.saturating_add(crate::look::px_i8(lead));
         let hint = style.job(ui.ctx(), self.placeholder, l.txt_4, f32::INFINITY);
         let edit = TextEdit::singleline(self.value)
+            .id(field_id(ui, self.name))
             .frame(Frame::NONE.inner_margin(margin))
             .font(FontId::new(style.size, family))
             .text_color(part.rest.text)
