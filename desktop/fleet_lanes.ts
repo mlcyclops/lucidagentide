@@ -743,6 +743,8 @@ export class FleetLaneManager {
     for (const obs of this.#observers) this.#attachObserver(obs, lane);
     this.#wire(lane);
     lane.client.reserveIds(rec.lastRequestId);
+    // A record without `started` is from an engine that did not check: the next prompt starts that agent again.
+    if (rec.started && rec.sessionId) lane.client.adoptSession(rec.sessionId);
     const answered = new Set(rec.inFlight?.answered ?? []);
     lane.client.skipRequest = (id) => answered.has(id);
     if (rec.inFlight) {
@@ -785,7 +787,7 @@ export class FleetLaneManager {
     if (!lane) { sink({ type: "error", message: `unknown agent "${laneId}"` }); return; }
     if (lane.busy) { sink({ type: "error", message: "agent is busy - one turn at a time per agent" }); return; }
     if (lane.status === "stopped") { sink({ type: "error", message: "agent is stopped - respawn it to continue" }); return; }
-    if (lane.recovering || lane.status === "error" || lane.client.isDead || !lane.sessionId) {
+    if (lane.recovering || lane.status === "error" || lane.client.isDead || !lane.sessionId || !lane.client.hasStarted(lane.sessionId)) {
       const r = await this.#recover(lane);
       if (!r.ok) { sink({ type: "error", message: r.reason ?? "agent recovery failed" }); return; }
       // Other prompts can be waiting on the same recovery. Only one may take the new connection.
@@ -1943,7 +1945,7 @@ export class FleetLaneManager {
       pool.save({
         v: 1, laneId: lane.id, holderId: lane.held.holderId, endpoint: lane.held.endpoint, token: lane.held.token,
         pid: lane.held.pid, childPid: lane.held.childPid, start: lane.held.start, childStart: lane.held.childStart, channel: lane.held.channel, name: lane.name, cwd: lane.cwd, model: lane.model,
-        sessionId: lane.sessionId, canLoadSession: lane.canLoadSession, turns: lane.turns, transcript: lane.transcript,
+        sessionId: lane.sessionId, started: lane.sessionId !== null && lane.client.hasStarted(lane.sessionId), canLoadSession: lane.canLoadSession, turns: lane.turns, transcript: lane.transcript,
         supervised: lane.supervised, autoApprove: lane.autoApprove, remote: lane.remote, hubSessionId: lane.hubSessionId, createdAt: lane.createdAt,
         consumed: lane.client.consumedOffset, lastRequestId: lane.client.lastRequestId, inFlight: lane.held.inFlight, runtime: lane.held.runtime,
         worktree: lane.worktree,

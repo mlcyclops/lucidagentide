@@ -38,7 +38,9 @@ const TEST_FILE = /(?:\.test|_test|\.spec|_spec)\.(?:js|jsx|ts|tsx|mjs|cjs|mts|c
 const BATCH = 12;
 /** Loaded CI hosts starve real-I/O tests past bun's 5 s default, as on the Windows gate (ci.yml). */
 const TEST_TIMEOUT_MS = 30_000;
-const BATCH_TIMEOUT_MS = 8 * 60_000;
+/** One batch may hold desktop/session_start_live.test.ts, which starts a real omp for each of its rows: about seven
+ *  minutes alone on the runner, more beside other jobs. The job itself ends after 20 minutes. */
+const BATCH_TIMEOUT_MS = 15 * 60_000;
 
 export interface Case { file: string; name: string; state: "passed" | "failed" | "skipped" }
 /** One reason for skipped tests of one file. `match`: a part of the test's full name ("describe > test"), or

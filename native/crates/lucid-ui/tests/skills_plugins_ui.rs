@@ -839,3 +839,79 @@ fn the_overlay_switches_between_skills_and_plugins() {
         "back on skills"
     );
 }
+
+const LEFT_OUT: &str = r#"{"ok":true,"data":{"items":[
+    {"kind":"extension","path":"/home/ada/projects/a-long-folder-name-for-the-sample-project/.omp/extensions/house-style.ts"},
+    {"kind":"command","path":"/home/ada/projects/sample/.omp/commands/release-notes"},
+    {"kind":"tool","path":"/home/ada/.omp/agent/tools/ticket.ts"}
+],"note":"LUCID runs only its own program code in the agent, so it does not use these 3 files made for omp: house-style.ts (extension), release-notes (command), ticket.ts (tool). In omp itself they work as before."}}"#;
+
+/// The whole window on the chat, with an engine that has files to name.
+fn left_out_shell(theme_id: &str, size: Vec2) -> (FakeEngine, Harness<'static, Shell>) {
+    let e = FakeEngine::standard();
+    e.on(Method::Get, "/api/left-out", LEFT_OUT);
+    e.on(Method::Post, "/api/left-out", r#"{"ok":true,"data":{}}"#);
+    let mut shell = Shell::new(Box::new(e.clone()));
+    shell.set_theme(theme_id);
+    let mut h = Harness::builder()
+        .with_size(size)
+        .allow_missing_glyphs()
+        .build_ui_state(|ui, s: &mut Shell| s.ui(ui), shell);
+    h.run_steps(4);
+    (e, h)
+}
+
+#[test]
+fn files_made_for_omp_are_named_once_and_listed() {
+    for (theme_id, size) in [
+        ("lucid-dark", WIDE),
+        ("lucid-light", WIDE),
+        ("lucid-dark", NARROW),
+        ("lucid-light", NARROW),
+    ] {
+        let (e, mut h) = left_out_shell(theme_id, size);
+        assert!(h.query_by_label_contains("house-style.ts").is_some());
+        assert_eq!(e.posts_to("/api/left-out"), ["{}"], "the user was told");
+        assert_eq!(h.state().nav().overlay(), None, "it opens nothing itself");
+
+        h.get_by_label("Show the list").click();
+        h.run_steps(6);
+        assert_eq!(h.state().nav().overlay(), Some(AreaId::SkillsPlugins));
+        // The first row, not the heading: the note has the same title while it fades.
+        let first = h.get_by_label("house-style.ts").rect();
+        assert!(
+            first.min.y > 0.0 && first.max.y < size.y,
+            "the list is in view: {first:?}"
+        );
+        scroll_to(&mut h, "ticket.ts");
+        for name in ["Not used in LUCID", "release-notes", "Custom tool"] {
+            assert!(h.query_all_by_label(name).next().is_some(), "{name}");
+        }
+        let line = h.get_by_label("ticket.ts").rect();
+        assert!(line.height() < 24.0 && line.max.x <= size.x, "{line:?}");
+    }
+}
+
+#[test]
+fn an_engine_that_is_not_ready_is_asked_again() {
+    let e = FakeEngine::standard();
+    let mut h = Harness::builder()
+        .with_size(WIDE)
+        .allow_missing_glyphs()
+        .build_ui_state(
+            |ui, s: &mut Shell| s.ui(ui),
+            Shell::new(Box::new(e.clone())),
+        );
+    let asked = |e: &FakeEngine| {
+        e.calls()
+            .iter()
+            .filter(|c| c.path == "/api/left-out")
+            .count()
+    };
+    h.run_steps(4);
+    assert_eq!(asked(&e), 1);
+    e.on(Method::Get, "/api/left-out", LEFT_OUT);
+    h.input_mut().time = Some(10.0);
+    h.run_steps(4);
+    assert!(h.query_by_label("Show the list").is_some(), "the note");
+}

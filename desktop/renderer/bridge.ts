@@ -10,6 +10,7 @@
 // native-only is window controls + crisp text zoom, exposed by the Electron
 // preload as `window.lucid`; in a plain browser those fall back to CSS zoom.
 
+import type { LeftOutView } from "./left_out.ts"; // P-GATE.2 (ADR-0853)
 import type { AgentSpec } from "../../harness/agent/spec.ts"; // P-AGENT.2b: Agent Builder spec type
 import type { SpecFileSummary } from "../../harness/agent/file_store.ts"; // P-AGENT.2b: spec list summary
 import type { UserCommand } from "../../harness/commands/spec.ts"; // P-CMD.1: user-authored slash commands
@@ -1416,6 +1417,9 @@ export interface LucidBridge {
   netStatus(model: string): Promise<NetView | null>;
   commands(): Promise<OmpCommand[]>;
   skills(): Promise<SkillView[] | null>;
+  /** P-GATE.2 (ADR-0853): program code for omp that LUCID does not use, and the note when it is new. */
+  leftOut(): Promise<LeftOutView | null>;
+  leftOutTold(): Promise<unknown>;
   // P-SKILL.4 (ADR-0097): the directory's per-skill management menu (all confined, all additive).
   skillInspect(name: string): Promise<SkillInspectView | null>;
   skillRescan(name: string): Promise<SkillRescanView | null>;
@@ -2457,7 +2461,11 @@ export const bridge: LucidBridge = {
   repoContext: () => getData("/api/repo/context"), // P-REPO.1 (ADR-0406)
   repoChoices: () => getData("/api/repo/choices"),
   repoGithub: (refresh) => getData(`/api/repo/github${refresh ? "?refresh=1" : ""}`),
-  fleetSpawn: (opts) => post("/api/fleet/spawn", opts),
+  fleetSpawn: async (opts) => {
+    const r = await post("/api/fleet/spawn", opts);
+    if (r?.ok) window.dispatchEvent(new Event("lucid:lane-spawned")); // P-GATE.2 (ADR-0853): app.ts checkLeftOut
+    return r;
+  },
   timelineList: (limit = 100, offset = 0, includeSelfTest = false, kind) => getData(`/api/timeline?limit=${limit}&offset=${offset}${includeSelfTest ? "&selfTest=1" : ""}${kind ? `&kind=${kind}` : ""}`), // P-FLEET.L5
   timelineSession: (id, limit = 40) => post("/api/timeline/session", { id, limit }), // P-FLEET.L5
   fleetPrompt: (laneId, text, onEvent, images, attachments, stageId) => {
@@ -2538,6 +2546,8 @@ export const bridge: LucidBridge = {
   netStatus: (model) => getTimed(`/api/net-status?model=${encodeURIComponent(model)}`, 8_000) as Promise<NetView | null>,
   commands: async () => (await getData("/api/commands")) ?? [],
   skills: () => getData("/api/skills"),
+  leftOut: () => getData("/api/left-out"),
+  leftOutTold: () => post("/api/left-out", {}),
   userCommands: async () => (await getData("/api/usercommand")) ?? [], // P-CMD.1
   userCommandCreate: (command) => post("/api/usercommand", { command }), // P-CMD.1 (server validates + scans fail-closed)
   userCommandDelete: (name) => post("/api/usercommand/delete", { name }), // P-CMD.1

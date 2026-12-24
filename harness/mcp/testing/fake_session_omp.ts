@@ -11,6 +11,7 @@ import { spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { reportStarted } from "./fake_started.ts";
 
 const log = (event: string, more: object = {}): void => appendFileSync(process.env.LEAN_LOG!, `${JSON.stringify({ pid: process.pid, event, ...more })}\n`);
 if (process.argv.includes("--version")) { console.log("fake-omp 0.0.0"); process.exit(0); }
@@ -53,12 +54,14 @@ async function answer(method: string, p: NonNullable<Message["params"]>): Promis
     mkdirSync(folder, { recursive: true });
     save(fresh, { type: "session", id: fresh });
     open.set(fresh, read(fresh));
+    reportStarted(fresh);
     return { sessionId: fresh, ...view(open.get(fresh)!) };
   }
   if (method === "session/resume" || method === "session/load") {
     if (process.env.FAKE_RESUME === "refuse") throw new Error("the disk is busy");
     if (!existsSync(fileOf(id))) throw new Error(`ACP session not found: ${id}`);
     open.set(id, read(id));
+    if (process.env.FAKE_REPORT !== "none") reportStarted(id);
     return view(open.get(id)!);
   }
   const s = open.get(id);
