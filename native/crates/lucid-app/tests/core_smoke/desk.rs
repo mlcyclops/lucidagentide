@@ -178,7 +178,7 @@ impl Desk {
     /// Starts the screen, the bus and the keyring of the user whose home folder is `home`.
     pub(crate) fn start(run_dir: &Path, home: &Path) -> Res<Self> {
         let size = format!("{}x{}x24", SCREEN.0, SCREEN.1);
-        let (screen, number) = first_line(Command::new("Xvfb").args([
+        let (screen, number) = first_line(helper("Xvfb").args([
             "-displayfd",
             "1",
             "-screen",
@@ -193,7 +193,7 @@ impl Desk {
         let socket = run_dir.join("bus").display().to_string();
         std::fs::write(&config, BUS.replace("SOCKET", &socket)).map_err(text("the bus"))?;
         let (daemon, address) = first_line(
-            Command::new("dbus-daemon")
+            helper("dbus-daemon")
                 .args(["--nofork", "--print-address"])
                 .arg(format!("--config-file={}", config.display())),
         )?;
@@ -533,9 +533,16 @@ const BUS: &str = r#"<busconfig>
 </busconfig>
 "#;
 
+/// A program that ends with this one, also when this one is killed.
+fn helper(program: &str) -> Command {
+    let mut c = Command::new("setpriv");
+    c.args(["--pdeathsig", "KILL", "--", program]);
+    c
+}
+
 /// The keyring every Linux desktop has, unlocked as after a login. LUCID keeps its keys in it.
 fn keyring(home: &Path, run_dir: &Path, address: &str) -> Res<Helper> {
-    let mut child = Command::new("gnome-keyring-daemon")
+    let mut child = helper("gnome-keyring-daemon")
         .args(["--foreground", "--unlock", "--components=secrets"])
         .env("HOME", home)
         .env_remove("XDG_DATA_HOME")
