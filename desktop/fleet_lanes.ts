@@ -318,6 +318,8 @@ export interface FleetLaneDeps {
   /** ADR-0483 item 6: managed `fleet.maxLanes`, the cap on lanes that are not stopped; null = no cap. */
   maxLanes?: () => number | null;
   now?: () => number;
+  /** The clock ASK_SETTLE_MS is measured on: one that never goes back (default `performance.now`). */
+  tick?: () => number;
   /** P-FLEET.L5: durable lane-session ledger sink (dev.ts appends JSONL). Optional and fail-quiet -
    *  a broken ledger must never block a lane. */
   recordLaneSession?: (rec: LaneSessionRecord) => void;
@@ -516,6 +518,7 @@ export class FleetLaneManager {
   /** P-OWN.1: write/edit calls waiting for their terminal update, keyed lane id + NUL + toolCallId. */
   readonly #pendingWrites = new PendingWrites(1024);
   readonly #claims: WriteClaims;
+  readonly #mono: () => number;
   readonly #durations: DurationHistory;
   /** P-PWA-FOCUS.1: persistent cross-lane observers, present AND future lanes. Held here rather than in
    *  lane.sinks alone because a lane that does not exist yet has no sink set to join - spawn() replays
@@ -544,6 +547,7 @@ export class FleetLaneManager {
     this.#holders = deps.holders ?? null;
     this.channels = this.#holders?.channels ?? new LaneChannels();
     this.#claims = deps.claims ?? new WriteClaims({ now: deps.now ?? Date.now });
+    this.#mono = deps.tick ?? (() => performance.now());
     this.#durations = deps.history ?? new DurationHistory();
     if (deps.maxLanes) this.#maxLanes = deps.maxLanes;
     this.#deps = { argv: deps.argv, masterModel: deps.masterModel, ...(deps.contain ? { contain: deps.contain } : {}), ...(deps.masterSessionId ? { masterSessionId: deps.masterSessionId } : {}), sample: deps.sample ?? (() => sampleSystem()), statDir: deps.statDir ?? (async (p) => (await stat(p)).isDirectory()), ...(deps.statDirMs ? { statDirMs: deps.statDirMs } : {}), now: deps.now ?? Date.now, ...(deps.recordLaneSession ? { recordLaneSession: deps.recordLaneSession } : {}), ...(deps.env ? { env: deps.env } : {}), ...(deps.interject ? { interject: deps.interject } : {}), ...(deps.carriedNotes ? { carriedNotes: deps.carriedNotes } : {}), ...(deps.onWrite ? { onWrite: deps.onWrite } : {}), ...(deps.preface ? { preface: deps.preface } : {}), ...(deps.repo ? { repo: deps.repo } : {}), ...(deps.offTask ? { offTask: deps.offTask } : {}), ...(deps.remoteAudit ? { remoteAudit: deps.remoteAudit } : {}) };
@@ -1086,7 +1090,7 @@ export class FleetLaneManager {
     const lane = this.#lanes.get(laneId);
     if (!lane?.pending) return { ok: false };
     const changed: AnswerResult = { ok: false, changed: true, pendingApproval: openRequest(lane.pending) };
-    const now = this.#deps.now();
+    const now = this.#mono();
     if (lane.pending.id !== askId) { lane.refusedAt = now; return changed; }
     // P-CTRL-REMOTE.1 (ADR-0531): a remote lane's parked ask is released only by a decision the engine verified
     // (`answerAsk`, after `verifyRemoteDecision` and its audit line). This path carries no certificate, no
@@ -2029,7 +2033,7 @@ export class FleetLaneManager {
     };
     const timer = setTimeout(() => resolve(false), remote?.timeoutMs ?? APPROVAL_TIMEOUT_MS);
     const id = remote?.ask.id ?? randomUUID();
-    lane.pending = { id, summary, kind, resolve, ...(remote ? { ask: remote.ask } : {}), ...(managedDeny ? { managedDeny: true as const } : {}), openedAt: this.#deps.now() };
+    lane.pending = { id, summary, kind, resolve, ...(remote ? { ask: remote.ask } : {}), ...(managedDeny ? { managedDeny: true as const } : {}), openedAt: this.#mono() };
     this.#setStatus(lane, "needs-approval");
     this.#emit(lane, { type: "permission", id, summary, kind });
     return gate.promise;
