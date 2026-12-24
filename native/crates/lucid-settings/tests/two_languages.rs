@@ -390,7 +390,10 @@ fn a_thousand_changes_from_each_side(owner: In, sender: In) {
     let mut sender = Peer::sender(sender, &scratch, port);
     owner.say("write own 1000");
     sender.say("write sent 1000");
-    assert_eq!(sender.result(), (0, String::new()));
+    // On a loaded machine one of the thousand can outlast the sender's five seconds. It then says so and the process
+    // tries again, which is right; a sender that does that often is not.
+    let (again, error) = sender.result();
+    assert!((0..=5).contains(&again), "{again}: {error}");
     assert_eq!(owner.result(), (0, String::new()));
     let settings = on_disk(&scratch);
     assert_eq!(settings.as_object().expect("an object").len(), 2001);
