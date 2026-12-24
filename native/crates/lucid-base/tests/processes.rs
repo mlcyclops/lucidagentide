@@ -192,17 +192,23 @@ fn ps_rows(pid: Option<NonZeroU32>) -> Vec<ProcRow> {
         .expect("ps answers")
 }
 
-type Facts = (u32, Option<f64>, Option<(Option<String>, String)>);
-
-/// What must be equal. A kernel worker is renamed after the work it does: only its number, parent and
-/// start stay.
-fn facts(r: &ProcRow) -> Facts {
-    let worker = r
-        .command
-        .as_deref()
-        .is_some_and(|c| c.starts_with("[kworker/"));
-    let text = (!worker).then(|| (r.command.clone(), r.name.clone()));
-    (r.ppid, r.started_at, text)
+/// Whether `ps` and the list say the same of a process.
+///
+/// Two texts may differ. A kernel worker of Linux is renamed after the work it does. On macOS `ps` runs
+/// as root and reads the arguments of other users' processes, where the system gives the list only
+/// `(name)`; the test's own children are compared in full.
+fn agrees(theirs: Option<&ProcRow>, ours: &ProcRow) -> bool {
+    let Some(theirs) = theirs else {
+        return false;
+    };
+    let shown = ours.command.as_deref().unwrap_or_default();
+    let free = if LINUX {
+        shown.starts_with("[kworker/")
+    } else {
+        shown.starts_with('(') && shown.ends_with(')')
+    };
+    (theirs.ppid, theirs.started_at) == (ours.ppid, ours.started_at)
+        && (free || (&theirs.command, &theirs.name) == (&ours.command, &ours.name))
 }
 
 /// A program may rewrite its title at any moment: asked about alone, again and again, `ps` and the list
@@ -217,7 +223,8 @@ fn settles(pid: u32) -> bool {
         after.is_none()
             || [before, after]
                 .iter()
-                .any(|r| r.as_ref().map(facts) == theirs.as_ref().map(facts))
+                .flatten()
+                .any(|r| agrees(theirs.as_ref(), r))
     })
 }
 
@@ -286,12 +293,16 @@ fn compare(round: u32, before: &[ProcRow], ps: &[ProcRow], after: &[ProcRow]) ->
     let (before, ps_rows, after) = (by_pid(before), by_pid(ps), by_pid(after));
     let mut compared = 0;
     for (pid, row) in &after {
-        if before.get(pid).map(facts) != Some(facts(row)) {
+        // It changed while `ps` ran: there is no one answer to compare with.
+        let same = |b: &ProcRow| {
+            (b.ppid, b.started_at, &b.command) == (row.ppid, row.started_at, &row.command)
+        };
+        if !before.get(pid).is_some_and(same) {
             continue;
         }
         let theirs = ps_rows.get(pid);
         assert!(
-            theirs.map(facts) == Some(facts(row)) || settles(*pid),
+            agrees(theirs, row) || settles(*pid),
             "round {round}, pid {pid}: ps {theirs:?}, listed {row:?}"
         );
         compared += 1;
