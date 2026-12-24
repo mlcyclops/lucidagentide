@@ -2252,15 +2252,8 @@ pub fn write_folder_journal(journal: Option<&FolderJournal>, file: &Path) -> io:
 
 /// The process `pid`, if there is one now.
 fn process(pid: u32) -> io::Result<Option<ProcRow>> {
-    let platform = if cfg!(windows) {
-        "win32"
-    } else if cfg!(target_os = "macos") {
-        "darwin"
-    } else {
-        "linux"
-    };
     let pid = NonZeroU32::new(pid).ok_or(io::ErrorKind::InvalidInput)?;
-    let rows = SystemProcesses::new(platform).list(Some(pid), PROCESS_QUERY)?;
+    let rows = SystemProcesses::new().list(Some(pid), PROCESS_QUERY)?;
     Ok(rows.into_iter().find(|row| row.pid == pid.get()))
 }
 
