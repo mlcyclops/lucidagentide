@@ -22,6 +22,8 @@ wgpu = ["eframe/wgpu"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.19"
+gdkx11 = "0.19"
+x11rb = "0.13"
 glib-unix = "0.22"
 winit = "0.30"
 

@@ -8,19 +8,22 @@ name: Old pages trial
 on:
   workflow_dispatch:
     inputs:
-      seconds:
-        description: Seconds of use per page
-        default: "30"
-      cycles:
-        description: How often each page is opened and closed again
-        default: "20"
+      system:
+        description: Which runner
+        type: choice
+        options: [windows-x64, macos-arm64]
+        default: windows-x64
+      places:
+        description: Places to open, by comma
+        default: world,game,reports
 
 permissions:
   contents: read
 
+# One run at a time in the whole repository, and none longer than 10 minutes on the Mac: other work waits for it.
 concurrency:
-  group: old-pages-${{ github.ref }}
-  cancel-in-progress: true
+  group: old-pages
+  cancel-in-progress: false
 
 defaults:
   run:
@@ -28,15 +31,9 @@ defaults:
 
 jobs:
   measure:
-    name: Old window (${{ matrix.name }})
-    runs-on: ${{ matrix.runs-on }}
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: windows-x64, runs-on: windows-latest }
-          - { name: macos-arm64, runs-on: [self-hosted, macOS, ARM64] }
+    name: Old window (${{ inputs.system || 'macos-arm64' }})
+    runs-on: ${{ fromJSON(inputs.system == 'windows-x64' && '"windows-latest"' || '["self-hosted", "macOS", "ARM64"]') }}
+    timeout-minutes: ${{ inputs.system == 'windows-x64' && 40 || 10 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -62,17 +59,18 @@ jobs:
           cargo build --release --locked $FEATURES
       - name: two windows on one session
         working-directory: native/crates/lucid-webview/examples/old_pages
+        timeout-minutes: 3
         run: bun two_windows.ts --bin "$PWD/target/release/lucid-old-pages${{ runner.os == 'Windows' && '.exe' || '' }}"
       - name: measure
-        if: always()
+        if: ${{ !cancelled() }}
+        timeout-minutes: ${{ inputs.system == 'windows-x64' && 12 || 6 }}
         working-directory: native/crates/lucid-webview/examples/old_pages
         env:
-          SECONDS_OF_USE: ${{ inputs.seconds || '30' }}
-          CYCLES: ${{ inputs.cycles || '20' }}
+          PLACES: ${{ inputs.places || 'world,game,reports' }}
         run: |
           code=0
           bun measure.ts rust --bin "$PWD/target/release/lucid-old-pages${{ runner.os == 'Windows' && '.exe' || '' }}" \
-            --seconds "$SECONDS_OF_USE" --cycles "$CYCLES" --settle 10 --rights --log --out old-pages.json || code=$?
+            --pages "$PLACES" --seconds 10 --cycles 10 --settle 3 --rest 10 --minutes 5 --log --out old-pages.json || code=$?
           bun table.ts old-pages.json | tee -a "$GITHUB_STEP_SUMMARY"
           echo '--- raw'; cat old-pages.json
           exit "$code"

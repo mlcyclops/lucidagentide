@@ -37,12 +37,14 @@ export async function startEngine(root: string, port: number, extraEnv: Record<s
   const token = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("hex"), nonce = crypto.randomUUID();
   const omp = buildFakeOmp(join(root, "shim"), REPO);
   // The engine's sandbox shows the agent its own folder and the workspace, not the user's bun nor this repository. So
-  // a copy of bun goes beside it and the fake agent becomes one file.
-  if (process.platform !== "win32") {
+  // the fake agent becomes one file, with a copy of bun beside it. It asks once per session; here in every turn.
+  const built = await Bun.build({ entrypoints: [join(REPO, "harness", "mcp", "testing", "fake_acp_agent.ts")], target: "bun" });
+  const agent = `if (process.argv.includes("--version")) { console.log("fake-omp 0.0.0"); process.exit(0); }\n${(await built.outputs[0]!.text()).replace(/^#!.*\n/, "").replace(/if \(session\.asked\)\s*return true;/, "")}`;
+  if (process.platform === "win32") writeFileSync(join(root, "shim", "node_modules", "@oh-my-pi", "pi-coding-agent", "dist", "cli.js"), agent);
+  else {
     const bun = join(dirname(omp), "bun");
     copyFileSync(process.execPath, bun);
-    const agent = await Bun.build({ entrypoints: [join(REPO, "harness", "mcp", "testing", "fake_acp_agent.ts")], target: "bun" });
-    writeFileSync(omp, `#!${bun}\nif (process.argv.includes("--version")) { console.log("fake-omp 0.0.0"); process.exit(0); }\n${(await agent.outputs[0]!.text()).replace(/^#!.*\n/, "").replace(/if \(session\.asked\)\s*return true;/, "" /* it asks once per session; here in every turn */)}`);
+    writeFileSync(omp, `#!${bun}\n${agent}`);
   }
   const log = openSync(join(root, "engine.log"), "w");
   const child = Bun.spawn([process.execPath, join(REPO, "desktop", "dev.ts")], {

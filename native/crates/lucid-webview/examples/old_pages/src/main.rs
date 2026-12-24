@@ -10,6 +10,8 @@
 #[cfg(windows)]
 mod frames_windows;
 mod gate;
+#[cfg(target_os = "linux")]
+mod two_toolkits_x11;
 
 use std::hash::{BuildHasher as _, Hasher as _, RandomState};
 use std::io::BufRead;
@@ -152,9 +154,11 @@ fn request(m: &Value) -> Option<Command> {
 }
 
 struct Page {
+    /// First, so it goes before the view it speaks of.
+    #[cfg(target_os = "linux")]
+    keyboard: Option<Rc<two_toolkits_x11::Keyboard>>,
     web: WebView,
-    /// Goes with every message of the window's own document. WebKitGTK gives the message channel to every frame, so
-    /// a message without it is somebody else's and is refused.
+    /// Goes with every message of the window's own document; a message without it is refused.
     ticket: String,
     /// Set while the window hands over its draft.
     until: Option<Instant>,
@@ -235,6 +239,8 @@ impl App {
             })
             .build_as_child(frame)
             .map_err(|e| e.to_string())?;
+        #[cfg(target_os = "linux")]
+        let keyboard = two_toolkits_x11::Keyboard::new(&web, frame);
         #[cfg(windows)]
         frames_windows::guard(&web, gate)?;
         Ok(Page {
@@ -242,6 +248,8 @@ impl App {
             ticket,
             until: None,
             shown: None,
+            #[cfg(target_os = "linux")]
+            keyboard,
         })
     }
 
@@ -338,6 +346,12 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        #[cfg(target_os = "linux")]
+        if let Some(keyboard) = self.page.as_ref().and_then(|p| p.keyboard.as_ref())
+            && ctx.input(|i| i.pointer.any_pressed())
+        {
+            keyboard.to_window();
+        }
         egui::Panel::top("bar")
             .exact_size(40.0)
             .show(ui, |ui| ui.horizontal_centered(|ui| self.bar(ui)));
@@ -423,6 +437,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     run(
         options,
         Box::new(move |cc| {
+            #[cfg(target_os = "linux")]
+            two_toolkits_x11::keep_errors_apart(cc);
             let ctx = cc.egui_ctx.clone();
             let sender = send.clone();
             // One thread that sleeps in read(): the driver's commands wake the window, nothing polls.

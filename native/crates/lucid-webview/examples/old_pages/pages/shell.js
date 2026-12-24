@@ -3,7 +3,7 @@
 
 // What the old window gets in place of Electron's preload (window.lucid). The host puts this text in front of the
 // page's own scripts, in the page's own document only, called with SETTINGS = { token, ticket, openAt }. `ticket` goes
-// with every message to the host: WebKitGTK lets every frame post messages, and a frame does not know it.
+// with every message to the host, which takes no other.
 (({ token, ticket, openAt }) => {
   const post = (m) => window.ipc.postMessage(JSON.stringify({ ...m, ticket }));
   const waiting = new Map();
