@@ -281,8 +281,15 @@ impl NetMonitor {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     dot(ui, tone_color(tone, p, ui));
+                    // `.net-seg[data-tone]`.
+                    let ink = match tone {
+                        NetTone::Bad => p.color("red-txt"),
+                        NetTone::Warn => p.color("amber-txt"),
+                        _ => ui.visuals().override_text_color,
+                    };
+                    let ink = ink.unwrap_or_else(|| ui.visuals().text_color());
                     ui.add(
-                        egui::Label::new(text.as_str())
+                        egui::Label::new(RichText::new(text.as_str()).color(ink))
                             .truncate()
                             .selectable(false)
                             .sense(Sense::hover()),
@@ -433,7 +440,8 @@ fn tone_color(t: NetTone, p: &Palette, ui: &Ui) -> Color32 {
         NetTone::Ok => Tone::Good,
         NetTone::Warn => Tone::Warn,
         NetTone::Bad => Tone::Bad,
-        NetTone::Idle => Tone::Muted,
+        // `.net-dot { background: var(--txt-4) }`.
+        NetTone::Idle => return p.color("txt-4").unwrap_or(Color32::GRAY),
     }
     .color(p, ui)
 }

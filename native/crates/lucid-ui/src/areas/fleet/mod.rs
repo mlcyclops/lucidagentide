@@ -34,7 +34,7 @@ use std::time::Duration;
 
 use egui::Ui;
 
-use super::{Area, AreaCtx, AreaId, EngineCall};
+use super::{Area, AreaCtx, AreaId, EngineCall, ShellEvent};
 use model::boards::{BoardsView, EVERYTHING, find_board};
 use wire::FleetStatus;
 
@@ -190,6 +190,37 @@ impl Area for FleetArea {
         AreaId::Fleet
     }
 
+    fn on_event(&mut self, event: &ShellEvent, _ctx: &AreaCtx<'_>) {
+        if matches!(event, ShellEvent::FirstRoleChosen) {
+            self.agents.adopt_first_run_default();
+        }
+    }
+
+    /// The Agents view of the window's right rail: the toggle in its head and, when it is on, the
+    /// Agents in place of the metrics. It works with the Fleet panel closed too.
+    fn metrics_ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        // An Activate can put its lane on a board before the panel was ever shown.
+        dock::restore(&mut self.fleet, ctx);
+        let now = ui.input(|i| i.time);
+        let panel_polls = self
+            .fleet
+            .drawn_at
+            .is_some_and(|t| now - t <= 2.0 * POLL.as_secs_f64());
+        if self.agents.is_shown() && !panel_polls {
+            self.poll(now, ctx);
+            self.land();
+            ui.ctx().request_repaint_after(POLL);
+        }
+        if self.fleet.offline {
+            self.agents.lanes_loaded = agents::LanesLoaded::Yes;
+        }
+        self.agents.ui(ui, ctx, self.fleet.last.as_ref());
+        if let Some(lane) = self.agents.take_reveal() {
+            dock::reveal(&mut self.fleet, &lane, now);
+            ctx.open(AreaId::Fleet);
+        }
+    }
+
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         dock::restore(&mut self.fleet, ctx);
         if self.fleet.current.is_empty() {
@@ -235,13 +266,6 @@ impl Area for FleetArea {
         }
         // The review dialog takes Esc before the dock reads it as minimize.
         self.review.ui(ui, ctx);
-        if self.fleet.offline {
-            self.agents.lanes_loaded = agents::LanesLoaded::Yes;
-        }
-        self.agents.ui(ui, ctx, self.fleet.last.as_ref());
-        if let Some(lane) = self.agents.take_reveal() {
-            dock::reveal(&mut self.fleet, &lane, ui.input(|i| i.time));
-        }
         dock::land(&mut self.fleet, ctx);
         if dock::minimized(&self.fleet) {
             dock::pill(ui, ctx.palette(), &mut self.fleet);
@@ -253,6 +277,7 @@ impl Area for FleetArea {
         acts.run(&mut self.fleet, ctx, ui.ctx(), now);
         self.fleet.acts = acts;
         dock::remember(&mut self.fleet, ctx);
+        crate::shell::signals::set_dock_pill(ui.ctx(), dock::minimized(&self.fleet));
         self.fleet.jobs.show(ui, ctx);
         self.fleet.automations.show(ui, ctx.palette(), ctx);
         // Preview opens one page today; the lane id goes along once it hosts one per agent.

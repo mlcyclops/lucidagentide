@@ -1,6 +1,10 @@
 # egui_kittest config, found by walking up from each crate's test cwd.
 # Baselines are rendered on Linux, which compares them with the default threshold.
 
+# The software renderer rounds gradients and shadows by one step more or less depending on
+# the CPU, so a picture made on one Linux host can miss by a pixel or two on another.
+max_failed_pixels = 16
+
 # macOS renders every snapshot and runs the test assertions, but does not fail on pixel differences:
 # Metal's antialiasing differs by a few pixels.
 [mac]

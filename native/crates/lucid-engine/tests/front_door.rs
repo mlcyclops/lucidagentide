@@ -8,7 +8,9 @@ mod common;
 use std::sync::Arc;
 use std::time::Duration;
 
-use common::{Conn, Folder, SmallEngine, api_routes, door, door_to, header, soon, status, up};
+use common::{
+    Conn, Folder, SmallEngine, api_routes, door, door_to, header, prove, soon, status, up, who,
+};
 use lucid_engine::engine::{Engine, EngineState, Lifeline};
 use lucid_engine::owners::OwnerTable;
 use lucid_engine::proxy::Limits;
@@ -615,7 +617,7 @@ async fn nothing_is_sent_once_the_engine_has_ended() {
             let _ = heard.send(c.rest_of_it().await);
         }
     });
-    let (engine, mut lifeline) = Engine::started(&file, std::process::id());
+    let (engine, mut lifeline) = Engine::started(&file, std::process::id(), who());
     let door = door(
         EngineState::Up(engine),
         OwnerTable::embedded(),
@@ -658,17 +660,23 @@ async fn a_request_goes_only_to_the_process_that_was_started() {
         let folder = Folder::new();
         let file = folder.0.join("e.sock");
         let (seen, mut got) = mpsc::unbounded_channel();
+        let it = who();
+        let me = it.clone();
         let _engine = SmallEngine::on_file(&file, move |mut c| {
-            let seen = seen.clone();
+            let (seen, me) = (seen.clone(), me.clone());
             async move {
-                let head = c.head().await;
+                let head = if prove(&mut c, &me).await {
+                    c.head().await
+                } else {
+                    None
+                };
                 if head.is_some() {
                     c.send(OK).await;
                 }
                 let _ = seen.send(head);
             }
         });
-        let (engine, lifeline) = Engine::started(&file, pid);
+        let (engine, lifeline) = Engine::started(&file, pid, it);
         it_runs(lifeline);
         let door = door(
             EngineState::Up(engine),
@@ -689,13 +697,248 @@ async fn a_request_goes_only_to_the_process_that_was_started() {
     }
 }
 
+/// A request follows the right answer to the front door's question, on every connection, and nothing else.
+#[tokio::test]
+async fn a_request_goes_only_to_an_engine_that_proves_itself() {
+    #[derive(Clone, Copy, Debug)]
+    enum Says {
+        NoProof,
+        WrongSecret,
+        OldAnswer,
+        Nothing,
+    }
+    for says in [
+        Says::NoProof,
+        Says::WrongSecret,
+        Says::OldAnswer,
+        Says::Nothing,
+    ] {
+        let folder = Folder::new();
+        let file = folder.0.join("e.sock");
+        let (heard, mut got) = mpsc::unbounded_channel();
+        let it = who();
+        let old = it.secret.as_ref().expect("a secret").answer("0f");
+        let other = SmallEngine::on_file(&file, move |mut c| {
+            let (heard, old) = (heard.clone(), old.clone());
+            async move {
+                match says {
+                    Says::WrongSecret => {
+                        prove(&mut c, &who()).await;
+                    }
+                    Says::NoProof | Says::OldAnswer => {
+                        c.head().await;
+                        let proof = matches!(says, Says::OldAnswer).then_some(old);
+                        let body = serde_json::json!({ "ok": true, "nonce": "n", "proof": proof });
+                        let body = body.to_string();
+                        c.send(format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+                            body.len()
+                        ))
+                        .await;
+                    }
+                    Says::Nothing => {
+                        c.head().await;
+                        let _ = heard.send(Vec::new());
+                        return;
+                    }
+                }
+                let _ = heard.send(c.rest_of_it().await);
+            }
+        });
+        let (engine, lifeline) = Engine::started(&file, std::process::id(), it);
+        it_runs(lifeline);
+        let door = door(
+            EngineState::Up(engine),
+            OwnerTable::embedded(),
+            Limits::default(),
+        )
+        .await;
+        for n in 1..=3 {
+            let mut client = Conn::open(door.addr).await;
+            let request = post(&door.host, "/a?t=token", "{}");
+            let (code, _, body) = client.ask(&request).await;
+            let (id, _) = error_of(&body);
+            assert_eq!((code, id.as_str()), (503, "engine_down"), "{says:?}");
+            let more = soon("the end", got.recv()).await.expect("one");
+            assert_eq!(more, b"", "{says:?}: nothing after the question");
+            assert_eq!(other.accepted(), n, "{says:?}");
+        }
+    }
+}
+
+/// Only the front door asks for the proof: a client's own question goes on without it.
+#[tokio::test]
+async fn a_client_cannot_ask_for_the_proof() {
+    let (engine, mut got) = recorder(OK.as_bytes()).await;
+    let door = door_to(engine.addr).await;
+    let request = format!(
+        "GET /api/health HTTP/1.1\r\nHost: {}\r\nX-Lucid-Challenge: {}\r\nX-A: 1\r\n\r\n",
+        door.host,
+        "0f".repeat(32)
+    );
+    assert_eq!(Conn::open(door.addr).await.ask(request).await.0, 200);
+    let (head, _) = got.recv().await.expect("a request");
+    assert!(!head.to_lowercase().contains("challenge"), "{head}");
+    assert!(head.contains("X-A: 1"), "{head}");
+}
+
+/// An engine whose queue is full, on a socket file: refused at once, tried again or waited for, that is up to the system.
+/// Nothing else may stand still, and the end of the wait is ours.
+#[tokio::test]
+async fn an_engine_with_a_full_queue_holds_up_nothing_else() {
+    use socket2::{Domain, SockAddr, Socket, Type};
+    let folder = Folder::new();
+    let file = folder.0.join("e.sock");
+    let address = SockAddr::unix(&file).expect("a path");
+    let engine = Socket::new(Domain::UNIX, Type::STREAM, None).expect("a socket");
+    engine.bind(&address).expect("binds");
+    engine.listen(1).expect("listens");
+    // Until the system takes no more. Where a connect waits, its thread is left behind.
+    let (tried, queue) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for _ in 0..200 {
+            let client = Socket::new(Domain::UNIX, Type::STREAM, None).expect("a socket");
+            #[cfg(unix)]
+            client.set_nonblocking(true).expect("a socket");
+            let done = client.connect(&address).map(|()| client);
+            if tried.send(done).is_err() {
+                return;
+            }
+        }
+    });
+    let mut queued = Vec::new();
+    while let Ok(Ok(client)) = queue.recv_timeout(Duration::from_secs(1)) {
+        queued.push(client);
+    }
+    println!("{} connections in the queue", queued.len());
+    assert!(queued.len() < 200, "the queue does not fill up");
+
+    let (state, lifeline) = Engine::started(&file, std::process::id(), who());
+    it_runs(lifeline);
+    let limits = Limits {
+        connect_wait: Duration::from_secs(1),
+        ..Limits::default()
+    };
+    let door = door(EngineState::Up(state), OwnerTable::embedded(), limits).await;
+    let mut clients = Vec::new();
+    for _ in 0..4 {
+        let mut client = Conn::open(door.addr).await;
+        client.send(get(&door.host, "/")).await;
+        clients.push(client);
+    }
+    let began = Instant::now();
+    // Every task of this test runs on this one thread: it would not come back here.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(
+        began.elapsed() < Duration::from_millis(900),
+        "it stood still"
+    );
+    for mut client in clients {
+        let head = soon("a reply", client.head()).await.expect("a reply");
+        assert_eq!(status(&head), 503, "{head}");
+        let body = client.body(&head).await;
+        let error = error_of(&body).1;
+        assert!(error.contains("no connection within 1 s"), "{error}");
+    }
+    assert!(began.elapsed() < Duration::from_secs(10), "not one by one");
+}
+
+/// macOS may refuse a connection to a socket file whose queue is full, as if nobody listened there. The engine still
+/// runs, so the front door tries again.
+#[tokio::test]
+async fn an_engine_that_refuses_for_a_moment_is_tried_again() {
+    use socket2::{Domain, SockAddr, Socket, Type};
+    let folder = Folder::new();
+    let file = folder.0.join("e.sock");
+    // Bound and not listening: refused on every system.
+    let deaf = Socket::new(Domain::UNIX, Type::STREAM, None).expect("a socket");
+    deaf.bind(&SockAddr::unix(&file).expect("a path"))
+        .expect("binds");
+    let it = who();
+    let (engine, lifeline) = Engine::started(&file, std::process::id(), it.clone());
+    it_runs(lifeline);
+    let door = door(
+        EngineState::Up(engine),
+        OwnerTable::embedded(),
+        Limits::default(),
+    )
+    .await;
+    let mut client = Conn::open(door.addr).await;
+    let asked = client.ask(get(&door.host, "/"));
+    let listens = async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        drop(deaf);
+        std::fs::remove_file(&file).expect("it is there");
+        SmallEngine::on_file(&file, move |mut c| {
+            let it = it.clone();
+            async move {
+                if prove(&mut c, &it).await && c.head().await.is_some() {
+                    c.send(OK).await;
+                }
+            }
+        })
+    };
+    let ((code, _, _), _engine) = tokio::join!(asked, listens);
+    assert_eq!(code, 200);
+}
+
+/// An upload that brings nothing for [`Limits::body_wait`] is ended. One that only pauses arrives.
+#[tokio::test]
+async fn an_upload_that_stands_still_is_ended() {
+    let (engine, mut got) = recorder(OK.as_bytes()).await;
+    let limits = Limits {
+        connections: 1,
+        body_wait: Duration::from_millis(600),
+        ..Limits::default()
+    };
+    let door = door(up(engine.addr), OwnerTable::embedded(), limits).await;
+    let whole = post(&door.host, "/api/a", "1234567890");
+    let (start, rest) = whole.split_at(whole.len() - 9);
+
+    let mut client = Conn::open(door.addr).await;
+    client.send(start).await;
+    let head = soon("a reply", client.head()).await.expect("a reply");
+    let body = client.body(&head).await;
+    assert_eq!(
+        (status(&head), error_of(&body).0.as_str()),
+        (408, "upload_stalled")
+    );
+    assert_eq!(soon("the close", client.rest_of_it()).await, b"");
+    assert!(got.try_recv().is_err(), "it never looks whole");
+
+    // Longer in all than the longest pause.
+    soon("the free place", async {
+        loop {
+            let mut client = Conn::open(door.addr).await;
+            client.send(start).await;
+            for byte in rest.as_bytes() {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                // Refused while the first one's place is still taken.
+                if client.stream.try_write(&[*byte]).is_err() {
+                    break;
+                }
+            }
+            let Some(head) = client.head().await else {
+                continue;
+            };
+            if status(&head) == 200 {
+                return;
+            }
+        }
+    })
+    .await;
+    assert_eq!(got.recv().await.expect("a request").1, b"1234567890");
+    // A pause of 66 s is known to happen (`tests/real_engine.ts`).
+    assert!(Limits::default().body_wait > Duration::from_secs(66));
+}
+
 /// A system closes the files of a process before it reports the end, so a connection can fail before the supervisor
 /// knows why. The client gets the supervisor's reason all the same.
 #[tokio::test]
 async fn a_refused_connection_gives_the_reason_for_the_engines_end() {
     let folder = Folder::new();
     // Nobody listens there any more.
-    let (engine, lifeline) = Engine::started(&folder.0.join("e.sock"), std::process::id());
+    let (engine, lifeline) = Engine::started(&folder.0.join("e.sock"), std::process::id(), who());
     it_runs(lifeline);
     let door = door(
         EngineState::Up(engine),
@@ -729,6 +972,10 @@ async fn internal_routes_are_refused() {
         "/api/../internal/settings/change",
         "/api/%2e%2e/internal/settings/change",
         r"/internal\settings\change",
+        "//internal/settings/change",
+        "///internal",
+        r"/\internal/settings/change",
+        "/api/..//internal/settings/change",
     ] {
         let mut client = Conn::open(door.addr).await;
         let (code, _, body) = client.ask(post(&door.host, target, "{}")).await;
@@ -751,13 +998,16 @@ async fn a_request_arrives_when_its_client_leaves_during_the_question() {
     let folder = Folder::new();
     let file = folder.0.join("e.sock");
     let (seen, mut heads) = mpsc::unbounded_channel();
+    let it = who();
+    let me = it.clone();
     let _engine = SmallEngine::on_file(&file, move |mut c| {
-        let seen = seen.clone();
+        let (seen, me) = (seen.clone(), me.clone());
         async move {
+            prove(&mut c, &me).await;
             let _ = seen.send(c.head().await);
         }
     });
-    let (state, mut lifeline) = Engine::started(&file, std::process::id());
+    let (state, mut lifeline) = Engine::started(&file, std::process::id(), it);
     let door = door(
         EngineState::Up(state),
         OwnerTable::embedded(),

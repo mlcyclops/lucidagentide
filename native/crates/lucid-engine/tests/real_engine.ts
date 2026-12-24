@@ -16,6 +16,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { connect, createServer, type AddressInfo, type NetConnectOpts } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
+import { handoffLine } from "../../../../desktop/engine_handoff.ts";
 import { buildFakeOmp, isolatedHome } from "../../../../desktop/scripts/demo_fake_omp.ts";
 
 const REPO = join(import.meta.dir, "..", "..", "..", "..");
@@ -66,7 +67,7 @@ const env: Record<string, string> = {};
 for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !/^(LUCID_|PI_|OMP_|FAKE_|PORT$)/i.test(k)) env[k] = v;
 Object.assign(env, isolatedHome(home), {
   LUCID_DATA_ROOT: data, LUCID_GUI_SETTINGS_FILE: settings, LUCID_OMP_BIN: omp, LUCID_JOB_OS_TASKS: "0",
-  LUCID_MAIN_TOKEN: UI, PATH: [bin, dirname(process.execPath), env.PATH].join(delimiter),
+  LUCID_ENGINE_HANDOFF: "stdin", PATH: [bin, dirname(process.execPath), env.PATH].join(delimiter),
   ...(process.env.LUCID_HOLDER_BIN ? { LUCID_HOLDER_BIN: process.env.LUCID_HOLDER_BIN } : {}),
 });
 
@@ -78,7 +79,7 @@ await new Promise((done) => probe.close(done));
 let out = "";
 let err = "";
 /** A front door, started from another folder than the engine's. */
-const start = () => Bun.spawn([BINARY, "--port", String(pub), "--engine-folder", REPO, "--", process.execPath, join(REPO, "desktop", "dev.ts")], { cwd: root, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+const start = () => Bun.spawn([BINARY, "--port", String(pub), "--engine-folder", REPO, "--", process.execPath, join(REPO, "desktop", "dev.ts")], { cwd: root, env, stdin: Buffer.from(handoffLine({ mainToken: UI })), stdout: "pipe", stderr: "pipe" });
 let door = start();
 const drain = async (s: ReadableStream<Uint8Array>, add: (t: string) => void): Promise<void> => { const d = new TextDecoder(); for await (const c of s) add(d.decode(c, { stream: true })); };
 const listen = (): void => { void drain(door.stdout, (t) => { out += t; }); void drain(door.stderr, (t) => { err += t; }); };
