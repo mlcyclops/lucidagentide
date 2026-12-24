@@ -40,8 +40,8 @@ struct World {
     /// Messages of every transcript, and the claimed total when longer.
     total: Option<u32>,
     page_fails: bool,
-    /// The question of every page has a line of LUCID's in front (the agent's process was replaced).
-    note: bool,
+    /// A line of LUCID's in front of the question of every page (the agent's process was replaced).
+    note: Option<&'static str>,
     calls: Vec<(String, String)>,
     /// Hold `/api/session/busy` replies here instead of answering.
     hold_busy: bool,
@@ -75,7 +75,7 @@ impl Default for World {
             chat_status: r#"{"ok":true,"data":{"running":false}}"#,
             total: None,
             page_fails: false,
-            note: false,
+            note: None,
             calls: Vec::new(),
             hold_busy: false,
             held: Vec::new(),
@@ -145,12 +145,8 @@ fn list() -> String {
     )
 }
 
-fn page(id: &str, total: Option<u32>, note: bool) -> String {
-    let note = if note {
-        r#","note":"The agent process was restarted after an idle time.""#
-    } else {
-        ""
-    };
+fn page(id: &str, total: Option<u32>, note: Option<&str>) -> String {
+    let note = note.map_or_else(String::new, |n| format!(r#","note":"{n}""#));
     format!(
         r#"{{"ok":true,"data":{{"messages":[{{"role":"user","text":"Question of {id}","turn":1{note}}},{{"role":"assistant","text":"Answer of {id}"}}],"total":{},"userTotal":1,"steps":[]}}}}"#,
         total.unwrap_or(2)
@@ -293,7 +289,7 @@ fn clicking_a_row_loads_it_in_main_and_shows_its_transcript() {
 
 #[test]
 fn a_reopened_chat_shows_the_line_about_a_new_agent_process_as_a_note() {
-    let fake = Fake::with(|w| w.note = true);
+    let fake = Fake::with(|w| w.note = Some("The agent process was restarted after an idle time."));
     let mut h = window(&fake);
     open(&mut h, "Port the sidebar");
     assert!(has(&h, "Question of c"));
@@ -301,7 +297,7 @@ fn a_reopened_chat_shows_the_line_about_a_new_agent_process_as_a_note() {
         &h,
         "The agent process was restarted after an idle time."
     ));
-    lock(&fake.0).note = false;
+    lock(&fake.0).note = None;
     open(&mut h, "Review the release notes");
     assert!(has(&h, "Question of b"));
     assert!(!has(&h, "The agent process was restarted"));
