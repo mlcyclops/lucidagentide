@@ -540,6 +540,15 @@ pub(crate) struct EngineRun {
     omp_helpers: Vec<PathBuf>,
 }
 
+/// P-PORTGUARD.4: a default port that is still busy rolls to a free one. An explicit port never rolls.
+fn engine_port(l: &Launch) -> u16 {
+    if !l.port_explicit && port_accepting(l.port) {
+        pick_free_loopback_port().unwrap_or(l.port)
+    } else {
+        l.port
+    }
+}
+
 impl EngineRun {
     /// Reap what an unclean previous run left, mint the token and nonce, write the run ledger and
     /// spawn the engine. Returns the client that carries the token. Blocks up to [`START_BUDGET`]: not
@@ -580,13 +589,7 @@ impl EngineRun {
             found = recover(&mut procs, &prev, self_pid, p, end);
             append_log(&log, "startup recovery", &found.log);
         }
-        // P-PORTGUARD.4, after the reap as in main.ts:1687: a default port still busy rolls to a
-        // free one. An explicit port never rolls.
-        let port = if !l.port_explicit && port_accepting(l.port) {
-            pick_free_loopback_port().unwrap_or(l.port)
-        } else {
-            l.port
-        };
+        let port = engine_port(l); // after the reap, as in main.ts:1687
         let token = Token::generate()?;
         let vault_token = Token::generate()?;
         let nonce = Nonce::generate()?;
