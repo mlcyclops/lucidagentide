@@ -261,7 +261,7 @@ function expectStart(call: { cwd: string; args: string[] }, project: string): vo
   expect(basename(call.cwd)).toBe("omp-start");
   expect(readdirSync(call.cwd).sort()).toEqual(["bunfig.toml", "tsconfig.json"]);
   const at = call.args[0] === "acp" ? 1 : 0;
-  expect(call.args.slice(at, at + 3)).toEqual(["--cwd", project, "-e"]);
+  expect(call.args.slice(at, at + 3)).toEqual(["--cwd", resolve(project), "-e"]);
   expect(call.args[at + 3]).toBe(assets().gate); // the gate is the first extension
 }
 

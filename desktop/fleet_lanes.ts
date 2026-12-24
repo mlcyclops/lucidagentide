@@ -287,8 +287,8 @@ export interface LaneSessionRecord {
 }
 
 export interface FleetLaneDeps {
-  /** The gated omp argv for a lane (MUST carry the -e security gate; built by acp_backend). */
-  argv: (cwd: string) => { cmd: string; args: string[] } | Promise<{ cmd: string; args: string[] }>;
+  /** The gated omp argv for a lane (MUST carry the -e security gate; built by acp_backend). `running`: for an agent that runs already. */
+  argv: (cwd: string, running?: boolean) => { cmd: string; args: string[] } | Promise<{ cmd: string; args: string[] }>;
   /** P-SANDBOX.21 (ADR-0826): puts a lane's spawn in the sandbox the main session uses (built by acp_backend).
    *  `copy` is the lane runtime copy a held lane's spawn was mapped onto, else null. Throws to refuse the lane.
    *  Amendment 3: `spawn.env` is the lane's whole environment, without the engine's agent token and with its channel
@@ -698,7 +698,7 @@ export class FleetLaneManager {
       return forget(`its agent exited (code ${link.hello.exited}) while no engine was attached`);
     }
     let plan: { cmd: string; args: string[] };
-    try { plan = await this.#deps.argv(rec.cwd); } catch (e) { await link.kill(); return forget(e instanceof Error ? e.message : String(e)); }
+    try { plan = await this.#deps.argv(rec.cwd, true); } catch (e) { await link.kill(); return forget(e instanceof Error ? e.message : String(e)); }
     const t = this.#deps.now();
     const lane: Lane = {
       id: rec.laneId, name: rec.name, cwd: rec.cwd, model: rec.model, status: "starting", createdAt: rec.createdAt, lastActivityAt: t,

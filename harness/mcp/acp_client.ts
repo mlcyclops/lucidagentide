@@ -14,6 +14,7 @@
 // rejects, so the firewall returns an error result rather than hanging.
 
 import { spawn, type ChildProcess } from "node:child_process";
+import { resolve } from "node:path";
 import { absoluteProgram } from "../../desktop/exe_path.ts";
 import { startEnv, startFolder } from "../../desktop/start_folder.ts"; // P-SEC.STARTFOLDER1 (ADR-0858)
 
@@ -189,7 +190,9 @@ export class AcpAgentClient implements RemoteAgent {
 
   #start(command: string): void {
     if (this.#proc) return;
-    const proc = spawn(command, this.conn.args, {
+    // Without a folder of its own the agent starts in LUCID's: `./agent.js` still means the project's file.
+    const args = this.conn.cwd ? this.conn.args : this.conn.args.map((a) => (/^\.\.?[\\/]/.test(a) ? resolve(a) : a));
+    const proc = spawn(command, args, {
       cwd: this.conn.cwd ?? startFolder(), // the session still gets the project as its folder
       env: { ...startEnv(), ...(this.conn.env ?? {}) },
       stdio: ["pipe", "pipe", "pipe"],
