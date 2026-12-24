@@ -469,6 +469,12 @@ pub(crate) fn on_badge(ui: &mut Ui, row: &serde_json::Value) {
     }
 }
 
+/// Says which entry a button or link is for: a screen reader hears `name`, the label stays as painted.
+pub(crate) fn said_as(r: Response, name: String) -> Response {
+    r.ctx.accesskit_node_builder(r.id, |n| n.set_label(name));
+    r
+}
+
 /// What a press on [`toggle_remove`] asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RowPress {
@@ -491,9 +497,11 @@ pub(crate) fn clicked_once(r: &Response) -> bool {
 pub(crate) fn toggle_remove(ui: &mut Ui, row: &serde_json::Value) -> Option<RowPress> {
     ui.horizontal(|ui| {
         let on = super::fetch::b(row, "enabled");
-        let toggle = Button::new(if on { "Disable" } else { "Enable" });
-        let toggle = ui.add(toggle).clicked();
-        if clicked_once(&icon_btn(ui, "close", "Remove", ButtonKind::Danger)) {
+        let name = super::fetch::s(row, "name");
+        let verb = if on { "Disable" } else { "Enable" };
+        let toggle = said_as(ui.add(Button::new(verb)), format!("{verb} {name}")).clicked();
+        let away = icon_btn(ui, "close", "Remove", ButtonKind::Danger);
+        if clicked_once(&said_as(away, format!("Remove {name}"))) {
             return Some(RowPress::Remove);
         }
         toggle.then_some(RowPress::Toggle)

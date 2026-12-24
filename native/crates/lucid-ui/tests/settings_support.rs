@@ -9,6 +9,8 @@
 use std::cell::RefCell;
 
 use egui::Vec2;
+use egui::accesskit::Role;
+use egui_kittest::kittest::By;
 use egui_kittest::{Harness, SnapshotOptions};
 use lucid_ui::areas::settings::nav::SettingsLayout;
 use lucid_ui::areas::settings::{SettingsArea, drawn_cards};
@@ -302,4 +304,14 @@ pub(crate) fn fixture(name: &str) -> String {
         env!("CARGO_MANIFEST_DIR")
     );
     std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{p}: {e}"))
+}
+
+/// The buttons that say `verb`, alone or before the name of their entry ("Remove Linear").
+pub(crate) fn saying(verb: &'static str) -> By<'static> {
+    By::new().role(Role::Button).predicate(move |n| {
+        let label = n.label().unwrap_or_default();
+        label
+            .strip_prefix(verb)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+    })
 }

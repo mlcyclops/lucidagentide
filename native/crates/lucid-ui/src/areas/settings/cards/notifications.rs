@@ -140,7 +140,7 @@ impl Notifications {
             why = refusal(&r);
             if let (None, Ok(v)) = (&why, &r) {
                 let mut now = Prefs::parse(ui_pref(v, KEY));
-                let mut switches = now.switches();
+                let switches = now.switches();
                 for (i, on) in self.flips.drain(..) {
                     *switches[i] = on;
                 }

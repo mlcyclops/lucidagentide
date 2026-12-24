@@ -394,7 +394,9 @@ pub fn accounts_block(
                 ui.add(field.width(name_w))
             },
             |ui| {
-                let field = TextInput::new(key, &p.env).hint(&hint).secret();
+                // Not the variable's name: the provider's own key field below carries that.
+                let field = TextInput::new(key, "Key for the new account").hint(&hint);
+                let field = field.secret();
                 ui.add(field.width(key_w));
                 icon_btn(ui, "plus", "Add account", ButtonKind::Ok).clicked()
             },

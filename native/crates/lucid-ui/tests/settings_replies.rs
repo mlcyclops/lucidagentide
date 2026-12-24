@@ -16,7 +16,7 @@ use lucid_ui::areas::Method;
 use lucid_ui_kit::theme::lucid_dark;
 use lucid_ui_kit::widgets::ToastTone;
 use serde_json::{Value, json};
-use support::{FakeEngine, St, fixture, harness_at, show_card};
+use support::{FakeEngine, St, fixture, harness_at, saying, show_card};
 
 type H = Harness<'static, St>;
 
@@ -142,35 +142,35 @@ const NOT_MADE: &[(&str, &str, &str, &str, &str)] = &[
     (
         "security",
         "whitelist",
-        "Remove",
+        "Remove *.example.com",
         "/api/whitelist/remove",
         "Not removed",
     ),
     (
         "connectors",
         "mcp",
-        "Remove",
+        "Remove Linear",
         "/api/mcp/remove",
         "Connector not removed",
     ),
     (
         "connectors",
         "mcp",
-        "Disable",
+        "Disable Linear",
         "/api/mcp/toggle",
         "Connector not changed",
     ),
     (
         "connectors",
         "agents",
-        "Remove",
+        "Remove Hermes prod",
         "/api/agents/remove",
         "Connection not removed",
     ),
     (
         "connectors",
         "agents",
-        "Disable",
+        "Disable Hermes prod",
         "/api/agents/toggle",
         "Connection not changed",
     ),
@@ -423,11 +423,6 @@ fn a_second_press_on_remove_leaves_the_next_entry() {
         for mouse in [true, false] {
             let what = format!("{sec}, mouse {mouse}");
             let boxes = sec == "localProviders";
-            let label = if boxes {
-                "Remove this provider"
-            } else {
-                "Remove"
-            };
             let mut e = all()
                 .get("/api/local-providers", &local(2))
                 .post(remove, r#"{"ok":true}"#);
@@ -448,17 +443,17 @@ fn a_second_press_on_remove_leaves_the_next_entry() {
             h.state_mut().engine =
                 std::mem::take(&mut h.state_mut().engine).get(list, &less.to_string());
             let first = |h: &H| {
-                let all = h.query_all_by_role_and_label(Role::Button, label);
+                let all = h.query_all(saying("Remove"));
                 all.map(|n| n.rect()).next().expect("Remove")
             };
-            h.query_all_by_role_and_label(Role::Button, label)
+            h.query_all(saying("Remove"))
                 .next()
                 .expect("Remove")
                 .scroll_to_me();
             steps(&mut h, 10);
             let at = first(&h).center();
             if !mouse {
-                h.query_all_by_role_and_label(Role::Button, label)
+                h.query_all(saying("Remove"))
                     .next()
                     .expect("Remove")
                     .focus();
@@ -831,4 +826,95 @@ fn a_download_under_way_is_followed_after_reopening() {
     let done = reads(&h);
     steps(&mut h, 40);
     assert_eq!(reads(&h), done, "and no longer once it is over");
+}
+
+/// A provider key the engine did not store stays in its field; a stored one leaves it.
+#[test]
+fn a_refused_provider_key_stays_in_its_field() {
+    for (reply, left) in [
+        (r#"{"ok":false,"error":"vault"}"#, "typed"),
+        (r#"{"ok":true,"data":{}}"#, ""),
+    ] {
+        let e = all().post("/api/auth/key", reply);
+        let mut h = open("models", "providers", e);
+        click(&mut h, "Google \u{b7} Gemini");
+        let field = |h: &H| {
+            let all = h.query_all_by_role_and_label(Role::PasswordInput, "GEMINI_API_KEY");
+            let node = all.last().expect("the key field");
+            (node.value().unwrap_or_default(), node.rect().center().y)
+        };
+        h.query_all_by_role_and_label(Role::PasswordInput, "GEMINI_API_KEY")
+            .last()
+            .expect("the key field")
+            .focus();
+        steps(&mut h, 2);
+        h.query_all_by_role_and_label(Role::PasswordInput, "GEMINI_API_KEY")
+            .last()
+            .expect("the key field")
+            .type_text("typed");
+        steps(&mut h, 2);
+        let y = field(&h).1;
+        h.query_all_by_role_and_label(Role::Button, "Save")
+            .find(|n| (n.rect().center().y - y).abs() < 8.0)
+            .expect("Save")
+            .click();
+        steps(&mut h, 8);
+        assert_eq!(posts(&h, "/api/auth/key").len(), 1, "{reply}");
+        // A password field tells its length only.
+        assert_eq!(field(&h).0.chars().count(), left.len(), "{reply}");
+    }
+}
+
+/// In an open provider the account's key and the provider's own key have different names.
+#[test]
+fn the_two_key_fields_of_a_provider_have_different_names() {
+    let mut h = open("models", "providers", all());
+    click(&mut h, "Google \u{b7} Gemini");
+    let named = |name: &str| {
+        h.query_all_by_role_and_label(Role::PasswordInput, name)
+            .count()
+    };
+    assert_eq!(named("GEMINI_API_KEY"), 1);
+    assert_eq!(named("Key for the new account"), 1);
+}
+
+/// A screen reader says which entry a row's button is for: no two buttons of a card share a name.
+#[test]
+fn every_row_button_names_its_entry() {
+    let entries = ["Alpha", "Beta"].map(|n| {
+        json!({ "ref": format!("key:{n}"), "label": n, "kind": "apikey", "source": "typed",
+            "addedAt": 1, "updatedAt": 2, "last4": "WXYZ" })
+    });
+    let status = json!({ "state": "ok", "custody": "keychain", "entries": 2 });
+    let vault = json!({ "ok": true, "data": { "status": status, "entries": entries } });
+    for (cat, sec, verbs) in [
+        ("connectors", "mcpQuick", &["Connect", "Official docs"][..]),
+        ("connectors", "mcp", &["Remove", "Disable", "Enable"]),
+        ("connectors", "agents", &["Remove", "Disable", "Enable"]),
+        ("security", "whitelist", &["Remove"]),
+        ("security", "vault", &["Remove", "Rotate"]),
+    ] {
+        let e = all().get("/api/vault/list", &vault.to_string());
+        let mut h = open(cat, sec, e);
+        steps(&mut h, 4);
+        for verb in verbs {
+            let bare = h.query_all_by_label(verb).count();
+            assert_eq!(bare, 0, "{sec}: {bare} buttons named just {verb}");
+        }
+        let mut names: Vec<String> = h
+            .query_all_by_role(Role::Button)
+            .chain(h.query_all_by_role(Role::Link))
+            .filter_map(|n| n.accesskit_node().label())
+            .filter(|l| {
+                verbs
+                    .iter()
+                    .any(|v| l.contains(v) || l.contains(&v.to_lowercase()))
+            })
+            .collect();
+        assert!(!names.is_empty(), "{sec}: no row buttons");
+        let all = names.len();
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), all, "{sec}: {names:?}");
+    }
 }

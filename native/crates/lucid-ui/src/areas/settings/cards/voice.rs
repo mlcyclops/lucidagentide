@@ -22,7 +22,7 @@ use serde_json::{Map, Value, json};
 use super::super::fetch::{Call, Fetch, Load, arr, b, not_done, refusal, s};
 use super::super::form::{
     bare_row, check_row, field_width, icon_btn, marks, note, note_icon, prov, prov_head, prov_hint,
-    trail_width, voice_row,
+    said_as, trail_width, voice_row,
 };
 use super::embeddings::Secret;
 use super::{Card, CardReq};
@@ -707,7 +707,8 @@ impl Voice {
                             icon_btn(ui, "close", "Remove", ButtonKind::Danger)
                         });
                         let tip = format!("Delete {mb} MB of model weights from disk");
-                        if clicked_once(&tooltip(r.inner, &tip)) {
+                        let r = said_as(r.inner, format!("Remove {}", s(t, "label")));
+                        if clicked_once(&tooltip(r, &tip)) {
                             tier.clone_into(&mut self.wremove_tier);
                             let body = json!({ "tier": tier }).to_string();
                             self.wremove

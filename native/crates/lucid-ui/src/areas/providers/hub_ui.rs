@@ -889,6 +889,10 @@ impl HubUi {
                 Msg::Saved { env, ok, cleared } => {
                     refresh = true;
                     self.saving.insert(env.clone(), true);
+                    // A choice stays in its field; a stored key leaves it.
+                    if ok.is_ok() && cleared == Cleared::No && !self.is_choice(&env) {
+                        self.field_text.remove(&env);
+                    }
                     if ok.is_ok() {
                         ctx.raise(ShellEvent::of(ProvidersChanged::Known));
                     }
@@ -1408,6 +1412,14 @@ impl HubUi {
         self.open_tile = Some(provider_id);
     }
 
+    /// Whether `env` is a field whose value is shown again once saved, unlike a key.
+    fn is_choice(&self, env: &str) -> bool {
+        matches!(&self.auth, Load::Ready(auth) if auth
+            .all()
+            .flat_map(|p| &p.fields)
+            .any(|f| f.env == env && !f.secret))
+    }
+
     fn close_tile(&mut self) {
         self.open_tile = None;
         self.acct_edit.clear();
@@ -1442,18 +1454,9 @@ impl HubUi {
             Action::Relock => self.set_ack(ctx, Ack::Off),
             Action::Save(env) | Action::Clear(env) if self.saving.contains_key(&env) => {}
             Action::Save(env) => {
-                // A choice stays in its field; a key leaves it.
-                let choice = matches!(&self.auth, Load::Ready(auth) if auth
-                    .all()
-                    .flat_map(|p| &p.fields)
-                    .any(|f| f.env == env && !f.secret));
-                let typed = if choice {
-                    self.field_text.get(&env).cloned()
-                } else {
-                    self.field_text.remove(&env)
-                };
-                let typed = typed.unwrap_or_default();
-                let key = typed.trim().to_owned();
+                // The field keeps what is in it until the engine took it, so a refused key is not lost.
+                let typed = self.field_text.get(&env);
+                let key = typed.map_or("", |t| t.trim()).to_owned();
                 if key.is_empty() {
                     ctx.toast(
                         ToastOpts::new("Nothing to save", "Paste a key first.")
@@ -1810,7 +1813,7 @@ impl HubUi {
                 w,
                 |ui| {
                     let field = TextInput::new(draft, &pa.env).hint(&hint);
-                    ui.add(field.secret().width(w))
+                    ui.add_enabled(!busy, field.secret().width(w))
                 },
                 |ui| {
                     ui.add_enabled_ui(!busy, |ui| save_clear(ui, &pa.env, set, act));
@@ -1831,7 +1834,11 @@ impl HubUi {
                     if f.options.is_empty() {
                         let hint = field_hint(f);
                         let field = TextInput::new(text, &f.env).hint(&hint).width(w);
-                        return ui.add(if f.secret { field.secret() } else { field });
+                        return if f.secret {
+                            ui.add_enabled(!busy, field.secret())
+                        } else {
+                            ui.add(field)
+                        };
                     }
                     let options: Vec<(&str, &str)> = f
                         .options

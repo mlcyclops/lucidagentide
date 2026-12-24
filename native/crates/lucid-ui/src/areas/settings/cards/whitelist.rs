@@ -17,7 +17,7 @@ use lucid_ui_kit::widgets::{ToastOpts, ToastTone, tooltip};
 use serde_json::{Value, json};
 
 use super::super::form::{
-    COL_GAP, icon_btn, note, note_icon, pick, prov, prov_head, prov_new, rule,
+    COL_GAP, icon_btn, note, note_icon, pick, prov, prov_head, prov_new, rule, said_as,
 };
 use super::{Card, CardReq};
 use crate::areas::settings::fetch::{Call, Fetch, b, not_done, ready, refusal, s};
@@ -313,7 +313,8 @@ impl Whitelist {
                     }
                 });
                     let gone = ui.add_enabled_ui(!self.remove.busy(), |ui| {
-                        clicked_once(&icon_btn(ui, "close", "Remove", ButtonKind::Danger))
+                        let away = icon_btn(ui, "close", "Remove", ButtonKind::Danger);
+                        clicked_once(&said_as(away, format!("Remove {}", s(e, "pattern"))))
                     });
                     if gone.inner {
                         let body = json!({ "id": s(e, "id") }).to_string();
