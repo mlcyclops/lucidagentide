@@ -35,10 +35,10 @@ mouse or by Search in a packaged Linux build and looked at.
 | Search: Share session (live); "Sign in and share" at a relay that asks for an account | `share` | yes |
 | Search: Role KG Packs | `kgpacks` | yes |
 | Search: System resources | `resources` | yes |
-| Inspector: Memory & context | `memory` | no |
-| Message box: Dictate | `chat` | no |
-| Message box: Voice | `settings/voice` | no |
-| Settings: a card that is not ported | `settings/<card>` | no |
+| Inspector: Memory & context | `memory` | yes |
+| Message box: Dictate | `chat` | yes |
+| Message box: Voice | `settings/voice` | yes |
+| Settings: a card that is not ported | `settings/<card>` | none at present: every card is ported |
 
 An entry whose area is ported opens the Rust screen. When an area is ported, its line goes from `of_area` or `MORE` in
 `native/crates/lucid-ui/src/old_window.rs`, or its rail entry becomes `Press::Open`.

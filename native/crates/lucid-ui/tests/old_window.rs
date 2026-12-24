@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable as _;
-use lucid_ui::areas::{AreaId, NoEngine};
+use lucid_ui::areas::{AreaId, Engine, EngineCall, EngineError, EngineReply, NoEngine};
 use lucid_ui::old_window::OldWindows;
 use lucid_ui::shell::Shell;
 use lucid_webview::message;
@@ -24,19 +24,48 @@ struct Window {
     asked: Asked,
 }
 
-fn shell() -> Harness<'static, Shell> {
+/// One installed plugin that starts.
+#[derive(Debug)]
+struct Plugins;
+
+impl Engine for Plugins {
+    fn call(&self, call: EngineCall, reply: EngineReply) {
+        macro_rules! file {
+            ($f:literal) => {
+                Ok(include_str!(concat!(
+                    "../../../fixtures/lucid-ui/skills_plugins/installed/",
+                    $f
+                ))
+                .to_owned())
+            };
+        }
+        reply(match call.path.as_str() {
+            "/api/plugins" => file!("list.json"),
+            "/api/plugins/health" => file!("health_ok.json"),
+            "/api/plugins/start" => file!("start_ok.json"),
+            _ => Err(EngineError::NotStarted),
+        });
+    }
+
+    fn is_running(&self) -> bool {
+        true
+    }
+}
+
+fn shell(engine: Box<dyn Engine>) -> Harness<'static, Shell> {
     let mut h = Harness::builder()
         .with_size(egui::vec2(1320.0, 860.0))
-        .build_ui_state(
-            |ui, shell: &mut Shell| shell.ui(ui),
-            Shell::new(Box::new(NoEngine)),
-        );
+        .build_ui_state(|ui, shell: &mut Shell| shell.ui(ui), Shell::new(engine));
     h.run_steps(3);
     h
 }
 
 fn window() -> Window {
-    let mut h = shell();
+    window_with(Box::new(NoEngine))
+}
+
+fn window_with(engine: Box<dyn Engine>) -> Window {
+    let mut h = shell(engine);
     let (views, asked) = (Views::default(), Asked::default());
     let heard = Arc::clone(&asked);
     OldWindows {
@@ -111,7 +140,7 @@ fn leave(lost: &str, draft: &str) -> String {
 
 #[test]
 fn without_the_old_window_an_entry_says_that_it_is_missing() {
-    let mut h = shell();
+    let mut h = shell(Box::new(NoEngine));
     h.get_by_label("Trainer").click();
     h.run_steps(3);
     assert!(
@@ -247,4 +276,25 @@ fn a_view_that_cannot_start_says_why_and_closes() {
     w.click("Back to LUCID");
     w.h.run_steps(2);
     assert!(w.h.query_by_label("Back to LUCID").is_none());
+}
+
+#[test]
+fn open_on_an_installed_plugin_shows_its_tab() {
+    let mut w = window_with(Box::new(Plugins));
+    let nav = w.h.state().nav().open(AreaId::SkillsPlugins);
+    w.h.state_mut().set_nav(nav);
+    w.h.run_steps(3);
+    // The rail has a button of the same name; the tab is drawn after it.
+    w.h.get_all_by_label("Plugins")
+        .last()
+        .expect("the tab")
+        .click();
+    w.h.run_steps(3);
+    w.click("Installed");
+    w.click("Open Pathfinder");
+    let commands = w.views.take_commands();
+    let [Command::Load(_, Source::Window(page))] = &commands[..] else {
+        panic!("{commands:?}");
+    };
+    assert_eq!(page.place, "plugin/pathfinder");
 }
