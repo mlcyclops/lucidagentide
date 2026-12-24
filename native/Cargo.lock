@@ -2556,6 +2556,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "lucid-settings"
+version = "0.1.0"
+dependencies = [
+ "lucid-base",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
 name = "lucid-shell"
 version = "0.1.0"
 dependencies = [

@@ -211,7 +211,7 @@ engine hosted by the Rust app and cites it.
 
 ## Rows that are not a native slice
 
-These need an owner decision; no status was changed.
+These need a decision; no status was changed.
 
 - Phone web app, `tools/remote-pwa/` with `collab/pwa_view.ts`: a web page a phone opens from the invite link. The
   Electron app does not draw it and the Rust app does not replace it. Rows 001 to 030, 033, 038, 039, 040, 114,
