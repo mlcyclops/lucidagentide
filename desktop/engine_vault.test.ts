@@ -293,7 +293,7 @@ describe("real OS backend", () => {
 describe("a keyring that is slow to answer", () => {
   const SLOW: MasterMiss = { missing: "unreadable", slow: true, detail: "The keyring has not answered yet" };
 
-  test("it is not a missing key: the vault is unreadable, nothing is written and no master key is made", () => {
+  test("the vault reads as unreadable, and a write says why it was not done", () => {
     const dir = scratch();
     const store = fakeStore(null, SLOW);
     useStore(store);

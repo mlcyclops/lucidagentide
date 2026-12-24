@@ -299,7 +299,7 @@ describe("settings loaded while the keyring is silent", () => {
     });
   }
 
-  test("a key typed meanwhile is refused and lands nowhere", () => {
+  test("saving a key meanwhile gives the reason", () => {
     const { file } = scratch();
     _setVaultBackendForTest(() => ({ kind: "libsecret", read: () => ({ missing: "unreadable", slow: true, detail: "The keyring has not answered yet" }), create: () => { throw new Error("no key may be made"); } }));
     const s = load();

@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // The REAL engine (desktop/dev.ts) with a Secret Service that does not answer: `secret-tool` is a script that waits
-// for a file. The engine comes up and serves; what needs a saved key waits and says why; nothing about the vault is
-// written meanwhile; and once the keyring answers, the agent has the keys. Home, data and workspace are temporary.
+// for a file. The engine comes up and serves; what needs a saved key waits and says why; and once the keyring answers, the agent has the keys. Home, data and workspace are temporary.
 
 import { afterEach, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
@@ -76,7 +75,7 @@ test.skipIf(!LINUX)("the engine serves while the keyring is silent, and the agen
   expect(status.state).toBe("unreadable");
   expect(status.detail).toContain(NOT_YET);
 
-  // Nothing is written over a vault that cannot be read yet, and no key lands in the settings file.
+  // Saving a key needs the keyring too: the answer says so.
   const before = readFileSync(join(e.vault, SECRETS_FILE), "utf8");
   const put = await e.api("/api/vault/put", { ref: "key:OPENAI_API_KEY", kind: "apikey", value: "sk-test-OTHER-0002", envName: "OPENAI_API_KEY" });
   expect(put.ok).toBe(false);
@@ -100,7 +99,7 @@ test.skipIf(!LINUX)("the engine serves while the keyring is silent, and the agen
   expect(e.stored()).toBe(false);
 }, 90_000);
 
-test.skipIf(!LINUX)("without a vault nothing waits, and a first key makes no master key before the keyring has answered", async () => {
+test.skipIf(!LINUX)("without a vault nothing waits, and a first key is saved once the keyring has answered", async () => {
   const e = await boot(false);
   expect(e.bootMs).toBeLessThan(10_000);
   expect(String(await e.api("/api/chat", { text: "hello" }))).not.toContain(NOT_YET);
