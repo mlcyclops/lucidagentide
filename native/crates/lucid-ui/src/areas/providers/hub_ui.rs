@@ -19,6 +19,7 @@ use lucid_ui_kit::widgets::{
 };
 
 use super::auth::{AuthStatus, ProviderAuth, ProviderField};
+use super::budgets::{Reports, budgets_of, quota_body};
 use super::hub::{
     HubOpts, HubProvider, HubSection, HubSectionKey, QUOTA_LINKS, QUOTA_NOTICE, build_hub_sections,
     prov_hint, tile_badge,
@@ -151,6 +152,7 @@ enum Msg {
     Warning(Option<(String, bool)>, u64),
     CodeSent(Option<(bool, Option<String>)>, OauthKind, u64),
     Polled(Option<AuthStatus>, Option<Accounts>),
+    Budgets(Reports),
 }
 
 /// Whether an auth load failure means the engine is not running.
@@ -207,6 +209,8 @@ pub struct HubUi {
     asksage: Option<bool>,
     asksage_stale: bool,
     tokens: Option<Usage>,
+    /// omp's cached usage reports; `None` until answered.
+    budgets: Option<Reports>,
     flow: Option<Flow>,
     flow_text: String,
     poll: Option<Poll>,
@@ -293,6 +297,7 @@ impl HubUi {
             asksage: None,
             asksage_stale: true,
             tokens: None,
+            budgets: None,
             flow: None,
             flow_text: String::new(),
             poll: None,
@@ -431,6 +436,14 @@ impl HubUi {
             self.auth = Load::Loading;
         }
         self.asksage_stale = true;
+        let push = self.sink();
+        ctx.engine().call(
+            EngineCall::get("/api/memory"),
+            Box::new(move |res| {
+                let rows = reply_data(res).ok().and_then(|d| budgets_of(&d));
+                push(Msg::Budgets(rows.ok_or(())));
+            }),
+        );
         let push = self.sink();
         ctx.engine().call(
             EngineCall::get("/api/auth"),
@@ -827,6 +840,7 @@ impl HubUi {
                     ),
                 },
                 Msg::Polled(a, s) => self.polled(ctx, a, s),
+                Msg::Budgets(b) => self.budgets = Some(b),
                 Msg::Auth(Err(_), Started::No) => self.auth = Load::NotRunning,
                 Msg::Auth(Err(why), Started::Yes) => {
                     // A failed background refresh keeps the last good status.
@@ -982,7 +996,9 @@ impl HubUi {
                 }
             },
             (OauthKind::ShowCode, r) => {
-                let s = r.unwrap_or_else(|_| OauthStart::default());
+                let mut s = r.unwrap_or_else(|_| OauthStart::default());
+                // The card keeps the account's sign-in page (`deviceUrlAllowed`).
+                s.url = s.url.filter(|u| device_page(u));
                 if !s.started || (s.url.is_none() && s.code.is_none()) {
                     self.poll = None;
                     let why = fail_why(&s, "the login helper printed no sign-in page");
@@ -1504,6 +1520,10 @@ impl HubUi {
                             }
                         }
                         if pa.can_oauth {
+                            let has = (pa.oauth_active, pa.key_set);
+                            #[expect(clippy::as_conversions, clippy::cast_precision_loss, reason = "epoch ms")]
+                            let now = now_ms() as f64;
+                            quota_body(ui, ctx, &pa.id, has, self.budgets.as_ref(), now);
                             ui.horizontal(|ui| {
                                 if pa.oauth_active {
                                     let who = pa.oauth_identity.as_deref().unwrap_or("connected");
@@ -1628,6 +1648,13 @@ impl HubUi {
                     });
             });
     }
+}
+
+/// Whether `url` is an `https` page on `auth.openai.com`.
+fn device_page(url: &str) -> bool {
+    url.strip_prefix("https://")
+        .and_then(|r| r.split(['/', '?', '#', '\\']).next())
+        == Some("auth.openai.com")
 }
 
 /// What `/api/auth/oauth` started: whether it did, the sign-in URL, a device code, the output.

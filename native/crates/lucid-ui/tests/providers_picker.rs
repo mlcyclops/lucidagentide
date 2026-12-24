@@ -937,9 +937,10 @@ fn providers_picker_pick_is_remembered_and_fable_warns() {
     assert_eq!(chosen.len(), 1);
     let v: Value = serde_json::from_str(&chosen[0]).expect("json");
     assert_eq!(v, json!({ "value": "xai/grok-4.7" }));
+    let toasts = h.state().requests.take_toasts();
     assert!(
-        h.state().requests.take_toasts().is_empty(),
-        "no notice for Grok"
+        toasts.iter().any(|t| t.title == "Model: Grok 4.7"),
+        "{toasts:?}"
     );
     h.query_all_by_label_contains("Fable")
         .find(|n| n.accesskit_node().role() == egui::accesskit::Role::Button)
@@ -996,4 +997,106 @@ fn providers_picker_rereads_lockdown_when_an_overlay_closes() {
         h.query_by_label("Grok 4.7").is_none(),
         "direct rows hidden under the new lockdown"
     );
+}
+
+/// Answers config reads, and keeps every `/api/setConfig` as `how` says.
+#[derive(Debug, Clone)]
+struct Switching {
+    inner: FakeEngine,
+    refuse: bool,
+}
+
+impl Engine for Switching {
+    fn call(&self, call: EngineCall, reply: EngineReply) {
+        let think = |level: &str| {
+            json!({ "ok": true, "data": [
+                config_json("anthropic/claude-opus-5-5", IDS)[0],
+                { "id": "thinking", "currentValue": level, "options": [
+                    { "value": "low", "name": "low" }, { "value": "xhigh", "name": "xhigh" } ] } ] })
+            .to_string()
+        };
+        match call.path.as_str() {
+            "/api/config" => reply(Ok(think("low"))),
+            "/api/setConfig" if self.refuse => reply(Err(EngineError::Failed("HTTP 500".into()))),
+            "/api/setConfig" => reply(Ok(think("xhigh"))),
+            _ => self.inner.call(call, reply),
+        }
+    }
+
+    fn is_running(&self) -> bool {
+        true
+    }
+}
+
+#[expect(clippy::fn_params_excessive_bools, reason = "whether the fake refuses")]
+fn switching(refuse: bool) -> Harness<'static, Rig> {
+    let engine = Switching {
+        inner: FakeEngine::new(Mode::Ok),
+        refuse,
+    };
+    harness("lucid-dark", WIDE, Box::new(engine))
+}
+
+#[test]
+fn providers_picker_thinking_level_applies_and_an_unconfirmed_one_reverts() {
+    for refuse in [false, true] {
+        let mut h = switching(refuse);
+        h.get_by_label("Thinking level").click();
+        h.run();
+        h.get_by_label("X-High").click();
+        h.run();
+        h.run();
+        let toasts = h.state().requests.take_toasts();
+        let want = if refuse {
+            "Couldn't confirm Thinking"
+        } else {
+            "Thinking: X-High"
+        };
+        assert!(toasts.iter().any(|t| t.title == want), "{toasts:?}");
+        let shown = h.get_by_label("Thinking level");
+        let value = shown.accesskit_node().value().unwrap_or_default();
+        assert!(!refuse || !value.contains("X-High"), "{value}");
+    }
+}
+
+#[test]
+fn providers_picker_refused_model_switch_reverts_with_a_warning() {
+    let mut h = switching(true);
+    h.get_by_label("Grok 4.7").click();
+    h.run();
+    h.run();
+    let toasts = h.state().requests.take_toasts();
+    assert!(
+        toasts.iter().any(|t| t.title == "Couldn't confirm Model"),
+        "{toasts:?}"
+    );
+    assert!(h.query_by_label("Claude Opus 5.5 ").is_none());
+    let grok = h.get_by_role_and_label(egui::accesskit::Role::Button, "Grok 4.7");
+    assert_ne!(
+        grok.accesskit_node().toggled(),
+        Some(egui::accesskit::Toggled::True),
+        "the old model stays selected"
+    );
+}
+
+#[test]
+fn providers_picker_hover_card_waits_then_shows_and_leaves() {
+    let mut h = switching(false);
+    let at = h.get_by_label("Grok 4.7").rect().center();
+    h.hover_at(at);
+    h.step();
+    assert!(
+        h.query_by_label("Token Expense 2 of 5").is_none(),
+        "not before 320 ms"
+    );
+    for _ in 0..8 {
+        h.input_mut().time = None;
+        h.step();
+    }
+    h.run_steps(30);
+    assert!(h.query_by_label("Token Expense 2 of 5").is_some());
+    assert!(h.query_by_label("Intelligence Level 4 of 5").is_some());
+    h.hover_at(egui::pos2(2.0, 2.0));
+    h.run_steps(3);
+    assert!(h.query_by_label("Token Expense 2 of 5").is_none());
 }

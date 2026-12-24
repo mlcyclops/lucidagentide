@@ -18,7 +18,8 @@ use lucid_ui_kit::widgets::tooltip;
 use super::Shell;
 use super::frame::ZOOM_STEP;
 use super::paint::{self, color};
-use crate::areas::{AreaCtx, AreaId};
+use crate::areas::providers::ShowModels;
+use crate::areas::{AreaCtx, AreaId, ShellEvent};
 
 /// `.titlebar` height.
 pub(super) const HEIGHT: f32 = 40.0;
@@ -329,11 +330,15 @@ impl Shell {
             &format!("Model \u{b7} mode \u{b7} thinking|{id}. Click to choose"),
         );
         self.model_chip = Some(model.rect);
-        if model.clicked() {
+        let pressed = model.clicked();
+        if pressed {
             self.open_area(AreaId::Providers);
         }
         let ctx =
             AreaCtx::new(p, &self.requests, self.engine.as_ref()).with_prefs(self.prefs.as_ref());
+        if pressed {
+            ctx.raise(ShellEvent::of(ShowModels));
+        }
         for a in &mut self.areas {
             a.titlebar_chip_ui(ui, &ctx);
         }

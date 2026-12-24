@@ -6,9 +6,10 @@
 
 use egui::Ui;
 
-use super::{Area, AreaCtx, AreaId};
+use super::{Area, AreaCtx, AreaId, ShellEvent};
 
 pub mod auth;
+pub mod budgets;
 pub mod hub;
 pub mod hub_accounts;
 pub mod hub_signin;
@@ -18,10 +19,15 @@ pub mod local_presets;
 pub mod local_ui;
 pub mod mcp_catalog;
 pub mod mcp_ui;
+pub mod model_info;
 pub mod picker;
 pub mod picker_families;
 pub mod relogin;
 pub mod role_icons;
+
+/// The title bar model badge was pressed: show the model picker.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct ShowModels;
 
 /// The engine answered a model re-read: whoever shows a model reads the config again.
 #[derive(Debug, PartialEq, Eq)]
@@ -85,6 +91,12 @@ impl Area for ProvidersArea {
             self.picker.providers_changed(ctx);
         }
         self.picker.background(ctx);
+    }
+
+    fn on_event(&mut self, event: &ShellEvent, _ctx: &AreaCtx<'_>) {
+        if event.get::<ShowModels>().is_some() {
+            self.screen = Screen::Models;
+        }
     }
 
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
