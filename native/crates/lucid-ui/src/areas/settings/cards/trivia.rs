@@ -228,6 +228,34 @@ impl Trivia {
         ctx.toast(opts.timeout(4200.0));
     }
 
+    /// The re-seed's sources, kept when one is flipped.
+    fn sources_ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        sources_label(ui);
+        let rows: [(&str, &str); 3] = [
+            (
+                "Past sessions & chats",
+                "Recent work: reads the titles of your recent chats in this workspace to pick topics. On-device, scanned before use.",
+            ),
+            (
+                "Knowledge Graph",
+                "Your knowledge graph: reads your saved interests & skills. Only used when your Knowledge Graph is unlocked - otherwise it contributes nothing.",
+            ),
+            (
+                "Code graph",
+                "Workspace code: reads file/symbol names from the code graph to infer your stack. Only used once the code graph has been built.",
+            ),
+        ];
+        let mut flipped = false;
+        for (on, (label, tip)) in self.sources.iter_mut().zip(rows) {
+            flipped |= tooltip(check(ui, on, label, label), tip).changed();
+        }
+        if flipped {
+            let [sessions, kg, codegraph] = self.sources;
+            let kept = json!({ "sessions": sessions, "kg": kg, "codegraph": codegraph });
+            keep(ctx, SOURCES_KEY, &kept.to_string());
+        }
+    }
+
     /// The pack status line and its "Use built-in" reset.
     fn pack_status(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, role: &str) {
         if self.pack.as_ref().is_none_or(|(_, r)| r != role) {
@@ -360,30 +388,7 @@ impl Card for Trivia {
             data_str(self.last.poll(ctx)).clone_into(&mut model);
         }
 
-        sources_label(ui);
-        let rows: [(&str, &str); 3] = [
-            (
-                "Past sessions & chats",
-                "Recent work: reads the titles of your recent chats in this workspace to pick topics. On-device, scanned before use.",
-            ),
-            (
-                "Knowledge Graph",
-                "Your knowledge graph: reads your saved interests & skills. Only used when your Knowledge Graph is unlocked - otherwise it contributes nothing.",
-            ),
-            (
-                "Code graph",
-                "Workspace code: reads file/symbol names from the code graph to infer your stack. Only used once the code graph has been built.",
-            ),
-        ];
-        let mut flipped = false;
-        for (on, (label, tip)) in self.sources.iter_mut().zip(rows) {
-            flipped |= tooltip(check(ui, on, label, label), tip).changed();
-        }
-        if flipped {
-            let [sessions, kg, codegraph] = self.sources;
-            let kept = json!({ "sessions": sessions, "kg": kg, "codegraph": codegraph });
-            keep(ctx, SOURCES_KEY, &kept.to_string());
-        }
+        self.sources_ui(ui, ctx);
         let busy = self.reseed.busy();
         let label = if busy {
             "Generating…"

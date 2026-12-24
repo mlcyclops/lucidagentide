@@ -328,10 +328,8 @@ pub(crate) fn split_row_in_order(
         ui,
         height,
         |ui| {
-            at.set(
-                ui.allocate_exact_size(vec2(width, height), Sense::hover())
-                    .0,
-            )
+            let (room, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+            at.set(room);
         },
         |ui| {
             lead(ui);
