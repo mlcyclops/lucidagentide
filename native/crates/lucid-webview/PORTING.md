@@ -17,6 +17,9 @@ around `:11618` and `:12194`), `desktop/renderer/viz_artifact_popup.ts:13`.
 The `wry` host is `examples/host`, a standalone Cargo project (CI has no WebKitGTK). Rebuild the
 spike: `podman build -t spikeweb examples/host/env && cd examples/host && env/run.sh cargo build --release && ./runall.sh`.
 
+The whole old window in a web view, opened on demand beside the Rust window: `examples/old_pages`, with its numbers and
+open points in `docs/parity/evidence/OLD-WINDOW.md`.
+
 ## TypeScript copied
 
 Read by `tools/port_drift.ts`; the form is in `docs/parity/README.md`. Each blob is the source in the tree of the
