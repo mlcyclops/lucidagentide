@@ -41,7 +41,8 @@ omp comes from the registry with the hash in `bun.lock`, and only in a version t
   page. Without WebKitGTK 4.1 the app works, and a page says what to install. No screen opens a page yet.
 - **The app draws with OpenGL (glow) on all systems.** A Windows without OpenGL 2 (virtual machine, remote desktop, no
   graphics driver) gets Mesa's OpenGL in software from `resources/software-gl`: the window fails to open, the app starts
-  once more with `--software-drawing`, and only then are those files loaded (`crates/lucid-app/src/software_gl.rs`).
+  once more with `--software-drawing`, and only then are those files loaded (`crates/lucid-app/src/software_gl.rs`). The window then
+  opens after about 0.6 s. The files are 62 MB of the package, 22 MB of the download.
 
 ## Measured
 
