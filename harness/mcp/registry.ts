@@ -34,7 +34,8 @@ export interface RemoteAgentEntry {
   command: string;
   /** Args to that executable (e.g. ["acp"] or ["acp","--url","wss://…","--token-file","~/.openclaw/gw.token"]). */
   args: string[];
-  /** Working directory for the spawned remote agent (defaults to the firewall's cwd). */
+  /** Working directory for the spawned remote agent. Without one it starts in a folder of LUCID's own, its session gets
+   *  the firewall's cwd, and an argument that begins with `./` or `../` is taken from there. */
   cwd?: string;
   /** Extra environment for the remote agent process. NEVER put a raw secret here; prefer --token-file. */
   env?: Record<string, string>;

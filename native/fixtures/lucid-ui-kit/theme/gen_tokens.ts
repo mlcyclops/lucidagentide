@@ -101,6 +101,37 @@ body | .btn-mini | .btn-mini:hover | .btn-mini.ok:hover | .btn-mini.danger | .bt
 .report-cta | .report-cta:hover | .report-cta:active | .q-pill | .q-pill .q-push | .q-pill .q-push:hover
 .checkin-card | .hud-dead | .noresp-card
 .msg .text pre | .msg .text code | .code-copy-btn | .code-copy-btn:hover | .code-ide-btn | .code-ide-btn:hover
+.set-coll-h | #settings .set-coll-h | .set-coll-h:hover | .set-coll-h:active
+.set-coll[data-sec="personal"] | .set-coll[data-sec="personal"].open
+.set-search | .set-search:focus-within | .set-nav-it | .set-nav-it:hover | .set-nav-it:focus-visible | .set-nav-it.on
+.set-tile | .set-tile:hover | .set-tile:focus-visible | .set-tile-b | .set-tile-b.t-ok | .set-tile-b.t-warn | .set-tile-b.t-info | .set-tile-b.t-wait
+.set-toggle | .set-toggle:hover | .set-skel | .prov-acc | .prov-acc:hover | .role-seg | .role-seg:hover | .role-seg.on
+.role-seg-hero | .role-seg-hero:hover | .role-seg-hero.on | .psc-kg-hero | .psc-kg-hero:hover | .ws-current | .ws-recent-item | .ws-recent-item:hover
+.mcpq-chip | .mcpq-chip:hover | .mcpq-chip.on | .mcpq-tile | .lp-preset-chip | .lp-preset-chip:hover
+.lp-row-wrap | .lp-add | .lp-pill | .lp-pill.ok | .lp-pill.warn | .ds-chip | .ds-chip:hover | .ds-chip:focus-visible | .ds-chip.on
+.ds-pbtn | .ds-pbtn:hover | .ds-pbtn.on | .aq | .wl-auth | .bg-thumb | .bg-thumb.empty
+.theme-opt | .theme-opt:hover | .theme-opt:focus-visible | .theme-opt.on
+.season-dd | .season-dd.open | .season-trigger | .season-trigger:hover | .season-opt | .season-opt:hover | .season-opt.on | .season-kind
+.seg.pscope-seg | .seg-btn.pscope | .seg-btn.pscope:hover | .seg-btn.pscope.on | .pscope-note | .pscope-note.ok | .pscope-note.warn | .pscope-note.danger
+.psc
+.share-dock-btn | .share-dock-btn:hover | .share-dock-title | .fleet-headroom | .fleet-hr-lanes | .fleet-hr-hot | .fleet-hr-hot.over
+.fleet-card | .fleet-card.promoted | .fleet-card.lane-working | .fleet-card.lane-awaiting-input | .fleet-card.lane-needs-approval | .fleet-card.lane-done
+.fleet-card.lane-error | .fleet-card.lane-stopped | .fleet-card.lane-likely-stuck | .fleet-card-head | .fleet-card.lane-needs-approval .fleet-card-head
+.fleet-lane-name | .fleet-card-head .fleet-lane-name | .fleet-model | .fleet-card-head .fleet-model | .fleet-model:focus
+.fleet-card-btn | .fleet-card-btn:hover | .fleet-card-head .fleet-card-btn | .fleet-card-head .fleet-card-btn:hover | .fleet-send
+.fleet-grp-chip | .fleet-grp-chip:hover | .fleet-card-head .fleet-grp-chip | .fleet-grp-chip.named | .fleet-grp-btn | .fleet-grp-btn:hover | .fleet-group-head
+.fleet-usage | .fleet-usage[data-tone="warn"] | .fleet-usage[data-tone="danger"] | .fleet-quiet | .fleet-health
+.fleet-health[data-health-action="quiet"] | .fleet-health[data-health-action="probe"] | .fleet-health[data-health-action="recover"]
+.fleet-approve | .fleet-recover | .fleet-card.lane-error .fleet-recover | .fleet-tchip | .fleet-tchip:hover | .fleet-tchip.fail | .fleet-tinline
+.fleet-jump | .fleet-jump:hover | .fleet-turn-copy | .fleet-turn-copy:hover | .fleet-think | .fleet-attach | .fleet-queue | .fleet-q-btn | .fleet-q-btn:hover
+.fleet-compose | .fleet-input | .fleet-input:focus | .fleet-checkin | .lane-progress | .lane-alive | .lane-alive[data-state="working"] | .lane-alive[data-state="waiting"]
+.lane-alive[data-state="flat"] | .lane-alive[data-state="stuck"] | .fleet-spawn-in | .fleet-spawn-in:focus | .fleet-spawn-err | .fleet-spawn-more | .fleet-next
+.goal-modal | .goal-auto | .goal-auto.on | .ga-run | .ga-run:hover | .ga-del:hover
+.jobs-card | .set-close | .set-close:hover | .job-row | .job-form
+.dnr-panel | .dnr-icon-btn | .dnr-icon-btn:hover | .dnr-file | .dnr-st | .dnr-hunk | .dnr-box | .dnr-input | .dnr-input:focus | .dnr-note | .dnr-commit | .dnr-send | .gitai-msg | .gitai-msg:focus | .gitai-out
+.fleet-boards | .fleet-boards-handle | .fleet-boards-handle:hover | .fleet-board-tab | .fleet-board-tab:hover | .fleet-board-tab.on
+.fleet-board-more | .fleet-board-more:hover | .fleet-board-add | .fleet-board-add:hover:not(:disabled) | .fleet-board-rename
+#fleetDockPill | .share-dock-pill | .share-dock-pill:hover | .share-dock-pill.live | #fleetDockPill.attn
 `.split(/[|\n]/).map((x) => x.trim()).filter(Boolean);
 
 // Mirrors `rules` in src/theme/css.rs: top-level rules only (at-rules are skipped whole).

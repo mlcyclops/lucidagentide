@@ -122,7 +122,7 @@ fn command_palette_filters_and_enter_selects() {
         .with_size(vec2(800.0, 600.0))
         .build_ui_state(
             |ui, (pal, picked): &mut (CommandPalette, Option<&'static str>)| {
-                if let Some(a) = pal.show(ui.ctx(), ACTS) {
+                if let Some(a) = pal.show(ui.ctx(), crate::theme::lucid_dark(), ACTS) {
                     *picked = Some(a.0);
                 }
             },
@@ -153,7 +153,7 @@ fn command_palette_resting_pointer_does_not_steal_selection() {
             .with_size(vec2(800.0, 600.0))
             .build_ui_state(
                 |ui, (pal, picked): &mut (CommandPalette, Option<&'static str>)| {
-                    if let Some(a) = pal.show(ui.ctx(), ACTS) {
+                    if let Some(a) = pal.show(ui.ctx(), crate::theme::lucid_dark(), ACTS) {
                         *picked = Some(a.0);
                     }
                 },
@@ -182,12 +182,15 @@ fn command_palette_search_and_secret_field_a11y() {
         .with_size(vec2(800.0, 600.0))
         .build_ui_state(
             |ui, pal: &mut CommandPalette| {
-                pal.show(ui.ctx(), ACTS);
+                pal.show(ui.ctx(), crate::theme::lucid_dark(), ACTS);
             },
             pal,
         );
     h.run();
-    h.get_by_role_and_label(Role::TextInput, "Command palette search");
+    h.get_by_role_and_label(
+        Role::TextInput,
+        "Search views, settings, sessions, agents and commands",
+    );
 }
 
 /// A wiped secret cannot be brought back with Ctrl+Z.

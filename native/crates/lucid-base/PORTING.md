@@ -1,6 +1,6 @@
 # Porting notes: lucid-base
 
-Rust port of 26 modules from `desktop/` (the pure, Electron-free base of the engine). One `src/<name>.rs` per TypeScript module, same snake_case name. Library only, no async runtime. `mxc_runtime.ts` is out of scope this round (it imports other crates).
+Rust port of 27 modules from `desktop/` (the pure, Electron-free base of the engine). One `src/<name>.rs` per TypeScript module, same snake_case name. Library only, no async runtime. `mxc_runtime.ts` is out of scope this round (it imports other crates).
 
 ## TypeScript copied
 
@@ -16,7 +16,7 @@ commit in the last column, the one that brought the port in.
 
 ```
 cd native && cargo fmt -p lucid-base --check && cargo clippy -p lucid-base --all-targets -- -D warnings && cargo test -p lucid-base
-bun native/crates/lucid-base/diff/gen.ts && git diff --exit-code native/crates/lucid-base/tests/fixtures
+bun native/crates/lucid-base/diff/gen.ts && bun native/crates/lucid-base/diff/cases_leftover_reaper.ts && git diff --exit-code native/crates/lucid-base/tests/fixtures
 ```
 
 ## Conventions shared by every module
@@ -25,17 +25,62 @@ bun native/crates/lucid-base/diff/gen.ts && git diff --exit-code native/crates/l
 - TS defaults that read the process (`process.env`, `process.platform`, `Date.now`, `os.homedir()`) are explicit parameters, so every function is testable without touching the host. The one exception is `Default for CompactionWatch`, which uses the system clock.
 - `unknown` and JSON-shaped inputs are `&serde_json::Value`. Env maps are `&HashMap<String, String>`.
 - `node:path` rules that the TS selects by platform string (`path.posix`, `path.win32`) live in the private `jsnode` module (join, normalize, basename, extname, dirname, resolve), plus JS `trim()` and `Number()` helpers. It carries its own unit tests.
-- `child` runs the programs the crate starts: a timeout, a byte cap per stream, and the child is killed when it passes either. A read error on a pipe fails the run, whatever was read before it. A timeout too large for the clock starts nothing. `child::run_bounded` (stdout only, the whole process group killed on unix) has the interface `port/workspace-modules-2` uses; `addon_seam` and `native_dialog` use the crate-private `child::run` under it (stdin, both streams, output kept at a timeout).
+- `child` runs the programs the crate starts: a timeout, a byte cap per stream, and the child is killed when it passes either. A read error on a pipe fails the run, whatever was read before it. A timeout too large for the clock starts nothing. `child::run_bounded` (stdout only, the whole process group killed on unix) is what `leftover_reaper` and `lucid-workspace` use; `addon_seam` and `native_dialog` use the crate-private `child::run` under it (stdin, both streams, output kept at a timeout).
 - Numbers that the TS contract defines on NaN or infinity stay `f64` (`health_watch`, `parent_watch`).
 - Test naming: `ts_<file>_<test name snake_case>` for a ported TS test, `char_<module>_<behavior>` for a characterization test (modules with no TS tests: `atomic_file`, `process_view`, `version`). Differential: `tests/differential/` runs the Rust port on `tests/fixtures/differential.json`, which `diff/gen.ts` writes from the original TS modules.
 
 ## Dependencies
 
 - `url` (runtime): `url_policy` needs the WHATWG parser behind `new URL()`. `origin_guard` keeps its own subset.
-- `serde_json` (runtime): the TS calls `JSON.parse` on `package.json`, the run ledger, health bodies, connector replies and `Get-Process` output; std has no JSON parser. Nothing else: no regex crate (the few patterns are matched by hand), no random crate (the temp-file suffix comes from `RandomState`), no async runtime.
-- `libc` (runtime, unix): `kill(2)` for the process group of `child::run_bounded`.
+- `serde_json` (runtime): the TS calls `JSON.parse` on `package.json`, the run ledger, health bodies, connector replies and `Get-Process` output; std has no JSON parser.
+- `libc` (runtime, unix): signals and process identity for `leftover_reaper`, `waitid` and `getpgid` for `owned_child`, the process group of `child::run_bounded`.
+- `windows-sys` (runtime, Windows): job objects, process and thread handles for `owned_child` and `leftover_reaper`, the process table for `windows_processes`.
+- Nothing else: no regex crate (the few patterns are matched by hand), no random crate (the temp-file suffix comes from `RandomState`), no async runtime.
 
 ## Modules
+
+### leftover_reaper
+
+Source: `desktop/leftover_reaper.ts` with the rules of ADR-0848 (PR #1138, `48d957b0a`). Used by `lucid-shell` (`Supervisor`, run ledger) and `lucid-app` (startup recovery). What is stopped and what is only reported is in the module's own documentation.
+
+- `tests/ts_leftover_reaper.rs`: the tables of `leftover_reaper.test.ts`, `leftover_listing.test.ts` and `leftover_stop.test.ts`, named after their titles, some of the listing cases in one test. Left out: the test of the `taskkill` arguments, which are not used here. `whisper_reap.test.ts` belongs to `whisper_runtime.ts`, which is not ported: nothing here stops a process by its port. `char_` tests add what the tables do not have; some signal real children of the test process.
+- Differential: `diff/cases_leftover_reaper.ts` writes `tests/fixtures/diff_leftover_reaper.json`; the shell's golden cases are `native/fixtures/lucid-shell/engine/reaper.json`. Both come from the TypeScript on this branch. `tests/differential/leftover_reaper.rs` replays them, except their `taskkill` sections; for an engine that is gone it checks the rules of ADR-0848. Once #1138 is here, regenerate both, drop those exceptions, and have ADR-0848 name that a stop of an engine that had exited can be `verified` here (`lucid-shell/PORTING.md`).
+- API: `plan_leftovers`, `current_engine_targets`, `strict_descendants`, `held_lanes`, `recorded_alive`, `may_be_same`, `role_of`, `engine_record_from_probe`, `process_list_spec`, `parse_process_list`, `read_process_list` (`checkProcessList` plus the exit status), `list_until`, `stop_processes` over the `ProcessOps` trait, which also carries the clock (`pause`, `now`). `SystemProcesses` is the real one: it reads the table from the system (`processes` on Linux and macOS, `windows_processes`) and starts no program. `process_list_spec`, `parse_process_list` and `read_process_list` are the original query and its parsers; the tests compare the system's list with them. The engine record is `run_ledger::EngineRecord`, a helper's is `ChildRecord`. All calls block, and end by the moment they are given.
+- `SystemProcesses` runs a query on a thread of its own, one at a time in the whole process, and answers `TimedOut` when it is not done by its limit. While such a query still runs, every later one answers `TimedOut` at once (`limited`; `lucid-shell`, `a_quit_ends_the_engine_in_time_when_the_process_list_does_not_answer` and `a_restart_does_not_wait_for_a_process_list_that_does_not_answer`; `lucid-app`, `a_start_after_an_unclean_end_works_when_the_process_list_does_not_answer`).
+- `ProcRow::argv0` is the first argument as it was given, before it is made printable. An engine is the recorded one when that or the start of the command line is the recorded program (`an_engine_whose_path_is_not_ascii_is_known`).
+- `EngineRecord::start_ticks`: on Linux the record of an engine also has its start in clock ticks since boot. Where the record and the listing both have them, they decide in place of the start time (`char_leftover_reaper_a_moved_clock_does_not_hide_the_recorded_engine`). `run_ledger` neither reads nor writes them; the ledger of `lucid-shell` does.
+
+The list on Linux and macOS (`processes`) has the rows of `ps -e -o pid=,ppid=,lstart=,args=` with `LC_ALL=C TZ=UTC0`:
+
+- Linux reads `/proc/<pid>/stat` and `cmdline`; the start is `btime` of `/proc/stat` plus the ticks, in whole seconds. Arguments read as `procps-ng` prints them: a line break is a blank, other bytes outside printable ASCII are `?`, an empty command line is `[name]`. A command line is cut at 128 KiB.
+- macOS reads the `kinfo_proc` table (`sysctl` `KERN_PROC`), which holds every user's processes, and `KERN_PROCARGS2` for the arguments, written as `strvis` in the C locale writes them. `proc_pidinfo` would give no start time for another user's process.
+- On macOS `ps` runs as root (it is setuid) and shows the arguments of other users' processes. Without that the system does not give them, and the command reads `(name)`.
+- A process that ends while it is read is left out.
+- Asked about one process that runs and that this user may not see, the answer is `PermissionDenied`, not an empty list (`a_process_that_may_not_be_seen_is_not_gone`).
+- Linux: when `/proc/self` does not name this process, `/proc` belongs to another pid namespace and the query fails (`the_proc_of_another_pid_namespace_is_not_read`).
+- macOS: `(name)` stands only for arguments that the system refuses. Any other failure is asked again for a moment and is then an error (`only_a_refusal_hides_the_arguments_of_a_mac_process`, which runs on Linux too).
+
+`processes::pid_alive` is the one "does this pid exist" of the workspace: `kill(pid, 0)` on unix, `OpenProcess` on Windows. Only "no such process" says no. `processes::has_ended` is the one "has it ended": gone, or ended and not yet waited for by its parent (Linux from `/proc/<pid>/stat`, macOS from `KERN_PROC_PID`).
+
+Stricter than the original, or more than it does, each with its test:
+
+- Also reported: descendants of a live engine whose start time is unknown.
+- A stop target counts as stopped only when two listings in a row do not show it.
+- SIGKILL goes only to a target that got SIGTERM (`char_leftover_reaper_a_target_that_got_no_sigterm_gets_no_sigkill`).
+- On Windows the job of a running engine has a veto: a target that the job does not hold is reported, not ended. Without an answer of the job, and on Linux and macOS, the parent pids decide (`lucid-shell`, `on_windows_only_what_the_job_holds_is_ended`).
+- Held lanes (`lucid-holder`, known by its program file, and what runs under it) are left out of every list.
+- An engine that a start could not stop stays on record and is ended at a later start, on the same proof: pid, program and start time (`lucid-app`, `recovery_ends_every_recorded_engine_and_names_the_helpers_it_leaves`).
+- When the run that held the ledger dies during ours, its engine is ended then, on the same proof (`lucid-app`, `a_run_that_dies_after_our_start_is_recovered_from`).
+
+Also different: a signal goes through the process itself, checked at that moment: start in clock ticks through a pidfd (Linux), start time (macOS), creation time through the handle that ends it (Windows, with `TerminateProcess` in place of `taskkill`). A lone surrogate in the win32 JSON becomes U+FFFD. `SystemProcesses` never signals pid 0-4, its own pid or anything that is not one positive `pid_t`, and calls the system itself. On Linux the rows also carry the start in clock ticks from `/proc/<pid>/stat`, and processes that have ended are left out, also when their parent has not collected them yet.
+
+Kept in `parse_process_list`: a `ps` line whose command holds a line terminator is not understood; dates roll over as in `Date` (`Feb 31` is Mar 2, `25:61:61` is the next day); a year `00`..`99` means 19xx. `Debug` of `ProcRow` redacts the command line.
+
+### owned_child
+
+No TypeScript original. `OwnedChild` starts the engine in a process group (Linux, macOS) or a job object (Windows) of its own and says which processes of a listing are in it. On unix the child is not reaped before the value is dropped, so the group's id stays its own. `windows-sys` (Windows only) is there for this and for ending a process through its handle.
+
+Tests with real processes: `tests` on unix, `windows_tests` on Windows (an engine started suspended runs and its exit code arrives; a helper whose parent has ended stays in the job; a process with another creation time is left alone and the right one is ended). `lucid-app`'s `boot::tests` run real processes on both, on Windows through `windows_processes`.
 
 ### url_policy
 
@@ -528,7 +573,7 @@ Source: `desktop/repo_root.ts` @ `d097e5c2c2abc4477a461b552f6f37d861efb258`
 | repo_root.test.ts: a throwing probe is a failed probe, not a crash and not an accepted candidate | ts_repo_root_a_throwing_probe_is_a_failed_probe_not_a_crash_and_not_an_accepted_candidate |
 | repo_root.test.ts: nothing carries the gate: unproven, both probed paths named, root still nameable | ts_repo_root_nothing_carries_the_gate_unproven_both_probed_paths_named_root_still_nameable |
 | repo_root.test.ts: gatePath() resolves to a file that is actually on disk in this checkout | ts_repo_root_gate_path_resolves_to_a_file_that_is_actually_on_disk_in_this_checkout |
-| repo_root.test.ts: every omp -e asset acp_backend names is on disk under the resolved root | ts_repo_root_every_omp_e_asset_acp_backend_names_is_on_disk_under_the_resolved_root |
+| repo_root.test.ts: every extension file a session starts with is on disk under the resolved root | ts_repo_root_every_extension_file_a_session_starts_with_is_on_disk_under_the_resolved_root |
 | repo_root.test.ts: repoAsset builds under the resolved root | ts_repo_root_repo_asset_builds_under_the_resolved_root |
 | repo_root.test.ts: the refusal NAMES every path it probed, so a broken install is diagnosable from the message | ts_repo_root_the_refusal_names_every_path_it_probed_so_a_broken_install_is_diagnosable_from_the_message |
 | repo_root.test.ts: acp_backend.ts derives no repo root from import.meta | ts_repo_root_acp_backend_ts_derives_no_repo_root_from_import_meta |
@@ -732,7 +777,7 @@ Source: `desktop/addon_seam.ts` @ `e756ab026f700ce208bbb26138d5e2a6478881a1`
 
 **Intended differences**
 
-- Stricter than the original: a connector that prints more than 8 MiB on one stream (`MAX_CONNECTOR_OUTPUT_BYTES`) is killed and reported as a failure.
+- A connector that prints more than 8 MiB on one stream (`MAX_CONNECTOR_OUTPUT_BYTES`) is killed and reported as a failure.
 - The TS test name "a connector that fails, or replies with garbage, is reported as failure" ends with an em dash clause in the original; quoted here with a comma.
 
 - `Bun.spawnSync` and `Bun.spawn` become `std::process::Command` with piped output, two drain threads, and a poll loop that kills the child at `timeout`. Output is collected only until that deadline (plus 100 ms), so a process the connector left holding a pipe cannot block the caller. `runConnectorReply` is blocking here (no async runtime in this crate; the TS is async only to keep the event loop free).
@@ -887,6 +932,15 @@ Source: `desktop/system_profile.ts` @ `3e23971442e054befb452c5fd04a7074a0089b32`
 
 - REAL_IO (os.cpus/totalmem/freemem) and realExec (execFileSync): machine dependent and not ported; sampleSystem and topProcesses are checked through injected io/exec in the fixture.
 
+### common_lock
+
+Not a port: both sides were written together (`docs/parity/common-lock.md`), and `tests/common_lock.rs` runs them against each other as real processes instead of through fixtures. It needs `bun` on the PATH and uses `node` when that can run TypeScript and has `node:sqlite`. Dependencies: `rustix` for `fcntl` locks without `unsafe` (std's `File::try_lock` is `flock` on Unix, which SQLite does not see), `getrandom` for the endpoint tokens, `windows-sys` for `LockFileEx` on a part of the file (std locks all of it, and SQLite must be able to read the start).
+
+- The Rust side blocks and answers each connection on its own thread; the TypeScript side is asynchronous.
+- `on_second` returns whether it took the arguments. False, a panic or a dropped guard means no `ok`. Dropping the guard does not wait for a running `on_second`, so the callback itself may drop it.
+- A won lock always means `Primary`. When the address cannot be published, `AppGuard::unreachable` has the reason.
+- `fcntl` locks belong to the process, so the Rust side keeps a list of the files it has locked. In TypeScript SQLite does that.
+
 ### model_families
 
 Source: `desktop/renderer/model_families.ts` @ `d19c2619` (staging/rust-integration, identical on master)
@@ -899,10 +953,10 @@ Source: `desktop/renderer/model_families.ts` @ `d19c2619` (staging/rust-integrat
 - `{ value: string }` generics (`topModel`, `preferredDefaultModel`) take any `T: ModelValue`.
 - List functions return references into the input; only `pending_local_models` builds new options.
 - `LocalProviderRef.models` is the list of ids (TS `{ id }[]`).
+- `isUnconfiguredAmbientModel` looks the prefix up in a closed set.
 
 **Intended differences**
 
-- Stricter than the original: `isUnconfiguredAmbientModel` looks the prefix up in a closed set.
 - `localeCompare` is reproduced for ASCII (ICU root order, lowercase before uppercase). Non-ASCII characters sort after ASCII by code point, and control characters are not ignored.
 
 **Other copies in `lucid-ui`**: `areas/settings/cards/sovereignty.rs` has its own `is_china_model`, which can move to this one as it is. `areas/providers/picker_families.rs` cannot yet (below).
@@ -943,18 +997,30 @@ Source: `desktop/native_dialog.ts` @ `d19c2619`. Tests: `tests/ts_native_dialog.
 - `pickFolderNative(opts)` is `pick_folder_native`; `pick_folder_native_with` takes the platform, the environment, the one-dialog flag and the runner. Both block the calling thread.
 - `runToText` is `run_to_text(argv, RunOptions)`; the TS `env` entry set to `undefined` is `None` (removed). `Debug` on `RunOptions` and `RunOutput` hides the text.
 - `linuxPickCommands` takes `$HOME` as a parameter.
+- A bare program name is resolved on the absolute entries of the child's `PATH` (`exe_path::absolute_program`).
 
 **Intended differences**
 
-- Stricter than the original: a bare program name is resolved on the absolute entries of the child's `PATH` (`exe_path::absolute_program`).
-- Stricter than the original: a stream longer than 1 MiB kills the child and fails the run (`exit_code` -1, streams empty).
-- Stricter than the original: at the timeout the child gets SIGKILL.
+- A stream longer than 1 MiB kills the child and fails the run (`exit_code` -1, streams empty).
+- At the timeout the child gets SIGKILL.
 - Each stream is decoded whole; the TS decodes chunk by chunk, which breaks a multi-byte character split across two chunks.
-- A NUL in the title on win32: node's `spawn` throws, so the TS answers unsupported with no reason and never tries the helper; here the run fails, the helper is tried, and the answer is unsupported with a reason. From reading the code, no Windows run.
-- Stricter than the original: after the child exits, its pipes are read for one second more.
+- A NUL in the title on win32: the run fails, the helper is tried, and the answer is unsupported with a reason. From reading the code.
+- After the child exits, its pipes are read for one second more.
 - A cut through a surrogate pair stops before the character (the TS keeps a lone surrogate).
 
-**Untested here**: the win32 and darwin dialogs (scripted runner only) and the `cfg(windows)` `CREATE_NO_WINDOW` line, which no Windows build has compiled.
+The win32 and darwin dialog flows are tested with a scripted runner.
+
+## omp_helper
+
+No TypeScript original. Its endpoint names, folder rule and requests are omp's (`src/daemon` and
+`crates/natives/src/ipc/endpoint.rs` of oh-my-pi, read at 19.6.0 and 19.8.12). `tests/fixtures/omp_endpoint.json` holds
+examples for the names; `desktop/omp_helper_endpoint.test.ts` gives the same ones to omp's own code.
+
+- The helper tells how many users a unit has and not who they are: one whose last other user leaves during the close, or
+  that somebody takes between the last look and the stop, is stopped too, and omp starts it again for its next user.
+- A unit without a user when the close begins is left to omp's own times.
+- Windows: the helper is not asked (`folders` gives none) until the agents have an orderly end there. A container's
+  helper (`~/.omp/run/daemon-contained`) belongs on that list then.
 
 ## Test layout
 

@@ -36,7 +36,7 @@ import type { GateDecision } from "../harness/security/gate.ts";
 import { redactSecrets } from "./ask_lucid_screen.ts";
 import { isScannerUnavailable } from "./kb_pack.ts";
 import { recordBlock } from "./security_log.ts";
-import { canonicalModelId, IMPORTED_SESSION_TYPE, isAskLucidPrompt, isIngestPrompt, sessionFilePath, stripInjectedPreamble, typedText, writeNewSessionFile } from "./sessions.ts";
+import { canonicalModelId, IMPORTED_SESSION_TYPE, isAskLucidPrompt, isIngestPrompt, sessionFilePath, shownUserText, typedText, writeNewSessionFile } from "./sessions.ts";
 
 export const HISTORY_FORMAT = "lucid-history/1";
 export const HISTORY_EXT = ".lucidhistory.json";
@@ -225,7 +225,7 @@ export function sessionToHistory(content: string, fallbackId: string, opts: { in
       if (raw && !title) title = typedText(str(raw.text)).trim().slice(0, 64);
       for (const p of items) {
         if (!isObj(p)) continue;
-        if (p.type === "text" && typeof p.text === "string") { const t = f(stripInjectedPreamble(p.text)); if (t.trim()) parts.push({ type: "text", text: t }); }
+        if (p.type === "text" && typeof p.text === "string") { const t = f(shownUserText(p.text).text); if (t.trim()) parts.push({ type: "text", text: t }); }
         else if (p.type === "image") parts.push(image(p));
       }
       if (parts.length) messages.push({ role: "user", at, parts });

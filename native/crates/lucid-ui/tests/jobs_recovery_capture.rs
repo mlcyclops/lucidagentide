@@ -4,6 +4,8 @@
 //! After stills of the startup recovery and the incident report, in the whole window: each state in
 //! both themes, wide and narrow, with a box audit of each.
 
+mod lockdown_off;
+
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -45,6 +47,9 @@ impl fmt::Debug for Fake {
 
 impl Engine for Fake {
     fn call(&self, call: EngineCall, reply: EngineReply) {
+        if let Some(body) = lockdown_off::answer(&call.path) {
+            return reply(Ok(body.to_owned()));
+        }
         let path = call.path.split('?').next().unwrap_or_default();
         lock(&self.calls).push(path.to_owned());
         match self.routes.get(path) {

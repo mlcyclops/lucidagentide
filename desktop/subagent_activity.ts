@@ -150,7 +150,7 @@ export function subagentPulse(sessionFile: string | null | undefined, since: num
   let lastWriteAt = 0;
   let live = 0;
   for (const f of entries) {
-    if (!f.endsWith(".jsonl")) continue;
+    if (!f.endsWith(".jsonl") || f === "changes.jsonl") continue; // omp's record of changed files
     const at = io.mtime(join(dir, f));
     if (at < since) continue;
     lastWriteAt = Math.max(lastWriteAt, at);

@@ -8,7 +8,7 @@ use lucid_ui_kit::parts::{IconButton, IconButtonKind};
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 
 use super::{ChatArea, timeline};
-use crate::areas::{AreaCtx, AreaId};
+use crate::areas::{AreaCtx, AreaId, PressArea, ShellEvent};
 
 /// A tool button; true when pressed.
 fn tool(ui: &mut Ui, icon: &str, tip: &str) -> bool {
@@ -25,6 +25,9 @@ fn later(ui: &mut Ui, ctx: &AreaCtx<'_>, icon: &str, tip: &str, what: &str) {
     }
 }
 
+/// What the dictation button says: this window has no dictation, so the button is off.
+const NO_DICTATION: &str = "Dictation is not part of this preview.";
+
 impl ChatArea {
     pub(super) fn tools_row(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         // `margin-top: 9px`, 8 of which the column leaves between its parts.
@@ -32,13 +35,10 @@ impl ChatArea {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 7.0;
             self.composer.plus_ui(ui, ctx);
-            later(
-                ui,
-                ctx,
-                "mic",
-                "Dictate|Speak your prompt instead of typing it.",
-                "Dictation",
-            );
+            // Off, with the sentence as its name and its tip: a press starts nothing.
+            let mic = IconButton::new("mic", NO_DICTATION).kind(IconButtonKind::Tool);
+            ui.add_enabled(false, mic)
+                .on_disabled_hover_text(NO_DICTATION);
             later(
                 ui,
                 ctx,
@@ -52,7 +52,7 @@ impl ChatArea {
                 "LUCID Fleet - hub and agents|Your agents around the Main hub.",
             ) {
                 // ponytail: the Orbit map once it is ported; the Fleet panel holds the same agents.
-                ctx.open(AreaId::Fleet);
+                ctx.raise(ShellEvent::of(PressArea(AreaId::Fleet)));
             }
             let t = timeline::toggle_button(ui);
             if t.clicked() {

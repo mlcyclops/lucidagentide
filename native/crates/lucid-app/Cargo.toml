@@ -10,12 +10,19 @@ publish.workspace = true
 build = "../lucid-ui-kit/build.rs"
 
 [dependencies]
+lucid-base.workspace = true
 lucid-ui.workspace = true
 lucid-api.workspace = true
 lucid-shell.workspace = true
 lucid-updater.workspace = true
 eframe.workspace = true
+serde.workspace = true
 serde_json.workspace = true
+sha2 = "0.10"
+
+[target.'cfg(windows)'.dependencies]
+libloading = "0.8"
+rfd.workspace = true
 
 [dev-dependencies]
 egui_kittest.workspace = true

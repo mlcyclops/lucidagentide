@@ -14,6 +14,10 @@
 // the same CSS custom properties (`--lane` / `--lane-dim`), which is what stops a color edit in one
 // stylesheet from silently diverging from the other.
 
+/** Shown when an answer named a request that is no longer the open one: nothing was answered, and the surface shows
+ *  the open request. */
+export const ASK_CHANGED = "The request has changed. The new one is shown.";
+
 /** Attention-first order: what needs a human, then what is running, then what has settled. Every roll-up
  *  walks this, so the first thing a user sees is always the most urgent thing. */
 export const LANE_STATUS_ORDER: readonly string[] = [

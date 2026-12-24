@@ -10,6 +10,7 @@
 mod support;
 
 use egui::Vec2;
+use egui::accesskit::Role;
 use egui::accesskit::Toggled;
 use egui_kittest::kittest::{NodeT, Queryable};
 use lucid_ui::areas::Method;
@@ -93,14 +94,17 @@ fn theme_tiles_show_registry_and_pick_saves() {
 fn theme_load_failure_is_shown() {
     let e = FakeEngine::default().fail(Method::Get, "/api/settings", "boom");
     let h = open(lucid_dark(), WIDE, "theme", e);
-    assert!(h.query_by_label("Could not load this card.").is_some());
+    assert!(
+        h.query_by_label_contains("Could not load this card.")
+            .is_some()
+    );
 }
 
 #[test]
 fn chat_bg_mode_and_remove_post_patches() {
     let mut h = open(lucid_dark(), WIDE, "appearance", engine());
     assert!(h.query_by_label("image set").is_some());
-    h.get_by_label("Display").click();
+    h.get_by_role_and_label(Role::ComboBox, "Display").click();
     h.run();
     h.get_by_label("Flashlight - reveal on hover").click();
     h.run();
@@ -128,7 +132,7 @@ fn chat_bg_remove_and_refused_save_toasts() {
 fn chat_bg_refused_mode_change_goes_back_to_the_saved_mode() {
     let e = engine().post("/api/chat-bg", &fixture("appear1/chat-bg-refused.json"));
     let mut h = open(lucid_dark(), WIDE, "appearance", e);
-    h.get_by_label("Display").click();
+    h.get_by_role_and_label(Role::ComboBox, "Display").click();
     h.run();
     h.get_by_label("Flashlight - reveal on hover").click();
     h.run();
@@ -136,7 +140,7 @@ fn chat_bg_refused_mode_change_goes_back_to_the_saved_mode() {
     assert_eq!(h.state().requests.take_toasts().len(), 1);
     // The engine kept ambient, so the select shows ambient again.
     assert_eq!(
-        h.get_by_label("Display")
+        h.get_by_role_and_label(Role::ComboBox, "Display")
             .accesskit_node()
             .value()
             .as_deref(),
@@ -156,12 +160,15 @@ fn chat_bg_empty_has_no_remove() {
 #[test]
 fn chat_scroll_select_switches() {
     let mut h = open(lucid_dark(), WIDE, "chatScroll", engine());
-    h.get_by_label("Switching agents").click();
+    h.get_by_role_and_label(Role::ComboBox, "Switching agents")
+        .click();
     h.run();
     h.get_by_label("Return to where I left off").click();
     h.run();
     assert_eq!(
-        h.get_by_label("Switching agents").value().as_deref(),
+        h.get_by_role_and_label(Role::ComboBox, "Switching agents")
+            .value()
+            .as_deref(),
         Some("Return to where I left off")
     );
 }
@@ -190,13 +197,16 @@ fn working_status_defaults_and_toggles() {
         h.get_by_label(ring).accesskit_node().toggled(),
         Some(Toggled::False)
     );
-    h.get_by_label("While the agent works").click();
+    h.get_by_role_and_label(Role::ComboBox, "While the agent works")
+        .click();
     h.run();
     h.get_by_label("Full detail: progress, liveness, folder queue")
         .click();
     h.run();
     assert_eq!(
-        h.get_by_label("While the agent works").value().as_deref(),
+        h.get_by_role_and_label(Role::ComboBox, "While the agent works")
+            .value()
+            .as_deref(),
         Some("Full detail: progress, liveness, folder queue")
     );
 }
@@ -257,24 +267,29 @@ fn special_themes_listbox_keys_and_backdrop_selects() {
     h.key_press(egui::Key::Escape);
     h.run();
     assert!(h.query_by_label("Christmas").is_none());
-    h.get_by_label("Backdrop").scroll_to_me();
+    h.get_by_role_and_label(Role::ComboBox, "Backdrop")
+        .scroll_to_me();
     h.run();
-    h.get_by_label("Backdrop").click();
+    h.get_by_role_and_label(Role::ComboBox, "Backdrop").click();
     h.run();
     h.get_by_label("Snowy night").scroll_to_me();
     h.run();
     h.get_by_label("Snowy night").click();
     h.run();
     assert_eq!(
-        h.get_by_label("Backdrop").value().as_deref(),
+        h.get_by_role_and_label(Role::ComboBox, "Backdrop")
+            .value()
+            .as_deref(),
         Some("Snowy night")
     );
-    h.get_by_label("Show it").click();
+    h.get_by_role_and_label(Role::ComboBox, "Show it").click();
     h.run();
     h.get_by_label("Behind every chat").click();
     h.run();
     assert_eq!(
-        h.get_by_label("Show it").value().as_deref(),
+        h.get_by_role_and_label(Role::ComboBox, "Show it")
+            .value()
+            .as_deref(),
         Some("Behind every chat")
     );
     assert_eq!(
@@ -299,15 +314,19 @@ fn special_themes_read_engine_kept_prefs() {
     );
     assert!(h.query_by_label("Today: Christmas (Dec 1 - 26)").is_some());
     assert_eq!(
-        h.get_by_label("Backdrop").value().as_deref(),
+        h.get_by_role_and_label(Role::ComboBox, "Backdrop")
+            .value()
+            .as_deref(),
         Some("Snowy night")
     );
     assert_eq!(
-        h.get_by_label("Show it").value().as_deref(),
+        h.get_by_role_and_label(Role::ComboBox, "Show it")
+            .value()
+            .as_deref(),
         Some("Behind every chat")
     );
     // Back to the default place is a removal.
-    h.get_by_label("Show it").click();
+    h.get_by_role_and_label(Role::ComboBox, "Show it").click();
     h.run();
     h.get_by_label("On the LUCID Agent stage").click();
     h.run();

@@ -24,6 +24,18 @@ test("deferred rows need a numbered ADR-R and may have no Rust equivalent", () =
     expect(check(status)).toEqual(["SHELL: SHELL-001: deferred needs a numbered ADR-R reference"]);
 });
 
+test("kept rows need a numbered ADR-R, may have no Rust equivalent, are never yes on an OS and count on their own", () => {
+  const check = (status: string, os = "no") => {
+    const row = `| SHELL-001 | Splash window while the engine boots | View, launch the app, \`desktop/main.ts:10-20\` | | ${status} | ${os} | no | no |`;
+    return checkInventory(doc([row]), root);
+  };
+  expect(check("kept (ADR-R010)").errors).toEqual([]);
+  expect(check("kept (ADR-R010)").totals).toBe("Rows: 1. Parity: 0. Partial: 0. Missing: 0. Retired: 0. Kept: 1.");
+  for (const status of ["kept", "kept (owner 2026-12-23)", "kept (ADR-R pending)"])
+    expect(check(status).errors).toEqual(["SHELL: SHELL-001: kept needs a numbered ADR-R reference"]);
+  expect(check("kept (ADR-R010)", "yes").errors).toEqual(["SHELL: SHELL-001: a kept row cannot be yes on an OS"]);
+});
+
 test("bad rows are reported", () => {
   const bad = [
     good,

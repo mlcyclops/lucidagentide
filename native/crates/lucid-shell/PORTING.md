@@ -68,7 +68,19 @@ which imports the TS functions and writes the JSON the Rust tests read with `inc
 | `LUCID_ENGINE_NONCE` | `randomBytes(16)` hex | `desktop/main.ts:551`, `:1133` | `engine_env`, `launch_keys::Nonce::generate` |
 | `LUCID_MAIN_PID` | `process.pid` | `desktop/main.ts:551` | `engine_env` |
 | `LUCID_HOST_EXE` | `basename(process.execPath)` | `desktop/main.ts:551` | `engine_env` |
-| `LUCID_ELECTRON_EXE` | `process.execPath` | `desktop/main.ts:551` | `engine_env` (see Quirks: it now names the Rust host) |
+| `LUCID_ELECTRON_EXE` | `process.execPath` | `desktop/main.ts:551` | `engine_env`: the Bun of the app (see Quirks) |
+
+### The front door
+
+`engine::front_door` has no original. The Rust app starts `lucid-engine-rs` (crate `lucid-engine`) and that starts the engine
+(`docs/parity/engine-start-line.md`); the supervisor watches and stops it in the engine's place.
+
+- `put_in_front` writes the UI token and the vault token on the line for standard input.
+- An engine that crashes is started again by the front door. The window says "Engine not started" meanwhile.
+- `front_door::waiting` reads from its output what it waits for. The splash shows it (`LatestOutput`).
+- `LUCID_ENGINE_DIRECT=1` starts the engine as the table above says, for one release, without an inherited
+  `LUCID_ENGINE_HANDOFF`: there is no line on its standard input. The switch is read in
+  `lucid-app/src/boot.rs` (`Launch::from_env`) and acts in one place, `front_door::put_in_front`.
 
 ### Engine lifecycle
 
@@ -85,34 +97,32 @@ which imports the TS functions and writes the JSON the Rust tests read with `inc
 | Tee output to the console and engine.log; 4000-char tail | `desktop/main.ts:206-213`, `:565-566` | `StdSpawner { log }`, `EngineChild::tail` (the banner line: not in this unit: lead) |
 | Spawn error marks exit and lands in the tail | `desktop/main.ts:573-579` | `Supervisor::start` |
 | Exit of a replaced child does not mark the new one dead | `desktop/main.ts:568` | `Supervisor` keeps only the current child |
-| Record engine in run ledger (spawn time + command, refined from the process table) | `desktop/main.ts:261-269` | `Supervisor::start`, `Supervisor::engine_record`, `reaper::engine_record_from_probe` (ledger file: not in this unit: `os` run ledger) |
+| Record engine in run ledger (spawn time + command, refined from the process table) | `desktop/main.ts:261-269` | `Supervisor::start`, `Supervisor::recorded`, `lucid_base::leftover_reaper::engine_record_from_probe` (ledger file: not in this unit: `os` run ledger) |
 | `waitForServer`: 180ms polls, 30s, ready on our nonce, foreign at once, down on exit | `desktop/main.ts:590-607` | `Supervisor::wait_for_server` |
 | Health GET `http://127.0.0.1:<PORT>/api/health`, no token header | `desktop/main.ts:594`, dev.ts `/api/health` exemption | `supervisor::http_health`, `LoopbackNet` |
 | `healthVerdict` | `port_guard.ts:42` | `port_guard::health_verdict`, `health_body` |
 | `engineAnswersHealth` (3s) | `desktop/main.ts:357` | `Supervisor::answers_health` |
-| Owner probe command and parse | `port_guard.ts:130`, `:162`, `desktop/main.ts:612` | `port_guard::owner_probe_spec`, `parse_owner_probe` (exec: caller, `run_with_timeout`) |
+| Owner probe command and parse | `port_guard.ts:130`, `:162`, `desktop/main.ts:612` | `port_guard::owner_probe_spec`, `parse_owner_probe` (exec: caller) |
 | Port incident block, squatter lines | `port_guard.ts:86`, `:106` | `port_guard::format_port_incident`, `format_squatter` |
 | `portAccepting` (500ms TCP connect) | `desktop/main.ts:625` | `supervisor::port_accepting`, `EngineNet::accepting` |
 | `pickFreeLoopbackPort` | `desktop/main.ts:673` | `supervisor::pick_free_loopback_port` |
 | `rollOffBusyPort` holder text | `desktop/main.ts:695-710` | `orphan::roll_holder` (the sequence: lead) |
 | `classifyPortHolder`, `reapSpec`, `orphanDialog` | `orphan_engine.ts:48`, `:66`, `:75` | `orphan::classify_port_holder`, `reap_spec`, `orphan_dialog` |
 | Reap orphan flow (dialog, kill, 6s socket wait, SIGKILL after 3s) | `desktop/main.ts:641-665` | not in this unit: lead (dialog); pieces above |
-| `pidAlive` (EPERM counts) | `desktop/main.ts:668`, `engine_discovery.ts:224` | `discovery::pid_alive` |
+| `pidAlive` (EPERM counts) | `desktop/main.ts:668`, `engine_discovery.ts:224` | `lucid_base::processes::pid_alive` |
 | `waitPortFree` (200ms polls) | `desktop/main.ts:283` | `Supervisor::wait_port_free` |
 | `stopCurrentEngine` (tree walk, kill by handle, 5s wait, verified rule, event and log text) | `desktop/main.ts:374-413` | `Supervisor::stop`, `StopReport` |
 | `restartEngineNow` gates (exiting, healthy, 60s) then stop, port wait 6s, start, wait | `desktop/main.ts:415-447` | `Supervisor::restart`, `RestartReason`, `RESTART_MIN_INTERVAL` |
 | Shared in-flight restart | `desktop/main.ts:449` | `&mut self` serializes calls |
 | Restart incident record, engine.log lines | `desktop/main.ts:421`, `:431-446` | not in this unit: incident owner (events returned in `RestartOutcome`) |
-| `endRun` (vault shutdown 4s, stop, 20s cap, mark clean if verified) | `desktop/main.ts:241-257` | `Supervisor::end_run` (vault request and 20s cap: lead) |
-| Startup recovery from an unclean run | `desktop/main.ts:296-346` | `reaper::plan_leftovers`, `stop_processes`, `SystemProcesses` (incident: incident owner) |
-| `roleOf`, `strictDescendants`, `planLeftovers` | `leftover_reaper.ts:75`, `:111`, `:133` | `reaper::role_of`, `strict_descendants`, `plan_leftovers` |
-| `processListSpec`, `parseProcessList`, `listProcesses` | `leftover_reaper.ts:190`, `:210`, `:250` | `reaper::process_list_spec`, `parse_process_list`, `SystemProcesses::list` |
-| `taskkillArgs`, `stopProcesses` (TERM, 3s grace, KILL, survivors by pid + start) | `leftover_reaper.ts:270`, `:298` | `reaper::taskkill_args`, `stop_processes`, `ProcessOps` |
+| `endRun` (vault shutdown 4s, stop, 20s cap, mark clean if verified) | `desktop/main.ts:241-257` | `Supervisor::end_run` (vault request: lead; the 20s cap is `QUIT_BUDGET`) |
+| Startup recovery from an unclean run | `desktop/main.ts:296-346` | `lucid_base::leftover_reaper` (incident: incident owner) |
+| `leftover_reaper.ts` | whole file | `lucid_base::leftover_reaper` |
 | `system32Exe`, `powershellExe` | `exe_path.ts:87`, `:93` | `engine::system32_exe`, `powershell_exe` |
 | Parent watchdog config and liveness rule (engine side) | `parent_watch.ts:42`, `:63` | `parent_watch::parent_watch_config`, `parent_alive` |
 | Discovery dirs, paths, parse, group, list, verify, prune | `engine_discovery.ts:59-240` | `discovery::*` |
 | Discovery and nonce record writes (engine side) | `engine_discovery.ts:115`, `:128` | not in this unit: engine (dev.ts) |
-| Run ledger parse, write, clean marking | `run_ledger.ts` | not in this unit: `os` (uses `reaper::EngineRecord`) |
+| Run ledger parse, write, clean marking | `run_ledger.ts` | not in this unit: `os` (uses `lucid_base::run_ledger::EngineRecord`) |
 | Last-session file, recovery body validation, incident view | `engine_recovery.ts` | not in this unit: engine (dev.ts routes) |
 | omp and scanner provisioning (`ensureRuntimes` installs, `findOmp` probing) | `desktop/runtime.ts:120-243` | not in this unit: runtime provisioning owner |
 
@@ -124,12 +134,7 @@ which imports the TS functions and writes the JSON the Rust tests read with `inc
 - `parentWatchConfig` reads pids through `Number()`: `" 0x10 "` is pid 16, `"1e3"` is 1000 (fixture).
 - The POSIX owner probe names the process by the first space-separated word of the command, so
   `/opt/Lucid Agent/bin/lucid-engine` is named `Lucid` (fixture).
-- `parseOwnerProbe` (Windows) and `parseProcessList` (Windows) accept any JSON number as a pid, `5.5` included;
-  pids stay `f64` in `SquatterInfo` and `ProcRow`. Signals skip a pid that is not a whole `u32`, as `process.kill`
-  throws there.
-- `parseProcessList` drops a `ps` line whose command contains `\r` (the regex `.` stops at line terminators).
-- `ps` dates roll over the way `Date` does: `Feb 31` becomes Mar 2, `25:61:61` rolls into the next day, and a
-  year `00`..`99` means 19xx (fixture).
+- `parseOwnerProbe` (Windows) accepts any JSON number as a pid, `5.5` included; pids stay `f64` in `SquatterInfo`.
 - A Windows `/Date(<ms>)/` beyond the `Date` range makes `toISOString` throw, so the whole owner probe counts as
   failed (`parse_owner_probe` returns None).
 - `resolveNonceGroup` takes a line's third field as the gid only when it is all digits; a matching name with a
@@ -137,9 +142,10 @@ which imports the TS functions and writes the JSON the Rust tests read with `inc
 - `verifyDiscovery` uses `res.json()`, so a non-JSON body is false even when the status is 200.
 - Discovery listings sort by `startedAt` string; TS uses `localeCompare`, Rust byte order. They agree for the ISO
   timestamps the engine writes.
-- `LUCID_ELECTRON_EXE` and `LUCID_HOST_EXE` name the host executable. Under the Rust shell that is no longer
-  Electron, so server plugins that run "under this binary with `ELECTRON_RUN_AS_NODE`" (P-PLUGINS.2) will not get
-  a Node runtime from it. Ported as is; the plugin owner decides.
+- `LUCID_ELECTRON_EXE` names the program that runs server plugins and their `node` MCP servers (P-PLUGINS.2). The
+  Rust app has no Electron and ships no Node, so it names the app's Bun, which runs the same CommonJS entry file and
+  ignores `ELECTRON_RUN_AS_NODE`. `desktop/plugins/runtime.ts` (`nodeArgs`) then adds the flags every Bun script of
+  LUCID gets. `LUCID_HOST_EXE` still names the host executable.
 - Engine name and command matching (`orphan_engine.ts:36-38`, `/i` without the `u` flag) folds ASCII case only:
   JS never maps a non-ASCII char to an ASCII one there, so `lucıd-engine` (dotless i) or the Kelvin sign (U+212A) does
   not match. `orphan::engine_name` uses `to_ascii_lowercase`, the same answer.
@@ -147,44 +153,56 @@ which imports the TS functions and writes the JSON the Rust tests read with `inc
 
 ### Deviations (flagged, not silent)
 
-- `process_list_spec` adds `TZ=UTC0` to the `ps` env. TS reads `lstart` as local time through `Date`; std Rust has
-  no zone database, so ps prints UTC and Rust reads UTC: the same epoch ms.
-- Stricter than the original: health polls are bounded at 3s per GET inside `wait_for_server`.
-- Pids in `EngineRecord` and discovery records are `u32`; TS accepts any positive integer. Real pids fit.
+- `orphan::engine_name`, the command match beside it and `lucid_base::leftover_reaper::role_of` also know
+  `lucid-engine-rs`, the program in front of the TypeScript engine (crate `lucid-engine`). It holds the port clients know.
+- What a stop ends and what it only reports (`StopReport::unproven`, the event and the log) follow
+  `lucid_base::leftover_reaper`. The engine gets a process group or job of its own (`lucid_base::owned_child`), and
+  `Supervisor::observe` keeps a list of its helpers, which goes into the run ledger and over restarts. Both add to
+  what is reported and to when a stop is `verified`: a stop of an engine that had already exited can be, when its group
+  or job says that nothing of it is left. Stricter than the original: on Windows the job of a running engine also has a
+  veto, a target it does not hold is reported and not ended (`on_windows_only_what_the_job_holds_is_ended`). A process
+  list that could not be read leaves the whole run not `verified`, and the user is told so.
+- Time budgets (`supervisor` module docs): 10 s for the process work of a start, 10 s for the stop in a restart, 20 s for
+  a quit. When one runs out the engine is killed by its handle. A restart gives up between its steps once the run ends.
+- `wait_for_server` bounds each health GET at 3 s.
+- The end of a run also settles omp's helper (`__omp_worker_daemon`), which every omp of the user shares and which outlives
+  the engine: `lucid_base::omp_helper`. It is asked over its own protocol to stop the units that lose their last user in
+  the close; its process is never ended from here. `launch::plan` sets `OMP_DAEMON_IDLE_GRACE_MS` to 1000 unless the user has
+  set it, so the helper leaves one second after its last user. When the app was killed, the front door (`lucid-engine`)
+  does the same. The app asks after the run is on record, for 2 s at most and within the 20 s of a quit. Not on Windows
+  (`PORTING.md` of `lucid-base`, "omp_helper").
+- Pids in the run ledger and in discovery records must fit `u32`; TS accepts any positive integer. Real pids fit.
 - `resolve_nonce_group` errors on a numeric gid beyond `u32` (TS would hand it to `chown`, which fails).
-- `pid_alive` cannot see EPERM through std: Linux checks `/proc/<pid>`, other unix uses `ps -p` (exit 0 for any user's process), Windows asks `tasklist`. TS `process.kill(0, 0)` is true for pid 0; callers never pass 0.
 - Windows env merging: Node spawns with the case-insensitively duplicate keys of the spread object and keeps the
   lexicographically first (`PATH` before `Path`); `EnvPlan` on `win32` keeps one key per case-folded name, later
   wins. For the inherited `Path` vs runtime `PATH` case both give the runtime PATH.
-- The run ledger's provisional engine record: TS writes it at spawn time and refines it when an async `ps`
-  answers (`desktop/main.ts:261-269`). `Supervisor::start` runs that `ps` synchronously before returning, so
-  `engine_record()` is already refined (or provisional when the lookup failed); start blocks up to the 15s list
-  timeout on a hung `ps`.
+- The run ledger's engine record: `Supervisor::start` hands the caller the provisional record right after the spawn and
+  the refined one after it looked the process up, both before it returns.
 - Concurrent restarts: TS hands every concurrent caller the one in-flight restart's result
   (`desktop/main.ts:449`). `Supervisor::restart` takes `&mut self`, so callers serialize and a second caller
   gets its own answer: `engine-healthy` after a successful restart, `rate-limited` within the minute.
 - JSON is parsed by `serde_json`: a lone UTF-16 surrogate escape that `JSON.parse` accepts is a parse error here
   (the input is then "off-shape", the fail-closed answer).
 
-### Untested platforms
+### Platforms
 
-- Windows: `Token::generate` / `Nonce::generate` use `getrandom` (BCrypt) there, not run here. The PowerShell probe and process-list scripts, `taskkill`, `tasklist`
-  liveness, `CREATE_NO_WINDOW`, `system32_exe` path joining and case-insensitive env keys are compiled but not run.
-- macOS: `pid_alive` through `ps -p`, uid through `id -ru`, `lsof`/`ps` output formats. Not run here.
-- Linux is the tested path.
+CI runs the tests on Linux, macOS and Windows; the tests of this crate with real processes are unix-only. By platform:
+The uid for discovery comes from `id -ru` (unix); the port probe reads `lsof` and `ps` (unix) or PowerShell (Windows).
 
 ### Tests
 
-- Goldens: `port_guard.json`, `orphan.json`, `parent_watch.json`, `discovery.json`, `reaper.json`, `launch.json`.
-- Fakes: `Supervisor` start, wait (ready, foreign, down, spawn failure), stop (tree, exited engine's orphans),
-  restart gates; `stop_processes` escalation and unobservable stops.
+- Goldens: `port_guard.json`, `orphan.json`, `parent_watch.json`, `discovery.json`, `launch.json`. `reaper.json` is
+  written by the same `export.ts` and read by `lucid-base/tests/differential/leftover_reaper.rs`.
+- Fakes: `Supervisor` start, wait (ready, foreign, down, spawn failure), stop (tree, job and group members, recorded helpers, unknown start times, held lanes, a process list
+  that never answers), restart gates.
+- Real processes (unix): a crashed engine, a helper started during the stop, a helper without its parent, a helper outside
+  the group.
 - Real sockets: `http_health` against a loopback server, `pick_free_loopback_port`, `port_accepting`.
 - `real_engine_boots_and_stops` boots `bun desktop/dev.ts` on a free port with an isolated data root, sees the
   nonce handshake and a verified stop in about 2.5s (3 runs: 2.49s, 2.62s, 2.48s). It is `#[ignore]` only because
   it needs bun and a `bun install`ed repo, which the Rust workspace CI does not have. Run with
-  `LUCID_TEST_BUN=<bun> cargo test -p lucid-shell -- --ignored`. Its first run caught a real bug: std does not
-  reap an exited child, so the zombie read as a survivor and the stop was never verified; `Supervisor::stop` now
-  reaps before each listing (`Reaping`).
+  `LUCID_TEST_BUN=<bun> cargo test -p lucid-shell -- --ignored`. The engine is not reaped before its supervisor lets go of it,
+  so `Engineless` leaves it out of every listing once it has exited.
 
 ## lucid-shell `os` module: porting notes
 
@@ -259,7 +277,7 @@ Every channel in `desktop/preload.ts` and every `ipcMain` handler in `desktop/ma
 | run ledger read before overwrite, `freshLedger` on lock | main.ts:1606-1609 | `os::run_ledger::{assess_previous_run, read_ledger_text, RunLedger::fresh, write_ledger}` |
 | `saveRunLedger`, `markRunClean` | main.ts:222-231 | `write_ledger` + `RunLedger::mark_clean` |
 | ledger port update on a port roll | main.ts:706 | `RunLedger` field `port` (caller rewrites) |
-| ledger engine record | main.ts:259+ | `RunLedger::with_engine` with `engine::reaper::EngineRecord` |
+| ledger engine record | main.ts:259+ | `RunLedger::with_engine` with `lucid_base::run_ledger::EngineRecord` |
 | clean marking on `session-end`, `powerMonitor` shutdown, deliberate exits | main.ts:789, 1681, 1684, 1720 | caller in lucid-app calls `mark_clean` + `write_ledger` |
 | `will-quit` defers until `endRun` | main.ts:1613-1617 | not in this unit: `engine` module (endRun) |
 | crash dump folder, prune, `main-pids`, `crashReporter.start` | main.ts:130-150 | `os::crash_dumps::{crash_dump_dir_for, prepare_crash_dump_dir, prune_crash_dumps, plan_dump_prune, is_main_process_dump, next_main_pids}`. No crash reporter exists in the Rust shell yet; starting one is not in this unit |
@@ -285,6 +303,8 @@ Every channel in `desktop/preload.ts` and every `ipcMain` handler in `desktop/ma
 - Attention: `seen` takes the highest seq of the reply even when the reply is shown nowhere (unsupported OS), so a later supported tick does not replay it.
 - Run ledger: a missing `engine` key voids the whole ledger (TS `parseEngine(undefined)` returns undefined), while `engine: null` is valid.
 - Run ledger: its own file, `run-state-native.json`. Electron keeps `run-state.json`. Both apps may run at the same time, and with one file each would stop the engine of the other as a leftover. A crashed Electron run is therefore cleaned up by Electron, not by this app. An engine whose recorded main process still runs is never stopped.
+- Run ledger: two keys of its own, written only when not empty: `earlierEngines` (engines not known to be gone) and `children` (helpers when last seen). A run never writes over the ledger of a main process that still runs; it takes the file over once that one is gone.
+- Run ledger: on Linux also `mainStartTicks` and, in each engine record, `startTicks`: the start in clock ticks since boot, with the boot they count from in `bootId`. On the same boot they decide whether a process is the recorded one; without them, or on another boot, the start times do (`start_ticks_read_back_on_the_same_boot_only`, `main_is_running_only_for_the_recorded_process`).
 - Run ledger: `appVersion` that is not a string reads back as "" instead of voiding the ledger.
 - `show_in_folder` returns true once asked, even when the file manager fails, as Electron's `showItemInFolder` reports nothing.
 - `admin_bounds` accepts a position only when the title bar lands on a screen, using `x + width > s.x + 40`, `x < s.x + s.width - 40`, `y >= s.y`, `y < s.y + s.height - 40` (all fixture-checked at each edge).
@@ -305,12 +325,12 @@ Every channel in `desktop/preload.ts` and every `ipcMain` handler in `desktop/ma
 
 `cargo test -p lucid-shell os::` covers each TS test case (named in a comment above each Rust test) plus the golden fixtures. TS test files mirrored: `navigation_policy.test.ts`, `attention_notifier.test.ts`, `admin_window.test.ts`, `run_ledger.test.ts`, `gpu_watchdog.test.ts`, `crash_dumps.test.ts` (WER installer cases excepted, not in this unit).
 
-### Untested platforms
+### Platform code
 
-Linux is the tested path. Everything under `#[cfg(windows)]` and `#[cfg(target_os = "macos")]` compiles only on those targets and has not been run:
+CI runs the tests on Linux, macOS and Windows. These pieces differ by platform:
 
 - `os::opener::SystemOpener` (macOS `open` / `open -R`; Windows `rundll32 url.dll,FileProtocolHandler` and `explorer /select,`).
 - `os::notifier::SystemNotifier` (macOS `osascript`, no click; Windows reports unsupported, so no OS notifications there yet).
-- `os::single_instance::acquire` on Windows (exclusive lock file plus loopback TCP port file with a cookie; the cookie check itself is tested on Linux). macOS uses the Unix socket path, untested there.
+- `os::single_instance::acquire` on Windows (exclusive lock file plus loopback TCP port file with a cookie; the cookie check itself is tested on Linux). macOS uses the Unix socket path.
 - `os::deep_link::register_protocol_client` on Windows (`reg add` under `HKCU\Software\Classes`; the command string is tested on Linux) and macOS (no-op; the bundle's `Info.plist` declares the scheme).
 - `os::dialogs::RfdDialogs` on all platforms needs a desktop session (XDG portal on Linux); only its option mapping is unit-tested.

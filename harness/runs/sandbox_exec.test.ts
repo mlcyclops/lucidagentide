@@ -9,7 +9,8 @@
 // rule for network-off profiles on a passthrough backend. Hermetic: `which` is injected everywhere.
 
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   appContainerArgs,
@@ -22,6 +23,7 @@ import {
   carriedAgentEnv,
   discoverGitRoot,
   hostGitPath,
+  installFolders,
   laneContainmentRefusal,
   lanePosture,
   WINDOWS_COMMAND_LINE_MAX,
@@ -526,6 +528,39 @@ test("bwrap binds the packaged install root so execvp can see omp and the bundle
   expect(plan.args.slice(plan.args.indexOf("--") + 1)).toEqual([MINT_OMP, "acp", "-e", MINT_GATE]);
 });
 
+// ── LUCID's own folders ───────────────────────────────────────────────────────
+
+test("LUCID's folders are named: a linked checkout by both places, bundled runtimes beside the repo, a lane copy whole", () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "lucid-install-")));
+  try {
+    const repo = join(root, "res", "repo"), packages = join(root, "packages");
+    for (const d of [repo, packages, join(root, "res", "runtimes")]) mkdirSync(d, { recursive: true });
+    symlinkSync(packages, join(repo, "node_modules"));
+    symlinkSync(repo, join(root, "link"));
+    expect(installFolders(repo, undefined)).toEqual([repo, packages]);
+    expect(installFolders(repo, join(root, "res", "runtimes", "bun"))).toEqual([repo, join(root, "res", "runtimes"), packages]);
+    expect(installFolders(repo, "/home/u/.bun/bin/bun")).toEqual([repo, packages]); // the user's own bun is his
+    expect(installFolders(join(root, "link"), undefined)).toEqual([join(root, "link"), repo, packages]);
+    expect(installFolders(repo, join(root, "res", "runtimes", "bun"), join(root, "res"))).toEqual([join(root, "res"), packages]);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("bwrap mounts LUCID's folders read-only after the home folder and before the workspace, and must find them", () => {
+  const { args } = new BwrapBackend(hasBwrap).wrap(ARGV, caps("trusted-local"), { ...CTX, installRoots: ["/home/u/lucid"] });
+  const a = args.join(" ");
+  expect(a).toContain("--ro-bind /home/u/lucid /home/u/lucid"); // not --ro-bind-try
+  expect(a.indexOf("--bind-try /home/u /home/u")).toBeLessThan(a.indexOf("--ro-bind /home/u/lucid"));
+  expect(a.indexOf("--ro-bind /home/u/lucid")).toBeLessThan(a.indexOf("--bind /work/ws"));
+});
+
+test("seatbelt denies writing LUCID's folders, and a workspace inside one stays writable", () => {
+  const p = seatbeltProfile(caps("trusted-local"), { ...CTX, installRoots: ["/Users/u/lucid"] });
+  const deny = p.indexOf('(deny file-write* (subpath "/Users/u/lucid"))');
+  expect(deny).toBeGreaterThan(0);
+  expect(p.indexOf('(allow file-write* (subpath "/work/ws"))')).toBeGreaterThan(deny); // the later rule wins
+  expect(seatbeltProfile(caps("trusted-local"), CTX)).not.toContain("file-write*");
+});
+
 // ── wrapForProfile: the fail-closed decision point ────────────────────────────
 
 const bwrapRes: BackendResolution = { ok: true, backend: new BwrapBackend(hasBwrap), disclosed: false };
@@ -655,6 +690,11 @@ test("appContainerRuntimeGrants: an omp outside the repo is granted by its insta
   // same dir twice (case differs) is granted once
   const d = appContainerRuntimeGrants({ repoRoot: "C:\\R", home: "C:\\h", bunBin: "c:\\r\\bun.exe", ompBin: null });
   expect(d.grantRx).toEqual(["C:\\R"]);
+});
+
+test("appContainerRuntimeGrants: omp's script run on Bun directly (ADR-0838) is granted by the node_modules that holds it", () => {
+  const g = appContainerRuntimeGrants({ repoRoot: "C:\\r", home: "C:\\Users\\u", bunBin: null, ompBin: "C:\\Users\\u\\.bun\\install\\global\\node_modules\\@oh-my-pi\\pi-coding-agent\\dist\\cli.js" });
+  expect(g.grantRx).toEqual(["C:\\r", "C:\\Users\\u\\.bun\\install\\global\\node_modules"]);
 });
 
 test("the AppContainer probe is a stdio round trip: exit 0 WITHOUT the echoed marker does not pass", () => {

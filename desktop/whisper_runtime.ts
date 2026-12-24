@@ -267,3 +267,6 @@ export function removeWhisperModel(deps: WhisperRuntimeDeps, tier: WhisperTier):
     ? { ok: true, tier }
     : { ok: false, reason: `couldn't delete ${model.fileName} from ${deps.modelDir}` };
 }
+
+/** Whether this engine started the server that runs (not one it found on the port). */
+export function whisperOwned(): boolean { return proc !== null; }

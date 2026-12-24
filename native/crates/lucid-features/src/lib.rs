@@ -9,9 +9,26 @@ pub mod ask_lucid_briefing;
 pub mod ask_lucid_features;
 pub mod ask_lucid_followups;
 pub mod ask_lucid_screen;
+pub mod attention;
+pub mod attention_center;
 pub mod browser_control;
 pub mod browser_snapshot;
+pub mod call_pulse;
 pub mod console_host;
+pub mod eta_backtest;
 pub mod fleet_goal;
 mod js;
+pub mod remote_agents;
+pub mod settings_vault;
 mod state_file;
+pub mod turn_progress;
+pub mod vault_destinations;
+pub mod vault_env;
+pub mod vault_env_import;
+pub mod vault_lifecycle;
+
+/// One line for the engine's log, which is its standard error. Never a secret.
+#[expect(clippy::print_stderr, reason = "the engine's log")]
+fn note(line: std::fmt::Arguments<'_>) {
+    eprintln!("{line}");
+}
