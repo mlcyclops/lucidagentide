@@ -13,6 +13,7 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
+use lucid_base::common_lock::group_lock;
 use lucid_base::port_guard::HealthVerdict;
 use serde::Serialize;
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
@@ -21,11 +22,12 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::{Instant, sleep};
 
 use crate::health::{self, Asked, Identity};
+use crate::internal::InternalCalls;
 use crate::link::{Place, SocketFolder};
 use crate::log::{self, log};
 use crate::old_engine::OldEngine;
 use crate::owner_switch::OwnerSwitch;
-use crate::owners::{Group, Owner, OwnerTable};
+use crate::owners::{BOUND, Group, Owner, OwnerTable};
 
 /// Where the TypeScript engine is.
 #[derive(Debug, Clone)]
@@ -67,8 +69,11 @@ impl Engine {
     /// An engine this program started as process `pid` and that listens on `socket`, and the end at which its
     /// supervisor answers for it.
     pub fn started(socket: &Path, pid: u32) -> (Self, Lifeline) {
+        Self::with_users(socket, pid, Arc::new(()))
+    }
+
+    fn with_users(socket: &Path, pid: u32, users: Arc<()>) -> (Self, Lifeline) {
         let (asks, asked) = mpsc::channel(64);
-        let users = Arc::new(());
         let engine = Self {
             place: Place::Socket(socket.into()),
             started: Some(Started {
@@ -119,11 +124,12 @@ impl Lifeline {
     }
 
     /// Lets no further request go out, and waits until those that did are answered, or for `wait`.
-    async fn finish(self, wait: Duration) {
-        let Self { asked, users } = self;
-        drop(asked);
+    async fn finish(&mut self, wait: Duration) {
+        self.asked.close();
+        // The answer to those that asked before that is no.
+        while self.asked.try_recv().is_ok() {}
         let answered = async {
-            while Arc::strong_count(&users) > 1 {
+            while Arc::strong_count(&self.users) > 1 {
                 sleep(Duration::from_millis(5)).await;
             }
         };
@@ -264,7 +270,8 @@ const PARENT_WATCH_MS: &str = "250";
 /// Runs the engine until `stop` resolves, then ends it. When it ends by itself it is started again, after a pause
 /// that doubles from 0.5 s to 10 s. It never starts one while `old` says that another is in the way. `state` always
 /// says where the engine is, or why it is not there. When `owners` wants other owners the engine is ended and started
-/// again with them.
+/// again with them, once it says that it is not busy. When it does not come up with them, it goes on with the last ones
+/// it ran with.
 pub async fn supervise(
     command: EngineCommand,
     what: HandOver,
@@ -275,6 +282,10 @@ pub async fn supervise(
     stop: impl Future<Output = ()>,
 ) {
     tokio::pin!(stop);
+    let calls = what
+        .internal_token
+        .as_deref()
+        .map(|token| InternalCalls::new(state.subscribe(), what.public_port, token));
     let mut pause = FIRST_PAUSE;
     loop {
         let began = Instant::now();
@@ -298,6 +309,7 @@ pub async fn supervise(
                     &socket,
                     &mut old,
                     &mut owners,
+                    calls.as_ref(),
                     &state,
                     &mut stop,
                 )
@@ -311,6 +323,12 @@ pub async fn supervise(
                 }
             }
         };
+        if owners.fall_back() {
+            log(format_args!(
+                "the TypeScript engine did not start with the new owners, the last ones count again: {reason}"
+            ));
+            continue;
+        }
         if began.elapsed() >= RAN_WELL {
             pause = FIRST_PAUSE;
         }
@@ -380,12 +398,17 @@ enum Ended {
 }
 
 /// Watches a started engine to its end.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "what one run needs, for one caller"
+)]
 async fn run(
     mut child: Child,
     what: &HandOver,
     socket: &Path,
     old: &mut impl OldEngine,
     owners: &mut OwnerSwitch,
+    calls: Option<&InternalCalls>,
     state: &watch::Sender<EngineState>,
     stop: &mut (impl Future<Output = ()> + Unpin),
 ) -> Ended {
@@ -395,8 +418,14 @@ async fn run(
     let Some(pid) = child.id() else {
         return Ended::Down("it ended at once".to_owned());
     };
-    let proven = prove(socket, pid, what);
+    let folder = owners.folder().to_owned();
+    let proven = async {
+        prove(socket, pid, what).await?;
+        same_release(&folder)
+    };
     tokio::pin!(proven);
+    let due = owners.due(calls.cloned());
+    tokio::pin!(due);
     let mut lifeline: Option<Lifeline> = None;
     let long_start = sleep(LONG_START);
     tokio::pin!(long_start);
@@ -421,12 +450,20 @@ async fn run(
                 end(child).await;
                 return Ended::Stopped;
             }
-            () = owners.changed() => {
-                log(format_args!("a group changes its owner, the TypeScript engine starts again"));
+            () = &mut due => {
                 state.send_replace(EngineState::Down(SWITCHING.to_owned()));
-                if let Some(lifeline) = lifeline {
-                    lifeline.finish(SWITCH_WAIT).await;
+                if let Some(line) = &mut lifeline {
+                    line.finish(SWITCH_WAIT).await;
+                    if !owners.wants_others() {
+                        // Taken back in the meantime.
+                        let (engine, again) = Engine::with_users(socket, pid, Arc::clone(&line.users));
+                        *line = again;
+                        state.send_replace(EngineState::Up(engine));
+                        due.set(owners.due(calls.cloned()));
+                        continue;
+                    }
                 }
+                log(format_args!("a group changes its owner, the TypeScript engine starts again"));
                 end(child).await;
                 return Ended::Switch;
             }
@@ -435,6 +472,7 @@ async fn run(
                     if let Err(e) = old.started(socket) {
                         log(format_args!("the engine could not be noted in the data folder: {e}"));
                     }
+                    owners.worked();
                     let (engine, line) = Engine::started(socket, pid);
                     lifeline = Some(line);
                     state.send_replace(EngineState::Up(engine));
@@ -485,6 +523,22 @@ async fn prove(socket: &Path, pid: u32, what: &HandOver) -> Result<(), String> {
         }
     }
 }
+
+/// An engine takes the locks of its groups before it listens, and `center` is always its own. One that did not is not
+/// told of owners by its start line.
+fn same_release(folder: &Path) -> Result<(), String> {
+    match group_lock(folder, BOUND, Duration::ZERO) {
+        Ok(None) => Ok(()),
+        Ok(Some(_)) => Err(OTHER_RELEASE.to_owned()),
+        Err(e) => Err(format!(
+            "the lock of the group {BOUND} in {} cannot be used: {e}",
+            folder.display()
+        )),
+    }
+}
+
+const OTHER_RELEASE: &str = "it does not hold the locks of its groups; lucid-engine-rs and the TypeScript engine are \
+     from different releases, install LUCID again";
 
 /// Requests in this time are refused and not kept.
 const SWITCHING: &str = "a group changes its owner";

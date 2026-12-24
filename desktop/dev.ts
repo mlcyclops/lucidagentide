@@ -83,7 +83,7 @@ import { ProbeCache, probeProvider, type ProbeDeps, type ProbeResult, type Whist
 import { DriftActivityLog, DriftClient, defaultDriftExePaths, driftSessionEndpointDef, driftSessionPath, driftSessionStatus, parseDriftSession, planDriftLibraryImport, type DriftActivityEntry, type DriftSessionState } from "./creator_drift.ts"; // CREATOR-DRIFT: CutWire Drift over its localhost agent protocol
 import { driftOpPolicy, isDriftMutation, summarizeDriftCall } from "../harness/creator/drift_policy.ts"; // CREATOR-DRIFT: the shared CUI / mutation policy
 import {
-  createJob, finishJob, jobStats, listJobs, recordJobArtifact, requestJobCancel, startJob,
+  closeLeftJobs, createJob, finishJob, jobStats, listJobs, recordJobArtifact, requestJobCancel, startJob,
   type CreatorJobKind, type JobAdmissionSnapshot, type JobIo,
 } from "./creator_jobs.ts"; // CREATOR-1 (ADR-0292): the durable job ledger
 import { saveSpecFile, loadSpecFile, listSpecFiles, deleteSpecFile, saveSpecTrust, loadSpecTrust, listSpecHistory, loadSpecRevision } from "../harness/agent/file_store.ts"; // P-AGENT.2b/.9/.17: spec persistence + trust sidecar + revisions
@@ -640,7 +640,8 @@ import { resolveApiEmbedder } from "../harness/knowledge/embed_config.ts" // ADR
 import { probeEmbeddings } from "../harness/knowledge/api_embedder.ts" // ADR-0221: "Test endpoint" probe
 import type { Embedder } from "../harness/knowledge/embedder.ts"
 import { recordBlock } from "./security_log.ts"
-import { lockGroups, mustOwn, notOwnerReply, NotOwner, OwnersError, owns, readOwnerTable, refusedRequest, takeOwners } from "./engine_owners.ts";
+import { lockGroups, mustOwn, noGroupHeld, notOwnerReply, NotOwner, OwnersError, owns, readOwnerTable, refusedRequest, sharesGroups, takeOwners } from "./engine_owners.ts";
+import { programsRunning, runProgram } from "./owned_program.ts";
 import { handleInternal, INTERNAL_HEADER, type InternalCalls } from "./internal_routes.ts";
 import { importSkill } from "./skills_import.ts";
 import { createUserCommand, deleteUserCommand, listUserCommands } from "./user_commands.ts"; // P-CMD.1
@@ -708,6 +709,7 @@ const GROUP_LOCK_WAIT_MS = 5_000;
 // The start line (ADR-0861, docs/parity/engine-start-line.md), before anything is started or listens. Null when none was
 // announced; the tokens then come from the environment.
 const HANDOFF = await takeHandoff().then(async (h) => {
+  if (!h?.owners) await noGroupHeld(discoveryDir(process.env), GROUP_LOCK_WAIT_MS);
   if (!h) return null;
   setMainVaultToken(h.vaultToken ?? "");
   const { [MEETING_HUB_ENV]: hub, ...credentials } = h.credentials ?? {};
@@ -1535,13 +1537,8 @@ async function visionJobView(jobId: string): Promise<VisionJobReply> {
 
 /** HyperFrames and OpenFilm run as a fixed argument vector with an explicit env (never the engine's). No shell. */
 const creatorChildSpawn: CreatorChildSpawn = async (argv, opts) => {
-  // P-SEC.SPAWNPATH1 (ADR-0833): cwd is the project folder, so argv[0] is resolved to an absolute path first.
-  const proc = Bun.spawn([absoluteProgram(argv[0]!), ...argv.slice(1)], { cwd: opts.cwd, env: opts.env, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
-  const timer = setTimeout(() => { try { proc.kill(); } catch { /* already exited */ } }, opts.timeoutMs);
-  try {
-    const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
-    return { code, stdout: stdout.slice(-20_000), stderr: stderr.slice(-20_000) };
-  } finally { clearTimeout(timer); }
+  const { code, stdout, stderr } = await runProgram(argv, opts);
+  return { code, stdout: stdout.slice(-20_000), stderr: stderr.slice(-20_000) };
 };
 
 // CREATOR-OPENFILM (ADR-0457): the look verdicts this engine produced, keyed by job id. Bounded; the oldest goes
@@ -1603,23 +1600,11 @@ async function creatorAdmissionSnapshot(label: string, need: { gpu?: boolean; vr
  *  law as every other import path: a dead or slow scanner returns a BLOCKING decision, never a pass. */
 const creatorScan = (text: string): Promise<ScanVerdict> => scanAndDecide(agentScanner(), text);
 
-/** CREATOR-3: Blender runs as a fixed argument VECTOR through `Bun.spawn`. There is no shell here, and that
+/** CREATOR-3: Blender runs as a fixed argument VECTOR through `Bun.spawn` (owned_program.ts). There is no shell here, and that
  *  is load-bearing rather than incidental: `ARGV_UNSAFE_CHARS` in blender_cli.ts only refuses what cannot
  *  ride an argv slot (NUL, newlines, control characters) precisely because nothing re-parses these strings.
  *  Reintroduce a shell and that guard becomes too weak; creator_blender.test.ts fails if anyone tries. */
-const blenderSpawn: SpawnLike = async (argv, opts) => {
-  // P-SEC.SPAWNPATH1 (ADR-0833): cwd is the project folder, so argv[0] is resolved to an absolute path first.
-  const proc = Bun.spawn([absoluteProgram(argv[0]!), ...argv.slice(1)], { cwd: opts.cwd, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
-  const timer = setTimeout(() => { try { proc.kill(); } catch { /* already exited */ } }, opts.timeoutMs);
-  try {
-    const [stdout, stderr, code] = await Promise.all([
-      new Response(proc.stdout).text(),
-      new Response(proc.stderr).text(),
-      proc.exited,
-    ]);
-    return { code, stdout, stderr };
-  } finally { clearTimeout(timer); }
-};
+const blenderSpawn: SpawnLike = runProgram;
 
 /** Ask the governor, then record the answer as a job. A refusal becomes a `refused` job carrying the measured
  *  reason, so the user sees WHY nothing happened instead of a silent no-op. */
@@ -1857,6 +1842,11 @@ const PORT = OWN_PORT ?? Number(process.env.PORT ?? BUILD.defaultPort);
 // CREATOR-0: the Creator data root (library ledger, artifacts). Falls back beside the settings file so a
 // browser-only dev run still works without Electron having threaded LUCID_CREATOR_DIR.
 const CREATOR_DIR = process.env.LUCID_CREATOR_DIR || join(process.env.LUCID_DATA_ROOT || join(homedir(), ".omp"), "creator");
+/** The providers whose jobs run as a program of this engine, on this machine. */
+const LOCAL_RENDERERS = ["hyperframes", "openfilm", "blender"];
+if (sharesGroups() && owns("creator")) { // only then is no other engine's program at work
+  try { closeLeftJobs(jobIo, CREATOR_DIR, LOCAL_RENDERERS); } catch (e) { console.error("[creator] the jobs of the last engine could not be closed:", e); }
+}
 // ADR-0024: per-launch capability token. Minted once per server process, injected into the served
 // HTML (only a same-origin document can read it), and required on every sensitive /api call. A new
 // random value each launch means a token never outlives the process that issued it.
@@ -3131,6 +3121,12 @@ const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? 
   recordBlock,
   currentSession: () => backend.currentSessionId() ?? null,
   cloneRepo: (url) => cloneRepo(url),
+  busy: () => backend.folderBusy()
+    ?? (fleet.sessionsView().some((l) => l.running) ? "an agent is working" : null)
+    ?? (jobScheduler.running().length ? "a scheduled job is running" : null)
+    ?? (importJobStatus()?.state === "running" || kbIngestJobStatus()?.state === "running" ? "an import is running" : null)
+    ?? (groomRunning() ? "a knowledge graph is being groomed" : null)
+    ?? (programsRunning() ? "a render is running" : null),
 } : null;
 
 // P-PORTGUARD.2: the bind is the engine's first load-bearing act, and it CAN fail - something else may

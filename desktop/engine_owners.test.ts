@@ -15,9 +15,9 @@ import { delimiter, dirname, join } from "node:path";
 import { groupLock } from "./common_lock.ts";
 import { readDiscovery } from "./engine_discovery.ts";
 import { type EngineHandoff, HANDOFF_ENV, handoffLine } from "./engine_handoff.ts";
-import { _resetOwnersForTest, lockGroups, mustOwn, NotOwner, OwnersError, owns, parseTable, readOwnerTable, refusedRequest, takeOwners } from "./engine_owners.ts";
+import { _resetOwnersForTest, lockGroups, mustOwn, noGroupHeld, NotOwner, OwnersError, owns, parseTable, readOwnerTable, refusedRequest, takeOwners } from "./engine_owners.ts";
 import { INCIDENT_KEEP, recordIncident } from "./incident_store.ts";
-import { AGENT_RESTART, BLOCK_RECORD, CREDENTIALS_RELOAD, CURRENT_SESSION, INTERNAL_HEADER, REPO_CLONE } from "./internal_routes.ts";
+import { AGENT_RESTART, BLOCK_RECORD, BUSY, CREDENTIALS_RELOAD, CURRENT_SESSION, INTERNAL_HEADER, REPO_CLONE } from "./internal_routes.ts";
 import { buildFakeOmp, isolatedHome } from "./scripts/demo_fake_omp.ts";
 
 const REPO = join(import.meta.dir, "..");
@@ -82,21 +82,35 @@ describe("the part an engine is given", () => {
     await expect(lockGroups(data, 50)).rejects.toThrow('still holds the group "usage"');
     expect(await free("bundled")).toBe(true);
     other.release();
-    const began = performance.now();
-    await lockGroups(data, 1_000);
-    console.log(`${ALL.length - 1} locks in ${(performance.now() - began).toFixed(1)} ms`);
-    // The locks last as long as the process, so the rest of this test asks another one.
-    const probe = `const { groupLock } = await import(${JSON.stringify(join(import.meta.dir, "common_lock.ts"))}); console.log(JSON.stringify(await Promise.all(["usage", "center", "skills"].map(async (g) => (await groupLock(${JSON.stringify(data)}, g, 0)) !== null))));`;
-    const { stdout } = Bun.spawnSync([process.execPath, "-e", probe]);
-    expect(JSON.parse(stdout.toString())).toEqual([false, false, true]);
+    // The locks last as long as the process that takes them: one of its own, so that the folder can be deleted.
+    const holder = Bun.spawn([process.execPath, "-e", `const o = await import(${JSON.stringify(join(import.meta.dir, "engine_owners.ts"))});
+o.takeOwners(${JSON.stringify(without("skills"))}, o.readOwnerTable(${JSON.stringify(REPO)}));
+await o.lockGroups(${JSON.stringify(data)}, 1000);
+console.log("held");
+setInterval(() => {}, 1000);`], { stdout: "pipe", stderr: "inherit" });
+    cleanup.push(async () => { holder.kill("SIGKILL"); await holder.exited; });
+    expect(new TextDecoder().decode((await holder.stdout.getReader().read()).value)).toContain("held");
+    expect(await Promise.all(["usage", "center", "skills"].map(free))).toEqual([false, false, true]);
+    await expect(noGroupHeld(data, 0)).rejects.toThrow("holds the group");
+    holder.kill("SIGKILL");
+    await holder.exited;
+    await noGroupHeld(data, 1_000);
+    expect(await free("usage")).toBe(true);
+  });
+
+  test("an engine that shares nothing leaves no trace in the folder", async () => {
+    const data = folder();
+    await noGroupHeld(data, 0);
+    expect(readdirSync(data)).toEqual([]);
   });
 });
 
 /** Path to content, for every file under the folders. */
 function snapshot(...dirs: string[]): Map<string, string> {
   const out = new Map<string, string>();
-  for (const dir of dirs) for (const f of readdirSync(dir, { recursive: true, encoding: "utf8" })) {
+  for (const dir of dirs) if (existsSync(dir)) for (const f of readdirSync(dir, { recursive: true, encoding: "utf8" })) {
     const p = join(dir, f);
+    if (/[\\/]\.omp[\\/]natives[\\/]/.test(p)) continue; // on Windows omp's packages unpack their libraries there
     try { if (statSync(p).isFile()) out.set(p.replaceAll("\\", "/"), createHash("sha256").update(readFileSync(p)).digest("hex")); } catch { /* gone or in use */ }
   }
   return out;
@@ -363,13 +377,60 @@ describe("the real engine", () => {
     await boot(h, { owners: without("skills") });
   }, 180_000);
 
+  test("without owners in the line it does not start while another engine holds a group of its folder", async () => {
+    const h = newHome();
+    const other = (await groupLock(h.data, "skills", 0))!;
+    const before = snapshot(...places(h));
+    expect(await refuses(h, { internalToken: undefined })).toContain('holds the group "skills"');
+    expect(changed(before, snapshot(...places(h)))).toEqual([]);
+    other.release();
+    await boot(h, { internalToken: undefined });
+    expect(readdirSync(join(h.data, "locks"))).toEqual(["skills.lock"]);
+  }, 120_000);
+
+  test("a render ends with its engine, however that ends, and the next engine closes its job", async () => {
+    const h = newHome();
+    const film = join(h.ws, "film");
+    at(join(film, "index.html"), "<p>x</p>");
+    const tool = join(h.root, "renderer.ts");
+    // The program that writes the file is one that the renderer has started.
+    writeFileSync(tool, `const [mode, ...rest] = process.argv.slice(2);
+if (mode === "lint") process.exit(0);
+const out = rest[rest.indexOf("--output") + 1];
+if (mode === "write") { const fs = require("node:fs"); setInterval(() => fs.appendFileSync(rest[0], "frame\\n"), 20); }
+else await Bun.spawn([process.execPath, import.meta.path, "write", out], { stdout: "inherit", stderr: "inherit" }).exited;
+`);
+    const line = { owners: without("skills") };
+    let e = await boot(h, line);
+    expect((await ui(e, "POST", "/api/creator/endpoint", { endpoint: { id: "hf", providerId: "hyperframes", label: "hf", command: process.execPath, args: [tool], zone: "local" } })).json).toMatchObject({ ok: true });
+    for (const how of ["SIGKILL", "SIGTERM"] as const) {
+      const started = (await ui(e, "POST", "/api/creator/hyperframes/render", { endpointId: "hf", projectDir: film, quality: "draft" })).json;
+      expect(started).toMatchObject({ ok: true });
+      const renders = join(h.data, "creator", "hyperframes");
+      const size = (): number => existsSync(renders) ? Math.max(0, ...readdirSync(renders, { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".mp4")).map((f) => statSync(join(renders, f)).size)) : 0;
+      await until("the first frames", () => size() > 0);
+      expect((await ask(e, "POST", BUSY, { [INTERNAL_HEADER]: e.internal })).json).toEqual({ ok: true, data: { busy: "a render is running" } });
+      e.proc.kill(how);
+      await e.proc.exited;
+      await Bun.sleep(500);
+      const left = size();
+      await Bun.sleep(500);
+      expect(size()).toBe(left);
+      e = await boot(h, line);
+      const jobs = (await ui(e, "GET", "/api/creator/jobs")).json.data.jobs as { id: string; state: string }[];
+      expect(jobs.find((j) => j.id === started.data.jobId)).toMatchObject({ state: "failed", error: expect.stringContaining("engine ended") });
+      expect((await ask(e, "POST", BUSY, { [INTERNAL_HEADER]: e.internal })).json).toEqual({ ok: true, data: { busy: null } });
+      rmSync(renders, { recursive: true });
+    }
+  }, 180_000);
+
   test("without owners in the line it is as before: every group answers and no lock is taken", async () => {
     const h = newHome();
     const e = await boot(h, { internalToken: undefined });
     expect((await ui(e, "GET", "/api/skills")).status).toBe(200);
     expect((await ui(e, "GET", "/api/report/repos")).status).toBe(200);
     expect(existsSync(join(h.data, "locks"))).toBe(false);
-    for (const p of [AGENT_RESTART, CREDENTIALS_RELOAD, BLOCK_RECORD, CURRENT_SESSION, REPO_CLONE]) expect((await ask(e, "POST", p, { [INTERNAL_HEADER]: "undefined" })).status).toBe(404);
+    for (const p of [AGENT_RESTART, BUSY, CREDENTIALS_RELOAD, BLOCK_RECORD, CURRENT_SESSION, REPO_CLONE]) expect((await ask(e, "POST", p, { [INTERNAL_HEADER]: "undefined" })).status).toBe(404);
   }, 120_000);
 });
 
@@ -387,6 +448,7 @@ describe("internal calls", () => {
     const chat = async (): Promise<void> => { expect((await ui(e, "POST", "/api/chat", { text: "hello" })).text).toContain('"done"'); };
 
     expect((await call(CURRENT_SESSION)).json).toEqual({ ok: true, data: { sessionId: null } });
+    expect((await call(BUSY)).json).toEqual({ ok: true, data: { busy: null } });
     await chat();
     const session = (await call(CURRENT_SESSION)).json.data.sessionId as string;
     expect(session).toBeTruthy();
@@ -395,7 +457,7 @@ describe("internal calls", () => {
 
     // Nobody else opens them: nothing below counts as a call.
     const block = { tool: "skill_import", severity: "high", findings: "1", reason: "from the other engine" };
-    for (const [path, body] of [[AGENT_RESTART], [CREDENTIALS_RELOAD], [BLOCK_RECORD, block], [CURRENT_SESSION], [REPO_CLONE, { url: "https://git.invalid/repo.git" }]] as [string, unknown?][]) {
+    for (const [path, body] of [[AGENT_RESTART], [CREDENTIALS_RELOAD], [BUSY], [BLOCK_RECORD, block], [CURRENT_SESSION], [REPO_CLONE, { url: "https://git.invalid/repo.git" }]] as [string, unknown?][]) {
       const tries: Record<string, string>[] = [{}, { [INTERNAL_HEADER]: "" }, { [INTERNAL_HEADER]: token() }, { [INTERNAL_HEADER]: e.internal.slice(1) }, { [INTERNAL_HEADER]: e.ui }, { [INTERNAL_HEADER]: agentToken }, { "x-lucid-token": e.ui }, { "x-lucid-token": agentToken }, { "x-lucid-token": e.internal }];
       for (const headers of tries) expect(`${path} ${JSON.stringify(Object.keys(headers))} ${(await ask(e, "POST", path, headers, body)).status}`).toBe(`${path} ${JSON.stringify(Object.keys(headers))} 403`);
       expect((await ask(e, "POST", `${path}?t=${e.internal}`, {}, body)).status).toBe(403);

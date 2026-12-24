@@ -9,7 +9,8 @@
 //!
 //! `--owners FILE` before `--engine-folder` names a JSON object from group to owner (`{"skills": "rust"}`) that counts
 //! before the table this program was built with. It is read at the start and again for each line `owners` on standard
-//! input. A file that cannot be used stops the start; later, it is reported and nothing changes.
+//! input. A file that cannot be used stops the start; later, it is reported and nothing changes. A group changes its owner
+//! once the engine is not busy. When the engine does not start then, the last owners that worked count again.
 //!
 //! `lucid-engine-rs --port N --attach M` passes requests on to an engine on port M that somebody else started.
 
@@ -223,13 +224,7 @@ async fn watch_owners(file: PathBuf, want: watch::Sender<OwnerTable>) {
         }
         match owners(Some(&file)) {
             Ok(table) => {
-                want.send_if_modified(|now| {
-                    let differs = !now.same_owners(&table);
-                    if differs {
-                        *now = table;
-                    }
-                    differs
-                });
+                want.send_replace(table);
             }
             Err(e) => log(format_args!("nothing changes: {e}")),
         }

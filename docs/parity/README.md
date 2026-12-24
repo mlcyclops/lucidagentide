@@ -158,8 +158,15 @@ field; an engine started by the Electron app owns everything and does nothing of
 | appending to the events, audit and blocks files, recording a new incident | always allowed; deleting old incidents is the owner's work |
 
 `bun tools/engine_owners.ts` fails when a module that writes a file of a group does not ask. `settings` has its own rule
-([settings-path.md](settings-path.md)): an engine that does not own it needs the part of a sender. `center` cannot be
-given up yet; an engine that is told to do so does not start.
+([settings-path.md](settings-path.md)): an engine that does not own it needs the part of a sender. `lucid-engine-rs` cannot
+hand that part over yet, so it refuses an owners file that gives `settings` away. The same holds for `center`, without which
+the engine does not start.
+
+An engine that is given no owners first looks into `locks/` in the data folder. When another engine holds a group there, it
+does not start. Without that folder it starts as ever.
+
+`lucid-engine-rs` uses an engine only when that holds the lock of `center`. One that does not is from another release, and
+the log says so.
 
 **Lent routes.** A group in Rust may still need a single answer from the TypeScript engine. `lent` lists those requests. The
 TypeScript engine answers one only when it comes over the private socket with the token of the internal calls
@@ -168,10 +175,21 @@ All other checks stay, so the request also carries the token of the one who sent
 checks a sender. It never writes a file of a group its engine does not own, and `mustOwn` would refuse that.
 
 **Changing the owner while the app runs.** `lucid-engine-rs --owners FILE` reads a JSON object from group to owner that
-counts before the table, at the start and again for each line `owners` on standard input. It then refuses new requests,
-gives those on their way 3 seconds, ends the TypeScript engine, takes or gives the locks and starts the engine again. A
-running chat turn that is not over by then is cut. A request in between gets an error and is not kept; nothing is sent
-twice. Measured on Linux with the real engine: the other groups were away for about a second.
+counts before the table, at the start and again for each line `owners` on standard input. The TypeScript engine ends as a
+whole, whichever group moves, and with it everything it does in the background. So `lucid-engine-rs` first asks it whether
+it is busy ([internal-calls.md](internal-calls.md)): a chat turn, a goal loop, an agent, a scheduled job, an import, the
+grooming of a knowledge graph or a render. While it is, the change waits, the log says for what, and
+everything goes on as before. An engine that gives no answer within 5 seconds hangs and is ended. A file that names the
+present owners again takes the wish back.
+
+Then `lucid-engine-rs` refuses new requests, gives those on their way 3 seconds, ends the engine, takes or gives the locks
+and starts the engine again. Cut is what the engine does not count as busy and what begins in those 3 seconds: a long
+download, for example. A request in between gets an error and is not kept; nothing is sent twice. Measured on Linux with
+the real engine: the other groups were away for about a second. When the engine does not come up with the new owners twice
+in a row, the last ones that worked count again, until the next line `owners`.
+
+**Programs that write files of a group.** A renderer that the engine has started ends with it, also when the engine is
+killed: `desktop/owned_program.ts`. The next engine that owns `creator` marks the jobs such a program was doing as failed.
 
 ## What the gate does not cover
 

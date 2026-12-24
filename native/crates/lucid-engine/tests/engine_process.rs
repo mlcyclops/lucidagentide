@@ -29,6 +29,12 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { retu
 const last = process.env.LUCID_DATA_ROOT + "/last-pid";
 const beside = existsSync(last) && alive(Number(readFileSync(last, "utf8")));
 writeFileSync(last, String(process.pid));
+// An engine of a release that knows no owners takes no locks.
+if (!process.env.TEST_NO_LOCKS) {
+  const owners = await import(process.argv.at(-1) + "/engine_owners.ts");
+  owners.takeOwners(line.owners, owners.readOwnerTable(process.argv.at(-1) + "/.."));
+  await owners.lockGroups(process.env.LUCID_DATA_ROOT, 5000);
+}
 const watch = parentWatchConfig(process.env, process.pid);
 const timer = setInterval(() => {
   if (parentAlive(watch.pid, (pid) => process.kill(pid, 0))) return;
@@ -530,6 +536,16 @@ async fn an_engine_without_the_nonce_of_its_start_gets_nothing() {
     let program = Program::start(&data.0, &[("TEST_NONCE", "another")]);
     let (body, _) = program
         .until(|code, error| code == 200 || error.contains("not the engine that was started"))
+        .await;
+    assert_eq!(body["code"], "engine_down", "{body}");
+}
+
+#[tokio::test]
+async fn an_engine_that_does_not_hold_its_groups_gets_nothing() {
+    let data = Folder::new();
+    let program = Program::start(&data.0, &[("TEST_NO_LOCKS", "1")]);
+    let (body, _) = program
+        .until(|code, error| code == 200 || error.contains("from different releases"))
         .await;
     assert_eq!(body["code"], "engine_down", "{body}");
 }

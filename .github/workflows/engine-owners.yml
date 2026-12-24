@@ -16,7 +16,8 @@ on:
       - "docs/parity/engine-owners.json"
       - ".github/workflows/engine-owners.yml"
   push:
-    branches: [staging/rust-integration]
+    # `windows/**`: a run by hand, as in rust-app.yml.
+    branches: [staging/rust-integration, "windows/**"]
     paths: *owner-paths
 
 permissions:

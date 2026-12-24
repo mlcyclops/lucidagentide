@@ -166,6 +166,32 @@ fn pause() {
     std::thread::sleep(Duration::from_millis(5 + u64::from(b[0] % 20)));
 }
 
+/// One attempt on a group's lock file. The file has no access rights except while somebody opens it for its lock: the
+/// holder must not open it a second time, and like this it cannot.
+#[cfg(unix)]
+fn try_group(path: &Path) -> io::Result<Option<FileLock>> {
+    use std::fs::{Permissions, metadata, set_permissions};
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let shut = || metadata(path).is_ok_and(|m| matches!(m.permissions().mode() & 0o777, 0));
+    if shut() {
+        set_permissions(path, Permissions::from_mode(0o600))?;
+    }
+    let lock = match FileLock::try_acquire(path) {
+        // Another process, just trying as well, was faster.
+        Err(_) if shut() => return Ok(None),
+        lock => lock?,
+    };
+    set_permissions(path, Permissions::from_mode(0o000))?;
+    Ok(lock)
+}
+
+/// One attempt on a group's lock file. Windows ties a lock to its handle.
+#[cfg(windows)]
+fn try_group(path: &Path) -> io::Result<Option<FileLock>> {
+    FileLock::try_acquire(path)
+}
+
 /// The writer lock of one group of files, or `None` when another process still holds it after `wait`: then do not
 /// write. `folder` is where the files lie, so everybody who shares them meets at the same lock.
 ///
@@ -184,7 +210,7 @@ pub fn group_lock(folder: &Path, group: &str, wait: Duration) -> io::Result<Opti
     let path = dir.join(format!("{group}.lock"));
     let deadline = Instant::now() + wait;
     loop {
-        let lock = FileLock::try_acquire(&path)?;
+        let lock = try_group(&path)?;
         if lock.is_some() || Instant::now() >= deadline {
             return Ok(lock);
         }

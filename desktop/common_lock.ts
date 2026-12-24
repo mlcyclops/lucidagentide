@@ -15,7 +15,7 @@
 //
 // Runs under Bun, Node and Electron: no Bun globals here.
 
-import { closeSync, constants, fstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, constants, fstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { type AddressInfo, connect, createServer, type Socket } from "node:net";
 import { basename, dirname, join } from "node:path";
@@ -72,13 +72,28 @@ export async function tryFileLock(path: string): Promise<FileLock | null> {
 /** A random pause, so that two processes trying at once do not keep refusing each other. */
 const pause = () => new Promise<void>((r) => setTimeout(r, 5 + Math.random() * 20));
 
+/** One attempt on a group's lock file. On Linux and macOS the file has no access rights except while somebody opens it for
+ *  its lock: the holder must not open it a second time, and like this it cannot. Windows ties a lock to its handle. */
+async function tryGroupLock(path: string): Promise<FileLock | null> {
+  if (process.platform === "win32") return tryFileLock(path);
+  const shut = (): boolean => { try { return (statSync(path).mode & 0o777) === 0; } catch { return false; } };
+  if (shut()) chmodSync(path, 0o600);
+  let lock: FileLock | null;
+  try { lock = await tryFileLock(path); } catch (e) {
+    if (shut()) return null; // another process, just trying as well, was faster
+    throw e;
+  }
+  try { chmodSync(path, 0); } catch (e) { lock?.release(); throw e; }
+  return lock;
+}
+
 /** The writer lock of one group of files, or null when another process still holds it after `waitMs`: then do not write.
  *  `folder` is where the files lie, so everybody who shares them meets at the same lock. */
 export async function groupLock(folder: string, group: string, waitMs: number): Promise<FileLock | null> {
   if (!/^[a-z0-9-]{1,64}$/.test(group)) throw new Error(`bad lock group name ${JSON.stringify(group)}`);
   mkdirSync(join(folder, "locks"), { recursive: true });
   for (const deadline = performance.now() + waitMs; ;) {
-    const lock = await tryFileLock(join(folder, "locks", `${group}.lock`));
+    const lock = await tryGroupLock(join(folder, "locks", `${group}.lock`));
     if (lock || performance.now() >= deadline) return lock;
     await pause();
   }

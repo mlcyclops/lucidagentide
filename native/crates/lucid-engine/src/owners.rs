@@ -12,7 +12,10 @@ use serde::{Deserialize, Serialize};
 const EMBEDDED: &str = include_str!("../../../../docs/parity/engine-owners.json");
 
 /// Chat, agents and what shares memory with them (`BOUND` in `desktop/engine_owners.ts`).
-const BOUND: &str = "center";
+pub(crate) const BOUND: &str = "center";
+/// The engine needs the part of a sender when it gives this one up (`docs/parity/settings-path.md`), and this program
+/// cannot give it that yet.
+const SETTINGS: &str = "settings";
 
 /// An engine that can own a group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -216,7 +219,7 @@ impl OwnerTable {
     ///
     /// # Errors
     /// The text is not such an object, names a group the table does not have or an owner nobody knows, or gives away
-    /// the group the TypeScript engine cannot run without.
+    /// a group the TypeScript engine cannot run without yet.
     pub fn with_owners(&self, text: &str) -> Result<Self, serde_json::Error> {
         let owners: BTreeMap<String, Owner> = serde_json::from_str(text)?;
         let mut table = self.clone();
@@ -227,13 +230,11 @@ impl OwnerTable {
             })?;
             group.owner = owner;
         }
-        if table
-            .groups
-            .iter()
-            .any(|g| g.name == BOUND && g.owner == Owner::Rust)
-        {
+        let bound = |g: &&Group| [BOUND, SETTINGS].contains(&g.name()) && g.owner == Owner::Rust;
+        if let Some(group) = table.groups.iter().find(bound) {
             return Err(serde_json::Error::custom(format!(
-                "the TypeScript engine cannot run without the group {BOUND:?}"
+                "the TypeScript engine cannot run without the group {:?} yet",
+                group.name
             )));
         }
         Ok(table)
@@ -353,6 +354,7 @@ mod tests {
             r#"{ "skills": "nobody" }"#,
             r#"{ "skills": null }"#,
             r#"{ "center": "rust" }"#,
+            r#"{ "settings": "rust" }"#,
         ] {
             assert!(t.with_owners(refused).is_err(), "{refused}");
         }

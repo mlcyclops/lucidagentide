@@ -22,7 +22,7 @@ use lucid_engine::internal::{Block, CallError, InternalCalls};
 use lucid_engine::link::SocketFolder;
 use lucid_engine::old_engine::LastEngine;
 use lucid_engine::owner_switch::OwnerSwitch;
-use lucid_engine::owners::OwnerTable;
+use lucid_engine::owners::{Owner, OwnerTable};
 use lucid_engine::proxy::{FrontDoor, Limits};
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt as _;
@@ -31,18 +31,20 @@ use tokio::process::Command;
 use tokio::sync::{oneshot, watch};
 
 const ENGINE: &str = r#"
-const { appendFileSync } = require("node:fs");
+const { appendFileSync, existsSync } = require("node:fs");
 const desktop = process.argv.at(-1), data = process.env.LUCID_DATA_ROOT;
 const { takeHandoff } = await import(desktop + "/engine_handoff.ts");
 const owners = await import(desktop + "/engine_owners.ts");
 const { handleInternal } = await import(desktop + "/internal_routes.ts");
 const note = (file, text) => appendFileSync(data + "/" + file, text + "\n");
 const line = await takeHandoff();
+note("starts", "start");
 // It ends with the program that started it, as the engine does.
 const { parentAlive, parentWatchConfig } = await import(desktop + "/parent_watch.ts");
 const watch = parentWatchConfig(process.env, process.pid);
 setInterval(() => { if (!parentAlive(watch.pid, (pid) => process.kill(pid, 0))) process.exit(0); }, watch.intervalMs);
 try {
+  if (line.owners.skills === "rust" && existsSync(data + "/refuse")) throw new Error("not with these owners");
   owners.takeOwners(line.owners, owners.readOwnerTable(desktop + "/.."));
   await owners.lockGroups(data, 0);
 } catch (e) { console.error(e.message); process.exit(1); }
@@ -53,6 +55,7 @@ const calls = {
   reloadCredentials: () => note("calls", "reload"),
   recordBlock: (b) => { note("calls", JSON.stringify(b)); return { id: "b1" }; },
   currentSession: () => session,
+  busy: () => existsSync(data + "/busy") ? "a test is running" : null,
   cloneRepo: async (url) => {
     if (url === "die") process.exit(7);
     return url === "good" ? { ok: true, path: data } : { ok: false, error: "no such repository" };
@@ -67,7 +70,7 @@ Bun.serve({ unix: line.engineSocket, idleTimeout: 0, async fetch(req) {
   if (refused) return owners.notOwnerReply(refused);
   if (req.method === "GET") return Response.json({ ok: true });
   const id = await req.text();
-  await Bun.sleep(25); // as a write that takes its time
+  await Bun.sleep(id === "slow" ? 1000 : 25); // as a write that takes its time
   owners.mustOwn("skills");
   note("written", id);
   return Response.json({ ok: true });
@@ -227,6 +230,7 @@ async fn owners_that_cannot_be_used_stop_the_start() {
         (Some(r#"{ "games": "rust" }"#), "there is no group"),
         (Some(r#"{ "skills": "nobody" }"#), "unknown variant"),
         (Some(r#"{ "center": "rust" }"#), "cannot run without"),
+        (Some(r#"{ "settings": "rust" }"#), "cannot run without"),
     ] {
         if let Some(text) = text {
             std::fs::write(file, text).expect("written");
@@ -260,10 +264,81 @@ async fn an_engine_is_not_started_while_somebody_else_holds_its_group_or_ours() 
     }
 }
 
+#[tokio::test]
+async fn owners_the_engine_does_not_start_with_give_way_to_the_last_ones() {
+    let data = Folder::new();
+    let refuse = data.0.join("refuse");
+    std::fs::write(&refuse, "").expect("written");
+    let running = Running::start(&data, "{}").await;
+    running.up().await;
+    running.wish(r#"{ "skills": "rust" }"#);
+    let starts = data.0.join("starts");
+    soon("two tries and the way back", async {
+        while lines(&starts).len() < 4 {
+            tokio::time::sleep(AGAIN).await;
+        }
+    })
+    .await;
+    running.owned_by(Owner::Typescript).await;
+    let addr = (Ipv4Addr::LOCALHOST, running.port).into();
+    assert_eq!(write(addr, 1).await.0, 200, "it writes again");
+    // The next wish counts, also when it is the same one.
+    std::fs::remove_file(&refuse).expect("it is ours");
+    running.wish(r#"{ "skills": "rust" }"#);
+    running.owned_by(Owner::Rust).await;
+    assert_eq!(write(addr, 2).await.0, 501, "it has moved");
+    assert_eq!(lines(&starts).len(), 5);
+    running.stop().await;
+}
+
+#[tokio::test]
+async fn a_group_waits_for_a_busy_engine_and_a_wish_taken_back_ends_nothing() {
+    let data = Folder::new();
+    let (busy, starts) = (data.0.join("busy"), data.0.join("starts"));
+    std::fs::write(&busy, "").expect("written");
+    let running = Running::start(&data, "{}").await;
+    running.up().await;
+    let addr = (Ipv4Addr::LOCALHOST, running.port).into();
+    let said = running.calls(TOKEN).busy().await;
+    assert_eq!(said, Ok(Some("a test is running".to_owned())));
+    running.wish(r#"{ "skills": "rust" }"#);
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert_eq!(write(addr, 1).await.0, 200, "it goes on");
+    running.wish("{}");
+    std::fs::remove_file(&busy).expect("it is ours");
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert_eq!(lines(&starts).len(), 1, "nothing to change");
+
+    // Taken back while the engine still answers a request.
+    let slow = tokio::spawn(async move {
+        let request = format!(
+            "POST {SKILLS} HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: 4\r\n\r\nslow"
+        );
+        connect_when_up(addr).await.ask(request).await.0
+    });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    running.wish(r#"{ "skills": "rust" }"#);
+    let mut state = running.engine.clone();
+    let down = state.wait_for(|s| matches!(s, EngineState::Down(_)));
+    drop(soon("the change", down).await.expect("supervised"));
+    running.wish("{}");
+    assert_eq!(slow.await.expect("it ends"), 200, "it is answered");
+    running.up().await;
+    assert_eq!(write(addr, 2).await.0, 200, "the same engine goes on");
+    assert_eq!(lines(&starts).len(), 1, "it was not ended");
+
+    running.wish(r#"{ "skills": "rust" }"#);
+    running.owned_by(Owner::Rust).await;
+    assert_eq!(lines(&starts).len(), 2);
+    running.stop().await;
+}
+
 const TOKEN: &str = "internal-token-of-this-start-0123";
 
 /// A supervised engine in this process.
 struct Running {
+    want: watch::Sender<OwnerTable>,
+    served: watch::Receiver<OwnerTable>,
     engine: watch::Receiver<EngineState>,
     port: u16,
     stop: oneshot::Sender<()>,
@@ -277,10 +352,10 @@ impl Running {
         let listener = listener.expect("binds");
         let port = listener.local_addr().expect("bound").port();
         let table = OwnerTable::embedded().with_owners(owners).expect("owners");
-        let (_, wanted) = watch::channel(table);
+        let (want, wanted) = watch::channel(table);
         let (switch, served) = OwnerSwitch::new(&data.0, wanted);
         let (state, engine) = watch::channel(EngineState::Down("not yet".to_owned()));
-        let front = FrontDoor::new(port, engine.clone(), served, Limits::default());
+        let front = FrontDoor::new(port, engine.clone(), served.clone(), Limits::default());
         tokio::spawn(front.serve(listener));
         // The stand-in finds the data folder as the engine does.
         let args = engine_args(&data.0);
@@ -312,6 +387,8 @@ impl Running {
             },
         ));
         Self {
+            want,
+            served,
             engine,
             port,
             stop,
@@ -327,6 +404,19 @@ impl Running {
 
     fn calls(&self, token: &str) -> InternalCalls {
         InternalCalls::new(self.engine.clone(), self.port, token)
+    }
+
+    fn wish(&self, owners: &str) {
+        let table = OwnerTable::embedded().with_owners(owners);
+        self.want.send_replace(table.expect("owners"));
+    }
+
+    /// Until this program or the engine owns the group, and the engine is up.
+    async fn owned_by(&self, owner: Owner) {
+        let mut served = self.served.clone();
+        let there = served.wait_for(|t| t.owner_of("POST", SKILLS) == owner);
+        drop(soon("the owner", there).await.expect("supervised"));
+        self.up().await;
     }
 
     async fn stop(self) {
@@ -365,6 +455,10 @@ async fn each_internal_call_does_its_work_and_only_with_its_token() {
         assert_eq!(calls.reload_credentials().await, refused);
         assert!(calls.record_block(&block).await.is_err());
         assert!(calls.current_session().await.is_err());
+        assert_eq!(
+            calls.busy().await,
+            Err(CallError::Refused("status 403".to_owned()))
+        );
         assert!(calls.clone_repository("good").await.is_err());
     }
     // Neither does the public port pass them on, whatever the token.
@@ -374,6 +468,7 @@ async fn each_internal_call_does_its_work_and_only_with_its_token() {
         "/internal/credentials/reload",
         "/internal/security/block",
         "/internal/session",
+        "/internal/busy",
         "/internal/workspace/clone",
         "/x/../internal/session",
         "/%2e/internal/session",
@@ -389,6 +484,7 @@ async fn each_internal_call_does_its_work_and_only_with_its_token() {
     assert_eq!(lines(&done), [""; 0], "nothing was done");
 
     assert_eq!(calls.current_session().await, Ok(Some("s1".to_owned())));
+    assert_eq!(calls.busy().await, Ok(None));
     assert_eq!(calls.restart_agent().await, Ok(()));
     assert_eq!(calls.current_session().await, Ok(None));
     assert_eq!(calls.reload_credentials().await, Ok(()));

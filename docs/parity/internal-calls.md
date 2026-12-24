@@ -12,6 +12,7 @@ While both engines run side by side, a group in Rust sometimes needs something f
 | `/internal/credentials/reload` | `{}` | `{"ok": true, "data": null}`. The stored keys are read again; ones that are gone are removed. Running agents keep theirs until a restart |
 | `/internal/security/block` | `tool`, `severity`, `findings`, `reason`, optional `sessionId`, all text | `{"ok": true, "data": {"id": "..."}}`. The block is in the Security panel and in the audit. Never the blocked content |
 | `/internal/session` | `{}` | `{"ok": true, "data": {"sessionId": "..."}}`, `null` without a session |
+| `/internal/busy` | `{}` | `{"ok": true, "data": {"busy": "..."}}`: what would be cut off if the engine ended now, `null` for nothing |
 | `/internal/workspace/clone` | `url` | `{"ok": true, "path": "..."}` or `{"ok": false, "error": "..."}`. Clones into LUCID's folder for clones or finds the repository there |
 
 | Status | Meaning |

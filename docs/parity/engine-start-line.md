@@ -18,7 +18,7 @@ One JSON object in UTF-8, ended by a newline, at most 1 MiB. The starter may clo
 | `settingsToken` | token | the token for settings changes between programs ([settings-path.md](settings-path.md)) |
 | `engineSocket` | full path | the socket file the engine listens on instead of a port. Only with `publicPort` |
 | `internalToken` | token | the token for the calls of the Rust engine ([internal-calls.md](internal-calls.md)). Only with `engineSocket`, and none of the other tokens. Without it the engine takes no such calls |
-| `owners` | object | group name to `typescript` or `rust`: who owns each group of the table in this run ([README.md](README.md), "Engine owners"). Without it the engine owns every group and takes no locks |
+| `owners` | object | group name to `typescript` or `rust`: who owns each group of the table in this run ([README.md](README.md), "Engine owners"). Without it the engine owns every group and takes no locks, and does not start while another engine holds one in its data folder |
 
 With `owners` the engine reads the table and takes the locks of its groups before it does anything else. It stops with the same kind of message when a group of the table is missing in `owners`, a name there is not in the table, the table cannot be read, the group `center` is not its own, `owners` and `LUCID_SETTINGS_ROLE` disagree on who writes the settings, or another process still holds one of its locks after 5 seconds.
 

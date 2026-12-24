@@ -662,6 +662,7 @@
         "POST /api/worlds/uninstall",
         "ANY /api/worlds/update-notices",
         "ANY /internal/agent/restart",
+        "ANY /internal/busy",
         "ANY /internal/credentials/reload",
         "ANY /internal/security/block",
         "ANY /internal/session",

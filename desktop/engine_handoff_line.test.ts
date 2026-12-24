@@ -48,9 +48,9 @@ process.exit(0);`;
   const p = spawn(process.execPath, ["-e", code], { env: { ...process.env, LUCID_ENGINE_HANDOFF: announce }, stdio: ["pipe", "pipe", "inherit"], windowsHide: true });
   p.stdin.on("error", () => {});
   feed(p.stdin);
-  let out = "";
-  for await (const c of p.stdout) out += c;
-  return JSON.parse(out) as Record<string, unknown>;
+  const out: Buffer[] = []; // decoded as a whole: a piece may end inside a character
+  for await (const c of p.stdout) out.push(c as Buffer);
+  return JSON.parse(Buffer.concat(out).toString("utf8")) as Record<string, unknown>;
 }
 
 describe("taking the line from a pipe", () => {

@@ -810,6 +810,33 @@ fn one_process_cannot_take_a_lock_twice_or_lose_it_by_trying() {
     drop(lock);
 }
 
+/// On Linux and macOS the file of a group opens only for its lock, in each runtime's way to take it.
+#[cfg(unix)]
+#[test]
+fn a_group_file_has_no_rights_while_it_is_held() {
+    use std::os::unix::fs::PermissionsExt as _;
+    for (a, b) in pairs() {
+        let dir = Dir::new();
+        let (first, answer) = Proc::ask(a, "group", &dir.0, Duration::ZERO, "usage");
+        assert_eq!(answer, "primary", "{a:?}");
+        let mode = || {
+            let file = std::fs::metadata(dir.0.join("locks/usage.lock")).expect("there");
+            file.permissions().mode() & 0o777
+        };
+        assert_eq!(mode(), 0, "{a:?}");
+        let (second, answer) = Proc::ask(b, "group", &dir.0, Duration::ZERO, "usage");
+        assert_eq!(answer, "held", "{a:?} {b:?}");
+        assert_eq!(mode(), 0, "{a:?} {b:?}");
+        drop(second);
+        first.kill();
+        let (_third, answer) = Proc::ask(b, "group", &dir.0, Duration::from_secs(5), "usage");
+        assert_eq!(
+            answer, "primary",
+            "{a:?} {b:?}: free after the holder's end"
+        );
+    }
+}
+
 #[test]
 fn bad_input_is_an_error() {
     let dir = Dir::new();

@@ -28,6 +28,8 @@ const HEADER: &str = "x-lucid-internal";
 const CONNECT_WAIT: Duration = Duration::from_secs(5);
 /// For everything but a clone, which takes as long as the network does.
 const ANSWER_WAIT: Duration = Duration::from_secs(30);
+/// For the question whether it is busy. One that is silent for longer hangs.
+const BUSY_WAIT: Duration = Duration::from_secs(5);
 const ANSWER_MAX: usize = 64 * 1024;
 
 /// Why a call has no result.
@@ -102,6 +104,11 @@ struct Session {
     session_id: Option<String>,
 }
 
+#[derive(Deserialize)]
+struct Busy {
+    busy: Option<String>,
+}
+
 #[derive(Serialize)]
 struct Nothing {}
 
@@ -149,6 +156,23 @@ impl InternalCalls {
     pub async fn current_session(&self) -> Result<Option<String>, CallError> {
         let session: Option<Session> = self.data("/internal/session", &Nothing {}).await?;
         Ok(session.ok_or_else(no_data)?.session_id)
+    }
+
+    /// What would be cut off if the engine ended now (a chat turn, an import, a render), or `None`.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn busy(&self) -> Result<Option<String>, CallError> {
+        let busy: Option<Busy> = self.data("/internal/busy", &Nothing {}).await?;
+        Ok(busy.ok_or_else(no_data)?.busy)
+    }
+
+    /// Why the engine should not be ended now. One that is not up or does not answer has nothing to lose.
+    pub(crate) async fn why_not_end(&self) -> Option<String> {
+        if matches!(&*self.engine.borrow(), EngineState::Down(_)) {
+            return None;
+        }
+        timeout(BUSY_WAIT, self.busy()).await.ok()?.ok()?
     }
 
     /// Clones a repository into LUCID's folder for clones, or finds it there, and gives its folder. It waits as long as

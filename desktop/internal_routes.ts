@@ -13,6 +13,7 @@ export const AGENT_RESTART = "/internal/agent/restart";
 export const CREDENTIALS_RELOAD = "/internal/credentials/reload";
 export const BLOCK_RECORD = "/internal/security/block";
 export const CURRENT_SESSION = "/internal/session";
+export const BUSY = "/internal/busy";
 export const REPO_CLONE = "/internal/workspace/clone";
 const BODY_MAX = 64 * 1024;
 
@@ -24,6 +25,8 @@ export interface InternalCalls {
   reloadCredentials(): void;
   recordBlock(b: InternalBlock): { id: string };
   currentSession(): string | null;
+  /** What would be cut off if this engine ended now, for the log, or null. */
+  busy(): string | null;
   cloneRepo(url: string): Promise<{ ok: boolean; path?: string; error?: string }>;
 }
 
@@ -46,6 +49,7 @@ export async function handleInternal(req: Request, path: string, calls: Internal
     case CREDENTIALS_RELOAD: run = () => { calls.reloadCredentials(); return done(); }; break;
     case BLOCK_RECORD: run = (body) => { const b = blockOf(body); return b ? done({ id: calls.recordBlock(b).id }) : bad("not a block"); }; break;
     case CURRENT_SESSION: run = () => done({ sessionId: calls.currentSession() }); break;
+    case BUSY: run = () => done({ busy: calls.busy() }); break;
     case REPO_CLONE: run = async (body) => (typeof body.url === "string" && body.url ? Response.json(await calls.cloneRepo(body.url)) : bad("no url")); break;
     default: return null;
   }
