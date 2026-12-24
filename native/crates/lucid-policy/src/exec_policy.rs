@@ -759,8 +759,13 @@ pub fn exec_store() -> ExecStore {
     )
 }
 
-/// Persists the user's choice (`recordExec`).
+/// Persists the user's choice (`recordExec`). The file is loaded, changed and saved as one step within this process, or
+/// two answers at once each drop the other's. Another process is not kept out.
 pub fn record_exec(cls: &ExecClass, choice: ExecChoice) {
+    static ONE_ANSWER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE_ANSWER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(path) = default_exec_path() {
         save_exec(&path, &apply_exec_choice(&load_exec(&path), cls, choice));
     }
