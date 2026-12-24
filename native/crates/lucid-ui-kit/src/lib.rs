@@ -9,6 +9,11 @@
 #[cfg(feature = "kittest")]
 pub mod audit;
 pub mod clip;
+pub mod fonts;
+pub mod look;
 pub mod markdown;
+pub mod paint;
+pub mod parts;
 pub mod theme;
+pub mod type_scale;
 pub mod widgets;

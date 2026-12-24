@@ -12,12 +12,17 @@
 
 use std::borrow::Cow;
 
-use egui::{Button, Ui};
-use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, tooltip};
+use egui::{Role, Sense, Ui, WidgetInfo, vec2};
+use lucid_ui_kit::look::look;
+use lucid_ui_kit::parts::form::{Span, check, info_dot, note_rich, note_with};
+use lucid_ui_kit::parts::{Button, NoteTone};
+use lucid_ui_kit::type_scale::CAPTION;
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone, tooltip};
 use serde_json::{Value, json};
 
 use super::super::fetch::{Call, Fetch, Load, arr, s};
-use super::notifications::{group, note, switch};
+use super::super::form::{lead, note};
+use super::notifications::switch;
 use super::{Card, CardReq};
 use crate::areas::{AreaCtx, EngineCall};
 
@@ -203,11 +208,12 @@ impl Trivia {
         match &self.pack {
             Some((q, r)) if r == role => {
                 let n = q.len();
-                note(
-                    ui,
-                    &format!("Using a generated {role} pack ({n} questions)."),
-                );
-                if button(ui, "Use built-in").clicked() {
+                let text = format!("Using a generated {role} pack ({n} questions).");
+                let spans = [Span::T(text.as_str())];
+                let back = note_with(ui, NoteTone::Ok, "check", &spans, |ui| {
+                    ui.add(Button::new("Use built-in").icon("restore").icon_size(11.0))
+                });
+                if back.inner.clicked() {
                     self.pack = None;
                     ctx.toast(
                         ToastOpts::new(
@@ -218,14 +224,32 @@ impl Trivia {
                     );
                 }
             }
-            _ => note(
-                ui,
-                &format!(
+            _ => {
+                let text = format!(
                     "Using the built-in {role} pack. Check a source and Recycle to tailor it to your work."
-                ),
-            ),
+                );
+                note_rich(ui, NoteTone::Plain, "info", &[Span::T(&text)]);
+            }
         }
     }
+}
+
+/// `.triv-lbl` with its explanation.
+fn sources_label(ui: &mut Ui) {
+    const TEXT: &str = "Personalize from your context";
+    const TIP: &str = "Personalize the questions|Pick which of your own on-device context the model may read to choose topics. Each source is scanned before the model sees it; the run is tool-free.";
+    let l = look(ui.ctx());
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        let style = CAPTION.weight(600.0).spacing(0.44).upper();
+        let room = ui.available_width() - 24.0;
+        let g = style.one_line(ui.ctx(), TEXT, l.txt_3, room);
+        let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x, 18.0), Sense::hover());
+        resp.widget_info(|| WidgetInfo::labeled(Role::Label, true, TEXT));
+        let at = egui::pos2(rect.left(), rect.center().y - g.size().y / 2.0);
+        ui.painter().galley(at, g, l.txt_3);
+        info_dot(ui, TIP);
+    });
 }
 
 impl Card for Trivia {
@@ -250,6 +274,7 @@ impl Card for Trivia {
     }
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, _req: &mut CardReq) {
         self.background(ctx);
+        lead(ui);
         if switch(
             ui,
             &mut self.on,
@@ -293,7 +318,7 @@ impl Card for Trivia {
             data_str(self.last.poll(ctx)).clone_into(&mut model);
         }
 
-        group(ui, "Personalize from your context");
+        sources_label(ui);
         let rows: [(&str, &str); 3] = [
             (
                 "Past sessions & chats",
@@ -309,7 +334,7 @@ impl Card for Trivia {
             ),
         ];
         for (on, (label, tip)) in self.sources.iter_mut().zip(rows) {
-            tooltip(ui.checkbox(on, label), tip);
+            tooltip(check(ui, on, label, label), tip);
         }
         let busy = self.reseed.busy();
         let label = if busy {
@@ -322,7 +347,10 @@ impl Card for Trivia {
         } else {
             model_label(self.config.poll(ctx), &model)
         };
-        let r = ui.add_enabled(!model.is_empty() && !busy, Button::new(label));
+        let r = ui.add_enabled(
+            !model.is_empty() && !busy,
+            Button::new(label).icon("refresh"),
+        );
         let r = tooltip(
             r,
             &format!(
