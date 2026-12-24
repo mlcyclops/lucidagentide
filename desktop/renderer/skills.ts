@@ -468,6 +468,14 @@ export async function syncNativeSkillOverrides(save: (overrides: Record<string, 
   syncedNativeOverrides = signature;
 }
 
+/** Beside the Rust app (companion.ts) this window's own storage may be new or old, and the engine's choices are the
+ *  ones in force: take them over before anything is sent back. */
+export function adoptNativeSkillOverrides(engine: Record<string, boolean>): void {
+  const own = Object.fromEntries(Object.entries(enabledOverrides()).filter(([key]) => !key.startsWith("builtin:")));
+  localStorage.setItem(ENABLED_KEY, JSON.stringify({ ...own, ...engine }));
+  syncedNativeOverrides = JSON.stringify(engine);
+}
+
 /** Whether a skill (identified by its governance key + trust) is active — the ONE decision the delivery
  *  path and the picker share. Reads the local override and defers to skills_gov.effectiveEnabled. */
 export function isSkillEnabled(key: string, trust: TrustLabel): boolean {

@@ -28,6 +28,7 @@ import { mountComposerRunner, type RunnerHandle } from "./mascot_runner.ts"; // 
 import { miniLucidCardHtml, miniMount, noteVisit, parseMascotSize, parsePresence, readLedger, readMascotHidden, readMascotSize, readPresence, shouldVisit, writeMascotHidden, writeMascotSize, writePresence, type MiniMount } from "./mini_lucid.ts"; // P-MINI.1 (ADR-0580): visits and the preference; P-MINI.3 (ADR-0596): size and the right-click turn-off
 import { mountAgentArcade, type AgentArcadeHandle } from "./mascot_game.ts";
 import { ARCADE_GAMES, type ArcadeGameId } from "../arcade_games.ts";
+import { companion, openPlace } from "./companion.ts"; // ADR-R010: this window beside the Rust app
 import { nextGap, readinessChecklist, resolveAgentTierModel, restoreModel, type AgentModelTier, type AgentPrior, type ReadyItem } from "./agent_flow.ts"; // P-AVATAR.4: the enter flow
 import { approvalPrompt, matchApprovalUtterance, pickOption, type ApprovalOption } from "./voice_approval.ts"; // P-AVATAR.5: approve tool calls by voice
 import { mountBootCinematic } from "./boot_cinematic.ts"; // P-AVATAR.6: the hero opening over the config warm
@@ -207,7 +208,7 @@ import { renderSandboxSection } from "./sandbox_panel.ts"; // P-SANDBOX.5 (ADR-0
 import { installVaultEnvPanel, offerVaultEnvImport, VAULT_ENV_SEC, vaultEnvBodyHtml } from "./vault_env_panel.ts"; // P-VAULT-ENV.1 (ADR-0477)
 import { parseSettingsCat, parseSettingsLayout, resolveSettingsTarget, searchSettings, sectionsOf, SETTINGS_CAT_KEY, SETTINGS_CATEGORIES, SETTINGS_LAYOUT_KEY, SETTINGS_SECTIONS, settingsCategory, type SettingsCatId, type SettingsLayout, type SettingsSecId, type SettingsSectionDef } from "./settings_nav.ts"; // P-SETUX.1 (ADR-0615)
 import { catalogEntryIsOfficial, configuredFor, MCP_CATEGORY_LABEL, MCP_COMMUNITY_CATALOG, MCP_OAUTH_HINT, normalizeOrgCatalog, type McpCatalogEntry } from "./mcp_catalog.ts"; // P-SETUX.1 (ADR-0616): Quick connect
-import { bumpSkillUsage, bundledSkillsByUsage, installedSkills, isSkillEnabled, setSkillEnabled, syncNativeSkillOverrides, taskProforma } from "./skills.ts"; // ADR-0460: flavor-gated built-ins
+import { bumpSkillUsage, bundledSkillsByUsage, installedSkills, isSkillEnabled, setSkillEnabled, adoptNativeSkillOverrides, syncNativeSkillOverrides, taskProforma } from "./skills.ts"; // ADR-0460: flavor-gated built-ins
 import { renderSkillInspect, renderSkillsDirectory, renderStudioCandidate, skillsDirSig, type SkillDirRow } from "./skills_dir.ts"; // P-SKILL.4 (ADR-0097) / P-SKILL.5 (ADR-0101)
 import { skillKey, type SkillRoot, trustEnableable } from "../skills_gov.ts"; // P-SKILL.4 (ADR-0097)
 import { CHECKER_TOKENS_PER_ITER, MAKER_TOKENS_PER_ITER, estimateGoalCost, estimateGoalTokens, formatTokens, formatUSD } from "../loop_estimate.ts";
@@ -3281,6 +3282,15 @@ async function renderChatTurn(text: string, connect: (onEvent: (e: ChatEvent) =>
       const ask = e as unknown as { summary?: string; kind?: string };
       setPhase("Needs approval"); paintHud();
       noteSpokeAsk(opts.laneId, { summary: String(ask.summary ?? "a privileged action"), kind: String(ask.kind ?? "action") });
+    }
+    else if (e.type === "permission-resolved") { // beside the Rust app: the other window answered it
+      if (answeredPermissions.has(e.id)) return;
+      answeredPermissions.add(e.id);
+      permCards.get(e.id)?.el.remove(); permCards.delete(e.id);
+      if (voiceApproval?.id === e.id) voiceApproval = null;
+      chatAsks.delete(e.id); openMainPerms.delete(e.id);
+      vizBus.emit("main", "chat", e);
+      setPhase(""); paintHud();
     }
     else if (e.type === "permission") {
       // P-VIZ.APPROVE1 (ADR-0655): Visualize took the tapped ask; a replay of one already answered leaves it again.
@@ -15552,6 +15562,7 @@ function openRagPersonaDropdown(anchor: HTMLElement): void {
 // guidance delivered in the user turn) and PROJECT (omp-discovered, invoked via /skill:<name>). The picker
 // opens from the composer "+" menu (Skills) and the command palette; the left rail holds the directory.
 async function loadSkills(): Promise<void> {
+  if (companion()) adoptNativeSkillOverrides(await bridge.nativeSkillOverrides()); // a failed read stops here: nothing is sent back
   await syncNativeSkillOverrides(saveNativeSkillOverrides);
   state.skills = (await bridge.skills()) ?? [];
   updateSkillButton();
@@ -23101,7 +23112,8 @@ initZoom();
 initResize();
 seedThread();
 void recoverMasterTurn();
-void startupRecovery(); // P-RECOVER.1 (ADR-0385): resume the previous session after an unclean exit, report either way
+const beside = companion(); // ADR-R010: the second window beside the Rust app, which has done its own start
+if (!beside) void startupRecovery(); // P-RECOVER.1 (ADR-0385): resume the previous session after an unclean exit, report either way
 mountSecretIntake(); // P-SECRET-INTAKE.1 (ADR-0476): re-open a secret request still waiting after a reload
 // Sessions panel: remember your choice across launches; default OPEN so a past
 // conversation is one click away (it used to start collapsed → expand-then-click felt like
@@ -23248,7 +23260,7 @@ void bridge.getSettings().then((s) => { // your saved name → the "You" label o
       window.matchMedia("(prefers-reduced-motion: reduce)").matches,
     );
   }
-  runOnboarding(); // ADR-0088/0089 + P-GOVCUI.1: role pick → email → gov/CUI setup → first-run tour, in sequence
+  if (!beside) runOnboarding(); // ADR-0088/0089 + P-GOVCUI.1: role pick → email → gov/CUI setup → first-run tour, in sequence
 });
 refresh();
 void bridge.chatBackground().then((c) => { if (c) { state.chatBg = c; applyChatBg(c); } }); // P-APPEAR.1: paint the saved chat background
@@ -23283,3 +23295,12 @@ adaptivePoll(4000, () => { if (refreshNeeded() || refreshBeat++ % 8 === 0) void 
 adaptivePoll(1000, renderStatus);
 adaptivePoll(15000, () => void renderSessions());
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { refresh(); renderStatus(); void renderSessions(); } });
+// ADR-R010: beside the Rust app this window opens at one place, and a turn the other window starts shows here too.
+if (beside) {
+  const pause = (ms: number): Promise<void> => { const p = Promise.withResolvers<void>(); window.setTimeout(p.resolve, ms); return p.promise; };
+  void openPlace(beside.openAt, (sel) => document.querySelector<HTMLElement>(sel), pause);
+  adaptivePoll(2000, () => {
+    if (state.streaming || activeTurnView || isLaneTarget(state.composerTarget)) return;
+    void bridge.chatStatus().then((s) => { if (s?.running && !state.streaming && !activeTurnView) void recoverMasterTurn(); }).catch(() => { /* the net monitor speaks for a silent engine */ });
+  });
+}

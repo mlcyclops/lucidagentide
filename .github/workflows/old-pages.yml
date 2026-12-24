@@ -1,0 +1,79 @@
+name: Old pages trial
+
+# Opens the old window (desktop/renderer) at each place in the system's own web view, from the Rust trial window in
+# native/crates/lucid-webview/examples/old_pages, and prints what it took. By hand only: "Run workflow", or `gh workflow run old-pages.yml --ref <branch>`.
+# windows-latest has no graphics card: memory and "it opens" count there, frames do not. It has no OpenGL either, so
+# the trial's own window is drawn through Direct3D's software device there (feature wgpu).
+
+on:
+  workflow_dispatch:
+    inputs:
+      system:
+        description: Which runner
+        type: choice
+        options: [windows-x64, macos-arm64]
+        default: windows-x64
+      places:
+        description: Places to open, by comma
+        default: world,game,reports
+
+permissions:
+  contents: read
+
+# One run at a time in the whole repository, and none longer than 10 minutes on the Mac: other work waits for it.
+concurrency:
+  group: old-pages
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  measure:
+    name: Old window (${{ inputs.system || 'macos-arm64' }})
+    runs-on: ${{ fromJSON(inputs.system == 'windows-x64' && '"windows-latest"' || '["self-hosted", "macOS", "ARM64"]') }}
+    timeout-minutes: ${{ inputs.system == 'windows-x64' && 40 || 10 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # As in rust-app.yml: the two Mac runners share a user, so each keeps a cargo folder of its own.
+      - name: own CARGO_HOME (macOS)
+        if: runner.os == 'macOS'
+        run: echo "CARGO_HOME=$(dirname "$(dirname "$RUNNER_WORKSPACE")")/cargo-home" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: "1.100"
+          components: clippy
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - name: install
+        run: bun install --frozen-lockfile && cd desktop && bun install --frozen-lockfile
+      - name: clippy, test and build the example
+        env:
+          FEATURES: ${{ runner.os == 'Windows' && '--features wgpu' || '' }}
+        working-directory: native/crates/lucid-webview/examples/old_pages
+        run: |
+          cargo clippy --all-targets --locked $FEATURES -- -D warnings
+          cargo test --locked $FEATURES
+          cargo build --release --locked $FEATURES
+      - name: two windows on one session
+        working-directory: native/crates/lucid-webview/examples/old_pages
+        timeout-minutes: 3
+        run: bun two_windows.ts --bin "$PWD/target/release/lucid-old-pages${{ runner.os == 'Windows' && '.exe' || '' }}"
+      - name: measure
+        if: ${{ !cancelled() }}
+        timeout-minutes: ${{ inputs.system == 'windows-x64' && 12 || 6 }}
+        working-directory: native/crates/lucid-webview/examples/old_pages
+        env:
+          PLACES: ${{ inputs.places || 'world,game,reports' }}
+        run: |
+          code=0
+          bun measure.ts rust --bin "$PWD/target/release/lucid-old-pages${{ runner.os == 'Windows' && '.exe' || '' }}" \
+            --pages "$PLACES" --seconds 10 --cycles 10 --settle 3 --rest 10 --minutes 5 --log --out old-pages.json || code=$?
+          bun table.ts old-pages.json | tee -a "$GITHUB_STEP_SUMMARY"
+          echo '--- raw'; cat old-pages.json
+          exit "$code"
+      - name: give the disk back (macOS)
+        if: always() && runner.os == 'macOS'
+        run: rm -rf native/crates/lucid-webview/examples/old_pages/target node_modules desktop/node_modules

@@ -1,0 +1,43 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+// What the old window gets in place of Electron's preload (window.lucid). The host puts this text in front of the
+// page's own scripts, in the page's own document only, called with SETTINGS = { token, ticket, openAt }. `ticket` goes
+// with every message to the host, which takes no other.
+(({ token, ticket, openAt }) => {
+  const post = (m) => window.ipc.postMessage(JSON.stringify({ ...m, ticket }));
+  const waiting = new Map();
+  let calls = 0;
+  const ask = (name, arg) => new Promise((done) => { waiting.set(++calls, done); post({ call: calls, name, arg }); });
+  Object.defineProperty(window, "__lucidAnswer", { value: (id, value) => { waiting.get(id)?.(value); waiting.delete(id); } });
+
+  // Only this document may give a frame an address: it says so to the host first, and the host refuses the rest.
+  const absolute = (url) => { try { return new URL(url, document.baseURI).href; } catch { return null; } };
+  const src = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, "src");
+  const announce = (url) => { const u = absolute(url); if (u) post({ frame: u }); };
+  Object.defineProperty(HTMLIFrameElement.prototype, "src", { ...src, set(url) { announce(String(url)); src.set.call(this, url); } });
+  const setAttribute = Element.prototype.setAttribute;
+  HTMLIFrameElement.prototype.setAttribute = function (name, value) {
+    if (String(name).toLowerCase() === "src") announce(String(value));
+    return setAttribute.call(this, name, value);
+  };
+
+  const hex = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
+  const register = window.fetch.bind(window);
+  const win = Object.freeze({ minimize: () => post({ window: "minimize" }), toggleMaximize: () => post({ window: "maximize" }), close: () => post({ window: "close" }) });
+  Object.defineProperty(window, "lucid", { value: Object.freeze({
+    isElectron: true,
+    token: () => token,
+    setZoom: (factor) => post({ zoom: Number(factor) }),
+    openExternal: (url) => ask("openExternal", String(url)),
+    win,
+    companion: Object.freeze({
+      openAt,
+      frameTicket: (address) => {
+        const t = hex();
+        void register("/api/frame-ticket", { method: "POST", headers: { "x-lucid-token": token, "content-type": "application/json" }, body: JSON.stringify({ ticket: t, address }) });
+        return t;
+      },
+    }),
+  }) });
+})(SETTINGS);

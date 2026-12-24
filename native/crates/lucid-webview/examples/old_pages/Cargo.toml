@@ -1,0 +1,35 @@
+# Standalone on purpose, like examples/host: wry links WebKitGTK, which the CI image does not have.
+[package]
+name = "lucid-old-pages"
+version = "0.0.0"
+edition = "2024"
+license = "BUSL-1.1"
+publish = false
+
+[workspace]
+
+[dependencies]
+lucid-base = { path = "../../../lucid-base" }
+lucid-webview = { path = "../.." }
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
+wry = "0.58"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Only for a machine without OpenGL (GitHub's Windows runner).
+[features]
+wgpu = ["eframe/wgpu"]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.19"
+gdkx11 = "0.19"
+x11rb = "0.13"
+glib-unix = "0.22"
+winit = "0.30"
+
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
+windows = { version = "0.62", features = ["Win32_Foundation"] }
+
+[lints.rust]
+unsafe_code = "deny"
