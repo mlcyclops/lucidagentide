@@ -954,6 +954,12 @@ export interface CollabShareStatus {
   participantCount: number;
   participants: CollabParticipantView[];
   relay?: CollabRelay | null;
+  /** P-COLLAB.22: why hosting policy withholds `relay` (managed allowedRelays / allowServe / allowedBinds). */
+  relayRefused?: string;
+  /** P-COLLAB.22: why the relay check ended the last engine share (until the next start). */
+  shareEnded?: string;
+  /** P-COLLAB.22, page only: whether the hosted LUCID relay passes the hosting check, asked when `relayRefused` is set. */
+  hostedAllowed?: boolean;
   /** P-COLLAB.17: true when THIS share is running over a direct WebRTC connection (relay used only to signal). */
   direct?: boolean;
 }
@@ -1202,7 +1208,7 @@ export interface LucidBridge {
    *  plus the current model (favorites live in renderer localStorage; the backend cannot read them). */
   collabStart(opts?: { allowEdit?: boolean; favModels?: string[] }): Promise<{ ok: boolean; status?: CollabShareStatus; error?: string }>;
   collabStop(): Promise<CollabShareStatus | null>;
-  collabSetRelay(patch: { url?: string; publicOptIn?: boolean }): Promise<{ relay: CollabRelay | null } | null>;
+  collabSetRelay(patch: { url?: string; publicOptIn?: boolean }): Promise<KgwReply<{ relay: CollabRelay | null }>>;
   // P-COLLAB.13: guest-write. The HOST polls collabGuestInbox and runs a pending guest prompt through its own
   // composer; the connected GUEST drives the host via collabGuestSendPrompt / collabGuestAbort.
   collabGuestInbox(): Promise<{ prompt: { text: string; from: string; images?: string[] } | null; abort: boolean; model: { value: string; from: string } | null; workspace: { path: string; from: string } | null } | null>;
@@ -1229,9 +1235,12 @@ export interface LucidBridge {
    *  CollabHost re-broadcasts it as a preview event). No-op when not relay-sharing; direct-P2P uses teeEvent. */
   collabBroadcastPreview(image: string, label?: string): Promise<{ sent: boolean } | null>;
   collabAuthorizeConnect(endpoint: string): Promise<{ ok: boolean; error?: string }>;
+  /** P-COLLAB.22: may this device host through `wsBase`? The engine's hosting relay check (allowedRelays, or
+   *  allowServe + allowedBinds for its own embedded relay). */
+  collabAuthorizeHost(wsBase: string): Promise<{ ok: boolean; error?: string; unreachable?: boolean }>;
   // P-COLLAB.18: report a direct-P2P share/join lifecycle event to the backend audit trail (fire-and-forget;
   // the backend maps the closed action set to a validated EventName + whitelists the metadata).
-  collabAudit(action: "share_started" | "share_stopped" | "guest_joined" | "guest_left", meta: { transport?: string; access?: string; roomId?: string; guest?: string }): void;
+  collabAudit(action: "share_started" | "share_stopped" | "guest_joined" | "guest_left", meta: { transport?: string; access?: string; roomId?: string; guest?: string; reason?: "relay_not_approved" | "relay_unreachable" }): void;
   /** `share` (P-PREVIEW-PWA.3, ADR-0240): roster COUNTS for a renderer-hosted direct-P2P share, so the
    *  backend can build the trusted agent-awareness preamble (a relay share is computed backend-side).
    *  P-ATTACH.1 (ADR-0598): `attachments` are staged file ids (attachmentStage); the engine appends their
@@ -2710,7 +2719,7 @@ export const bridge: LucidBridge = {
       return j?.ok ? { ok: true } : { ok: false, error: String(j?.error ?? `backend error ${r.status}`) };
     } catch (e) { return { ok: false, error: String((e as Error)?.message ?? "backend unreachable") }; }
   },
-  collabSetRelay: (patch) => post("/api/collab/relay", patch),
+  collabSetRelay: (patch) => postReply("/api/collab/relay", patch),
   collabRelayServeStatus: () => getData("/api/collab/relay/status"),
   collabRelayServe: async (patch) => {
     try {
@@ -2731,6 +2740,15 @@ export const bridge: LucidBridge = {
       const j = await r.json();
       return j?.ok ? { ok: true } : { ok: false, error: String(j?.error ?? `backend error ${r.status}`) };
     } catch (e) { return { ok: false, error: String((e as Error)?.message ?? "backend unreachable") }; }
+  },
+  collabAuthorizeHost: async (wsBase) => {
+    try {
+      const r = await fetch("/api/collab/authorize-host", { method: "POST", headers: authHeaders({ "content-type": "application/json" }), body: JSON.stringify({ wsBase }), signal: AbortSignal.timeout(5_000) });
+      // Only an answer from the engine is a refusal; a failed request is `unreachable` (the caller asks again).
+      if (!r.ok) return { ok: false, unreachable: true, error: `backend error ${r.status}` };
+      const j = await r.json();
+      return j?.ok ? { ok: true } : { ok: false, error: String(j?.error ?? "this relay is not approved") };
+    } catch (e) { return { ok: false, unreachable: true, error: String((e as Error)?.message ?? "backend unreachable") }; }
   },
   collabAudit: (action, meta) => {
     // fire-and-forget; a failed audit write must never affect the share

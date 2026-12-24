@@ -164,7 +164,7 @@ initUpdateCard((text) => showToast({ title: "Updates", desc: text, tone: "info",
 import { docsUrl, docsLinkHtml } from "./docs_links.ts"; // P-DOCS.2 (ADR-0681): docs.lucid-agents.com, single source
 // P-COLLAB.17 (ADR-0202): renderer-side direct-P2P share/join (RTCPeerConnection is renderer-only) - the "prefer
 // direct connection" toggle runs the share peer-to-peer over WebRTC, with the relay used only to signal + fall back.
-import { startP2PHost, stopP2PHost, p2pHostActive, p2pHostStatus, setP2PHostOptions, teeEvent as p2pTeeEvent, teeUserTurn as p2pTeeUserTurn, startP2PGuest, stopP2PGuest, p2pGuestActive, p2pGuestSendPrompt, p2pLinkEndpoint } from "./collab_p2p.ts";
+import { hostedAnswerToKeep, startP2PHost, stopP2PHost, p2pHostActive, p2pHostStatus, setP2PHostOptions, teeEvent as p2pTeeEvent, teeUserTurn as p2pTeeUserTurn, startP2PGuest, stopP2PGuest, p2pGuestActive, p2pGuestSendPrompt, p2pLinkEndpoint } from "./collab_p2p.ts";
 import type { CollabOptions } from "../collab/frames.ts"; // P-COLLAB.14 (ADR-0228): edit-guest model+folder pickers
 import { loadDockState, saveDockState, clampToViewport, snapDecision, participantSummary, isCollapsed, orderBindAddresses, redactShareSnapshot, classifyInviteLink, defaultShape, JOIN_DOCK_KEY, type DockShape, type DockState, type DockStorage, type ShareSnapshot } from "./share_dock.ts"; // P-SHARE.1/2/3 + P-COLLAB.20 (ADR-0242) + P-VOICE.4 (ADR-0248): the floating Share / Join / Voice docks
 import { dockHoldsFocus, showDock } from "./share_dock_dom.ts"; // #806: dock stacking (DOM half)
@@ -18070,9 +18070,11 @@ function shareBodyHtml(st: CollabShareStatus | null, p2p?: CollabP2PConfig | nul
   }
   if (!st.relay) {
     return dockSec("sec-relay-setup", "Relay setup", true, `
-      <div class="share-setup-note">${icon("shield", 13)}<span>No relay is configured yet. Pick one: the <b>LUCID relay</b> (sign in with Google once; a phone can open the invite in the LUCID web app and, if you allow it, drive), or your own <b>self-hosted</b> relay for a sovereign, air-gapped posture.</span></div>
-      <div class="share-hosted"><button type="button" class="share-hosted-cta" data-share-relay-hosted data-tip="Use the LUCID relay|Run by TechLead 187 LLC on Google Cloud. Sign in with Google once; the session stays end-to-end encrypted.">${RELAY_GLYPH}<span>Use the LUCID relay</span></button><span class="share-hosted-sub">TechLead 187 LLC \u00b7 Google Cloud</span></div>
-      <label class="share-lbl">Or a self-hosted relay URL</label>
+      ${st.relayRefused ? `<div class="share-setup-note">${icon("shield", 13)}<span>${esc(st.relayRefused)}</span></div>` : ""}
+      <div class="share-setup-note">${icon("shield", 13)}<span>${st.relayRefused && !st.hostedAllowed ? "Enter a relay your organization approves." : `${st.relayRefused ? "Pick an approved relay:" : "No relay is configured yet. Pick one:"} the <b>LUCID relay</b> (sign in with Google once; a phone can open the invite in the LUCID web app and, if you allow it, drive), or your own <b>self-hosted</b> relay for a sovereign, air-gapped posture.`}</span></div>
+      ${st.relayRefused && !st.hostedAllowed ? "" : `      <div class="share-hosted"><button type="button" class="share-hosted-cta" data-share-relay-hosted data-tip="Use the LUCID relay|Run by TechLead 187 LLC on Google Cloud. Sign in with Google once; the session stays end-to-end encrypted.">${RELAY_GLYPH}<span>Use the LUCID relay</span></button><span class="share-hosted-sub">TechLead 187 LLC \u00b7 Google Cloud</span></div>
+`}
+      <label class="share-lbl">${st.relayRefused && !st.hostedAllowed ? "Relay URL" : "Or a self-hosted relay URL"}</label>
       <div class="share-field"><input class="share-link-input" id="shareRelayUrl" type="text" placeholder="wss://relay.your-org.internal" spellcheck="false" /></div>
       <label class="share-check"><input type="checkbox" id="shareRelayPublic" /> <span>Use the public relay (<code>my.omp.sh</code>) instead - fine for a quick demo, not for sensitive work.</span></label>
       <div id="shareRelayErr" class="modal-err" hidden></div>`, collapsed)
@@ -18442,7 +18444,8 @@ function openSharePanel(): void {
     const serveHtml = show?.active ? "" : shareRelayServeHtml(serve);
     const serveSec = serveHtml ? dockSec("sec-serve", "Host the relay here", false, serveHtml, dockState.collapsed) : "";
     const ui = { allowEdit: allowEditPref, preferDirect: preferP2PPref ?? p2pCfg?.preferDirect ?? false };
-    return serveSec + shareBodyHtml(show, p2pCfg, authInfo, dockState.collapsed, ui) + reconnectSectionHtml(show, dockState.collapsed);
+    const ended = show && !show.active && show.shareEnded ? `<div class="share-setup-note">${icon("shield", 13)}<span>Sharing stopped: ${esc(show.shareEnded)}</span></div>` : "";
+    return ended + serveSec + shareBodyHtml(show, p2pCfg, authInfo, dockState.collapsed, ui) + reconnectSectionHtml(show, dockState.collapsed);
   };
   const cachedSnap = cachedShareSnapshot<ShareSnapshot<CollabRelay, CollabRelayServeStatus | null>>();
   if (cachedSnap) {
@@ -18536,6 +18539,7 @@ function openSharePanel(): void {
     const idle: CollabShareStatus = { active: false, participantCount: 0, participants: [], relay: lastRelay };
     body.innerHTML = composeBody(idle, lastServe, lastP2pCfg, { gated: !!lastRelay?.gated, signedIn: cu.signedIn === true, email: cu.email });
   };
+  let hostedAsked: { reason: string; ok: boolean } | null = null; // P-COLLAB.22: is the LUCID relay approved, per refusal reason
   const draw = async () => {
     const [st, serve, p2p] = await Promise.all([currentShareStatus(), bridge.collabRelayServeStatus(), bridge.collabP2PConfig()]);
     // When THIS device is hosting the relay, that IS the relay - so show the "ready" state (Start), never the
@@ -18544,6 +18548,11 @@ function openSharePanel(): void {
     let show = st;
     if (st && !st.active && !st.relay && serve?.running && serve.wsBase) {
       show = { ...st, relay: { wsBase: serve.wsBase, httpBase: serve.wsBase.replace(/^ws/, "http"), label: "this device (embedded relay)", source: "embedded" } };
+    }
+    // Asked once per refusal reason, not on every poll.
+    if (show?.relayRefused) {
+      if (hostedAsked?.reason !== show.relayRefused) hostedAsked = hostedAnswerToKeep(show.relayRefused, await bridge.collabAuthorizeHost(LUCID_HOSTED_RELAY));
+      show = { ...show, hostedAllowed: hostedAsked?.ok ?? false };
     }
     // The "be the relay" toggle sits above the share flow in the non-live states; when a share is live the
     // body is the roster + Stop, so the toggle is hidden (you can't change relay mid-share). P-COLLAB.17: the
@@ -18670,11 +18679,12 @@ function openSharePanel(): void {
         // Direct P2P: mint + host in the RENDERER (RTCPeerConnection is renderer-only). Resolve the authorized
         // relay endpoint (external, or the embedded one) - it is used only to signal + as the fallback.
         setShareProg("Finding a relay…", "Resolving a server to help your peers connect");
-        const [back, serve] = await Promise.all([bridge.collabStatus(), bridge.collabRelayServeStatus()]);
-        let relay = back?.relay ?? null;
-        if (!relay && serve?.running && serve.wsBase) relay = { wsBase: serve.wsBase, httpBase: serve.wsBase.replace(/^ws/, "http"), label: "this device (embedded relay)", source: "embedded" };
+        const back = await bridge.collabStatus();
+        if (back?.relayRefused) { startFail("Couldn't start sharing", back.relayRefused); return; }
+        const relay = back?.relay ?? null; // only the relay the engine checked; this device's own relay is folded in there
         if (!relay) { startFail("Couldn't start sharing", "No relay is configured to help peers connect. Set one, or host the relay on this device."); return; }
         setShareProg("Connecting…", `Opening a direct peer-to-peer channel via ${relay.label}`);
+        const relayWsBase = relay.wsBase;
         try {
           const p2pStatus = await startP2PHost({
             relayWsBase: relay.wsBase, relayHttpBase: relay.httpBase, relayLabel: relay.label, relaySource: relay.source,
@@ -18694,6 +18704,10 @@ function openSharePanel(): void {
             // device-native dictation is permitted. Read fresh per call (the titlebar toggle can flip mid
             // share), and it matches the relay host's wiring so upgrading to P2P never changes the answer.
             posture: () => ({ cui: state.sessionMode === "cui", lockdown: !!(state.managed?.asksageOnly || state.asksage?.only) }),
+            // P-COLLAB.22: the engine re-checks this share's relay on every reconnect; a refusal ends it.
+            authorizeRelay: () => bridge.collabAuthorizeHost(relayWsBase),
+            managed: () => !!state.managed?.managed,
+            onRelayRefused: (reason, kind) => { bridge.collabAudit("share_stopped", { transport: "direct-p2p", access: allowEdit ? "edit" : "view", roomId: p2pStatus.roomId, reason: kind }); showToast({ tone: "danger", title: "Sharing stopped", desc: reason, timeout: 5500 }); void draw(); },
           });
           bridge.collabAudit("share_started", { transport: "direct-p2p", access: allowEdit ? "edit" : "view", roomId: p2pStatus.roomId });
         } catch (e) { startFail("Couldn't start sharing", String((e as Error)?.message ?? e)); return; }
@@ -18743,7 +18757,7 @@ function openSharePanel(): void {
     // marks this URL gated and points phone invites at the LUCID web app (dev.ts effectiveRelay).
     if (t.closest("[data-share-relay-hosted]")) {
       const r = await bridge.collabSetRelay({ url: LUCID_HOSTED_RELAY, publicOptIn: false });
-      if (r?.relay?.wsBase !== LUCID_HOSTED_RELAY) {
+      if (!r.ok || r.data.relay?.wsBase !== LUCID_HOSTED_RELAY) {
         const err = $("#shareRelayErr", ov) as HTMLElement | null;
         if (err) { err.textContent = "The LUCID relay was not saved (your organization may allow only its own relays)."; err.hidden = false; }
         return;
@@ -18757,7 +18771,8 @@ function openSharePanel(): void {
       const err = $("#shareRelayErr", ov) as HTMLElement | null;
       if (!url && !pub) { if (err) { err.textContent = "Enter a self-hosted wss:// URL, or tick the public relay."; err.hidden = false; } return; }
       if (url && !/^wss?:\/\//i.test(url)) { if (err) { err.textContent = "The relay URL must start with wss:// (or ws:// for a local test)."; err.hidden = false; } return; }
-      await bridge.collabSetRelay({ url, publicOptIn: pub });
+      const saved = await bridge.collabSetRelay({ url, publicOptIn: pub });
+      if (!saved.ok) { if (err) { err.textContent = saved.error; err.hidden = false; } return; }
       await draw();
       return;
     }

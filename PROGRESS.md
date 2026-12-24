@@ -7200,3 +7200,6 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-23):** P-GOAL.15 (ADR-0845): loop memory, reports and the run log are plain files in the real workspace loops folder; links, hard links, FIFOs and oversize files are refused, moves never replace, the run log reads its last 8 MiB.
 - **stubbed:** none; Windows was not run here.
 - **next:** a Windows CI run of the goal_memory tests.
+- **shipped (2026-12-23):** P-COLLAB.22 (ADR-0847): hosting a share, engine relay or direct peer-to-peer, checks the managed relay list like the join path; reconnects are checked again; the loopback embedded relay follows allowServe and allowedBinds.
+- **stubbed:** none.
+- **next:** run the Share dock demo (desktop/scripts/demo_p_collab_22.mjs) on Windows.

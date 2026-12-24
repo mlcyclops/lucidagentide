@@ -520,7 +520,7 @@ import { PULSE_SAMPLE_MS } from "./call_pulse.ts"; // P-LIVENESS.1
 import { emitSecurityEvent } from "./audit_export.ts"; // P-PREVIEW.7: audit the user-initiated external launch
 import { spawn as spawnChild } from "node:child_process";
 import { installRegistrySkill, type RegistrySkillArtifact } from "./skills_registry.ts"
-import { CollabManager } from "./collab/manager.ts"; // P-COLLAB.3 (ADR-0192): the live-share host lifecycle
+import { CollabManager, hostingAuthz, hostingRelayAuthzNow, isHostedRelay, tokenTransportOk, isRelayWsUrl, RelayRefusedError, type RelayTarget } from "./collab/manager.ts"; // P-COLLAB.3 (ADR-0192): the live-share host lifecycle
 import { CollabSocket } from "./collab/relay_client.ts";
 import { RelayTokenCache } from "./collab/relay_token_cache.ts"; // P-REMOTE.2c: renderer-pushed relay auth token
 import { CollabGuest } from "./collab/guest.ts"; // P-COLLAB.10 (ADR-0196): watch a shared session read-only
@@ -531,7 +531,7 @@ import { laneEventToChatEvent } from "./collab/lane_event_adapter.ts"; // P-PWA-
 import { MAX_FAVS, offeredModels } from "./renderer/model_favorites.ts"; // P-REMOTE.11b (ADR-0238): favorites-filtered guest picker (pure, DOM-free)
 import { accessCounts, buildShareAwareness, type ShareCounts } from "./collab/share_awareness.ts"; // P-PREVIEW-PWA.3 (ADR-0240): agent share-awareness preamble
 import { recordCollabShareStarted, recordCollabShareStopped, recordCollabGuestJoined, recordCollabGuestLeft, recordCollabAudit } from "./collab/collab_audit.ts"; // P-COLLAB.18 (ADR-0204)
-import { authorizeRelayConnect } from "./managed_config.ts";
+import { authorizeRelayConnect, managedPolicyNow } from "./managed_config.ts";
 import { collabRelayConfig, setCollabRelay, collabP2PConfig, setCollabP2P } from "./settings_store.ts";
 import { asksageOnly, sessionMode, setSessionMode } from "./settings_store.ts"; // ADR-0219: per-session CUI/Search mode; ADR-0217: the AskSage lockdown flag
 import { embeddingsConfig, setEmbeddingsConfig } from "./settings_store.ts"; // ADR-0221: BYO-embeddings config
@@ -710,6 +710,11 @@ if (loadSettings().headroomEnabled) startHeadroom(); // resume the opt-in compre
 let collabRelay: RelayHandle | null = null;
 const DEFAULT_RELAY_PORT = Number(process.env.LUCID_RELAY_PORT) > 0 ? Number(process.env.LUCID_RELAY_PORT) : 8790;
 
+/** The address of the relay this device serves now (an IPv6 host in brackets), or null. */
+function servingRelayBase(): string | null {
+  return collabRelay ? `ws://${collabRelay.hostname.includes(":") ? `[${collabRelay.hostname}]` : collabRelay.hostname}:${collabRelay.port}` : null;
+}
+
 function relayServeStatus() {
   const mc = managedConfig().config;
   return {
@@ -717,7 +722,7 @@ function relayServeStatus() {
     hostname: collabRelay?.hostname,
     port: collabRelay?.port,
     // The address a guest points at (only reachable per the bind: loopback = same machine / a tunnel).
-    wsBase: collabRelay ? `ws://${collabRelay.hostname}:${collabRelay.port}` : undefined,
+    wsBase: servingRelayBase() ?? undefined,
     rooms: collabRelay?.roomCount() ?? 0,
     // P-COLLAB.14: this machine's bindable addresses (loopback / LAN / VPN) for the toggle to offer, so a peer
     // on your network can reach the relay directly. Each is still bind-authorized fail-closed on serve.
@@ -794,7 +799,7 @@ function effectiveRelay(): { wsBase: string; httpBase: string; label: string; so
   const envPwaBase = process.env.LUCID_REMOTE_PWA_BASE?.trim() || undefined;
   const gatedEnv = process.env.LUCID_RELAY_GATED?.trim();
   if (collabRelay) {
-    const origin = `${collabRelay.hostname}:${collabRelay.port}`;
+    const origin = servingRelayBase()!.slice("ws://".length);
     return { wsBase: `ws://${origin}`, httpBase: `http://${origin}`, label: "this device (embedded relay)", source: "embedded", pwaBase: envPwaBase, gated: false };
   }
   const r = collabRelayConfig();
@@ -805,9 +810,10 @@ function effectiveRelay(): { wsBase: string; httpBase: string; label: string; so
   // (b) mints PHONE-openable PWA invite links that CARRY the write token for EDIT shares (the relay-host
   // fallback link is view-only, which is why an edit share showed the phone as view). All WITHOUT a
   // per-machine LUCID_RELAY_GATED / LUCID_REMOTE_PWA_BASE env var (that dance was lost on every restart).
-  const hosted = /^wss?:\/\/relay\.aiworkshopapps\.com(?:[:/]|$)/i.test(r.wsBase);
+  const hosted = isHostedRelay(r.wsBase);
   const pwaBase = envPwaBase ?? (hosted ? "https://lucid-agent.web.app/remote" : undefined);
-  const gated = gatedEnv ? (gatedEnv === "1" || gatedEnv.toLowerCase() === "true") : (!!pwaBase || hosted);
+  // P-COLLAB.22: the token goes over wss, or over plain ws only to this machine, whatever turned it on.
+  const gated = (gatedEnv ? (gatedEnv === "1" || gatedEnv.toLowerCase() === "true") : (!!pwaBase || hosted)) && tokenTransportOk(r.wsBase);
   // P-SHARE.RELAY1 (ADR-0700): the hosted relay is TechLead 187 LLC's (Google Cloud), never "self-hosted", however
   // its URL was saved (the LUCID relay button or typed into the self-hosted field).
   return { wsBase: r.wsBase, httpBase: r.httpBase, label: r.label, source: hosted ? "lucid" : r.source, pwaBase, gated };
@@ -888,8 +894,22 @@ function buildCollabOptions(): CollabOptions {
 // for non-gated relays; a gated relay refuses, never a silent unauthenticated session).
 const relayTokenCache = new RelayTokenCache();
 
+/** P-COLLAB.22: why the relay check last ended the engine share; shown by status until the next start. */
+let collabShareEnded: string | null = null;
+
+/** P-COLLAB.22: the /api/collab/status relay fields - `relay` only when approved, else `relayRefused`. */
+function relayForHosting(authz: { ok: boolean; reason?: string; relay?: RelayTarget }): { relay: RelayTarget | null; relayRefused?: string } {
+  return { relay: authz.relay ?? null, ...(authz.reason ? { relayRefused: authz.reason } : {}) };
+}
+
 const collabManager = new CollabManager({
   resolveRelay: () => effectiveRelay(),
+  authorizeRelay: (relay) => hostingRelayAuthzNow(relay, servingRelayBase()), // P-COLLAB.22 (ADR-0847): the policy as it is at each check
+  onRelayEnded: (reason, share) => {
+    collabShareEnded = reason;
+    pendingGuestPrompt = null; guestAbortRequested = false; pendingGuestModel = null; pendingGuestWorkspace = null; // as /api/collab/stop
+    recordCollabShareStopped({ transport: "relay", access: share.allowEdit ? "edit" : "view", roomId: share.roomId, relaySource: share.relaySource, reason: "relay_not_approved" });
+  },
   sessionInfo: () => {
     const s = loadSettings();
     return {
@@ -903,9 +923,9 @@ const collabManager = new CollabManager({
   // an anonymous relay (embedded / self-hosted / public - the default), authToken stays UNSET so the socket
   // connects anonymously exactly as before (a token frame to an un-gated relay would hang on a missing
   // auth-ok). Gated + empty cache -> null -> the relay refuses, never a silent unauthenticated session.
-  makeTransport: ({ wsUrl, key }) => new CollabSocket({
-    wsUrl, role: "host", key,
-    ...(effectiveRelay()?.gated ? { authToken: () => relayTokenCache.get() } : {}),
+  makeTransport: ({ wsUrl, key, relay, authorizeDial }) => new CollabSocket({
+    wsUrl, role: "host", key, authorizeDial,
+    ...(relay.gated ? { authToken: () => relayTokenCache.get() } : {}),
   }),
   now: () => Date.now(),
   onGuestPrompt: (text, guest, images, audio, sttSource) => {
@@ -8178,7 +8198,9 @@ return Bun.serve({
       // P-COLLAB.3 (ADR-0192): live session sharing. `status` is the Share panel's poll; `start` mints a
       // room + view/full links + stands up the host (fail-closed if no relay is authorized); `stop` ends it.
       // `relay` GET/POST reads + configures the authorized relay (self-hosted default, public opt-in).
-      if (p === "/api/collab/status") return json({ ok: true, data: { ...collabManager.status(), relay: effectiveRelay() } });
+      // P-COLLAB.22 (ADR-0847): `relay` is what the renderer's direct peer-to-peer host signals through, so it is
+      // handed out only when hosting policy approves it; otherwise `relayRefused` carries the reason.
+      if (p === "/api/collab/status") return json({ ok: true, data: { ...collabManager.status(), ...relayForHosting(collabManager.authorizedRelay()), ...(collabShareEnded && !collabManager.active ? { shareEnded: collabShareEnded } : {}) } });
       // P-REMOTE.2c: the renderer pushes a fresh Firebase ID token for the GATED hosted relay. Token-gated like
       // every /api call; the token itself is never logged or echoed back (only whether one is now cached).
       if (p === "/api/collab/token" && req.method === "POST") {
@@ -8195,15 +8217,17 @@ return Bun.serve({
         collabFavModels = Array.isArray(b.favModels) ? b.favModels.filter((x): x is string => typeof x === "string" && x.length > 0).slice(0, MAX_FAVS) : [];
         pendingGuestPrompt = null; guestAbortRequested = false; pendingGuestModel = null; pendingGuestWorkspace = null; // fresh inbox per share
         try {
+          collabShareEnded = null;
           const status = await collabManager.start({ allowEdit: b.allowEdit === true });
           // P-COLLAB.18: audit the RELAY share start (metadata only).
           recordCollabShareStarted({ transport: "relay", access: status.allowEdit ? "edit" : "view", roomId: status.roomId, relaySource: status.relaySource });
           return json({ ok: true, data: status });
         }
-        catch (e) { return json({ ok: false, error: clientError(e, "could not start the share") }); }
+        catch (e) { return json({ ok: false, error: e instanceof RelayRefusedError ? e.message : clientError(e, "could not start the share") }); }
       }
       if (p === "/api/collab/stop" && req.method === "POST") {
         const prev = collabManager.status(); // capture the roomId/access before the share is torn down
+        collabShareEnded = null;
         pendingGuestPrompt = null; guestAbortRequested = false; pendingGuestModel = null; pendingGuestWorkspace = null;
         const data = collabManager.stop("host ended the session");
         if (prev.active) recordCollabShareStopped({ transport: "relay", access: prev.allowEdit ? "edit" : "view", roomId: prev.roomId, relaySource: prev.relaySource });
@@ -8257,6 +8281,8 @@ return Bun.serve({
       if (p === "/api/collab/relay" && req.method === "GET") return json({ ok: true, data: { relay: collabRelayConfig() } });
       if (p === "/api/collab/relay" && req.method === "POST") {
         const b = await readBody<{ url?: unknown; publicOptIn?: unknown }>(req);
+        if (typeof b.url === "string" && b.url.trim() && !isRelayWsUrl(b.url.trim())) return json({ ok: false, error: "a relay address starts with ws:// or wss://" });
+        collabShareEnded = null;
         setCollabRelay({
           ...(typeof b.url === "string" ? { url: b.url } : {}),
           ...(typeof b.publicOptIn === "boolean" ? { publicOptIn: b.publicOptIn } : {}),
@@ -8289,6 +8315,16 @@ return Bun.serve({
         const authz = authorizeRelayConnect(endpoint, managedConfig().config);
         return json({ ok: authz.ok, ...(authz.ok ? {} : { error: authz.reason }) });
       }
+      // P-COLLAB.22 (ADR-0847): the hosting relay check for the renderer's direct peer-to-peer share, asked
+      // again on each reconnect.
+      if (p === "/api/collab/authorize-host" && req.method === "POST") {
+        const b = await readBody<{ wsBase?: unknown }>(req);
+        const wsBase = String(b.wsBase ?? "").trim();
+        if (!wsBase) return json({ ok: false, error: "no relay endpoint" });
+        const now = managedPolicyNow();
+        const authz = hostingAuthz(wsBase, servingRelayBase(), now.config, now.damaged);
+        return json({ ok: authz.ok, ...(authz.ok ? {} : { error: authz.reason }) });
+      }
       // P-COLLAB.18 (ADR-0204): the RENDERER hosts a direct-P2P share itself (RTCPeerConnection is renderer-only)
       // and can't write the audit log, so it reports its share/join lifecycle here. Fail-closed: the action is a
       // CLOSED set (recordCollabAudit refuses anything else) and the metadata is whitelisted - the renderer can
@@ -8296,6 +8332,7 @@ return Bun.serve({
       if (p === "/api/collab/audit" && req.method === "POST") {
         const b = await readBody<{ action?: unknown; meta?: unknown }>(req);
         const ok = recordCollabAudit(b.action, b.meta);
+        if (ok && b.action === "share_started") collabShareEnded = null; // P-COLLAB.22: a direct share started
         return json({ ok });
       }
       // P-COLLAB.7 (ADR-0193): the "be the relay" toggle - host the embedded relay on this device.

@@ -1373,6 +1373,9 @@ demo-P-COLLAB.19: ## P-COLLAB.19 (ADR-0241): dual invite links - ONE room, TWO c
 .PHONY: demo-P-COLLAB.11
 demo-P-COLLAB.11: ## P-COLLAB.11 (ADR-0197): WebRTC signaling over the relay - the SDP offer/answer + trickled ICE route host<->guest as `signal` frames through the relay's peer routing (signal to peer 0 -> host; to the guest's peer id -> guest), a `signal` frame is recognized by the demux (session handlers ignore it), and close is terminal. This SignalingChannel is what WebRtcTransport consumes before the peers go DIRECT P2P (RTCPeerConnection is renderer-only, so the DataChannel itself is preview-verified)
 	$(BUN) run harness/scripts/demo_pcollab11.ts
+.PHONY: demo-P-COLLAB.22
+demo-P-COLLAB.22: ## P-COLLAB.22 (ADR-0847): hosting a share follows the managed relay policy - boots the real engine (temp HOME, own port, temp LUCID_MANAGED_CONFIG with allowedRelays) and calls /api/collab/*: an unlisted relay is refused with the join path's reason (start and the direct peer-to-peer status), a listed relay hosts, and this device's loopback relay hosts
+	$(BUN) run harness/scripts/demo_pcollab22.ts
 .PHONY: demo-P-COLLAB.9
 demo-P-COLLAB.9: ## P-COLLAB.9 (ADR-0195): the STANDALONE relay broker (tools/relay) - spawns `bun run tools/relay/serve.ts` as a separate process exactly like a jumpbox/systemd would, waits for /healthz, then connects a REAL host + REAL guest THROUGH the deployed process (hello->welcome->live event->bye), and confirms /healthz reflects the live room + peer counts (never content). Validates the deployable, not just the in-process library. Self-contained (no npm deps); deploy on an office server / Ubuntu 24 jumpbox / DGX Spark
 	$(BUN) run harness/scripts/demo_pcollab9.ts
