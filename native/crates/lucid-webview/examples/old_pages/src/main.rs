@@ -61,7 +61,8 @@ enum Command {
         #[serde(default)]
         query: String,
     },
-    /// Ask the window for an unsent draft, then drop it.
+    /// Ask the window for an unsent draft and to end its requests, then drop it. On macOS the requests of a dropped
+    /// view stay in WebKit's network process for seconds, and the next opening waits for a free connection.
     Close,
     /// Run a script of the driver in the page; a promise it returns is answered with an `answer` event.
     Eval {
@@ -271,7 +272,7 @@ impl App {
                 // The composer keeps an unsent text only while its window lives, so the app takes it over.
                 if let Some(page) = &mut self.page {
                     let ask = format!(
-                        "window.ipc.postMessage(JSON.stringify({{ ticket: '{}', draft: document.querySelector('#input')?.value ?? null }}))",
+                        "window.ipc.postMessage(JSON.stringify({{ ticket: '{}', draft: document.querySelector('#input')?.value ?? null }})); window.stop()",
                         page.ticket
                     );
                     let _ = page.web.evaluate_script(&ask);

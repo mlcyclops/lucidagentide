@@ -38,7 +38,7 @@ const OPEN_IN_APP: Record<Kind, string> = {
   guide: `(document.querySelector('[data-rail="preview"]').click(), document.getElementById("prevPath").value = window.__opGuide, document.getElementById("prevOpen").click())`,
   reports: `document.getElementById("railReports").click()`,
   trainer: `document.querySelector('[data-rail="trainer"]').click()`,
-  creator: `(document.getElementById("railStudio").click(), document.querySelector('[data-studio-tab="design"]').click())`,
+  creator: `(document.getElementById("railStudio").click(), (function tab() { const t = document.querySelector('[data-studio-tab="design"]'); if (t) t.click(); else setTimeout(tab, 10); })())`,
 };
 const CLOSE_IN_APP: Record<Kind, string> = {
   reports: `document.getElementById("railReports").click()`,
