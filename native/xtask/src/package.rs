@@ -549,10 +549,10 @@ impl Build {
             for m in list(sys.modules.values()):\n    \
                 f = getattr(m, '__file__', None)\n    \
                 if f and f.endswith('.py'): c.compile(f, doraise=True, invalidation_mode=c.PycInvalidationMode.UNCHECKED_HASH)";
-        let python = self
-            .needs
-            .iter()
-            .find(|(_, what)| what.starts_with("Python"));
+        let python = self.needs.iter().find(|(path, what)| {
+            what.starts_with("Python")
+                && (path.ends_with("/python3") || path.ends_with("/python.exe"))
+        });
         let (python, _) = python.ok_or("parts.json names no Python")?;
         run(Command::new(self.resources.join(python))
             .args(["-c", CODE])
