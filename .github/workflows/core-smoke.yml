@@ -1,0 +1,87 @@
+name: Core smoke
+
+# The real Rust app against the real engine and the real omp, from the first start to a finished day
+# (native/crates/lucid-app/tests/core_smoke). Only the model is a stand-in, and the run has no network.
+#
+# A report for now: a failed step does not fail the pull request. The results are in the job's summary
+# and, with pictures of the failed steps, in the artifact.
+#
+# The repo is public, so fork pull requests never take the self-hosted runner.
+
+on:
+  pull_request:
+    paths:
+      - "native/**"
+      - "!native/lucid-relay/**"
+      - "!native/**/*.md"
+      # The engine's start, and what it starts.
+      - "desktop/dev.ts"
+      - "desktop/acp_backend.ts"
+      - "desktop/engine_*.ts"
+      - "desktop/lane_runtime.ts"
+      - "desktop/omp_bin.ts"
+      - "harness/omp/**"
+      - "scanner-sidecar/**"
+      - "package.json"
+      - "bun.lock"
+      - ".github/workflows/core-smoke.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: core-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  linux:
+    name: Core smoke (Linux, report only)
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, Linux, X64]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: "1.100"
+      # cache-bin off: see rust-app.yml. A pull request reads staging's cache and writes none.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: native
+          cache-bin: false
+          save-if: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      # The runner's image has the screen and the bus.
+      - name: keyring, container and network tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends gnome-keyring libsecret-tools bubblewrap iproute2
+      - name: the engine's packages
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+        run: bun install --frozen-lockfile && (cd desktop && bun install --frozen-lockfile)
+      - name: build
+        working-directory: native
+        run: cargo build --release --locked -p lucid-app --test core_smoke
+      - name: every step
+        continue-on-error: true
+        working-directory: native
+        env:
+          LUCID_SMOKE_OUT: ${{ runner.temp }}/core-smoke
+        run: cargo test --release --locked -p lucid-app --test core_smoke -- run
+      - name: summary
+        if: always()
+        run: cat "$RUNNER_TEMP/core-smoke/report.md" >> "$GITHUB_STEP_SUMMARY" || echo "No report: see the step above." >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: core-smoke
+          path: ${{ runner.temp }}/core-smoke
+          if-no-files-found: ignore
+          retention-days: 7

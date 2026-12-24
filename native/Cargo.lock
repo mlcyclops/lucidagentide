@@ -2400,7 +2400,10 @@ dependencies = [
  "lucid-ui",
  "lucid-ui-kit",
  "lucid-updater",
+ "png",
  "serde_json",
+ "x11rb",
+ "zbus",
 ]
 
 [[package]]

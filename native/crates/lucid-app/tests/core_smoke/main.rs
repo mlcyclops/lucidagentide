@@ -1,0 +1,170 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! The core smoke test: the real app, the real engine and the real omp, from the first start to a
+//! finished day, driven as a user does ([`steps::STEPS`]). Only the model is a stand-in.
+//!
+//! ```text
+//! cargo test --release -p lucid-app --test core_smoke -- run            every step
+//! cargo test --release -p lucid-app --test core_smoke -- run 1 2 3 4    some steps
+//! LUCID_SMOKE_APP=<path of lucid-app> cargo test ... -- run             a packaged app
+//! LUCID_SMOKE_OUT=<folder>                                              where the results go
+//! ```
+//!
+//! Without `run` it does nothing, so `cargo test --workspace` stays quick. Needs `bun install` in the
+//! checkout and in `desktop/`, and `Xvfb`, `dbus-daemon`, `gnome-keyring-daemon`, `secret-tool`,
+//! `unshare`, `setpriv` and `ip`. The app gets a home folder, a screen, a bus, a keyring and a network
+//! (loopback only) of its own.
+//!
+//! On GitHub the steps of [`INTERNAL`] run, but are in no report there.
+//!
+//! Results: `report.md`, `report.json`, and for a failed step a picture and the accessibility tree.
+//! Fails when a step of [`MUST_PASS`] fails. Linux only so far.
+
+#[cfg(target_os = "linux")]
+mod alone;
+#[cfg(target_os = "linux")]
+mod desk;
+#[cfg(target_os = "linux")]
+mod model;
+#[cfg(target_os = "linux")]
+mod procs;
+#[cfg(target_os = "linux")]
+mod report;
+#[cfg(target_os = "linux")]
+mod steps;
+#[cfg(target_os = "linux")]
+mod world;
+
+use std::process::ExitCode;
+
+/// The steps that must pass, by number. It grows as they do.
+#[cfg(target_os = "linux")]
+const MUST_PASS: &[usize] = &[1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 13, 14, 15, 16];
+
+/// The steps whose results are for the team only: on GitHub they run, and no report has them.
+#[cfg(target_os = "linux")]
+const INTERNAL: &[usize] = &[0, 8, 9, 16];
+
+#[expect(
+    clippy::print_stdout,
+    clippy::print_stderr,
+    reason = "a test program talks to its caller"
+)]
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_none_or(|a| a != "run") {
+        println!("core smoke: not asked for; `-- run` runs it");
+        return ExitCode::SUCCESS;
+    }
+    let only: Vec<usize> = args.iter().filter_map(|a| a.parse().ok()).collect();
+    match run(&only) {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::FAILURE,
+        Err(e) => {
+            eprintln!("core smoke could not run: {e}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn run(_only: &[usize]) -> Result<bool, String> {
+    Err("there is no driver for this system yet, only for Linux".to_owned())
+}
+
+/// Runs the steps (`only` these, or all). True when every step that must pass did.
+#[cfg(target_os = "linux")]
+#[expect(clippy::print_stdout, reason = "the result of each step as it ends")]
+fn run(only: &[usize]) -> Result<bool, String> {
+    use std::path::{Path, PathBuf};
+    use std::time::Instant;
+
+    use desk::text;
+
+    alone::enter()?;
+    let tmp = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let out =
+        std::env::var_os("LUCID_SMOKE_OUT").map_or_else(|| tmp.join("core-smoke"), PathBuf::from);
+    let out = std::path::absolute(out).map_err(text("the results' folder"))?;
+    // Not under /tmp, as no real home folder is.
+    let dir = tmp.join(format!("core-smoke-run-{}", std::process::id()));
+    // A socket's path must be short.
+    let bus = std::env::temp_dir().join(format!("core-smoke-{}", std::process::id()));
+    for d in [&out, &bus, &dir.join("home")] {
+        std::fs::create_dir_all(d).map_err(text("the run's folders"))?;
+    }
+    for e in std::fs::read_dir(&out).into_iter().flatten().flatten() {
+        let old = e.path();
+        if old.extension().is_some_and(|x| x == "png" || x == "txt") {
+            let _ = std::fs::remove_file(old);
+        }
+    }
+    let program = std::env::var_os("LUCID_SMOKE_APP")
+        .map_or_else(
+            || PathBuf::from(env!("CARGO_BIN_EXE_lucid-app")),
+            PathBuf::from,
+        )
+        .canonicalize()
+        .map_err(text("the app"))?;
+
+    let desk = desk::Desk::start(&bus, &dir.join("home"))?;
+    let model = model::Model::start().map_err(text("the test provider"))?;
+    let mut w = world::World::new(desk, model, program.clone(), dir.clone())?;
+    let public = std::env::var_os("GITHUB_ACTIONS").is_some();
+    let mut n = report::Numbers::default();
+    let mut results = Vec::new();
+    for (number, s) in steps::STEPS.iter().enumerate() {
+        if !only.is_empty() && !only.contains(&number) {
+            continue;
+        }
+        let at = Instant::now();
+        let r = (s.run)(&mut w, &mut n);
+        let took = at.elapsed();
+        let published = !(public && INTERNAL.contains(&number));
+        if published {
+            let word = r.as_ref().err().map_or("ok", String::as_str);
+            println!(
+                "{number:2} {:45} {:5.1} s  {word}",
+                s.name,
+                took.as_secs_f32()
+            );
+        }
+        if r.is_err() {
+            if published {
+                let _ = w.desk.picture(&out.join(format!("{number:02}.png")));
+                let _ = std::fs::write(out.join(format!("{number:02}.txt")), w.tree());
+            }
+            // The next step begins with a fresh start.
+            w.end();
+        }
+        results.push(report::Outcome {
+            number,
+            name: s.name,
+            why: r.err(),
+            took,
+        });
+    }
+    if let Some(first) = results.first_mut().filter(|o| o.number == 0) {
+        match w.own_programs(&n.programs, &n.omp) {
+            Some(r) => first.why = first.why.take().or(r.err()),
+            // A checkout has none.
+            None => drop(results.remove(0)),
+        }
+    }
+    if public {
+        results.retain(|r| !INTERNAL.contains(&r.number));
+        n.programs.clear();
+    }
+    w.end();
+    let t = report::write(&out, &program, &results, &w.starts, &n, &w.routes())
+        .map_err(text("the report"))?;
+    let _ = std::fs::copy(w.routes(), out.join("routes.log"));
+    println!("\n{t}\nIn {}", out.display());
+    drop(w);
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&bus);
+    Ok(results
+        .iter()
+        .all(|r| r.why.is_none() || !MUST_PASS.contains(&r.number)))
+}
