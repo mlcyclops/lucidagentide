@@ -3,7 +3,7 @@
 
 //! Port of `desktop/session_steps.ts`: GUI-owned per-session agent activity sidecar
 //! (`<dir>/<sid>.jsonl`, append-only). Turn ordinals and buffered thinking are process-global.
-//! Lengths and caps count UTF-16 code units, as the TS.
+//! Lengths and caps count UTF-16 code units.
 use crate::util::{home_dir, js_num, js_number, js_string, js_trim, len_utf16, slice_utf16};
 use serde_json::Value;
 use std::collections::HashMap;

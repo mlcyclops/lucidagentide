@@ -461,7 +461,7 @@ impl DriftClient {
                 .map_or_else(String::new, |c| format!(" ({})", js_num_string(c)));
             return fail(format!("Drift rejected {method}{code}: {message}"));
         }
-        // Stricter than the original: a 2xx without a result is not an answer.
+        // A 2xx without a result is not an answer.
         match body.get("result") {
             Some(result) => Ok((result.clone(), status)),
             None => fail("Drift answered with something that is not a JSON-RPC reply.".to_string()),
@@ -531,7 +531,7 @@ impl DriftClient {
             }
         }
         let mut text = texts.join("\n");
-        // Stricter than the original: the flags are read from the whole text, the result keeps its start.
+        // The flags are read from the whole text, the result keeps its start.
         // Text that is not JSON carries no payload. JSON that cannot be held may say the call failed.
         let (payload, unreadable) = match read_json(text.as_bytes()) {
             Ok(payload) => (payload, false),

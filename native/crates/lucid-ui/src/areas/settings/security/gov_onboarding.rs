@@ -163,8 +163,7 @@ pub enum GovSetupOutcome {
     Later(GovSetupPlan),
 }
 
-/// The "Set up CUI (gov) mode" dialog (`promptGovSetup`). The host persists the endpoint when it
-/// opens it, as the original does.
+/// The "Set up CUI (gov) mode" dialog (`promptGovSetup`). The host persists the endpoint when it opens it.
 pub struct GovSetupDialog {
     key: String,
     base: String,

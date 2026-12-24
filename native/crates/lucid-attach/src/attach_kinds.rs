@@ -214,7 +214,7 @@ pub struct AttachLimits {
     pub folder_files: u32,
 }
 
-/// Default limits, equal to the TypeScript `ATTACH_LIMITS`.
+/// Default limits (`ATTACH_LIMITS`).
 pub const ATTACH_LIMITS: AttachLimits = AttachLimits {
     files: 10,
     bytes: 25 * 1024 * 1024,

@@ -638,7 +638,7 @@ pub(crate) fn open_existing(path: &Path, access: Access) -> io::Result<File> {
     options.open(path)
 }
 
-/// Creates a new file the owner alone can read; fails if it exists (TS `"wx"`, 0600).
+/// Creates a new file the owner alone can read; fails if it exists (`"wx"`, 0600).
 pub(crate) fn create_new_private(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
@@ -1233,7 +1233,7 @@ impl Shared {
             return;
         }
         state.done = true;
-        // Stricter than the original: the value is still handed over; the caller reads `left_behind`.
+        // The value is still handed over; the caller reads `left_behind`.
         state.left_behind = !self.remove_files();
         state.read = Some(read);
         self.settled.notify_all();

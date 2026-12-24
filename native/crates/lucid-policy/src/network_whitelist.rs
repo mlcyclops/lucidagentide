@@ -190,7 +190,6 @@ pub fn empty_store() -> WhitelistStore {
 // ---- host / ip primitives ---------------------------------------------------------------------
 
 /// Lowercase host of a URL or a bare host, port stripped; None if nothing host-like.
-/// Parsing corner cases are kept as in the original.
 ///
 /// # Panics
 ///
@@ -598,7 +597,7 @@ fn store_json(store: &WhitelistStore) -> Json {
 }
 
 /// Held across every write, and by [`update_whitelist`] from its load on, or two updates at once
-/// each drop the other's entries. Another process is not kept out, as in TS.
+/// each drop the other's entries.
 static ONE_WRITER: Mutex<()> = Mutex::new(());
 
 /// Load the store at `path`, change it and save it as one step within this process. `change` must

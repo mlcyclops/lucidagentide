@@ -367,7 +367,7 @@ fn the_view_serializes_like_the_engine_reply() {
     );
 }
 
-/// Not in the TS file: the resolver cache is the list of hosts the person visited.
+/// The resolver cache is the list of hosts the person visited.
 #[test]
 fn debug_prints_no_dns_names() {
     let mut log = WatchLog::default();

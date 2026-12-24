@@ -3,8 +3,8 @@
 
 // Differential cases for harness/brief/repo_activity.ts:
 //   bun native/crates/lucid-workspace/diff/cases_repo_activity.ts
-// Left out, because the port is stricter there (its own tests cover it): remote URLs with user info,
-// a query or a fragment in the annex, text holding "](", and URLs only the stricter parse rejects.
+// Left out (covered by their own tests): remote URLs with user info,
+// a query or a fragment in the annex, text holding "](", and URLs the parse rejects.
 
 import { desktop, emit, rec } from "./lib.ts";
 

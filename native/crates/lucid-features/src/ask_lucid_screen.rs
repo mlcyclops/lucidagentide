@@ -8,7 +8,7 @@
 //! WHAT IS NEVER IN A DIGEST: anything the user typed (the collector skips input, textarea and password
 //! values), and anything shaped like a key or token ([`redact_secrets`], applied to every string here).
 //!
-//! Lengths and cuts count UTF-16 units, as the TypeScript `length` and `slice` do. A cut never splits a
+//! Lengths and cuts count UTF-16 units. A cut never splits a
 //! char: a surrogate pair that would straddle it is dropped whole.
 
 use std::borrow::Cow;
@@ -156,9 +156,9 @@ impl Patterns {
 
 static PATTERNS: LazyLock<Option<Patterns>> = LazyLock::new(|| Patterns::compile().ok());
 
-/// The byte length of the secret value at the start of `rest`, or `None` when there is none. This is the
-/// TypeScript `(?!\[redacted\])("[^"\n]{4,}"|'[^'\n]{4,}'|[^\s,;]{6,})`, written by hand: the `regex`
-/// crate has no lookahead, and its counts are chars where the TypeScript ones are UTF-16 units.
+/// The byte length of the secret value at the start of `rest`, or `None` when there is none. This matches
+/// `(?!\[redacted\])("[^"\n]{4,}"|'[^'\n]{4,}'|[^\s,;]{6,})`, written by hand: the `regex`
+/// crate has no lookahead. Its counts are chars.
 fn secret_value_len(rest: &str) -> Option<usize> {
     if rest
         .get(..REDACTED.len())
@@ -255,7 +255,7 @@ fn line(v: &Value, max: usize) -> String {
 }
 
 /// Many lines, bounded and redacted: runs of spaces collapse, blank lines and repeated lines are
-/// dropped. Also returns the length the TypeScript result has, which is what the total budget spends:
+/// dropped. Also returns the length the total budget spends:
 /// it is one more than the text's own when the cut dropped half a surrogate pair.
 fn lines(v: &Value, max: usize) -> (String, usize) {
     let mut kept: Vec<String> = Vec::new();

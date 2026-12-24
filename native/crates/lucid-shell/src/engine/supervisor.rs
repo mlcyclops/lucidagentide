@@ -9,7 +9,7 @@
 //! Whose a process is, what a stop ends and what it only reports: `lucid_base::leftover_reaper`. While
 //! an engine runs, [`Supervisor::observe`] writes its helpers down, so that a stop can name those that
 //! it can no longer trace to the engine. They stay on that list, over restarts and through the run
-//! ledger, until a listing shows that they are gone. Stricter than the original: on Windows the job of
+//! ledger, until a listing shows that they are gone. On Windows the job of
 //! a running engine has a veto, a process it does not hold is reported and not ended.
 //!
 //! # Time
@@ -51,8 +51,8 @@ use super::port_guard::{HealthVerdict, health_body, health_verdict};
 const LOOPBACK: Ipv4Addr = Ipv4Addr::LOCALHOST;
 
 /// One `GET http://127.0.0.1:<port>/api/health` over a plain socket: `(res.ok, body text)`. `main.ts`
-/// sends no token header on this route (`dev.ts` exempts it). `timeout` bounds the whole request, as the
-/// TypeScript fetch abort does; the response is capped at `HEALTH_MAX` bytes.
+/// sends no token header on this route (`dev.ts` exempts it). `timeout` bounds the whole request; the
+/// response is capped at `HEALTH_MAX` bytes.
 ///
 /// # Errors
 /// Nothing listening, a timeout, or a response that is not HTTP.
@@ -892,7 +892,7 @@ impl<S: Spawner, N: EngineNet, P: ProcessOps> Supervisor<S, N, P> {
                 if was_running && !walked {
                     unseen = Some("the process list does not show the engine's start".to_owned());
                 }
-                // Stricter than the original: on Windows the engine's job has a veto. What it does
+                // On Windows the engine's job has a veto. What it does
                 // not hold is on the list of helpers by now, so it is reported and left running.
                 if self.platform == "win32"
                     && let Some(members) = self.members(&rows)
@@ -1642,7 +1642,7 @@ mod tests {
         assert!(!w(&world).alive);
     }
 
-    /// Stricter than the original: on Windows a process the engine's job does not hold is not ended,
+    /// On Windows a process the engine's job does not hold is not ended,
     /// whatever its parent pid says. Without a job, and elsewhere, the parent pids decide.
     #[test]
     fn on_windows_only_what_the_job_holds_is_ended() {

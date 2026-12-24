@@ -746,7 +746,7 @@ impl CollabHost {
         }
     }
 
-    /// Stricter than the original: a (re)opened transport starts with an empty roster, and every guest is asked
+    /// A (re)opened transport starts with an empty roster, and every guest is asked
     /// to say hello, with its token, again.
     fn start_over(&self) {
         let gone = {

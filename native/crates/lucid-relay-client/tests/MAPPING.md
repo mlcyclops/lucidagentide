@@ -8,10 +8,8 @@ Source: desktop/browser_keys.test.ts (14 tests) -> tests/ts_browser_keys.rs (14 
 Differential (diff/browser_keys.ts): supportedKeyNames 1, parseKeyCombo 85 (empty, whitespace, unicode, astral
 chars over the 60 UTF-16 unit limit, BOM, NBSP, literal plus forms, F-key edges, every alias).
 
-TS oddities:
-- Prototype keys: `MODIFIER_ALIASES["constructor"]` and `NAMED_KEYS["toString"]` resolve to inherited functions, so
-  "constructor+a" parses as `a` with no modifiers and "toString" yields a function as keyCode. Excluded from the
-  differential; the port should refuse both (not a bug worth keeping).
+Behavior notes:
+- `constructor+a` and `toString` are refused as unknown. Prototype keys are not in the differential.
 - `raw.length > 60` counts UTF-16 units, not chars (31 emoji are "too long"). Covered by the differential.
 - `trim()` strips U+FEFF; Rust `str::trim` does not. "\uFEFFa" must parse as `a` (differential case 77).
 
@@ -34,8 +32,7 @@ Differential (diff/device_stt_policy.ts): isStrict 4 (the whole domain), decideS
 supported x provable x status, plus 14 reasons for the unsupported branch: none, empty, blanks, known tokens,
 prose, padded prose, tab, unicode, wrong case).
 
-TS oddity: `UNSUPPORTED_COPY[cap.reason]` with reason "toString"/"constructor" returns an inherited function, so
-`reason` becomes a function, not a sentence. Excluded from the differential; the port should use the generic copy.
+The reasons `toString` and `constructor` get the generic copy; they are not in the differential.
 
 # drive_file mapping
 
@@ -79,9 +76,7 @@ lanes are `StuckLane`. `newlyStuck(...).now` is a `BTreeSet`, fed back as a `Has
 Differential (diff/fleet_status.ts): LANE_STATUS_ORDER 1, laneStatusWord 14, laneIsAttention 14, displayStatus 105,
 newlyStuck 11 (`now` sorted), laneRollup 19.
 
-TS oddity: record lookups on prototype keys (`LANE_STATUS_WORDS["constructor"]`, `"__proto__"`, `"toString"`) return
-inherited values, so a lane with status "constructor" prints "1 function Object() { [native code] }". Excluded
-from the differential; the port should print the raw status.
+A status such as `constructor`, `__proto__` or `toString` prints as it is; these are not in the differential.
 
 # headed_browser_reveal mapping
 
@@ -103,7 +98,7 @@ Source: `desktop/collab/link.test.ts` (13 tests) -> `tests/ts_link.rs` (13 tests
   base64url), formatShareLink 13, formatBrowserLink 10, formatRelayLink 10, formatPwaLink 10, mintRoomLinks 27,
   parseShareLink 35. Error messages are compared except where atob throws (DOMException, recorded as `{error:true}`).
 
-`parse_share_link` reads a link as the original does (atob semantics); the differential cases pin it.
+`parse_share_link` reads a link with `atob` semantics; the differential cases pin it.
 
 # net_addrs: TS test mapping
 
@@ -243,23 +238,20 @@ iat 1_600_000_000 and exp 4_000_000_000.
 
 ## Gaps and disagreements with API.md
 
-- `max_rooms_per_user` / `max_connects_per_minute` are `Option<u32>`; the TS accepts any positive safe integer
-  (for example `"99999999999"`). No differential case exceeds `u32::MAX`.
-- `Jwt.header` / `Jwt.payload` are `serde_json::Map`, but the TS `decodeJwt` also accepts a JSON array there
-  (`typeof [] === "object"`). Array cases are left out of the `decodeJwt` differential; the `verify` differential
-  keeps them (TS reasons `alg must be RS256, got undefined` and `token expired`), so the Rust `verify` must treat a
-  JSON array like an object without named keys rather than as a malformed token.
+- `max_rooms_per_user` / `max_connects_per_minute` are `Option<u32>`. No differential case exceeds `u32::MAX`.
+- `Jwt.header` / `Jwt.payload` are `serde_json::Map`. Array cases are left out of the `decodeJwt` differential; the `verify` differential
+  keeps them: `verify` treats a JSON array like an object without named keys (`alg must be RS256, got undefined`, `token expired`), not as a malformed token.
 - The differential pins JS runtime behavior the port must reproduce: Bun's `Buffer.from(s, "base64url")`,
   `String(alg)` in the refusal text
   (`[object Object]`, `RS256` for `["RS256"]`, `1.5`), `for (k of "abc")` iterating a string `keys` value to an
   empty key set, and the WebCrypto JWK import checks listed above.
 
-## TS oddities (candidates for PORTING.md "kept bugs")
+## Behavior notes: relay_auth
 
 - A token without `iat` is refused as `token issued in the future` (missing iat defaults to +Infinity).
-- `alg: ["RS256"]` is refused with the confusing reason `alg must be RS256, got RS256`.
-- `{"keys":"abc"}` from the JWKS endpoint is silently an empty key set (`unknown signing key`), not an error.
-- `admissionDecision` does not normalize its `allowedEmails` argument; only `createFirebaseVerifier` does.
+- `alg: ["RS256"]` is refused with the reason `alg must be RS256, got RS256`.
+- `{"keys":"abc"}` from the JWKS endpoint is an empty key set (`unknown signing key`).
+- The admission decision compares `allowedEmails` as given; the verifier normalizes them.
 - `Cache-Control` `max-age` is matched case-sensitively (`Max-Age=` is ignored and the ttl fallback applies).
 - `authFromEnv` parses numbers with JS `Number()`: `"0x10"`, `"0b11"`, `"0o7"`, `" 7 "`, `"1e2"`, `".5"`, `"5."` are
   accepted; `"1_000"` is not.
@@ -322,10 +314,9 @@ values are masked to `<ts>` and only `expireAt - lastSeenAt` (the retention) is 
   until `flush()`. With no flush between hooks the TS writes more (less coalescing) and drops fewer rooms at
   `maxPendingRooms`. So the `max_pending_rooms` drop path (`droppedWrites > 0`) has no differential case; the
   `max pending rooms 1 with flushes` case only checks that a cap of 1 with flushes writes everything.
-- `max_pending_rooms` is `Option<usize>`, so the TS error for a non-integer or negative value
-  (`maxPendingRooms must be a positive integer` for 1.5 or -1) is only checked for 0.
+- `max_pending_rooms` is `Option<usize>`, so `maxPendingRooms must be a positive integer` is only checked for 0.
 
-## TS oddities (candidates for PORTING.md "kept bugs")
+## Behavior notes: relay_presence
 
 - `relayPresenceFromEnv` uses `??` for the project: `RELAY_FIRESTORE_PROJECT=""` shadows `RELAY_FIREBASE_PROJECT`
   and fails with `Firestore relay presence requires a project id`.

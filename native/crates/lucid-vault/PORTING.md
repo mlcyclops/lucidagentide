@@ -41,7 +41,7 @@ commit in the last column, the one that brought the port in.
 - `DEVICE_LOGIN_ALIASES` is `device_login_alias(id)`. `DeviceCodeScanner::code()` returns `Option<String>`.
 - The `oauth_failure` module-level `Map` is the caller-owned `OauthFailures`; `Date.now()` is the injected `now_ms`.
 - `renew_record` is synchronous with an injected `FnMut(&FetchRequest) -> Result<FetchResponse, FetchError>`. The TS `AbortSignal.timeout(8000)` is the transport's job (`RENEW_TIMEOUT_MS`). `ok` is status 200..=299. Headers (`content-type: application/x-www-form-urlencoded`, POST) are the transport's contract.
-- `SecretIntakeResult` and `SecretCallResult` are enums (no serde): the TS `stored`/`ok` boolean discriminants are not modeled. `SecretStoredView` has no `stored` field, as in TS; `is_secret_stored_view` checks the wire `stored === true` on a `serde_json::Value`.
+- `SecretIntakeResult` and `SecretCallResult` are enums (no serde): the TS `stored`/`ok` boolean discriminants are not modeled. `SecretStoredView` has no `stored` field; `is_secret_stored_view` checks the wire `stored === true` on a `serde_json::Value`.
 - Secret-bearing structs (`TokenRecord`, `AuthView`) have hand-written `Debug` that omits tokens.
 
 ## Quirks kept (not fixed)
@@ -58,9 +58,9 @@ commit in the last column, the one that brought the port in.
 - `Number(expires_in)`: arrays (`[5]` gives 5 in JS), hex/octal/binary strings (`"0x10"` gives 16) are NaN here, so the default 3600 s applies.
 - `seed_instance_from_canonical`: an integer above 2^53 in the instance text keeps exact digits here; TS prints the rounded double (`12345678901234567000`).
 - `renew_record` takes `&TokenRecord` (TS took and returned records by value).
-- `device_url_allowed` percent-decodes the host like WHATWG (`auth%2eopenai.com` is allowed); IDNA mapping is still absent.
+- `device_url_allowed` percent-decodes the host like WHATWG (`auth%2eopenai.com` is allowed).
 - `vault_hint` counts use a port of JS `Number::toString` (`1e+21`, `1e-7`).
-- `DeviceCodeScanner` `keep` and `extract_oauth_failure` `cap` count `char`s, not UTF-16 units. `market_token` string limits (`MAX_TOKEN`, 320) do count UTF-16 units, as TS does.
+- `DeviceCodeScanner` `keep` and `extract_oauth_failure` `cap` count `char`s, not UTF-16 units. `market_token` string limits (`MAX_TOKEN`, 320) do count UTF-16 units.
 - `market_token` times are `i64`; JS floats are truncated (fractional ms lost). `Number(expires_in)` handles JSON numbers, numeric strings and `Infinity`; hex/octal strings give NaN.
 - `device_url_allowed`: no IDNA, so IDNA spellings that WHATWG folds to `auth.openai.com` are rejected here (fail closed).
 - `serde_json` has a recursion limit of 128 nesting levels; `JSON.parse` has none. Integers above 2^53 keep exact digits where JS rounds.
@@ -116,9 +116,9 @@ Accepted divergences (owner decision, round 2), no fixtures for them:
 - `SafeStorage` and `VaultIo` are traits, as in TS (main.ts wires Electron and `node:fs`); no real implementation here. `SafeStorage` errors carry no detail. `VaultIo` methods return `io::Result`; `exists` is gone: a missing file is `NotFound` from `read_file` or `remove`, so nothing is checked by name before it is opened.
 - `derive_last4` counts UTF-16 units like `slice(-4)`, but drops a surrogate half the cut would leave (JS keeps a lone surrogate).
 - `CredMeta.kind` is `Option<AuthKind>`: a metadata file naming no known kind lists with `None` (TS passes the string through). Other fields of the wrong JSON type read as absent.
-- Stricter than the original: `rotate_credential` returns `Ok(None)` for metadata that parses but is not an object.
+- `rotate_credential` returns `Ok(None)` for metadata that parses but is not an object.
 - A lone surrogate escape in stored metadata reads as U+FFFD and is rewritten as that character.
-- A ref minted from a fractional `created_at` truncates it (TS mints a ref with a `.` and then throws `invalid-ref`). `created_at` is `Date.now()` in every caller.
+- A ref minted from a fractional `created_at` truncates it. `created_at` is `Date.now()` in every caller.
 - `CredMeta`'s `Debug` omits `last4`.
 
 ## secret_fallback
@@ -132,25 +132,25 @@ Accepted divergences (owner decision, round 2), no fixtures for them:
   - The workspace check compares path components.
   - Files are opened `O_NONBLOCK` (Linux, macOS, FreeBSD).
   - `Debug` of the session and of `UserOnlyFile` prints no path, since the path never reaches the agent.
-- Stricter than the original: when a file or folder cannot be removed as the session ends, the outcome is still delivered and `FallbackSession::left_behind` answers true, so the dialog can tell the user to delete the file. `dispose` and drop try again.
+- When a file or folder cannot be removed as the session ends, the outcome is still delivered and `FallbackSession::left_behind` answers true, so the dialog can tell the user to delete the file. `dispose` and drop try again.
 - `create_user_only_dir` and `create_user_only_file` ignore a failure to remove what they created before refusing: the files are still empty.
-- Kept as in the original: a session end zeroes the named file and deletes the rest of its folder; the orphan sweep zeroes every regular file.
+- A session end zeroes the named file and deletes the rest of its folder; the orphan sweep zeroes every regular file.
 - `HostEnv::current` reads text that is not UTF-8 lossily, as JS does, and never includes `LUCID_MEETING_HUB_TOKEN`.
 - Not tested: the sweep's refusal of another user's directory needs a second uid.
 - UTF-16 lone surrogates in a saved file read as U+FFFD (JS keeps them).
 - A base folder whose name is not UTF-8 is skipped (the synced-folder check is on text).
 - The home folder comes from `std::env::home_dir`, which reads `USERPROFILE` and never `HOME` on Windows.
-- Windows-only code (`whoami`, `icacls`, `OpenProcess`) is behind `cfg(windows)`. Stricter than the original: `whoami` and `icacls` get a 10 s and 256 KiB limit. A trustee removal order is sorted, not listing order.
+- Windows-only code (`whoami`, `icacls`, `OpenProcess`) is behind `cfg(windows)`. `whoami` and `icacls` get a 10 s and 256 KiB limit. A trustee removal order is sorted, not listing order.
 
 ## meetings_hub
 
 - The HTTP client is the `HubTransport` trait, like `renew_record`'s transport. **No real transport exists in this crate.** A real one must never follow a redirect (return the 3xx), never use a proxy, honor `timeout` and `max_body`, and log no header or body. The client treats a 3xx as unreachable except for the dormancy probe, where the 3xx itself proves the Hub is there.
 - Module state becomes `MeetingHub` (transport, `HostEnv` snapshot, held bearer). The URL, endpoint path and shared-host variables are read from that snapshot (in any letter case on Windows, as Node reads `process.env`); the endpoint file is read per call.
 - TS takes `LUCID_MEETING_HUB_TOKEN` out of `process.env` when the module loads. Here the process that receives the credential env (the future Rust engine) must call `unsafe take_env_token()` as the first statement of a synchronous `main`: before `HostEnv::current()`, logging setup, any thread and any child, and not inside `#[tokio::main]`, whose workers already run. Nothing calls it yet.
-- Stricter than the original: a reply body over 4 MiB (`MAX_HUB_BODY`) is unreachable. The endpoint file is read once, bounded to 64 KiB, regular files only.
-- Stricter than the original: `meeting_detail` also refuses the ids `.` and `..`.
+- A reply body over 4 MiB (`MAX_HUB_BODY`) is unreachable. The endpoint file is read once, bounded to 64 KiB, regular files only.
+- `meeting_detail` also refuses the ids `.` and `..`.
 - A lone surrogate escape in a reply or the endpoint file reads as U+FFFD; a `q` cut through a surrogate pair drops the pair.
-- Stricter than the original: a 200 open-items reply that does not parse gives `open_todos: None` (unknown). `serde_json` also rejects numbers out of range (`1e999`) that `JSON.parse` accepts: such a listing reads as an empty page, such an open-items reply as unknown.
+- A 200 open-items reply that does not parse gives `open_todos: None` (unknown). `serde_json` also rejects numbers out of range (`1e999`) that `JSON.parse` accepts: such a listing reads as an empty page, such an open-items reply as unknown.
 - A panic in any of the three view calls, or a thread the OS refuses, reads as no answer. `MeetingsQuery`'s `Debug` omits the search text.
 - `Debug` omits titles, notes, action items, event subjects, tokens, headers, bodies and keys.
 - Wire types: `lucid-api/src/voice.rs` has client-side `Deserialize` twins (`MeetingRow`, `UpcomingEvent`, `MeetingTodoView`, `MeetingDetailView`, `MeetingsView`). This crate may not depend on `lucid-api`, so the engine-side `Serialize` shapes are its own.
@@ -159,8 +159,8 @@ Accepted divergences (owner decision, round 2), no fixtures for them:
 
 - `CredSource` methods return `Result`; an error stands for a TS throw, and both it and `None` read as absent.
 - The plan is a `CredEnv` (a sorted map whose `Debug` prints names only) rather than a plain record.
-- When two stored refs map to the same host variable, the later one in `refs()` order wins, as in TS.
-- The plan holds the Meeting Hub bearer. Only the engine process may be started with the whole map; `take_meeting_hub` removes it for a plan the engine applies to itself or hands on (TS `vault_env.ts` deletes the key).
+- When two stored refs map to the same host variable, the later one in `refs()` order wins.
+- The plan holds the Meeting Hub bearer. Only the engine process may be started with the whole map; `take_meeting_hub` removes it for a plan the engine applies to itself or hands on.
 
 ## auth_vault
 
@@ -182,12 +182,12 @@ Differences from TS:
 - Error texts other than `vault not found` differ from TS, which passes SQLite's message through.
 - A disconnect that matches nothing answers the reason `no matching sign-in` (TS: `removed: 0` alone). A real case: omp fills in a missing `identity_key` later, so a row listed without identity no longer matches `None`. Re-read after a disconnect.
 - Every read is read-only; TS opens the reads of `clear_disabled_credential` and `enforce_one_active_oauth` read-write. A crashed writer's pending rollback journal (not WAL, which omp uses) then fails the read instead of being recovered.
-- Stricter than the original: `secure_delete` is on for deletes.
+- `secure_delete` is on for deletes.
 - Foreign keys are on in the bundled SQLite (`SQLITE_DEFAULT_FOREIGN_KEYS=1`) and off in Bun's. omp declares none today; a future one would make the two delete differently.
-- `rows` returns `id`, `credential_type`, `identity_key`, `disabled_cause` of one provider; the rest of each TS `WHERE` clause is a Rust predicate. Only `active_oauth` and `prints` name `updated_at`, so a vault without it still disconnects, lists and parks, as in TS.
+- `rows` returns `id`, `credential_type`, `identity_key`, `disabled_cause` of one provider; the rest of each TS `WHERE` clause is a Rust predicate. Only `active_oauth` and `prints` name `updated_at`, so a vault without it still disconnects, lists and parks.
 - `dataHash` is std's `DefaultHasher` (TS `Bun.hash`); it is only compared between two snapshots of one process.
 - `exitedOk: boolean` is `BrokerExit`.
-- Kept as in the original: `clear_disabled_credential` judges the provider's first row (lowest `id`), then clears every disabled row of that provider. After a login, `activate_landed_identity` is the scoped one. TS takes the first row SQLite returns, without an `order by`.
+- `clear_disabled_credential` judges the provider's first row (lowest `id`), then clears every disabled row of that provider. After a login, `activate_landed_identity` is the scoped one. TS takes the first row SQLite returns, without an `order by`.
 - `vault_path` takes the home directory from the caller.
 
 `diff/cases_auth_vault.ts` runs the TS against real SQLite files and `tests/differential.rs` runs the adapter against files seeded the same way, comparing results and every row's final `disabled_cause` (10 `diff_*` tests).
@@ -195,7 +195,7 @@ Differences from TS:
 ## env_name_policy
 
 - `is_env_name` and `VaultKind` live in `vault_types`, which `engine_vault` re-exports.
-- Stricter than the original: more names are reserved (the `STRICTER_*` lists in `env_name_policy.rs`, and every `CARGO_` name except `CARGO_REGISTRY_TOKEN` and `CARGO_REGISTRIES_*_TOKEN`), tested by `char_env_name_policy_stricter_than_the_original`. The differential cases leave those names out.
+- More names are reserved (the `EXTRA_*` lists in `env_name_policy.rs`, and every `CARGO_` name except `CARGO_REGISTRY_TOKEN` and `CARGO_REGISTRIES_*_TOKEN`), tested by `char_env_name_policy_extra_reserved_names`. The differential cases leave those names out.
 - Upgrade effect: a `.env` import blanks the file, so a value already stored under a name only this port reserves is left in the vault alone and would stop reaching sessions. The port of `workspaceSecretEnv` should report such entries.
 - The provider env names are a copy of the static `GATEWAY`, `MAJORS` and `OTHERS` tables of `auth_status.ts` (not ported yet; when it is, this copy goes and the tables are used from there). `diff_provider_envs` compares the copy with the TS sets, but only against the committed fixture: a provider added in `auth_status.ts` fails the test once `gen.ts` is run again, not before.
 - Nothing calls it yet.
@@ -204,8 +204,8 @@ Differences from TS:
 
 - `DotEnvParse::entries()` borrows from `assignments` instead of copying each value a second time.
 - `blankDotEnv`'s optional name set or predicate is one predicate; "blank all" is `|_| true`.
-- An unclosed quote is searched one line at a time (TS re-scans the whole joined value per line). Same result.
-- Stricter than the original: `map_env_name` treats `constructor` and the other `Object.prototype` names as ordinary names (`char_env_file_object_member_names_are_ordinary`).
+- An unclosed quote is searched one line at a time. Same result.
+- `map_env_name` treats `constructor` and the other `Object.prototype` names as ordinary names (`char_env_file_object_member_names_are_ordinary`).
 - `git_cred_ref` and `git_token_env_name` come from `lucid-base`.
 - Nothing calls it yet.
 
@@ -222,11 +222,11 @@ Differences from TS:
 
 - The vault is the `MarketVault` trait (`get`, `put`, `put_readable`, `delete`). `Arc<VaultStore>` implements it.
 - `put` may start a new vault over one that does not open and returns where the old one was kept; `set_market_auth` hands that to its caller, who tells the user.
-- Stricter than the original: a renewal and a receipt merge store through `put_readable`, into a vault that opens, and never set one aside.
+- A renewal and a receipt merge store through `put_readable`, into a vault that opens, and never set one aside.
 - Methods block. A write lock covers every read-then-write (renewal commit, set, clear, receipt merge), which TS gets from its one thread. A renewal that found no record reads again under the lock, so a sign-in that landed in between is reported. Concurrent `renew_market_auth` callers block and share one reply; a panic in the renewing caller leaves the next one to renew.
 - The renewal transport is the caller's, as in `market_token`; it must honor `RENEW_TIMEOUT_MS`.
 - `MarketVault::get` returns `io::Result<Option<String>>`. TS `vaultGet` answers the same for absent and unreadable; here an unreadable vault gives a renewal `Unavailable` with no view, and makes `write_receipts` fail without writing.
-- The caller sets `RenewOptions::now`. TS falls back to `Date.now()`; `Default` leaves 0, under which an expired token reads as live.
+- The caller sets `RenewOptions::now`.
 - `read_receipts` returns `(id, at)` pairs. `JSON.stringify` writes integer-like ids (`"7"`) first; here the stored order is by stamp only, which also decides which of equal stamps fall past 500.
 - `constructor` is an ordinary receipt id.
 - A lone surrogate escape in a stored value reads as U+FFFD. A number outside the f64 range (`1e999`) makes the whole receipts value read as empty.
@@ -240,7 +240,7 @@ Differences from TS:
 - `policy.rs` holds the part of `managed_config.ts` that decides whether FIPS is required (`managedRequireFipsBy`). The rest of that file belongs to `lucid-policy`; when it is ported, this part should be used from there or stay the only copy.
 - A policy source that is there but cannot be read or parsed requires FIPS (`char_fips_crypto_a_source_that_cannot_be_understood_requires`). `LUCID_FIPS_REQUIRED` requires it for any value but an empty one, `0`, `false`, `no` and `off`. Policy files are read before each operation (`char_fips_crypto_a_policy_file_change_applies_at_once`).
 - `LUCID_FIPS_REQUIRED` and `LUCID_MANAGED_CONFIG` are read once, by `FipsPolicy::current`.
-- Kept as in the original: which policy values require FIPS (`ts_fips_crypto_only_a_literal_true_or_a_set_dword_requires`).
+- `ts_fips_crypto_only_a_literal_true_or_a_set_dword_requires` pins which policy values require FIPS.
 - The OpenSSL binding is tested over the default provider; the CNG tests run on Windows.
 - Nothing in the app calls it yet.
 
@@ -250,15 +250,15 @@ The file format, who holds which key, the locks and what a crash leaves at each 
 
 - The per-directory maps of the TS module become one `EngineVault` value per directory. `EngineVault::system` uses this machine's key store, `with_store` a given one (`_setVaultBackendForTest`).
 - Key stores are the `OsKeyStore` trait. All three of the TS have an implementation: DPAPI through `windows-sys`, the Keychain through `/usr/bin/security`, the Secret Service through `secret-tool`. The last two run the same commands as the TS and are tested over a stand-in script.
-- `secret-tool` is started by its absolute path, looked up on `PATH` at each call. Each command has the 15 s limit of the TS, its output 64 KiB.
+- `secret-tool` is started by its absolute path, looked up on `PATH` at each call. Each command has a 15 s limit, its output 64 KiB.
 - `readVault().secrets` is gone: `entries` holds the values. The set-aside message the TS prints is `VaultWritten::set_aside`, or `VaultError::AfterSetAside` when a later step of the write failed (`stored` says whether the new secrets are in the vault); the caller must show it.
 - `status()` names every file that was set aside (`VaultStatus::set_aside_files`), so it is also heard of after a write that never returned.
 - A dead owner's lock is taken over after 30 s, and a writer waits up to 45 s for a lock.
-- `VaultMetaPatch` is typed. A stored field of the wrong type reads as in TS (present, not valid).
+- `VaultMetaPatch` is typed. A stored field of the wrong type reads as present, not valid.
 - Not `unavailable` outside Bun: there is no Electron-main case here.
 - Entries are kept sorted by ref; the TS keeps insertion order. The order is only visible inside the ciphertext.
 
-Stricter than the original:
+Writes and reads:
 
 - A new file is opened and compared before it takes the name, and the directory is synced after the rename.
 - A file that does not open is set aside only when the new file is ready, directly before that takes its name, and keeps its name if that fails. A change that stores nothing leaves it where it is.
@@ -273,7 +273,7 @@ Other differences:
 - A secret value with a lone surrogate escape makes the vault unreadable (it is left alone); in a label the escape reads as U+FFFD.
 - v1 entries are stamped with the file time in whole milliseconds (TS: with fractions). The stamp is replaced on the first write.
 
-Kept as in the original:
+On writes and locks:
 
 - A write sets a file that does not open with this account's key aside under a new name and starts an empty vault. Reading never does.
 - A lock of a live process is never taken over.
@@ -287,7 +287,7 @@ Every method blocks, up to 45 s for a lock and for as long as a key store asks t
 - `onVaultWrite` is `on_write` and `remove_listener`. A listener runs on the writing thread, after the lock is released; a panic in it is contained.
 - `localeCompare` is `compare_refs`: ICU's root order for ASCII. Refs with other characters (none pass `is_vault_ref`) sort last, by code point.
 - `importLegacyCredential` takes the metadata file as a JSON object. `CredView` is its own type: `cred_engine_client.ts` is not ported.
-- Stricter than the original: `rotate`, `delete`, `import_legacy_credential` and `MarketVault::put_readable` never set a file aside, also when it becomes unreadable between their check and the lock (`EngineVault::mutate_readable`).
+- `rotate`, `delete`, `import_legacy_credential` and `MarketVault::put_readable` never set a file aside, also when it becomes unreadable between their check and the lock (`EngineVault::mutate_readable`).
 - `VaultStore` implements `MarketVault`. It does not implement `CredSource` yet: which refs that lists is decided in `vault_env.ts`.
 - Nothing calls it yet.
 

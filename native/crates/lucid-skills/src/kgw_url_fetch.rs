@@ -103,7 +103,7 @@ impl std::fmt::Debug for Response {
     }
 }
 
-/// Invariants a real transport MUST honor: never follow redirects (TS `redirect: "manual"`),
+/// Invariants a real transport MUST honor: never follow redirects,
 /// never use a proxy, connect only to the pinned IP in the URL, verify the certificate against
 /// `tls_server_name`, return lowercase header names, and use `Request::deadline` as the socket timeout.
 pub trait Transport {
@@ -633,7 +633,7 @@ fn charset_of(t: &str) -> Option<&str> {
     None
 }
 
-/// JS `Number(n)`: every number is an f64, so sizes above 2^53 round, as they do in the TS.
+/// JS `Number(n)`: every number is an f64, so sizes above 2^53 round.
 #[expect(
     clippy::as_conversions,
     clippy::cast_precision_loss,

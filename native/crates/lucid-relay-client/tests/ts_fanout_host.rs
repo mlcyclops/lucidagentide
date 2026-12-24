@@ -210,7 +210,7 @@ fn leave(peer: u32) -> RelayControlMessage {
 
 // Not in the TS file: the relay restarts, so the new room holds none of the earlier guests.
 #[test]
-fn stricter_than_the_original_reconcile_starts_a_new_room_with_new_pipes() {
+fn char_reconcile_starts_a_new_room_with_new_pipes() {
     let (fan, pipes) = fanout();
     let got = record(&fan);
     let left = controls(&fan);
@@ -262,7 +262,7 @@ fn reconcile_keeps_the_pipes_of_live_guests_across_a_reconnect() {
 }
 
 #[test]
-fn stricter_than_the_original_a_torn_down_pipe_delivers_nothing() {
+fn char_a_torn_down_pipe_delivers_nothing() {
     let (fan, pipes) = fanout();
     let got = record(&fan);
     fan.on_relay_control(join(1));

@@ -583,7 +583,7 @@ fn char_repo_collect_prs_are_listed_for_a_github_remote_and_audited() {
     );
 }
 
-// ── stricter than the original: what a repo's own settings may not do ─────
+// ── what a repo's own settings may not do ─────
 
 #[cfg(unix)]
 #[test]
@@ -648,7 +648,7 @@ fn char_repo_collect_a_branch_named_like_an_option_is_only_a_branch() {
     );
 }
 
-// ── stricter than the original: a report changes nothing in the user's repo ─
+// ── a report changes nothing in the user's repo ─
 
 #[cfg(unix)]
 fn refs(dir: &str) -> String {

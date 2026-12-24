@@ -27,7 +27,7 @@ commit in the last column, the one that brought the port in.
 | serde (derive) | graph and plan types serialize to the same JSON shape as the TS objects (persisted `.omp/*.json`, differential compare) |
 | serde_json (`float_roundtrip`) | read/write those files; `float_roundtrip` so f64 values in the fixture round-trip bit-exactly |
 | serde_json `preserve_order` | `workspace_setup` lists `package.json` scripts in file order (`Object.keys`); without it serde_json sorts keys. Pulls in `indexmap` |
-| regex | `git_broker` config allowlist, `code_graph` specifier scan: the TS source is regex based, a port keeps the same patterns |
+| regex | `git_broker` config allowlist, `code_graph` specifier scan: regex patterns |
 
 Dev: none (temp dirs are hand-rolled in `tests/common/mod.rs`).
 
@@ -131,7 +131,6 @@ Not differentially checkable:
 ## Preserved quirks (tests pin them; keep them)
 
 - code_graph: the edge de-dup key is `rel + to` without a separator; `resolve_import` tries the bare path, then 6 extensions, then `/index.ts|tsx|js`; `from "x"` matches inside strings and template literals (regex, not a parser).
-- git_broker: argument classification and environment handling are kept as in the original; `isEngineWorktree` compares paths case-insensitively.
 - update_schedule: `compare_versions` parses core parts with JS `Number(...) || 0`.
 - design_doc: clip counts UTF-16 units, trim follows JS whitespace.
 
@@ -151,7 +150,7 @@ Not differentially checkable:
 - git_broker `within()` refuses a relative path that starts with `..`, whatever follows.
 - Shared JS semantics live in `src/js.rs` (crate private): `trim` whitespace set, `Number(string)`, NaN-propagating `Math.max/min`, `Math.round` (ties up), `Math.sign`, POSIX `normalize/join/dirname`.
 - design_doc: `design_doc_path` joins with the host's rules, as node:path does: win32 (the git_broker port) on Windows, POSIX elsewhere. The POSIX fixture and normalization tests run off Windows only.
-- design_doc: `is_design_doc_path` is hand-matched on UTF-16 units, kept as in the original: the `.` matches any unit except `\n \r U+2028 U+2029`. Case folding is ASCII only (JS `/i` without `u`). The clip may cut a surrogate pair; the Rust string gets U+FFFD there (a JS string would hold a lone surrogate).
+- design_doc: `is_design_doc_path` is hand-matched on UTF-16 units: the `.` matches any unit except `\n \r U+2028 U+2029`. Case folding is ASCII only (JS `/i` without `u`). The clip may cut a surrogate pair; the Rust string gets U+FFFD there (a JS string would hold a lone surrogate).
 - code_graph: `\s` and `\b` in the import regexes are rebuilt as the JS classes (ECMAScript whitespace incl. U+FEFF, ASCII `\b`). Files are read lossily as UTF-8. Symlinks are neither dirs nor followed (Dirent semantics). Entries are visited sorted, so the 3000 cap keeps a stable subset.
 - symbol_graph: graph assembly follows the TS loop order (files in walk order, declarations in order, refs in first-seen order). `None` parser gives the empty graph with `fileCount` 0.
 - update_progress: all arithmetic is f64 with the JS NaN behavior of `Math.max/min`; `cpu_busy` zips `next` with `prev` (a CPU missing from `prev` adds 0 but still divides).
@@ -202,7 +201,7 @@ Ported here first, now in `lucid-base` together with `child.rs`. See its `PORTIN
 - API: `LaneRuntime::{new, for_engine, key, dir, prepare, map_path, map, holder_in, cleanup}`, `install_resources`, `python_overlay_yaml`, `PYTHON_OVERLAY`. All calls block. The log sink is required (a library does not print).
 - The build key, the file list, the overlay and the mapping match the TS on the differential cases, so both engines share copies.
 - **Whoever ports `HolderPool`**: `cleanup` must not be called when any holder record cannot be read (TS `cleanupRuntimes` returns null).
-- Differences: stricter than the original, on Windows `/` separates as `\` does when a path is matched against the install folder (`char_lane_runtime_a_doubled_separator_stays_inside_the_copy`). An environment value that is not Unicode is passed through unmapped. `LaneCommand`'s `Debug` prints no argument or environment. The `icacls` failure message quotes stdout, not stderr, and the call is bounded at 5 minutes. After a failed copy each caller already waiting in `prepare` tries the copy again, one after the other; TS callers share one promise and get its failure.
+- Differences: on Windows `/` separates as `\` does when a path is matched against the install folder (`char_lane_runtime_a_doubled_separator_stays_inside_the_copy`). An environment value that is not Unicode is passed through unmapped. `LaneCommand`'s `Debug` prints no argument or environment. The `icacls` failure message quotes stdout, not stderr, and the call is bounded at 5 minutes. After a failed copy each caller already waiting in `prepare` tries the copy again, one after the other; TS callers share one promise and get its failure.
 - The Windows CI row runs the mapping tests and the `icacls` grant test.
 
 ## Third batch
@@ -216,7 +215,7 @@ Same layout as the second batch: `tests/ts_<module>.rs`, `diff/cases_<module>.ts
 - API: `WriteClaims::{new, with_rules, set_is_running, acquire, end_turn}`, `write_refusal`, `normalize_checkout_path`, `WRITE_WAIT_MAX`, `Claimant`, `WaitView`, `Held`, `HeldWhy`, `WriteVerdict` (serializes to the TS `{ held, on, file, why }`).
 - `acquire` blocks the calling thread (the TS returns a promise). Callers run it off the UI thread.
 - `normalize_checkout_path` belongs to `desktop/checkout_owners.ts`, which is not ported; whoever ports it should move the function there.
-- Stricter than the original: a caller whose own turn ends at any moment of `acquire` claims nothing and is not let through. The verdict is `ended`, without `on` when nobody holds the file (`Held::on` is an `Option`; `char_write_claims_a_turn_that_ended_is_not_told_to_write_when_nobody_holds_the_file`).
+- A caller whose own turn ends at any moment of `acquire` claims nothing and is not let through. The verdict is `ended`, without `on` when nobody holds the file (`Held::on` is an `Option`; `char_write_claims_a_turn_that_ended_is_not_told_to_write_when_nobody_holds_the_file`).
 - Differences, all from real threads where the TS has one:
   - `on_wait` and the running probe are called outside the lock, so either may call back into the claims.
   - When several waiters wake on one `end_turn`, which gets the file first is unspecified (TS: in the order they started waiting).
@@ -229,11 +228,11 @@ Same layout as the second batch: `tests/ts_<module>.rs`, `diff/cases_<module>.ts
 - The module runs no git and deletes nothing: it parses a command line and words a refusal.
 - API: `git_sweeps(&str) -> Vec<GitSweep>`, `sweep_decision(&[GitSweep], &Owner, &[DirtyFile]) -> Option<String>` (`None` allows, `Some` is the reason; TS `{ block, reason }`), `SweepKind`, `Owner`, `DirtyFile`.
 - `Owner` belongs to `desktop/checkout_owners.ts`, which is not ported; whoever ports it should move the type there.
-- Stricter than the original:
+- Command lines:
   - Redirections (`2>&1`, `>f`, `&>f`), comments and a backslash at the end of a line are read as the shell reads them (`char_git_sweep_a_redirection_is_no_path_and_no_argument`, `..._a_comment_is_not_read`, `..._a_continued_line_is_one_line`).
   - `sweep_decision` quotes the refused command only when it is plain words, flags and paths, else it names the kind of sweep (`char_git_sweep_the_refusal_quotes_only_plain_commands`). `GitSweep`'s `Debug` prints no part of the command line (`char_git_sweep_debug_does_not_print_the_command_line`).
-- Difference: a command word that is a JavaScript `Object` member (`constructor`, `toString`, `__proto__`) counts as a wrapper like `nohup` in the TS, whose wrapper table is a plain object; here it is an ordinary program name.
-- Kept as in the original: which command lines count as a sweep. `tests/ts_git_sweep.rs` pins them.
+- A command word that is a JavaScript `Object` member (`constructor`, `toString`, `__proto__`) is an ordinary program name.
+- `tests/ts_git_sweep.rs` pins which command lines count as a sweep.
 
 ### agent_folder (desktop/agent_folder.ts)
 
@@ -252,7 +251,7 @@ Same layout as the second batch: `tests/ts_<module>.rs`, `diff/cases_<module>.ts
 
 What decides whether a folder may be used, each refusing when it cannot be answered: the mode; a full path for both folders; the machine's home and system folders (`Places`); `unsafe_folder`; what is at the new folder and whether it is empty; what `.git` is, for a copy; the lanes and their folders and statuses; Main's folder, the saved folder and whether Main is busy; the stop of Main's agents; the journal write; the stage folder.
 
-Stricter than the original:
+Refusals:
 
 | Rust does | Tests (`char_agent_folder_`) |
 | --- | --- |
@@ -303,7 +302,7 @@ Untested: on Windows, what `tests/agent_folder_steps.rs` covers (it is for unix;
 - 30 of 30 TS tests (the `test.each` rows are one Rust test). Three `foldActivity` tests also assert on `renderEngineeringBrief`; those assertions belong to `engineering_update.ts`, which is not ported. `char_` tests: 4. Differential: remote URLs, `clean`, `parseCommits`, `parsePrJson`, `buildRepoActivity`, the annex and `foldActivity`.
 - API: `parse_remote_url`, `without_user_info`, `parse_commits`, `parse_pr_json`, `build_repo_activity`, `clean`, `render_repo_activity_annex`, `fold_activity`, with their records. `EngineeringUpdate`, `UpdateItem` and `ActivityLine` are the records of `engineering_update.ts`; `parseGitChanges` of `change_graph.ts` is a private function here. Whoever ports those modules should take them over.
 - `RepoRaw::unread` and `RepoActivity::unread` name what could not be read; the annex says so and then makes no claim that there is no remote or no commit. Left out of the JSON when empty.
-- Stricter than the original (`char_repo_activity_`): the repo's URL is kept without user info, query or fragment, and a host never holds user info (`a_remote_url_is_kept_without_user_info_or_query`); untrusted text makes no markdown link or image (`untrusted_text_makes_no_link_or_image`); `RepoRaw` and `BranchLog` print no URL or output in `Debug` (`debug_prints_no_url_or_output`); a URL with a scheme is never read as `git@host:path`.
+- Tests `char_repo_activity_*`: the repo's URL is kept without user info, query or fragment, and a host never holds user info (`a_remote_url_is_kept_without_user_info_or_query`); untrusted text makes no markdown link or image (`untrusted_text_makes_no_link_or_image`); `RepoRaw` and `BranchLog` print no URL or output in `Debug` (`debug_prints_no_url_or_output`); a URL with a scheme is never read as `git@host:path`.
 - Differences: a PR number that is not a whole number drops the entry; line counts past `u64` saturate; a string cut inside a surrogate pair ends in U+FFFD.
 
 ### repo_collect (desktop/repo_collect.ts)
@@ -314,7 +313,7 @@ Untested: on Windows, what `tests/agent_folder_steps.rs` covers (it is for unix;
 - git and gh run through `lucid_base::child::run_bounded`, at most 16 MiB of output each.
 - Where a report fetches: a bare repository of LUCID's own, `~/.omp/lucid-report-fetch/fetch-<id>` (`report_fetch_dir`), folder mode 0700, no hooks, git's own settings plus the user's global ones. It is made for one repo of one report and removed once its branches are read. One that a killed engine left is removed, by its full name and age, by the first report an hour or more later. A fetch brings the branches only, 500 commits deep (what a branch's log is read to) and without files where the server supports that, in at most 25 s and 256 MiB. This repository on GitHub (637 branches) took 0.9 s and 4.9 MB.
 
-Stricter than the original:
+Refusals:
 
 | Rust does | Tests (`char_repo_collect_`) |
 | --- | --- |

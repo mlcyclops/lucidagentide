@@ -172,7 +172,7 @@ commit in the last column, the one that brought the port in.
 - Current model always shown even when deprecated or otherwise hidden.
 - Family collapse ignored while searching.
 - Starred models listed in both Favorites and their family.
-- Picker lockdown filtering is kept as in the original, as app.ts does it; the backend clamps per turn.
+- The picker filters for lockdown; the backend clamps per turn.
 - Usage order runs after gov-first sort, so a used direct model can sit above a gov one in its family.
 
 ### Model picker: deviations
@@ -326,7 +326,6 @@ commit in the last column, the one that brought the port in.
 - Remove and Add toasts are kept as in the original.
 - Add posts name "MCP server" when Name is empty; its toast says "Server".
 - slug cut at 64 can keep a trailing dash; capped counts UTF-16 units.
-- Failed /api/managed read silently falls back to the community catalog.
 
 ## PR5 Role glyphs: row status
 

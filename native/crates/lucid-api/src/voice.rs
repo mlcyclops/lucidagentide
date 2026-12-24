@@ -6,7 +6,7 @@
 //!
 //! Every method is a plain `getData`/`post` in `bridge.ts`, so each one maps to [`Client::get_data`] or
 //! [`Client::post_data`] (or to a query-string read for the two GETs that take parameters). None checks the HTTP
-//! status: the envelope decides, as in the original. Audio travels as base64 text in JSON both ways and is never
+//! status: the envelope decides. Audio travels as base64 text in JSON both ways and is never
 //! decoded here.
 
 use std::collections::HashMap;

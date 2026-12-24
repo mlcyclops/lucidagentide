@@ -8,10 +8,7 @@
 //! every consumer handles five commands. [`serialize_path`] emits only `[MLCQZ0-9 .-e]`, which the SVG
 //! export relies on to inline it into an attribute.
 
-#![expect(
-    clippy::manual_midpoint,
-    reason = "the TypeScript's `(a + b) / 2`, overflow included"
-)]
+#![expect(clippy::manual_midpoint, reason = "`(a + b) / 2`, overflow included")]
 
 use std::f64::consts::PI;
 

@@ -67,7 +67,7 @@ TS uses an `AbortController` timer that cancels everything. Rust cannot cancel a
 - The Host header is `URL.host` (port included when not the scheme default). Header names are lowercase.
 - `Number(content-length)`: empty or missing is 0; a value that is not a decimal number is ignored. JS `Number` also accepts hex (`0x10`) and `Infinity`; Rust parses decimal and exponent forms only.
 - Error messages from a failed transport are whitespace-collapsed and cut to 160 UTF-16 units; the cut never splits a scalar value.
-- Chunked bodies are capped as they arrive; once over the cap the rest is dropped unread. The TS size check is the same.
+- Chunked bodies are capped as they arrive; once over the cap the rest is dropped unread.
 - `trim()` and whitespace collapsing use the ECMAScript whitespace set (see `regex` above).
 
 ### Test mapping (20 TS tests, 20 Rust tests)
@@ -103,10 +103,10 @@ TS blob `c0dcb2db03bbf16ea6b844d9cdbde32497ca7a07`.
 
 - Files, in the TS formats byte for byte: `<root>/<24 hex>.<ext>` (the bytes), `<root>/assets.json` (`JSON.stringify({ assets }, null, 1)`, each entry `id, kind, name, mime, bytes, createdAt, origin?`), both by temp file and rename (`lucid_base::atomic_file`, mode 0600); `~/.omp/kgw/imports/<24 hex>.zip|json` (the upload, created exclusively, 0600). A size written by hand above 2^53, or a fraction below 1e-5, is spelled differently; it reads back equal.
 - `sanitizeAttachName` of `attachments.ts` (not ported) has a private copy here; a half of a surrogate pair at the 120 cut is dropped, where TS keeps it. `lucid-attach` would be its home.
-- Stricter than the original: only a regular file that is not a link is read (opened without following a link, then checked); an asset is served only up to its kind's cap and only when its bytes have the hash and the type its id names, and storing the same bytes again rewrites a file that differs; the index is read and written up to 2 MiB (some ten thousand assets).
-- Stricter than the original: an index that exists and cannot be read (not a regular file, over 2 MiB, not JSON, nested over the parser's 512, an empty file included) is never overwritten. `store_asset`, `list_assets` and `remove_asset` return an error, and nothing is stored or deleted until the file is repaired or removed. `list_assets` and `remove_asset` therefore return a `Result`.
+- Only a regular file that is not a link is read (opened without following a link, then checked); an asset is served only up to its kind's cap and only when its bytes have the hash and the type its id names, and storing the same bytes again rewrites a file that differs; the index is read and written up to 2 MiB (some ten thousand assets).
+- An index that exists and cannot be read (not a regular file, over 2 MiB, not JSON, nested over the parser's 512, an empty file included) is never overwritten. `store_asset`, `list_assets` and `remove_asset` return an error, and nothing is stored or deleted until the file is repaired or removed. `list_assets` and `remove_asset` therefore return a `Result`.
 - A list, a store and a removal each hold one lock, as if single-threaded.
-- A `.zip` upload may start with a byte order mark, as in the original.
+- A `.zip` upload may start with a byte order mark.
 - `store_asset` takes the time; `save_chat_upload` takes a blocking `Read`.
 - `lucid_policy::json` keeps an unpaired surrogate as U+FFFD, so such a name is rewritten as U+FFFD by the next store (TS keeps the escape).
 
@@ -116,14 +116,14 @@ Tests: 11 of the 12 in `kgw_assets.test.ts` (`tests/ts_kgw_assets.rs`); the twel
 
 TS blob `69b4196f5e7e8cd4e676c9d2629beacc13dc94b5`.
 
-- Files: `<root>/<name>/<version>/SKILL.md`, `res/<path>`, and `artifact.json` (`JSON.stringify(.., null, 2)` of `name, version, digest, signature, keyId, resources, publishedAt`), written in that order, each by temp file (a short name beside it) and rename. A new file gets the permissions a plain write gives it; on Unix a replaced file keeps its own, as in the original.
+- Files: `<root>/<name>/<version>/SKILL.md`, `res/<path>`, and `artifact.json` (`JSON.stringify(.., null, 2)` of `name, version, digest, signature, keyId, resources, publishedAt`), written in that order, each by temp file (a short name beside it) and rename. A new file gets the permissions a plain write gives it; on Unix a replaced file keeps its own.
 - `publish` is a blocking call. A panic stands for the TS throw ("publisher threw: ..").
 - `publishers_for` takes the managed `skillRegistry` settings (`managed_config.ts` is not ported), and the registered remotes are a `RemotePublishers` value in place of the module global. With no home folder and no `localRoot` there is no local publisher.
-- A relative `localRoot` resolves once against the working directory (TS joins it to itself).
-- Stricter than the original: a resource is written and read only under `res`; every folder below the registry root must be a real folder (the root itself may be a link); a file read back must be a regular file.
-- Stricter than the original: reads are bounded (16 MiB a file, 1 MiB the manifest, 64 MiB of resources), and `publish` refuses, before writing anything, a skill that is over a bound.
-- Stricter than the original: a load gives the whole artifact or `None`. A listed resource that is missing, cannot be read, or does not lead to a file under `res` is not skipped.
-- Stricter than the original, on Windows: `publish` refuses, before writing anything, a name, version or resource path that Windows cannot keep as written (a refused character, a `:`, a dot or space at the end, a device name, a part over 255 UTF-16 units), and a load refuses a listed resource of that kind.
+- A relative `localRoot` resolves once against the working directory.
+- A resource is written and read only under `res`; every folder below the registry root must be a real folder (the root itself may be a link); a file read back must be a regular file.
+- Reads are bounded (16 MiB a file, 1 MiB the manifest, 64 MiB of resources), and `publish` refuses, before writing anything, a skill that is over a bound.
+- A load gives the whole artifact or `None`. A listed resource that is missing, cannot be read, or does not lead to a file under `res` is not skipped.
+- On Windows: `publish` refuses, before writing anything, a name, version or resource path that Windows cannot keep as written (a refused character, a `:`, a dot or space at the end, a device name, a part over 255 UTF-16 units), and a load refuses a listed resource of that kind.
 - Publishes and loads take turns, as if single-threaded.
 - `RegistrySkillArtifact` of `skills_registry.ts` (not ported) is declared here.
 - `Debug` leaves bodies, signatures and endpoints out.

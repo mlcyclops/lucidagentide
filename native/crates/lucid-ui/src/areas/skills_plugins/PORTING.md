@@ -167,7 +167,6 @@ Engine replies for the UI tests are in `replies/`, shaped like `desktop/skills_d
 
 - JS truthiness: an empty string counts as absent for expiry, credit, version and `seenAt` fields.
 - Version parts parse as JS `Number`; `parse_cage_or_uei` uppercases with full Unicode rules before its ASCII check ("ßbcd" becomes "SSBCD").
-- The auth callback (`exp`, `token`, accepted URL forms) is read as in the original.
 - A failed `GET /api/plugins` reads as "No plugins are installed yet." (`list?.plugins ?? []`).
 - A manual restore always posts the engine restore pass, even with nothing broken.
 - Add-on Remove opens the sheet only for a privately installed package.

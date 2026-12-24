@@ -201,7 +201,7 @@ fn a_goal_that_cannot_be_saved_is_refused_and_not_adopted() {
 fn the_goal_file_is_private_and_reads_as_the_ts_one() {
     let e = Engine::new(vec![idle()]);
     e.make().set(&input()).unwrap();
-    // Unix file modes only; Windows has none, as in the original.
+    // Unix file modes only; Windows has none.
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

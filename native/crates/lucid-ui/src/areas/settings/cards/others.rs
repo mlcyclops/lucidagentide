@@ -21,7 +21,7 @@ use crate::areas::{AreaCtx, EngineCall};
 const NON_MODEL: [&str; 2] = ["elevenlabs", "typesafe"];
 
 /// The typed gate (`.china-unlock`): the prompt line, the field and the button, enabled only for
-/// the exact word (trimmed, as the original reads it). True when the button was clicked.
+/// the exact word (trimmed). True when the button was clicked.
 pub(super) fn ack_gate(ui: &mut Ui, typed: &mut String, prompt: &str, label: &str) -> bool {
     one_line_label(ui, prompt);
     let mut go = false;

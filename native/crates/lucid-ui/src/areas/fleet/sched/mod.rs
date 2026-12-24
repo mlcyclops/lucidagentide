@@ -415,7 +415,6 @@ impl JobsSheet {
     }
 
     fn delete(&self, ctx: &AreaCtx<'_>, id: &str) {
-        // PORT-QUIRK: Delete is kept as in the original sheet's click handler.
         self.post(ctx, "/api/jobs/delete", &json!({ "id": id }), |_| {
             Landed::Redraw
         });

@@ -14,8 +14,6 @@ pub const PLUGIN_PORT_MAX: u16 = 47899;
 
 /// The OS opener accepts absolute HTTP(S) URLs, never local files or protocol handlers. Returns the canonical href,
 /// or `None` for anything else (control characters, spaces, backslashes, embedded credentials, other schemes).
-///
-/// Quirk kept from the original: `http:///x` normalizes to `http://x/` and is accepted.
 pub fn external_http_url(value: &str) -> Option<String> {
     if value
         .chars()

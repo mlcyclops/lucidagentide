@@ -778,7 +778,7 @@ impl Sent {
 }
 
 /// A file the user added. Its bytes are read only once the checks on its name and size let it
-/// through, as the TS reads a `File` only to stage it.
+/// through.
 #[derive(Debug)]
 pub struct Incoming {
     /// File name.
@@ -1088,7 +1088,7 @@ impl Attach {
             (*seq, c)
         };
         let full = format!("Up to {} files per message, images included.", pol.files);
-        // Image policy handling is kept as in the original (attach_ui.ts:312-316): the engine enforces it.
+        // The engine enforces the image policy.
         // A paste has no file name; its pixels become a PNG.
         let pasted = matches!(f.data, Data::Pasted(_));
         if pasted || is_routed_image(&name, image_mime_of(&name)) {
@@ -1207,7 +1207,7 @@ impl Attach {
 
     /// Files still being copied and scanned.
     // quirk: also counts files waiting on the policy read, so a send in that gap says
-    // "Ask again in a moment" (stricter than the original).
+    // "Ask again in a moment".
     pub fn pending(&self) -> usize {
         self.tray
             .iter()

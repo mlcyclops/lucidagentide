@@ -22,8 +22,7 @@ non-array, an unknown path command, a string that is not a mode) have no branch.
 - `freehand`: `InputPoint` replaces the `[x, y, p?]` / `{x, y, pressure?}` union; the object form's
   default is `pressure: Some(0.5)`. Outlines are `[f64; 2]`. Easings are `fn` pointers, not closures.
   `taper` is the `Taper` enum.
-- `mask`: a segment whose length overflows `f64` is skipped; the TypeScript loops forever on it
-  (`rasterizeStroke`, coordinates near 1e308). Thresholds are `u8`, `apply_mask` offsets `i64`,
+- `mask`: a segment whose length overflows `f64` is skipped. Thresholds are `u8`, `apply_mask` offsets `i64`,
   contour and simplify points `[f64; 2]`, `strokes_to_prompts` takes `max: usize`. Hint ids come
   from std's `RandomState` in place of `crypto.getRandomValues`: unique, not secret. `feather_mask`
   calls `export::box_blur3`.

@@ -357,7 +357,7 @@ fn ts_repo_root_the_refusal_names_every_path_it_probed_so_a_broken_install_is_di
 }
 
 // ---------------------------------------------------------------------------------------------
-// the forbidden expression cannot come back (guards on the TS sources, kept as in the original)
+// the forbidden expression cannot come back (guards on the TS sources)
 
 #[test]
 fn ts_repo_root_acp_backend_ts_derives_no_repo_root_from_import_meta() {

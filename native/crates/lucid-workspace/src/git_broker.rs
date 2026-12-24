@@ -70,7 +70,7 @@ pub const BROKERED_SUBCOMMANDS: &[&str] = &[
     "whatchanged",
 ];
 
-/// The SUBCOMMANDS spec of `sub`: (repo, network, unheld). Stricter than the original: only own keys of the table
+/// The SUBCOMMANDS spec of `sub`: (repo, network, unheld). Only own keys of the table
 /// (see PORTING.md).
 fn sub_spec(sub: &str) -> Option<(SubRepo, bool, bool)> {
     if !BROKERED_SUBCOMMANDS.contains(&sub) {

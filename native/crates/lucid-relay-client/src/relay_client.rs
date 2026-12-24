@@ -855,7 +855,7 @@ impl CollabSocket {
             s.rotate_retry = None;
             s.room_gone_at = None;
             s.last_inbound = now;
-            // Stricter than the original: a host carries nothing to a new relay connection. Guests join again
+            // A host carries nothing to a new relay connection. Guests join again
             // and get what they missed with the welcome.
             if self.inner.opened.replace(true) && self.inner.role == Role::Host {
                 s.drop_pending();

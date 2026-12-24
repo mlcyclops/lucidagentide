@@ -41,7 +41,7 @@ pub fn path_within(root: &str, candidate: &str) -> Option<String> {
     let r = resolve(&base, root);
     let c = resolve(&r, Path::new(candidate));
     let (r, c) = (r.to_string_lossy(), c.to_string_lossy());
-    // Kept quirk: string prefix on `r + sep`, so root `/` ("//") rejects every descendant.
+    // String prefix on `r + sep`, so root `/` ("//") rejects every descendant.
     if c == r || c.starts_with(&format!("{r}{}", std::path::MAIN_SEPARATOR)) {
         Some(c.into_owned())
     } else {

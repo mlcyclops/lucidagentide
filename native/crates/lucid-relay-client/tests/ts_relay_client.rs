@@ -792,7 +792,7 @@ fn control_messages_before_auth_ok_arrive_after_on_open_ahead_of_held_frames() {
 }
 
 #[test]
-fn stricter_than_the_original_a_host_carries_nothing_held_to_a_new_connection() {
+fn char_a_host_carries_nothing_held_to_a_new_connection() {
     let r = rig(Opts {
         role: Role::Host,
         jitter: -1.5,

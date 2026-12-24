@@ -630,7 +630,7 @@ struct Parsed {
 
 /// A small WHATWG-shaped parse of `scheme://authority/path?query#fragment`.
 /// ponytail: http(s) style URLs only; IDNA, percent-decoded hosts and non-special schemes come
-/// back `None` (the TS `URL` would accept some of them). A real URL crate is the upgrade path.
+/// back `None`. A real URL crate is the upgrade path.
 fn parse_url(raw: &str) -> Option<Parsed> {
     let s = raw.trim_matches(|c: char| c <= ' ');
     let (scheme, rest) = s.split_once(':')?;

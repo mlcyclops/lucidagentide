@@ -144,8 +144,7 @@ impl std::fmt::Debug for PickedElement {
     }
 }
 
-/// A field printed on one line of the context document: capped, and each run of line breaks a space
-/// (stricter than the original).
+/// A field printed on one line of the context document: capped, and each run of line breaks a space.
 fn line(v: Option<&Value>, max: usize) -> String {
     one_line(&text(v, max))
 }

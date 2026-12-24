@@ -131,7 +131,7 @@ There are no other `md_*.ts` files and no `svg_sanitize` test file.
 - Task list checkboxes vanish: marked emits `<input>`, and `SANITIZE` forbids `input`. The item
   text stays. Kept.
 - A link whose href DOMPurify drops (`javascript:`, `data:`, `file:`, any `foo:` scheme, a value
-  containing `-->` or `</script`) renders as plain text, as the stripped `<a>` does in the TS.
+  containing `-->` or `</script`) renders as plain text.
 
 ### Does not port
 
@@ -145,7 +145,7 @@ There are no other `md_*.ts` files and no `svg_sanitize` test file.
   punctuation and an unbalanced `)` trimmed. Bare email autolinks do not.
 - `target="_blank"`/`rel` hardening: egui hyperlinks open in the OS browser.
 - Table cells marked compact (`.md-num`) do not wrap; tabular numerals are not available in egui.
-- Nesting is capped (deliberate difference; TS has no cap and the browser copes). Past 32 levels
+- Nesting is capped. Past 32 levels
   of quote or list, `show` draws the remaining content as one plain-text label instead of nested
   frames. `Doc` drops iteratively, so thousands of `> ` or `- ` cannot overflow the stack.
   `tex_to_unicode` refuses `{..}` nesting deeper than 64 groups, so that math shows as raw TeX.

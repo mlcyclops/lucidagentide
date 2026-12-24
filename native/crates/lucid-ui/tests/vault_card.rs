@@ -536,7 +536,7 @@ fn backup_asks_where_to_save_and_clears_fields() {
 
 #[test]
 fn backup_save_cancelled_or_failed() {
-    // Cancel stays up as long as the original's, and both keep the passphrases for a second try.
+    // Cancel and a failed save both keep the passphrases for a second try.
     for (result, desc, tone) in [
         (
             FileDialogResult::Cancelled,

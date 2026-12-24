@@ -583,7 +583,7 @@ fn data_of(r: Result<String, EngineError>) -> Option<Value> {
     r.ok().and_then(|b| json::envelope_data(&b))
 }
 
-/// The "Re-scanned" toast. A reply without `trust` reads `trust = undefined`, as in the TS.
+/// The "Re-scanned" toast. A reply without `trust` reads `trust = undefined`.
 fn rescan_toast(name: &str, v: &Value) -> ToastOpts {
     let blocked = v.get("blocked").and_then(Value::as_bool) == Some(true);
     let mut desc = format!(

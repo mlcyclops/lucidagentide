@@ -52,7 +52,7 @@ fn str_field(o: &Value, k: &str) -> Option<String> {
     o.get(k).and_then(Value::as_str).map(str::to_owned)
 }
 
-/// Filters from the renderer. Stricter than the original: malformed entries are dropped here.
+/// Filters from the renderer. Malformed entries are dropped here.
 fn filters(o: &Value) -> Option<Vec<FileFilter>> {
     let arr = o.get("filters")?.as_array()?;
     Some(

@@ -59,8 +59,8 @@
 //! beside is made before the journal says `copying`, so a missing one means the same.
 //!
 //! Fail-closed: a folder LUCID must not write or delete is refused, and so is any question about a
-//! folder, a lane or Main that cannot be answered. Folders are judged by their path as written and,
-//! stricter than the original, again with links resolved.
+//! folder, a lane or Main that cannot be answered. Folders are judged by their path as written and again with
+//! links resolved.
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
@@ -433,7 +433,7 @@ fn is_root(p: &str, rules: PathRules) -> bool {
 /// fine: `~/projects/app` is, `~/.omp/x` is not). A folder inside the temp folder is the user's (the
 /// temp folder itself is not), and so is a project LUCID cloned under `clones` (that folder itself is
 /// not). A temp or clone folder that is not a full path, is a root or holds the home folder exempts
-/// nothing. Stricter than the original: on this host's own paths the same is asked again with links
+/// nothing. On this host's own paths the same is asked again with links
 /// resolved, and a path that cannot be resolved is refused.
 pub fn unsafe_folder(p: &str, places: &Places) -> Option<String> {
     let written = refusal(p, places, Pass::Written);
@@ -1256,7 +1256,7 @@ fn is_same_tree(
         })
 }
 
-/// Stricter than the original: whether `folder` still holds exactly what was listed there, with the
+/// Whether `folder` still holds exactly what was listed there, with the
 /// links of `links`.
 fn unchanged_since(listed: &[TreeEntry], folder: &Path, links: &Path) -> bool {
     walk_tree(folder, &|| false)
@@ -1686,7 +1686,7 @@ fn copy_link(src: &Path, dst: &Path) -> io::Result<()> {
     };
 }
 
-/// Stricter than the original: a private folder stays private (unix; Windows folders inherit their
+/// A private folder stays private (unix; Windows folders inherit their
 /// parent's access list).
 fn keep_folder_mode(src: &Path, dst: &Path) -> io::Result<()> {
     if cfg!(unix) {
@@ -2189,7 +2189,7 @@ fn parse_journal(text: &str) -> Option<FolderJournal> {
 ///
 /// # Errors
 ///
-/// The file is there and cannot be read, or (stricter than the original) holds no journal this version
+/// The file is there and cannot be read, or holds no journal this version
 /// knows: an interrupted change must not be forgotten.
 pub fn read_folder_journal(file: &Path) -> io::Result<Option<FolderJournal>> {
     let bytes = match open_itself(file).and_then(|open| read_open(open, MAX_JOURNAL_BYTES)) {
@@ -2681,8 +2681,8 @@ fn lanes_busy<H: FolderHost>(mode: FolderMode, from: &str, host: &H) -> io::Resu
 }
 
 /// Why the change must wait for an agent, or `None`: a lane ([`lanes_busy`]), or Main, which any
-/// change needs idle when it works in the folder or its saved folder is in it. Stricter than the
-/// original: a folder that reaches this one through a link counts, and so does one that is not a full
+/// change needs idle when it works in the folder or its saved folder is in it. A folder that reaches this one
+/// through a link counts, and so does one that is not a full
 /// path or cannot be resolved.
 fn why_busy<H: FolderHost>(mode: FolderMode, from: &str, host: &H) -> io::Result<Option<String>> {
     let here = |cwd: &str| may_be_within(cwd, from);

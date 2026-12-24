@@ -346,7 +346,7 @@ impl WriteClaims {
                 Some((k, claim.owner.clone(), claim.seq))
             });
             let Some((key, on, seq)) = holder else {
-                // Stricter than the original: a turn that already ended claims and writes nothing.
+                // A turn that already ended claims and writes nothing.
                 if let (true, Some(key)) = (ended, keys.first()) {
                     return WriteVerdict::Held(Held {
                         on: None,

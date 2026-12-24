@@ -35,10 +35,7 @@ SOFTWARE.
 //! be finite, the start cap is skipped when no right-side point exists, and [`stroke_to_path`] turns
 //! the outline into path commands.
 
-#![expect(
-    clippy::manual_midpoint,
-    reason = "the TypeScript's `(a + b) / 2`, overflow included"
-)]
+#![expect(clippy::manual_midpoint, reason = "`(a + b) / 2`, overflow included")]
 
 use std::f64::consts::PI;
 

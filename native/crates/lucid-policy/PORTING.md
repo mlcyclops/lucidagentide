@@ -25,13 +25,13 @@ TS `fooBar` is `foo_bar`; interfaces keep their name with snake_case fields; str
 - `lucid-base`: `atomic_file`, for the whitelist write.
 - No other crate. JSON, URL host parsing, punycode, IPv4/IPv6 and ISO dates are std-only code.
 
-## Kept quirks (TS behavior reproduced)
+## Behavior notes
 
-- account_policy: identity, label and account name handling is kept as in the original. String lengths count UTF-16 units and use the JS whitespace set (U+FEFF yes, U+0085 no).
+- account_policy: string lengths count UTF-16 units and use the JS whitespace set (U+FEFF yes, U+0085 no).
 - gate_audit: `Some("")` option id means "turn ended".
 - judgment_policy: any non-string or unknown value parses to `none` (`parse_judgment_provider(Some("none"))` is also `none`).
 - lockdown_route: `http_host` follows `new URL()` (userinfo, ports, `\`, IPv4 number forms, IPv6 compression, punycode).
-- network_whitelist: host, CIDR and entry handling is kept as in the original; the fixtures pin every case.
+- network_whitelist: the fixtures pin host, CIDR and entry handling.
 - incident_report: `incident_id` for an unrepresentable date is `unknown time-xxxx`. Log tails and the issue body clip by UTF-16 units. `issue_url` uses URLSearchParams encoding.
 - incident_store: ids must match `^[0-9TZ]+-[0-9a-z]{4}$`; every field is validated on read and the report is rebuilt, never read from the `.md`.
 
@@ -43,7 +43,7 @@ TS `fooBar` is `foo_bar`; interfaces keep their name with snake_case fields; str
 - `SandboxControlView.folders_locked` is `bool` (TS `!!`); the input keeps `Option<bool>`.
 - Case-insensitive redaction uses ASCII folding for the keyword rules (as JS `/i` without `u`); the home-path rule uses Unicode folding (regex crate).
 - `list_incidents` reads names sorted (node uses OS order) before the stable newest-first sort.
-- URL hosts: lowercase + punycode only; no full UTS46 mapping or NFC.
+- URL hosts are mapped to ASCII with UTS46 by the `idna` crate (see Hardening below).
 - incident_store paths use `std::path` lexical resolve; Windows-specific `path.resolve` rules are not reproduced.
 - `default_whitelist_path()` replaces the `~/.omp` constant; `load_whitelist`/`save_whitelist` take the path.
 
@@ -60,7 +60,7 @@ Test's TESTMAP.md and `tests/notes_*.md` hold the per-test mapping (account 13+3
 ## Hardening and review follow-ups
 
 - Files holding whitelist and incident data are created with mode 0600 at open time (`OpenOptionsExt`, unix); a whitelist file over a looser one is 0600 too. The incident tmp file is 0600 and removed when the rename fails.
-- The whitelist is replaced by temp file, fsync and rename (`lucid_base::atomic_file`), at the target of a symlink. `update_whitelist` loads, changes and saves under one lock, which `save_whitelist` takes too. Whoever changes what is there uses `update_whitelist`. Another process is not kept out, kept as in the original.
+- The whitelist is replaced by temp file, fsync and rename (`lucid_base::atomic_file`), at the target of a symlink. `update_whitelist` loads, changes and saves under one lock, which `save_whitelist` takes too. Whoever changes what is there uses `update_whitelist`.
 - `os_home` and `default_whitelist_path` use `std::env::home_dir()` (HOME with passwd fallback on unix, USERPROFILE on Windows), as node `os.homedir()`; not deprecated on this toolchain (1.100).
 - `redact`: the key=value rule counts its 8-character minimum in UTF-16 units like JS (done in a closure, the class matches with `+`).
 - `http_host` delegates domain to ASCII to the `idna` crate (WHATWG config: non-transitional UTS46, CheckBidi, CheckJoiners, no STD3); errors return None (callers deny). Percent-decoding, forbidden code points, IPv4 and IPv6 stay local.
@@ -68,9 +68,9 @@ Test's TESTMAP.md and `tests/notes_*.md` hold the per-test mapping (account 13+3
 - `expand_policy_path` returns None when the result is empty after trimming (TS `!path`).
 - Not differentially checkable (real fs): `load_whitelist`, `save_whitelist`, `write_judgment_overlay`, `atomic_write` and the incident_store file functions are covered by temp-dir tests only; the differential fixture cannot see key order or null-vs-absent, so file bytes are asserted in those tests.
 - The fs functions above are not differentially checkable via `differential.json`; their bytes are pinned by `tests/files.rs` against `fixtures/files.json`, generated from `diff/files.ts`.
-- Documented, not fixed, kept as in the original: incident time, pid, folder and report path handling, and how the judgment overlay is written. `json` parser copies input to `Vec<char>`, caps depth at 512 and is O(n^2) on duplicate keys, local files only. `url_scheme_host` reads `file:` hosts differently from TS, and voice engine names `constructor`/`__proto__` give a different refusal text (allowed is false in both).
+- Other notes: the `json` parser copies input to `Vec<char>`, caps depth at 512 and finds a repeated key by index; voice engine names `constructor`/`__proto__` give a different refusal text (allowed is false in both).
 - The `UTF-16` quirks of account_policy (`validAccountName` units, U+FEFF/U+0085, `keyLast4`) are implemented but only ASCII is in the differential fixture.
-- Dependency `idna = "1.1"`: the UTS46 mapping and validation tables are Unicode data; a hand-written approximation fell open three times in the security boundary `http_host`.
+- Dependency `idna = "1.1"`: the UTS46 mapping and validation tables are Unicode data, so they come from the crate.
 
 ## creator_registry (with cui_policy)
 
@@ -81,9 +81,9 @@ Names are the TS names in snake case. `creatorSpec`, `validateCreatorEndpoint` (
 Dependencies added: `serde`, `serde_json` (the declarations come from and the rows go to JSON) and `url` (WHATWG parsing as `new URL`, including userinfo).
 
 Differences:
-- Stricter than the original: under lockdown, a declaration is refused when it belongs to another provider, when its zone is not `local`, `internal` or `external`, or when it gives an address that does not parse or is not `http`, `https`, `ws` or `wss`; the enclave flag is read after these. A `vaultRef` that starts like an `sk-` key is refused.
+- Under lockdown, a declaration is refused when it belongs to another provider, when its zone is not `local`, `internal` or `external`, or when it gives an address that does not parse or is not `http`, `https`, `ws` or `wss`; the enclave flag is read after these. A `vaultRef` that starts like an `sk-` key is refused.
 - `CreatorEndpointDef` keeps `args`, `enclave` and `workflow` as JSON values so the validator can report them; `provider_id` and `zone` are strings for the same reason. A wrong JSON type in any other field (a number for `label`) fails to deserialize, where TS reaches the validator.
-- A `null` in `baseUrl`, `command`, `vaultRef` or `args` is read as absent, as in TS. A `null` in `id`, `providerId`, `label`, `zone` or `enabled` fails to deserialize, so a reader of the settings list decodes it entry by entry and one odd entry costs only itself.
+- A `null` in `baseUrl`, `command`, `vaultRef` or `args` is read as absent. A `null` in `id`, `providerId`, `label`, `zone` or `enabled` fails to deserialize, so a reader of the settings list decodes it entry by entry and one odd entry costs only itself.
 - The workflow JSON check is `serde_json`'s skipping parser, which has no depth limit, like `JSON.parse`.
 - `gate_creator_provider` takes a sink that returns a `Result`; TS catches a throwing one.
 - `Debug` of a declaration, a row view, a verdict or a refusal shows no free text.

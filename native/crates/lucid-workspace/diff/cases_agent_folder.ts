@@ -88,7 +88,7 @@ for (let i = 0; i < 250; i++) {
 }
 
 // Folders under names no machine has, so resolving links changes nothing. Paths with `..` are left out:
-// the port normalizes them first (stricter than the original; its own test covers it).
+// the port normalizes them first (its own test covers it).
 const home = "/nxh/me", clones = "/nxh/me/.omp/lucid-workspaces";
 const protect = [home, "/nxh/me/.omp", "/nxh/me/.lucid", "/nxu", "/nxv"];
 const places = ["/", "/nxh", "/nxh/me", "/nxh/me/", "/nxh/me2", "/nxh/me/p", "/nxh/me/.omp", "/nxh/me/.omp/x", "/nxh/me/.omp/lucid-workspaces", "/nxh/me/.omp/lucid-workspaces/r", "/nxu", "/nxu/lib", "/nxu2", "/nxt", "/nxt/", "/nxt/w", "/nxh//me", "/nxv/x/.."];
