@@ -204,6 +204,12 @@ impl Area for FleetArea {
         if matches!(event, ShellEvent::FirstRoleChosen) {
             self.agents.adopt_first_run_default();
         }
+        if matches!(
+            event,
+            ShellEvent::WorkspaceOpened(_) | ShellEvent::SessionOpened { .. }
+        ) {
+            self.agents.main_moved();
+        }
         if event.get::<ShowDock>().is_some() {
             dock::show(&mut self.fleet);
         }

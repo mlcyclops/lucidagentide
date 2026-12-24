@@ -300,6 +300,8 @@ impl Engine for Busy {
             "/api/sessions" => {
                 r#"{"ok":true,"data":{"sessions":[],"groups":[],"hiddenSpokes":0,"archived":0}}"#
             }
+            "/api/asksage" => r#"{"ok":true,"data":{"configured":false,"only":false}}"#,
+            "/api/managed" => r#"{"ok":true,"data":{"managed":false,"asksageOnly":false}}"#,
             "/api/secret/pending" => r#"{"ok":true,"data":{"requests":[]}}"#,
             "/api/recovery/state" => r#"{"ok":true,"data":{"previous":null,"incidents":[]}}"#,
             p if p.starts_with("/api/net-status") => {
@@ -457,6 +459,16 @@ fn a_window_at_rest_asks_only_for_what_can_have_changed() {
             "{path} at once when it comes back"
         );
     }
+}
+
+#[test]
+fn the_agents_beside_the_chat_do_not_ask_all_the_time_either() {
+    let (mut h, engine) = busy(vec2(1222.0, 796.0));
+    press(&mut h, "Show Agents");
+    asked(&mut h, &engine, FRONT, 30);
+    let n = asked(&mut h, &engine, FRONT, 60);
+    assert!(n["/api/workspace"] <= 4, "{n:?}");
+    assert!(n["/api/session/busy"] <= 4, "{n:?}");
 }
 
 #[test]
