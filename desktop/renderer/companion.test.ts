@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, test } from "bun:test";
-import { companion, frameAddress, openPlace, turnToShow, typedWork } from "./companion.ts";
+import { companion, frameAddress, openPlace, turnToShow, typedWork, unsentPrompts } from "./companion.ts";
 
 const control = (hidden = false) => { const c = { hidden, clicks: 0, click() { this.clicks++; } }; return c as typeof c & HTMLElement; };
 
@@ -44,6 +44,15 @@ describe("the window beside the Rust app", () => {
     const preview = { ...field("http://localhost:47100"), matches: (sel: string) => sel.split(", ").includes("#prevPath") } as HTMLInputElement;
     expect(typedWork([preview], shown)).toBe(""); // the app fills the preview's address itself
     expect(typedWork([field("a", "a"), field("x")], shown)).toContain("not saved");
+  });
+
+  test("prompts that wait go with the window; one that went into the turn, or to an agent of its own, stays", () => {
+    const picture = { id: "a", dataUrl: "data:image/png;base64,AAAA", mimeType: "image/png", name: "shot.png", bytes: 3 };
+    const wait = { text: "then this", mode: "hold" as const, atts: [picture] }, pushed = { text: "note", mode: "push" as const }, away = { text: "elsewhere", mode: "hold" as const };
+    const file = { id: "f1", name: "a.pdf" };
+    expect(unsentPrompts([pushed, wait, away], (q) => (q === wait ? [file] : []), (q) => q === away)).toEqual([
+      { text: "then this", pictures: [{ dataUrl: picture.dataUrl, name: "shot.png" }], files: [file] },
+    ]);
   });
 
   test("a turn that ended before this window asked is shown once; what ended before it opened is not", () => {

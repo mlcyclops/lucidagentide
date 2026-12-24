@@ -16,7 +16,7 @@ use super::paint::{self, color};
 use super::places::{self, Form, form};
 use super::titlebar::{self, Look, QUIET, icon_button};
 use super::{Shell, rail, signals, slot, statusbar};
-use crate::areas::{AreaCtx, AreaId};
+use crate::areas::{AreaCtx, AreaId, ShellEvent};
 use crate::old_window::{self, Wish};
 
 /// `.set-head`: `padding: 13px 16px` around a 30 px button, and the line below.
@@ -171,7 +171,12 @@ impl Shell {
             AreaCtx::new(p, &self.requests, self.engine.as_ref()).with_prefs(self.prefs.as_ref());
         for wish in old.ui(ui, &ctx, body) {
             match wish {
-                Wish::Closed => self.old = None,
+                // Once: the conversation looks at the session again, for what ran in the old window.
+                Wish::Closed => {
+                    if self.old.take().is_some() {
+                        self.requests.raise(ShellEvent::of(old_window::Returned));
+                    }
+                }
                 Wish::Minimize => ui.ctx().send_viewport_cmd(ViewportCommand::Minimized(true)),
                 Wish::Maximize => titlebar::toggle_maximized(ui),
             }

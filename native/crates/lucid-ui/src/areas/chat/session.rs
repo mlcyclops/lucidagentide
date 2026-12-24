@@ -205,6 +205,25 @@ impl ChatArea {
         );
     }
 
+    /// The old window has closed. What ran there is in the session, and a turn it started may still
+    /// run: the session Main is on is asked for.
+    pub(super) fn on_return(&self, ctx: &AreaCtx<'_>) {
+        self.call(ctx, EngineCall::get("/api/session/busy"), |r| {
+            vec![Incoming::Back(r.ok())]
+        });
+    }
+
+    /// Opens Main's session again, as a press on it in the list does: its messages are read and
+    /// its running turn is adopted. A turn this window follows already stays as it is.
+    pub(super) fn on_back(&mut self, body: Option<String>, ctx: &AreaCtx<'_>) {
+        let id = body
+            .and_then(|b| serde_json::from_str::<Json>(&b).ok())
+            .and_then(|v| v["data"]["sessionId"].as_str().map(str::to_owned));
+        if let Some(id) = id {
+            self.on_session_event(&ShellEvent::SessionOpened { id }, ctx);
+        }
+    }
+
     /// `adoptMasterTurn`: attach to the turn Main runs on the opened session.
     pub(super) fn on_open_status(
         &mut self,

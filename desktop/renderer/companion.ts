@@ -15,8 +15,22 @@ export interface Companion {
   frameTicket(address: string): string;
 }
 
-/** What closing the window would lose (empty: nothing), and the unsent prompt, which the app takes over. */
-export interface Leaving { readonly lost: string; readonly draft: string }
+/** A picture of a prompt, and a prompt that waits behind a running turn with its pictures and the files the engine
+ *  holds for it. */
+export interface UnsentPicture { readonly dataUrl: string; readonly name?: string }
+export interface UnsentPrompt { readonly text: string; readonly pictures: readonly UnsentPicture[]; readonly files: readonly unknown[] }
+/** What closing the window would lose (empty: nothing), and what was not sent, which the app takes over: the text of
+ *  the message box with its pictures and the ids of its files, and the prompts that wait. */
+export interface Leaving {
+  readonly lost: string; readonly draft: string;
+  readonly pictures?: readonly UnsentPicture[]; readonly files?: readonly string[]; readonly staged?: readonly UnsentPrompt[];
+}
+
+/** The prompts that wait for the running turn to end, as the app takes them over. One that went into the turn already
+ *  ("push"), or that is on its way to an agent of its own (`busy`), stays behind. */
+export function unsentPrompts<Q extends { text: string; mode: "hold" | "push"; atts?: readonly UnsentPicture[] }>(queued: readonly Q[], filesOf: (q: Q) => readonly unknown[], busy: (q: Q) => boolean): UnsentPrompt[] {
+  return queued.filter((q) => q.mode === "hold" && !busy(q)).map((q) => ({ text: q.text, pictures: (q.atts ?? []).map(({ dataUrl, name }) => ({ dataUrl, name })), files: filesOf(q) }));
+}
 
 /** The control each place opens with, pressed as the user would. */
 const PLACES: Readonly<Record<string, readonly string[]>> = {

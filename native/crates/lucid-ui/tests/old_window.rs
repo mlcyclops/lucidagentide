@@ -4,11 +4,15 @@
 //! What is not ported opens in the old window. The test plays the host of the web views: it takes what the window
 //! asks for and answers as the page would.
 
+mod chat_fake;
+
 use std::sync::{Arc, Mutex};
 
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable as _;
-use lucid_ui::areas::{AreaId, Engine, EngineCall, EngineError, EngineReply, NoEngine};
+use lucid_ui::areas::{
+    AreaId, Engine, EngineCall, EngineError, EngineReply, EngineStream, NoEngine, StreamCall,
+};
 use lucid_ui::old_window::OldWindows;
 use lucid_ui::shell::Shell;
 use lucid_webview::message;
@@ -49,6 +53,43 @@ impl Engine for Plugins {
 
     fn is_running(&self) -> bool {
         true
+    }
+}
+
+/// An engine on session `s1` with a turn of the old window that still runs and asks.
+#[derive(Debug, Clone, Default)]
+struct Turn {
+    calls: Arc<Mutex<Vec<String>>>,
+}
+
+impl Engine for Turn {
+    fn call(&self, call: EngineCall, reply: EngineReply) {
+        self.calls.lock().expect("calls").push(call.path.clone());
+        let body = match call.path.as_str() {
+            "/api/asksage" => r#"{"ok":true,"data":{"configured":false,"only":false}}"#,
+            "/api/managed" => r#"{"ok":true,"data":{"managed":false,"asksageOnly":false}}"#,
+            "/api/session/busy" => r#"{"ok":true,"data":{"busy":"a turn runs","sessionId":"s1"}}"#,
+            "/api/session?id=s1&limit=400" => {
+                r#"{"ok":true,"data":{"messages":[{"role":"user","text":"said in the old window"},{"role":"assistant","text":"answered there"},{"role":"user","text":"go three"}],"total":3}}"#
+            }
+            "/api/chat/status" => r#"{"data":{"turnId":"t9","running":true,"sessionId":"s1"}}"#,
+            "/api/chat/attach" => concat!(
+                r#"{"type":"turn-snapshot","snapshot":{"turnId":"t9","requestId":"r9","status":"running","prompt":"go three","text":"Before the question. ","pending":[]}}"#,
+                "\n",
+                r#"{"type":"permission","id":"p9","tool":"bash","detail":"sudo true","exec":true,"options":[{"optionId":"exec:allow-once","name":"Allow once","kind":"allow_once"},{"optionId":"exec:deny","name":"Deny","kind":"reject_once"}]}"#,
+                "\n",
+            ),
+            _ => return reply(Err(EngineError::NotStarted)),
+        };
+        reply(Ok(body.to_owned()));
+    }
+
+    fn is_running(&self) -> bool {
+        true
+    }
+
+    fn stream(&self, call: StreamCall) -> EngineStream {
+        chat_fake::stream_over(self, call)
     }
 }
 
@@ -297,4 +338,48 @@ fn open_on_an_installed_plugin_shows_its_tab() {
         panic!("{commands:?}");
     };
     assert_eq!(page.place, "plugin/pathfinder");
+}
+
+#[test]
+fn prompts_that_waited_in_the_old_window_come_along() {
+    let mut w = window();
+    let id = w.trainer();
+    w.click("Back to LUCID");
+    let said = json!({ "__lucid": "leave", "leave": {
+        "lost": "", "draft": "not sent yet",
+        "staged": [
+            { "text": "then this", "pictures": [], "files": [] },
+            { "text": "and that", "pictures": [{ "dataUrl": "data:image/png;base64,iVBORw0KGgo=", "name": "shot.png" }], "files": [] },
+        ],
+    } });
+    w.says(id, &said.to_string());
+    w.h.run_steps(4);
+    assert!(!w.has("Back to LUCID"), "the window closed");
+    assert!(w.has("then this") && w.has("and that"), "both wait here");
+    assert_eq!(w.h.query_all_by_label("Remove staged prompt").count(), 2);
+    assert!(w.has("2 staged prompts came along"));
+    assert!(
+        w.h.query_all_by_value("not sent yet").next().is_some(),
+        "and the text of the message box"
+    );
+}
+
+#[test]
+fn a_turn_the_old_window_started_is_followed_here_with_its_question() {
+    let engine = Turn::default();
+    let mut w = window_with(Box::new(engine.clone()));
+    let id = w.trainer();
+    w.click("Back to LUCID");
+    w.says(id, &leave("", ""));
+    w.h.run_steps(8);
+    let calls = engine.calls.lock().expect("calls").clone();
+    let asked = |path: &str| calls.iter().filter(|c| *c == path).count();
+    assert_eq!(asked("/api/session?id=s1&limit=400"), 1, "its messages");
+    assert_eq!(asked("/api/chat/attach"), 1, "its turn");
+    assert!(!calls.iter().any(|c| c == "/api/chat"), "nothing is sent");
+    for text in ["said in the old window", "go three", "Before the question."] {
+        assert!(w.has(text), "{text}");
+    }
+    assert!(w.h.query_by_label("Allow once").is_some(), "its question");
+    assert!(w.h.query_by_label("Stop").is_some(), "and Stop");
 }

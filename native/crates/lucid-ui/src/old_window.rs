@@ -179,8 +179,70 @@ enum Leaving {
     /// It named something; the user decides.
     Lose {
         what: String,
-        draft: String,
+        kept: Kept,
     },
+}
+
+/// What the page had not sent: it goes on in the conversation here, also when the user closes it over what is lost.
+#[derive(Debug, Clone, Default)]
+struct Kept {
+    /// The text of its message box.
+    draft: String,
+    unsent: Unsent,
+}
+
+/// A picture of a prompt: its data URL and its name.
+pub(crate) type Picture = (String, Option<String>);
+
+/// What the page had not sent beyond the text of its message box. Raised once when the window closes.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Unsent {
+    /// The pictures on its message box.
+    pub(crate) pictures: Vec<Picture>,
+    /// The ids of the files on its message box. The engine holds the files.
+    pub(crate) files: Vec<String>,
+    /// The prompts that waited behind a running turn, oldest first.
+    pub(crate) staged: Vec<UnsentPrompt>,
+}
+
+/// A prompt that waited behind a running turn, with its pictures and its files as the engine described them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct UnsentPrompt {
+    pub(crate) text: String,
+    pub(crate) pictures: Vec<Picture>,
+    pub(crate) files: Vec<Value>,
+}
+
+/// The old window has closed: the conversation looks at the session again.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Returned;
+
+impl Kept {
+    /// Reads the page's answer to `leave` (`Leaving` in `desktop/renderer/companion.ts`).
+    fn of(said: &Value) -> Self {
+        let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
+        let pictures = |v: &Value| {
+            let picture = |p: &Value| {
+                let name = p["name"].as_str().map(str::to_owned);
+                Some((p["dataUrl"].as_str()?.to_owned(), name))
+            };
+            list(v).iter().filter_map(picture).collect()
+        };
+        let prompt = |p: &Value| UnsentPrompt {
+            text: p["text"].as_str().unwrap_or_default().to_owned(),
+            pictures: pictures(&p["pictures"]),
+            files: list(&p["files"]),
+        };
+        let id = |f: &Value| f.as_str().map(str::to_owned);
+        Self {
+            draft: said["draft"].as_str().unwrap_or_default().trim().to_owned(),
+            unsent: Unsent {
+                pictures: pictures(&said["pictures"]),
+                files: list(&said["files"]).iter().filter_map(id).collect(),
+                staged: list(&said["staged"]).iter().map(prompt).collect(),
+            },
+        }
+    }
 }
 
 type Answers = Arc<Mutex<Vec<(u64, Value)>>>;
@@ -350,13 +412,13 @@ impl OldPage {
             }
             "leave" if matches!(self.leaving, Leaving::Asked { .. }) => {
                 let said = m.fields.remove("leave").unwrap_or_default();
-                let text = |k: &str| said[k].as_str().unwrap_or_default().trim().to_owned();
-                let (what, draft) = (text("lost"), text("draft"));
+                let what = said["lost"].as_str().unwrap_or_default().trim().to_owned();
+                let kept = Kept::of(&said);
                 if what.is_empty() {
-                    keep(ctx, draft);
+                    keep(ctx, kept);
                     return Some(Wish::Closed);
                 }
-                self.leaving = Leaving::Lose { what, draft };
+                self.leaving = Leaving::Lose { what, kept };
                 None
             }
             _ => None,
@@ -366,10 +428,10 @@ impl OldPage {
     /// The question before something is lost. The page is hidden while it is asked.
     /// Whether it is asked.
     fn question(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, rect: Rect, now: f64) -> bool {
-        let Leaving::Lose { what, draft } = &self.leaving else {
+        let Leaving::Lose { what, kept } = &self.leaving else {
             return false;
         };
-        let (what, draft) = (what.clone(), draft.clone());
+        let (what, kept) = (what.clone(), kept.clone());
         let title = format!("Close {}?", self.place.title);
         ui.scope_builder(egui::UiBuilder::new().max_rect(rect.shrink(24.0)), |ui| {
             ui.heading(title);
@@ -377,7 +439,7 @@ impl OldPage {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 if ui.button("Close anyway").clicked() {
-                    keep(ctx, draft);
+                    keep(ctx, kept);
                     // Its requests end before the view does.
                     self.view
                         .tell(Map::from_iter([("end".to_owned(), true.into())]));
@@ -394,10 +456,13 @@ impl OldPage {
     }
 }
 
-/// The page's unsent prompt goes on in the conversation here.
-fn keep(ctx: &AreaCtx<'_>, draft: String) {
-    if !draft.is_empty() {
-        ctx.raise(ShellEvent::of(SendToChat(draft)));
+/// What the page had not sent goes on in the conversation here.
+fn keep(ctx: &AreaCtx<'_>, kept: Kept) {
+    if !kept.draft.is_empty() {
+        ctx.raise(ShellEvent::of(SendToChat(kept.draft)));
+    }
+    if kept.unsent != Unsent::default() {
+        ctx.raise(ShellEvent::of(kept.unsent));
     }
 }
 

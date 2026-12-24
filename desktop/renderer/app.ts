@@ -28,7 +28,7 @@ import { mountComposerRunner, type RunnerHandle } from "./mascot_runner.ts"; // 
 import { miniLucidCardHtml, miniMount, noteVisit, parseMascotSize, parsePresence, readLedger, readMascotHidden, readMascotSize, readPresence, shouldVisit, writeMascotHidden, writeMascotSize, writePresence, type MiniMount } from "./mini_lucid.ts"; // P-MINI.1 (ADR-0580): visits and the preference; P-MINI.3 (ADR-0596): size and the right-click turn-off
 import { mountAgentArcade, type AgentArcadeHandle } from "./mascot_game.ts";
 import { ARCADE_GAMES, type ArcadeGameId } from "../arcade_games.ts";
-import { companion, openPlace, turnToShow, typedWork } from "./companion.ts"; // ADR-R010: this window beside the Rust app
+import { companion, openPlace, turnToShow, typedWork, unsentPrompts } from "./companion.ts"; // ADR-R010: this window beside the Rust app
 import { nextGap, readinessChecklist, resolveAgentTierModel, restoreModel, type AgentModelTier, type AgentPrior, type ReadyItem } from "./agent_flow.ts"; // P-AVATAR.4: the enter flow
 import { approvalPrompt, matchApprovalUtterance, pickOption, type ApprovalOption } from "./voice_approval.ts"; // P-AVATAR.5: approve tool calls by voice
 import { mountBootCinematic } from "./boot_cinematic.ts"; // P-AVATAR.6: the hero opening over the config warm
@@ -23335,7 +23335,11 @@ if (beside) {
   beside.on("leave", () => {
     const file = $("#ideDot"), lost = file && !file.hidden ? "The open file has changes that are not saved."
       : dictatingBar() ? "A dictation is running." : typedWork($$("input, textarea") as (HTMLInputElement | HTMLTextAreaElement)[]);
-    return { lost, draft: ($("#input") as HTMLTextAreaElement | null)?.value ?? "" };
+    return {
+      lost, draft: ($("#input") as HTMLTextAreaElement | null)?.value ?? "",
+      pictures: state.attachments.map(({ dataUrl, name }) => ({ dataUrl, name })), files: composerTray?.ids() ?? [],
+      staged: unsentPrompts(state.queuedItems, (q) => queuedFiles.get(q) ?? [], (q) => pushingItems.has(q)),
+    };
   });
   adaptivePoll(2000, () => {
     if (state.streaming || activeTurnView || isLaneTarget(state.composerTarget)) return;

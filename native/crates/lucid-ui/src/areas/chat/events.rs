@@ -119,6 +119,11 @@ pub enum ChatEvent {
         /// Per-task names, when not all auto-generated.
         names: Option<Vec<String>>,
     },
+    /// `permission-resolved`: an ask was answered, in whichever window shows this turn.
+    PermissionResolved {
+        /// The ask.
+        id: String,
+    },
     /// `block`: the gate quarantined a call, or (`quarantined == Some(false)`) a tool failed.
     Block {
         /// Tool.
@@ -386,6 +391,7 @@ impl ChatEvent {
                     .collect(),
                 raw: raw(),
             },
+            "permission-resolved" => Self::PermissionResolved { id: s(v, "id") },
             "usage" => Self::Usage {
                 used: n(v, "used"),
                 size: n(v, "size"),
@@ -562,6 +568,10 @@ mod tests {
         let ChatEvent::Permission { options, .. } = p else {
             panic!("not a permission: {p:?}");
         };
+        assert_eq!(
+            ChatEvent::parse(r#"{"type":"permission-resolved","id":"p1"}"#),
+            Ok(ChatEvent::PermissionResolved { id: "p1".into() })
+        );
         assert_eq!(options[0].option_id, "y");
         assert_eq!(options[0].kind.as_deref(), Some("allow_once"));
         assert_eq!(
