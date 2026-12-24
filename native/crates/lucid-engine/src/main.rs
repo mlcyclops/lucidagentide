@@ -7,6 +7,10 @@
 //! request on to it. DIR is where the engine is installed and becomes its process folder. PROGRAM has to be the engine
 //! itself: a program that starts the engine in turn would not be recognized at the other end of the socket.
 //!
+//! With `LUCID_ENGINE_HANDOFF=stdin` it is told the tokens as one line on its standard input
+//! (`docs/parity/engine-start-line.md`) and nowhere else. It then belongs to the app that wrote the line, and ends when
+//! the engine does not come up at the first try. Without a line it makes a UI token up and tries again.
+//!
 //! `lucid-engine-rs --port N --attach M` passes requests on to an engine on port M that somebody else started.
 
 use std::error::Error;
@@ -15,17 +19,17 @@ use std::io;
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::Duration;
 
-use lucid_engine::engine::{
-    Engine, EngineCommand, EngineState, HandOver, MAIN_TOKEN, SETTINGS_TOKEN, VAULT_TOKEN,
-    supervise,
-};
+use lucid_engine::engine::{Engine, EngineCommand, EngineState, FirstStart, HandOver, supervise};
 use lucid_engine::link::SocketFolder;
 use lucid_engine::log::{self, log};
-use lucid_engine::old_engine::{LastEngine, data_folder};
+use lucid_engine::old_engine::{DataFolder, data_folder};
 use lucid_engine::owners::OwnerTable;
 use lucid_engine::parent;
+use lucid_engine::proof::random_hex;
 use lucid_engine::proxy::{FrontDoor, Limits};
+use lucid_engine::start_line::{self, Refused, Told};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
@@ -133,12 +137,13 @@ fn is_port_busy(e: &(dyn Error + 'static)) -> bool {
 
 async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
     let (port, target) = parse(std::env::args_os().skip(1)).ok_or(USAGE)?;
+    let told = take_line().await?;
     // Before the engine starts: without the public port there is nothing to start it for.
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
-    let told = stop_signal()?;
+    let signal = stop_signal()?;
     let stop = async {
         tokio::select! {
-            () = told => {}
+            () = signal => {}
             () = parent::ended(parent::from_env()) => {}
         }
     };
@@ -158,21 +163,25 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
         Target::Start(command) => {
             let folder = data_folder().ok_or("there is no home folder")?;
             let nonce = nonce()?;
-            let main_token = match token(MAIN_TOKEN)? {
-                Some(given) => given,
-                // As an engine does that is given none.
-                None => random_hex::<32>()?,
+            let (first, told) = match told {
+                Some(told) => (FirstStart::GiveUp, told),
+                // As an engine does that is given no token.
+                None => (
+                    FirstStart::Repeat,
+                    Told {
+                        main_token: random_hex::<32>()?,
+                        ..Told::default()
+                    },
+                ),
             };
-            let old = LastEngine::new(&folder, port, &nonce);
+            let old = DataFolder::new(&folder, port, &nonce);
             let what = HandOver {
                 public_port: port,
                 nonce,
-                main_token,
-                vault_token: token(VAULT_TOKEN)?,
-                settings_token: token(SETTINGS_TOKEN)?,
+                told,
             };
             let sockets = SocketFolder::new(&folder)?;
-            supervise(command, what, sockets, old, state, stop).await;
+            supervise(command, first, what, sockets, old, state, stop).await?;
         }
     }
     Ok(())
@@ -188,27 +197,20 @@ fn nonce() -> Result<String, Box<dyn Error>> {
     Ok(random_hex::<16>()?)
 }
 
-fn random_hex<const N: usize>() -> io::Result<String> {
-    use std::fmt::Write as _;
-    let mut bytes = [0; N];
-    getrandom::fill(&mut bytes)?;
-    Ok(bytes.iter().fold(String::new(), |mut hex, byte| {
-        let _ = write!(hex, "{byte:02x}");
-        hex
-    }))
-}
+/// How long the app may take to write the line. It does right after the start (`HANDOFF_TIMEOUT_MS`,
+/// `desktop/engine_handoff.ts`).
+const LINE_WAIT: Duration = Duration::from_secs(10);
 
-/// The token in this variable, in the form an engine takes (`isToken`, `desktop/engine_handoff.ts`).
-fn token(name: &str) -> Result<Option<String>, String> {
-    let Some(given) = std::env::var_os(name).filter(|t| !t.is_empty()) else {
+/// What the app tells this program, when it has announced that.
+async fn take_line() -> Result<Option<Told>, Refused> {
+    if !start_line::announced(std::env::var_os(start_line::ANNOUNCED).as_deref())? {
         return Ok(None);
-    };
-    let fits =
-        |t: &String| (32..=512).contains(&t.len()) && t.bytes().all(|b| b.is_ascii_graphic());
-    let given = given.into_string().ok().filter(fits);
-    given
-        .map(Some)
-        .ok_or_else(|| format!("{name} is not a token"))
+    }
+    let reading = tokio::task::spawn_blocking(|| start_line::read(io::stdin().lock()));
+    match tokio::time::timeout(LINE_WAIT, reading).await {
+        Ok(Ok(told)) => told.map(Some),
+        _ => Err(Refused::NoLine),
+    }
 }
 
 /// Resolves when the program is told to end.
