@@ -35,6 +35,9 @@ export async function noteLeftOut(load: () => Promise<LeftOutView | null>, told:
   await told().catch(() => {});
 }
 
+/** Is a stream's error a session that did not start (harness/omp/protection_refusal.ts)? Any other one is not the end of the turn. */
+export const isStartRefusal = (message: string): boolean => message.startsWith("LUCID did not start ");
+
 /** The card in place of an answer when the session did not start. */
 export function startRefusedCard(message: string): string {
   return `<div class="noresp-card" role="alert" data-start-refused><div class="noresp-h">${icon("shield", 14)}<span>The agent did not start</span></div><div class="noresp-b">${esc(message)}</div></div>`;
