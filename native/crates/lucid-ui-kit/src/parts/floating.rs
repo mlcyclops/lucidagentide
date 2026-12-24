@@ -78,6 +78,10 @@ impl<'a> Dialog<'a> {
 
     /// Whether it still takes no input ([`settling`](super::settling)): its content is disabled, only its
     /// controls look it, and nothing asks it to close.
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "takes the answer of `settling` as it is"
+    )]
     pub fn settling(mut self, yes: bool) -> Self {
         self.settling = yes;
         self

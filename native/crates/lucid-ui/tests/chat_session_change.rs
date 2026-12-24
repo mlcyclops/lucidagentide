@@ -351,9 +351,9 @@ fn a_double_click_removes_one_queued_prompt() {
     queue(&mut h, "gamma");
     let x = h.query_all_by_label("Remove staged prompt").last();
     let pos = x.expect("a queued prompt").rect().center();
-    h.hover_at(pos);
-    h.step();
     for pressed in [true, false, true, false] {
+        h.hover_at(pos);
+        h.step();
         h.event(Event::PointerButton {
             pos,
             button: PointerButton::Primary,

@@ -68,6 +68,10 @@ pub fn settling(ctx: &Context, place: Id, shown: impl std::hash::Hash + std::fmt
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "a press or a release, as egui's own events say it"
+)]
 mod tests {
     use egui::{Event, Id, Key, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
     use egui_kittest::Harness;
