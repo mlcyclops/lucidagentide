@@ -583,13 +583,15 @@ impl Voice {
         self.installed_models(ui, ctx, &st);
     }
 
-    /// The status, polled every 500 ms while the long start request runs, so the bar shows live
+    /// The status, polled every 500 ms while the long start request runs or the engine says an
+    /// install is under way (started before Settings was opened again), so the bar shows live
     /// download progress. Best-effort: nothing is drawn until it lands (`card.innerHTML = ""`).
     fn whisper_status(&mut self, ui: &Ui, ctx: &AreaCtx<'_>) -> Option<Value> {
-        // Poll while the long start request runs, so the bar shows live download progress.
         let now = ui.input(|i| i.time);
-        if self.wstart.busy() {
-            if now - self.last_wpoll >= 0.5 {
+        let installing = data(self.whisper.state()).is_some_and(|d| b(&d["install"], "active"));
+        if self.wstart.busy() || installing {
+            // One read at a time: a slow one still lands.
+            if now - self.last_wpoll >= 0.5 && !self.whisper.pending() {
                 self.last_wpoll = now;
                 self.whisper.reload(ctx);
             }

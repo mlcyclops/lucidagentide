@@ -65,7 +65,6 @@ Taken: 372. Through PR 6: done 121, partial 95, left 156 (each with its reason),
 
 ## Gaps the area cannot close alone
 
-- Persisted layout and last category (SETTINGS-172, SETTINGS-173): the original keeps them in localStorage. The Rust app has no preferences store an area can reach yet; state lives for the window.
 - Focus trap and focus return (SETTINGS-169, SETTINGS-170), scrim click (SETTINGS-165) and other fly-outs closing Settings (SETTINGS-195) belong to the shell overlay.
 - Command palette entries "Settings: <card>" (SETTINGS-197 to SETTINGS-228): the palette lives in the shell; `SettingsArea::open_to` is the deep link they call once the shell can reach the area.
 
@@ -83,8 +82,8 @@ Taken: 372. Through PR 6: done 121, partial 95, left 156 (each with its reason),
 | SETTINGS-169 | Tab and Shift+Tab focus trap inside the window layout | left: focus trap belongs to the shell overlay |
 | SETTINGS-170 | On close, focus returns to the control that opened Settings and the previously lit rail button lights again... | left: focus return and rail highlight belong to the shell |
 | SETTINGS-171 | On open, keyboard focus lands on the active category in the nav | done (settings_frame, settings_nav) |
-| SETTINGS-172 | Settings layout choice persisted in localStorage `lucid.settings.layout` | left: no preferences store reaches the areas yet |
-| SETTINGS-173 | Last-viewed category remembered in localStorage `lucid.settings.category`; a deep link overrides it | left: no preferences store reaches the areas yet |
+| SETTINGS-172 | Settings layout choice persisted in localStorage `lucid.settings.layout` | done (the_settings_layout_and_the_last_category_are_kept) |
+| SETTINGS-173 | Last-viewed category remembered in localStorage `lucid.settings.category`; a deep link overrides it | done (the_settings_layout_and_the_last_category_are_kept) |
 | SETTINGS-175 | Category "Overview" (gauge icon, blurb "What's connected") | done (settings_frame, settings_nav) |
 | SETTINGS-176 | Category "Workspace & profile" (folder icon, "Folder, name, personalization") | done (settings_frame, settings_nav) |
 | SETTINGS-177 | Category "Models & providers" (spark icon, "Providers, gateway, local models") | done (settings_frame, settings_nav) |
@@ -169,16 +168,16 @@ Taken: 372. Through PR 6: done 121, partial 95, left 156 (each with its reason),
 | SETTINGS-363 | Live season preview tile animating the hovered, pinned or next season, with caption | left: the animated preview tile needs the shell's season backdrop renderer |
 | SETTINGS-364 | Chat background card: thumbnail or "no image", "Choose image…"/"Replace image…" (png/jpeg/webp/gif under 9... | partial: Choose image is disabled (no file picker yet, so the 9 MB check is not ported) and the thumbnail shows "image set" (no image loader for data URLs) (chat_bg_remove_and_refused_save_toasts) |
 | SETTINGS-365 | Chat background "Display" select: Off / Ambient - faint 25% wash / Flashlight - reveal on hover (black back... | done (chat_bg_mode_and_remove_post_patches) |
-| SETTINGS-366 | Chat scrolling "Switching agents" select: Jump to the newest message / Return to where I left off | partial: kept while the window lives, not across restarts (no prefs store) (chat_scroll_select_switches) |
-| SETTINGS-367 | Working status "While the agent works" select: One status line (Details opens more) / Full detail | partial: kept while the window lives, not across restarts (no prefs store) (working_status_defaults_and_toggles) |
-| SETTINGS-368 | Working status "Show a time estimate (experimental)" checkbox | partial: kept while the window lives, not across restarts (no prefs store) (working_status_defaults_and_toggles) |
-| SETTINGS-369 | Working status "Show a progress ring" checkbox | partial: kept while the window lives, not across restarts (no prefs store) (working_status_defaults_and_toggles) |
-| SETTINGS-379 | Floating Agents "Show floating Agents" checkbox (live) | partial: switch works, kept while the window lives; buddies sync is the shell (floating_agents_default_on_and_flip) |
-| SETTINGS-380 | Floating Agents "Suggest ideas after each turn" checkbox (at most every 3 minutes per agent) | partial: switch works, kept while the window lives; buddies sync is the shell (floating_agents_default_on_and_flip) |
-| SETTINGS-381 | Trivia Wire "Show the Trivia Wire" toggle; toast "Trivia Wire on/off"; off-state note | partial: kept while the window lives, not across restarts (no prefs store) (trivia_toggle_toasts_and_shows_sources_and_role_pack) |
-| SETTINGS-382 | Trivia sources checkboxes "Past sessions & chats", "Knowledge Graph", "Code graph" | partial: kept while the window lives, not across restarts (no prefs store) (trivia_toggle_toasts_and_shows_sources_and_role_pack) |
+| SETTINGS-366 | Chat scrolling "Switching agents" select: Jump to the newest message / Return to where I left off | partial: kept over a restart; the conversation does not read it (chat_scroll_select_switches, chat_scrolling_and_working_status_are_kept) |
+| SETTINGS-367 | Working status "While the agent works" select: One status line (Details opens more) / Full detail | partial: kept over a restart; the conversation does not read it (working_status_defaults_and_toggles, chat_scrolling_and_working_status_are_kept) |
+| SETTINGS-368 | Working status "Show a time estimate (experimental)" checkbox | partial: kept over a restart; the conversation does not read it (working_status_defaults_and_toggles, chat_scrolling_and_working_status_are_kept) |
+| SETTINGS-369 | Working status "Show a progress ring" checkbox | partial: kept over a restart; the conversation does not read it (working_status_defaults_and_toggles, chat_scrolling_and_working_status_are_kept) |
+| SETTINGS-379 | Floating Agents "Show floating Agents" checkbox (live) | partial: kept over a restart; no floating Agents are drawn yet (floating_agents_default_on_and_flip, floating_agents_and_the_mascot_are_kept) |
+| SETTINGS-380 | Floating Agents "Suggest ideas after each turn" checkbox (at most every 3 minutes per agent) | partial: kept over a restart; no floating Agents are drawn yet (floating_agents_default_on_and_flip, floating_agents_and_the_mascot_are_kept) |
+| SETTINGS-381 | Trivia Wire "Show the Trivia Wire" toggle; toast "Trivia Wire on/off"; off-state note | done (trivia_toggle_toasts_and_shows_sources_and_role_pack, the_trivia_switch_sources_and_pack_are_kept) |
+| SETTINGS-382 | Trivia sources checkboxes "Past sessions & chats", "Knowledge Graph", "Code graph" | done (trivia_toggle_toasts_and_shows_sources_and_role_pack, the_trivia_switch_sources_and_pack_are_kept) |
 | SETTINGS-383 | "Recycle trivia" (disabled without a model, "Generating…"); toasts "Fresh trivia ready", "Re-seed blocked",... | done (trivia_recycle_keeps_the_pack_when_blocked_or_short) |
-| SETTINGS-384 | Trivia pack status "Using a generated <role> pack (<n> questions)" + "Use built-in" (toast "Back to the bui... | partial: questions kept while the window lives; the ticker that plays them is not ported (trivia_recycle_adopts_a_valid_pack_and_use_built_in_clears_it, model_label_matches_the_typescript) |
+| SETTINGS-384 | Trivia pack status "Using a generated <role> pack (<n> questions)" + "Use built-in" (toast "Back to the bui... | partial: the ticker that plays the questions is not ported (trivia_recycle_adopts_a_valid_pack_and_use_built_in_clears_it, the_trivia_switch_sources_and_pack_are_kept, model_label_matches_the_typescript) |
 | SETTINGS-385 | Settings window card radios "Window" (recommended) / "Side panel" | left: drawn by the lead's settings_layout.rs |
 | SETTINGS-386 | Developer card "Developer mode" checkbox: respawns the agent, shows/hides the Logs rail panel, AskSage tool... | partial: Logs rail show/hide is the shell (developer_mode_posts_rereads_and_toasts) |
 | SETTINGS-387 | Developer crash-dump note naming the dump folder and its caveat | done (developer_without_a_dump_dir_has_no_crash_note) |

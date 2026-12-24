@@ -93,6 +93,12 @@ impl Prefs {
         }
     }
 
+    /// Every switch, in one order.
+    fn switches(&mut self) -> [&mut bool; 6] {
+        let [a, b, c, d] = &mut self.kinds;
+        [&mut self.enabled, &mut self.sound, a, b, c, d]
+    }
+
     /// `serializeAttentionPrefs`.
     fn serialize(&self) -> String {
         let mut kinds = serde_json::Map::new();
@@ -107,23 +113,45 @@ impl Prefs {
 pub(in crate::areas::settings) fn create() -> Box<dyn Card> {
     Box::new(Notifications {
         prefs: Fetch::new("/api/ui/prefs"),
+        fresh: Call::default(),
         save: Call::default(),
         cur: None,
+        flips: Vec::new(),
     })
 }
 
 #[derive(Debug)]
 struct Notifications {
     prefs: Fetch,
+    /// The read before a write: the preference may have been saved elsewhere since `prefs`.
+    fresh: Call,
     save: Call,
     /// The preference as last read or set (`uiPrefs` mirror).
     cur: Option<Prefs>,
+    /// The switches flipped here and not yet written, by their place in [`Prefs::switches`].
+    flips: Vec<(usize, bool)>,
 }
 
-impl Card for Notifications {
-    fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, _req: &mut CardReq) {
-        if let Some(why) = self.save.poll().as_ref().and_then(refusal) {
+impl Notifications {
+    /// Writes the flipped switches over what the engine has now, and tells what it did not take.
+    fn land(&mut self, ctx: &AreaCtx<'_>) {
+        let mut why = None;
+        if let Some(r) = self.fresh.poll() {
+            why = refusal(&r);
+            if let (None, Ok(v)) = (&why, &r) {
+                let mut now = Prefs::parse(ui_pref(v, KEY));
+                let mut switches = now.switches();
+                for (i, on) in self.flips.drain(..) {
+                    *switches[i] = on;
+                }
+                let body = json!({ "key": KEY, "value": now.serialize() }).to_string();
+                self.save.send(ctx, EngineCall::post("/api/ui/prefs", body));
+                self.cur = Some(now);
+            }
+        }
+        if let Some(why) = why.or_else(|| self.save.poll().as_ref().and_then(refusal)) {
             // Back to what the engine has.
+            self.flips.clear();
             self.cur = None;
             self.prefs.reload(ctx);
             ctx.toast(
@@ -132,13 +160,31 @@ impl Card for Notifications {
                     .timeout(4000.0),
             );
         }
+    }
+}
+
+impl Card for Notifications {
+    fn background(&mut self, ctx: &AreaCtx<'_>) {
+        self.land(ctx);
+    }
+
+    // Kept while a switch is being written, so it is not lost.
+    fn reopen(&mut self) -> bool {
+        self.prefs = Fetch::new("/api/ui/prefs");
+        self.cur = None;
+        self.fresh.busy() || self.save.busy()
+    }
+
+    fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, _req: &mut CardReq) {
+        self.land(ctx);
         let load = self.prefs.poll(ctx);
         let Some(v) = ready(ui, load) else { return };
         let p = self
             .cur
             .get_or_insert_with(|| Prefs::parse(ui_pref(v, KEY)));
         lead(ui);
-        let mut changed = switch(
+        let mut before = p.clone();
+        switch(
             ui,
             &mut p.enabled,
             "Show system notifications",
@@ -146,14 +192,14 @@ impl Card for Notifications {
         );
         let enabled = p.enabled;
         ui.add_enabled_ui(enabled, |ui| {
-            changed |= switch(
+            switch(
                 ui,
                 &mut p.sound,
                 "Play a sound",
                 "the system's notification sound.",
             );
             for ((_, label, desc), on) in KINDS.iter().zip(p.kinds.iter_mut()) {
-                changed |= switch(ui, on, label, desc);
+                switch(ui, on, label, desc);
             }
         });
         note_icon(
@@ -161,9 +207,15 @@ impl Card for Notifications {
             "bell",
             "The Needs you bell in the title bar lists every open item, whatever these switches say. A failed or canceled turn only marks the bell.",
         );
-        if changed {
-            let body = json!({ "key": KEY, "value": p.serialize() }).to_string();
-            self.save.send(ctx, EngineCall::post("/api/ui/prefs", body));
+        let mut after = p.clone();
+        let changed = before.switches().into_iter().zip(after.switches());
+        for (i, (was, is)) in changed.enumerate() {
+            if was != is {
+                self.flips.push((i, *is));
+            }
+        }
+        if !self.flips.is_empty() && !self.fresh.busy() {
+            self.fresh.send(ctx, EngineCall::get("/api/ui/prefs"));
         }
     }
 }

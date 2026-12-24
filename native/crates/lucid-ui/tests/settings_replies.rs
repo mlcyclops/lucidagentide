@@ -772,3 +772,63 @@ fn both_pressed_datasets_are_kept() {
     assert_eq!(last.len(), 2, "{sent:?}");
     assert_eq!(last[0], "user_custom_12_fed_regs_content");
 }
+
+/// Each switch is written over what the engine has at that moment, so a change made elsewhere since the
+/// card was opened stays; and it is written when Settings was closed before the read answered.
+#[test]
+fn a_notification_switch_writes_over_what_is_stored_now() {
+    let stored = |sound: bool| {
+        let value =
+            json!({ "enabled": true, "sound": sound, "kinds": { "done": true } }).to_string();
+        json!({ "ok": true, "data": { "prefs": { "lucid.attention.v1": value } } }).to_string()
+    };
+    for close in [false, true] {
+        let e = all()
+            .get("/api/ui/prefs", &stored(false))
+            .post("/api/ui/prefs", r#"{"ok":true}"#);
+        let mut h = open("appearance", "notifications", e);
+        h.state_mut().engine =
+            std::mem::take(&mut h.state_mut().engine).get("/api/ui/prefs", &stored(true));
+        h.state_mut().engine.hold(Method::Get, "/api/ui/prefs");
+        click(&mut h, "Finished");
+        if close {
+            h.state_mut().closed = true;
+            steps(&mut h, 4);
+        }
+        h.state().engine.release();
+        steps(&mut h, 4);
+        let sent = posts(&h, "/api/ui/prefs");
+        assert_eq!(sent.len(), 1, "closed {close}");
+        let value: Value =
+            serde_json::from_str(sent[0]["value"].as_str().expect("value")).expect("json");
+        assert_eq!(value["sound"], true, "closed {close}: {value}");
+        assert_eq!(value["kinds"]["done"], false, "closed {close}: {value}");
+    }
+}
+
+/// A download another opening of the card started is followed until it ends.
+#[test]
+fn a_download_under_way_is_followed_after_reopening() {
+    let status = |active: bool| {
+        let mut v: Value =
+            serde_json::from_str(&fixture("knowvoice/whisper-status.json")).expect("json");
+        v["data"]["install"] = json!({ "active": active, "phase": "downloading", "fraction": 0.2 });
+        v.to_string()
+    };
+    let e = all().get("/api/whisper/status", &status(true));
+    let mut h = open("voice", "voice", e);
+    let reads = |h: &H| h.state().engine.calls_to("/api/whisper/status").len();
+    let before = reads(&h);
+    steps(&mut h, 40);
+    assert!(
+        reads(&h) - before >= 8,
+        "{} reads in 10 s",
+        reads(&h) - before
+    );
+    h.state_mut().engine =
+        std::mem::take(&mut h.state_mut().engine).get("/api/whisper/status", &status(false));
+    steps(&mut h, 8);
+    let done = reads(&h);
+    steps(&mut h, 40);
+    assert_eq!(reads(&h), done, "and no longer once it is over");
+}

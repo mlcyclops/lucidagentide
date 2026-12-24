@@ -13,7 +13,7 @@ use egui_kittest::{Harness, SnapshotOptions};
 use lucid_ui::areas::settings::nav::SettingsLayout;
 use lucid_ui::areas::settings::{SettingsArea, drawn_cards};
 use lucid_ui::areas::{
-    Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, Method, Requests,
+    Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, MemPrefs, Method, Requests,
 };
 use lucid_ui_kit::audit::{audit_harness, report_card};
 use lucid_ui_kit::theme::Palette;
@@ -155,6 +155,8 @@ pub(crate) struct St {
     pub(crate) engine: FakeEngine,
     /// Skip drawing the area, as the shell does while the overlay is closed.
     pub(crate) closed: bool,
+    /// The UI preferences, as they stay on disk over a restart.
+    pub(crate) prefs: MemPrefs,
 }
 
 /// A harness drawing the area like the shell's overlay does.
@@ -175,6 +177,18 @@ pub(crate) fn harness_at(
     dt: f32,
     setup: impl FnOnce(&mut SettingsArea),
 ) -> Harness<'static, St> {
+    harness_kept(palette, size, engine, dt, MemPrefs::default(), setup)
+}
+
+/// [`harness_at`] over the preferences an earlier run kept.
+pub(crate) fn harness_kept(
+    palette: &'static Palette,
+    size: Vec2,
+    engine: FakeEngine,
+    dt: f32,
+    prefs: MemPrefs,
+    setup: impl FnOnce(&mut SettingsArea),
+) -> Harness<'static, St> {
     let mut area = SettingsArea::default();
     setup(&mut area);
     let st = St {
@@ -183,6 +197,7 @@ pub(crate) fn harness_at(
         requests: Requests::default(),
         engine,
         closed: false,
+        prefs,
     };
     let mut h = Harness::builder()
         .with_size(size)
@@ -197,7 +212,9 @@ pub(crate) fn harness_at(
                 }
                 lucid_ui_kit::theme::apply(ui.ctx(), st.palette);
                 let time = ui.input(|i| i.time);
-                let ctx = AreaCtx::new(st.palette, &st.requests, &st.engine).with_time(time);
+                let ctx = AreaCtx::new(st.palette, &st.requests, &st.engine)
+                    .with_time(time)
+                    .with_prefs(&st.prefs);
                 st.area.background(&ctx);
                 if st.closed {
                     return;
