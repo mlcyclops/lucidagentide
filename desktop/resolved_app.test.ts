@@ -94,8 +94,9 @@ for (let i = 0; i < 200; i++) updateWhitelist((s) => upsertEntry(s, { id: proces
   const built = await Bun.build({ entrypoints: [src], target: "node", outdir: home });
   expect(built.success).toBe(true);
   const env = { ...process.env, HOME: home, USERPROFILE: home, LUCID_MANAGED_CONFIG: join(home, "managed.json") };
-  const runs = ["a", "b"].map((who) => Bun.spawn(["node", join(home, "w.js"), who], { cwd: home, env, stderr: "ignore" }));
-  await Promise.all(runs.map((p) => p.exited));
+  const runs = ["a", "b"].map((who) => Bun.spawn(["node", join(home, "w.js"), who], { cwd: home, env, stderr: "pipe" }));
+  const ended = await Promise.all(runs.map(async (p) => ({ said: (await new Response(p.stderr).text()).trim().split("\n").slice(0, 6).join(" | "), code: await p.exited })));
+  expect(ended).toEqual([{ said: "", code: 0 }, { said: "", code: 0 }]); // a writer that ends early says why
   const entries = (await Bun.file(join(home, ".omp", "lucid-whitelist.json")).json() as { entries: unknown[] }).entries;
   expect(entries.length).toBe(400);
 }, 60_000);
