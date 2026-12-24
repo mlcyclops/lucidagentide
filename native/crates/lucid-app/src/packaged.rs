@@ -50,22 +50,27 @@ pub(crate) struct Package {
     stamp: String,
 }
 
+/// Where the files of the program `exe` are when it is installed, whether they are whole or not.
+pub(crate) fn resources_of(exe: &Path, platform: &str) -> Option<PathBuf> {
+    // The menu entry or a link may lead here through a symlink.
+    let exe = exe
+        .canonicalize()
+        .map_or_else(|_| exe.to_owned(), |p| plain(&p));
+    let dir = exe.parent()?;
+    Some(if platform == "darwin" {
+        dir.with_file_name("Resources")
+    } else {
+        dir.join("resources")
+    })
+}
+
 /// The package the program `exe` belongs to, or `None` in a source checkout.
 ///
 /// # Errors
 /// The user-facing reason when a part is missing, naming it.
 pub(crate) fn find(exe: &Path, platform: &str) -> Result<Option<Package>, String> {
-    // The menu entry or a link may lead here through a symlink.
-    let exe = exe
-        .canonicalize()
-        .map_or_else(|_| exe.to_owned(), |p| plain(&p));
-    let Some(dir) = exe.parent() else {
+    let Some(resources) = resources_of(exe, platform) else {
         return Ok(None);
-    };
-    let resources = if platform == "darwin" {
-        dir.with_file_name("Resources")
-    } else {
-        dir.join("resources")
     };
     let record = resources.join("parts.json");
     let text = match std::fs::read_to_string(&record) {

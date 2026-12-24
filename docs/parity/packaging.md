@@ -51,6 +51,10 @@ build, and so does a new version of Bun or Python until its licence file is ther
   released app. `~/.omp` is shared, as between any two instances. `LUCID_PORT=5319` takes the released app's folder.
   This ends when the Rust app becomes the released one, which needs an import of the old data folder.
 - **`lucid://` stays with the released app**: no package registers it.
+- **Scheduled jobs stay with the installed LUCID.** Both use one job list. A task of the system (systemd timer, launchd
+  agent, Task Scheduler) belongs to the install that registered it: the packaged app names itself to the engine
+  (`LUCID_JOB_TASK_OWNER`), changes at its start only tasks that carry its name, and registers none, because it is removed
+  by deleting its folder. A job armed in it runs while it is open.
 - **WebKitGTK is not linked into the Linux app.** The web view is `resources/liblucid_webview.so`, loaded with the first
   page. Without WebKitGTK 4.1 the app works, and a page says what to install. No screen opens a page yet.
 - **The app draws with OpenGL (glow) on all systems.** A Windows without OpenGL 2 (virtual machine, remote desktop, no

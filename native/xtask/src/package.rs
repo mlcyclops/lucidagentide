@@ -103,6 +103,41 @@ fn package_of(path: &str) -> Option<String> {
     Some(format!("node_modules/{}", name.join("/")))
 }
 
+/// No file of the package names the home folder of whoever built it.
+fn check_no_builder(folder: &Path) -> Result<()> {
+    let Some(home) = std::env::home_dir().filter(|h| h.components().count() > 1) else {
+        return Ok(());
+    };
+    let needle = home.display().to_string().into_bytes();
+    let mut files = Vec::new();
+    walk(folder, "", &|_| false, &mut files)?;
+    for f in files {
+        let bytes = fs::read(folder.join(&f)).map_err(|e| format!("{f}: {e}"))?;
+        if holds(&bytes, &needle) {
+            return Err(format!(
+                "{f} names the build machine's folder {}",
+                home.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Whether `bytes` hold `needle`.
+fn holds(bytes: &[u8], needle: &[u8]) -> bool {
+    let Some((first, rest)) = needle.split_first() else {
+        return true;
+    };
+    let mut at = 0;
+    while let Some(i) = bytes[at..].iter().position(|b| b == first) {
+        at += i + 1;
+        if bytes[at..].starts_with(rest) {
+            return true;
+        }
+    }
+    false
+}
+
 /// The folder of the package a file is in, wherever its `node_modules` is.
 fn folder_of_package(path: &str) -> Option<String> {
     let (before, rest) = path.rsplit_once("node_modules/")?;
@@ -308,8 +343,27 @@ impl Build {
                 "--target-dir",
             ])
             .arg(self.release.parent().ok_or("no target folder")?)
+            .env("RUSTFLAGS", self.rustflags(""))
             .current_dir(self.repo.join(dir)))?;
         Ok(self.release.join(format!("{bin}{}", self.target.exe)))
+    }
+
+    /// `first` and the flags that keep the folders of the build machine out of the programs: the texts of errors name
+    /// source files, and those then start at `/cargo` and `/lucid`. The last rule that fits a path is the one taken.
+    fn rustflags(&self, first: &str) -> String {
+        let home = std::env::home_dir().unwrap_or_default();
+        let cargo =
+            std::env::var_os("CARGO_HOME").map_or_else(|| home.join(".cargo"), PathBuf::from);
+        let rule = |from: &Path, to: &str| format!("--remap-path-prefix={}={to}", from.display());
+        [
+            first.to_owned(),
+            rule(&home, "/home"),
+            rule(&cargo, "/cargo"),
+            rule(&self.repo, "/lucid"),
+        ]
+        .join(" ")
+        .trim()
+        .to_owned()
     }
 
     /// `package` as a shared library, built with `--cfg <cfg>`.
@@ -328,7 +382,7 @@ impl Build {
             ])
             .arg("--target-dir")
             .arg(self.release.parent().ok_or("no target folder")?)
-            .env("RUSTFLAGS", format!("--cfg {cfg}"))
+            .env("RUSTFLAGS", self.rustflags(&format!("--cfg {cfg} ")))
             .current_dir(self.repo.join("native")))?;
         let name = package.replace('-', "_");
         let (before, after) = (std::env::consts::DLL_PREFIX, std::env::consts::DLL_SUFFIX);
@@ -538,6 +592,11 @@ impl Build {
         #[cfg(not(unix))]
         for f in ["omp.exe", "omp.bunx"] {
             copy(&self.repo.join("node_modules/.bin").join(f), &bin.join(f))?;
+            // The starter does nothing without the file that names its script.
+            self.needs.insert(
+                format!("repo/node_modules/.bin/{f}"),
+                "omp's start file".to_owned(),
+            );
         }
         Ok(())
     }
@@ -545,10 +604,12 @@ impl Build {
     /// Python's compiled form of the modules the scanner loads: an installed app cannot write them, and each start of
     /// the scanner would compile them again. "Unchecked", because unpacking changes the times of the files.
     fn compile_scanner(&self) -> Result<()> {
-        const CODE: &str = "import sys, py_compile as c; sys.path.insert(0, '.'); import server\n\
+        // `dfile`: the name a compiled file shows in an error, from `resources` and not from the build machine's root.
+        const CODE: &str = "import sys, os, py_compile as c; sys.path.insert(0, '.'); import server\n\
+            root = os.path.realpath(os.path.join('..', '..'))\n\
             for m in list(sys.modules.values()):\n    \
                 f = getattr(m, '__file__', None)\n    \
-                if f and f.endswith('.py'): c.compile(f, doraise=True, invalidation_mode=c.PycInvalidationMode.UNCHECKED_HASH)";
+                if f and f.endswith('.py'): c.compile(f, dfile=os.path.relpath(os.path.realpath(f), root), doraise=True, invalidation_mode=c.PycInvalidationMode.UNCHECKED_HASH)";
         let python = self.needs.iter().find(|(path, what)| {
             what.starts_with("Python")
                 && (path.ends_with("/python3") || path.ends_with("/python.exe"))
@@ -642,12 +703,17 @@ impl Build {
             ("with an empty", |p, _| fs::write(p, "")),
             ("with another", |p, n| fs::File::create(p)?.set_len(n)),
         ];
-        for name in ["LUCID_BUN_BIN", "LUCID_OMP_BIN", "SCANNER_PYTHON"] {
-            // `.bin/omp` is a link: what counts is the file it starts.
-            let path = Path::new(own[name]);
-            let path = path
-                .canonicalize()
-                .map_err(|e| format!("{}: {e}", path.display()))?;
+        // Every file a start needs; a link (`.bin/omp`) by the file it leads to.
+        let parts: BTreeSet<PathBuf> = self
+            .needs
+            .keys()
+            .map(|p| {
+                let at = self.resources.join(p);
+                at.canonicalize()
+                    .map_err(|e| format!("{}: {e}", at.display()))
+            })
+            .collect::<Result<_>>()?;
+        for path in parts {
             let away = path.with_extension("away");
             let moved = |from: &Path, to: &Path| {
                 fs::rename(from, to).map_err(|e| format!("{}: {e}", from.display()))
@@ -947,6 +1013,7 @@ fn build(target: Target) -> Result<()> {
     b.check_own_programs(&program)?;
     b.check_workspace(&program)?;
     println!("{}", b.licenses(&list, &b.front(&folder))?);
+    check_no_builder(&folder)?;
 
     let file = b.pack(&native.join("packaging"), &work, &folder)?;
     // For a person who tries the package: the steps, and the text of the step with a hidden character (written here,
@@ -1090,6 +1157,18 @@ mod tests {
             assert_eq!(have, want, "from {mode:o}");
         }
         fs::remove_dir_all(dir).expect("cleanup");
+    }
+
+    #[test]
+    fn a_text_is_found_wherever_it_starts() {
+        for (bytes, want) in [
+            (&b"xx/home/a/home/ab/y"[..], true),
+            (b"/home/ab", true),
+            (b"/home/a", false),
+            (b"", false),
+        ] {
+            assert_eq!(holds(bytes, b"/home/ab"), want, "{bytes:?}");
+        }
     }
 
     #[test]

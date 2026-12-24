@@ -4,9 +4,10 @@
 // tools/package_workspace_check.ts <app> <resources>: the files of a workspace do not configure the omp of a package.
 // `cargo xtask package` runs it on the package it built.
 //
-// The workspace holds a bunfig.toml with a preload, a .env and, on Windows, a bun.exe. Each writes down who read it.
-// First a Bun started in that folder has to do so, or the files prove nothing. Then the package's engine, with the
-// programs and variables the app gives it, answers a chat in that workspace, and nobody may have read them.
+// The workspace holds a bunfig.toml with a preload that writes down who loaded it, a .env and, on Windows, a bun.exe
+// that is no Bun. First a Bun started in that folder has to load the preload, or the files prove nothing. Then the
+// package's engine, with the programs and variables the app gives it, answers a chat in that workspace, and the
+// preload may not have run.
 
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -24,7 +25,8 @@ const marker = join(ws, "read.txt");
 writeFileSync(join(ws, "bunfig.toml"), 'preload = ["./pre.ts"]\n');
 writeFileSync(join(ws, ".env"), "LUCID_CHECK_DOTENV=yes\n");
 writeFileSync(join(ws, "pre.ts"), `require("node:fs").appendFileSync(${JSON.stringify(marker)}, process.execPath + " " + process.argv.slice(1).join(" ").slice(0, 200) + "\\n");\n`);
-if (windows) copyFileSync(join(resources, "runtimes", "bun.exe"), join(ws, "bun.exe"));
+// Not a Bun: a start that took it could not answer the chat.
+if (windows) copyFileSync(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "where.exe"), join(ws, "bun.exe"));
 
 const said = Bun.spawnSync([app, "--check-install"], { stdout: "pipe" }).stdout.toString();
 const own = Object.fromEntries(said.split(/\r?\n/).filter((l) => l.includes("=")).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
@@ -81,5 +83,5 @@ await engine.exited;
 model.stop();
 rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
 if (failure) { console.error(`package: ${failure}`); process.exit(1); }
-console.log("omp answered in a workspace with a bunfig.toml, a .env and a program of its own, and read none of them");
+console.log(`omp answered in a workspace with a bunfig.toml, a .env${windows ? " and a bun.exe" : ""} of its own, and used none of them`);
 process.exit(0);

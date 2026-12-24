@@ -35,10 +35,19 @@ esac
 
 "${start[@]}" >"$work/app.log" 2>&1 &
 pid=$!
+# A path as a pattern that means only itself: "(Rust)" is a group otherwise.
+literal() { printf %s "$1" | sed 's/[][().*^$?+{}|\\]/\\&/g'; }
+# The processes of the unpacked copy, and of no other LUCID on this machine; on Windows those named $1, if given.
+ours() {
+    case $(uname -s) in
+    Darwin | Linux) pgrep -f "$(literal "$place")" || true ;;
+    *) PLACE=$(cygpath -w "$place") ONLY=${1:-} /c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { \$_.ExecutablePath -and \$_.ExecutablePath.StartsWith(\$env:PLACE, 'OrdinalIgnoreCase') -and (-not \$env:ONLY -or \$_.Name -eq \$env:ONLY) } | ForEach-Object { \$_.ProcessId }" | tr -d '\r' ;;
+    esac
+}
 # Without OpenGL, as on a CI runner, the Windows app ends and starts again to draw in software.
 running() {
     kill -0 "$pid" 2>/dev/null && return
-    case $(uname -s) in Darwin | Linux) false ;; *) tasklist.exe //NH //FI "IMAGENAME eq lucid-app.exe" | grep -q lucid-app ;; esac
+    case $(uname -s) in Darwin | Linux) false ;; *) [ -n "$(ours lucid-app.exe)" ] ;; esac
 }
 answer=
 for _ in $(seq 1 300); do
@@ -50,20 +59,12 @@ for _ in $(seq 1 300); do
 done
 echo "engine: ${answer:-no answer}"
 running || echo "the app has ended: $(wait "$pid" && echo 0 || echo $?)"
-# A path as a pattern that means only itself: "(Rust)" is a group otherwise.
-literal() { printf %s "$1" | sed 's/[][().*^$?+{}|\\]/\\&/g'; }
-ours() {
-    case $(uname -s) in
-    Darwin | Linux) pgrep -f "$(literal "$place")" || true ;;
-    *) /c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { \$_.ExecutablePath -like '*lucid-agent-rust*' } | ForEach-Object { \$_.ProcessId }" | tr -d '\r' ;;
-    esac
-}
 sleep 3
 alive=$(running && echo yes || echo no)
 # The app itself, not xvfb-run around it. Ending it hard is the worse case: the engine has to notice by itself.
 case $(uname -s) in
 Darwin | Linux) pkill -f "$(literal "$app")" || true ;;
-*) taskkill.exe //IM lucid-app.exe //F >/dev/null 2>&1 || true ;;
+*) for p in $(ours lucid-app.exe); do taskkill.exe //PID "$p" //F >/dev/null 2>&1 || true; done ;;
 esac
 for _ in $(seq 1 100); do
     left=$(ours)

@@ -434,8 +434,9 @@ fn main() -> eframe::Result {
     }
     let ctx_cell: Arc<OnceLock<egui::Context>> = Arc::default();
     let launch = Launch::from_env();
-    let package = launch.as_ref().ok().and_then(|l| l.package.as_ref());
-    let software_gl = package.and_then(|p| software_gl::file(&p.resources));
+    let software_gl = std::env::current_exe()
+        .ok()
+        .and_then(|exe| software_gl::file(&exe, boot::platform()));
     #[cfg(windows)]
     if let Some(file) = &software_gl
         && software_gl::asked(&std::env::args_os().collect::<Vec<_>>())

@@ -13,8 +13,10 @@ use std::process::Command;
 /// Says that this start draws in software.
 pub(crate) const FLAG: &str = "--software-drawing";
 
-/// The file to load, when `resources` has it.
-pub(crate) fn file(resources: &Path) -> Option<PathBuf> {
+/// The file to load, when the package of the program `exe` has it. Asked of the folder alone: a package that cannot
+/// start for another reason still needs its window to say so.
+pub(crate) fn file(exe: &Path, platform: &str) -> Option<PathBuf> {
+    let resources = crate::packaged::resources_of(exe, platform)?;
     let file = resources.join("software-gl").join("opengl32.dll");
     file.is_file().then_some(file)
 }
