@@ -13,11 +13,14 @@
 //   3. auditBoxes (P-SPACING.1) passes on the surface;
 //   4. the second command has not run.
 // Visualize by keyboard: Enter, a and d answer the painted request only, and Esc closes and gives the focus back.
+// A held key: in every window, Enter is held on Allow (in the Visualize pop-out also a) while the request changes
+// and for 1.5 s after; the key's repeats answer nothing, the second request stays open and its command does not run.
 // It starts its own engine on a free port with its own HOME and an offline stand-in model, and its own Chromium.
 //
 // Run: CHROME_PATH=<a Chromium, not your own Chrome> bun desktop/scripts/demo_p_fleet_ask_1.mjs
 // LUCID_DEMO_SHOTS=<folder> also keeps a still of every window, size and theme.
-// LUCID_DEMO_WINDOWS=grid,dock,vitals,orbit,visualize,keys,world checks only those (vitals needs dock before it).
+// LUCID_DEMO_WINDOWS=grid,dock,vitals,orbit,visualize,keys,world,held checks only those (vitals needs dock before it).
+// LUCID_DEMO_HELD=<n> runs each held-key row n times (default 1).
 // LUCID_DEMO_MODEL_DELAY=<ms> makes the stand-in model wait that long before each request after a turn's first.
 
 import { existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -230,6 +233,42 @@ try {
     if (turn) await finish(tag, turn);
   };
 
+  /** A held key: `key` goes down on the focused `allow` (its answer is held on its way), request 1 is answered
+   *  elsewhere, request 2 opens, the answer arrives, and the key keeps repeating for 1.5 s. Request 2 must still be
+   *  open and its command not run; then the key goes up and the request is denied. */
+  const heldKey = async (tag, key, { show, allow }) => {
+    let turn;
+    try {
+      const two = await twoRequests(tag, show, allow);
+      turn = two.turn;
+      const gate = Promise.withResolvers();
+      const h = hold = { gate: gate.promise, sent: [] };
+      await page.focus(allow);
+      await page.keyboard.down(key);
+      await until(`${tag}: the window's answer`, () => h.sent.length > 0);
+      await post("/api/fleet/answer", { laneId, askId: two.one.id, allow: true });
+      await openAsk(`${tag}-2`);
+      hold = null;
+      gate.resolve();
+      for (let i = 0; i < 30; i++) { await page.keyboard.down(key); await pause(50); } // a second down of a held key is a repeat
+      const open = (await lane()).pendingApproval;
+      check(open?.summary.includes(`${tag}-2`), `${tag}: the held key answered the second request`);
+      check(!ran(`${tag}-2`), `${tag}: the second command ran`);
+      await page.keyboard.up(key);
+      if (open) await post("/api/fleet/answer", { laneId, askId: open.id, allow: false });
+    } catch (e) {
+      check(false, `${tag}: ${String(e?.message ?? e)}`);
+      await page.keyboard.up(key).catch(() => {});
+      const open = (await lane()).pendingApproval;
+      if (open) await post("/api/fleet/answer", { laneId, askId: open.id, allow: false });
+    }
+    if (turn) await finish(tag, turn);
+  };
+  const heldRuns = wants("held") ? Number(process.env.LUCID_DEMO_HELD) || 1 : 0;
+  const held = async (name, keys, win) => {
+    for (const key of keys) for (let n = 1; n <= heldRuns; n++) await heldKey(`held-${name}-${key.toLowerCase()}-${n}`, key, win);
+  };
+
   const card = `#fleetDock .fleet-card[data-lane="${laneId}"]`;
   const grid = async () => { await click("#ctFleet"); await page.waitForSelector(card, { visible: true, timeout: 30_000 }); await pause(1200); await gates(); };
   await fresh("grid");
@@ -247,20 +286,31 @@ try {
       await finish(tag, turn);
     }
   }
+  await held("grid", ["Enter"], { show: async () => { if (!(await page.$(card))) await grid(); }, allow: `${card} [data-fleet-allow]` });
 
   // the composer's dock and the vitals popover, with the agent attached (in the same page: vitals follows the dock)
   const attach = async () => { await grid(); await click(`${card} [data-fleet-promote]`); await pause(1500); await gates(); };
   await fresh("grid");
-  if (wants("dock")) await window_("dock", { show: attach, surface: "#spokeAskDock", allow: `#spokeAskDock [data-spoke-ask="once"]`, deny: `#spokeAskDock [data-spoke-ask="deny"]` });
+  let attached = false;
+  const attachOnce = async () => { if (!attached) { await attach(); attached = true; } };
+  if (wants("dock")) await window_("dock", { show: attachOnce, surface: "#spokeAskDock", allow: `#spokeAskDock [data-spoke-ask="once"]`, deny: `#spokeAskDock [data-spoke-ask="deny"]` });
   if (wants("vitals")) await window_("vitals", {
     show: async () => { await page.waitForSelector("#spokeAskDock", { visible: true }); await click("#spokeBanner .spoke-chip-sec"); },
     surface: ".spoke-vit", allow: `.spoke-vit [data-vit-answer="once"]`, deny: `.spoke-vit [data-vit-answer="deny"]`,
+  });
+  await held("dock", ["Enter"], { show: attachOnce, allow: `#spokeAskDock [data-spoke-ask="once"]` });
+  await held("vitals", ["Enter"], {
+    show: async () => { await attachOnce(); await page.waitForSelector("#spokeAskDock", { visible: true }); if (!(await page.$(`.spoke-vit [data-vit-answer="once"]`))) await click("#spokeBanner .spoke-chip-sec"); },
+    allow: `.spoke-vit [data-vit-answer="once"]`,
   });
 
   const node = `#orbitView .orbit-node[data-lane-id="${laneId}"]`;
   const orbit = async () => { await click("#ctFleet"); await page.waitForSelector(node, { visible: true, timeout: 30_000 }); await pause(1500); await gates(); };
   await fresh("orbit");
-  if (wants("orbit")) await window_("orbit", { show: orbit, surface: node, allow: `${node} [data-orbit-allow]`, deny: `${node} [data-orbit-deny]` });
+  let orbitOpen = false;
+  const orbitOnce = async () => { if (!orbitOpen) { await orbit(); orbitOpen = true; } };
+  if (wants("orbit")) await window_("orbit", { show: orbitOnce, surface: node, allow: `${node} [data-orbit-allow]`, deny: `${node} [data-orbit-deny]` });
+  await held("orbit", ["Enter"], { show: orbitOnce, allow: `${node} [data-orbit-allow]` });
 
   const pop = "[data-viz-ask]", badge = "[data-viz-ask-badge]", once = `${pop} [data-viz-ask-act=once]`, deny = `${pop} [data-viz-ask-act=deny]`;
   const viz = async () => { await click("#ctViz"); await page.waitForSelector(badge, { visible: true, timeout: 60_000 }); await pause(1500); await gates(); };
@@ -296,14 +346,19 @@ try {
     }
     if (turn) await finish(tag, turn);
   }
+  await held("visualize", ["Enter", "a"], { show: async () => { if (!shown) { await viz(); shown = true; } await openByKey(); }, allow: once });
 
   // the Knowledge World, opened from the Knowledge panel
   await fresh("grid");
   const world = ".kgw-asks";
-  if (wants("world")) await window_("world", {
-    show: async () => { await click('.rail-btn[data-rail="knowledge"]'); await pause(1500); await gates(); await click("#kgWorld"); await pause(3000); await gates(); },
-    surface: world, allow: `${world} [data-kgw-ask-act=once]`, deny: `${world} [data-kgw-ask-act=deny]`,
-  });
+  let worldOpen = false;
+  const worldOnce = async () => {
+    if (worldOpen) return;
+    await click('.rail-btn[data-rail="knowledge"]'); await pause(1500); await gates(); await click("#kgWorld"); await pause(3000); await gates();
+    worldOpen = true;
+  };
+  if (wants("world")) await window_("world", { show: worldOnce, surface: world, allow: `${world} [data-kgw-ask-act=once]`, deny: `${world} [data-kgw-ask-act=deny]` });
+  await held("world", ["Enter"], { show: worldOnce, allow: `${world} [data-kgw-ask-act=once]` });
 } catch (e) {
   check(false, String(e?.stack ?? e));
 } finally {
