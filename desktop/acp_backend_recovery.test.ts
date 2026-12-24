@@ -13,7 +13,9 @@
 //   - appends every ACP method it receives to a trace file (pid, method, sessionId), so a test can see what
 //     the backend actually asked the agent to do,
 //   - writes its pid to a file (the Windows tree-kill check), and
-//   - either runs the harness fake agent, or (FAKE_LOAD_FAIL=1) a minimal agent whose session/load errors.
+//   - either runs the harness fake agent, or a minimal agent whose session/load errors (FAKE_LOAD_FAIL=1) or whose
+//     sessions begin on a model of its own, take that many ms to switch, and answer with the name of the model they
+//     are on (FAKE_MODEL_SWITCH_MS).
 //
 // Isolation: HOME/USERPROFILE and LUCID_GUI_SETTINGS_FILE point at a temp dir before the backend module is
 // imported, and the incident directory / acp log are injected through configureRecovery.
@@ -41,7 +43,7 @@ mkdirSync(join(HOME, ".omp"), { recursive: true });
 mkdirSync(WS, { recursive: true });
 // bun test runs every file in ONE process, so the overrides below must be undone in afterAll or later
 // files would read a deleted temp HOME.
-const ENV_KEYS = ["HOME", "USERPROFILE", "LUCID_GUI_SETTINGS_FILE", "FAKE_TRACE_FILE", "FAKE_PID_FILE", "LUCID_OMP_BIN", "FAKE_ACP_MODE", "FAKE_ACP_MODEL", "FAKE_LOAD_FAIL", "FAKE_TOOL_CHILD"] as const;
+const ENV_KEYS = ["HOME", "USERPROFILE", "LUCID_GUI_SETTINGS_FILE", "FAKE_TRACE_FILE", "FAKE_PID_FILE", "LUCID_OMP_BIN", "FAKE_ACP_MODE", "FAKE_ACP_MODEL", "FAKE_LOAD_FAIL", "FAKE_TOOL_CHILD", "FAKE_MODEL_SWITCH_MS"] as const;
 const ENV_BEFORE = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
 process.env.HOME = HOME;
 process.env.USERPROFILE = HOME;
@@ -76,6 +78,31 @@ if (process.env.FAKE_LOAD_FAIL === "1") {
         : { result: m.method === "initialize" ? { protocolVersion: 1, agentCapabilities: {} } : m.method === "session/new" ? { sessionId: "fresh-session-2" } : {} };
       if (reply.result?.sessionId) reportStarted(reply.result.sessionId);
       process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, ...reply }) + "\\n");
+    }
+  });
+} else if (process.env.FAKE_MODEL_SWITCH_MS) {
+  let buf = "", model = "acme/own";
+  const say = (o) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...o }) + "\\n");
+  const options = () => ({ configOptions: [{ id: "model", currentValue: model, options: ["acme/own", "acme/chosen"].map((value) => ({ value, name: value })) }] });
+  process.stdin.setEncoding("utf8");
+  process.stdin.on("data", (c) => {
+    buf += c;
+    let nl;
+    while ((nl = buf.indexOf("\\n")) >= 0) {
+      const m = JSON.parse(buf.slice(0, nl)); buf = buf.slice(nl + 1);
+      if (m.id === undefined) continue;
+      if (m.method === "session/set_config_option" && process.env.FAKE_MODEL_SWITCH_MS === "refuse") { say({ id: m.id, error: { code: -32000, message: "no" } }); continue; }
+      if (m.method === "session/set_config_option") {
+        setTimeout(() => { model = m.params.value; say({ id: m.id, result: options() }); }, Number(process.env.FAKE_MODEL_SWITCH_MS));
+        continue;
+      }
+      if (m.method === "session/new") { model = "acme/own"; say({ id: m.id, result: { sessionId: "models-1", ...options() } }); continue; }
+      if (m.method === "session/prompt") {
+        say({ method: "session/update", params: { sessionId: "models-1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "by " + model } } } });
+        say({ id: m.id, result: { stopReason: "end_turn" } });
+        continue;
+      }
+      say({ id: m.id, result: m.method === "initialize" ? { protocolVersion: 1, agentCapabilities: {} } : {} });
     }
   });
 } else {
@@ -135,7 +162,7 @@ function trace(): Trace[] {
 // read HOME-derived paths at module load, which must never resolve to this machine's real ones.
 const { backend } = await import("./acp_backend.ts");
 const { ACPClient } = await import("./acp.ts");
-const { flushPendingSettings } = await import("./settings_store.ts");
+const { flushPendingSettings, lastModel, setChosenModel } = await import("./settings_store.ts");
 
 function incidents(): { kind: string; outcome: string }[] {
   return listIncidents(INCIDENTS).map((m) => ({ kind: m.kind, outcome: m.outcome }));
@@ -154,6 +181,7 @@ beforeAll(() => {
 afterEach(() => {
   backend.restart();
   delete process.env.FAKE_LOAD_FAIL;
+  delete process.env.FAKE_MODEL_SWITCH_MS;
   process.env.FAKE_ACP_MODE = "hang";
   rmSync(TRACE, { force: true });
   rmSync(INCIDENTS, { recursive: true, force: true });
@@ -210,6 +238,65 @@ describe("session-switch wedge: a cleared turn releases the session", () => {
       expect(backend.midTurn().busy).toBe(false);
     }, 30_000);
   }
+});
+
+describe("the model of a prompt sent while a fresh session still switches to it", () => {
+  const ask = async () => {
+    const seen: string[] = [];
+    await backend.prompt("which model are you?", (e) => { if (e.type === "token") seen.push(e.text); else if (e.type === "no-response") seen.push(String(e.reason)); });
+    return seen.join("");
+  };
+  const named = async () => (await backend.getConfig()).find((c) => c.id === "model")?.currentValue;
+
+  for (const [label, before] of [
+    ["at the start", async () => {}],
+    ["after a folder change", async () => { await backend.getConfig(); await backend.holdForFolderChange(async () => {}); }],
+    ["in a new session", async () => { await backend.newSession(); }],
+  ] as const) {
+    test(`${label}: the one the window names answers`, async () => {
+      setChosenModel("acme/chosen");
+      process.env.FAKE_MODEL_SWITCH_MS = "1500";
+      await before();
+      expect(await ask()).toBe("by acme/chosen");
+      expect(await named()).toBe("acme/chosen");
+      setChosenModel("");
+    }, 30_000);
+  }
+
+  test("the model list and a new agent name the user's model from the first answer on, and it stays the last used", async () => {
+    setChosenModel("acme/chosen");
+    process.env.FAKE_MODEL_SWITCH_MS = "1500";
+    const seen = new Set<string>(), used = new Set<string>();
+    for (const end = Date.now() + 2500; Date.now() < end; await Bun.sleep(20)) {
+      const m = await named();
+      if (!m) continue;
+      seen.add(m); seen.add(backend.activeModelName()); used.add(lastModel());
+    }
+    expect([...seen]).toEqual(["acme/chosen"]);
+    expect([...used]).not.toContain("acme/own");
+    setChosenModel("");
+  }, 30_000);
+
+  test("a switch omp refuses names the model the session is really on", async () => {
+    setChosenModel("acme/chosen");
+    process.env.FAKE_MODEL_SWITCH_MS = "refuse";
+    expect(await ask()).toBe("by acme/own");
+    expect(await named()).toBe("acme/own");
+    expect(backend.activeModelName()).toBe("acme/own");
+    setChosenModel("");
+  }, 30_000);
+
+  test("a switch that does not end stops the prompt with a reason, and the next one goes through once it has", async () => {
+    setChosenModel("acme/chosen");
+    process.env.FAKE_MODEL_SWITCH_MS = "3000";
+    const limit = backend.modelWaitMs;
+    backend.modelWaitMs = 200;
+    try { expect(await ask()).toContain("has not switched to your model yet"); } finally { backend.modelWaitMs = limit; }
+    expect(trace().some((t) => t.method === "session/prompt")).toBe(false);
+    expect(backend.midTurn().busy).toBe(false);
+    expect(await ask()).toBe("by acme/chosen");
+    setChosenModel("");
+  }, 30_000);
 });
 
 // P-SWITCH.1 (ADR-0403): /api/session/load and /api/newSession refuse on this predicate. A blocker that

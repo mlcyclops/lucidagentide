@@ -1,25 +1,51 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! One data folder, one engine: whether an engine of an earlier start still uses the folder.
+//! One data folder and port, one engine: whether an engine of an earlier start is still there.
 //!
-//! [`OldEngine`] is the place for the common lock (`docs/parity/common-lock.md`). Until the engines hold that,
-//! [`LastEngine`] leaves a note about each engine in the data folder and asks the noted one whether it still runs.
+//! [`DataFolder`] holds the common lock of its port (`docs/parity/common-lock.md`) from its first start of an engine to
+//! its own end, so there is one front door on a data folder and port. Front doors on other ports have a lock, a note and
+//! a folder for socket files of their own and run beside it. An engine can outlive its front door by a moment, and does
+//! not hold that lock: a note about each engine lies in the folder, and the noted one is asked whether it still runs.
+//!
+//! Two things exist only once. Their locks are taken when they are free, and an engine without one does without
+//! ([`OldEngine::not_shared`]): the folder's agent holders, and the port of the user's dictation server.
 
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use lucid_base::common_lock::{FileLock, group_lock};
 use lucid_base::port_guard::HealthVerdict;
 use serde::{Deserialize, Serialize};
 
 use crate::health::{self, Asked, Identity};
 use crate::link::Place;
 
+/// Why no engine may start now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "who waits has to decide about each"
+)]
+pub enum InTheWay {
+    /// A LUCID that runs, until its user closes it.
+    OtherLucid(String),
+    /// An engine whose front door is gone. It ends by itself.
+    OldEngine(String),
+    /// The folder cannot be used, which waiting does not change.
+    Unusable(String),
+}
+
 /// Whether the data folder is free for a new engine.
 pub trait OldEngine: Send {
     /// Why no engine may start now, or `None` when the folder is free.
-    fn in_the_way(&mut self) -> impl Future<Output = Option<String>> + Send;
+    fn in_the_way(&mut self) -> impl Future<Output = Option<InTheWay>> + Send;
+
+    /// Variables for the engine that starts now, which keep it off what another LUCID has and only one can have.
+    fn not_shared(&mut self) -> Vec<(&'static str, String)> {
+        Vec::new()
+    }
 
     /// An engine has started and listens on `socket`.
     ///
@@ -31,14 +57,23 @@ pub trait OldEngine: Send {
     fn ended(&mut self);
 }
 
-/// The note's file in the data folder.
-pub const NOTE: &str = "lucid-front-door.json";
+/// The group of the lock on the folder's agent holders. An engine takes back every one it finds there.
+const HOLDERS: &str = "lane-holders";
+/// The port of the dictation server without `LUCID_WHISPER_PORT` (`desktop/whisper_runtime.ts`). An engine expects no
+/// other server there.
+const WHISPER_PORT: u16 = 9111;
 const ANSWER: Duration = Duration::from_secs(1);
 
-/// The engine that the last front door on this data folder started.
+/// The data folder of this front door's engines.
 #[derive(Debug)]
-pub struct LastEngine {
+pub struct DataFolder {
     folder: PathBuf,
+    lock: Option<FileLock>,
+    holders: Option<FileLock>,
+    whisper: Option<FileLock>,
+    /// The dictation server's port when another LUCID has the usual one. It stays for the run: the next engine finds and
+    /// ends the server of one that was killed.
+    whisper_port: Option<u16>,
     public_port: u16,
     nonce: String,
 }
@@ -54,11 +89,15 @@ struct Note {
     nonce: String,
 }
 
-impl LastEngine {
+impl DataFolder {
     /// `nonce` and `public_port` are those of the engines this program starts.
     pub fn new(folder: &Path, public_port: u16, nonce: &str) -> Self {
         Self {
             folder: folder.to_owned(),
+            lock: None,
+            holders: None,
+            whisper: None,
+            whisper_port: None,
             public_port,
             nonce: nonce.to_owned(),
         }
@@ -67,14 +106,59 @@ impl LastEngine {
     fn reason(&self, why: &str) -> String {
         format!("{why} the data folder {}", self.folder.display())
     }
+
+    /// The note's file.
+    fn note(&self) -> PathBuf {
+        let port = self.public_port;
+        self.folder.join(format!("lucid-front-door-{port}.json"))
+    }
 }
 
-impl OldEngine for LastEngine {
-    async fn in_the_way(&mut self) -> Option<String> {
-        let note = match std::fs::read(self.folder.join(NOTE)) {
+/// Whether this program has the lock of `group` in `folder`, taken now if it is free.
+fn has(lock: &mut Option<FileLock>, folder: &Path, group: &str) -> bool {
+    // A program that has just ended gives its locks back one after the other.
+    const MOMENT: Duration = Duration::from_millis(50);
+    if lock.is_none() {
+        // Without a lock file it is the other one's: that costs little, and the opposite takes something away.
+        *lock = group_lock(folder, group, MOMENT).ok().flatten();
+    }
+    lock.is_some()
+}
+
+/// A port that is free now.
+fn free_port() -> io::Result<u16> {
+    let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?;
+    Ok(listener.local_addr()?.port())
+}
+
+impl OldEngine for DataFolder {
+    async fn in_the_way(&mut self) -> Option<InTheWay> {
+        if self.lock.is_none() {
+            let folder = self.folder.display();
+            let todo = "make sure that your user may write there and that the disk is not full";
+            if let Err(e) = std::fs::create_dir_all(&self.folder) {
+                let why = format!("the data folder {folder} cannot be made ({e}); {todo}");
+                return Some(InTheWay::Unusable(why));
+            }
+            // One try: whoever waits for this asks again.
+            let port = self.public_port;
+            match group_lock(&self.folder, &format!("front-door-{port}"), Duration::ZERO) {
+                Ok(Some(lock)) => self.lock = Some(lock),
+                Ok(None) => {
+                    let who = format!("another LUCID on port {port} uses");
+                    return Some(InTheWay::OtherLucid(self.reason(&who)));
+                }
+                Err(e) => {
+                    let why = format!("the data folder {folder} cannot be locked ({e}); {todo}");
+                    return Some(InTheWay::Unusable(why));
+                }
+            }
+        }
+        let old = |why: &str| Some(InTheWay::OldEngine(self.reason(why)));
+        let note = match std::fs::read(self.note()) {
             Ok(note) => note,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return None,
-            Err(e) => return Some(self.reason(&format!("LUCID cannot read ({e})"))),
+            Err(e) => return old(&format!("LUCID cannot read its note ({e}) in")),
         };
         // It is written in one step, so a broken one is not ours.
         let note: Note = serde_json::from_slice(&note).ok()?;
@@ -82,16 +166,36 @@ impl OldEngine for LastEngine {
         let who = Identity {
             public_port: note.public,
             nonce: note.nonce.into(),
+            secret: None,
         };
         match health::ask(&place, None, &who, ANSWER).await {
-            Asked::Answered(HealthVerdict::Ours) => {
-                Some(self.reason("an earlier LUCID engine still uses"))
-            }
-            Asked::Silent => {
-                Some(self.reason("an earlier LUCID engine that does not answer may still use"))
-            }
+            Asked::Answered(HealthVerdict::Ours) => old("an earlier LUCID engine still uses"),
+            Asked::Silent => old("an earlier LUCID engine that does not answer may still use"),
             Asked::Nobody | Asked::Another | Asked::Answered(_) => None,
         }
+    }
+
+    fn not_shared(&mut self) -> Vec<(&'static str, String)> {
+        const PORT: &str = "LUCID_WHISPER_PORT";
+        let mut env = Vec::new();
+        if !has(&mut self.holders, &self.folder, HOLDERS) {
+            // The engine's own switch: its agents then end with it.
+            env.push(("LUCID_LANE_HOLDERS", "0".to_owned()));
+        }
+        let given = std::env::var(PORT).ok().and_then(|p| p.parse().ok());
+        let port: u16 = given.filter(|p| *p > 0).unwrap_or(WHISPER_PORT);
+        // One for each user, whatever the data folder is.
+        let user = std::env::home_dir().map(|home| home.join(".omp"));
+        let group = format!("whisper-{port}");
+        if self.whisper_port.is_none()
+            && !user.is_some_and(|user| has(&mut self.whisper, &user, &group))
+        {
+            self.whisper_port = free_port().ok();
+        }
+        if let Some(port) = self.whisper_port {
+            env.push((PORT, port.to_string()));
+        }
+        env
     }
 
     fn started(&mut self, socket: &Path) -> io::Result<()> {
@@ -102,16 +206,13 @@ impl OldEngine for LastEngine {
             nonce: self.nonce.clone(),
         };
         std::fs::create_dir_all(&self.folder)?;
-        lucid_base::atomic_file::write_atomic(
-            &self.folder.join(NOTE),
-            &serde_json::to_vec(&note)?,
-        )?;
+        lucid_base::atomic_file::write_atomic(&self.note(), &serde_json::to_vec(&note)?)?;
         Ok(())
     }
 
     fn ended(&mut self) {
         // A note that stays is asked for at the next start, and then nobody is there.
-        let _ = std::fs::remove_file(self.folder.join(NOTE));
+        let _ = std::fs::remove_file(self.note());
     }
 }
 

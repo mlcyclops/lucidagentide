@@ -48,7 +48,7 @@ import { bunProbeVerdict, OMP_PROBE_TIMEOUT_MS, type OmpResolution, resolveOmpBi
 import { chatSession, LANE_SESSION, sessionArgs, SIDE_SESSION } from "../harness/launcher/omp_start.ts"; // P-GATE.2 (ADR-0853)
 import { extensionLeftOut, refusalIn } from "../harness/omp/protection_refusal.ts";
 import { repoAsset, resolvedRepo } from "./repo_root.ts"; // P-GATE-PATH.1 (ADR-0356): one probed repo root, never import.meta.dir
-import { activeAccountId, addModelsSeen, asksageOnly, attribution, checkerModel, chosenModel, localProviderPrefixes, judgeFailures, judgmentOverlayFile, judgmentProvider, lastModel, listLocalProviders, load as loadSettings, mcpServersForAcp, modelRolesOverlayFile, modelsSeen, perCallModelOverlayFile, perCallModelSetting, resultWindowOverlayFile, resultWindowSetting, sessionMode, setCheckerModel, setLastModel, voiceSettings } from "./settings_store.ts";
+import { activeAccountId, addModelsSeen, asksageOnly, attribution, checkerModel, chosenModel, localProviderPrefixes, judgeFailures, judgmentOverlayFile, judgmentProvider, lastModel, listLocalProviders, load as loadSettings, mcpServersForAcp, modelRolesOverlayFile, modelsSeen, perCallModelOverlayFile, perCallModelSetting, resultWindowOverlayFile, resultWindowSetting, savedKeysReady, sessionMode, setCheckerModel, setLastModel, voiceSettings } from "./settings_store.ts";
 import { heavyRoleModel, writeModelRolesOverlay } from "./model_roles.ts"; // P-MODEL.8 (ADR-0448)
 import { chatModelContextWindow, resolveResultWindow, spillFromRawOutput, type ResultSpill } from "./result_window.ts"; // P-CTX.2b (ADR-0579)
 import { writeResultWindowOverlay } from "./result_window_overlay.ts";
@@ -73,7 +73,7 @@ import { approveFolder, managedPolicyFolderPlan, verifiedMxcFolders, type GrantM
 import { caps, type ProfileCaps } from "../harness/runs/profiles.ts";
 import { recommendCheckerModel, resolveCheckerModel, resolveGovernedModel, withSeenModels, type ModelOption, type ModelResolution } from "./checker_model.ts";
 import { enclaveHostSet, enclaveProviderSet, isAsksageRouted, isLockdownRoutable, lockdownEgressExempt, LOCKDOWN_SWITCH_FAILED_ERROR } from "./lockdown_route.ts"; // CUI lockdown: AskSage + DGX enclave routes
-import { resolveStartupModel } from "./startup_model.ts"; // P-MODEL.1 (ADR-0250): fresh-session picker default
+import { resolveStartupModel, type StartupModelPick } from "./startup_model.ts"; // P-MODEL.1 (ADR-0250): fresh-session picker default
 import { isLocalModel, providerAllowedOnPlatform, providerPrefixOf } from "./renderer/model_families.ts"; // P-MODEL.6: platform-bound providers
 import { GATEWAY, MAJORS, OTHERS, providerAuth, typesafeKeySet, type ProviderAuth } from "./auth_status.ts";
 import { enforceOneActiveOauth } from "./auth_vault.ts"; // P-ACCT.2 (ADR-0831): one active account per provider at every spawn
@@ -540,6 +540,7 @@ async function ompProbeAsync(candidate: string): Promise<boolean | "timeout"> {
  *  and a lane calling fleet_status would recurse). A missing protecting file REFUSES (sessionArgs throws):
  *  FleetLaneManager.spawn turns this into a named refusal on the lane card. */
 export async function fleetLaneArgv(workspace: string = currentWorkspace()): Promise<{ cmd: string; args: string[] }> {
+  await savedKeysReady();
   const session = sessionArgs({ ...LANE_SESSION, repo: resolvedRepo().root, configs: await ompConfigs(workspace) });
   return { cmd: ompBin(), args: ["acp", ...session, "--append-system-prompt", `${DELEGATION_POLICY}\n\n${BUILD_POLICY}`] };
 }
@@ -756,6 +757,13 @@ class Backend {
   private folderHold: Promise<void> | null = null;
   private starting: Promise<void> | null = null;
   private sessioning: Promise<void> | null = null; // dedupe concurrent session/new (getConfig races it with a timeout)
+  /** The switch of a fresh session to the user's model, which session init does not wait for. Never rejects. */
+  private modelSet: Promise<unknown> | null = null;
+  /** The model that switch leads to; "" when none runs. Until it ends omp still reports its own default, which the user
+   *  never picked: the window, a new Fleet agent and the last-used model go by this one. */
+  private modelNext = "";
+  /** How long a prompt waits for it. */
+  modelWaitMs = SESSION_MS;
   private listener: ((e: ChatEvent) => void) | null = null;
   // P-INTERJECT.1: when the current chat turn armed its listener (null when idle) - the /api/processes
   // "Master chat turn" entry. Meaningful only while `listener` is non-null.
@@ -1143,6 +1151,7 @@ class Backend {
         // the workspace while the replacement resumes the same turn. If it cannot be confirmed, every start
         // refuses; each attempt asks the old client again, which retries while its root is still running.
         while (this.folderHold) await this.folderHold; // P-AGENT.FOLDER1: start in the folder the move leaves behind
+        await savedKeysReady(); // the agent gets the saved keys at its start
         while (this.retired) {
           const old = this.retired;
           if (!(await old.stop())) throw new Error(AGENT_NOT_STOPPED);
@@ -1566,28 +1575,53 @@ class Backend {
         const s: any = await this.acp!.request("session/new", { cwd: currentWorkspace(), mcpServers: mcpServersForAcp() }, { timeoutMs: SESSION_MS });
         this.sessionId = s?.sessionId ?? s?.id ?? null;
         if (Array.isArray(s?.configOptions)) this.configOptions = s.configOptions;
+        this.modelNext = this.startupTarget(remembered);
         if (s?.modes) { this.availableModes = s.modes.availableModes ?? []; this.currentModeId = String(s.modes.currentModeId ?? "default"); }
         await sleep(350); // let available_commands_update arrive
         this.syncModelEnv();
         // ADR-0217 + R-07 (#347): on a FRESH session (launch / respawn), apply the model policy (AskSage
         // lockdown + managed allowed/denied) so the picker + status reflect a permitted model. FIRE-AND-FORGET
         // (never awaited): a slow/hung model switch must NOT block session init - which getConfig()/loadConfig()
-        // lean on - else the picker freezes on "updating...". The prompt() clamp (before every turn) is the
-        // authoritative fail-closed guarantee; this is best-effort UI sync.
-        if (this.asksageLocked()) void this.enforceModelPolicy().catch(() => ({ ok: false }));
+        // lean on - else the picker freezes on "updating...". prompt() waits for it instead (modelReady), and its
+        // clamp before every turn is the authoritative fail-closed guarantee.
+        if (this.asksageLocked()) this.modelSet = this.enforceModelPolicy().catch(() => ({ ok: false }));
         // P-MODEL.1 (ADR-0250): otherwise never leave the fresh session on omp's hardcoded Opus default -
         // open on the last-used model, else the best one the user's configured providers expose, THEN clamp it to
         // the managed policy (a no-op when unmanaged), so a remembered model the organization denies never stays.
-        else void this.applyStartupModel(remembered).catch(() => {}).then(() => this.enforceModelPolicy()).catch(() => ({ ok: false }));
+        else this.modelSet = this.applyStartupModel(remembered).catch(() => {}).then(() => this.enforceModelPolicy()).catch(() => ({ ok: false }));
+        const sid = this.sessionId;
+        this.modelSet = this.modelSet!.finally(() => { if (this.sessionId === sid) { this.modelNext = ""; this.syncModelEnv(); } });
       })().finally(() => { this.sessioning = null; });
     }
     await this.sessioning;
+  }
+
+  /** The fresh session has the user's model. Until then omp would answer with its own default. */
+  private async modelReady(): Promise<void> {
+    const late = Promise.withResolvers<"late">();
+    const timer = setTimeout(() => late.resolve("late"), this.modelWaitMs);
+    const done = await Promise.race([this.modelSet, late.promise]);
+    clearTimeout(timer);
+    if (done === "late") throw new Error("The agent has not switched to your model yet, so your message was not sent. Send it again in a moment.");
   }
 
   /** P-MODEL.1 (ADR-0250): apply the fresh-session model default. `remembered` is the last-used model
    *  captured before syncModelEnv() stamped omp's default over it. Best-effort: a null resolution (nothing
    *  configured, no options yet) leaves omp's default standing. */
   private async applyStartupModel(remembered: string): Promise<void> {
+    const pick = this.startupPick(remembered);
+    if (pick && pick.value !== this.activeModel()) await this.setConfig("model", pick.value);
+  }
+
+  /** The model ensureSession's switch ends on, by the same two rules: the user's, then the policy. */
+  private startupTarget(remembered: string): string {
+    const locked = this.asksageLocked();
+    const start = (locked ? null : this.startupPick(remembered)?.value) ?? this.activeModel();
+    const r = resolveGovernedModel(locked, managedConfig().config?.models, start, this.modelOptionValues(), this.enclaveProviders());
+    return (r.ok && r.model) || "";
+  }
+
+  private startupPick(remembered: string): StartupModelPick | null {
     const current = this.activeModel();
     const auth = providerAuth();
     // providerConfigured's exact test (renderer/provider_hub.ts), inlined: importing provider_hub would
@@ -1596,7 +1630,7 @@ class Backend {
     // Cloud-only default: only an EXPLICIT picker choice may restore a local model; the automatic rungs
     // skip anything local (omp's implicit Ollama/llama.cpp/LM Studio engines or a configured Local Provider).
     const localPx = localProviderPrefixes();
-    const pick = resolveStartupModel({
+    return resolveStartupModel({
       chosen: chosenModel(),
       isLocal: (value) => isLocalModel(value, localPx),
       lastUsed: remembered,
@@ -1611,7 +1645,6 @@ class Backend {
         return prov ? configured(prov) : true;
       },
     });
-    if (pick && pick.value !== current) await this.setConfig("model", pick.value);
   }
 
   /** P-LOC.1: the omp-reported active model id (from the `model` config option), or "" if unknown. */
@@ -1637,7 +1670,7 @@ class Backend {
    *  session after that is exact. (ADR-0031, revised under P-IDE.1b.) */
   private syncModelEnv(): void {
     const model = this.activeModel();
-    if (!model) return;
+    if (!model || (this.modelNext && model !== this.modelNext)) return;
     setLastModel(model);
     process.env.LUCID_MODEL = model;
   }
@@ -1648,7 +1681,8 @@ class Backend {
     // in the background — the renderer re-polls and adopts the live list once session/new lands. This turns
     // "picker frozen on 'updating…' forever" into "worst case, a briefly-stale list that self-heals".
     await Promise.race([this.ensureSession().catch(() => {}), sleep(CONFIG_WARM_MS)]);
-    return this.configOptions;
+    const next = this.modelNext;
+    return next ? this.configOptions.map((c) => (c?.id === "model" ? { ...c, currentValue: next } : c)) : this.configOptions;
   }
   /** The composer's control, derived from the omp mode + the client permission posture (+ the Creator
    *  workspace flag in a Creator build). */
@@ -1852,7 +1886,7 @@ class Backend {
     await this.ensureSession();
     const r: any = await this.acp!.request("session/set_config_option", { sessionId: this.sessionId, configId, value }).catch(() => null);
     if (Array.isArray(r?.configOptions)) this.configOptions = r.configOptions;
-    if (configId === "model") this.syncModelEnv(); // persist the new authoring model for AI-LOC (ADR-0031)
+    if (configId === "model") { if (r) this.modelNext = ""; this.syncModelEnv(); } // persist the new authoring model for AI-LOC (ADR-0031)
     return this.configOptions;
   }
   /** The live ACP session id (matches the omp on-disk session id), or null when fresh.
@@ -1949,8 +1983,8 @@ class Backend {
     finally { turn?.finish(); }
   }
 
-  /** P-COLLAB.3: the model id omp currently reports active (for the shared-session welcome header). */
-  activeModelName(): string { return this.activeModel(); }
+  /** P-COLLAB.3: the model Main is on (for the shared-session welcome header, and a new Fleet agent's default). */
+  activeModelName(): string { return this.modelNext || this.activeModel(); }
 
   /** Resume a past session so the next prompt continues it. */
   async loadSession(id: string): Promise<void> {
@@ -1993,7 +2027,7 @@ class Backend {
     this.acp = null;
     if (old) { this.retired = old; try { void old.stop(); } catch { /* ignore */ } }
     try { this.utilAcp?.stop(); } catch { /* ignore */ } // P-KG-INGEST.4: respawn the util omp too (fresh env/keys)
-    this.starting = null; this.sessionId = null; this.listener = null;
+    this.starting = null; this.sessionId = null; this.modelNext = ""; this.listener = null;
     this.reviveId = null; this.revivePending = false; // P-RECOVER.1: a deliberate restart supersedes an on-demand revival
     this.utilAcp = null; this.utilStarting = null; this.utilSink = null;
     this.memoryRecallDelivered = false; // persona/skill/profile are re-delivered every turn anyway (#54)
@@ -2096,6 +2130,7 @@ class Backend {
     this.turnDiag(`prompt.start session=${this.sessionId}`);
     try {
       await this.ensureSession();
+      await this.modelReady();
       if (this.recoveryTurn !== turn) return;
       turn.sessionId = this.sessionId;
       // ADR-0217 + R-07 (#347): FAIL-CLOSED model policy. Force the model to one permitted by the AskSage
@@ -3166,6 +3201,7 @@ class Backend {
         let spawned: ACPClient | null = null;
         try {
           while (this.folderHold) await this.folderHold; // P-AGENT.FOLDER1: same rule as start()
+          await savedKeysReady();
           this.applyAttributionEnv(); // same env threading as the chat spawn
           // P-GATE-PATH.1 (ADR-0356): the util connection is a real omp child running real tools, so it
           // gets the same refusal as the chat spawn. Returning null degrades to the shared (also gated)

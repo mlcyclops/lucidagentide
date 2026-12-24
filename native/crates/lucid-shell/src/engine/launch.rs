@@ -14,6 +14,7 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use super::front_door::StartLine;
 use super::js;
 use super::launch_keys::{Nonce, Token};
 
@@ -314,6 +315,12 @@ impl EnvPlan {
         }
     }
 
+    /// Leave `k` out.
+    pub fn remove(&mut self, k: &str) {
+        let keys = self.keys;
+        self.vars.retain(|(ek, _)| !keys.same(ek, k));
+    }
+
     /// Merge `vars` over this plan, later wins.
     pub fn extend<'a>(&mut self, vars: impl IntoIterator<Item = &'a (String, String)>) {
         for (k, v) in vars {
@@ -327,6 +334,11 @@ impl EnvPlan {
             .iter()
             .find(|(ek, _)| self.keys.same(ek, k))
             .map(|(_, v)| v.as_str())
+    }
+
+    /// How this plan compares keys.
+    pub fn keys(&self) -> EnvKeys {
+        self.keys
     }
 
     /// Every pair, in insertion order.
@@ -427,6 +439,9 @@ pub fn engine_env(i: &EngineEnvInputs<'_>) -> EnvPlan {
     env.extend(i.runtime_env);
     env.extend(i.local_provider_env);
     env.extend(i.cred_env);
+    // It announces a line on standard input. Whoever writes one sets it (`front_door::put_in_front`); without one the
+    // engine would wait for it.
+    env.remove("LUCID_ENGINE_HANDOFF");
     // flavorEnv (desktop/main.ts:522)
     env.set("LUCID_BUILD_FLAVOR", i.flavor.name);
     env.set("LUCID_BUILD_CAPABILITIES", i.build_capabilities.join(","));
@@ -501,7 +516,7 @@ pub fn engine_env(i: &EngineEnvInputs<'_>) -> EnvPlan {
     env
 }
 
-/// The engine spawn: program, args, cwd (the repo root) and env. stdin is ignored, stdout and stderr
+/// The engine spawn: program, args, cwd (the repo root) and env. stdin is ignored unless there is a line for it, stdout and stderr
 /// piped, no console window (`desktop/main.ts:544-560`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpawnPlan {
@@ -515,6 +530,8 @@ pub struct SpawnPlan {
     pub env: EnvPlan,
     /// Compiled engine or the `bun run` fallback.
     pub compiled: bool,
+    /// Written to its stdin, which is then closed. `None`: stdin is ignored.
+    pub line: Option<StartLine>,
 }
 
 impl SpawnPlan {
@@ -544,6 +561,7 @@ pub fn plan(spawn: EngineSpawn, repo_root: &Path, env: &EngineEnvInputs<'_>) -> 
         cwd: repo_root.to_owned(),
         env: engine_env(env),
         compiled: spawn.compiled,
+        line: None,
     }
 }
 
@@ -765,6 +783,7 @@ mod tests {
             ("PATH".into(), "/old".into()),
             ("LUCID_GUI_SETTINGS_FILE".into(), "/custom.json".into()),
             ("PORT".into(), "1".into()),
+            ("LUCID_ENGINE_HANDOFF".into(), "stdin".into()),
         ];
         let runtime = vec![("PATH".into(), "/b:/old".into())];
         let creds = vec![("LUCID_FIGMA_TOKEN".into(), "FIGMA-SECRET".into())];
@@ -828,6 +847,7 @@ mod tests {
         ] {
             assert_eq!(e.get(k), Some(v), "{k}");
         }
+        assert_eq!(e.get("LUCID_ENGINE_HANDOFF"), None, "there is no line");
         // Joined with the host's separator (`\` on Windows).
         let ud = Path::new("/u/LucidCreator-5400");
         for (k, leaf) in [

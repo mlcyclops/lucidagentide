@@ -323,6 +323,9 @@ async function handle(line: string): Promise<void> {
       write({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: { sessionUpdate: "usage_update", used: 4200, size: 200_000, cost: { amount: 0.0731 } } } });
     }
     const imgs = countImages(params?.prompt);
+    // `[model x/y]` in the prompt: the agent moves to that model by itself, as omp does when it falls back.
+    const moved = /\[model (\S+)\]/.exec(promptText)?.[1];
+    if (moved) write({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: { sessionUpdate: "config_option_update", configOptions: [{ id: "model", currentValue: moved, options: [] }] } } });
     const callback = promptText.includes("[drain]") ? ` ${await engineCallback()}` : "";
     const echoed = `${replyText(MODE, promptText, outcome)}${imgs ? ` [images: ${imgs}]` : ""}${LOAD_SESSION ? ` [session ${sessionId}]` : ""}${callback}`;
     write({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: echoed } } } });

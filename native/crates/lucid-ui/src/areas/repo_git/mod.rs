@@ -319,7 +319,8 @@ impl Area for RepoGitArea {
             ui.ctx().request_repaint();
         }
         if ws_bar != view::WsBar::Hidden {
-            ui.add_space(10.0);
+            // `.ws-bar` margin and `.side-head` padding.
+            ui.add_space(2.0 + 13.0);
         }
         let now_ms = self.now_ms.unwrap_or_else(|| {
             SystemTime::now()

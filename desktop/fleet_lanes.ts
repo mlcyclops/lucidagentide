@@ -1732,6 +1732,13 @@ export class FleetLaneManager {
       // minutes is alive, and the harness must not treat it as silent.
       lane.health = onActivity(lane.health, lane.lastActivityAt);
       switch (u?.sessionUpdate) {
+        case "config_option_update": {
+          // omp moved the lane to another model by itself: the card names the one that answers. Before the handshake has
+          // set the lane's model, omp reports its own default.
+          const model = Array.isArray(u.configOptions) ? u.configOptions.find((c: { id?: unknown } | null) => c?.id === "model")?.currentValue : undefined;
+          if (lane.status !== "starting" && typeof model === "string" && model && model !== lane.model) { lane.model = model; this.#saveHeld(lane); }
+          break;
+        }
         case "agent_message_chunk":
           if (u.content?.type === "text") {
             const text = lane.stepText.text(String(u.content.text));
