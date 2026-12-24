@@ -35,8 +35,8 @@ pub const IDLE_GRACE: (&str, &str) = ("OMP_DAEMON_IDLE_GRACE_MS", "1000");
 const PROTOCOL: u32 = 1;
 /// The longest line omp itself accepts.
 const LONGEST_LINE: u64 = 16 * 1024 * 1024;
-/// How long the first look may take.
-const LOOK: Duration = Duration::from_millis(300);
+/// How long the first look may take. A helper that is there answers in milliseconds, on a busy machine in some hundred.
+const LOOK: Duration = Duration::from_secs(1);
 /// Between two looks while the last users leave.
 const AGAIN: Duration = Duration::from_millis(25);
 /// How long a unit may take to end when asked, before the helper kills it.
@@ -64,19 +64,30 @@ pub fn folders(get: impl Fn(&str) -> Option<OsString>, home: &Path) -> Vec<PathB
     vec![state.join("run").join("daemon")]
 }
 
+/// How long to wait for the users of the units to leave.
+#[derive(Debug, Clone, Copy)]
+#[expect(clippy::exhaustive_structs, reason = "two limits")]
+pub struct Patience {
+    /// So many looks in a row at a unit that keeps its user mean that this is somebody else. Looks and no time: a helper on
+    /// a busy machine learns late that an agent has ended, and answers late as well.
+    pub looks: u32,
+    /// The end in any case.
+    pub limit: Duration,
+}
+
 /// The helpers as they were when the close began.
 #[derive(Debug)]
 pub struct OmpHelpers(Vec<Watched>);
 
 #[derive(Debug)]
 struct Watched {
-    /// Takes the moment by which the units must be settled. Dropped without one, the thread ends.
-    settle: Sender<Instant>,
+    /// Takes how long to wait for the units' users to leave. Dropped without that, the thread ends.
+    settle: Sender<Patience>,
     done: Receiver<()>,
 }
 
 impl OmpHelpers {
-    /// Looks which units have a user. To be called before our agents are ended. Takes 300 ms at most, and nothing
+    /// Looks which units have a user. To be called before our agents are ended. Takes a second at most, and nothing
     /// where no helper runs.
     pub fn look(folders: Vec<PathBuf>) -> Self {
         let until = Instant::now() + LOOK;
@@ -100,13 +111,12 @@ impl OmpHelpers {
         Self(started.into_iter().filter(looked).collect())
     }
 
-    /// Has the units stopped that lose their last user until then, for `limit` at most. To be called when our agents
-    /// have been told to end.
-    pub fn settle(self, limit: Duration) {
-        let until = Instant::now() + limit;
+    /// Has the units stopped that lose their last user. To be called when our agents have been told to end.
+    pub fn settle(self, patience: Patience) {
+        let until = Instant::now() + patience.limit;
         for w in &self.0 {
             // A helper that has gone meanwhile needs nothing.
-            let _ = w.settle.send(until);
+            let _ = w.settle.send(patience);
         }
         for w in &self.0 {
             let left = until.saturating_duration_since(Instant::now());
@@ -117,36 +127,46 @@ impl OmpHelpers {
 }
 
 /// One helper, from the first look to the last.
-fn work(folder: &Path, settle: &Receiver<Instant>, tell: &Sender<()>) -> io::Result<()> {
+fn work(folder: &Path, settle: &Receiver<Patience>, tell: &Sender<()>) -> io::Result<()> {
     let mut link = Link::open(folder)?;
+    // The units with a user that nobody was asked to stop yet.
     let mut used = HashSet::new();
     note(&mut used, &link.units()?);
     // Nobody listens any more when the look took too long; then nobody asks to settle either.
     let _ = tell.send(());
-    let Ok(until) = settle.recv() else {
+    let Ok(Patience { looks, limit }) = settle.recv() else {
         return Ok(());
     };
-    // The units without a user at the look before. Two such looks in a row count: a user between two connections is not gone.
+    let until = Instant::now() + limit;
+    // Those without a user at the look before. Two such looks in a row count: a user between two connections is not gone.
     let mut left = HashSet::new();
-    let mut asked = HashSet::new();
+    let mut in_vain = 0;
     while Instant::now() < until {
         let units = link.units()?;
         // One that an agent took in its last moment counts as well.
         note(&mut used, &units);
         used.retain(|id| units.iter().any(|u| u.id == *id && u.lives()));
-        if used.is_empty() {
-            break;
-        }
-        let free = units
-            .iter()
-            .filter(|u| u.leases == 0 && used.contains(&u.id));
-        let free: Vec<&Unit> = free.collect();
-        for unit in &free {
-            if left.contains(&unit.id) && asked.insert(unit.id.clone()) {
+        in_vain += 1;
+        let mut free = HashSet::new();
+        for unit in units.iter().filter(|u| u.leases == 0) {
+            if !used.contains(&unit.id) {
+                continue;
+            }
+            if left.contains(&unit.id) {
+                // It goes on when we are gone.
                 link.stop(unit)?;
+                used.remove(&unit.id);
+                in_vain = 0;
+            } else {
+                free.insert(unit.id.clone());
             }
         }
-        left = free.iter().map(|u| u.id.clone()).collect();
+        // Not right after a stop: the answer to one more look says that it has arrived.
+        let nobody_left = used.is_empty() && in_vain > 0;
+        if nobody_left || (in_vain >= looks && free.is_empty()) {
+            break;
+        }
+        left = free;
         thread::sleep(AGAIN);
     }
     let _ = tell.send(());

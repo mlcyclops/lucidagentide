@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
-use lucid_base::omp_helper::{self, OmpHelpers};
+use lucid_base::omp_helper::{self, OmpHelpers, Patience};
 use lucid_engine::engine::{Engine, EngineCommand, EngineState, FirstStart, HandOver, supervise};
 use lucid_engine::link::SocketFolder;
 use lucid_engine::log::{self, log};
@@ -184,7 +184,7 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 nonce,
                 told,
             };
-            let sockets = SocketFolder::new(&folder)?;
+            let sockets = SocketFolder::new(&folder, port)?;
             supervise(command, first, what, sockets, old, state, stop).await?;
         }
     }
@@ -196,8 +196,11 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// How long the agents of a killed app may take to end. They notice it when the engine has ended.
-const LAST_AGENTS: Duration = Duration::from_secs(2);
+/// For the agents of a killed app, which notice it when the engine has ended and then end by themselves.
+const LAST_AGENTS: Patience = Patience {
+    looks: 100,
+    limit: Duration::from_secs(5),
+};
 
 /// omp's helpers, as they are while the agents still run.
 fn look_at_helpers() -> OmpHelpers {

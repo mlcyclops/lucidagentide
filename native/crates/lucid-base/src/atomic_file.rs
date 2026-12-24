@@ -5,7 +5,7 @@
 //! temp file + fsync + rename, so a reader sees the old bytes or the new bytes, never a torn file, and the
 //! result is user-only (0600; best effort on Windows).
 
-use std::fs::OpenOptions;
+use std::fs::{File, OpenOptions};
 use std::hash::{BuildHasher, Hasher};
 use std::io::{self, Write};
 use std::path::Path;
@@ -69,6 +69,25 @@ pub struct WriteStat {
     pub size: u64,
 }
 
+/// Is `name` one that [`write_atomic`] gives the temporary file of a file called `file`:
+/// `<file>.<pid>.<8 hex digits>.tmp`? A process that ends before the rename leaves such a file.
+pub fn is_temp_name(name: &str, file: &str) -> bool {
+    let middle = name
+        .strip_prefix(file)
+        .and_then(|r| r.strip_prefix('.'))
+        .and_then(|r| r.strip_suffix(".tmp"));
+    middle
+        .and_then(|m| m.split_once('.'))
+        .is_some_and(|(pid, random)| {
+            !pid.is_empty()
+                && pid.bytes().all(|b| b.is_ascii_digit())
+                && random.len() == 8
+                && random
+                    .bytes()
+                    .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        })
+}
+
 /// Write `data` to `path` atomically; the stat is of the written file (rename keeps mtime and size).
 ///
 /// # Errors
@@ -98,13 +117,10 @@ pub fn write_atomic_with(
     let mut name = path.as_os_str().to_owned();
     name.push(format!(".{}.{suffix:08x}.tmp", std::process::id()));
     let tmp = std::path::PathBuf::from(name);
+    let file = create_temp(&tmp)?;
     let result = (|| {
         let st = {
-            let mut opts = OpenOptions::new();
-            opts.write(true).create(true).truncate(true);
-            #[cfg(unix)]
-            std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
-            let mut f = opts.open(&tmp)?;
+            let mut f = file;
             f.write_all(data)?;
             #[cfg(unix)]
             {
@@ -134,7 +150,63 @@ pub fn write_atomic_with(
         Ok(st)
     })();
     if result.is_err() {
-        let _ = std::fs::remove_file(&tmp); // already renamed or never created
+        let _ = std::fs::remove_file(&tmp); // already renamed
     }
     result
+}
+
+/// Creates the temporary file, for the user alone. Whatever is at its name already, a link too, is an error
+/// and stays.
+fn create_temp(tmp: &Path) -> io::Result<File> {
+    let mut opts = OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+    opts.open(tmp)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_temporary_file_is_always_a_new_one() {
+        let dir = std::env::temp_dir().join(format!("lucid-temp-new-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let (tmp, other) = (dir.join("a.1.00000000.tmp"), dir.join("other"));
+        std::fs::write(&tmp, "there").expect("file");
+        let e = create_temp(&tmp).expect_err("something is there");
+        assert_eq!(e.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read_to_string(&tmp).expect("kept"), "there");
+        std::fs::remove_file(&tmp).expect("removed");
+        #[cfg(unix)]
+        for there in [true, false] {
+            if there {
+                std::fs::write(&other, "mine").expect("file");
+            }
+            std::os::unix::fs::symlink(&other, &tmp).expect("link");
+            create_temp(&tmp).expect_err("a link is there");
+            assert_eq!(other.exists(), there);
+            std::fs::remove_file(&tmp).expect("removed");
+            let _ = std::fs::remove_file(&other);
+        }
+        create_temp(&tmp).expect("new");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!other.exists());
+    }
+
+    #[test]
+    fn a_temporary_name_is_known_by_its_form() {
+        assert!(is_temp_name(".env.12.0123abcd.tmp", ".env"));
+        for other in [
+            ".env",
+            ".env.12.0123abc.tmp",
+            ".env.12.0123ABCD.tmp",
+            ".env..0123abcd.tmp",
+            ".env.local.12.0123abcd.tmp",
+            ".env.12.0123abcd.tmp~",
+        ] {
+            assert!(!is_temp_name(other, ".env"), "{other}");
+        }
+    }
 }

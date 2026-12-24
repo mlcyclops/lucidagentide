@@ -5,12 +5,23 @@ use std::sync::{Arc, Mutex};
 
 use super::*;
 
+const WAIT: Patience = Patience {
+    looks: 20,
+    limit: Duration::from_secs(60),
+};
+const LONG: Patience = Patience {
+    looks: 2_000,
+    limit: Duration::from_secs(60),
+};
+
 /// A helper with a board of units, that serves one connection.
 struct Fake {
     folder: PathBuf,
     board: Arc<Mutex<Vec<Value>>>,
     /// The units it was asked to stop.
     stopped: Arc<Mutex<Vec<String>>>,
+    /// How long it takes for an answer.
+    slow: Arc<Mutex<Duration>>,
 }
 
 fn unit(id: &str, hold: &str, leases: u32) -> Value {
@@ -56,10 +67,12 @@ impl Fake {
             folder,
             board: Arc::new(Mutex::new(board)),
             stopped: Arc::default(),
+            slow: Arc::default(),
         };
         let (board, stopped) = (Arc::clone(&fake.board), Arc::clone(&fake.stopped));
+        let slow = Arc::clone(&fake.slow);
         let accept = listen(&fake.folder);
-        thread::spawn(move || serve(accept(), &board, &stopped));
+        thread::spawn(move || serve(accept(), &board, &stopped, &slow));
         fake
     }
 
@@ -86,7 +99,12 @@ impl Drop for Fake {
     }
 }
 
-fn serve(stream: Stream, board: &Mutex<Vec<Value>>, stopped: &Mutex<Vec<String>>) {
+fn serve(
+    stream: Stream,
+    board: &Mutex<Vec<Value>>,
+    stopped: &Mutex<Vec<String>>,
+    slow: &Mutex<Duration>,
+) {
     let mut link = Link {
         stream: BufReader::new(stream),
         asked: 0,
@@ -99,6 +117,8 @@ fn serve(stream: Stream, board: &Mutex<Vec<Value>>, stopped: &Mutex<Vec<String>>
     link.write(&json!({ "v": 1, "daemon": { "pid": 1 }, "caps": {} }))
         .expect("sent");
     while let Ok(request) = link.read() {
+        let wait = *slow.lock().expect("the time");
+        thread::sleep(wait);
         let mut board = board.lock().expect("the board");
         // This one's user is away at every second look.
         for unit in board.iter_mut().filter(|u| u["id"] == "back-again") {
@@ -135,7 +155,10 @@ fn only_what_lost_its_last_user_in_the_close_is_stopped() {
     fake.leases("ours", 0);
     fake.leases("shared", 1);
     fake.leases("to-stay", 0);
-    seen.settle(Duration::from_millis(400));
+    let began = Instant::now();
+    seen.settle(WAIT);
+    let took = began.elapsed();
+    assert!(took < Duration::from_secs(30), "{took:?} for somebody else");
     assert_eq!(fake.stopped(), ["ours"]);
 }
 
@@ -155,11 +178,26 @@ fn a_user_that_leaves_late_is_waited_for_and_then_nothing_more() {
             thread::sleep(Duration::from_millis(300));
             fake.leases("new", 0);
         });
-        seen.settle(Duration::from_secs(60));
+        seen.settle(LONG);
     });
     let took = began.elapsed();
     assert!(took < Duration::from_secs(30), "it ends when all is done");
     assert_eq!(fake.stopped(), ["ours", "new"]);
+}
+
+#[test]
+fn a_slow_helper_gets_as_many_looks_as_a_quick_one() {
+    let fake = Fake::new("slow", vec![unit("ours", "leases", 1)]);
+    let seen = fake.look();
+    *fake.slow.lock().expect("the time") = Duration::from_millis(100);
+    thread::scope(|s| {
+        s.spawn(|| {
+            thread::sleep(Duration::from_secs(1));
+            fake.leases("ours", 0);
+        });
+        seen.settle(WAIT);
+    });
+    assert_eq!(fake.stopped(), ["ours"]);
 }
 
 #[test]
@@ -175,9 +213,8 @@ fn a_close_that_does_not_come_leaves_everything() {
 #[test]
 fn nobody_there_or_nobody_answering_holds_up_no_close() {
     let folder = std::env::temp_dir().join(format!("omp-helper-mute-{}", std::process::id()));
-    let long = Duration::from_secs(60);
     let began = Instant::now();
-    OmpHelpers::look(vec![folder.clone()]).settle(long);
+    OmpHelpers::look(vec![folder.clone()]).settle(LONG);
     assert!(began.elapsed() < LOOK, "no helper, no wait");
 
     std::fs::create_dir_all(&folder).expect("a folder");
@@ -186,7 +223,7 @@ fn nobody_there_or_nobody_answering_holds_up_no_close() {
     let began = Instant::now();
     let seen = OmpHelpers::look(vec![folder.clone()]);
     let looked = began.elapsed();
-    seen.settle(long);
+    seen.settle(LONG);
     assert!(looked >= LOOK, "it was asked: {looked:?}");
     assert!(began.elapsed() < Duration::from_secs(20), "and given up");
     drop(accept);
