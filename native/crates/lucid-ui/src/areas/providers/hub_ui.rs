@@ -1139,7 +1139,12 @@ impl HubUi {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_secs_f64(POLL_EVERY_S));
         }
-        if ui.input(|i| i.key_pressed(Key::Escape)) {
+        // Taken only when the hub has something to close: Settings must not close with it.
+        let open = self.acct_edit.values().any(AcctEdit::has_open)
+            || self.flow.is_some()
+            || self.confirm_sign_out
+            || self.open_tile.is_some();
+        if open && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
             if self.acct_edit.values().any(AcctEdit::has_open) {
                 self.acct_edit.values_mut().for_each(AcctEdit::close_open);
             } else if self.flow.is_some() {

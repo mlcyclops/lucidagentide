@@ -159,6 +159,8 @@ pub(crate) struct St {
     pub(crate) closed: bool,
     /// The UI preferences, as they stay on disk over a restart.
     pub(crate) prefs: MemPrefs,
+    /// Frames in which the area left an Escape for the shell's overlay, which closes on it.
+    pub(crate) escapes_left: usize,
 }
 
 /// A harness drawing the area like the shell's overlay does.
@@ -200,6 +202,7 @@ pub(crate) fn harness_kept(
         engine,
         closed: false,
         prefs,
+        escapes_left: 0,
     };
     let mut h = Harness::builder()
         .with_size(size)
@@ -222,6 +225,9 @@ pub(crate) fn harness_kept(
                     return;
                 }
                 st.area.ui(ui, &ctx);
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    st.escapes_left += 1;
+                }
             },
             st,
         );

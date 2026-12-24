@@ -1097,7 +1097,9 @@ impl LocalScreen {
             self.load(ctx);
         }
         self.background(ctx);
-        if ui.input(|i| i.key_pressed(Key::Escape)) {
+        // Taken only when the card has something to close: Settings must not close with it.
+        let open = self.rekey.is_some() || !self.confirms.is_empty() || self.add_open;
+        if open && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
             self.rekey = None;
             self.rekey_text.0.clear();
             self.confirms.clear();

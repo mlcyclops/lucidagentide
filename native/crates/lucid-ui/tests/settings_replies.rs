@@ -978,3 +978,50 @@ fn tab_walks_a_row_as_it_reads() {
         }
     }
 }
+
+/// Escape that closes an account rename or a local provider's key field is not left for the overlay.
+#[test]
+fn escape_that_closes_a_field_does_not_close_settings() {
+    let accounts = r#"{"ok":true,"data":{"google":[{"id":"oauth:a","name":"Work","kind":"oauth","active":true,"identity":"a@x.com","removable":true}]}}"#;
+    let keyed = local(1).replace(r#""authKind":"none""#, r#""authKind":"apikey""#);
+    for (sec, row, press, role, field) in [
+        (
+            "providers",
+            Some("Google \u{b7} Gemini"),
+            "Rename this account",
+            Role::TextInput,
+            "Name",
+        ),
+        (
+            "localProviders",
+            None,
+            "Key",
+            Role::PasswordInput,
+            lucid_ui::areas::providers::local_ui::PH_REKEY,
+        ),
+    ] {
+        let e = all()
+            .get("/api/local-providers", &keyed)
+            .get("/api/accounts", accounts);
+        let mut h = open("models", sec, e);
+        if let Some(row) = row {
+            click(&mut h, row);
+        }
+        click(&mut h, press);
+        h.get_by_role_and_label(role, field).focus();
+        steps(&mut h, 2);
+        h.key_press(egui::Key::Escape);
+        steps(&mut h, 2);
+        assert!(
+            h.query_by_role_and_label(role, field).is_none(),
+            "{sec}: the field is closed"
+        );
+        assert_eq!(h.state().escapes_left, 0, "{sec}");
+        // With nothing open, the next one is the overlay's.
+        h.key_press(egui::Key::Escape);
+        steps(&mut h, 2);
+        if sec == "localProviders" {
+            assert_eq!(h.state().escapes_left, 1, "{sec}");
+        }
+    }
+}
