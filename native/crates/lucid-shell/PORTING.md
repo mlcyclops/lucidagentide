@@ -77,7 +77,9 @@ which imports the TS functions and writes the JSON the Rust tests read with `inc
 
 - `put_in_front` writes the UI token and the vault token on the line for standard input.
 - An engine that crashes is started again by the front door. The window says "Engine not started" meanwhile.
-- `LUCID_ENGINE_DIRECT=1` starts the engine as the table above says, for one release. The switch is read in
+- `front_door::waiting` reads from its output what it waits for. The splash shows it (`LatestOutput`).
+- `LUCID_ENGINE_DIRECT=1` starts the engine as the table above says, for one release, without an inherited
+  `LUCID_ENGINE_HANDOFF`: there is no line on its standard input. The switch is read in
   `lucid-app/src/boot.rs` (`Launch::from_env`) and acts in one place, `front_door::put_in_front`.
 
 ### Engine lifecycle
