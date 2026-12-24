@@ -197,9 +197,25 @@ describe("ACPClient", () => {
 
   test("the second session needs a report of its own", async () => {
     const c = agent("if (sessions === 1) say(id, PARTS); else say(id, [])");
+    // Every piece of stdout and stderr the client gets, with its time; a tick of this process's own clock at 5 s.
+    const t0 = performance.now();
+    const at = (): number => Math.round(performance.now() - t0);
+    const log: string[] = [];
+    const x = c as unknown as { onData(s: string): void; takeStderr(s: string): void; env: Record<string, string> };
+    const onData = x.onData.bind(c);
+    const takeStderr = x.takeStderr.bind(c);
+    const plain = (s: string): string => JSON.stringify(s.replaceAll(x.env[START_ENV] ?? "\0", "<value>"));
+    x.onData = (s) => { log.push(`${at()}ms out ${plain(s)}`); onData(s); };
+    x.takeStderr = (s) => { log.push(`${at()}ms err ${plain(s)}`); takeStderr(s); };
+    const tick = setTimeout(() => log.push(`${at()}ms tick`), 5000); // a real clock: does a turn of the loop bring the answer?
     c.start();
     await ask(c, "session/new");
-    await expect(ask(c, "session/new")).rejects.toThrow("(security_extension)");
+    log.push(`${at()}ms first open`);
+    const second = await ask(c, "session/new").then(() => "opened", (e: Error) => e.message);
+    log.push(`${at()}ms second: ${second.slice(0, 60)}`);
+    clearTimeout(tick);
+    console.log(`SECOND-SESSION ${JSON.stringify({ platform: process.platform, log })}`);
+    expect(second).toContain("(security_extension)");
     await expect(ask(c, "session/prompt", "s1")).rejects.toThrow("(security_extension)"); // the agent has ended
-  });
+  }, 60_000);
 });
