@@ -23,6 +23,7 @@
 //                    batch at a time, on the host's own network. Without it such a host is an error: tests that
 //                    start an engine take fixed loopback ports and would meet whatever else runs there.
 
+import { dlopen, ptr } from "bun:ffi";
 import { appendFileSync, mkdirSync, mkdtempSync, openSync, closeSync, readFileSync, rmSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -80,12 +81,14 @@ export function testFiles(repo = REPO): string[] {
  *  test takes itself for root. */
 function offlinePrefix(): { prefix: string[] } | { lacks: string } {
   if (process.platform !== "linux") return { lacks: `network namespaces are a Linux feature; this is ${process.platform}` };
-  const script = 'ip link set lo up && u=$1 g=$2 && shift 2 && exec unshare -U --map-user="$u" --map-group="$g" -- "$@"';
-  const prefix = ["unshare", "-rn", "sh", "-c", script, "sh", String(process.getuid!()), String(process.getgid!())];
+  // Loopback is brought up by this file itself (--lo-up): the runner image has no `ip`.
+  const loUp = [process.execPath, import.meta.path, "--lo-up"];
+  const script = '"$1" "$2" "$3" && u=$4 g=$5 && shift 5 && exec unshare -U --map-user="$u" --map-group="$g" -- "$@"';
+  const prefix = ["unshare", "-rn", "sh", "-c", script, "sh", ...loUp, String(process.getuid!()), String(process.getgid!())];
   // Each step alone, in the order the prefix takes them: the first that fails is what the host lacks.
   const steps: [string, string[]][] = [
     ["a user and network namespace for this user (`unshare -rn`)", ["unshare", "-rn", "true"]],
-    ["`ip` (iproute2) to bring loopback up inside it", ["unshare", "-rn", "ip", "link", "set", "lo", "up"]],
+    ["the right to bring loopback up inside it", ["unshare", "-rn", ...loUp]],
     ["a second user namespace inside it (`unshare -U --map-user`, util-linux 2.34 or later)", [...prefix, "true"]],
   ];
   for (const [what, argv] of steps) {
@@ -98,6 +101,23 @@ function offlinePrefix(): { prefix: string[] } | { lacks: string } {
     return { lacks: `${what}. \`${argv.slice(0, 6).join(" ")}\` said: ${said.split("\n")[0]}` };
   }
   return { prefix };
+}
+
+/** `ip link set lo up` without iproute2: SIOCSIFFLAGS on "lo", run as root of a fresh network namespace. */
+function loopbackUp(): number {
+  const { symbols: c } = dlopen("libc.so.6", {
+    socket: { args: ["i32", "i32", "i32"], returns: "i32" },
+    ioctl: { args: ["i32", "u64", "ptr"], returns: "i32" },
+  });
+  const ifreq = new Uint8Array(40); // char ifr_name[16]; short ifr_flags; padding
+  ifreq.set(new TextEncoder().encode("lo"));
+  new DataView(ifreq.buffer).setInt16(16, 0x1 | 0x8 | 0x40, true); // IFF_UP | IFF_LOOPBACK | IFF_RUNNING
+  const fd = c.socket(2, 2, 0); // AF_INET, SOCK_DGRAM
+  if (fd < 0 || c.ioctl(fd, 0x8914, ptr(ifreq)) !== 0) { // SIOCSIFFLAGS
+    console.error("engine tests: could not bring loopback up (socket or SIOCSIFFLAGS refused)");
+    return 1;
+  }
+  return 0;
 }
 
 interface BatchResult { index: number; files: string[]; exit: number | null; log: string; seconds: Map<string, number>; cases: Case[]; problems: string[] }
@@ -126,7 +146,8 @@ async function runBatch(index: number, files: string[], work: string, prefix: st
 }
 
 async function main(): Promise<number> {
-  const { values } = parseArgs({ options: { jobs: { type: "string" }, "host-network": { type: "boolean" } } });
+  const { values } = parseArgs({ options: { jobs: { type: "string" }, "host-network": { type: "boolean" }, "lo-up": { type: "boolean" } } });
+  if (values["lo-up"]) return loopbackUp();
   const jobs = Math.max(1, Number(values.jobs) || Math.min(4, availableParallelism()));
   const rules = JSON.parse(readFileSync(join(import.meta.dir, "engine_tests_left_out.json"), "utf8")) as LeftOut[];
   const files = testFiles();

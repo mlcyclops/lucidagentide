@@ -84,8 +84,9 @@ jobs:
       # under CI when one is missing.
       - name: build lucid-holder and lucid-scanner
         run: |
-          (cd desktop && bun run build-holder)
-          cargo build --release --locked --manifest-path native/lucid-scanner/Cargo.toml
+          cd desktop
+          bun run build-holder
+          bun run build-scanner
       # harness + tools + plugins, the renderer and Electron side, the engine's server side (package.json "typecheck").
       - name: tsc
         run: |
