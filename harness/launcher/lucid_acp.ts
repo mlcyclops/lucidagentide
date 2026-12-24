@@ -31,7 +31,7 @@ import { formatStats, rateLimits, sessionStats } from "../../tools/session_metri
 // .node package - `bun build --compile` (compile-lucid) chases those statically and the release
 // build dies resolving other-OS binaries. The dynamic import keeps the compiled launcher lean;
 // `lucid kb` still works wherever node_modules exists (the packaged app + dev checkouts).
-import { resolveBackend, sandboxDisclosure, wrapForProfile, type BackendResolution, type SandboxProxy } from "../runs/sandbox_exec.ts";
+import { installFolders, resolveBackend, sandboxDisclosure, wrapForProfile, type BackendResolution, type SandboxProxy } from "../runs/sandbox_exec.ts";
 import { ensureEgressProxy } from "../runs/egress_proxy.ts"; // P-SANDBOX.2 (ADR-0166)
 import { egressAuditSink } from "../../desktop/egress_audit.ts"; // P-SANDBOX.3 (ADR-0167)
 import { caps } from "../runs/profiles.ts";
@@ -324,7 +324,7 @@ async function execGated(o: { omp: string; args: string[]; cwd: string; env: Env
     proxy = (await (o.proxyStart ?? liveProxyStart)()) ?? undefined;
     if (!proxy) o.err(`[${o.label}] mediated egress proxy unavailable — running network-off (fail-closed, ADR-0166).\n`);
   }
-  const d = wrapForProfile({ argv: [o.omp, ...o.args], caps: profileCaps, ctx: { workspace: o.cwd, proxy }, resolution: o.sandbox });
+  const d = wrapForProfile({ argv: [o.omp, ...o.args], caps: profileCaps, ctx: { workspace: o.cwd, proxy, installRoots: installFolders(repoRoot(), o.env.LUCID_BUN_BIN) }, resolution: o.sandbox });
   if (d.action === "refuse") {
     o.err(`[${o.label}] FAIL-CLOSED: ${d.reason}\n[${o.label}] refusing to start — exec must be runtime-isolated under this org's policy (ADR-0157).\n`);
     return Promise.resolve(1);

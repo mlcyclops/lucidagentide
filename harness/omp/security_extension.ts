@@ -24,6 +24,7 @@ import { scanAndDecide, type GatePolicy } from "../security/gate.ts";
 import { buildNotification, summarizeNotification } from "../security/notification.ts";
 import { writeHarnessMirror } from "../memory/obs_mirror.ts"; // fs-only (no DuckDB addon), safe to load statically
 import { obsDbPath } from "../memory/obs_path.ts"; // P-UPDATE.2 (ADR-0742)
+import { markLoaded } from "./loaded_marks.ts"; // P-GATE.2 (ADR-0853)
 import { writeStderrNotice } from "./stderr_notice.ts"; // P-RECOVER.1 (ADR-0385): a closed stderr never crashes omp
 import type { Db } from "../memory/db.ts";
 
@@ -244,4 +245,5 @@ export default function securityExtension(pi: any): void {
       /* best-effort memory gating; never affects the tool result */
     }
   });
+  markLoaded(pi, "security_extension");
 }

@@ -37,7 +37,7 @@
 
 import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { win32 as win32Path } from "node:path";
+import { dirname, join, win32 as win32Path } from "node:path";
 import type { ProfileCaps } from "./profiles.ts";
 import { isFullyQualified, programPath, system32Exe, type IsExec } from "../../desktop/exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
 // P-MXC.1 (ADR-0441): the MXC backend lives in its own file and imports only TYPES (plus proxyChildEnv)
@@ -188,6 +188,9 @@ export interface SandboxCtx {
    *  no mediator ⇒ no network, never raw unmediated egress (fail-closed, invariant #3). Only meaningful
    *  on an isolating backend; the passthrough discloses and ignores it. */
   proxy?: SandboxProxy;
+  /** LUCID's own folders (installFolders below): the contained child can read all of them and write none, except
+   *  where the workspace lies inside one. bwrap and Seatbelt; the Windows backends have `grantRx`. */
+  installRoots?: readonly string[];
   /** P-SANDBOX.9 (ADR-0386): extra dirs the contained child must READ+EXECUTE (the app's own repo tree,
    *  the bun runtime the omp shim launches). Only the AppContainer backend consumes these: an
    *  AppContainer can read NOTHING its SID was not granted, unlike bwrap/Seatbelt's read-only host view. */
@@ -529,6 +532,19 @@ export function pathCovered(p: string, mounted: readonly string[]): boolean {
   });
 }
 
+/** The folders LUCID runs from, for `SandboxCtx.installRoots`: `copy`, a lane runtime copy, whole; `repoRoot`, the bundled runtimes when `bunBin` is in the
+ *  folder beside it, and the real place of a linked node_modules, which a linked checkout or a test copy has. */
+export function installFolders(repoRoot: string, bunBin: string | undefined, copy?: string): string[] {
+  const roots = [copy ?? repoRoot];
+  if (!copy && bunBin && dirname(dirname(bunBin)) === dirname(repoRoot)) roots.push(dirname(bunBin));
+  for (const p of [repoRoot, join(repoRoot, "node_modules"), join(repoRoot, "desktop", "node_modules")]) {
+    let real: string;
+    try { real = realpathSync(p); } catch { continue; } // desktop/node_modules is optional
+    if (!pathCovered(real, roots)) roots.push(real);
+  }
+  return roots;
+}
+
 /** Extra `--ro-bind-try` pairs for absolute paths the stock mount plan cannot see. One bind per
  *  install root. A path already under a mounted prefix is skipped. `--ro-bind-try` so a stale path
  *  does not abort the sandbox; a path that exists on the host is mounted. */
@@ -584,6 +600,9 @@ export class BwrapBackend implements SandboxBackend {
       ...bwrapHostBinds(hostPaths, mounted),
       // omp session state / config / credentials; fs containment is omp --isolate's job (ADR-0028).
       "--bind-try", home, home,
+      // LUCID's own folders after the home folder, which may hold them, and before the workspace, which may be one.
+      // Not -try: without them there is no session.
+      ...(ctx.installRoots ?? []).flatMap((r) => ["--ro-bind", r, r]),
       "--bind", ctx.workspace, ctx.workspace,
     ];
     const env: Record<string, string> = {};
@@ -633,6 +652,10 @@ export function seatbeltProfile(caps: ProfileCaps, ctx: SandboxCtx): string {
     // network-off, or network-capable but unmediated (fail-closed): cut network AND DNS.
     lines.push("(deny network*)", '(deny mach-lookup (global-name "com.apple.mDNSResponder"))');
   }
+  // The later rule wins: a workspace inside one of LUCID's own folders stays writable, as in the bwrap plan.
+  const roots = ctx.installRoots ?? [];
+  for (const r of roots) lines.push(`(deny file-write* (subpath ${JSON.stringify(r)}))`);
+  if (roots.length > 0) lines.push(`(allow file-write* (subpath ${JSON.stringify(ctx.workspace)}))`);
   return lines.join("\n");
 }
 

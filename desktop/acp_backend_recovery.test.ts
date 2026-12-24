@@ -52,6 +52,7 @@ process.env.FAKE_PID_FILE = PIDS;
 
 const WRAPPER = `
 import { appendFileSync } from "node:fs";
+import { reportStarted } from ${JSON.stringify(pathToFileURL(join(REPO, "harness", "mcp", "testing", "fake_started.ts")).href)};
 import { spawn } from "node:child_process";
 if (process.argv.includes("--version")) { console.log("fake-omp 0.0.0"); process.exit(0); }
 if (process.env.FAKE_PID_FILE) appendFileSync(process.env.FAKE_PID_FILE, process.pid + "\\n");
@@ -73,6 +74,7 @@ if (process.env.FAKE_LOAD_FAIL === "1") {
       if (m.id === undefined || !m.method) continue;
       const reply = m.method === "session/load" ? { error: { code: -32002, message: "Session not found" } }
         : { result: m.method === "initialize" ? { protocolVersion: 1, agentCapabilities: {} } : m.method === "session/new" ? { sessionId: "fresh-session-2" } : {} };
+      if (reply.result?.sessionId) reportStarted(reply.result.sessionId);
       process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, ...reply }) + "\\n");
     }
   });

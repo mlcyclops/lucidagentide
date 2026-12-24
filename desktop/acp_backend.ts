@@ -14,7 +14,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { StepTextJoiner } from "./step_text.ts"; // P-STEPTEXT.1: a paragraph break between a turn's tool steps
 import { designDocPath, designInvariantsBlock, isDesignDocPath } from "./design_doc.ts"; // P-DESIGN.1/.2 (ADR-0154): honor DESIGN.md + detect writes
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { ACPClient, acpLogPath } from "./acp.ts";
 import { LiveTurn, type TurnAttachment, type TurnSnapshot, type TurnStatus } from "./turn_recovery.ts";
 import { engineIncident, logTail } from "./engine_recovery.ts"; // P-RECOVER.1 (ADR-0385)
@@ -56,7 +56,10 @@ import { bannedJudges, judgeBanEnv } from "../harness/judgment/judge_bans.ts"; /
 import type { JudgmentReport } from "../harness/judgment/trace.ts"; // P-JEV.2 (ADR-0377): the per-turn judgment trace
 import { managedAsksageOnly, managedConfig, managedRequireIsolation, managedSandboxFoldersLocked, managedSandboxLocksOn, modelAllowed } from "./managed_config.ts";
 import { hostGit } from "./host_git.ts";
-import { appContainerRuntimeGrants, carriedAgentEnv, laneContainmentRefusal, lanePosture, windowsCommandLineVerdict, discoverGitRoot, gitCmdDir, gitExe, loopbackExempted, parseOmpShellPath, prependPathOverlay, resolveBackend, runtimeProbeVerdict, sandboxDisclosure, wrapForProfile, type BackendResolution, type SandboxCtx, type SandboxDecision, type SandboxFallback, type SandboxPlan, type SandboxProxy } from "../harness/runs/sandbox_exec.ts"; // P-SANDBOX.1 (ADR-0157)
+import { appContainerRuntimeGrants, carriedAgentEnv, laneContainmentRefusal, lanePosture, windowsCommandLineVerdict, discoverGitRoot, gitCmdDir, gitExe, installFolders, loopbackExempted, parseOmpShellPath, prependPathOverlay, resolveBackend, runtimeProbeVerdict, sandboxDisclosure, wrapForProfile, type BackendResolution, type SandboxCtx, type SandboxDecision, type SandboxFallback, type SandboxPlan, type SandboxProxy } from "../harness/runs/sandbox_exec.ts"; // P-SANDBOX.1 (ADR-0157)
+import { protectionRefusal, refusalIn } from "../harness/omp/protection_refusal.ts";
+import { START_ENV } from "../harness/omp/loaded_marks.ts";
+import { SessionStart } from "./session_start.ts";
 import { mxcRequestFileOf, type MxcHost } from "../harness/runs/sandbox_mxc.ts"; // P-MXC.1 (ADR-0441)
 import type { HeldSpawn } from "./lane_holder.ts"; // P-SANDBOX.21 (ADR-0826)
 import { mxcHost, mxcOffer, releaseMxcRequest } from "./mxc_runtime.ts"; // P-MXC.1 (ADR-0441): the staged, verified MXC executor
@@ -169,9 +172,17 @@ function egressTarget(tc: any): string | null {
 // every one of them named a file that exists in no filesystem and omp ran with no gate at all.
 //
 // The gate is `string | null` on purpose: null means this process cannot gate an omp child, and every
-// spawn site below REFUSES rather than dropping the `-e` (invariant 3, fail-closed). Absolutely every
-// other extension here stays optional and fail-soft, because none of them carries a security decision.
+// spawn site below REFUSES rather than dropping the `-e` (invariant 3, fail-closed). The other files that
+// protect a session (partArgs) refuse it the same way; the rest stays optional.
 const GATE = gatePath();
+/** The last extension of every session: it reports the parts that loaded (session_start.ts). */
+const SESSION_GUARD = repoAsset("harness", "omp", "session_guard_extension.ts");
+/** `-e` for files that protect a session. One that is not on disk refuses the start, by name. */
+function partArgs(...files: string[]): string[] {
+  const absent = files.filter((f) => !existsSync(f));
+  if (absent.length > 0) throw new Error(protectionRefusal(absent.map((f) => basename(f))));
+  return files.flatMap((f) => ["-e", f]);
+}
 // P-MCP-GATE.1 (ADR-0148): scans/withholds MCP tool RESULTS in-process (closes the ADR-0020 gap). Loaded
 // alongside the gate; source-scoped to MCP results (leaves local tools untouched).
 const MCP_RESULT_GATE = repoAsset("harness", "omp", "mcp_result_gate.ts");
@@ -500,6 +511,8 @@ async function agentEgressProxy(): Promise<SandboxProxy | undefined> {
 
 /** Where a contained omp's own files are: the repo it runs from, its bun, and the PATH it would get. */
 interface AgentRuntimeRoots {
+  /** The lane runtime copy that holds all of it, when it runs from one. */
+  copy?: string;
   repoRoot: string;
   bunBin: string | undefined;
   /** The spawn's environment (the engine's, or a held lane's mapped onto its runtime copy). */
@@ -509,7 +522,7 @@ interface AgentRuntimeRoots {
 /** The sandbox context for `ompBin` in `workspace` under the resolved backend: grants and environment for an
  *  AppContainer runtime (helper or MXC), just the workspace and proxy for the others. */
 function agentSandboxCtx(res: Extract<BackendResolution, { ok: true }>, ompBin: string, workspace: string, proxy: SandboxProxy | undefined, roots: AgentRuntimeRoots): SandboxCtx & { userFolders?: string[] } {
-  if (res.backend.name !== "appcontainer" && res.backend.name !== "mxc") return { workspace, proxy };
+  if (res.backend.name !== "appcontainer" && res.backend.name !== "mxc") return { workspace, proxy, installRoots: installFolders(roots.repoRoot, roots.bunBin, roots.copy) };
   // P-SANDBOX.9 (ADR-0386): an AppContainer child reads NOTHING it was not granted, so the contained
   // omp also needs the repo tree, the bun runtime its shim execs, and rw on ~/.omp (+ a temp dir in it).
   // P-SANDBOX.11 (ADR-0389): a shellPath pinned in omp's config must be reachable inside the container.
@@ -552,6 +565,7 @@ async function containedRuntimeVerdict(backend: Extract<BackendResolution, { ok:
     const fits = windowsCommandLineVerdict([plan.cmd, ...plan.args]);
     if (!fits.ok) return fits;
   }
+  if (ctx.env) ctx = { ...ctx, env: Object.fromEntries(Object.entries(ctx.env).filter(([k]) => k !== START_ENV)) }; // new at each start: not part of the answer
   return appContainerRuntimeProbe(JSON.stringify([plan.cmd, backend.name, ompBin, profileCaps, ctx]), () => backend.wrap([ompBin, "--version"], profileCaps, ctx), !ctx.userFolders?.length);
 }
 
@@ -575,7 +589,7 @@ export async function containLaneSpawn(laneId: string, spawn: HeldSpawn, cwd: st
   }
   const proxy = profileCaps.canNetwork ? await agentEgressProxy() : undefined;
   const roots: AgentRuntimeRoots = copy
-    ? { repoRoot: join(copy, "repo"), bunBin: join(copy, "runtimes", process.platform === "win32" ? "bun.exe" : "bun"), env: spawn.env }
+    ? { copy, repoRoot: join(copy, "repo"), bunBin: join(copy, "runtimes", process.platform === "win32" ? "bun.exe" : "bun"), env: spawn.env }
     : { repoRoot: resolvedRepo().root, bunBin: process.env.LUCID_BUN_BIN, env: spawn.env };
   const ctx = agentSandboxCtx(res, spawn.cmd, cwd, proxy, roots);
   const d = wrapForProfile({ argv: [spawn.cmd, ...spawn.args], caps: profileCaps, ctx, resolution: res });
@@ -648,11 +662,11 @@ export async function fleetLaneArgv(workspace: string = currentWorkspace()): Pro
   // P-GATE-PATH.1 (ADR-0356): no gate on disk means no gated lane. REFUSE, never spawn ungated:
   // FleetLaneManager.spawn turns this into a named refusal on the lane card.
   if (!GATE) throw new Error(gateRefusal());
-  const mcpGateArgs = existsSync(MCP_RESULT_GATE) ? ["-e", MCP_RESULT_GATE] : [];
+  const mcpGateArgs = partArgs(MCP_RESULT_GATE);
   const interjectArgs = existsSync(INTERJECT_EXT) ? ["-e", INTERJECT_EXT] : []; // P-INTERJECT.1: after the gates, see comment at INTERJECT_EXT
   const artifactToolArgs = existsSync(ARTIFACT_TOOLS_EXT) ? ["-e", ARTIFACT_TOOLS_EXT] : []; // P-CAP.1a (ADR-0589)
-  const ownArgs = [...(existsSync(CHECKIN_EXT) ? ["-e", CHECKIN_EXT] : []), ...(existsSync(COMMIT_GATE_EXT) ? ["-e", COMMIT_GATE_EXT] : [])]; // P-OWN.1
-  const redactArgs = existsSync(VAULT_REDACT_EXT) ? ["-e", VAULT_REDACT_EXT] : []; // last: see VAULT_REDACT_EXT
+  const ownArgs = partArgs(CHECKIN_EXT, COMMIT_GATE_EXT); // P-OWN.1
+  const redactArgs = partArgs(VAULT_REDACT_EXT, SESSION_GUARD); // last: see VAULT_REDACT_EXT, SESSION_GUARD
   const argv = [ompBin(), "acp", "-e", GATE, ...mcpGateArgs, "-e", ASKSAGE, "-e", AZURE_ENTRA, ...artifactToolArgs, ...interjectArgs, ...ownArgs, ...STREAM_BEAT_ARGS, ...USAGE_CAPTURE_ARGS, ...redactArgs, ...(await ompConfigArgs(workspace)), "--append-system-prompt", `${DELEGATION_POLICY}\n\n${BUILD_POLICY}`];
   return { cmd: argv[0]!, args: argv.slice(1) };
 }
@@ -1281,7 +1295,7 @@ class Backend {
         const slashCmdArgs = existsSync(SLASH_CMD_EXT) ? ["-e", SLASH_CMD_EXT] : []; // P-CMD.1: slash_command_create
         const fleetArgs = existsSync(FLEET_EXT) ? ["-e", FLEET_EXT] : []; // P-FLEET.L1: fleet_status
         const sandboxGrantArgs = existsSync(SANDBOX_GRANT_EXT) ? ["-e", SANDBOX_GRANT_EXT] : []; // P-SANDBOX.8: sandbox_grant_dir
-        const mcpGateArgs = existsSync(MCP_RESULT_GATE) ? ["-e", MCP_RESULT_GATE] : []; // P-MCP-GATE.1
+        const mcpGateArgs = partArgs(MCP_RESULT_GATE); // P-MCP-GATE.1
         const knowledgeArgs = existsSync(KNOWLEDGE_EXT) ? ["-e", KNOWLEDGE_EXT] : []; // ADR-0220: knowledge_search (non-AskSage RAG)
         const artifactToolArgs = existsSync(ARTIFACT_TOOLS_EXT) ? ["-e", ARTIFACT_TOOLS_EXT] : []; // P-CAP.1a (ADR-0589): search a stored result in code
         const interjectArgs = existsSync(INTERJECT_EXT) ? ["-e", INTERJECT_EXT] : []; // P-INTERJECT.1: after the gates, see comment at INTERJECT_EXT
@@ -1291,12 +1305,12 @@ class Backend {
         const driftArgs = existsSync(DRIFT_EXT) ? ["-e", DRIFT_EXT] : []; // CREATOR-DRIFT: master-only, see DRIFT_EXT
         const openfilmArgs = existsSync(OPENFILM_EXT) ? ["-e", OPENFILM_EXT] : []; // CREATOR-OPENFILM: master-only, see OPENFILM_EXT
         const img2threejsArgs = existsSync(IMG2THREEJS_EXT) ? ["-e", IMG2THREEJS_EXT] : []; // CREATOR-IMG2THREEJS: master-only, see IMG2THREEJS_EXT
-        const ownArgs = [...(existsSync(CHECKIN_EXT) ? ["-e", CHECKIN_EXT] : []), ...(existsSync(COMMIT_GATE_EXT) ? ["-e", COMMIT_GATE_EXT] : [])]; // P-OWN.1
+        const ownArgs = partArgs(CHECKIN_EXT, COMMIT_GATE_EXT); // P-OWN.1
         // P-EVAL.4 (ADR-0318): last of the observability extensions. Loaded AFTER the gates so its hooks
         // see the same calls the gates already ruled on, and it can never sit between a tool and its gate.
         const toolMetaArgs = existsSync(TOOL_META_EXT) ? ["-e", TOOL_META_EXT] : [];
         const judgmentArgs = existsSync(JUDGMENT_EXT) ? ["-e", JUDGMENT_EXT] : []; // P-JEV.2: judgment trace, see JUDGMENT_EXT
-        const redactArgs = existsSync(VAULT_REDACT_EXT) ? ["-e", VAULT_REDACT_EXT] : []; // last: see VAULT_REDACT_EXT
+        const redactArgs = partArgs(VAULT_REDACT_EXT, SESSION_GUARD); // last: see VAULT_REDACT_EXT, SESSION_GUARD
         // P-SANDBOX.1 (ADR-0157): the runtime execution boundary, decided at THE spawn. On Linux with
         // bwrap the whole omp process tree (bash/eval/python/pip children included) is namespaced; on
         // platforms without a backend this is the DISCLOSED passthrough - unless managed policy
@@ -1315,14 +1329,15 @@ class Backend {
         // P-INTERJECT.1: the master session drains operator notes addressed to "master".
         const wsCwd = currentWorkspace();
         const wsSecrets = workspaceSecretEnv(wsCwd);
-        const sessionEnv = { ...interjectChildEnv("master"), ...masterSecretRequestEnv(), ...vaultRedactEnv(wsSecrets) };
+        const starts = SessionStart.of(ompArgv);
+        const sessionEnv = { ...interjectChildEnv("master"), ...masterSecretRequestEnv(), ...vaultRedactEnv(wsSecrets), ...starts?.env };
         const spawnPlan = await this.resolveSandboxPlan(ompArgv, { ...wsSecrets, ...sessionEnv });
         // P-SANDBOX.16 (ADR-0397): a git the host never put on PATH (MinGit, scoop, GitHub Desktop's copy)
         // goes first on the agent's PATH - unless the plan already set PATH (the contained agent's git broker
         // shim, P-SANDBOX.17).
         const planSetsPath = Object.keys(spawnPlan.env).some((k) => k.toUpperCase() === "PATH");
         const gitEnv = process.platform === "win32" && !planSetsPath ? prependPathOverlay(process.env, gitCmdDir()) : {};
-        const acp = new ACPClient(spawnPlan.cmd, spawnPlan.args, wsCwd, { ...wsSecrets, ...spawnPlan.env, ...gitEnv, ...sessionEnv }, spawnPlan.contained ? { windowsHide: true } : {});
+        const acp = new ACPClient(spawnPlan.cmd, spawnPlan.args, wsCwd, { ...wsSecrets, ...spawnPlan.env, ...gitEnv, ...sessionEnv }, { starts, ...(spawnPlan.contained ? { windowsHide: true } : {}) });
         // P-SANDBOX.21 (ADR-0826 amendment 2): an MXC plan's request file (the session's tokens and vault credentials,
         // kept off the command line) is deleted once the agent has started.
         const requestFile = mxcRequestFileOf(spawnPlan.args);
@@ -3300,7 +3315,7 @@ class Backend {
           if (!GATE) { console.error(`[acp:util] ${gateRefusal()}`); return null; }
           // Security review residual: the util child inherits the engine env (global provider keys, credential
           // env) and runs real tools, so it gets the same fail-closed redaction hook as master and lanes, last.
-          const acp = spawned = new ACPClient(ompBin(), ["acp", "-e", GATE, "-e", ASKSAGE, "-e", AZURE_ENTRA, ...(existsSync(PREVIEW_EXT) ? ["-e", PREVIEW_EXT] : []), ...(existsSync(VAULT_REDACT_EXT) ? ["-e", VAULT_REDACT_EXT] : []), ...(await ompConfigArgs())], currentWorkspace(), vaultRedactEnv({}));
+          const acp = spawned = new ACPClient(ompBin(), ["acp", "-e", GATE, "-e", ASKSAGE, "-e", AZURE_ENTRA, ...(existsSync(PREVIEW_EXT) ? ["-e", PREVIEW_EXT] : []), ...partArgs(VAULT_REDACT_EXT, SESSION_GUARD), ...(await ompConfigArgs())], currentWorkspace(), vaultRedactEnv({}));
           // A util completion is TEXT-ONLY: collect assistant text into the active sink, ignore everything
           // else (no tool calls, no permissions, no gate-block surfacing — that's the chat connection's job).
           acp.onNotify = (method: string, params: any) => {
@@ -3317,7 +3332,9 @@ class Backend {
           await acp.request("initialize", { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false } } }, { timeoutMs: HANDSHAKE_MS });
           this.utilAcp = acp;
           return acp;
-        } catch {
+        } catch (e) {
+          const refused = refusalIn(errText(e)); // said here, since the caller only gets null
+          if (refused) console.error(`[acp:util] ${refused}`);
           // Handshake timed out or the spawn failed: kill the half-open child so it can't linger, and
           // report null so complete() falls back to the shared connection instead of waiting on a corpse.
           try { spawned?.stop(); } catch { /* ignore */ }

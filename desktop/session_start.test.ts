@@ -1,0 +1,134 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+// desktop/session_start.test.ts - which stderr lines open a session, without omp. The same rules with the real omp are
+// in session_start_live.test.ts.
+
+import { describe, expect, test } from "bun:test";
+import { partsGiven, START_ENV, STARTED } from "../harness/omp/loaded_marks.ts";
+import { protectionRefusal } from "../harness/omp/protection_refusal.ts";
+import { ACPClient } from "./acp.ts";
+import { SessionStart } from "./session_start.ts";
+
+const PARTS = ["security_extension", "mcp_result_gate"];
+const make = () => new SessionStart(PARTS);
+const line = (s: SessionStart, over: Record<string, unknown> = {}): string => `${STARTED}${JSON.stringify({ start: s.env[START_ENV], session: "s1", parts: PARTS, ...over })}\n`;
+const soon = (): number => Date.now() + 40;
+
+describe("SessionStart", () => {
+  test("a line with the value, the session and every part opens that session, once", async () => {
+    const s = make();
+    expect(s.isOpen("s1")).toBe(false);
+    s.read(line(s));
+    expect(await s.confirm("s1", soon())).toBeNull();
+    expect(s.isOpen("s1")).toBe(true);
+    expect(s.isOpen("s2")).toBe(false);
+    s.close("s1");
+    expect(await s.confirm("s1", soon())).toContain("session_guard_extension"); // a closed one needs a new line
+  });
+
+  test("a line that comes later is waited for", async () => {
+    const s = make();
+    const opened = s.confirm("s1", Date.now() + 5_000);
+    setTimeout(() => s.read(line(s)), 20);
+    expect(await opened).toBeNull();
+  });
+
+  for (const [name, over, named] of [
+    ["another start's value", { start: "0".repeat(64) }, "session_guard_extension"],
+    ["another session", { session: "s2" }, "session_guard_extension"],
+    ["a missing part", { parts: ["security_extension"] }, "mcp_result_gate"],
+    ["no parts", { parts: undefined }, "session_guard_extension"],
+  ] as const) {
+    test(`${name} does not open it, and the text names the part`, async () => {
+      const s = make();
+      s.read(line(s, over));
+      expect(await s.confirm("s1", soon())).toContain(named);
+      expect(s.isOpen("s1")).toBe(false);
+    });
+  }
+
+  test("the line is taken out of the text whole, however the pieces are cut", async () => {
+    for (let cut = 1; cut < 60; cut++) {
+      const s = make();
+      const text = `before\n${line(s)}after [LUCID] started x\n[LUCID] parts {}\n`;
+      const out = s.read(text.slice(0, cut)) + s.read(text.slice(cut));
+      expect(out).toBe("before\nafter [LUCID] started x\n[LUCID] parts {}\n");
+      expect(await s.confirm("s1", soon())).toBeNull();
+    }
+  });
+
+  test("each start has a value of its own", () => {
+    expect(make().env[START_ENV]).toMatch(/^[0-9a-f]{64}$/);
+    expect(make().env[START_ENV]).not.toBe(make().env[START_ENV]);
+  });
+
+  test("omp's arguments name the parts, on every platform and in every form", () => {
+    expect(partsGiven(["acp", "-e", "/r/security_extension.ts", "--trusted-extension=C:\\r\\vault_redact_extension.ts", "--config", "mcp_result_gate.ts"])).toEqual(["security_extension", "vault_redact_extension"]);
+    expect(SessionStart.of(["acp", "-e", "x.ts"])).toBeNull();
+    expect(SessionStart.of(["acp", "-e", "/r/vault_redact_extension.ts"])?.needed).toEqual(["security_extension", "vault_redact_extension"]);
+  });
+});
+
+describe("ACPClient", () => {
+  /** A stand-in agent: `report` is what it writes to stderr before it answers session/new or session/load. */
+  const agent = (report: string): ACPClient => new ACPClient(process.execPath, ["-e", `
+    const start = process.env.${START_ENV};
+    const say = (session, parts, value = start) => process.stderr.write("\\n${STARTED}" + JSON.stringify({ start: value, session, parts }) + "\\n");
+    const PARTS = ["security_extension"];
+    let sessions = 0;
+    for await (const l of console) {
+      const m = JSON.parse(l);
+      const id = m.params?.sessionId ?? "s" + ++sessions;
+      if (/new|load/.test(m.method)) { ${report} }
+      console.log(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: { sessionId: id, saw: m.method } }));
+    }`, "--trusted-extension", "/r/security_extension.ts"], process.cwd());
+  const ask = (c: ACPClient, method: string, sessionId?: string) => c.request<{ sessionId: string; saw: string }>(method, { sessionId, prompt: [] }, { timeoutMs: 10_000 });
+
+  test("a session gets its prompt after its report; one that is not open gets none", async () => {
+    const c = agent("say(id, PARTS)");
+    const err: string[] = [];
+    c.onStderr = (t) => { err.push(t); };
+    c.start();
+    await expect(ask(c, "session/prompt", "s1")).rejects.toThrow("LUCID did not start this session");
+    expect((await ask(c, "session/new")).sessionId).toBe("s1");
+    expect((await ask(c, "session/prompt", "s1")).saw).toBe("session/prompt");
+    expect((await ask(c, "session/load", "old")).saw).toBe("session/load");
+    expect((await ask(c, "session/prompt", "old")).saw).toBe("session/prompt");
+    await ask(c, "session/close", "old");
+    await expect(ask(c, "session/prompt", "old")).rejects.toThrow("LUCID did not start this session");
+    expect(err.join("")).not.toContain("started");
+    await c.stop();
+  });
+
+  test("a report without a part ends the agent, and every later request gives the reason", async () => {
+    const c = agent("say(id, [])");
+    c.start();
+    await expect(ask(c, "session/new")).rejects.toThrow("(security_extension)");
+    expect(c.isDead).toBe(true);
+    await expect(ask(c, "session/prompt", "s1")).rejects.toThrow("(security_extension)");
+  });
+
+  test("omp's own refusal ends the agent too", async () => {
+    const c = agent(`console.log(JSON.stringify({ jsonrpc: "2.0", id: m.id, error: { code: -32603, message: "Internal error", data: { details: "Trusted extension failed to load: " + ${JSON.stringify(protectionRefusal(["mcp_result_gate"]))} } } })); continue;`);
+    c.start();
+    await expect(ask(c, "session/new")).rejects.toThrow(protectionRefusal(["mcp_result_gate"]));
+    expect(c.isDead).toBe(true);
+  });
+
+  test("an ordinary failure to open a session leaves the agent as it is", async () => {
+    const c = agent('if (id === "gone") { console.log(JSON.stringify({ jsonrpc: "2.0", id: m.id, error: { code: -32002, message: "Session not found" } })); continue; } say(id, PARTS)');
+    c.start();
+    await expect(ask(c, "session/load", "gone")).rejects.toThrow("Session not found");
+    expect((await ask(c, "session/new")).sessionId).toBe("s1");
+    await c.stop();
+  });
+
+  test("the second session needs a report of its own", async () => {
+    const c = agent("if (sessions === 1) say(id, PARTS); else say(id, [])");
+    c.start();
+    await ask(c, "session/new");
+    await expect(ask(c, "session/new")).rejects.toThrow("(security_extension)");
+    await expect(ask(c, "session/prompt", "s1")).rejects.toThrow("(security_extension)"); // the agent has ended
+  });
+});
