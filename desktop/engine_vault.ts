@@ -132,8 +132,18 @@ export function inferMeta(ref: string): { kind: VaultKind; label: string; envNam
 }
 const finite = (n: unknown): number | undefined => (typeof n === "number" && Number.isFinite(n) ? n : undefined);
 
-/** Build one entry in canonical field order (so a sealed record and its read-back compare byte-for-byte). */
-function canonEntry(ref: string, value: string, m: Partial<VaultEntryMeta>, fallbackAt: number, fallbackSource: VaultSource): VaultEntry {
+/** The fields of a stored entry that this build knows. */
+const ENTRY_FIELDS: ReadonlySet<string> = new Set(["ref", "label", "kind", "source", "scope", "envName", "addedAt", "updatedAt", "rotatedAt", "expiresAt", "rotationIntervalDays", "last4", "value"]);
+/** The fields of a stored entry that this build does not know, by name. Another build wrote them (the Rust app
+ *  keeps the `host` of a git token there). A write keeps them as they are while the value stays and drops them
+ *  with a new value; metaOf never shows them. */
+function unknownFields(e: object): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(e).filter(([k, v]) => !ENTRY_FIELDS.has(k) && k !== "__proto__" && v !== undefined).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+}
+
+/** Build one entry in canonical field order (so a sealed record and its read-back compare byte-for-byte). `other`
+ *  (unknownFields) goes after the fields this build knows. */
+function canonEntry(ref: string, value: string, m: Partial<VaultEntryMeta>, fallbackAt: number, fallbackSource: VaultSource, other: Record<string, unknown> = {}): VaultEntry {
   const inferred = inferMeta(ref);
   const kind = VAULT_KINDS.find((k) => k === m.kind) ?? inferred.kind;
   const addedAt = finite(m.addedAt) ?? fallbackAt;
@@ -154,11 +164,12 @@ function canonEntry(ref: string, value: string, m: Partial<VaultEntryMeta>, fall
   const expiresAt = finite(m.expiresAt); if (expiresAt !== undefined) e.expiresAt = expiresAt;
   const interval = finite(m.rotationIntervalDays); if (interval !== undefined && interval > 0) e.rotationIntervalDays = interval;
   const last4 = vaultLast4(value, kind); if (last4) e.last4 = last4;
-  return e;
+  return Object.assign(e, other);
 }
-/** The metadata of an entry (the value dropped). */
+/** The metadata of an entry: the value dropped, and the fields this build does not know. */
 export function metaOf(e: VaultEntry): VaultEntryMeta {
   const { value: _value, ...meta } = e;
+  for (const k of Object.keys(unknownFields(e))) delete (meta as Record<string, unknown>)[k];
   return meta;
 }
 
@@ -249,7 +260,7 @@ export function openVault(key: Buffer, sealed: unknown, upgradeAt: number): Open
   for (const [ref, e] of Object.entries(raw)) {
     if (!e || typeof e !== "object" || !("value" in e) || typeof e.value !== "string") throw new Error(`sealed entry ${ref} has no string value`);
     const stored: Partial<VaultEntryMeta> = e; // canonEntry validates every field it keeps
-    entries[ref] = canonEntry(ref, e.value, stored, upgradeAt, "migrated-settings");
+    entries[ref] = canonEntry(ref, e.value, stored, upgradeAt, "migrated-settings", unknownFields(e));
   }
   return { version: 2, entries };
 }
@@ -560,8 +571,10 @@ function readLockFile(path: string): { raw: string; mtimeMs: number } {
 /** Run `fn` holding an exclusive owner-token lock file (`wx` create; body `{ pid, token, ts }`). A held lock
  *  is taken over only when it is older than `staleMs` AND its owner pid is gone; a lock still owned by a
  *  live process is waited for, up to `timeoutMs`, then this throws (it never proceeds without the lock).
- *  Release unlinks the file only while it still carries OUR token. */
-export function withFileLock<T>(path: string, fn: () => T, opts: { timeoutMs?: number; staleMs?: number } = {}): T {
+ *  Release unlinks the file only while it still carries OUR token. `fn` gets `stillOurs`: another engine may
+ *  take the lock over from a holder that stood still for long (a laptop that slept), so a holder asks right
+ *  before it puts its result in place and writes nothing when the answer is no. */
+export function withFileLock<T>(path: string, fn: (stillOurs: () => boolean) => T, opts: { timeoutMs?: number; staleMs?: number } = {}): T {
   const timeoutMs = opts.timeoutMs ?? LOCK_WAIT_MS;
   const staleMs = opts.staleMs ?? LOCK_STALE_MS;
   const token = randomBytes(12).toString("hex");
@@ -576,8 +589,9 @@ export function withFileLock<T>(path: string, fn: () => T, opts: { timeoutMs?: n
     }
     if (fd !== null) {
       try { writeFileSync(fd, JSON.stringify({ pid: process.pid, token, ts: Date.now() })); } finally { closeSync(fd); }
-      try { return fn(); } finally {
-        try { if (readLockFile(path).raw.includes(token)) unlinkSync(path); } catch { /* already gone */ }
+      const stillOurs = (): boolean => { try { return readLockFile(path).raw.includes(token); } catch { return false; } };
+      try { return fn(stillOurs); } finally {
+        try { if (stillOurs()) unlinkSync(path); } catch { /* already gone */ }
       }
     }
     let holder = "a lock being released";
@@ -620,9 +634,10 @@ export function ensureMasterKey(store: OsKeyStore, dir: string, opts: { mayCreat
   const first = store.read();
   if (Buffer.isBuffer(first) || first.missing !== "absent" || opts.mayCreate === false) return first;
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  return withFileLock(join(dir, MASTER_LOCK), (): MasterRead => {
+  return withFileLock(join(dir, MASTER_LOCK), (stillOurs): MasterRead => {
     const r = store.read();
     if (Buffer.isBuffer(r) || r.missing !== "absent") return r;
+    if (!stillOurs()) return { missing: "unavailable", detail: `lock ${MASTER_LOCK}: no longer held by this writer, no master key was created` };
     const key = randomBytes(32);
     const created = store.create(key);
     key.fill(0);
@@ -740,7 +755,7 @@ export function mutateVault(vaultDir: string, plan: (current: VaultEntries) => V
   if (!store) throw new Error(`no OS vault backend on ${process.platform}`);
   if (silent(dir, store)) throw new Error(`${NOT_ANSWERED}, so nothing was saved. Try again in a moment.`);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  return withFileLock(join(dir, SECRETS_LOCK), () => {
+  return withFileLock(join(dir, SECRETS_LOCK), (stillOurs) => {
     // Security review VAULT-MASTER-RECREATE: a key is minted only for a directory holding no sealed data.
     // Inside secrets.lock no other engine can create or set aside a secrets file, so this check holds.
     const sealed = sealedFilesIn(dir);
@@ -778,15 +793,20 @@ export function mutateVault(vaultDir: string, plan: (current: VaultEntries) => V
       // An explicit `undefined` in a patch means "not given", never "clear the stored field".
       const patch: VaultMetaPatch = Object.fromEntries(Object.entries(delta.meta?.[ref] ?? {}).filter(([, v]) => v !== undefined));
       const base: Partial<VaultEntryMeta> = prev ? metaOf(prev) : { source: delta.source ?? "typed", addedAt: now };
-      const merged = canonEntry(ref, value, { ...base, ...patch, updatedAt: prev?.updatedAt ?? now }, now, delta.source ?? "typed");
+      // What this build does not know of an entry belongs to its value: it stays while the value does.
+      const other = prev && prev.value === value ? unknownFields(prev) : {};
+      const merged = canonEntry(ref, value, { ...base, ...patch, updatedAt: prev?.updatedAt ?? now }, now, delta.source ?? "typed", other);
       const same = prev !== undefined && JSON.stringify(merged) === JSON.stringify(prev);
-      next[ref] = same ? prev : canonEntry(ref, value, { ...base, ...patch, updatedAt: patch.updatedAt ?? now }, now, delta.source ?? "typed");
+      next[ref] = same ? prev : canonEntry(ref, value, { ...base, ...patch, updatedAt: patch.updatedAt ?? now }, now, delta.source ?? "typed", other);
     }
     const refs = Object.keys(next);
     const unchanged = refs.length === Object.keys(current).length && refs.every((r) => current[r] === next[r]);
     // Nothing to write: a v1 file stays v1 until a real change, and an empty no-op never creates a file.
     if (unchanged && (prior || refs.length === 0)) return freezeEntries(next);
-    const st = writeAtomic(file, JSON.stringify(sealEntries(master, next), null, 2));
+    const st = writeAtomic(file, JSON.stringify(sealEntries(master, next), null, 2), (from, to) => {
+      if (!stillOurs()) throw new Error(`lock ${join(dir, SECRETS_LOCK)}: no longer held by this writer, nothing was written`);
+      renameSync(from, to);
+    });
     const back = openVault(master, JSON.parse(readFileSync(file, "utf8")), now).entries;
     if (Object.keys(back).length !== refs.length || refs.some((r) => JSON.stringify(back[r]) !== JSON.stringify(next[r]))) {
       throw new Error("the vault did not read back what was written");

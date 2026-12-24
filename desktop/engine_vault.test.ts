@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
-  _setVaultBackendForTest, dpapi, keyringAnswered, openSealed, readKeyringInBackground, readVault, sealSecrets, SECRETS_FILE, updateVault, vaultDerivedKey, vaultStatus, withFileLock,
+  _setVaultBackendForTest, dpapi, keyringAnswered, metaOf, mutateVault, openSealed, openVault, readKeyringInBackground, readVault, sealEntries, sealSecrets, SECRETS_FILE, updateVault, vaultDerivedKey, vaultStatus, withFileLock,
   type MasterMiss, type MasterRead, type OsKeyStore,
 } from "./engine_vault.ts";
 
@@ -224,6 +224,59 @@ describe("owner-token lock", () => {
     const theirs = JSON.stringify({ pid: process.pid, token: "taken-over-by-another", ts: Date.now() });
     withFileLock(lock, () => { writeFileSync(lock, theirs); });
     expect(readFileSync(lock, "utf8")).toBe(theirs);
+  });
+});
+
+describe("what another build wrote", () => {
+  /** The entries as the file holds them, with every field. */
+  const stored = (dir: string, key: Buffer): Record<string, Record<string, unknown>> =>
+    openVault(key, JSON.parse(readFileSync(join(dir, SECRETS_FILE), "utf8")), 0).entries as unknown as Record<string, Record<string, unknown>>;
+
+  test("fields this build does not know stay with an entry while its value stays, and go with a new value", () => {
+    const dir = scratch();
+    const key = randomBytes(32);
+    useStore(fakeStore(key));
+    mkdirSync(dir, { recursive: true });
+    const entry = (ref: string): Record<string, unknown> => ({
+      ref, label: ref, kind: "pat", source: "typed", addedAt: 1, updatedAt: 1, value: `value-of-${ref}-0001`,
+      host: "git.example.com:8443", zeta: { deep: [1, 2] }, alpha: null, last4: "0001",
+    });
+    const written = { git_pat_a: entry("git_pat_a"), git_pat_b: entry("git_pat_b"), git_pat_c: entry("git_pat_c") };
+    writeFileSync(join(dir, SECRETS_FILE), JSON.stringify(sealEntries(key, written as never)));
+
+    // Another entry changes, one gets a new label, one a new value.
+    updateVault(dir, { set: { other: "another-secret-0002", git_pat_b: "value-of-git_pat_b-0001", git_pat_c: "a-new-value-0003" }, del: [], meta: { git_pat_b: { label: "B" } } });
+    const now = stored(dir, key);
+    const unknown = { host: "git.example.com:8443", zeta: { deep: [1, 2] }, alpha: null };
+    expect(now.git_pat_a).toMatchObject(unknown);
+    expect(now.git_pat_b).toMatchObject({ ...unknown, label: "B" });
+    expect(Object.keys(now.git_pat_b!).slice(-3)).toEqual(["alpha", "host", "zeta"]); // after the known fields, by name
+    for (const name of Object.keys(unknown)) expect(now.git_pat_c).not.toHaveProperty(name);
+    expect(now.other).not.toHaveProperty("host");
+    // The metadata for the UI has the known fields only.
+    expect(Object.keys(metaOf(readVault(dir).entries.git_pat_a!)).sort()).toEqual(["addedAt", "kind", "label", "last4", "ref", "source", "updatedAt"]);
+    // A write that changes nothing writes nothing.
+    const before = readFileSync(join(dir, SECRETS_FILE), "utf8");
+    updateVault(dir, { set: { git_pat_a: "value-of-git_pat_a-0001" }, del: [] });
+    expect(readFileSync(join(dir, SECRETS_FILE), "utf8")).toBe(before);
+  });
+
+  test("a writer whose lock was taken over writes nothing over the newer vault", () => {
+    const dir = scratch();
+    const key = randomBytes(32);
+    useStore(fakeStore(key));
+    put(dir, { "key:A": "first-value-0001" });
+    const lock = join(dir, "secrets.lock");
+    const newer = JSON.stringify(sealSecrets(key, { "key:A": "first-value-0001", "key:B": "theirs-value-0002" }));
+    // This writer stands still after it has read the vault. Another engine takes its lock over and writes.
+    expect(() => mutateVault(dir, () => {
+      writeFileSync(lock, JSON.stringify({ pid: process.pid, token: "another-engine", ts: Date.now() }));
+      writeFileSync(join(dir, SECRETS_FILE), newer);
+      return { set: { "key:C": "late-value-0003" }, del: [] };
+    })).toThrow(/no longer held by this writer, nothing was written/);
+    expect(readFileSync(join(dir, SECRETS_FILE), "utf8")).toBe(newer);
+    expect(JSON.parse(readFileSync(lock, "utf8")).token).toBe("another-engine"); // and their lock stays
+    expect(readdirSync(dir).filter((f) => f.endsWith(".tmp"))).toEqual([]);
   });
 });
 

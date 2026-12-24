@@ -311,6 +311,36 @@ pub struct VaultEntry {
     pub meta: VaultEntryMeta,
     /// The secret.
     pub value: Secret,
+    /// The fields of the stored entry that this build does not know, by name: another build wrote them. A write keeps
+    /// them as they are while the value stays and drops them with a new value. Nothing else reads them.
+    pub other: BTreeMap<String, Value>,
+}
+
+/// The fields of a stored entry that this build knows ([`EntryOut`]).
+const ENTRY_FIELDS: [&str; 14] = [
+    "ref",
+    "label",
+    "kind",
+    "source",
+    "addedAt",
+    "updatedAt",
+    "value",
+    "scope",
+    "envName",
+    "host",
+    "rotatedAt",
+    "expiresAt",
+    "rotationIntervalDays",
+    "last4",
+];
+
+/// What a stored entry holds beside [`ENTRY_FIELDS`].
+fn unknown_fields(entry: &Map<String, Value>) -> BTreeMap<String, Value> {
+    entry
+        .iter()
+        .filter(|(name, _)| !ENTRY_FIELDS.contains(&name.as_str()))
+        .map(|(name, value)| (name.clone(), value.clone()))
+        .collect()
 }
 
 /// Every entry by ref.
@@ -449,7 +479,8 @@ pub fn infer_meta(reference: &str) -> InferredMeta {
     if reference.starts_with("mcp:") {
         return meta(VaultKind::Bearer, reference, None);
     }
-    if reference == "turn:credential" {
+    // Also the name a save gives a new TURN credential: `turn:credential@<8 hex digits>`.
+    if reference == "turn:credential" || reference.starts_with("turn:credential@") {
         return meta(VaultKind::Password, "TURN credential", None);
     }
     if reference.starts_with("oauth:") {
@@ -478,13 +509,14 @@ pub fn is_saved_host(s: &str) -> bool {
         && port.is_none_or(|p| (1..=5).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// Builds one entry, every field valid (`canonEntry`).
+/// Builds one entry, every field valid (`canonEntry`). `other` is taken as it is.
 fn canonical(
     reference: &str,
     value: &Secret,
     m: VaultMetaPatch,
     fallback_at: f64,
     fallback_source: VaultSource,
+    other: BTreeMap<String, Value>,
 ) -> VaultEntry {
     let finite = |n: Option<f64>| n.filter(|n| n.is_finite());
     let inferred = infer_meta(reference);
@@ -517,6 +549,7 @@ fn canonical(
             last4: vault_last4(value.expose(), kind).filter(|l| !l.is_empty()),
         },
         value: value.clone(),
+        other,
     }
 }
 
@@ -527,7 +560,7 @@ struct ScopeOut<'a> {
     workspace: &'a str,
 }
 
-/// An entry as JSON: the TS fields in the TS order, absent ones left out.
+/// An entry as JSON: the TS fields in the TS order, absent ones left out, then the fields this build does not know.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct EntryOut<'a> {
@@ -552,6 +585,8 @@ pub(crate) struct EntryOut<'a> {
     rotation_interval_days: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     last4: Option<&'a str>,
+    #[serde(flatten)]
+    other: &'a BTreeMap<String, Value>,
 }
 
 impl<'a> From<&'a VaultEntry> for EntryOut<'a> {
@@ -575,6 +610,7 @@ impl<'a> From<&'a VaultEntry> for EntryOut<'a> {
             expires_at: m.expires_at.map(js::number_value),
             rotation_interval_days: m.rotation_interval_days.map(js::number_value),
             last4: m.last4.as_deref(),
+            other: &e.other,
         }
     }
 }
@@ -746,12 +782,13 @@ pub fn open_vault(
     };
     let mut entries = VaultEntries::new();
     for (reference, entry) in map {
-        let (value, meta) = match entry {
-            Value::String(s) if !v2 => (s, VaultMetaPatch::default()),
+        let (value, meta, other) = match entry {
+            Value::String(s) if !v2 => (s, VaultMetaPatch::default(), BTreeMap::new()),
             Value::Object(mut e) if v2 => match e.shift_remove("value") {
                 Some(Value::String(s)) => (
                     s,
                     VaultMetaPatch::from_json(&e, VaultSource::MigratedSettings),
+                    unknown_fields(&e),
                 ),
                 _ => return Err(VaultError::NotUnderstood("an entry has no string value")),
             },
@@ -766,6 +803,7 @@ pub fn open_vault(
             meta,
             upgrade_at,
             VaultSource::MigratedSettings,
+            other,
         );
         entries.insert(reference, entry);
     }
@@ -1429,13 +1467,25 @@ fn apply(
             updated_at: Some(previous.map_or(now, |p| p.meta.updated_at)),
             ..patch.over(base)
         };
-        let mut entry = canonical(&reference, &value, merged.clone(), now, source);
+        // What this build does not know of an entry belongs to its value, as the host does.
+        let other = previous
+            .filter(|p| p.value == value)
+            .map(|p| p.other.clone())
+            .unwrap_or_default();
+        let mut entry = canonical(
+            &reference,
+            &value,
+            merged.clone(),
+            now,
+            source,
+            other.clone(),
+        );
         if previous != Some(&entry) {
             let stamped = VaultMetaPatch {
                 updated_at: Some(updated_at.unwrap_or(now)),
                 ..merged
             };
-            entry = canonical(&reference, &value, stamped, now, source);
+            entry = canonical(&reference, &value, stamped, now, source, other);
         }
         next.insert(reference, entry);
     }

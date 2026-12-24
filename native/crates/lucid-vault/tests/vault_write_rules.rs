@@ -75,12 +75,21 @@ fn a_lock_says_when_its_holder_started() {
     }
     #[cfg(target_os = "macos")]
     {
+        // Where `ps` may not run there is nothing to compare with; the form is checked then.
         let ps = std::process::Command::new("/bin/ps")
             .args(["-o", "lstart=", "-p", &std::process::id().to_string()])
             .envs([("LC_ALL", "C"), ("TZ", "UTC")])
-            .output()
-            .unwrap();
-        assert_eq!(start, String::from_utf8(ps.stdout).unwrap().trim());
+            .output();
+        let printed = ps
+            .ok()
+            .filter(|out| out.status.success())
+            .and_then(|out| String::from_utf8(out.stdout).ok())
+            .map(|text| text.trim().to_owned())
+            .filter(|text| !text.is_empty());
+        match printed {
+            Some(printed) => assert_eq!(start, printed),
+            None => assert_eq!(start.split_whitespace().count(), 5, "{start}"),
+        }
     }
     #[cfg(windows)]
     assert!(start.parse::<u64>().unwrap() > 0);
@@ -429,6 +438,58 @@ fn a_git_token_keeps_its_host_through_every_write() {
         store.put(&put).expect("stored without");
         assert_eq!(host(), None, "{bad}");
     }
+}
+
+/// What another build wrote into an entry, and this one does not know, stays while the value stays.
+#[test]
+fn fields_this_build_does_not_know_stay_with_an_entry_while_its_value_stays() {
+    let s = Scratch::new("rules");
+    let dir = s.vault();
+    let key = random_key();
+    let v = vault(&dir, FakeStore::with(&key));
+    v.update(delta(
+        &[("a", "value-a"), ("b", "value-b"), ("c", "value-c")],
+        &[],
+    ))
+    .expect("stored");
+    // Another build writes the file with two more fields in every entry.
+    let unknown: std::collections::BTreeMap<String, Value> = [
+        ("zeta".to_owned(), json!({"deep": [1, 2]})),
+        ("alpha".to_owned(), Value::Null),
+    ]
+    .into();
+    let mut entries = (*v.read().entries).clone();
+    for entry in entries.values_mut() {
+        entry.other.clone_from(&unknown);
+    }
+    let sealed = seal_entries(&crypto(), &key, &entries).expect("sealed");
+    fs::write(dir.join(SECRETS_FILE), sealed.to_string()).unwrap();
+    let text = serde_json::to_string(&sealed).unwrap();
+    assert!(!text.contains("zeta"), "sealed with the rest");
+
+    // Another entry changes, one gets a new label, one a new value.
+    let mut change = delta(
+        &[("other", "x"), ("b", "value-b"), ("c", "new-value-c")],
+        &[],
+    );
+    let label = VaultMetaPatch {
+        label: Some("B".to_owned()),
+        ..VaultMetaPatch::default()
+    };
+    change.meta.insert("b".to_owned(), label);
+    v.update(change).expect("stored");
+    let now = v.read().entries;
+    assert_eq!(now["a"].other, unknown);
+    assert_eq!(
+        (now["b"].meta.label.as_str(), &now["b"].other),
+        ("B", &unknown)
+    );
+    assert!(now["c"].other.is_empty(), "they went with the old value");
+    assert!(now["other"].other.is_empty());
+    // A write that changes nothing writes nothing.
+    let before = fs::read(dir.join(SECRETS_FILE)).unwrap();
+    v.update(delta(&[("a", "value-a")], &[])).expect("stored");
+    assert_eq!(fs::read(dir.join(SECRETS_FILE)).unwrap(), before);
 }
 
 #[test]
