@@ -178,44 +178,22 @@ fn is_quoted_text(bare: &str, body: &str) -> bool {
     })
 }
 
-/// Does cmd replace a `%NAME%` or `%NAME:a=b%` in `line`? The `%` of a format (`%h %s`, `+%Y%m%d`) is text. A name of
-/// one or two letters counts too where what cmd puts there can end a quote: outside the quotes of a line that has
-/// some, and in a quoted text that holds `| & < > ( )`.
+/// Does cmd replace a `%NAME%` or `%NAME:a=b%` in `line`? The `%` of a format (`%h %s`, `+%Y%m%d`) is text. In a line
+/// with a quote a name of one or two letters counts too: cmd replaces it when it is set, and what it puts there can end
+/// the quote.
 fn holds_cmd_variable(line: &str) -> bool {
-    let Some((before, rest)) = line.split_once('%') else {
-        return false;
-    };
+    let quoted = line.contains('"');
     // Between the first `%` and the last one.
-    let Some((inside, _)) = rest.rsplit_once('%') else {
-        return false;
-    };
-    let mut at = before.len();
-    inside.split('%').any(|part| {
-        let opens = at;
-        at += part.len() + 1;
+    let inside = line
+        .split_once('%')
+        .and_then(|(_, rest)| rest.rsplit_once('%'))
+        .map(|(inside, _)| inside);
+    inside.into_iter().flat_map(|t| t.split('%')).any(|part| {
         let name = part.split(':').next().unwrap_or_default();
         let set = name.len() > 2
-            || (!name.is_empty() && can_end_a_quote(line, opens))
+            || (quoted && !name.is_empty())
             || name.starts_with('=')
             || ["cd", "os"].iter().any(|n| name.eq_ignore_ascii_case(n));
         set && !name.contains(crate::jsutil::is_js_ws)
     })
-}
-
-/// Is the byte at `at` outside the quotes of a `line` that has some, or in a quoted text with a sign that is one of
-/// cmd's outside a quote?
-fn can_end_a_quote(line: &str, at: usize) -> bool {
-    let mut from = 0;
-    for (n, text) in line.split('"').enumerate() {
-        let end = from + text.len();
-        if at < end {
-            return if n % 2 == 1 {
-                text.contains(['|', '&', '<', '>', '(', ')'])
-            } else {
-                line.contains('"')
-            };
-        }
-        from = end + 1;
-    }
-    false
 }
