@@ -31,6 +31,11 @@
           "type": "string",
           "default": "",
           "markdownDescription": "Absolute path to the `lucid` launcher binary. Leave empty to auto-detect the installed LucidAgentIDE app, then `lucid` on PATH. **The extension only ever spawns this gated `lucid acp` launcher — never a raw agent command.**"
+        },
+        "lucid.isolate": {
+          "type": "boolean",
+          "default": false,
+          "description": "Not available: LUCID has no separate copy of the project for sub-agents. With this on, no session starts and the chat says why."
         }
       }
     }
