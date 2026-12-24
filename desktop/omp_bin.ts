@@ -99,9 +99,19 @@ export interface OmpResolution {
   reason?: string;
   /** Candidates that did not answer in time, in order. Reported so a slow machine is diagnosable. */
   timedOut: string[];
+  /** The rejected candidates that run but are versions LUCID was not tested with, when there are any. */
+  untested?: Untested[];
   /** P-GATE.2 (ADR-0853): set when no omp may be started because the ones that run are versions LUCID was not tested
    *  with. The text for the user; a caller throws it and never spawns `bin`. */
   refusal?: string;
+}
+
+/** The candidates of a LUCID whose own omp is in `repo`, for the engine and the launcher alike: the one LUCID_OMP_BIN
+ *  names, LUCID's own (`node_modules/.bin`), the one in `~/.bun/bin`, the one on PATH. */
+export function lucidOmpCandidates(env: Record<string, string | undefined>, repo: string, home: string, platform: string = process.platform): OmpCandidateInput {
+  const exeSuffix = platform === "win32" ? ".exe" : "";
+  const { join } = platform === "win32" ? win32 : posix;
+  return { envBin: env.LUCID_OMP_BIN, installed: [join(repo, "node_modules", ".bin", `omp${exeSuffix}`)], home, exeSuffix, join, pathBin: programPath("omp", env, platform) };
 }
 
 /** Pick the first candidate that PROVABLY runs. Pure apart from the injected probe.
@@ -118,7 +128,7 @@ export function resolveOmpBin(i: OmpCandidateInput, canRun: OmpRunProbe): OmpRes
   for (const c of candidates) {
     let verdict: OmpVerdict = false;
     try { verdict = canRun(c); } catch { verdict = false; } // a throwing probe is a failed probe
-    if (verdict === true) return { bin: c, proven: true, rejected, timedOut };
+    if (verdict === true) return { bin: c, proven: true, rejected, timedOut, ...named(untested) };
     note(c, verdict, rejected, timedOut, untested);
   }
   return unproven(rejected, timedOut, untested);
@@ -136,13 +146,14 @@ export async function resolveOmpBinAsync(i: OmpCandidateInput, canRun: (candidat
   for (const c of ompCandidates(i)) {
     let verdict: OmpVerdict = false;
     try { verdict = await canRun(c); } catch { verdict = false; } // a throwing probe is a failed probe
-    if (verdict === true) return { bin: c, proven: true, rejected, timedOut };
+    if (verdict === true) return { bin: c, proven: true, rejected, timedOut, ...named(untested) };
     note(c, verdict, rejected, timedOut, untested);
   }
   return unproven(rejected, timedOut, untested);
 }
 
 type Untested = { bin: string; version: string };
+const named = (untested: Untested[]): { untested?: Untested[] } => (untested.length ? { untested } : {});
 function note(bin: string, verdict: Exclude<OmpVerdict, true>, rejected: string[], timedOut: string[], untested: Untested[]): void {
   if (verdict === "timeout") timedOut.push(bin); // slow, not broken: still a usable fallback
   else {
@@ -155,8 +166,8 @@ function note(bin: string, verdict: Exclude<OmpVerdict, true>, rejected: string[
  *  (the omp on PATH, else ~/.bun/bin/omp): an absolute path, so the spawn fails in the OS's own words naming it,
  *  and never the bare name a working folder could supply (P-SEC.SPAWNPATH1, ADR-0833). */
 function unproven(rejected: string[], timedOut: string[], untested: Untested[]): OmpResolution {
-  if (timedOut.length) return { bin: timedOut[0]!, proven: false, indeterminate: true, rejected, timedOut };
-  return { bin: rejected[rejected.length - 1]!, proven: false, rejected, timedOut, ...(untested.length ? { refusal: untestedRefusal(untested) } : {}) };
+  if (timedOut.length) return { bin: timedOut[0]!, proven: false, indeterminate: true, rejected, timedOut, ...named(untested) };
+  return { bin: rejected[rejected.length - 1]!, proven: false, rejected, timedOut, ...named(untested), ...(untested.length ? { refusal: untestedRefusal(untested) } : {}) };
 }
 
 /** How long a capability probe may take before we call it INDETERMINATE rather than failed.

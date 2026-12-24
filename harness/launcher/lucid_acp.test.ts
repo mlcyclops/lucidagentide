@@ -14,7 +14,6 @@ import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import {
   APPENDED_POLICY,
-  assertTestedOmp,
   assets,
   buildAcpArgs,
   buildRpcArgs,
@@ -22,7 +21,7 @@ import {
   main,
   preflight,
   repoRoot,
-  resolveOmp,
+  launcherOmp,
   runAcp,
   runRelayHost,
   runRpc,
@@ -36,6 +35,7 @@ import { _resetKbStoreForTest, kbStore, stopKb } from "../../desktop/kb_store.ts
 import { bunIsolation, ompHeadLength } from "../../desktop/omp_bin.ts";
 import { startBunfig } from "../../desktop/start_folder.ts";
 import { TESTED_OMP } from "../../desktop/omp_version.ts";
+import { ISOLATE_REFUSAL } from "./ide_client.ts";
 
 const okProbe = async () => ({ ok: true });
 const deadProbe = async () => ({ ok: false, reason: "scanner sidecar unavailable: exited code=1" });
@@ -95,6 +95,7 @@ test("--isolate is refused with a reason: omp is not started", async () => {
   expect(await runAcp({ isolate: true, scannerProbe: okProbe, spawnFn: spy.fn, env: {}, sandbox: NOOP_SANDBOX, stderr: (s) => { said += s; } })).toBe(2);
   expect(spy.calls.length).toBe(0);
   expect(said).toContain("without --isolate");
+  expect(said).toContain(ISOLATE_REFUSAL); // the sentence an editor shows for its own setting
 });
 
 test("APPENDED_POLICY is byte-identical to acp_backend's DELEGATION+BUILD order (invariant #6)", () => {
@@ -110,20 +111,33 @@ test("assets resolve under the repo root", () => {
   expect(existsSync(join(repoRoot(), "harness", "omp", "security_extension.ts"))).toBe(true);
 });
 
-test("resolveOmp prefers an existing LUCID_OMP_BIN and never uses a bogus one", () => {
-  const dir = mkdtempSync(join(tmpdir(), "omp-"));
+test("the launcher goes through the app's candidates in the app's order: an untested omp is named in one line and left out", () => {
+  const dir = mkdtempSync(join(tmpdir(), "omp-order-"));
   try {
-    const fakeOmp = join(dir, "omp");
-    writeFileSync(fakeOmp, "#!/bin/sh\n");
-    // an existing explicit binary wins over every fallback
-    expect(resolveOmp({ LUCID_OMP_BIN: fakeOmp }, dir)).toBe(fakeOmp);
-    // a NON-existent LUCID_OMP_BIN is never returned blindly — it falls through to repo/bun/PATH
-    // (resolves to a real omp by absolute path or to null, machine-dependent, but never the bogus path and
-    // never the bare name a working folder could supply: P-SEC.SPAWNPATH1, ADR-0833)
-    const r = resolveOmp({ LUCID_OMP_BIN: join(dir, "nope") }, join(dir, "empty"));
-    expect(r).not.toBe(join(dir, "nope"));
-    expect(r).not.toBe("omp");
-    if (r !== null) expect(isAbsolute(r)).toBe(true);
+    // An omp that is the script of its package: `<root>/.bin/omp` with the package's file in `<root>`.
+    const omp = (root: string, version: string): string => {
+      mkdirSync(join(root, ".bin"), { recursive: true });
+      writeFileSync(join(root, "package.json"), JSON.stringify({ name: "@oh-my-pi/pi-coding-agent", version }));
+      const p = join(root, ".bin", process.platform === "win32" ? "omp.exe" : "omp");
+      writeFileSync(p, "");
+      return p;
+    };
+    const repo = join(dir, "lucid"), empty = join(dir, "empty"), home = join(dir, "home");
+    const own = omp(join(repo, "node_modules"), TESTED_OMP[0]!);
+    const other = omp(join(dir, "other"), "20.0.0");
+    let said = "";
+    const say = (s: string): void => { said += s; };
+    // LUCID_OMP_BIN comes first; LUCID's own copy is the next one
+    expect(launcherOmp({ LUCID_OMP_BIN: own }, empty, say, home)).toBe(own);
+    expect(launcherOmp({ LUCID_OMP_BIN: other }, repo, say, home)).toBe(own);
+    expect(said).toBe(`[lucid] LUCID was not tested with omp 20.0.0 (${other}), and runs ${own}\n`);
+    // with none left the start is refused, and the text names the version
+    expect(() => launcherOmp({ LUCID_OMP_BIN: other }, empty, say, home)).toThrow(/not tested with omp 20\.0\.0.*Reinstall/);
+    // a name that is no file is passed over without a word, and is never what is started
+    said = "";
+    expect(launcherOmp({ LUCID_OMP_BIN: join(dir, "nope") }, repo, say, home)).toBe(own);
+    expect(launcherOmp({ LUCID_OMP_BIN: join(dir, "nope") }, empty, say, home)).toBeNull();
+    expect(said).toBe("");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -216,9 +230,10 @@ test.skipIf(process.platform === "win32")("an omp that is a program of its own i
   try {
     const put = (rel: string, text: string): string => { const p = join(dir, rel); mkdirSync(dirname(p), { recursive: true }); writeFileSync(p, text, { mode: 0o755 }); return p; };
     put("install/global/node_modules/@oh-my-pi/pi-coding-agent/package.json", JSON.stringify({ name: "@oh-my-pi/pi-coding-agent", version: "19.6.0" }));
-    expect(() => assertTestedOmp(put("bin/omp", "#!/bin/sh\necho omp/20.0.0\n"))).toThrow(/20\.0\.0.*Reinstall/);
-    expect(() => assertTestedOmp(put("bin/omp", "#!/bin/sh\necho omp/19.6.0\n"))).not.toThrow();
-    expect(() => assertTestedOmp(put("bin/omp", "#!/bin/sh\nexit 1\n"))).toThrow(/did not run/);
+    const found = (text: string): string | null => launcherOmp({ LUCID_OMP_BIN: put("bin/omp", text) }, join(dir, "empty"), () => {}, join(dir, "home"));
+    expect(() => found("#!/bin/sh\necho omp/20.0.0\n")).toThrow(/20\.0\.0.*Reinstall/);
+    expect(found("#!/bin/sh\necho omp/19.6.0\n")).toBe(join(dir, "bin", "omp"));
+    expect(() => found("#!/bin/sh\nexit 1\n")).toThrow(/did not run/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

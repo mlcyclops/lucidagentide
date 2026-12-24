@@ -42,15 +42,15 @@ import { egressAuditSink } from "../../desktop/egress_audit.ts"; // P-SANDBOX.3 
 import { caps } from "../runs/profiles.ts";
 import { managedConfig, managedRequireIsolation } from "../../desktop/managed_config.ts";
 import { resolvedRepo } from "../../desktop/repo_root.ts"; // P-GATE-PATH.1 (ADR-0356): the ONE probed repo root
-import { programPath } from "../../desktop/exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
-import { judgeOmp, TESTED_OMP, untestedRefusal, versionOfPackage } from "../../desktop/omp_version.ts"; // P-GATE.2 (ADR-0853)
+import { judgeOmp, TESTED_OMP, versionOfPackage } from "../../desktop/omp_version.ts"; // P-GATE.2 (ADR-0853)
 import { protectionRefusal, REPAIR } from "../omp/protection_refusal.ts";
 import { findLeftOut, LeftOutMemory, leftOutNote } from "./left_out.ts";
 import { installedFolders, lastConfigs, sessionArgs, type SessionStart as Session, TERMINAL_SESSION } from "./omp_start.ts";
 import { gateStart } from "./start_gate.ts";
 import { SessionStart } from "../../desktop/session_start.ts";
 import { inWorkspace, lucidStart, startEnv } from "../../desktop/start_folder.ts"; // P-SEC.STARTFOLDER1 (ADR-0858)
-import { bunFlags, flagStartsOf, nodeProbeVerdict, OMP_PROBE_TIMEOUT_MS, ompSessionLaunch } from "../../desktop/omp_bin.ts"; // ADR-0838
+import { bunFlags, flagStartsOf, lucidOmpCandidates, nodeProbeVerdict, OMP_PROBE_TIMEOUT_MS, ompSessionLaunch, type OmpVerdict, resolveOmpBin } from "../../desktop/omp_bin.ts"; // ADR-0838
+import { ISOLATE_REFUSAL } from "./ide_client.ts";
 
 setProjectDir(launchDir); // the imports are loaded: back to the user's folder
 
@@ -84,19 +84,30 @@ export function assets(repo: string = repoRoot()): LaunchAssets {
   return { repo, gate: omp("security_extension.ts"), acpConfig: omp("acp_config.yml"), lucidTuiConfig: omp("lucid_tui.config.yml") };
 }
 
-/** Resolve the omp binary: explicit env → the bundled copy in the repo node_modules → the user's bun
- *  bin → the omp on PATH, by its absolute path. Mirrors acp_backend.ts ompBin(), and ALSO checks the bundled
- *  node_modules/.bin/omp that the desktop findOmp() misses (so a packaged launch needs no install). Null when
- *  there is none: never the bare `omp`, which Windows looks up in the working folder first (P-SEC.SPAWNPATH1,
- *  ADR-0833), and the launcher's working folder is usually the project the agent writes to. */
-export function resolveOmp(env: Env = process.env, repo: string = repoRoot()): string | null {
-  const candidates = [
-    env.LUCID_OMP_BIN,
-    join(repo, "node_modules", ".bin", `omp${EXE}`),
-    join(homedir(), ".bun", "bin", `omp${EXE}`),
-  ].filter((c): c is string => !!c);
-  for (const c of candidates) if (existsSync(c)) return c;
-  return programPath("omp", env);
+/** One omp, for the launcher: did it run, and was LUCID tested with its version (P-GATE.2, ADR-0853)? The script of an
+ *  npm package has its version beside it; any other program is asked. */
+function probeOmp(omp: string, env: Env): OmpVerdict {
+  const own = versionOfPackage(omp);
+  if (own !== null) return TESTED_OMP.includes(own) ? true : { untested: own };
+  const r = spawnSync(omp, ["--version"], { ...lucidStart(env), encoding: "utf8", timeout: OMP_PROBE_TIMEOUT_MS, windowsHide: true });
+  return judgeOmp(omp, nodeProbeVerdict(r), r.stdout ?? "");
+}
+
+/** The omp to start: the app's candidates in the app's order (omp_bin.ts): the one LUCID_OMP_BIN names, the bundled copy,
+ *  the user's bun bin, the omp on PATH by its absolute path. The first that runs and is a tested version is taken, and
+ *  `say` gets one line that names each untested one before it. Null when no candidate is a file; throws, with the text
+ *  for the user, when none of those that are may be started. Never the bare `omp`, which Windows looks up in the working
+ *  folder first (P-SEC.SPAWNPATH1, ADR-0833), and the launcher's working folder is usually the project the agent writes to. */
+export function launcherOmp(env: Env = process.env, repo: string = repoRoot(), say: (s: string) => void = () => {}, home: string = homedir()): string | null {
+  const r = resolveOmpBin(lucidOmpCandidates(env, repo, home), (c) => probeOmp(c, env));
+  if (r.proven || r.indeterminate) {
+    if (r.untested) say(`[lucid] LUCID was not tested with ${r.untested.map((u) => `omp ${u.version} (${u.bin})`).join(" or ")}, and runs ${r.bin}\n`);
+    return r.bin;
+  }
+  if (r.refusal) throw new Error(r.refusal);
+  const there = r.rejected.find((c) => existsSync(c));
+  if (there === undefined) return null;
+  throw new Error(`LUCID did not start its agent: ${there} did not run. ${REPAIR}`);
 }
 
 /** The Bun that runs omp (ADR-0838): LUCID_BUN_BIN, else the install's bundled runtime beside the repo (the compiled
@@ -113,17 +124,6 @@ const NO_OMP = `omp is not installed (LUCID looked at LUCID_OMP_BIN, the bundled
 /** The appended policy, byte-identical to acp_backend.ts:124 (DELEGATION then BUILD). Reproducing
  *  these bytes exactly keeps the cache prefix stable across the desktop shell and the IDE (inv. #6). */
 export const APPENDED_POLICY = `${DELEGATION_POLICY}\n\n${BUILD_POLICY}`;
-
-/** P-GATE.2 (ADR-0853): LUCID starts only an omp it was tested with. The script of an npm package has its version beside
- *  it; any other program is asked. Throws with the text for the user. */
-export function assertTestedOmp(omp: string, env: Env = process.env): void {
-  const own = versionOfPackage(omp);
-  if (own !== null && TESTED_OMP.includes(own)) return;
-  const r = spawnSync(omp, ["--version"], { ...lucidStart(env), encoding: "utf8", timeout: OMP_PROBE_TIMEOUT_MS, windowsHide: true });
-  const verdict = judgeOmp(omp, nodeProbeVerdict(r), r.stdout ?? "");
-  if (verdict === false) throw new Error(`LUCID did not start its agent: ${omp} did not run. ${REPAIR}`);
-  if (typeof verdict === "object") throw new Error(untestedRefusal([{ bin: omp, version: verdict.untested }]));
-}
 
 function refuse(err: (s: string) => void, label: string, e: unknown): number {
   err(`[${label}] FAIL-CLOSED: ${e instanceof Error ? e.message : String(e)}\n`);
@@ -354,7 +354,7 @@ export async function runAcp(o: RunAcpOpts = {}): Promise<number> {
   const a = assets();
 
   if (o.isolate) {
-    err("[lucid acp] LUCID has no separate copy of the project for sub-agents: they work in your folder, and every tool call is checked. Start it without --isolate.\n");
+    err(`[lucid acp] ${ISOLATE_REFUSAL} Start it without --isolate.\n`);
     return 2;
   }
   // Real path only (tests inject scannerProbe): point the scanner at the on-disk sidecar + interpreter
@@ -369,10 +369,9 @@ export async function runAcp(o: RunAcpOpts = {}): Promise<number> {
     return 1;
   }
 
-  const omp = resolveOmp(env, a.repo);
+  let omp: string | null, args: string[];
+  try { omp = launcherOmp(env, a.repo, err); args = buildAcpArgs({ repo: a.repo, workspace: cwd }); } catch (e) { return refuse(err, "lucid acp", e); }
   if (!omp) { err(`[lucid acp] ${NO_OMP}`); return 1; }
-  let args: string[];
-  try { assertTestedOmp(omp, env); args = buildAcpArgs({ repo: a.repo, workspace: cwd }); } catch (e) { return refuse(err, "lucid acp", e); }
   const spawnFn = o.spawnFn ?? ((c, ar, op) => nodeSpawn(c, ar, op as never) as unknown as SpawnedLike);
   await tellLeftOut?.();
 
@@ -418,13 +417,12 @@ export async function runTui(o: RunTuiOpts = {}): Promise<number> {
     return 1;
   }
 
-  const omp = resolveOmp(env, a.repo);
-  if (!omp) { err(`[lucid tui] ${NO_OMP}`); return 1; }
   // P-BRAND.1 (issue #314): the LUCID welcome replaces omp's own welcome box. `LUCID_WELCOME=off` restores
   // omp's default (so we then skip BOTH the welcome extension AND the startup.quiet overlay).
   const welcome = !/^(off|0|false)$/i.test((env.LUCID_WELCOME ?? "").trim());
-  let args: string[];
-  try { assertTestedOmp(omp, env); args = buildTuiArgs({ repo: a.repo, workspace: cwd, welcome, passthru: o.passthru }); } catch (e) { return refuse(err, "lucid tui", e); }
+  let omp: string | null, args: string[];
+  try { omp = launcherOmp(env, a.repo, err); args = buildTuiArgs({ repo: a.repo, workspace: cwd, welcome, passthru: o.passthru }); } catch (e) { return refuse(err, "lucid tui", e); }
+  if (!omp) { err(`[lucid tui] ${NO_OMP}`); return 1; }
   const spawnFn = o.spawnFn ?? ((c, ar, op) => nodeSpawn(c, ar, op as never) as unknown as SpawnedLike);
   await tellLeftOut?.();
 
@@ -455,10 +453,9 @@ export async function runRpc(o: RunRpcOpts): Promise<number> {
     err(`[lucid rpc] FAIL-CLOSED: ${pf.reason}\n[lucid rpc] refusing to start: the Lucid security gate must be loaded (never an ungated agent).\n`);
     return 1;
   }
-  const omp = resolveOmp(env, a.repo);
+  let omp: string | null, args: string[];
+  try { omp = launcherOmp(env, a.repo, err); args = buildRpcArgs({ repo: a.repo, workspace: cwd, passthru: o.passthru }); } catch (e) { return refuse(err, "lucid rpc", e); }
   if (!omp) { err(`[lucid rpc] ${NO_OMP}`); return 1; }
-  let args: string[];
-  try { assertTestedOmp(omp, env); args = buildRpcArgs({ repo: a.repo, workspace: cwd, passthru: o.passthru }); } catch (e) { return refuse(err, "lucid rpc", e); }
   const spawnFn = o.spawnFn ?? ((c, ar, op) => nodeSpawn(c, ar, op as never) as unknown as SpawnedLike);
   await tellLeftOut?.();
   return await execGated({ omp, args, cwd, env, spawnFn, sandbox: o.sandbox ?? liveSandboxResolution(), proxyStart: o.proxyStart, err, label: "lucid rpc", client: o.client ?? {} });

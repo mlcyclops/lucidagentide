@@ -6,16 +6,14 @@
 // it; the order and the rules are omp_bin.ts, the versions omp_version.ts.
 
 import { homedir } from "node:os";
-import { join } from "node:path";
-import { bunProbeVerdict, OMP_PROBE_TIMEOUT_MS, type OmpCandidateInput, type OmpResolution, type OmpVerdict, resolveOmpBin, resolveOmpBinAsync } from "./omp_bin.ts";
+import { bunProbeVerdict, lucidOmpCandidates, OMP_PROBE_TIMEOUT_MS, type OmpCandidateInput, type OmpResolution, type OmpVerdict, resolveOmpBin, resolveOmpBinAsync } from "./omp_bin.ts";
 import { judgeOmp } from "./omp_version.ts";
 import { REPAIR } from "../harness/omp/protection_refusal.ts";
-import { repoAsset } from "./repo_root.ts";
+import { resolvedRepo } from "./repo_root.ts";
 import { lucidStart, startFolder } from "./start_folder.ts"; // P-SEC.STARTFOLDER1 (ADR-0858)
 
-const EXE = process.platform === "win32" ? ".exe" : "";
 /** The omp of this LUCID (`node_modules/.bin`) comes right after the one LUCID_OMP_BIN names. */
-const candidates = (): OmpCandidateInput => ({ envBin: process.env.LUCID_OMP_BIN, installed: [repoAsset("node_modules", ".bin", `omp${EXE}`)], home: homedir(), exeSuffix: EXE, join });
+const candidates = (): OmpCandidateInput => lucidOmpCandidates(process.env, resolvedRepo().root, homedir());
 
 let resolved: OmpResolution | null = null;
 let pending: Promise<OmpResolution> | null = null;
