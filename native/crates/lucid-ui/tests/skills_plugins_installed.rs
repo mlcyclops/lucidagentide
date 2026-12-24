@@ -119,6 +119,11 @@ struct Rig {
 }
 
 fn rig(engine: FakeEngine, theme_id: &str, size: Vec2) -> Harness<'static, Rig> {
+    rig_stepping(engine, theme_id, size, 0.25)
+}
+
+/// [`rig`] with `dt` seconds a frame: a short one keeps a held button a press.
+fn rig_stepping(engine: FakeEngine, theme_id: &str, size: Vec2, dt: f32) -> Harness<'static, Rig> {
     let palette = theme::palette(theme_id).expect("theme");
     let mut drawer = PluginsDrawer::default();
     drawer.open_tab(DrawerTab::Installed);
@@ -131,6 +136,7 @@ fn rig(engine: FakeEngine, theme_id: &str, size: Vec2) -> Harness<'static, Rig> 
     };
     let mut h = Harness::builder()
         .with_size(size)
+        .with_step_dt(dt)
         .allow_missing_glyphs()
         .build_ui_state(
             move |ui, r: &mut Rig| {
@@ -287,6 +293,73 @@ fn open_starts_the_plugin_and_says_tabs_are_missing() {
         h.query_by_label("Home Lab Monitor did not start.")
             .is_some(),
         "no answer note"
+    );
+}
+
+/// A list reply: Pathfinder if `first`, then Trailhead, a plugin whose card is laid out like Pathfinder's.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "with or without the first"
+)]
+fn alike(first: bool) -> String {
+    let mut v: serde_json::Value = serde_json::from_str(reply!("list.json")).expect("fixture");
+    let rows = v["data"]["plugins"].as_array_mut().expect("plugins");
+    rows.truncate(1);
+    let mut twin = rows[0].clone();
+    twin["id"] = "trailhead".into();
+    twin["name"] = "Trailhead".into();
+    if first {
+        rows.push(twin);
+    } else {
+        rows[0] = twin;
+    }
+    v.to_string()
+}
+
+#[expect(clippy::fn_params_excessive_bools, reason = "a press or a release")]
+fn button(h: &mut Harness<'_, Rig>, pos: egui::Pos2, down: bool) {
+    h.event(egui::Event::PointerMoved(pos));
+    h.event(egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed: down,
+        modifiers: egui::Modifiers::NONE,
+    });
+}
+
+#[test]
+fn a_press_stays_with_the_card_it_began_on() {
+    // A press on the first card's Open and its release; with `reread` the list is read again in between and
+    // comes without that card. What was started.
+    let started = |reread: bool| {
+        let e = FakeEngine::standard();
+        e.set(Method::Get, "/api/plugins", &alike(true));
+        e.set(Method::Post, "/api/plugins/start", reply!("start_ok.json"));
+        let mut h = rig_stepping(e.clone(), "lucid-dark", TALL, 0.03);
+        let at = h.get_by_label("Open Pathfinder").rect().center();
+        button(&mut h, at, true);
+        h.run();
+        if reread {
+            e.set(Method::Get, "/api/plugins", &alike(false));
+            let drawer = &mut h.state_mut().drawer;
+            drawer.close();
+            drawer.open_tab(DrawerTab::Installed);
+            // The answer lands in the frame after the one that asked.
+            h.run_steps(4);
+            assert!(
+                h.get_by_label("Open Trailhead").rect().contains(at),
+                "the next card's Open is under the press"
+            );
+        }
+        button(&mut h, at, false);
+        h.run();
+        e.posts_to("/api/plugins/start")
+    };
+    assert_eq!(started(false), [r#"{"id":"pathfinder"}"#], "a usual press");
+    assert_eq!(
+        started(true),
+        [""; 0],
+        "its card went while the button was down"
     );
 }
 

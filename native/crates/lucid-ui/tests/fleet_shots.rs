@@ -441,7 +441,7 @@ fn save_reply_toasts_after_the_panel_closed() {
     h.run();
     h.get_by_label("Save automation").click();
     h.run();
-    // A second save before either answers: both answers must toast.
+    // A second press before the answer: Save is off, so one schedule is made.
     h.get_by_label("Save automation").click();
     h.run();
     h.key_press(Key::Escape);
@@ -454,28 +454,35 @@ fn save_reply_toasts_after_the_panel_closed() {
         let body = match call.method {
             Method::Post => {
                 posts += 1;
-                if posts == 1 {
-                    r#"{"ok":false,"error":"invalid cadence"}"#
-                } else {
-                    r#"{"ok":true,"data":{}}"#
-                }
+                r#"{"ok":false,"error":"invalid cadence"}"#
             }
             _ => r#"{"ok":true,"data":[]}"#,
         };
         reply(Ok(body.to_owned()));
     }
+    assert_eq!(posts, 1, "the second press sent nothing");
     let mut h = Harness::builder().with_size(WIDE).build_ui(|ui| {
         let ctx = AreaCtx::new(palette, &requests, &engine);
         area.ui(ui, &ctx);
     });
     h.run();
+    // Once the answer is here, Save sends again.
+    h.get_by_label("More").click();
+    h.run();
+    h.get_by_label("Automations").click();
+    h.run();
+    h.get_by_label("Save automation").click();
+    h.run();
     drop(h);
+    let again = engine.0.lock().expect("lock");
+    let again = again.iter().filter(|(c, _)| c.method == Method::Post);
+    assert_eq!(again.count(), 1, "Save is on again");
     let titles: Vec<String> = requests
         .take_toasts()
         .into_iter()
         .map(|t| t.title)
         .collect();
-    assert_eq!(titles, ["Could not save", "Automation saved"]);
+    assert_eq!(titles, ["Could not save"]);
 }
 
 #[test]

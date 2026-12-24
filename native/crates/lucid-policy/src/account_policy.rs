@@ -42,8 +42,8 @@ impl std::str::FromStr for AccountKind {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-/// An account as persisted by LUCID.
+#[derive(Clone, PartialEq)]
+/// An account as persisted by LUCID. Its `Debug` gives the length of the key.
 pub struct StoredAccount {
     /// Stable account id.
     pub id: String,
@@ -57,6 +57,19 @@ pub struct StoredAccount {
     pub identity_key: Option<String>,
     /// Creation time (ms since epoch).
     pub created_at: f64,
+}
+
+impl std::fmt::Debug for StoredAccount {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StoredAccount")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .field("kind", &self.kind)
+            .field("key_len", &self.key.as_ref().map(String::len))
+            .field("identity_key", &self.identity_key)
+            .field("created_at", &self.created_at)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

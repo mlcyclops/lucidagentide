@@ -557,6 +557,31 @@ fn real_input_picks_a_segment_and_the_arrow_keys_move_it() {
 }
 
 #[test]
+fn the_arrow_keys_stay_inside_a_segmented_that_lost_choices() {
+    for key in [egui::Key::ArrowLeft, egui::Key::ArrowRight] {
+        // The fourth of four is chosen, then two are left.
+        let mut h = Harness::builder()
+            .with_size(vec2(400.0, 80.0))
+            .build_ui_state(
+                |ui, (index, n): &mut (usize, usize)| {
+                    page(ui, palette("lucid-dark").expect("lucid-dark"), |ui| {
+                        segmented(ui, "Mode", index, &["Plan", "Act", "Auto", "Ask"][..*n]);
+                    });
+                },
+                (3, 4),
+            );
+        h.run();
+        h.state_mut().1 = 2;
+        h.run();
+        h.get_by_label("Act").focus();
+        h.run();
+        h.key_press(key);
+        h.run();
+        assert_eq!(h.state().0, 0, "{key:?} from the last of two");
+    }
+}
+
+#[test]
 fn a_long_label_stays_on_one_line_inside_its_button() {
     let mut h = Harness::builder()
         .with_size(vec2(160.0, 60.0))
