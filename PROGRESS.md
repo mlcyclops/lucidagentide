@@ -7197,3 +7197,6 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-23):** the scanner sidecar starts with `-E -s -B` and only PATH, the home, temp, system root, locale and SCANNER_* variables; a broken pipe or exit refuses every waiting scan at once and the next scan starts a new sidecar.
 - **stubbed:** none.
 - **next:** a Windows and macOS packaged run of the scanner start.
+- **shipped (2026-12-23):** P-GOAL.15 (ADR-0845): loop memory, reports and the run log are plain files in the real workspace loops folder; links, hard links, FIFOs and oversize files are refused, moves never replace, the run log reads its last 8 MiB.
+- **stubbed:** none; Windows was not run here.
+- **next:** a Windows CI run of the goal_memory tests.

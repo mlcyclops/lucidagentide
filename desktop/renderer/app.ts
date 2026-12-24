@@ -17140,6 +17140,7 @@ function openReportsPanel(): void {
   // (stacked panels also collided on the rpRole/rpProvider/rpVoice ids - the duplicate-id warning).
   const open = document.querySelector(".reports-modal")?.closest(".goal-scrim");
   if (open) { if (ttsAudio && !ttsAudio.paused) { ttsAudio.pause(); ttsAudio = null; } open.remove(); return; }
+  const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null; // focus returns here on close
   const curRole = state.userRole ?? "developer";
   const rOpt = (r: string, label: string) => `<option value="${r}"${r === curRole ? " selected" : ""}>${label}</option>`;
   const ov = el(`<div class="goal-scrim"><div class="goal-modal reports-modal">
@@ -17190,7 +17191,8 @@ function openReportsPanel(): void {
     </div>
   </div></div>`);
   document.body.appendChild(ov);
-  const close = () => { document.removeEventListener("keydown", onKey); if (ttsAudio && !ttsAudio.paused) { ttsAudio.pause(); ttsAudio = null; } ov.remove(); };
+  const close = () => { document.removeEventListener("keydown", onKey); if (ttsAudio && !ttsAudio.paused) { ttsAudio.pause(); ttsAudio = null; } ov.remove(); if (opener?.isConnected) opener.focus(); };
+  ($("#rpClose", ov) as HTMLElement | null)?.focus();
   // #801: Esc closes the panel; only when it is the topmost goal-scrim (a report viewer on top keeps it).
   const onKey = (ev: KeyboardEvent) => {
     if (!ov.isConnected) { document.removeEventListener("keydown", onKey); return; } // rail toggle removed the node
@@ -17368,15 +17370,15 @@ function openReportsPanel(): void {
       const when = r.updatedAt ? new Date(r.updatedAt).toLocaleString() : "";
       const badge = r.kind === "aar" ? `<span class="rp-badge aar">AAR</span>` : `<span class="rp-badge brief">Brief${r.role ? ` · ${esc(r.role)}` : ""}</span>`;
       const acts = archived
-        ? `<button type="button" class="rp-act" data-rp-restore data-tip="Restore to active">${icon("restore", 13)}</button>
-           <button type="button" class="rp-act danger" data-rp-delete data-tip="Delete permanently">${icon("trash", 13)}</button>`
-        : `<button type="button" class="rp-act" data-rp-archive data-tip="Archive (soft-delete)">${icon("archive", 13)}</button>`;
+        ? `<button type="button" class="rp-act" data-rp-restore aria-label="Restore to active" data-tip="Restore to active">${icon("restore", 13)}</button>
+           <button type="button" class="rp-act danger" data-rp-delete aria-label="Delete permanently" data-tip="Delete permanently">${icon("trash", 13)}</button>`
+        : `<button type="button" class="rp-act" data-rp-archive aria-label="Archive" data-tip="Archive (soft-delete)">${icon("archive", 13)}</button>`;
       return `<div class="rp-row" data-kind="${r.kind}" data-rel="${esc(r.rel)}" data-title="${esc(r.title)}">
         <button type="button" class="rp-open" data-rp-open>${badge}<span class="rp-title">${esc(r.title)}</span><span class="rp-when">${esc(when)}</span></button>
         <span class="rp-acts">
-          <button type="button" class="rp-act" data-rp-copy data-tip="Copy markdown">${icon("copy", 13)}</button>
-          <button type="button" class="rp-act" data-rp-dl data-tip="Download .md">${icon("download", 13)}</button>
-          <button type="button" class="rp-act" data-rp-kg data-tip="Push to the knowledge graph">${icon("graph", 13)}</button>
+          <button type="button" class="rp-act" data-rp-copy aria-label="Copy markdown" data-tip="Copy markdown">${icon("copy", 13)}</button>
+          <button type="button" class="rp-act" data-rp-dl aria-label="Download .md" data-tip="Download .md">${icon("download", 13)}</button>
+          <button type="button" class="rp-act" data-rp-kg aria-label="Push to the knowledge graph" data-tip="Push to the knowledge graph">${icon("graph", 13)}</button>
           ${acts}</span></div>`;
     }).join("");
   };
@@ -17393,8 +17395,16 @@ function openReportsPanel(): void {
       return;
     }
     if (t.closest("[data-rp-kg]")) { void pushReportToKg(kind, rel, archived, t.closest("[data-rp-kg]") as HTMLElement); return; }
-    if (t.closest("[data-rp-archive]")) { await bridge.reportArchive(kind, rel); showToast({ title: "Archived", desc: "Moved to the archive. Delete again there to remove it for good.", timeout: 2400 }); void loadList(); return; }
-    if (t.closest("[data-rp-restore]")) { await bridge.reportRestore(kind, rel); showToast({ title: "Restored", desc: "Back in the active list.", timeout: 1800 }); void loadList(); return; }
+    if (t.closest("[data-rp-archive]")) {
+      const r = await bridge.reportArchive(kind, rel).catch(() => null);
+      showToast(r?.archived ? { title: "Archived", desc: "Moved to the archive. Delete again there to remove it for good.", timeout: 2400 } : { tone: "warn", title: "Not archived", desc: "The archive already has a report with this name, or the file could not be moved.", timeout: 2600 });
+      void loadList(); return;
+    }
+    if (t.closest("[data-rp-restore]")) {
+      const r = await bridge.reportRestore(kind, rel).catch(() => null);
+      showToast(r?.restored ? { title: "Restored", desc: "Back in the active list.", timeout: 1800 } : { tone: "warn", title: "Not restored", desc: "The active list already has a report with this name, or the file could not be moved.", timeout: 2600 });
+      void loadList(); return;
+    }
     if (t.closest("[data-rp-delete]")) {
       const r = await bridge.reportDelete(kind, rel).catch(() => null);
       showToast(r?.deleted ? { title: "Deleted", desc: "Permanently removed.", timeout: 1800 } : { tone: "warn", title: "Not deleted", desc: "Only archived reports can be permanently deleted.", timeout: 2600 });
