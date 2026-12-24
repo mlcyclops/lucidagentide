@@ -164,6 +164,12 @@ which imports the TS functions and writes the JSON the Rust tests read with `inc
 - Time budgets (`supervisor` module docs): 10 s for the process work of a start, 10 s for the stop in a restart, 20 s for
   a quit. When one runs out the engine is killed by its handle. A restart gives up between its steps once the run ends.
 - `wait_for_server` bounds each health GET at 3 s.
+- The end of a run also settles omp's helper (`__omp_worker_daemon`), which every omp of the user shares and which outlives
+  the engine: `lucid_base::omp_helper`. It is asked over its own protocol to stop the units that lose their last user in
+  the close; its process is never ended from here. `launch::plan` sets `OMP_DAEMON_IDLE_GRACE_MS` to 1000 unless the user has
+  set it, so the helper leaves one second after its last user. When the app was killed, the front door (`lucid-engine`)
+  does the same. The app asks after the run is on record, for 2 s at most and within the 20 s of a quit. Not on Windows
+  (`PORTING.md` of `lucid-base`, "omp_helper").
 - Pids in the run ledger and in discovery records must fit `u32`; real pids fit.
 - `resolve_nonce_group` errors on a numeric gid beyond `u32`.
 - Windows env merging: Node spawns with the case-insensitively duplicate keys of the spread object and keeps the
