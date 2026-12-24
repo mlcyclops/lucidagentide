@@ -19,6 +19,8 @@ Install
            More info, then Run anyway. Without that button, your organization has turned it off. If
            Windows says that Smart App Control blocked the app, this preview cannot run there until it is signed.
            Without OpenGL 2 (virtual machine, remote desktop) the app draws in software, which it brings along.
+           Preparing the sandbox (the step Windows asks your consent for) keeps one copy of its helper and one
+           start task per PC, shared with an installed Lucid Agent: done here, it replaces those of the other.
 
 Not in this preview
   The `lucid` launcher for terminals and the editor extensions, the browser relay for Chrome, and jobs that run
@@ -34,6 +36,8 @@ Beside an installed Lucid Agent
     macOS    ~/Library/Application Support/LucidAgentIDE-5329
     Windows  %APPDATA%\LucidAgentIDE-5329
   lucid:// links still open the installed Lucid Agent.
+  One file of the browser relay is written here although this app does not install the relay: omp, the agent
+  program inside, notes its version in ~/.omp/browser-relay/installs.json at its start when a relay is installed.
 
   Before its first start this app copies your settings, your keys and your jobs, which both apps use, to
   ~/.omp/lucid-preview-backup-<date> (the date of that day, UTC). It does so once. To put them back, close both
