@@ -10,6 +10,12 @@ dest=$HOME/.local/opt/lucid-agent-rust
 entry=$data/applications/lucid-agent-rust.desktop
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 
+# A running app still reads its folder.
+for exe in /proc/[0-9]*/exe; do
+    case $(readlink "$exe" 2>/dev/null || true) in
+    "$dest"/*) echo "Lucid Agent (Rust) is open. Quit it, then run this again." >&2; exit 1 ;;
+    esac
+done
 if [ "${1:-}" = --remove ]; then
     rm -rf -- "$dest" "$entry"
     echo "Removed. Your sessions and settings are kept."
@@ -36,4 +42,7 @@ Icon=$icon
 Categories=Development;
 Terminal=false
 END
+if command -v ldconfig >/dev/null && ! PATH=$PATH:/sbin:/usr/sbin ldconfig -p | grep -q 'libxkbcommon-x11\.so'; then
+    echo "The app also needs libxkbcommon-x11, which is not installed (Debian, Ubuntu: libxkbcommon-x11-0)." >&2
+fi
 echo "Installed in $dest. Start \"Lucid Agent (Rust)\" from the menu."

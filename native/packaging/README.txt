@@ -5,8 +5,9 @@ The Rust version of Lucid Agent. It is a preview, without an update function.
 Install
   Linux    Run ./install.sh. It copies this folder to ~/.local/opt/lucid-agent-rust and adds a menu entry.
            ./install.sh --remove takes both away. You can also start ./lucid-app right here.
-           It needs glibc 2.35 or newer. Showing web pages needs WebKitGTK 4.1: libwebkit2gtk-4.1-0 (Debian,
-           Ubuntu), webkit2gtk4.1 (Fedora), webkit2gtk-4.1 (Arch). Everything else works without it.
+           It needs glibc 2.35 or newer and libxkbcommon-x11 (Debian, Ubuntu: libxkbcommon-x11-0).
+           Showing web pages needs WebKitGTK 4.1: libwebkit2gtk-4.1-0 (Debian, Ubuntu), webkit2gtk4.1 (Fedora),
+           webkit2gtk-4.1 (Arch). Everything else works without it.
   macOS    Move the app to Applications. macOS 13 or newer, Apple silicon. The first start needs a right click
            on the app and Open.
   Windows  Unpack the whole folder and start lucid-app.exe.

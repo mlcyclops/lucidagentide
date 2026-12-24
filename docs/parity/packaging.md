@@ -31,7 +31,8 @@ omp comes from the registry with the hash in `bun.lock`, and only in a version t
   `.js` in a protected folder (ADR-0260). Bun 1.4.4 can: tried on a GitHub Windows runner in `C:\Program Files` with
   writing denied, where 1.3.14 still fails with EPERM. It saves a second Bun in the package.
 - **On Windows the engine is one file**, `desktop/dev.js`. On Linux and macOS it runs from its sources, which there is
-  faster and takes less memory. Numbers below.
+  faster and takes less memory. On Windows the file costs about 110 MB of memory and saves about a second; taking its
+  line out of `parts.json` goes back to the sources.
 - **An instance of its own**, with identity port 5329 and the data folder `LucidAgentIDE-5329`, so that it runs beside the
   released app. `~/.omp` is shared, as between any two instances. `LUCID_PORT=5319` takes the released app's folder.
   This ends when the Rust app becomes the released one, which needs an import of the old data folder.
@@ -43,13 +44,13 @@ omp comes from the registry with the hash in `bun.lock`, and only in a version t
 
 Engine alone, from start to the first answer, new home folder:
 
-| engine | Linux x64, 3 runs | Windows x64 in a protected folder |
+| engine | Linux x64, 3 runs | Windows x64 in a protected folder, 4 runs |
 |---|---|---|
-| sources, `bun run desktop/dev.ts` | 0.35 to 0.45 s, 105 MB | @SRC@ |
-| one file, `dev.js` | 0.97 to 1.08 s, 209 MB | @ONE@ |
-| compiled `lucid-engine` | 0.97 to 1.12 s, 186 MB | @EXE@ |
+| sources, `bun run desktop/dev.ts` | 0.35 to 0.45 s, 105 MB | 2.2 to 2.4 s, 117 MB |
+| one file, `dev.js` | 0.97 to 1.08 s, 209 MB | 1.4 to 1.6 s, 230 MB |
+| compiled `lucid-engine` | 0.97 to 1.12 s, 186 MB | not measured |
 
-Linux memory is PSS after 6 s, on a workstation. Windows is private memory after 5 s, on a GitHub runner.
+Linux memory is PSS after 6 s, on a workstation. Windows is the working set after 5 s, on a GitHub runner.
 
 ## What an update function needs
 
