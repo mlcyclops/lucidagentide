@@ -56,6 +56,7 @@ impl ChatArea {
     }
 
     pub(super) fn on_session_event(&mut self, event: &ShellEvent, ctx: &AreaCtx<'_>) {
+        let before = self.opened.id.clone();
         match event {
             ShellEvent::SessionSwitching => self.opened.switching = true,
             ShellEvent::SessionKept => self.opened.switching = false,
@@ -88,6 +89,15 @@ impl ChatArea {
                 self.hold_staged();
             }
             _ => return,
+        }
+        // A prompt that waits for its skill or the saved commands was sent in the session before.
+        let same = matches!(event, ShellEvent::SessionOpened { id } if before.as_ref() == Some(id));
+        let moved = !matches!(
+            event,
+            ShellEvent::SessionSwitching | ShellEvent::SessionKept
+        );
+        if moved && !same {
+            self.composer.stop_waiting();
         }
         self.hold_send();
     }

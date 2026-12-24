@@ -18,7 +18,7 @@ use lucid_ui::areas::Method;
 use lucid_ui_kit::theme::{Palette, lucid_dark, lucid_light};
 use lucid_ui_kit::widgets::ToastTone;
 use serde_json::Value;
-use support::{FakeEngine, NARROW, St, WIDE, evidence, fixture, harness, panel, show_card};
+use support::{FakeEngine, NARROW, St, WIDE, evidence, fixture, harness, panel, saying, show_card};
 
 fn kv(name: &str) -> String {
     fixture(&format!("knowvoice/{name}"))
@@ -488,9 +488,9 @@ fn elevenlabs_key_saves_through_the_engine() {
 fn removing_a_whisper_model_posts_its_tier() {
     let e = voice_engine().post("/api/whisper/remove", &kv("whisper-remove.json"));
     let mut h = open(lucid_dark(), WIDE, e, "voice", "voice");
-    let removes = h.get_all_by_label("Remove").count();
+    let removes = h.get_all(saying("Remove")).count();
     assert_eq!(removes, 2, "tiny and medium are installed, neither in use");
-    h.get_all_by_label("Remove").nth(1).unwrap().click();
+    h.get_all(saying("Remove")).nth(1).unwrap().click();
     h.run();
     assert_eq!(body(&h, "/api/whisper/remove")["tier"], "medium");
     assert_eq!(
@@ -510,7 +510,7 @@ fn a_model_keeps_its_remove_when_the_one_above_it_goes() {
             .get("/api/voice/endpoints", &kv("voice-endpoints.json"));
         let h = open(lucid_dark(), WIDE, e, "voice", "voice");
         let ids: Vec<_> = h
-            .get_all_by_label("Remove")
+            .get_all(saying("Remove"))
             .map(|n| n.accesskit_node().id())
             .collect();
         ids

@@ -8,6 +8,8 @@ mod lockdown_off;
 #[path = "settings_support.rs"]
 mod support;
 
+mod double_press;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -789,4 +791,23 @@ fn switch_add_and_revoke_post_and_toast_the_engines_reason() {
         [json!({ "path": "C:\\data" })]
     );
     assert!(shown(&h, "Revoke failed"));
+}
+
+/// The blocks close up when one is dismissed.
+#[test]
+fn a_second_press_dismisses_no_second_block() {
+    let mut done = block("b1", "bash");
+    done["status"] = json!("dismissed");
+    let engine = serving(&two_blocks()).post(
+        "/api/security/dismiss",
+        &json!({ "ok": true, "data": done }).to_string(),
+    );
+    let (mut h, engine) = harness("lucid-dark", WIDE, engine);
+    // Buttons that were just scrolled take no press for a moment: scroll first, then wait.
+    let first = h.query_all_by_label("Dismiss").next().expect("a block");
+    first.scroll_to_me();
+    h.run_steps(8);
+    double_press::one_each(&mut h, "Dismiss", |_| {
+        body_of(&engine, "/api/security/dismiss").len()
+    });
 }

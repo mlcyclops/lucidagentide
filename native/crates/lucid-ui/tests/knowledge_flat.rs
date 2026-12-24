@@ -6,6 +6,7 @@
 //! and the resource guard; then snapshot evidence with a box audit in Lucid Dark and Lucid Light,
 //! wide and narrow.
 
+mod double_press;
 mod lockdown_off;
 
 use std::sync::{Arc, Mutex};
@@ -617,4 +618,28 @@ fn double_click_on_empty_canvas_fits_the_graph_again() {
     settle(&mut h);
     let again = h.get_by_label("Rust").rect().center();
     assert!(fitted.distance(again) < 1.0, "{fitted} {again}");
+}
+
+/// A node's relationships close up when one is removed.
+#[test]
+fn a_second_press_takes_no_second_relationship() {
+    let mut e = engine();
+    let one = r#"{"from":"a","to":"b","relation":"stores with"}"#;
+    let more =
+        r#",{"from":"a","to":"c","relation":"runs on"},{"from":"c","to":"a","relation":"hosts"}"#;
+    e.graph = e.graph.replace(one, &format!("{one}{more}"));
+    let mut h = open(&e, "lucid-dark", WIDE);
+    click(&mut h, "Rust");
+    double_press::one_each(&mut h, "Remove", |_| {
+        sent(&e, "/api/personal/unrelate").len()
+    });
+}
+
+/// A node's facts close up when one is forgotten.
+#[test]
+fn a_second_press_forgets_no_second_fact() {
+    let e = engine();
+    let mut h = open(&e, "lucid-dark", WIDE);
+    click(&mut h, "Rust");
+    double_press::one_each(&mut h, "forget", |_| sent(&e, "/api/personal/forget").len());
 }

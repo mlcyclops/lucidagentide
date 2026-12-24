@@ -773,6 +773,11 @@ fn staged_controls(
                 staged_button(ui, label, &name, tip)
             })
             .inner;
+        // Moving a prompt keeps it in the strip; the other buttons take it out.
+        let pressed = match what {
+            Action::Move(..) => pressed.clicked(),
+            _ => clicked_once(&pressed),
+        };
         if pressed {
             *act = Some(what);
         }
@@ -781,7 +786,7 @@ fn staged_controls(
 }
 
 /// `.fleet-q-btn`: a word, or an arrow or cross drawn as its character looks.
-fn staged_button(ui: &mut Ui, label: &str, name: &str, tip: &str) -> bool {
+fn staged_button(ui: &mut Ui, label: &str, name: &str, tip: &str) -> egui::Response {
     let l = look(ui.ctx());
     let (rect, r) = ui.allocate_exact_size(ui.available_size(), Sense::click());
     let on = ui.is_enabled();
@@ -816,7 +821,7 @@ fn staged_button(ui: &mut Ui, label: &str, name: &str, tip: &str) -> bool {
             p.galley(mid - g.size() / 2.0, g, ink);
         }
     }
-    tooltip(r.on_hover_cursor(CursorIcon::PointingHand), tip).clicked()
+    tooltip(r.on_hover_cursor(CursorIcon::PointingHand), tip)
 }
 
 /// The pasted-image strip over the composer (`paintAttachStrip`): the images an Update brought back ride the

@@ -7,6 +7,7 @@
 //! them and sends the switch, prepare, add-folder and revoke actions. The engine decides every
 //! action (policy, administrator prompts); the panel reports what happened.
 
+use crate::areas::settings::form::clicked_once;
 use egui::{Color32, RichText, Role, Sense, Ui, WidgetInfo};
 use lucid_ui_kit::parts::{Button, ButtonKind, Tone as ChipTone, keyed, pill, section_sub};
 use lucid_ui_kit::type_scale::TypeStyle;
@@ -829,7 +830,7 @@ pub fn draw_section(
                                     |ui| {
                                         if let Some((tip, path)) = &i.revoke {
                                             let b = Button::new("Revoke").icon("close").tip(tip);
-                                            if ui.add_enabled(idle, b).clicked() {
+                                            if clicked_once(&ui.add_enabled(idle, b)) {
                                                 clicked = Some(SbxAction::Revoke(path.clone()));
                                             }
                                         }

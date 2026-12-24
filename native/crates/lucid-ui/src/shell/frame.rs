@@ -398,7 +398,7 @@ impl Frame {
 /// The selected model's id, and its name on the chip (`modelLabel`).
 fn model_of(read: &Fetch, kept: Option<&ModelConfig>) -> (String, String) {
     let config = match read.state() {
-        Load::Failed(_) => fallback_models(),
+        Load::Failed(_) => kept.cloned().unwrap_or_else(fallback_models),
         _ => data(read)
             .map(ModelConfig::from_json)
             .or_else(|| kept.cloned())
@@ -509,6 +509,18 @@ mod tests {
         assert!(f.context_is_live());
         f.on_event(&ShellEvent::WorkspaceOpened("/tmp/other".into()));
         assert!(!f.context_is_live(), "it was the old folder's session");
+    }
+
+    #[test]
+    fn another_folder_starts_the_context_figure_over() {
+        let mut f = Frame {
+            live: Some(LiveUsage::new(800_000.0, 1_000_000.0)),
+            ..Frame::default()
+        };
+        assert!(f.context_is_live());
+        f.on_event(&ShellEvent::WorkspaceOpened("/w/other".into()));
+        assert!(!f.context_is_live());
+        assert_eq!(f.context_fill(), None);
     }
 
     #[test]

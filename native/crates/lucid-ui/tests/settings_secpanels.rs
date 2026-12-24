@@ -14,6 +14,8 @@
 #[path = "settings_support.rs"]
 mod support;
 
+mod double_press;
+
 use egui::Vec2;
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -1066,4 +1068,15 @@ ev! {
     ev_standby_light_wide: Surface::Standby, lucid_light(), WIDE, "SETTINGS-405-standby-lucid-light-wide-after";
     ev_standby_dark_narrow: Surface::Standby, lucid_dark(), NARROW, "SETTINGS-405-standby-lucid-dark-narrow-after";
     ev_standby_light_narrow: Surface::Standby, lucid_light(), NARROW, "SETTINGS-405-standby-lucid-light-narrow-after";
+}
+
+/// The grants close up when one is revoked.
+#[test]
+fn a_second_press_revokes_no_second_grant() {
+    let mut h = harness(Surface::Sandbox, lucid_dark(), WIDE);
+    open_sandbox(&mut h);
+    double_press::one_each(&mut h, "Revoke", |h| {
+        let engine = &h.state().engine;
+        engine.calls_to("/api/security/sandbox-grant/revoke").len()
+    });
 }

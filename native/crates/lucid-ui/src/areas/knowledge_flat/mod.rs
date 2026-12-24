@@ -754,7 +754,7 @@ impl Knowledge {
                         ui.spacing_mut().item_spacing.x = 8.0;
                         let conf = text.confidence * 100.0;
                         one_line_label(ui, &format!("{} \u{b7} conf {conf:.0}%", text.trust));
-                        if button(ui, "forget").clicked() {
+                        if clicked_once(&button(ui, "forget")) {
                             forget = Some(f.id.clone());
                         }
                     });
