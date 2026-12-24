@@ -16,7 +16,7 @@ use lucid_ui_kit::type_scale::CAPTION;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone, tooltip};
 use serde_json::{Value, json};
 
-use super::super::fetch::{Call, Fetch, arr, b, ready, s};
+use super::super::fetch::{Call, Fetch, arr, b, not_done, ready, refusal, s};
 use super::super::form::{field_row, field_width, icon_btn, note, trail_width};
 use super::workspace::{data, post};
 use super::{Card, CardReq};
@@ -87,6 +87,8 @@ struct Profile {
     role: String,
     save: Call,
     role_call: Call,
+    /// The role `role_call` asked for, by its place in [`ROLES`].
+    asked_role: Option<usize>,
     /// The two fields' ids, to skip a refill while the user types in one (`app.ts` 7641).
     field_ids: [Option<Id>; 2],
 }
@@ -101,8 +103,17 @@ impl Default for Profile {
             role: String::new(),
             save: Call::default(),
             role_call: Call::default(),
+            asked_role: None,
             field_ids: [None; 2],
         }
+    }
+}
+
+/// The role of `settingsData`; without one it is the developer's.
+fn role_of(d: &Value) -> String {
+    match s(d, "role") {
+        "" => "developer".to_owned(),
+        r => r.to_owned(),
     }
 }
 
@@ -120,10 +131,7 @@ impl Profile {
             s(d, "username").clone_into(&mut self.name);
             s(d, "email").clone_into(&mut self.email);
         }
-        self.role = match s(d, "role") {
-            "" => "developer".to_owned(),
-            r => r.to_owned(),
-        };
+        self.role = role_of(d);
         self.cur = Some(d.clone());
     }
 }
@@ -183,10 +191,20 @@ impl Card for Profile {
         if let Some(r) = self.save.poll() {
             self.saved(ctx, r);
         }
-        if let Some(Ok(v)) = self.role_call.poll() {
-            let d = data(&v).clone();
-            if !d.is_null() {
-                self.adopt(ui, &d);
+        if let Some(r) = self.role_call.poll() {
+            let asked = self.asked_role.take();
+            if let Some(why) = refusal(&r) {
+                if let Some(cur) = &self.cur {
+                    self.role = role_of(cur);
+                }
+                not_done(ctx, "View not changed", why);
+            } else {
+                if let Some(d) = r.ok().map(|v| data(&v).clone()).filter(|d| !d.is_null()) {
+                    self.adopt(ui, &d);
+                }
+                if let Some((_, label, blurb)) = asked.and_then(|i| ROLES.get(i)) {
+                    ctx.toast(ToastOpts::new(format!("{label} view"), *blurb).timeout(2800.0));
+                }
             }
         }
         let w = field_width(ui, trail_width(ui, &[&[("check", "Save")]]));
@@ -228,12 +246,12 @@ impl Card for Profile {
 
         notes(ui, self.cur.as_ref());
         if let Some(i) = roles(ui, &self.role) {
-            let (id, label, blurb) = ROLES[i];
+            let id = ROLES[i].0;
             if self.role != id {
                 id.clone_into(&mut self.role);
                 self.role_call
                     .send(ctx, post("/api/settings", &json!({ "role": id })));
-                ctx.toast(ToastOpts::new(format!("{label} view"), blurb).timeout(2800.0));
+                self.asked_role = Some(i);
             }
         }
     }

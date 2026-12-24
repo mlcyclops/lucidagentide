@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use egui::Ui;
 use lucid_ui_kit::parts::NoteTone;
 use lucid_ui_kit::parts::form::{Span, note_rich, skeleton};
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 use serde_json::Value;
 
 use crate::areas::{AreaCtx, EngineCall, EngineError};
@@ -172,6 +173,30 @@ impl Call {
             Load::Idle | Load::Loading => return None,
         })
     }
+}
+
+/// Why the engine did not do what a POST asked; `None` when it did.
+pub(crate) fn refusal(r: &Result<Value, String>) -> Option<String> {
+    let why = match r {
+        Ok(v) if b(v, "ok") => return None,
+        Ok(v) => s(v, "error"),
+        Err(why) => why,
+    };
+    let why = if why.is_empty() {
+        "The engine did not confirm it."
+    } else {
+        why
+    };
+    Some(why.to_owned())
+}
+
+/// Says that a change was not made, and why.
+pub(crate) fn not_done(ctx: &AreaCtx<'_>, title: &str, why: String) {
+    ctx.toast(
+        ToastOpts::new(title, why)
+            .tone(ToastTone::Danger)
+            .timeout(6000.0),
+    );
 }
 
 /// Draws the loading and error states every card shares; returns the value when ready.

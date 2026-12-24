@@ -19,7 +19,8 @@ use super::super::form::{
     COL_GAP, icon_btn, note, note_icon, pick, prov, prov_head, prov_new, rule,
 };
 use super::{Card, CardReq};
-use crate::areas::settings::fetch::{Call, Fetch, b, ready, s};
+use crate::areas::settings::fetch::{Call, Fetch, b, not_done, ready, refusal, s};
+use crate::areas::settings::form::clicked_once;
 use crate::areas::{AreaCtx, EngineCall};
 
 const LIST: &str = "/api/whitelist";
@@ -147,14 +148,20 @@ impl Whitelist {
     fn land(&mut self, ctx: &AreaCtx<'_>) {
         if let Some(r) = self.toggle.poll() {
             // `state.posture = r`: what the toggle returned replaces the fetched one.
-            if let Ok(v) = &r
-                && v.get("data").is_some_and(Value::is_object)
-            {
+            let refused = refusal(&r);
+            let now = r
+                .ok()
+                .filter(|v| v.get("data").is_some_and(Value::is_object));
+            self.reset_form();
+            let toggled = self.toggled.take();
+            if let Some(v) = now.as_ref().filter(|_| refused.is_none()) {
                 self.posture.set(v.clone());
             }
-            self.reset_form();
-            // The original toasts whatever the POST returned.
-            if let Some((which, on)) = self.toggled.take() {
+            if refused.is_some() || now.is_none() {
+                let why = refused.unwrap_or_else(|| "The engine did not confirm it.".to_owned());
+                not_done(ctx, "Not changed", why);
+                self.posture.reload(ctx);
+            } else if let Some((which, on)) = toggled {
                 ctx.toast(match (which, on) {
                     (Toggle::Search, true) => ToastOpts::new("Web search on", "The agent can search the web with the built-in providers, no prompt.").timeout(2600.0),
                     (Toggle::Search, false) => ToastOpts::new("Web search off", "The agent will ask before each web search.").timeout(2600.0),
@@ -192,13 +199,16 @@ impl Whitelist {
                 );
             }
         }
-        // The original reloads and toasts "Removed" whatever the POST returned.
-        if self.remove.poll().is_some() {
-            self.reset_form();
+        if let Some(r) = self.remove.poll() {
             self.list.reload(ctx);
-            ctx.toast(
-                ToastOpts::new("Removed", "The whitelist entry was removed.").timeout(2600.0),
-            );
+            if let Some(why) = refusal(&r) {
+                not_done(ctx, "Not removed", why);
+            } else {
+                self.reset_form();
+                ctx.toast(
+                    ToastOpts::new("Removed", "The whitelist entry was removed.").timeout(2600.0),
+                );
+            }
         }
     }
 
@@ -303,7 +313,7 @@ impl Whitelist {
                     }
                 });
                     let gone = ui.add_enabled_ui(!self.remove.busy(), |ui| {
-                        icon_btn(ui, "close", "Remove", ButtonKind::Danger).clicked()
+                        clicked_once(&icon_btn(ui, "close", "Remove", ButtonKind::Danger))
                     });
                     if gone.inner {
                         let body = json!({ "id": s(e, "id") }).to_string();

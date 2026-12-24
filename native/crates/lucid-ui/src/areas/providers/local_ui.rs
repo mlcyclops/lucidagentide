@@ -29,6 +29,7 @@ use super::local_model::{
 use super::local_presets::{
     CHIPS_LABEL, LOCAL_MODEL_PRESETS, LocalModelDef, preset_chip_label, preset_chip_tip,
 };
+use crate::areas::settings::form::clicked_once;
 use crate::areas::settings::form::{
     ROW_GAP, bare_row, field_width, fold_form, icon_btn, name_lines, name_lines_height, note_lead,
     pick, plain_row, rule, saved_row, select_width, split_row, trail_width,
@@ -87,16 +88,15 @@ enum Msg {
     WindowSaved(bool),
     Tested(String, Reply),
     FormDiscovered(String, Reply),
-    RowDiscovered(LocalProviderDef, Reply),
+    RowDiscovered(String, Reply),
     RowSaved(LocalProviderDef, Vec<String>, Vec<String>, Reply),
     KeyStored(KeyFor, Reply),
     Saved(LocalProviderDef, Reply),
     Enclave(String, bool, Reply),
-    Rebound(String),
+    Rebound(String, Reply),
+    Enabled(String, bool, Result<(), String>),
     EndpointAdded(String, Reply),
-    Refresh,
-    /// A reply app.ts ignores (the enable toggle).
-    Ignored,
+    Removed(Result<(), String>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -136,6 +136,10 @@ pub struct LocalScreen {
     /// An endpoint the engine asked to confirm again, with its reasons.
     reconfirm: Option<(String, String)>,
     busy: Option<String>,
+    /// The provider of the form is being saved; it is added once.
+    adding: bool,
+    /// A provider is being removed; Remove is off until the list without it is here.
+    removing: bool,
     focus_url: bool,
     pending_preset: Option<String>,
     inbox: Inbox,
@@ -248,6 +252,8 @@ impl LocalScreen {
             confirms: Vec::new(),
             reconfirm: None,
             busy: None,
+            adding: false,
+            removing: false,
             focus_url: false,
             pending_preset: None,
             inbox: Arc::default(),
@@ -405,6 +411,12 @@ impl LocalScreen {
         let msgs = std::mem::take(&mut *self.inbox.lock().unwrap_or_else(PoisonError::into_inner));
         let mut refresh = false;
         for m in msgs {
+            if matches!(m, Msg::List(..)) {
+                self.removing = false;
+            }
+            if matches!(m, Msg::Saved(..) | Msg::KeyStored(KeyFor::Add(_), Err(_))) {
+                self.adding = false;
+            }
             match m {
                 Msg::List(Ok(d), _) => {
                     let list = d
@@ -481,7 +493,7 @@ impl LocalScreen {
                     }
                 },
                 Msg::FormDiscovered(u, r) => self.form_discovered(ctx, &u, r),
-                Msg::RowDiscovered(def, r) => self.row_discovered(ctx, &def, r),
+                Msg::RowDiscovered(id, r) => self.row_discovered(ctx, &id, r),
                 Msg::RowSaved(def, added, removed, r) => match r {
                     Ok(d) if flag(&d, "saved") => {
                         refresh = true;
@@ -530,7 +542,7 @@ impl LocalScreen {
                 }),
                 Msg::KeyStored(KeyFor::Row(def, Bind::Yes), Ok(_)) => {
                     let name = def.name.clone();
-                    self.upsert(ctx, &def, move |_| Msg::Rebound(name));
+                    self.upsert(ctx, &def, move |r| Msg::Rebound(name, r));
                 }
                 Msg::KeyStored(KeyFor::Row(def, Bind::No), Ok(_)) => {
                     refresh = true;
@@ -539,12 +551,30 @@ impl LocalScreen {
                         format!("{} - restart to apply.", def.name),
                     ));
                 }
-                Msg::Rebound(name) => {
+                Msg::Rebound(name, r) => {
                     refresh = true;
-                    ctx.toast(ToastOpts::new(
-                        "Key stored in the vault",
-                        format!("{name} - restart to apply."),
-                    ));
+                    ctx.toast(match r {
+                        Ok(d) if flag(&d, "saved") => ToastOpts::new(
+                            "Key stored in the vault",
+                            format!("{name} - restart to apply."),
+                        ),
+                        r => danger(
+                            "Couldn't save the provider",
+                            format!(
+                                "The key is in the vault, but {name} does not use it yet. {}",
+                                r.err().unwrap_or_else(|| "Try again.".to_owned())
+                            ),
+                        ),
+                    });
+                }
+                Msg::Enabled(id, on, r) => {
+                    if let Err(why) = r {
+                        if let Some(p) = self.provider_mut(&id) {
+                            p.enabled = !on;
+                        }
+                        ctx.toast(danger("Provider not changed", why));
+                        refresh = true;
+                    }
                 }
                 Msg::Saved(def, r) => match r {
                     Ok(d) if flag(&d, "saved") => {
@@ -589,8 +619,12 @@ impl LocalScreen {
                     self.busy = None;
                     refresh |= self.endpoint_added(ctx, id, r);
                 }
-                Msg::Refresh => refresh = true,
-                Msg::Ignored => {}
+                Msg::Removed(r) => {
+                    refresh = true;
+                    if let Err(why) = r {
+                        ctx.toast(danger("Provider not removed", why));
+                    }
+                }
             }
         }
         refresh
@@ -670,7 +704,7 @@ impl LocalScreen {
         ));
     }
 
-    fn row_discovered(&self, ctx: &AreaCtx<'_>, def: &LocalProviderDef, r: Reply) {
+    fn row_discovered(&self, ctx: &AreaCtx<'_>, id: &str, r: Reply) {
         let d = match r {
             Ok(d) if flag(&d, "reachable") => d,
             r => {
@@ -689,6 +723,10 @@ impl LocalScreen {
             ));
             return;
         }
+        // The provider as it is now: the user may have changed or removed it while the endpoint was asked.
+        let Some(def) = self.provider(id) else {
+            return;
+        };
         let Some((next, added, removed)) = provider_with_discovered(def, &models_of(&d), now_ms())
         else {
             ctx.toast(warn(
@@ -801,7 +839,7 @@ impl LocalScreen {
                     ctx,
                     "/api/local-providers/enable",
                     &json!({ "id": id, "enabled": on }),
-                    |_| Msg::Ignored,
+                    move |r| Msg::Enabled(id, on, r.map(|_| ())),
                 );
             }
             Action::Enclave(id, on) => {
@@ -829,7 +867,7 @@ impl LocalScreen {
                 });
             }
             Action::Discover(id) => {
-                let Some(def) = self.provider(&id).cloned() else {
+                let Some(def) = self.provider(&id) else {
                     return;
                 };
                 ctx.toast(
@@ -840,7 +878,7 @@ impl LocalScreen {
                     ctx,
                     "/api/local-providers/discover",
                     &json!({ "id": id }),
-                    move |r| Msg::RowDiscovered(def, r),
+                    move |r| Msg::RowDiscovered(id, r),
                 );
             }
             Action::ToggleKey(id) => {
@@ -885,12 +923,16 @@ impl LocalScreen {
                 next.vault_ref = Some(vault_ref.clone());
                 self.store_key(ctx, &def, &vault_ref, &key, KeyFor::Row(next, bind));
             }
-            Action::Remove(id) => self.post(
-                ctx,
-                "/api/local-providers/delete",
-                &json!({ "id": id }),
-                |_| Msg::Refresh,
-            ),
+            Action::Remove(_) if self.removing => {}
+            Action::Remove(id) => {
+                self.removing = true;
+                self.post(
+                    ctx,
+                    "/api/local-providers/delete",
+                    &json!({ "id": id }),
+                    |r| Msg::Removed(r.map(|_| ())),
+                );
+            }
             Action::Window(setting) => self.post(
                 ctx,
                 "/api/result-window",
@@ -915,6 +957,7 @@ impl LocalScreen {
                     Msg::FormDiscovered(u, r)
                 });
             }
+            Action::Add if self.adding => {}
             Action::Add => self.add_from_form(ctx),
             Action::EndpointAdd(id) => {
                 let needs = self.endpoints.as_ref().is_some_and(|l| {
@@ -960,6 +1003,7 @@ impl LocalScreen {
             return;
         };
         if !draft.needs_key {
+            self.adding = true;
             self.upsert(ctx, &def, {
                 let d = def.clone();
                 move |r| Msg::Saved(d, r)
@@ -975,6 +1019,7 @@ impl LocalScreen {
             ));
             return;
         }
+        self.adding = true;
         let vault_ref = own_vault_ref(&def.id);
         def.vault_ref = Some(vault_ref.clone());
         self.store_key(ctx, &def, &vault_ref, &key, KeyFor::Add(def.clone()));
@@ -1113,7 +1158,7 @@ impl LocalScreen {
                 |ui| {
                     let gone = Button::new("Remove this provider").icon("close");
                     let gone = gone.kind(ButtonKind::Danger).glyph(vec2(8.0, 4.0));
-                    if ui.add(gone).clicked() {
+                    if clicked_once(&ui.add_enabled(!self.removing, gone)) {
                         *act = Some(Action::Remove(pr.id.clone()));
                     }
                     let small = |ui: &mut Ui, label: &str, tip: &str| {
@@ -1268,6 +1313,7 @@ impl LocalScreen {
                 }
             });
             let full = ui.available_width();
+            let adding = self.adding;
             let f = &mut self.form;
             ui.add(
                 TextInput::new(&mut f.name, PH_NAME)
@@ -1317,9 +1363,11 @@ impl LocalScreen {
                 if tooltip(r, tip).clicked() {
                     *act = Some(Action::FormDiscover);
                 }
-                if icon_btn(ui, "check", "Add provider", ButtonKind::Ok).clicked() {
-                    *act = Some(Action::Add);
-                }
+                ui.add_enabled_ui(!adding, |ui| {
+                    if icon_btn(ui, "check", "Add provider", ButtonKind::Ok).clicked() {
+                        *act = Some(Action::Add);
+                    }
+                });
             });
         });
         if open != self.add_open {

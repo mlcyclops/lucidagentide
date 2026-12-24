@@ -24,7 +24,8 @@ use super::super::form::{
     trail_width, voice_row,
 };
 use super::{Card, CardReq};
-use crate::areas::settings::fetch::{Call, Fetch, Load, arr, b, ready, s};
+use crate::areas::providers::hub_ui::KEY_NOT_CLEARED;
+use crate::areas::settings::fetch::{Call, Fetch, Load, arr, b, not_done, ready, refusal, s};
 use crate::areas::{AreaCtx, EngineCall};
 
 /// `KEY_NOT_SAVED` (`app.ts:6426`).
@@ -142,10 +143,15 @@ impl std::fmt::Debug for KeyRow {
 }
 
 impl KeyRow {
-    /// Draws the row for provider `p` (a `ProviderAuth`). Returns true when a save or clear
-    /// landed, so the card reloads what depends on the key (`renderSettings`).
-    pub(super) fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, p: &Value) -> bool {
-        let landed = self.land(ctx);
+    /// Settings was opened again: the typed key goes, a save under way stays. True when there is one.
+    pub(super) fn reopen(&mut self) -> bool {
+        self.text.clear();
+        self.save.busy()
+    }
+
+    /// Draws the row for provider `p` (a `ProviderAuth`). The card lands its replies with
+    /// [`KeyRow::land`].
+    pub(super) fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, p: &Value) {
         let env = s(p, "env");
         let set = b(p, "keySet");
         let hint = s(p, "id");
@@ -171,7 +177,6 @@ impl KeyRow {
                 let _ = ctx.open_external(url);
             }
         });
-        landed
     }
 
     /// The masked key box with Save and, once a key is saved, Clear.
@@ -222,15 +227,24 @@ impl KeyRow {
         self.save.send(ctx, EngineCall::post("/api/auth/key", body));
     }
 
-    fn land(&mut self, ctx: &AreaCtx<'_>) -> bool {
+    /// Lands a save or clear, drawn or not; true when one landed.
+    pub(super) fn land(&mut self, ctx: &AreaCtx<'_>) -> bool {
         let Some(r) = self.save.poll() else {
             return false;
         };
+        let env = &self.env;
         if self.clearing {
-            self.text.clear();
+            if refusal(&r).is_some() {
+                not_done(
+                    ctx,
+                    &format!("{env} not removed"),
+                    KEY_NOT_CLEARED.to_owned(),
+                );
+            } else {
+                self.text.clear();
+            }
             return true;
         }
-        let env = &self.env;
         if r.as_ref().ok().and_then(data).is_some() {
             self.text.clear();
             ctx.toast(
@@ -301,6 +315,10 @@ struct AskSage {
     save_base: Call,
     base_sent: String,
     ds_call: Call,
+    /// The datasets as the user picked them, from the first press until the engine tells the same list, and
+    /// whether a press came while a save was under way.
+    ds_want: Option<Vec<String>>,
+    ds_again: bool,
     persona_call: Call,
     persona_sent: String,
     managed: Fetch,
@@ -326,6 +344,8 @@ impl Default for AskSage {
             save_base: Call::default(),
             base_sent: String::new(),
             ds_call: Call::default(),
+            ds_want: None,
+            ds_again: false,
             persona_call: Call::default(),
             persona_sent: String::new(),
             managed: Fetch::new("/api/managed"),
@@ -339,6 +359,11 @@ impl Default for AskSage {
 
 impl AskSage {
     fn land(&mut self, ctx: &AreaCtx<'_>) {
+        if self.key.land(ctx) {
+            self.auth.reload(ctx);
+            self.cfg.reload(ctx);
+            self.account_changed = true;
+        }
         // `app.ts:20651`: the provider list is re-read so an enclave box ticked a moment ago counts.
         // A failed read counts as no providers: stricter than the original.
         if let Some(r) = self.lp_call.poll() {
@@ -418,10 +443,23 @@ impl AskSage {
             }
             self.cfg.reload(ctx);
         }
-        if self.ds_call.poll().is_some() {
-            self.cfg.reload(ctx);
+        if let Some(r) = self.ds_call.poll() {
+            if std::mem::take(&mut self.ds_again) {
+                self.send_datasets(ctx);
+            } else {
+                if let Some(why) = refusal(&r) {
+                    self.ds_want = None;
+                    not_done(ctx, "Datasets not changed", why);
+                }
+                self.cfg.reload(ctx);
+            }
         }
-        if self.persona_call.poll().is_some() {
+        if let Some(r) = self.persona_call.poll() {
+            self.cfg.reload(ctx);
+            if let Some(why) = refusal(&r) {
+                not_done(ctx, "RAG persona not changed", why);
+                return;
+            }
             let (title, desc) = if self.persona_sent.is_empty() {
                 (
                     "RAG persona cleared".to_owned(),
@@ -434,8 +472,18 @@ impl AskSage {
                 )
             };
             ctx.toast(ToastOpts::new(title, desc).timeout(2600.0));
-            self.cfg.reload(ctx);
         }
+    }
+
+    /// Saves the picked datasets, one call at a time so that the last list is the one that stays.
+    fn send_datasets(&mut self, ctx: &AreaCtx<'_>) {
+        if self.ds_call.busy() {
+            self.ds_again = true;
+            return;
+        }
+        let body = json!({ "datasets": self.ds_want }).to_string();
+        self.ds_call
+            .send(ctx, EngineCall::post("/api/asksage", body));
     }
 
     fn send_only(&mut self, ctx: &AreaCtx<'_>, only: &Value) {
@@ -508,10 +556,17 @@ impl AskSage {
             .cloned()
             .unwrap_or_default();
         // Kept in the engine's order: it restarts omp when the joined list changes (`dev.ts:6384`).
-        let mut sel: Vec<&str> = Vec::new();
+        let mut sel: Vec<String> = Vec::new();
         for d in arr(a, "datasets").iter().filter_map(Value::as_str) {
-            if !sel.contains(&d) {
-                sel.push(d);
+            if !sel.iter().any(|x| x == d) {
+                sel.push(d.to_owned());
+            }
+        }
+        if let Some(want) = &self.ds_want {
+            if self.ds_call.busy() || self.cfg.pending() {
+                sel.clone_from(want);
+            } else {
+                self.ds_want = None;
             }
         }
         let title = "Gov datasets & persona";
@@ -534,7 +589,7 @@ impl AskSage {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
                 for d in list.iter().filter_map(Value::as_str) {
-                    let on = sel.contains(&d);
+                    let on = sel.iter().any(|x| x == d);
                     let tip = format!(
                         "Click to {} RAG grounding",
                         if on { "remove from" } else { "use for" }
@@ -551,14 +606,13 @@ impl AskSage {
                 }
             });
             if let Some(d) = toggled {
-                let mut next: Vec<&str> = sel.iter().copied().filter(|x| *x != d).collect();
-                if !sel.contains(&d.as_str()) {
-                    next.push(&d);
+                if let Some(at) = sel.iter().position(|x| *x == d) {
+                    sel.remove(at);
+                } else {
+                    sel.push(d);
                 }
-                self.ds_call.send(
-                    ctx,
-                    EngineCall::post("/api/asksage", json!({ "datasets": next }).to_string()),
-                );
+                self.ds_want = Some(sel);
+                self.send_datasets(ctx);
             }
             let pid = s(a, "persona");
             let pdesc = personas
@@ -623,7 +677,7 @@ impl Card for AskSage {
     }
 
     fn reopen(&mut self) -> bool {
-        self.lp_call.busy() || self.only_call.busy()
+        self.key.reopen() || self.lp_call.busy() || self.only_call.busy()
     }
 
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, _req: &mut CardReq) {
@@ -632,12 +686,8 @@ impl Card for AskSage {
         let gw = ready_data(self.auth.poll(ctx))
             .and_then(|a| arr(a, "gateway").first())
             .cloned();
-        if let Some(p) = gw
-            && self.key.ui(ui, ctx, &p)
-        {
-            self.auth.reload(ctx);
-            self.cfg.reload(ctx);
-            self.account_changed = true;
+        if let Some(p) = gw {
+            self.key.ui(ui, ctx, &p);
         }
         if std::mem::take(&mut self.account_changed) {
             self.datasets = Fetch::new("/api/asksage/datasets");

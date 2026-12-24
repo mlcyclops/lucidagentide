@@ -12,7 +12,7 @@ use lucid_ui_kit::type_scale::CODE_SMALL;
 use lucid_ui_kit::widgets::ToastOpts;
 use serde_json::{Value, json};
 
-use super::super::fetch::{Call, Fetch, arr, b, ready, s};
+use super::super::fetch::{Call, Fetch, arr, b, not_done, ready, refusal, s};
 use super::super::form::{
     RowPress, bare_row, field_width, icon_btn, note_icon, on_badge, pick, prov, prov_head,
     prov_new, toggle_remove,
@@ -96,9 +96,18 @@ impl Card for Agents {
 }
 
 impl Agents {
-    /// Acts on a landed reply; like the original, the toast does not depend on the reply.
+    /// Acts on a landed reply. What was typed stays when the engine did not take it.
     fn landed(&mut self, ctx: &AreaCtx<'_>) {
-        if self.act.poll().is_none() {
+        let Some(r) = self.act.poll() else { return };
+        let pend = self.pend.take();
+        if let Some(why) = refusal(&r) {
+            self.list.reload(ctx);
+            let title = match pend {
+                Some(Pend::Add(_)) => "Remote agent not added",
+                Some(Pend::Remove) => "Connection not removed",
+                Some(Pend::Toggle) | None => "Connection not changed",
+            };
+            not_done(ctx, title, why);
             return;
         }
         // `fillSec` re-renders the card, so the form resets after every action.
@@ -108,7 +117,7 @@ impl Agents {
         self.kind = KINDS[0];
         self.allow = false;
         self.list.reload(ctx);
-        match self.pend.take() {
+        match pend {
             Some(Pend::Add(name)) => {
                 let who = if name.is_empty() { "Agent" } else { &name };
                 let mut t = ToastOpts::new(

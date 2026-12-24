@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use super::super::form::lead;
 use super::asksage::data;
 use super::{Card, CardReq};
-use crate::areas::settings::fetch::{Call, Fetch, b, ready, s};
+use crate::areas::settings::fetch::{Call, Fetch, b, not_done, ready, refusal, s};
 use crate::areas::{AreaCtx, EngineCall};
 
 /// Creates this card.
@@ -37,8 +37,8 @@ struct Compression {
 impl Card for Compression {
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, _req: &mut CardReq) {
         if let Some(r) = self.set.poll() {
-            // `app.ts:20678`: the toast is shown whatever the reply (a failed POST still reads
-            // "Compression on"); kept.
+            self.st.reload(ctx);
+            let refused = refusal(&r);
             let st = r.ok();
             let st = st.as_ref().and_then(data);
             let desc = if !self.want {
@@ -53,8 +53,11 @@ impl Card for Compression {
             } else {
                 "Compression off"
             };
-            ctx.toast(ToastOpts::new(title, desc).timeout(2800.0));
-            self.st.reload(ctx);
+            if let Some(why) = refused {
+                not_done(ctx, "Compression not changed", why);
+            } else {
+                ctx.toast(ToastOpts::new(title, desc).timeout(2800.0));
+            }
         }
         let Some(v) = ready(ui, self.st.poll(ctx)).cloned() else {
             return;

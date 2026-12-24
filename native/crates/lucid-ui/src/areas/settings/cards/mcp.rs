@@ -13,7 +13,7 @@ use lucid_ui_kit::type_scale::LABEL;
 use lucid_ui_kit::widgets::ToastOpts;
 use serde_json::{Value, json};
 
-use super::super::fetch::{Call, Fetch, arr, b, ready, s};
+use super::super::fetch::{Call, Fetch, arr, b, not_done, ready, refusal, s};
 use super::super::form::{
     RowPress, field_row, field_width, fill_btn, note, on_badge, pick, prov, prov_head, prov_new,
     toggle_remove, trail_width,
@@ -122,10 +122,18 @@ impl Card for Mcp {
 }
 
 impl Mcp {
-    /// Acts on a landed reply. The original toasts and reloads whatever the engine answered
-    /// (`bridge.post` swallows failures), so a failed add still says "added": kept, flagged.
+    /// Acts on a landed reply. What was typed stays when the engine did not take it.
     fn landed(&mut self, ui: &Ui, ctx: &AreaCtx<'_>) {
-        if self.act.poll().is_none() {
+        let Some(r) = self.act.poll() else { return };
+        let pend = self.pend.take();
+        bump_rev(ui);
+        if let Some(why) = refusal(&r) {
+            let title = match pend {
+                Some(Pend::Add(_)) => "MCP connector not added",
+                Some(Pend::Remove) => "Connector not removed",
+                Some(Pend::Toggle) | None => "Connector not changed",
+            };
+            not_done(ctx, title, why);
             return;
         }
         // `fillSec` re-renders the card, so the form empties after every action.
@@ -133,9 +141,8 @@ impl Mcp {
         self.url.clear();
         self.token.clear();
         self.sse = false;
-        bump_rev(ui);
         let meta = Some("omp owns the connection · tool output is still scanned".to_owned());
-        match self.pend.take() {
+        match pend {
             Some(Pend::Add(name)) => {
                 let who = if name.is_empty() { "Server" } else { &name };
                 let mut t = ToastOpts::new(

@@ -18,13 +18,15 @@ use lucid_ui_kit::type_scale::{CAPTION, NOTE, ROW, SMALL};
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone, tooltip};
 use serde_json::{Map, Value, json};
 
-use super::super::fetch::{Call, Fetch, Load, arr, b, s};
+use super::super::fetch::{Call, Fetch, Load, arr, b, not_done, refusal, s};
 use super::super::form::{
     bare_row, check_row, field_width, icon_btn, marks, note, note_icon, prov, prov_head, prov_hint,
     trail_width, voice_row,
 };
 use super::embeddings::Secret;
 use super::{Card, CardReq};
+use crate::areas::providers::hub_ui::KEY_NOT_CLEARED;
+use crate::areas::settings::form::clicked_once;
 use crate::areas::{AreaCtx, EngineCall};
 
 /// `KEY_NOT_SAVED` in app.ts.
@@ -303,13 +305,28 @@ impl Voice {
                     .tone(ToastTone::Warn)
                     .timeout(4500.0),
                 ),
-                None => {}
+                None => {
+                    // The picker goes back to the voice the engine has.
+                    self.reload_voices(ctx);
+                    not_done(
+                        ctx,
+                        "Voice setting not saved",
+                        "The engine did not take it; the previous setting stands.".to_owned(),
+                    );
+                }
             }
         }
         if let Some(r) = self.key.poll() {
             let (env, saving) = std::mem::take(&mut self.key_env);
             let ok = r.as_ref().is_ok_and(|v| b(v, "ok"));
-            if saving && !ok {
+            if !saving && !ok {
+                not_done(
+                    ctx,
+                    &format!("{env} not removed"),
+                    KEY_NOT_CLEARED.to_owned(),
+                );
+                self.auth.reload(ctx);
+            } else if !ok {
                 ctx.toast(
                     ToastOpts::new(format!("{env} not saved"), KEY_NOT_SAVED)
                         .tone(ToastTone::Danger)
@@ -330,9 +347,14 @@ impl Voice {
                 self.reload_voices(ctx);
             }
         }
-        if self.fav.poll().is_some() {
+        if let Some(r) = self.fav.poll() {
             self.reload_voices(ctx);
-            let (t, d) = if self.fav_add.take().unwrap_or(false) {
+            let added = self.fav_add.take().unwrap_or(false);
+            if let Some(why) = refusal(&r) {
+                not_done(ctx, "Favorites not changed", why);
+                return;
+            }
+            let (t, d) = if added {
                 (
                     "Added to favorites",
                     "This voice now appears first in the picker.",
@@ -683,7 +705,7 @@ impl Voice {
                             icon_btn(ui, "close", "Remove", ButtonKind::Danger)
                         });
                         let tip = format!("Delete {mb} MB of model weights from disk");
-                        if tooltip(r.inner, &tip).clicked() {
+                        if clicked_once(&tooltip(r.inner, &tip)) {
                             tier.clone_into(&mut self.wremove_tier);
                             let body = json!({ "tier": tier }).to_string();
                             self.wremove
@@ -896,6 +918,16 @@ fn progress(ui: &mut Ui, share: f32, label: &str) {
 }
 
 impl Card for Voice {
+    fn background(&mut self, ctx: &AreaCtx<'_>) {
+        self.land(ctx);
+    }
+
+    // Kept while the key is being saved, so its answer is still told.
+    fn reopen(&mut self) -> bool {
+        self.el_key.0.clear();
+        self.key.busy()
+    }
+
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, _req: &mut CardReq) {
         self.land(ctx);
         let load = self.vset.poll(ctx).clone();

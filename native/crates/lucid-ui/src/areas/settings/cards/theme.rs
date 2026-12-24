@@ -34,7 +34,7 @@ use serde_json::{Value, json};
 use super::super::form::{note, pick, rule};
 use super::notifications::ui_pref;
 use super::{Card, CardReq};
-use crate::areas::settings::fetch::{Call, Fetch, ready, s};
+use crate::areas::settings::fetch::{Call, Fetch, not_done, ready, refusal, s};
 use crate::areas::{AreaCtx, EngineCall};
 
 const PATH: &str = "/api/settings";
@@ -374,7 +374,9 @@ impl ThemeCard {
     /// Takes the season prefs from the engine reply, once.
     fn load_season(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) -> bool {
         for c in &mut self.season_saves {
-            let _ = c.poll();
+            if let Some(why) = c.poll().as_ref().and_then(refusal) {
+                not_done(ctx, "Special themes not saved", why);
+            }
         }
         if self.season_loaded {
             return true;
@@ -645,7 +647,10 @@ impl ThemeCard {
 
 impl Card for ThemeCard {
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, _req: &mut CardReq) {
-        let _ = self.save.poll();
+        if let Some(why) = self.save.poll().as_ref().and_then(refusal) {
+            let why = format!("It is on until you close the app. {why}");
+            not_done(ctx, "Theme not saved", why);
+        }
         self.day = today(ui);
         if self.pref.is_none() {
             let load = self.load.poll(ctx);

@@ -12,7 +12,7 @@ use lucid_ui_kit::parts::form::{Span, choice, group_label, toggle};
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 use serde_json::{Value, json};
 
-use super::super::fetch::{Call, Fetch, ready};
+use super::super::fetch::{Call, Fetch, ready, refusal};
 use super::super::form::lead;
 use super::super::form::note_icon;
 use super::{Card, CardReq};
@@ -122,7 +122,10 @@ struct Notifications {
 
 impl Card for Notifications {
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, _req: &mut CardReq) {
-        if let Some(Err(why)) = self.save.poll() {
+        if let Some(why) = self.save.poll().as_ref().and_then(refusal) {
+            // Back to what the engine has.
+            self.cur = None;
+            self.prefs.reload(ctx);
             ctx.toast(
                 ToastOpts::new("Could not save the notification settings", why)
                     .tone(ToastTone::Warn)

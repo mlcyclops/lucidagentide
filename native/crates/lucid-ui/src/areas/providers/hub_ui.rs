@@ -151,7 +151,7 @@ enum Msg {
     /// The sign-in attempt (`HubUi::attempt`) is the last field.
     OauthStarted(Result<OauthStart, String>, OauthKind, String, u64),
     LoggedOut(Result<(), String>),
-    LoggedOutAll,
+    LoggedOutAll(Result<(), String>),
     Accounts(Option<Accounts>),
     AcctDone(AcctOp, String, String, Option<Accounts>),
     Asksage(bool),
@@ -720,9 +720,16 @@ impl HubUi {
                     }
                 }
                 Msg::Tokens(u) => self.tokens = u,
-                Msg::LoggedOutAll => {
+                Msg::LoggedOutAll(Err(why)) => {
                     refresh = true;
-                    // app.ts toasts success whatever the reply (bridge `post` swallows a failure).
+                    ctx.toast(
+                        ToastOpts::new("Sign-out did not finish", why)
+                            .tone(ToastTone::Danger)
+                            .timeout(6000.0),
+                    );
+                }
+                Msg::LoggedOutAll(Ok(())) => {
+                    refresh = true;
                     ctx.toast(
                         ToastOpts::new("Signed out of all providers", "All OAuth logins cleared.")
                             .timeout(3000.0),
@@ -1436,8 +1443,8 @@ impl HubUi {
             Action::Guide => ctx.open(AreaId::Onboarding),
             Action::SignOutAll => {
                 self.confirm_sign_out = false;
-                self.post(ctx, "/api/auth/logout-all", &json!({}), |_| {
-                    Msg::LoggedOutAll
+                self.post(ctx, "/api/auth/logout-all", &json!({}), |r| {
+                    Msg::LoggedOutAll(r.map(|_| ()))
                 });
             }
             Action::Acct(prov, a) => match a {

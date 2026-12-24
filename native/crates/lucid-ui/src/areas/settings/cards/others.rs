@@ -19,7 +19,7 @@ use super::providers::data;
 use super::{Card, CardReq};
 use crate::areas::providers::hub::HubSectionKey;
 use crate::areas::providers::hub_ui::HubUi;
-use crate::areas::settings::fetch::{Call, Fetch, Load, b, ready};
+use crate::areas::settings::fetch::{Call, Fetch, Load, b, not_done, ready, refusal};
 use crate::areas::{AreaCtx, EngineCall};
 
 /// The typed gate (`.china-unlock`): the field and the button, enabled only for the exact word
@@ -81,10 +81,17 @@ impl Others {
                 )
                 .timeout(2600.0),
             ),
-            None => {}
+            None => not_done(
+                ctx,
+                "More providers not changed",
+                refusal(&r).unwrap_or_else(|| "The engine did not confirm it.".to_owned()),
+            ),
         }
-        // `!!(await bridge.setThirdPartyAck(..))?.acknowledged`: no answer reads as locked.
-        self.acked = Some(now.unwrap_or(false));
+        self.acked = now;
+        if now.is_none() {
+            // Not known: ask the engine what it has.
+            self.ack.reload(ctx);
+        }
         if now != Some(true) {
             self.hub.forget_typed();
         }

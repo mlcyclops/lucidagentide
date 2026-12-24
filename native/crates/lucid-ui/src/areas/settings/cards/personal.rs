@@ -22,7 +22,7 @@ use lucid_ui_kit::type_scale::{CAPTION, PANEL_TITLE, TypeStyle};
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone, tooltip};
 use serde_json::{Value, json};
 
-use super::super::fetch::{Call, Fetch, Load, arr, b, s};
+use super::super::fetch::{Call, Fetch, Load, arr, b, not_done, refusal, s};
 use super::super::form::{
     bare_row, field_width, icon_btn, lead, note, note_icon, rule, trail_width,
 };
@@ -272,6 +272,16 @@ impl Personal {
 
     fn landed(&mut self, ctx: &AreaCtx<'_>, r: Result<Value, String>) {
         let act = std::mem::take(&mut self.act);
+        // These carry no `ok` of their own in `data`: the reply's says whether they were done.
+        if matches!(
+            act,
+            Act::Enable(_) | Act::Ai(_) | Act::Lock | Act::CuiLock | Act::Scope
+        ) && let Some(why) = refusal(&r)
+        {
+            not_done(ctx, "Personalization not changed", why);
+            self.hydrate(ctx);
+            return;
+        }
         // A transport failure reads like the original's `post()` returning null: no `ok`, no
         // `error`, so each action shows its own failure title with "Try again.".
         let v = r.unwrap_or(Value::Null);

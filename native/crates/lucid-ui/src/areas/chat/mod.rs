@@ -1305,7 +1305,9 @@ impl Area for ChatArea {
         let under_dock = ui.cursor().top() - dock_end;
         if (under_dock - self.under_dock).abs() > 0.5 {
             self.under_dock = under_dock;
-            ui.ctx().request_repaint();
+            if self.approvals.has_dock() {
+                ui.ctx().request_repaint();
+            }
         }
     }
 }

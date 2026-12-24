@@ -12,7 +12,7 @@ use lucid_ui_kit::parts::form::{Span, note_rich, toggle};
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 use serde_json::json;
 
-use super::super::fetch::{Call, Fetch, Load, b, ready, s};
+use super::super::fetch::{Call, Fetch, Load, b, ready, refusal, s};
 use super::super::form::{lead, marks, note};
 use super::{Card, CardReq};
 use crate::areas::{AreaCtx, EngineCall};
@@ -42,7 +42,7 @@ struct Developer {
 impl Card for Developer {
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, _req: &mut CardReq) {
         match self.save.poll() {
-            Some(Ok(v)) => {
+            Some(Ok(v)) if b(&v, "ok") => {
                 self.mode = v
                     .get("data")
                     .and_then(|d| d.get("developerMode"))
@@ -58,7 +58,8 @@ impl Card for Developer {
                 };
                 ctx.toast(ToastOpts::new(title, desc).timeout(3000.0));
             }
-            Some(Err(why)) => {
+            Some(r) => {
+                let why = refusal(&r).unwrap_or_default();
                 ctx.toast(
                     ToastOpts::new("Could not change developer mode", why)
                         .tone(ToastTone::Warn)

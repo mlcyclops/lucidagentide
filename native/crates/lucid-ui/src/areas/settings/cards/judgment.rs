@@ -63,6 +63,12 @@ struct Judgment {
 
 impl Judgment {
     fn land(&mut self, ctx: &AreaCtx<'_>) {
+        if self.key.land(ctx) {
+            // A saved or cleared key changes the chain (`typesafeKeySet`).
+            self.auth.reload(ctx);
+            self.latest = None;
+            self.view.reload(ctx);
+        }
         if let Some(r) = self.set.poll() {
             match r.ok().as_ref().and_then(data) {
                 Some(next) => {
@@ -115,18 +121,22 @@ impl Judgment {
 }
 
 impl Card for Judgment {
+    fn background(&mut self, ctx: &AreaCtx<'_>) {
+        self.land(ctx);
+    }
+
+    // Kept while a key is being saved, so its answer is still told.
+    fn reopen(&mut self) -> bool {
+        self.key.reopen()
+    }
+
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, _req: &mut CardReq) {
         self.land(ctx);
         let ts = ready_data(self.auth.poll(ctx))
             .and_then(|a| arr(a, "others").iter().find(|p| s(p, "id") == "typesafe"))
             .cloned();
-        if let Some(p) = ts
-            && self.key.ui(ui, ctx, &p)
-        {
-            // A saved or cleared key changes the chain (`typesafeKeySet`).
-            self.auth.reload(ctx);
-            self.latest = None;
-            self.view.reload(ctx);
+        if let Some(p) = ts {
+            self.key.ui(ui, ctx, &p);
         }
         note(ui, ABOUT);
         let fetched = ready(ui, self.view.poll(ctx)).cloned();

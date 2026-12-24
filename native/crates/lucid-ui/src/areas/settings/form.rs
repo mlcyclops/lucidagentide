@@ -476,13 +476,19 @@ pub(crate) enum RowPress {
     Remove,
 }
 
+/// A press that is not the second or third of a double click. A list closes up when a row leaves, so the
+/// next press at the same place meets the next row.
+pub(crate) fn clicked_once(r: &Response) -> bool {
+    r.clicked() && !r.double_clicked() && !r.triple_clicked()
+}
+
 /// The Disable/Enable and Remove buttons of a saved connection.
 pub(crate) fn toggle_remove(ui: &mut Ui, row: &serde_json::Value) -> Option<RowPress> {
     ui.horizontal(|ui| {
         let on = super::fetch::b(row, "enabled");
         let toggle = Button::new(if on { "Disable" } else { "Enable" });
         let toggle = ui.add(toggle).clicked();
-        if icon_btn(ui, "close", "Remove", ButtonKind::Danger).clicked() {
+        if clicked_once(&icon_btn(ui, "close", "Remove", ButtonKind::Danger)) {
             return Some(RowPress::Remove);
         }
         toggle.then_some(RowPress::Toggle)
