@@ -76,13 +76,15 @@ const ASKSAGE: [&str; 4] = [
     "ASKSAGE_QUERY_MODEL",
 ];
 
-/// What `env_names.json` says.
+/// What `env_names.json` says about the environment LUCID was started with. Its other lists are
+/// about the user's files.
 struct Names {
     out: Vec<String>,
     out_start: Vec<String>,
     absolute: Vec<String>,
     address: Vec<String>,
     address_end: Vec<String>,
+    managed_start: Vec<String>,
 }
 
 impl Names {
@@ -99,6 +101,7 @@ impl Names {
                 absolute: list("absolute"),
                 address: list("address"),
                 address_end: list("addressEnd"),
+                managed_start: list("managedStart"),
             }
         });
         &READ
@@ -118,16 +121,15 @@ impl Names {
     }
 
     /// Whether the user's `name` stays out of the session. With [`Models::Managed`]
-    /// the addresses of providers come from LUCID only.
+    /// the addresses of providers come from LUCID only, and there is none for telemetry.
     fn stays_out(&self, name: &str, models: &Models) -> bool {
         let name = Self::known(name);
+        let starts = |list: &[String]| list.iter().any(|start| name.starts_with(start.as_str()));
         self.out.contains(&name)
-            || self
-                .out_start
-                .iter()
-                .any(|start| name.starts_with(start.as_str()))
+            || starts(&self.out_start)
             || matches!(models, Models::Managed(_))
                 && (self.address.contains(&name)
+                    || starts(&self.managed_start)
                     || self
                         .address_end
                         .iter()

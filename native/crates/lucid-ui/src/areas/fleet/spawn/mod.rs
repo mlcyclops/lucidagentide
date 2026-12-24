@@ -757,6 +757,7 @@ impl SpawnForm {
         }
         if remote.is_some() {
             b.insert("repoUrl".into(), repo.into());
+            // PORT-QUIRK: when the token is sent is kept as in the original (`remote && pat`).
             if !self.pat.is_empty() {
                 b.insert("pat".into(), self.pat.clone().into());
             }

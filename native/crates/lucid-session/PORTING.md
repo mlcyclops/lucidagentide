@@ -235,7 +235,7 @@ Not differentially checkable: `chat_gate` (thread blocking), `chat_stream` `Resp
 
 ## agent_turn (desktop/acp_backend.ts f44679ab67a1b8704c15d43aae2d8a67b910d8e9: parts of `prompt`, the update and request handlers, `askUser`, `askExec`, `resolvePermission`, `cancel`)
 
-Rust: `src/agent_turn/` (`mod.rs` the turn and its clocks, `asked.rs` what omp asks and is told, `question.rs` and `text.rs` what a person sees, `inbox.rs`, `event.rs`), `tests/agent_turn.rs`. One turn on an omp that already runs and has a session. Nothing calls it yet.
+Rust: `src/agent_turn/` (`mod.rs` the turn and its clocks, `asked.rs` what omp asks and is told, `question.rs` and `text.rs` what a person sees, `rule.rs` the rule of the chat, `places.rs` the addresses a call names, `inbox.rs`, `event.rs`), `tests/agent_turn.rs`, `tests/tool_rule.rs`, `tests/rules_in_force.rs`. One turn on an omp that already runs and has a session. Nothing calls it yet.
 
 The cases are a table, `diff/agent_turn_cases.json`, which both versions run against the same scripted omp (`harness/mcp/testing/fake_acp_steps.ts`). `bun native/crates/lucid-session/diff/agent_turn.ts` runs the original and records events, messages, answers taken and counts; the Rust test runs the table natively, compares, and fails when a case changed since it was recorded. It needs `bun` on PATH, and unix.
 
@@ -245,7 +245,7 @@ The cases are a table, `diff/agent_turn_cases.json`, which both versions run aga
 | `ChatEvent` | `TurnEvent`; `to_json` gives the same fields. A question has its parts in `asks` too, and `detail` is all of them as text |
 | `resolvePermission(id, option)` | `Turns::answer(id, option) -> bool` |
 | `cancel()` | `Turns::stop()` |
-| `exec_policy`, Ask or Agent mode, the security log | the `Judge` trait: `judge` gets a `Request`, `remember`, `record` |
+| `exec_policy`, `egress_policy`, Ask or Agent mode, the security log | the `Judge` trait: `judge` gets a `Request`, `remember`, `record`. `Rules` is the `Judge` of the chat. Its `Policy` reads the policy in force and the user's files through `lucid-policy`; the app says who is there, which mode and project a session has, and keeps the log |
 
 What holds:
 
@@ -256,15 +256,29 @@ What holds:
 - A question has parts: the exact name of the tool from the announced call, every argument, the folder and the variables a call sets, omp's description, and, marked as such, the words of the agent. A form is matched to the open call it describes. When omp gives no arguments, the question says so.
 - A text longer than 8192 characters is shown in part, with its length and the name of the part. `Turns::waiting` and `Question::text` give the whole. Control characters, direction marks and other characters that show nothing are named, as in `⟨U+202E⟩`.
 - A request is refused without a question when it shows nothing, when omp left out a part that nothing else holds, when an option has no known kind, when two options or two open requests have one id, or when omp offers no way to allow this call only.
-- A button says what its kind does. "Always allow", which omp keeps itself, is not offered for a call that carries a command, or that may carry one.
+- A button says what its kind does. omp is answered for one call at a time. An option that omp would keep for later calls is neither offered nor sent, so every call comes back to the rule.
 - Allowing a command tells omp to allow this one call. The command shown is the one in the request.
-- "For the rest of this turn" covers one program, or the commands without a program. For a command that always asks it covers that call.
+- "For the rest of this turn" covers the commands that start only programs of the allowed one and reach no further than it did (the rating's tier). When the programs of a command cannot be told it covers that very call again, and for a command that always asks it covers that call.
 - The `Judge` hears only of requests of the running turn. What it allows or refuses carries a reason for the log; without a reason a person is asked.
 - `answer` is true, and the log says allowed, only when omp was told.
 - Pieces and questions of another session are not part of the turn. A turn whose window broke off lasts until omp's reply, and no other begins before it.
-- omp has 30 seconds to end a turn after Stop. Then its process is ended and `TurnEnd::error` is `AcpError::Dead`. This clock and the one of the questions run on their own thread and do not wait for the window. A window that does not keep up gets several pieces of text as one.
+- omp has 30 seconds to end a turn after Stop. Then its process is ended and `TurnEnd::error` is `AcpError::Dead`. This clock and the one of the questions run on their own thread and do not wait for the window. The thread waits for the reply (`Pending::wait_looking`) until the next question or Stop is due, and at most for the shorter of the two limits. A window that does not keep up gets several pieces of text as one.
 - An emoji cut between two pieces is held back until it is whole.
 - `TurnEvent::QuestionGone` is new: a question ended without an answer, and the window has to close it. The table leaves it out, and compares the parts of a question with the one text of the original.
+
+The rule of the chat (`Rules`, `tests/tool_rule.rs`, and in front of the scripted omp in `tests/agent_turn.rs`):
+
+- One decision for every question, whichever way omp asks. The exact name of the tool decides, omp's kind only where it names none, a title never.
+- A call without a tool name is never allowed by a rule: a person decides, and a command in it asks every time.
+- A command or code is rated by `lucid_policy::exec_policy`. What only reads runs; what the user allowed by name runs; everything else asks, with the organization's lists and limit above the user's answers. A call of a command tool that shows no command asks every time.
+- A tool that opens an address goes by `lucid_policy::egress_policy` and the organization's host lists; a web search by its switch. A tool for files that is pointed at an address is judged as that address: which arguments name a place is a table per tool, a list written as text counts by its entries, `pr://`, `issue://` and `mr://` count as the host they name, and a name that stands for a secret value asks.
+- The rules are read at every question from the policy in force (`managed_config`), `lucid-exec.json`, `lucid-egress.json` and `lucid-whitelist.json` (`tests/rules_in_force.rs`). What a person keeps for good goes into the user's file, without the limits of the organization. While the policy cannot be read, every command and every site asks; while a file about sites cannot be read, every site and the web search ask.
+- A command is rated once, and that rating goes with the question to the grants of the turn and to what is kept.
+- An entry for a site that has a limit of calls allows nothing by itself while a loop runs.
+- A session that must reach no public site gets no web search and no public address, and its tools for files open no address at all.
+- Tools that only look, and LUCID's own, run by their exact names, unless omp asks because of a folder the user set to ask every time, or the session asks about everything. A removal runs by its name too. A standing folder grant is always a person's. Every other tool asks.
+- With nobody there, whatever would ask is refused.
+- A test reads the tool names out of `harness/omp/*_extension.ts` and fails when one has no rule.
 
 In `turn_life` below: opening the session, notes sent into a running turn, the watchdog and resuming. Left out: the model rule, the text put before the prompt, `progress` events, goal loops, the website and folder questions, cards for subagents, preview, images of tools, the agent builder and new slash commands, line counts, ownership, and what is kept after a turn. A call of the `task` tool is reported as an ordinary tool call.
 

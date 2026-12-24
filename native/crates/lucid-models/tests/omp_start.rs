@@ -181,6 +181,7 @@ fn a_chat_starts_only_with_every_part_it_needs() {
         "start_preload.ts",
         "dotenv_read.ts",
         "env_names.json",
+        "stderr_notice.ts",
         "omp_bun",
         "empty_bunfig.toml",
         "empty_tsconfig.json",
@@ -232,6 +233,15 @@ fn from_a_shell(launch: &mut Launch) {
         ("AZURE_OPENAI_BASE_URL", "https://a.example"),
         ("PI_SMOL_MODEL", "x/y"),
         ("SOMETHING_ELSE", "x"),
+        // From the shell they are the user's.
+        ("NODE_TLS_REJECT_UNAUTHORIZED", "1"),
+        ("LD_LIBRARY_PATH", "/opt/lib"),
+        ("HTTPS_PROXY", "http://p.example"),
+        ("SSL_CERT_FILE", "/opt/ca.pem"),
+        ("CLAUDE_CODE_CLIENT_CERT", "/opt/me.pem"),
+        ("CLAUDE_CODE_CLIENT_KEY", "/opt/me.key"),
+        ("SSLKEYLOGFILE", "/opt/keys"),
+        ("OTEL_EXPORTER_OTLP_ENDPOINT", "http://o.example"),
         ("", "x"),
         ("A=B", "x"),
         // What says which code runs, and what is LUCID's own.
@@ -281,9 +291,13 @@ fn omp_gets_what_the_user_started_lucid_with_but_for_a_few_names() {
         ("ANTHROPIC_API_KEY", "of-the-vault"),
         ("ASKSAGE_BASE_URL", "https://s.example"),
         ("AZURE_OPENAI_BASE_URL", "https://a.example"),
+        ("CLAUDE_CODE_CLIENT_CERT", "/opt/me.pem"),
+        ("CLAUDE_CODE_CLIENT_KEY", "/opt/me.key"),
         ("EDITOR", "vi"),
         ("HOME", &home),
+        ("HTTPS_PROXY", "http://p.example"),
         ("LC_ALL", "C"),
+        ("LD_LIBRARY_PATH", "/opt/lib"),
         ("LUCID_DEV_URL", "http://127.0.0.1:1"),
         ("LUCID_IDENTITY", "<host>"),
         ("LUCID_IDENTITY_SOURCE", "workstation"),
@@ -297,13 +311,17 @@ fn omp_gets_what_the_user_started_lucid_with_but_for_a_few_names() {
         ),
         ("MY_TOKEN", "s"),
         ("NODE_OPTIONS", "--max-old-space-size=8000"),
+        ("NODE_TLS_REJECT_UNAUTHORIZED", "1"),
         ("NO_PROXY", direct),
         ("OMP_PROFILE", "default"),
+        ("OTEL_EXPORTER_OTLP_ENDPOINT", "http://o.example"),
         ("PATH", &launch.base.environment.user["PATH"]),
         ("PI_CODING_AGENT_DIR", &format!("{home}/.omp/agent")),
         ("PI_CONFIG_DIR", ".omp"),
         ("PI_SMOL_MODEL", "x/y"),
         ("SOMETHING_ELSE", "x"),
+        ("SSLKEYLOGFILE", "/opt/keys"),
+        ("SSL_CERT_FILE", "/opt/ca.pem"),
         ("no_proxy", direct),
     ]);
     assert_eq!(env, wanted);
@@ -400,7 +418,10 @@ fn a_managed_session_names_its_models_for_every_role_and_no_address_but_lucids()
         ("OLLAMA_HOST", "x"),
         ("OMP_AUTH_BROKER_URL", "x"),
         ("AZURE_OPENAI_RESOURCE_NAME", "x"),
+        ("OTEL_EXPORTER_OTLP_ENDPOINT", "x"),
+        ("OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT", "true"),
         ("DATABASE_URL", "x"),
+        ("HTTPS_PROXY", "x"),
     ]));
     let roles = |launch: &Launch| -> Value {
         let start = launch.check().expect("complete");
@@ -413,10 +434,12 @@ fn a_managed_session_names_its_models_for_every_role_and_no_address_but_lucids()
         "OLLAMA_HOST",
         "OMP_AUTH_BROKER_URL",
         "AZURE_OPENAI_RESOURCE_NAME",
+        "OTEL_EXPORTER_OTLP_ENDPOINT",
+        "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT",
     ] {
         assert!(!env.contains_key(no), "{no}");
     }
-    assert_eq!(env["DATABASE_URL"], "x");
+    assert_eq!((&*env["DATABASE_URL"], &*env["HTTPS_PROXY"]), ("x", "x"));
     assert_eq!(env["AZURE_OPENAI_BASE_URL"], "https://a.example");
     let rule: Value = serde_json::from_str(&env["LUCID_PERMITTED_MODELS"]).expect("JSON");
     let wanted =

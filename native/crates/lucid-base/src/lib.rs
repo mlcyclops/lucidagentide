@@ -17,6 +17,7 @@ pub mod image_data_url;
 mod jsnode;
 pub mod json;
 pub mod leftover_reaper;
+pub mod mcp_catalog;
 pub mod model_families;
 pub mod native_dialog;
 pub mod net_status;
@@ -36,3 +37,5 @@ pub mod ui_pref_keys;
 pub mod url_policy;
 pub mod util_conn;
 pub mod version;
+#[cfg(windows)]
+pub mod windows_processes;

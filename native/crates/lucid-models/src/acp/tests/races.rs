@@ -414,7 +414,7 @@ fn a_reply_nested_too_deep_to_read_ends_the_client_instead_of_leaving_its_reques
         let acp = client(Handlers::default());
         assert!(acp.attach_held(&held(&link)));
         let opts = RequestOpts {
-            timeout: Some(Duration::from_millis(500)),
+            timeout: Some(SOON),
             signal: None,
         };
         let pending = acp.request("m", None, opts);
@@ -678,7 +678,7 @@ fn a_detach_does_not_wait_for_a_send_in_progress() {
         detacher.detach();
         tell.send(())
     });
-    let answer = done.recv_timeout(Duration::from_secs(2));
+    let answer = done.recv_timeout(SOON);
     link.stalled.store(false, SeqCst);
     sending.join().expect("sent");
     assert_eq!(answer, Ok(()));
@@ -879,4 +879,34 @@ mod process {
         assert_eq!(soon(move || first.stop()), None);
         assert_eq!(soon(move || acp.stop()), Some(true));
     }
+}
+
+#[test]
+fn a_wait_with_clocks_looks_when_it_said_and_a_reply_ends_it_at_once() {
+    let link = Arc::new(Link::default());
+    let acp = client(Handlers::default());
+    assert!(acp.attach_held(&held(&link)));
+    let pending = acp.request("m", None, RequestOpts::default());
+    let mut looks = 0;
+    let started = Instant::now();
+    let reply = pending.wait_looking(|| {
+        looks += 1;
+        if looks < 3 {
+            return Duration::from_millis(60);
+        }
+        let link = Arc::clone(&link);
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(60));
+            let text = "{\"id\":1,\"result\":\"s1\"}\n";
+            link.sink().stdout(text.as_bytes(), len(text));
+        });
+        Duration::from_hours(1)
+    });
+    assert_eq!(reply, Ok(json!("s1")));
+    assert_eq!(looks, 3);
+    let took = started.elapsed();
+    assert!(
+        took >= Duration::from_millis(180) && took < SOON,
+        "{took:?}"
+    );
 }

@@ -23,6 +23,13 @@ const held = globalThis as { [RULE]?: Rule };
 
 const plain = (url: string): string => url.replace(/\/+$/, "");
 
+/** Whether `url` is `stated` or an address below it that a client asks for as it is written. */
+function at(stated: string, url: string): boolean {
+  if (url === stated) return true;
+  const asked = URL.parse(url);
+  return asked !== null && asked.origin + asked.pathname === url && url.startsWith(`${stated}/`) && !url.includes("%", stated.length);
+}
+
 /** Read the rule. Null when it is none. */
 export function readRule(text: string): Rule | null {
   try {
@@ -50,7 +57,7 @@ export function refusal(rule: Rule, model: Model): string | null {
   const name = `${model.provider}/${model.id}`;
   if (!rule.models.has(name)) return `${name} is not a model your organization or your AskSage lock permits here`;
   const stated = rule.stated.get(model.provider);
-  const fits = (url: string): boolean => stated === undefined ? known(rule, model.provider).has(url) : url === stated || url.startsWith(`${stated}/`);
+  const fits = (url: string): boolean => stated === undefined ? known(rule, model.provider).has(url) : at(stated, url);
   const other = [model.baseUrl ?? "", ...endpoints(model)].map(plain).find((url) => !fits(url));
   return other === undefined ? null : `the address ${other} of ${name} does not come from LUCID or omp's catalog`;
 }

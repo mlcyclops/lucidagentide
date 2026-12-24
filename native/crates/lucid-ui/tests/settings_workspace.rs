@@ -454,9 +454,9 @@ fn personal_scope_switch_asks_first() {
     let mut h = open("personal", engine());
     click(&mut h, "Work");
     assert_eq!(h.state().engine.calls_to("/api/personal/scope").len(), 0);
-    h.get_by_label("Switch to Work?");
+    h.get_by_label_contains("Switch to Work?");
     click(&mut h, "Cancel");
-    assert!(h.query_by_label("Switch to Work?").is_none());
+    assert!(h.query_by_label_contains("Switch to Work?").is_none());
     click(&mut h, "CUI");
     click(&mut h, "Switch to CUI");
     assert_eq!(body(&h, "/api/personal/scope")["scope"], "cui");
@@ -536,7 +536,7 @@ fn personal_cui_destroy_asks_then_destroys() {
         h.state().engine.calls_to("/api/personal/cui/destroy").len(),
         0
     );
-    h.get_by_label("Destroy CUI records?");
+    h.get_by_label_contains("Destroy CUI records?");
     let yes = h
         .get_all_by_role_and_label(Role::Button, "Destroy CUI records")
         .last()
@@ -1106,7 +1106,7 @@ fn switching_the_workspace_reseeds_the_chat() {
         "Workspace & profile",
         "Workspace",
         "site",
-        "Close",
+        "Close Settings",
     ] {
         let node = h.get_all_by_role_and_label(Role::Button, label).last();
         node.unwrap_or_else(|| panic!("no button {label}")).click();

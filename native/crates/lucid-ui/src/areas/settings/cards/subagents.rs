@@ -5,11 +5,14 @@
 //! handler `:20414`). Reads and writes `/api/per-call-model` (`dev.ts:4248`); the server clamps
 //! (gateway lockdown, org model policy) and the card shows its answer.
 
-use egui::{RichText, Ui};
+use egui::Ui;
+use lucid_ui_kit::parts::NoteTone;
+use lucid_ui_kit::parts::form::{Span, note_rich};
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 use serde_json::{Value, json};
 
-use super::asksage::{Tone, data, note, select};
+use super::super::form::{note, note_lead};
+use super::asksage::{data, select};
 use super::{Card, CardReq};
 use crate::areas::settings::fetch::{Call, Fetch, ready, s};
 use crate::areas::{AreaCtx, EngineCall};
@@ -20,7 +23,7 @@ const MODES: [(&str, &str); 3] = [
     ("on", "On - the agent picks per subagent"),
 ];
 
-const ABOUT: &str = "When the agent starts a subagent (a helper that takes one slice of the work), \
+const ABOUT: &str = "When the agent starts a **subagent** (a helper that takes one slice of the work), \
 it normally runs on the model its role is set to. Turn this on to let the agent pick the model for \
 each subagent it starts, for example a fast model for a quick search and a strong one for a hard \
 review. It can only pick models you already have set up. The agent cannot turn this on itself.";
@@ -71,7 +74,8 @@ impl Card for Subagents {
                 ),
             }
         }
-        ui.label(ABOUT);
+        note_lead(ui);
+        note(ui, ABOUT);
         let fetched = ready(ui, self.view.poll(ctx)).cloned();
         let Some(v) = self
             .latest
@@ -79,9 +83,7 @@ impl Card for Subagents {
             .or_else(|| fetched.as_ref().and_then(data).cloned())
         else {
             if fetched.is_some() {
-                ui.label(
-                    RichText::new("The engine did not report the per-call model choice.").weak(),
-                );
+                note(ui, "The engine did not report the per-call model choice.");
             }
             return;
         };
@@ -105,28 +107,39 @@ impl Card for Subagents {
             );
         }
         match clamp {
-            "asksage-lockdown" => note(
-                ui,
-                ctx,
-                Tone::Danger,
-                &format!(
-                    "AskSage lockdown is on: subagents use the models LUCID gives them. Your saved choice ({stored}) is kept and takes effect again when lockdown is turned off."
-                ),
-            ),
-            "org-model-policy" => note(
-                ui,
-                ctx,
-                Tone::Danger,
-                &format!(
-                    "Your organization limits which models can be used, so subagents cannot pick their own. Your saved choice ({stored}) is kept."
-                ),
-            ),
+            "asksage-lockdown" => {
+                note_rich(
+                    ui,
+                    NoteTone::Plain,
+                    "shield",
+                    &[
+                        Span::B("AskSage lockdown is on:"),
+                        Span::T(" subagents use the models LUCID gives them. Your saved choice ("),
+                        Span::B(stored),
+                        Span::T(") is kept and takes effect again when lockdown is turned off."),
+                    ],
+                );
+            }
+            "org-model-policy" => {
+                note_rich(
+                    ui,
+                    NoteTone::Plain,
+                    "shield",
+                    &[
+                        Span::B("Your organization limits which models can be used,"),
+                        Span::T(" so subagents cannot pick their own. Your saved choice ("),
+                        Span::B(stored),
+                        Span::T(") is kept."),
+                    ],
+                );
+            }
             _ => {}
         }
         let effective = Some(s(&v, "effective"))
             .filter(|x| !x.is_empty())
             .unwrap_or("off");
-        let c = if locked { " (clamped)" } else { "" };
-        note(ui, ctx, Tone::Ok, &format!("omp is told {effective}{c}."));
+        let end = if locked { " (clamped)." } else { "." };
+        let told = [Span::T("omp is told "), Span::B(effective), Span::T(end)];
+        note_rich(ui, NoteTone::Plain, "check", &told);
     }
 }

@@ -38,7 +38,9 @@ pub const OMP_ROLES: [&str; 16] = [
 )]
 pub struct Permitted {
     /// `provider/id`, as omp names them
-    /// ([`ModelRule::permitted`](crate::short_answers::ModelRule::permitted)).
+    /// ([`ModelRule::permitted`](crate::short_answers::ModelRule::permitted)). omp's web search is
+    /// a model too: `web/exa` here and for the role `web` permits that one service. Without one the
+    /// tool answers that no web search model is configured, unless the chat's model searches itself.
     pub models: Vec<String>,
     /// Where a provider is, for one that LUCID set up: the Local Providers. Any other one is at an
     /// address of omp's own catalog or of an extension of LUCID.

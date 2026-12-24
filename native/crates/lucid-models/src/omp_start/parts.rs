@@ -1,14 +1,16 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Which parts a session does without, from the line `native_session.ts` writes to stderr.
+//! Which parts a session does without, from the line `native_session.ts` writes to stderr, and which
+//! names of the user's files, from the lines of `dotenv_read.ts`.
 
-use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use serde_json::Value;
 
-const LINE: &str = "[LUCID] parts ";
+const PARTS: &str = "[LUCID] parts ";
+const NAMES: &str = "[LUCID] env ";
 /// Of a line that has not ended yet.
 const LONGEST: usize = 64 * 1024;
 
@@ -22,9 +24,16 @@ pub struct LeftOut {
     pub why: String,
 }
 
-/// By session.
+#[derive(Debug, Default)]
+struct Told {
+    /// By session.
+    parts: BTreeMap<String, Vec<LeftOut>>,
+    /// By file.
+    names: BTreeMap<String, BTreeSet<String>>,
+}
+
 #[derive(Debug, Clone, Default)]
-pub(super) struct Parts(Arc<Mutex<BTreeMap<String, Vec<LeftOut>>>>);
+pub(super) struct Parts(Arc<Mutex<Told>>);
 
 impl Parts {
     /// Take the lines out of what `then` gets, which is everything.
@@ -52,8 +61,18 @@ impl Parts {
     }
 
     fn read(&self, line: &str) {
-        let said = line.strip_prefix(LINE).map(serde_json::from_str::<Value>);
-        let Some(Ok(said)) = said else { return };
+        let after = |start: &str| {
+            let said = line.strip_prefix(start)?;
+            serde_json::from_str::<Value>(said).ok()
+        };
+        if let Some(said) = after(NAMES)
+            && let (Some(file), Some(names)) = (said["file"].as_str(), said["names"].as_array())
+        {
+            let names = names.iter().filter_map(Value::as_str).map(str::to_owned);
+            let mut told = self.told();
+            told.names.entry(file.to_owned()).or_default().extend(names);
+        }
+        let Some(said) = after(PARTS) else { return };
         let (Some(session), Some(out)) = (said["session"].as_str(), said["out"].as_array()) else {
             return;
         };
@@ -62,13 +81,19 @@ impl Parts {
             part: text(&part["part"]),
             why: text(&part["why"]),
         });
-        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        all.insert(session.to_owned(), out.collect());
+        self.told().parts.insert(session.to_owned(), out.collect());
+    }
+
+    fn told(&self) -> MutexGuard<'_, Told> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub(super) fn left_out(&self, session: &str) -> Option<Vec<LeftOut>> {
-        let all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        all.get(session).cloned()
+        self.told().parts.get(session).cloned()
+    }
+
+    pub(super) fn names_left_out(&self) -> BTreeMap<String, BTreeSet<String>> {
+        self.told().names.clone()
     }
 }
 
@@ -103,5 +128,23 @@ mod tests {
         listen("\n[LUCID] parts {\"session\":\"t\",\"out\":[]}\n");
         assert_eq!(parts.left_out("t"), Some(vec![]));
         assert!(all.lock().expect("all").starts_with(&pieces.concat()));
+    }
+
+    #[test]
+    fn the_names_left_out_of_a_file_are_told_by_file() {
+        let parts = Parts::default();
+        let listen = parts.listen(Box::new(|_| {}));
+        assert!(parts.names_left_out().is_empty());
+        listen(
+            "\n[LUCID] env {\"file\":\"/a/.env\",\"names\":[\"X\",\"Y\"]}\n[LUCID] env {\"file\":1}\n",
+        );
+        listen("[LUCID] env {\"file\":\"/a/.env\",\"names\":[\"Y\",\"Z\"]}\n");
+        listen("[LUCID] env {\"file\":\"/b/.env\",\"names\":[\"X\",2]}\n");
+        let names = |all: &[&str]| all.iter().map(ToString::to_string).collect();
+        let wanted = BTreeMap::from([
+            ("/a/.env".to_owned(), names(&["X", "Y", "Z"])),
+            ("/b/.env".to_owned(), names(&["X"])),
+        ]);
+        assert_eq!(parts.names_left_out(), wanted);
     }
 }
