@@ -295,6 +295,16 @@ impl Launch {
         env
     }
 
+    /// The port to start on. P-PORTGUARD.4, after the reap as in main.ts:1687: a default port still busy rolls to a
+    /// free one. An explicit port never rolls.
+    fn free_port(&self) -> u16 {
+        if !self.port_explicit && port_accepting(self.port) {
+            pick_free_loopback_port().unwrap_or(self.port)
+        } else {
+            self.port
+        }
+    }
+
     /// What the old window needs of the engine on `port`, when it is switched on.
     fn old_engine(&self, port: u16, token: &Token) -> Option<OldEngine> {
         self.old_window.then(|| OldEngine {
@@ -631,13 +641,7 @@ impl EngineRun {
             found = recover(&mut procs, &prev, self_pid, p, end);
             append_log(&log, "startup recovery", &found.log);
         }
-        // P-PORTGUARD.4, after the reap as in main.ts:1687: a default port still busy rolls to a
-        // free one. An explicit port never rolls.
-        let port = if !l.port_explicit && port_accepting(l.port) {
-            pick_free_loopback_port().unwrap_or(l.port)
-        } else {
-            l.port
-        };
+        let port = l.free_port();
         let token = Token::generate()?;
         let vault_token = Token::generate()?;
         let nonce = Nonce::generate()?;

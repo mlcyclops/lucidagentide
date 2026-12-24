@@ -144,7 +144,8 @@ which imports the TS functions and writes the JSON the Rust tests read with `inc
   timestamps the engine writes.
 - `LUCID_ELECTRON_EXE` names the program that runs server plugins and their `node` MCP servers (P-PLUGINS.2). The
   Rust app has no Electron and ships no Node, so it names the app's Bun, which runs the same CommonJS entry file and
-  ignores `ELECTRON_RUN_AS_NODE`. `LUCID_HOST_EXE` still names the host executable.
+  ignores `ELECTRON_RUN_AS_NODE`. `desktop/plugins/runtime.ts` (`nodeArgs`) then adds the flags every Bun script of
+  LUCID gets. `LUCID_HOST_EXE` still names the host executable.
 - Engine name and command matching (`orphan_engine.ts:36-38`, `/i` without the `u` flag) folds ASCII case only:
   JS never maps a non-ASCII char to an ASCII one there, so `lucıd-engine` (dotless i) or the Kelvin sign (U+212A) does
   not match. `orphan::engine_name` uses `to_ascii_lowercase`, the same answer.
