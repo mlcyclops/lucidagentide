@@ -39,6 +39,7 @@ use self::paint::color;
 use self::places::{Form, form};
 use crate::areas::ask_lucid::screen::{self, Surface};
 use crate::areas::jobs::about::UpdateState;
+use crate::areas::providers::ModelsRefreshed;
 use crate::areas::{
     self, Area, AreaCtx, AreaId, Engine, FileDialogs, MemPrefs, NoDialogs, Relaunch,
     RelaunchOutcome, RelaunchTicket, Requests, ShellEvent, UiPrefs,
@@ -539,6 +540,9 @@ impl Shell {
         };
         let area = &mut areas[slot(center)];
         let ground = Frame::new().fill(color(palette, "bg-0"));
+        if center == AreaId::Chat {
+            areas::onboarding::cui::banner(ui, palette);
+        }
         let window_w = ui.ctx().content_rect().width();
         // The panel only knows its height of the last frame; what may grow in it needs the room there is.
         let room = ui.available_height() - 28.0;
@@ -696,6 +700,9 @@ impl Shell {
             .with_time(time);
         for e in &events {
             self.frame.on_event(e);
+        }
+        if events.iter().any(|e| e.get::<ModelsRefreshed>().is_some()) {
+            self.frame.reload_model(&ctx);
         }
         for a in &mut self.areas {
             for e in &events {

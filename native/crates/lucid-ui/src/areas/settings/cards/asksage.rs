@@ -24,6 +24,8 @@ use super::super::form::{
     trail_width, voice_row,
 };
 use super::{Card, CardReq};
+use crate::areas::ShellEvent;
+use crate::areas::providers::ProvidersChanged;
 use crate::areas::providers::hub_ui::KEY_NOT_CLEARED;
 use crate::areas::settings::fetch::{Call, Fetch, Load, arr, b, not_done, ready, refusal, s};
 use crate::areas::{AreaCtx, EngineCall};
@@ -242,11 +244,13 @@ impl KeyRow {
                 );
             } else {
                 self.text.clear();
+                ctx.raise(ShellEvent::of(ProvidersChanged));
             }
             return true;
         }
         if r.as_ref().ok().and_then(data).is_some() {
             self.text.clear();
+            ctx.raise(ShellEvent::of(ProvidersChanged));
             ctx.toast(
                 ToastOpts::new(
                     format!("{env} saved"),

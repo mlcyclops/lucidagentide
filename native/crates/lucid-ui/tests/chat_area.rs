@@ -83,6 +83,8 @@ impl Engine for FakeEngine {
             // The vault area asks for a waiting secret request on every screen.
             "/api/secret/pending",
             "/api/recovery/state",
+            "/api/asksage",
+            "/api/managed",
         ]
         .contains(&call.path.as_str())
             || call.path.starts_with("/api/net-status")

@@ -22,7 +22,9 @@ use lucid_ui_kit::parts::{Button, ButtonKind, NoteTone, TextInput, Tone, badge, 
 use lucid_ui_kit::type_scale::{NOTE, ROW_LARGE};
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, text_field, tooltip};
 
+use super::ProvidersChanged;
 use super::auth::{AuthStatus, ProviderAuth, ProviderField};
+use super::budgets::{Reports, budgets_of, quota_body};
 use super::hub::{
     HubOpts, HubProvider, HubSection, HubSectionKey, QUOTA_LINKS, QUOTA_NOTICE, build_hub_sections,
     prov_hint, tile_badge,
@@ -42,7 +44,7 @@ use super::auth::truthy;
 use crate::areas::settings::form::{
     self, bare_row, field_width, icon_btn, prov, prov_head, trail_width,
 };
-use crate::areas::{AreaCtx, AreaId, EngineCall, EngineError};
+use crate::areas::{AreaCtx, AreaId, EngineCall, EngineError, ShellEvent};
 
 /// The onboarding note at the top of the hub (SETTINGS-549).
 pub const ONBOARD_NOTE: &str = "New here? Open the guided setup for a walkthrough: what each provider costs, which free tiers exist, and which plan fits your work. Or type /providers plus what you are trying to do, and the agent walks you through it live.";
@@ -159,6 +161,7 @@ enum Msg {
     Warning(Option<(String, bool)>, u64),
     CodeSent(Option<(bool, Option<String>)>, OauthKind, u64),
     Polled(Option<AuthStatus>, Option<Accounts>),
+    Budgets(Reports),
 }
 
 /// Whether an auth load failure means the engine is not running.
@@ -199,6 +202,10 @@ fn field_seed(f: &ProviderField) -> String {
 }
 
 /// The hub's state across frames. `Debug` is hand-written so typed secrets never print.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent flags of one screen"
+)]
 pub struct HubUi {
     auth: Load,
     ack: bool,
@@ -213,6 +220,8 @@ pub struct HubUi {
     asksage: Option<bool>,
     asksage_stale: bool,
     tokens: Option<Usage>,
+    /// omp's cached usage reports; `None` until answered.
+    budgets: Option<Reports>,
     flow: Option<Flow>,
     /// The sign-in id `flow` was started for; its provider's card draws the box.
     flow_oauth: String,
@@ -302,6 +311,7 @@ impl HubUi {
             asksage: None,
             asksage_stale: true,
             tokens: None,
+            budgets: None,
             flow: None,
             flow_oauth: String::new(),
             flow_text: String::new(),
@@ -441,6 +451,14 @@ impl HubUi {
             self.auth = Load::Loading;
         }
         self.asksage_stale = true;
+        let push = self.sink();
+        ctx.engine().call(
+            EngineCall::get("/api/memory"),
+            Box::new(move |res| {
+                let rows = reply_data(res).ok().and_then(|d| budgets_of(&d));
+                push(Msg::Budgets(rows.ok_or(())));
+            }),
+        );
         let push = self.sink();
         ctx.engine().call(
             EngineCall::get("/api/auth"),
@@ -849,6 +867,7 @@ impl HubUi {
                     ),
                 },
                 Msg::Polled(a, s) => self.polled(ctx, a, s),
+                Msg::Budgets(b) => self.budgets = Some(b),
                 Msg::Auth(Err(_), Started::No) => self.auth = Load::NotRunning,
                 Msg::Auth(Err(why), Started::Yes) => {
                     // A failed background refresh keeps the last good status.
@@ -874,6 +893,9 @@ impl HubUi {
                 Msg::Saved { env, ok, cleared } => {
                     refresh = true;
                     self.saving.insert(env.clone(), true);
+                    if ok.is_ok() {
+                        ctx.raise(ShellEvent::of(ProvidersChanged));
+                    }
                     match (ok, cleared) {
                         (Ok(()), Cleared::No) => ctx.toast(
                             ToastOpts::new(
@@ -1004,7 +1026,9 @@ impl HubUi {
                 }
             },
             (OauthKind::ShowCode, r) => {
-                let s = r.unwrap_or_else(|_| OauthStart::default());
+                let mut s = r.unwrap_or_else(|_| OauthStart::default());
+                // The card keeps the account's sign-in page (`deviceUrlAllowed`).
+                s.url = s.url.filter(|u| device_page(u));
                 if !s.started || (s.url.is_none() && s.code.is_none()) {
                     self.poll = None;
                     let why = fail_why(&s, "the login helper printed no sign-in page");
@@ -1081,6 +1105,9 @@ impl HubUi {
             self.auth = Load::Ready(auth);
             if let Some(snap) = snap {
                 self.accounts = snap;
+            }
+            if matches!(verdict, Verdict::Landed(..)) {
+                ctx.raise(ShellEvent::of(ProvidersChanged));
             }
             ctx.toast(match verdict {
                 Verdict::Failed(title, desc) => ToastOpts::new(title, desc).tone(ToastTone::Danger),
@@ -1679,6 +1706,14 @@ impl HubUi {
             }
         }
         if pa.can_oauth {
+            let has = (pa.oauth_active, pa.key_set);
+            #[expect(
+                clippy::as_conversions,
+                clippy::cast_precision_loss,
+                reason = "epoch ms"
+            )]
+            let now = now_ms() as f64;
+            quota_body(ui, ctx, &pa.id, has, self.budgets.as_ref(), now);
             self.oauth_ui(ui, ctx, pa, act);
         }
         self.fields_ui(ui, pa, act);
@@ -1860,6 +1895,13 @@ fn tones(pa: &ProviderAuth) -> Vec<(String, Tone)> {
             (text, tone)
         })
         .collect()
+}
+
+/// Whether `url` is an `https` page on `auth.openai.com`.
+fn device_page(url: &str) -> bool {
+    url.strip_prefix("https://")
+        .and_then(|r| r.split(['/', '?', '#', '\\']).next())
+        == Some("auth.openai.com")
 }
 
 /// What `/api/auth/oauth` started: whether it did, the sign-in URL, a device code, the output.

@@ -9,8 +9,11 @@ use lucid_ui_kit::widgets::CommandPalette;
 use lucid_ui_kit::widgets::format::fmt_num;
 use serde_json::Value;
 
-use crate::areas::context_meter::{LiveUsage, window_of};
-use crate::areas::providers::picker::{ModelConfig, clean_model_name, fallback_models};
+use crate::areas::context_meter::LiveUsage;
+use crate::areas::providers::model_info::model_ctx;
+use crate::areas::providers::picker::{
+    CONFIG_CACHE_KEY, ModelConfig, clean_model_name, fallback_models, parse_cached,
+};
 use crate::areas::settings::fetch::{Fetch, Load};
 use crate::areas::settings::security::net_monitor::{NetMonitor, Probe};
 use crate::areas::settings::security::net_status::OsNet;
@@ -74,6 +77,8 @@ pub(super) struct Frame {
     pub(super) zoom_pinned: bool,
     pub(super) search: CommandPalette,
     model: Fetch,
+    /// The model config of the last launch, or the one last kept.
+    kept_model: Option<ModelConfig>,
     memory: Fetch,
     pub(super) security: Fetch,
     /// Read off the replies when they land, not every frame: the model's id and its name on the
@@ -110,6 +115,7 @@ impl Default for Frame {
             zoom_pinned: false,
             search: CommandPalette::default(),
             model: Fetch::new("/api/config"),
+            kept_model: None,
             memory: Fetch::new("/api/memory"),
             security: Fetch::new("/api/security"),
             chip: (FIRST_MODEL.to_owned(), FIRST_MODEL.to_owned()),
@@ -145,6 +151,10 @@ impl Frame {
             width: width(prefs, SIDEBAR_W_KEY, SIDEBAR_W),
         };
         self.inspector_w = width(prefs, INSPECTOR_W_KEY, INSPECTOR_W);
+        self.kept_model = prefs
+            .get(CONFIG_CACHE_KEY)
+            .and_then(|raw| parse_cached(&raw));
+        self.chip = model_of(&self.model, self.kept_model.as_ref());
         if let Some(z) = number(prefs, ZOOM_KEY) {
             self.zoom = z.clamp(ZOOM_RANGE.0, ZOOM_RANGE.1);
         }
@@ -225,7 +235,8 @@ impl Frame {
                 read(&mut self.security),
             );
             if model {
-                self.chip = model_of(&self.model);
+                self.keep_model(ctx.prefs());
+                self.chip = model_of(&self.model, self.kept_model.as_ref());
             }
             if security {
                 self.awaiting = awaiting(&self.security);
@@ -253,6 +264,30 @@ impl Frame {
                 Probe::WhenDue
             },
         );
+    }
+
+    /// Keeps the engine's model config for the next launch, when it changed.
+    fn keep_model(&mut self, prefs: &dyn UiPrefs) {
+        let Some(d) = data(&self.model) else {
+            return;
+        };
+        let now = ModelConfig::from_json(d);
+        if now.current.is_empty() || self.kept_model.as_ref() == Some(&now) {
+            return;
+        }
+        if let Some(entry) = d
+            .as_array()
+            .and_then(|a| a.iter().find(|c| c["id"] == "model"))
+        {
+            // Best effort, as `localStorage.setItem`.
+            let _ = prefs.set(CONFIG_CACHE_KEY, &serde_json::json!([entry]).to_string());
+        }
+        self.kept_model = Some(now);
+    }
+
+    /// The model list changed: the badge reads it now rather than at the next beat.
+    pub(super) fn reload_model(&mut self, ctx: &AreaCtx<'_>) {
+        self.model.reload(ctx);
     }
 
     pub(super) fn net(&mut self) -> &mut NetMonitor {
@@ -339,7 +374,10 @@ impl Frame {
 
     /// Tokens in the context window and the window's size, `None` before either is known.
     pub(super) fn context_fill(&self) -> Option<(f64, f64)> {
-        let listed = window_of(&self.chip.0);
+        // The model's real window over the reported one, which is wrong for gateway models.
+        let listed = model_ctx(&self.chip.0)
+            .and_then(|w| u32::try_from(w).ok())
+            .map(f64::from);
         let known = |of: Option<f64>| listed.or(of).filter(|w| *w > 0.0);
         if let Some(live) = self.live {
             return Some((live.used(), known(live.size())?));
@@ -356,10 +394,13 @@ impl Frame {
 }
 
 /// The selected model's id, and its name on the chip (`modelLabel`).
-fn model_of(read: &Fetch) -> (String, String) {
+fn model_of(read: &Fetch, kept: Option<&ModelConfig>) -> (String, String) {
     let config = match read.state() {
         Load::Failed(_) => fallback_models(),
-        _ => data(read).map(ModelConfig::from_json).unwrap_or_default(),
+        _ => data(read)
+            .map(ModelConfig::from_json)
+            .or_else(|| kept.cloned())
+            .unwrap_or_default(),
     };
     if config.current.is_empty() {
         // `state.model` before the engine named one (app.ts:351).
