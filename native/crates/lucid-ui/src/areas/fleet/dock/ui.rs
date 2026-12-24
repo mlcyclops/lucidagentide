@@ -1187,7 +1187,8 @@ pub(in crate::areas::fleet) fn overlays(ui: &Ui, f: &mut Fleet) {
     // Esc minimizes (agents keep running) once every menu and field had its turn at it; an
     // open Jobs sheet or automations panel (drawn after the grid) closes on it instead.
     let modal = f.jobs.is_open() || f.automations.is_open();
-    if !modal && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+    let typing = std::mem::replace(&mut f.dock.typing, ui.ctx().text_edit_focused());
+    if !modal && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) && !typing {
         f.dock.minimized = true;
     }
 }
@@ -1461,7 +1462,8 @@ fn edges(
         let r = ui.interact(
             strip,
             Id::unique(("fleet-edge", &lane.id, east)),
-            Sense::click_and_drag(),
+            // The pointer's alone: no Tab stop.
+            Sense::CLICK | Sense::DRAG,
         );
         edge_mark(ui, rect, east, &r);
         if r.double_clicked() && mode == BoardLayout::Side {
