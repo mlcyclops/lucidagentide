@@ -24,6 +24,9 @@ pub const SETTING: &str = "lucid.old-window";
 /// How long the window has to say what would be lost, before it closes without an answer.
 const LAST_WORDS: f64 = 0.7;
 
+/// How long the bar says that a file was saved.
+const NOTICE: f64 = 8.0;
+
 /// Hands the app's answer to a call back to the page.
 pub type Reply = Box<dyn FnOnce(Value) + Send>;
 /// Answers one of the page's calls: its name, its argument, and where the answer goes.
@@ -206,6 +209,8 @@ pub(crate) struct OldPage {
     failed: Option<String>,
     leaving: Leaving,
     answers: Answers,
+    /// What the bar says beside the title, and until when. A toast would lie over the page, and hide it.
+    notice: Option<(String, f64)>,
 }
 
 impl OldPage {
@@ -222,7 +227,14 @@ impl OldPage {
             failed: None,
             leaving: Leaving::No,
             answers: Answers::default(),
+            notice: None,
         })
+    }
+
+    /// What the bar says beside the title.
+    pub(crate) fn notice(&self, now: f64) -> Option<&str> {
+        let (text, until) = self.notice.as_ref()?;
+        (now < *until).then_some(text)
     }
 
     /// Shows another place in the window that is already open.
@@ -235,6 +247,7 @@ impl OldPage {
 
     /// Asks the page what would be lost, and closes it when nothing would.
     pub(crate) fn leave(&mut self, now: f64) {
+        self.view.blur();
         if self.failed.is_some() || !self.loaded {
             self.leaving = Leaving::Asked { until: now };
             return;
@@ -331,6 +344,23 @@ impl OldPage {
                     wake.request_repaint();
                 });
                 (host.answer)(name, arg, reply);
+                None
+            }
+            "copied" => {
+                ui.copy_text(m.fields.get("text")?.as_str()?.to_owned());
+                None
+            }
+            "outside" => {
+                // Checked again where it leaves the app.
+                let _ = ctx.open_external(m.fields.get("url")?.as_str()?);
+                None
+            }
+            "downloaded" => {
+                let path = m.fields.get("path")?.as_str()?;
+                let ok = m.fields.get("ok") == Some(&Value::Bool(true));
+                let what = if ok { "Saved" } else { "Not saved" };
+                self.notice = Some((format!("{what}: {path}"), now + NOTICE));
+                ui.request_repaint_after(Duration::from_secs_f64(NOTICE));
                 None
             }
             "leave" if matches!(self.leaving, Leaving::Asked { .. }) => {

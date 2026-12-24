@@ -151,8 +151,9 @@ mod keyboard_x11;
 #[cfg(web_host)]
 mod native {
     use std::borrow::Cow;
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
     use std::collections::BTreeMap;
+    use std::path::{Path, PathBuf};
     use std::rc::Rc;
     use std::sync::{Arc, Mutex, PoisonError};
 
@@ -248,12 +249,15 @@ mod native {
             }
         }
 
-        fn blur(&self) {
+        /// Gives the keyboard back, and the text the view copied when only this thread could hand it out.
+        fn blur(&self) -> Option<String> {
             #[cfg(target_os = "linux")]
             if let Some(keyboard) = &self.keyboard {
-                return keyboard.to_window();
+                keyboard.to_window();
+                return super::keyboard_x11::copied();
             }
             let _ = self.web.focus_parent();
+            None
         }
 
         fn load(&mut self, source: Source) {
@@ -275,6 +279,63 @@ mod native {
             let call = json!({ "frame": { "src": src, "sandbox": sandbox } });
             self.send(Some(src), &call);
         }
+    }
+
+    /// Tells the panel of one view something.
+    #[derive(Clone)]
+    struct Say {
+        views: Views,
+        wake: Wake,
+        id: ViewId,
+    }
+
+    impl Say {
+        fn event(&self, event: Event) {
+            self.views.push(self.id, event);
+            (self.wake)();
+        }
+    }
+
+    /// What of the old window leaves it: links, downloads, and what it may ask of the system.
+    fn leaves_the_window<'a>(
+        builder: WebViewBuilder<'a>,
+        w: &OldWindow,
+        say: Say,
+    ) -> WebViewBuilder<'a> {
+        let begun = Rc::new(RefCell::new(Vec::<(String, PathBuf)>::new()));
+        let running = Rc::clone(&begun);
+        let (engine, origin, linked) = (w.engine.clone(), w.engine.clone(), say.clone());
+        builder
+            .with_new_window_req_handler(move |url, _| {
+                if let Some(message) = window::outside(&origin, &url) {
+                    linked.event(Event::Message(message));
+                }
+                NewWindowResponse::Deny
+            })
+            .with_download_started_handler(move |url, path| {
+                let home = std::env::home_dir().map(|h| h.join("Downloads"));
+                let to = window::download_to(&engine, &url, path, home, Path::exists);
+                let Some(to) = to else { return false };
+                // No folder: the download fails, and the app hears it.
+                let _ = to.parent().map(std::fs::create_dir_all);
+                path.clone_from(&to);
+                begun.borrow_mut().push((url, to));
+                true
+            })
+            .with_download_completed_handler(move |url, _, ok| {
+                let mut running = running.borrow_mut();
+                let Some(at) = running.iter().position(|(u, _)| *u == url) else {
+                    return;
+                };
+                let (_, path) = running.remove(at);
+                say.event(Event::Message(window::downloaded(&path, ok)));
+            })
+            .with_permission_handler(|what| match what {
+                PermissionKind::Microphone | PermissionKind::ClipboardRead => {
+                    PermissionResponse::Allow
+                }
+                _ => PermissionResponse::Deny,
+            })
     }
 
     /// How long GTK still gets its turns after the last view closed. The end of a view's processes is work for its
@@ -347,8 +408,9 @@ mod native {
                     }
                     Command::Shot(id) => self.shot(id),
                     Command::Blur(id) => {
-                        if let Some(open) = self.open.get(&id) {
-                            open.blur();
+                        if let Some(text) = self.open.get(&id).and_then(Open::blur) {
+                            self.views.push(id, Event::Message(window::copied(&text)));
+                            (self.wake)();
                         }
                     }
                     Command::Close(id) => {
@@ -500,8 +562,12 @@ mod native {
             let web = {
                 let (navigations, loads, frames) =
                     (Rc::clone(&gate), Rc::clone(&gate), Rc::clone(&gate));
-                let (views, wake) = (self.views.clone(), Arc::clone(&self.wake));
-                let (loaded, woken) = (self.views.clone(), Arc::clone(&self.wake));
+                let say = Say {
+                    views: self.views.clone(),
+                    wake: Arc::clone(&self.wake),
+                    id,
+                };
+                let (loaded, said) = (say.clone(), say.clone());
                 let (is_ready, ticket, zoomed) =
                     (Rc::clone(&ready), w.ticket.clone(), Rc::clone(&zoom));
                 let builder = WebViewBuilder::new_with_web_context(&mut store);
@@ -510,7 +576,7 @@ mod native {
                     window::TRIAL.get().map_or("", |t| t.everywhere),
                     false,
                 );
-                builder
+                let builder = builder
                     .with_url(&address)
                     .with_devtools(false)
                     .with_clipboard(true)
@@ -520,32 +586,27 @@ mod native {
                     .with_bounds(OUT_OF_SIGHT)
                     .with_initialization_script_for_main_only(w.script(), true)
                     .with_navigation_handler(move |to| navigations.navigate(&to))
-                    .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
-                    .with_download_started_handler(|_, _| false)
-                    .with_permission_handler(|what| match what {
-                        PermissionKind::Microphone | PermissionKind::ClipboardRead => {
-                            PermissionResponse::Allow
-                        }
-                        _ => PermissionResponse::Deny,
-                    })
                     .with_on_page_load_handler(move |event, _| match event {
                         PageLoadEvent::Started => loads.committed(),
                         PageLoadEvent::Finished => {
                             is_ready.set(true);
-                            loaded.push(id, Event::Loaded);
-                            woken();
+                            loaded.event(Event::Loaded);
                         }
                     })
                     .with_ipc_handler(move |request| {
                         match window::message(request.body(), &ticket) {
                             // At once: the frame's own request comes right behind this message.
-                            Some(Said::Frame(url)) => return frames.frame(&url),
-                            Some(Said::Zoom(to)) => zoomed.set(to),
-                            Some(Said::App(message)) => views.push(id, Event::Message(message)),
-                            None => return,
+                            Some(Said::Frame(url)) => frames.frame(&url),
+                            Some(Said::Download(url)) => frames.download(&url),
+                            Some(Said::Zoom(to)) => {
+                                zoomed.set(to);
+                                (said.wake)();
+                            }
+                            Some(Said::App(message)) => said.event(Event::Message(message)),
+                            None => {}
                         }
-                        wake();
-                    })
+                    });
+                leaves_the_window(builder, w, say)
                     .build_as_child(window)
                     .map_err(|e| format!("the system web view could not start: {e}"))?
             };

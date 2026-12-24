@@ -6,7 +6,7 @@
 //
 //   DISPLAY=:2 bun linux_checks.ts --bin <lucid-old-pages> [--wayland wayland-2] [--shots dir]
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { rustApp } from "./apps.ts";
@@ -48,6 +48,26 @@ try {
   check("after a click into egui's text field that has it, wherever the mouse is", typed() === "xyz" && (await draft()) === "abc", [await draft(), typed()]);
   await page(); await xdo("key", "Tab"); await xdo("key", "Escape"); await bar(); await xdo("type", "--delay", 40, "q"); await until(() => typed().includes("q"), 5000);
   check("Tab and Escape in the page do not hold the keyboard", typed().includes("q"), typed());
+
+  const text = `clip ${Date.now()}`;
+  await app.eval(`(document.getElementById("input").value = "", 1)`);
+  await page(); await xdo("type", "--delay", 20, text); await until(async () => (await draft()) === text, 5000);
+  await xdo("key", "ctrl+a", "ctrl+c"); await Bun.sleep(300);
+  await bar(); await xdo("key", "ctrl+a", "ctrl+v");
+  check("what is copied in the page can be pasted into egui", await until(() => typed() === text, 5000), typed());
+  await xdo("key", "ctrl+a"); await xdo("type", "--delay", 20, "from egui"); if (!(await until(() => typed() === "from egui", 5000))) console.log("     egui has", typed()); await xdo("key", "ctrl+a", "ctrl+c"); await Bun.sleep(300);
+  await page(); await xdo("key", "ctrl+a", "ctrl+v");
+  check("and the other way round", await until(async () => (await draft()) === "from egui", 5000), await draft());
+
+  const save = `(() => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["hello"])); a.download = "note.txt"; document.body.append(a); a.click(); a.remove(); return 1; })()`;
+  for (const [n, name] of [[1, "note.txt"], [2, "note (1).txt"]] as const) {
+    await app.eval(save);
+    await until(() => events("downloaded").length === n);
+    const saved = events("downloaded").at(-1);
+    check(`a download is saved as ${name}`, saved?.ok === true && String(saved.path).endsWith(`/${name}`) && readFileSync(String(saved.path), "utf8") === "hello", saved);
+  }
+  await app.eval(`(window.open("https://example.com/a", "_blank"), window.open("/index.html", "_blank"), 1)`);
+  check("a web link goes to the app, the engine's own address nowhere", await until(() => events("outside").length === 1) && events("outside")[0]!.url === "https://example.com/a", events("outside"));
 
   app.send({ cmd: "cover", on: true });
   check("an egui window over the page is seen: the page makes room", await until(() => events("shown").at(-1)?.on === false));

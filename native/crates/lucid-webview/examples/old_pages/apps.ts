@@ -3,7 +3,7 @@
 
 // Old-pages trial: the two apps under test, driven alike: the old window inside the Rust window, and Electron.
 
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanEnv, GUIDE, HERE, seedHome, type Engine } from "./engine.ts";
 import { measure, webkitPids, type Use } from "./processes.ts";
@@ -60,6 +60,7 @@ export async function rustApp(bin: string, engine: Engine, root: string): Promis
   const known = new Set(webkitPids());
   const env: Record<string, string> = LINUX ? { ...(process.env as Record<string, string>), GDK_BACKEND: "x11" } : (process.env as Record<string, string>);
   if (LINUX) delete env.WAYLAND_DISPLAY;
+  if (LINUX) { env.HOME = join(root, "app-home"); mkdirSync(env.HOME, { recursive: true }); } // where its downloads go
   const child = Bun.spawn([bin], { env, stdin: "pipe", stdout: "pipe", stderr: "inherit" });
   const send = (o: unknown): void => { child.stdin.write(`${JSON.stringify(o)}\n`); child.stdin.flush(); };
   const events: App["events"] = [];

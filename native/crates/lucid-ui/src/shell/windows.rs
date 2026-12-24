@@ -6,8 +6,8 @@
 
 use egui::{
     Align, Align2, Area as EguiArea, Color32, CursorIcon, FontId, Frame, Id, Key, Layout, Margin,
-    Modal, Modifiers, Order, Panel, Rect, Sense, Stroke, Ui, UiBuilder, UiKind, ViewportCommand,
-    pos2, vec2,
+    Modal, Modifiers, Order, Panel, Rect, RichText, Sense, Stroke, Ui, UiBuilder, UiKind,
+    ViewportCommand, pos2, vec2,
 };
 use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::widgets::button;
@@ -154,6 +154,10 @@ impl Shell {
                 let back = button(ui, "Back to LUCID").clicked();
                 ui.add_space(10.0);
                 ui.label(&old.place.title);
+                if let Some(text) = old.notice(now) {
+                    ui.add_space(10.0);
+                    ui.add(egui::Label::new(RichText::new(text).weak()).truncate());
+                }
                 back
             })
             .inner;

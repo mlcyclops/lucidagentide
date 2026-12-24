@@ -19,6 +19,16 @@ use x11rb::protocol::xproto::{
 };
 use x11rb::rust_connection::RustConnection;
 
+/// The text on the clipboard while GTK in this program owns it. The window's toolkit cannot get it by itself: it waits
+/// for the owner's answer on the very thread that would give it.
+pub(super) fn copied() -> Option<String> {
+    let display = gdk::Display::default()?;
+    let clipboard = gdk::SELECTION_CLIPBOARD;
+    gdk::selection_owner_get_for_display(&display, &clipboard)?;
+    let text = gtk::Clipboard::for_display(&display, &clipboard).wait_for_text()?;
+    Some(text.to_string())
+}
+
 /// Who gets the keyboard, the window or the view inside it. For the desktop both are one window and the window gets it.
 ///
 /// On an X server of its own the view is given the input focus. A Wayland compositor puts the focus back at once, so

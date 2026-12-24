@@ -93,6 +93,8 @@ struct App {
     until: Option<Instant>,
     shown: Cell<Option<bool>>,
     text: String,
+    /// For the clipboard.
+    copied: Option<String>,
     cover: bool,
 }
 
@@ -156,6 +158,12 @@ impl App {
     fn message(&mut self, mut m: LucidMessage) {
         match m.kind.as_str() {
             "window" if m.fields["window"] == "close" => self.leave(),
+            "copied" => self.copied = m.fields["text"].as_str().map(str::to_owned),
+            "outside" => ev("outside", json!({ "url": m.fields["url"] })),
+            "downloaded" => ev(
+                "downloaded",
+                json!({ "path": m.fields["path"], "ok": m.fields["ok"] }),
+            ),
             "leave" => self.close(m.fields["leave"]["draft"].as_str()),
             "call" => {
                 let arg = m.fields.remove("arg").unwrap_or_default();
@@ -213,6 +221,9 @@ impl eframe::App for App {
             .exact_size(40.0)
             .show(ui, |ui| ui.horizontal_centered(|ui| self.bar(ui)));
         self.events();
+        if let Some(text) = self.copied.take() {
+            ctx.copy_text(text);
+        }
         while let Ok(command) = self.commands.try_recv() {
             self.run(command, &ctx);
         }
@@ -342,6 +353,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 until: None,
                 shown: Cell::new(None),
                 text: String::new(),
+                copied: None,
                 cover: false,
             }))
         }),

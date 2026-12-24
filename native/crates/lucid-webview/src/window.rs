@@ -9,7 +9,7 @@
 
 use std::cell::RefCell;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use lucid_base::url_policy::{external_http_url, plugin_origin, plugin_self_navigation};
 use serde_json::{Map, Value, json};
@@ -105,6 +105,8 @@ impl OldWindow {
 pub enum Said {
     /// A frame is about to load this address.
     Frame(String),
+    /// It is about to save this address as a file.
+    Download(String),
     /// Text zoom.
     Zoom(f64),
     /// For the app.
@@ -125,6 +127,9 @@ pub fn message(body: &str, ticket: &str) -> Option<Said> {
     if let Some(url) = m.get("frame").and_then(Value::as_str) {
         return Some(Said::Frame(url.to_owned()));
     }
+    if let Some(url) = m.get("download").and_then(Value::as_str) {
+        return Some(Said::Download(url.to_owned()));
+    }
     if let Some(zoom) = m.get("zoom").and_then(Value::as_f64) {
         return Some(Said::Zoom(zoom.clamp(0.5, 2.0)));
     }
@@ -137,9 +142,101 @@ pub fn message(body: &str, ticket: &str) -> Option<Said> {
     }))
 }
 
+/// What the app hears when the window opens `url` in a window of its own: a web address goes to the user's browser,
+/// the engine's own and anything else nowhere (`openOutsideApp` in `desktop/navigation_policy.ts`).
+pub fn outside(engine: &str, url: &str) -> Option<LucidMessage> {
+    let url = external_http_url(url)?;
+    let own = url
+        .strip_prefix(engine)
+        .is_some_and(|r| r.is_empty() || r.starts_with(['/', '?', '#']));
+    (!own).then(|| LucidMessage {
+        kind: "outside".to_owned(),
+        fields: Map::from_iter([("url".to_owned(), url.into())]),
+    })
+}
+
+/// What the app hears when a download of the window ended.
+#[expect(clippy::fn_params_excessive_bools, reason = "a plain yes or no")]
+pub fn downloaded(path: &Path, ok: bool) -> LucidMessage {
+    let fields = [
+        ("path", json!(path.display().to_string())),
+        ("ok", ok.into()),
+    ];
+    LucidMessage {
+        kind: "downloaded".to_owned(),
+        fields: fields.map(|(k, v)| (k.to_owned(), v)).into_iter().collect(),
+    }
+}
+
+/// What the app hears when the user goes back to it with text the window copied.
+pub fn copied(text: &str) -> LucidMessage {
+    LucidMessage {
+        kind: "copied".to_owned(),
+        fields: Map::from_iter([("text".to_owned(), text.into())]),
+    }
+}
+
 /// The page's answer to a call of its own, for [`crate::views::View::tell`].
 pub fn answer(call: u64, value: &Value) -> Map<String, Value> {
     Map::from_iter([("answer".to_owned(), json!([call, value]))])
+}
+
+/// Whether the window's document made this file itself, or the engine serves it.
+fn own_file(engine: &str, url: &str) -> bool {
+    let own = |rest: &str| {
+        rest.strip_prefix(engine)
+            .is_some_and(|r| r.starts_with('/'))
+    };
+    url.starts_with("data:") || own(url) || url.strip_prefix("blob:").is_some_and(own)
+}
+
+/// Where the window's download of `url` goes, `None` when it is not the window's own: only what its document made
+/// itself or the engine serves is saved. `wanted` is the web view's proposal, whose name comes from the page.
+/// `taken`: whether a file is there already; it is never replaced.
+pub fn download_to(
+    engine: &str,
+    url: &str,
+    wanted: &Path,
+    downloads: Option<PathBuf>,
+    taken: impl Fn(&Path) -> bool,
+) -> Option<PathBuf> {
+    if !own_file(engine, url) {
+        return None;
+    }
+    let folder = wanted
+        .parent()
+        .filter(|p| p.is_absolute())
+        .map(Path::to_owned)
+        .or(downloads)?;
+    let name: String = wanted
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default()
+        .chars()
+        .map(|c| {
+            if c.is_control() || "/\\:*?\"<>|".contains(c) {
+                '_'
+            } else {
+                c
+            }
+        })
+        .take(120)
+        .collect();
+    // No hidden file, and none whose end Windows drops.
+    let name = name.trim_start_matches('.').trim_end_matches(['.', ' ']);
+    let name = if name.is_empty() { "download" } else { name };
+    let (stem, end) = name
+        .rsplit_once('.')
+        .map_or((name, String::new()), |(s, e)| (s, format!(".{e}")));
+    (0..1000)
+        .map(|n| {
+            if n == 0 {
+                folder.join(name)
+            } else {
+                folder.join(format!("{stem} ({n}){end}"))
+            }
+        })
+        .find(|p| !taken(p))
 }
 
 /// Addresses given to frames and not loaded yet, at most.
@@ -148,6 +245,7 @@ const MAX_WAITING: usize = 32;
 /// The gate of one old window.
 #[derive(Debug)]
 pub struct WindowGate {
+    engine: String,
     page: NavGate,
     /// Given to a frame, not loaded yet.
     waiting: RefCell<Vec<String>>,
@@ -170,6 +268,7 @@ impl WindowGate {
         let gate = NavGate::new();
         gate.host_load(page);
         Ok(Self {
+            engine: engine.to_owned(),
             page: gate,
             waiting: RefCell::default(),
             plugins: RefCell::default(),
@@ -178,9 +277,19 @@ impl WindowGate {
 
     /// The window's own document gives `url` to a frame.
     pub fn frame(&self, url: &str) {
-        let Some(url) = external_http_url(url) else {
-            return;
-        };
+        if let Some(url) = external_http_url(url) {
+            self.wait_for(url);
+        }
+    }
+
+    /// The window's own document saves `url` as a file.
+    pub fn download(&self, url: &str) {
+        if own_file(&self.engine, url) {
+            self.wait_for(url.to_owned());
+        }
+    }
+
+    fn wait_for(&self, url: String) {
         let mut waiting = self.waiting.borrow_mut();
         if waiting.len() == MAX_WAITING {
             waiting.remove(0);
@@ -251,6 +360,66 @@ mod tests {
     }
 
     #[test]
+    fn a_web_link_goes_to_the_browser_and_the_engine_never_does() {
+        let sent = |url| outside(ENGINE, url).map(|m| m.fields["url"].clone());
+        assert_eq!(
+            sent("https://example.com/a?b"),
+            Some("https://example.com/a?b".into())
+        );
+        assert_eq!(
+            sent("http://127.0.0.1:7812/"),
+            Some("http://127.0.0.1:7812/".into())
+        );
+        for url in [
+            "http://127.0.0.1:7811/",
+            "http://127.0.0.1:7811/api/x?t=1",
+            "HTTP://127.0.0.1:7811",
+            "file:///a",
+            "about:blank",
+            "",
+        ] {
+            assert_eq!(sent(url), None, "{url}");
+        }
+    }
+
+    #[test]
+    fn a_download_is_the_windows_own_and_replaces_no_file() {
+        let to = |url: &str, wanted: &str| {
+            let there = |p: &Path| p == Path::new("/home/a/Downloads/x.webm");
+            download_to(ENGINE, url, Path::new(wanted), Some("/dl".into()), there)
+        };
+        let own = "blob:http://127.0.0.1:7811/1-2";
+        let at = |p: &str| Some(PathBuf::from(p));
+        assert_eq!(
+            to(own, "/home/a/Downloads/a.md"),
+            at("/home/a/Downloads/a.md")
+        );
+        assert_eq!(
+            to(own, "/home/a/Downloads/x.webm"),
+            at("/home/a/Downloads/x (1).webm")
+        );
+        assert_eq!(to("data:text/plain,x", ""), at("/dl/download"));
+        assert_eq!(
+            to(own, "/home/a/Downloads/.bashrc"),
+            at("/home/a/Downloads/bashrc")
+        );
+        assert_eq!(
+            to(own, "/home/a/Downloads/a\nb?.md. "),
+            at("/home/a/Downloads/a_b_.md")
+        );
+        for url in [
+            "https://example.com/a",
+            "blob:https://example.com/1",
+            "http://127.0.0.1:78119/a",
+            "http://127.0.0.1:7811.example.com/a",
+            "file:///etc/passwd",
+            "blob:null/1",
+        ] {
+            assert_eq!(to(url, "/home/a/Downloads/a.md"), None, "{url}");
+        }
+    }
+
+    #[test]
     fn the_address_and_the_log_have_neither_token_nor_ticket() {
         let w = window();
         for text in [w.address(), format!("{w:?}")] {
@@ -279,6 +448,25 @@ mod tests {
         g.frame(game);
         assert!(g.navigate(game));
         assert!(!g.navigate(game));
+    }
+
+    #[test]
+    fn a_download_is_let_through_once_and_only_the_windows_own() {
+        let g = gate();
+        let made = "blob:http://127.0.0.1:7811/1-2";
+        assert!(!g.navigate(made));
+        g.download(made);
+        assert!(g.navigate(made));
+        assert!(!g.navigate(made));
+        for url in [
+            "https://example.com/a",
+            "blob:null/1",
+            "blob:https://example.com/1",
+            "file:///a",
+        ] {
+            g.download(url);
+            assert!(!g.navigate(url), "{url}");
+        }
     }
 
     #[test]

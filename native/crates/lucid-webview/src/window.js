@@ -33,6 +33,12 @@
     return setAttribute.call(this, name, value);
   };
 
+  // A web view asks for a download as if the window went there, so it is announced the same way.
+  const saves = (a) => { if (a?.href && a.hasAttribute("download")) post({ download: a.href }); };
+  document.addEventListener("click", (e) => saves(e.target?.closest?.("a[download]")), true);
+  const click = HTMLElement.prototype.click;
+  HTMLAnchorElement.prototype.click = function () { if (!this.isConnected) saves(this); return click.call(this); };
+
   const hex = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
   const register = window.fetch.bind(window);
   const win = Object.freeze({ minimize: () => post({ window: "minimize" }), toggleMaximize: () => post({ window: "maximize" }), close: () => post({ window: "close" }) });

@@ -52,7 +52,7 @@ fn window() -> Window {
             })))
         }),
         answer: Arc::new(move |name, arg, reply| {
-            heard.lock().unwrap().push((name.to_owned(), arg));
+            heard.lock().expect("asked").push((name.to_owned(), arg));
             reply(json!("/picked"));
         }),
         without: &[AreaId::Creator, AreaId::Design],
@@ -85,7 +85,7 @@ impl Window {
         let [Command::Load(id, Source::Window(w))] = &commands[..] else {
             panic!("{commands:?}");
         };
-        assert_eq!(w.place, "trainer");
+        assert_eq!(w.place, "trainer", "the place of the entry");
         self.views.push(*id, Event::Loaded);
         self.h.run_steps(3);
         *id
@@ -119,7 +119,10 @@ fn without_the_old_window_an_entry_says_that_it_is_missing() {
             .next()
             .is_some()
     );
-    assert!(h.query_by_label("Back to LUCID").is_none());
+    assert!(
+        h.query_by_label("Back to LUCID").is_none(),
+        "nothing opened"
+    );
 }
 
 #[test]
@@ -178,10 +181,28 @@ fn a_call_of_the_page_is_answered_under_its_number() {
         r#"{"__lucid":"call","call":7,"name":"pickFile","arg":{"title":"x"}}"#,
     );
     assert_eq!(
-        *w.asked.lock().unwrap(),
+        *w.asked.lock().expect("asked"),
         [("pickFile".to_owned(), json!({ "title": "x" }))]
     );
     assert_eq!(w.calls("answer"), [json!([7, "/picked"])]);
+}
+
+#[test]
+fn a_saved_file_is_named_in_the_bar_and_nothing_lies_over_the_page() {
+    let mut w = window();
+    let id = w.trainer();
+    w.says(
+        id,
+        r#"{"__lucid":"downloaded","path":"/home/a/Downloads/x.webm","ok":true}"#,
+    );
+    assert!(w.has("Saved: /home/a/Downloads/x.webm"));
+    w.h.state_mut()
+        .show_notice("Some helper programs are still running", "omp");
+    w.h.run_steps(3);
+    assert!(!w.has("helper programs"));
+    w.click("Back to LUCID");
+    w.says(id, &leave("", ""));
+    assert!(w.has("helper programs"));
 }
 
 #[test]

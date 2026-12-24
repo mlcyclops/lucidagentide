@@ -729,7 +729,10 @@ impl Shell {
         for url in self.requests.take_external() {
             ui.ctx().open_url(egui::OpenUrl::new_tab(url));
         }
-        self.toasts.show(ui.ctx(), palette);
+        // Over the old window a toast would hide the page. It waits for the way back; the page has its own.
+        if self.old.is_none() {
+            self.toasts.show(ui.ctx(), palette);
+        }
     }
 
     /// Before any area draws: dialog results, last frame's events, and floats areas ask for.
