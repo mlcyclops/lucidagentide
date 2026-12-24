@@ -73,7 +73,8 @@ const GIT_READONLY = new Set([
 ]);
 
 // Shell control operators that make a command compound / write-capable → risky and un-pinnable (key=null).
-const COMPOUND = /[|;&]|&&|\|\||\$\(|`|>>|>|<\(/;
+// A line break separates commands too, so a multi-line command is rated like any other compound command.
+const COMPOUND = /[|;&\n\r]|&&|\|\||\$\(|`|>>|>|<\(/;
 
 // Catastrophic patterns (T4). Each prompts (interactive) / blocks (unattended) despite a standing program allow
 // or this-turn scope; only full auto runs them unasked (ADR-0639), and managed policy can still deny them.

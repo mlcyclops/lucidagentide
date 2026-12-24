@@ -30171,3 +30171,17 @@ A shim cannot pass Bun flags. `BUN_OPTIONS` can, but every program the agent sta
 **Proof.** `desktop/omp_bin.test.ts`: the launch rule for Windows (bundled and global shims), POSIX links and copies, and every fallback. `harness/launcher/lucid_acp.test.ts` (run on Linux and Windows CI): a Bun-shim omp starts on LUCID's Bun with the flags, and a real Bun run with a planted preload and three dotenv files loads neither, with a control run showing Bun loads both without the flags. `browser_relay_host.test.ts` and `sandbox_exec.test.ts` for the host command and the grant. Manually: the installed omp 19.6.0 answered ACP `initialize` and `session/new` through the new launch in a folder with a planted preload, and the preload did not run (the shim launch ran it).
 
 **Consequences.** omp runs on the Bun LUCID ships rather than whichever `bun` the shim finds on PATH. A project's `.env.local` and `.env.<mode>` files no longer reach omp; its `.env` still does.
+## ADR-0840: P-POLICY.1, a multi-line command is rated like any other compound command, and host lists apply in every posture (2026-12-23)
+
+**Status.** Accepted.
+
+**Context.** `classifyCommand` (`desktop/exec_policy.ts`) rates a command with shell control operators as compound: risky, tier T3, no standing-allow key. A line break separates commands as well. `desktop/egress_policy.ts` decides egress from the curated whitelist, the allow-all posture, the user's always-ask hosts and the managed `deniedHosts`.
+
+**Decision.**
+1. A line break (LF or CR) is a compound operator. A multi-line command is rated like any other compound command; leading and trailing line breaks are trimmed first, so one command on its own line is unchanged.
+2. `egressDecide` (pure, store-injected) holds the egress decision and `egressDecisionDetailed` loads the stores and calls it. Order: a curated whitelist entry allows first, as before; in the allow-all posture a host on the clamped always-ask list (user pins plus managed `deniedHosts`, via `clampEgress`) prompts; then the allow-all verdict; then the host store. The `via` values are unchanged.
+3. Every caller goes through `egressDecisionDetailed` or `egressDecision` (`acp_backend.ts`, `dev.ts`, `harness/runs/egress_proxy.ts`); `demo_p_netwl_5.ts` now calls `egressDecide` instead of repeating the order.
+
+**Proof.** `bun test desktop/exec_policy.test.ts desktop/egress_policy.test.ts desktop/network_whitelist.test.ts`, `make demo-P-EXEC.1`, `make demo-P-NETWL.5`.
+
+**Consequences.** A multi-line command is rated like any other compound command. Host lists apply in every posture.
