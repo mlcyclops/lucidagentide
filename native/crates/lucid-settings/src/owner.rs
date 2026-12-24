@@ -17,7 +17,7 @@ use crate::registry::{Effect, UNLISTED, effects};
 use crate::settings::{SaveError, Settings};
 use crate::vault_names::{
     Secret, Vault, fill_in, has_plain, keep_plain, may_have_secret, names, take_plain,
-    without_plain,
+    unname_moved, without_plain,
 };
 use crate::{FileError, Log, file, json};
 
@@ -302,10 +302,13 @@ impl Owner {
                 );
                 stored.clone()
             });
-            if known.is_err() {
+            if let Err(e) = known {
+                // The vault was read and then could not store: nothing is saved, and it holds what it held.
+                if before.is_some() {
+                    return Err(e.into());
+                }
                 // A vault that cannot be read may start afresh with the first new secret; there is nothing to put
                 // back.
-                before = None;
                 self.vault.write(&stored)?;
             }
         }
@@ -525,6 +528,7 @@ impl Owner {
             }
         }
         if !written.is_empty() {
+            unname_moved(&file, &mut new);
             keep_plain(&file, &mut new);
             file::write(
                 &self.path,

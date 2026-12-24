@@ -769,6 +769,30 @@ fn a_new_address_gets_a_secret_only_when_one_is_entered_for_it() {
     assert_eq!(credential(&owner), Some(json!("cred-newer")));
 }
 
+#[test]
+fn an_address_that_is_no_text_is_a_new_address_too() {
+    for urls in [
+        json!([{"urls": "turn:new"}]),
+        json!({"0": "turn:new"}),
+        json!([["turn:new"]]),
+    ] {
+        let scratch = Scratch::new();
+        scratch
+            .put(r#"{"mcpServers":[{"id":"a","url":"https://old"}],"collabIceUrls":["turn:old"]}"#);
+        let vault = MemoryVault::with(&[("mcp:a", "tok"), ("turn:credential", "cred")]);
+        let owner = owner(&scratch, &FakeClock::new(), &vault);
+        owner
+            .update(|settings| {
+                settings.values["collabIceUrls"] = urls.clone();
+                server(settings)["url"] = json!({"href": "https://new"});
+            })
+            .expect("saved");
+        let now = owner.load().expect("loaded").values;
+        assert_eq!(now.get("collabTurnCredential"), None, "{urls}");
+        assert_eq!(now["mcpServers"][0].get("token"), None);
+    }
+}
+
 /// Puts a folder where the file is, so that it cannot be written any more.
 fn block(file: std::path::PathBuf) -> Box<dyn FnOnce() + Send> {
     Box::new(move || {
@@ -792,6 +816,26 @@ fn a_save_that_cannot_write_takes_its_secrets_back() {
     assert!(matches!(saved, Err(SaveError::File(_))));
     assert_eq!(vault.names(), ["key:K", "mcp:a"]);
     assert_eq!(vault.get("key:K").as_deref(), Some("old"));
+}
+
+#[test]
+fn a_vault_that_can_be_read_and_cannot_store_fails_the_save() {
+    let scratch = Scratch::new();
+    scratch.put(r#"{"mcpServers":[{"id":"a"}]}"#);
+    let vault = MemoryVault::with(&[("mcp:a", "old"), ("key:K", "old")]);
+    let hooked = Hooked::new(&vault);
+    let owner = owner(&scratch, &FakeClock::new(), &hooked);
+    hooked.cannot_store.store(true, Ordering::SeqCst);
+    let saved = owner.update(|settings| {
+        server(settings)["token"] = json!("new");
+        settings.values["keys"] = json!({"K": "new"});
+    });
+    // It is not a vault that cannot be read: nothing is written past the failed step, and nothing starts afresh.
+    assert!(matches!(saved, Err(SaveError::Vault(_))), "{saved:?}");
+    assert_eq!(vault.set_aside.load(Ordering::SeqCst), 0);
+    assert_eq!(vault.names(), ["key:K", "mcp:a"]);
+    assert_eq!(vault.get("mcp:a").as_deref(), Some("old"));
+    assert_eq!(scratch.json(), json!({"mcpServers": [{"id": "a"}]}));
 }
 
 #[test]
