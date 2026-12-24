@@ -11,7 +11,7 @@ use egui::{
 };
 use lucid_ui_kit::paint::paint_icon;
 use lucid_ui_kit::parts::{
-    Button, ButtonKind, Dialog, TextInput, dialog_actions, dialog_header, settling,
+    Button, ButtonKind, Dialog, Settling, TextInput, dialog_actions, dialog_header, settling,
 };
 use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::type_scale::{NOTE, TypeStyle};
@@ -205,8 +205,8 @@ pub(super) struct FirstRun {
     saves: u64,
     /// The number of the save in flight, and the egui time it gives up at.
     waiting: Option<(u64, f64)>,
-    /// The open dialog came up a moment ago and takes no input yet.
-    held: bool,
+    /// The rule of the open dialog: just come up, it takes no input yet.
+    settling: Settling,
     lockdown_on: bool,
 }
 
@@ -387,7 +387,11 @@ impl FirstRun {
             Step::GovSetup { .. } => "setup",
             Step::Provider => "provider",
         };
-        self.held = under || settling(egui, place(), step);
+        self.settling = if under {
+            Settling::covered()
+        } else {
+            settling(egui, place(), step)
+        };
         match self.step {
             Step::Loading | Step::Done => {}
             Step::Role => self.role_dialog(egui, ctx),
@@ -604,14 +608,14 @@ impl FirstRun {
 
     fn role_dialog(&mut self, egui: &Context, ctx: &AreaCtx<'_>) {
         // Read before the dialog takes the key; a press on the scrim skips nothing.
-        let esc = !self.held && egui.input(|i| i.key_pressed(Key::Escape));
+        let esc = !self.settling.held() && egui.input(|i| i.key_pressed(Key::Escape));
         let title = "Welcome - what's your role?";
         let width = 720.0_f32.min(egui.content_rect().width() * 0.94);
         let two = egui.content_rect().width() > TWO_COLUMNS;
         let p = ctx.palette();
         let picked = Dialog::new(Id::unique("lucid-role-gate"), title)
             .width(width)
-            .settling(self.held)
+            .settling(self.settling)
             .show(egui, &mut true, |ui| {
                 dialog_header(
                     ui,
@@ -672,7 +676,8 @@ impl FirstRun {
         else {
             return;
         };
-        let esc = a.allow_skip && !busy && !self.held && egui.input(|i| i.key_pressed(Key::Escape));
+        let held = self.settling.held();
+        let esc = a.allow_skip && !busy && !held && egui.input(|i| i.key_pressed(Key::Escape));
         let title = if a.allow_skip {
             "Set your work email (optional)"
         } else {
@@ -694,9 +699,8 @@ impl FirstRun {
             "LucidAgentIDE attributes code activity - how many lines each model wrote, per repository - so it can roll up to your dashboard.{tail} Stored on this machine only."
         );
         let p = ctx.palette();
-        let held = self.held;
         let answer = Dialog::new(Id::unique("lucid-email-gate"), title)
-            .settling(held)
+            .settling(self.settling)
             .show(egui, &mut true, |ui| {
                 dialog_header(ui, "user", title, &desc);
                 if a.managed {
@@ -818,7 +822,7 @@ impl FirstRun {
         let p = ctx.palette();
         let answer = Dialog::new(Id::unique("lucid-gov-gate"), title)
             .width(720.0)
-            .settling(self.held)
+            .settling(self.settling)
             .show(egui, &mut true, |ui| {
                 dialog_header(
                     ui,
@@ -889,7 +893,7 @@ impl FirstRun {
         };
         let outcome = Dialog::new(Id::unique("lucid-gov-setup"), "Set up CUI (gov) mode")
             .width(560.0)
-            .settling(self.held)
+            .settling(self.settling)
             .show(egui, &mut true, |ui| {
                 let out = ui.add_enabled_ui(!busy, |ui| dialog.ui(ui, ctx)).inner;
                 if busy {
@@ -918,12 +922,12 @@ impl FirstRun {
     }
 
     fn provider_dialog(&mut self, egui: &Context, ctx: &AreaCtx<'_>) {
-        let esc = !self.held && egui.input(|i| i.key_pressed(Key::Escape));
+        let esc = !self.settling.held() && egui.input(|i| i.key_pressed(Key::Escape));
         let title = "Connect an AI provider";
         let p = ctx.palette();
         let answer = Dialog::new(Id::unique("lucid-provider-choice"), title)
             .width(720.0)
-            .settling(self.held)
+            .settling(self.settling)
             .show(egui, &mut true, |ui| {
                 dialog_header(
                     ui,

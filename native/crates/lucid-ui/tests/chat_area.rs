@@ -6,6 +6,7 @@
 //! notice. Snapshot evidence in both themes, wide and narrow, with a clean box audit.
 
 mod chat_fake;
+mod lockdown_off;
 
 use std::fmt;
 use std::sync::{Arc, Mutex};
@@ -63,6 +64,9 @@ impl FakeEngine {
 
 impl Engine for FakeEngine {
     fn call(&self, call: EngineCall, reply: EngineReply) {
+        if let Some(body) = lockdown_off::answer(&call.path) {
+            return reply(Ok(body.to_owned()));
+        }
         // The composer asks for the attachment policy on its first frame; these tests count only
         // the chat routes (tests/chat_attach.rs covers the policy). It answers enabled, as shipped.
         if call.path == "/api/attachments/policy" {

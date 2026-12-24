@@ -5,6 +5,7 @@
 
 mod chat_fake;
 mod chat_flow_fake;
+mod lockdown_off;
 
 use chat_flow_fake::*;
 

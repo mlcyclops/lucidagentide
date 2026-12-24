@@ -4,6 +4,8 @@
 //! Opening a session and starting a new one, driven through the whole window against a fake
 //! engine: the list, the dialog slot and the conversation together (WORKSPACE-568..586).
 
+mod lockdown_off;
+
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -151,6 +153,9 @@ fn page(id: &str, total: Option<u32>) -> String {
 
 impl Engine for Fake {
     fn call(&self, call: EngineCall, reply: EngineReply) {
+        if let Some(body) = lockdown_off::answer(&call.path) {
+            return reply(Ok(body.to_owned()));
+        }
         let mut w = lock(&self.0);
         let sent = call.body.clone().unwrap_or_default();
         w.calls.push((call.path.clone(), sent));

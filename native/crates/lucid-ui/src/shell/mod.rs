@@ -228,6 +228,17 @@ fn take_escape(i: &mut egui::InputState) -> Vec<egui::Event> {
     i.events.extract_if(.., is).collect()
 }
 
+/// The layer of the widget that has the focus. Not `read_response`: that takes the focus from a widget
+/// another layer was pressed over.
+fn focus_layer(ui: &Ui) -> Option<LayerId> {
+    let id = ui.memory(egui::Memory::focused)?;
+    ui.ctx().viewport(|v| {
+        let w = v.this_pass.widgets.get(id);
+        w.or_else(|| v.prev_pass.widgets.get(id))
+            .map(|w| w.layer_id)
+    })
+}
+
 impl Shell {
     /// A shell on the default theme, showing the conversation, calling `engine`.
     pub fn new(engine: Box<dyn Engine>) -> Self {
@@ -580,14 +591,11 @@ impl Shell {
             titlebar::window_grip(ui, titlebar);
         }
         self.frame_end(ui, palette, focused);
-        // Not `read_response`: that takes the focus from a widget another layer was pressed over.
-        self.focus_layer = ui.memory(egui::Memory::focused).and_then(|id| {
-            ui.ctx().viewport(|v| {
-                let w = v.this_pass.widgets.get(id);
-                w.or_else(|| v.prev_pass.widgets.get(id))
-                    .map(|w| w.layer_id)
-            })
-        });
+        if bar_on_top.is_some() && self.nav.overlay().is_none() {
+            // egui keeps the next press from what a dialog covered in the pass before: draw it away now.
+            ui.ctx().request_discard("a dialog closed");
+        }
+        self.focus_layer = focus_layer(ui);
         self.omp_needed.frame(ui, self.engine.as_ref());
         screen::publish(
             ui.ctx(),
