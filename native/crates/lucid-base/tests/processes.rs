@@ -208,7 +208,18 @@ fn agrees(theirs: Option<&ProcRow>, ours: &ProcRow) -> bool {
         shown.starts_with('(') && shown.ends_with(')')
     };
     (theirs.ppid, theirs.started_at) == (ours.ppid, ours.started_at)
-        && (free || (&theirs.command, &theirs.name) == (&ours.command, &ours.name))
+        && (free
+            || (theirs.command.as_deref().map(plain), plain(&theirs.name))
+                == (ours.command.as_deref().map(plain), plain(&ours.name)))
+}
+
+/// procps 4.0.4 shows a control character as `.`, later versions as `?`.
+fn plain(text: &str) -> String {
+    if LINUX {
+        text.replace('?', ".")
+    } else {
+        text.to_owned()
+    }
 }
 
 /// A program may rewrite its title at any moment: asked about alone, again and again, `ps` and the list
