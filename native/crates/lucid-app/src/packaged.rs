@@ -147,6 +147,100 @@ pub(crate) fn beside_env(data: &Path) -> Vec<(String, String)> {
     .into()
 }
 
+/// What the installed LUCID and this app both use in `~/.omp`: settings, the vault's file, the job list.
+const SHARED: [&str; 3] = [
+    "lucid-gui.json",
+    "lucid-engine-vault/secrets.v1.json",
+    "lucid-scheduled-jobs.json",
+];
+
+/// The day of `now` in UTC, as `YYYY-MM-DD`.
+pub(crate) fn day(now: std::time::SystemTime) -> String {
+    let secs = now
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    // Howard Hinnant's days-to-civil, for days since 1970-01-01.
+    let z = i64::try_from(secs / 86_400).unwrap_or(0) + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let (d, m) = (
+        doy - (153 * mp + 2) / 5 + 1,
+        if mp < 10 { mp + 3 } else { mp - 9 },
+    );
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+/// Before this app's first start: copies of [`SHARED`] from `omp` (`~/.omp`) into `omp/lucid-preview-backup-<day>`,
+/// once. `data` is this app's own folder and remembers that it is done; a backup folder that is there is never
+/// written over. A file that is not there is skipped. Returns the folder when it made one.
+///
+/// # Errors
+/// One sentence, when a copy cannot be made: the app then does not start, and nothing half is left.
+pub(crate) fn backup_once(omp: &Path, data: &Path, day: &str) -> Result<Option<PathBuf>, String> {
+    let done = data.join("preview-backup-done");
+    if done.exists() {
+        return Ok(None);
+    }
+    let to = omp.join(format!("lucid-preview-backup-{day}"));
+    let there: Vec<&str> = SHARED
+        .into_iter()
+        .filter(|f| omp.join(f).is_file())
+        .collect();
+    let made = if to.exists() || there.is_empty() {
+        None
+    } else {
+        let copy = || -> std::io::Result<()> {
+            private_dir(&to)?;
+            for f in &there {
+                let (from, copy) = (omp.join(f), to.join(f));
+                if let Some(dir) = copy.parent() {
+                    private_dir(dir)?;
+                }
+                let bytes = std::fs::copy(&from, &copy)?;
+                let meta = std::fs::metadata(&from)?;
+                if bytes != meta.len() {
+                    return Err(std::io::Error::other(format!(
+                        "{f} changed while it was copied"
+                    )));
+                }
+                // `fs::copy` keeps the mode; said again, for a system where it does not.
+                std::fs::set_permissions(&copy, meta.permissions())?;
+            }
+            Ok(())
+        };
+        if let Err(e) = copy() {
+            let _ = std::fs::remove_dir_all(&to);
+            return Err(format!(
+                "Lucid Agent (Rust) did not start: it could not copy your settings, keys and jobs to {} before its first start ({e}).",
+                to.display()
+            ));
+        }
+        Some(to)
+    };
+    std::fs::create_dir_all(data)
+        .and_then(|()| std::fs::write(&done, day))
+        .map_err(|e| {
+            format!(
+                "Lucid Agent (Rust) did not start: it could not write into its data folder {} ({e}).",
+                data.display()
+            )
+        })?;
+    Ok(made)
+}
+
+/// A folder only this user can open.
+fn private_dir(dir: &Path) -> std::io::Result<()> {
+    let mut b = std::fs::DirBuilder::new();
+    b.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+    b.create(dir)
+}
+
 fn hex(hash: Sha256) -> String {
     format!("{:x}", hash.finalize())
 }
@@ -368,6 +462,133 @@ mod tests {
             "rust:/home/u/.config/LucidAgentIDE-5329"
         );
         assert!(Path::new(get("BUN_RUNTIME_TRANSPILER_CACHE_PATH")).starts_with(data));
+    }
+
+    /// A home with the three shared files (the vault's 0600) and an empty data folder. Returns `(omp, data)`.
+    fn shared_home(name: &str) -> (PathBuf, PathBuf) {
+        let root = std::env::temp_dir().join(format!("lucid-backup-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (omp, data) = (root.join(".omp"), root.join("data"));
+        std::fs::create_dir_all(omp.join("lucid-engine-vault")).unwrap();
+        for f in SHARED {
+            std::fs::write(omp.join(f), format!("text of {f}")).unwrap();
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let vault = omp.join(SHARED[1]);
+            std::fs::set_permissions(vault, std::fs::Permissions::from_mode(0o600)).unwrap();
+            std::fs::set_permissions(omp.join(SHARED[0]), std::fs::Permissions::from_mode(0o644))
+                .unwrap();
+        }
+        (omp, data)
+    }
+
+    #[cfg(unix)]
+    fn mode(p: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::metadata(p).unwrap().permissions().mode() & 0o7777
+    }
+
+    #[test]
+    fn the_first_start_copies_the_three_and_the_second_nothing() {
+        let (omp, data) = shared_home("first");
+        let to = backup_once(&omp, &data, "2026-12-24")
+            .unwrap()
+            .expect("a backup");
+        assert_eq!(to, omp.join("lucid-preview-backup-2026-12-24"));
+        for f in SHARED {
+            assert_eq!(
+                std::fs::read_to_string(to.join(f)).unwrap(),
+                format!("text of {f}")
+            );
+        }
+        #[cfg(unix)]
+        {
+            assert_eq!(mode(&to), 0o700);
+            assert_eq!(
+                mode(&to.join(SHARED[1])),
+                0o600,
+                "the vault's file stays private"
+            );
+            assert_eq!(mode(&to.join(SHARED[0])), 0o644, "as its original");
+        }
+        // The second start, also on another day, and after the user changed the settings: nothing is copied.
+        std::fs::write(omp.join(SHARED[0]), "changed").unwrap();
+        assert_eq!(backup_once(&omp, &data, "2026-12-25"), Ok(None));
+        assert!(!omp.join("lucid-preview-backup-2026-12-25").exists());
+        assert_eq!(
+            std::fs::read_to_string(to.join(SHARED[0])).unwrap(),
+            "text of lucid-gui.json"
+        );
+    }
+
+    #[test]
+    fn a_file_that_is_not_there_is_skipped() {
+        let (omp, data) = shared_home("missing");
+        std::fs::remove_file(omp.join(SHARED[2])).unwrap();
+        let to = backup_once(&omp, &data, "2026-12-24")
+            .unwrap()
+            .expect("a backup");
+        assert!(to.join(SHARED[0]).is_file() && to.join(SHARED[1]).is_file());
+        assert!(!to.join(SHARED[2]).exists());
+        // A new account: nothing to copy, no folder, and the start goes on.
+        let (omp, data) = shared_home("none");
+        std::fs::remove_dir_all(&omp).unwrap();
+        assert_eq!(backup_once(&omp, &data, "2026-12-24"), Ok(None));
+        assert!(!omp.exists());
+    }
+
+    #[test]
+    fn a_backup_folder_that_is_there_is_not_written_over() {
+        let (omp, data) = shared_home("there");
+        let to = omp.join("lucid-preview-backup-2026-12-24");
+        std::fs::create_dir_all(&to).unwrap();
+        std::fs::write(to.join(SHARED[0]), "the older copy").unwrap();
+        assert_eq!(backup_once(&omp, &data, "2026-12-24"), Ok(None));
+        assert_eq!(
+            std::fs::read_to_string(to.join(SHARED[0])).unwrap(),
+            "the older copy"
+        );
+        assert!(!to.join(SHARED[2]).exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_that_fails_stops_the_start_and_is_tried_again() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let (omp, data) = shared_home("fails");
+        // Root reads everything: the test means a user.
+        let vault = omp.join(SHARED[1]);
+        std::fs::set_permissions(&vault, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::read(&vault).is_ok() {
+            return;
+        }
+        let e = backup_once(&omp, &data, "2026-12-24").unwrap_err();
+        assert!(
+            e.starts_with("Lucid Agent (Rust) did not start: it could not copy"),
+            "{e}"
+        );
+        assert!(!e.contains('\n'), "one sentence: {e}");
+        assert!(
+            !omp.join("lucid-preview-backup-2026-12-24").exists(),
+            "nothing half is left"
+        );
+        assert!(
+            !data.join("preview-backup-done").exists(),
+            "not remembered as done"
+        );
+        std::fs::set_permissions(&vault, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(backup_once(&omp, &data, "2026-12-24").unwrap().is_some());
+    }
+
+    #[test]
+    fn a_day_is_written_as_year_month_day() {
+        let at = |s: u64| day(std::time::UNIX_EPOCH + std::time::Duration::from_secs(s));
+        assert_eq!(at(0), "1970-01-01");
+        assert_eq!(at(951_782_400), "2000-02-29");
+        assert_eq!(at(1_798_070_400), "2026-12-24");
+        assert_eq!(at(1_798_070_400 + 86_399), "2026-12-24");
     }
 
     #[test]
