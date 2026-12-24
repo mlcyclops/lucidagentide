@@ -14,6 +14,8 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use lucid_base::omp_helper::IDLE_GRACE;
+
 use super::js;
 use super::launch_keys::{Nonce, Token};
 
@@ -536,13 +538,19 @@ pub fn repo_root(resources_path: Option<&Path>, app_path: &Path) -> PathBuf {
     )
 }
 
-/// The whole `startDevServer` spawn: [`resolve_engine_spawn`] plus [`engine_env`].
-pub fn plan(spawn: EngineSpawn, repo_root: &Path, env: &EngineEnvInputs<'_>) -> SpawnPlan {
+/// The whole `startDevServer` spawn: [`resolve_engine_spawn`] plus [`engine_env`], and how long omp's helper stays
+/// when the app has closed ([`IDLE_GRACE`]), unless the user has set that.
+pub fn plan(spawn: EngineSpawn, repo_root: &Path, inputs: &EngineEnvInputs<'_>) -> SpawnPlan {
+    let mut env = engine_env(inputs);
+    let (name, ms) = IDLE_GRACE;
+    if env.get(name).is_none() {
+        env.set(name, ms);
+    }
     SpawnPlan {
         program: spawn.cmd,
         args: spawn.args,
         cwd: repo_root.to_owned(),
-        env: engine_env(env),
+        env,
         compiled: spawn.compiled,
     }
 }
@@ -825,6 +833,7 @@ mod tests {
             ("LUCID_HOST_EXE", "lucid-app"),
             ("LUCID_ELECTRON_EXE", "/opt/lucid/lucid-app"),
             ("LUCID_FIGMA_TOKEN", "FIGMA-SECRET"),
+            ("OMP_DAEMON_IDLE_GRACE_MS", "1000"),
         ] {
             assert_eq!(e.get(k), Some(v), "{k}");
         }
@@ -848,5 +857,18 @@ mod tests {
             assert!(!dbg.contains(secret), "{secret} leaked in Debug");
         }
         assert!(dbg.contains("LUCID_MAIN_TOKEN"));
+        // What the user has set stays.
+        let own = [("OMP_DAEMON_IDLE_GRACE_MS".to_owned(), "9".to_owned())];
+        let inputs = EngineEnvInputs {
+            inherited: &own,
+            ..inputs
+        };
+        let spawn = EngineSpawn {
+            cmd: "/b/bun".into(),
+            args: Vec::new(),
+            compiled: false,
+        };
+        let env = plan(spawn, Path::new("/repo"), &inputs).env;
+        assert_eq!(env.get("OMP_DAEMON_IDLE_GRACE_MS"), Some("9"));
     }
 }

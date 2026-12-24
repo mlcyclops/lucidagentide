@@ -21,6 +21,7 @@ pub mod model_families;
 pub mod native_dialog;
 pub mod net_status;
 pub mod number;
+pub mod omp_helper;
 pub mod origin_guard;
 pub mod owned_child;
 pub mod parent_watch;

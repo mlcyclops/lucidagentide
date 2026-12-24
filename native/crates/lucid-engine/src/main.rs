@@ -9,13 +9,16 @@
 //!
 //! `lucid-engine-rs --port N --attach M` passes requests on to an engine on port M that somebody else started.
 
+use std::cell::Cell;
 use std::error::Error;
 use std::ffi::OsString;
 use std::io;
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::Duration;
 
+use lucid_base::omp_helper::{self, OmpHelpers};
 use lucid_engine::engine::{
     Engine, EngineCommand, EngineState, HandOver, MAIN_TOKEN, SETTINGS_TOKEN, VAULT_TOKEN,
     supervise,
@@ -136,10 +139,12 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
     // Before the engine starts: without the public port there is nothing to start it for.
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
     let told = stop_signal()?;
+    // The app looks after omp's helper when it closes. When it was killed, nobody else is left to do that.
+    let helpers = Cell::new(None);
     let stop = async {
         tokio::select! {
             () = told => {}
-            () = parent::ended(parent::from_env()) => {}
+            () = parent::ended(parent::from_env()) => helpers.set(Some(look_at_helpers())),
         }
     };
     // Known before the first request comes.
@@ -152,7 +157,7 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
     let (state, engine) = watch::channel(begin);
     let door = FrontDoor::new(port, engine, OwnerTable::embedded(), limits);
     // A task of its own: nothing the supervisor does may hold up a request.
-    tokio::spawn(door.serve(listener));
+    let door = tokio::spawn(door.serve(listener));
     match target {
         Target::Attach(_) => stop.await,
         Target::Start(command) => {
@@ -175,7 +180,22 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
             supervise(command, what, sockets, old, state, stop).await;
         }
     }
+    if let Some(helpers) = helpers.take() {
+        // Free for the next start of the app.
+        door.abort();
+        helpers.settle(LAST_AGENTS);
+    }
     Ok(())
+}
+
+/// How long the agents of a killed app may take to end. They notice it when the engine has ended.
+const LAST_AGENTS: Duration = Duration::from_secs(2);
+
+/// omp's helpers, as they are while the agents still run.
+fn look_at_helpers() -> OmpHelpers {
+    let home = std::env::home_dir();
+    let folders = home.map(|home| omp_helper::folders(|name| std::env::var_os(name), &home));
+    OmpHelpers::look(folders.unwrap_or_default())
 }
 
 /// The nonce the app gave this program, which it expects from the engine too, or a new one.

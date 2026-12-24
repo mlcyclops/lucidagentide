@@ -23,6 +23,7 @@
 
 use std::fmt::Write as _;
 use std::io;
+use std::mem;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -33,6 +34,7 @@ use lucid_base::leftover_reaper::{
     ChildRecord, LeftoverTarget, ProcRow, ProcessOps, StopFate, SystemProcesses, list_until,
     plan_leftovers, recorded_alive, stop_processes,
 };
+use lucid_base::omp_helper::{self, OmpHelpers};
 use lucid_base::run_ledger::EngineRecord;
 use lucid_shell::engine::launch::{
     self, EngineEnvInputs, EnvKeys, FlavorInfo, Install, bun_fallback, flavor_info, identity_port,
@@ -502,6 +504,8 @@ pub(crate) struct EngineRun {
     port: u16,
     log: PathBuf,
     product: &'static str,
+    /// Where the helpers of this run's agents are.
+    omp_helpers: Vec<PathBuf>,
 }
 
 impl EngineRun {
@@ -604,6 +608,7 @@ impl EngineRun {
             port,
             log,
             product: l.flavor.product_name,
+            omp_helpers: omp_helper::folders(|name| std::env::var_os(name), &l.home),
         };
         Ok((run, client))
     }
@@ -742,7 +747,11 @@ impl EngineRun {
     /// `endRun`: stop the engine in at most `budget`; the run is marked clean only when the stop is
     /// verified. What is left is in engine.log, and in the ledger for the next start to tell about.
     pub(crate) fn end(&mut self, budget: Duration) -> bool {
-        let report = self.sup.end_run(budget);
+        let from = Instant::now();
+        let helpers = OmpHelpers::look(mem::take(&mut self.omp_helpers));
+        let report = self.sup.end_run(budget.saturating_sub(from.elapsed()));
+        // The agents are gone. Units that somebody else holds are not waited for any longer.
+        helpers.settle(Duration::from_millis(500));
         let mut lines = format!("- {}\n{}", report.event, report.log);
         if !report.verified {
             lines.push_str("- Not verified: the next start looks again.\n");
