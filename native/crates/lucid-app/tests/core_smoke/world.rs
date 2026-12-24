@@ -599,6 +599,67 @@ fn on_path(name: &str) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
+/// The program file and the script of an omp that serves the app, from its command line: `<omp> acp`,
+/// `<bun> <omp> acp`, or `<bun> [options] <.../pi-coding-agent/dist/cli.js> acp`. `None` for any other
+/// process.
+pub(crate) fn omp_of(line: &str) -> Option<(&str, &str)> {
+    let (before, _) = line.split_once(" acp")?;
+    let program = before.split(' ').next()?;
+    let script = before.rsplit(' ').next()?;
+    (script.ends_with("/omp") || script.ends_with("/pi-coding-agent/dist/cli.js"))
+        .then_some((program, script))
+}
+
+/// True for an omp whose program file or script lies outside `inside` (the package's folder, with its
+/// slash).
+fn foreign_omp(inside: &str, line: &str) -> bool {
+    omp_of(line).is_some_and(|(program, script)| {
+        !program.starts_with(inside) || !script.starts_with(inside)
+    })
+}
+
+/// The two rules above on the command lines seen so far and on ones that must be refused.
+pub(crate) fn omp_rules() -> Res<()> {
+    let cli = "node_modules/@oh-my-pi/pi-coding-agent/dist/cli.js";
+    // The line, whether it is an omp, whether it is one from outside `/p/`.
+    let cases = [
+        ("/p/bin/omp acp --cwd /w".to_owned(), true, false),
+        (
+            "/p/bun /p/repo/node_modules/.bin/omp acp".to_owned(),
+            true,
+            false,
+        ),
+        (
+            format!(
+                "/p/bun --config=/home/x/bunfig.toml --preload /p/pre.ts /p/repo/{cli} acp -e /p/a.ts"
+            ),
+            true,
+            false,
+        ),
+        ("/usr/bin/omp acp".to_owned(), true, true),
+        ("/p/bun /usr/lib/omp acp".to_owned(), true, true),
+        (format!("/usr/bin/bun /p/repo/{cli} acp"), true, true),
+        (
+            format!("/p/bun --preload /p/pre.ts /tmp/{cli} acp"),
+            true,
+            true,
+        ),
+        (format!("/p/bun /p/repo/{cli} --version"), false, false),
+        (
+            "/p/bun /p/repo/node_modules/.bin/omp config list --json".to_owned(),
+            false,
+            false,
+        ),
+        ("/p/bun run desktop/dev.ts".to_owned(), false, false),
+    ];
+    for (line, omp, foreign) in cases {
+        if omp_of(&line).is_some() != omp || foreign_omp("/p/", &line) != foreign {
+            return Err(format!("the omp rules judge this line wrongly: {line}"));
+        }
+    }
+    Ok(())
+}
+
 impl World {
     /// The bun, omp and Python processes of the run: program file and what it runs.
     pub(crate) fn programs(&self) -> Vec<String> {
@@ -612,18 +673,15 @@ impl World {
 
     /// What the omp among `programs` says to `--version`, started as it runs.
     pub(crate) fn omp_version(&self, programs: &BTreeSet<String>) -> Res<String> {
-        let line = programs
+        let (program, script) = programs
             .iter()
-            .find(|p| p.contains("/omp acp"))
+            .find_map(|p| omp_of(p))
             .ok_or("no omp runs")?;
-        let words: Vec<&str> = line
-            .split(" acp")
-            .next()
-            .unwrap_or(line)
-            .split(' ')
-            .collect();
-        let out = Command::new(words[0])
-            .args(&words[1..])
+        let mut ask = Command::new(program);
+        if script != program {
+            ask.arg(script);
+        }
+        let out = ask
             .arg("--version")
             .env("HOME", self.home())
             .output()
@@ -661,20 +719,20 @@ impl World {
         if !ran.is_empty() {
             return Err(format!("programs from the PATH ran: {}", ran.join(", ")));
         }
-        for want in ["/bun", "/omp acp", "/python"] {
+        for want in ["/bun", "/python"] {
             if !programs.iter().any(|p| p.contains(want)) {
                 return Err(format!("{want} was never seen running"));
             }
+        }
+        if !programs.iter().any(|p| omp_of(p).is_some()) {
+            return Err("omp was never seen running".to_owned());
         }
         // The program file and the script, both inside.
         let inside = format!("{}/", package.display());
         if let Some(p) = programs.iter().find(|p| !p.starts_with(&inside)) {
             return Err(format!("not the package's own: {p}"));
         }
-        if let Some(p) = programs
-            .iter()
-            .find(|p| p.contains("/omp acp") && p.matches(&inside).count() < 2)
-        {
+        if let Some(p) = programs.iter().find(|p| foreign_omp(&inside, p)) {
             return Err(format!("not the package's own omp: {p}"));
         }
         let manifest = package.join("repo/node_modules/@oh-my-pi/pi-coding-agent/package.json");

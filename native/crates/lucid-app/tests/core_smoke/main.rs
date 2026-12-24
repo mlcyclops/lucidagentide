@@ -19,7 +19,7 @@
 //! On GitHub the steps of [`INTERNAL`] run, but are in no report there.
 //!
 //! Results: `report.md`, `report.json`, and for a failed step a picture and the accessibility tree.
-//! Fails when a step of [`MUST_PASS`] fails. Linux only so far.
+//! Ends with exit code 1 when any step fails. Linux only so far.
 
 #[cfg(target_os = "linux")]
 mod alone;
@@ -38,10 +38,6 @@ mod world;
 
 use std::process::ExitCode;
 
-/// The steps that must pass, by number. It grows as they do.
-#[cfg(target_os = "linux")]
-const MUST_PASS: &[usize] = &[1, 3, 4, 5, 7, 8, 9, 10, 11, 13, 14, 15, 16];
-
 /// After this step, the second start, the app is watched at rest.
 #[cfg(target_os = "linux")]
 const IDLE_AFTER: usize = 13;
@@ -58,6 +54,12 @@ const INTERNAL: &[usize] = &[0, 8, 9, 16];
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().is_none_or(|a| a != "run") {
+        // Quick and without the app: the rig's own rules.
+        #[cfg(target_os = "linux")]
+        if let Err(e) = world::omp_rules().and_then(|()| verdict_rule()) {
+            eprintln!("core smoke: {e}");
+            return ExitCode::FAILURE;
+        }
         println!("core smoke: not asked for; `-- run` runs it");
         return ExitCode::SUCCESS;
     }
@@ -77,7 +79,31 @@ fn run(_only: &[usize]) -> Result<bool, String> {
     Err("there is no driver for this system yet, only for Linux".to_owned())
 }
 
-/// Runs the steps (`only` these, or all). True when every step that must pass did.
+/// True when no step failed: the run's exit code.
+#[cfg(target_os = "linux")]
+fn verdict(results: &[report::Outcome]) -> bool {
+    results.iter().all(|r| r.why.is_none())
+}
+
+/// One failed step among passed ones fails the run, whichever step it is.
+#[cfg(target_os = "linux")]
+fn verdict_rule() -> Result<(), String> {
+    let step = |number, why: Option<&str>| report::Outcome {
+        number,
+        name: "a step",
+        why: why.map(str::to_owned),
+        took: std::time::Duration::ZERO,
+    };
+    let fine = [step(0, None), step(17, None)];
+    let bad = (0..steps::STEPS.len()).all(|n| !verdict(&[step(1, None), step(n, Some("no"))]));
+    if verdict(&fine) && bad {
+        Ok(())
+    } else {
+        Err("a failed step does not fail the run".to_owned())
+    }
+}
+
+/// Runs the steps (`only` these, or all). True when every step passed.
 #[cfg(target_os = "linux")]
 #[expect(clippy::print_stdout, reason = "the result of each step as it ends")]
 fn run(only: &[usize]) -> Result<bool, String> {
@@ -173,9 +199,7 @@ fn run(only: &[usize]) -> Result<bool, String> {
         }
     }
     // The verdict is made on every step, before any of them leaves the report.
-    let passed = results
-        .iter()
-        .all(|r| r.why.is_none() || !MUST_PASS.contains(&r.number));
+    let passed = verdict(&results);
     if public {
         results.retain(|r| !INTERNAL.contains(&r.number));
         n.programs.clear();

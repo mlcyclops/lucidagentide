@@ -59,7 +59,7 @@ fn own_programs(w: &mut World, n: &mut Numbers) -> Res<()> {
     let until = Instant::now() + crate::world::patient(20);
     loop {
         n.programs.extend(w.programs());
-        let omp = n.programs.iter().any(|p| p.contains("/omp acp"));
+        let omp = n.programs.iter().any(|p| crate::world::omp_of(p).is_some());
         if omp || Instant::now() > until {
             break;
         }
