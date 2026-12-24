@@ -148,30 +148,55 @@ fn each(doc: &mut Object, mut f: impl FnMut(Place<'_>, &mut Object)) {
     f(turn, doc);
 }
 
-/// Where the entry sends its secret: the address of an MCP server, or the TURN servers.
+/// Where the entry sends its secret: the address of an MCP server, or the TURN servers, each as it is written. What
+/// is no text (an object with the address inside, a list in a list) counts as an address of its own, so that a new
+/// one of those is a new address too.
 fn address(place: &Place<'_>, entry: &Object) -> Vec<String> {
-    let texts = |value: Option<&Value>| -> Vec<String> {
-        match value {
-            Some(Value::String(one)) => vec![one.trim().to_owned()],
-            Some(Value::Array(list)) => list
-                .iter()
-                .filter_map(Value::as_str)
-                .map(|one| one.trim().to_owned())
-                .collect(),
-            _ => Vec::new(),
-        }
+    let one = |value: &Value, turn_only: bool| -> Option<String> {
+        let Value::String(text) = value else {
+            return (!value.is_null()).then(|| value.to_string());
+        };
+        let scheme = text.trim().split(':').next().unwrap_or_default();
+        let turn = scheme.eq_ignore_ascii_case("turn") || scheme.eq_ignore_ascii_case("turns");
+        (turn || !turn_only).then(|| text.trim().to_owned())
     };
-    match place.at.0 {
-        "mcp" => texts(entry.get("url")),
-        "turn" => texts(entry.get("collabIceUrls"))
-            .into_iter()
-            .filter(|url| {
-                let scheme = url.split(':').next().unwrap_or_default();
-                scheme.eq_ignore_ascii_case("turn") || scheme.eq_ignore_ascii_case("turns")
-            })
-            .collect(),
+    match (place.at.0, entry.get("url"), entry.get(TURN_URLS)) {
+        ("mcp", Some(url), _) => one(url, false).into_iter().collect(),
+        ("turn", _, Some(Value::Array(list))) => list.iter().filter_map(|u| one(u, true)).collect(),
+        ("turn", _, Some(other)) => one(other, true).into_iter().collect(),
         _ => Vec::new(),
     }
+}
+
+/// The settings that may have a secret, and what says where a secret goes.
+fn with_address(doc: &Object) -> Object {
+    let mut part = only_secrets(doc);
+    part.extend(
+        doc.get(TURN_URLS)
+            .map(|urls| (TURN_URLS.to_owned(), urls.clone())),
+    );
+    part
+}
+
+/// After the changes of a message: an entry of `new` that has a new address and still names the secret it named in
+/// `old` names none. Whoever sends a new address sends the name of its secret with it.
+pub(crate) fn unname_moved(old: &Object, new: &mut Object) {
+    let mut before = HashMap::new();
+    each(&mut with_address(old), |place, entry| {
+        let was = (address(&place, entry), entry.get(place.named_by).cloned());
+        before.insert(owned(&place), was);
+    });
+    each(new, |place, entry| {
+        let Some((sent_to, name)) = before.get(&owned(&place)) else {
+            return;
+        };
+        let moved = address(&place, entry)
+            .iter()
+            .any(|address| !sent_to.contains(address));
+        if moved && place.own.is_some() && entry.get(place.named_by) == name.as_ref() {
+            entry.insert(place.named_by.to_owned(), json!(""));
+        }
+    });
 }
 
 /// The name of the entry's secret in the vault.
@@ -280,14 +305,6 @@ pub(crate) struct NoId;
 pub(crate) fn take_out(now: &Object, file: &Object, shown: &Object) -> Result<TakenOut, NoId> {
     let mut before: HashMap<_, (Option<String>, Option<Value>, Option<Value>)> = HashMap::new();
     let mut sent_to = HashMap::new();
-    let with_address = |doc: &Object| -> Object {
-        let mut part = only_secrets(doc);
-        part.extend(
-            doc.get(TURN_URLS)
-                .map(|urls| (TURN_URLS.to_owned(), urls.clone())),
-        );
-        part
-    };
     each(&mut with_address(shown), |place, entry| {
         let secret = text(entry.get(place.field)).map(str::to_owned);
         sent_to.insert(owned(&place), address(&place, entry));

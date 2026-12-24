@@ -31,7 +31,7 @@ import { validAccountName, type StoredAccount } from "./account_policy.ts"; // P
 import { remoteAgentMcpServers } from "../harness/mcp/registry.ts";
 import { pluginMcpServers } from "./plugins/mcp.ts"; // P-PLUGINS.2 (ADR-0462)
 import { DEFAULT_RELAY_URL } from "@oh-my-pi/pi-wire"; // P-COLLAB.3: the public-relay fallback origin
-import { baseUrlOrigin, HostConfirmRequired, sanitizeModelCompat, validateLocalProvider, vaultBindingReasons, type LocalModelDef, type LocalProviderDef } from "./local_providers.ts";
+import { baseUrlOrigin, HostConfirmRequired, localProviderOwnVaultRef, sanitizeModelCompat, validateLocalProvider, vaultBindingReasons, type LocalModelDef, type LocalProviderDef } from "./local_providers.ts";
 import { isLocalModel } from "./renderer/model_families.ts"; // cloud-only default: explicit-choice migration
 import { sanitizeAnnounced } from "./renderer/world_update_keys.ts"; // P-WORLDS.UPDATE1 (ADR-0685); import-free (ADR-0695)
 import { isUiPrefKey, isUiPrefValue, sanitizeUiPrefs, type UiPrefKey } from "./renderer/ui_pref_keys.ts"; // P-VIZ.PREFS1 (ADR-0697), P-FIRSTRUN.1 (ADR-0698); import-free
@@ -429,8 +429,9 @@ export function setCollabP2P(patch: { preferDirect?: boolean; iceUrls?: string[]
   if (patch.iceUrls !== undefined) {
     const before = new Set(Array.isArray(s.collabIceUrls) ? s.collabIceUrls : []);
     s.collabIceUrls = patch.iceUrls.filter((u) => typeof u === "string" && u.trim()).map((u) => u.trim());
-    // The credential was entered for the TURN servers of that time: a new one gets it only when it comes along.
-    if (patch.turnCredential === undefined && s.collabIceUrls.some((u) => /^turns?:/i.test(u) && !before.has(u))) {
+    // The credential was entered for the TURN servers of that time: a new one gets it only when it comes along. An
+    // empty field brings none: the Share form sends one while the vault cannot be read.
+    if (!patch.turnCredential?.trim() && s.collabIceUrls.some((u) => /^turns?:/i.test(u) && !before.has(u))) {
       delete s.collabTurnCredential;
       s.collabTurnCredentialRef = "";
     }
@@ -679,11 +680,19 @@ export function upsertLocalProvider(def: LocalProviderDef, opts: { confirmOrigin
   const vaultRef = clean.vaultRef ?? "";
   if (reasons.length && (opts.confirmOrigin !== origin || opts.confirmVaultRef !== vaultRef)) throw new HostConfirmRequired(origin, vaultRef, reasons);
   const i = s.localProviders.findIndex((x) => x.id === clean.id);
+  const own = localProviderOwnVaultRef(clean.id);
+  const unnamed = i >= 0 && s.localProviders[i]!.vaultRef === own && clean.vaultRef !== own;
   if (i >= 0) s.localProviders[i] = clean; else s.localProviders.push(clean);
-  save(s); return clean;
+  save(s);
+  if (unnamed) dropOwnKey(clean.id);
+  return clean;
 }
+/** A provider's own key was stored for that provider's host. Once the provider is gone or no longer names it, the key
+ *  goes too, so a later provider with the same id cannot take it along to another host. */
+function dropOwnKey(id: string): void { removeSecrets(engineVaultDir(settingsFile()), [localProviderOwnVaultRef(id)]); }
 export function removeLocalProvider(id: string): void {
   const s = load(); s.localProviders = (s.localProviders ?? []).filter((x) => x.id !== id); save(s);
+  dropOwnKey(id);
 }
 export function setLocalProviderEnabled(id: string, enabled: boolean): void {
   const s = load(); const e = (s.localProviders ?? []).find((x) => x.id === id); if (e) { e.enabled = enabled; save(s); }
@@ -1138,9 +1147,27 @@ function applySent(changes: SettingsChange[], expires: number): ChangeResult {
   }
   return { result: "done" };
 }
+/** Where a slot's secret is sent, each address as it is written. What is no text counts as an address of its own. */
+function sentTo(x: SecretSlot): string[] {
+  const one = (v: unknown, turnOnly: boolean): string[] =>
+    typeof v === "string" ? (!turnOnly || /^turns?:/i.test(v.trim()) ? [v.trim()] : []) : v == null ? [] : [JSON.stringify(v)];
+  if (x.base === "turn:credential") { const urls = x.o.collabIceUrls; return Array.isArray(urls) ? urls.flatMap((u) => one(u, true)) : one(urls, true); }
+  return x.base.startsWith("mcp:") && typeof x.o.id === "string" && x.o.id ? one(x.o.url, false) : [];
+}
+/** An entry of `now` that has a new address and still names the secret it named in `before` names none: whoever
+ *  sends a new address sends the name of its secret with it. */
+function unnameMoved(before: GuiSettings, now: GuiSettings): void {
+  const was = new Map(secretSlots(before).map((x) => [x.base, { to: sentTo(x), name: x.o[x.refField] }]));
+  for (const x of secretSlots(now)) {
+    const old = was.get(x.base);
+    if (old && x.o[x.refField] === old.name && sentTo(x).some((a) => !old.to.includes(a))) x.o[x.refField] = "";
+  }
+}
 /** Owner: write `next` (the file's settings without secrets) with `changes`, and the secrets `from` carries. */
 function writeMerged(file: string, from: GuiSettings, next: GuiSettings, changes: readonly SettingsChange[], expires?: number): void {
+  const before = structuredClone(next);
   applySettings(next, changes);
+  unnameMoved(before, next);
   hydrateSecrets(next, secretsOf(from));
   const base = baselines.get(from);
   if (base) baselines.set(next, base);

@@ -217,6 +217,8 @@ pub(crate) struct Hooked {
     pub(crate) after_read: Once,
     /// After the next write that stores a secret.
     pub(crate) on_store: Once,
+    /// An update reads and then cannot store, as on a full disk.
+    pub(crate) cannot_store: AtomicBool,
 }
 
 impl Hooked {
@@ -226,6 +228,7 @@ impl Hooked {
             on_read: Once::default(),
             after_read: Once::default(),
             on_store: Once::default(),
+            cannot_store: AtomicBool::new(false),
         })
     }
 }
@@ -252,6 +255,10 @@ impl Vault for Hooked {
         written
     }
     fn update(&self, change: &mut VaultChange<'_>) -> Result<(), VaultError> {
+        if self.cannot_store.load(Ordering::SeqCst) {
+            change(&self.inner.read()?);
+            return Err(VaultError("the disk is full".into()));
+        }
         let mut stores = false;
         let written = self.inner.update(&mut |now| {
             let changes = change(now);
