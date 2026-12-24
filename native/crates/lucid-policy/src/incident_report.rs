@@ -341,7 +341,7 @@ pub fn redact(text: &str, home: Option<&str>) -> String {
 }
 
 /// Date.prototype.toISOString for a finite ms value, or None when the Date is invalid (|ms| > 8.64e15).
-fn to_iso_string(ms: f64) -> Option<String> {
+pub fn to_iso_string(ms: f64) -> Option<String> {
     if ms.abs() > 8.64e15 {
         return None;
     }

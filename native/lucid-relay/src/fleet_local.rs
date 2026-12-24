@@ -221,7 +221,14 @@ pub fn write_durable(path: &Path, data: &[u8]) -> Result<(), String> {
 
 /// An exclusive OS lock on a file beside the state, held until dropped.
 pub struct FileLock {
-    _file: std::fs::File,
+    file: std::fs::File,
+}
+
+impl Drop for FileLock {
+    /// The lock is free at once, also while other threads start programs.
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
+    }
 }
 
 fn open_lock(path: &Path) -> std::io::Result<std::fs::File> {
@@ -257,7 +264,7 @@ impl FileLock {
                             return Err(format!("{LOCAL_LOCK} could not be locked"));
                         }
                     }
-                    return Ok(FileLock { _file: file });
+                    return Ok(FileLock { file });
                 }
                 Err(e) if (e.raw_os_error() == Some(32) || e.raw_os_error() == Some(33)) && std::time::Instant::now() < deadline => {
                     std::thread::sleep(std::time::Duration::from_millis(20));
@@ -278,7 +285,7 @@ impl FileLock {
                 return Err(FLEET_RUNNING.to_owned());
             }
         }
-        Ok(FileLock { _file: file })
+        Ok(FileLock { file })
     }
 }
 

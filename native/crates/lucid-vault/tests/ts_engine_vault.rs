@@ -273,7 +273,11 @@ fn lock_body(pid: u32, token: &str, ts: u64) -> String {
 fn ts_engine_vault_a_live_owners_lock_is_never_stolen() {
     let s = Scratch::new("lock");
     let lock = s.0.join("secrets.lock");
-    let held = lock_body(std::process::id(), "someone-else", now_ms() - 120_000);
+    // As its owner wrote it, two minutes ago.
+    let ours = with_file_lock(&lock, quick(2000), || Ok(fs::read(&lock).unwrap())).expect("free");
+    let mut held: Value = serde_json::from_slice(&ours).unwrap();
+    held["ts"] = json!(now_ms() - 120_000);
+    let held = held.to_string();
     fs::write(&lock, &held).unwrap();
     let mut ran = false;
     let r = with_file_lock(&lock, quick(150), || {

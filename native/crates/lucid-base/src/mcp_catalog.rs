@@ -6,7 +6,7 @@
 //! validation of the org's managed list (untrusted JSON). URLs are parsed with the WHATWG parser of the `url`
 //! crate, as `new URL()` does.
 //!
-//! Differences from the TS: the catalog is a `'static` slice; `Debug` of an entry leaves out the URLs (an org's
+//! The catalog is a `'static` slice; `Debug` of an entry leaves out the URLs (an org's
 //! endpoint may carry a key in its query).
 
 use std::collections::HashSet;

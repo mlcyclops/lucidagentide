@@ -19,9 +19,9 @@ Rust port of policy modules from `desktop/*.ts`. Library only, no async.
 | exec_policy | desktop/exec_policy.ts | 74e11a5c12593d1c4165f6eefb07ebe1824870c9 |
 | command_words | desktop/command_words.ts | 7de16bd36b1af6edcedfa1ca89b67e5848cf739b |
 
-`network_whitelist` and `egress_policy` follow commit d107cf160c80ba38b1988cea72b0b92f2c2368c7 (the network rules of ADR-0843), not the copies under `desktop/` on this branch. Their differential fixtures are generated from that commit: put its two files in place of `desktop/network_whitelist.ts` and `desktop/egress_policy.ts`, run `bun native/crates/lucid-policy/diff/gen.ts`, then restore them. The rules as data are in `native/fixtures/policy_cases/`.
+`network_whitelist` and `egress_policy` follow commit d107cf160c80ba38b1988cea72b0b92f2c2368c7 (the network rules of ADR-0843). Their differential fixtures are generated from that commit: put its two files in place of `desktop/network_whitelist.ts` and `desktop/egress_policy.ts`, run `bun native/crates/lucid-policy/diff/gen.ts`, then restore them. The rules as data are in `native/fixtures/policy_cases/`.
 
-`managed_config` follows commit fe31dcd8554ae877f1af1c09e25d1e9183830ea5 (the policy file rules of ADR-0844); its differential fixtures are generated from that commit in the same way. `exec_policy` and `command_words` follow commit 24028bb3fa9ac756c7721e32b38cf9b67844a9b4 (the command ratings of ADR-0841), with the rules under exec_policy below on top.
+`managed_config` follows commit fe31dcd8554ae877f1af1c09e25d1e9183830ea5 (the policy file rules of ADR-0844); its differential fixtures are generated from that commit in the same way. `exec_policy` and `command_words` follow commit 24028bb3fa9ac756c7721e32b38cf9b67844a9b4 (the command ratings of ADR-0841).
 
 Extra non-TS modules: `fsread` (private bounded file read), `json` (public, JSON.parse-compatible reader; the tests use it) and `jsutil` (private JS-semantics helpers: `\s`/trim set, UTF-16 slicing, Number() and toString, JSON.stringify quoting, ordered pretty printer, Math.random).
 
@@ -54,7 +54,7 @@ TS `fooBar` is `foo_bar`; interfaces keep their name with snake_case fields; str
 - `SandboxControlView.folders_locked` is `bool` (TS `!!`); the input keeps `Option<bool>`.
 - Case-insensitive redaction uses ASCII folding for the keyword rules (as JS `/i` without `u`); the home-path rule uses Unicode folding (regex crate).
 - `list_incidents` reads names sorted (node uses OS order) before the stable newest-first sort.
-- URL hosts are mapped to ASCII with UTS46 by the `idna` crate (see Hardening below). The crate and Bun follow their own Unicode versions, so the two can differ on which rarely used characters a host name may hold.
+- URL hosts are mapped to ASCII with UTS46 by the `idna` crate (see Hardening below).
 - incident_store paths use `std::path` lexical resolve; Windows-specific `path.resolve` rules are not reproduced.
 - `default_whitelist_path()` replaces the `~/.omp` constant; `load_whitelist`/`save_whitelist` take the path.
 

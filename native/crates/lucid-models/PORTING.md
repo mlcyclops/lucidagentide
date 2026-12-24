@@ -394,7 +394,7 @@ Paths: a caller must pass the real home folder (on Windows: USERPROFILE), never 
 
 Rust: `src/engine_discovery.rs`, `tests/ts_engine_discovery.rs` (all 18 TS cases, plus 4 characterization), one unit test for the process-check verdicts, differential `diff/cases_engine_discovery.ts` (both parsers 350 raws each, group lookup 19, paths 4, written file bytes 2; off Windows only).
 
-Duplicate: `native/crates/lucid-shell/src/engine/discovery.rs` ports the reading half (parse, list, verify, prune, `pid_alive`, group lookup; no writers). This crate cannot reuse it (`lucid-shell` is the shell app's crate). One of the two should go when a caller lands.
+Duplicate: `native/crates/lucid-shell/src/engine/discovery.rs` ports the reading half (parse, list, verify, prune, group lookup; no writers). This crate cannot reuse it (`lucid-shell` is the shell app's crate). One of the two should go when a caller lands.
 
 | TS | Rust |
 | --- | --- |
@@ -403,16 +403,16 @@ Duplicate: `native/crates/lucid-shell/src/engine/discovery.rs` ports the reading
 | `writeNonceRecord(path, anyShape, gid)` dropping extra keys | takes `&EngineNonceRecord`, which has no token |
 | `verifyDiscovery(d, fetchImpl)` | `verify_discovery(record)`, `verify_discovery_with(nonce, fetch)` |
 
-Deliberate differences, all stricter:
+What the Rust code does:
 
-- A process check that cannot answer says ALIVE. Unix is dead only when `kill -0` (through `/bin/sh`, `LC_ALL=C`) answers "No such process" (`/proc/<pid>` short-circuits to alive on Linux), and Windows only when `System32\\tasklist.exe` succeeds and does not list the pid. So a pid above i32::MAX stays.
+- A process check is `lucid_base::processes::pid_alive`: dead only when the system says there is no such process.
 - Files are read through one handle: opened non-blocking, `fstat` checked (regular file, owner and mode for token files), capped at 64 KiB (group file 4 MiB).
 - The nonce temp file is created exclusively and given to the group through its handle.
 - The handshake is HTTP/1.0 over std with one 2 s deadline and a 64 KiB cap. Redirects are not followed.
 - `pid` must fit u32.
 - Entries with equal `startedAt` list in name order; `localeCompare` is replaced by byte order (same for ISO 8601).
 
-Not testable here: the Windows `tasklist` branch, macOS `/usr/bin/id`.
+Not testable here: macOS `/usr/bin/id`.
 
 ## local_providers_runtime (desktop/local_providers_runtime.ts 16d40363bff4139c30cdb06fe35c12773dae24ab)
 

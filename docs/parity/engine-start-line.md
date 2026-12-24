@@ -4,7 +4,7 @@ While the TypeScript engine and the Rust engine run side by side, a program in f
 
 The starter sets `LUCID_ENGINE_HANDOFF=stdin` and writes the line right after the start. Without that variable an engine does not read standard input.
 
-The app starts `lucid-engine-rs` in the same way and tells it `mainToken`, `vaultToken`, `settingsToken` and `credentials`; the crate's `src/start_line.rs` reads that line by the rules below. It adds the fields about itself (`publicPort`, `engineSocket`, `engineSecret`) and writes the line for the engine. No token is in the environment or on the command line of either program. A `lucid-engine-rs` with a line belongs to the app: when the engine does not come up at the first try it ends with code 1 and `[front-door] cannot start: <reason>`, and with code 48 when the port is taken.
+The app starts `lucid-engine-rs` in the same way and tells it `mainToken`, `vaultToken`, `settingsToken` and `credentials`; the crate's `src/start_line.rs` reads that line by the rules below. It adds the fields about itself (`publicPort`, `engineSocket`, `engineSecret`) and writes the line for the engine. No token is in the environment or on the command line of either program. A `lucid-engine-rs` with a line belongs to the app: when the engine does not come up at the first try it ends with code 1 and `[front-door] cannot start: <reason>`, and with code 48 when the port is taken. While it waits for another LUCID or an earlier engine to end it prints `[front-door] waiting: <reason>`, which the app shows.
 
 ## The line
 
@@ -20,6 +20,8 @@ One JSON object in UTF-8, ended by a newline, at most 1 MiB. The starter may clo
 | `settingsToken` | token | the token for settings changes between programs ([settings-path.md](settings-path.md)) |
 | `engineSocket` | full path | the socket file the engine listens on instead of a port. Only with `publicPort` |
 | `engineSecret` | token | what the engine proves itself with to the program in front, new for every start. Only with `publicPort` |
+| `ompIdleMs` | whole number, 1 to 2147483647 | omp starts when it is needed and stops after this many milliseconds without use ([lean-start.md](lean-start.md)); without it omp runs all the time |
+| `whisperIdleMs` | whole number, 1 to 2147483647 | the same for whisper-server |
 
 A token is 32 to 512 printable ASCII characters without spaces. Unknown fields are ignored. A known field of the wrong kind, no line in time, or a line that is not such an object stops the engine with code 1 and `[engine] error: not started: <reason>`; the reason never holds any part of the line. Tokens named in the environment do not count when a line was announced.
 
@@ -27,7 +29,7 @@ With `publicPort` and no `engineSocket` the engine listens on the port that `POR
 
 ## The proof
 
-A question `GET /api/health` with the header `x-lucid-challenge: <64 hexadecimal digits>` gets the field `proof` in its answer: the HMAC-SHA256 of these digits with `engineSecret` as the key, in hexadecimal. `lucid-engine-rs` asks a new question at the start of every connection and passes a request on only after the right answer, on the same connection. A client cannot ask through it: the header is not passed on. An engine without a secret leaves the field out.
+A question `GET /api/health` with the header `x-lucid-challenge: <64 hexadecimal digits>` gets the field `proof` in its answer: the HMAC-SHA256 of these digits with `engineSecret` as the key, in hexadecimal. `lucid-engine-rs` asks a new question at the start of every connection and passes a request on only after the right answer, on the same connection. Without an answer within 30 seconds the request gets 503. A client cannot ask through it: the header is not passed on. An engine without a secret leaves the field out.
 
 ## The socket file
 

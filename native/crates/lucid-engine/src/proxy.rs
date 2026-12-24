@@ -67,6 +67,9 @@ pub struct Limits {
     pub first_head_wait: Duration,
     /// How long connecting to the engine may take.
     pub connect_wait: Duration,
+    /// How long the engine may take to answer the front door's question at the start of a connection. After it the
+    /// request is answered with 503 and nothing of it has gone out. The answer to the request itself has no limit.
+    pub proof_wait: Duration,
     /// How long a request body may bring nothing before the request is ended with 408.
     pub body_wait: Duration,
 }
@@ -80,6 +83,9 @@ impl Default for Limits {
             header_wait: Duration::from_secs(75),
             first_head_wait: Duration::from_secs(10),
             connect_wait: Duration::from_secs(5),
+            // A healthy engine paused for 3.7 s at most (a session of 400 MB on a machine with three times more to do
+            // than it has processors).
+            proof_wait: Duration::from_secs(30),
             body_wait: Duration::from_secs(180),
         }
     }
@@ -275,6 +281,7 @@ impl FrontDoor {
             engine,
             state,
             connect_wait: self.limits.connect_wait,
+            proof_wait: self.limits.proof_wait,
             body_limit: self.limits.body,
             label: Arc::clone(label),
             late: Arc::clone(&self.late),
@@ -572,6 +579,7 @@ struct Delivery {
     /// What the supervisor says next about the engine.
     state: watch::Receiver<EngineState>,
     connect_wait: Duration,
+    proof_wait: Duration,
     body_limit: u64,
     label: Arc<str>,
     late: Arc<Semaphore>,
@@ -644,7 +652,13 @@ impl Delivery {
             // The first thing on every connection, and nothing of the request before it.
             if let Some(who) = self.engine.identity() {
                 let nothing = Either::Left(Empty::new());
-                match health::verdict(&mut sender, nothing, &who).await {
+                let asked = health::verdict(&mut sender, nothing, &who);
+                let Ok(said) = timeout(self.proof_wait, asked).await else {
+                    let wait = self.proof_wait.as_secs_f32();
+                    let why = format!("it did not say who it is within {wait} s");
+                    return answer(Err(Refusal::Unreachable(why)));
+                };
+                match said {
                     Some(HealthVerdict::Ours) => {}
                     Some(_) => return answer(Err(Refusal::EngineDown(NOT_IT.to_owned()))),
                     None => return answer(Err(self.just_ended().await)),
