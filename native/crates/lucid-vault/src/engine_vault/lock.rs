@@ -11,8 +11,9 @@
 //!
 //! `start` is the holder's start mark ([`start_mark`]): a live process whose mark differs only got the pid
 //! later and owns nothing. No clock is compared for that. Where the mark of the live process cannot be read,
-//! the live pid owns the lock. A lock without a `start` is judged by its age alone. A process that ended and
-//! that its parent has not waited for is gone (read on Linux).
+//! the live pid owns the lock. A lock without a `start` is its live pid's until it is three times as old as
+//! [`LockOptions::stale`]: long enough for the slowest write, and a pid used again does not hold it for
+//! ever. A process that ended and that its parent has not waited for is gone (read on Linux).
 //!
 //! One process at a time judges and removes a dead owner's lock: it holds an operating system lock on
 //! `<lock>.takeover`, a file that is never deleted.
@@ -188,18 +189,22 @@ impl Owner {
         })
     }
 
-    /// The process that wrote the lock still runs, as far as can be told.
-    fn is_alive(&self) -> bool {
-        let (Some(pid), Some(then)) = (self.pid, &self.start) else {
-            return false;
-        };
-        pid_alive(pid) && !has_ended(pid) && start_mark(pid).is_none_or(|now| *then == now)
+    /// The process that wrote the lock still runs, as far as can be told for one that is `age` old, in
+    /// units of the stale time.
+    fn is_alive(&self, age: f64) -> bool {
+        self.pid.is_some_and(|pid| {
+            pid_alive(pid)
+                && !has_ended(pid)
+                && self.start.as_ref().map_or(age <= 3.0, |then| {
+                    start_mark(pid).is_none_or(|now| *then == now)
+                })
+        })
     }
 
     /// Old, and nobody is behind it. A time in the future counts by its distance: the clock was set back.
     fn is_stale(&self, stale: Duration) -> bool {
-        let age = (js::now_ms() - self.since).abs();
-        age > stale.as_secs_f64() * 1000.0 && !self.is_alive()
+        let age = (js::now_ms() - self.since).abs() / (stale.as_secs_f64() * 1000.0);
+        age > 1.0 && !self.is_alive(age)
     }
 }
 

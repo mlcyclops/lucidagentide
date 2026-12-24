@@ -107,7 +107,7 @@ fn a_live_owner_keeps_its_lock_however_old_it_is() {
     assert_eq!(fs::read_to_string(&lock).unwrap(), body);
 }
 
-/// Without a start that is a text, a lock is judged by its age.
+/// Without a start that is a text, a live pid holds the lock for three times the stale time.
 #[test]
 fn a_lock_without_a_start_goes_by_its_age() {
     let s = Scratch::new("rules");
@@ -116,6 +116,20 @@ fn a_lock_without_a_start_goes_by_its_age() {
         old_lock_of_ours(&lock, start);
         with_file_lock(&lock, quick(2000), || Ok(())).expect("taken over");
     }
+    let minute_old = |pid: u32| {
+        let body = json!({"pid": pid, "token": "other", "ts": now_ms() - 60_000});
+        fs::write(&lock, body.to_string()).unwrap();
+    };
+    minute_old(std::process::id());
+    with_file_lock(&lock, quick(100), || Ok(())).expect_err("its holder may still write");
+    let mut ended = std::process::Command::new(std::env::current_exe().unwrap())
+        .arg("--list")
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    ended.wait().unwrap();
+    minute_old(ended.id());
+    with_file_lock(&lock, quick(2000), || Ok(())).expect("its holder is gone");
     fs::write(&lock, r#"{"pid":1}"#).unwrap();
     with_file_lock(&lock, quick(100), || Ok(())).expect_err("too young");
     set_age(&lock, LONG_AGO);
