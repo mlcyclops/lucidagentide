@@ -325,6 +325,49 @@ impl PickerScreen {
         &self.favs
     }
 
+    /// Reads what [`Self::choices`] lists, again when it was read before.
+    pub(crate) fn refresh_choices(&mut self, ctx: &AreaCtx<'_>) {
+        self.load(ctx);
+    }
+
+    /// Lands arrived replies (the reply to [`Self::choose`] included); true when any arrived.
+    pub(crate) fn pump(&mut self, ctx: &AreaCtx<'_>) -> bool {
+        let arrived = !self
+            .inbox
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_empty();
+        if arrived {
+            self.drain(ctx);
+        }
+        arrived
+    }
+
+    /// The models a press can select, for global search: `(value, name, current)` under the
+    /// picker's own gates. Empty until both policy reads answered.
+    pub(crate) fn choices(&self) -> Vec<(String, String, bool)> {
+        let Some(Load::Ready(cfg)) = &self.config else {
+            return Vec::new();
+        };
+        if self.gov.got().is_none() || self.managed.got().is_none() {
+            return Vec::new();
+        }
+        curated_models(cfg, &self.opts())
+            .into_iter()
+            .filter(|m| self.claude_ok || !is_api_only_model(&m.value) || is_gov_model(&m.value))
+            .map(|m| {
+                let name = clean_model_name(&m.name).to_owned();
+                let current = m.value == cfg.current;
+                (m.value, name, current)
+            })
+            .collect()
+    }
+
+    /// Selects `value`, as a press on its row.
+    pub(crate) fn choose(&mut self, ctx: &AreaCtx<'_>, value: String) {
+        self.act(ctx, Action::Pick(value));
+    }
+
     fn call(
         &self,
         ctx: &AreaCtx<'_>,
