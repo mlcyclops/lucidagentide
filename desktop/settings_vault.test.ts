@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _setVaultBackendForTest, keyringAnswered, openSealed, readKeyringInBackground, readVault, sealSecrets, SECRETS_FILE, type OsKeyStore } from "./engine_vault.ts";
 import {
-  _setSettingsIoForTest, addKeyAccount, applyEnv, collabP2PConfig, configureSettingsPath, keyVaultStatus, listMcpServers, load, providerAccounts, save,
+  _setSettingsIoForTest, addKeyAccount, applyEnv, collabP2PConfig, configureSettingsPath, keyVaultStatus, listMcpServers, load, mcpServersForAcp, providerAccounts, save,
   setCollabP2P, setDeveloperMode, setKey, upsertMcpServer, type GuiSettings,
 } from "./settings_store.ts";
 
@@ -180,6 +180,38 @@ describe("an unreadable vault", () => {
     expect(load().keys?.LUCID_VAULT_TEST_KEY).toBe("sk-reentered-4444");
     expect(keyVaultStatus().state).toBe("ok");
     expect(readFileSync(file, "utf8")).not.toContain("sk-reentered-4444");
+  });
+});
+
+describe("a secret and the address it was entered for", () => {
+  test("an MCP server saved with a new address and no token has none, also while the vault cannot be read", () => {
+    scratch();
+    const key = randomBytes(32);
+    useFakeStore(key);
+    upsertMcpServer({ name: "kept", url: "https://kept.example", token: "tok-kept" });
+    const moved = upsertMcpServer({ name: "moved", url: "https://old.example", token: "tok-old" });
+    useFakeStore(randomBytes(32)); // the vault cannot be read now
+    quiet(() => upsertMcpServer({ id: moved.id, name: "moved", url: "https://new.example" }));
+    useFakeStore(key); // and can again
+    expect(listMcpServers().map((e) => [e.url, e.token])).toEqual([["https://kept.example", "tok-kept"], ["https://new.example", undefined]]);
+    expect(mcpServersForAcp().filter((e) => e.url === "https://new.example").map((e) => e.headers)).toEqual([[]]);
+  });
+
+  test("a new TURN server gets the credential only when it comes along, also while the vault cannot be read", () => {
+    scratch();
+    const key = randomBytes(32);
+    useFakeStore(key);
+    setCollabP2P({ iceUrls: ["stun:s.example", "turn:old.example"], turnUsername: "u", turnCredential: "cred-old" });
+    setCollabP2P({ iceUrls: ["turn:old.example", "stun:other.example"] }); // no new TURN server
+    expect(collabP2PConfig().turnCredential).toBe("cred-old");
+    useFakeStore(randomBytes(32));
+    quiet(() => setCollabP2P({ iceUrls: ["turn:old.example", "turns:new.example"] }));
+    useFakeStore(key);
+    expect(collabP2PConfig().turnCredential).toBeUndefined();
+    setCollabP2P({ iceUrls: ["turn:newer.example"], turnCredential: "cred-newer" });
+    expect(collabP2PConfig().turnCredential).toBe("cred-newer");
+    setCollabP2P({ iceUrls: ["turn:last.example"] }); // the vault can be read: the same rule
+    expect(collabP2PConfig().turnCredential).toBeUndefined();
   });
 });
 

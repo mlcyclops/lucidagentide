@@ -668,9 +668,9 @@ fn an_entry_whose_secret_the_file_still_holds_can_be_changed_and_keeps_it() {
             deliver(&owner, body)
         },
     );
-    let saving = change(&sender, |s| s.values["mcpServers"][0]["url"] = json!("u"));
+    let saving = change(&sender, |s| s.values["mcpServers"][0]["name"] = json!("n"));
     assert_eq!(saving.wait(), Ok(()));
-    let want = json!({"keys": {"A": "key"}, "mcpServers": [{"id": "a", "url": "u", "token": "old"}, {"id": "b", "token": "b"}]});
+    let want = json!({"keys": {"A": "key"}, "mcpServers": [{"id": "a", "name": "n", "token": "old"}, {"id": "b", "token": "b"}]});
     assert_eq!(scratch.json(), want);
     // A new secret takes its place, and an entry without one loses it.
     let saving = change(&sender, |s| {

@@ -424,7 +424,15 @@ export function collabP2PConfig(): CollabP2PConfig {
 export function setCollabP2P(patch: { preferDirect?: boolean; iceUrls?: string[]; turnUsername?: string; turnCredential?: string }): GuiSettings {
   const s = load();
   if (patch.preferDirect !== undefined) s.collabPreferDirectP2P = !!patch.preferDirect;
-  if (patch.iceUrls !== undefined) s.collabIceUrls = patch.iceUrls.filter((u) => typeof u === "string" && u.trim()).map((u) => u.trim());
+  if (patch.iceUrls !== undefined) {
+    const before = new Set(Array.isArray(s.collabIceUrls) ? s.collabIceUrls : []);
+    s.collabIceUrls = patch.iceUrls.filter((u) => typeof u === "string" && u.trim()).map((u) => u.trim());
+    // The credential was entered for the TURN servers of that time: a new one gets it only when it comes along.
+    if (patch.turnCredential === undefined && s.collabIceUrls.some((u) => /^turns?:/i.test(u) && !before.has(u))) {
+      delete s.collabTurnCredential;
+      s.collabTurnCredentialRef = "";
+    }
+  }
   if (patch.turnUsername !== undefined) s.collabTurnUsername = patch.turnUsername.trim();
   if (patch.turnCredential !== undefined) s.collabTurnCredential = patch.turnCredential.trim();
   save(s); return s;
@@ -599,6 +607,8 @@ export function upsertMcpServer(e: { id?: string; name: string; transport?: "htt
   const s = load(); s.mcpServers = s.mcpServers ?? [];
   const id = e.id || `mcp-${randomUUID().slice(0, 8)}`;
   const entry: McpServerEntry = { id, name: e.name.trim() || "MCP server", transport: e.transport ?? "http", url: e.url.trim(), token: e.token?.trim() || undefined, enabled: e.enabled ?? true };
+  // Saved without a token, the entry says that it has none: what the vault holds under its name is not its token.
+  if (!entry.token) entry.tokenRef = "";
   const i = s.mcpServers.findIndex((x) => x.id === id);
   if (i >= 0) s.mcpServers[i] = entry; else s.mcpServers.push(entry);
   save(s); return entry;

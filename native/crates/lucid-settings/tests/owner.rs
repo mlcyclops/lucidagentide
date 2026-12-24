@@ -551,17 +551,17 @@ fn each_new_secret_gets_a_new_name_and_the_old_one_goes() {
     scratch.put(r#"{"mcpServers":[{"id":"a","url":"u"}]}"#);
     let vault = MemoryVault::with(&[("mcp:a", "old"), ("key:K", "k")]);
     let owner = owner(&scratch, &FakeClock::new(), &vault);
-    // Another address with the same secret: the name stays.
+    // Another setting of the entry with the same secret: the name stays.
     owner
         .update(|settings| {
             assert_eq!(server(settings)["token"], "old");
             assert_eq!(settings.values["keys"], json!({"K": "k"}));
-            server(settings)["url"] = json!("v");
+            server(settings)["name"] = json!("n");
         })
         .expect("saved");
     assert_eq!(
         scratch.json(),
-        json!({"mcpServers": [{"id": "a", "url": "v"}]})
+        json!({"mcpServers": [{"id": "a", "url": "u", "name": "n"}]})
     );
     // Another secret.
     owner
@@ -697,11 +697,76 @@ fn without_a_vault_a_new_secret_is_an_error_and_everything_else_is_saved() {
         .expect("saved");
     assert_eq!(
         scratch.json(),
-        json!({"mcpServers": [{"id": "a", "url": "v", "tokenRef": "mcp:a@1"}]})
+        json!({"mcpServers": [{"id": "a", "url": "v", "tokenRef": ""}]})
     );
     let saved = owner.update(|settings| server(settings)["token"] = json!("new"));
     assert!(matches!(saved, Err(SaveError::Vault(_))));
     assert_eq!(vault.get("mcp:a@1").as_deref(), Some("t"));
+}
+
+#[test]
+fn a_new_address_gets_a_secret_only_when_one_is_entered_for_it() {
+    let scratch = Scratch::new();
+    scratch.put(
+        r#"{"mcpServers":[{"id":"a","url":"https://old"},{"id":"b","url":"https://b"}],"collabIceUrls":["stun:s","turn:old"]}"#,
+    );
+    let vault = MemoryVault::with(&[
+        ("mcp:a", "tok"),
+        ("mcp:b", "tok-b"),
+        ("turn:credential", "cred"),
+    ]);
+    let owner = owner(&scratch, &FakeClock::new(), &vault);
+    let token = |owner: &Owner, nth: usize| {
+        owner.load().expect("loaded").values["mcpServers"][nth]
+            .get("token")
+            .cloned()
+    };
+    let credential = |owner: &Owner| {
+        owner
+            .load()
+            .expect("loaded")
+            .values
+            .get("collabTurnCredential")
+            .cloned()
+    };
+
+    // The vault cannot be read: nothing shows that the entries have a secret.
+    vault.unreadable.store(true, Ordering::SeqCst);
+    owner
+        .update(|settings| {
+            server(settings)["url"] = json!("https://new");
+            settings.values["collabIceUrls"] = json!(["stun:s", "turn:old", "turn:new"]);
+        })
+        .expect("saved");
+    vault.unreadable.store(false, Ordering::SeqCst);
+    assert_eq!(token(&owner, 0), None);
+    assert_eq!(credential(&owner), None);
+    assert_eq!(token(&owner, 1), Some(json!("tok-b")), "its address stayed");
+
+    // The vault can be read, and the old secret is still in the settings that are saved.
+    owner
+        .update(|settings| settings.values["mcpServers"][1]["url"] = json!("https://c"))
+        .expect("saved");
+    assert_eq!(token(&owner, 1), None);
+    assert_eq!(scratch.json()["mcpServers"][1]["tokenRef"], "");
+    assert!(!vault.names().contains(&"mcp:b".to_owned()));
+
+    // A secret that comes with the address stays with it, and a server less takes nothing away.
+    owner
+        .update(|settings| {
+            server(settings)["url"] = json!("https://newer");
+            server(settings)["token"] = json!("tok-newer");
+            settings.values["collabIceUrls"] = json!(["turn:newer"]);
+            settings
+                .values
+                .insert("collabTurnCredential".into(), json!("cred-newer"));
+        })
+        .expect("saved");
+    owner
+        .update(|settings| settings.values["collabIceUrls"] = json!(["stun:other", "turn:newer"]))
+        .expect("saved");
+    assert_eq!(token(&owner, 0), Some(json!("tok-newer")));
+    assert_eq!(credential(&owner), Some(json!("cred-newer")));
 }
 
 /// Puts a folder where the file is, so that it cannot be written any more.
@@ -802,7 +867,7 @@ fn the_secrets_the_file_still_holds_move_before_a_new_one_is_stored() {
                     Some(new) => drop(keys.insert("K".into(), json!(new))),
                     None => drop(keys.shift_remove("K")),
                 }
-                server(settings)["url"] = json!("u");
+                server(settings)["name"] = json!("n");
             })
             .expect("saved");
         assert_eq!(vault.get("key:K").as_deref(), new);
@@ -810,7 +875,7 @@ fn the_secrets_the_file_still_holds_move_before_a_new_one_is_stored() {
         assert_eq!(vault.get("mcp:a").as_deref(), Some("secret-a"));
         assert_eq!(
             scratch.json(),
-            json!({"mcpServers": [{"id": "a", "url": "u"}]}),
+            json!({"mcpServers": [{"id": "a", "name": "n"}]}),
             "nothing that moved comes back"
         );
     }
