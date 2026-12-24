@@ -78,7 +78,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
-use lucid_base::atomic_file::{with_retry, write_atomic_with};
+use lucid_base::atomic_file::{is_temp_name, with_retry, write_atomic_with};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
@@ -1467,22 +1467,7 @@ fn sealed_files_in(dir: &Path) -> Result<Vec<String>, VaultError> {
 /// Removes what writes that were stopped left behind: ciphertext under the name [`write_atomic_with`] gives
 /// it, and only when it is as old as a lock that may be taken over. Runs inside `secrets.lock`. Best effort.
 fn remove_old_temps(dir: &Path) {
-    let is_ours = |name: &str| {
-        let middle = name
-            .strip_prefix(SECRETS_FILE)
-            .and_then(|r| r.strip_prefix('.'))
-            .and_then(|r| r.strip_suffix(".tmp"));
-        middle
-            .and_then(|m| m.split_once('.'))
-            .is_some_and(|(pid, random)| {
-                !pid.is_empty()
-                    && pid.bytes().all(|b| b.is_ascii_digit())
-                    && random.len() == 8
-                    && random
-                        .bytes()
-                        .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-            })
-    };
+    let is_ours = |name: &str| is_temp_name(name, SECRETS_FILE);
     for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
         if !entry.file_name().to_str().is_some_and(is_ours) {
             continue;

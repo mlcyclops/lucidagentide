@@ -163,6 +163,7 @@ Tests: all 3 of `eta_backtest.test.ts`.
 - The settings (embeddings, Creator refs, Local Providers) are read through a closure at each refresh; `settings_store.ts` is not part of this crate.
 - A key the process was started with is used at every refresh while its provider keeps its vault entry and host. The report's `names` are those from the vault.
 - Beside `LUCID_GIT_PAT_<HOST>` goes `LUCID_GIT_HOST_<HOST>`, the host the token was saved for, or `LUCID_GIT_LABEL_HOST_<HOST>` when only the entry's label names one (`lucid_vault::cred_env`). `redact_names` leaves both out.
+- `apply_to` is for the start of an agent alone; no other child gets these variables. `VaultEnv` holds the values as text for the life of the engine, so the engine is started with core dumps off.
 - The TS logs the names after each change; here the caller has them in `VaultEnvReport`.
 
 The TS has no tests of its own; there are 7 `char_vault_env_*`.
@@ -175,8 +176,13 @@ The TS has no tests of its own; there are 7 `char_vault_env_*`.
 - `.gitignore` keeps its bytes and its mode. A `.env` that is not UTF-8 is read and not written.
 - A blank after an import is made in the text that was imported; a file that changed meanwhile is reported in `file_problem`.
 - An imported git token gets its host.
+- Every blank also overwrites and removes the temporary files of that `.env` (`.env.<pid>.<8 hex digits>.tmp`), and nothing else.
+- When a digest cannot be computed, no value is blanked, the entry stays in the journal and counts as failed. A journal that is not understood is not written over, and no `.env` is filled while it is there. An entry that is not understood is kept. The journal's folder is made with mode 0700.
+- A file counts as the repository's (`tracked`) when git says so, and also when git gives no clear answer and the workspace or a folder above it has a `.git`.
+- The timer ends by the time that passed or by the wall clock, whichever comes first. It looks at both at least once a minute.
+- `startup_cleanup` runs before anything else in the engine, and `shutdown_cleanup` on every way out.
 
-Tests: 25 `ts_*` for the tests that are not about routes or the start of an agent, 6 `char_*`, and 2 `diff_*` that run the TS under Bun on the same workspace, vault and journal (need `bun` and `git` on PATH).
+Tests: 25 `ts_*` for the tests that are not about routes or the start of an agent, 14 `char_*`, and 2 `diff_*` that run the TS under Bun on the same workspace, vault and journal (need `bun` and `git` on PATH).
 
 ## vault_destinations (`desktop/vault_destinations.ts`)
 
@@ -184,8 +190,10 @@ Tests: 25 `ts_*` for the tests that are not about routes or the start of an agen
 - Calls block. The automatic backup runs on one thread that ends when nothing waits; `flush_auto_backup` is for a clean shutdown.
 - Entries of one push go out in the order of their names there.
 - The problems of a refused input come in the order of the sorted field names.
+- `scrub_values` finds a value as it is, inside JSON and in base64, and each of these also percent-encoded or as a web form writes it, in any mix.
+- Saving a destination, turning on its automatic backup, an import and `materialize` are actions of a person, never a tool of the model.
 
-Tests: 14 `ts_dest_*` for `vault_destinations.test.ts` without its route tests and the one against an installed add-on, 2 `char_dest_*`, 1 `char_lifecycle_*`, and 1 `diff_*` for the pure functions beside the TS under Bun.
+Tests: 14 `ts_dest_*` for `vault_destinations.test.ts` without its route tests and the one against an installed add-on, 3 `char_dest_*`, 1 `char_lifecycle_*`, and 1 `diff_*` for the pure functions beside the TS under Bun.
 
 ## settings_vault
 
@@ -199,7 +207,7 @@ Tests: 2 `char_settings_vault_*`.
 
 ## remote_agents (`harness/mcp/registry.ts`)
 
-- Entries are JSON values, so a field of another build stays. The file is written by temp file and rename; a file that cannot be read is an error for a write.
+- Entries are JSON values, so a field of another build stays. The file is written by temp file and rename; a file that cannot be read or is not understood is an error for a write. Other fields of the file and entries of another shape are kept.
 - `lucidBinPath` is the caller's.
 
-Tests: the 6 of `registry.test.ts` as 5 `ts_registry_*`, and 2 `char_registry_*`.
+Tests: the 6 of `registry.test.ts` as 5 `ts_registry_*`, and 3 `char_registry_*`.

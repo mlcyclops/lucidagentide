@@ -535,8 +535,55 @@ fn forms(value: &str) -> impl Iterator<Item = String> {
     [value.to_owned(), escaped, b64, url, open].into_iter()
 }
 
+/// How `text` begins with `form` as an address or a web form spells it: any sign as it is or as `%XX`, a
+/// blank also as `+`. Its length there; `Err` with how many bytes of `form` were read when the text ended.
+fn spelled(form: &[u8], text: &[u8]) -> Option<Result<usize, usize>> {
+    let digit = |b: u8| char::from(b).to_digit(16);
+    let mut rest = text;
+    for (read, b) in form.iter().enumerate() {
+        rest = match rest {
+            [] => return Some(Err(read)),
+            [b'%', high, low, after @ ..]
+                if digit(*high) == Some(u32::from(b >> 4))
+                    && digit(*low) == Some(u32::from(b & 15)) =>
+            {
+                after
+            }
+            [b'%'] => return Some(Err(read)),
+            [b'%', high] if digit(*high) == Some(u32::from(b >> 4)) => return Some(Err(read)),
+            [c, after @ ..] if c == b || (*b == b' ' && *c == b'+') => after,
+            _ => return None,
+        };
+    }
+    Some(Ok(text.len() - rest.len()))
+}
+
+/// `text` without `form` as [`spelled`] finds it, also where the text was cut off inside it.
+fn without_spelled(text: &str, form: &str, gone: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(next) = rest.chars().next() {
+        match spelled(form.as_bytes(), rest.as_bytes()) {
+            Some(Ok(len)) => {
+                out.push_str(gone);
+                rest = rest.get(len..).unwrap_or_default();
+            }
+            Some(Err(read)) if read >= 4 => {
+                out.push_str(gone);
+                rest = "";
+            }
+            _ => {
+                out.push(next);
+                rest = rest.get(next.len_utf8()..).unwrap_or_default();
+            }
+        }
+    }
+    out
+}
+
 /// `text` without the `secrets` of four characters and more, in any of the forms a program may print them,
-/// also when the end of the text was cut off inside one.
+/// each also as it stands in an address or a web form, and also when the end of the text was cut off inside
+/// one.
 pub fn scrub_values<S: AsRef<str>>(text: &str, secrets: &[S]) -> String {
     const GONE: &str = "[redacted]";
     let mut all: Vec<String> = secrets
@@ -553,6 +600,9 @@ pub fn scrub_values<S: AsRef<str>>(text: &str, secrets: &[S]) -> String {
     for form in &all {
         if out.contains(form.as_str()) {
             out = out.replace(form.as_str(), GONE);
+        }
+        if out.contains(['%', '+']) {
+            out = without_spelled(&out, form, GONE);
         }
     }
     let cut = all

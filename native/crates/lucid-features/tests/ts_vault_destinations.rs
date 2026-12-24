@@ -760,6 +760,35 @@ fn ts_dest_scrubbing_takes_every_form() {
 }
 
 #[test]
+fn char_dest_scrubbing_takes_a_value_in_an_address_and_in_a_form() {
+    let v = "Fk+e/9~not=real&x y\u{e9}%25";
+    let b64 = base64::engine::general_purpose::STANDARD.encode("??>>~~k1");
+    assert_eq!(b64, "Pz8+Pn5+azE=");
+    for text in [
+        "Fk%2Be%2F9~not%3Dreal%26x%20y%C3%A9%2525",
+        "Fk%2be%2f9~not%3dreal%26x%20y%c3%a9%2525",
+        "Fk%2Be%2F9%7Enot%3Dreal%26x+y%C3%A9%2525",
+        // A program that leaves some of them as they are.
+        "Fk%2Be/9~not=real%26x%20y\u{e9}%2525",
+        "Pz8%2BPn5%2BazE%3D",
+        "Pz8%2BPn5%2BazE",
+    ] {
+        let secrets = [v, "??>>~~k1"];
+        let line = format!("GET /x?secret={text}&y=%20\u{e9}+z");
+        assert_eq!(
+            scrub_values(&line, &secrets),
+            "GET /x?secret=[redacted]&y=%20\u{e9}+z",
+            "{text}"
+        );
+    }
+    // Cut off inside, also inside one sign.
+    for end in ["Fk%2Be%2F9", "Fk%2Be%2", "Fk%2Be%"] {
+        assert_eq!(scrub_values(&format!("s={end}"), &[v]), "s=[redacted]");
+    }
+    assert_eq!(scrub_values("s=Fk%2B", &[v]), "s=Fk%2B");
+}
+
+#[test]
 fn diff_dest_the_pure_functions_answer_as_the_typescript() {
     let names: Vec<&str> = NAMES
         .iter()

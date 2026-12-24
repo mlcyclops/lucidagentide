@@ -21,12 +21,58 @@ pub(super) fn own_start_mark() -> Option<&'static str> {
 /// The start mark of a process, `None` where it cannot be read.
 #[cfg(target_os = "linux")]
 pub(super) fn start_mark(pid: i64) -> Option<String> {
-    let stat = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
     let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
-    // The program's name stands in brackets and may hold anything. The start is the 20th field after it.
-    let stat = String::from_utf8_lossy(&stat);
-    let ticks = stat.rsplit_once(") ")?.1.split(' ').nth(19)?;
+    let ticks = stat_field(&stat(pid)?, 19)?.to_owned();
     Some(format!("{}:{ticks}", boot.trim()))
+}
+
+#[cfg(target_os = "linux")]
+fn stat(pid: i64) -> Option<String> {
+    let stat = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
+    Some(String::from_utf8_lossy(&stat).into_owned())
+}
+
+/// The field number `at` after the program's name, which stands in brackets and may hold anything.
+#[cfg(target_os = "linux")]
+fn stat_field(stat: &str, at: usize) -> Option<&str> {
+    stat.rsplit_once(") ")?.1.split(' ').nth(at)
+}
+
+/// The process ended, and its number stays only until its parent has asked how. Read on Linux; elsewhere the
+/// answer is no.
+pub(super) fn has_ended(pid: i64) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        stat(pid).is_some_and(|stat| ended(&stat))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = pid;
+        false
+    }
+}
+
+/// State `Z` with no thread but the first: one whose first thread ended shows the same state and runs on.
+#[cfg(target_os = "linux")]
+fn ended(stat: &str) -> bool {
+    let threads = stat_field(stat, 17).and_then(|n| n.parse::<u32>().ok());
+    stat_field(stat, 0) == Some("Z") && threads.is_some_and(|n| n < 2)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::ended;
+
+    #[test]
+    fn a_process_has_ended_when_no_thread_of_it_runs() {
+        let stat = |state: &str, threads: u32| {
+            format!("42 (a) Z (b) {state} 7 42 42 0 -1 4 0 0 0 0 0 0 0 0 20 0 {threads} 0 99 0")
+        };
+        assert!(ended(&stat("Z", 1)));
+        assert!(!ended(&stat("Z", 2)));
+        assert!(!ended(&stat("S", 1)));
+        assert!(!ended("42 (cut) Z 7"));
+    }
 }
 
 /// The start mark of a process, `None` where it cannot be read.

@@ -144,6 +144,31 @@ fn char_registry_a_foreign_field_stays_and_odd_files_have_no_entries() {
     assert_eq!(r.list().len(), 2);
 }
 
+/// A file that is there and not understood is never replaced, and what is no entry of ours stays in it.
+#[test]
+fn char_registry_a_write_keeps_what_it_does_not_understand() {
+    let s = Scratch::new("agents");
+    let r = registry(&s);
+    let file = s.0.join("agents.json");
+    for odd in ["", "[]", "7", "{\"agents\":{}}", "{\"other\":1}", "{"] {
+        fs::write(&file, odd).unwrap();
+        let e = r.upsert(&agent("x", "hermes")).unwrap_err();
+        assert!(e.to_string().contains("not understood"), "{e}");
+        r.remove("x").unwrap_err();
+        r.set_enabled("x", true).unwrap_err();
+        assert_eq!(fs::read_to_string(&file).unwrap(), odd);
+    }
+    let theirs = json!({"id": "b", "url": "acp://x"});
+    let all = json!({"format": 2, "agents": [theirs, "text"]});
+    fs::write(&file, all.to_string()).unwrap();
+    let e = r.upsert(&agent("x", "hermes")).unwrap();
+    r.set_enabled(id(&e), false).unwrap();
+    assert_eq!(r.list().len(), 1);
+    r.remove(id(&e)).unwrap();
+    let after: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    assert_eq!(after, all);
+}
+
 /// A file that cannot be read stays as it is.
 #[test]
 fn char_registry_a_file_that_cannot_be_read_is_not_replaced() {

@@ -24,6 +24,7 @@ use std::time::{Duration, Instant};
 
 use lucid_features::vault_env_import::*;
 use lucid_vault::engine_vault::VaultSource;
+use lucid_vault::fips_crypto::{FipsCrypto, FipsPolicy};
 use lucid_vault::vault_store::workspace_ref;
 use serde_json::{Value, json};
 use vault_common::{Engine, bun};
@@ -861,6 +862,235 @@ fn char_materialize_what_a_shell_would_read_wrongly_is_quoted_and_read_back() {
     assert_eq!(scan.rows[0].status, EnvStatus::Same, "{written}");
     b.unmaterialize(&ws, ".env").unwrap();
     assert_eq!(text(&ws), "ODD=\r\nA=1\r\nMISSING_EOL=\r\n");
+}
+
+/// Names a stopped write leaves, and names that only look alike.
+#[test]
+fn char_materialize_every_cleanup_removes_the_temporary_files_of_the_file() {
+    for way in ["start", "shutdown", "request", "timer"] {
+        let mut b = Bench::new();
+        let ws = b.ready("app", &two_secrets());
+        let left = [".env.123.0123abcd.tmp", ".env.4000000.89abcdef.tmp"];
+        let kept = [
+            ".env.123.0123abc.tmp",
+            ".env.123.0123ABCD.tmp",
+            ".env.x.0123abcd.tmp",
+            ".env.123.0123abcd.tmp.keep",
+            ".env.local.123.0123abcd.tmp",
+            "app.env.123.0123abcd.tmp",
+        ];
+        let time = Duration::from_millis(if way == "timer" { 300 } else { 300_000 });
+        for name in left.iter().chain(&kept) {
+            fs::write(ws.join(name), STRIPE).unwrap();
+        }
+        let folder = ws.join(".env.9.00000000.tmp");
+        fs::create_dir(&folder).unwrap();
+        #[cfg(unix)]
+        let (target, link) = (ws.join("target"), ws.join(".env.9.00000001.tmp"));
+        #[cfg(unix)]
+        {
+            fs::write(&target, "mine").unwrap();
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+        }
+        b.materialize_for(&ws, ".env", time).unwrap();
+        match way {
+            "start" => {
+                b = b.after_a_crash();
+                let done = b.reblank_journal();
+                assert_eq!((done.reblanked, done.failed), (1, 0));
+            }
+            "shutdown" => assert_eq!(b.unmaterialize_all().failed, 0),
+            "request" => assert!(b.unmaterialize(&ws, ".env").unwrap().blanked),
+            _ => {
+                let start = Instant::now();
+                while b.journal() != json!([]) {
+                    assert!(start.elapsed() < Duration::from_secs(20), "still recorded");
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            }
+        }
+        assert!(!text(&ws).contains(STRIPE), "{way}");
+        for name in left {
+            assert!(!ws.join(name).exists(), "{way}: {name}");
+        }
+        for name in kept {
+            assert_eq!(fs::read_to_string(ws.join(name)).unwrap(), STRIPE, "{way}");
+        }
+        assert!(folder.is_dir());
+        #[cfg(unix)]
+        {
+            assert!(link.is_symlink());
+            assert_eq!(fs::read_to_string(&target).unwrap(), "mine");
+        }
+    }
+}
+
+/// The engine ended between the temporary file and its rename, and there was no file yet.
+#[test]
+fn char_materialize_the_next_start_removes_the_file_of_a_write_that_never_ended() {
+    let b = Bench::new();
+    let ws = b.ready("app", &two_secrets());
+    fs::remove_file(ws.join(".env")).unwrap();
+    let Bench { engine, files } = b;
+    drop(files);
+    // Leaves what a process that ends here leaves.
+    let files = files_of(&engine, |_, _| panic!("ended here"));
+    let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        files.materialize(&ws, ".env", 5)
+    }));
+    assert!(ended.is_err());
+    let holds_one = || {
+        let all = fs::read_dir(&ws).unwrap();
+        all.map(|f| fs::read_to_string(f.unwrap().path()).unwrap())
+            .any(|t| t.contains(STRIPE))
+    };
+    assert!(holds_one(), "the test shows something");
+    let b = Bench { engine, files }.after_a_crash();
+    assert_eq!(b.reblank_journal(), Reblanked::default());
+    assert!(!holds_one());
+    assert_eq!(b.journal(), json!([]));
+}
+
+/// Without a digest nobody can tell whose the values are: the record waits for a start that can.
+#[test]
+fn char_materialize_a_file_stays_recorded_while_cryptography_is_refused() {
+    let folder = vault_common::Scratch::new("policy");
+    let policy = folder.0.join("policy.json");
+    let crypto =
+        FipsCrypto::without_native_module(FipsPolicy::new(None, Some(policy.clone()), None));
+    let engine = Engine::with_crypto(&[], "", Arc::new(crypto));
+    let files = files_of(&engine, plain_rename);
+    let b = Bench { engine, files };
+    let ws = b.ready("app", &two_secrets());
+    b.materialize(&ws, ".env", 5).unwrap();
+    let (journal, written) = (b.journal(), text(&ws));
+    let b = b.after_a_crash();
+    fs::write(&policy, "not a policy").unwrap();
+    for done in [b.reblank_journal(), b.unmaterialize_all()] {
+        assert_eq!((done.reblanked, done.failed), (0, 1));
+    }
+    b.unmaterialize(&ws, ".env").unwrap_err();
+    assert_eq!((b.journal(), text(&ws)), (journal, written));
+    fs::remove_file(&policy).unwrap();
+    assert_eq!(b.reblank_journal().reblanked, 1);
+    assert!(!text(&ws).contains(STRIPE));
+}
+
+/// With a `.git` in the folder or above it, the file is the repository's until git says otherwise.
+#[test]
+fn char_git_a_file_counts_as_the_repositorys_while_git_gives_no_clear_answer() {
+    let env = format!("OPENAI_API_KEY=sk-FAKEfakeFAKEfake00000007G\nGITHUB_TOKEN={GH}\n");
+    let append = |file: PathBuf, more: &str| {
+        let text = fs::read_to_string(&file).unwrap_or_default();
+        fs::write(file, text + more).unwrap();
+    };
+    for case in ["config", "elsewhere", "history", "below", "no git"] {
+        let mut b = Bench::new();
+        let top = b.workspace("repo", &env);
+        git(&top, &["init", "-q"]);
+        git(&top, &["add", ".env"]);
+        git(&top, &["commit", "-q", "-m", "x"]);
+        // Only the history still knows it.
+        git(&top, &["rm", "-q", "--cached", ".env"]);
+        fs::write(top.join(".gitignore"), ".env\n").unwrap();
+        let dot_git = top.join(".git");
+        let ws = if case == "below" {
+            append(dot_git.join("config"), "[broken\n");
+            b.workspace("repo/sub/app", &env)
+        } else {
+            top
+        };
+        match case {
+            "config" => append(dot_git.join("config"), "[broken\n"),
+            "elsewhere" => git(&ws, &["config", "core.worktree", "../../elsewhere"]),
+            "history" => append(dot_git.join("refs/heads/odd"), "nothing\n"),
+            "no git" => {
+                let e = &b.engine;
+                let (store, vars) = (Arc::clone(&e.store), Arc::clone(&e.env));
+                let journal = e.scratch.0.join("data").join(MATERIALIZED_FILE);
+                b.files = EnvFiles::new(store, vars, e.host.clone(), None, journal);
+            }
+            _ => {}
+        }
+        let scan = b.scan(&ws, ".env").unwrap();
+        assert!(scan.tracked, "{case}: {scan:?}");
+        assert!(scan.rows.iter().all(|r| r.from_repo), "{case}");
+        b.import_all(&ws);
+        let e = &b.engine;
+        assert_eq!(e.get("key:OPENAI_API_KEY"), None, "{case}");
+        assert_eq!(e.get("git_pat_github_com"), None, "{case}");
+        assert_eq!(e.env.get("OPENAI_API_KEY"), None, "{case}");
+        assert!(e.get(&b.reference(&ws, "OPENAI_API_KEY")).is_some());
+    }
+}
+
+#[test]
+fn char_git_an_ignored_file_in_a_repository_without_commits_is_the_users() {
+    let b = Bench::new();
+    let ws = b.workspace("repo", &format!("GITHUB_TOKEN={GH}\n"));
+    git(&ws, &["init", "-q"]);
+    fs::write(ws.join(".gitignore"), ".env\n").unwrap();
+    let scan = b.scan(&ws, ".env").unwrap();
+    assert!(scan.is_git && scan.ignored && !scan.tracked);
+    b.import_all(&ws);
+    assert_eq!(b.engine.get("git_pat_github_com").as_deref(), Some(GH));
+}
+
+/// What another build wrote into the journal outlives every step of this one.
+#[test]
+fn char_materialize_a_journal_this_build_does_not_understand_is_left_alone() {
+    let b = Bench::new();
+    let ws = b.ready("app", &two_secrets());
+    let blank = text(&ws);
+    let file = b.engine.scratch.0.join("data").join(MATERIALIZED_FILE);
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    for odd in [r#"{"format":2,"files":[{"path":"/x"}]}"#, "", "[", "7"] {
+        fs::write(&file, odd).unwrap();
+        for done in [b.reblank_journal(), b.unmaterialize_all()] {
+            assert_eq!((done.reblanked, done.failed), (0, 1), "{odd}");
+        }
+        let e = b.materialize(&ws, ".env", 5).unwrap_err();
+        assert!(e.to_string().contains("not understood"), "{e}");
+        assert_eq!(text(&ws), blank);
+        assert_eq!(fs::read_to_string(&file).unwrap(), odd);
+    }
+}
+
+#[test]
+fn char_materialize_an_entry_this_build_does_not_understand_is_kept() {
+    let b = Bench::new();
+    let ws = b.ready("app", &two_secrets());
+    let file = b.engine.scratch.0.join("data").join(MATERIALIZED_FILE);
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let theirs = json!({"path": "/x/.env", "names": ["A"], "until": "2027-01-01", "digests": []});
+    fs::write(&file, json!([theirs]).to_string()).unwrap();
+    b.materialize(&ws, ".env", 5).unwrap();
+    // A field of another build beside ours.
+    let mut journal = b.journal();
+    assert_eq!(
+        (journal[0].clone(), journal[1]["path"].is_string()),
+        (theirs.clone(), true)
+    );
+    journal[1]["by"] = "another build".into();
+    fs::write(&file, journal.to_string()).unwrap();
+    b.materialize(&ws, ".env", 5).unwrap();
+    assert_eq!(b.journal()[1]["by"], "another build");
+    b.unmaterialize(&ws, ".env").unwrap();
+    assert_eq!(b.journal(), json!([theirs]));
+    let done = b.reblank_journal();
+    assert_eq!((done.reblanked, done.failed), (0, 1));
+    assert_eq!(b.journal(), json!([theirs]));
+}
+
+#[cfg(unix)]
+#[test]
+fn char_materialize_the_folder_of_the_journal_is_the_users_alone() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let b = Bench::new();
+    let ws = b.ready("app", &two_secrets());
+    b.materialize(&ws, ".env", 5).unwrap();
+    let mode = fs::metadata(b.engine.scratch.0.join("data")).unwrap();
+    assert_eq!(mode.permissions().mode() & 0o777, 0o700);
 }
 
 // ---- both engines ----

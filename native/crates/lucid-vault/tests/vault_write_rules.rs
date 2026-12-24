@@ -101,13 +101,61 @@ fn a_live_owner_keeps_its_lock_however_old_it_is() {
     let s = Scratch::new("rules");
     let lock = s.0.join("secrets.lock");
     let ours = held_body(&lock)["start"].clone();
-    // Its own start, none, and one that is no text: nothing says that the pid is another program's.
-    for start in [Some(ours), None, Some(json!(7))] {
-        let body = old_lock_of_ours(&lock, start);
-        let e = with_file_lock(&lock, quick(100), || Ok(())).expect_err("held");
-        assert!(e.to_string().contains("is held by pid"), "{e}");
-        assert_eq!(fs::read_to_string(&lock).unwrap(), body);
+    let body = old_lock_of_ours(&lock, Some(ours));
+    let e = with_file_lock(&lock, quick(100), || Ok(())).expect_err("held");
+    assert!(e.to_string().contains("is held by pid"), "{e}");
+    assert_eq!(fs::read_to_string(&lock).unwrap(), body);
+}
+
+/// Without a start that is a text, a lock is judged by its age.
+#[test]
+fn a_lock_without_a_start_goes_by_its_age() {
+    let s = Scratch::new("rules");
+    let lock = s.0.join("secrets.lock");
+    for start in [None, Some(json!(7))] {
+        old_lock_of_ours(&lock, start);
+        with_file_lock(&lock, quick(2000), || Ok(())).expect("taken over");
     }
+    fs::write(&lock, r#"{"pid":1}"#).unwrap();
+    with_file_lock(&lock, quick(100), || Ok(())).expect_err("too young");
+    set_age(&lock, LONG_AGO);
+    with_file_lock(&lock, quick(2000), || Ok(())).expect("taken over");
+}
+
+/// A process that ended and whose parent has not asked for its exit code yet.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_holder_that_ended_owns_no_lock_before_its_parent_noticed() {
+    let s = Scratch::new("rules");
+    let lock = s.0.join("secrets.lock");
+    let mut child = std::process::Command::new("sleep")
+        .arg("60")
+        .spawn()
+        .unwrap();
+    let stat = || {
+        let line = fs::read_to_string(format!("/proc/{}/stat", child.id())).unwrap();
+        let rest = line.rsplit_once(") ").unwrap().1.to_owned();
+        let fields: Vec<String> = rest.split(' ').map(str::to_owned).collect();
+        fields
+    };
+    let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap();
+    let start = format!("{}:{}", boot.trim(), stat()[19]);
+    let body = json!({"pid": child.id(), "token": "o", "ts": now_ms() - 120_000, "start": start});
+    fs::write(&lock, body.to_string()).unwrap();
+    with_file_lock(&lock, quick(100), || Ok(())).expect_err("it runs");
+    // SAFETY: signals the child made above, whose number is ours until it is waited for.
+    assert_eq!(
+        unsafe { libc::kill(child.id().try_into().unwrap(), libc::SIGKILL) },
+        0
+    );
+    let since = Instant::now();
+    while stat()[0] != "Z" {
+        assert!(since.elapsed() < Duration::from_secs(10), "still there");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let taken = with_file_lock(&lock, quick(2000), || Ok(()));
+    child.wait().unwrap();
+    taken.expect("taken over");
 }
 
 #[test]

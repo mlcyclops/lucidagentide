@@ -10,8 +10,9 @@
 //! that cannot be had is an error, never a reason to go on without it.
 //!
 //! `start` is the holder's start mark ([`start_mark`]): a live process whose mark differs only got the pid
-//! later and owns nothing. No clock is compared for that. Where a lock has no `start`, or the mark of the
-//! live process cannot be read, the live pid owns the lock.
+//! later and owns nothing. No clock is compared for that. Where the mark of the live process cannot be read,
+//! the live pid owns the lock. A lock without a `start` is judged by its age alone. A process that ended and
+//! that its parent has not waited for is gone (read on Linux).
 //!
 //! One process at a time judges and removes a dead owner's lock: it holds an operating system lock on
 //! `<lock>.takeover`, a file that is never deleted.
@@ -30,7 +31,7 @@ use lucid_base::atomic_file::{RETRYABLE, err_code, with_retry};
 use serde_json::{Value, json};
 
 use super::VaultError;
-use super::start_mark::{own_start_mark, start_mark};
+use super::start_mark::{has_ended, own_start_mark, start_mark};
 use crate::files::{open_no_follow, read_open};
 use crate::js;
 use crate::secret_fallback::{create_new_private, pid_alive};
@@ -189,13 +190,10 @@ impl Owner {
 
     /// The process that wrote the lock still runs, as far as can be told.
     fn is_alive(&self) -> bool {
-        let Some(pid) = self.pid.filter(|pid| pid_alive(*pid)) else {
+        let (Some(pid), Some(then)) = (self.pid, &self.start) else {
             return false;
         };
-        match (&self.start, start_mark(pid)) {
-            (Some(then), Some(now)) => *then == now,
-            _ => true,
-        }
+        pid_alive(pid) && !has_ended(pid) && start_mark(pid).is_none_or(|now| *then == now)
     }
 
     /// Old, and nobody is behind it. A time in the future counts by its distance: the clock was set back.

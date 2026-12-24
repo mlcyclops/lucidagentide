@@ -12,7 +12,9 @@
 //! What `materialize` wrote is blanked again by a timer, on request, at shutdown, or at the next start after a
 //! crash. A journal under the data root, written before the file, says what to blank: the path, the names and
 //! a keyed digest of each value, never a value. Only a value that matches a digest is blanked, so what the
-//! user typed over it stays. Both engines read and write the same journal.
+//! user typed over it stays. The temporary files of the file go with it. A file that could not be judged or
+//! blanked stays recorded. Both engines read and write the same journal; what this one does not understand of
+//! it is kept and counted as failed.
 //!
 //! The file is opened once and judged by that handle: a regular file, not a link, at most 256 KiB, directly in
 //! the workspace. No value reaches a result, an error or a log line.
@@ -27,7 +29,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use lucid_base::atomic_file::write_atomic_with;
+use lucid_base::atomic_file::{is_temp_name, write_atomic_with};
 use lucid_base::child::run_bounded;
 use lucid_base::synced_path::{SyncedPathEnv, is_synced_path};
 use lucid_vault::engine_vault::{
@@ -37,14 +39,16 @@ use lucid_vault::env_file::{
     DotEnvAssignment, EnvSlotKind, blank_dot_env, map_env_name, parse_dot_env,
 };
 use lucid_vault::env_name_policy::{may_hold_workspace_env, provider_key_envs};
-use lucid_vault::files::{file_id, open_no_follow, read_open};
+use lucid_vault::files::{file_id, open_no_follow, read_open, remove_and_overwrite};
 use lucid_vault::fips_crypto::FipsCrypto;
 use lucid_vault::secret_fallback::HostEnv;
 use lucid_vault::vault_store::{VaultStore, workspace_ref};
 use lucid_workspace::agent_folder::real_path;
 use lucid_workspace::repo_collect::drop_git_vars;
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 
+use crate::state_file::make_private_dir;
 use crate::vault_env::VaultEnv;
 
 /// The file when none is named.
@@ -58,6 +62,8 @@ const MAX_MINUTES: u32 = 240;
 const MAX_ENV_BYTES: u64 = 256 * 1024;
 const MAX_IGNORE_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_JOURNAL_BYTES: u64 = 4 * 1024 * 1024;
+/// The longest sleep of a timer: the clock it sleeps by may stand still while the machine does.
+const WAKE: Duration = Duration::from_secs(60);
 const GIT_TIMEOUT: Duration = Duration::from_secs(15);
 const GIT_OUTPUT: u64 = 64 * 1024;
 
@@ -183,7 +189,8 @@ pub struct EnvScan {
     pub ignored: bool,
     /// Some commit ever held it; `None` when git cannot say.
     pub committed: Option<bool>,
-    /// Git has or would take it: it came with the repository.
+    /// Git has or would take it, or there is a repository and git gave no clear answer: it counts as one
+    /// that came with the repository.
     pub tracked: bool,
 }
 
@@ -276,7 +283,7 @@ pub struct Unmaterialized {
 pub struct Reblanked {
     /// Changed.
     pub reblanked: usize,
-    /// Could not be; they stay in the journal.
+    /// Could not be, or are recorded in a way this build does not understand; they stay in the journal.
     pub failed: usize,
 }
 
@@ -289,6 +296,16 @@ struct Entry {
     until: f64,
     /// `<salt>:<HMAC-SHA-256(salt, "NAME=value")>` in hex.
     digests: Vec<String>,
+    /// Fields of another build.
+    #[serde(flatten)]
+    rest: Map<String, Value>,
+}
+
+/// The journal: the entries this build understands, and the others as they are.
+#[derive(Default)]
+struct Journal {
+    ours: Vec<Entry>,
+    others: Vec<Value>,
 }
 
 impl Entry {
@@ -312,29 +329,38 @@ impl Entry {
                     digests.push(d);
                 }
             }
+            let mut rest = all.rest;
+            rest.extend(next.rest);
             Entry {
                 path: next.path,
                 until: next.until,
                 names: names.into_iter().collect(),
                 digests,
+                rest,
             }
         })
     }
 
-    /// The digest that says LUCID wrote this value.
-    fn digest_of(&self, crypto: &FipsCrypto, a: &DotEnvAssignment) -> Option<&str> {
+    /// The digest that says LUCID wrote this value. An error when that could not be computed.
+    fn digest_of(
+        &self,
+        crypto: &FipsCrypto,
+        a: &DotEnvAssignment,
+    ) -> Result<Option<&str>, EnvFileError> {
         if a.value.is_empty() {
-            return None;
+            return Ok(None);
         }
         let mut last: Option<(&str, String)> = None;
-        self.digests.iter().map(String::as_str).find(|d| {
+        for d in &self.digests {
             let salt = d.split_once(':').map_or("", |(salt, _)| salt);
             if last.as_ref().is_none_or(|(s, _)| *s != salt) {
-                let made = digest(crypto, salt, &a.name, &a.value).unwrap_or_default();
-                last = Some((salt, made));
+                last = Some((salt, digest(crypto, salt, &a.name, &a.value)?));
             }
-            last.as_ref().is_some_and(|(_, made)| made == d)
-        })
+            if last.as_ref().is_some_and(|(_, made)| made == d) {
+                return Ok(Some(d));
+            }
+        }
+        Ok(None)
     }
 }
 
@@ -527,18 +553,18 @@ impl Git<'_> {
         }
     }
 
-    #[expect(
-        clippy::fn_params_excessive_bools,
-        reason = "git's answer from the call before"
-    )]
-    fn is_ignored(&self, inside: bool, file: &str) -> Result<bool, EnvFileError> {
-        if inside {
-            match self.run(&["check-ignore", "-q", "--", file]) {
-                Some((0, _)) => return Ok(true),
-                Some((1, _)) => return Ok(false),
-                // Git failed: read the file instead.
-                _ => {}
-            }
+    fn check_ignore(&self, file: &str) -> Option<bool> {
+        match self.run(&["check-ignore", "-q", "--", file])?.0 {
+            0 => Some(true),
+            1 => Some(false),
+            _ => None,
+        }
+    }
+
+    /// Git's `answer`, or without one what `.gitignore` says.
+    fn is_ignored(&self, answer: Option<bool>, file: &str) -> Result<bool, EnvFileError> {
+        if let Some(answer) = answer {
+            return Ok(answer);
         }
         let text = read_ignore_file(self.ws)?.unwrap_or_default();
         let text = String::from_utf8_lossy(&text);
@@ -548,6 +574,13 @@ impl Git<'_> {
         };
         Ok(text.lines().any(|l| names(l.trim())))
     }
+}
+
+/// `ws` or a folder above it has a `.git`.
+fn has_repository(ws: &str) -> bool {
+    Path::new(ws).ancestors().any(|dir| {
+        !matches!(fs::symlink_metadata(dir.join(".git")), Err(e) if e.kind() == io::ErrorKind::NotFound)
+    })
 }
 
 /// The workspace's `.gitignore`, `None` when there is none.
@@ -599,6 +632,31 @@ fn replace(path: &Path, data: &[u8], rename: Rename) -> Result<(), EnvFileError>
     write_atomic_with(path, data, rename)
         .map(|_| ())
         .map_err(failed)
+}
+
+/// Removes the temporary files that writes of `path` which never ended left beside it. Runs while no write
+/// of this process does. One of another process that is still at it fails and changes nothing.
+fn remove_temps(path: &Path) -> Result<(), EnvFileError> {
+    let (Some(dir), Some(file)) = (path.parent(), path.file_name().and_then(|n| n.to_str())) else {
+        return Ok(());
+    };
+    let not_removed = |e: &io::Error| failed(format!("a temporary file of {file} is left ({e})"));
+    let mut result = Ok(());
+    for entry in fs::read_dir(dir).map_err(|e| not_removed(&e))? {
+        let entry = entry.map_err(|e| not_removed(&e))?;
+        let name = entry.file_name();
+        // The type is that of the name itself: a link is no file.
+        if !name.to_str().is_some_and(|n| is_temp_name(n, file))
+            || !entry.file_type().is_ok_and(|t| t.is_file())
+        {
+            continue;
+        }
+        match remove_and_overwrite(&entry.path()) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => result = Err(not_removed(&e)),
+            _ => {}
+        }
+    }
+    result
 }
 
 // ---- which workspace ----
@@ -795,30 +853,21 @@ impl EnvFiles {
     /// At start: blanks every file the journal lists, which an engine that was stopped could not.
     pub fn reblank_journal(&self) -> Reblanked {
         let mut timers = self.0.timers();
-        let list = self.0.read_journal();
-        for e in &list {
+        let journal = self.0.read_journal();
+        for e in journal.iter().flat_map(|j| &j.ours) {
             timers.written.remove(&key(&e.path));
         }
         self.0.changed.notify_all();
-        self.0.reblank(list)
+        self.0.reblank(journal, Vec::new())
     }
 
     /// At shutdown: blanks every file that was written now or is in the journal.
     pub fn unmaterialize_all(&self) -> Reblanked {
         let mut timers = self.0.timers();
-        let mut all: BTreeMap<String, Vec<Entry>> = BTreeMap::new();
         let written = std::mem::take(&mut timers.written).into_values();
-        for e in self
-            .0
-            .read_journal()
-            .into_iter()
-            .chain(written.map(|w| w.0))
-        {
-            all.entry(key(&e.path)).or_default().push(e);
-        }
         self.0.changed.notify_all();
         self.0
-            .reblank(all.into_values().filter_map(Entry::merge).collect())
+            .reblank(self.0.read_journal(), written.map(|w| w.0).collect())
     }
 }
 
@@ -866,6 +915,12 @@ fn filled(text: &str, env: &BTreeMap<String, Secret>) -> String {
     out
 }
 
+/// How long the values may stay: until the time is over by the one clock or the other. `left` is by the clock
+/// that nobody sets and that may stand still while the machine sleeps, `until` and `now` are epoch ms.
+fn time_left(left: Duration, until: u64, now: u64) -> Duration {
+    left.min(Duration::from_millis(until.saturating_sub(now)))
+}
+
 fn now_ms() -> u64 {
     let since = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -906,17 +961,22 @@ impl Shared {
         let there =
             !matches!(fs::symlink_metadata(&path), Err(e) if e.kind() == io::ErrorKind::NotFound);
         let inside = there && git.is_inside();
-        let git_ignores = there && git.is_ignored(inside, file)?;
-        let ever = if inside {
-            git.ever_committed(file)
+        let (answer, ever) = if inside {
+            (git.check_ignore(file), git.ever_committed(file))
         } else {
-            None
+            (None, None)
+        };
+        let git_ignores = there && git.is_ignored(answer, file)?;
+        let unclear = if inside {
+            answer.is_none() || ever.is_none()
+        } else {
+            there && has_repository(&ws)
         };
         let text = read_env_file(&ws, &path)?;
         let exists = text.is_some();
         let (is_git, ignored) = (exists && inside, exists && git_ignores);
         let committed = ever.filter(|_| exists);
-        let tracked = committed == Some(true) || (is_git && !ignored);
+        let tracked = committed == Some(true) || (is_git && !ignored) || (exists && unclear);
 
         let vault = self.store.vault().read();
         if let Some(why) = vault.problem {
@@ -1178,55 +1238,91 @@ impl Shared {
 
     // ---- the journal ----
 
-    fn read_journal(&self) -> Vec<Entry> {
+    /// An error, and so no write over it, when the file is there and not understood.
+    fn read_journal(&self) -> Result<Journal, EnvFileError> {
+        let not_read = |why: String| {
+            let file = self.journal.display();
+            failed(format!(
+                "the journal of written .env files, {file}, {why}; it was left as it is"
+            ))
+        };
         let read = open_no_follow(&self.journal, fs::OpenOptions::new().read(true))
             .and_then(|f| read_open(f, MAX_JOURNAL_BYTES));
-        let list: Vec<serde_json::Value> = read
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
-        list.into_iter()
-            .filter_map(|e| serde_json::from_value(e).ok())
-            .filter(Entry::is_valid)
-            .collect()
+        let bytes = match read {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Journal::default()),
+            Err(e) => return Err(not_read(format!("cannot be read ({e})"))),
+        };
+        let list: Vec<Value> =
+            serde_json::from_slice(&bytes).map_err(|_| not_read("is not understood".to_owned()))?;
+        let mut journal = Journal::default();
+        for value in list {
+            match Entry::deserialize(&value) {
+                Ok(entry) if entry.is_valid() => journal.ours.push(entry),
+                _ => journal.others.push(value),
+            }
+        }
+        Ok(journal)
     }
 
-    fn write_journal(&self, entries: &[Entry]) -> Result<(), EnvFileError> {
-        let list: Vec<serde_json::Value> = entries
-            .iter()
-            .map(|e| {
-                // Whole milliseconds without a fraction, as the TypeScript writes them.
-                serde_json::json!({
-                    "path": e.path, "names": e.names, "until": number(e.until), "digests": e.digests,
-                })
-            })
-            .collect();
+    fn write_journal(&self, journal: Journal) -> Result<(), EnvFileError> {
+        let mut list = journal.others;
+        list.extend(journal.ours.into_iter().map(|e| {
+            // Whole milliseconds without a fraction, as the TypeScript writes them.
+            let mut value = serde_json::json!({
+                "path": e.path, "names": e.names, "until": number(e.until), "digests": e.digests,
+            });
+            if let Some(fields) = value.as_object_mut() {
+                fields.extend(e.rest);
+            }
+            value
+        }));
         if let Some(dir) = self.journal.parent() {
-            fs::create_dir_all(dir).map_err(failed)?;
+            make_private_dir(dir).map_err(failed)?;
         }
-        let text = serde_json::Value::Array(list).to_string();
+        let text = Value::Array(list).to_string();
         replace(&self.journal, text.as_bytes(), |a, b| fs::rename(a, b))
     }
 
     /// Records `entry` for its path in place of what was there, or, with `None`, nothing.
     fn journal_set(&self, path: &str, entry: Option<&Entry>) -> Result<(), EnvFileError> {
-        let mut all = self.read_journal();
-        all.retain(|e| key(&e.path) != key(path));
-        all.extend(entry.cloned());
-        self.write_journal(&all)
+        let mut all = self.read_journal()?;
+        all.ours.retain(|e| key(&e.path) != key(path));
+        all.ours.extend(entry.cloned());
+        self.write_journal(all)
     }
 
-    /// Blanks each file; what fails stays in the journal, which holds nothing else afterwards.
-    fn reblank(&self, list: Vec<Entry>) -> Reblanked {
+    /// Blanks each file of the journal and of `written`; what fails stays in the journal, and so does what
+    /// is not understood of it.
+    fn reblank(&self, journal: Result<Journal, EnvFileError>, written: Vec<Entry>) -> Reblanked {
         let mut done = Reblanked::default();
+        let (journaled, others) = match journal {
+            Ok(j) => (j.ours, Some(j.others)),
+            Err(why) => {
+                crate::note(format_args!("[vault-env] {why}"));
+                done.failed += 1;
+                (Vec::new(), None)
+            }
+        };
+        if let Some(n) = others.as_ref().map(Vec::len).filter(|n| *n > 0) {
+            crate::note(format_args!(
+                "[vault-env] {n} entries of the journal of written .env files are not understood; they were kept"
+            ));
+            done.failed += n;
+        }
+        let mut all: BTreeMap<String, Vec<Entry>> = BTreeMap::new();
+        for e in journaled.into_iter().chain(written) {
+            all.entry(key(&e.path)).or_default().push(e);
+        }
         let mut keep = Vec::new();
-        for e in list {
+        for e in all.into_values().filter_map(Entry::merge) {
             let path = Path::new(&e.path);
-            if fs::symlink_metadata(path).is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
+            let dir = path.parent().unwrap_or(Path::new(""));
+            if fs::symlink_metadata(dir).is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
                 continue;
             }
             let blanked = (|| {
-                let ws = real_workspace(path.parent().unwrap_or(Path::new("")))?;
+                let ws = real_workspace(dir)?;
                 let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
                 self.reblank_at(&ws, &env_file_of(&ws, name)?, &e)
             })();
@@ -1241,7 +1337,8 @@ impl Shared {
                 }
             }
         }
-        if let Err(why) = self.write_journal(&keep) {
+        let written = others.map(|others| self.write_journal(Journal { ours: keep, others }));
+        if let Some(Err(why)) = written {
             crate::note(format_args!(
                 "[vault-env] the journal of written .env files was not updated: {why}"
             ));
@@ -1251,19 +1348,39 @@ impl Shared {
 
     /// Blanks the values that `entry` says LUCID wrote.
     fn reblank_at(&self, ws: &str, path: &Path, entry: &Entry) -> Result<bool, EnvFileError> {
-        Self::blank_where(ws, path, |a| entry.digest_of(self.crypto(), a).is_some())
+        Self::blank_where(ws, path, |a| {
+            Ok(entry.digest_of(self.crypto(), a)?.is_some())
+        })
     }
 
+    /// Blanks the values that `pick` takes, all or none, and removes the temporary files.
     fn blank_where(
         ws: &str,
         path: &Path,
-        pick: impl Fn(&DotEnvAssignment) -> bool,
+        pick: impl Fn(&DotEnvAssignment) -> Result<bool, EnvFileError>,
+    ) -> Result<bool, EnvFileError> {
+        // Both are tried, whichever fails.
+        let removed = remove_temps(path);
+        let blanked = Self::blank_file(ws, path, pick)?;
+        removed.map(|()| blanked)
+    }
+
+    fn blank_file(
+        ws: &str,
+        path: &Path,
+        pick: impl Fn(&DotEnvAssignment) -> Result<bool, EnvFileError>,
     ) -> Result<bool, EnvFileError> {
         let Some(text) = read_env_file(ws, path)? else {
             return Ok(false);
         };
         let text = text.into_editable(".env")?;
-        let next = blank_dot_env(&text, pick);
+        let mut lines = BTreeSet::new();
+        for a in parse_dot_env(&text).assignments {
+            if pick(&a)? {
+                lines.insert(a.start_line);
+            }
+        }
+        let next = blank_dot_env(&text, |a| lines.contains(&a.start_line));
         if next == text {
             return Ok(false);
         }
@@ -1291,7 +1408,8 @@ impl Shared {
         let ws = real_workspace(workspace)?;
         let path = env_file_of(&ws, file)?;
         let git = this.git(&ws);
-        let ignored = git.is_ignored(git.is_inside(), file)?;
+        let answer = git.is_inside().then(|| git.check_ignore(file)).flatten();
+        let ignored = git.is_ignored(answer, file)?;
         let mut timers = this.timers();
         let current = read_env_file(&ws, &path)?;
         if this.is_synced(&ws) {
@@ -1325,6 +1443,7 @@ impl Shared {
             names: names.clone(),
             until: js_number(until),
             digests: Vec::new(),
+            rest: Map::new(),
         };
         for a in &assignments {
             if !a.value.is_empty() && env.contains_key(&a.name) {
@@ -1335,10 +1454,8 @@ impl Shared {
         // The journal first: no value is in the file that a crash would leave without a record. It keeps what
         // earlier writes of this file put there, such as a name that left the vault since.
         let slot = key(&path_text);
-        let journaled = this
-            .read_journal()
-            .into_iter()
-            .find(|e| key(&e.path) == slot);
+        let mut journaled = this.read_journal()?.ours;
+        journaled.retain(|e| key(&e.path) == slot);
         let earlier = timers.written.get(&slot).map(|w| w.0.clone());
         let mut entry = Entry::merge(journaled.into_iter().chain(earlier).chain([now]))
             .ok_or_else(|| failed("nothing to record"))?;
@@ -1346,16 +1463,19 @@ impl Shared {
         replace(&path, out.as_bytes(), this.rename)?;
 
         // Written: only what the file holds now is still of interest.
-        let (mut names_held, mut digests) = (BTreeSet::new(), Vec::new());
-        for a in &assignments {
-            if let Some(d) = entry.digest_of(this.crypto(), a) {
-                names_held.insert(a.name.clone());
-                digests.push(d.to_owned());
+        let narrowed = (|| {
+            let (mut names_held, mut digests) = (BTreeSet::new(), Vec::new());
+            for a in &assignments {
+                if let Some(d) = entry.digest_of(this.crypto(), a)? {
+                    names_held.insert(a.name.clone());
+                    digests.push(d.to_owned());
+                }
             }
-        }
-        entry.names = names_held.into_iter().collect();
-        entry.digests = digests;
-        if let Err(why) = this.journal_set(&path_text, Some(&entry)) {
+            entry.names = names_held.into_iter().collect();
+            entry.digests = digests;
+            this.journal_set(&path_text, Some(&entry))
+        })();
+        if let Err(why) = narrowed {
             crate::note(format_args!(
                 "[vault-env] the journal keeps the earlier, wider record: {why}"
             ));
@@ -1370,7 +1490,7 @@ impl Shared {
         let shared = Arc::clone(this);
         let started = thread::Builder::new()
             .name("env-reblank".to_owned())
-            .spawn(move || shared.reblank_at_deadline(&slot, id, deadline));
+            .spawn(move || shared.reblank_at_deadline(&slot, id, deadline, until));
         if let Err(e) = started {
             // Nothing would end it: it is ended now.
             this.unmaterialize_path(&path_text)?;
@@ -1383,14 +1503,16 @@ impl Shared {
         })
     }
 
-    /// Sleeps until the deadline, or until write number `id` of the file is no longer the current one.
-    fn reblank_at_deadline(&self, slot: &str, id: u64, deadline: Instant) {
+    /// Sleeps until the deadline or, by the wall clock, `until`, or until write number `id` of the file is no
+    /// longer the current one.
+    fn reblank_at_deadline(&self, slot: &str, id: u64, deadline: Instant, until: u64) {
         let mut timers = self.timers();
         loop {
             let Some((entry, _)) = timers.written.get(slot).filter(|w| w.1 == id) else {
                 return;
             };
             let left = deadline.saturating_duration_since(Instant::now());
+            let left = time_left(left, until, now_ms());
             if left.is_zero() {
                 let path = entry.path.clone();
                 drop(timers);
@@ -1403,7 +1525,7 @@ impl Shared {
             }
             timers = self
                 .changed
-                .wait_timeout(timers, left)
+                .wait_timeout(timers, left.min(WAKE))
                 .unwrap_or_else(PoisonError::into_inner)
                 .0;
         }
@@ -1421,10 +1543,9 @@ impl Shared {
         let path_text = path.to_str().unwrap_or_default();
         let slot = key(path_text);
         let mut timers = self.timers();
-        let journaled = self
-            .read_journal()
-            .into_iter()
-            .find(|e| key(&e.path) == slot);
+        // One that cannot be read is reported below, where the record would go.
+        let mut journaled = self.read_journal().unwrap_or_default().ours;
+        journaled.retain(|e| key(&e.path) == slot);
         let written = timers.written.get(&slot).map(|w| w.0.clone());
         let exists = fs::symlink_metadata(&path).is_ok();
         let entry = Entry::merge(journaled.into_iter().chain(written));
@@ -1432,7 +1553,7 @@ impl Shared {
             (self.reblank_at(&ws, &path, &e)?, e.names)
         } else {
             let secrets = self.workspace_secrets(Path::new(&ws));
-            let blanked = Self::blank_where(&ws, &path, |a| secrets.contains_key(&a.name))?;
+            let blanked = Self::blank_where(&ws, &path, |a| Ok(secrets.contains_key(&a.name)))?;
             (blanked, secrets.into_keys().collect())
         };
         timers.written.remove(&slot);
@@ -1450,6 +1571,22 @@ impl Shared {
 }
 
 /// `n` as `JSON.stringify` writes it.
-fn number(n: f64) -> serde_json::Value {
-    crate::js::number(&n, serde_json::value::Serializer).unwrap_or(serde_json::Value::Null)
+fn number(n: f64) -> Value {
+    crate::js::number(&n, serde_json::value::Serializer).unwrap_or(Value::Null)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_time_is_over_by_whichever_clock_says_so_first() {
+        let (minute, hour) = (Duration::from_secs(60), Duration::from_secs(3600));
+        // The machine slept for an hour: one clock stood still.
+        assert_eq!(time_left(minute, 1_000, 3_601_000), Duration::ZERO);
+        // The clock was set back.
+        assert_eq!(time_left(Duration::ZERO, 3_601_000, 1_000), Duration::ZERO);
+        assert_eq!(time_left(hour, 61_000, 1_000), minute);
+        assert_eq!(time_left(minute, 3_601_000, 1_000), minute);
+    }
 }

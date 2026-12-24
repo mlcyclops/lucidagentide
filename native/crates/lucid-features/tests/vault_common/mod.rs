@@ -21,7 +21,8 @@ use std::sync::{Arc, Mutex};
 
 pub use common::{FileStore, Scratch, bun, output};
 use lucid_features::vault_env::{EnvSettings, VaultEnv};
-use lucid_vault::engine_vault::{VaultKind, VaultSource};
+use lucid_vault::engine_vault::{EngineVault, VaultKind, VaultSource};
+use lucid_vault::fips_crypto::FipsCrypto;
 use lucid_vault::meetings_hub::{
     HubRequest, HubResponse, HubTransport, HubTransportError, MeetingHub,
 };
@@ -53,6 +54,10 @@ impl Engine {
 
     /// An engine whose process was started with these variables and this Meeting Hub bearer.
     pub fn started_with(vars: &[(&str, &str)], bearer: &str) -> Engine {
+        Engine::with_crypto(vars, bearer, common::crypto())
+    }
+
+    pub fn with_crypto(vars: &[(&str, &str)], bearer: &str, crypto: Arc<FipsCrypto>) -> Engine {
         let scratch = Scratch::new("vaultenv");
         let host = HostEnv {
             env: vars
@@ -63,7 +68,8 @@ impl Engine {
             ..HostEnv::current()
         };
         let keys = FileStore::new(&scratch.0.join("master.bin"));
-        let store = Arc::new(VaultStore::new(common::vault(&scratch.vault(), keys)));
+        let vault = EngineVault::with_store(&scratch.vault(), crypto, Some(Box::new(keys)));
+        let store = Arc::new(VaultStore::new(vault));
         let hub = Arc::new(MeetingHub::new(Arc::new(NoHub), host.clone(), bearer));
         let settings = Arc::new(Mutex::new(EnvSettings::default()));
         let read = Arc::clone(&settings);

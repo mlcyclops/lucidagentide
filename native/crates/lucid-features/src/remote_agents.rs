@@ -4,9 +4,9 @@
 //! The remote agents LUCID reaches through its agent firewall (port of `harness/mcp/registry.ts`, P-AGENTFW.1,
 //! ADR-0147). One entry says how to start the agent's ACP server; it is no place for a secret (a
 //! `--token-file` keeps the token in the agent's own file). The file is the user's alone (0600, its folder
-//! 0700). A field another build wrote stays in an entry that is not saved again.
+//! 0700). What another build wrote stays: a field of an entry that is not saved again, an entry that is none
+//! here, and a file that is not understood, which a write refuses.
 
-use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -14,7 +14,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use lucid_base::atomic_file::write_atomic;
 use serde_json::{Map, Value, json};
 
-use crate::state_file::read_capped;
+use crate::state_file::{make_private_dir, read_capped};
 
 /// The file's name under `~/.omp`.
 pub const AGENTS_FILE: &str = "lucid-agents.json";
@@ -85,22 +85,45 @@ impl RemoteAgents {
         self.writing.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn read(&self) -> io::Result<Vec<Value>> {
+    /// The whole file, with a list under `agents`.
+    fn read(&self) -> io::Result<Map<String, Value>> {
         let text = match read_capped(&self.file, MAX_BYTES) {
             Ok(text) => text,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                return Ok(Map::from_iter([("agents".to_owned(), json!([]))]));
+            }
             Err(e) => return Err(e),
         };
-        let mut file = lucid_base::json::parse(&text).unwrap_or(Value::Null);
-        match file.get_mut("agents").map(Value::take) {
-            Some(Value::Array(all)) => Ok(all.into_iter().filter(is_entry).collect()),
-            _ => Ok(Vec::new()),
+        match lucid_base::json::parse(&text) {
+            Ok(Value::Object(file)) if file.get("agents").is_some_and(Value::is_array) => Ok(file),
+            _ => Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "{} is not understood; it was left as it is",
+                    self.file.display()
+                ),
+            )),
         }
     }
 
-    /// Every entry. A file that is missing or cannot be read has none.
+    /// Changes the list under `agents` and writes the file, unless `change` says that nothing changed.
+    fn change(&self, change: impl FnOnce(&mut Vec<Value>) -> bool) -> io::Result<()> {
+        let _one = self.one();
+        let mut file = self.read()?;
+        let agents = file.get_mut("agents").and_then(Value::as_array_mut);
+        if agents.is_some_and(change) {
+            self.write(&Value::Object(file))?;
+        }
+        Ok(())
+    }
+
+    /// Every entry. A file that is missing, cannot be read or is not understood has none.
     pub fn list(&self) -> Vec<Value> {
-        self.read().unwrap_or_default()
+        let agents = self.read().ok().and_then(|mut f| f.remove("agents"));
+        let Some(Value::Array(all)) = agents else {
+            return Vec::new();
+        };
+        all.into_iter().filter(is_entry).collect()
     }
 
     /// The entry with this id.
@@ -111,7 +134,7 @@ impl RemoteAgents {
     /// Adds an entry, or replaces the one with the same id. Returns it as stored.
     ///
     /// # Errors
-    /// The file cannot be read or written; it is as it was.
+    /// The file cannot be read, understood or written; it is as it was.
     pub fn upsert(&self, input: &AgentInput) -> io::Result<Value> {
         let given = |t: &Option<String>| {
             let t = t.as_deref().map(str::trim).filter(|t| !t.is_empty());
@@ -147,40 +170,40 @@ impl RemoteAgents {
         put("enabled", Some(input.enabled.unwrap_or(true).into()));
         let entry = Value::Object(entry);
 
-        let _one = self.one();
-        let mut all = self.read()?;
-        match all.iter_mut().find(|a| a["id"] == id) {
-            Some(old) => *old = entry.clone(),
-            None => all.push(entry.clone()),
-        }
-        self.write(&all)?;
+        self.change(|all| {
+            match all.iter_mut().find(|a| a["id"] == id) {
+                Some(old) => *old = entry.clone(),
+                None => all.push(entry.clone()),
+            }
+            true
+        })?;
         Ok(entry)
     }
 
     /// Removes an entry.
     ///
     /// # Errors
-    /// The file cannot be read or written; it is as it was.
+    /// The file cannot be read, understood or written; it is as it was.
     pub fn remove(&self, id: &str) -> io::Result<()> {
-        let _one = self.one();
-        let mut all = self.read()?;
-        all.retain(|a| a["id"] != id);
-        self.write(&all)
+        self.change(|all| {
+            all.retain(|a| a["id"] != id);
+            true
+        })
     }
 
     /// Turns an entry on or off; one that is not there changes nothing.
     ///
     /// # Errors
-    /// The file cannot be read or written; it is as it was.
+    /// The file cannot be read, understood or written; it is as it was.
     #[expect(clippy::fn_params_excessive_bools, reason = "the switch in Settings")]
     pub fn set_enabled(&self, id: &str, enabled: bool) -> io::Result<()> {
-        let _one = self.one();
-        let mut all = self.read()?;
-        let Some(entry) = all.iter_mut().find(|a| a["id"] == id) else {
-            return Ok(());
-        };
-        entry["enabled"] = enabled.into();
-        self.write(&all)
+        self.change(|all| {
+            let entry = all.iter_mut().find(|a| a["id"] == id);
+            entry.is_some_and(|entry| {
+                entry["enabled"] = enabled.into();
+                true
+            })
+        })
     }
 
     /// The ACP `mcpServers` entries of every entry that is on: each starts the firewall, the program
@@ -206,14 +229,11 @@ impl RemoteAgents {
             .collect()
     }
 
-    fn write(&self, agents: &[Value]) -> io::Result<()> {
+    fn write(&self, file: &Value) -> io::Result<()> {
         if let Some(dir) = self.file.parent() {
-            let mut builder = fs::DirBuilder::new();
-            #[cfg(unix)]
-            std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-            builder.recursive(true).create(dir)?;
+            make_private_dir(dir)?;
         }
-        let text = format!("{:#}", json!({ "agents": agents }));
+        let text = format!("{file:#}");
         write_atomic(&self.file, text.as_bytes()).map(|_| ())
     }
 }

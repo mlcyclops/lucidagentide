@@ -161,6 +161,7 @@ Accepted divergences (owner decision, round 2), no fixtures for them:
 - `CredSource::git_host` answers with the host and the label of a git token; the plan has the host beside the token, see `vault_env` in `lucid-features`.
 - `CredSource` methods return `Result`; an error stands for a TS throw, and both it and `None` read as absent.
 - The plan is a `CredEnv` (a sorted map whose `Debug` prints names only) rather than a plain record.
+- `LUCID_GIT_HOST_<SLUG>` stands beside the token of that slug. Whoever hands a token to git compares the host and the port of the address with it, and gives nothing when they differ or when it is missing.
 - When two stored refs map to the same host variable, the later one in `refs()` order wins, as in TS.
 - The plan holds the Meeting Hub bearer. Only the engine process may be started with the whole map; `take_meeting_hub` removes it for a plan the engine applies to itself or hands on (TS `vault_env.ts` deletes the key).
 
@@ -256,7 +257,8 @@ The file format, who holds which key, the locks and what a crash leaves at each 
 - `readVault().secrets` is gone: `entries` holds the values. The set-aside message the TS prints is `VaultWritten::set_aside`, or `VaultError::AfterSetAside` when a later step of the write failed (`stored` says whether the new secrets are in the vault); the caller must show it.
 - `status()` names every file that was set aside (`VaultStatus::set_aside_files`), so it is also heard of after a write that never returned.
 - A dead owner's lock is taken over after 30 s, and a writer waits up to 45 s for a lock.
-- The lock's body has a fourth field, `start`: when its holder started, in a form each engine writes alike (`src/engine_vault/start_mark.rs`). The owner is the live process with that pid and that start.
+- The lock's body has a fourth field, `start`: when its holder started, in a form each engine writes alike (`src/engine_vault/start_mark.rs`). The owner is the live process with that pid and that start. A lock without a `start` is judged by its age. On Linux a process that ended and whose parent has not waited for it yet owns none; whoever starts an engine waits for it.
+- One vault folder is used from one machine and one process namespace: a pid in a lock is a pid of that view.
 - A write removes temporary files of the vault that are older than 30 s.
 - An entry has the field `host`: the host, with its port, that a git token was saved for. Every write of the same token, a rotation and a restore keep it. `VaultPut::host` sets it.
 - `status()` says the vault's folder (`VaultStatus::vault_dir`).
@@ -282,7 +284,6 @@ Other differences:
 Kept as in the original:
 
 - A write sets a file that does not open with this account's key aside under a new name and starts an empty vault. Reading never does.
-- A lock of a live process is never taken over.
 
 Every method blocks, up to 45 s for a lock and for as long as a key store asks the user (15 s per command): a caller runs it off the UI thread. Nothing calls it yet; `settings_store.ts`, which owns the settings keys in this vault, is not ported.
 

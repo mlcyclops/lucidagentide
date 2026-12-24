@@ -820,7 +820,7 @@ pub fn decode_secret_file(buf: &[u8]) -> String {
 }
 
 /// Writes zeros over the file's current length and syncs.
-fn zero_fill(f: &mut File) -> io::Result<()> {
+pub(crate) fn zero_fill(f: &mut File) -> io::Result<()> {
     let meta = f.metadata()?;
     if !meta.is_file() || meta.len() == 0 {
         return Ok(());

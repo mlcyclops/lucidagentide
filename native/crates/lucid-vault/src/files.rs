@@ -3,12 +3,12 @@
 
 //! Opening and reading small files other programs write too: bounded, not through links, never waiting.
 
-use std::fs::{File, Metadata, OpenOptions};
+use std::fs::{self, File, Metadata, OpenOptions};
 use std::io::{self, Read as _};
 use std::path::Path;
 
 pub use crate::secret_fallback::create_new_private;
-use crate::secret_fallback::{Access, open_existing};
+use crate::secret_fallback::{Access, open_existing, zero_fill};
 
 /// Opens a regular file. The metadata is of the opened file, never of the name.
 pub(crate) fn open_regular(path: &Path) -> io::Result<(File, Metadata)> {
@@ -66,6 +66,28 @@ pub fn file_id(file: &File, meta: &Metadata) -> Option<(u64, u64)> {
         let _ = (file, meta);
         None
     }
+}
+
+/// Removes the regular file at `path`, not through a link, and overwrites what it held. The name goes first:
+/// a program that is about to rename the file then finds none, and never gives out an overwritten one. One
+/// that has another name too keeps its bytes there.
+///
+/// # Errors
+/// It is no regular file, or cannot be opened, removed or overwritten.
+pub fn remove_and_overwrite(path: &Path) -> io::Result<()> {
+    let mut file = open_no_follow(path, OpenOptions::new().read(true).write(true))?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "not a regular file",
+        ));
+    }
+    fs::remove_file(path)?;
+    #[cfg(unix)]
+    if std::os::unix::fs::MetadataExt::nlink(&file.metadata()?) > 0 {
+        return Ok(());
+    }
+    zero_fill(&mut file)
 }
 
 /// Reads an open file of at most `max` bytes.
