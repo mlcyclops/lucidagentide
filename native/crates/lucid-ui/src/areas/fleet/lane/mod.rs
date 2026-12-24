@@ -4,13 +4,12 @@
 //! The lane card's transcript, progress strip and ring (port of `desktop/renderer/lane_view.ts`,
 //! `lane_transcript.ts`, and `paintProgress`, `paintRing`, `syncFollow`, `backfill` of `fleet_grid.ts`).
 //!
-//! Deliberate: the engine trait is request and reply only, so a card does not hold the lane's NDJSON watch
-//! stream (`POST /api/fleet/watch`). It reads `GET /api/fleet/transcript` instead: once when the card first
-//! shows, every status poll (2.5 s) for the lanes [`pick_follows`] picks (busy or promoted, at most
-//! [`FOLLOW_MAX`]), and for any other lane when its turn count or status changes. Settled turns therefore land
-//! a poll after they settle, and there is no token-by-token live block: a working lane shows a working line
-//! under its last settled turn instead.
+//! Settled turns come from `GET /api/fleet/transcript`: once when the card first shows, every status poll
+//! (2.5 s) for the lanes [`pick_follows`] picks (busy or promoted, at most [`FOLLOW_MAX`]), when a watched
+//! turn ends, and for any other lane when its turn count or status changes. The running turn of the picked
+//! lanes streams in through [`live`]; a busy lane past the cap shows a working line instead.
 
+mod live;
 mod progress;
 mod push;
 mod queue;
@@ -29,7 +28,9 @@ use super::model::dock::{
 };
 use super::wire::Lane;
 pub(crate) use queue::{Staged, images_json};
-pub(super) use view::{attach_strip, copy_all_button, lane_body, ring};
+pub(super) use view::{
+    attach_strip, copy_all_button, lane_pane, progress_strip, queue_strip, ring, ring_of,
+};
 
 /// The card's part of `LaneView`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -89,6 +90,8 @@ struct Reads {
 #[derive(Debug, Default)]
 struct Card {
     log: transcript::LaneLog,
+    /// The turn running now, as it streams.
+    live: live::Live,
     /// Where the transcript reads stand.
     read: Reads,
     /// Turn count and status at the last read, to tell when a non-followed lane changed.
@@ -139,6 +142,10 @@ pub(super) struct Lanes {
     inbox: Arc<Mutex<Inbox>>,
     /// A status poll landed since the last frame: follows are read once per poll, and optimistic queues drop.
     landed: bool,
+    /// An event says the lane's state changed: the area asks the status at once.
+    wake: bool,
+    /// The lanes that hold a watch.
+    follows: Vec<String>,
     /// Links clicked in a reply, opened through `AreaCtx::open_external` on the next frame.
     links: Vec<String>,
     /// When the shown status landed (s), to age its progress sample.
@@ -174,6 +181,10 @@ impl Lanes {
             // A failed read keeps what the card shows.
             if let Some(r) = recs {
                 c.log.apply_seed(&r);
+                // This read was asked before the turn ended when another is due: it may lack it.
+                if !c.read.again {
+                    c.live.settling = None;
+                }
                 for t in &c.log.turns {
                     if t.role == super::model::dock::Role::Assistant && !c.docs.contains_key(&t.id)
                     {
@@ -210,6 +221,12 @@ impl Lanes {
         self.cards.entry(id.to_owned()).or_default().note(now, text);
     }
 
+    /// The card sent `prompt` to the lane, or took it back: it was staged behind a running turn.
+    pub(crate) fn sent(&mut self, id: &str, prompt: Option<&str>) {
+        let c = self.cards.entry(id.to_owned()).or_default();
+        c.live.now.prompt = prompt.map(str::to_owned);
+    }
+
     /// A status poll answered. `asked` is when it was asked: a card whose queue a control changed after that
     /// keeps its own view and its hold, since this answer may still list the item it acted on.
     pub(super) fn status_landed(&mut self, asked: Option<f64>) {
@@ -243,15 +260,27 @@ impl Lanes {
             self.seen = Some(now);
             self.accept_started(ctx, lanes);
         }
-        // Follows are read once per poll, so they are ranked only then.
-        let follows = if fresh { follows(lanes) } else { Vec::new() };
+        // Ranked every frame: a prompt sent from the card makes its lane busy before the next poll, and
+        // the watch must be open before the first words.
+        let picked = follows(lanes, &self.follows);
         for l in lanes {
             let c = self.cards.entry(l.id.clone()).or_default();
-            let followed = follows.contains(&l.id);
+            let watched = picked.contains(&l.id);
+            if !watched && self.follows.contains(&l.id) && lane_busy(&l.status) {
+                c.live.forget();
+            }
+            let asks = c.live.sync(ctx, &l.id, watched, now);
+            self.wake |= asks.status;
+            // A read in flight may predate the end of the turn.
+            c.read.again |= asks.settle;
+            let followed = fresh && watched;
             // `changed` clears itself on the read below, so it needs no poll gate.
             let changed = c.turns != l.turns || c.status != l.status;
             let want = !c.read.once || followed || changed || (c.read.again && !c.read.seeding);
-            if !want {
+            // The record of a turn that streams here holds its prompt and its calls already: read now, they
+            // would show twice. The end of the turn asks for it.
+            let streams = !c.live.now.is_empty() && lane_busy(&l.status);
+            if !want || c.read.once && streams {
                 continue;
             }
             if c.read.seeding {
@@ -276,11 +305,17 @@ impl Lanes {
                 }),
             );
         }
+        self.follows = picked;
+    }
+
+    /// Whether an event since the last call changed a lane's state.
+    pub(super) fn take_wake(&mut self) -> bool {
+        std::mem::take(&mut self.wake)
     }
 }
 
 /// `pickFollows` over the lanes that want a follow (`shouldFollow`).
-fn follows(lanes: &[Lane]) -> Vec<String> {
+fn follows(lanes: &[Lane], held: &[String]) -> Vec<String> {
     let cands: Vec<FollowCandidate> = lanes
         .iter()
         .filter(|l| {
@@ -296,7 +331,7 @@ fn follows(lanes: &[Lane]) -> Vec<String> {
             promoted: l.card.promoted,
             // Deliberate: every shown card counts as visible; the TS measures the dock's scroll box.
             visible: true,
-            following: false,
+            following: held.contains(&l.id),
             last_activity_at: l.card.last_activity_at,
         })
         .collect();

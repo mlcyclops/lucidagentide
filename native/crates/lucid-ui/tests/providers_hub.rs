@@ -534,6 +534,11 @@ fn providers_tile_opens_accordion_save_posts_and_clears_and_esc_closes() {
     h.query_all_by_label(field)
         .last()
         .expect("key field")
+        .scroll_to_me();
+    h.run();
+    h.query_all_by_label(field)
+        .last()
+        .expect("key field")
         .click();
     h.run();
     h.query_all_by_label(field)
@@ -541,7 +546,7 @@ fn providers_tile_opens_accordion_save_posts_and_clears_and_esc_closes() {
         .expect("key field")
         .type_text("sk-test-1234");
     h.run();
-    h.get_by_label("Save").click();
+    press_below(&mut h, "Save");
     h.run();
     h.run();
     let posts = engine.posts("/api/auth/key");
@@ -639,7 +644,7 @@ fn providers_connect_posts_oauth_and_opens_https_only() {
     let mut h = harness("lucid-dark", WIDE, Box::new(engine.clone()));
     h.get_by_label("Google \u{b7} Gemini").click();
     h.run();
-    h.get_by_label("Connect via OAuth").click();
+    press_below(&mut h, "Connect via OAuth");
     let urls = opened_urls(&mut h, 4);
     assert_eq!(
         engine.posts("/api/auth/oauth"),
@@ -652,7 +657,7 @@ fn providers_connect_posts_oauth_and_opens_https_only() {
     let mut h = harness("lucid-dark", WIDE, Box::new(evil.clone()));
     h.get_by_label("Google \u{b7} Gemini").click();
     h.run();
-    h.get_by_label("Connect via OAuth").click();
+    press_below(&mut h, "Connect via OAuth");
     let urls = opened_urls(&mut h, 4);
     assert_eq!(
         evil.posts("/api/auth/oauth").len(),
@@ -1074,7 +1079,7 @@ fn providers_sign_in_poll_toasts_connected_then_failure() {
     let mut h = harness("lucid-dark", WIDE, Box::new(engine.clone()));
     h.get_by_label("Google \u{b7} Gemini").click();
     h.run();
-    h.get_by_label("Connect via OAuth").click();
+    press_below(&mut h, "Connect via OAuth");
     h.run();
     h.state().requests.take_toasts();
     for _ in 0..12 {
@@ -1101,7 +1106,7 @@ fn providers_sign_in_poll_toasts_connected_then_failure() {
     let mut h = harness("lucid-dark", WIDE, Box::new(engine.clone()));
     h.get_by_label("Google \u{b7} Gemini").click();
     h.run();
-    h.get_by_label("Connect via OAuth").click();
+    press_below(&mut h, "Connect via OAuth");
     h.run();
     let far = u64::MAX / 2;
     engine.set_auth(SAMPLE.replace(
@@ -1157,7 +1162,7 @@ fn providers_copilot_domain_box_posts_prompt_answer() {
     let mut h = harness("lucid-dark", WIDE, Box::new(engine.clone()));
     h.get_by_label("GitHub \u{b7} Copilot").click();
     h.run();
-    h.get_by_label("Connect via OAuth").click();
+    press_below(&mut h, "Connect via OAuth");
     h.run();
     assert!(
         engine.posts("/api/auth/oauth").is_empty(),
@@ -1273,17 +1278,21 @@ fn providers_fields_evidence() {
 
 #[test]
 fn providers_device_code_connect_posts_device_id_and_shows_code_box() {
-    let engine = FakeEngine::new(Mode::Ok);
+    let mut engine = FakeEngine::new(Mode::Ok);
+    engine.oauth_url = "https://auth.openai.com/codex/device";
     let mut h = harness("lucid-dark", WIDE, Box::new(engine.clone()));
     h.get_by_label("OpenAI \u{b7} ChatGPT").click();
     h.run();
-    h.get_by_label("Connect with a device code").click();
+    press_below(&mut h, "Connect with a device code");
     let urls = opened_urls(&mut h, 4);
     assert_eq!(
         engine.posts("/api/auth/oauth"),
         vec![r#"{"oauthId":"openai-codex-device"}"#.to_string()]
     );
-    assert_eq!(urls, vec!["https://accounts.example.com/oauth".to_string()]);
+    assert_eq!(
+        urls,
+        vec!["https://auth.openai.com/codex/device".to_string()]
+    );
     assert!(
         h.query_by_label("Enter this code on auth.openai.com/codex/device:")
             .is_some()
@@ -1299,6 +1308,31 @@ fn providers_device_code_connect_posts_device_id_and_shows_code_box() {
             .any(|t| t.title == "Finish the device sign-in in your browser"),
         "{toasts:?}"
     );
+}
+
+#[test]
+fn providers_device_code_sign_in_page_address() {
+    for url in [
+        "https://accounts.example.com/oauth",
+        "http://auth.openai.com/codex/device",
+        "https://auth.openai.com.example.com/",
+        "https://auth.openai.com@example.com/",
+    ] {
+        let mut engine = FakeEngine::new(Mode::Ok);
+        engine.oauth_url = url;
+        let mut h = harness("lucid-dark", WIDE, Box::new(engine));
+        h.get_by_label("OpenAI \u{b7} ChatGPT").click();
+        h.run();
+        press_below(&mut h, "Connect with a device code");
+        assert_eq!(opened_urls(&mut h, 4), Vec::<String>::new(), "{url}");
+    }
+}
+
+/// Scrolls a control of the open card into view (the usage notes sit above it) and clicks it.
+fn press_below(h: &mut Harness<'static, Rig>, label: &str) {
+    h.get_by_label(label).scroll_to_me();
+    h.run();
+    h.get_by_label(label).click();
 }
 
 fn reveal(h: &mut Harness<'static, Rig>) {
@@ -1386,7 +1420,7 @@ fn providers_failed_clear_says_the_key_is_still_stored() {
     let mut h = harness("lucid-dark", WIDE, Box::new(engine));
     h.get_by_label("OpenAI \u{b7} ChatGPT").click();
     h.run();
-    h.get_by_label("Clear").click();
+    press_below(&mut h, "Clear");
     h.run();
     h.run();
     let toasts = h.state().requests.take_toasts();
@@ -1472,11 +1506,11 @@ fn providers_older_sign_in_landing_keeps_the_other_cards_flow() {
     let mut h = harness("lucid-dark", WIDE, Box::new(engine.clone()));
     h.get_by_label("Google \u{b7} Gemini").click();
     h.run();
-    h.get_by_label("Connect via OAuth").click();
+    press_below(&mut h, "Connect via OAuth");
     h.run();
     h.get_by_label("GitHub \u{b7} Copilot").click();
     h.run();
-    h.get_by_label("Connect via OAuth").click();
+    press_below(&mut h, "Connect via OAuth");
     h.run();
     let field = "GitHub Enterprise domain (blank for github.com)";
     assert!(h.query_by_label(field).is_some());
@@ -1500,4 +1534,17 @@ fn providers_older_sign_in_landing_keeps_the_other_cards_flow() {
         "{toasts:?}"
     );
     assert!(h.query_by_label(field).is_some(), "Copilot box stays open");
+}
+
+#[test]
+fn providers_card_shows_the_budget_or_says_it_is_unknown() {
+    // The fake's `/api/memory` reply holds no `budgets`, which is an unreadable report.
+    let engine = FakeEngine::new(Mode::Ok);
+    let mut h = harness("lucid-dark", WIDE, Box::new(engine));
+    h.get_by_label("OpenAI \u{b7} ChatGPT").click();
+    h.run();
+    assert!(
+        h.query_by_label(lucid_ui::areas::providers::budgets::UNREAD)
+            .is_some()
+    );
 }

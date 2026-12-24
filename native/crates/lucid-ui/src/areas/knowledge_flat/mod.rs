@@ -27,6 +27,7 @@ use super::settings::security::system_guard::{
     GuardAction, SystemStatus, guard_blocked_ui, resource_panel_ui, system_status,
 };
 use super::{Area, AreaCtx, AreaId, EngineCall};
+use crate::areas::settings::form::clicked_once;
 use crate::kg::ops::{self, Edge, Fact, GraphData, Node};
 use crate::kg_picker::{GraphMode, KgViewState};
 
@@ -788,7 +789,7 @@ impl Knowledge {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
                     // The button first, so a long name truncates instead of pushing it out.
-                    if personal && button(ui, "Remove").clicked() {
+                    if personal && clicked_once(&button(ui, "Remove")) {
                         unrelate = Some(e.clone());
                     }
                     one_line_label(ui, &format!("{way} {} ({})", name_of(other), e.relation));

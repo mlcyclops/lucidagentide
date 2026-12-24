@@ -11,6 +11,7 @@ import { constants } from "node:fs";
 import { mkdir, open, readdir, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { ompFolders } from "../../desktop/start_folder.ts";
 
 export type LeftOutKind = "extension" | "hook" | "tool" | "command" | "plugin";
 export interface LeftOut { kind: LeftOutKind; path: string }
@@ -73,7 +74,7 @@ async function plugins(root: string, add: (items: LeftOut[]) => void): Promise<v
 
 /** What omp itself would load for a session in `workspace`, and a LUCID session does not. Names are for reading: a
  *  character that does not print is shown as "?". */
-export async function findLeftOut(workspace: string, agentDir: string = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".omp", "agent"), limitMs = LIMIT_MS): Promise<LeftOut[]> {
+export async function findLeftOut(workspace: string, agentDir: string = ompFolders().agentDir, limitMs = LIMIT_MS): Promise<LeftOut[]> {
   const found = new Map<string, LeftOut>();
   const add = (items: LeftOut[]): void => {
     for (const x of items) { const path = x.path.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, "?"); found.set(path, { kind: x.kind, path }); }

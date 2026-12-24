@@ -13,6 +13,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use super::composer::attachments::{Attachment, ImageBlock};
+use super::composer::kinds::StagedAttachment;
 
 /// How a staged item travels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,6 +34,8 @@ pub struct QueuedItem {
     pub mode: QueueMode,
     /// P-QUEUE-IMG.1 (ADR-0469): the images staged with THIS prompt; empty means text only.
     pub atts: Vec<Attachment>,
+    /// P-ATTACH.1 (ADR-0598): the files staged with this prompt, already copied and scanned.
+    pub files: Vec<StagedAttachment>,
 }
 
 /// A shared, identity-comparable queue entry.
@@ -46,6 +49,8 @@ pub const DEFAULT_QUEUE_CAP: usize = 8;
 pub struct AddOpts {
     /// The item's own images.
     pub atts: Vec<Attachment>,
+    /// The item's own staged files.
+    pub files: Vec<StagedAttachment>,
     /// Re-stage just ahead of this entry (by identity); appended when absent from the queue or `None`.
     pub before: Option<QueueEntry>,
     /// Queue cap; [`DEFAULT_QUEUE_CAP`] when `None`.
@@ -88,10 +93,11 @@ pub fn add_queued(
 ) -> Result<Vec<QueueEntry>, QueueRefusal> {
     let t = text.trim();
     let cap = opts.cap.unwrap_or(DEFAULT_QUEUE_CAP);
-    if t.is_empty() && opts.atts.is_empty() {
+    let bare = opts.atts.is_empty() && opts.files.is_empty();
+    if t.is_empty() && bare {
         return Err(QueueRefusal::Empty);
     }
-    if items.last().is_some_and(|l| l.text == t) && opts.atts.is_empty() {
+    if items.last().is_some_and(|l| l.text == t) && bare {
         return Err(QueueRefusal::Duplicate);
     }
     if items.len() >= cap {
@@ -101,6 +107,7 @@ pub fn add_queued(
         text: t.to_owned(),
         mode,
         atts: opts.atts,
+        files: opts.files,
     });
     let at = opts
         .before
@@ -687,6 +694,7 @@ mod tests {
             text: text.into(),
             mode,
             atts: Vec::new(),
+            files: Vec::new(),
         })
     }
     fn hold(t: &str) -> QueueEntry {
@@ -942,6 +950,7 @@ mod tests {
             text: "two".into(),
             mode: QueueMode::Hold,
             atts: vec![img("t1"), img("t2")],
+            files: Vec::new(),
         });
         let items = vec![hold("one"), two, hold("three")];
         let r = edit_queued(&items, 1, "", 0).expect("ok");
@@ -980,6 +989,7 @@ mod tests {
             atts: vec![img("n1")],
             before: r.before.clone(),
             cap: None,
+            ..AddOpts::default()
         };
         let back = add_queued(&r.rest, "two, edited", QueueMode::Hold, opts).expect("back");
         assert_eq!(texts(&back), ["one", "two, edited", "three"]);
@@ -1581,6 +1591,7 @@ mod tests {
                     atts,
                     before: None,
                     cap: Some(2),
+                    ..AddOpts::default()
                 };
                 let r = add_queued(
                     &[hold("b")],

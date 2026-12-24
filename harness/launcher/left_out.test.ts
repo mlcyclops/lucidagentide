@@ -29,6 +29,20 @@ test("lists program code for omp and nothing that still works in LUCID", async (
   ]);
 });
 
+test("without a folder given, the settings of the profile in use are read", async () => {
+  const names = ["HOME", "USERPROFILE", "OMP_PROFILE", "PI_PROFILE", "PI_CONFIG_DIR", "PI_CODING_AGENT_DIR"];
+  const before = names.map((n) => process.env[n]);
+  try {
+    for (const n of names) delete process.env[n];
+    Object.assign(process.env, { HOME: join(root, "phome"), USERPROFILE: join(root, "phome"), OMP_PROFILE: "work" });
+    put("phome/.omp/profiles/work/agent/config.yml", "extensions:\n  - ./profile.ts\n");
+    put("pws/keep");
+    expect((await findLeftOut(join(root, "pws"))).map((x) => x.path.slice(root.length + 1))).toEqual(["pws/profile.ts"]);
+  } finally {
+    names.forEach((n, i) => { if (before[i] === undefined) delete process.env[n]; else process.env[n] = before[i]; });
+  }
+});
+
 test("unreadable or malformed settings and plugin files leave an empty list", async () => {
   put("bad/.omp/config.yml", "extensions: [");
   put("badhome/.omp/plugins/package.json", "not json");

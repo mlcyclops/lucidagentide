@@ -62,7 +62,7 @@ fn start(ctx: &AreaCtx<'_>, call: EngineCall) -> Slot {
 fn take(slot: &Slot) -> Option<Load> {
     let r = slot.lock().unwrap_or_else(PoisonError::into_inner).take()?;
     Some(match r {
-        Ok(body) => match serde_json::from_str(&body) {
+        Ok(body) => match lucid_base::json::parse(&body) {
             Ok(v) => Load::Ready(v),
             Err(_) => Load::Failed("The engine sent a reply LUCID could not read.".to_owned()),
         },
