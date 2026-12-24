@@ -37,8 +37,7 @@ pub(crate) fn second_start(
         return None;
     }
     let mut cmd = Command::new(exe);
-    // Not Mesa's other drivers, which look for a graphics card.
-    cmd.args(args).arg(FLAG).env("GALLIUM_DRIVER", "llvmpipe");
+    cmd.args(args).arg(FLAG);
     Some(cmd)
 }
 
@@ -48,16 +47,29 @@ pub(crate) fn asked(args: &[OsString]) -> bool {
 }
 
 /// Loads `file` as this process's OpenGL. The program links `opengl32.dll` to be looked up at its first use
-/// (`build.rs`), and Windows then takes the one that is loaded already.
+/// (`build.rs`), and Windows then takes the one that is loaded already. Only for the first lines of `main`.
 #[cfg(windows)]
 pub(crate) fn load(file: &Path) -> Result<(), libloading::Error> {
     use libloading::os::windows::{LOAD_WITH_ALTERED_SEARCH_PATH, Library};
+    // Not Mesa's other drivers, which look for a graphics card, however this start came about.
+    // SAFETY: `main` has started no thread yet that could read the environment.
+    unsafe { std::env::set_var("GALLIUM_DRIVER", "llvmpipe") };
     // SAFETY: a library of this package; its start code asks nothing of the caller. The flag lets it find its
     // second file beside itself.
     let library = unsafe { Library::load_with_flags(file, LOAD_WITH_ALTERED_SEARCH_PATH) }?;
     // For as long as the process runs.
     std::mem::forget(library);
     Ok(())
+}
+
+/// Says in a box why there is no window: the program has no console on Windows.
+#[cfg(windows)]
+pub(crate) fn no_window(why: &str) {
+    rfd::MessageDialog::new()
+        .set_level(rfd::MessageLevel::Error)
+        .set_title("LUCID")
+        .set_description(format!("LUCID could not open its window. {why}"))
+        .show();
 }
 
 #[cfg(test)]

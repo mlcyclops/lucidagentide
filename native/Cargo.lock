@@ -2971,7 +2971,10 @@ dependencies = [
  "lucid-ui",
  "lucid-ui-kit",
  "lucid-updater",
+ "rfd",
+ "serde",
  "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]
@@ -6739,6 +6742,7 @@ name = "xtask"
 version = "0.1.0"
 dependencies = [
  "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]

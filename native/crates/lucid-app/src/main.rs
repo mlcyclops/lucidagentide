@@ -344,6 +344,9 @@ fn wire(launch: &Launch, ctx: &Arc<OnceLock<egui::Context>>, end: &Ending) -> Re
             c.request_repaint();
         }
     });
+    if let Some(package) = &launch.package {
+        package.check_once(&launch.user_data)?;
+    }
     let (run, client) = EngineRun::start(launch, &end.flag)
         .map_err(|e| format!("The engine could not be started: {e}"))?;
     let output = run.output();
@@ -362,7 +365,11 @@ fn wire(launch: &Launch, ctx: &Arc<OnceLock<egui::Context>>, end: &Ending) -> Re
 /// `--check-install`: says which programs a start would use, or why it would not start. Opens nothing.
 #[expect(clippy::print_stdout, reason = "its answer goes to stdout")]
 fn check_install() -> eframe::Result {
-    match Launch::from_env() {
+    let whole = |l: Launch| match &l.package {
+        Some(p) => p.check().map(|()| l),
+        None => Ok(l),
+    };
+    match Launch::from_env().and_then(whole) {
         Ok(launch) => {
             println!("engine={}", launch.bun.display());
             for (name, value) in launch.runtime_env() {
@@ -434,11 +441,11 @@ fn main() -> eframe::Result {
         && software_gl::asked(&std::env::args_os().collect::<Vec<_>>())
         && let Err(e) = software_gl::load(file)
     {
-        // Without it the window fails to open, and that error ends the app.
-        #[expect(clippy::print_stderr, reason = "no window to show it in")]
-        {
-            eprintln!("{}: {e}", file.display());
-        }
+        software_gl::no_window(&format!(
+            "This Windows has no OpenGL 2, and the software that replaces it cannot be used ({}: {e}). Install LUCID again.",
+            file.display()
+        ));
+        return Ok(());
     }
     let instance = match &launch {
         Ok(l) => match single_instance(l, &ctx_cell) {
@@ -506,6 +513,10 @@ fn main() -> eframe::Result {
         *lock(&relaunch) = Some(cmd);
     }
     after_window(instance, end, &relaunch);
+    #[cfg(windows)]
+    if let Err(e) = &r {
+        software_gl::no_window(&e.to_string());
+    }
     r
 }
 

@@ -280,8 +280,8 @@ impl Launch {
             Path::exists,
             platform(),
         );
-        if let Some(package) = &self.package {
-            spawn.args = package.engine_args();
+        if self.package.is_some() {
+            spawn.args = Package::engine_args();
         }
         spawn
     }
@@ -554,6 +554,7 @@ pub(crate) struct EngineRun {
     log: PathBuf,
     output: LatestOutput,
     product: &'static str,
+    package: Option<Package>,
 }
 
 impl EngineRun {
@@ -666,6 +667,7 @@ impl EngineRun {
             log,
             output,
             product: l.flavor.product_name,
+            package: l.package.clone(),
         };
         Ok((run, client))
     }
@@ -720,6 +722,10 @@ impl EngineRun {
 
     /// The user-facing reason our engine did not answer.
     fn down_why(&mut self) -> String {
+        // A damaged file says more than the end of the program it broke.
+        if let Some(Err(damage)) = self.package.as_ref().map(Package::check) {
+            return damage;
+        }
         let port = self.port;
         let mut tail = self.sup.tail();
         // Its last lines can arrive a moment after its end.

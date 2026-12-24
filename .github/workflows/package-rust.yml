@@ -67,7 +67,7 @@ jobs:
       - name: Start it, and wait for its engine
         shell: bash
         run: tools/package_start.sh native/target/package
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: lucid-agent-rust-${{ matrix.system }}
           path: native/target/package/LucidAgent-rust-*
