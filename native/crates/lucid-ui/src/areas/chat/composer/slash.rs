@@ -9,7 +9,8 @@
 //! typed, never polled. A list that did not load is said so, and a command is not sent as plain
 //! text while the saved commands are unknown.
 //!
-//! Not offered, because this app has no form for them yet: `/figma`, `/goal`.
+//! Not offered, because this app has no form for them yet: `/figma`, `/goal`. Typed, they are
+//! answered with a notice and nothing is sent.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -354,6 +355,16 @@ impl Slash {
                 ToastOpts::new(
                     "Figma import is not in this app yet",
                     "Nothing was sent. Use the desktop app's /figma form to import a design.",
+                )
+                .tone(ToastTone::Warn),
+            );
+            return Prepared::Keep;
+        }
+        if leading_args(text, "goal").is_some() {
+            ctx.toast(
+                ToastOpts::new(
+                    "The goal form comes later",
+                    "Nothing was sent. This app cannot start a goal loop yet.",
                 )
                 .tone(ToastTone::Warn),
             );
