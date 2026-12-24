@@ -652,6 +652,36 @@ async fn nothing_is_sent_once_the_engine_has_ended() {
     assert_eq!(soon("the end", listener.recv()).await.expect("an end"), b"");
 }
 
+/// One that takes the connection and the question and stands still. The request has not gone out, and nothing waits on.
+#[tokio::test]
+async fn an_engine_that_does_not_say_who_it_is_is_given_up() {
+    let folder = Folder::new();
+    let file = folder.0.join("e.sock");
+    let (heard, mut got) = mpsc::unbounded_channel();
+    let mut engine = SmallEngine::on_file(&file, move |mut c| {
+        let heard = heard.clone();
+        async move {
+            c.head().await.expect("the question");
+            let _ = heard.send(c.rest_of_it().await);
+        }
+    });
+    let (state, lifeline) = Engine::started(&file, std::process::id(), who());
+    it_runs(lifeline);
+    let limits = Limits {
+        proof_wait: Duration::from_millis(300),
+        ..Limits::default()
+    };
+    let door = door(EngineState::Up(state), OwnerTable::embedded(), limits).await;
+    let mut client = Conn::open(door.addr).await;
+    let (code, _, body) = client.ask(post(&door.host, "/a?t=token", "{}")).await;
+    let (id, error) = error_of(&body);
+    assert_eq!((code, id.as_str()), (503, "engine_unreachable"));
+    assert!(error.contains("who it is within 0.3 s"), "{error}");
+    let more = soon("the end", got.recv()).await.expect("one");
+    assert_eq!(more, b"", "nothing after the question");
+    engine.all_closed().await;
+}
+
 /// The system says which process is at the other end of each connection.
 #[tokio::test]
 async fn a_request_goes_only_to_the_process_that_was_started() {

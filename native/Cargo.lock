@@ -2464,6 +2464,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "libc",
  "lucid-base",
  "lucid-shell",
  "rustix 1.1.6",
