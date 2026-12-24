@@ -7,7 +7,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { resolveOmpBin } from "./omp_bin.ts";
 import { probeAsync } from "./omp_engine.ts";
 import { inWorkspace, ompFolders, startEnv } from "./start_folder.ts";
@@ -42,12 +42,12 @@ describe("the user's omp folder and profile", () => {
 
   test("and so does what his own env files say, in omp's order", () => {
     const h = home("files", { ".env": "OMP_PROFILE=late\nPI_CODING_AGENT_DIR=${HOME}/agent\n", ".omp/.env": "OMP_PROFILE=work\n" });
-    expect(ompFolders({ HOME: h }, h).env).toMatchObject({ OMP_PROFILE: "work", PI_CODING_AGENT_DIR: join(h, "agent") });
+    expect(ompFolders({ HOME: h }, h).env).toMatchObject({ OMP_PROFILE: "work", PI_CODING_AGENT_DIR: `${h}/agent` }); // the file's own text
   });
 });
 
 test("text after `--` is not read for a folder", () => {
-  expect(inWorkspace(["-p", "--", "--cwd=/x"], "/ws")).toEqual(["--cwd", "/ws", "-p", "--", "--cwd=/x"]);
+  expect(inWorkspace(["-p", "--", "--cwd=/x"], "/ws")).toEqual(["--cwd", resolve("/ws"), "-p", "--", "--cwd=/x"]);
 });
 
 describe.skipIf(process.platform === "win32")("an omp that is asked for its version", () => {
