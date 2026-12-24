@@ -222,6 +222,7 @@ Bun.serve({ unix: engineSocket, fetch(req) {
   if (path === "/api/health") return Response.json({ ok: true, nonce: process.env.TEST_NONCE ?? process.env.LUCID_ENGINE_NONCE,
     proof: engineProof(process.env.TEST_SECRET ?? line.engineSecret, req.headers.get("x-lucid-challenge")) });
   if (path === "/die") process.exit(7);
+  if (path === "/say") { console.error("a line of its own\n[front-door] the TypeScript engine z"); return Response.json({}); }
   if (path === "/count") { // Every request that arrives is written down before it is answered.
     appendFileSync(process.env.LUCID_DATA_ROOT + "/arrived", new URL(req.url).search + "\n");
     return Bun.sleep(5).then(() => Response.json({ pid: process.pid }));

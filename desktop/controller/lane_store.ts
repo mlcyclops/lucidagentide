@@ -17,6 +17,7 @@
 
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { withFileLock } from "../engine_vault.ts";
 import { LANE_ID_RE, type LaneTurnRecord } from "../fleet_lanes.ts";
 
 export interface ControllerLane {
@@ -48,9 +49,16 @@ export class ControllerLaneStore {
 
   constructor(file: string) {
     this.#file = file;
+    this.#read();
+  }
+
+  /** What the file holds now. Another LUCID on the same data folder writes it too (store.ts, `#read`). */
+  #read(): void {
+    this.#lanes = [];
+    this.#broken = null;
     let raw: string;
     try {
-      raw = readFileSync(file, "utf8");
+      raw = readFileSync(this.#file, "utf8");
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code === "ENOENT") return;
       this.#broken = `controller lane store unreadable: ${(e as Error).message}`;
@@ -65,36 +73,53 @@ export class ControllerLaneStore {
     }
   }
 
+  /** One change, read and written back under the file's lock. False on a broken store (nothing written). */
+  #change(change: () => void): boolean {
+    this.#read();
+    if (this.#broken) return false;
+    mkdirSync(dirname(this.#file), { recursive: true, mode: 0o700 });
+    return withFileLock(`${this.#file}.lock`, () => {
+      this.#read();
+      if (this.#broken) return false;
+      change();
+      return true;
+    });
+  }
+
   /** Why nothing can be recorded (a broken file), or null. */
   get broken(): string | null {
+    this.#read();
     return this.#broken;
   }
 
   get(id: string): ControllerLane | null {
+    this.#read();
     const l = this.#lanes.find((x) => x.id === id);
     return l ? structuredClone(l) : null;
   }
 
   all(): ControllerLane[] {
+    this.#read();
     return structuredClone(this.#lanes);
   }
 
   /** Insert or replace by id. False on a broken store (nothing written). */
   put(lane: ControllerLane): boolean {
-    if (this.#broken) return false;
-    const i = this.#lanes.findIndex((x) => x.id === lane.id);
-    const copy = structuredClone(lane);
-    if (i < 0) this.#lanes.push(copy); else this.#lanes[i] = copy;
-    this.#save();
-    return true;
+    return this.#change(() => {
+      const i = this.#lanes.findIndex((x) => x.id === lane.id);
+      const copy = structuredClone(lane);
+      if (i < 0) this.#lanes.push(copy); else this.#lanes[i] = copy;
+      this.#save();
+    });
   }
 
   delete(id: string): void {
-    if (this.#broken) return;
-    const i = this.#lanes.findIndex((x) => x.id === id);
-    if (i < 0) return;
-    this.#lanes.splice(i, 1);
-    this.#save();
+    this.#change(() => {
+      const i = this.#lanes.findIndex((x) => x.id === id);
+      if (i < 0) return;
+      this.#lanes.splice(i, 1);
+      this.#save();
+    });
   }
 
   #save(): void {

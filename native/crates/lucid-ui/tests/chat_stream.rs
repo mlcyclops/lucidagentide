@@ -289,14 +289,39 @@ fn no_retry_leaves_while_the_engine_is_down() {
     assert_eq!(bodies(&log, "/api/chat/attach"), [r#"{"turnId":"t1"}"#]);
 }
 
+/// Stop while the engine counts as down: nothing goes out, the read ends for good, and the user is told that the agent
+/// was not reached. Once the engine is up, Stop reaches it.
 #[test]
-fn stop_while_the_engine_is_down_ends_the_retries_for_good() {
-    let (port, log) = serve(|mut r| r.stream(&[SNAP]));
+fn stop_while_the_engine_is_down_says_so_and_arrives_once_it_is_up() {
+    let (port, log) = serve(|mut r| match r.path.as_str() {
+        "/api/chat/cancel" => r.json("200 OK", r#"{"ok":true,"data":{"cancelled":true}}"#),
+        _ => r.stream(&[SNAP]),
+    });
     let e = engine(port);
     let s = drop_then_down(&e, &log);
     s.cancel();
-    assert!(ended(&s), "the read ends");
+    let seen = |want: fn(&StreamItem) -> bool| {
+        let end = Instant::now() + Duration::from_secs(10);
+        let mut all = Vec::new();
+        while !all.iter().any(want) {
+            assert!(Instant::now() < end, "not seen: {all:?}");
+            std::thread::sleep(Duration::from_millis(5));
+            all.extend(s.poll());
+        }
+        all
+    };
+    let first = seen(|i| matches!(i, StreamItem::End(Ok(()))));
+    let told = |i: &StreamItem| matches!(i, StreamItem::Stopped(Err(_)));
+    assert!(first.iter().any(told), "it does not know: {first:?}");
+    assert_eq!(log.lock().expect("log").len(), 1, "nothing goes out");
     e.mark_up();
+    seen(|i| matches!(i, StreamItem::Stopped(Ok(()))));
     std::thread::sleep(Duration::from_millis(1_500));
-    assert_eq!(log.lock().expect("log").len(), 1, "nothing left to resume");
+    let paths: Vec<_> = log
+        .lock()
+        .expect("log")
+        .iter()
+        .map(|(p, _)| p.clone())
+        .collect();
+    assert_eq!(paths, ["/api/chat", "/api/chat/cancel"], "nothing resumes");
 }

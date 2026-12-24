@@ -77,8 +77,10 @@ impl Writer {
     }
 }
 
-/// One line on stderr, which the program that started the front door collects.
+/// One line on stderr, which the program that started the front door collects. Whatever `line` holds, it stays one
+/// line: a line break in it goes out as a space.
 pub fn log(line: fmt::Arguments<'_>) {
+    let line = line.to_string().replace(['\n', '\r'], " ");
     STDERR.write(format!("[front-door] {line}\n").into());
 }
 

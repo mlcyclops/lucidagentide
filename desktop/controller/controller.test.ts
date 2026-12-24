@@ -14,7 +14,7 @@ import type { TelemetryEvent } from "../../harness/telemetry/events.ts";
 import type { LaneView } from "../fleet_lanes.ts";
 import { apiAuthorized } from "../origin_guard.ts";
 import { ControllerLaneStore } from "./lane_store.ts";
-import { CONTROLLER_ROUTES, controllerPreamble, handleController, type ControllerDeps } from "./routes.ts";
+import { CONTROLLER_ROUTES, controllerPreamble, handleController, LANES_ELSEWHERE_ERROR, type ControllerDeps } from "./routes.ts";
 import { PairingStore, type Pairing } from "./store.ts";
 
 let dir: string;
@@ -73,7 +73,7 @@ function rig(scan: (t: string) => Promise<GateDecision> = async () => CLEAN, mod
     expect(r.status).toBe(200);
     return { token: r.body.data.token as string, pairing: (await store.verify(r.body.data.token))! };
   };
-  return { store, lanes, prompts, spawns, removed, events, call, pair };
+  return { store, lanes, prompts, spawns, removed, events, call, pair, deps };
 }
 
 describe("controller token: hashed, revocable, never stored in the clear", () => {
@@ -200,8 +200,8 @@ describe("scope isolation", () => {
   // Live on a headless spoke engine: no omp session had reported its model config, the list was empty, and every
   // named model was refused, real ones included. With no list the lane's own resolution and the policy clamp decide.
   test("ADR-0511: an engine that has reported no model list passes a named model to the lane", async () => {
-    for (const r of [rig(), rig(undefined, [])]) {
-      const { pairing } = await r.pair("hermes");
+    for (const [n, r] of [rig(), rig(undefined, [])].entries()) {
+      const { pairing } = await r.pair(`hermes-${n}`); // both rigs have one file, so one name is taken once
       const res = await r.call("spawn", pairing, { model: "anthropic/claude-sonnet-4-5" });
       expect(res.status).toBe(200);
       expect(r.spawns[0]?.model).toBe("anthropic/claude-sonnet-4-5");
@@ -356,5 +356,59 @@ describe("403 paths", () => {
     expect(apiAuthorized({ ...base, headerToken: "lucidctl_x", controllerAuthorized: false, path: "/api/controller/spawn" })).toBe(false);
     // the agent token does not open controller routes
     expect(apiAuthorized({ ...base, headerToken: "a".repeat(64), controllerAuthorized: false, path: "/api/controller/lanes" })).toBe(false);
+  });
+});
+
+describe("two LUCIDs on one data folder", () => {
+  test("an unpair in one counts in the other at once, and the other's next save does not bring the pairing back", async () => {
+    const file = join(dir, "controller-pairings.json");
+    const first = new PairingStore(file);
+    const one = await first.pair("one", ws);
+    if (!one.ok) throw new Error(one.error);
+    const second = new PairingStore(file); // started while "one" was paired
+    expect((await second.verify(one.token))?.name).toBe("one");
+    expect(first.unpair("one")?.name).toBe("one");
+    expect(await second.verify(one.token)).toBeNull();
+    expect(second.byId(one.pairing.id)).toBeNull();
+    const two = await second.pair("two", ws); // a save by the one that had it in memory
+    if (!two.ok) throw new Error(two.error);
+    expect(await first.verify(one.token)).toBeNull();
+    expect((await first.verify(two.token))?.name).toBe("two");
+    const names = (JSON.parse(readFileSync(file, "utf8")) as { pairings: Pairing[] }).pairings.map((p) => p.name);
+    expect(names).toEqual(["two"]);
+  });
+
+  test("a lane one of them adds or closes stays so when the other writes", async () => {
+    const file = join(dir, "controller-pairings.json");
+    const lanes = join(dir, "controller-lanes.json");
+    const first = new PairingStore(file);
+    const one = await first.pair("one", ws);
+    if (!one.ok) throw new Error(one.error);
+    const [a, b] = [new ControllerLaneStore(lanes), new ControllerLaneStore(lanes)];
+    const lane = (id: string) => ({ id, pairingId: one.pairing.id, name: id, cwd: ws, model: "m", sessionId: null, turns: 0, transcript: [] });
+    const second = new PairingStore(file);
+    first.addLane(one.pairing.id, "lane-00000001");
+    a.put(lane("lane-00000001"));
+    second.addLane(one.pairing.id, "lane-00000002");
+    b.put(lane("lane-00000002"));
+    expect(first.byId(one.pairing.id)?.lanes).toEqual(["lane-00000001", "lane-00000002"]);
+    expect(a.all().map((l) => l.id)).toEqual(["lane-00000001", "lane-00000002"]);
+    first.removeLane(one.pairing.id, "lane-00000001");
+    a.delete("lane-00000001");
+    b.put({ ...lane("lane-00000002"), turns: 1 });
+    second.advanceCrl(one.pairing.id, { version: 1, serials: [] }); // no remote policy: changes nothing
+    expect(second.pairingForLane("lane-00000001")).toBeNull();
+    expect(b.all().map((l) => [l.id, l.turns])).toEqual([["lane-00000002", 1]]);
+  });
+
+  test("the one that does not have the controller lanes starts none", async () => {
+    const r = rig();
+    const { pairing } = await r.pair("hermes");
+    r.deps.lanesElsewhere = true;
+    const refused = await r.call("spawn", pairing, {});
+    expect([refused.status, refused.body.error]).toEqual([503, LANES_ELSEWHERE_ERROR]);
+    expect(r.spawns).toEqual([]);
+    r.deps.lanesElsewhere = false;
+    expect((await r.call("spawn", pairing, {})).status).toBe(200);
   });
 });

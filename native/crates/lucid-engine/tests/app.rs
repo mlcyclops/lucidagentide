@@ -374,6 +374,24 @@ fn a_start_and_a_quit_leave_nothing() {
     }
 }
 
+/// What the engine writes is not what the front door says: its line with the front door's words leaves it up for the app.
+#[test]
+fn only_the_front_door_says_that_the_engine_is_down() {
+    let (data, port) = (Folder::new(), free_port());
+    let app = App::up(&data.0, port, Engine::Counting);
+    assert_eq!(ask(port, "/say"), Some(200));
+    let said = "[front-door] the TypeScript engine z";
+    let began = Instant::now();
+    while !app.sup.tail().contains(said) {
+        assert!(began.elapsed() < HANG, "{}", app.sup.tail());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let own = app.sup.door_lines();
+    assert!(!own.contains(said), "{own}");
+    assert!(!front_door::engine_is_down(&own), "{own}");
+    app.quit();
+}
+
 /// The front door starts the next one, and the app's window is told.
 #[test]
 fn a_crashed_engine_comes_back() {
@@ -382,14 +400,14 @@ fn a_crashed_engine_comes_back() {
     let clients = Clients::start(port);
     for _ in 0..rounds() {
         let before = app.programs();
-        assert!(!front_door::engine_is_down(&app.sup.tail()));
+        assert!(!front_door::engine_is_down(&app.sup.door_lines()));
         kill(before.engine());
         let began = Instant::now();
-        while !front_door::engine_is_down(&app.sup.tail()) {
+        while !front_door::engine_is_down(&app.sup.door_lines()) {
             assert!(began.elapsed() < HANG, "{}", app.sup.tail());
             std::thread::sleep(Duration::from_millis(5));
         }
-        while front_door::engine_is_down(&app.sup.tail()) {
+        while front_door::engine_is_down(&app.sup.door_lines()) {
             assert!(began.elapsed() < HANG, "{}", app.sup.tail());
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -640,7 +658,7 @@ fn two_apps_on_one_data_folder_leave_each_other_alone() {
                 Ok(mut app) if way == EngineCrash => {
                     kill(programs.engine());
                     let began = Instant::now();
-                    while !front_door::engine_is_down(&app.sup.tail()) {
+                    while !front_door::engine_is_down(&app.sup.door_lines()) {
                         assert!(began.elapsed() < HANG, "{}", app.sup.tail());
                         std::thread::sleep(Duration::from_millis(5));
                     }

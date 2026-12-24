@@ -665,6 +665,7 @@ function markWorkspaceSetupAsked(path: string): void {
   saveSettings(s);
 }
 import { EVENTS_LOG_PATH, recordSkillActivated } from "./skills_log.ts";
+import { groupLock } from "./common_lock.ts";
 import { auditTierVerdict, CONTROLLER_ROUTES, forgetControllerLane, handleController, restoreControllerLanes, type ControllerDeps } from "./controller/routes.ts"; // P-CTRL.2 (ADR-0438); lane lifecycle ADR-0500/0501
 import { ControllerLaneStore } from "./controller/lane_store.ts"; // ADR-0501: controller lanes survive a restart
 import { OFF_TASK_SYSTEM, offTaskPrompt, parseOffTask } from "./controller/remote_policy.ts"; // P-CTRL-REMOTE.1 (ADR-0531)
@@ -8787,7 +8788,18 @@ async function reattachHeldLanes(): Promise<void> {
     console.log(r.ok ? `[fleet] reattached ${rec.laneId} (${rec.name})${rec.inFlight ? ", its turn carries on" : ""}` : `[fleet] ${rec.laneId} did not come back: ${r.reason}`);
   }
 }
-void reattachHeldLanes().catch((e) => console.warn("[fleet] reattach failed:", e)).then(() => restoreControllerLanes(controllerDeps)).then(
+// One LUCID on a data folder has the controller lanes. The lock goes with this process; until it is held, this engine
+// counts as the second one, which brings no lane back and starts none (a lock that cannot be asked for included).
+controllerDeps.lanesElsewhere = true;
+async function restoreOwnControllerLanes(): Promise<string[]> {
+  if (!(await groupLock(process.env.LUCID_DATA_ROOT || join(homedir(), ".omp"), "controller-lanes", 2000))) {
+    console.log("[controller] another LUCID on this data folder has the controller lanes: none is brought back or started here");
+    return [];
+  }
+  controllerDeps.lanesElsewhere = false;
+  return restoreControllerLanes(controllerDeps);
+}
+void reattachHeldLanes().catch((e) => console.warn("[fleet] reattach failed:", e)).then(restoreOwnControllerLanes).then(
   (back) => { if (back.length) console.log(`[controller] restored ${back.length} lane(s): ${back.join(", ")}`); },
   (e) => console.warn("[controller] lane restore failed:", e),
 ).finally(() => { controllerDeps.restoring = null; controllerRestore.resolve(); fleetRestored(); });

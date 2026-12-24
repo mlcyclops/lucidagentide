@@ -236,7 +236,8 @@ export class WhisperOnDemand {
   }
 
   private async ready(): Promise<void> {
-    if (this.off || !this.d.wanted()) return;
+    // A start that is under way is waited for, whatever the settings say about a new one meanwhile.
+    if (!this.starting && (this.off || !this.d.wanted())) return;
     this.starting ??= (async () => {
       if (!(await this.d.answers())) await this.d.start();
     })().catch(() => {}).finally(() => { this.starting = null; });

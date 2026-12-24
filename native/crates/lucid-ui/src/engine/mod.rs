@@ -52,6 +52,14 @@ fn down() -> EngineError {
     EngineError::Failed("the engine is not running".into())
 }
 
+/// Stop while the engine is down: nothing was sent, so nobody knows whether the agent has stopped.
+fn not_told() -> EngineError {
+    EngineError::Failed(
+        "the engine is not running, so it was not told to stop, and the agent may still be working"
+            .into(),
+    )
+}
+
 impl ApiEngine {
     /// An engine over `client` that calls `repaint` whenever a result lands. Not running until
     /// [`ApiEngine::mark_up`] says so (the app does once the health handshake passed).
@@ -210,19 +218,27 @@ impl Engine for ApiEngine {
         let running = self.running.subscribe();
         let wake = Arc::clone(&repaint);
         sink.on_cancel(move |sink| {
-            if !*running.borrow() {
-                // A down engine has no turn left to stop; the read must not resume with the next.
+            let up = *running.borrow();
+            if !up {
+                // Nothing goes out to a port that may be another program's. The read ends, so that it does not
+                // resume with the next engine, and the user reads that the agent was not reached.
                 stop.end_read();
-                sink.stopped(Ok(()));
+                sink.stopped(Err(not_told()));
                 wake();
-                return;
             }
-            // `ChatStop::cancel` ends the read at once, then asks the engine to stop the same turn.
-            let (stop, wake) = (stop.clone(), Arc::clone(&wake));
+            // `ChatStop::cancel` ends the read at once, then asks the engine to stop the same turn. An engine that
+            // counted as down is asked as soon as it is up: if it is the same one, it still runs the turn, and a new
+            // one answers that it knows no such turn.
+            let (stop, wake, mut running) = (stop.clone(), Arc::clone(&wake), running.clone());
             rt.spawn(async move {
+                if running.wait_for(|up| *up).await.is_err() {
+                    return;
+                }
                 let r = stop.cancel().await;
-                sink.stopped(r.map(drop).map_err(|e| failed(&e)));
-                wake();
+                if up || r.is_ok() {
+                    sink.stopped(r.map(drop).map_err(|e| failed(&e)));
+                    wake();
+                }
             });
         });
         let detached = sink.clone();

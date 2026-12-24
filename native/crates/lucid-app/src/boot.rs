@@ -800,7 +800,7 @@ impl EngineRun {
 
     /// The engine behind the front door has ended, and the next one is not up yet.
     pub(crate) fn is_between_engines(&self) -> bool {
-        front_door::engine_is_down(&self.sup.tail())
+        front_door::engine_is_down(&self.sup.door_lines())
     }
 
     /// `endRun`: stop the engine in at most `budget`; the run is marked clean only when the stop is

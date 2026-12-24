@@ -99,12 +99,17 @@ export interface ControllerDeps {
    *  lane list and mistakes a lane still coming back for one that ended. */
   restoring?: Promise<unknown> | null;
   restoreWaitMs?: number;
+  /** Another LUCID on the same data folder has the controller lanes (dev.ts takes the `controller-lanes` lock at its
+   *  start, or does not get it). This engine then brings none back and starts none: the same lane id, folder and omp
+   *  session would otherwise run twice. */
+  lanesElsewhere?: boolean;
 }
 
 /** How long a controller request waits for the boot-time lane restore before it is told to retry. Below the spoke
  *  agent's 20 s request timeout, so it gets a clear 503 rather than a dropped connection. */
 export const RESTORE_WAIT_MS = 15_000;
 export const RESTORING_ERROR = "the engine is restoring controller lanes after a restart; retry shortly";
+export const LANES_ELSEWHERE_ERROR = "another LUCID on this data folder runs the controller lanes; ask that one";
 
 /** True once the restore has settled (or none is running), false when the wait ran out first. */
 async function restoreSettled(deps: ControllerDeps): Promise<boolean> {
@@ -284,6 +289,7 @@ export async function handleController(req: Request, path: string, pairing: Pair
     if (b.model !== undefined && known.length > 0 && !known.includes(b.model)) return reply(400, { ok: false, error: `this engine has no model ${b.model}` });
     // ADR-0501: a lane that could not be recorded would silently not come back after a restart.
     if (deps.lanes.broken) return reply(503, { ok: false, error: deps.lanes.broken });
+    if (deps.lanesElsewhere) return reply(503, { ok: false, error: LANES_ELSEWHERE_ERROR });
     const live = (await ownLanes(deps, pairing)).filter((l) => l.status !== "stopped");
     const cap = pairing.maxLanes ?? MAX_LANES_PER_PAIRING;
     if (live.length >= cap) return reply(429, { ok: false, error: `at most ${cap} lanes per pairing` });

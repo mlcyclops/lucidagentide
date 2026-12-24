@@ -260,6 +260,19 @@ describe("whisper-server", () => {
     await clip();
     expect(s.starts).toBe(1);
   });
+
+  test("a second clip waits for the start that is under way, also when no new start is wanted during it", async () => {
+    let up = false, starting = false;
+    const whisper = new WhisperOnDemand({
+      idleMs: 50, wanted: () => !starting, answers: async () => up, owned: () => up, stop: () => { up = false; },
+      start: async () => { starting = true; await Bun.sleep(40); up = true; starting = false; },
+    });
+    const clip = () => whisper.use(async () => up);
+    const first = clip();
+    await Bun.sleep(5);
+    expect(starting).toBe(true);
+    expect(await Promise.all([first, clip()])).toEqual([true, true]);
+  });
 });
 
 describe.if(ALONE)("omp", () => {

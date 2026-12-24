@@ -296,6 +296,28 @@ describe("the model of a prompt sent while a fresh session still switches to it"
     expect(await ask()).toBe("by acme/chosen");
     setChosenModel("");
   }, 30_000);
+
+  test("a prompt sent while the init of its session still runs waits for that session's switch", async () => {
+    setChosenModel("acme/chosen");
+    process.env.FAKE_MODEL_SWITCH_MS = "1500";
+    void backend.getConfig().catch(() => {}); // as the window asks for the model list at its start
+    // The session is there, and its init has not started the switch yet.
+    await until(() => (backend as unknown as { sessionId: string | null }).sessionId !== null);
+    expect(await ask()).toBe("by acme/chosen");
+    setChosenModel("");
+  }, 30_000);
+
+  test("a switch that does not end holds no prompt of another session", async () => {
+    setChosenModel("acme/chosen");
+    process.env.FAKE_MODEL_SWITCH_MS = "20000";
+    await backend.getConfig(); // the first session is open, and its switch runs
+    await backend.loadSession("fake-session-1");
+    const limit = backend.modelWaitMs;
+    backend.modelWaitMs = 300;
+    try { expect(await ask()).not.toContain("has not switched to your model yet"); } finally { backend.modelWaitMs = limit; }
+    expect(trace().some((t) => t.method === "session/prompt")).toBe(true);
+    setChosenModel("");
+  }, 30_000);
 });
 
 // P-SWITCH.1 (ADR-0403): /api/session/load and /api/newSession refuse on this predicate. A blocker that

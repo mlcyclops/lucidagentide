@@ -661,7 +661,20 @@ async fn an_app_is_told_when_the_first_start_fails() {
     let mut program = Program::start_told(&data.0, LINE, &[("TEST_FAIL", "1")]);
     let (code, log) = gives_up(&mut program).await;
     assert_eq!(code, Some(1), "{log}");
-    assert!(log.contains("a reason of its own"), "{log}");
+    // What the engine wrote is on the standard output, and the standard error holds the front door's own lines only.
+    let said = "a reason of its own";
+    let out = soon("the engine's line", async {
+        loop {
+            let out = String::from_utf8_lossy(&program.out.lock().await).into_owned();
+            if out.contains(said) {
+                return out;
+            }
+            tokio::time::sleep(AGAIN).await;
+        }
+    })
+    .await;
+    assert!(!log.contains(said), "{out}\n{log}");
+    assert!(log.lines().all(|l| l.starts_with("[front-door] ")), "{log}");
     assert!(
         log.contains("cannot start: it ended with") && log.contains('3'),
         "{log}"

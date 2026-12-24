@@ -112,12 +112,14 @@ pub fn waiting(tail: &str) -> Option<&str> {
     line.strip_prefix("waiting: ")
 }
 
-/// Whether the engine behind it has ended and the next one is not up yet, from the end of its output. An engine that is
-/// down prints nothing, so the line about it stays there.
-pub fn engine_is_down(tail: &str) -> bool {
+/// Whether the engine behind it has ended and the next one is not up yet, from the lines it wrote itself
+/// (`Supervisor::door_lines`). Only a whole line that begins with its mark counts. An engine that is down prints
+/// nothing, so the line about it stays there.
+pub fn engine_is_down(door_lines: &str) -> bool {
     let mark = "[front-door] the TypeScript engine ";
-    tail.rfind(mark)
-        .is_some_and(|at| !tail[at + mark.len()..].starts_with("is up"))
+    let whole = door_lines.rfind('\n').map_or("", |end| &door_lines[..end]);
+    let last = whole.lines().rev().find_map(|l| l.strip_prefix(mark));
+    last.is_some_and(|says| !says.starts_with("is up"))
 }
 
 #[cfg(test)]
@@ -180,15 +182,20 @@ mod tests {
     #[test]
     fn its_log_tells_of_the_engine() {
         let mark = |lines: &[&str]| {
-            let line = |s: &&str| format!("noise[front-door] the TypeScript engine {s}\nmore\n");
+            let line = |s: &&str| format!("[front-door] the TypeScript engine {s}\nmore\n");
             lines.iter().map(line).collect::<String>()
         };
         assert!(!engine_is_down(""));
-        assert!(!engine_is_down("the TypeScript engine is down"));
+        assert!(!engine_is_down("the TypeScript engine is down\n"));
         assert!(engine_is_down(&mark(&["is down: it ended"])));
         assert!(engine_is_down(&mark(&["is up", "is down: x"])));
         assert!(engine_is_down(&mark(&["is down: x", "starts"])));
         assert!(!engine_is_down(&mark(&["starts", "is up"])));
+        // Inside a line it is somebody's text, and half a line is not said yet.
+        let inside = "[front-door] POST /a[front-door] the TypeScript engine z: refused\n";
+        assert!(!engine_is_down(&format!("{}{inside}", mark(&["is up"]))));
+        let half = "[front-door] the TypeScript engine is down";
+        assert!(!engine_is_down(&format!("{}{half}", mark(&["is up"]))));
         assert_eq!(
             refusal("a\n[front-door] cannot start: it ended with 1\nb"),
             Some("it ended with 1")
