@@ -26,7 +26,7 @@ const HEADER = { sessionId: "s1", title: "Fleet drive", model: "claude-haiku-4-5
 interface Calls {
   prompts: { laneId: string; text: string }[];
   stops: string[];
-  answers: { laneId: string; allow: boolean; scope: "once" | "session" | undefined }[];
+  answers: { laneId: string; askId: string; allow: boolean; scope: "once" | "session" | undefined }[];
   notes: { target: string; text: string }[];
 }
 
@@ -51,7 +51,7 @@ function newHost(t: HostMock, token: Uint8Array, calls: Calls): CollabHost {
     allowGuestWrite: true,
     onGuestFleetPrompt: (laneId, text) => calls.prompts.push({ laneId, text }),
     onGuestFleetStop: (laneId) => calls.stops.push(laneId),
-    onGuestFleetAnswer: (laneId, allow, scope) => calls.answers.push({ laneId, allow, scope }),
+    onGuestFleetAnswer: (laneId, askId, allow, scope) => { calls.answers.push({ laneId, askId, allow, scope }); return askId === "gone" ? "changed" : undefined; },
     onGuestInterject: (target, text) => calls.notes.push({ target, text }),
   });
   host.start();
@@ -71,12 +71,12 @@ describe("CollabHost fleet frames (P-PWA-FLEET.1)", () => {
 
     t.guest(5, { t: "fleet-prompt", laneId: "l1", text: "build it" });
     t.guest(5, { t: "fleet-stop", laneId: "l1" });
-    t.guest(5, { t: "fleet-answer", laneId: "l1", allow: true, scope: "session" });
+    t.guest(5, { t: "fleet-answer", laneId: "l1", askId: "ask-1", allow: true, scope: "session" });
     t.guest(5, { t: "interject", target: "master", text: "check in please" });
 
     expect(calls.prompts).toEqual([{ laneId: "l1", text: "build it" }]);
     expect(calls.stops).toEqual(["l1"]);
-    expect(calls.answers).toEqual([{ laneId: "l1", allow: true, scope: "session" }]);
+    expect(calls.answers).toEqual([{ laneId: "l1", askId: "ask-1", allow: true, scope: "session" }]);
     expect(calls.notes).toEqual([{ target: "master", text: "check in please" }]);
     expect(t.sent.filter((s) => s.targetPeer === 5 && s.frame.t === "error")).toHaveLength(0);
   });
@@ -100,6 +100,19 @@ describe("CollabHost fleet frames (P-PWA-FLEET.1)", () => {
     expect(t.sent.filter((s) => s.targetPeer === 6 && s.frame.t === "error")).toHaveLength(4); // each refused loudly, read-only stays read-only
   });
 
+  it("tells the guest, and only that guest, why its answer was refused", () => {
+    const t = new HostMock();
+    const token = generateWriteToken();
+    newHost(t, token, newCalls());
+    t.hello(5, "editor", b64url(token));
+    t.hello(6, "other", b64url(token));
+    t.reset();
+    t.guest(5, { t: "fleet-answer", laneId: "l1", askId: "ask-1", allow: true });
+    expect(t.sent).toEqual([]);
+    t.guest(5, { t: "fleet-answer", laneId: "l1", askId: "gone", allow: true });
+    expect(t.sent).toEqual([{ frame: { t: "error", message: "changed" }, targetPeer: 5 }]);
+  });
+
   it("sanitizes shapes fail-closed: junk scope/allow collapse; empty lane/target/text never lands", () => {
     const t = new HostMock();
     const token = generateWriteToken();
@@ -109,8 +122,8 @@ describe("CollabHost fleet frames (P-PWA-FLEET.1)", () => {
     t.reset();
 
     // junk scope -> undefined; non-boolean allow -> false (never a truthy coercion)
-    t.guest(5, { t: "fleet-answer", laneId: "l1", allow: "yes" as unknown as boolean, scope: "forever" as unknown as "once" });
-    expect(calls.answers).toEqual([{ laneId: "l1", allow: false, scope: undefined }]);
+    t.guest(5, { t: "fleet-answer", laneId: "l1", askId: ["ask-1"] as unknown as string, allow: "yes" as unknown as boolean, scope: "forever" as unknown as "once" });
+    expect(calls.answers).toEqual([{ laneId: "l1", askId: "", allow: false, scope: undefined }]);
 
     t.guest(5, { t: "fleet-prompt", laneId: "", text: "x" });
     t.guest(5, { t: "fleet-prompt", laneId: "l1", text: "   " });
@@ -144,19 +157,19 @@ describe("CollabGuest fleet methods (P-PWA-FLEET.1)", () => {
     const before = t.sent.length;
     expect(guest.fleetPrompt("l1", "x")).toBe(false);
     expect(guest.fleetStop("l1")).toBe(false);
-    expect(guest.fleetAnswer("l1", true, "once")).toBe(false);
+    expect(guest.fleetAnswer("l1", "ask-1", true, "once")).toBe(false);
     expect(guest.interject("master", "x")).toBe(false);
     expect(t.sent.length).toBe(before); // nothing left the phone
 
     // an EDIT welcome flips readOnly off - now every send goes out, host-bound
     t.host({ t: "welcome", protocol: COLLAB_PROTOCOL_VERSION, header: HEADER, transcript: [], participants: [], readOnly: false });
     expect(guest.fleetPrompt("l1", "do it")).toBe(true);
-    expect(guest.fleetAnswer("l1", false)).toBe(true);
+    expect(guest.fleetAnswer("l1", "ask-1", false)).toBe(true);
     expect(guest.interject("lane-2", "note")).toBe(true);
     expect(guest.fleetStop("l1")).toBe(true);
     expect(t.sent.slice(before)).toEqual([
       { t: "fleet-prompt", laneId: "l1", text: "do it" },
-      { t: "fleet-answer", laneId: "l1", allow: false },
+      { t: "fleet-answer", laneId: "l1", askId: "ask-1", allow: false },
       { t: "interject", target: "lane-2", text: "note" },
       { t: "fleet-stop", laneId: "l1" },
     ]);
@@ -171,7 +184,7 @@ describe("CollabGuest fleet methods (P-PWA-FLEET.1)", () => {
     expect(guest.fleetPrompt("", "x")).toBe(false);
     expect(guest.fleetPrompt("l1", "  ")).toBe(false);
     expect(guest.fleetStop("")).toBe(false);
-    expect(guest.fleetAnswer("", true)).toBe(false);
+    expect(guest.fleetAnswer("", "ask-1", true)).toBe(false);
     expect(guest.interject("", "x")).toBe(false);
     expect(guest.interject("master", " ")).toBe(false);
     expect(t.sent.length).toBe(before);
