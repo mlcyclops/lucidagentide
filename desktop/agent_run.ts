@@ -26,6 +26,7 @@ import { bunProbeVerdict, OMP_PROBE_TIMEOUT_MS, resolveOmpBin } from "./omp_bin.
 import { gatePath, gateRefusal, repoAsset } from "./repo_root.ts"; // P-GATE-PATH.1 (ADR-0356): one probed repo root, never import.meta.dir
 import { validateSpec, type AgentSpec } from "../harness/agent/spec.ts";
 import type { TrustLabel } from "../harness/contracts.ts";
+import { savedKeysReady } from "./settings_store.ts";
 
 // One probed omp resolver, shared with dev.ts + acp_backend.ts (desktop/omp_bin.ts). Existence is not
 // runnability: a packaged install's omp sits in an ACL-protected directory, which is how the v2.0.0
@@ -336,6 +337,7 @@ function driveSegments(entry: PausedEntry): AgentRunResult {
 
 /** Entry point used by /api/agent/run: one-shot for approval-free specs, segmented otherwise. */
 export async function startAgentRun(opts: AgentRunOpts): Promise<AgentRunResult> {
+  await savedKeysReady();
   prunePaused(Date.now());
   const runId = `run_${crypto.randomUUID()}`; // stable per run (invariant #9): trace id + approval handle
   // P-AGENT.11a/.11b: approval or subagent nodes need the segment runner; plain specs stay one-shot.
