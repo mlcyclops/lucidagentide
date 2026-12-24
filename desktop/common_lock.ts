@@ -4,7 +4,7 @@
 // desktop/common_lock.ts
 //
 // One lock protocol for the Electron app, the Bun engine and the Rust app (docs/parity/common-lock.md; the Rust side
-// is native/crates/lucid-base/src/common_lock.rs). Nothing calls this yet.
+// is native/crates/lucid-base/src/common_lock.rs). The front door (native/crates/lucid-engine) takes a group lock there; nothing calls this side yet.
 //
 // The lock is an operating system lock on a file, so it ends with the process, however that ends. Node has no call for
 // one, but SQLite takes one: an open BEGIN EXCLUSIVE on an empty database holds a write lock on fixed bytes of the file
