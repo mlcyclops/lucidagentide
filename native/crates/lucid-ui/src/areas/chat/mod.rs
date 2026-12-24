@@ -93,7 +93,8 @@ enum Incoming {
     /// A `/api/subagents` poll answered.
     Runs(Vec<RunView>),
     /// A Steer (`/api/interject`) was refused; the text, its old stack slot and the engine's reason.
-    SteerRefused(String, usize, PushRefusalCode, String),
+    /// It ends with how often the session had changed when it was pushed.
+    SteerRefused(String, usize, PushRefusalCode, String, u64),
     /// A Steer landed.
     Steered(String),
     /// The name in the user's profile.
@@ -213,6 +214,10 @@ pub struct ChatArea {
     focus_composer: bool,
     /// The user pressed Stop: staged prompts wait until they send again.
     stop_holds: bool,
+    /// Prompts staged before the session changed: only Send now runs them.
+    from_before: Vec<QueueEntry>,
+    /// How often the session on screen changed.
+    moves: u64,
     /// A turn ran at the last composer draw.
     was_running: bool,
     /// The height of what the last frame drew under the docked approvals.
@@ -275,6 +280,8 @@ impl Default for ChatArea {
             chooser: None,
             focus_composer: false,
             stop_holds: false,
+            from_before: Vec::new(),
+            moves: 0,
             was_running: false,
             under_dock: 120.0,
             stop_shown_at: 0.0,
@@ -457,6 +464,9 @@ impl ChatArea {
 
     fn drain(&mut self, ctx: &AreaCtx<'_>, now: f64) {
         self.drain_stream(ctx, now);
+        for t in self.approvals.land() {
+            ctx.toast(t);
+        }
         let items: Vec<_> = self
             .inbox
             .lock()
@@ -498,7 +508,19 @@ impl ChatArea {
                     NoticeKind::Note,
                     format!("Pushed mid-turn: {text}"),
                 )),
-                Incoming::SteerRefused(text, at, code, reason) => {
+                Incoming::SteerRefused(text, at, _, _, moves) if moves != self.moves => {
+                    restage(&mut self.staged, at, text);
+                    let at = at.min(self.staged.len() - 1);
+                    self.from_before.push(Arc::clone(&self.staged[at]));
+                    ctx.toast(
+                        ToastOpts::new(
+                            "Push not delivered",
+                            "The session changed. Your note is staged; press Send now to run it here.",
+                        )
+                        .tone(ToastTone::Warn),
+                    );
+                }
+                Incoming::SteerRefused(text, at, code, reason, _) => {
                     self.steer_refused(text, at, code, &reason, ctx, now);
                 }
             }
@@ -991,8 +1013,7 @@ impl ChatArea {
     }
 }
 
-/// Sends a permission answer (bridge.respondPermission: fire and forget; the engine fails
-/// closed on its own) and shows a docked card's toast.
+/// Denies an ask the turn left open (nothing waits on the reply) and shows a docked card's toast.
 fn respond(ctx: &AreaCtx<'_>, a: Answer) {
     ctx.engine().call(
         EngineCall::post("/api/chat/permission", a.body()),
@@ -1208,7 +1229,7 @@ impl Area for ChatArea {
         if let Some((id, oid)) = picked
             && let Some(a) = self.approvals.pick(&id, Some(&oid))
         {
-            respond(ctx, a);
+            self.approvals.send(ctx, a);
         }
         if ask {
             let body = serde_json::json!({ "target": "master", "text": STATUS_ASK, "live": true })
@@ -1279,7 +1300,7 @@ impl Area for ChatArea {
             if let Some((id, oid)) = picked
                 && let Some(a) = self.approvals.pick(&id, Some(&oid))
             {
-                respond(ctx, a);
+                self.approvals.send(ctx, a);
             }
         }
         let dock_end = ui.cursor().top();
@@ -1296,7 +1317,13 @@ impl Area for ChatArea {
             self.release_held(ctx, now);
         }
         self.was_running = self.transcript.is_running();
-        if let Some(act) = stack_ui(ui, &self.staged, running, self.stop_holds) {
+        if let Some(act) = stack_ui(
+            ui,
+            &self.staged,
+            running,
+            self.stop_holds,
+            &self.from_before,
+        ) {
             self.queue_act(act, ui, ctx);
         }
         self.chooser_ui(ui, ctx, now);
@@ -1372,10 +1399,24 @@ impl ChatArea {
         if self.stop_holds || self.composer.is_paused() || self.composer.has_draft() {
             return;
         }
-        if let Some((next, rest)) = next_hold(&self.staged) {
-            self.staged = rest;
+        let before = &self.from_before;
+        let here: Vec<QueueEntry> = self
+            .staged
+            .iter()
+            .filter(|q| !before.iter().any(|b| Arc::ptr_eq(b, q)))
+            .cloned()
+            .collect();
+        if let Some((next, _)) = next_hold(&here) {
+            self.staged.retain(|q| !Arc::ptr_eq(q, &next));
             self.send_item(&next, ctx, now);
         }
+    }
+
+    /// Another session is on screen: what is staged now was meant for the one before, so it waits for Send
+    /// now.
+    fn hold_staged(&mut self) {
+        self.moves += 1;
+        self.from_before.clone_from(&self.staged);
     }
 
     fn queue_act(&mut self, act: QueueAct, ui: &Ui, ctx: &AreaCtx<'_>) {
@@ -1467,17 +1508,18 @@ impl ChatArea {
     fn steer(&mut self, text: String, at: usize, ctx: &AreaCtx<'_>) {
         let body =
             serde_json::json!({ "target": "master", "text": text, "live": true }).to_string();
-        let (inbox, seq) = (Arc::clone(&self.inbox), self.seq);
+        let (inbox, seq, moves) = (Arc::clone(&self.inbox), self.seq, self.moves);
         ctx.engine().call(
             EngineCall::post("/api/interject", body),
             Box::new(move |reply| {
                 let item = match reply {
-                    Ok(body) => steer_reply(text, at, &body),
+                    Ok(body) => steer_reply(text, at, &body, moves),
                     Err(_) => Incoming::SteerRefused(
                         text,
                         at,
                         PushRefusalCode::Unreachable,
                         "LUCID could not reach its engine".to_owned(),
+                        moves,
                     ),
                 };
                 push(&inbox, seq, [item]);
@@ -1573,7 +1615,7 @@ impl ChatArea {
 }
 
 /// The inbox item of an `/api/interject` reply body (`{ok, code?, error?}`).
-fn steer_reply(text: String, at: usize, body: &str) -> Incoming {
+fn steer_reply(text: String, at: usize, body: &str, moves: u64) -> Incoming {
     let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
     if v.get("ok").and_then(serde_json::Value::as_bool) == Some(true) {
         return Incoming::Steered(text);
@@ -1593,7 +1635,7 @@ fn steer_reply(text: String, at: usize, body: &str) -> Incoming {
         .filter(|e| !e.is_empty())
         .unwrap_or("the engine refused the note")
         .to_owned();
-    Incoming::SteerRefused(text, at, code, reason)
+    Incoming::SteerRefused(text, at, code, reason, moves)
 }
 
 /// pushMidTurn(text, at): a refused Steer goes back to its old slot as a Hold (app.ts).
