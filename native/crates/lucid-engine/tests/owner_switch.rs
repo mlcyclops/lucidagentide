@@ -32,7 +32,7 @@ use tokio::process::Command;
 use tokio::sync::{oneshot, watch};
 
 const ENGINE: &str = r#"
-const { appendFileSync, existsSync } = require("node:fs");
+const { appendFileSync, existsSync, readFileSync } = require("node:fs");
 const desktop = process.argv.at(-1), data = process.env.LUCID_DATA_ROOT;
 const { engineProof, takeHandoff } = await import(desktop + "/engine_handoff.ts");
 const owners = await import(desktop + "/engine_owners.ts");
@@ -56,7 +56,12 @@ const calls = {
   reloadCredentials: () => note("calls", "reload"),
   recordBlock: (b) => { note("calls", JSON.stringify(b)); return { id: "b1" }; },
   currentSession: () => session,
-  busy: () => existsSync(data + "/busy") ? "a test is running" : null,
+  busy: () => {
+    const how = existsSync(data + "/busy") ? readFileSync(data + "/busy", "utf8") : null;
+    if (how === "refuse") throw new Error("this test refuses the answer");
+    while (how === "hang") Bun.sleepSync(1000);
+    return how === null ? null : "a test is running";
+  },
   cloneRepo: async (url) => {
     if (url === "die") process.exit(7);
     return url === "good" ? { ok: true, path: data } : { ok: false, error: "no such repository" };
@@ -64,7 +69,7 @@ const calls = {
 };
 Bun.serve({ unix: line.engineSocket, idleTimeout: 0, async fetch(req) {
   const path = new URL(req.url).pathname;
-  if (path === "/api/health") return Response.json({ ok: true, nonce: process.env.LUCID_ENGINE_NONCE, proof: engineProof(line.engineSecret, req.headers.get("x-lucid-challenge")) });
+  if (path === "/api/health") return Response.json({ ok: true, nonce: process.env.LUCID_ENGINE_NONCE, holds: owners.lockedGroups(), proof: engineProof(line.engineSecret, req.headers.get("x-lucid-challenge")) });
   const internal = await handleInternal(req, path, calls);
   if (internal) return internal;
   const refused = owners.refusedRequest(req.method, path);
@@ -334,6 +339,75 @@ async fn a_group_waits_for_a_busy_engine_and_a_wish_taken_back_ends_nothing() {
     running.owned_by(Owner::Rust).await;
     assert_eq!(lines(&starts).len(), 2);
     running.stop().await;
+}
+
+#[tokio::test]
+async fn an_engine_that_refuses_the_question_is_busy_and_one_that_hangs_is_ended() {
+    for (how, moves) in [("refuse", false), ("hang", true)] {
+        let data = Folder::new();
+        let busy = data.0.join("busy");
+        std::fs::write(&busy, how).expect("written");
+        let running = Running::start(&data, "{}").await;
+        running.up().await;
+        running.wish(r#"{ "skills": "rust" }"#);
+        if !moves {
+            // Longer than a silent one gets.
+            tokio::time::sleep(Duration::from_secs(6)).await;
+            assert_eq!(lines(&data.0.join("starts")).len(), 1, "it goes on");
+            std::fs::remove_file(&busy).expect("it is ours");
+        }
+        running.owned_by(Owner::Rust).await;
+        assert_eq!(lines(&data.0.join("starts")).len(), 2, "{how}");
+        running.stop().await;
+    }
+}
+
+/// As the app starts the program: it gives up when the engine does not come up, but not because of the owners.
+#[tokio::test]
+async fn owners_that_never_worked_give_way_to_the_table_and_the_user_is_told() {
+    let data = Folder::new();
+    let file = data.0.join("owners.json");
+    std::fs::write(&file, r#"{ "skills": "rust" }"#).expect("written");
+    std::fs::write(data.0.join("refuse"), "").expect("written");
+    let port = common::free_port();
+    let log = std::fs::File::create(data.0.join("log")).expect("a file");
+    let mut program = Command::new(env!("CARGO_BIN_EXE_lucid-engine-rs"))
+        .args(["--port", &port.to_string(), "--owners"])
+        .arg(&file)
+        .arg("--engine-folder")
+        .arg(&data.0)
+        .arg("--")
+        .args(engine())
+        .env_remove("LUCID_MAIN_PID")
+        .env("LUCID_ENGINE_HANDOFF", "stdin")
+        .env("LUCID_DATA_ROOT", &data.0)
+        .stdin(Stdio::piped())
+        .stderr(log)
+        .kill_on_drop(true)
+        .spawn()
+        .expect("starts");
+    let mut input = program.stdin.take().expect("piped");
+    let line = format!("{{\"v\":1,\"mainToken\":\"{}\"}}\n", "m".repeat(32));
+    input.write_all(line.as_bytes()).await.expect("it reads");
+    let addr = (Ipv4Addr::LOCALHOST, port).into();
+    soon("an engine", async {
+        while write(addr, 1).await.0 != 200 {
+            tokio::time::sleep(AGAIN).await;
+        }
+    })
+    .await;
+    assert_eq!(lines(&data.0.join("starts")).len(), 3);
+    let told = "[front-door] for the user: The engine did not start with the changed settings";
+    soon("the message", async {
+        while !lines(&data.0.join("log"))
+            .iter()
+            .any(|l| l.starts_with(told))
+        {
+            tokio::time::sleep(AGAIN).await;
+        }
+    })
+    .await;
+    program.kill().await.expect("it can be killed");
 }
 
 const TOKEN: &str = "internal-token-of-this-start-0123";

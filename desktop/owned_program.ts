@@ -9,7 +9,7 @@
 // - Linux, macOS: the program leads a process group of its own. A small shell waits on a pipe that only this engine holds
 //   open; the system closes it with the engine, and the shell ends the group. The program's own arguments never go
 //   through that shell.
-// - Windows: a job object that the system closes with the engine, and with it everything inside.
+// - Windows: a job object for each program, which the system closes with the engine, and with it everything inside.
 //
 // An engine that runs alone starts programs as it always did.
 
@@ -20,11 +20,14 @@ import { absoluteProgram } from "./exe_path.ts";
 const running = new Set<() => void>();
 let onExit = false;
 
+/** How long a program may take to end when its time is up. */
+const LAST_MS = 2_000;
+
 /** How many of these programs run now. */
 export function programsRunning(): number { return running.size; }
 
 /** Run a program to its end and collect what it prints. No shell: `argv` is a fixed vector. After `timeoutMs` it is told to
- *  end. Without `env` it gets this engine's. */
+ *  end, and what is left of it and its helpers `LAST_MS` later is ended. Without `env` it gets this engine's. */
 export async function runProgram(argv: readonly string[], opts: { cwd?: string; env?: Record<string, string>; timeoutMs: number }): Promise<{ code: number; stdout: string; stderr: string }> {
   const tied = sharesGroups();
   // P-SEC.SPAWNPATH1 (ADR-0833): cwd is the project folder, so argv[0] is resolved to an absolute path first.
@@ -38,7 +41,10 @@ export async function runProgram(argv: readonly string[], opts: { cwd?: string; 
     if (!onExit) { onExit = true; process.on("exit", () => { for (const stop of running) stop(); }); }
   }
   running.add(end);
-  const timer = setTimeout(() => { try { proc.kill(); } catch { /* already exited */ } }, opts.timeoutMs);
+  let timer = setTimeout(() => {
+    try { proc.kill(); } catch { /* already exited */ }
+    timer = setTimeout(end, LAST_MS); // a helper can hold the output open
+  }, opts.timeoutMs);
   try {
     const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
     return { code, stdout, stderr };
@@ -70,37 +76,35 @@ interface Kernel32 {
   AssignProcessToJobObject(job: Pointer, process: Pointer): number;
   CloseHandle(handle: Pointer): number;
 }
-/** One job for all programs. Its handle is never closed by us. */
-let job: { api: Kernel32; handle: Pointer } | null = null;
+let kernel32: Kernel32 | null = null;
 
-function openJob(): { api: Kernel32; handle: Pointer } {
+function openKernel32(): Kernel32 {
   const { ptr: p, i32, u32 } = FFIType;
-  const api = dlopen("kernel32.dll", {
+  return dlopen("kernel32.dll", {
     CreateJobObjectW: { args: [p, p], returns: p },
     SetInformationJobObject: { args: [p, i32, p, u32], returns: i32 },
     OpenProcess: { args: [u32, i32, u32], returns: p },
     AssignProcessToJobObject: { args: [p, p], returns: i32 },
     CloseHandle: { args: [p], returns: i32 },
   }).symbols as unknown as Kernel32; // bun:ffi types every symbol loosely; the table above is the contract
-  const handle = api.CreateJobObjectW(null, null);
-  if (handle === null) throw new Error("the system gave no job object for the program");
-  const limits = new Uint8Array(LIMITS_BYTES);
-  new DataView(limits.buffer).setUint32(LIMIT_FLAGS_AT, KILL_ON_JOB_CLOSE, true);
-  if (!api.SetInformationJobObject(handle, LIMITS_CLASS, ptr(limits), LIMITS_BYTES)) {
-    api.CloseHandle(handle);
-    throw new Error("the system refused the limits of the job object for the program");
-  }
-  return { api, handle };
 }
 
-/** Puts the process into the job. What it starts from then on is in it too. */
+/** Puts the process into a job of its own. What it starts from then on is in it too. Returns what ends them all now. */
 function intoJob(pid: number): () => void {
-  job ??= openJob();
-  const { api, handle } = job;
-  const process = api.OpenProcess(PROCESS_TERMINATE | PROCESS_SET_QUOTA, 0, pid);
-  if (process === null) throw new Error("the program could not be opened for its job object");
-  const taken = api.AssignProcessToJobObject(handle, process);
-  api.CloseHandle(process);
-  if (!taken) throw new Error("the program could not be put into its job object");
-  return () => {};
+  const api = (kernel32 ??= openKernel32());
+  const job = api.CreateJobObjectW(null, null);
+  if (job === null) throw new Error("the system gave no job object for the program");
+  let open = true;
+  const end = (): void => { if (open) { open = false; api.CloseHandle(job); } }; // the last handle to it
+  try {
+    const limits = new Uint8Array(LIMITS_BYTES);
+    new DataView(limits.buffer).setUint32(LIMIT_FLAGS_AT, KILL_ON_JOB_CLOSE, true);
+    if (!api.SetInformationJobObject(job, LIMITS_CLASS, ptr(limits), LIMITS_BYTES)) throw new Error("the system refused the limits of the job object for the program");
+    const process = api.OpenProcess(PROCESS_TERMINATE | PROCESS_SET_QUOTA, 0, pid);
+    if (process === null) throw new Error("the program could not be opened for its job object");
+    const taken = api.AssignProcessToJobObject(job, process);
+    api.CloseHandle(process);
+    if (!taken) throw new Error("the program could not be put into its job object");
+  } catch (e) { end(); throw e; }
+  return end;
 }

@@ -63,22 +63,21 @@ impl FileLock {
     /// Another thread panicked in here before.
     #[cfg(unix)]
     pub fn try_acquire(path: &Path) -> io::Result<Option<Self>> {
+        Self::acquire(path, open)
+    }
+
+    #[cfg(unix)]
+    fn acquire(path: &Path, open: fn(&Path) -> io::Result<File>) -> io::Result<Option<Self>> {
         use rustix::fs::{FlockOperation, fcntl_lock};
         use rustix::io::Errno;
-        use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+        use std::os::unix::fs::MetadataExt;
 
         let mut held = HELD.lock().expect("lock poisoned");
         // Asked before opening: closing a second handle would drop the lock.
         if std::fs::metadata(path).is_ok_and(|m| held.contains(&(m.dev(), m.ino()))) {
             return Ok(None);
         }
-        let file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .mode(0o600)
-            .open(path)?;
+        let file = open(path)?;
         let m = file.metadata()?;
         if !m.is_file() {
             return Err(io::Error::new(
@@ -113,6 +112,18 @@ impl FileLock {
             .open(path)?;
         Ok(lock_sqlite_bytes(&file)?.then_some(Self { file: Some(file) }))
     }
+}
+
+#[cfg(unix)]
+fn open(path: &Path) -> io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(path)
 }
 
 /// Locks the bytes `SQLite` uses for its own locks (`PENDING_BYTE` and the 511 after it); false when they are taken.
@@ -167,6 +178,29 @@ fn pause() {
     std::thread::sleep(Duration::from_millis(5 + u64::from(b[0] % 20)));
 }
 
+#[cfg(unix)]
+fn shut(path: &Path) {
+    use std::fs::{Permissions, metadata, set_permissions};
+    use std::os::unix::fs::PermissionsExt as _;
+    if metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o777 != 0) {
+        // A file system that refuses does not stop the start.
+        let _ = set_permissions(path, Permissions::from_mode(0o000));
+    }
+}
+
+/// Takes the lock file of `group` its access rights again, for the holder. Opens nothing, so the lock stays. Nothing to
+/// do on Windows.
+pub fn shut_group_file(folder: &Path, group: &str) {
+    #[cfg(unix)]
+    shut(&group_file(folder, group));
+    #[cfg(windows)]
+    let _ = (folder, group);
+}
+
+fn group_file(folder: &Path, group: &str) -> PathBuf {
+    folder.join("locks").join(format!("{group}.lock"))
+}
+
 /// One attempt on a group's lock file. The file has no access rights except while somebody opens it for its lock: the
 /// holder must not open it a second time, and like this it cannot.
 #[cfg(unix)]
@@ -174,17 +208,16 @@ fn try_group(path: &Path) -> io::Result<Option<FileLock>> {
     use std::fs::{Permissions, metadata, set_permissions};
     use std::os::unix::fs::PermissionsExt as _;
 
-    let shut = || metadata(path).is_ok_and(|m| matches!(m.permissions().mode() & 0o777, 0));
-    if shut() {
-        set_permissions(path, Permissions::from_mode(0o600))?;
-    }
-    let lock = match FileLock::try_acquire(path) {
-        // Another process, just trying as well, was faster.
-        Err(_) if shut() => return Ok(None),
-        lock => lock?,
-    };
-    set_permissions(path, Permissions::from_mode(0o000))?;
-    Ok(lock)
+    // Nothing waits in here, which keeps the moment short.
+    FileLock::acquire(path, |path| {
+        if metadata(path).is_ok_and(|m| matches!(m.permissions().mode() & 0o777, 0)) {
+            // The open says why it does not work.
+            let _ = set_permissions(path, Permissions::from_mode(0o600));
+        }
+        let file = open(path);
+        shut(path);
+        file
+    })
 }
 
 /// One attempt on a group's lock file. Windows ties a lock to its handle.
@@ -192,6 +225,10 @@ fn try_group(path: &Path) -> io::Result<Option<FileLock>> {
 fn try_group(path: &Path) -> io::Result<Option<FileLock>> {
     FileLock::try_acquire(path)
 }
+
+/// Another process that tries the same lock shuts the file between two steps of ours, which looks like an error. One that
+/// comes back for this long is real.
+const ERRORS: Duration = Duration::from_millis(250);
 
 /// The writer lock of one group of files, or `None` when another process still holds it after `wait`: then do not
 /// write. `folder` is where the files lie, so everybody who shares them meets at the same lock.
@@ -206,14 +243,18 @@ pub fn group_lock(folder: &Path, group: &str, wait: Duration) -> io::Result<Opti
             format!("bad lock group name {group:?}"),
         ));
     }
-    let dir = folder.join("locks");
-    std::fs::create_dir_all(&dir)?;
-    let path = dir.join(format!("{group}.lock"));
+    std::fs::create_dir_all(folder.join("locks"))?;
+    let path = group_file(folder, group);
     let deadline = Instant::now() + wait;
+    let mut errors_since = None;
     loop {
-        let lock = try_group(&path)?;
-        if lock.is_some() || Instant::now() >= deadline {
-            return Ok(lock);
+        match try_group(&path) {
+            Ok(lock) if lock.is_some() || Instant::now() >= deadline => return Ok(lock),
+            Ok(_) => errors_since = None,
+            Err(e) if errors_since.get_or_insert_with(Instant::now).elapsed() >= ERRORS => {
+                return Err(e);
+            }
+            Err(_) => {}
         }
         pause();
     }

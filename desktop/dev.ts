@@ -640,7 +640,7 @@ import { resolveApiEmbedder } from "../harness/knowledge/embed_config.ts" // ADR
 import { probeEmbeddings } from "../harness/knowledge/api_embedder.ts" // ADR-0221: "Test endpoint" probe
 import type { Embedder } from "../harness/knowledge/embedder.ts"
 import { recordBlock } from "./security_log.ts"
-import { lockGroups, mustOwn, noGroupHeld, notOwnerReply, NotOwner, OwnersError, owns, readOwnerTable, refusedRequest, sharesGroups, takeOwners } from "./engine_owners.ts";
+import { lockedGroups, lockGroups, mustOwn, noGroupHeld, notOwnerReply, NotOwner, OwnersError, owns, readOwnerTable, refusedRequest, sharesGroups, takeOwners } from "./engine_owners.ts";
 import { programsRunning, runProgram } from "./owned_program.ts";
 import { handleInternal, INTERNAL_HEADER, type InternalCalls } from "./internal_routes.ts";
 import { importSkill } from "./skills_import.ts";
@@ -709,7 +709,7 @@ const GROUP_LOCK_WAIT_MS = 5_000;
 // The start line (ADR-0861, docs/parity/engine-start-line.md), before anything is started or listens. Null when none was
 // announced; the tokens then come from the environment.
 const HANDOFF = await takeHandoff().then(async (h) => {
-  if (!h?.owners) await noGroupHeld(discoveryDir(process.env), GROUP_LOCK_WAIT_MS);
+  if (!h?.owners) await noGroupHeld(discoveryDir(process.env), GROUP_LOCK_WAIT_MS, () => readOwnerTable(resolvedRepo().root));
   if (!h) return null;
   setMainVaultToken(h.vaultToken ?? "");
   const { [MEETING_HUB_ENV]: hub, ...credentials } = h.credentials ?? {};
@@ -3591,7 +3591,9 @@ return Bun.serve({
       // To the program in front of it the engine proves itself with its start line's secret; without one nothing is added.
       if (p === "/api/health") {
         const proof = engineProof(HANDOFF?.engineSecret, req.headers.get(CHALLENGE_HEADER));
-        return json({ ok: true, nonce: process.env.LUCID_ENGINE_NONCE ?? null, ...(proof && { proof }) });
+        // The groups it holds, too: an engine of another release does not say that.
+        const holds = proof ? lockedGroups() : null;
+        return json({ ok: true, nonce: process.env.LUCID_ENGINE_NONCE ?? null, ...(proof && { proof }), ...(holds && { holds }) });
       }
       // P-ENT.2 (ADR-0069): the unified security-event stream (metadata-only, OCSF-ready) + per-sink
       // delivery status, for the in-app dashboard. Read-only; the file sink is the SIEM export source.

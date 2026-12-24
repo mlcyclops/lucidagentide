@@ -13,30 +13,51 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use lucid_base::common_lock::{FileLock, group_lock};
+use lucid_base::common_lock::{FileLock, group_lock, shut_group_file};
 use tokio::sync::watch;
+use tokio::time::Instant;
 
-use crate::internal::InternalCalls;
-use crate::log::log;
+use crate::log::{log, tell};
 use crate::owners::{Owner, OwnerTable};
 
 /// Between two questions to an engine that is busy.
 const BUSY_AGAIN: Duration = Duration::from_millis(500);
 
+/// After this time a change that waits is worth telling the user.
+const LONG_WAIT: Duration = Duration::from_secs(60);
+
+/// How often the lock files of the held groups are looked after.
+const SHUT_EVERY: Duration = Duration::from_secs(5);
+
 /// Starts with new owners before the last ones count again.
 const TRIES: u8 = 2;
+
+/// What follows from a start that failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NextStart {
+    /// It has the same owners. No others are left to try.
+    Same,
+    /// It has the same owners once more: the first failure can have another reason, such as a program that ended the
+    /// engine.
+    Again,
+    /// It has other owners.
+    Others,
+}
 
 /// Which groups this program owns, and their locks.
 #[derive(Debug)]
 pub struct OwnerSwitch {
     wanted: watch::Receiver<OwnerTable>,
     serving: watch::Sender<OwnerTable>,
-    /// What [`Self::settle`] makes real: the last wish, or `worked` when the engine did not start with that.
+    /// What [`Self::settle`] makes real: the last wish, or what [`Self::fall_back`] chose when the engine did not start
+    /// with that.
     goal: OwnerTable,
     /// The last owners the engine came up with.
     worked: Option<OwnerTable>,
     /// Starts that failed with `goal`.
     failed: u8,
+    /// What the user is told once the engine is up.
+    news: Option<String>,
     folder: PathBuf,
     held: BTreeMap<String, FileLock>,
 }
@@ -54,6 +75,7 @@ impl OwnerSwitch {
             goal,
             worked: None,
             failed: 0,
+            news: None,
             wanted,
             serving,
             folder: folder.to_owned(),
@@ -62,31 +84,35 @@ impl OwnerSwitch {
         (switch, served)
     }
 
-    /// Where the locks are.
-    pub(crate) fn folder(&self) -> &Path {
-        &self.folder
-    }
-
-    /// Resolves when a new wish names other owners than the real ones and the engine is not busy. Without `calls`
-    /// nobody can ask it that.
-    pub(crate) fn due(&self, calls: Option<InternalCalls>) -> impl Future<Output = ()> + use<> {
+    /// Resolves when a new wish names other owners than the real ones and the engine is not `busy`. The user gets to know
+    /// what a change waits for when that takes long.
+    pub(crate) fn due<B, F, T>(&self, busy: B, tell: T) -> impl Future<Output = ()> + use<B, F, T>
+    where
+        B: Fn() -> F,
+        F: Future<Output = Option<String>>,
+        T: Fn(String),
+    {
         let (mut wanted, serving) = (self.wanted.clone(), self.serving.subscribe());
         async move {
             while wanted.changed().await.is_ok() {
-                let mut told = false;
+                let began = Instant::now();
+                let (mut logged, mut told) = (false, false);
                 loop {
                     let same = wanted.borrow_and_update().same_owners(&serving.borrow());
                     if same {
                         break;
                     }
-                    let why = match &calls {
-                        Some(calls) => calls.why_not_end().await,
-                        None => None,
-                    };
-                    let Some(why) = why else { return };
-                    if !told {
-                        told = true;
+                    let Some(why) = busy().await else { return };
+                    if !logged {
+                        logged = true;
                         log(format_args!("a group waits for its new owner: {why}"));
+                    }
+                    if !told && began.elapsed() >= LONG_WAIT {
+                        told = true;
+                        tell(format!(
+                            "A change to the engine waits, because {why}. It is made as soon as the engine has nothing to \
+                             do, or at the next start of LUCID."
+                        ));
                     }
                     tokio::time::sleep(BUSY_AGAIN).await;
                 }
@@ -104,22 +130,41 @@ impl OwnerSwitch {
     /// The engine has come up with the owners that were settled last.
     pub(crate) fn worked(&mut self) {
         self.worked = Some(self.goal.clone());
+        if let Some(news) = self.news.take() {
+            tell(&news);
+        }
     }
 
-    /// After a start that failed. The second one in a row makes the last owners that worked the ones to settle next,
-    /// until there is a new wish: the first can have another reason, such as a program that ended the engine. True when
-    /// they have changed.
-    pub(crate) fn fall_back(&mut self) -> bool {
-        match &self.worked {
-            Some(worked) if !worked.same_owners(&self.goal) => {
-                self.failed += 1;
-                let refused = self.failed >= TRIES;
-                if refused {
-                    self.goal = worked.clone();
+    /// After a start that failed for `reason`. The second one in a row makes the last owners that worked the ones to
+    /// settle next, until there is a new wish, or those this program was built with when none have worked yet.
+    pub(crate) fn fall_back(&mut self, reason: &str) -> NextStart {
+        let last = self.worked.clone().unwrap_or_else(OwnerTable::embedded);
+        if last.same_owners(&self.goal) {
+            return NextStart::Same;
+        }
+        self.failed += 1;
+        if self.failed < TRIES {
+            return NextStart::Again;
+        }
+        self.goal = last;
+        self.news = Some(format!(
+            "The engine did not start with the changed settings, so LUCID goes on without the change. The reason: {reason}"
+        ));
+        NextStart::Others
+    }
+
+    /// Never resolves. While this program holds groups, it looks after the access rights of their lock files.
+    pub(crate) fn keep_shut(&self) -> impl Future<Output = ()> + use<> {
+        let folder = self.folder.clone();
+        let held: Vec<String> = self.held.keys().cloned().collect();
+        async move {
+            while !held.is_empty() {
+                tokio::time::sleep(SHUT_EVERY).await;
+                for group in &held {
+                    shut_group_file(&folder, group);
                 }
-                refused
             }
-            _ => false,
+            std::future::pending::<()>().await;
         }
     }
 
@@ -129,6 +174,7 @@ impl OwnerSwitch {
         if wish.has_changed() {
             self.goal = wish.clone();
             self.failed = 0;
+            self.news = None;
         }
         drop(wish);
         let table = self.goal.clone();
@@ -149,7 +195,7 @@ impl OwnerSwitch {
                 })?
                 .ok_or_else(|| {
                     let name = group.name();
-                    format!("another engine still holds the group {name} in {place}")
+                    format!("another engine still holds the group {name} in {place}; quit every LUCID that uses this folder")
                 })?;
             taken.insert(group.name().to_owned(), lock);
         }
@@ -172,6 +218,49 @@ mod tests {
         group_lock(folder, group, Duration::ZERO)
             .expect("a lock")
             .is_some()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_user_hears_once_what_a_change_waits_for() {
+        let table = OwnerTable::from_json(TABLE).expect("a table");
+        let (want, wanted) = watch::channel(table.clone());
+        let (switch, _served) = OwnerSwitch::new(&std::env::temp_dir(), wanted);
+        let (began, heard) = (Instant::now(), std::cell::RefCell::new(Vec::new()));
+        let busy = || {
+            let busy = began.elapsed() < LONG_WAIT * 3;
+            std::future::ready(busy.then(|| "a test runs".to_owned()))
+        };
+        let due = switch.due(busy, |text| {
+            heard.borrow_mut().push((began.elapsed().as_secs(), text));
+        });
+        want.send_replace(table.with_owners(r#"{ "a": "rust" }"#).expect("owners"));
+        due.await;
+        let heard = heard.into_inner();
+        assert_eq!(heard.len(), 1, "{heard:?}");
+        assert_eq!(heard[0].0, LONG_WAIT.as_secs());
+        assert!(heard[0].1.contains("because a test runs"), "{heard:?}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(start_paused = true)]
+    async fn the_holder_looks_after_the_rights_of_its_lock_file() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let folder = std::env::temp_dir().join(format!("lks-{}", std::process::id()));
+        let table = OwnerTable::from_json(TABLE).expect("a table");
+        let table = table.with_owners(r#"{ "a": "rust" }"#).expect("owners");
+        let (_want, wanted) = watch::channel(table);
+        let (mut switch, _served) = OwnerSwitch::new(&folder, wanted);
+        switch.settle().expect("free");
+        let file = folder.join("locks/a.lock");
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).expect("chmod");
+        let _ = tokio::time::timeout(SHUT_EVERY * 2, switch.keep_shut()).await;
+        let mode = std::fs::metadata(&file)
+            .expect("there")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0);
+        assert!(!free(&folder, "a"));
+        std::fs::remove_dir_all(&folder).expect("it is ours");
     }
 
     #[test]

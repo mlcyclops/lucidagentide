@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 const EMBEDDED: &str = include_str!("../../../../docs/parity/engine-owners.json");
 
 /// Chat, agents and what shares memory with them (`BOUND` in `desktop/engine_owners.ts`).
-pub(crate) const BOUND: &str = "center";
+const BOUND: &str = "center";
 /// The engine needs the part of a sender when it gives this one up (`docs/parity/settings-path.md`), and this program
 /// cannot give it that yet.
 const SETTINGS: &str = "settings";

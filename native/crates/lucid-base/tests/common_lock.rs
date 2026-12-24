@@ -189,6 +189,17 @@ fn child() {
                 }
                 Err(e) => say(&format!("error {e}")),
             },
+            ("go", "tries") => {
+                let (mut won, mut errors) = (0, Vec::new());
+                let end = std::time::Instant::now() + wait;
+                while std::time::Instant::now() < end {
+                    match group_lock(dir, value, Duration::ZERO) {
+                        Ok(got) => won += usize::from(got.is_some()),
+                        Err(e) => errors.push(e.to_string()),
+                    }
+                }
+                say(&format!("{} {errors:?}", won > 0));
+            }
             ("go", _) => {
                 let then = Arc::clone(&then);
                 let on_second = move |argv: Vec<String>| {
@@ -849,6 +860,39 @@ fn a_group_file_has_no_rights_while_it_is_held() {
             answer, "primary",
             "{a:?} {b:?}: free after the holder's end"
         );
+    }
+}
+
+/// Whoever tries a lock at the same time as others gets it or is told that it is taken.
+#[test]
+fn many_tries_at_once_are_never_an_error() {
+    for n in [2, 3, 8] {
+        let dir = Dir::new();
+        let run = Duration::from_secs(2);
+        let mut all: Vec<_> = (0..n)
+            .map(|i| Proc::new(RUNTIMES[i % RUNTIMES.len()], "tries", &dir.0, run, "usage"))
+            .collect();
+        for p in &mut all {
+            p.say("go");
+        }
+        for p in all {
+            assert_eq!(p.hear(), "true []", "{n} processes");
+        }
+    }
+}
+
+/// One error is not enough to give up, and one that stays is not hidden behind "held".
+#[test]
+fn an_error_that_stays_is_told() {
+    let dir = Dir::new();
+    std::fs::create_dir_all(dir.0.join("locks/usage.lock")).expect("a folder in its place");
+    for &r in RUNTIMES.iter() {
+        for wait in [Duration::ZERO, Duration::from_secs(20)] {
+            let began = std::time::Instant::now();
+            let (_p, answer) = Proc::ask(r, "group", &dir.0, wait, "usage");
+            assert!(answer.starts_with("error "), "{r:?}: {answer}");
+            assert!(began.elapsed() < Duration::from_secs(15), "{r:?}");
+        }
     }
 }
 

@@ -27,7 +27,8 @@ use crate::health;
 use crate::link::{self, Stream};
 
 const HEADER: &str = "x-lucid-internal";
-const CONNECT_WAIT: Duration = Duration::from_secs(5);
+/// Longer than [`BUSY_WAIT`], so that one that takes no connection counts as silent there.
+const CONNECT_WAIT: Duration = Duration::from_secs(10);
 /// For everything but a clone, which takes as long as the network does.
 const ANSWER_WAIT: Duration = Duration::from_secs(30);
 /// For the question whether it is busy. One that is silent for longer hangs.
@@ -169,12 +170,14 @@ impl InternalCalls {
         Ok(busy.ok_or_else(no_data)?.busy)
     }
 
-    /// Why the engine should not be ended now. One that is not up or does not answer has nothing to lose.
+    /// Why the engine should not be ended now. One that is not up has nothing to lose, and one that is silent hangs. One
+    /// that gives another answer than a yes or a no works, and may work on something.
     pub(crate) async fn why_not_end(&self) -> Option<String> {
+        let asked = timeout(BUSY_WAIT, self.busy()).await.ok()?;
         if matches!(&*self.engine.borrow(), EngineState::Down(_)) {
             return None;
         }
-        timeout(BUSY_WAIT, self.busy()).await.ok()?.ok()?
+        asked.unwrap_or_else(|e| Some(format!("nobody knows whether it is busy: {e}")))
     }
 
     /// Clones a repository into LUCID's folder for clones, or finds it there, and gives its folder. It waits as long as

@@ -82,6 +82,14 @@ pub fn log(line: fmt::Arguments<'_>) {
     STDERR.write(format!("[front-door] {line}\n").into());
 }
 
+/// One line that the app shows to its user (`front_door::for_the_user` in `lucid-shell`).
+pub(crate) fn tell(text: &str) {
+    log(format_args!(
+        "for the user: {}",
+        text.replace(['\r', '\n'], " ")
+    ));
+}
+
 /// Output of the engine, passed on as it is.
 pub(crate) fn pass_on(text: Vec<u8>) {
     STDOUT.write(text);

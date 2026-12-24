@@ -105,6 +105,14 @@ pub fn refusal(tail: &str) -> Option<&str> {
     tail[at..].lines().next()
 }
 
+/// What it last had to say to the user, from the end of its output.
+pub fn for_the_user(tail: &str) -> Option<&str> {
+    let mark = "[front-door] for the user: ";
+    let (_, rest) = tail.rsplit_once(mark)?;
+    // Without its end the line is still being written.
+    rest.split_once('\n').map(|(line, _)| line.trim_end())
+}
+
 /// Whether the engine behind it has ended and the next one is not up yet, from the end of its output. An engine that is
 /// down prints nothing, so the line about it stays there.
 pub fn engine_is_down(tail: &str) -> bool {
@@ -181,11 +189,16 @@ mod tests {
         assert!(engine_is_down(&mark(&["is down: it ended"])));
         assert!(engine_is_down(&mark(&["is up", "is down: x"])));
         assert!(engine_is_down(&mark(&["is down: x", "starts"])));
+        assert!(engine_is_down(&mark(&["is up", "starts again, because"])));
         assert!(!engine_is_down(&mark(&["starts", "is up"])));
         assert_eq!(
             refusal("a\n[front-door] cannot start: it ended with 1\nb"),
             Some("it ended with 1")
         );
         assert_eq!(refusal("a\n"), None);
+        let told = "[front-door] for the user: a\nx\n[front-door] for the user: b c\r\ny\n";
+        assert_eq!(for_the_user(told), Some("b c"));
+        assert_eq!(for_the_user("[front-door] for the user: half"), None);
+        assert_eq!(for_the_user("for the user: a\n"), None);
     }
 }

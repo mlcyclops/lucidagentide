@@ -52,8 +52,11 @@ read-only file an error, and is never committed. Nothing is ever written; the fi
 
 On Linux and macOS the file of a group has no access rights (mode 000) except for the moment in which a process opens it for
 its lock. The holder's lock belongs to the process and not to the handle, so the holder must not open the file a second
-time, and like this it cannot. This does not hold for root. A backup of the data folder may report the empty file as
-unreadable.
+time, and like this it cannot. The holder looks after these rights every 5 seconds. A file system that refuses to change them does not
+stop a start. A backup of the data folder may report the empty file as unreadable.
+
+Two processes that try a group's lock at once can shut the file on each other, which looks like an error. Both sides
+therefore try again and report an error only when it comes back for a quarter of a second.
 
 Rust must not lock the whole file on Windows, as `File::try_lock` of std does. A Windows lock also stops others from
 reading, and SQLite reads the start of the file before it asks for its lock.
@@ -111,9 +114,10 @@ exit code other than 0. `<file>` is the full path of `lucid-app.lock`, `<reason>
 | Synced folder (OneDrive, Dropbox) | Not supported: the lock is for one machine. |
 | Different user | Cannot open the owner-only file: an error, not a won lock. A start as root creates files that the user cannot open afterwards; the sentence for the user names the file. |
 | Read-only lock file | An error on both sides, not a won lock. |
+| Something that is no file in place of a group's lock file | The engine that needs the group does not start. An engine that needs none ignores it. |
 | Lock file of a group with mode 000 | The normal state on Linux and macOS, held or not. |
 | A pipe or something else that is no file in place of the lock file | An error on both sides, not a won lock. |
-| Lock file with content | The Rust side takes the lock, the TypeScript side reports "file is not a database" and does not start. Nothing of ours writes there. To recover, quit every LUCID app and engine on this folder, and then delete the file. |
+| Lock file with content | The Rust side takes the lock, the TypeScript side reports "file is not a database" and does not start if it needs that group. Nothing of ours writes there. To recover, quit every LUCID app and engine on this folder, and then delete the file. |
 | Full disk, address cannot be written | The app starts and later starts are told that it does not answer. If the lock file itself cannot be created, that is an error. |
 | Container (Snap, Flatpak) that shares the folder but not the network | The lock holds, the address leads nowhere: the second start ends as "does not answer". |
 | Lock file deleted while held | Not supported: nothing may delete `*.lock` while an app or an engine may run, a cleanup or a reset included. |

@@ -12,7 +12,6 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
-use lucid_base::common_lock::group_lock;
 use lucid_base::port_guard::HealthVerdict;
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::process::{Child, ChildStdout, Command};
@@ -23,10 +22,10 @@ pub use crate::health::Identity;
 use crate::health::{self, Asked};
 use crate::internal::InternalCalls;
 use crate::link::{Place, SocketFolder};
-use crate::log::{self, log};
+use crate::log::{self, log, tell};
 use crate::old_engine::OldEngine;
-use crate::owner_switch::OwnerSwitch;
-use crate::owners::{BOUND, OwnerTable};
+use crate::owner_switch::{NextStart, OwnerSwitch};
+use crate::owners::{Group, Owner, OwnerTable};
 use crate::proof::Secret;
 use crate::start_line::{self, Told};
 
@@ -275,24 +274,27 @@ pub async fn supervise(
             waited = wait_for_old(&mut old, &state) => waited,
             () = &mut stop => return Ok(()),
         };
-        let started = waited.and_then(|()| owners.settle()).map(|owners| {
+        // What stands in the way of every start says nothing about the owners.
+        let free = waited.is_ok();
+        let started = waited.and_then(|()| owners.settle()).map(|table| {
             let (socket, secret) = (sockets.next()?, Secret::new()?);
-            let child = start(&command, &what, &socket, &secret, &owners)?;
+            let child = start(&command, &what, &socket, &secret, &table)?;
             let who = Identity {
                 public_port: what.public_port,
                 nonce: what.nonce.as_str().into(),
                 secret: Some(secret),
             };
-            Ok::<_, io::Error>((child, socket, who))
+            Ok::<_, io::Error>((child, socket, who, table))
         });
         let reason = match started {
             Err(reason) => reason,
             Ok(Err(e)) => format!("it could not be started: {e}"),
-            Ok(Ok((child, socket, who))) => {
+            Ok(Ok((child, socket, who, table))) => {
                 log(format_args!("the TypeScript engine starts"));
                 let ended = run(
                     child,
                     &who,
+                    &table,
                     &socket,
                     &mut old,
                     &mut owners,
@@ -316,13 +318,18 @@ pub async fn supervise(
                 }
             }
         };
-        if owners.fall_back() {
+        let next = if free {
+            owners.fall_back(&reason)
+        } else {
+            NextStart::Same
+        };
+        if next == NextStart::Others {
             log(format_args!(
                 "the TypeScript engine did not start with the new owners, the last ones count again: {reason}"
             ));
             continue;
         }
-        if !was_up && first == FirstStart::GiveUp {
+        if next == NextStart::Same && !was_up && first == FirstStart::GiveUp {
             return Err(reason);
         }
         if began.elapsed() >= RAN_WELL {
@@ -406,6 +413,7 @@ enum Ended {
 async fn run(
     mut child: Child,
     who: &Identity,
+    table: &OwnerTable,
     socket: &Path,
     old: &mut impl OldEngine,
     owners: &mut OwnerSwitch,
@@ -420,13 +428,21 @@ async fn run(
     let Some(pid) = child.id() else {
         return ended("it ended at once".to_owned(), false);
     };
-    let folder = owners.folder().to_owned();
     let proven = async {
-        prove(socket, pid, who).await?;
-        same_release(&folder)
+        let holds = prove(socket, pid, who).await?;
+        same_release(table, &holds)
     };
     tokio::pin!(proven);
-    let due = owners.due(calls.cloned());
+    let keep_shut = owners.keep_shut();
+    tokio::pin!(keep_shut);
+    // Without calls nobody can ask it that.
+    let calls = calls.cloned();
+    let busy = || {
+        let calls = calls.clone();
+        async move { calls?.why_not_end().await }
+    };
+    let say = |text: String| tell(&text);
+    let due = owners.due(&busy, say);
     tokio::pin!(due);
     let mut lifeline: Option<Lifeline> = None;
     let long_start = sleep(LONG_START);
@@ -461,11 +477,12 @@ async fn run(
                         let (engine, again) = Engine::with_users(socket, pid, who.clone(), Arc::clone(&line.users));
                         *line = again;
                         state.send_replace(EngineState::Up(engine));
-                        due.set(owners.due(calls.cloned()));
+                        due.set(owners.due(&busy, say));
                         continue;
                     }
                 }
-                log(format_args!("a group changes its owner, the TypeScript engine starts again"));
+                // The app reads from it that the engine is away (`front_door::engine_is_down`).
+                log(format_args!("the TypeScript engine starts again, because a group changes its owner"));
                 end(child).await;
                 return Ended::Switch;
             }
@@ -474,15 +491,16 @@ async fn run(
                     if let Err(e) = old.started(socket) {
                         log(format_args!("the engine could not be noted in the data folder: {e}"));
                     }
-                    owners.worked();
                     let (engine, line) = Engine::started(socket, pid, who.clone());
                     lifeline = Some(line);
                     state.send_replace(EngineState::Up(engine));
                     log(format_args!("the TypeScript engine is up"));
+                    owners.worked();
                     continue;
                 }
                 Err(reason) => reason,
             },
+            () = &mut keep_shut => continue,
             () = &mut long_start, if proving && !told => {
                 told = true;
                 log(format_args!(
@@ -510,12 +528,14 @@ fn runs(child: &mut Child) -> bool {
     matches!(child.try_wait(), Ok(None))
 }
 
-/// Waits until the engine that runs as process `pid` answers on `socket` as `who`.
-async fn prove(socket: &Path, pid: u32, who: &Identity) -> Result<(), String> {
+/// Waits until the engine that runs as process `pid` answers on `socket` as `who`, and gives the groups it says it holds.
+async fn prove(socket: &Path, pid: u32, who: &Identity) -> Result<Vec<String>, String> {
     let place = Place::Socket(socket.into());
     loop {
-        match health::ask(&place, Some(pid), who, Duration::from_secs(5)).await {
-            Asked::Answered(HealthVerdict::Ours) => return Ok(()),
+        let (asked, holds) =
+            health::ask_groups(&place, Some(pid), who, Duration::from_secs(5)).await;
+        match asked {
+            Asked::Answered(HealthVerdict::Ours) => return Ok(holds),
             Asked::Another
             | Asked::Answered(
                 HealthVerdict::ForeignMissingNonce | HealthVerdict::ForeignWrongNonce,
@@ -527,20 +547,18 @@ async fn prove(socket: &Path, pid: u32, who: &Identity) -> Result<(), String> {
     }
 }
 
-/// An engine takes the locks of its groups before it listens, and `center` is always its own. One that did not is not
-/// told of owners by its start line.
-fn same_release(folder: &Path) -> Result<(), String> {
-    match group_lock(folder, BOUND, Duration::ZERO) {
-        Ok(None) => Ok(()),
-        Ok(Some(_)) => Err(OTHER_RELEASE.to_owned()),
-        Err(e) => Err(format!(
-            "the lock of the group {BOUND} in {} cannot be used: {e}",
-            folder.display()
-        )),
+/// An engine takes the locks of its groups before it listens, and says which when it proves itself. One that does not say
+/// it is not told of owners by its start line.
+fn same_release(table: &OwnerTable, holds: &[String]) -> Result<(), String> {
+    let mut its = table.groups().filter(|g| g.owner() == Owner::Typescript);
+    if its.all(|g| holds.iter().any(|name| name == Group::name(g))) {
+        Ok(())
+    } else {
+        Err(OTHER_RELEASE.to_owned())
     }
 }
 
-const OTHER_RELEASE: &str = "it does not hold the locks of its groups; lucid-engine-rs and the TypeScript engine are \
+const OTHER_RELEASE: &str = "it does not say that it holds the locks of its groups; lucid-engine-rs and the TypeScript engine are \
      from different releases, install LUCID again";
 
 /// Requests in this time are refused and not kept.

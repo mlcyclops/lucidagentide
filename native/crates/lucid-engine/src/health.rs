@@ -53,6 +53,16 @@ pub(crate) async fn verdict<B: Body + 'static>(
     nothing: B,
     who: &Identity,
 ) -> Option<HealthVerdict> {
+    let (verdict, _) = answer(sender, nothing, who).await?;
+    Some(verdict)
+}
+
+/// The verdict and the answer it is about.
+async fn answer<B: Body + 'static>(
+    sender: &mut SendRequest<B>,
+    nothing: B,
+    who: &Identity,
+) -> Option<(HealthVerdict, serde_json::Value)> {
     let mut request =
         Request::get("/api/health").header(header::HOST, format!("127.0.0.1:{}", who.public_port));
     let asked = match &who.secret {
@@ -69,45 +79,58 @@ pub(crate) async fn verdict<B: Body + 'static>(
     let body = body.collect().await.ok()?.to_bytes();
     let body: Option<serde_json::Value> = serde_json::from_slice(&body).ok();
     let verdict = health_verdict(&who.nonce, ok, body.as_ref());
-    if verdict != HealthVerdict::Ours {
-        return Some(verdict);
-    }
+    let body = body.unwrap_or_default();
     let proven = asked.is_none_or(|(secret, challenge)| {
-        let answer = body.as_ref().and_then(|b| b["proof"].as_str());
+        let answer = body["proof"].as_str();
         answer.is_some_and(|answer| secret.proves(&challenge, answer))
     });
-    Some(if proven {
-        verdict
-    } else {
+    let verdict = if verdict == HealthVerdict::Ours && !proven {
         HealthVerdict::ForeignWrongNonce
-    })
+    } else {
+        verdict
+    };
+    Some((verdict, body))
 }
 
 /// Asks whoever listens at `place`, or only process `pid`, and waits for the answer no longer than `wait`.
 pub(crate) async fn ask(place: &Place, pid: Option<u32>, who: &Identity, wait: Duration) -> Asked {
+    ask_groups(place, pid, who, wait).await.0
+}
+
+/// [`ask`], and the groups whose locks the engine says it holds.
+pub(crate) async fn ask_groups(
+    place: &Place,
+    pid: Option<u32>,
+    who: &Identity,
+    wait: Duration,
+) -> (Asked, Vec<String>) {
+    let nothing = |asked| (asked, Vec::new());
     match timeout(CONNECT_WAIT, link::connect(place)).await {
-        Err(_) => Asked::Silent,
-        Ok(Err(_)) => Asked::Nobody,
-        Ok(Ok((_, listener))) if pid.is_some() && pid != listener => Asked::Another,
+        Err(_) => nothing(Asked::Silent),
+        Ok(Err(_)) => nothing(Asked::Nobody),
+        Ok(Ok((_, listener))) if pid.is_some() && pid != listener => nothing(Asked::Another),
         Ok(Ok((stream, _))) => timeout(wait, ask_on(stream, who))
             .await
-            .unwrap_or(Asked::Silent),
+            .unwrap_or_else(|_| nothing(Asked::Silent)),
     }
 }
 
-async fn ask_on(stream: Stream, who: &Identity) -> Asked {
+async fn ask_on(stream: Stream, who: &Identity) -> (Asked, Vec<String>) {
     let handshake = client::conn::http1::handshake(TokioIo::new(stream)).await;
     let Ok((mut sender, connection)) = handshake else {
-        return Asked::Answered(HealthVerdict::NotReady);
+        return (Asked::Answered(HealthVerdict::NotReady), Vec::new());
     };
-    let answer = verdict(&mut sender, Empty::<Bytes>::new(), who);
+    let answer = answer(&mut sender, Empty::<Bytes>::new(), who);
     tokio::pin!(answer);
     // The connection has to be driven while the answer is read; its own end says nothing the answer does not.
     let answer = tokio::select! {
         answer = &mut answer => answer,
         _ = connection => answer.await,
     };
-    Asked::Answered(answer.unwrap_or(HealthVerdict::NotReady))
+    let (verdict, mut body) = answer.unwrap_or((HealthVerdict::NotReady, serde_json::Value::Null));
+    let holds = body.get_mut("holds").map(serde_json::Value::take);
+    let holds = holds.and_then(|holds| serde_json::from_value(holds).ok());
+    (Asked::Answered(verdict), holds.unwrap_or_default())
 }
 
 #[cfg(all(test, unix))]
