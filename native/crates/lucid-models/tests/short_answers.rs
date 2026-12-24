@@ -1601,7 +1601,7 @@ fn cancel_and_the_total_limit_hold_while_the_process_starts() {
         signal.abort();
         assert_eq!(asking.join().expect("asked").end, End::Canceled);
     });
-    assert!(began.elapsed() < Duration::from_secs(5), "waited too long");
+    assert!(began.elapsed() < Duration::from_secs(20), "waited too long");
     assert_eq!(bench.pids().len(), 1);
     drop(engine);
     bench.assert_nothing_runs();

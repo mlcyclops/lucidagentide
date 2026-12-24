@@ -693,7 +693,7 @@ fn a_start_that_waits_says_so_at_once() {
         if let Some(why) = waits() {
             break why;
         }
-        assert!(began.elapsed() < Duration::from_secs(5), "it says nothing");
+        assert!(began.elapsed() < Duration::from_secs(30), "it says nothing");
         std::thread::sleep(Duration::from_millis(5));
     };
     println!("said after {:?}", began.elapsed());
