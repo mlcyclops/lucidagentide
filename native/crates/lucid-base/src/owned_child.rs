@@ -299,13 +299,9 @@ mod tests {
     use crate::leftover_reaper::{ProcessOps as _, SystemProcesses};
 
     fn rows() -> Vec<ProcRow> {
-        SystemProcesses::new(if cfg!(target_os = "linux") {
-            "linux"
-        } else {
-            "darwin"
-        })
-        .list(None, Duration::from_secs(10))
-        .expect("ps")
+        SystemProcesses::new()
+            .list(None, Duration::from_secs(10))
+            .expect("listed")
     }
 
     #[test]
@@ -381,7 +377,7 @@ mod windows_tests {
         cmd.stdout(Stdio::null());
         let mut child = OwnedChild::spawn(&mut cmd).expect("spawn");
         assert_eq!(until(|| child.try_exit().expect("exit")), Some(7));
-        let mut ops = SystemProcesses::new("win32");
+        let mut ops = SystemProcesses::new();
         let mut helper = || {
             let rows = ops.list(None, Duration::from_secs(20)).expect("list");
             let members = child.members(&rows).expect("a job");
@@ -392,7 +388,7 @@ mod windows_tests {
         let row = until(&mut helper);
         let mut other = row.clone();
         other.started_at = row.started_at.map(|s| s - 1000.0);
-        let mut end = SystemProcesses::new("win32");
+        let mut end = SystemProcesses::new();
         end.signal(&other, Signal::Kill);
         std::thread::sleep(Duration::from_millis(500));
         assert!(helper().is_some(), "a stranger was ended");
