@@ -13,11 +13,12 @@
 //   3. auditBoxes (P-SPACING.1) passes on the surface;
 //   4. the second command has not run.
 // Visualize by keyboard: Enter, a and d answer the painted request only, and Esc closes and gives the focus back.
+// A key that stays down answers once: while Enter or a repeats, the request shown next stays open and does not run.
 // It starts its own engine on a free port with its own HOME and an offline stand-in model, and its own Chromium.
 //
 // Run: CHROME_PATH=<a Chromium, not your own Chrome> bun desktop/scripts/demo_p_fleet_ask_1.mjs
 // LUCID_DEMO_SHOTS=<folder> also keeps a still of every window, size and theme.
-// LUCID_DEMO_WINDOWS=grid,dock,vitals,orbit,visualize,keys,world checks only those (vitals needs dock before it).
+// LUCID_DEMO_WINDOWS=grid,dock,vitals,orbit,visualize,keys,held,world checks only those (vitals needs dock before it).
 // LUCID_DEMO_MODEL_DELAY=<ms> makes the stand-in model wait that long before each request after a turn's first.
 
 import { existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -294,6 +295,33 @@ try {
       const open = (await lane()).pendingApproval;
       if (open) await post("/api/fleet/answer", { laneId, askId: open.id, allow: false });
     }
+    if (turn) await finish(tag, turn);
+  }
+
+  // the same pop-out with the key kept down: it repeats, as a keyboard does, while the answer is on its way and
+  // for two seconds after the next request is shown
+  for (const [tag, key] of wants("held") ? [["held-enter", "Enter"], ["held-a", "a"]] : []) {
+    let turn, down = false, repeats;
+    try {
+      const two = await twoRequests(tag, async () => { if (!shown) { await viz(); shown = true; } await openByKey(); }, once);
+      turn = two.turn;
+      await answeredLate(tag, two.one, pop, async () => {
+        await page.keyboard.down(key);
+        down = true;
+        repeats = (async () => { while (down) { await pause(40); if (down) await page.keyboard.down(key); } })();
+      });
+      await pause(2000);
+      check(!ran(`${tag}-2`), `${tag}: the second command ran while the key was down`);
+      check((await lane()).pendingApproval?.summary.includes(`${tag}-2`), `${tag}: the request shown did not stay open while the key was down`);
+    } catch (e) {
+      check(false, `${tag}: ${String(e?.message ?? e)}`);
+    } finally {
+      down = false;
+      await repeats;
+      await page.keyboard.up(key);
+    }
+    const open = (await lane()).pendingApproval;
+    if (open) await post("/api/fleet/answer", { laneId, askId: open.id, allow: false });
     if (turn) await finish(tag, turn);
   }
 
