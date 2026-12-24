@@ -91,6 +91,9 @@ enum Msg {
     FormDiscovered(String, Reply),
     RowDiscovered(String, Reply),
     RowSaved(LocalProviderDef, Vec<String>, Vec<String>, Reply),
+    /// The providers as they are before a row's key is written: the provider as the row showed it, the
+    /// entry the key goes to, and the key.
+    Checked(LocalProviderDef, Bind, Typed, Reply),
     KeyStored(KeyFor, Reply),
     /// The providers as they are after a key was stored: the one it belongs to is saved with its ref.
     Bind(LocalProviderDef, Reply),
@@ -228,6 +231,10 @@ fn unbound(name: &str, why: &str) -> ToastOpts {
     let desc = format!("The key is in the vault, but {name} does not use it yet. {why}");
     danger("Couldn't save the provider", desc)
 }
+
+/// Said when a key was typed for another address than the provider has now.
+const ADDRESS_CHANGED: &str =
+    "Its address was changed meanwhile: check it, then save the key again.";
 
 /// A click to act on after the frame's drawing.
 #[derive(Debug)]
@@ -567,6 +574,11 @@ impl LocalScreen {
                             .unwrap_or_else(|| "the provider was rejected.".to_owned()),
                     )),
                 },
+                Msg::Checked(shown, bind, key, r) => {
+                    let ended = self.store_checked(ctx, shown, bind, &key.0, r);
+                    self.rekeying &= !ended;
+                    refresh |= ended;
+                }
                 Msg::KeyStored(_, Err(why)) => ctx.toast(danger("Couldn't store the key", why)),
                 Msg::KeyStored(KeyFor::Add(def), Ok(_)) => self.upsert(ctx, &def, {
                     let d = def.clone();
@@ -735,6 +747,51 @@ impl LocalScreen {
         ));
     }
 
+    /// Writes a row's key to the vault when the provider still has the address the row showed at the
+    /// press; after a change nothing is written and the key stays in its field. True when it ended here
+    /// and the card should load again.
+    fn store_checked(
+        &mut self,
+        ctx: &AreaCtx<'_>,
+        shown: LocalProviderDef,
+        bind: Bind,
+        key: &str,
+        r: Reply,
+    ) -> bool {
+        let not_stored = |why: String| danger("Couldn't store the key", why);
+        let list = match r {
+            Ok(d) => d.get("providers").and_then(Value::as_array).cloned(),
+            Err(why) => {
+                ctx.toast(not_stored(why));
+                self.keep_key = true;
+                return true;
+            }
+        };
+        let now = list.as_ref().map(|l| {
+            let mut all = l.iter().map(LocalProviderDef::from_json);
+            all.find(|p| p.id == shown.id)
+        });
+        let why = match now {
+            Some(Some(p)) if p.base_url == shown.base_url => {
+                let vault_ref = shown.vault_ref.clone().unwrap_or_default();
+                self.store_key(
+                    ctx,
+                    &shown,
+                    &vault_ref,
+                    key,
+                    KeyFor::Row(shown.clone(), bind),
+                );
+                return false;
+            }
+            Some(Some(_)) => format!("{} was not given the key. {ADDRESS_CHANGED}", shown.name),
+            Some(None) => format!("{} was removed meanwhile.", shown.name),
+            None => "The provider could not be read. Try again.".to_owned(),
+        };
+        ctx.toast(not_stored(why));
+        self.keep_key = true;
+        true
+    }
+
     /// Saves the provider of a just stored key as it is now, with only the key's vault ref set: it may
     /// have been changed or removed while the vault was busy. True when the card should load again.
     fn bind_key(&mut self, ctx: &AreaCtx<'_>, stored: LocalProviderDef, r: Reply) -> bool {
@@ -759,8 +816,7 @@ impl LocalScreen {
         };
         // The key was typed for the address the row showed: after a change it stays in its field.
         if def.base_url != stored.base_url {
-            let why = "Its address was changed meanwhile: check it, then save the key again.";
-            ctx.toast(unbound(&name, why));
+            ctx.toast(unbound(&name, ADDRESS_CHANGED));
             self.keep_key = true;
             return true;
         }
@@ -983,10 +1039,12 @@ impl LocalScreen {
                 } else {
                     Bind::Yes
                 };
-                let mut next = def.clone();
-                next.vault_ref = Some(vault_ref.clone());
+                let mut next = def;
+                next.vault_ref = Some(vault_ref);
                 self.rekeying = true;
-                self.store_key(ctx, &def, &vault_ref, &key, KeyFor::Row(next, bind));
+                // The key is for the address this row shows: read what the provider is now first.
+                let list = EngineCall::get("/api/local-providers");
+                self.call(ctx, list, move |r| Msg::Checked(next, bind, Typed(key), r));
             }
             Action::Remove(_) if self.removing => {}
             Action::Remove(id) => {

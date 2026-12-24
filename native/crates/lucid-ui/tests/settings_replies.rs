@@ -1408,3 +1408,39 @@ fn two_quick_enters_take_one_row() {
     steps(&mut h, 4);
     assert_eq!(posts(&h, "/api/whitelist/remove").len(), 2, "slow");
 }
+
+/// A key for a provider that already has its vault entry is written only while the provider has the
+/// address the row showed at the press: after a change nothing is written, the card says why, and
+/// the key stays in its field.
+#[test]
+fn a_key_is_not_written_after_the_address_changed() {
+    let bound = keyed().replace(
+        r#""authKind":"apikey""#,
+        r#""authKind":"apikey","vaultRef":"lpkey_lp-box-1""#,
+    );
+    let e = all()
+        .get("/api/local-providers", &bound)
+        .post("/api/vault/put", r#"{"ok":true,"data":{}}"#);
+    let mut h = open("models", "localProviders", e);
+    click(&mut h, "Key");
+    type_row_key(&mut h, "typed");
+    let moved = bound.replace("http://box.lan:8000/v1", "http://other.lan:8000/v1");
+    h.state_mut().engine =
+        std::mem::take(&mut h.state_mut().engine).get("/api/local-providers", &moved);
+    click(&mut h, "Save key");
+    assert_eq!(posts(&h, "/api/vault/put").len(), 0);
+    let toasts = h.state().requests.take_toasts();
+    let told: Vec<_> = toasts.iter().map(|t| t.desc.as_str()).collect();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].contains("address was changed"), "{told:?}");
+    // The row shows the new address now; the key is still in its field and goes with the next press.
+    click(&mut h, "Save key");
+    let puts = posts(&h, "/api/vault/put");
+    assert_eq!(puts.len(), 1, "{puts:?}");
+    assert_eq!(puts[0]["value"], "typed");
+    assert_eq!(
+        posts(&h, "/api/local-providers").len(),
+        0,
+        "the entry was the provider's already"
+    );
+}

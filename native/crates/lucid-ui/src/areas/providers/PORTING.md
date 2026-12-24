@@ -261,7 +261,7 @@ commit in the last column, the one that brought the port in.
 
 - is_http_base_url approximates WHATWG URL parsing (matches fixture cases).
 - A failed list shows error / engine-down, not "No local providers yet" (app.ts catches to []).
-- Vault through engine GET /api/vault/list (data.entries[].ref) and POST /api/vault/put {ref,value,kind,label}; a key field is cleared once its key is stored, a refused key stays in it; a row's key field is off while its key is on the way.
+- Vault through engine GET /api/vault/list (data.entries[].ref) and POST /api/vault/put {ref,value,kind,label}; a key field is cleared once its key is stored, a refused key stays in it; a row's key field is off while its key is on the way. A row's key is written, and bound, only while the provider has the address the row showed at the press.
 - "→" in the key placeholder is "->", the remove icon is "x" (font lacks the glyphs).
 - Esc closes the key field, host confirms and add form.
 - No Restart button: the app cannot relaunch itself; a note says to quit and reopen.
