@@ -16,12 +16,14 @@ const ask = (kind: string, title: string): string => `[ask ${JSON.stringify({ ki
 
 let fleet: FleetLaneManager;
 let id = "";
-/** The engine's clock, moved by hand. */
+/** The engine's clock for the 500 ms, moved by hand. */
 let clock = 0;
+/** The time of day, which a person or a time server can set back. */
+let wall = 1_000_000;
 
 beforeEach(async () => {
   process.env.FAKE_ACP_MODE = "permission";
-  fleet = new FleetLaneManager({ argv: () => ({ cmd: "bun", args: [FAKE] }), masterModel: () => "m", sample: async () => healthy, now: () => clock });
+  fleet = new FleetLaneManager({ argv: () => ({ cmd: "bun", args: [FAKE] }), masterModel: () => "m", sample: async () => healthy, now: () => wall, tick: () => clock });
   id = (await fleet.spawn({ cwd: import.meta.dir })).lane!.id;
 });
 afterEach(() => { fleet.stopAll(); delete process.env.FAKE_ACP_MODE; });
@@ -110,4 +112,12 @@ test("an allow counts 500 ms after the request opened and 500 ms after a `change
   const two = await park(ask("execute", "bun test"), 0);
   expect(fleet.answer(id, two.open.id, false)).toEqual({ ok: true });
   expect(await two.reply()).toContain("cancelled");
+}, TIMEOUT);
+
+test("the 500 ms do not follow the time of day: an allow counts with the clock set back an hour", async () => {
+  const one = await park(ask("execute", "bun test"), 0);
+  wall -= 3_600_000;
+  clock += 600;
+  expect(fleet.answer(id, one.open.id, true)).toEqual({ ok: true });
+  expect(await one.reply()).toContain('"selected"');
 }, TIMEOUT);

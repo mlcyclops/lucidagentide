@@ -28,7 +28,7 @@ function manager(opts: { snap?: SystemSnapshot; mode?: string; now?: () => numbe
     argv: () => ({ cmd: "bun", args: [FAKE] }),
     masterModel: () => "master-model-a",
     sample: async () => opts.snap ?? healthy,
-    ...(opts.now ? { now: opts.now } : {}),
+    ...(opts.now ? { now: opts.now, tick: opts.now } : {}),
     ...(opts.history ? { history: opts.history } : {}),
     ...(opts.claims ? { claims: opts.claims } : {}),
   });
