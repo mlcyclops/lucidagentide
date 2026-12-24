@@ -215,8 +215,7 @@ One more thread, for all lanes together, sleeps until the next idle lane is due 
 - Observers are kept by the manager and hear every lane; the per-lane wrappers are gone.
 - The request's target is parsed as a URL before it is signed or matched (`ChannelTarget`), as `new URL(req.url)` does.
 - A held lane's start is contained by `omp_start` before the holder gets it, so `HolderPool::launch` takes no sandbox step. Lane runtime copies are not used here: every held lane reports `heldRuntime: "install"`.
-- A lane that is this process's child gets no channel key.
-- The view carries no `progress`, `lastHealth` and `repo`, and the transcript's tool records no `add` and `del`. Not ported from `fleet_lanes.ts`: the progress ticker and view, the stall ladder (`healthTick`, `healthReport`), the open-call watch (`pulseTargets`, `observePulse`, `stopOpenCall`), the repo tracker, remote lanes (`pendingAsk`, `answerAsk`), `lanePolicy`, and the pressure ticker (the pressure window is fed by the host's readings when a lane is opened or the status is asked for).
+- The view carries no `progress`, `lastHealth` and `repo`, and the transcript's tool records no `add` and `del`. Not ported from `fleet_lanes.ts`: the progress ticker and view, the stall ladder (`healthTick`, `healthReport`), the open-call watch (`pulseTargets`, `observePulse`, `stopOpenCall`), the repo tracker, remote lanes (`pendingAsk`, `answerAsk`), `lanePolicy`, and the pressure ticker (the host gives the readings).
 - Not ported here: `desktop/checkout_owners.ts`, `desktop/checkout_registry.ts`, `desktop/lane_worktree.ts`, `desktop/lane_review.ts`, and the routes of `desktop/dev.ts`.
 - Windows: the link to a holder is a named pipe opened with `interprocess`; it is compiled and checked there, and run only on unix. A link that is let go of on Windows ends when its peer or the engine does.
 
