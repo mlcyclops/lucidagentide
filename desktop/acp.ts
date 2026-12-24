@@ -416,7 +416,7 @@ export class ACPClient {
       return typeof id === "string" ? this.starts!.confirm(id, until) : null; // no session: the caller says so
     });
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<string>((resolve) => { if (known === null) timer = setTimeout(() => resolve(protectionRefusal([GUARD])), SESSION_START_MS); });
+    const late = new Promise<string>((resolve) => { if (known === null) timer = setTimeout(() => resolve(protectionRefusal([GUARD], "silent")), SESSION_START_MS); });
     let refused: string | null;
     try {
       refused = await Promise.race([reported, sent.then(() => reported), late]).catch((e: unknown) => {

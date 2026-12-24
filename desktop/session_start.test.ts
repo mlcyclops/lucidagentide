@@ -6,7 +6,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { partsGiven, START_ENV, STARTED } from "../harness/omp/loaded_marks.ts";
-import { protectionRefusal } from "../harness/omp/protection_refusal.ts";
+import { protectionRefusal, refusalIn, REPAIR } from "../harness/omp/protection_refusal.ts";
 import { ACPClient } from "./acp.ts";
 import { SessionStart } from "./session_start.ts";
 
@@ -72,6 +72,22 @@ describe("SessionStart", () => {
       expect(out).toBe("before\nafter [LUCID] started x\n[LUCID] parts {}\n");
       expect(await s.confirm("s1", soon())).toBeNull();
     }
+  });
+
+  test("a line longer than one of the guard's opens nothing, whole or in pieces", async () => {
+    for (const cut of [20_000, 100]) {
+      const s = make(), text = line(s, { more: "x".repeat(20_000) });
+      expect(s.read(text.slice(0, cut)) + s.read(text.slice(cut))).toBe("");
+      expect(await s.confirm("s1", soon())).toContain("(session_guard_extension)");
+    }
+  });
+
+  test("the texts: silence asks to try again first, a file name shows no control characters, no names still make a sentence", () => {
+    const silent = protectionRefusal(["session_guard_extension"], "silent");
+    expect(silent.indexOf("Try again")).toBeLessThan(silent.indexOf(REPAIR));
+    expect(refusalIn(`Error: ${silent} more`)).toBe(silent);
+    expect(protectionRefusal(["a\u001b[31m\u202eb.ts"], "foreign")).toContain(": a?[31m?b. ");
+    expect(protectionRefusal([])).toBe(`LUCID did not start this session: a part that protects it did not load. ${REPAIR}`);
   });
 
   test("each start has a value of its own", () => {
@@ -144,10 +160,10 @@ describe("ACPClient", () => {
     const answers = [agent(""), agent("continue;")].map(async (c) => {
       c.start();
       const said = await c.request("session/new", {}, { timeoutMs: 30_000 }).then(() => "opened", (e: Error) => e.message); // side by side
-      expect({ said, ended: c.isDead }).toEqual({ said: protectionRefusal(["session_guard_extension"]), ended: true });
+      expect({ said, ended: c.isDead }).toEqual({ said: protectionRefusal(["session_guard_extension"], "silent"), ended: true });
     });
     await Promise.all(answers);
-  }, 45_000);
+  }, 55_000);
 
   test("the second session needs a report of its own", async () => {
     const c = agent("if (sessions === 1) say(id, PARTS); else say(id, [])");

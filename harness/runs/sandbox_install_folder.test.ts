@@ -5,7 +5,7 @@
 // runs from and writes none of it, wherever it lies. The bwrap rows run a real bwrap where there is one.
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ProfileCaps } from "./profiles.ts";
@@ -32,10 +32,17 @@ describe.skipIf(process.platform === "win32")("LUCID's own folder in a sandbox",
   /** As the engine names them: an installed app and a lane's copy have a Bun beside the repo. */
   const folders = (repo: string): string[] => installFolders(at(repo), at(repo, "../runtimes/bun"), repo.includes("lane-runtime") ? at(repo, "..") : undefined);
 
-  test("is the checkout with its linked packages, the installed app's repo and runtimes, or the whole copy of a lane", () => {
+  test("is the checkout with its linked packages, the whole installed app, or the whole copy of a lane", () => {
     expect(installFolders(at("home/src/lucid"), undefined)).toEqual([at("home/src/lucid"), at("shared/node_modules")]);
-    expect(folders("home/apps/Lucid/resources/repo")).toEqual([at("home/apps/Lucid/resources/repo"), at("home/apps/Lucid/resources/runtimes")]);
+    expect(folders("home/apps/Lucid/resources/repo")).toEqual([at("home/apps/Lucid")]);
     expect(folders("home/data/lane-runtime/k1/repo")).toEqual([at("home/data/lane-runtime/k1")]);
+  });
+
+  test("an app that runs from an AppImage: its files and the AppImage itself", () => {
+    const env = { APPDIR: at("mount"), APPIMAGE: at("home/apps/Lucid.AppImage") };
+    folder("mount/resources/repo"); folder("mount/resources/runtimes"); writeFileSync(env.APPIMAGE, "image");
+    expect(installFolders(at("mount/resources/repo"), undefined, undefined, env)).toEqual([at("mount"), env.APPIMAGE]);
+    expect(installFolders(at("home/src/lucid"), undefined, undefined, env)).toEqual([at("home/src/lucid"), at("shared/node_modules")]); // another program's AppImage
   });
 
   /** [name, home, workspace, repo, a folder of LUCID's by the path the session uses, may it be written] */
@@ -64,7 +71,7 @@ describe.skipIf(process.platform === "win32")("LUCID's own folder in a sandbox",
   test("the folders above it keep their name: mounts of their own, and a rule on macOS", () => {
     const c = ctx("home", "home/ws", "home/apps/Lucid/resources/repo");
     const { args } = new BwrapBackend(() => true, () => true).wrap(["/usr/bin/true"], CAPS, c);
-    expect(args.join(" ")).toContain(["home/apps", "home/apps/Lucid", "home/apps/Lucid/resources"].map((d) => `--bind ${at(d)} ${at(d)}`).join(" "));
+    expect(args.join(" ")).toContain(`--bind ${at("home/apps")} ${at("home/apps")} --ro-bind ${at("home/apps/Lucid")} ${at("home/apps/Lucid")}`);
     expect(seatbeltProfile(CAPS, c)).toContain(`(deny file-write-unlink (literal "${at("home/apps")}"))`);
   });
 
@@ -72,6 +79,15 @@ describe.skipIf(process.platform === "win32")("LUCID's own folder in a sandbox",
     const real = `${realpathSync(at(dir))}/`;
     const last = seatbeltProfile(CAPS, ctx(home, workspace, repo)).split("\n").filter((l) => { const p = /file-write\* \(subpath (".*")\)/.exec(l); return p && real.startsWith(`${JSON.parse(p[1]!)}/`); }).at(-1);
     expect(last).toStartWith(writable ? "(allow" : "(deny");
+  });
+
+  test("the last mount option makes the root read-only, with a proxy too", () => {
+    const c = ctx("home", "home/ws", "home/src/lucid");
+    for (const proxy of [undefined, { httpProxyUrl: "http://127.0.0.1:9", resolvConfPath: "/x/resolv.conf" }] as SandboxCtx["proxy"][]) {
+      const { args } = new BwrapBackend(() => true, () => true).wrap(["/usr/bin/true"], { ...CAPS, canNetwork: true }, { ...c, proxy });
+      const options = args.slice(0, args.indexOf("--"));
+      expect(options.slice(-2)).toEqual(["--remount-ro", "/"]);
+    }
   });
 
   describe.skipIf(!Bun.which("bwrap") || !process.env.LUCID_TEST_BWRAP_DIR)("with the real bwrap", () => {
@@ -83,7 +99,7 @@ describe.skipIf(process.platform === "win32")("LUCID's own folder in a sandbox",
       rmSync(plain, { force: true }); rmSync(mark, { force: true });
       expect({ ...o, err: writable ? r.stderr.toString() : "" }).toEqual({ plain: true, written: writable, err: "" });
     });
-    test.each([["home/ws", "home/apps"], ["home", "home/apps"], ["home/apps", "home/apps/Lucid"], ["home/ws", "home/data/lane-runtime"]])("workspace %s: %s keeps its name and stays writable", (workspace, dir) => {
+    test.each([["home/ws", "home/apps"], ["home", "home/apps"], ["home/ws", "home/data/lane-runtime"]])("workspace %s: %s keeps its name and stays writable", (workspace, dir) => {
       const c = ctx("home", workspace, dir.includes("lane-runtime") ? "home/data/lane-runtime/k1/repo" : "home/apps/Lucid/resources/repo");
       const plan = new BwrapBackend(() => true, () => true).wrap(["/bin/sh", "-c", `mv "${at(dir)}" "${at(dir)}2"; : > "${at(dir)}/new"`], CAPS, c);
       Bun.spawnSync([plan.cmd, ...plan.args], { stdout: "ignore", stderr: "ignore" });
@@ -93,14 +109,37 @@ describe.skipIf(process.platform === "win32")("LUCID's own folder in a sandbox",
     });
     test.each([["home/ws"], ["home"], ["home/apps"]])("workspace %s: other files and folders beside LUCID's are made, renamed, moved and deleted", (workspace) => {
       const c = ctx("home", workspace, "home/apps/Lucid/resources/repo");
-      const apps = at("home/apps"), res = at("home/apps/Lucid/resources"), ws = at(workspace);
+      const apps = at("home/apps"), ws = at(workspace);
       const script = `set -e
         mkdir "${apps}/a"; echo 1 > "${apps}/a/f"; mv "${apps}/a/f" "${apps}/a/g"; mv "${apps}/a" "${apps}/b"; ln "${apps}/b/g" "${apps}/b/h"
-        echo 2 > "${res}/x"; mv "${res}/x" "${res}/y"
-        mv "${apps}/b" "${ws}/c"; cat "${ws}/c/g" "${res}/y"; rm -r "${ws}/c" "${res}/y"`;
+        mv "${apps}/b" "${ws}/c"; cat "${ws}/c/g"; rm -r "${ws}/c"`;
       const plan = new BwrapBackend(() => true, () => true).wrap(["/bin/sh", "-c", script], CAPS, c);
       const r = Bun.spawnSync([plan.cmd, ...plan.args], { stdout: "pipe", stderr: "pipe" });
-      expect({ out: r.stdout.toString(), err: r.stderr.toString() }).toEqual({ out: "1\n2\n", err: "" });
+      expect({ out: r.stdout.toString(), err: r.stderr.toString() }).toEqual({ out: "1\n", err: "" });
+    });
+    test.each([["home/ws"], ["home/apps"], ["home"]])("workspace %s: the app's own files and an AppImage stay as they are, in name and text", (workspace) => {
+      const image = at("home/apps/Lucid.AppImage"), asar = at("home/apps/Lucid/resources/app.asar");
+      for (const f of [image, asar]) writeFileSync(f, "as it was");
+      const own = installFolders(at("home/apps/Lucid/resources/repo"), undefined, undefined, { APPDIR: at("home/apps/Lucid"), APPIMAGE: image });
+      const plan = new BwrapBackend(() => true, () => true).wrap(["/bin/sh", "-c", `cat "${image}"; for f in "${image}" "${asar}"; do echo x > "$f"; mv "$f" "$f.old"; rm -f "$f"; echo y > "$f.new"; mv "$f.new" "$f"; done; : > "${at(workspace)}/plain"`], CAPS, { home: at("home"), workspace: at(workspace), installRoots: own });
+      const r = Bun.spawnSync([plan.cmd, ...plan.args], { stdout: "pipe", stderr: "ignore" });
+      const plain = existsSync(at(workspace, "plain"));
+      rmSync(at(workspace, "plain"), { force: true }); rmSync(`${image}.new`, { force: true });
+      expect({ read: r.stdout.toString(), plain, now: [image, asar].map((f) => (existsSync(f) ? readFileSync(f, "utf8") : null)) }).toEqual({ read: "as it was", plain: true, now: ["as it was", "as it was"] });
+    });
+    test("no folder on the way to LUCID's can be renamed, from the first one down; home, workspace and /tmp stay writable", () => {
+      const mounted = realpathSync(mkdtempSync("/tmp/.mount_lucid"));
+      try {
+        mkdirSync(join(mounted, "resources", "repo"), { recursive: true }); mkdirSync(join(mounted, "resources", "runtimes"));
+        for (const repo of [at("home/src/lucid"), at("opt/lucid"), join(mounted, "resources", "repo"), at("home/apps/Lucid/resources/repo")]) {
+          const c: SandboxCtx = { home: at("home"), workspace: at("home/ws"), installRoots: installFolders(repo, undefined, undefined, {}) };
+          const script = `p="${repo}"; while [ "$p" != / ] && [ "$p" != /tmp ]; do mv -T "$p" "$p.old" 2>/dev/null && echo "renamed $p"; p=$(dirname "$p"); done
+            mkdir /new 2>/dev/null && echo "made /new"; for d in "${at("home")}" "${at("home/ws")}" /tmp; do echo x > "$d/w" && mv "$d/w" "$d/w2" && rm "$d/w2" || echo "not writable $d"; done; echo end`;
+          const plan = new BwrapBackend(() => true, () => true).wrap(["/bin/sh", "-c", script], CAPS, c);
+          const r = Bun.spawnSync([plan.cmd, ...plan.args], { stdout: "pipe", stderr: "pipe" });
+          expect({ repo, out: r.stdout.toString(), err: r.stderr.toString() }).toEqual({ repo, out: "end\n", err: "" });
+        }
+      } finally { rmSync(mounted, { recursive: true, force: true }); }
     });
     test("a folder of LUCID's that is gone ends the start", () => {
       const plan = new BwrapBackend(() => true, () => true).wrap(["/usr/bin/true"], CAPS, { home: at("home"), workspace: at("home/ws"), installRoots: [at("gone")] });

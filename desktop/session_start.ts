@@ -19,8 +19,9 @@ import { join } from "node:path";
 import { GUARD, partsGiven, START_ENV, STARTED } from "../harness/omp/loaded_marks.ts";
 import { protectionRefusal } from "../harness/omp/protection_refusal.ts";
 
-/** From the request for a session to its line. The guard inside omp gives up after 25 s and names what is missing. */
-export const SESSION_START_MS = 30_000;
+/** From the request for a session to its line. The guard inside omp gives up 25 s after omp loaded it and names what is
+ *  missing; the rest is for omp to come that far on a busy computer. */
+export const SESSION_START_MS = 38_000;
 /** A line longer than this is not one of the guard's. */
 const LINE_MAX = 16_384;
 
@@ -53,7 +54,7 @@ export class SessionStart {
       const line = nl < 0 ? text : text.slice(0, nl + 1);
       const ours = !this.#midLine && (line.startsWith(STARTED) || (nl < 0 && STARTED.startsWith(line)));
       if (ours && nl < 0) { this.#held = line.slice(0, LINE_MAX); break; }
-      if (ours) this.#take(line.slice(STARTED.length));
+      if (ours) { if (line.length <= LINE_MAX) this.#take(line.slice(STARTED.length)); }
       else { out += line; this.#midLine = nl < 0; }
       text = text.slice(line.length);
     }
@@ -93,7 +94,7 @@ export class SessionStart {
         return null;
       }
       const left = until - Date.now();
-      if (left <= 0 || this.#ended) return protectionRefusal([GUARD]);
+      if (left <= 0 || this.#ended) return protectionRefusal([GUARD], "silent");
       // Classic executor: the VS Code extension typechecks this file under a pre-ES2024 lib.
       await new Promise<void>((resolve) => {
         const wake = (): void => { clearTimeout(timer); this.#wake.delete(wake); resolve(); };

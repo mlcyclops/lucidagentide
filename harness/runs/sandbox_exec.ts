@@ -37,7 +37,7 @@
 
 import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { dirname, isAbsolute, join, relative, win32 as win32Path } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, win32 as win32Path } from "node:path";
 import type { ProfileCaps } from "./profiles.ts";
 import { isFullyQualified, programPath, system32Exe, type IsExec } from "../../desktop/exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
 // P-MXC.1 (ADR-0441): the MXC backend lives in its own file and imports only TYPES (plus proxyChildEnv)
@@ -534,11 +534,17 @@ export function pathCovered(p: string, mounted: readonly string[]): boolean {
 
 const realOr = (p: string): string => { try { return realpathSync(p); } catch { return p; } };
 
-/** The folders LUCID runs from, for `SandboxCtx.installRoots`: `copy`, a lane runtime copy, whole; `repoRoot`, the bundled runtimes when `bunBin` is in the
- *  folder beside it, and the real place of a linked node_modules, which a linked checkout or a test copy has. */
-export function installFolders(repoRoot: string, bunBin: string | undefined, copy?: string): string[] {
-  const roots = [copy ?? repoRoot];
-  if (!copy && bunBin && dirname(dirname(bunBin)) === dirname(repoRoot)) roots.push(dirname(bunBin));
+/** The folders LUCID runs from, for `SandboxCtx.installRoots`: `copy`, a lane runtime copy, whole; for an
+ *  installed app the whole app (`<app>/resources/repo`; on macOS its `Contents` folder), with the AppImage file it runs
+ *  from; else `repoRoot`, and the bundled runtimes when `bunBin` is in the folder beside it. And the real place of a
+ *  linked node_modules, which a linked checkout or a test copy has. */
+export function installFolders(repoRoot: string, bunBin: string | undefined, copy?: string, env: Readonly<Record<string, string | undefined>> = process.env): string[] {
+  const beside = dirname(repoRoot), app = dirname(beside);
+  // Never a folder that holds the user's home folder.
+  const installed = basename(repoRoot) === "repo" && basename(beside).toLowerCase() === "resources" && existsSync(join(beside, "runtimes")) && !pathCovered(realOr(homedir()), [realOr(app)]);
+  const roots = [copy ?? (installed ? app : repoRoot)];
+  if (!copy && !installed && bunBin && dirname(dirname(bunBin)) === beside) roots.push(dirname(bunBin));
+  if (env.APPIMAGE && env.APPDIR && pathCovered(repoRoot, [env.APPDIR]) && existsSync(env.APPIMAGE)) roots.push(env.APPIMAGE);
   for (const p of [repoRoot, join(repoRoot, "node_modules"), join(repoRoot, "desktop", "node_modules")]) {
     let real: string;
     try { real = realpathSync(p); } catch { continue; } // desktop/node_modules is optional
@@ -622,6 +628,8 @@ export class BwrapBackend implements SandboxBackend {
       "--proc", "/proc",
       "--dev", "/dev",
       "--tmpfs", "/tmp",
+      // An AppImage runs from a folder in /tmp. A folder of the new /tmp could be renamed, a mount cannot.
+      ...[...new Set(own.afterHome.roots.flatMap((p) => /^\/tmp\/[^/]+/.exec(p) ?? []))].flatMap((p) => ["--ro-bind", p, p]),
       "--ro-bind-try", "/usr", "/usr",
       "--ro-bind-try", "/lib", "/lib",
       "--ro-bind-try", "/lib64", "/lib64",
@@ -657,7 +665,8 @@ export class BwrapBackend implements SandboxBackend {
     } else {
       args.push("--unshare-net");
     }
-    args.push("--", ...argv);
+    // The last mount option: the root holds the folders bwrap makes on the way to each mount, and they keep their names.
+    args.push("--remount-ro", "/", "--", ...argv);
     return { cmd: "bwrap", args, env };
   }
 }
