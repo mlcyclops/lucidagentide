@@ -140,6 +140,8 @@ which imports the TS functions and writes the JSON the Rust tests read with `inc
 
 ### Deviations (flagged, not silent)
 
+- `orphan::engine_name`, the command match beside it and `lucid_base::leftover_reaper::role_of` also know
+  `lucid-engine-rs`, the program in front of the TypeScript engine (crate `lucid-engine`). It holds the port clients know.
 - What a stop ends and what it only reports (`StopReport::unproven`, the event and the log) follow
   `lucid_base::leftover_reaper`. The engine gets a process group or job of its own (`lucid_base::owned_child`), and
   `Supervisor::observe` keeps a list of its helpers, which goes into the run ledger and over restarts. Both add to
