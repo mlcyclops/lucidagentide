@@ -2071,7 +2071,8 @@ function lucidHostCommand(): string[] | null {
  *  task running it would start a full engine. Neither found, or an install the task would outlive (AppImage, portable,
  *  MSI, Store, a disk image: job_os_task.ts ephemeralInstallReason): the arm is refused (LUCID must stay open). */
 /** LUCID_JOB_TASK_OWNER, set by the packaged Rust app: it runs beside an installed LUCID on the same job store and is
- *  removed by deleting its folder. It registers no OS task, and at its start it changes none it did not register. */
+ *  removed by deleting its folder, and it has no `lucid` launcher. It registers no OS task, at its start it changes
+ *  none it did not register, and it leaves the browser relay host to the installed LUCID. */
 const JOB_TASK_OWNER = process.env.LUCID_JOB_TASK_OWNER?.trim() || undefined;
 function wakeLauncher(): { exe: string; exeArgs: string[] } {
   const installDir = join(REPO_DIR, "..", "..");
@@ -8775,9 +8776,9 @@ void startJobs().catch((e) => { console.error(`[jobs] the scheduler did not star
 // extension into Chrome. Under `user` it only repairs a host the user installed whose launcher omp rewrote (ADR-0724).
 // A failure is logged, never fatal.
 function relayHostDeps(): RelayHostDeps {
-  return realRelayHostDeps({ home: homedir(), ompBin, hostCommand: lucidHostCommand });
+  return realRelayHostDeps({ home: homedir(), ompBin, hostCommand: lucidHostCommand, beside: !!JOB_TASK_OWNER });
 }
-void autoRegisterRelayHost(relayHostDeps(), managedBrowserRelay(), !!JOB_TASK_OWNER)
+void autoRegisterRelayHost(relayHostDeps(), managedBrowserRelay())
   .then((r) => { if (r.ran) console.log(`[browser-relay] ${r.result?.ok ? "registered" : "not registered"}: ${r.reason}`); })
   .catch((e) => console.warn("[browser-relay] auto registration failed:", e));
 // P-PLUGINS.8 (ADR-0546): the plugins the user left running come back, once, now that the engine serves. Detached:

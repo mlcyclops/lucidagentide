@@ -2,16 +2,15 @@
   "//": "What a package of the Rust app holds beside the program itself; the only list. `cargo xtask package` reads it. The app's own files are those desktop/package.json ships in `repo`, less `drop`. A TypeScript file of the old window goes in only when `run` imports it; `bundle` packs the rest into one file. From node_modules come the packages that `run` imports, less `drop`. Everything else is in `parts`. `license` names the notice files of a part, or `own` for what LUCID made; crates and npm packages are found by the build, and `vendored` is for what others made that lies in our folders. A part, crate, package or font without a notice stops the build. {os} and {arch} are Node's names, {exe} is .exe on Windows.",
   "run": [
     "desktop/dev.ts",
-    "harness/launcher/lucid_acp.ts",
     "harness/omp/*.ts",
     "tools/kb_cli.ts",
     "tools/git-broker/git_shim.ts",
     "node_modules/@oh-my-pi/pi-coding-agent/dist/cli.js"
   ],
   "drop": {
-    "tests and developer scripts": [
+    "tests, developer scripts, and the `lucid` launcher for terminals and editors, which a package does not have": [
       "**/*.test.ts", "desktop/.mascot-qa/**", "desktop/build/**", "desktop/scripts/**", "harness/fixtures/**", "harness/scripts/**",
-      "harness/testing/**", "harness/mcp/testing/**", "harness/creator/img2threejs/fixtures/**", "harness/omp/gate_probe/**", "scanner-sidecar/tests/**", "scanner-sidecar/fixtures/**", "scanner-sidecar/*rust.py",
+      "harness/testing/**", "harness/launcher/**", "harness/mcp/testing/**", "harness/creator/img2threejs/fixtures/**", "harness/omp/gate_probe/**", "scanner-sidecar/tests/**", "scanner-sidecar/fixtures/**", "scanner-sidecar/*rust.py",
       "scanner-sidecar/demo*", "tools/remote-pwa/**", "tools/visual_compare/**", "tools/creator-backend/**", "tools/relay/**", "tools/package_*", "bin/**"
     ],
     "films of the add-on store (their still pictures stay), and bundles built for another package": [

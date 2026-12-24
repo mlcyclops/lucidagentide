@@ -103,7 +103,7 @@ fn package_of(path: &str) -> Option<String> {
     Some(format!("node_modules/{}", name.join("/")))
 }
 
-/// No file of the package names the home folder of whoever built it.
+/// No file that this build made names the home folder of whoever built it.
 fn check_no_builder(folder: &Path) -> Result<()> {
     let Some(home) = std::env::home_dir().filter(|h| h.components().count() > 1) else {
         return Ok(());
@@ -112,6 +112,10 @@ fn check_no_builder(folder: &Path) -> Result<()> {
     let mut files = Vec::new();
     walk(folder, "", &|_| false, &mut files)?;
     for f in files {
+        // What others built names their machines, not ours.
+        if f.contains("node_modules/") {
+            continue;
+        }
         let bytes = fs::read(folder.join(&f)).map_err(|e| format!("{f}: {e}"))?;
         if holds(&bytes, &needle) {
             return Err(format!(
@@ -121,6 +125,54 @@ fn check_no_builder(folder: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// What in a package would lead a person or an editor to the `lucid` launcher (`lucid acp`, `tui`, `rpc`): the
+/// package has none. `files` are its files, `texts` what a person reads or a menu runs.
+fn launcher_traces(files: &[String], texts: &[(&str, String)]) -> Vec<String> {
+    let name = |f: &str| f.rsplit('/').next().unwrap_or(f).to_ascii_lowercase();
+    let own = |f: &&String| !f.contains("node_modules/");
+    let programs = files.iter().filter(own).filter(|f| {
+        ["lucid", "lucid.exe", "lucid.cmd", "lucid_acp.ts"].contains(&name(f).as_str())
+    });
+    let words = [
+        "lucid_acp",
+        "lucid acp",
+        "lucid tui",
+        "lucid rpc",
+        "bin/lucid ",
+        "bin\\lucid",
+    ];
+    let named = texts.iter().flat_map(|(file, text)| {
+        let lines = text.lines().filter(|l| words.iter().any(|w| l.contains(w)));
+        lines.map(move |l| format!("{file}: {}", l.trim()))
+    });
+    programs.cloned().chain(named).collect()
+}
+
+/// A package has no `lucid` launcher and names none.
+fn check_no_launcher(folder: &Path) -> Result<()> {
+    let mut files = Vec::new();
+    walk(folder, "", &|_| false, &mut files)?;
+    let front = [
+        "README.txt",
+        "install.sh",
+        "resources/README.txt",
+        "Contents/Info.plist",
+    ];
+    let texts: Vec<(&str, String)> = front
+        .into_iter()
+        .filter_map(|f| Some((f, fs::read_to_string(folder.join(f)).ok()?)))
+        .collect();
+    let found = launcher_traces(&files, &texts);
+    if found.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "the package leads to the `lucid` launcher, which it does not have:\n{}",
+            found.join("\n")
+        ))
+    }
 }
 
 /// Whether `bytes` hold `needle`.
@@ -1014,6 +1066,7 @@ fn build(target: Target) -> Result<()> {
     b.check_workspace(&program)?;
     println!("{}", b.licenses(&list, &b.front(&folder))?);
     check_no_builder(&folder)?;
+    check_no_launcher(&folder)?;
 
     let file = b.pack(&native.join("packaging"), &work, &folder)?;
     // For a person who tries the package: the steps, and the text of the step with a hidden character (written here,
@@ -1157,6 +1210,38 @@ mod tests {
             assert_eq!(have, want, "from {mode:o}");
         }
         fs::remove_dir_all(dir).expect("cleanup");
+    }
+
+    #[test]
+    fn a_launcher_or_a_line_that_names_it_is_found() {
+        let files = [
+            "resources/repo/bin/lucid-holder",
+            "resources/repo/node_modules/x/lucid",
+            "lucid-app",
+        ];
+        let files: Vec<String> = files.iter().map(|f| (*f).to_owned()).collect();
+        let readme = (
+            "README.txt",
+            "The terminal launcher is not part of this preview.\nStart ./lucid-app.".to_owned(),
+        );
+        assert_eq!(
+            launcher_traces(&files, std::slice::from_ref(&readme)),
+            Vec::<String>::new()
+        );
+        for f in [
+            "resources/repo/bin/lucid",
+            "resources/repo/bin/lucid.exe",
+            "resources/repo/harness/launcher/lucid_acp.ts",
+        ] {
+            let mut with = files.clone();
+            with.push(f.to_owned());
+            assert_eq!(launcher_traces(&with, std::slice::from_ref(&readme)), [f]);
+        }
+        let named = ("install.sh", "x\nExec=bun lucid_acp.ts acp\n".to_owned());
+        assert_eq!(
+            launcher_traces(&files, &[named]),
+            ["install.sh: Exec=bun lucid_acp.ts acp"]
+        );
     }
 
     #[test]
