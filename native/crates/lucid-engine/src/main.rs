@@ -180,7 +180,7 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 nonce,
                 told,
             };
-            let sockets = SocketFolder::new(&folder)?;
+            let sockets = SocketFolder::new(&folder, port)?;
             supervise(command, first, what, sockets, old, state, stop).await?;
         }
     }
