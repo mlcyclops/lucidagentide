@@ -4,7 +4,8 @@
 #
 # tools/package_start.sh <folder of cargo xtask package>: starts the built app from a folder with a blank and an umlaut
 # in its name, with an empty home and a PATH that holds none of the programs it brings, waits for its engine, and
-# checks that closing it leaves none of its processes.
+# checks that closing it leaves none of its processes. Give it a screen of its own: on Windows and macOS it uses the
+# one of the session it runs in.
 set -euo pipefail
 work=$(mktemp -d)
 place="$work/Meine Prögramme"
@@ -16,6 +17,8 @@ Linux) app="$place/lucid-agent-rust/lucid-app"; tar -xzf "$1"/LucidAgent-rust-li
 esac
 
 export HOME="$work/home" LUCID_JOB_OS_TASKS=0
+# They would lead out of the empty home.
+unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_STATE_HOME
 start=("$app")
 case $(uname -s) in
 Darwin) export PATH=/usr/bin:/bin:/usr/sbin:/sbin ;;
@@ -27,6 +30,9 @@ Linux)
 *)
     home=$(cygpath -w "$HOME")
     export USERPROFILE="$home" APPDATA="$home\\AppData\\Roaming" LOCALAPPDATA="$home\\AppData\\Local"
+    # A machine without a graphics driver, as a CI runner is: Mesa's files, beside this copy of the program only.
+    if [ -n "${SOFTWARE_GL:-}" ]; then cp "$SOFTWARE_GL"/*.dll "$place/lucid-agent-rust/"; fi
+    export GALLIUM_DRIVER=llvmpipe
     export PATH="/usr/bin:/c/Windows/System32:/c/Windows" ;;
 esac
 
@@ -44,9 +50,11 @@ for _ in $(seq 1 300); do
 done
 echo "engine: ${answer:-no answer}"
 kill -0 "$pid" 2>/dev/null || echo "the app has ended: $(wait "$pid" && echo 0 || echo $?)"
+# A path as a pattern that means only itself: "(Rust)" is a group otherwise.
+literal() { printf %s "$1" | sed 's/[][().*^$?+{}|\\]/\\&/g'; }
 ours() {
     case $(uname -s) in
-    Darwin | Linux) pgrep -f "$place" || true ;;
+    Darwin | Linux) pgrep -f "$(literal "$place")" || true ;;
     *) /c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { \$_.ExecutablePath -like '*lucid-agent-rust*' } | ForEach-Object { \$_.ProcessId }" | tr -d '\r' ;;
     esac
 }
@@ -54,7 +62,7 @@ sleep 3
 alive=$(kill -0 "$pid" 2>/dev/null && echo yes || echo no)
 # The app itself, not xvfb-run around it. Ending it hard is the worse case: the engine has to notice by itself.
 case $(uname -s) in
-Darwin | Linux) pkill -f "$app" || true ;;
+Darwin | Linux) pkill -f "$(literal "$app")" || true ;;
 *) for p in $(ours); do taskkill.exe //PID "$p" //F >/dev/null 2>&1 || true; break; done ;;
 esac
 for _ in $(seq 1 100); do
