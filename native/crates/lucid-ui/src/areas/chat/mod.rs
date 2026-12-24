@@ -621,6 +621,7 @@ impl ChatArea {
                     self.add_note(n);
                 }
             }
+            ChatEvent::Note(text) if !text.is_empty() => self.add_note(text.clone()),
             ChatEvent::NoResponse {
                 model,
                 stop_reason,

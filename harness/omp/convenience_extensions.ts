@@ -38,6 +38,7 @@ const EXTENSIONS: Record<string, Load> = {
   judgment_extension: () => import("./judgment_extension.ts"),
   stream_beat_extension: () => import("./stream_beat_extension.ts"),
   usage_capture_extension: () => import("./usage_capture_extension.ts"),
+  open_work_extension: () => import("./open_work_extension.ts"),
   token_speed_extension: () => import("./token_speed_extension.ts"),
   lucid_theme_extension: () => import("./lucid_theme_extension.ts"),
   lucid_welcome_extension: () => import("./lucid_welcome_extension.ts"),
