@@ -1003,12 +1003,12 @@ mod real {
 
         /// The row once the child has exec'd into `sleep`.
         fn row(&self) -> ProcRow {
-            let mut ops = SystemProcesses::new(PLATFORM);
+            let mut ops = SystemProcesses::new();
             let deadline = Instant::now() + Duration::from_secs(10);
             loop {
                 let rows = ops
                     .list(NonZeroU32::new(self.pid), QUERY_LIMIT)
-                    .expect("ps");
+                    .expect("listed");
                 let sleeps = |r: &ProcRow| {
                     let command = r.command.as_deref();
                     command.is_some_and(|c| c.starts_with("sleep "))
@@ -1030,7 +1030,7 @@ mod real {
         /// It still runs; ends it.
         fn still_runs(self, row: &ProcRow) {
             assert_eq!(self.ended(Duration::from_millis(300)), None);
-            SystemProcesses::new(PLATFORM).signal(row, Signal::Kill);
+            SystemProcesses::new().signal(row, Signal::Kill);
             assert_eq!(self.ended(Duration::from_secs(5)), Some(9));
         }
     }
@@ -1069,7 +1069,7 @@ mod real {
         let child = Sleeper::start(IGNORES_TERM);
         let row = child.row();
         let mut ops = Later {
-            real: SystemProcesses::new(PLATFORM),
+            real: SystemProcesses::new(),
             pid: child.pid,
             listings: 0,
             edit: later,
@@ -1103,7 +1103,7 @@ mod real {
         let row = child.row();
         let mut older = row.clone();
         older.started_at = row.started_at.map(|s| s - HOUR);
-        let mut ops = SystemProcesses::new(PLATFORM);
+        let mut ops = SystemProcesses::new();
         let grace = Some(Duration::from_millis(300));
         let fate = stop_processes(&mut ops, &[older], PLATFORM, grace, END);
         assert_eq!(fate, [(child.pid, StopFate::StopFailed)]);
@@ -1117,8 +1117,8 @@ mod real {
         let now = now.as_secs_f64() * 1000.0;
         assert!((now - started).abs() < 30_000.0, "{started} is not {now}");
 
-        let mut ops = SystemProcesses::new(PLATFORM);
-        let rows = ops.list(None, QUERY_LIMIT).expect("ps");
+        let mut ops = SystemProcesses::new();
+        let rows = ops.list(None, QUERY_LIMIT).expect("listed");
         // A self pid that owns nothing here: the children under test are this process's own.
         let planned = |started_at| {
             let rec = EngineRecord {
@@ -1158,7 +1158,7 @@ mod real {
         let mut other = row.clone();
         other.start_ticks = row.start_ticks.map(|t| t + 1);
         other.started_at = row.started_at.map(|s| s - 2000.0);
-        SystemProcesses::new(PLATFORM).signal(&other, Signal::Kill);
+        SystemProcesses::new().signal(&other, Signal::Kill);
         child.still_runs(&row);
     }
 
@@ -1171,12 +1171,12 @@ mod real {
         // By a program of its own: a file that this one has open for writing cannot be run.
         let copy = Command::new("cp").arg("/bin/sleep").arg(&file).status();
         assert!(copy.expect("cp").success());
-        let mut ops = SystemProcesses::new(PLATFORM);
+        let mut ops = SystemProcesses::new();
         let mut holder = |command: &mut Command, starts: &str| {
             let mut child = command.spawn().expect("spawn");
             let from = Instant::now();
             let found = loop {
-                let rows = ops.list(None, QUERY_LIMIT).expect("ps");
+                let rows = ops.list(None, QUERY_LIMIT).expect("listed");
                 let row = rows.into_iter().find(|r| r.pid == child.id());
                 let named = |c: String| c.starts_with(starts);
                 if let Some(r) = row
@@ -1220,9 +1220,9 @@ mod real {
             assert!(from.elapsed() < Duration::from_secs(10), "never ended");
             std::thread::sleep(Duration::from_millis(20));
         }
-        let mut ops = SystemProcesses::new(PLATFORM);
+        let mut ops = SystemProcesses::new();
         let mut runs = |pid| {
-            let rows = ops.list(None, QUERY_LIMIT).expect("ps");
+            let rows = ops.list(None, QUERY_LIMIT).expect("listed");
             rows.iter().any(|r| r.pid == pid)
         };
         assert!(runs(child.id()), "its other thread runs");

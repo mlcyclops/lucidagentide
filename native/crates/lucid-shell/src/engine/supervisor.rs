@@ -1835,7 +1835,7 @@ mod tests {
         let mut s = Supervisor::new(
             StdSpawner::default(),
             LoopbackNet,
-            SystemProcesses::new("linux"),
+            SystemProcesses::new(),
             EngineTarget {
                 plan,
                 port,
@@ -1882,7 +1882,7 @@ mod tests {
             let mut s = Supervisor::new(
                 StdSpawner::default(),
                 LoopbackNet,
-                SystemProcesses::new(platform),
+                SystemProcesses::new(),
                 EngineTarget {
                     plan,
                     port: 1,
@@ -1895,7 +1895,7 @@ mod tests {
             s.start(QUERY_LIMIT, &mut |_| {});
             let started = Instant::now();
             loop {
-                assert!(s.observe().is_some(), "ps");
+                assert!(s.observe().is_some(), "listed");
                 let helpers = s.known.iter().filter(|r| r.name == "sleep");
                 if helpers.count() >= ready {
                     return s;

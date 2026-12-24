@@ -90,14 +90,14 @@ which imports the TS functions and writes the JSON the Rust tests read with `inc
 | Health GET `http://127.0.0.1:<PORT>/api/health`, no token header | `desktop/main.ts:594`, dev.ts `/api/health` exemption | `supervisor::http_health`, `LoopbackNet` |
 | `healthVerdict` | `port_guard.ts:42` | `port_guard::health_verdict`, `health_body` |
 | `engineAnswersHealth` (3s) | `desktop/main.ts:357` | `Supervisor::answers_health` |
-| Owner probe command and parse | `port_guard.ts:130`, `:162`, `desktop/main.ts:612` | `port_guard::owner_probe_spec`, `parse_owner_probe` (exec: caller, `run_with_timeout`) |
+| Owner probe command and parse | `port_guard.ts:130`, `:162`, `desktop/main.ts:612` | `port_guard::owner_probe_spec`, `parse_owner_probe` (exec: caller) |
 | Port incident block, squatter lines | `port_guard.ts:86`, `:106` | `port_guard::format_port_incident`, `format_squatter` |
 | `portAccepting` (500ms TCP connect) | `desktop/main.ts:625` | `supervisor::port_accepting`, `EngineNet::accepting` |
 | `pickFreeLoopbackPort` | `desktop/main.ts:673` | `supervisor::pick_free_loopback_port` |
 | `rollOffBusyPort` holder text | `desktop/main.ts:695-710` | `orphan::roll_holder` (the sequence: lead) |
 | `classifyPortHolder`, `reapSpec`, `orphanDialog` | `orphan_engine.ts:48`, `:66`, `:75` | `orphan::classify_port_holder`, `reap_spec`, `orphan_dialog` |
 | Reap orphan flow (dialog, kill, 6s socket wait, SIGKILL after 3s) | `desktop/main.ts:641-665` | not in this unit: lead (dialog); pieces above |
-| `pidAlive` (EPERM counts) | `desktop/main.ts:668`, `engine_discovery.ts:224` | `discovery::pid_alive` |
+| `pidAlive` (EPERM counts) | `desktop/main.ts:668`, `engine_discovery.ts:224` | `lucid_base::processes::pid_alive` |
 | `waitPortFree` (200ms polls) | `desktop/main.ts:283` | `Supervisor::wait_port_free` |
 | `stopCurrentEngine` (tree walk, kill by handle, 5s wait, verified rule, event and log text) | `desktop/main.ts:374-413` | `Supervisor::stop`, `StopReport` |
 | `restartEngineNow` gates (exiting, healthy, 60s) then stop, port wait 6s, start, wait | `desktop/main.ts:415-447` | `Supervisor::restart`, `RestartReason`, `RESTART_MIN_INTERVAL` |
@@ -154,12 +154,11 @@ which imports the TS functions and writes the JSON the Rust tests read with `inc
 - `wait_for_server` bounds each health GET at 3 s.
 - Pids in the run ledger and in discovery records must fit `u32`; TS accepts any positive integer. Real pids fit.
 - `resolve_nonce_group` errors on a numeric gid beyond `u32` (TS would hand it to `chown`, which fails).
-- `pid_alive` cannot see EPERM through std: Linux checks `/proc/<pid>`, other unix uses `ps -p` (exit 0 for any user's process), Windows asks `tasklist`. TS `process.kill(0, 0)` is true for pid 0; callers never pass 0.
 - Windows env merging: Node spawns with the case-insensitively duplicate keys of the spread object and keeps the
   lexicographically first (`PATH` before `Path`); `EnvPlan` on `win32` keeps one key per case-folded name, later
   wins. For the inherited `Path` vs runtime `PATH` case both give the runtime PATH.
 - The run ledger's engine record: `Supervisor::start` hands the caller the provisional record right after the spawn and
-  the refined one after a bounded `ps`, both before it returns.
+  the refined one after it looked the process up, both before it returns.
 - Concurrent restarts: TS hands every concurrent caller the one in-flight restart's result
   (`desktop/main.ts:449`). `Supervisor::restart` takes `&mut self`, so callers serialize and a second caller
   gets its own answer: `engine-healthy` after a successful restart, `rate-limited` within the minute.
@@ -169,8 +168,7 @@ which imports the TS functions and writes the JSON the Rust tests read with `inc
 ### Platforms
 
 CI runs the tests on Linux, macOS and Windows; the tests of this crate with real processes are unix-only. By platform:
-`pid_alive` asks `/proc/<pid>` (Linux), `ps -p` with `id -ru` for the uid (other unix) or `tasklist` (Windows); the port
-probe reads `lsof` and `ps` (unix) or PowerShell (Windows).
+The uid for discovery comes from `id -ru` (unix); the port probe reads `lsof` and `ps` (unix) or PowerShell (Windows).
 
 ### Tests
 

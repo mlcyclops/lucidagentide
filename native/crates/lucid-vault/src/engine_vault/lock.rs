@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use super::VaultError;
 use crate::files::read_bounded;
 use crate::js;
-use crate::secret_fallback::{create_new_private, pid_alive};
+use crate::secret_fallback::create_new_private;
 
 /// A lock body is under 100 bytes.
 const MAX_LOCK_BYTES: u64 = 4096;
@@ -95,7 +95,8 @@ impl Owner {
     /// Old, and nobody is behind it. A time in the future counts by its distance: the clock was set back.
     fn is_stale(&self, stale: Duration) -> bool {
         let age = (js::now_ms() - self.since).abs();
-        age > stale.as_secs_f64() * 1000.0 && !self.pid.is_some_and(pid_alive)
+        age > stale.as_secs_f64() * 1000.0
+            && !self.pid.is_some_and(lucid_base::processes::pid_alive)
     }
 }
 

@@ -45,8 +45,17 @@ Source: `desktop/leftover_reaper.ts` with the rules of ADR-0848 (PR #1138, `48d9
 
 - `tests/ts_leftover_reaper.rs`: the tables of `leftover_reaper.test.ts`, `leftover_listing.test.ts` and `leftover_stop.test.ts`, named after their titles, some of the listing cases in one test. Left out: the test of the `taskkill` arguments, which are not used here. `whisper_reap.test.ts` belongs to `whisper_runtime.ts`, which is not ported: nothing here stops a process by its port. `char_` tests add what the tables do not have; some signal real children of the test process.
 - Differential: `diff/cases_leftover_reaper.ts` writes `tests/fixtures/diff_leftover_reaper.json`; the shell's golden cases are `native/fixtures/lucid-shell/engine/reaper.json`. Both come from the TypeScript on this branch. `tests/differential/leftover_reaper.rs` replays them, except their `taskkill` sections; for an engine that is gone it checks the rules of ADR-0848. Once #1138 is here, regenerate both, drop those exceptions, and have ADR-0848 name that a stop of an engine that had exited can be `verified` here (`lucid-shell/PORTING.md`).
-- API: `plan_leftovers`, `current_engine_targets`, `strict_descendants`, `held_lanes`, `recorded_alive`, `may_be_same`, `role_of`, `engine_record_from_probe`, `process_list_spec`, `parse_process_list`, `read_process_list` (`checkProcessList` plus the exit status), `list_until`, `stop_processes` over the `ProcessOps` trait, which also carries the clock (`pause`, `now`). `SystemProcesses` is the real one; on Windows it reads the table from the system (`windows_processes`) instead of running the `process_list_spec` query, which starts PowerShell. The engine record is `run_ledger::EngineRecord`, a helper's is `ChildRecord`. All calls block, and end by the moment they are given.
-- `child::run_bounded` runs the queries: stdout capped (16 MiB here), at most 5 s each, stderr discarded, and the whole process group killed on either limit.
+- API: `plan_leftovers`, `current_engine_targets`, `strict_descendants`, `held_lanes`, `recorded_alive`, `may_be_same`, `role_of`, `engine_record_from_probe`, `process_list_spec`, `parse_process_list`, `read_process_list` (`checkProcessList` plus the exit status), `list_until`, `stop_processes` over the `ProcessOps` trait, which also carries the clock (`pause`, `now`). `SystemProcesses` is the real one: it reads the table from the system (`processes` on Linux and macOS, `windows_processes`) and starts no program. `process_list_spec`, `parse_process_list` and `read_process_list` are the original query and its parsers; the tests compare the system's list with them. The engine record is `run_ledger::EngineRecord`, a helper's is `ChildRecord`. All calls block, and end by the moment they are given.
+- A query of the system takes milliseconds and has no time limit of its own.
+
+The list on Linux and macOS (`processes`) has the rows of `ps -e -o pid=,ppid=,lstart=,args=` with `LC_ALL=C TZ=UTC0`:
+
+- Linux reads `/proc/<pid>/stat` and `cmdline`; the start is `btime` of `/proc/stat` plus the ticks, in whole seconds. Arguments read as `procps-ng` prints them: a line break is a blank, other bytes outside printable ASCII are `?`, an empty command line is `[name]`. A command line is cut at 128 KiB.
+- macOS reads the `kinfo_proc` table (`sysctl` `KERN_PROC`), which holds every user's processes, and `KERN_PROCARGS2` for the arguments, written as `strvis` in the C locale writes them. `proc_pidinfo` would give no start time for another user's process.
+- On macOS `ps` runs as root (it is setuid) and shows the arguments of other users' processes. Without that the system does not give them, and the command reads `(name)`.
+- A process that ends while it is read is left out.
+
+`processes::pid_alive` is the one "does this pid exist" of the workspace: `kill(pid, 0)` on unix, `OpenProcess` on Windows. Only "no such process" says no.
 
 Stricter than the original, or more than it does, each with its test:
 

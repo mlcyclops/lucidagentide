@@ -27,6 +27,7 @@ pub mod parent_watch;
 pub mod path_guard;
 pub mod port_guard;
 pub mod process_view;
+pub mod processes;
 pub mod repo_root;
 pub mod run_ledger;
 pub mod step_text;

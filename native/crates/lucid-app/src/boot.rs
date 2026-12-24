@@ -520,7 +520,7 @@ impl EngineRun {
         let started = Instant::now();
         std::fs::create_dir_all(&l.user_data)?;
         let self_pid = std::process::id();
-        let mut procs = SystemProcesses::new(p);
+        let mut procs = SystemProcesses::new();
         let ledger_path = run_ledger_path(&l.user_data);
         let log = l.log_path();
         let mut found = Recovery::default();
@@ -612,7 +612,7 @@ impl EngineRun {
     /// another run that kept the ledger until now and died. Blocks for one process query, in the second
     /// case up to [`START_BUDGET`] more.
     pub(crate) fn observe(&mut self) {
-        self.observe_with(&mut SystemProcesses::new(platform()));
+        self.observe_with(&mut SystemProcesses::new());
     }
 
     /// [`Self::observe`], with the process table a late recovery reads.
@@ -1142,7 +1142,7 @@ mod tests {
     }
 
     fn processes() -> Vec<ProcRow> {
-        SystemProcesses::new(platform())
+        SystemProcesses::new()
             .list(None, Duration::from_secs(5))
             .expect("process list")
     }
