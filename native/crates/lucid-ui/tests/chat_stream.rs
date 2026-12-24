@@ -208,11 +208,8 @@ fn an_ask_shows_mid_turn_and_its_answer_lets_the_turn_finish() {
     until(&mut h, "the ask", |h| has(h, "https://ask.example"));
     assert!(has(&h, "Stop"), "the turn still runs");
     h.get_by_label("Allow once").click();
-    // Waited for by itself: the rest of the turn can land in the very frame that still draws the card.
-    until(&mut h, "the card to leave the dock", |h| {
-        !has(h, "https://ask.example")
-    });
     until(&mut h, "the answer", |h| has(h, "Visited."));
+    assert!(!has(&h, "https://ask.example"), "the card left the dock");
     assert!(has(&h, "Send"), "settled");
     assert_eq!(bodies(&log, "/api/chat/permission").len(), 1);
 }
