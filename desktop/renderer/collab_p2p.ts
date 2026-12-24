@@ -78,8 +78,8 @@ export interface StartP2PHostOpts {
    *  strictest posture, which costs a phone its dictate button; wire it so a relay share that upgrades
    *  to P2P mid-session does not silently lose device STT. */
   posture?: () => { cui: boolean; lockdown: boolean };
-  /** P-COLLAB.22: the engine's hosting relay check, asked again on every reconnect of the signalling socket
-   *  (a close that will reconnect, and every open after the first). A refusal ends the share.
+  /** P-COLLAB.22: the engine's hosting relay check, asked before every dial of the signalling socket (the first
+   *  and each reconnect). The socket is dialed, and frames leave, only after a yes; a refusal ends the share.
    *  `unreachable` marks a missing answer: asked again a few times, then the share ends only when `managed()`. */
   authorizeRelay?: () => Promise<{ ok: boolean; error?: string; unreachable?: boolean }>;
   managed?: () => boolean;
@@ -118,8 +118,34 @@ export async function startP2PHost(opts: StartP2PHostOpts): Promise<P2PHostStatu
   const startedAt = Date.now();
 
   const wsUrl = `${opts.relayWsBase.replace(/\/+$/, "")}/r/${roomId}`;
+  // This share, once it is the current host; the first dial asks before that is set.
+  let mine: typeof host = null;
+  const gone = (): boolean => mine !== null && host !== mine;
+  const end = (reason: string, kind: "relay_not_approved" | "relay_unreachable"): string => {
+    if (!gone()) { stopP2PHost(); opts.onRelayRefused?.(reason, kind); }
+    return reason;
+  };
+  const authorize = opts.authorizeRelay;
+  /** The answer for one dial: null lets it go ahead, a reason ends the share. */
+  const authorizeDial = authorize && (async (): Promise<string | null> => {
+    for (let attempt = 0; attempt < RECHECK_TRIES; attempt++) {
+      if (attempt) await new Promise<void>((r) => setTimeout(r, RECHECK_WAIT_MS * attempt));
+      if (gone()) return "the share ended";
+      const noAnswer = { ok: false, unreachable: true, error: undefined };
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const a = await Promise.race([
+        authorize().catch(() => noAnswer),
+        new Promise<typeof noAnswer>((r) => { timer = setTimeout(() => r(noAnswer), RECHECK_ANSWER_MS); }),
+      ]);
+      clearTimeout(timer);
+      if (a.ok) return null;
+      if (!a.unreachable) return end(a.error ?? "this relay is not approved", "relay_not_approved");
+    }
+    return opts.managed?.() ? end("LUCID could not confirm the relay is still approved", "relay_unreachable") : null;
+  });
   const coord = webrtcHostCoordinator({
     wsUrl,
+    ...(authorizeDial ? { authorizeDial } : {}),
     key,
     iceServers: buildIceServers(opts.ice),
     wsFactory: opts.wsFactory,
@@ -147,35 +173,7 @@ export async function startP2PHost(opts: StartP2PHostOpts): Promise<P2PHostStatu
     startedAt,
     allowEdit: opts.allowEdit,
   };
-  host = { coord, meta };
-  if (opts.authorizeRelay) {
-    const authorize = opts.authorizeRelay;
-    const end = (reason: string, kind: "relay_not_approved" | "relay_unreachable"): void => {
-      if (host?.coord !== coord) return;
-      stopP2PHost();
-      opts.onRelayRefused?.(reason, kind);
-    };
-    const recheck = async (): Promise<void> => {
-      for (let attempt = 0; attempt < RECHECK_TRIES; attempt++) {
-        if (attempt) await new Promise<void>((r) => setTimeout(r, RECHECK_WAIT_MS * attempt));
-        if (host?.coord !== coord) return;
-        const noAnswer = { ok: false, unreachable: true, error: undefined };
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const a = await Promise.race([
-          authorize().catch(() => noAnswer),
-          new Promise<typeof noAnswer>((r) => { timer = setTimeout(() => r(noAnswer), RECHECK_ANSWER_MS); }),
-        ]);
-        clearTimeout(timer);
-        if (a.ok) return;
-        if (!a.unreachable) { end(a.error ?? "this relay is not approved", "relay_not_approved"); return; }
-      }
-      if (opts.managed?.()) end("LUCID could not confirm the relay is still approved", "relay_unreachable");
-    };
-    let opened = false;
-    const prevClose = coord.socket.onClose;
-    coord.socket.onOpen = () => { if (opened) void recheck(); opened = true; };
-    coord.socket.onClose = (reason, willReconnect) => { prevClose?.(reason, willReconnect); if (willReconnect) { opened = true; void recheck(); } }; // after a close, the next open is a reconnect
-  }
+  host = mine = { coord, meta };
   return p2pHostStatus()!;
 }
 

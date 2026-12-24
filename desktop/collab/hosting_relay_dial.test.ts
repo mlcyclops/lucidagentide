@@ -65,6 +65,100 @@ describe("CollabSocket asks the relay check before each dial", () => {
   });
 });
 
+describe("CollabSocket waits for a relay check that answers later", () => {
+  const turns = async (): Promise<void> => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+  const sealed = (): Promise<void> => new Promise((r) => setTimeout(r, 20)); // sealing a frame takes real time
+  async function socket() {
+    const key = await importRoomKey(generateRoomKey());
+    const sockets: FakeWs[] = [];
+    const answers: ((refused: string | null) => void)[] = [];
+    const sock = new CollabSocket({
+      wsUrl: "wss://relay.example.org/r/a", role: "host", key,
+      wsFactory: () => { const w = new FakeWs(); sockets.push(w); return w; },
+      authorizeDial: () => new Promise<string | null>((r) => answers.push(r)),
+    } as ConstructorParameters<typeof CollabSocket>[0]);
+    const closes: [string, boolean][] = [];
+    sock.onClose = (r, w) => closes.push([r, w]);
+    return { sock, sockets, answers, closes };
+  }
+
+  it("no socket is dialed before the answer, and a yes dials and sends the waiting frames", async () => {
+    const { sock, sockets, answers } = await socket();
+    sock.connect();
+    sock.send({ t: "bye", reason: "x" });
+    await sealed();
+    expect(sockets.length).toBe(0);
+    sock.connect(); // a second connect while the check runs asks nothing new
+    expect(answers.length).toBe(1);
+    answers[0]!(null);
+    await sealed();
+    expect(sockets.length).toBe(1);
+    expect(sockets[0]!.sent.length).toBe(0);
+    sockets[0]!.open();
+    await sealed();
+    expect(sockets[0]!.sent.length).toBe(1);
+  });
+
+  it("a refusal dials no socket, drops the waiting frames and closes with the reason", async () => {
+    const { sock, sockets, answers, closes } = await socket();
+    sock.connect();
+    sock.send({ t: "bye", reason: "x" });
+    await sealed();
+    answers[0]!(REFUSED);
+    await sealed();
+    expect(sockets.length).toBe(0);
+    expect(closes).toEqual([[REFUSED, false]]);
+    expect(sock.isClosed).toBe(true);
+    sock.connect(); // a fresh connect that is approved starts with nothing waiting
+    answers[1]!(null);
+    await sealed();
+    sockets[0]!.open();
+    await sealed();
+    expect(sockets[0]!.sent.length).toBe(0);
+  });
+
+  it("a reconnect that is refused sends nothing more: the frames of the gap are dropped", async () => {
+    jest.useFakeTimers();
+    try {
+      const { sock, sockets, answers, closes } = await socket();
+      sock.connect();
+      answers[0]!(null);
+      await turns();
+      sockets[0]!.open();
+      sockets[0]!.drop();
+      sock.send({ t: "bye", reason: "x" });
+      await turns();
+      jest.advanceTimersByTime(60_000); // the backoff retry asks before it dials
+      expect(answers.length).toBe(2);
+      expect(sockets.length).toBe(1);
+      answers[1]!(REFUSED);
+      await turns();
+      expect(sockets.length).toBe(1);
+      expect(sockets[0]!.sent.length).toBe(0);
+      expect(closes.at(-1)).toEqual([REFUSED, false]);
+    } finally { jest.useRealTimers(); }
+  });
+
+  it("a check that fails to answer is a refusal, and close() while it runs dials nothing", async () => {
+    const key = await importRoomKey(generateRoomKey());
+    const sockets: FakeWs[] = [];
+    const failing = new CollabSocket({ wsUrl: "wss://relay.example.org/r/a", role: "host", key, wsFactory: () => { const w = new FakeWs(); sockets.push(w); return w; }, authorizeDial: () => Promise.reject(new Error("x")) } as ConstructorParameters<typeof CollabSocket>[0]);
+    const closes: [string, boolean][] = [];
+    failing.onClose = (r, w) => closes.push([r, w]);
+    failing.connect();
+    await turns();
+    expect(sockets.length).toBe(0);
+    expect(closes).toEqual([["the relay check gave no answer", false]]);
+
+    const s = await socket();
+    s.sock.connect();
+    s.sock.close();
+    s.answers[0]!(null);
+    await turns();
+    expect(s.sockets.length).toBe(0);
+  });
+});
+
 class MockTransport implements HostTransport {
   onOpen?: () => void;
   onFrame?: () => void;
