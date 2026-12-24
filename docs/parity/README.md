@@ -23,6 +23,7 @@ merge (ADR-R004 item 8).
 | `docs/parity/modules.md` | the engine modules under `desktop/` that do not touch omp, and the crate each goes to | core lead |
 | `docs/parity/creator-design.md` | how Creator Studio and the Design editor map onto egui, and their slices in order | the Creator and Design port units |
 | `docs/parity/plan.md` | every area of `desktop/` mapped to a crate, a host and a port order, with the files each unit owns | integration lead |
+| `docs/parity/engine-owners.json` | which group owns each engine route and state file | the unit that adds the route or the file |
 | `docs/parity/evidence/` | before and after captures, named by row id | parity lead (before), the unit that ports the row (after) |
 
 ## Inventory rows
@@ -110,6 +111,32 @@ reads only `inventory.md` today, so its totals leave them out.
 Until the cutover ships, the TypeScript engine keeps running and the Rust app talks to it over the same loopback
 HTTP API as the Electron renderer. That engine is not a Rust equivalent: rows marked `parity` on its proof alone
 are still open, and their status is corrected in a later change.
+
+## Engine owners
+
+`engine-owners.json` says which engine answers each route and writes each state file while the TypeScript and the
+Rust engine run side by side. `bun tools/engine_owners.ts` checks it against the source on every pull request that
+touches `desktop/`, `harness/` or the table: add a route or a file to a group in the same change, or the check fails.
+`bun tools/engine_owners.ts --list` prints what it reads from the source.
+
+The file is `{ "version": 1, "groups": [...] }`. A group has exactly these keys, and a reader refuses any other:
+
+| Key | Value |
+| --- | --- |
+| `name` | unique, `[a-z][a-z0-9-]`, at most 32 characters |
+| `step` | 0 to 5, the step of the engine port in which the group moves. A group moves as a whole |
+| `owner` | `typescript` or `rust` |
+| `routes` | `"METHOD /path"` strings. METHOD is `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, or `ANY` for a handler that takes every method (it may still answer 405) |
+| `files` | `{ "file": "root:path", "by": [modules] }`. `by` names the TypeScript modules that write or delete it; only the check reads it |
+
+In a path `*` stands for any run of characters without `/`, and a last `/**` for that folder and everything under it.
+A request belongs to one entry: of the entries for its method or `ANY` whose path matches, an exact path wins over a
+pattern, then the pattern with more text before its first `*`, then the method over `ANY`.
+
+File roots: `data` is `LUCID_DATA_ROOT`, `settings` the folder of `LUCID_GUI_SETTINGS_FILE` and `personal`
+`LUCID_PERSONAL_DIR` (each `~/.omp` when unset); `omp` is `~/.omp` and `agent` is `~/.omp/agent`; `workspace` is
+the folder a session or agent works in; `temp` the system temp folder; `os` a place the operating system reads,
+such as scheduled tasks; `user` a folder the user picks.
 
 ## What the gate does not cover
 
