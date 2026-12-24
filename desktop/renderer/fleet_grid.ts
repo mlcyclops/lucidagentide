@@ -69,7 +69,8 @@ import { cleared, onAddressChanged, onTokenTyped, readTokenState, tokenForSubmit
 import { openRepoDetails, paintRepoChip } from "./repo_chip.ts"; // P-REPO.1 (ADR-0406): the lane's repo + push target
 import { repoSections, spokeRepo } from "./spoke_repo.ts"; // P-HUB-PICK.1 (ADR-0516): codebase name, color and the By repo grouping
 import { githubPickNote, mountRepoPicker, repoPickerHtml } from "./repo_picker.ts"; // P-REPO.1: pick a repo instead of typing a URL
-import { displayStatus, laneRollup } from "../collab/fleet_status.ts"; // P-PWA-FLEET.2: order + wording + counts shared with the phone's fleet bar
+import { ASK_CHANGED, displayStatus, laneRollup } from "../collab/fleet_status.ts"; // P-PWA-FLEET.2: order + wording + counts shared with the phone's fleet bar
+import { askPress } from "../collab/ask_press.ts";
 // P-FLEET.L7: the transcript MODEL's clipboard text (lane_view draws the rest of it).
 import { transcriptCopyText, turnReplyText } from "./lane_transcript.ts";
 import { agedProgress, humanMs, progressLine, STREAMING_MS, withoutEstimate, type ProgressView } from "../turn_progress.ts"; // P-PROGRESS.1: pure (DOM-free)
@@ -1925,6 +1926,7 @@ function paintFrame(run: LaneRun): void {
   const ap = $("[data-fleet-approve]", card) as HTMLElement | null;
   if (ap) {
     ap.hidden = v.status !== "needs-approval";
+    ap.dataset.askId = v.pendingApproval?.id ?? ""; // the buttons answer the request whose text is painted below
     const txt = $("[data-fleet-approve-txt]", card) as HTMLElement | null;
     if (txt) { const s = v.pendingApproval?.summary ?? "The agent asks to run a gated action."; txt.textContent = s; setTip(txt, v.pendingApproval?.kind ? `${s} (${v.pendingApproval.kind})` : s); }
   }
@@ -2053,7 +2055,7 @@ function onLaneEvent(id: string, e: LaneEvent): void {
       break;
     case "permission":
       run.view.status = "needs-approval";
-      run.view.pendingApproval = { summary: e.summary, kind: e.kind };
+      run.view.pendingApproval = { id: e.id, summary: e.summary, kind: e.kind };
       paintFrame(run); paintPill();
       break;
     case "auto-approved": foldLaneStream(run, e); paintOutput(run); break;
@@ -2589,12 +2591,19 @@ async function dismissLane(run: LaneRun): Promise<void> {
   void refresh();
 }
 
-function answer(run: LaneRun, allow: boolean, scope?: ApprovalScope): void {
+async function answer(run: LaneRun, bar: HTMLElement, allow: boolean, scope?: ApprovalScope): Promise<void> {
   if (!deps) return;
+  const askId = bar.dataset.askId ?? "";
   run.view.pendingApproval = undefined;
   run.view.status = "working"; // optimistic; the lane's status events / next poll correct it
   paintFrame(run); paintPill();
-  void deps.fleetAnswer(run.view.id, allow, scope).catch(() => { /* the next poll re-surfaces it */ });
+  const r = await deps.fleetAnswer(run.view.id, askId, allow, scope).catch(() => null); // no answer: the next poll re-surfaces it
+  if (!r?.changed) return;
+  askPress.changed();
+  run.view.pendingApproval = r.pendingApproval;
+  run.view.status = "needs-approval";
+  paintFrame(run); paintPill();
+  setLaneNote(run, ASK_CHANGED);
 }
 
 /** Auto-mode toggle: turning OFF is immediate (optimistic, the poll is truth); turning ON always routes
@@ -3018,10 +3027,11 @@ function onClick(ev: Event): void {
   if (t.closest("[data-fleet-send]")) { sendPrompt(run); return; }
   if (t.closest("[data-fleet-mic]")) { void toggleDictation(run.mic); return; } // P-STT.LANE1 (ADR-0754)
   if (t.closest("[data-fleet-cancel]")) { void deps.fleetCancel(run.view.id).catch(() => { /* stream end resolves the state */ }); return; }
-  if (t.closest("[data-fleet-allow-session]")) { answer(run, true, "session"); return; }
+  const askBar = askPress.clickHeld() ? null : t.closest("[data-fleet-approve]") as HTMLElement | null; // one press, one answer
+  if (askBar && t.closest("[data-fleet-allow-session]")) { void answer(run, askBar, true, "session"); return; }
   if (t.closest("[data-fleet-auto]")) { toggleAuto(run); return; }
-  if (t.closest("[data-fleet-allow]")) { answer(run, true); return; }
-  if (t.closest("[data-fleet-deny]")) { answer(run, false); return; }
+  if (askBar && t.closest("[data-fleet-allow]")) { void answer(run, askBar, true); return; }
+  if (askBar && t.closest("[data-fleet-deny]")) { void answer(run, askBar, false); return; }
   if (t.closest("[data-fleet-retry]")) { runRetry(run); return; }
   if (t.closest("[data-fleet-respawn]")) { runRespawn(run); return; }
   // P-LIVENESS.1 (ADR-0418): the user's Stop command on a call marked likely stuck.

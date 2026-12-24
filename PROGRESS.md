@@ -7213,3 +7213,8 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-23):** the report, the change graph, the goal loop's scopes, the vault's .env scan, the code activity count and the Agent folder repair use host git; the report fetches https and ssh origins into a copy LUCID keeps, names what it did not read, and shows origins without user info.
 - **stubbed:** none.
 - **next:** the same rule in the Rust port of the report collector.
+
+## P-FLEET.ASK1 (ADR-0862): an answer to a Fleet request names the request
+- **shipped (2026-12-23):** each Fleet request has an id, and `/api/fleet/answer` answers the request it names; every window shows the open request when it has changed.
+- **stubbed:** nothing.
+- **next:** nothing planned.

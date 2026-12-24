@@ -30286,3 +30286,20 @@ A shim cannot pass Bun flags. `BUN_OPTIONS` can, but every program the agent sta
 **Proof.** `make demo-P-REPORT.12`: tests on real temp repositories against a local https server (the whole `.git` folder is byte for byte the same after a report; the copy receives only new objects; shallow, sha256, worktree and refused repositories; the user's login helpers, headers, ssh command and included files; a redirect; one unreadable branch), and `desktop/scripts/demo_p_report_12.mjs` with real input, wide and narrow. Measured on a 32-core Linux host: the picker with 12 repositories opens in 4.6 to 5.7 ms (4.4 to 5.2 ms before, run in turn), and a second report of a 470 MB repository with one new commit takes 317 to 340 ms (323 to 351 ms before) and receives under 1.1 KB of objects. On a busy 88-core host with a generated 454 MB repository, the picker opens in 13.9 to 16.3 ms (12.2 to 14.1 ms before) and a second report takes 154 to 188 ms (107 to 155 ms before).
 
 **Consequences.** A repository whose config names a program (a filter, a pager, an ssh command, a credential helper, an alias, an include) is named in the report instead of read, until that setting is moved to the user's global config. An http or file origin is no longer fetched; its local history is still reported. The same goes for an origin that redirects, until its address is updated, and for a login with `%` in it, which belongs in a credential helper. Remote branches fetched for a report no longer show up in the user's own repository. The report's copies take space in the app's data folder, usually far less than the repository.
+
+## ADR-0862: P-FLEET.ASK1, an answer to a Fleet request names the request (2026-12-23)
+
+**Status:** accepted.
+
+**Context.** A Fleet agent can ask for permission several times in one turn, and its request can be answered in several places: the grid, the dock above the prompt box, the orbit card, the vitals popover, the Visualize window, the Knowledge World, the terminal hub and a phone guest. Each of them paints a copy of the status, so what a person reads and what is open can be up to one refresh apart.
+
+**Decision.**
+1. Each open request has an id, a random UUID, new for each request. The status (`pendingApproval.id`) and the `permission` event carry the same one. A remote lane uses the id its request already has.
+2. `POST /api/fleet/answer` takes `{ laneId, askId, allow, scope? }`. An answer counts only when it names the open request, for an allow, a deny and "for this session". Otherwise nothing is answered or remembered, and the reply is `{ ok: false, changed: true, pendingApproval }` with the open request.
+3. Every window sends the id that was painted with the text. On `changed` it shows the open request and "The request has changed. The new one is shown."
+4. Turning full auto on allows the request that is open at that moment, unless managed policy denies it.
+5. An allow through `/api/fleet/answer` counts from 500 ms after the request opened and 500 ms after an answer to that lane was refused with `changed`; earlier it gets the same `changed` reply. A deny counts at once.
+
+**Proof.** `desktop/fleet_answer.test.ts` against a real child process: ids, late, repeated, unnamed and wrong answers, for allow, deny and "for this session", after a respawn and after full auto. The windows: `kgw_asks`, `viz_model`, `hub_tui`, `pwa_view`, `fleet_remote`.
+
+**Consequences.** A script that posts to `/api/fleet/answer` has to send `askId`. A phone page that was open during the update has to be loaded again, once the new page is published, before it can answer.

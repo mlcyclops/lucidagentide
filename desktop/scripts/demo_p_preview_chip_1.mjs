@@ -249,9 +249,9 @@ export async function verifyPreviewChip(page, opts = {}) {
 
     // The lane's script ends on a permission ask: deny it once it is up, so Visualize's fly-to-approvals has nothing
     // of the lane's to chase while chips are measured (its turn then ends; the chip and its tab stay).
-    const laneStatus = await until(async () => (await api("/api/fleet/status"))?.data?.lanes?.find((l) => l.id === lane.id)?.status ?? "gone",
-      (s) => s !== "working", 90_000, `the lane ${lane.name} never finished its turn`);
-    if (laneStatus === "needs-approval") await api("/api/fleet/answer", { laneId: lane.id, allow: false });
+    const settled = await until(async () => (await api("/api/fleet/status"))?.data?.lanes?.find((l) => l.id === lane.id) ?? { status: "gone" },
+      (l) => l.status !== "working", 90_000, `the lane ${lane.name} never finished its turn`);
+    if (settled.status === "needs-approval") await api("/api/fleet/answer", { laneId: lane.id, askId: settled.pendingApproval?.id, allow: false });
 
     // ── C. per size: the lane chip over the Fleet dock, then Agent Worlds ────────────────────────────────
     const vizProbe = () => page.evaluate((laneId) => {

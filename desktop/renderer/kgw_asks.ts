@@ -16,7 +16,9 @@
 // a focused button keeps focus), and it never takes focus on arrival (the user may be walking or playing the harmonica).
 // Every agent-supplied string is escaped with `esc` or set with textContent.
 
-import type { LaneView } from "./bridge.ts";
+import type { LaneAnswerView, LaneView } from "./bridge.ts";
+import { ASK_CHANGED } from "../collab/fleet_status.ts";
+import { askPress } from "../collab/ask_press.ts";
 import { esc } from "./format.ts";
 import { icon } from "./icons.ts";
 import {
@@ -38,7 +40,7 @@ export interface KgwAsksDeps {
   /** The world's stage (position: relative); the stack mounts in it. */
   stage: HTMLElement;
   fleetStatus(): Promise<KgwFleetReply | null>;
-  fleetAnswer(laneId: string, allow: boolean, scope?: "once" | "session"): Promise<{ ok: boolean } | null>;
+  fleetAnswer(laneId: string, askId: string, allow: boolean, scope?: "once" | "session"): Promise<LaneAnswerView | null>;
   respondMain(id: string, optionId: string | null): void;
   explainCommand(command: string): Promise<{ ok: boolean; text?: string; error?: string } | null>;
   mainPending(): readonly KgwMainPermission[];
@@ -169,14 +171,14 @@ export function askView(a: VizApproval, node: VizNode | undefined, main?: KgwMai
 
 export type AnswerPlan =
   | { via: "main"; optionId: string | null }
-  | { via: "lane"; laneId: string; allow: boolean; scope: "once" | "session" }
+  | { via: "lane"; laneId: string; askId: string; allow: boolean; scope: "once" | "session" }
   | { via: "none"; reason: string };
 
 /** How a choice is answered. Main: `once` and `always` need the option the ask offers (never a guess: sending null is a
  *  deny), `deny` is the reject option, else null (no option is a deny at the engine, fail-closed). A lane: allow or
  *  deny, `always` being "for this session". */
 export function planAnswer(a: VizApproval, choice: AskChoice): AnswerPlan {
-  if (a.node !== HUB_ID) return { via: "lane", laneId: a.node, allow: choice !== "deny", scope: choice === "always" ? "session" : "once" };
+  if (a.node !== HUB_ID) return { via: "lane", laneId: a.node, askId: a.askId, allow: choice !== "deny", scope: choice === "always" ? "session" : "once" };
   const opt = askChoice(a.options ?? [], choice);
   if (choice === "deny") return { via: "main", optionId: opt?.optionId ?? null };
   return opt ? { via: "main", optionId: opt.optionId } : { via: "none", reason: NOT_OFFERED };
@@ -322,15 +324,23 @@ export function createAsksCore(d: Omit<KgwAsksDeps, "stage">, onChange: () => vo
     onChange();
     const g = gen;
     let ok = false;
+    let open: LaneAnswerView["pendingApproval"];
     try {
       if (plan.via === "main") { d.respondMain(id, plan.optionId); ok = true; }
-      else { const r = await d.fleetAnswer(plan.laneId, plan.allow, plan.scope); ok = r?.ok === true; }
+      else { const r = await d.fleetAnswer(plan.laneId, plan.askId, plan.allow, plan.scope); ok = r?.ok === true; if (r?.changed) open = r.pendingApproval; }
     } catch { ok = false; }
     if (g !== gen) return ok;
     if (ok) {
       resolveApproval(s, id);
       mains.delete(id);
       local.delete(id);
+    } else if (open) {
+      st.busy = false; // the engine may give the same request back: its card answers again
+      askPress.changed();
+      applyEvent(s, { source: a.node, origin: "chat", e: { type: "permission", ...open } }, now());
+      settle();
+      const shown = s.nodes.get(a.node)?.approvals[0];
+      if (shown) stateOf(shown.id).error = ASK_CHANGED;
     } else {
       st.busy = false;
       st.error = a.node === HUB_ID ? NOT_HERE_MAIN : NOT_HERE_LANE;
@@ -543,7 +553,7 @@ export function createKgwAsks(d: KgwAsksDeps): KgwAsks {
     const id = btn.closest<HTMLElement>("[data-kgw-ask]")?.dataset.kgwAsk ?? "";
     if (act === "collapse") core.toggleCollapse();
     else if (act === "more") core.toggleMore();
-    else if (act === "once" || act === "always" || act === "deny") { if (id) void core.answer(id, act); }
+    else if (act === "once" || act === "always" || act === "deny") { if (id && !askPress.clickHeld()) void core.answer(id, act); }
     else if (act === "explain") { if (id) void core.explain(id); }
     else if (act === "full") {
       if (!id) return;
