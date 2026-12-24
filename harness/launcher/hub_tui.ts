@@ -46,6 +46,7 @@
 import chalk from "@oh-my-pi/pi-utils/chalk";
 import { matchesKey, parseSgrMouse, truncateToWidth, type Component } from "@oh-my-pi/pi-tui-classic";
 import { join } from "node:path";
+import { ASK_CHANGED } from "../../desktop/collab/fleet_status.ts";
 import { discoveryDir, listDiscoveries, pruneStaleDiscovery, verifyDiscovery, type EngineDiscovery } from "../../desktop/engine_discovery.ts";
 import { agentPrioritiesPath, agentRailLine, HubAgentsPanel, laneLocations, statusGlyph, type AgentRow, type AgentsPanelRow, type GlyphHue, type LaneAttention } from "./hub_agents_panel.ts";
 import { createHubExecutor } from "./hub_control.ts";
@@ -1124,7 +1125,7 @@ export class HubComponent implements Component {
     else if (data === "t" && this.#focusedDeck() === "network") { void this.#togglePosture(); return; }
     else if (data === "/" && this.#focusedDeck() === "kg") { this.#promptKind = "kg-filter"; this.#prompt = { lane: "", text: this.#kgFilter }; }
     else if (data === "c" && this.#focusedDeck() === "kg") { void this.#cycleKg(); return; }
-    else if ((data === "y" || data === "s" || data === "d") && this.#pendingApprovalLane()) {
+    else if ((data === "y" || data === "s" || data === "d") && this.#pendingApproval()) {
       // ADR-0563: a Herd client never answers an ask (it holds the same token a script does).
       if (this.#hostDeck) { this.#status = `refused: ${HERD_ASK_IN_IDE}`; this.#ui.requestRender(); return; }
       void this.#answerApproval(data);
@@ -1168,23 +1169,24 @@ export class HubComponent implements Component {
     await this.refresh();
   }
 
-  /** The focused agent pane's lane id, when its lane is parked on a tool approval. */
-  #pendingApprovalLane(): string | null {
+  /** The focused agent pane's lane and its open request's id, when the lane is parked on a tool approval. */
+  #pendingApproval(): { laneId: string; askId: string } | null {
     const leaf = this.#focusedLeaf();
     if (leaf.deck !== "agent" || !leaf.lane) return null;
     const lane = arr(this.#data?.fleet.lanes).map(rec).find((l) => str(l.id) === leaf.lane);
-    return lane && rec(lane.pendingApproval).summary ? leaf.lane : null;
+    const ask = rec(lane?.pendingApproval);
+    return ask.summary ? { laneId: leaf.lane, askId: str(ask.id) } : null;
   }
 
   /** Answer the lane's parked ask through the SAME route the GUI's lane card drives: y = allow once,
    *  s = allow for the whole session (this ask kind stops asking), d = deny. The in-omp security gate
    *  still scans every call either way - this answers the HUMAN ask only (P-FLEET.L6 discipline). */
   async #answerApproval(key: string): Promise<void> {
-    const lane = this.#pendingApprovalLane();
-    if (!lane) return;
+    const ask = this.#pendingApproval();
+    if (!ask) return;
     const allow = key !== "d";
-    await this.#post("/api/fleet/answer", { laneId: lane, allow, ...(key === "s" ? { scope: "session" } : allow ? { scope: "once" } : {}) });
-    this.#status = key === "d" ? "denied the tool call" : key === "s" ? "allowed - and for the rest of this session" : "allowed once";
+    const r = rec(await this.#post("/api/fleet/answer", { ...ask, allow, ...(key === "s" ? { scope: "session" } : allow ? { scope: "once" } : {}) }));
+    this.#status = r.changed === true ? ASK_CHANGED : key === "d" ? "denied the tool call" : key === "s" ? "allowed - and for the rest of this session" : "allowed once";
     await this.refresh();
   }
 
@@ -1196,7 +1198,7 @@ export class HubComponent implements Component {
     if (leaf.deck === "agent" && leaf.lane) {
       // A parked ask owns the pane: opening the composer here is how "y + enter" became a prompt
       // named "y" (field report 2026-09-28). Answer first; the composer comes back after.
-      if (this.#pendingApprovalLane()) { this.#status = this.#hostDeck ? `this agent is ${HERD_ASK_IN_IDE}` : "this agent is waiting on the ask above - answer it: y allow once · s allow for session · d deny"; this.#ui.requestRender(); return; }
+      if (this.#pendingApproval()) { this.#status = this.#hostDeck ? `this agent is ${HERD_ASK_IN_IDE}` : "this agent is waiting on the ask above - answer it: y allow once · s allow for session · d deny"; this.#ui.requestRender(); return; }
       this.#promptKind = "agent"; this.#prompt = { lane: leaf.lane, text: "" }; this.#scroll = 0; this.#ui.requestRender(); return;
     }
     // P-TUI.4: the Agents table attaches exactly like Fleet - the ADR-0420 live-agent-pane bind.

@@ -19,13 +19,14 @@
 // ask's standing "always allow" option when it offers one (never the all-commands or all-sites danger option),
 // else hidden. In the ?vizDemo=1 feed every answer resolves locally (VizDemo.answer) and every surface says DEMO.
 
+import { ASK_CHANGED } from "../collab/fleet_status.ts";
 import { el } from "./dom.ts";
 import { esc } from "./format.ts";
 import { icon } from "./icons.ts";
 import { tipValue } from "./tip_text.ts";
 import type { LucidBridge } from "./bridge.ts";
 import type { VizDemo } from "./viz_demo.ts";
-import { askChoice, askOwner, HUB_ID, pendingApprovals, resolveApproval, triage, type AskType, type VizApproval, type VizState, type VizTriage } from "./viz_model.ts";
+import { askChoice, askOwner, HUB_ID, pendingApprovals, resolveApproval, takeAsk, triage, type AskType, type VizApproval, type VizState, type VizTriage } from "./viz_model.ts";
 import { placePanel, type PanelSide } from "./viz_panel_place.ts";
 
 export interface ApprovalsDeps {
@@ -149,8 +150,13 @@ export function mountApprovals(d: ApprovalsDeps): ApprovalsView {
         if (choice !== "deny" && !opt) note = "This ask has no such choice. Answer it in the chat.";
         else { d.respondMain(a.id, opt?.optionId ?? null); resolveApproval(m, a.id); }
       } else {
-        const r = await d.fleetAnswer(a.node, choice !== "deny").catch(() => null);
+        const r = await d.fleetAnswer(a.node, a.askId, choice !== "deny").catch(() => null);
         if (!r) note = "The engine did not answer. Nothing changed; try again.";
+        else if (r.changed) {
+          const node = m.nodes.get(a.node);
+          if (node && r.pendingApproval) takeAsk(m, node, { type: "permission", ...r.pendingApproval }, Date.now());
+          if (pop?.node === a.node) { pop.id = popAsk(m)?.id ?? pop.id; pop.note = ASK_CHANGED; }
+        }
         else if (r.ok || choice === "deny") resolveApproval(m, a.id); // a refused deny: no ask was open any more
         else note = "Not approved. A remote agent's ask needs a verified decision from its controller, or it was already answered.";
         d.refresh();
@@ -181,7 +187,7 @@ export function mountApprovals(d: ApprovalsDeps): ApprovalsView {
       try {
         const r = await d.fleetAuto({ ...(allLanes ? {} : { laneId: a.node }), on: true, acceptRisk: true }).catch(() => null);
         if (!r?.ok) note = `Auto-mode was not turned on: ${r && "reason" in r && typeof r.reason === "string" ? r.reason : "the engine did not answer"}. Nothing changed.`;
-        else if (await d.fleetAnswer(a.node, true).catch(() => null)) resolveApproval(m, a.id);
+        else if (await d.fleetAnswer(a.node, a.askId, true).catch(() => null)) resolveApproval(m, a.id);
         else note = "Auto-mode is on, but the engine did not confirm this ask. It clears once the agent reports.";
         d.refresh();
       } finally {

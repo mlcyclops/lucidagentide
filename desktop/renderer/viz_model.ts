@@ -495,7 +495,7 @@ function addSubagents(s: VizState, parent: VizNode, e: Loose, now: number): void
 // ----------------------------------------------------------------------------------- poll inputs
 
 /** `pendingApproval` (P-VIZ.APPROVE1): the lane's open ask as the poll reports it (LaneView.pendingApproval). */
-export interface VizLaneInput { id: string; name: string; model: string; status: string; usage?: { used: number; size: number; cost: number }; pendingApproval?: { summary: string; kind: string } }
+export interface VizLaneInput { id: string; name: string; model: string; status: string; usage?: { used: number; size: number; cost: number }; pendingApproval?: { id?: string; summary: string; kind: string } }
 
 /** The fleet poll (the current hub's lanes, in fleet order). New lanes join; a lane that left the list
  *  powers down (killed if the user force-removed it or it was mid-work, else ended) and is dropped once
@@ -762,6 +762,8 @@ export interface AskOption { optionId: string; name: string; kind?: string }
 export interface VizApproval {
   /** Main: the engine's permission id. A lane: `<lane>#<n>`, minted once per ask and kept while it is open. */
   id: string;
+  /** A lane: the engine's id of the request, which the answer sends back ("" for Main and the demo). */
+  askId: string;
   /** The node it shows on (askOwner: a subagent's ask rides its parent). */
   node: string;
   /** The node that asked (a subagent id when its ask was folded onto the parent). */
@@ -809,9 +811,9 @@ const str = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
 
 /** A `permission` event from `from` (Main, a lane, or a subagent, folded onto its owner). Main's asks are keyed by
  *  the engine id (a re-attach replays them, so a known id is not a new ask); a lane holds one open ask, so a
- *  different one replaces it (the engine denied the older) and the same one again (a second stream, or the poll saw
- *  it first) changes nothing. */
-function takeAsk(s: VizState, from: VizNode, e: Loose, now: number): void {
+ *  different one (another engine id, even with the same text) replaces it (the engine settled the older) and the same
+ *  one again (a second stream, or the poll saw it first) changes nothing. */
+export function takeAsk(s: VizState, from: VizNode, e: Loose, now: number): void {
   const owner = askOwner(s, from.id);
   if (!owner) return;
   if (owner.kind === "hub") {
@@ -825,7 +827,7 @@ function takeAsk(s: VizState, from: VizNode, e: Loose, now: number): void {
         ? [{ optionId: o.optionId, name: str(o.name) || o.optionId, ...(typeof o.kind === "string" ? { kind: o.kind } : {}) }] : []))
       : [];
     addAsk(s, owner, {
-      id, node: owner.id, from: from.id, tool, summary: str(e.detail) || str(e.url) || tool, type,
+      id, askId: "", node: owner.id, from: from.id, tool, summary: str(e.detail) || str(e.url) || tool, type,
       danger: e.danger === true || flags.exec || flags.egress || type === "exec" || type === "egress",
       options, createdAt: now, expiresAt: now + MAIN_ASK_MS,
     });
@@ -833,15 +835,16 @@ function takeAsk(s: VizState, from: VizNode, e: Loose, now: number): void {
   }
   const summary = str(e.summary) || "a privileged action";
   const kind = str(e.kind) || "action";
+  const askId = str(e.id);
   const open = owner.approvals[0];
-  if (open && open.summary === summary && open.tool === kind) {
+  if (open && open.askId === askId && open.summary === summary && open.tool === kind) {
     if (from.kind === "subagent") open.from = from.id; // the poll saw it first and cannot know which helper asked
     return;
   }
   const type = askTypeOf(kind);
   owner.approvals = [];
   addAsk(s, owner, {
-    id: `${owner.id}#${++s.asks.seq}`, node: owner.id, from: from.id, tool: kind, summary, type,
+    id: `${owner.id}#${++s.asks.seq}`, askId, node: owner.id, from: from.id, tool: kind, summary, type,
     danger: type === "exec" || type === "egress" || /\(always asks: /.test(summary),
     options: null, createdAt: now, expiresAt: now + LANE_ASK_MS,
   });
@@ -857,7 +860,7 @@ function addAsk(s: VizState, owner: VizNode, a: VizApproval): void {
  *  opened after it was asked); a lane it says is past needs-approval has none, except an ask newer than the poll. */
 function pollAsk(s: VizState, n: VizNode, l: VizLaneInput, now: number): void {
   if (l.status === "needs-approval" && l.pendingApproval) {
-    takeAsk(s, n, { type: "permission", summary: l.pendingApproval.summary, kind: l.pendingApproval.kind }, now);
+    takeAsk(s, n, { type: "permission", ...l.pendingApproval }, now);
   } else if (l.status !== "needs-approval" && n.approvals.length) {
     n.approvals = n.approvals.filter((a) => now - a.createdAt < ASK_POLL_GRACE_MS);
   }

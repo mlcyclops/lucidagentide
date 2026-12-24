@@ -461,7 +461,7 @@ describe("P-VIZ.APPROVE1 approvals", () => {
     ev(HUB_ID, { type: "permission", id, tool: "edit", detail: "src/a.ts", options: ACP_OPTS, ...extra }, "chat");
   const laneAsk = (laneId: string, summary = "Edit a.ts", kind = "edit", origin: VizBusEvent["origin"] = "lane"): VizBusEvent =>
     ev(laneId, { type: "permission", summary, kind }, origin);
-  const parked = (id: string, pa?: { summary: string; kind: string }) => ({ ...lane(id, "needs-approval"), ...(pa ? { pendingApproval: pa } : {}) });
+  const parked = (id: string, pa?: { id?: string; summary: string; kind: string }) => ({ ...lane(id, "needs-approval"), ...(pa ? { pendingApproval: pa } : {}) });
 
   test("Main's ask joins once by its engine id with its options, and leaves when its chat card is answered", () => {
     const s = createVizState(T0);
@@ -503,6 +503,18 @@ describe("P-VIZ.APPROVE1 approvals", () => {
     expect(pendingApprovals(s).map((x) => [x.id, x.danger])).toEqual([["L1#2", true]]);
     applyEvent(s, ev("L1", { type: "status", status: "working" }), T0 + 700);
     expect(pendingApprovals(s)).toEqual([]);
+  });
+
+  test("a lane's next ask with the same text is another ask, by the engine's id", () => {
+    const s = createVizState(T0);
+    const poll = (id: string, at: number): void => applyFleet(s, [parked("L1", { id, summary: "git push", kind: "execute" })], at);
+    poll("e1", T0);
+    applyEvent(s, ev("L1", { type: "permission", id: "e1", summary: "git push", kind: "execute" }), T0 + 10);
+    expect(pendingApprovals(s).map((a) => [a.id, a.askId])).toEqual([["L1#1", "e1"]]);
+    applyEvent(s, ev("L1", { type: "permission", id: "e2", summary: "git push", kind: "execute" }), T0 + 20);
+    expect(pendingApprovals(s).map((a) => [a.id, a.askId])).toEqual([["L1#2", "e2"]]);
+    poll("e3", T0 + 30);
+    expect(pendingApprovals(s).map((a) => [a.id, a.askId])).toEqual([["L1#3", "e3"]]);
   });
 
   test("the poll adds an ask it reports, and clears one only once it is older than the poll's grace", () => {

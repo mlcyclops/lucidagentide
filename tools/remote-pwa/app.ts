@@ -677,7 +677,8 @@ function main(): void {
       else items = [...items, { kind: "note", text }];
     };
     if (answer) {
-      guest.fleetAnswer(laneId, answer !== "deny", answer === "once" || answer === "session" ? answer : undefined);
+      const askId = (btn.closest(".lane-approve") as HTMLElement | null)?.dataset.ask ?? "";
+      guest.fleetAnswer(laneId, askId, answer !== "deny", answer === "once" || answer === "session" ? answer : undefined);
       logAction(answer === "deny" ? "Denied the lane's approval ask" : `Allowed the lane's approval ask (${answer})`);
       render(guest.view());
       return;
