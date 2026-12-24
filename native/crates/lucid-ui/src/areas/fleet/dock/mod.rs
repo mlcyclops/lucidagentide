@@ -121,9 +121,12 @@ enum Drag {
 
 /// The dock's own state, kept between frames.
 #[derive(Debug, Default)]
+#[expect(clippy::struct_excessive_bools, reason = "independent facts")]
 pub(super) struct Dock {
     /// Shown as the pill (`dockState.minimized`).
     minimized: bool,
+    /// A text field had the focus last frame: egui takes it away on Escape before anything is drawn.
+    typing: bool,
     /// The tab row is shut (the handle's arrow): shut until `lucid.fleetBoardsOpen` says "1".
     boards_shut: bool,
     /// A board being renamed inline.

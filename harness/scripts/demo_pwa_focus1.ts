@@ -240,7 +240,7 @@ pass("two guests watching two different lanes each receive only their own lane's
 
 // ── [6] an approval ask is not conversation ─────────────────────────────────
 const asks: LaneEvent[] = [
-  { type: "permission", summary: "write src/lexer.ts", kind: "write" },
+  { type: "permission", id: "ask-1", summary: "write src/lexer.ts", kind: "write" },
   { type: "auto-approved", summary: "read src/lexer.ts", mode: "session" },
   { type: "status", status: "needs-approval" },
 ];

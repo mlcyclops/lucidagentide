@@ -53,7 +53,7 @@ export interface CollabManagerDeps {
    *  note ("master" or a laneId). All edit-gated host-side; laneId/target validated by the backend wiring. */
   onGuestFleetPrompt?: (laneId: string, text: string, guest: CollabParticipant) => void;
   onGuestFleetStop?: (laneId: string, guest: CollabParticipant) => void;
-  onGuestFleetAnswer?: (laneId: string, allow: boolean, scope: "once" | "session" | undefined, guest: CollabParticipant) => void;
+  onGuestFleetAnswer?: (laneId: string, askId: string, allow: boolean, scope: "once" | "session" | undefined, guest: CollabParticipant) => string | undefined;
   onGuestInterject?: (target: string, text: string, guest: CollabParticipant) => void;
   /** P-REMOTE.14: the host's CUI + lockdown stance, re-read per welcome/state push and per incoming prompt.
    *  Guests use it to decide whether device speech-to-text is allowed; absent = strictest (fail-closed). */

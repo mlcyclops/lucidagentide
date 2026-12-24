@@ -107,11 +107,11 @@ console.log("3) a permission ask lands needs-approval; deny is honored");
   if (!r.ok) fail(r.reason ?? "spawn failed");
   const events: LaneEvent[] = [];
   const turn = fleet.prompt(r.lane!.id, "try something risky", (e) => events.push(e));
-  let pending = false;
-  for (let i = 0; i < 50 && !pending; i++) { await sleep(100); pending = !!(await fleet.status()).lanes[0]!.pendingApproval; }
+  let pending: { id: string } | undefined;
+  for (let i = 0; i < 50 && !pending; i++) { await sleep(100); pending = (await fleet.status()).lanes[0]!.pendingApproval; }
   if (!pending) fail("the ask never surfaced");
   if ((await fleet.status()).lanes[0]!.status !== "needs-approval") fail("status must be needs-approval");
-  fleet.answer(r.lane!.id, false);
+  fleet.answer(r.lane!.id, pending!.id, false);
   await turn;
   const text = events.filter((e) => e.type === "token").map((e) => (e as { text: string }).text).join("");
   if (!text.includes("cancelled")) fail("the deny must reach the remote as cancelled");

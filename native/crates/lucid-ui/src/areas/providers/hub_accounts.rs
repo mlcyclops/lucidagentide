@@ -196,7 +196,7 @@ pub enum AcctAction {
     Add {
         /// Its name.
         name: String,
-        /// The key; the fields are already cleared.
+        /// The key; it stays in its field until [`AcctEdit::add_taken`].
         key: String,
     },
     /// Add was clicked with a field empty.
@@ -214,6 +214,8 @@ pub struct AcctEdit {
     add_key: String,
     renaming: Option<(String, String)>,
     removing: Option<String>,
+    /// The typed account is being added; the fields are off until the answer.
+    adding: bool,
 }
 
 impl std::fmt::Debug for AcctEdit {
@@ -223,6 +225,7 @@ impl std::fmt::Debug for AcctEdit {
             .field("add_key", &super::hub_ui::Redacted(self.add_key.len()))
             .field("renaming", &self.renaming)
             .field("removing", &self.removing)
+            .field("adding", &self.adding)
             .finish()
     }
 }
@@ -242,6 +245,18 @@ impl AcctEdit {
     pub fn close_open(&mut self) {
         self.renaming = None;
         self.removing = None;
+    }
+
+    /// The engine refused the typed account: it stays in its fields.
+    pub fn add_refused(&mut self) {
+        self.adding = false;
+    }
+
+    /// The engine took the typed account: it leaves its fields.
+    pub fn add_taken(&mut self) {
+        self.add_name.clear();
+        self.add_key.clear();
+        self.adding = false;
     }
 }
 
@@ -348,14 +363,12 @@ pub fn accounts_block(
             row(ui, |ui| {
                 let small = |icon, tip| Button::new(tip).icon(icon).icon_size(12.0).glyph(ICO_PAD);
                 let trash = small("trash", "Remove this account").kind(ButtonKind::Danger);
-                if a.removable && ui.add(trash).clicked() {
-                    edit.renaming = None;
-                    edit.removing = Some(a.id.clone());
-                }
-                if ui.add(small("pen", "Rename this account")).clicked() {
-                    edit.removing = None;
-                    edit.renaming = Some((a.id.clone(), a.name.clone()));
-                }
+                let trash = a.removable.then_some(trash);
+                let pen = small("pen", "Rename this account");
+                let gap = trash.as_ref().map_or(0.0, |t| t.measure(ui) + COL_GAP);
+                // Their room first, the buttons after the switch, so Tab walks the row as it reads.
+                let size = vec2(pen.measure(ui) + gap, 20.0);
+                let (at, _) = ui.allocate_exact_size(size, egui::Sense::hover());
                 if a.parked {
                     badge(ui, "parked", Tone::Neutral);
                 }
@@ -376,6 +389,20 @@ pub fn accounts_block(
                     }
                     ui.add(egui::Label::new(job).truncate());
                 });
+                let order = Layout::left_to_right(Align::Center);
+                ui.scope_builder(egui::UiBuilder::new().max_rect(at).layout(order), |ui| {
+                    ui.spacing_mut().item_spacing.x = COL_GAP;
+                    if ui.add(pen).clicked() {
+                        edit.removing = None;
+                        edit.renaming = Some((a.id.clone(), a.name.clone()));
+                    }
+                    if let Some(trash) = trash
+                        && ui.add(trash).clicked()
+                    {
+                        edit.renaming = None;
+                        edit.removing = Some(a.id.clone());
+                    }
+                });
             });
         });
     }
@@ -385,16 +412,22 @@ pub fn accounts_block(
     ui.spacing_mut().item_spacing.y = gap;
     if !p.env.is_empty() {
         let hint = format!("Paste {}\u{2026}", p.env);
+        let adding = edit.adding;
         let (name, key) = (&mut edit.add_name, &mut edit.add_key);
         let (_, add) = bare_row(
             ui,
             name_w,
             |ui| {
+                if adding {
+                    ui.disable();
+                }
                 let field = TextInput::new(name, "Account name").hint("Name, e.g. Work");
                 ui.add(field.width(name_w))
             },
             |ui| {
-                let field = TextInput::new(key, &p.env).hint(&hint).secret();
+                // Not the variable's name: the provider's own key field below carries that.
+                let field = TextInput::new(key, "Key for the new account").hint(&hint);
+                let field = field.secret();
                 ui.add(field.width(key_w));
                 icon_btn(ui, "plus", "Add account", ButtonKind::Ok).clicked()
             },
@@ -405,9 +438,7 @@ pub fn accounts_block(
             act = Some(if name.is_empty() || key.is_empty() {
                 AcctAction::AddMissing
             } else {
-                // The key lives only in the field until it is posted.
-                edit.add_name.clear();
-                edit.add_key.clear();
+                edit.adding = true;
                 AcctAction::Add { name, key }
             });
         }

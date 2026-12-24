@@ -172,6 +172,7 @@ describe.skipIf(!BIN)("P-HOLDER.1: lanes under lucid-holder", () => {
     let parked = false;
     for (let i = 0; i < 400 && !parked; i++) { parked = (await statusOf(b, id)) === "needs-approval"; if (!parked) await Bun.sleep(25); }
     expect(parked).toBe(true);
+    const leftOpen = (await b.status()).lanes.find((l) => l.id === id)!.pendingApproval?.id;
     b.stopAll(); // the open ask goes with engine B unanswered: no deny reaches the agent
 
     // Engine C runs with fleet auto ON, but the lane had auto off when B went: the replayed ask must still reach a
@@ -182,7 +183,10 @@ describe.skipIf(!BIN)("P-HOLDER.1: lanes under lucid-holder", () => {
     let asked = false;
     for (let i = 0; i < 400 && !asked; i++) { asked = (await statusOf(c, id)) === "needs-approval"; if (!asked) await Bun.sleep(25); }
     expect(asked).toBe(true); // asked again, of the engine that is here now
-    expect(c.answer(id, true).ok).toBe(true);
+    const open = (await c.status()).lanes.find((l) => l.id === id)!.pendingApproval!;
+    expect(c.answer(id, leftOpen!, true).ok).toBe(false); // engine B's id for the same request
+    await Bun.sleep(600); // an allow counts 500 ms after the request opened and after a `changed` refusal
+    expect(c.answer(id, open.id, true).ok).toBe(true);
     await until(() => c.laneRunning(id) === false, "the turn to settle after the answer");
     expect(lastReply(c, id)).toContain(`"optionId":"allow"`);
   }, TIMEOUT);

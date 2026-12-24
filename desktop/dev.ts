@@ -138,7 +138,7 @@ import { FleetLaneManager, parseStageId, TRANSCRIPT_MAX_TURNS, type LaneTurnReco
 import { HolderPool } from "./lane_holder.ts"; // P-HOLDER.1 (ADR-0534): lanes outlive the engine
 import { stopForUpdate, updateCheck } from "./update_lanes.ts"; // P-HOLDER.2 (ADR-0574): the lanes an update meets
 import { answerChannel, CHANNEL_ROUTES, channelAdmits } from "./lane_channel.ts"; // LH-03 (ADR-0544): a held lane's channel
-import { displayStatus } from "./collab/fleet_status.ts"; // P-STUCK-SHOW.3 (ADR-0521): phone guests see likely-stuck spokes too
+import { ASK_CHANGED, displayStatus } from "./collab/fleet_status.ts"; // P-STUCK-SHOW.3 (ADR-0521): phone guests see likely-stuck spokes too
 import { sessionLive, withLiveState, type SessionLiveSpoke } from "./session_owner.ts"; // P-SWITCH.2 (ADR-0404): one session, one owner
 import { addInterject, addPeerNote, awaitPeerReply, carryPendingNotes, drainInterjects, drainPeerNotes, pendingInterjectCount } from "./interject_store.ts"; // P-INTERJECT.1 + P-PWA-FLEET.1: mid-turn operator notes; P-OWN.1: peer notes
 import { CheckoutRegistry, gitDirtyPaths, type CheckoutSession } from "./checkout_registry.ts"; // P-OWN.1: who is writing in which checkout
@@ -154,7 +154,7 @@ import { JobScheduler, type LedgerHit } from "./job_scheduler.ts"; // P-SCHED.1 
 import { createJob as createScheduledJob, jobTargetRepo, loadJobs, normalizeJobSpec, saveJobs, updateJob, nextFireAt } from "./scheduled_jobs.ts"; // P-SCHED.1 (aliased: creator_jobs.ts exports a createJob too, and the second import silently replaced the first at runtime)
 import { armJob, armSnapshot, CLI_CLIENT_HEADER, injectTokenMeta, isUiHeartbeat, publishTokenDiscovery, setArmKey, shutdownRefusal, snapshotState, uiAttachedAt, wakeJob } from "./job_wake.ts"; // P-WAKE.1 (ADR-0483): external wake
 import { applyWakeTask, type Platform as OsPlatform, type WakeTaskAction } from "./os_schedule.ts"; // P-WAKE.1: one OS task per armed job
-import { ephemeralInstallReason, externalWakeState, launcherKey, reconcileJobOsTasks, REARM_TO_KEEP, syncJobOsTask as syncOsTask, type ExternalWakeState, type OsTaskDeps } from "./job_os_task.ts"; // P-WAKE.1: arm, disarm and delete wiring
+import { ephemeralInstallReason, externalWakeState, jobOsTasks, launcherKey, REARM_TO_KEEP, type ExternalWakeState, type OsTaskDeps } from "./job_os_task.ts"; // P-WAKE.1: arm, disarm and delete wiring
 import { loadJobArmKey, type JobArmKey } from "./job_arm_key.ts"; // P-WAKE.1: the vault-held key the arm snapshot is signed with
 import { keyringAnswered, readKeyringInBackground } from "./engine_vault.ts";
 import { keyVaultDir } from "./settings_store.ts";
@@ -191,6 +191,7 @@ import { designDocPath, DESIGN_DOC_NAME } from "./design_doc.ts"; // P-FIGMA.2 /
 import { claimPairing, markTodo, meetingDetail, meetingsView, MEETING_HUB_CRED_REF, setMeetingHubToken } from "./meetings_hub.ts"; // P-MEET.1: Meeting Hub client; loading it takes LUCID_MEETING_HUB_TOKEN out of process.env before any child spawns
 import { handleVaultRoutes, setMainVaultToken } from "./vault_routes.ts"; // P-VAULT-V2.1 (ADR-0474): /api/vault/*; loading it takes LUCID_VAULT_MAIN_TOKEN out of process.env
 import { MEETING_HUB_ENV } from "./cred_env.ts";
+import { findLeftOut, type LeftOut, LeftOutMemory, leftOutNote } from "../harness/launcher/left_out.ts"; // P-GATE.2 (ADR-0853)
 import { CHALLENGE_HEADER, engineProof, HandoffError, takeHandoff } from "./engine_handoff.ts"; // ADR-0861
 import { WhisperOnDemand } from "./lean_start.ts"; // docs/parity/lean-start.md
 import { applyVaultEnv, vaultRedactEnv } from "./vault_env.ts"; // P-VAULT-V2.1 (ADR-0474): engine-side credential env; security review: a lane's redaction names
@@ -1024,7 +1025,7 @@ const collabManager = new CollabManager({
       .catch(() => { /* non-fatal: the lane records its own error state */ });
   },
   onGuestFleetStop: (laneId) => { fleet.stop(laneId); },
-  onGuestFleetAnswer: (laneId, allow, scope) => { fleet.answer(laneId, allow, scope); },
+  onGuestFleetAnswer: (laneId, askId, allow, scope) => (fleet.answer(laneId, askId, allow, scope).changed ? ASK_CHANGED : undefined),
   // Target is "master" or a laneId; the store trims/caps the note (8 per target, 4000 chars). Delivery
   // to the omp child lands OUTSIDE untrusted-content delimiters, marked operator-origin (AGENTS.md #5).
   onGuestInterject: (target, text) => { addInterject(String(target).slice(0, 64), String(text)); },
@@ -1076,7 +1077,7 @@ setInterval(() => {
       const lanes = (await fleet.status()).lanes.map((l) => ({
         id: l.id, name: l.name, status: l.status as string, cwd: basename(l.cwd), turns: l.turns,
         lastActivityAt: l.lastActivityAt,
-        ...(l.pendingApproval ? { pendingApproval: { summary: l.pendingApproval.summary, kind: l.pendingApproval.kind } } : {}),
+        ...(l.pendingApproval ? { pendingApproval: l.pendingApproval } : {}),
         ...(displayStatus(l) === "likely-stuck" ? { stuck: true as const } : {}), // P-STUCK-SHOW.3 (ADR-0521)
       }));
       const body = JSON.stringify(lanes);
@@ -1944,6 +1945,7 @@ const QUERY_TOKEN_ROUTES: ReadonlySet<string> = new Set([
   "/api/checkout/write",     // P-WAIT.1: the checkout gate hook claims a write's file (waits only on the same file)
   "/api/tool/meta",          // P-EVAL.4 (ADR-0318): the tool_meta extension reports real tool names
   "/api/agent/beat",         // P-HEALTH.3: the stream_beat extension says a tool call is still being written
+  "/api/agent/open-work",    // docs/parity/lean-start.md: the open_work extension says what omp still has open
   "/api/usage/limits/report", // P-USAGE.1 (ADR-0790): the usage_capture extension forwards rate-limit headers
   "/api/judgment/trace",     // P-JEV.2 (ADR-0377): the judgment extension reports each typed judgment
   "/api/kg/recall", "/api/kg/retain", // P-KG.3: the memory_recall / memory_retain tools
@@ -1999,6 +2001,7 @@ backend.carriedNotes = () => carryPendingNotes("master"); // ADR-0414: same carr
 // closed window leaves their agents running. LUCID_LANE_HOLDERS=0 turns it off (lanes are this engine's children).
 const laneHolders = process.env.LUCID_LANE_HOLDERS === "0" ? null : HolderPool.forEngine();
 console.log(laneHolders ? `[fleet] lane holders on (${laneHolders.binary})` : "[fleet] lane holders off: lanes end with this engine");
+const leftOutMemory = new LeftOutMemory();
 const fleet: FleetLaneManager = new FleetLaneManager({
   holders: laneHolders,
   maxLanes: () => managedFleetMaxLanes(), // P-WAKE.1 (ADR-0483 item 6)
@@ -2070,6 +2073,10 @@ function lucidHostCommand(): string[] | null {
  *  gated launcher on LUCID's bun. Never process.execPath alone: in a packaged engine that is lucid-engine, and a
  *  task running it would start a full engine. Neither found, or an install the task would outlive (AppImage, portable,
  *  MSI, Store, a disk image: job_os_task.ts ephemeralInstallReason): the arm is refused (LUCID must stay open). */
+/** LUCID_JOB_TASK_OWNER, set by the packaged Rust app: it runs beside an installed LUCID on the same job store and is
+ *  removed by deleting its folder, and it has no `lucid` launcher. It registers no OS task, at its start it changes
+ *  none it did not register, and it leaves the browser relay host to the installed LUCID. */
+const JOB_TASK_OWNER = process.env.LUCID_JOB_TASK_OWNER?.trim() || undefined;
 function wakeLauncher(): { exe: string; exeArgs: string[] } {
   const installDir = join(REPO_DIR, "..", "..");
   const packaged = existsSync(join(REPO_DIR, "..", "app.asar"));
@@ -2077,7 +2084,7 @@ function wakeLauncher(): { exe: string; exeArgs: string[] } {
   if (packaged && process.platform === "win32") {
     try { hasUninstaller = readdirSync(installDir).some((n) => /^Uninstall .+\.exe$/i.test(n)); } catch { /* unreadable: treated as none */ }
   }
-  const ephemeral = ephemeralInstallReason({ platform: process.platform, repoDir: REPO_DIR, env: process.env, tmpDir: tmpdir(), packaged, hasUninstaller });
+  const ephemeral = ephemeralInstallReason({ platform: process.platform, repoDir: REPO_DIR, env: process.env, tmpDir: tmpdir(), packaged, hasUninstaller, leavesTasks: !!JOB_TASK_OWNER });
   if (ephemeral) throw new Error(ephemeral);
   const bin = join(REPO_DIR, "bin", process.platform === "win32" ? "lucid.exe" : "lucid");
   if (existsSync(bin)) return { exe: bin, exeArgs: [] };
@@ -2105,7 +2112,7 @@ function externalWakeView(): { userOn: boolean; on: boolean; offReason?: string;
 }
 /** Register an OS task for every armed job, or take them away, after the switch has changed. */
 function applyJobsExternalWake(on: boolean): void {
-  const r = reconcileJobOsTasks(loadJobs(), { sync: syncJobOsTask, wake: externalWake(), register: on });
+  const r = osTasks.reconcile(loadJobs(), { register: on });
   if (r.changed.length) saveJobs(r.jobs);
   emitSecurityEvent({ category: "exec", type: "scheduled_job", decision: "allow", severity: on ? "medium" : "info", tool: "scheduled_job", reason: `run armed jobs while LUCID is closed turned ${on ? "on" : "off"} (${r.changed.length} OS tasks changed)` });
 }
@@ -2113,11 +2120,13 @@ const osTaskDeps: OsTaskDeps = {
   platform: process.platform as OsPlatform,
   policy: externalWake,
   launcher: wakeLauncher,
+  owner: JOB_TASK_OWNER,
   apply: (plan, action) => applyWakeTask(plan, action),
   onFailure: (job, action, reason) => emitSecurityEvent({ category: "exec", type: "scheduled_job", decision: "block", severity: "medium", tool: "scheduled_job", reason: `os task ${action} failed for [${job.id}]: ${reason}`.slice(0, 200) }),
 };
 /** Register, disable or remove a job's OS task (job_os_task.ts). Never throws; the result is stored on the job. */
-const syncJobOsTask = (job: ScheduledJob, action: WakeTaskAction) => syncOsTask(job, action, osTaskDeps);
+const osTasks = jobOsTasks(osTaskDeps);
+const syncJobOsTask = osTasks.sync;
 /** The job as the renderer sees it: never the wake nonce (it opens the wake route; `lucid job wake` reads it from the store). */
 function publicJob<J extends ScheduledJob>(j: J): J { return { ...j, wakeNonce: undefined }; }
 /** P-WAKE.1: when a desktop window last made an authenticated API call (isUiHeartbeat), so a `lucid job wake` that
@@ -2410,6 +2419,7 @@ if (HANDOFF?.ompIdleMs) backend.startLean({
   idleMs: HANDOFF.ompIdleMs,
   neededElsewhere: () => pendingGuestPrompt ? "a guest's prompt waits" : collabManager.status().allowEdit ? "a guest may drive" : null,
   sessionFile: sessionPathById,
+  openWorkUrl: () => `http://127.0.0.1:${ENGINE_PORT}/api/agent/open-work?t=${AGENT_TOKEN}`,
 });
 // P-PWA-FOCUS.1: the lane-to-guest tap. ONE persistent observer, registered here at module scope right
 // after the lane manager exists (this file is evaluated once per engine process, and this statement sits
@@ -4731,6 +4741,16 @@ return Bun.serve({
         const noted = backend.noteStreaming(session) || fleet.noteStreaming(session);
         return json({ ok: true, data: { noted } });
       }
+      // docs/parity/lean-start.md: open_work_extension posts { spawn, session, open } from the chat's omp. The idle stop
+      // waits for an empty `open` from the omp that runs now; anything else keeps omp. It never counts as use.
+      if (p === "/api/agent/open-work" && req.method === "POST") {
+        // omp's word is a few short strings: a body without a stated length, or a longer one, is not read.
+        if (!(Number(req.headers.get("content-length")) <= 8_192)) return json({ ok: true, data: { noted: false } });
+        const b = await readBody<{ spawn?: unknown; session?: unknown; open?: unknown }>(req);
+        const noted = typeof b.spawn === "string" && typeof b.session === "string" && Array.isArray(b.open)
+          && backend.noteOpenWork({ spawn: b.spawn, session: b.session, open: b.open.filter((x): x is string => typeof x === "string").map((x) => x.slice(0, 200)) });
+        return json({ ok: true, data: { noted } });
+      }
       // ── P-BROWSER.1 (wave 2): the agent-controlled VISIBLE browser window ──────────────────────────
       // The Electron MAIN owns the real BrowserWindow (compositor-level capturePage defeats DOM-locking
       // pages; the user watches every step and closing the window is a hard kill switch). Main cannot be
@@ -6587,6 +6607,16 @@ return Bun.serve({
         return json({ ok: true, data: { changed } });
       }
       if (p === "/api/skills") return json({ ok: true, data: await listSkills() });
+      // P-GATE.2 (ADR-0853): program code for omp that LUCID does not use: Main's folder for the Skills view, and a note
+      // for each folder with an agent whose set of files the user was not told about. POST: the user saw the note.
+      if (p === "/api/left-out") {
+        const folders = [...new Set([currentWorkspace(), ...(await fleet.status()).lanes.map((l) => l.cwd)])];
+        const found = await Promise.all(folders.map((f) => findLeftOut(f)));
+        if (req.method === "POST") { for (const items of found) if (items.length) await leftOutMemory.told(items); return json({ ok: true, data: {} }); }
+        const fresh = new Map<string, LeftOut>();
+        for (const items of found) if (await leftOutMemory.isNew(items)) for (const x of items) fresh.set(x.path, x);
+        return json({ ok: true, data: { items: found[0], note: fresh.size ? leftOutNote([...fresh.values()]) : null } });
+      }
       // P-SKILL.1 (ADR-0045): gated drop-import. Each dropped .md is scanned fail-closed; clean ones
       // are written under .omp/skills/<slug>/SKILL.md, flagged ones are held for Security-panel review.
       if (p === "/api/skills/import" && req.method === "POST") {
@@ -7450,6 +7480,8 @@ return Bun.serve({
         if (managedJobsPolicy().lock && !(Object.keys(patch).length === 1 && patch.armed === false)) return json({ ok: false, error: JOBS_LOCKED });
         const current = loadJobs().find((j) => j.id === id);
         if (!current) return json({ ok: false, error: "no such job" });
+        const elsewhere = osTasks.refusal(current); // an edit or a disarm would take another install's task away
+        if (elsewhere) return json({ ok: false, error: elsewhere });
         const merged = normalizeJobSpec({ name: current.name, prompt: current.prompt, target: current.target, cron: current.cron, armed: current.armed, autoApprove: current.autoApprove, maxMinutes: current.maxMinutes, missed: current.missed, once: current.once === true, ...patch });
         if (!merged.ok) return json({ ok: false, error: merged.reason });
         // Arming a suspended job is the user saying "I fixed it": the suspension clears and the cursor
@@ -7481,6 +7513,8 @@ return Bun.serve({
         const id = String(b.id ?? "");
         if (managedJobsPolicy().lock) return json({ ok: false, error: JOBS_LOCKED });
         const before = loadJobs();
+        const elsewhere = before.filter((j) => j.id === id).map(osTasks.refusal).find((r) => r !== null);
+        if (elsewhere) return json({ ok: false, error: elsewhere });
         const after = before.filter((j) => j.id !== id);
         if (after.length === before.length) return json({ ok: false, error: "no such job" });
         saveJobs(after);
@@ -7947,12 +7981,13 @@ return Bun.serve({
         const b = await readBody<{ laneId?: unknown }>(req);
         return json({ ok: true, data: await fleet.respawn(String(b.laneId ?? "")) });
       }
+      // `askId` is the `pendingApproval.id` the caller showed: only that request is answered.
       // P-FLEET.L6: answer carries an optional approval SCOPE - "session" remembers the pending ask's
       // kind for the lane's lifetime (only on an allow; the manager ignores scope on a deny, fail-closed).
       if (p === "/api/fleet/answer" && req.method === "POST") {
-        const b = await readBody<{ laneId?: unknown; allow?: unknown; scope?: unknown }>(req);
+        const b = await readBody<{ laneId?: unknown; askId?: unknown; allow?: unknown; scope?: unknown }>(req);
         if (b.scope !== undefined && b.scope !== "once" && b.scope !== "session") return json({ ok: false, error: `invalid scope "${String(b.scope)}"` });
-        return json({ ok: true, data: fleet.answer(String(b.laneId ?? ""), b.allow === true, b.scope as "once" | "session" | undefined) });
+        return json({ ok: true, data: fleet.answer(String(b.laneId ?? ""), typeof b.askId === "string" ? b.askId : "", b.allow === true, b.scope as "once" | "session" | undefined) });
       }
       // P-FLEET.L6: full auto-mode. laneId targets ONE lane; omitted applies to ALL lanes and persists
       // fleetAutoApprove as the default for new lanes. Turning auto ON anywhere is refused until the user
@@ -8756,7 +8791,7 @@ async function startJobs(): Promise<void> {
     const jobs = loadJobs(); // only now: a job may have been changed or deleted meanwhile
     let launcher: string | null;
     try { launcher = launcherKey(wakeLauncher()); } catch { launcher = null; }
-    const r = reconcileJobOsTasks(jobs, { sync: syncJobOsTask, wake: externalWake(), launcher });
+    const r = osTasks.reconcile(jobs, { launcher });
     if (r.changed.length) {
       saveJobs(r.jobs);
       for (const id of r.changed) {
@@ -8773,7 +8808,7 @@ void startJobs().catch((e) => { console.error(`[jobs] the scheduler did not star
 // extension into Chrome. Under `user` it only repairs a host the user installed whose launcher omp rewrote (ADR-0724).
 // A failure is logged, never fatal.
 function relayHostDeps(): RelayHostDeps {
-  return realRelayHostDeps({ home: homedir(), ompBin, hostCommand: lucidHostCommand });
+  return realRelayHostDeps({ home: homedir(), ompBin, hostCommand: lucidHostCommand, beside: !!JOB_TASK_OWNER });
 }
 void autoRegisterRelayHost(relayHostDeps(), managedBrowserRelay())
   .then((r) => { if (r.ran) console.log(`[browser-relay] ${r.result?.ok ? "registered" : "not registered"}: ${r.reason}`); })

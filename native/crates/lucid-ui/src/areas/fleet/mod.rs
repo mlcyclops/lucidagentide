@@ -15,6 +15,7 @@ mod agents;
 pub(crate) use agents::{Purpose, purpose_of};
 mod allowed;
 pub mod builder;
+mod card_models;
 mod dock;
 mod headroom;
 mod lane;
@@ -35,6 +36,7 @@ use std::time::Duration;
 
 use egui::Ui;
 
+use super::providers::ModelsRefreshed;
 use super::{Area, AreaCtx, AreaId, EngineCall, ShellEvent};
 use model::boards::{BoardsView, EVERYTHING, find_board};
 use wire::FleetStatus;
@@ -84,6 +86,8 @@ struct Fleet {
     spawn: spawn::SpawnForm,
     /// The settings that decide which models the form and the cards offer.
     policy: policy::PolicyReads,
+    /// The models a card can change to.
+    card_models: card_models::CardModels,
     /// The card and header actions.
     acts: actions::Actions,
     /// Wall clock in epoch ms for the quiet chip and Check in; `None` reads the system clock.
@@ -195,6 +199,9 @@ impl Area for FleetArea {
         if matches!(event, ShellEvent::FirstRoleChosen) {
             self.agents.adopt_first_run_default();
         }
+        if event.get::<ModelsRefreshed>().is_some() {
+            self.fleet.card_models.reread();
+        }
         if event.get::<ShowDock>().is_some() {
             dock::show(&mut self.fleet);
         }
@@ -242,8 +249,9 @@ impl Area for FleetArea {
             self.fleet.last = None;
             self.fleet.offline = false;
             self.fleet.status_at = None;
-            // Lockdown may have changed there.
+            // Lockdown and the providers may have changed there.
             self.fleet.policy.reset();
+            self.fleet.card_models.reread();
         }
         self.fleet.drawn_at = Some(now);
         self.poll(now, ctx);
@@ -252,11 +260,12 @@ impl Area for FleetArea {
             self.fleet.policy.reset();
         }
         self.fleet.policy.pump(now, ctx);
+        self.fleet.card_models.pump(now, ctx, &self.fleet.policy);
         if self.fleet.spawn.pump(now, ctx, &self.fleet.policy) {
             self.fleet.status_at = None;
         }
         if let Some(st) = &self.fleet.last {
-            self.fleet.lanes.poll(ctx, &st.lanes, now);
+            self.fleet.lanes.poll(ctx, st, now);
             if self.fleet.lanes.take_wake() {
                 self.fleet.status_at = None;
             }

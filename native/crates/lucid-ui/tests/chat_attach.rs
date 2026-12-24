@@ -8,6 +8,8 @@
 mod chat_fake;
 mod lockdown_off;
 
+mod double_press;
+
 use std::collections::HashSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -1156,4 +1158,30 @@ fn a_pasted_image_goes_with_the_prompt() {
     let sent = &chat[0]["images"][0];
     assert_eq!(sent["mimeType"], "image/png");
     assert!(sent["data"].as_str().expect("data").starts_with("iVBOR"));
+}
+
+/// Image thumbnails and file chips close up when one is taken off.
+#[test]
+fn a_second_press_takes_no_second_attachment() {
+    let eng = Eng::new(POLICY_ON);
+    let mut h = direct(&eng);
+    let d = tmp("twice");
+    drop_paths(
+        &mut h,
+        &[
+            file(&d, "a.gif", b"GIF89a"),
+            file(&d, "b.gif", b"GIF89a"),
+            file(&d, "c.gif", b"GIF89a"),
+        ],
+    );
+    double_press::one_each(&mut h, "Remove image", |h| {
+        3 - h.query_all_by_label("Remove image").count()
+    });
+    let mut h = direct(&eng);
+    for dir in ["a", "b", "c"] {
+        drop_paths(&mut h, &[file(&d, &format!("{dir}/n.txt"), dir.as_bytes())]);
+    }
+    double_press::one_each(&mut h, "Remove n.txt", |h| {
+        3 - h.query_all_by_label("Remove n.txt").count()
+    });
 }

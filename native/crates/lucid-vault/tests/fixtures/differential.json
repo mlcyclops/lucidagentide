@@ -78151,6 +78151,21 @@
    "name": "40",
    "input": "7",
    "expected": true
+  },
+  {
+   "name": "41",
+   "input": "turn:credential@0a1b2c3d",
+   "expected": true
+  },
+  {
+   "name": "42",
+   "input": "turn:credential@",
+   "expected": true
+  },
+  {
+   "name": "43",
+   "input": "turn:credential:x",
+   "expected": true
   }
  ],
  "infer_meta": [
@@ -78522,6 +78537,33 @@
     "label": "7",
     "envName": null
    }
+  },
+  {
+   "name": "41",
+   "input": "turn:credential@0a1b2c3d",
+   "expected": {
+    "kind": "password",
+    "label": "TURN credential",
+    "envName": null
+   }
+  },
+  {
+   "name": "42",
+   "input": "turn:credential@",
+   "expected": {
+    "kind": "password",
+    "label": "TURN credential",
+    "envName": null
+   }
+  },
+  {
+   "name": "43",
+   "input": "turn:credential:x",
+   "expected": {
+    "kind": "other",
+    "label": "turn:credential:x",
+    "envName": null
+   }
   }
  ],
  "compare_refs": [
@@ -78554,7 +78596,10 @@
     "a@b+c-d.e",
     "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
     "constructor",
-    "7"
+    "7",
+    "turn:credential@0a1b2c3d",
+    "turn:credential@",
+    "turn:credential:x"
    ],
    "expected": [
     "7",
@@ -78575,6 +78620,9 @@
     "mcp:docs",
     "oauth:a:b",
     "turn:credential",
+    "turn:credential:x",
+    "turn:credential@",
+    "turn:credential@0a1b2c3d",
     "turn:credentials",
     "ws:0123456789abcde:API_KEY",
     "ws:0123456789abcdef:",

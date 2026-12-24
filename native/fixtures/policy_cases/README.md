@@ -14,6 +14,7 @@ file is here and point the test at it.
 | `quoted_line_breaks.json` | 24028bb3fa9ac756c7721e32b38cf9b67844a9b4 | bec32d68e7335d134f952dd3d6e962f7dc6c4b0e | `command_cases.rs` |
 | `always_prompt_forms.json` | 24028bb3fa9ac756c7721e32b38cf9b67844a9b4 | d7bdb26c1f80c37bdc53c094c7ce1623e2df182a | `command_cases.rs` |
 | `ordinary_commands.json` | 24028bb3fa9ac756c7721e32b38cf9b67844a9b4 | 81fee6d779a7a4cc8f30f85fb47898419f17ead3 | `command_cases.rs` |
+| `program_lists.json` | written here | | `command_cases.rs` |
 | `git_folder_changes.json` | written here | | `command_rules.rs` |
 | `machine_file_owner.json` | written here | | `policy_file.rs`, and `src/managed_config/machine_file.rs` |
 | `repeated_keys.json` | written here | | `policy_file_cases.rs` |
@@ -55,6 +56,15 @@ the case is about, where null means the setting is absent. `path` is the source 
 
 The fields of `policy_file.json`. A key written twice in one object, at any level and compared after its escapes are
 decoded, makes the source unusable.
+
+## program_lists.json
+
+- `denylist`: one entry of the organization's list or of the user's own file, a command line, and whether the entry
+  denies it. An entry names its program without a path, in lower case and without a Windows suffix; every suffix at the
+  end goes, so `build.exe.cmd` names `build`, as the command `build.exe` does.
+- `commands`: the fields of `commands.json`. On Windows a name of one or two letters between two `%` counts as a
+  variable of cmd when the line holds a quote: cmd replaces it when it is set, and what it puts there can end the quote.
+  Without a quote such a name is the text of a format (`+%Y%m%d`).
 
 ## git_folder_changes.json
 
