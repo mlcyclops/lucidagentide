@@ -241,7 +241,10 @@ pub fn rebase(p: &str, from: &str, to: &str, rules: PathRules) -> String {
 
 /// `p` with links resolved as far as it exists, the rest appended. An error is "cannot tell": a
 /// link to nothing included.
-pub(crate) fn real_path(p: &str) -> io::Result<String> {
+///
+/// # Errors
+/// It cannot be told, or the path is not Unicode text.
+pub fn real_path(p: &str) -> io::Result<String> {
     let path = Path::new(p);
     for known in path.ancestors() {
         match fs::canonicalize(known) {
@@ -2096,8 +2099,7 @@ impl From<File> for FolderLock {
 }
 
 impl Drop for FolderLock {
-    /// Closing the file is not enough on unix: a program that another thread starts just then has a copy
-    /// of it for a moment, and the lock would last as long.
+    /// The lock is free at once, also while other threads start programs.
     fn drop(&mut self) {
         let _ = self.0.unlock();
     }

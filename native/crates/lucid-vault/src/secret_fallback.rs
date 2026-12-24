@@ -637,7 +637,10 @@ pub(crate) fn open_existing(path: &Path, access: Access) -> io::Result<File> {
 }
 
 /// Creates a new file the owner alone can read; fails if it exists (TS `"wx"`, 0600).
-pub(crate) fn create_new_private(path: &Path) -> io::Result<File> {
+///
+/// # Errors
+/// Something is at `path`, or the file cannot be made.
+pub fn create_new_private(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -815,7 +818,7 @@ pub fn decode_secret_file(buf: &[u8]) -> String {
 }
 
 /// Writes zeros over the file's current length and syncs.
-fn zero_fill(f: &mut File) -> io::Result<()> {
+pub(crate) fn zero_fill(f: &mut File) -> io::Result<()> {
     let meta = f.metadata()?;
     if !meta.is_file() || meta.len() == 0 {
         return Ok(());
