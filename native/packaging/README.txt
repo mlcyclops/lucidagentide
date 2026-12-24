@@ -20,6 +20,10 @@ Install
            Windows says that Smart App Control blocked the app, this preview cannot run there until it is signed.
            Without OpenGL 2 (virtual machine, remote desktop) the app draws in software, which it brings along.
 
+Not in this preview
+  The `lucid` launcher for terminals and the editor extensions, the browser relay for Chrome, and jobs that run
+  while the app is closed. A job armed here runs while the app is open.
+
 Disk space
   The folder takes 550 to 620 MB, by system. At its first start the app copies the engine into its data folder, about
   450 MB more, so that agents go on while the app is replaced. install.sh --remove deletes that copy too.
