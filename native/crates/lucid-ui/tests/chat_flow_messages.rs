@@ -6,12 +6,12 @@
 mod chat_fake;
 mod chat_flow_fake;
 
+use chat_flow_fake::*;
 use egui::Key;
 use egui::Vec2;
 use egui_kittest::Harness;
-use egui_kittest::kittest::{Queryable};
+use egui_kittest::kittest::Queryable;
 use lucid_ui::areas::chat::transcript::Transcript;
-use chat_flow_fake::*;
 
 #[test]
 fn a_reply_is_copied_and_saved_as_markdown() {

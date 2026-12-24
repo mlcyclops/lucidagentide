@@ -6,7 +6,6 @@
 
 #![allow(dead_code, unused_imports, reason = "each test file uses its own part")]
 
-
 use std::collections::VecDeque;
 use std::fmt;
 use std::rc::Rc;
@@ -185,4 +184,3 @@ pub(crate) fn liveness(state: &str, can_stop: bool) -> String {
         r#"{{"type":"progress","progress":{{"elapsedMs":4000,"lastSignalMs":1000,"stepsDone":0,"stepsOpen":[],"liveness":{{"state":"{state}","label":"quiet for 5 m","detail":"d","canStopCall":{can_stop}}}}}}}"#
     )
 }
-
