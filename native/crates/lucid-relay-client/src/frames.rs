@@ -252,6 +252,15 @@ impl AnswerScope {
             Self::Session => "session",
         }
     }
+
+    /// Anything but the two known words is none.
+    fn read(v: &Value) -> Option<Self> {
+        match text(v, "scope")? {
+            "once" => Some(Self::Once),
+            "session" => Some(Self::Session),
+            _ => None,
+        }
+    }
 }
 
 /// The initial sync a joining guest receives.
@@ -390,6 +399,8 @@ pub enum GuestFrame {
     FleetAnswer {
         /// The lane.
         lane_id: String,
+        /// The id of the request the guest showed; an older guest sends none.
+        ask_id: Option<String>,
         /// Allow or deny.
         allow: bool,
         /// How long.
@@ -882,10 +893,12 @@ impl Frame {
                 GuestFrame::FleetStop { lane_id } => obj.set("laneId", lane_id.as_str()),
                 GuestFrame::FleetAnswer {
                     lane_id,
+                    ask_id,
                     allow,
                     scope,
                 } => obj
                     .set("laneId", lane_id.as_str())
+                    .opt("askId", ask_id.as_deref())
                     .set("allow", *allow)
                     .opt("scope", scope.map(AnswerScope::as_str)),
                 GuestFrame::Interject { target, text } => obj
@@ -954,12 +967,9 @@ impl Frame {
             }),
             "fleet-answer" => guest(GuestFrame::FleetAnswer {
                 lane_id: owned(v, "laneId"),
+                ask_id: text(v, "askId").map(str::to_owned),
                 allow: v.get("allow") == Some(&Value::Bool(true)),
-                scope: match text(v, "scope") {
-                    Some("once") => Some(AnswerScope::Once),
-                    Some("session") => Some(AnswerScope::Session),
-                    _ => None,
-                },
+                scope: AnswerScope::read(v),
             }),
             "interject" => guest(GuestFrame::Interject {
                 target: owned(v, "target"),

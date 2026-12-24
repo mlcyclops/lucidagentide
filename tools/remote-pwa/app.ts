@@ -20,6 +20,7 @@ import { findRelayFile, readRelayFile } from "../../desktop/collab/drive_file.ts
 import { escapeHtml, foldEvent, expandTurns, mergeWelcome, renderControls, renderTranscript, renderHeader, renderLaneCard, renderProcessRow, presentedStatus, RECONNECT_GRACE_MS, buildTurnReport, renderReportHtml, reportMarkdown, type ViewItem, type TurnReport } from "../../desktop/collab/pwa_view.ts";
 import { parseHistory, serializeHistory } from "../../desktop/collab/pwa_history.ts"; // P-REMOTE.16 (ADR-0431): the on-device settled-history store (CUI fail-closed)
 import { displayStatus, laneRollup } from "../../desktop/collab/fleet_status.ts"; // P-PWA-FLEET.2: the SAME order/wording/counting the desktop dock pill uses
+import { askPress } from "../../desktop/collab/ask_press.ts";
 import { planSync, type SyncPlan, type TargetProgress } from "../../desktop/collab/sync_state.ts"; // P-PWA-FOCUS.2: the pure unseen-per-target decision
 import { createRemoteCheckout, entitlementActive, isEntitlementDenied } from "../../desktop/collab/remote_entitlement.ts";
 import { acceptAttachment, thumbStripHtml, MAX_ATTACHMENT_BYTES, type Attachment } from "../../desktop/renderer/composer_attachments.ts"; // P-REMOTE.8 (ADR-0229): pasted/attached images
@@ -677,8 +678,10 @@ function main(): void {
       else items = [...items, { kind: "note", text }];
     };
     if (answer) {
-      guest.fleetAnswer(laneId, answer !== "deny", answer === "once" || answer === "session" ? answer : undefined);
-      logAction(answer === "deny" ? "Denied the lane's approval ask" : `Allowed the lane's approval ask (${answer})`);
+      if (askPress.clickHeld()) return; // one press, one answer
+      const askId = (btn.closest(".lane-approve") as HTMLElement | null)?.dataset.ask ?? "";
+      guest.fleetAnswer(laneId, askId, answer !== "deny", answer === "once" || answer === "session" ? answer : undefined);
+      logAction(answer === "deny" ? "Sent: deny" : `Sent: allow (${answer})`); // the host decides; a refusal follows as a note
       render(guest.view());
       return;
     }

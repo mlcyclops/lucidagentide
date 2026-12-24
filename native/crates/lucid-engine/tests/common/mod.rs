@@ -16,6 +16,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::time::Duration;
 
+use lucid_base::short_folder::ShortFolder;
 use lucid_engine::engine::{Engine, EngineState, Identity};
 use lucid_engine::owners::OwnerTable;
 use lucid_engine::proof::{CHALLENGE_HEADER, Secret};
@@ -263,23 +264,19 @@ pub(crate) fn is_free(port: u16) -> bool {
     std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok()
 }
 
-/// A temporary folder that goes with the test. Its name holds a letter that is not ASCII, as a user's name may, and is
-/// short: on macOS the folder for temporary files takes half of what a socket file's path may have.
-pub(crate) struct Folder(pub(crate) PathBuf);
+/// A temporary folder that goes with the test. Its name holds a letter that is not ASCII, as a user's name may, and its
+/// path is short: the folder for temporary files can take all that a socket file's path may have.
+pub(crate) struct Folder(
+    pub(crate) PathBuf,
+    #[expect(dead_code, reason = "removes it")] ShortFolder,
+);
 
 impl Folder {
     pub(crate) fn new() -> Self {
-        static NEXT: AtomicU32 = AtomicU32::new(0);
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("té{}-{n}", std::process::id()));
-        std::fs::create_dir_all(&path).expect("a temporary folder");
-        Self(path)
-    }
-}
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        let short = ShortFolder::new().expect("a temporary folder");
+        let path = short.path().join("té");
+        std::fs::create_dir(&path).expect("a temporary folder");
+        Self(path, short)
     }
 }
 

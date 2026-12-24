@@ -26,7 +26,7 @@ use super::super::{AreaCtx, EngineCall};
 use super::model::dock::{
     FOLLOW_MAX, FollowCandidate, FollowState, lane_busy, pick_follows, should_follow,
 };
-use super::wire::Lane;
+use super::wire::{FleetStatus, Lane};
 pub(crate) use queue::{Staged, images_json};
 pub(super) use view::{
     attach_strip, copy_all_button, lane_pane, progress_strip, queue_strip, ring, ring_of,
@@ -242,7 +242,8 @@ impl Lanes {
 
     /// Opens clicked links, runs pressed controls, settles their replies, and asks the transcript reads due
     /// this frame.
-    pub(super) fn poll(&mut self, ctx: &AreaCtx<'_>, lanes: &[Lane], now: f64) {
+    pub(super) fn poll(&mut self, ctx: &AreaCtx<'_>, status: &FleetStatus, now: f64) {
+        let lanes = &status.lanes[..];
         for url in std::mem::take(&mut self.links) {
             // The area holds no link policy: open_external decides, and a refused link opens nothing.
             let _ = ctx.open_external(&url);
@@ -251,9 +252,12 @@ impl Lanes {
         self.remove_after_copy(ctx);
         self.run_actions(ctx, lanes, now);
         self.settle(ctx, lanes, now);
-        // A pushed lane's card exists before the poll that lists it.
+        // A pushed lane's card exists before the poll that lists it. While the engine brings its lanes
+        // back, a missing one keeps its draft.
         self.cards.retain(|id, c| {
-            lanes.iter().any(|l| &l.id == id) || !c.log.turns.is_empty() && !c.read.once
+            status.restoring
+                || lanes.iter().any(|l| &l.id == id)
+                || !c.log.turns.is_empty() && !c.read.once
         });
         let fresh = std::mem::take(&mut self.landed);
         if fresh {

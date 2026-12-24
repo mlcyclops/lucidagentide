@@ -39,7 +39,7 @@ const SAMPLES: { lane: LaneEvent; mapped: boolean }[] = [
   { lane: { type: "thinking", text: "hmm" }, mapped: true },
   { lane: { type: "tool", name: "read", detail: "src/a.ts" }, mapped: true },
   { lane: { type: "tool", name: "write", detail: "src/a.ts", code: { path: "/w/src/a.ts", content: "x" } }, mapped: true },
-  { lane: { type: "permission", summary: "run tests", kind: "exec" }, mapped: false },
+  { lane: { type: "permission", id: "ask-1", summary: "run tests", kind: "exec" }, mapped: false },
   { lane: { type: "auto-approved", summary: "run tests", mode: "session" }, mapped: false },
   { lane: { type: "status", status: "working" }, mapped: false },
   { lane: { type: "done" }, mapped: true },
@@ -104,7 +104,7 @@ describe("lane_event_adapter: laneEventToChatEvent", () => {
   });
 
   it("drops permission, auto-approved and status: the lane CARD already reports all three", () => {
-    expect(laneEventToChatEvent({ type: "permission", summary: "rm -rf", kind: "exec" })).toBeNull();
+    expect(laneEventToChatEvent({ type: "permission", id: "ask-1", summary: "rm -rf", kind: "exec" })).toBeNull();
     expect(laneEventToChatEvent({ type: "auto-approved", summary: "rm -rf", mode: "auto" })).toBeNull();
     expect(laneEventToChatEvent({ type: "auto-approved", summary: "rm -rf", mode: "session" })).toBeNull();
     for (const status of ["starting", "working", "needs-approval", "awaiting-input", "done", "error", "stopped"] as const) {

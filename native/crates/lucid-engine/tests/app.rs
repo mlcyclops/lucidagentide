@@ -17,7 +17,7 @@ use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::path::Path;
 use std::process::Stdio;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use common::{ENGINE, Folder, free_port, is_free, repo};
@@ -321,19 +321,25 @@ type Asked = Vec<(String, Option<u16>)>;
 /// Clients that ask without a pause until they are stopped.
 struct Clients {
     stop: Arc<AtomicBool>,
+    /// How many answers with 200 they have had.
+    answered: Arc<AtomicUsize>,
     asking: Vec<std::thread::JoinHandle<Asked>>,
 }
 
 impl Clients {
     fn start(port: u16) -> Self {
         let stop = Arc::<AtomicBool>::default();
+        let answered = Arc::<AtomicUsize>::default();
         let client = |c: usize| {
-            let stop = Arc::clone(&stop);
+            let (stop, answered) = (Arc::clone(&stop), Arc::clone(&answered));
             std::thread::spawn(move || {
                 let mut asked = Vec::new();
                 while !stop.load(Ordering::SeqCst) {
                     let id = format!("?id={c}-{}", asked.len());
                     let status = ask(port, &format!("/count{id}"));
+                    if status == Some(200) {
+                        answered.fetch_add(1, Ordering::SeqCst);
+                    }
                     asked.push((id, status));
                     std::thread::sleep(Duration::from_millis(5));
                 }
@@ -341,7 +347,21 @@ impl Clients {
             })
         };
         let asking = (0..4).map(client).collect();
-        Self { stop, asking }
+        Self {
+            stop,
+            answered,
+            asking,
+        }
+    }
+
+    /// Waits until one more request is answered with 200: a machine can be through with a step of a test before
+    /// the first client has asked.
+    fn one_more_answer(&self) {
+        let (had, began) = (self.answered.load(Ordering::SeqCst), Instant::now());
+        while self.answered.load(Ordering::SeqCst) == had {
+            assert!(began.elapsed() < HANG, "no answer after {had}");
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 
     /// Stops them. No request may have arrived twice, and one that was answered has arrived.
@@ -471,6 +491,8 @@ fn a_crashed_engine_comes_back() {
     for _ in 0..rounds() {
         let before = app.programs();
         assert!(!app.sup.door().engine_is_down());
+        // The engine is killed while the clients ask, and the one that comes back answers them.
+        clients.one_more_answer();
         kill(before.engine());
         let began = Instant::now();
         while !app.sup.door().engine_is_down() {
@@ -486,6 +508,7 @@ fn a_crashed_engine_comes_back() {
         assert_eq!(after.door().pid, before.door().pid, "the same front door");
         assert_ne!(after.engine().pid, before.engine().pid);
         assert_eq!(app.sup.exit(), None);
+        clients.one_more_answer();
     }
     clients.arrived_once(&data.0);
     let programs = app.programs();

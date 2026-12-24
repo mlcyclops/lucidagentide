@@ -37,6 +37,7 @@
 
 import type { createAgentSession } from "@oh-my-pi/pi-coding-agent";
 import { ChannelProofError, engineFetch } from "./engine_channel.ts";
+import { markLoaded } from "./loaded_marks.ts"; // P-GATE.2 (ADR-0853)
 import { writeStderrNotice } from "./stderr_notice.ts";
 
 type SessionOpts = NonNullable<Parameters<typeof createAgentSession>[0]>;
@@ -95,7 +96,7 @@ const commitGateExtension: ExtensionFactory = (pi) => {
   try {
     const gateUrl = checkoutGateUrl();
     const writeUrl = checkoutGateUrl(process.env, "LUCID_CHECKOUT_WRITE_URL");
-    if (!gateUrl && !writeUrl) return;
+    if (!gateUrl && !writeUrl) return markLoaded(pi, "commit_gate_extension"); // nothing to ask: it is loaded and idle
     // ONE handler for both halves: omp runs every registered handler, and one dispatch keeps a tool call
     // to at most one engine round trip.
     pi.on("tool_call", async (event) => {
@@ -136,8 +137,9 @@ const commitGateExtension: ExtensionFactory = (pi) => {
         return undefined;
       }
     });
+    markLoaded(pi, "commit_gate_extension");
   } catch {
-    /* a registration failure never breaks omp launch */
+    /* not marked: session_guard_extension.ts ends the start and names this file (ADR-0853) */
   }
 };
 

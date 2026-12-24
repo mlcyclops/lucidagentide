@@ -37,6 +37,7 @@
 // variable is absent or none of its names hold a value of redactable length (nothing to protect), so a
 // plain `omp` run is unaffected.
 
+import { markLoaded } from "./loaded_marks.ts"; // P-GATE.2 (ADR-0853)
 import { writeStderrNotice } from "./stderr_notice.ts";
 
 /** One vault secret as the redactor sees it: the env var name (shown in the marker) and its value. */
@@ -190,7 +191,7 @@ export default function vaultRedactExtension(pi: unknown, seams: VaultRedactSeam
   if (typeof api.on !== "function") return;
   // Nothing named: not launched by the engine, or no vault value in this session's env. Nothing to protect.
   const names = process.env.LUCID_VAULT_REDACT_NAMES;
-  if (!names) return;
+  if (!names) return markLoaded(pi, "vault_redact_extension");
   let handler: (event: unknown) => RedactedResult | undefined;
   try {
     const secrets: VaultSecret[] = [];
@@ -200,7 +201,7 @@ export default function vaultRedactExtension(pi: unknown, seams: VaultRedactSeam
       const value = process.env[name];
       if (value && value.length >= MIN_REDACT_LENGTH) secrets.push({ name, value });
     }
-    if (secrets.length === 0) return; // the named vars hold nothing worth redacting
+    if (secrets.length === 0) return markLoaded(pi, "vault_redact_extension"); // the named vars hold nothing worth redacting
     const redact = (seams.build ?? buildRedactor)(secrets);
     handler = (event) => {
       try {
@@ -219,7 +220,9 @@ export default function vaultRedactExtension(pi: unknown, seams: VaultRedactSeam
   }
   try {
     api.on("tool_result", handler);
+    markLoaded(pi, "vault_redact_extension");
   } catch {
+    // Not marked: session_guard_extension.ts ends the start and names this file (ADR-0853).
     writeStderrNotice("\n[LucidAgentIDE] vault redaction could not register its tool_result hook\n");
   }
 }

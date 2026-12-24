@@ -321,6 +321,29 @@ fn last_line(tail: &str) -> Option<&str> {
     tail.lines().map(str::trim).rfind(of_engine)
 }
 
+/// The file of LUCID that Bun did not find when it read the engine's sources, by its full path.
+fn missing_file(tail: &str) -> Option<String> {
+    let (_, rest) = tail.split_once("Cannot find module '")?;
+    let (file, rest) = rest.split_once("' from '")?;
+    let (from, _) = rest.split_once('\'')?;
+    if !file.starts_with('.') {
+        return None;
+    }
+    let slash = if from.contains('\\') { '\\' } else { '/' };
+    let mut path: Vec<&str> = from.split(slash).collect();
+    path.pop();
+    for part in file.split('/') {
+        match part {
+            "." => {}
+            ".." => {
+                path.pop();
+            }
+            _ => path.push(part),
+        }
+    }
+    Some(path.join(&slash.to_string()))
+}
+
 /// The run ledger of this run, and whether its file is ours to write.
 #[derive(Debug)]
 struct Book {
@@ -540,6 +563,15 @@ pub(crate) struct EngineRun {
     omp_helpers: Vec<PathBuf>,
 }
 
+/// P-PORTGUARD.4: a default port that is still busy rolls to a free one. An explicit port never rolls.
+fn engine_port(l: &Launch) -> u16 {
+    if !l.port_explicit && port_accepting(l.port) {
+        pick_free_loopback_port().unwrap_or(l.port)
+    } else {
+        l.port
+    }
+}
+
 impl EngineRun {
     /// Reap what an unclean previous run left, mint the token and nonce, write the run ledger and
     /// spawn the engine. Returns the client that carries the token. Blocks up to [`START_BUDGET`]: not
@@ -580,14 +612,9 @@ impl EngineRun {
             found = recover(&mut procs, &prev, self_pid, p, end);
             append_log(&log, "startup recovery", &found.log);
         }
-        // P-PORTGUARD.4, after the reap as in main.ts:1687: a default port still busy rolls to a
-        // free one. An explicit port never rolls.
-        let port = if !l.port_explicit && port_accepting(l.port) {
-            pick_free_loopback_port().unwrap_or(l.port)
-        } else {
-            l.port
-        };
-        let (token, vault_token) = (Token::generate()?, Token::generate()?);
+        let port = engine_port(l); // after the reap, as in main.ts:1687
+        let token = Token::generate()?;
+        let vault_token = Token::generate()?;
         let nonce = Nonce::generate()?;
         let client = lucid_api::Client::new(port, token.expose())
             .map_err(|e| io::Error::other(e.to_string()))?;
@@ -736,6 +763,12 @@ impl EngineRun {
             },
             None => "The engine did not answer its health check in time.".to_owned(),
         };
+        if let Some(file) = missing_file(&tail) {
+            return format!(
+                "LUCID did not start: its file {file} is missing. Reinstall LUCID to repair it: your settings and sessions stay.\nEngine log: {}",
+                self.log.display()
+            );
+        }
         let last = last_line(&tail)
             .map(|l| format!("\nLast engine output: {l}"))
             .unwrap_or_default();
@@ -901,6 +934,8 @@ mod tests {
     use std::process::Command;
 
     use lucid_base::leftover_reaper::engine_record_from_probe;
+    #[cfg(unix)]
+    use lucid_base::short_folder::ShortFolder;
 
     use super::*;
 
@@ -927,6 +962,27 @@ mod tests {
             .map(|d| d.join(name))
             .find(|p| p.is_file())
             .expect("cargo build -p lucid-engine")
+    }
+
+    #[test]
+    fn a_missing_file_of_the_engine_is_named() {
+        let bun = |file: &str, from: &str| {
+            format!("error: Cannot find module '{file}' from '{from}'\n\nBun v1.4.4 (Linux x64)\n")
+        };
+        assert_eq!(
+            missing_file(&bun(
+                "../security/gate.ts",
+                "/opt/l/repo/harness/agent/import_gate.ts"
+            ))
+            .as_deref(),
+            Some("/opt/l/repo/harness/security/gate.ts")
+        );
+        assert_eq!(
+            missing_file(&bun("./acp.ts", r"C:\l\repo\desktop\dev.ts")).as_deref(),
+            Some(r"C:\l\repo\desktop\acp.ts")
+        );
+        assert_eq!(missing_file(&bun("duckdb", "/l/desktop/dev.ts")), None);
+        assert_eq!(missing_file("[engine] up\n"), None);
     }
 
     /// An isolated launch, as `desktop/scripts/fleet_demo/start_qa_fleet.mjs` isolates its engine:
@@ -1349,22 +1405,21 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_end_of_the_run_settles_omps_helper() {
-        let root = std::env::temp_dir().join(format!("lucid-app-omp-{}", std::process::id()));
-        let l = no_engine(&root);
-        let asked = omps_helper(&l, &root, usize::MAX);
+        let root = ShortFolder::new().expect("a folder");
+        let l = no_engine(root.path());
+        let asked = omps_helper(&l, root.path(), usize::MAX);
         let (mut run, _client) = EngineRun::start(&l, &Arc::default()).expect("start");
         assert!(run.end(QUIT_BUDGET));
         assert!(asked.iter().any(|op| op == "stop"), "it was asked to");
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// The run is on record before the helper is waited for, and the wait is short.
     #[cfg(unix)]
     #[test]
     fn a_helper_that_stops_answering_costs_two_seconds_after_the_record() {
-        let root = std::env::temp_dir().join(format!("lucid-mute-{}", std::process::id()));
-        let l = no_engine(&root);
-        let asked = omps_helper(&l, &root, 1);
+        let root = ShortFolder::new().expect("a folder");
+        let l = no_engine(root.path());
+        let asked = omps_helper(&l, root.path(), 1);
         let (mut run, _client) = EngineRun::start(&l, &Arc::default()).expect("start");
         let (ledger, log) = (run.book.path.clone(), run.log.clone());
         let looks = std::thread::spawn(move || {
@@ -1382,15 +1437,14 @@ mod tests {
         assert!(log.contains("exit"), "written before the wait: {log}");
         let took = ended - from;
         assert!(took < Duration::from_secs(4), "{took:?}");
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[cfg(unix)]
     #[test]
     fn a_close_without_time_left_does_not_wait_for_omps_helper() {
-        let root = std::env::temp_dir().join(format!("lucid-late-{}", std::process::id()));
-        let l = no_engine(&root);
-        let asked = omps_helper(&l, &root, 1);
+        let root = ShortFolder::new().expect("a folder");
+        let l = no_engine(root.path());
+        let asked = omps_helper(&l, root.path(), 1);
         let (mut run, _client) = EngineRun::start(&l, &Arc::default()).expect("start");
         run.end(Duration::ZERO);
         let long = Duration::from_secs(10);
@@ -1398,7 +1452,6 @@ mod tests {
         let more = asked.recv_timeout(long);
         let gone = std::sync::mpsc::RecvTimeoutError::Disconnected;
         assert_eq!(more, Err(gone), "nothing after it");
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// The process table of a made-up machine; it never answers when `rows` is `None`.
