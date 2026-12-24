@@ -209,7 +209,7 @@ import { parseSettingsCat, parseSettingsLayout, resolveSettingsTarget, searchSet
 import { catalogEntryIsOfficial, configuredFor, MCP_CATEGORY_LABEL, MCP_COMMUNITY_CATALOG, MCP_OAUTH_HINT, normalizeOrgCatalog, type McpCatalogEntry } from "./mcp_catalog.ts"; // P-SETUX.1 (ADR-0616): Quick connect
 import { bumpSkillUsage, bundledSkillsByUsage, installedSkills, isSkillEnabled, setSkillEnabled, syncNativeSkillOverrides, taskProforma } from "./skills.ts"; // ADR-0460: flavor-gated built-ins
 import { renderSkillInspect, renderSkillsDirectory, renderStudioCandidate, skillsDirSig, type SkillDirRow } from "./skills_dir.ts"; // P-SKILL.4 (ADR-0097) / P-SKILL.5 (ADR-0101)
-import { startRefusedCard } from "./left_out.ts"; // P-GATE.2 (ADR-0853)
+import { leftOutSection, noteLeftOut, startRefusedCard, type LeftOutView } from "./left_out.ts"; // P-GATE.2 (ADR-0853)
 import { skillKey, type SkillRoot, trustEnableable } from "../skills_gov.ts"; // P-SKILL.4 (ADR-0097)
 import { CHECKER_TOKENS_PER_ITER, MAKER_TOKENS_PER_ITER, estimateGoalCost, estimateGoalTokens, formatTokens, formatUSD } from "../loop_estimate.ts";
 import { speakable } from "../../harness/brief/engineering_update.ts"; // P-REPORT.7: make read-aloud text TTS-friendly
@@ -3331,7 +3331,7 @@ async function renderChatTurn(text: string, connect: (onEvent: (e: ChatEvent) =>
     // P-NORESP.1: the model produced nothing (overloaded/oversubscribed). Replace the empty bubble with a
     // clear notice + a recommended fallback the user can switch to and retry.
     else if (e.type === "no-response") { noResponse = true; setPhase(""); renderNoResponseNotice(streamEl, e.model, e.stopReason, e.reason, false, e.usageLimit && !opts.laneId ? text : undefined); scrollChat(); }
-    else if (e.type === "error") { terminal = true; noResponse = true; stopThinkingCues(); finishHud(); setPhase("Not started"); paintHud(); streamEl.innerHTML = startRefusedCard(e.message); scrollChat(); } // P-GATE.2 (ADR-0853): the stream ends on "error"; settle() frees the composer
+    else if (e.type === "error") { terminal = true; noResponse = true; stopThinkingCues(); finishHud(); hud.remove(); /* its line is for a turn that ran */ streamEl.innerHTML = startRefusedCard(e.message); scrollChat(); } // P-GATE.2 (ADR-0853): the stream ends on "error"; settle() frees the composer
     else if (e.type === "done") {
       terminal = true;
       buf = canonicalTurnAnswer(buf, e.text);
@@ -9999,6 +9999,8 @@ let skillsOpen = false;
 // P-SKILL.6 (ADR-0243): signature of the last-painted Skills directory, so the SWR revalidation repaints only
 // on a real change (a toggle, a re-scan verdict, an added/removed skill) - never a needless flicker.
 let lastSkillsSig = "";
+let leftOut: LeftOutView["items"] = []; // P-GATE.2 (ADR-0853): program code for omp that LUCID does not use
+function checkLeftOut(): void { void noteLeftOut(bridge.leftOut, bridge.leftOutTold, openSkills); }
 function openSkills(): void {
   skillsOpen = true;
   closeSettings(); closeKnowledge(); closePreview(); closeAgentBuilder(); closeIde();
@@ -10032,9 +10034,9 @@ function skillRowsFrom(discovered: SkillView[]): SkillDirRow[] {
 }
 /** Paint the directory (studio CTA + optional "updating" chip + rows) and record the rendered signature. */
 function paintSkills(body: HTMLElement, rows: SkillDirRow[], updating: boolean): void {
-  lastSkillsSig = skillsDirSig(rows);
+  lastSkillsSig = skillsDirSig(rows) + leftOut.map((x) => x.path).join();
   const chip = updating ? `<span class="skdir-updating" id="skillsUpdating">${icon("refresh", 11)} updating\u2026</span>` : "";
-  body.innerHTML = `<div class="skdir-top"><button class="btn-mini skdir-studio-cta" id="skillStudioBtn" data-tip="Skill Studio - analyze your recent work and draft new skills (each scanned before it saves)">${icon("spark", 13)} Draft skills from recent work</button>${chip}</div>` + renderSkillsDirectory(rows);
+  body.innerHTML = `<div class="skdir-top"><button class="btn-mini skdir-studio-cta" id="skillStudioBtn" data-tip="Skill Studio - analyze your recent work and draft new skills (each scanned before it saves)">${icon("spark", 13)} Draft skills from recent work</button>${chip}</div>` + renderSkillsDirectory(rows) + leftOutSection(leftOut);
 }
 /** P-SKILL.6 (ADR-0243): stale-while-revalidate. Paint the CACHED discovered-skills list instantly (bundled
  *  skills are inline, always instant), or a loading spinner on a cold first open - never a blank panel - then
@@ -10044,10 +10046,11 @@ async function renderSkills(): Promise<void> {
   const cached = cachedSkills<SkillView[]>();
   if (cached) paintSkills(body, skillRowsFrom(cached), true);
   else if (!body.querySelector(".skdir-row")) body.innerHTML = `<div class="skdir-loading">${icon("refresh", 14)} Loading skills\u2026</div>`;
+  leftOut = (await bridge.leftOut().catch(() => null))?.items ?? leftOut;
   await loadSkills(); // refresh state.skills (discovered on-disk skills); bundled are inline
   setCachedSkills(state.skills); // seed the next open's instant paint
   const rows = skillRowsFrom(state.skills);
-  if (skillsDirSig(rows) !== lastSkillsSig || body.querySelector(".skdir-loading")) paintSkills(body, rows, false);
+  if (skillsDirSig(rows) + leftOut.map((x) => x.path).join() !== lastSkillsSig || body.querySelector(".skdir-loading")) paintSkills(body, rows, false);
   else $("#skillsUpdating")?.remove(); // unchanged: just drop the "updating" chip
 }
 /** Event-delegated per-row menu: toggle enable, inspect, re-scan, remove. */
@@ -14397,6 +14400,7 @@ function adoptWorkspace(info: WorkspaceInfo | null): void {
   renderWorkspaceBar();
   void refreshTitlebarRepo();
   seedThread(); state.liveUsage = null; renderStatus(); renderMetricsRail();
+  checkLeftOut();
   void renderSessions(); void renderSettings();
   if (p2pHostActive()) setP2PHostOptions(buildRendererCollabOptions()); // P-COLLAB.14: mirror the folder switch to direct-P2P edit guests
 }
@@ -23113,6 +23117,8 @@ setInspectorRail(true); // start with the right inspector slid into the metrics 
 renderStatus();
 loadCachedConfig(); renderStatus(); // P-IDE.1d: paint the cached model immediately, then refresh live
 void loadConfig().then(renderStatus);
+checkLeftOut();
+window.addEventListener("lucid:lane-spawned", checkLeftOut); // an agent in another folder has that folder's files
 // P-NETSTAT.1 (ADR-0423): the network indicator probes the host the CURRENT model's turns travel to. While
 // the boot is still waiting on the live model list and the link has just become stable, re-arm a warm
 // cycle (at most every 15s): a cold start on a bad connection spends loadConfig's retry budget while the

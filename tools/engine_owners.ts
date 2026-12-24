@@ -46,6 +46,8 @@ export const NOT_STATE: Record<string, string> = {
   "manifest.json": "inside a package or a browser extension",
   "hub-endpoint.json": "the meetings hub writes it",
   "installs.json": "omp writes it",
+  "omp-plugins.lock.json": "omp writes it",
+  "installed_plugins.json": "omp writes it",
   "acp-session-handles.json": "omp writes it",
   "mcp-session.json": "Drift writes it",
   "design.json": "a file name ending in a type table",
