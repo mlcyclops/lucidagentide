@@ -7,23 +7,28 @@
 //! graph toggle, passphrase change, Lock, and the isolated CUI store. Engine routes:
 //! `/api/personal*`, `/api/kb/list`, `/api/kb/counts` (`desktop/dev.ts`).
 //!
-//! Every passphrase is typed into the kit's masked `secret_field_hint` and cleared once sent; the
+//! Every passphrase is typed into the kit's masked field and cleared once sent; the
 //! change form keeps its entries until the change works, as the original does.
 //! Not here: Windows Hello / Touch ID unlock (`kgDevice*`, main process). The original asks to
 //! confirm a compartment switch and a CUI destroy in a toast with buttons; the kit's toast has no
 //! actions yet, so the same question is asked inline in the card.
 
-use egui::{CollapsingHeader, RichText, Ui};
-use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, secret_field_hint, tooltip};
+use egui::{Rect, Response, Role, ScrollArea, Sense, Stroke, Ui, Vec2, WidgetInfo, pos2, vec2};
+use lucid_ui_kit::look::{Look, look};
+use lucid_ui_kit::paint::{mix, paint_icon};
+use lucid_ui_kit::parts::form::{Chip, Span, group_label, info_dot, note_rich, note_with, toggle};
+use lucid_ui_kit::parts::{Button, ButtonKind, NoteTone, TextInput, surface};
+use lucid_ui_kit::type_scale::{CAPTION, PANEL_TITLE, TypeStyle};
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone, tooltip};
 use serde_json::{Value, json};
 
-use super::super::fetch::{Call, Fetch, Load, arr, b, s};
-use super::workspace::{data, field_row, field_width, post};
+use super::super::fetch::{Call, Fetch, Load, arr, b, not_done, refusal, s};
+use super::super::form::{
+    bare_row, field_width, icon_btn, lead, note, note_icon, rule, trail_width,
+};
+use super::workspace::{data, post};
 use super::{Card, CardReq};
 use crate::areas::{AreaCtx, AreaId};
-
-/// A stat tile's inner width.
-const TILE_W: f32 = 96.0;
 
 /// `SCOPE_ORDER` with `SCOPE_INFO`: id, label, tone token, note.
 const SCOPES: [(&str, &str, &str, &str); 4] = [
@@ -67,6 +72,17 @@ struct Tile {
     label: String,
     value: String,
     note: Option<&'static str>,
+    /// Whose number it is.
+    of: Of,
+}
+
+/// What a tile counts; it colors the figure (`.psc-personal` and so on).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Of {
+    Personal,
+    Work,
+    Cui,
+    Kg,
 }
 
 /// `personalStatTiles`: compartments, the CUI tile only when its store exists, then the KGs with
@@ -87,11 +103,13 @@ fn stat_tiles(st: &Value, kgs: &Value, pages: &Value) -> Vec<Tile> {
             label: "Personal".into(),
             value: n("personal"),
             note: None,
+            of: Of::Personal,
         },
         Tile {
             label: "Work".into(),
             value: n("work"),
             note: None,
+            of: Of::Work,
         },
     ];
     if b(st, "cuiConfigured") {
@@ -100,6 +118,7 @@ fn stat_tiles(st: &Value, kgs: &Value, pages: &Value) -> Vec<Tile> {
             label: "CUI".into(),
             value: if open { n("cui") } else { "-".into() },
             note: (!open).then_some("locked"),
+            of: Of::Cui,
         });
     }
     let active = s(kgs, "activeId");
@@ -128,6 +147,7 @@ fn stat_tiles(st: &Value, kgs: &Value, pages: &Value) -> Vec<Tile> {
             } else {
                 b(k, "read_only").then_some("read only")
             },
+            of: Of::Kg,
         });
     }
     t
@@ -252,6 +272,16 @@ impl Personal {
 
     fn landed(&mut self, ctx: &AreaCtx<'_>, r: Result<Value, String>) {
         let act = std::mem::take(&mut self.act);
+        // These carry no `ok` of their own in `data`: the reply's says whether they were done.
+        if matches!(
+            act,
+            Act::Enable(_) | Act::Ai(_) | Act::Lock | Act::CuiLock | Act::Scope
+        ) && let Some(why) = refusal(&r)
+        {
+            not_done(ctx, "Personalization not changed", why);
+            self.hydrate(ctx);
+            return;
+        }
         // A transport failure reads like the original's `post()` returning null: no `ok`, no
         // `error`, so each action shows its own failure title with "Try again.".
         let v = r.unwrap_or(Value::Null);
@@ -428,11 +458,25 @@ fn cui_toast(act: Act, v: &Value) -> Option<ToastOpts> {
 }
 
 impl Card for Personal {
+    /// Reads the status while the card is still closed, for [`Card::starts_open`].
+    fn shown(&mut self, _ui: &Ui, ctx: &AreaCtx<'_>) -> bool {
+        self.status.poll(ctx);
+        true
+    }
+
+    /// `maybeOnboardPersonal`: open until a passphrase is set, so the way to set one is not hidden.
+    fn starts_open(&self) -> Option<bool> {
+        match self.status.state() {
+            Load::Ready(v) if data(v).is_object() => Some(!b(data(v), "configured")),
+            Load::Ready(_) | Load::Failed(_) => Some(false),
+            Load::Idle | Load::Loading => None,
+        }
+    }
+
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, _req: &mut CardReq) {
         if let Some(r) = self.call.poll() {
             self.landed(ctx, r);
         }
-        ui.spacing_mut().item_spacing.y = 8.0;
         let busy = self.call.busy();
         // The KG list and counts ride along; a failure leaves dashes, never blocks the card.
         let kgs = match self.kgs.poll(ctx) {
@@ -458,7 +502,7 @@ impl Card for Personal {
             }
             Load::Failed(why) => {
                 unavailable(ui);
-                ui.label(RichText::new(why.as_str()).weak());
+                note_rich(ui, NoteTone::Warn, "info", &[Span::T(why)]);
                 return;
             }
             Load::Ready(v) if data(v).is_null() => {
@@ -467,17 +511,10 @@ impl Card for Personal {
             }
             Load::Ready(v) => data(v),
         };
-        let p = ctx.palette();
-        let fallback = ui.visuals().text_color();
-        let tone = |t: &str| p.color(t).unwrap_or(fallback);
         let view = View {
             st,
             kgs: &kgs,
             pages: &pages,
-            green: tone("green"),
-            amber: tone("amber"),
-            red: tone("red"),
-            w: field_width(ui, 90.0),
             confirm: *confirm,
         };
         let mut todo: Option<Todo> = None;
@@ -500,43 +537,33 @@ fn body(
 ) {
     let st = view.st;
     let mut on = b(st, "enabled");
-    if ui
-        .checkbox(
-            &mut on,
-            RichText::new("Learn about me to tailor responses").strong(),
-        )
-        .changed()
-    {
+    let about = [Span::T(
+        "a private knowledge graph of your preferences, decisions, interests & style, \
+         encrypted on this device (AES-256-GCM). Off by default.",
+    )];
+    lead(ui);
+    if toggle(ui, &mut on, "Learn about me to tailor responses", &about).changed() {
         *todo = Some(Todo::Send(
             Act::Enable(on),
             "/api/personal/enable",
             json!({ "enabled": on }),
         ));
     }
-    ui.label(
-        "A private knowledge graph of your preferences, decisions, interests & style, \
-                 encrypted on this device (AES-256-GCM). Off by default.",
-    );
     if !b(st, "enabled") {
-        ui.label(
-            "Nothing is learned, stored, or recalled until you enable this. Everything \
-                     stays local; you can forget or export it anytime.",
+        note_icon(
+            ui,
+            "shield",
+            "Nothing is learned, stored, or recalled until you enable this. Everything stays local; you can forget or export it anytime.",
         );
         return;
     }
-    let w = view.w;
     if !b(st, "configured") {
-        ui.label(
-            "Set a passphrase to create your encrypted store. It protects your data and \
-                     cannot be recovered if lost.",
-        );
-        let (r, click) = field_row(
+        note(
             ui,
-            "New passphrase",
-            w,
-            |ui| secret_field_hint(ui, pass, "New passphrase", "New passphrase (min 8 chars)"),
-            |ui| button(ui, "Create").clicked(),
+            "Set a passphrase to create your encrypted store. It protects your data and **cannot be recovered** if lost.",
         );
+        let hint = "New passphrase (min 8 chars)";
+        let (r, click) = pass_row(ui, pass, ("New passphrase", hint), "Create", ButtonKind::Ok);
         if click || entered(ui, &r) {
             *todo = Some(Todo::Send(
                 Act::Setup,
@@ -547,14 +574,12 @@ fn body(
         return;
     }
     if !b(st, "unlocked") {
-        ui.label("Your store is locked. Enter your passphrase to unlock it this session.");
-        let (r, click) = field_row(
+        note(
             ui,
-            "Passphrase",
-            w,
-            |ui| secret_field_hint(ui, pass, "Passphrase", "Passphrase"),
-            |ui| button(ui, "Unlock").clicked(),
+            "Your store is locked. Enter your passphrase to unlock it this session.",
         );
+        let name = "Passphrase";
+        let (r, click) = pass_row(ui, pass, (name, name), "Unlock", ButtonKind::Ok);
         if click || entered(ui, &r) {
             *todo = Some(Todo::Send(
                 Act::Unlock,
@@ -593,16 +618,29 @@ impl Personal {
     }
 }
 
+/// `.prov-row`: a masked field and the button that sends it.
+fn pass_row(
+    ui: &mut Ui,
+    value: &mut String,
+    (name, hint): (&str, &str),
+    label: &str,
+    kind: ButtonKind,
+) -> (Response, bool) {
+    let w = field_width(ui, trail_width(ui, &[&[("shield", label)]]));
+    let field = TextInput::new(value, name).hint(hint).secret().width(w);
+    bare_row(
+        ui,
+        w,
+        |ui| ui.add(field),
+        |ui| icon_btn(ui, "shield", label, kind).clicked(),
+    )
+}
+
 /// What the unlocked card draws from.
 struct View<'a> {
     st: &'a Value,
     kgs: &'a Value,
     pages: &'a Value,
-    green: egui::Color32,
-    amber: egui::Color32,
-    red: egui::Color32,
-    /// The card's one field width.
-    w: f32,
     confirm: Option<Confirm>,
 }
 
@@ -615,35 +653,29 @@ fn unlocked(
     todo: &mut Option<Todo>,
 ) {
     let st = v.st;
-    ui.label(RichText::new("Unlocked. New facts pass the security gate before they're remembered; you stay in control.").color(v.green));
+    let text = "Unlocked. New facts pass the security gate before they're remembered; you stay in control.";
+    note_rich(ui, NoteTone::Ok, "check", &[Span::T(text)]);
     let cur_id = scope_row(ui, v, todo);
     kg_row(ui, v, todo);
     if cur_id == "cui" {
         cui_block(ui, v, cui_pass, &mut change[1], todo);
     }
     legacy_row(ui, v, todo);
-    ui.separator();
+    rule(ui);
     let mut ai = b(st, "aiExtract");
-    if ui
-        .checkbox(
-            &mut ai,
-            RichText::new("Richer graph (uses the model)").strong(),
-        )
-        .changed()
-    {
+    let about = [Span::T(
+        "extract semantic facts & relationships with the model instead of offline patterns, so \
+         related ideas connect across turns. Costs one extra model call per turn. Off by default.",
+    )];
+    if toggle(ui, &mut ai, "Richer graph (uses the model)", &about).changed() {
         *todo = Some(Todo::Send(
             Act::Ai(ai),
             "/api/personal/ai-extract",
             json!({ "enabled": ai }),
         ));
     }
-    ui.label(
-        "Extract semantic facts & relationships with the model instead of offline \
-         patterns, so related ideas connect across turns. Costs one extra model call per \
-         turn. Off by default.",
-    );
-    change_form(ui, Which::Main, &mut change[0], todo, v.w);
-    let r = button(ui, "Lock");
+    change_form(ui, Which::Main, &mut change[0], todo);
+    let r = icon_btn(ui, "shield", "Lock", ButtonKind::Default);
     if tooltip(r, "Lock everything|Wipes BOTH in-memory keys (main + CUI). You'll re-enter your passphrase to use personalization again this session - nothing is learned or recalled while locked.").clicked() {
         *todo = Some(Todo::Send(Act::Lock, "/api/personal/lock", json!({})));
     }
@@ -651,26 +683,48 @@ fn unlocked(
 
 /// The compartment selector, its note and the switch question; returns the current scope id.
 fn scope_row(ui: &mut Ui, v: &View<'_>, todo: &mut Option<Todo>) -> &'static str {
-    let (cur_id, _, cur_tone, cur_note) = scope_info(s(v.st, "scope"));
-    let tone = |t: &str| match t {
-        "green" => v.green,
-        "amber" => v.amber,
-        _ => v.red,
-    };
+    let (cur_id, _, tone, cur_note) = scope_info(s(v.st, "scope"));
     let confirm = &v.confirm;
-    tooltip(
-        ui.label(RichText::new("Compartment").strong()),
-        "Data compartments|Keep Work, Personal, and CUI knowledge separate. CUI lives in its OWN encrypted store with its own passphrase (ADR-0014) and auto-locks when not selected. The active compartment scopes what is learned and recalled; Combined is a union view (never CUI).",
-    );
-    ui.horizontal_wrapped(|ui| {
-        for (id, label, _, note) in SCOPES {
-            let r = ui.selectable_label(id == cur_id, label);
-            if tooltip(r, &format!("{label}|{note}")).clicked() && id != cur_id {
-                *todo = Some(Todo::Ask(Confirm::Scope(id)));
-            }
-        }
+    let l = look(ui.ctx());
+    let line = vec2(ui.available_width(), 18.0);
+    ui.allocate_ui_with_layout(line, egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        info_dot(ui, "Data compartments|Keep Work, Personal, and CUI knowledge separate. CUI lives in its OWN encrypted store with its own passphrase (ADR-0014) and auto-locks when not selected. The active compartment scopes what is learned and recalled; Combined is a union view (never CUI).");
+        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            group_label(ui, "Compartment");
+        });
     });
-    ui.label(RichText::new(cur_note).color(tone(cur_tone)));
+    surface(ui, &l.scope, &l.scope.rest, |ui| {
+        const GAP: f32 = 4.0;
+        let w = (ui.available_width() - 3.0 * GAP) / 4.0;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = GAP;
+            for (id, label, _, note) in SCOPES {
+                let item = Chip::new(&l.scope_item, label).width(w);
+                let r = ui.add(item.selected(id == cur_id));
+                if tooltip(r, &format!("{label}|{note}")).clicked() && id != cur_id {
+                    *todo = Some(Todo::Ask(Confirm::Scope(id)));
+                }
+            }
+            lucid_ui_kit::clip::report_tight(ui.ctx(), ui.min_rect(), GAP);
+        });
+    });
+    let (part, icon, ink) = match tone {
+        "green" => (&l.scope_note_ok, "info", l.green),
+        "amber" => (&l.scope_note_warn, "info", l.amber),
+        _ => (&l.scope_note_danger, "shield", l.red),
+    };
+    let out = surface(ui, part, &part.rest, |ui| {
+        ui.set_width(ui.available_width());
+        egui::Frame::new()
+            .inner_margin(egui::Margin {
+                left: 21,
+                ..egui::Margin::ZERO
+            })
+            .show(ui, |ui| part.text.label(ui, cur_note, part.rest.text));
+    });
+    let at = out.response.rect.min + vec2(12.0, 11.0);
+    let at = Rect::from_min_size(at, Vec2::splat(13.0));
+    paint_icon(ui.painter(), at, icon, ink);
     if let Some(Confirm::Scope(sc)) = *confirm {
         let (_, label, _, note) = scope_info(sc);
         confirm_box(
@@ -712,45 +766,94 @@ fn kg_row(ui: &mut Ui, v: &View<'_>, todo: &mut Option<Todo>) {
     } else {
         format!("{} graphs · select · edit · upload", list.len())
     };
-    let hero = ui.add_sized(
-        [ui.available_width(), 36.0],
-        egui::Button::new(format!("{name}   {em}")),
-    );
+    let hero = Chip::new(&look(ui.ctx()).kg_hero, name)
+        .icon("graph", 14.0)
+        .rest(&em)
+        .width(ui.available_width());
+    let hero = ui.add(hero);
     if tooltip(hero, "Knowledge graphs · dropdown|Switch the active KG, rename one, seed a new one from a folder, import a .lkgpack you own, or browse Role KG Packs. The active KG is what the agent answers from.").clicked() {
                 *todo = Some(Todo::OpenKg);
             }
 
-    // Rows of as many tiles as fit (`.pscope-counts` wraps); a frame's width is unknown to
-    // `horizontal_wrapped` before it draws, so the rows are counted here.
-    let gap = ui.spacing().item_spacing.x;
-    let pitch = TILE_W + 2.0 * 8.0 + gap;
-    let room = ui.available_width() + gap;
-    let tiles = stat_tiles(v.st, v.kgs, v.pages);
+    stat_grid(ui, &stat_tiles(v.st, v.kgs, v.pages));
+}
+
+/// `.pscope-counts`: tiles at least 84px wide that share the row, two rows high, then it scrolls.
+fn stat_grid(ui: &mut Ui, tiles: &[Tile]) {
+    const GAP: f32 = 5.0;
+    const TILE: Vec2 = vec2(84.0, 49.0);
+    let l = look(ui.ctx());
+    let room = ui.available_width() + GAP;
     let per_row = (1..=tiles.len())
-        .take_while(|n| f32::from(u16::try_from(*n).unwrap_or(u16::MAX)) * pitch <= room)
+        .take_while(|n| f32::from(u16::try_from(*n).unwrap_or(u16::MAX)) * (TILE.x + GAP) <= room)
         .count()
         .max(1);
-    for row in tiles.chunks(per_row) {
-        ui.horizontal(|ui| {
-            for t in row {
-                let tip = match t.note {
-                    Some(n) => format!("{} ({n})", t.label),
-                    None => t.label.clone(),
-                };
-                let r = egui::Frame::group(ui.style()).show(ui, |ui| {
-                    ui.set_width(TILE_W);
-                    ui.vertical(|ui| {
-                        ui.label(RichText::new(&t.value).strong().size(18.0));
-                        ui.add(egui::Label::new(&t.label).truncate());
-                        if let Some(n) = t.note {
-                            ui.label(RichText::new(n).weak().italics());
-                        }
-                    });
+    let n = f32::from(u16::try_from(per_row).unwrap_or(u16::MAX));
+    let width = room / n - GAP;
+    ScrollArea::vertical()
+        .id_salt("pscope-counts")
+        .max_height(2.0 * TILE.y + GAP)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing = vec2(GAP, GAP);
+            for row in tiles.chunks(per_row) {
+                ui.horizontal(|ui| {
+                    for t in row {
+                        stat(ui, l, t, vec2(width, TILE.y));
+                    }
                 });
-                tooltip(r.response, &tip);
             }
         });
+}
+
+/// `.psc`: the figure, its one-line label and the note under it.
+fn stat(ui: &mut Ui, l: &Look, t: &Tile, size: Vec2) {
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
+    l.stat.rest.paint(ui.painter(), rect);
+    let ink = match t.of {
+        Of::Personal => l.green,
+        Of::Work => l.amber,
+        Of::Cui => l.red,
+        Of::Kg => l.accent_2,
+    };
+    let lines = [
+        (
+            Some(t.value.as_str()),
+            PANEL_TITLE.weight(700.0).line(1.25).mono(),
+            ink,
+        ),
+        (
+            Some(t.label.as_str()),
+            TypeStyle::new(9.0).line(1.3).spacing(0.45).upper(),
+            l.txt_4,
+        ),
+        (
+            t.note,
+            TypeStyle::new(8.5).line(1.2).spacing(0.34),
+            l.txt_4.gamma_multiply(0.72),
+        ),
+    ];
+    let all: f32 = lines
+        .iter()
+        .filter(|(text, ..)| text.is_some())
+        .map(|(_, style, _)| style.line_px())
+        .sum();
+    let mut top = rect.center().y - all / 2.0;
+    for (i, (text, style, ink)) in lines.into_iter().enumerate() {
+        let Some(text) = text else { continue };
+        let g = style.one_line(ui.ctx(), text, ink, size.x - 14.0);
+        let at =
+            Rect::from_center_size(pos2(rect.center().x, top + style.line_px() / 2.0), g.size());
+        top += style.line_px();
+        let node = ui.interact(at, resp.id.with(i), Sense::hover());
+        node.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
+        ui.painter().galley(at.min, g, ink);
     }
+    let tip = match t.note {
+        Some(n) => format!("{} ({n})", t.label),
+        None => t.label.clone(),
+    };
+    tooltip(resp, &tip);
 }
 
 /// The legacy CUI facts still in the main store, with the move button.
@@ -762,19 +865,29 @@ fn legacy_row(ui: &mut Ui, v: &View<'_>, todo: &mut Option<Todo>) {
     if legacy == 0 {
         return;
     }
-    ui.label(RichText::new(format!("{legacy} legacy CUI fact(s) sit in the main store from before isolation - not recalled or exported.")).color(v.amber));
-    if b(v.st, "cuiUnlocked") {
-        let r = button(ui, "Move into the CUI store");
+    let open = b(v.st, "cuiUnlocked");
+    let mut text = format!(
+        "{legacy} legacy CUI fact(s) sit in the main store from before isolation - not recalled or exported."
+    );
+    if !open {
+        text.push_str(" Select CUI and unlock its store to move them into isolation.");
+    }
+    note_with(ui, NoteTone::Warn, "info", &[Span::T(&text)], |ui| {
+        if !open {
+            return;
+        }
+        let r = icon_btn(ui, "shield", "Move into the CUI store", ButtonKind::Default);
         if tooltip(r, "Move into the isolated store|Relocates these cui facts (ids + timestamps preserved) into the separate CUI store, then removes them from the main store. Audited.").clicked() {
             *todo = Some(Todo::Send(Act::Migrate, "/api/personal/cui/migrate", json!({})));
         }
-    } else {
-        ui.label("Select CUI and unlock its store to move them into isolation.");
-    }
+    });
 }
 
 fn unavailable(ui: &mut Ui) {
-    ui.label("Personalization is unavailable - update the GUI server.");
+    note(
+        ui,
+        "Personalization is unavailable - update the GUI server.",
+    );
 }
 
 /// Enter in a single-line field submits it.
@@ -792,15 +905,16 @@ fn confirm_box(
     todo: &mut Option<Todo>,
     act: Todo,
 ) {
-    egui::Frame::group(ui.style()).show(ui, |ui| {
-        ui.label(RichText::new(title).strong());
-        ui.label(desc);
-        ui.label(RichText::new(meta).weak());
+    let spans = [Span::B(title), Span::T(" "), Span::T(desc)];
+    note_with(ui, NoteTone::Warn, "info", &spans, |ui| {
+        let quiet = look(ui.ctx()).txt_3;
+        CAPTION.label(ui, meta, quiet);
         ui.horizontal(|ui| {
-            if button(ui, yes).clicked() {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            if ui.add(Button::new(yes).kind(ButtonKind::Danger)).clicked() {
                 *todo = Some(act);
             }
-            if button(ui, "Cancel").clicked() {
+            if ui.add(Button::new("Cancel")).clicked() {
                 *todo = Some(Todo::Cancel);
             }
         });
@@ -808,36 +922,59 @@ fn confirm_box(
 }
 
 /// `passphraseChangeHtml`: collapsed form, both new entries must match.
-fn change_form(ui: &mut Ui, which: Which, f: &mut [String; 3], todo: &mut Option<Todo>, w: f32) {
+fn change_form(ui: &mut Ui, which: Which, f: &mut [String; 3], todo: &mut Option<Todo>) {
     let what = if which == Which::Cui {
         "CUI passphrase"
     } else {
         "passphrase"
     };
-    CollapsingHeader::new(format!("Change {what}"))
-        .id_salt(("ppass", which.id()))
-        .show(ui, |ui| {
-            let hello = if which == Which::Main { " Windows Hello / Touch ID unlock keeps working." } else { "" };
-            ui.label(format!("Your store's key stays the same; it is re-sealed under the new {what}, and the old one stops opening the store.{hello}"));
-            let [cur, new, conf] = f;
-            let name = format!("Current {what}");
-            field_row(ui, "Current", w, |ui| secret_field_hint(ui, cur, &name, &name), |_| {});
-            let name = format!("New {what}");
-            field_row(ui, "New", w, |ui| secret_field_hint(ui, new, &name, &format!("{name} (min 8 chars)")), |_| {});
-            let name = format!("Confirm new {what}");
-            let (_, click) = field_row(ui, "Confirm", w, |ui| secret_field_hint(ui, conf, &name, &name), |ui| button(ui, "Change").clicked());
-            if !click {
-                return;
-            }
-            *todo = Some(if cur.is_empty() || new.is_empty() {
-                Todo::Toast(toast("Fill in both passphrases", "Enter the current one and the new one.", 3000.0).tone(ToastTone::Warn))
-            } else if new != conf {
-                Todo::Toast(toast("The new passphrases don't match", "Type the new passphrase the same way twice.", 3000.0).tone(ToastTone::Warn))
-            } else {
-                let body = json!({ "which": which.id(), "current": cur.as_str(), "next": new.as_str() });
-                Todo::Send(Act::Pass(which), "/api/personal/passphrase", body)
-            });
-        });
+    let id = ui.scope_id().with(("ppass", which.id()));
+    let open = ui.data(|d| d.get_temp(id).unwrap_or(false));
+    let r = icon_btn(ui, "shield", &format!("Change {what}"), ButtonKind::Default);
+    ui.ctx()
+        .accesskit_node_builder(r.id, |n| n.set_expanded(open));
+    if r.clicked() {
+        ui.data_mut(|d| d.insert_temp(id, !open));
+    }
+    if !open {
+        return;
+    }
+    let hello = if which == Which::Main {
+        " Windows Hello / Touch ID unlock keeps working."
+    } else {
+        ""
+    };
+    let text = format!(
+        "Your store's key stays the same; it is re-sealed under the new {what}, and the old one stops opening the store.{hello}"
+    );
+    note_rich(ui, NoteTone::Plain, "info", &[Span::T(&text)]);
+    let [cur, new, conf] = f;
+    // As wide as the last field, which shares its row with the button (ADR-0633).
+    let full = field_width(ui, trail_width(ui, &[&[("shield", "Change")]]));
+    let name = format!("Current {what}");
+    ui.add(TextInput::new(cur, &name).hint(&name).secret().width(full));
+    let name = format!("New {what}");
+    let hint = format!("{name} (min 8 chars)");
+    ui.add(TextInput::new(new, &name).hint(&hint).secret().width(full));
+    let name = format!("Confirm new {what}");
+    if !pass_row(ui, conf, (&name, &name), "Change", ButtonKind::Ok).1 {
+        return;
+    }
+    let warn = |title, desc| Todo::Toast(toast(title, desc, 3000.0).tone(ToastTone::Warn));
+    *todo = Some(if cur.is_empty() || new.is_empty() {
+        warn(
+            "Fill in both passphrases",
+            "Enter the current one and the new one.",
+        )
+    } else if new != conf {
+        warn(
+            "The new passphrases don't match",
+            "Type the new passphrase the same way twice.",
+        )
+    } else {
+        let body = json!({ "which": which.id(), "current": cur.as_str(), "next": new.as_str() });
+        Todo::Send(Act::Pass(which), "/api/personal/passphrase", body)
+    });
 }
 
 /// `secCui`: the isolated CUI store's create, unlock, lock and destroy.
@@ -848,17 +985,19 @@ fn cui_block(
     change: &mut [String; 3],
     todo: &mut Option<Todo>,
 ) {
-    let (st, w, red, green, confirm) = (v.st, v.w, v.red, v.green, &v.confirm);
+    let (st, confirm) = (v.st, &v.confirm);
+    ui.add_space(3.0);
+    dashed_rule(ui);
+    ui.add_space(6.0);
     let configured = b(st, "cuiConfigured");
     if !configured {
-        ui.label(RichText::new("The CUI compartment uses a separate encrypted store with its own passphrase (recommended distinct from your main one). Create it to start storing CUI in isolation.").color(red));
-        let (r, click) = field_row(
+        note_icon(
             ui,
-            "CUI passphrase",
-            w,
-            |ui| secret_field_hint(ui, pass, "New CUI passphrase", "New CUI passphrase (min 8)"),
-            |ui| button(ui, "Create CUI store").clicked(),
+            "shield",
+            "The CUI compartment uses a **separate encrypted store** with its **own passphrase** (recommended distinct from your main one). Create it to start storing CUI in isolation.",
         );
+        let names = ("New CUI passphrase", "New CUI passphrase (min 8)");
+        let (r, click) = pass_row(ui, pass, names, "Create CUI store", ButtonKind::Danger);
         if click || entered(ui, &r) {
             *todo = Some(Todo::Send(
                 Act::CuiSetup,
@@ -869,15 +1008,13 @@ fn cui_block(
         return;
     }
     if b(st, "cuiUnlocked") {
-        ui.label(
-            RichText::new(
-                "CUI store unlocked for this session. It auto-locks when you switch away from CUI.",
-            )
-            .color(green),
-        );
+        let text =
+            "CUI store unlocked for this session. It auto-locks when you switch away from CUI.";
+        note_rich(ui, NoteTone::Ok, "check", &[Span::T(text)]);
         ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 7.0;
             if tooltip(
-                button(ui, "Lock CUI"),
+                icon_btn(ui, "shield", "Lock CUI", ButtonKind::Default),
                 "Lock the CUI store|Wipes only the CUI key. Your main store stays unlocked.",
             )
             .clicked()
@@ -891,14 +1028,13 @@ fn cui_block(
             destroy_button(ui, todo);
         });
     } else {
-        ui.label(RichText::new("The CUI store is locked (it locks whenever CUI isn't selected). Enter its passphrase to unlock it for this session.").color(red));
-        let (r, click) = field_row(
+        note_icon(
             ui,
-            "CUI passphrase",
-            w,
-            |ui| secret_field_hint(ui, pass, "CUI passphrase", "CUI passphrase"),
-            |ui| button(ui, "Unlock CUI").clicked(),
+            "shield",
+            "The CUI store is **locked** (it locks whenever CUI isn't selected). Enter its passphrase to unlock it for this session.",
         );
+        let name = "CUI passphrase";
+        let (r, click) = pass_row(ui, pass, (name, name), "Unlock CUI", ButtonKind::Danger);
         if click || entered(ui, &r) {
             *todo = Some(Todo::Send(
                 Act::CuiUnlock,
@@ -920,12 +1056,23 @@ fn cui_block(
         );
     }
     if b(st, "cuiUnlocked") {
-        change_form(ui, Which::Cui, change, todo, w);
+        change_form(ui, Which::Cui, change, todo);
     }
 }
 
+/// `.pscope-cui`'s dashed top line.
+fn dashed_rule(ui: &mut Ui) {
+    let l = look(ui.ctx());
+    let size = vec2(ui.available_width(), 1.0);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let ink = mix(l.red, 0.3, l.line_soft);
+    let ends = [rect.left_center(), rect.right_center()];
+    let line = egui::Shape::dashed_line(&ends, Stroke::new(1.0, ink), 3.0, 3.0);
+    ui.painter().extend(line);
+}
+
 fn destroy_button(ui: &mut Ui, todo: &mut Option<Todo>) {
-    let r = button(ui, "Destroy CUI records");
+    let r = icon_btn(ui, "close", "Destroy CUI records", ButtonKind::Danger);
     if tooltip(r, "Destroy CUI records|Irreversibly deletes the encrypted CUI store file and wipes its key. NARA-aligned records destruction - this cannot be undone.").clicked() {
         *todo = Some(Todo::Ask(Confirm::Destroy));
     }

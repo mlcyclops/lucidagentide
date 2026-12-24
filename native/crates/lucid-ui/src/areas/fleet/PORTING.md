@@ -199,7 +199,7 @@ Each row is `done (test)` or `left: reason`. A row marked done with a `left:` ta
 - FLEET-096: left: attachments need base64 bytes, attach tray model, OS picker/paste seam
 - FLEET-097: left: Knowledge/Skills/Connectors belong to other areas
 - FLEET-098: left: attachments (as FLEET-096)
-- FLEET-099: left: drop-to-attach not built (owner sign-off pending)
+- FLEET-099: left: drop-to-attach not built (sign-off pending)
 - FLEET-100: left: no OS file picker
 - FLEET-101: left: dictation needs lucid-audio STT (chat/voice)
 - FLEET-102: left: dictation (as FLEET-101)

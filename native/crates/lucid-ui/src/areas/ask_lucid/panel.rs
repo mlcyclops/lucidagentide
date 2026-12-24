@@ -717,9 +717,19 @@ impl Area for AskLucid {
         super::window::show(self, ui, ctx);
     }
 
+    fn floating_rect(&mut self, window: egui::Rect, ctx: &AreaCtx<'_>) -> Option<egui::Rect> {
+        Some(super::window::float_rect(self, window, ctx))
+    }
+
+    fn floating_ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) -> bool {
+        self.egui.get_or_insert_with(|| ui.ctx().clone());
+        super::window::float(self, ui, ctx)
+    }
+
     fn background(&mut self, ctx: &AreaCtx<'_>) {
         if let Some(egui) = self.egui.clone() {
             let now = egui.input(|i| i.time);
+            super::window::drop_float(self, egui.cumulative_pass_nr());
             self.poll_screen(ctx, now);
             // Sampled whether or not the panel is shown (`followScreenForLucid`).
             if let Some(surfaces) = super::screen::rec_surfaces(&egui) {

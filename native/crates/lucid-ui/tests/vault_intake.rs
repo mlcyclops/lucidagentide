@@ -14,6 +14,7 @@ use egui_kittest::kittest::Queryable;
 use egui_kittest::{Harness, SnapshotOptions};
 use lucid_ui::areas::vault::intake::RequestDialog;
 use lucid_ui::areas::{AreaCtx, Engine, EngineCall, EngineReply, Requests};
+use lucid_ui::shell::Shell;
 use lucid_ui_kit::audit::audit_harness;
 use lucid_ui_kit::theme::{Palette, apply, palette};
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
@@ -148,6 +149,11 @@ fn harness(theme: &str, size: Vec2, engine: &FakeEngine) -> Harness<'static, Wor
     };
     let mut h = Harness::builder().with_size(size).build_ui_state(
         |ui, w: &mut World| {
+            if !lucid_ui_kit::look::enabled(ui.ctx()) {
+                lucid_ui_kit::look::enable(ui.ctx());
+                ui.ctx().request_repaint();
+                return;
+            }
             apply(ui.ctx(), w.palette);
             let actx = AreaCtx::new(w.palette, &w.req, &w.engine);
             w.dialog.ui(ui, &actx);
@@ -397,6 +403,27 @@ fn text_file_fallback_waits_then_stores() {
     h.get_by_label(&editor("OpenAI API key is in the vault as OPENAI_API_KEY (ends in WXYZ). LUCID read the text file, overwrote it with zeros and deleted it. Close the your text editor tab without keeping it."));
 }
 
+/// SETTINGS-141, -143, -146, -148: the states of the enter and wait steps.
+#[test]
+fn evidence_enter_and_wait_states() {
+    let (mut h, engine) = opened("lucid-dark", WIDE, &[REQ_1]);
+    engine.reply(
+        "/api/secret/submit",
+        r#"{"ok":false,"error":"nothing was captured","code":"empty"}"#,
+    );
+    click(&mut h, "Save to vault");
+    evidence("SETTINGS-148-request-error-dark-wide-after", &mut h);
+    engine.reply("/api/secret/fallback", r#"{"ok":false,"error":"no text editor could be opened on this computer","code":"fallback"}"#);
+    click(&mut h, "Use a text file instead");
+    evidence("SETTINGS-146-request-refused-dark-wide-after", &mut h);
+    engine.reply(
+        "/api/secret/fallback",
+        r#"{"ok":true,"data":{"path":"/run/user/1000/lucid-secret-fake/paste-OpenAI-here.txt"}}"#,
+    );
+    click(&mut h, "Use a text file instead");
+    evidence("SETTINGS-143-request-wait-dark-wide-after", &mut h);
+}
+
 #[test]
 fn manager_answer_with_azure_fields() {
     let (mut h, engine) = opened("lucid-dark", WIDE, &[REQ_1]);
@@ -421,6 +448,7 @@ fn manager_answer_with_azure_fields() {
         serde_json::json!({"vaultName":"fake-kv","cloud":"public","auth":"azure-cli"})
     );
     h.get_by_label("Copying secrets to Azure Key Vault is an Enterprise feature and the LUCID Enterprise add-on is not installed.");
+    evidence("SETTINGS-154-request-outcome-dark-wide-after", &mut h);
     click(&mut h, "Close");
     assert!(h.query_by_label("A secret is needed").is_none());
 }
@@ -627,4 +655,79 @@ fn a_last4_that_splits_an_emoji_draws_no_missing_glyph() {
     engine.reply("/api/secret/submit", &STORED.replace("WXYZ", r"\ude00xyz"));
     click(&mut h, "Save to vault");
     h.get_by_label("OpenAI API key is in the vault as OPENAI_API_KEY (ends in xyz).");
+}
+
+/// The whole window on `area`'s rail entry, with one request waiting.
+fn shell(
+    theme: &str,
+    size: Vec2,
+    engine: &FakeEngine,
+    open: Option<&str>,
+) -> Harness<'static, Shell> {
+    engine.reply("/api/secret/pending", &pending(&[REQ_1]));
+    engine.reply("/api/secret/manager", NO_ENTERPRISE);
+    let mut shell = Shell::new(Box::new(engine.clone()));
+    shell.set_theme(theme);
+    if let Some(label) = open {
+        // The request arrives while another surface is already up.
+        let first = engine
+            .replies
+            .lock()
+            .expect("lock")
+            .remove("/api/secret/pending");
+        let mut h = Harness::builder()
+            .with_size(size)
+            .build_ui_state(|ui, s: &mut Shell| s.ui(ui), shell);
+        h.step();
+        h.get_by_label(label).click();
+        h.run_steps(3);
+        for body in first.into_iter().flatten() {
+            engine.reply("/api/secret/pending", &body);
+        }
+        h.run_steps(3);
+        return h;
+    }
+    let mut h = Harness::builder()
+        .with_size(size)
+        .build_ui_state(|ui, s: &mut Shell| s.ui(ui), shell);
+    h.run_steps(3);
+    h
+}
+
+/// SETTINGS-132: the dialog opens whatever area is active, over Settings too, and its own
+/// buttons take the click.
+#[test]
+fn the_request_opens_over_the_conversation_and_over_settings() {
+    for open in [None, Some("Settings")] {
+        let engine = FakeEngine::default();
+        let mut h = shell("lucid-dark", WIDE, &engine, open);
+        assert!(
+            h.query_by_label(lucid_ui::areas::vault::intake_view::TITLE)
+                .is_some(),
+            "dialog over {open:?}: {:?}",
+            engine.calls()
+        );
+        h.get_by_role_and_label(Role::Button, "Cancel").click();
+        h.run_steps(3);
+        assert_eq!(engine.count("/api/secret/cancel"), 1, "{open:?}");
+    }
+}
+
+#[test]
+fn evidence_request_over_the_conversation() {
+    let mut all = egui_kittest::SnapshotResults::default();
+    for (theme, tn) in [("lucid-dark", "dark"), ("lucid-light", "light")] {
+        for (size, wn) in [(WIDE, "wide"), (NARROW, "narrow")] {
+            let engine = FakeEngine::default();
+            let mut h = shell(theme, size, &engine, None);
+            let report = audit_harness(&h);
+            assert!(report.is_clean(), "{report:?}");
+            let out = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../docs/parity/evidence");
+            h.snapshot_options(
+                format!("SETTINGS-132-request-over-chat-after-lucid-{tn}-{wn}"),
+                &SnapshotOptions::new().output_path(out),
+            );
+            all.extend(h.take_snapshot_results());
+        }
+    }
 }

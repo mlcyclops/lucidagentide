@@ -32,5 +32,7 @@ pub mod omp_bin;
 mod proc;
 /// Tool-result window sized to the chat model (port of `desktop/result_window.ts` and its overlay writer).
 pub mod result_window;
+/// One question, one answer, on an omp process of its own (port of `complete` in `desktop/acp_backend.ts`).
+pub mod short_answers;
 /// Rate-limit usage per provider from response headers (port of `desktop/usage_meter.ts`).
 pub mod usage_meter;

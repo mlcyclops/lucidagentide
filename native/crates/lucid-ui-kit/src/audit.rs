@@ -51,6 +51,27 @@ pub struct AuditBox {
     pub kind: BoxKind,
     /// Index (into the same list) of the box this one is nested in, if any.
     pub parent: Option<usize>,
+    /// Set when the original puts the box closer to others than [`MIN_GAP`].
+    pub tight: Option<Tight>,
+}
+
+/// Why a box may stand closer than [`MIN_GAP`] ([`crate::clip`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub enum Tight {
+    /// One of a group of controls (its number) with this gap between them.
+    Group(usize, f32),
+    /// Its room is inside its own rect; others may start at its edge.
+    Padded,
+}
+
+/// The smallest gap allowed between two boxes.
+fn gap_between(a: &AuditBox, b: &AuditBox, min_gap: f32) -> f32 {
+    match (a.tight, b.tight) {
+        (Some(Tight::Padded), _) | (_, Some(Tight::Padded)) => 0.0,
+        (Some(Tight::Group(i, gap)), Some(Tight::Group(j, _))) if i == j => gap.min(min_gap),
+        _ => min_gap,
+    }
 }
 
 /// Which rule a violation breaks.
@@ -156,6 +177,7 @@ pub fn audit_boxes(boxes: &[AuditBox], min_gap: f32) -> AuditReport {
                 continue;
             }
             let (b, rb) = (&boxes[j], boxes[j].rect);
+            let min_gap = gap_between(a, b, min_gap);
             let overlap_x = ra.right().min(rb.right()) - ra.left().max(rb.left());
             let overlap_y = ra.bottom().min(rb.bottom()) - ra.top().max(rb.top());
             if overlap_x > 2.0 && overlap_y > 2.0 {
@@ -318,6 +340,7 @@ pub fn report_card(
                 collapsed_header,
             },
             parent: None,
+            tight: None,
         });
     });
 }
@@ -354,6 +377,7 @@ pub fn collect_boxes<State>(harness: &Harness<'_, State>) -> Vec<AuditBox> {
         Some(above.map(|l| l.id.accesskit_id()).collect())
     });
     let clips = crate::clip::reported(&harness.ctx);
+    let tight = crate::clip::tight(&harness.ctx);
     let mut ids = Vec::new();
     let mut parents = Vec::new();
     for node in harness.root().children_recursive() {
@@ -394,6 +418,12 @@ pub fn collect_boxes<State>(harness: &Harness<'_, State>) -> Vec<AuditBox> {
             rect,
             kind,
             parent: None,
+            tight: tight
+                .iter()
+                .enumerate()
+                .filter(|(_, (r, _))| r.expand(0.5).contains_rect(rect))
+                .min_by(|a, b| a.1.0.area().total_cmp(&b.1.0.area()))
+                .map(|(n, (_, gap))| gap.map_or(Tight::Padded, |gap| Tight::Group(n, gap))),
         });
     }
     for n in 0..ids.len() {
@@ -448,6 +478,36 @@ mod tests {
     }
 
     #[test]
+    fn a_tight_group_keeps_its_own_gap_and_the_usual_one_to_others() {
+        let at = |x: f32, tight| AuditBox {
+            name: format!("box at {x}"),
+            rect: Rect::from_min_size(pos2(x, 0.0), vec2(20.0, 20.0)),
+            kind: BoxKind::Control,
+            parent: None,
+            tight,
+        };
+        let group = Some(Tight::Group(0, 2.0));
+        let touch = |b: &[AuditBox]| audit_boxes(b, MIN_GAP).violations.len();
+        assert_eq!(touch(&[at(0.0, group), at(22.0, group)]), 0);
+        assert_eq!(
+            touch(&[at(0.0, group), at(21.0, group)]),
+            1,
+            "closer than its gap"
+        );
+        assert_eq!(touch(&[at(0.0, group), at(22.0, None)]), 1, "to a stranger");
+        assert_eq!(
+            touch(&[at(0.0, group), at(22.0, Some(Tight::Group(1, 2.0)))]),
+            1
+        );
+        assert_eq!(touch(&[at(0.0, Some(Tight::Padded)), at(20.0, None)]), 0);
+        assert_eq!(
+            touch(&[at(0.0, Some(Tight::Padded)), at(10.0, None)]),
+            1,
+            "overlap"
+        );
+    }
+
+    #[test]
     fn audit_matches_ts_golden() {
         let json: Value = serde_json::from_str(include_str!(
             "../../../fixtures/lucid-ui-kit/audit/cases.json"
@@ -479,6 +539,7 @@ mod tests {
                             }),
                         },
                     },
+                    tight: None,
                     parent: b["parent"]
                         .as_str()
                         .map(|p| names.iter().position(|n| *n == p).unwrap()),

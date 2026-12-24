@@ -17,6 +17,7 @@ lucid-base = { path = "crates/lucid-base" }
 lucid-attach = { path = "crates/lucid-attach" }
 lucid-policy = { path = "crates/lucid-policy" }
 lucid-vault = { path = "crates/lucid-vault" }
+lucid-settings = { path = "crates/lucid-settings" }
 lucid-models = { path = "crates/lucid-models" }
 lucid-jobs = { path = "crates/lucid-jobs" }
 lucid-workspace = { path = "crates/lucid-workspace" }
@@ -35,7 +36,7 @@ lucid-scene = { path = "crates/lucid-scene" }
 lucid-ui-kit = { path = "crates/lucid-ui-kit" }
 lucid-ui = { path = "crates/lucid-ui" }
 egui = { version = "0.38", default-features = false, features = ["default_fonts"] }
-egui_extras = { version = "0.38", default-features = false }
+egui_extras = { version = "0.38", default-features = false, features = ["svg"] }
 egui_kittest = { version = "0.38", features = ["snapshot", "wgpu"] }
 png = "0.18"
 pulldown-cmark = { version = "0.13", default-features = false }

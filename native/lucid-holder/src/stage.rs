@@ -77,6 +77,7 @@ struct Entry {
 
 /// The parts of the install no lane runs:
 /// - under `repo/bin`, everything but the holder and the AppContainer helper (the app's own programs);
+/// - the engine as one file, `repo/desktop/dev.js` (a Windows package has it);
 /// - the desktop UI: `repo/desktop/node_modules` (the editor) and, in `repo/desktop/renderer`, all but sources and
 ///   JSON (engine modules import a few of those);
 /// - on a glibc Linux, the packages built for musl, which the shipped bun never loads.
@@ -85,7 +86,7 @@ fn skipped(rel: &[&str]) -> bool {
         let name = name.strip_suffix(".exe").unwrap_or(name);
         return name != "lucid-holder" && name != "lucid-appcontainer";
     }
-    if let ["repo", "desktop", "node_modules", ..] = rel {
+    if let ["repo", "desktop", "node_modules" | "dev.js", ..] = rel {
         return true;
     }
     if cfg!(all(target_os = "linux", target_env = "gnu")) {

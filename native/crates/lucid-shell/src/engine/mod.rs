@@ -5,31 +5,29 @@
 //!
 //! Pure decision cores first, each a port of one TypeScript module:
 //! [`launch`] (spawn command and environment), [`port_guard`] (the nonce handshake), [`orphan`]
-//! (reaping our own orphan), [`parent_watch`], [`discovery`], [`reaper`] (leftovers of an unclean run).
-//! [`launch_keys`] holds the per-launch token and nonce, [`supervisor`] the start, health, restart and stop
-//! loop over a [`supervisor::Spawner`] seam.
+//! (reaping our own orphan), [`parent_watch`], [`discovery`]; `lucid_base::leftover_reaper` has the leftovers of
+//! an unclean run. [`front_door`] puts the program in front of the engine that owns its port. [`launch_keys`] holds the per-launch token and nonce, [`supervisor`] the start, health,
+//! restart and stop loop over a [`supervisor::Spawner`] seam.
 
 mod js;
 
 pub mod discovery;
+pub mod front_door;
 pub mod launch;
 pub mod launch_keys;
 pub mod orphan;
 pub mod parent_watch;
 pub mod port_guard;
-pub mod reaper;
 pub mod supervisor;
 
-/// A program and its argv, as the TypeScript `{ cmd, args, env? }` specs: spawned directly, never
-/// through a shell string (`env` holds extra variables merged over the parent's).
+/// A program and its argv, as the TypeScript `{ cmd, args }` specs: spawned directly, never through a
+/// shell string.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandSpec {
     /// The program.
     pub cmd: String,
     /// Its arguments.
     pub args: Vec<String>,
-    /// Extra environment for this one command.
-    pub env: Vec<(String, String)>,
 }
 
 impl CommandSpec {
@@ -37,7 +35,6 @@ impl CommandSpec {
         Self {
             cmd: cmd.into(),
             args,
-            env: Vec::new(),
         }
     }
 }
@@ -91,7 +88,6 @@ pub(crate) fn run_with_timeout(
     use std::process::{Command, Stdio};
     let mut cmd = Command::new(&spec.cmd);
     cmd.args(&spec.args)
-        .envs(spec.env.iter().map(|(k, v)| (k, v)))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
