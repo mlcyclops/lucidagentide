@@ -849,11 +849,21 @@ async fn a_program_that_takes_the_engines_place_gets_nothing() {
             .await;
             let (code, body) = program.ask("/die").await;
             assert_eq!(code, 502, "{body}");
+        } else {
+            soon("the place to be taken", async {
+                while of(&taken.places) == 0 {
+                    tokio::time::sleep(AGAIN).await;
+                }
+            })
+            .await;
         }
         let began = std::time::Instant::now();
         while began.elapsed() < Duration::from_secs(3) {
-            let (code, body) = program.ask("/env?t=SECRET-query").await;
-            assert!([200, 502, 503].contains(&code), "{body}");
+            // Several at once: one of them has a kept connection, the others need new ones.
+            let ask = || program.ask("/env?t=SECRET-query");
+            for (code, body) in <[_; 3]>::from(tokio::join!(ask(), ask(), ask())) {
+                assert!([200, 502, 503].contains(&code), "{body}");
+            }
             tokio::time::sleep(AGAIN).await;
         }
         assert!(of(&taken.places) > 0, "{when:?}: it took a place");

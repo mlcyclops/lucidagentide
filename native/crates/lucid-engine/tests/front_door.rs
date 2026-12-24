@@ -6,6 +6,7 @@
 mod common;
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use common::{
@@ -650,6 +651,173 @@ async fn nothing_is_sent_once_the_engine_has_ended() {
         .await;
     assert_eq!(code, 503);
     assert_eq!(soon("the end", listener.recv()).await.expect("an end"), b"");
+}
+
+/// What an engine does with the requests on one connection, after the front door's question.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Then {
+    /// Answers them all.
+    Serves,
+    /// Closes the connection after each answer without a word about it.
+    Leaves,
+    /// Says that it closes.
+    Closes,
+    /// Breaks off at the second one, which it has read.
+    BreaksOff,
+    /// Does not answer the second one, nor any question from then on.
+    StandsStill,
+    /// Takes a second for the second one.
+    Thinks,
+}
+
+/// An engine that writes down the target of each request, behind a front door, and what it was asked.
+async fn keeping(
+    then: Then,
+    folder: &Folder,
+    limits: Limits,
+) -> (common::Door, SmallEngine, mpsc::UnboundedReceiver<String>) {
+    let file = folder.0.join("e.sock");
+    let (seen, got) = mpsc::unbounded_channel();
+    let still = Arc::<AtomicBool>::default();
+    let it = who();
+    let me = it.clone();
+    let engine = SmallEngine::on_file(&file, move |mut c| {
+        let (seen, still, me) = (seen.clone(), Arc::clone(&still), me.clone());
+        async move {
+            if still.load(Ordering::SeqCst) {
+                c.rest_of_it().await;
+                return;
+            }
+            if !prove(&mut c, &me).await {
+                return;
+            }
+            let mut count = 0;
+            while let Some(head) = c.head().await {
+                c.body(&head).await;
+                count += 1;
+                let target = head.split(' ').nth(1).expect("a target").to_owned();
+                let _ = seen.send(target);
+                match then {
+                    Then::BreaksOff if count == 2 => return,
+                    Then::StandsStill if count == 2 => {
+                        still.store(true, Ordering::SeqCst);
+                        c.rest_of_it().await;
+                        return;
+                    }
+                    Then::Thinks if count == 2 => {
+                        tokio::time::sleep(Duration::from_secs(1)).await;
+                    }
+                    _ => {}
+                }
+                let close = if then == Then::Closes {
+                    "Connection: close\r\n"
+                } else {
+                    ""
+                };
+                c.send(format!(
+                    "HTTP/1.1 200 OK\r\n{close}Content-Length: 2\r\n\r\n{{}}"
+                ))
+                .await;
+                if [Then::Leaves, Then::Closes].contains(&then) {
+                    return;
+                }
+            }
+        }
+    });
+    let (state, lifeline) = Engine::started(&file, std::process::id(), it);
+    it_runs(lifeline);
+    let door = door(EngineState::Up(state), OwnerTable::embedded(), limits).await;
+    (door, engine, got)
+}
+
+/// All that has arrived so far.
+fn arrived(got: &mut mpsc::UnboundedReceiver<String>) -> Vec<String> {
+    std::iter::from_fn(|| got.try_recv().ok()).collect()
+}
+
+/// Asks for `/<n>` and gives the status of the answer.
+async fn ask_for(door: &common::Door, n: usize) -> (u16, String) {
+    let mut client = Conn::open(door.addr).await;
+    let (code, _, body) = client.ask(post(&door.host, &format!("/{n}"), "{}")).await;
+    (code, String::from_utf8(body).expect("UTF-8"))
+}
+
+/// One question for each connection and not for each request.
+#[tokio::test]
+async fn a_connection_to_the_engine_serves_many_requests() {
+    let folder = Folder::new();
+    let (door, engine, mut got) = keeping(Then::Serves, &folder, Limits::default()).await;
+    for n in 0..20 {
+        assert_eq!(ask_for(&door, n).await.0, 200);
+    }
+    let all: Vec<_> = (0..20).map(|n| format!("/{n}")).collect();
+    assert_eq!(arrived(&mut got), all);
+    assert_eq!(engine.accepted(), 1, "one after the other");
+    let three = tokio::join!(ask_for(&door, 1), ask_for(&door, 2), ask_for(&door, 3));
+    assert_eq!((three.0.0, three.1.0, three.2.0), (200, 200, 200));
+    assert_eq!(arrived(&mut got).len(), 3);
+    assert!(engine.accepted() <= 3, "never two on one at a time");
+
+    // The next engine. No connection to this one is used any more.
+    let next = Folder::new();
+    let (other, _engine, mut others) = keeping(Then::Serves, &next, Limits::default()).await;
+    let state = other.engine.borrow().clone();
+    door.engine.send_replace(state);
+    // It has the other one's port in `Host`, which this engine does not look at.
+    assert_eq!(ask_for(&door, 4).await.0, 200);
+    assert_eq!(arrived(&mut others), ["/4"]);
+    assert_eq!(arrived(&mut got), [""; 0]);
+}
+
+/// A kept connection that the engine has closed: every request arrives, on another one, and none twice.
+#[tokio::test]
+async fn a_connection_that_the_engine_has_closed_costs_no_request() {
+    for then in [Then::Leaves, Then::Closes] {
+        let folder = Folder::new();
+        let (door, mut engine, mut got) = keeping(then, &folder, Limits::default()).await;
+        for n in 0..10 {
+            assert_eq!(ask_for(&door, n).await.0, 200, "{then:?}");
+            engine.all_closed().await;
+        }
+        let all: Vec<_> = (0..10).map(|n| format!("/{n}")).collect();
+        assert_eq!(arrived(&mut got), all, "{then:?}");
+        assert_eq!(engine.accepted(), 10, "{then:?}");
+    }
+}
+
+/// It may have arrived, so it is not sent again.
+#[tokio::test]
+async fn a_request_on_a_kept_connection_that_breaks_is_not_sent_again() {
+    let folder = Folder::new();
+    let (door, engine, mut got) = keeping(Then::BreaksOff, &folder, Limits::default()).await;
+    assert_eq!(ask_for(&door, 0).await.0, 200);
+    let (code, body) = ask_for(&door, 1).await;
+    assert_eq!(code, 502, "{body}");
+    assert_eq!(engine.accepted(), 1);
+    assert_eq!(ask_for(&door, 2).await.0, 200, "on a new one");
+    assert_eq!(arrived(&mut got), ["/0", "/1", "/2"]);
+}
+
+/// An engine that thinks for longer than it may take for a question answers questions meanwhile.
+#[tokio::test]
+async fn an_engine_that_stands_still_after_its_proof_is_given_up() {
+    for (then, status) in [(Then::StandsStill, 502), (Then::Thinks, 200)] {
+        let folder = Folder::new();
+        let limits = Limits {
+            proof_wait: Duration::from_millis(300),
+            ..Limits::default()
+        };
+        let (door, _engine, mut got) = keeping(then, &folder, limits).await;
+        assert_eq!(ask_for(&door, 0).await.0, 200);
+        let (code, body) = soon("an answer", ask_for(&door, 1)).await;
+        assert_eq!(code, status, "{body}");
+        assert_eq!(
+            body.contains("stood still for 0.3 s"),
+            code == 502,
+            "{body}"
+        );
+        assert_eq!(arrived(&mut got), ["/0", "/1"], "{then:?}");
+    }
 }
 
 /// One that takes the connection and the question and stands still. The request has not gone out, and nothing waits on.
