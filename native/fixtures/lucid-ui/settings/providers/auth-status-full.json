@@ -1,0 +1,324 @@
+{
+ "ok": true,
+ "data": {
+  "gateway": [
+   {
+    "id": "asksage",
+    "name": "AskSage · Gov gateway",
+    "env": "ASKSAGE_API_KEY",
+    "oauthId": "",
+    "canOauth": false,
+    "oauthActive": false,
+    "keySet": false
+   }
+  ],
+  "majors": [
+   {
+    "id": "openai",
+    "name": "OpenAI · ChatGPT",
+    "env": "OPENAI_API_KEY",
+    "oauthId": "openai-codex",
+    "canOauth": true,
+    "deviceOauthId": "openai-codex-device",
+    "oauthActive": false,
+    "keySet": false
+   },
+   {
+    "id": "google",
+    "name": "Google · Gemini",
+    "env": "GEMINI_API_KEY",
+    "oauthId": "",
+    "canOauth": false,
+    "oauthActive": false,
+    "keySet": false
+   },
+   {
+    "id": "antigravity-cli",
+    "name": "Google · Antigravity (AI Pro / Ultra)",
+    "env": "",
+    "oauthId": "antigravity-cli",
+    "canOauth": true,
+    "riskGated": true,
+    "signInCopy": {
+     "button": "Sign in with Antigravity CLI",
+     "title": "Account risk: read this before you sign in",
+     "accept": "I accept the risk",
+     "proceed": "Continue to Google sign-in",
+     "starting": "Starting Google's Antigravity CLI sign-in. The first time, LUCID also fetches Google's CLI, which can take a few minutes…",
+     "paste": "Google's sign-in page opened. Sign in with the Google account that has AI Pro / Ultra, approve the request, then copy the authorization code (or the full address the page ends on) and paste it below.",
+     "waiting": "Code sent. Waiting for Google and the Antigravity CLI to finish. This card updates on its own once you are connected."
+    },
+    "oauthActive": false,
+    "keySet": false
+   },
+   {
+    "id": "google-ai-ultra",
+    "name": "Google · AI Ultra plan (pilot)",
+    "env": "",
+    "oauthId": "google-ai-ultra",
+    "canOauth": true,
+    "riskGated": true,
+    "signInCopy": {
+     "button": "Sign in with Google (AI Ultra)",
+     "title": "Read this before you connect your Google AI Ultra plan",
+     "accept": "I understand: personal account, not for confidential code",
+     "proceed": "Continue to Google sign-in",
+     "starting": "Starting Google's sign-in for your AI Ultra plan…",
+     "paste": "Google's sign-in page opened. Choose the personal Google account that has AI Ultra and select Connect. The card usually connects on its own when the page finishes; if the page shows a code or ends on an address that does not load, paste it below.",
+     "waiting": "Code sent. Waiting for Google to finish. This card updates on its own once you are connected."
+    },
+    "oauthActive": false,
+    "keySet": false
+   },
+   {
+    "id": "anthropic",
+    "name": "Anthropic · Claude",
+    "env": "ANTHROPIC_API_KEY",
+    "oauthId": "anthropic",
+    "canOauth": true,
+    "oauthActive": false,
+    "keySet": false
+   },
+   {
+    "id": "xai",
+    "name": "xAI · Grok",
+    "env": "XAI_API_KEY",
+    "oauthId": "xai-oauth",
+    "canOauth": true,
+    "oauthActive": false,
+    "keySet": false
+   },
+   {
+    "id": "github-copilot",
+    "name": "GitHub · Copilot",
+    "env": "",
+    "oauthId": "github-copilot",
+    "canOauth": true,
+    "oauthActive": false,
+    "keySet": false
+   },
+   {
+    "id": "azure",
+    "name": "Azure · OpenAI",
+    "env": "AZURE_OPENAI_API_KEY",
+    "oauthId": "",
+    "canOauth": false,
+    "oauthActive": false,
+    "keySet": false,
+    "fields": [
+     {
+      "env": "AZURE_OPENAI_AUTH_MODE",
+      "label": "Sign-in",
+      "options": [
+       {
+        "value": "key",
+        "label": "API key"
+       },
+       {
+        "value": "managed-identity",
+        "label": "Microsoft Entra ID: managed identity (Azure VM)"
+       },
+       {
+        "value": "azure-cli",
+        "label": "Microsoft Entra ID: Azure CLI (az login)"
+       }
+      ],
+      "set": false
+     },
+     {
+      "env": "AZURE_OPENAI_CLIENT_ID",
+      "label": "Managed identity client ID (optional)",
+      "placeholder": "user-assigned identity; blank = the VM's system-assigned identity",
+      "set": false
+     },
+     {
+      "env": "AZURE_OPENAI_RESOURCE_NAME",
+      "label": "Resource name",
+      "placeholder": "my-resource → my-resource.openai.azure.com",
+      "set": false
+     },
+     {
+      "env": "AZURE_OPENAI_BASE_URL",
+      "label": "…or full base URL",
+      "placeholder": "https://my-resource.openai.azure.com/openai/v1",
+      "set": false
+     },
+     {
+      "env": "AZURE_OPENAI_API_VERSION",
+      "label": "API version",
+      "placeholder": "v1 (default)",
+      "set": false
+     },
+     {
+      "env": "AZURE_OPENAI_DEPLOYMENT_NAME_MAP",
+      "label": "Deployment map (optional)",
+      "placeholder": "gpt-4o=my-deploy,o3=my-o3",
+      "set": false
+     }
+    ]
+   },
+   {
+    "id": "google-vertex",
+    "name": "Google Cloud · Gemini Enterprise",
+    "env": "GOOGLE_CLOUD_API_KEY",
+    "oauthId": "",
+    "canOauth": false,
+    "oauthActive": false,
+    "keySet": false,
+    "fields": [
+     {
+      "env": "GOOGLE_CLOUD_PROJECT",
+      "label": "GCP project ID",
+      "placeholder": "my-project-123",
+      "set": false
+     },
+     {
+      "env": "GOOGLE_CLOUD_LOCATION",
+      "label": "Location",
+      "placeholder": "us-central1 (or global)",
+      "set": false
+     },
+     {
+      "env": "GOOGLE_APPLICATION_CREDENTIALS",
+      "label": "Service-account JSON (blank = gcloud OAuth / ADC)",
+      "placeholder": "/path/to/sa.json, or run: gcloud auth application-default login",
+      "set": false
+     },
+     {
+      "env": "NODE_EXTRA_CA_CERTS",
+      "label": "Private CA bundle (air-gapped / GDC zone CA)",
+      "placeholder": "/path/to/zone-ca.pem, trust for private Gemini endpoints (GDC air-gapped, NIPRNet+)",
+      "set": false
+     }
+    ]
+   },
+   {
+    "id": "perplexity",
+    "name": "Perplexity · Sonar",
+    "env": "PERPLEXITY_API_KEY",
+    "oauthId": "perplexity",
+    "canOauth": false,
+    "oauthActive": false,
+    "keySet": false
+   },
+   {
+    "id": "amazon-bedrock",
+    "name": "Amazon · Bedrock",
+    "env": "AWS_BEARER_TOKEN_BEDROCK",
+    "oauthId": "",
+    "canOauth": false,
+    "oauthActive": false,
+    "keySet": false,
+    "fields": [
+     {
+      "env": "AWS_ACCESS_KEY_ID",
+      "label": "Access key ID",
+      "placeholder": "AKIA…",
+      "secret": true,
+      "set": false
+     },
+     {
+      "env": "AWS_SECRET_ACCESS_KEY",
+      "label": "Secret access key",
+      "placeholder": "wJalr…",
+      "secret": true,
+      "set": false
+     },
+     {
+      "env": "AWS_REGION",
+      "label": "Region (optional)",
+      "placeholder": "us-east-1",
+      "set": false
+     }
+    ]
+   }
+  ],
+  "others": [
+   {
+    "id": "openrouter",
+    "name": "OpenRouter",
+    "env": "OPENROUTER_API_KEY",
+    "oauthId": "openrouter",
+    "canOauth": true,
+    "oauthActive": false,
+    "keySet": false
+   },
+   {
+    "id": "deepseek",
+    "name": "DeepSeek",
+    "env": "DEEPSEEK_API_KEY",
+    "oauthId": "deepseek",
+    "canOauth": false,
+    "oauthActive": false,
+    "keySet": false
+   },
+   {
+    "id": "moonshot",
+    "name": "Moonshot · Kimi",
+    "env": "MOONSHOT_API_KEY",
+    "oauthId": "moonshot",
+    "canOauth": false,
+    "oauthActive": false,
+    "keySet": false
+   },
+   {
+    "id": "qwen-portal",
+    "name": "Alibaba · Qwen",
+    "env": "QWEN_PORTAL_API_KEY",
+    "oauthId": "qwen-portal",
+    "canOauth": true,
+    "oauthActive": false,
+    "keySet": false
+   },
+   {
+    "id": "zai",
+    "name": "Z.AI · GLM",
+    "env": "ZAI_API_KEY",
+    "oauthId": "",
+    "canOauth": false,
+    "oauthActive": false,
+    "keySet": false
+   },
+   {
+    "id": "minimax",
+    "name": "MiniMax",
+    "env": "MINIMAX_API_KEY",
+    "oauthId": "",
+    "canOauth": false,
+    "oauthActive": false,
+    "keySet": false
+   },
+   {
+    "id": "groq",
+    "name": "Groq",
+    "env": "GROQ_API_KEY",
+    "oauthId": "",
+    "canOauth": false,
+    "oauthActive": false,
+    "keySet": false
+   },
+   {
+    "id": "elevenlabs",
+    "name": "ElevenLabs · Voice",
+    "env": "ELEVENLABS_API_KEY",
+    "oauthId": "",
+    "canOauth": false,
+    "oauthActive": false,
+    "keySet": false
+   },
+   {
+    "id": "typesafe",
+    "name": "TypeSafe · Jev judgment",
+    "env": "TYPESAFE_API_KEY",
+    "oauthId": "",
+    "canOauth": false,
+    "oauthActive": false,
+    "keySet": false
+   }
+  ],
+  "vault": {
+   "state": "ok",
+   "custody": "libsecret"
+  }
+ }
+}

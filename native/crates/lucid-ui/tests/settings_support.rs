@@ -87,6 +87,13 @@ impl FakeEngine {
         self.held.push((method, path.to_owned()));
     }
 
+    /// [`FakeEngine::hold`] while building the engine.
+    #[must_use]
+    pub(crate) fn holding(mut self, method: Method, path: &str) -> Self {
+        self.hold(method, path);
+        self
+    }
+
     /// Answers every held call, oldest first.
     pub(crate) fn release(&self) {
         let parked = std::mem::take(&mut self.parked.borrow_mut().0);
@@ -150,11 +157,22 @@ pub(crate) struct St {
     pub(crate) closed: bool,
 }
 
-/// A harness drawing the area like the shell's overlay does (12 px margin).
+/// A harness drawing the area like the shell's overlay does.
 pub(crate) fn harness(
     palette: &'static Palette,
     size: Vec2,
     engine: FakeEngine,
+    setup: impl FnOnce(&mut SettingsArea),
+) -> Harness<'static, St> {
+    harness_at(palette, size, engine, 0.25, setup)
+}
+
+/// [`harness`] with `dt` seconds between frames: egui sees a double click only when frames are short.
+pub(crate) fn harness_at(
+    palette: &'static Palette,
+    size: Vec2,
+    engine: FakeEngine,
+    dt: f32,
     setup: impl FnOnce(&mut SettingsArea),
 ) -> Harness<'static, St> {
     let mut area = SettingsArea::default();
@@ -166,20 +184,28 @@ pub(crate) fn harness(
         engine,
         closed: false,
     };
-    let mut h = Harness::builder().with_size(size).build_ui_state(
-        |ui, st: &mut St| {
-            lucid_ui_kit::theme::apply(ui.ctx(), st.palette);
-            let ctx = AreaCtx::new(st.palette, &st.requests, &st.engine);
-            st.area.background(&ctx);
-            if st.closed {
-                return;
-            }
-            egui::Frame::new()
-                .inner_margin(12)
-                .show(ui, |ui| st.area.ui(ui, &ctx));
-        },
-        st,
-    );
+    let mut h = Harness::builder()
+        .with_size(size)
+        .with_step_dt(dt)
+        .with_max_steps(if dt < 0.1 { 60 } else { 4 })
+        .build_ui_state(
+            |ui, st: &mut St| {
+                if !lucid_ui_kit::look::enabled(ui.ctx()) {
+                    lucid_ui_kit::look::enable(ui.ctx());
+                    ui.ctx().request_repaint();
+                    return;
+                }
+                lucid_ui_kit::theme::apply(ui.ctx(), st.palette);
+                let time = ui.input(|i| i.time);
+                let ctx = AreaCtx::new(st.palette, &st.requests, &st.engine).with_time(time);
+                st.area.background(&ctx);
+                if st.closed {
+                    return;
+                }
+                st.area.ui(ui, &ctx);
+            },
+            st,
+        );
     h.run();
     h
 }

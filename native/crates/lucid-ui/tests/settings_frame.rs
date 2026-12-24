@@ -7,7 +7,7 @@
 
 use egui::Vec2;
 use egui::accesskit::Role;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, SnapshotOptions};
 use lucid_ui::areas::settings::SettingsArea;
 use lucid_ui::areas::settings::drawn_cards;
@@ -42,12 +42,14 @@ fn harness(
     };
     let mut h = Harness::builder().with_size(size).build_ui_state(
         |ui, st: &mut St| {
+            if !lucid_ui_kit::look::enabled(ui.ctx()) {
+                lucid_ui_kit::look::enable(ui.ctx());
+                ui.ctx().request_repaint();
+                return;
+            }
             lucid_ui_kit::theme::apply(ui.ctx(), st.palette);
             let ctx = AreaCtx::new(st.palette, &st.requests, &NoEngine);
-            // The shell's overlay frame gives the area its margin.
-            egui::Frame::new()
-                .inner_margin(12)
-                .show(ui, |ui| st.area.ui(ui, &ctx));
+            st.area.ui(ui, &ctx);
         },
         st,
     );
@@ -223,6 +225,20 @@ fn search_lists_hits_and_enter_jumps_to_the_first() {
     assert_eq!(a.query(), "", "Enter clears the box");
     assert_eq!(a.category(), "security");
     assert!(a.is_open("vaultDest"), "the first hit opens");
+}
+
+#[test]
+fn tab_goes_from_the_search_to_the_next_button() {
+    let mut h = harness(lucid_dark(), WIDE, |_| {});
+    h.get_by_label("Search settings").focus();
+    h.run();
+    h.key_press(egui::Key::Tab);
+    h.run();
+    assert!(
+        h.get_by_label("Show settings as a side panel")
+            .accesskit_node()
+            .is_focused()
+    );
 }
 
 #[test]

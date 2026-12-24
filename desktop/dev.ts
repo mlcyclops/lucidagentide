@@ -156,6 +156,7 @@ import { armJob, armSnapshot, CLI_CLIENT_HEADER, injectTokenMeta, isUiHeartbeat,
 import { applyWakeTask, type Platform as OsPlatform, type WakeTaskAction } from "./os_schedule.ts"; // P-WAKE.1: one OS task per armed job
 import { ephemeralInstallReason, externalWakeState, launcherKey, reconcileJobOsTasks, REARM_TO_KEEP, syncJobOsTask as syncOsTask, type ExternalWakeState, type OsTaskDeps } from "./job_os_task.ts"; // P-WAKE.1: arm, disarm and delete wiring
 import { loadJobArmKey, type JobArmKey } from "./job_arm_key.ts"; // P-WAKE.1: the vault-held key the arm snapshot is signed with
+import { keyringAnswered, readKeyringInBackground } from "./engine_vault.ts";
 import { keyVaultDir } from "./settings_store.ts";
 import { jobAutoAllowed, managedFleetMaxLanes, managedJobsPolicy } from "./managed_config.ts"; // P-WAKE.1 (ADR-0483 item 6): jobs.* and fleet.maxLanes
 import type { ScheduledJob } from "./scheduled_jobs.ts";
@@ -190,7 +191,7 @@ import { designDocPath, DESIGN_DOC_NAME } from "./design_doc.ts"; // P-FIGMA.2 /
 import { claimPairing, markTodo, meetingDetail, meetingsView, MEETING_HUB_CRED_REF, setMeetingHubToken } from "./meetings_hub.ts"; // P-MEET.1: Meeting Hub client; loading it takes LUCID_MEETING_HUB_TOKEN out of process.env before any child spawns
 import { handleVaultRoutes, setMainVaultToken } from "./vault_routes.ts"; // P-VAULT-V2.1 (ADR-0474): /api/vault/*; loading it takes LUCID_VAULT_MAIN_TOKEN out of process.env
 import { MEETING_HUB_ENV } from "./cred_env.ts";
-import { HandoffError, takeHandoff } from "./engine_handoff.ts"; // ADR-0861
+import { CHALLENGE_HEADER, engineProof, HandoffError, takeHandoff } from "./engine_handoff.ts"; // ADR-0861
 import { applyVaultEnv, vaultRedactEnv } from "./vault_env.ts"; // P-VAULT-V2.1 (ADR-0474): engine-side credential env; security review: a lane's redaction names
 import { handleVaultBackupRoutes } from "./vault_backup_routes.ts"; // P-VAULT-UI.1 (ADR-0475): /api/vault/backup|restore
 import { handleSessionTransferRoutes } from "./session_transfer_routes.ts"; // P-SESSXFER.1 (ADR-0682): /api/sessions/transfer|export|import
@@ -206,7 +207,7 @@ import { setDefaultWindowsHide } from "./acp.ts";
 import { HeadedBrowserRevealer } from "./headed_browser_reveal.ts"; // P-BROWSER.5 (ADR-0456): show the headed browser omp's broker spawns hidden
 import { bunProbeVerdict, isOmpSpawnFailure, OMP_PROBE_TIMEOUT_MS, ompUnavailableReport, resolveOmpBin } from "./omp_bin.ts"; // the omp binary, PROVEN runnable (fixes the v2.0.0 OAuth EPERM)
 import { listLocalProviders, upsertLocalProvider, removeLocalProvider, setLocalProviderEnabled, vaultHoldsRef } from "./settings_store.ts";
-import { onSettingsChanged, reloadEnv, settingsRoute, settingsSaved, takeSettingsToken, undoSettings, withSettingsSaved } from "./settings_store.ts";
+import { keyVaultStatus, onSettingsChanged, reloadEnv, savedKeysReady, settingsRoute, settingsSaved, takeSettingsToken, undoSettings, withSettingsSaved } from "./settings_store.ts";
 import { SETTINGS_CHANGE_ROUTE, SettingsNotSaved } from "./settings_path.ts";
 import { oauthMemory, setOauthMemory } from "./settings_store.ts"; // P-AUTH.RELOGIN1 (ADR-0640)
 import { setWorldUpdatesAnnounced, worldUpdatesAnnounced } from "./settings_store.ts"; // P-WORLDS.UPDATE1 (ADR-0685)
@@ -710,7 +711,7 @@ const HANDOFF = await takeHandoff().then((h) => {
   if (hub) setMeetingHubToken(hub);
   Object.assign(process.env, credentials);
   takeSettingsToken(h.settingsToken);
-  return { mainToken: h.mainToken, publicPort: h.publicPort, engineSocket: h.engineSocket };
+  return { mainToken: h.mainToken, publicPort: h.publicPort, engineSocket: h.engineSocket, engineSecret: h.engineSecret };
 }, (e: unknown) => {
   console.error(`[engine] error: not started: ${e instanceof HandoffError ? e.message : "standard input could not be read"}`);
   process.exit(1);
@@ -738,6 +739,11 @@ onSettingsChanged((effects) => {
     if (effects.has("workspace") && collabManager.active) collabManager.refreshOptions();
   }
 });
+// A keyring that is slow to answer holds up only what needs a saved key (savedKeysReady), not the start. One that
+// answers at once is waited for, so that nothing below ever sees the keys missing.
+readKeyringInBackground((dir) => { if (dir === keyVaultDir()) { reloadEnv(); applyVaultEnv(); } });
+keyVaultStatus(); // asks it
+if (!(await keyringAnswered(keyVaultDir(), 1000))) console.error("[vault] the keyring has not answered yet; the engine starts without waiting for it");
 applyEnv(mayHoldGlobalEnv); // make stored API keys available to a spawned omp acp (never under a reserved env name)
 applyVaultEnv(); // P-VAULT-V2.1 (ADR-0474): credentials the engine vault holds, under the env names main used to inject
 if (loadSettings().headroomEnabled) startHeadroom(); // resume the opt-in compression proxy
@@ -1974,7 +1980,7 @@ console.log(laneHolders ? `[fleet] lane holders on (${laneHolders.binary})` : "[
 const fleet: FleetLaneManager = new FleetLaneManager({
   holders: laneHolders,
   maxLanes: () => managedFleetMaxLanes(), // P-WAKE.1 (ADR-0483 item 6)
-  argv: fleetLaneArgv, masterModel: () => backend.activeModelName(), recordLaneSession: appendLaneLedger,
+  argv: fleetLaneArgv, masterModel: () => backend.activeModelName() || chosenModel() || lastChatModel(), recordLaneSession: appendLaneLedger,
   contain: containLaneSpawn, // P-SANDBOX.21 (ADR-0826): lanes run in the main session's sandbox
   masterSessionId: () => backend.currentSessionId(), // P-SWITCH.2 (ADR-0404): one session, one owner
   claims: backend.writeClaims, history: backend.durations, // P-WAIT.1: one set of file claims, P-PROGRESS.1: one estimate history, with the master
@@ -3567,7 +3573,11 @@ return Bun.serve({
       // P-PORTGUARD.1 (ADR-0305): echo the per-launch nonce main minted for THIS child. Main only
       // trusts a health answer carrying it, so a squatter on the port can never win the window. The
       // nonce gates nothing else, so echoing it leaks nothing (unlike LUCID_MAIN_TOKEN: NEVER here).
-      if (p === "/api/health") return json({ ok: true, nonce: process.env.LUCID_ENGINE_NONCE ?? null });
+      // To the program in front of it the engine proves itself with its start line's secret; without one nothing is added.
+      if (p === "/api/health") {
+        const proof = engineProof(HANDOFF?.engineSecret, req.headers.get(CHALLENGE_HEADER));
+        return json({ ok: true, nonce: process.env.LUCID_ENGINE_NONCE ?? null, ...(proof && { proof }) });
+      }
       // P-ENT.2 (ADR-0069): the unified security-event stream (metadata-only, OCSF-ready) + per-sink
       // delivery status, for the in-app dashboard. Read-only; the file sink is the SIEM export source.
       if (p === "/api/audit") return json({ ok: true, data: { events: audit.recent(100), sinks: audit.sinkStatuses() } });
@@ -6279,6 +6289,9 @@ return Bun.serve({
         }
         return json({ ok: true, data: out });
       }
+      if (p === "/api/auth" || p === "/api/accounts") { // which keys are there: unknown, not "none", until the keyring says
+        try { await savedKeysReady(); } catch (e) { return json({ ok: false, error: clientError(e, "the saved keys could not be read") }); }
+      }
       if (p === "/api/auth") return json({ ok: true, data: authWithOauthErrors() });
       if (p === "/api/auth/key" && req.method === "POST") {
         const { env, key } = await readBody<{ env?: unknown; key?: unknown }>(req);
@@ -8696,9 +8709,12 @@ backend.startAutomationScheduler();
 // arm record (armed before P-WAKE.1, or stripped by a store writer) is disarmed for the user to re-arm, never signed
 // here; a job no longer armed loses its task; a task registered with a launcher this install no longer has is
 // registered again. No jobs: nothing to reconcile, and the OS key store is not touched.
-{
+async function startJobs(): Promise<void> {
   const jobs = loadJobs();
   if (jobs.length) {
+    // The key that signs a job comes from the keyring: no job is judged, and none fires, before it has answered.
+    keyVaultStatus();
+    while (!(await keyringAnswered(keyVaultDir(), 60_000))) { /* asked again */ }
     let launcher: string | null;
     try { launcher = launcherKey(wakeLauncher()); } catch { launcher = null; }
     const r = reconcileJobOsTasks(jobs, { sync: syncJobOsTask, wake: externalWake(), launcher });
@@ -8710,8 +8726,9 @@ backend.startAutomationScheduler();
       }
     }
   }
+  jobScheduler.start();
 }
-jobScheduler.start();
+void startJobs().catch((e) => { console.error(`[jobs] the scheduler did not start: ${e instanceof Error ? e.message : String(e)}`); });
 // The omp Chrome browser relay: under the `browserRelay: "auto"` policy, register the per-user native-messaging host now.
 // Detached (the bind never waits), idempotent (a host that is already ready is not touched), and it never loads the
 // extension into Chrome. Under `user` it only repairs a host the user installed whose launcher omp rewrote (ADR-0724).
