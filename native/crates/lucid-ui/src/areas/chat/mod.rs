@@ -13,6 +13,7 @@ pub mod hud;
 pub mod images;
 mod jsnum;
 pub mod judgment;
+mod omp_needed;
 pub(crate) mod parts;
 pub mod queue;
 mod report;
@@ -236,6 +237,8 @@ pub struct ChatArea {
     restage_before: Option<QueueEntry>,
     /// When the latest turn ended, epoch ms; arms the delegation settle check.
     turn_ended_at: Option<f64>,
+    /// Keeps omp while prompts are staged.
+    keep_omp: omp_needed::KeepOmp,
     /// The session opened from the list.
     opened: session::Opened,
     /// The model the last turn ran on.
@@ -291,6 +294,7 @@ impl Default for ChatArea {
             downloads: None,
             restage_before: None,
             turn_ended_at: None,
+            keep_omp: omp_needed::KeepOmp::default(),
             opened: session::Opened::default(),
             model: String::new(),
             asked_name: false,
@@ -1339,6 +1343,7 @@ impl Area for ChatArea {
         {
             self.open_chooser(ctx);
         }
+        self.keep_omp.frame(ctx, self.staged.len(), now_ms);
         self.each_part(|p, chat| p.composer_ui(chat, ui, ctx));
         match self.composer.ui_with(ui, running, ctx) {
             Some(ComposerAction::Send(text)) => {

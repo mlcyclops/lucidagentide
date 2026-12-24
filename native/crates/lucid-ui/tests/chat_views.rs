@@ -41,6 +41,7 @@ struct RouteEngine {
     chat: Option<&'static str>,
     routes: Arc<Mutex<HashMap<&'static str, VecDeque<&'static str>>>>,
     held: Arc<Mutex<Vec<EngineReply>>>,
+    needed: Arc<Mutex<usize>>,
 }
 
 impl fmt::Debug for RouteEngine {
@@ -93,6 +94,11 @@ impl Engine for RouteEngine {
         // enabled, as shipped, so the evidence shows the "+".
         if path == "/api/attachments/policy" {
             reply(Ok(r#"{"ok":true,"data":{"enabled":true,"files":10,"bytes":26214400,"retentionDays":7}}"#.to_owned()));
+            return;
+        }
+        // Nor is the word that omp will be needed; `needed` counts it.
+        if path == "/api/needed" {
+            *self.needed.lock().expect("needed") += 1;
             return;
         }
         // Nor is the profile, asked once for the name that signs the user's messages.
@@ -276,6 +282,22 @@ fn turn_end_sends_the_first_staged_prompt() {
     assert_eq!(engine.paths(), ["/api/chat", "/api/chat"]);
     assert_eq!(engine.body(1)["text"], "next");
     assert_eq!(staged(&h), Vec::<String>::new());
+}
+
+/// omp stays while prompts wait (docs/parity/lean-start.md). The window starts it, not this area.
+#[test]
+fn omp_stays_while_prompts_are_staged() {
+    let engine = RouteEngine::new(None);
+    let mut h = direct(engine.clone(), 0.25);
+    let needed = || *engine.needed.lock().expect("needed");
+    type_enter(&mut h, "first");
+    h.run_steps(20);
+    assert_eq!(needed(), 0, "nothing is staged");
+    queue(&mut h, "next");
+    h.run_steps(20);
+    assert_eq!(needed(), 1);
+    h.run_steps(300);
+    assert_eq!(needed(), 2, "again after a minute");
 }
 
 /// CHAT-115, CHAT-119, CHAT-127, APPA-406, APPA-415, APPA-416.

@@ -10,13 +10,16 @@ use egui::{
     WidgetInfo, pos2, vec2,
 };
 use lucid_ui_kit::paint::paint_icon;
-use lucid_ui_kit::parts::{Button, ButtonKind, Dialog, TextInput, dialog_actions, dialog_header};
+use lucid_ui_kit::parts::{
+    Button, ButtonKind, Dialog, TextInput, dialog_actions, dialog_header, settling,
+};
 use lucid_ui_kit::theme::Palette;
-use lucid_ui_kit::type_scale::TypeStyle;
+use lucid_ui_kit::type_scale::{NOTE, TypeStyle};
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone, tooltip};
 use serde_json::{Value, json};
 
-use super::{Inbox, keep_all, send, take};
+use super::{ANSWER_WITHIN, Inbox, Repeat, keep_all, place, send, take, wake_at};
+use crate::areas::omp_lists::FRESH_CONFIG;
 use crate::areas::providers::ProvidersChanged;
 use crate::areas::providers::auth::AuthStatus;
 use crate::areas::providers::hub::configured_provider_count;
@@ -25,7 +28,7 @@ use crate::areas::providers::picker_families::{is_gov_model, top_model};
 use crate::areas::providers::role_icons::{Motion, Role as UserRole, paint_role};
 use crate::areas::settings::security::gov_onboarding::{
     CIV_ASKSAGE_BASE, GovAnswer, GovOnboardingInput, GovOnboardingStep, GovSetupDialog,
-    GovSetupOutcome, GovSetupPlan, decide_gov_onboarding, gov_setup_toast,
+    GovSetupOutcome, GovSetupPlan, decide_gov_onboarding, gov_setup_toast, plan_gov_setup,
 };
 use crate::areas::{AreaCtx, AreaId, EngineCall, ShellEvent};
 
@@ -33,11 +36,8 @@ use crate::areas::{AreaCtx, AreaId, EngineCall, ShellEvent};
 pub const PROV_LATER_KEY: &str = "lucid.provPromptLater";
 /// The connect guide (`docs_links.ts`).
 const CONNECT_DOCS: &str = "https://docs.lucid-agents.com/connect/";
-/// An unanswered save counts as failed after this long.
-const ANSWER_WITHIN: f64 = 30.0;
-/// How often a failed first read is tried again, and how long after.
-const BOOT_TRIES: u8 = 3;
-const BOOT_AGAIN: f64 = 5.0;
+/// The role cards stand in two columns in a window wider than this.
+const TWO_COLUMNS: f32 = 700.0;
 
 /// The wire word and the card text of each role (`tour.ts` `ROLE_META`).
 const ROLES: [(UserRole, &str, &str, &str); 5] = [
@@ -186,7 +186,7 @@ enum Step {
     GovSetup {
         dialog: GovSetupDialog,
         error: String,
-        /// The plan being saved.
+        /// The plan being saved, without its key.
         plan: Option<GovSetupPlan>,
     },
     Provider,
@@ -196,15 +196,17 @@ enum Step {
 /// The first-run chain's state.
 #[derive(Debug, Default)]
 pub(super) struct FirstRun {
-    inbox: Inbox<Tag>,
-    asked: bool,
-    tries: u8,
-    retry_at: Option<f64>,
+    /// Replies by tag and, for a save, its number.
+    inbox: Inbox<(Tag, u64)>,
+    boot: Repeat,
     facts: Facts,
     step: Step,
     attribution: Attribution,
-    /// The save in flight gives up at this egui time.
-    waiting: Option<f64>,
+    saves: u64,
+    /// The number of the save in flight, and the egui time it gives up at.
+    waiting: Option<(u64, f64)>,
+    /// The open dialog came up a moment ago and takes no input yet.
+    held: bool,
     lockdown_on: bool,
 }
 
@@ -235,30 +237,36 @@ impl FirstRun {
     }
 
     fn get(&self, ctx: &AreaCtx<'_>, tag: Tag, path: &str, keep: fn(Value) -> Value) {
-        send(ctx, &self.inbox, tag, EngineCall::get(path), keep);
+        send(ctx, &self.inbox, (tag, 0), EngineCall::get(path), keep);
     }
 
-    fn post(&self, ctx: &AreaCtx<'_>, tag: Tag, path: &str, body: &Value) {
-        let call = EngineCall::post(path, body.to_string());
+    fn post(&self, ctx: &AreaCtx<'_>, tag: Tag, path: &str, body: impl Into<String>) {
+        let call = EngineCall::post(path, body);
         let keep = if tag == Tag::Key {
             keep_nothing
         } else {
             keep_all
         };
-        send(ctx, &self.inbox, tag, call, keep);
+        send(ctx, &self.inbox, (tag, self.saves), call, keep);
     }
 
     /// A save the dialog waits for.
-    fn save(&mut self, ctx: &AreaCtx<'_>, egui: &Context, tag: Tag, path: &str, body: &Value) {
-        self.waiting = Some(egui.input(|i| i.time) + ANSWER_WITHIN);
-        egui.request_repaint_after(std::time::Duration::from_secs_f64(ANSWER_WITHIN));
+    fn save(
+        &mut self,
+        ctx: &AreaCtx<'_>,
+        egui: &Context,
+        tag: Tag,
+        path: &str,
+        body: impl Into<String>,
+    ) {
+        self.saves += 1;
+        self.waiting = Some((self.saves, egui.input(|i| i.time) + ANSWER_WITHIN));
+        egui.request_repaint();
         self.post(ctx, tag, path, body);
     }
 
-    fn boot(&mut self, ctx: &AreaCtx<'_>) {
-        self.asked = true;
-        self.retry_at = None;
-        self.tries += 1;
+    fn boot(&mut self, ctx: &AreaCtx<'_>, now: f64) {
+        self.boot.start(now);
         self.facts = Facts::default();
         self.get(ctx, Tag::Settings, "/api/settings", keep_all);
         self.get(ctx, Tag::Managed, "/api/managed", keep_all);
@@ -275,15 +283,11 @@ impl FirstRun {
             return;
         };
         let (Ok(settings), Ok(_), Ok(_)) = (settings, managed, asksage) else {
-            if self.tries < BOOT_TRIES {
-                self.retry_at = Some(egui.input(|i| i.time) + BOOT_AGAIN);
-                egui.request_repaint_after(std::time::Duration::from_secs_f64(BOOT_AGAIN));
-            } else {
-                self.step = Step::Done;
-            }
+            self.boot.failed(egui.input(|i| i.time));
             self.facts = Facts::default();
             return;
         };
+        self.boot.answered();
         self.attribution = settings.get("attribution").map_or_else(
             || Attribution {
                 decided: true,
@@ -334,7 +338,7 @@ impl FirstRun {
                     ctx,
                     Tag::GovAnswer,
                     "/api/settings",
-                    &json!({ "govconCui": true }),
+                    json!({ "govconCui": true }).to_string(),
                 );
             }
             _ => {}
@@ -343,8 +347,7 @@ impl FirstRun {
     }
 
     fn ask_provider(&mut self, ctx: &AreaCtx<'_>) {
-        let locked = self.managed_gov_locked()
-            || matches!(&self.facts.asksage, Some(Ok(a)) if a["only"] == true);
+        let locked = self.locked();
         let none = matches!(&self.facts.auth, Some(Ok(n)) if n.as_u64() == Some(0));
         let later = ctx.prefs().get(PROV_LATER_KEY).as_deref() == Some("1");
         self.step = if !locked && none && !later {
@@ -354,19 +357,37 @@ impl FirstRun {
         };
     }
 
-    /// Lands replies and draws the open step.
-    pub(super) fn show(&mut self, egui: &Context, ctx: &AreaCtx<'_>) {
+    /// Lands replies and draws the open step. `under` tells that another dialog lies on top of it.
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "whether a dialog lies on top"
+    )]
+    pub(super) fn show(&mut self, egui: &Context, ctx: &AreaCtx<'_>, under: bool) {
         let now = egui.input(|i| i.time);
-        if !self.asked || self.retry_at.is_some_and(|at| now >= at) {
-            self.boot(ctx);
+        if self.boot.latest == 0 || self.boot.due(now) {
+            self.boot(ctx, now);
         }
-        for (tag, r) in take(&self.inbox) {
-            self.land(ctx, egui, tag, r);
+        for ((tag, n), r) in take(&self.inbox) {
+            self.land(ctx, egui, tag, n, r);
         }
-        if self.waiting.is_some_and(|at| now >= at) {
-            self.waiting = None;
-            self.failed("The engine did not answer. Try again.".to_owned());
+        self.boot.wake(egui, now);
+        match self.waiting {
+            Some((_, at)) if now >= at => {
+                self.waiting = None;
+                self.failed("The engine did not answer. Try again.".to_owned());
+            }
+            Some((_, at)) => wake_at(egui, at),
+            None => {}
         }
+        let step = match self.step {
+            Step::Loading | Step::Done => return,
+            Step::Role => "role",
+            Step::Email { .. } => "email",
+            Step::Gov => "gov",
+            Step::GovSetup { .. } => "setup",
+            Step::Provider => "provider",
+        };
+        self.held = under || settling(egui, place(), step);
         match self.step {
             Step::Loading | Step::Done => {}
             Step::Role => self.role_dialog(egui, ctx),
@@ -379,8 +400,16 @@ impl FirstRun {
 
     fn failed(&mut self, why: String) {
         match &mut self.step {
-            Step::Email { error, .. } => *error = why,
-            Step::GovSetup { error, plan, .. } => {
+            Step::Email { error, focused, .. } => {
+                *error = why;
+                *focused = false;
+            }
+            Step::GovSetup {
+                dialog,
+                error,
+                plan,
+            } => {
+                dialog.focus_key();
                 let lockdown = plan.take().is_some_and(|p| p.enable_lockdown);
                 *error = if lockdown {
                     format!("Lockdown is not on. {why}")
@@ -392,8 +421,21 @@ impl FirstRun {
         }
     }
 
-    fn land(&mut self, ctx: &AreaCtx<'_>, egui: &Context, tag: Tag, r: Result<Value, String>) {
+    fn land(
+        &mut self,
+        ctx: &AreaCtx<'_>,
+        egui: &Context,
+        tag: Tag,
+        n: u64,
+        r: Result<Value, String>,
+    ) {
         match tag {
+            // A second round of first reads may answer after the first one did.
+            Tag::Settings | Tag::Managed | Tag::Asksage | Tag::Auth
+                if !matches!(self.step, Step::Loading) =>
+            {
+                return;
+            }
             Tag::Settings => self.facts.settings = Some(r),
             Tag::Managed => self.facts.managed = Some(r),
             Tag::Asksage => self.facts.asksage = Some(r),
@@ -429,15 +471,32 @@ impl FirstRun {
                 return;
             }
             Tag::Email | Tag::Skip | Tag::Later | Tag::Key | Tag::Lockdown => {
-                // An answer after the time-out is dropped.
-                if self.waiting.take().is_none() {
-                    return;
+                if self.waiting.is_some_and(|w| w.0 == n) {
+                    self.waiting = None;
+                    return self.saved(ctx, egui, tag, r);
                 }
-                return self.saved(ctx, egui, tag, r);
+                // The answer to a save that was given up says nothing about a later one, but what the engine
+                // holds now counts.
+                match (tag, r) {
+                    (Tag::Lockdown, Ok(d)) if d["only"] == true => self.lockdown_is_on(ctx),
+                    (Tag::Key, Ok(_)) => ctx.raise(ShellEvent::of(ProvidersChanged::Known)),
+                    _ => {}
+                }
+                return;
             }
         }
-        if matches!(self.step, Step::Loading) {
-            self.decide(ctx, egui);
+        self.decide(ctx, egui);
+    }
+
+    /// The engine said that lockdown is on.
+    fn lockdown_is_on(&mut self, ctx: &AreaCtx<'_>) {
+        self.lockdown_on = true;
+        self.facts.asksage = Some(Ok(json!({ "only": true })));
+        self.get(ctx, Tag::Config, FRESH_CONFIG, keep_all);
+        match self.step {
+            Step::GovSetup { .. } if self.waiting.is_none() => self.finish_setup(ctx),
+            Step::Provider => self.ask_provider(ctx),
+            _ => {}
         }
     }
 
@@ -482,33 +541,28 @@ impl FirstRun {
                 ctx.raise(ShellEvent::of(ProvidersChanged::Known));
                 if let Step::GovSetup { plan: Some(p), .. } = &self.step {
                     let body = json!({ "baseUrl": p.base_url, "only": true });
-                    self.save(ctx, egui, Tag::Lockdown, "/api/asksage", &body);
+                    self.save(ctx, egui, Tag::Lockdown, "/api/asksage", body.to_string());
                 }
             }
             Tag::Lockdown => {
                 if data["only"] != true {
                     return self.failed("The engine did not turn it on.".to_owned());
                 }
-                self.lockdown_on = true;
-                self.finish_setup(ctx, true);
-                self.get(ctx, Tag::Config, "/api/config", keep_all);
+                self.lockdown_is_on(ctx);
             }
-            Tag::Later => self.finish_setup(ctx, false),
+            Tag::Later => self.finish_setup(ctx),
             _ => {}
         }
     }
 
+    fn locked(&self) -> bool {
+        self.managed_gov_locked() || matches!(&self.facts.asksage, Some(Ok(a)) if a["only"] == true)
+    }
+
     /// Toasts, opens Settings on the `AskSage` card and goes on with the chain.
-    #[expect(clippy::fn_params_excessive_bools, reason = "whether lockdown is on")]
-    fn finish_setup(&mut self, ctx: &AreaCtx<'_>, lockdown: bool) {
-        let Step::GovSetup {
-            plan: Some(plan), ..
-        } = std::mem::take(&mut self.step)
-        else {
-            return;
-        };
-        let outcome = if lockdown {
-            self.facts.asksage = Some(Ok(json!({ "only": true })));
+    fn finish_setup(&mut self, ctx: &AreaCtx<'_>) {
+        let plan = plan_gov_setup("", "");
+        let outcome = if self.locked() {
             GovSetupOutcome::Save(plan)
         } else {
             GovSetupOutcome::Later(plan)
@@ -535,25 +589,27 @@ impl FirstRun {
         }
         if let Some(m) = top_model(&cfg.options, &is_gov_model) {
             let body = json!({ "configId": "model", "value": m.value });
-            self.post(ctx, Tag::Model, "/api/setConfig", &body);
+            self.post(ctx, Tag::Model, "/api/setConfig", body.to_string());
         }
     }
 
     fn pick_role(&mut self, ctx: &AreaCtx<'_>, role: &str) {
-        self.post(ctx, Tag::Role, "/api/settings", &json!({ "role": role }));
+        let body = json!({ "role": role }).to_string();
+        self.post(ctx, Tag::Role, "/api/settings", body);
         ctx.raise(ShellEvent::FirstRoleChosen);
         self.ask_email(ctx);
     }
 
     fn role_dialog(&mut self, egui: &Context, ctx: &AreaCtx<'_>) {
         // Read before the dialog takes the key; a press on the scrim skips nothing.
-        let esc = egui.input(|i| i.key_pressed(Key::Escape));
+        let esc = !self.held && egui.input(|i| i.key_pressed(Key::Escape));
         let title = "Welcome - what's your role?";
         let width = 720.0_f32.min(egui.content_rect().width() * 0.94);
-        let two = egui.content_rect().width() > 560.0;
+        let two = egui.content_rect().width() > TWO_COLUMNS;
         let p = ctx.palette();
         let picked = Dialog::new(Id::unique("lucid-role-gate"), title)
             .width(width)
+            .settling(self.held)
             .show(egui, &mut true, |ui| {
                 dialog_header(
                     ui,
@@ -614,7 +670,7 @@ impl FirstRun {
         else {
             return;
         };
-        let esc = a.allow_skip && !busy && egui.input(|i| i.key_pressed(Key::Escape));
+        let esc = a.allow_skip && !busy && !self.held && egui.input(|i| i.key_pressed(Key::Escape));
         let title = if a.allow_skip {
             "Set your work email (optional)"
         } else {
@@ -636,7 +692,9 @@ impl FirstRun {
             "LucidAgentIDE attributes code activity - how many lines each model wrote, per repository - so it can roll up to your dashboard.{tail} Stored on this machine only."
         );
         let p = ctx.palette();
+        let held = self.held;
         let answer = Dialog::new(Id::unique("lucid-email-gate"), title)
+            .settling(held)
             .show(egui, &mut true, |ui| {
                 dialog_header(ui, "user", title, &desc);
                 if a.managed {
@@ -665,7 +723,7 @@ impl FirstRun {
                 let before = text.len();
                 let w = ui.available_width();
                 let r = ui.add(TextInput::new(text, "Work email").hint(&hint).width(w));
-                if !std::mem::replace(focused, true) {
+                if !held && !std::mem::replace(focused, true) {
                     r.request_focus();
                 }
                 if text.len() != before {
@@ -736,7 +794,7 @@ impl FirstRun {
                         egui,
                         Tag::Email,
                         "/api/settings",
-                        &json!({ "email": em }),
+                        json!({ "email": em }).to_string(),
                     );
                 }
             }
@@ -746,7 +804,7 @@ impl FirstRun {
                     egui,
                     Tag::Skip,
                     "/api/settings",
-                    &json!({ "skip": true }),
+                    json!({ "skip": true }).to_string(),
                 );
             }
             _ => {}
@@ -758,6 +816,7 @@ impl FirstRun {
         let p = ctx.palette();
         let answer = Dialog::new(Id::unique("lucid-gov-gate"), title)
             .width(720.0)
+            .settling(self.held)
             .show(egui, &mut true, |ui| {
                 dialog_header(
                     ui,
@@ -789,14 +848,14 @@ impl FirstRun {
             ctx,
             Tag::GovAnswer,
             "/api/settings",
-            &json!({ "govconCui": yes }),
+            json!({ "govconCui": yes }).to_string(),
         );
         if yes {
             self.post(
                 ctx,
                 Tag::Base,
                 "/api/asksage",
-                &json!({ "baseUrl": CIV_ASKSAGE_BASE }),
+                json!({ "baseUrl": CIV_ASKSAGE_BASE }).to_string(),
             );
             self.step = Step::GovSetup {
                 dialog: GovSetupDialog::default(),
@@ -828,44 +887,41 @@ impl FirstRun {
         };
         let outcome = Dialog::new(Id::unique("lucid-gov-setup"), "Set up CUI (gov) mode")
             .width(560.0)
+            .settling(self.held)
             .show(egui, &mut true, |ui| {
                 let out = ui.add_enabled_ui(!busy, |ui| dialog.ui(ui, ctx)).inner;
                 if busy {
-                    ui.label("Saving\u{2026}");
+                    NOTE.label(ui, "Saving\u{2026}", color(p, "txt-3"));
                 }
                 if !error.is_empty() {
-                    ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(error.as_str()).color(color(p, "red")),
-                        )
-                        .wrap(),
-                    );
+                    NOTE.label(ui, error, color(p, "red"));
                 }
                 out
             })
             .flatten();
         let (tag, path, body, chosen) = match outcome {
-            Some(GovSetupOutcome::Save(chosen)) => {
-                let key = json!({ "env": "ASKSAGE_API_KEY", "key": chosen.key });
-                (Tag::Key, "/api/auth/key", key, chosen)
+            Some(GovSetupOutcome::Save(mut chosen)) => {
+                let body = chosen.take_key_body();
+                (Tag::Key, "/api/auth/key", body, chosen)
             }
             Some(GovSetupOutcome::Later(chosen)) => {
                 let body = json!({ "baseUrl": chosen.base_url });
-                (Tag::Later, "/api/asksage", body, chosen)
+                (Tag::Later, "/api/asksage", body.to_string(), chosen)
             }
             _ => return,
         };
         error.clear();
         *plan = Some(chosen);
-        self.save(ctx, egui, tag, path, &body);
+        self.save(ctx, egui, tag, path, body);
     }
 
     fn provider_dialog(&mut self, egui: &Context, ctx: &AreaCtx<'_>) {
-        let esc = egui.input(|i| i.key_pressed(Key::Escape));
+        let esc = !self.held && egui.input(|i| i.key_pressed(Key::Escape));
         let title = "Connect an AI provider";
         let p = ctx.palette();
         let answer = Dialog::new(Id::unique("lucid-provider-choice"), title)
             .width(720.0)
+            .settling(self.held)
             .show(egui, &mut true, |ui| {
                 dialog_header(
                     ui,

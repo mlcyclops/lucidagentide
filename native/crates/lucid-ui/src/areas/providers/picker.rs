@@ -31,6 +31,7 @@ use super::picker_families::{
 };
 use super::relogin::{LOGIN_TIP, LoginState, login_choices, provider_short_name};
 use crate::areas::chat::is_idle;
+use crate::areas::omp_lists::{FRESH_CONFIG, list_is_old};
 use crate::areas::{AreaCtx, AreaId, EngineCall, EngineError, ShellEvent};
 
 /// The footer button.
@@ -290,6 +291,10 @@ enum Load {
 #[derive(Debug)]
 enum Msg {
     Config(Result<Configs, EngineError>),
+    /// The list of an earlier run of omp, `None` when there is none: ask for omp's own.
+    OldConfig(Option<Configs>),
+    /// omp's own list did not come: what is known stays.
+    KeepConfig,
     Auth(AuthStatus),
     /// The lockdown setting; `None` when the read failed.
     Gov(Option<GovState>, u64),
@@ -438,7 +443,7 @@ impl PickerScreen {
 
     /// A key was saved or an account added: reads the models again. The engine restarted the agent for it.
     pub(crate) fn reread(&mut self, ctx: &AreaCtx<'_>) {
-        self.refresh_by(EngineCall::get("/api/config"), ctx);
+        self.refresh_by(EngineCall::get(FRESH_CONFIG), ctx);
         self.read_auth(ctx);
     }
 
@@ -577,9 +582,21 @@ impl PickerScreen {
         self.managed = Read::Pending;
         self.policy_read += 1;
         let read = self.policy_read;
-        self.call(ctx, EngineCall::get("/api/config"), |r| {
-            Some(Msg::Config(r.map(|d| configs(&d))))
-        });
+        let inbox = Arc::clone(&self.inbox);
+        ctx.engine().call(
+            EngineCall::get("/api/config"),
+            Box::new(move |res| {
+                let old = res.as_deref().is_ok_and(list_is_old);
+                let msg = match reply_data(res).map(|d| configs(&d)) {
+                    Ok(c) if old => Msg::OldConfig((!c.0.options.is_empty()).then_some(c)),
+                    config => Msg::Config(config),
+                };
+                inbox
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(msg);
+            }),
+        );
         self.call(ctx, EngineCall::get("/api/auth"), |r| {
             r.ok().map(|d| Msg::Auth(AuthStatus::from_json(&d)))
         });
@@ -632,6 +649,22 @@ impl PickerScreen {
                     self.thinking = thinking;
                     self.config = Some(Load::Ready(c));
                 }
+                Msg::OldConfig(known) => {
+                    // Shown as "updating" until omp's own list is here.
+                    self.cached = true;
+                    if let Some((c, thinking)) = known {
+                        self.thinking = thinking;
+                        self.config = Some(Load::Ready(c));
+                    }
+                    let nothing = !matches!(self.config, Some(Load::Ready(_)));
+                    self.call(ctx, EngineCall::get(FRESH_CONFIG), move |r| {
+                        if r.is_err() && !nothing {
+                            return Some(Msg::KeepConfig);
+                        }
+                        Some(Msg::Config(r.map(|d| configs(&d))))
+                    });
+                }
+                Msg::KeepConfig => self.cached = false,
                 Msg::Picked(Ok((c, thinking)), asked, before) => {
                     if c.current != asked {
                         self.unconfirmed(ctx, "Model");
@@ -704,7 +737,7 @@ impl PickerScreen {
                 }
                 // The first answer: the restart waits, the list does not.
                 Msg::TurnRuns(true) if self.restart_due && self.refreshing => {
-                    self.refresh_by(EngineCall::get("/api/config"), ctx);
+                    self.refresh_by(EngineCall::get(FRESH_CONFIG), ctx);
                 }
                 Msg::Config(Err(EngineError::NotStarted)) => {
                     self.config = Some(Load::Offline(fallback_models()));

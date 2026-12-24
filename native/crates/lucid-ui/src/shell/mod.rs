@@ -11,6 +11,7 @@ mod frame;
 mod inspector;
 mod mounts;
 mod nav;
+mod omp_needed;
 mod paint;
 mod places;
 mod rail;
@@ -177,6 +178,7 @@ pub struct Shell {
     opener: Option<Id>,
     relaunch: Option<(Relaunch, Vec<RelaunchTicket>)>,
     mounts: mounts::Mounts,
+    omp_needed: omp_needed::OmpNeeded,
     frame: frame::Frame,
     /// What global search lists.
     sources: crate::areas::palette::Sources,
@@ -227,6 +229,7 @@ impl Shell {
             opener: None,
             relaunch: None,
             mounts: mounts::Mounts::default(),
+            omp_needed: omp_needed::OmpNeeded::default(),
             frame: frame::Frame::default(),
             sources: crate::areas::palette::Sources::default(),
             docks: windows::Docks::default(),
@@ -482,6 +485,9 @@ impl Shell {
         avoid.extend(self.float_ui(ui, palette, whole));
         self.mounts_ui(ui, palette, &avoid, now_ms);
         self.search(ui, palette);
+        if bar_on_top.is_none() && ui.memory(|m| m.top_modal_layer().is_some()) {
+            titlebar::window_grip(ui, titlebar);
+        }
         self.frame_end(ui, palette, focused);
         // Not `read_response`: that takes the focus from a widget another layer was pressed over.
         self.focus_layer = ui.memory(egui::Memory::focused).and_then(|id| {
@@ -491,6 +497,7 @@ impl Shell {
                     .map(|w| w.layer_id)
             })
         });
+        self.omp_needed.frame(ui, self.engine.as_ref());
         screen::publish(
             ui.ctx(),
             screen::Layout {

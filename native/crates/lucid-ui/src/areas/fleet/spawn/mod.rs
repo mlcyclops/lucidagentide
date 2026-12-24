@@ -20,10 +20,10 @@ use lucid_ui_kit::type_scale::{CAPTION, TypeStyle};
 use lucid_ui_kit::widgets::tooltip;
 use serde_json::{Map, Value as Json};
 
+use super::super::omp_lists::{FRESH_CONFIG, list_is_old};
 use super::super::{AreaCtx, DialogTicket, EngineCall, FileDialog, FileDialogResult};
 use super::policy::{Policy, PolicyReads};
 use super::skin::{IconBtn, at, check, line, line_in, mini, mini_width, select, text_width};
-use crate::areas::providers::picker::cached_config;
 use git_url::{Scheme, git_auth_hint, git_cred_ref, parse_git_remote, provider_label};
 use lucid_api::workspace::GithubVia;
 use models::{ModelOption, fleet_model_options, start_model};
@@ -126,6 +126,8 @@ struct Inbox {
     /// `/api/workspace`, by request number.
     workspace: Option<(u64, String)>,
     config: Option<Catalog>,
+    /// The list is from an earlier run of omp: ask for its own.
+    config_old: bool,
     /// `fleetSpawn`'s answer: `Ok(())` or the refusal text.
     spawned: Option<Result<(), String>>,
     /// `/api/vault/list` answered: whether the engine vault can store a token.
@@ -387,11 +389,8 @@ impl SpawnForm {
             }
             self.send_spawn(ctx);
         }
-        // Until omp is ready the engine lists no model: that says nothing about the known ones.
-        let config = lock(&self.inbox)
-            .config
-            .take()
-            .filter(|c| self.catalog.is_none() || !matches!(c, Ok((o, _)) if o.is_empty()));
+        self.ask_again(ctx);
+        let config = lock(&self.inbox).config.take();
         if config.is_some() || self.policy_seen != policy.changes() {
             self.catalog = config.or(self.catalog.take());
             self.policy_seen = policy.changes();
@@ -520,20 +519,14 @@ impl SpawnForm {
     fn send_loads(&mut self, ctx: &AreaCtx<'_>) {
         self.picker.load(ctx);
         self.ws_wanted += 1;
-        // `deps.getModelOptions`: the form offers what the window already knows. The engine answers this
-        // read only once omp runs, several seconds after a cold start.
-        self.catalog = cached_config(ctx).map(|c| {
-            let options = c.options.into_iter().map(|o| ModelOption {
-                value: o.value,
-                label: o.name,
-            });
-            Ok((options.collect(), c.current))
-        });
         let inbox = Arc::clone(&self.inbox);
         ctx.engine().call(
             EngineCall::get("/api/config"),
             Box::new(move |r| {
-                lock(&inbox).config = Some(r.ok().and_then(|b| parse_models(&b)).ok_or(()));
+                let body = r.ok();
+                let mut i = lock(&inbox);
+                i.config_old = body.as_deref().is_some_and(list_is_old);
+                i.config = Some(body.and_then(|b| parse_models(&b)).ok_or(()));
             }),
         );
         let inbox = Arc::clone(&self.inbox);
@@ -545,6 +538,22 @@ impl SpawnForm {
                     d.get("status")?.get("state")?.as_str().map(str::to_owned)
                 });
                 lock(&inbox).vault = Some(state.as_deref() == Some("ok"));
+            }),
+        );
+    }
+
+    /// The list that came is from before omp's start: asks for omp's own, which takes its place.
+    fn ask_again(&self, ctx: &AreaCtx<'_>) {
+        if !std::mem::take(&mut lock(&self.inbox).config_old) {
+            return;
+        }
+        let inbox = Arc::clone(&self.inbox);
+        ctx.engine().call(
+            EngineCall::get(FRESH_CONFIG),
+            Box::new(move |r| {
+                if let Some(list) = r.ok().and_then(|b| parse_models(&b)) {
+                    lock(&inbox).config = Some(Ok(list));
+                }
             }),
         );
     }
