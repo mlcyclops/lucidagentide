@@ -58,6 +58,8 @@ build, and so does a new version of Bun or Python until its licence file is ther
 - **No `lucid` launcher** (`lucid acp`, `tui`, `rpc`): a package holds no such program and not `harness/launcher`, and
   the build stops when it finds one or a line that names it. The two things that would start it are off in a package: no
   system task for a job, and no browser relay host (Settings says so in one sentence; the installed LUCID keeps its own).
+- **WebKitGTK is not linked into the Linux app.** The web view is `resources/liblucid_webview.so`, loaded with the first
+  page. Without WebKitGTK 4.1 the app works, and a page says what to install. No screen opens a page yet.
 
 ## Measured
 
