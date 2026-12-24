@@ -3,8 +3,8 @@
 
 //! Passing requests on.
 //!
-//! Each request gets its own task ([`Delivery`]) and has a connection to the engine to itself, a kept one or a new one
-//! ([`crate::line`]). The reply holds a line to that task: read to its end, the connection is kept for the next request;
+//! Each request gets its own task (`Delivery`) and has a connection to the engine to itself, a kept one or a new one
+//! (`line.rs`). The reply holds a line to that task: read to its end, the connection is kept for the next request;
 //! when the client leaves before, the task closes it. No request is sent twice.
 
 use std::error::Error as _;
