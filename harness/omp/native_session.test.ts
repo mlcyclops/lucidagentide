@@ -117,7 +117,7 @@ test("the user's own files give every variable but those that say what Bun or om
   expect(read(own, { LUCID_ENV_ONLY: "MY_NAME,EMPTY" })).toEqual({ MY_NAME: "a b # c", EMPTY: "" });
 });
 
-const USERS = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy", "PI_PROXY", "OMP_PROXY", "PI_PROXY_ANTHROPIC", "PUPPETEER_PROXY", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR", "CLAUDE_CODE_CLIENT_CERT"];
+const USERS = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy", "PI_PROXY", "OMP_PROXY", "PI_PROXY_ANTHROPIC", "PUPPETEER_PROXY", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR", "CLAUDE_CODE_CLIENT_CERT", "CLAUDE_CODE_CLIENT_KEY"];
 const OTEL = ["OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT"];
 const SHELL = ["NODE_TLS_REJECT_UNAUTHORIZED", "NODE_OPTIONS", "SSLKEYLOGFILE", "LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH"];
 const lines = (names: string[]): string => names.map((n) => `${n}=/x\n`).join("");
