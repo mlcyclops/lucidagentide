@@ -362,6 +362,9 @@ fn wire(launch: &Launch, ctx: &Arc<OnceLock<egui::Context>>, end: &Ending) -> Re
         }
     });
     if let Some(package) = &launch.package {
+        // Before the engine, which writes into `~/.omp`, and before anything else of this app does.
+        let today = packaged::day(std::time::SystemTime::now());
+        packaged::backup_once(&launch.home.join(".omp"), &launch.user_data, &today)?;
         package.check_once(&launch.user_data)?;
     }
     let (run, client) = EngineRun::start(launch, &end.flag)

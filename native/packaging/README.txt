@@ -35,6 +35,14 @@ Beside an installed Lucid Agent
     Windows  %APPDATA%\LucidAgentIDE-5329
   lucid:// links still open the installed Lucid Agent.
 
+  Before its first start this app copies your settings, your keys and your jobs, which both apps use, to
+  ~/.omp/lucid-preview-backup-<date> (the date of that day, UTC). It does so once. To put them back, close both
+  apps, then:
+    cp ~/.omp/lucid-preview-backup-<date>/lucid-gui.json ~/.omp/lucid-gui.json
+    cp ~/.omp/lucid-preview-backup-<date>/lucid-engine-vault/secrets.v1.json ~/.omp/lucid-engine-vault/secrets.v1.json
+    cp ~/.omp/lucid-preview-backup-<date>/lucid-scheduled-jobs.json ~/.omp/lucid-scheduled-jobs.json
+  On Windows ~ is %USERPROFILE% and the command is copy. A file that was not there has no copy.
+
   You find again what lies in ~/.omp: your sessions, settings, model list, and the sign-ins of the agent.
   You do not find again what lies in the data folder of the other app: security findings and usage figures,
   incidents, installed add-ons and their data, Fleet boards and held agents, paired devices, folders you
