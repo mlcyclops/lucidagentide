@@ -405,7 +405,7 @@ Plan: `lucid-relay-client` shares wire types with `lucid-relay` by extracting th
 | `call_pulse.ts` | 168 | 2 | 8 in call_pulse.test.ts | leftover_reaper | acp_backend, call_pulse_proc, dev, fleet_lanes, turn_progress |
 | `scheduled_jobs.ts` | 306 | 2 | 14 in scheduled_jobs.test.ts | cron, repo_identity | dev, job_os_task, job_scheduler, job_wake, os_schedule |
 | `call_pulse_proc.ts` | 45 | 3 | none | call_pulse, leftover_reaper | acp_backend, fleet_lanes |
-| `lean_start.ts` | 247 | 3 | 29 in lean_start.test.ts | leftover_reaper, subagent_activity | acp_backend, dev |
+| `lean_start.ts` | 247 | 3 | 30 in lean_start.test.ts | leftover_reaper, subagent_activity | acp_backend, dev |
 | `preview_resolve.ts` | 257 | 3 | 52 in preview_resolve.test.ts | egress_policy | acp_backend, dev, preview_file, preview_inline, scripts/demo_p_preview_1, scripts/demo_p_preview_2, scripts/demo_p_preview_3, scripts/demo_p_preview_3a (+3) |
 | `turn_progress.ts` | 426 | 3 | 25 in turn_progress.test.ts | call_pulse, turn_pending | acp_backend, eta_backtest, fleet_lanes |
 | `eta_backtest.ts` | 85 | 4 | 3 in eta_backtest.test.ts | turn_progress | - |

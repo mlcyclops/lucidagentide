@@ -12,7 +12,6 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { IdleStop, ompWork, parsePs, readCatalog, type Running, turnEnded, WhisperOnDemand, writeCatalog } from "./lean_start.ts";
 import { listIncidents } from "./incident_store.ts";
-import { resetSandboxStatus } from "./sandbox_status.ts";
 
 const REPO = join(import.meta.dir, "..");
 const ROOT = mkdtempSync(join(tmpdir(), "lucid-lean-"));
@@ -21,14 +20,15 @@ const WS = join(ROOT, "ws");
 const DATA = join(ROOT, "data");
 const LOG = join(ROOT, "omp.log");
 const ROUNDS = Number(process.env.LEAN_ROUNDS ?? 3);
+/** The tests with a backend need a process of their own: its modules keep what the environment said when they were loaded, and
+ *  `bun test` runs all files in one process. The last test here starts it. */
+const ALONE = process.env.LEAN_ALONE === "1";
 for (const folder of [join(HOME, ".omp"), WS, DATA]) mkdirSync(folder, { recursive: true });
 
 const SET: Record<string, string> = {
   HOME, USERPROFILE: HOME, LUCID_GUI_SETTINGS_FILE: join(HOME, ".omp", "lucid-gui.json"), LUCID_DATA_ROOT: DATA, LEAN_LOG: LOG,
 };
-const NAMES = [...Object.keys(SET), "LUCID_OMP_BIN", "FAKE_START_MS", "FAKE_RESUME", "FAKE_FORGETS", "FAKE_CONFIG_MS", "FAKE_NEW_MS"];
-const BEFORE = Object.fromEntries(NAMES.map((name) => [name, process.env[name]]));
-Object.assign(process.env, SET);
+if (ALONE) Object.assign(process.env, SET);
 writeFileSync(SET.LUCID_GUI_SETTINGS_FILE!, JSON.stringify({ workspace: WS }));
 
 /** An `omp` program that runs the stand-in. On Windows the repository's own shim does, as in acp_backend_recovery.test.ts. */
@@ -47,14 +47,15 @@ function standIn(): string {
   chmodSync(omp, 0o755);
   return omp;
 }
-process.env.LUCID_OMP_BIN = standIn();
-// Without an answer the backend would look for a real omp.
-if (!String(Bun.spawnSync([process.env.LUCID_OMP_BIN, "--version"]).stdout).includes("fake-omp")) throw new Error("the stand-in for omp does not run");
+if (ALONE) {
+  process.env.LUCID_OMP_BIN = standIn();
+  // Without an answer the backend would look for a real omp.
+  if (!String(Bun.spawnSync([process.env.LUCID_OMP_BIN, "--version"]).stdout).includes("fake-omp")) throw new Error("the stand-in for omp does not run");
+}
 
 // After the environment is set: the modules read it when they are loaded.
-const { backend: shared } = await import("./acp_backend.ts");
-const { flushPendingSettings } = await import("./settings_store.ts");
-type Backend = typeof shared;
+type Backend = typeof import("./acp_backend.ts").backend;
+const shared = ALONE ? (await import("./acp_backend.ts")).backend : null;
 
 interface Event { pid: number; event: string; session?: string; text?: string; reply?: string; child?: number }
 const events = (): Event[] => (existsSync(LOG) ? readFileSync(LOG, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
@@ -77,7 +78,7 @@ const made: Backend[] = [];
 let guest: string | null = null;
 /** A backend of its own, as in an engine that has just started. */
 function engine(idleMs: number | null): Backend {
-  const backend = new (shared.constructor as new () => Backend)();
+  const backend = new (shared!.constructor as new () => Backend)();
   backend.configureRecovery({ incidentDir: join(ROOT, "incidents"), acpLog: join(ROOT, "acp.log") });
   if (idleMs !== null) backend.startLean({ idleMs, neededElsewhere: () => guest, sessionFile });
   made.push(backend);
@@ -98,10 +99,8 @@ afterEach(async () => {
   for (const e of events()) if (e.child && alive(e.child)) process.kill(e.child);
   await until(() => running().length === 0);
 });
-afterAll(() => {
-  resetSandboxStatus();
-  flushPendingSettings();
-  for (const name of NAMES) { if (BEFORE[name] === undefined) delete process.env[name]; else process.env[name] = BEFORE[name]; }
+afterAll(async () => {
+  if (ALONE) (await import("./settings_store.ts")).flushPendingSettings();
   try { rmSync(ROOT, { recursive: true, force: true }); } catch { /* Windows: a child may still hold a file */ }
 });
 
@@ -263,7 +262,7 @@ describe("whisper-server", () => {
   });
 });
 
-describe("omp", () => {
+describe.if(ALONE)("omp", () => {
   test("without the switch it starts with the first question for the lists and stays", async () => {
     const backend = engine(null);
     await backend.needed();
@@ -471,7 +470,7 @@ describe("omp", () => {
   }, 30_000);
 });
 
-describe(`races with real processes, ${ROUNDS} rounds each`, () => {
+describe.if(ALONE)(`races with real processes, ${ROUNDS} rounds each`, () => {
   /** Every prompt answered once, in one session, by one process at a time; no tool cut. */
   const sound = (texts: string[]) => {
     const answered = events().filter((e) => e.event === "answered").map((e) => e.text);
@@ -560,3 +559,9 @@ describe(`races with real processes, ${ROUNDS} rounds each`, () => {
     }
   }, 30_000 + ROUNDS * 10_000);
 });
+
+test.if(!ALONE)("the tests with real processes, in a process of their own", async () => {
+  const child = Bun.spawn([process.execPath, "test", "./desktop/lean_start.test.ts"], { cwd: REPO, env: { ...process.env, LEAN_ALONE: "1" }, stdout: "pipe", stderr: "pipe" });
+  const [out, err] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()]);
+  if ((await child.exited) !== 0) throw new Error(`${out}\n${err}`.slice(-6_000));
+}, 300_000 + ROUNDS * 30_000);
