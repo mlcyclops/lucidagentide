@@ -55,7 +55,7 @@ build, and so does a new version of Bun or Python until its licence file is ther
   agent, Task Scheduler) belongs to the install that registered it: the packaged app names itself to the engine
   (`LUCID_JOB_TASK_OWNER`), changes at its start only tasks that carry its name, and registers none, because it is removed
   by deleting its folder. A job armed in it runs while it is open.
-- **No `lucid` launcher** (`lucid acp`, `tui`, `rpc`): a package holds no such program and not `harness/launcher`, and
+- **No `lucid` launcher** (`lucid acp`, `tui`, `rpc`): a package holds no such program, and of `harness/launcher` only the modules the engine imports, and
   the build stops when it finds one or a line that names it. The two things that would start it are off in a package: no
   system task for a job, and no browser relay host (Settings says so in one sentence; the installed LUCID keeps its own).
 - **WebKitGTK is not linked into the Linux app.** The web view is `resources/liblucid_webview.so`, loaded with the first
