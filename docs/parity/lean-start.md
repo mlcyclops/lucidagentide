@@ -43,4 +43,4 @@ Side completions (Ask Lucid, summaries) have an omp of their own. It stops after
 
 ## whisper-server
 
-The first clip starts it, from the microphone or from a phone. The model is still fetched at the first start of the app. A server that somebody else started on the port is used and never stopped. If the user stops the server in the settings, no clip starts it again.
+The first clip starts it, from the microphone or from a phone. The model is still fetched at the first start of the app. A server that somebody else started on the port is used and never stopped. On Linux the engine ends the servers of engines that have crashed when it starts: a server holds the process id of its engine in its environment, and it is such a leftover once its parent is another process. If the user stops the server in the settings, no clip starts it again.
