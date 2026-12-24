@@ -485,6 +485,13 @@ impl Composer {
         }
     }
 
+    /// The session changed: the prompt that waited for the engine stays in the field and is not sent by itself.
+    pub(in super::super) fn stop_waiting(&mut self) {
+        if let Some(s) = &mut self.slash {
+            s.stop_waiting();
+        }
+    }
+
     /// The prompt in the field, once the engine gave the answers it waited for ([`Self::prepare`]).
     pub(in super::super) fn take_ready(&mut self, ctx: &AreaCtx<'_>) -> Option<String> {
         let text = self.text.trim();

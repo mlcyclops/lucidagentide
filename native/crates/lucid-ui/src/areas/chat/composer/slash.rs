@@ -223,6 +223,11 @@ impl Slash {
         true
     }
 
+    /// The prompt in the field waits no more: it goes with the next press.
+    pub(super) fn stop_waiting(&mut self) {
+        self.waiting = None;
+    }
+
     /// Leaves `text` in the field until the engine answered.
     fn wait(&mut self, text: &str) -> Prepared {
         let asked = self.waiting.as_ref().is_some_and(|w| w.asked);

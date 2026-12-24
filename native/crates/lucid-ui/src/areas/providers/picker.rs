@@ -503,9 +503,9 @@ impl PickerScreen {
         self.refreshing
     }
 
-    /// Lands the re-read while the picker is not on screen.
+    /// Lands the re-read and the answer to a pick while the picker is not on screen.
     pub fn background(&mut self, ctx: &AreaCtx<'_>) {
-        if self.refreshing || self.restart_due {
+        if self.refreshing || self.restart_due || self.before.is_some() {
             self.drain(ctx);
         }
     }
