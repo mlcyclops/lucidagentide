@@ -22,8 +22,9 @@ commit in the last column, the one that brought the port in.
 | --- | --- |
 | `lucid-policy` | `cred_vault`: `AuthKind` from the `network_whitelist` port. `auth_vault`: `account_policy` (`one_active_keep`, `OauthRowLite`, the LUCID cause). |
 | `aes-gcm`, `pbkdf2` | `fips_crypto`: the module compiled in for machines without a native one (std has neither; `lucid-relay-client` already uses both). |
+| `libc` (unix) | `files`: the flags for opening a file without following a link and without waiting. |
 | `libloading` (Linux, macOS) | `fips_crypto`: OpenSSL 3 and `CommonCrypto` are looked up at run time, since a machine may lack them. |
-| `windows-sys` (Windows) | `fips_crypto`: CNG and the registry. `engine_vault`: DPAPI. |
+| `windows-sys` (Windows) | `fips_crypto`: CNG and the registry. `engine_vault`: DPAPI, the start of a process and the number of a file. |
 | `rusqlite` (`bundled`) | `auth_vault::sqlite` (owner approved). SQLite 3.55.0 is compiled in: omp writes `agent.db` too, a system library can carry the WAL-reset bug (3.7.0 to 3.51.2), and Windows has no standard one. SQLite updates are ours to follow. |
 | `getrandom` | `cred_vault`: the random part of a minted ref. `secret_fallback`: the temp directory suffix (`mkdtemp`). |
 | `lucid-base` | `secret_fallback`: `synced_path` and `exe_path` ports. `cred_env`: `git_url`. |
@@ -88,7 +89,7 @@ Rust tests live in `tests/<module>.rs` (`tests/ts_<module>.rs` for the second wa
 | market_auth_routes.test.ts (store half) | 5 of 7 | tests/ts_market_auth_store.rs | 5 `ts_market_auth_routes_*`, 17 `char_market_auth_store_*`, plus one unit test in `src/market_auth_store.rs` (concurrent callers share one renewal). The other 2 (UI token and methods, `dev.ts` wiring) belong to the routes port. |
 | (none) market_token.ts | 0 | tests/market_token.rs | 19 `char_market_token_*` |
 | (none) secret_intake_view.ts | 0 | tests/secret_intake_view.rs | 9 `char_secret_intake_view_*` |
-| engine_vault.test.ts | 17 | tests/ts_engine_vault.rs, tests/engine_vault_bun.rs, tests/crash_engine_vault.rs | 17 `ts_engine_vault_*` (2 are compiled on Windows only), 35 `char_engine_vault_*`, 13 unit tests in `src/engine_vault*`. No recorded cases: 7 `diff_engine_vault_*` run the real TypeScript under Bun on the same directory (needs `bun` on PATH). `crash_engine_vault.rs` (Linux, needs `cc`) kills a write before each of its file calls. |
+| engine_vault.test.ts | 17 | tests/ts_engine_vault.rs, tests/engine_vault_bun.rs, tests/crash_engine_vault.rs | 17 `ts_engine_vault_*` (2 are compiled on Windows only), 35 `char_engine_vault_*`, 14 unit tests in `src/engine_vault*`. No recorded cases: 7 `diff_engine_vault_*` run the real TypeScript under Bun on the same directory (needs `bun` on PATH). `crash_engine_vault.rs` (Linux, needs `cc`) kills a write before each of its file calls. `vault_write_rules.rs` has one test per rule of the lock and the write. `two_engines_crash.rs` (Linux, needs `cc` and `bun`) lets both engines write one vault while writers are killed; `LUCID_VAULT_ROUNDS` is the number of rounds. |
 | vault_v2.test.ts | 7 of 10 | tests/ts_vault_store.rs | 7 `ts_vault_v2_*`, 9 `char_vault_store_*`, and 1 `diff_*` in `tests/vault_store_bun.rs` that makes the same 31 calls to the TS under Bun. The other 3 (HTTP routes, `dev.ts` wiring) belong to the port of `vault_routes.ts`, and so do the reply checks of the "no backend" and "unreadable" tests; the `settings_store` load in two tests belongs to that module. |
 | vault_backup.test.ts | 5 of 9 | tests/ts_vault_backup.rs | 5 `ts_vault_backup_*`, 3 `char_vault_backup_*`, and 1 `diff_*` in `tests/vault_store_bun.rs` (each side opens the other's file). The other 4 belong to the port of `vault_backup_routes.ts`. |
 | harness/crypto/fips_crypto.test.ts | 21 | tests/ts_fips_crypto.rs | 21 `ts_fips_crypto_*` (2 Windows-only, ignored elsewhere), 5 `char_fips_crypto_*` (1 macOS-only), and 3 unit tests in `src/fips_crypto*`. The comparison with `node:crypto` runs over recorded outputs (8 `diff_*`). |
@@ -157,8 +158,10 @@ Accepted divergences (owner decision, round 2), no fixtures for them:
 
 ## cred_env
 
+- `CredSource::git_host` answers with the host and the label of a git token; the plan has the host beside the token, see `vault_env` in `lucid-features`.
 - `CredSource` methods return `Result`; an error stands for a TS throw, and both it and `None` read as absent.
 - The plan is a `CredEnv` (a sorted map whose `Debug` prints names only) rather than a plain record.
+- `LUCID_GIT_HOST_<SLUG>` stands beside the token of that slug. Whoever hands a token to git compares the host and the port of the address with it, and gives nothing when they differ or when it is missing.
 - When two stored refs map to the same host variable, the later one in `refs()` order wins, as in TS.
 - The plan holds the Meeting Hub bearer. Only the engine process may be started with the whole map; `take_meeting_hub` removes it for a plan the engine applies to itself or hands on (TS `vault_env.ts` deletes the key).
 
@@ -254,6 +257,11 @@ The file format, who holds which key, the locks and what a crash leaves at each 
 - `readVault().secrets` is gone: `entries` holds the values. The set-aside message the TS prints is `VaultWritten::set_aside`, or `VaultError::AfterSetAside` when a later step of the write failed (`stored` says whether the new secrets are in the vault); the caller must show it.
 - `status()` names every file that was set aside (`VaultStatus::set_aside_files`), so it is also heard of after a write that never returned.
 - A dead owner's lock is taken over after 30 s, and a writer waits up to 45 s for a lock.
+- The lock's body has a fourth field, `start`: when its holder started, in a form each engine writes alike (`src/engine_vault/start_mark.rs`). The owner is the live process with that pid and that start. A lock without a `start` is judged by its age. On Linux a process that ended and whose parent has not waited for it yet owns none; whoever starts an engine waits for it.
+- One vault folder is used from one machine and one process namespace: a pid in a lock is a pid of that view.
+- A write removes temporary files of the vault that are older than 30 s.
+- An entry has the field `host`: the host, with its port, that a git token was saved for. Every write of the same token, a rotation and a restore keep it. `VaultPut::host` sets it.
+- `status()` says the vault's folder (`VaultStatus::vault_dir`).
 - `VaultMetaPatch` is typed. A stored field of the wrong type reads as in TS (present, not valid).
 - Not `unavailable` outside Bun: there is no Electron-main case here.
 - Entries are kept sorted by ref; the TS keeps insertion order. The order is only visible inside the ciphertext.
@@ -276,7 +284,6 @@ Other differences:
 Kept as in the original:
 
 - A write sets a file that does not open with this account's key aside under a new name and starts an empty vault. Reading never does.
-- A lock of a live process is never taken over.
 
 Every method blocks, up to 45 s for a lock and for as long as a key store asks the user (15 s per command): a caller runs it off the UI thread. Nothing calls it yet; `settings_store.ts`, which owns the settings keys in this vault, is not ported.
 
