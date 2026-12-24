@@ -969,9 +969,9 @@ fn a_report_names_the_model_that_answered() {
     assert!(body.contains(r#""model":"first/model""#), "{body}");
 }
 
-/// A second Enter on Remove does not take away the prompt that moved up.
+/// Enter held down on Remove does not take away the prompt that moved up; the next Enter does.
 #[test]
-fn a_removed_prompt_does_not_hand_its_focus_to_the_next() {
+fn a_held_enter_removes_one_staged_prompt() {
     const RUNS: &str = concat!(r#"{"type":"thinking","text":"Hmm."}"#, "\n");
     let engine = Script::default().on("/api/chat", Reply::Body(RUNS));
     let mut h = direct(engine);
@@ -995,12 +995,21 @@ fn a_removed_prompt_does_not_hand_its_focus_to_the_next() {
         .expect("Remove")
         .focus();
     h.run();
-    h.key_press(Key::Enter);
+    h.key_down(Key::Enter);
     h.run();
     assert_eq!(staged(&h), ["second", "third"]);
-    h.key_press(Key::Enter);
+    double_press::enter_repeat(&h);
     h.run();
     assert_eq!(staged(&h), ["second", "third"]);
+    h.key_up(Key::Enter);
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    assert_eq!(
+        staged(&h),
+        ["third"],
+        "the keyboard is on the prompt that moved up"
+    );
 }
 
 /// The stack of staged prompts closes up when one leaves: a double click on a pill's cross must not take
@@ -1048,7 +1057,7 @@ fn a_second_press_on_dismiss_leaves_the_next_note() {
         } else {
             first.focus();
             h.run_steps(2);
-            double_press::enter_twice(&mut h);
+            double_press::enter_held(&mut h);
         }
         assert!(!has(&h, "The session was restarted: run 1"), "{mouse}");
         assert!(has(&h, "The session was restarted: run 2"), "{mouse}");

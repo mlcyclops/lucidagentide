@@ -606,3 +606,12 @@ fn a_second_press_takes_no_second_relationship() {
         sent(&e, "/api/personal/unrelate").len()
     });
 }
+
+/// A node's facts close up when one is forgotten.
+#[test]
+fn a_second_press_forgets_no_second_fact() {
+    let e = engine();
+    let mut h = open(&e, "lucid-dark", WIDE);
+    click(&mut h, "Rust");
+    double_press::one_each(&mut h, "forget", |_| sent(&e, "/api/personal/forget").len());
+}

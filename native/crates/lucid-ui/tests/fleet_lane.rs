@@ -981,13 +981,22 @@ fn a_status_between_two_clicks_lets_no_second_prompt_go() {
             h.input_mut().time = Some(now);
             h.step();
         };
-        for _ in 0..2 {
+        for again in [false, true] {
             if mouse {
                 h.drag_at(at);
                 frame(&mut h, 1.0 / 60.0);
                 h.drop_at(at);
+            } else if again {
+                // The key is still down: its repeat.
+                h.event(egui::Event::Key {
+                    key: egui::Key::Enter,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: true,
+                    modifiers: egui::Modifiers::default(),
+                });
             } else {
-                h.key_press(egui::Key::Enter);
+                h.key_down(egui::Key::Enter);
             }
             frame(&mut h, 1.0 / 60.0);
             // The remove goes out and the next status, which lifts the hold, lands.

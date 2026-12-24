@@ -52,7 +52,7 @@ commit in the last column, the one that brought the port in.
 - Engine replies and request bodies use `serde_json`. Links leave the app only through `AreaCtx::open_external`,
   which refuses anything but http(s) with a host (the `navigation_policy.ts` rule).
 - The area shows what the engine decided (sign-in state, gating, `signInCopy`, lockdown routing); it never stores a
-  credential. A typed key is posted and its field cleared at once.
+  credential. A typed key is posted; its field is cleared once the engine has stored it, and a refused key stays in it.
 - The hub shows the subscription notice (`providerQuotaNotice`, providers_hub_shows_the_subscription_notice) and
   each card's `PROV_HINTS` text as plain text (links become their host names). Left: the per-card "Subscription plan:
   unknown" block with cached budget rows (`providerQuotaBody`); it reads the memory snapshot's budgets, which no route
@@ -261,7 +261,7 @@ commit in the last column, the one that brought the port in.
 
 - is_http_base_url approximates WHATWG URL parsing (matches fixture cases).
 - A failed list shows error / engine-down, not "No local providers yet" (app.ts catches to []).
-- Vault through engine GET /api/vault/list (data.entries[].ref) and POST /api/vault/put {ref,value,kind,label}; key fields cleared right after posting.
+- Vault through engine GET /api/vault/list (data.entries[].ref) and POST /api/vault/put {ref,value,kind,label}; a key field is cleared once its key is stored, a refused key stays in it; a row's key field is off while its key is on the way.
 - "→" in the key placeholder is "->", the remove icon is "x" (font lacks the glyphs).
 - Esc closes the key field, host confirms and add form.
 - No Restart button: the app cannot relaunch itself; a note says to quit and reopen.

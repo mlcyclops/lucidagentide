@@ -729,6 +729,6 @@ fn a_second_enter_removes_no_second_connector() {
         .expect("a connector")
         .focus();
     h.run_steps(3);
-    double_press::enter_twice(&mut h);
-    assert_eq!(engine.posts("/api/mcp/remove").len(), 1, "Enter twice");
+    double_press::enter_held(&mut h);
+    assert_eq!(engine.posts("/api/mcp/remove").len(), 1, "Enter held");
 }

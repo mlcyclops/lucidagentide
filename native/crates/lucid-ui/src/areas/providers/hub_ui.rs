@@ -752,6 +752,14 @@ impl HubUi {
                 Msg::AcctDone(op, prov, name, snap) => {
                     refresh = true;
                     let ok = snap.is_some();
+                    if let Some(typed) = self.acct_edit.get_mut(&prov).filter(|_| op == AcctOp::Add)
+                    {
+                        if ok {
+                            typed.add_taken();
+                        } else {
+                            typed.add_refused();
+                        }
+                    }
                     if let Some(s) = snap {
                         self.accounts = s;
                     } else {

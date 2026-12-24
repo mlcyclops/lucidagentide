@@ -941,8 +941,8 @@ fn providers_local_add_toasts_for_vault_and_save_failures() {
             .value()
             .as_deref()
             .unwrap_or_default(),
-        "",
-        "key cleared after the post"
+        "\u{2022}".repeat(4),
+        "a refused key stays in its field"
     );
 }
 

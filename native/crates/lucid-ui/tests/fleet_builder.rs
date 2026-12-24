@@ -539,7 +539,7 @@ fn once_is_not_offered_without_the_local_zone() {
 }
 
 #[test]
-fn enter_twice_on_delete_deletes_one_schedule() {
+fn a_held_enter_on_delete_deletes_one_schedule() {
     let (mut h, calls) = harness("lucid-dark", WIDE, Agents::Up);
     show(&mut h, Screen::Schedule);
     h.query_all_by_label("Delete")
@@ -547,10 +547,11 @@ fn enter_twice_on_delete_deletes_one_schedule() {
         .expect("a Delete")
         .focus();
     h.run();
-    h.key_press(egui::Key::Enter);
+    h.key_down(egui::Key::Enter);
     h.run();
-    h.key_press(egui::Key::Enter);
+    double_press::enter_repeat(&h);
     h.run();
+    h.key_up(egui::Key::Enter);
     assert_eq!(
         count(&calls, "/api/jobs/delete"),
         1,
@@ -639,6 +640,6 @@ fn a_second_enter_takes_no_second_tool() {
         .expect("a tool")
         .focus();
     h.run_steps(3);
-    double_press::enter_twice(&mut h);
-    assert_eq!(tools(&h), all - 1, "Enter twice");
+    double_press::enter_held(&mut h);
+    assert_eq!(tools(&h), all - 1, "Enter held");
 }

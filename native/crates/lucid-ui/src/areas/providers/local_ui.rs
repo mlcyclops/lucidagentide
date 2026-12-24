@@ -11,7 +11,7 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::areas::settings::form::clicked_once;
+use crate::areas::settings::form::{after_last_row, clicked_once};
 use egui::{Color32, Key, RichText, ScrollArea, Ui, vec2};
 use lucid_ui_kit::look::look;
 use lucid_ui_kit::parts::form::{Chip, Span, check, note_rich, select, skeleton};
@@ -147,6 +147,8 @@ pub struct LocalScreen {
     adding: bool,
     /// A provider is being removed; Remove is off until the list without it is here.
     removing: bool,
+    /// A row's key is on its way to the vault and its provider; the field is off until that ended.
+    rekeying: bool,
     focus_url: bool,
     pending_preset: Option<String>,
     inbox: Inbox,
@@ -267,6 +269,7 @@ impl LocalScreen {
             busy: None,
             adding: false,
             removing: false,
+            rekeying: false,
             focus_url: false,
             pending_preset: None,
             inbox: Arc::default(),
@@ -430,6 +433,16 @@ impl LocalScreen {
             if matches!(m, Msg::Saved(..) | Msg::KeyStored(KeyFor::Add(_), Err(_))) {
                 self.adding = false;
             }
+            if let Msg::KeyStored(KeyFor::Row(_, bind), r) = &m {
+                // A stored key leaves its field; a refused one stays for another try.
+                if r.is_ok() {
+                    self.rekey_text.0.clear();
+                }
+                self.rekeying = r.is_ok() && *bind == Bind::Yes;
+            }
+            if matches!(m, Msg::Rebound(..)) {
+                self.rekeying = false;
+            }
             match m {
                 Msg::List(Ok(d), _) => {
                     let list = d
@@ -557,7 +570,11 @@ impl LocalScreen {
                     let list = EngineCall::get("/api/local-providers");
                     self.call(ctx, list, move |r| Msg::Bind(def, r));
                 }
-                Msg::Bind(stored, r) => refresh |= self.bind_key(ctx, stored, r),
+                Msg::Bind(stored, r) => {
+                    let ended = self.bind_key(ctx, stored, r);
+                    self.rekeying &= !ended;
+                    refresh |= ended;
+                }
                 Msg::KeyStored(KeyFor::Row(def, Bind::No), Ok(_)) => {
                     refresh = true;
                     ctx.toast(ToastOpts::new(
@@ -723,12 +740,12 @@ impl LocalScreen {
                 return true;
             }
         };
-        let mut all = d.get("providers").and_then(Value::as_array).into_iter();
-        let now = all.find_map(|l| {
-            l.iter()
-                .map(LocalProviderDef::from_json)
-                .find(|p| p.id == stored.id)
-        });
+        let Some(list) = d.get("providers").and_then(Value::as_array) else {
+            ctx.toast(unbound(&name, "Try again."));
+            return true;
+        };
+        let mut all = list.iter().map(LocalProviderDef::from_json);
+        let now = all.find(|p| p.id == stored.id);
         let Some(mut def) = now else {
             let why = format!("{name} was removed meanwhile, so no provider uses it.");
             ctx.toast(warn("Key stored in the vault", why));
@@ -925,11 +942,10 @@ impl LocalScreen {
                 };
             }
             Action::SaveKey(id) => {
-                let Some(def) = self.provider(&id).cloned() else {
+                let Some(def) = self.provider(&id).cloned().filter(|_| !self.rekeying) else {
                     return;
                 };
                 let key = self.rekey_text.0.trim().to_owned();
-                self.rekey_text.0.clear();
                 if key.is_empty() {
                     ctx.toast(warn(
                         "Paste the key first",
@@ -956,6 +972,7 @@ impl LocalScreen {
                 };
                 let mut next = def.clone();
                 next.vault_ref = Some(vault_ref.clone());
+                self.rekeying = true;
                 self.store_key(ctx, &def, &vault_ref, &key, KeyFor::Row(next, bind));
             }
             Action::Remove(_) if self.removing => {}
@@ -1046,7 +1063,6 @@ impl LocalScreen {
             return;
         }
         let key = self.key.0.trim().to_owned();
-        self.key.0.clear();
         if key.is_empty() {
             ctx.toast(warn(
                 "Paste the API key",
@@ -1256,21 +1272,31 @@ impl LocalScreen {
             if let Some(on) = enclave {
                 *act = Some(Action::Enclave(pr.id.clone(), on));
             }
-            if authed && self.rekey.as_deref() == Some(pr.id.as_str()) {
-                rule(ui);
-                let w = field_width(ui, trail_width(ui, &[&[("check", "Save key")]]));
-                let field = TextInput::new(&mut self.rekey_text.0, PH_REKEY).hint(PH_REKEY);
-                let (_, save) = bare_row(
-                    ui,
-                    w,
-                    |ui| ui.add(field.secret().width(w)),
-                    |ui| icon_btn(ui, "check", "Save key", ButtonKind::Ok).clicked(),
-                );
-                if save {
-                    *act = Some(Action::SaveKey(pr.id.clone()));
-                }
+            if authed && self.rekey.as_deref() == Some(pr.id.as_str()) && self.rekey_row(ui) {
+                *act = Some(Action::SaveKey(pr.id.clone()));
             }
         });
+    }
+
+    /// The key field under a provider row and its "Save key", both off while a key is on its way.
+    /// True when Save key was pressed.
+    fn rekey_row(&mut self, ui: &mut Ui) -> bool {
+        rule(ui);
+        let w = field_width(ui, trail_width(ui, &[&[("check", "Save key")]]));
+        let busy = self.rekeying;
+        let field = TextInput::new(&mut self.rekey_text.0, PH_REKEY).hint(PH_REKEY);
+        let (_, save) = bare_row(
+            ui,
+            w,
+            |ui| ui.add_enabled(!busy, field.secret().width(w)),
+            |ui| {
+                if busy {
+                    ui.disable();
+                }
+                icon_btn(ui, "check", "Save key", ButtonKind::Ok).clicked()
+            },
+        );
+        save
     }
 
     fn endpoint_row(
@@ -1408,7 +1434,9 @@ impl LocalScreen {
                     *act = Some(Action::FormDiscover);
                 }
                 ui.add_enabled_ui(!adding, |ui| {
-                    if icon_btn(ui, "check", "Add provider", ButtonKind::Ok).clicked() {
+                    if after_last_row(icon_btn(ui, "check", "Add provider", ButtonKind::Ok))
+                        .clicked()
+                    {
                         *act = Some(Action::Add);
                     }
                 });

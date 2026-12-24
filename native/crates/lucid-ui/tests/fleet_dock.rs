@@ -544,7 +544,7 @@ fn fleet_dock_never_prunes_with_a_stale_status() {
 }
 
 #[test]
-fn fleet_dock_enter_twice_on_disband_frees_one_group() {
+fn fleet_dock_a_held_enter_on_disband_frees_one_group() {
     let mut h = harness("lucid-dark", WIDE, BOARDS_TWO);
     make_group(&mut h);
     h.run();
@@ -557,10 +557,11 @@ fn fleet_dock_enter_twice_on_disband_frees_one_group() {
     h.run();
     h.get_by_label("Disband group core").focus();
     h.run();
-    h.key_press(Key::Enter);
+    h.key_down(Key::Enter);
     h.run();
-    h.key_press(Key::Enter);
+    double_press::enter_repeat(&h);
     h.run();
+    h.key_up(Key::Enter);
     assert!(h.query_by_label("Disband group core").is_none());
     h.get_by_label("Disband group ops");
 }

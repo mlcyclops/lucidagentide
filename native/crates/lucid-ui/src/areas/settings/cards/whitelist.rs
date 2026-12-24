@@ -9,7 +9,7 @@
 //! the credential vault, which lives in the Electron main process (`credStore`, `credList`,
 //! `credRotate`), and no engine route reaches it.
 
-use crate::areas::settings::form::clicked_once;
+use crate::areas::settings::form::{after_last_row, clicked_once};
 use egui::Ui;
 use lucid_ui_kit::parts::form::{Span, info_dot, toggle};
 use lucid_ui_kit::parts::{ButtonKind, TextInput, Tone, badge, badge_icon, empty_state, keyed};
@@ -368,7 +368,7 @@ impl Whitelist {
                 tooltip(ui.add(field.width(half)), "Call budget|Max calls to this host per loop (enforced by the loop in P-NETWL.3).");
             });
             ui.add_enabled_ui(!busy, |ui| {
-                icon_btn(ui, "check", "Add", ButtonKind::Ok).clicked()
+                after_last_row(icon_btn(ui, "check", "Add", ButtonKind::Ok)).clicked()
             })
             .inner
         });

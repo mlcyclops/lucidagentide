@@ -426,7 +426,7 @@ fn a_second_press_archives_no_second_session() {
         } else {
             button.focus();
             h.run_steps(3);
-            double_press::enter_twice(&mut h);
+            double_press::enter_held(&mut h);
         }
         let asked = lock(&engine.calls);
         let archived = asked.iter().filter(|p| p.contains("archive")).count();

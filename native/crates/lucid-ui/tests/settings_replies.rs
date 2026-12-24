@@ -399,8 +399,8 @@ fn picks_the_engine_did_not_take_are_told() {
     );
 }
 
-/// Two quick presses on Remove, by mouse or by Enter, take away one entry: the answer comes between them
-/// and the list closes up under the pointer.
+/// Two quick presses on Remove, by mouse or by an Enter that is held down, take away one entry: the
+/// answer comes between them and the list closes up under the pointer.
 #[test]
 fn a_second_press_on_remove_leaves_the_next_entry() {
     const LISTS: &[(&str, &str, &str, &str)] = &[
@@ -464,8 +464,16 @@ fn a_second_press_on_remove_leaves_the_next_entry() {
                     h.hover_at(at);
                     h.drag_at(at);
                     h.drop_at(at);
+                } else if press == 0 {
+                    h.key_down(egui::Key::Enter);
                 } else {
-                    h.key_press(egui::Key::Enter);
+                    h.event(egui::Event::Key {
+                        key: egui::Key::Enter,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: true,
+                        modifiers: egui::Modifiers::default(),
+                    });
                 }
                 h.step();
                 if press == 0 {
@@ -643,8 +651,7 @@ fn discover_keeps_what_was_changed_meanwhile() {
 #[test]
 fn save_key_keeps_what_was_changed_meanwhile() {
     let list = |on: bool| {
-        local(1)
-            .replace(r#""authKind":"none""#, r#""authKind":"apikey""#)
+        keyed()
             .replace(r#""enabled":true"#, &format!(r#""enabled":{on}"#))
             .replace(r#""enclave":false"#, &format!(r#""enclave":{on}"#))
     };
@@ -1082,5 +1089,229 @@ fn the_chat_background_card_fits_the_smallest_window() {
             right.len() >= 2 && widest - narrowest < 0.1,
             "{chat_bg}: {right:?}"
         );
+    }
+}
+
+/// What the focused widget is called.
+fn focused(h: &H) -> Option<String> {
+    #[expect(
+        clippy::redundant_closure_for_method_calls,
+        reason = "the method itself is not general enough over the node's lifetime"
+    )]
+    let node = h.query_all_by(|n| n.is_focused()).next();
+    node.and_then(|n| n.accesskit_node().label())
+}
+
+/// Enter on the Remove of `left[at]`; the list the engine has afterwards is `left` without it.
+fn remove_by_enter(h: &mut H, left: &mut Vec<Value>, at: usize) {
+    let name = |row: &Value| format!("Remove {}", row["pattern"].as_str().expect("pattern"));
+    let gone = left.remove(at);
+    let list = json!({ "ok": true, "data": left }).to_string();
+    h.state_mut().engine = std::mem::take(&mut h.state_mut().engine).get("/api/whitelist", &list);
+    // The first press of the walk is set by hand; after it the focus is where the list left it.
+    if focused(h).as_deref() != Some(name(&gone).as_str()) {
+        h.get_by_label(&name(&gone)).focus();
+        steps(h, 3);
+    }
+    h.key_press(egui::Key::Enter);
+    steps(h, 8);
+    let next = left.get(at).or(left.last());
+    let want = next.map_or("Add".to_owned(), name);
+    assert_eq!(focused(h), Some(want), "after {}", name(&gone));
+}
+
+/// After Enter on a Remove the keyboard stays on the list: on the next row, else on the one before,
+/// else on "Add". Each further Enter is a press of its own.
+#[test]
+fn the_keyboard_stays_on_the_list_after_a_removal() {
+    let kept: Value = serde_json::from_str(&fixture("whitelist/list.json")).expect("json");
+    let mut left = kept["data"].as_array().expect("rows").clone();
+    let rows = left.len();
+    assert!(rows >= 3, "{rows}");
+    let e = all().post("/api/whitelist/remove", r#"{"ok":true}"#);
+    let mut h = open("security", "whitelist", e);
+    remove_by_enter(&mut h, &mut left, 0);
+    let last = left.len() - 1;
+    h.get_by_label(&format!(
+        "Remove {}",
+        left[last]["pattern"].as_str().expect("pattern")
+    ))
+    .focus();
+    steps(&mut h, 3);
+    remove_by_enter(&mut h, &mut left, last);
+    while !left.is_empty() {
+        let at = left.len() - 1;
+        remove_by_enter(&mut h, &mut left, at);
+    }
+    assert_eq!(posts(&h, "/api/whitelist/remove").len(), rows);
+    // Tab goes on from the list, not from the top of Settings.
+    h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Tab);
+    steps(&mut h, 3);
+    assert_ne!(focused(&h).as_deref(), Some("Search settings"));
+}
+
+/// One provider that takes a key.
+fn keyed() -> String {
+    local(1).replace(r#""authKind":"none""#, r#""authKind":"apikey""#)
+}
+
+fn type_row_key(h: &mut H, text: &str) {
+    let ph = lucid_ui::areas::providers::local_ui::PH_REKEY;
+    h.get_by_label(ph).focus();
+    steps(h, 2);
+    h.get_by_label(ph).type_text(text);
+    steps(h, 2);
+}
+
+/// A key the vault refused stays in the row's field, and the next Save key sends it again.
+#[test]
+fn a_refused_row_key_stays_in_its_field() {
+    let e = all().get("/api/local-providers", &keyed()).fail(
+        Method::Post,
+        "/api/vault/put",
+        "vault is locked",
+    );
+    let mut h = open("models", "localProviders", e);
+    click(&mut h, "Key");
+    type_row_key(&mut h, "typed");
+    click(&mut h, "Save key");
+    let refused = ("Couldn't store the key".to_owned(), ToastTone::Danger);
+    assert_eq!(said(&h), std::slice::from_ref(&refused));
+    click(&mut h, "Save key");
+    assert_eq!(said(&h), [refused]);
+    let puts = posts(&h, "/api/vault/put");
+    assert_eq!(puts.len(), 2, "{puts:?}");
+    assert_eq!(puts[1]["value"], "typed");
+}
+
+/// While the vault holds a row's key the field and its button are off: one key is written.
+#[test]
+fn a_second_row_key_waits_for_the_first() {
+    let mut e = all()
+        .get("/api/local-providers", &keyed())
+        .post("/api/vault/put", r#"{"ok":true,"data":{}}"#)
+        .post(
+            "/api/local-providers",
+            r#"{"ok":true,"data":{"saved":true}}"#,
+        );
+    e.hold(Method::Post, "/api/vault/put");
+    let mut h = open("models", "localProviders", e);
+    click(&mut h, "Key");
+    type_row_key(&mut h, "one");
+    click(&mut h, "Save key");
+    let ph = lucid_ui::areas::providers::local_ui::PH_REKEY;
+    assert!(h.get_by_label(ph).accesskit_node().is_disabled());
+    assert!(h.get_by_label("Save key").accesskit_node().is_disabled());
+    type_row_key(&mut h, "two");
+    click(&mut h, "Save key");
+    let puts = posts(&h, "/api/vault/put");
+    let values: Vec<_> = puts.iter().map(|p| &p["value"]).collect();
+    assert_eq!(values, ["one"]);
+    h.state().engine.release();
+    steps(&mut h, 10);
+    assert_eq!(posts(&h, "/api/local-providers").len(), 1);
+    let stored = ("Key stored in the vault".to_owned(), ToastTone::Ok);
+    assert_eq!(said(&h), [stored]);
+}
+
+/// The list read before a stored key is bound may come without a list: that is not "removed".
+#[test]
+fn a_list_reply_without_a_list_is_not_a_removed_provider() {
+    for after in [r#"{"ok":true,"data":{}}"#, r#"{"ok":true,"data":null}"#] {
+        let mut e = all()
+            .get("/api/local-providers", &keyed())
+            .post("/api/vault/put", r#"{"ok":true,"data":{}}"#)
+            .post(
+                "/api/local-providers",
+                r#"{"ok":true,"data":{"saved":true}}"#,
+            );
+        e.hold(Method::Post, "/api/vault/put");
+        let mut h = open("models", "localProviders", e);
+        click(&mut h, "Key");
+        type_row_key(&mut h, "typed");
+        click(&mut h, "Save key");
+        h.state_mut().engine =
+            std::mem::take(&mut h.state_mut().engine).get("/api/local-providers", after);
+        h.state().engine.release();
+        steps(&mut h, 8);
+        let toasts = h.state().requests.take_toasts();
+        let told: Vec<_> = toasts.iter().map(|t| t.desc.as_str()).collect();
+        assert_eq!(told.len(), 1, "{after}: {told:?}");
+        assert!(told[0].contains("Try again."), "{after}: {told:?}");
+        assert!(!told[0].contains("removed"), "{after}: {told:?}");
+        assert_eq!(posts(&h, "/api/local-providers").len(), 0, "{after}");
+    }
+}
+
+/// How many characters a password field holds (it tells its length only).
+fn typed_len(h: &H, label: &str) -> usize {
+    let all = h.query_all_by_role_and_label(Role::PasswordInput, label);
+    let node = all.last().unwrap_or_else(|| panic!("no {label}"));
+    node.value().unwrap_or_default().chars().count()
+}
+
+/// The key of a new local provider stays in the form when the vault refuses it.
+#[test]
+fn a_refused_key_of_a_new_provider_stays_in_the_form() {
+    const KEY: &str = "API key / token (stored in the vault)";
+    let e = all().fail(Method::Post, "/api/vault/put", "vault is locked");
+    let mut h = open("models", "localProviders", e);
+    click(&mut h, "Add a local provider");
+    for (label, text) in [
+        ("Name (e.g. Hybrid/Private Cloud LLM)", "My box"),
+        (
+            "Base URL (e.g. http://localhost:11434/v1)",
+            "http://localhost:1/v1",
+        ),
+        (
+            "Model ids, comma-separated (e.g. llama3.1:8b, gemma3:12b)",
+            "m",
+        ),
+    ] {
+        h.get_by_role_and_label(Role::TextInput, label).focus();
+        steps(&mut h, 2);
+        h.get_by_role_and_label(Role::TextInput, label)
+            .type_text(text);
+        steps(&mut h, 2);
+    }
+    click(&mut h, "Auth");
+    click(&mut h, "Bearer token");
+    h.get_by_label(KEY).focus();
+    steps(&mut h, 2);
+    h.get_by_label(KEY).type_text("typed");
+    steps(&mut h, 2);
+    click(&mut h, "Add provider");
+    assert_eq!(typed_len(&h, KEY), 5);
+    click(&mut h, "Add provider");
+    let puts = posts(&h, "/api/vault/put");
+    assert_eq!(puts.len(), 2, "{puts:?}");
+    assert_eq!(puts[1]["value"], "typed");
+}
+
+/// The name and key of a new account stay in their fields when the engine refuses them, and leave
+/// when it takes them.
+#[test]
+fn a_refused_account_stays_in_its_fields() {
+    const NAME: &str = "Account name";
+    const KEY: &str = "Key for the new account";
+    for (taken, left) in [(false, 5), (true, 0)] {
+        let e = if taken {
+            all().post("/api/accounts/add", r#"{"ok":true,"data":{}}"#)
+        } else {
+            all().fail(Method::Post, "/api/accounts/add", "refused")
+        };
+        let mut h = open("models", "providers", e);
+        click(&mut h, "Google \u{b7} Gemini");
+        for (label, text) in [(NAME, "Work"), (KEY, "typed")] {
+            h.get_by_label(label).focus();
+            steps(&mut h, 2);
+            h.get_by_label(label).type_text(text);
+            steps(&mut h, 2);
+        }
+        click(&mut h, "Add account");
+        assert_eq!(posts(&h, "/api/accounts/add").len(), 1, "taken {taken}");
+        assert_eq!(typed_len(&h, KEY), left, "taken {taken}");
+        let name = h.get_by_label(NAME).value().unwrap_or_default();
+        assert_eq!(name.len(), if taken { 0 } else { 4 }, "taken {taken}");
     }
 }
