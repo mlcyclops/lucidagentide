@@ -88,7 +88,10 @@ impl Host {
     /// Whether the window system needs the app's frames to keep the views alive: GTK has no loop of
     /// its own in this process.
     pub fn needs_frames(&self) -> bool {
-        cfg!(target_os = "linux") && self.inner.any()
+        #[cfg(target_os = "linux")]
+        return self.inner.turns();
+        #[cfg(not(target_os = "linux"))]
+        false
     }
 }
 
@@ -175,7 +178,8 @@ mod native {
         served: Served,
         /// Our own page runs, so calls reach it.
         ready: Rc<Cell<bool>>,
-        waiting: Vec<String>,
+        /// Calls for our own page once it runs, and the address each one makes the frame load.
+        waiting: Vec<(Option<String>, String)>,
         /// The calls a restarted view needs again.
         layout: Option<Value>,
         pan: Option<Value>,
@@ -188,19 +192,23 @@ mod native {
 
     impl Open {
         fn call(&mut self, call: &Value) {
+            self.send(None, call);
+        }
+
+        fn send(&mut self, loads: Option<String>, call: &Value) {
             // JSON is a JavaScript expression, so what it holds cannot leave the call.
-            let script = format!("lucidView({call})");
-            if self.ready.get() {
-                // A script that cannot run any more belongs to a page that is gone.
-                let _ = self.web.evaluate_script(&script);
-            } else {
-                self.waiting.push(script);
-            }
+            self.waiting.push((loads, format!("lucidView({call})")));
+            self.flush();
         }
 
         fn flush(&mut self) {
             if self.ready.get() {
-                for script in self.waiting.drain(..) {
+                for (loads, script) in self.waiting.drain(..) {
+                    // Announced only now: the gate knows one address at a time, and before this it was our own page's.
+                    if let Some(src) = loads {
+                        self.gate.host_load(&src);
+                    }
+                    // A script that cannot run any more belongs to a page that is gone.
                     let _ = self.web.evaluate_script(&script);
                 }
             }
@@ -221,15 +229,23 @@ mod native {
                 }
                 Source::Remote { url, sandbox } => (url, Some(sandbox)),
             };
-            self.gate.host_load(&src);
-            self.call(&json!({ "frame": { "src": src, "sandbox": sandbox } }));
+            let call = json!({ "frame": { "src": src, "sandbox": sandbox } });
+            self.send(Some(src), &call);
         }
     }
+
+    /// How long GTK still gets its turns after the last view closed. The end of a view's processes is work for its
+    /// loop, and it is done well before this.
+    #[cfg(target_os = "linux")]
+    const LAST_TURNS: std::time::Duration = std::time::Duration::from_secs(3);
 
     pub(super) struct Native {
         views: Views,
         wake: Wake,
         open: BTreeMap<ViewId, Open>,
+        /// GTK gets its turns until then.
+        #[cfg(target_os = "linux")]
+        turns_until: Option<std::time::Instant>,
     }
 
     impl Native {
@@ -238,16 +254,28 @@ mod native {
                 views,
                 wake,
                 open: BTreeMap::new(),
+                #[cfg(target_os = "linux")]
+                turns_until: None,
             }
         }
 
-        pub(super) fn any(&self) -> bool {
-            !self.open.is_empty()
+        /// Whether GTK has work: for the open views, or for the end of the last one.
+        #[cfg(target_os = "linux")]
+        pub(super) fn turns(&self) -> bool {
+            !self.open.is_empty() || self.turns_until.is_some()
         }
 
-        pub(super) fn run<W: HasWindowHandle>(&mut self, window: &W) {
-            #[cfg(target_os = "linux")]
-            if self.any() {
+        #[cfg(target_os = "linux")]
+        fn turn(&mut self) {
+            if !self.open.is_empty() {
+                self.turns_until = Some(std::time::Instant::now() + LAST_TURNS);
+            } else if self
+                .turns_until
+                .is_some_and(|t| t <= std::time::Instant::now())
+            {
+                self.turns_until = None;
+            }
+            if self.turns() {
                 // Bounded, so a busy page cannot hold the app's frame.
                 for _ in 0..200 {
                     if !gtk::events_pending() {
@@ -256,6 +284,11 @@ mod native {
                     gtk::main_iteration_do(false);
                 }
             }
+        }
+
+        pub(super) fn run<W: HasWindowHandle>(&mut self, window: &W) {
+            #[cfg(target_os = "linux")]
+            self.turn();
             for command in self.views.take_commands() {
                 match command {
                     Command::Load(id, source) => self.load(window, id, source),
@@ -328,13 +361,14 @@ mod native {
                 WebViewBuilder::new()
                     .with_url(format!("{SCHEME}://localhost/"))
                     .with_incognito(true)
-                    .with_visible(false)
                     .with_focused(false)
                     .with_hotkeys_zoom(false)
                     .with_back_forward_navigation_gestures(false)
+                    // Out of sight until it has its place, and not hidden: a view that starts hidden stays black in
+                    // WebKitGTK.
                     .with_bounds(rect(Bounds {
-                        x: 0,
-                        y: 0,
+                        x: -1,
+                        y: -1,
                         w: 1,
                         h: 1,
                     }))
