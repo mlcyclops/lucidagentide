@@ -588,7 +588,7 @@ fn a_value_of_a_known_field_that_this_build_does_not_know_stays_as_it_was_stored
     assert_eq!(now["a"].meta.kind, VaultKind::Other);
     assert_eq!(now["a"].meta.workspace, None);
     assert_eq!(now["d"].other, foreign);
-    let mut without_kind = foreign.clone();
+    let mut without_kind = foreign;
     without_kind.remove("kind");
     assert_eq!(now["b"].other, without_kind);
     assert_eq!(now["b"].meta.kind, VaultKind::Token);

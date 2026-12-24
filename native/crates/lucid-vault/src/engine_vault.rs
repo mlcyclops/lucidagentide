@@ -635,7 +635,7 @@ pub(crate) struct EntryOut<'a> {
 
 impl<'a> From<&'a VaultEntry> for EntryOut<'a> {
     fn from(e: &'a VaultEntry) -> Self {
-        EntryOut::new(e, true)
+        EntryOut::new(e, &e.other)
     }
 }
 
@@ -643,12 +643,14 @@ impl<'a> EntryOut<'a> {
     /// The entry as this build reads it: its own `kind`, `source` and `scope`, for a backup that this build can
     /// restore.
     pub(crate) fn as_read(e: &'a VaultEntry) -> Self {
-        EntryOut::new(e, false)
+        static NONE: BTreeMap<String, Value> = BTreeMap::new();
+        EntryOut::new(e, &NONE)
     }
 
-    fn new(e: &'a VaultEntry, as_stored: bool) -> Self {
+    /// `stored`: where a `kind`, `source` or `scope` to write in place of the entry's own is looked for.
+    fn new(e: &'a VaultEntry, stored: &'a BTreeMap<String, Value>) -> Self {
         let m = &e.meta;
-        let stored = |name: &str| e.other.get(name).filter(|_| as_stored);
+        let stored = |name: &str| stored.get(name);
         EntryOut {
             r#ref: &m.reference,
             label: &m.label,

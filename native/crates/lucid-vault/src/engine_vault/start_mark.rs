@@ -61,7 +61,8 @@ impl<'a> Mark<'a> {
             // A boot id is a UUID.
             let id = |b: u8| b.is_ascii_alphanumeric() || b == b'-';
             let is_boot = !boot.is_empty() && boot.bytes().all(id);
-            return Some(Mark::Linux(boot, decimal(ticks)?)).filter(|_| is_boot);
+            let ticks = decimal(ticks).filter(|_| is_boot)?;
+            return Some(Mark::Linux(boot, ticks));
         }
         decimal(text).map(Mark::Windows)
     }
