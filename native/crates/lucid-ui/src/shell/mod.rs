@@ -419,7 +419,8 @@ impl Shell {
             || self.floating.is_some()
             || self.prompt.is_some()
             || self.frame.search.is_open()
-            || self.mounts.about.is_open();
+            || self.mounts.about.is_open()
+            || areas::onboarding::modal_open(ui.ctx());
         self.main_rect = (!covered).then_some(rect);
 
         // In front first, as Ask Lucid reads them.
@@ -505,6 +506,9 @@ impl Shell {
         };
         let area = &mut areas[slot(center)];
         let ground = Frame::new().fill(color(palette, "bg-0"));
+        if center == AreaId::Chat {
+            areas::onboarding::cui::banner(ui, palette);
+        }
         let window_w = ui.ctx().content_rect().width();
         let composer = (center == AreaId::Chat).then(|| {
             // `.composer-wrap`: `padding: 10px 26px 18px`.

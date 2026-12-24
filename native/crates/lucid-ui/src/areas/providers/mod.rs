@@ -33,6 +33,10 @@ pub(crate) struct ShowModels;
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct ModelsRefreshed;
 
+/// A key was saved outside the hub: the model list is out of date.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct ProvidersChanged;
+
 /// Which screen of the area shows.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -93,9 +97,12 @@ impl Area for ProvidersArea {
         self.picker.background(ctx);
     }
 
-    fn on_event(&mut self, event: &ShellEvent, _ctx: &AreaCtx<'_>) {
+    fn on_event(&mut self, event: &ShellEvent, ctx: &AreaCtx<'_>) {
         if event.get::<ShowModels>().is_some() {
             self.screen = Screen::Models;
+        }
+        if event.get::<ProvidersChanged>().is_some() {
+            self.picker.providers_changed(ctx);
         }
     }
 

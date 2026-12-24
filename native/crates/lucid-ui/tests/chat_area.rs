@@ -81,6 +81,8 @@ impl Engine for FakeEngine {
             "/api/session/busy",
             "/api/workspace",
             "/api/recovery/state",
+            "/api/asksage",
+            "/api/managed",
         ]
         .contains(&call.path.as_str())
             || call.path.starts_with("/api/net-status")
