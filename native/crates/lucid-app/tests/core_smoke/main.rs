@@ -93,8 +93,14 @@ fn run(only: &[usize]) -> Result<bool, String> {
         .map_or_else(|| tmp.to_owned(), PathBuf::from)
         .join("core-smoke");
     let out = std::path::absolute(out).map_err(text("the results' folder"))?;
-    // Not under /tmp, as no real home folder is.
-    let dir = tmp.join(format!("core-smoke-run-{}", std::process::id()));
+    // Not under /tmp, as no real home folder is; and not in the checkout, so the project that is
+    // opened in it lies in no repository.
+    let caches = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from);
+    let caches =
+        caches.or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")));
+    let dir = caches
+        .ok_or("no home folder")?
+        .join(format!("lucid-core-smoke/run-{}", std::process::id()));
     // A socket's path must be short.
     let bus = std::env::temp_dir().join(format!("core-smoke-{}", std::process::id()));
     for d in [&out, &bus, &dir.join("home")] {

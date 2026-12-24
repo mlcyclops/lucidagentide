@@ -226,8 +226,6 @@ impl World {
         c.envs(self.desk.env())
             .env("HOME", self.home())
             .env("XDG_RUNTIME_DIR", &self.short)
-            // The project is in no repository, also when this run is inside of one.
-            .env("GIT_CEILING_DIRECTORIES", self.home().join("projects"))
             .env("LUCID_PORT", self.port.to_string())
             // No entries in the machine's task scheduler.
             .env("LUCID_JOB_OS_TASKS", "0")
