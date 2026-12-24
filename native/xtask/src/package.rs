@@ -127,14 +127,41 @@ fn check_no_builder(folder: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The folders of which a package holds only what the engine imports (`imported_only` in parts.json).
+fn imported_only(list: &Value) -> Vec<String> {
+    let groups = list["imported_only"].as_object();
+    groups
+        .into_iter()
+        .flat_map(|o| o.values().flat_map(strings))
+        .collect()
+}
+
+/// Whether the engine's file `f` goes into a package: one of an `imported_only` folder only when it is imported.
+fn goes_in(f: &str, imported_only: &[String], imported: &dyn Fn(&str) -> bool) -> bool {
+    !imported_only.iter().any(|p| glob(p, f)) || imported(f)
+}
+
+/// The programs of the launcher's folder: what `lucid` starts, and what a job's system task or an editor would.
+const LAUNCHER_PROGRAMS: [&str; 8] = [
+    "lucid",
+    "lucid.exe",
+    "lucid.cmd",
+    "lucid_acp.ts",
+    "job_cli.ts",
+    "herd_cli.ts",
+    "hub_tui.ts",
+    "ide_client.ts",
+];
+
 /// What in a package would lead a person or an editor to the `lucid` launcher (`lucid acp`, `tui`, `rpc`): the
 /// package has none. `files` are its files, `texts` what a person reads or a menu runs.
 fn launcher_traces(files: &[String], texts: &[(&str, String)]) -> Vec<String> {
     let name = |f: &str| f.rsplit('/').next().unwrap_or(f).to_ascii_lowercase();
     let own = |f: &&String| !f.contains("node_modules/");
-    let programs = files.iter().filter(own).filter(|f| {
-        ["lucid", "lucid.exe", "lucid.cmd", "lucid_acp.ts"].contains(&name(f).as_str())
-    });
+    let programs = files
+        .iter()
+        .filter(own)
+        .filter(|f| LAUNCHER_PROGRAMS.contains(&name(f).as_str()));
     let words = [
         "lucid_acp",
         "lucid acp",
@@ -164,7 +191,14 @@ fn check_no_launcher(folder: &Path) -> Result<()> {
         .into_iter()
         .filter_map(|f| Some((f, fs::read_to_string(folder.join(f)).ok()?)))
         .collect();
-    let found = launcher_traces(&files, &texts);
+    let mut found = launcher_traces(&files, &texts);
+    // What is left of the launcher's folder are modules the engine imports: none of them is a program to start.
+    for f in files.iter().filter(|f| f.contains("/harness/launcher/")) {
+        let text = fs::read(folder.join(f)).map_err(|e| format!("{f}: {e}"))?;
+        if text.starts_with(b"#!") {
+            found.push(format!("{f}: its first line starts a program"));
+        }
+    }
     if found.is_empty() {
         Ok(())
     } else {
@@ -598,9 +632,13 @@ impl Build {
             ));
         }
         let ours: BTreeSet<&String> = traced.files.iter().collect();
+        let imported_only = imported_only(list);
         for f in &files {
             let window = f.starts_with("desktop/renderer/");
             if window && glob("**/*.ts", f) && !ours.contains(f) {
+                continue;
+            }
+            if !goes_in(f, &imported_only, &|f| ours.contains(&f.to_owned())) {
                 continue;
             }
             let (from, to) = (self.repo.join(f), format!("repo/{f}"));
@@ -1212,6 +1250,36 @@ mod tests {
         fs::remove_dir_all(dir).expect("cleanup");
     }
 
+    /// The list itself: the engine imports modules of the launcher's folder, and no program of it goes in.
+    #[test]
+    fn of_the_launchers_folder_only_what_the_engine_imports_goes_in() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let list = read_json(&repo.join("native/packaging/parts.json")).unwrap();
+        let drop: Vec<String> = list["drop"]
+            .as_object()
+            .into_iter()
+            .flat_map(|o| o.values().flat_map(strings))
+            .collect();
+        let only = imported_only(&list);
+        let imported = |f: &str| f.ends_with("/omp_start.ts") || f.ends_with("/left_out.ts");
+        let goes = |f: &str| !drop.iter().any(|p| glob(p, f)) && goes_in(f, &only, &imported);
+        for f in [
+            "harness/launcher/omp_start.ts",
+            "harness/launcher/left_out.ts",
+            "harness/omp/agent_builder_extension.ts",
+        ] {
+            assert!(goes(f), "{f} is imported and has to go in");
+        }
+        for f in LAUNCHER_PROGRAMS.iter().skip(3) {
+            assert!(
+                !goes(&format!("harness/launcher/{f}")),
+                "{f} is a program of the launcher"
+            );
+        }
+        assert!(!goes("harness/launcher/hub_palette.ts"), "not imported");
+        assert!(!goes("harness/launcher/omp_start.test.ts"), "a test");
+    }
+
     #[test]
     fn a_launcher_or_a_line_that_names_it_is_found() {
         let files = [
@@ -1232,6 +1300,7 @@ mod tests {
             "resources/repo/bin/lucid",
             "resources/repo/bin/lucid.exe",
             "resources/repo/harness/launcher/lucid_acp.ts",
+            "resources/repo/harness/launcher/job_cli.ts",
         ] {
             let mut with = files.clone();
             with.push(f.to_owned());

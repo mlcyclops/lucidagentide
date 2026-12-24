@@ -7,10 +7,13 @@
     "tools/git-broker/git_shim.ts",
     "node_modules/@oh-my-pi/pi-coding-agent/dist/cli.js"
   ],
+  "imported_only": {
+    "the `lucid` launcher for terminals and editors is not in a package; the engine imports a few modules of its folder, and only those go in": ["harness/launcher/**"]
+  },
   "drop": {
-    "tests, developer scripts, and the `lucid` launcher for terminals and editors, which a package does not have": [
+    "tests and developer scripts": [
       "**/*.test.ts", "desktop/.mascot-qa/**", "desktop/build/**", "desktop/scripts/**", "harness/fixtures/**", "harness/scripts/**",
-      "harness/testing/**", "harness/launcher/**", "harness/mcp/testing/**", "harness/creator/img2threejs/fixtures/**", "harness/omp/gate_probe/**", "scanner-sidecar/tests/**", "scanner-sidecar/fixtures/**", "scanner-sidecar/*rust.py",
+      "harness/testing/**", "harness/mcp/testing/**", "harness/creator/img2threejs/fixtures/**", "harness/omp/gate_probe/**", "scanner-sidecar/tests/**", "scanner-sidecar/fixtures/**", "scanner-sidecar/*rust.py",
       "scanner-sidecar/demo*", "tools/remote-pwa/**", "tools/visual_compare/**", "tools/creator-backend/**", "tools/relay/**", "tools/package_*", "bin/**"
     ],
     "films of the add-on store (their still pictures stay), and bundles built for another package": [
@@ -46,6 +49,7 @@
     { "name": "front door", "cargo": "native/crates/lucid-engine", "bin": "lucid-engine-rs", "to": "repo/bin/lucid-engine-rs{exe}" },
     { "name": "Secure Enclave helper", "script": ["run", "desktop/build/compile-sep.ts"], "from": "bin/lucid-sep", "to": "repo/bin/lucid-sep", "os": "darwin", "license": "own" },
     { "name": "small Rust programs", "cargo": "native/crates/lucid-base", "bin": "lucid-appcontainer", "to": "repo/bin/lucid-appcontainer.exe", "os": "win32" },
+    { "name": "OpenGL in software (Mesa), loaded only on a Windows without OpenGL 2", "script": ["run", "native/packaging/windows/fetch_software_gl.ts", "bin/software-gl"], "from": "bin/software-gl", "to": "software-gl", "needs": { "*": "opengl32.dll" }, "os": "win32", "license": ["native/packaging/windows/software-gl-license.txt"] },
     { "name": "MXC sandbox", "script": ["run", "desktop/build/fetch-mxc.ts"], "from": "desktop/mxc/{os}-{arch}", "to": "mxc/{os}-{arch}", "needs": { "*": "wxc-exec.exe" }, "os": "win32", "license": ["native/packaging/licenses/mxc-1.0.0.md"] }
   ],
   "vendored": {

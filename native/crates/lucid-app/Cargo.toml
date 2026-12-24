@@ -20,6 +20,10 @@ serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.10"
 
+[target.'cfg(windows)'.dependencies]
+libloading = "0.8"
+rfd.workspace = true
+
 [dev-dependencies]
 egui_kittest.workspace = true
 lucid-ui-kit = { workspace = true, features = ["kittest"] }

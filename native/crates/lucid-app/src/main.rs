@@ -20,6 +20,7 @@ mod frameless;
 mod packaged;
 mod prefs;
 mod screens;
+mod software_gl;
 
 use std::cell::Cell;
 use std::mem;
@@ -450,6 +451,20 @@ fn main() -> eframe::Result {
     }
     let ctx_cell: Arc<OnceLock<egui::Context>> = Arc::default();
     let launch = Launch::from_env();
+    let software_gl = std::env::current_exe()
+        .ok()
+        .and_then(|exe| software_gl::file(&exe, boot::platform()));
+    #[cfg(windows)]
+    if let Some(file) = &software_gl
+        && software_gl::asked(&std::env::args_os().collect::<Vec<_>>())
+        && let Err(e) = software_gl::load(file)
+    {
+        software_gl::no_window(&format!(
+            "This Windows has no OpenGL 2, and the software that replaces it cannot be used ({}: {e}). Install LUCID again.",
+            file.display()
+        ));
+        return Ok(());
+    }
     let instance = match &launch {
         Ok(l) => match single_instance(l, &ctx_cell) {
             ControlFlow::Break(()) => return Ok(()),
@@ -512,7 +527,19 @@ fn main() -> eframe::Result {
         let _ = ctx_cell.set(ui.ctx().clone());
         app.frame(ui);
     });
+    let second = std::env::current_exe().ok().and_then(|exe| {
+        let args = std::env::args_os().skip(1);
+        software_gl::second_start(&r, software_gl.as_deref(), &exe, args)
+    });
+    let r = if second.is_some() { Ok(()) } else { r };
+    if let Some(cmd) = second {
+        *lock(&relaunch) = Some(cmd);
+    }
     after_window(instance, end, &relaunch);
+    #[cfg(windows)]
+    if let Err(e) = &r {
+        software_gl::no_window(&e.to_string());
+    }
     r
 }
 

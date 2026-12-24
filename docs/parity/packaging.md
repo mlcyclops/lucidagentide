@@ -55,11 +55,15 @@ build, and so does a new version of Bun or Python until its licence file is ther
   agent, Task Scheduler) belongs to the install that registered it: the packaged app names itself to the engine
   (`LUCID_JOB_TASK_OWNER`), changes at its start only tasks that carry its name, and registers none, because it is removed
   by deleting its folder. A job armed in it runs while it is open.
-- **No `lucid` launcher** (`lucid acp`, `tui`, `rpc`): a package holds no such program and not `harness/launcher`, and
+- **No `lucid` launcher** (`lucid acp`, `tui`, `rpc`): a package holds no such program, and of `harness/launcher` only the modules the engine imports, and
   the build stops when it finds one or a line that names it. The two things that would start it are off in a package: no
   system task for a job, and no browser relay host (Settings says so in one sentence; the installed LUCID keeps its own).
 - **WebKitGTK is not linked into the Linux app.** The web view is `resources/liblucid_webview.so`, loaded with the first
   page. Without WebKitGTK 4.1 the app works, and a page says what to install. No screen opens a page yet.
+- **The app draws with OpenGL (glow) on all systems.** A Windows without OpenGL 2 (virtual machine, remote desktop, no
+  graphics driver) gets Mesa's OpenGL in software from `resources/software-gl`: the window fails to open, the app starts
+  once more with `--software-drawing`, and only then are those files loaded (`crates/lucid-app/src/software_gl.rs`). The window then
+  opens after about 0.6 s. The files are 62 MB of the package, 22 MB of the download.
 
 ## Measured
 
@@ -72,6 +76,18 @@ Engine alone, from start to the first answer, new home folder:
 | compiled `lucid-engine` | 0.97 to 1.12 s, 186 MB | not measured |
 
 Linux memory is PSS after 6 s, on a workstation. Windows is the working set after 5 s, on a GitHub runner.
+
+Drawing on Windows without a graphics card, the whole app at rest, on a GitHub runner (4 processors), 5 runs each:
+
+| | glow with Mesa (llvmpipe) | wgpu on DirectX 12 (WARP) |
+|---|---|---|
+| first window | 65 to 77 ms | 21 to 90 ms |
+| private memory | 77 to 78 MB | 144 to 147 MB |
+| working set | 97 to 98 MB | 93 to 96 MB |
+| processor at rest, of one core | 12 to 17 % | 164 to 182 % |
+
+Both draw about four pictures per second at rest; one costs WARP about ten times as much. Without vertical sync or with a
+shorter queue it was the same. There was no Windows with a graphics card to measure on.
 
 ## What an update function needs
 

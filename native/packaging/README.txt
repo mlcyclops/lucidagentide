@@ -18,6 +18,7 @@ Install
   Windows  Unpack the whole folder and start lucid-app.exe. Windows may show "Windows protected your PC": choose
            More info, then Run anyway. Without that button, your organization has turned it off. If
            Windows says that Smart App Control blocked the app, this preview cannot run there until it is signed.
+           Without OpenGL 2 (virtual machine, remote desktop) the app draws in software, which it brings along.
 
 Not in this preview
   The `lucid` launcher for terminals and the editor extensions, the browser relay for Chrome, and jobs that run
