@@ -271,6 +271,21 @@ impl Launch {
         env
     }
 
+    /// The program and arguments of the engine.
+    fn engine_spawn(&self) -> launch::EngineSpawn {
+        let mut spawn = resolve_engine_spawn(
+            self.install(),
+            &self.repo,
+            &self.bun,
+            Path::exists,
+            platform(),
+        );
+        if let Some(package) = &self.package {
+            spawn.args = package.engine_args();
+        }
+        spawn
+    }
+
     fn install(&self) -> Install {
         if self.package.is_some() {
             Install::Packaged
@@ -606,11 +621,7 @@ impl EngineRun {
             host_exe: &l.host_exe,
             platform: p,
         };
-        let mut spawn = resolve_engine_spawn(l.install(), &l.repo, &l.bun, Path::exists, p);
-        if let Some(package) = &l.package {
-            spawn.args = package.engine_args();
-        }
-        let mut plan = launch::plan(spawn, &l.repo, &inputs);
+        let mut plan = launch::plan(l.engine_spawn(), &l.repo, &inputs);
         if let Some(door) = &l.front_door {
             plan = front_door::put_in_front(door.clone(), plan, port, &token, &vault_token);
         }

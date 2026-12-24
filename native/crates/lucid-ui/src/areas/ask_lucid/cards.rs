@@ -20,8 +20,7 @@ use super::image_card::{
     image_card_state, image_for_action, read_saved_image_model,
 };
 use super::wire::Reply;
-use crate::areas::preview::Offer;
-use crate::areas::{AreaCtx, AreaId, EngineCall, EngineError, ShellEvent};
+use crate::areas::{AreaCtx, AreaId, EngineCall, EngineError};
 
 /// The edit image card while the models are read.
 pub const CHECKING_LINE: &str = "Checking which image models are connected";
@@ -546,7 +545,8 @@ fn advance(a: &Action, step: Step, r: Result<String, EngineError>, ctx: &AreaCtx
             },
             Some(_) => {
                 let path = field(d, "path").unwrap_or_default().to_owned();
-                show_in_preview(ctx, &path);
+                // ponytail: the Preview area takes no path yet; it opens, and the Ask Lucid tab is ASK-092.
+                ctx.open(AreaId::Preview);
                 let provider = match field(d, "provider").unwrap_or_default() {
                     "openai" => "OpenAI",
                     "google" => "Google",
@@ -912,7 +912,7 @@ impl Card {
         )
         .clicked()
         {
-            show_in_preview(ctx, path);
+            ctx.open(AreaId::Preview);
         }
         ui.add_space(4.0);
         let copied = self.copied_at.is_some_and(|at| now - at < FLASH_S);
@@ -932,14 +932,6 @@ impl Card {
         // ponytail: no "Show in folder": it is the Electron shell's (`shell.showInFolder`), with no
         // engine route; the TS card shows no button either where the shell cannot.
     }
-}
-
-/// Opens the Preview panel on its Ask Lucid tab with the edited image (`showAskLucidImage`).
-fn show_in_preview(ctx: &AreaCtx<'_>, path: &str) {
-    ctx.raise(ShellEvent::of(Offer::AskLucid {
-        path: path.to_owned(),
-    }));
-    ctx.open(AreaId::Preview);
 }
 
 /// The conversation note after a successful edit.

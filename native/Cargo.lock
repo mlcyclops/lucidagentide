@@ -2970,7 +2970,6 @@ dependencies = [
  "lucid-ui",
  "lucid-ui-kit",
  "lucid-updater",
- "lucid-webview",
  "serde_json",
 ]
 
@@ -3211,7 +3210,6 @@ dependencies = [
  "syntect",
  "tokio",
  "two-face",
- "url",
 ]
 
 [[package]]

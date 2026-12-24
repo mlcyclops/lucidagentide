@@ -238,16 +238,6 @@ pub enum ChatEvent {
         /// The run did not continue on its own.
         needs_user: bool,
     },
-    /// `preview-available`: the agent wrote or opened a file the Preview panel can show.
-    PreviewAvailable {
-        /// The file.
-        path: String,
-    },
-    /// `preview-activity`: the agent looks at or tests its preview.
-    PreviewActivity {
-        /// What it does, for the pill.
-        label: String,
-    },
     /// `error`: the engine's stream-failure envelope (outside the TS union; `dev.ts` sends it).
     Error(String),
     /// Any other type, by name.
@@ -410,10 +400,6 @@ impl ChatEvent {
                     .collect(),
             },
             "goal-memory" => Self::GoalMemory { path: s(v, "path") },
-            "preview-available" => Self::PreviewAvailable { path: s(v, "path") },
-            "preview-activity" => Self::PreviewActivity {
-                label: s(v, "label"),
-            },
             "goal-iter" => Self::GoalIter {
                 n: n(v, "n"),
                 max: n(v, "max"),

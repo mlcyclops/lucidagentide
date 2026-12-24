@@ -20,7 +20,6 @@ mod frameless;
 mod packaged;
 mod prefs;
 mod screens;
-mod web;
 
 use std::mem;
 use std::ops::ControlFlow;
@@ -425,7 +424,6 @@ fn main() -> eframe::Result {
     if std::env::args().nth(1).as_deref() == Some("--check-install") {
         return check_install();
     }
-    lucid_webview::host::prepare();
     let ctx_cell: Arc<OnceLock<egui::Context>> = Arc::default();
     let launch = Launch::from_env();
     let instance = match &launch {
@@ -481,16 +479,10 @@ fn main() -> eframe::Result {
             .with_min_inner_size(MIN_SIZE),
         ..Default::default()
     };
-    let r = eframe::run_native(
-        WINDOW_TITLE,
-        options,
-        Box::new(move |cc| {
-            let _ = ctx_cell.set(cc.egui_ctx.clone());
-            Ok(Box::new(web::Window::new(&cc.egui_ctx, move |ui| {
-                app.frame(ui);
-            })))
-        }),
-    );
+    let r = eframe::run_ui_native(WINDOW_TITLE, options, move |ui, _frame| {
+        let _ = ctx_cell.set(ui.ctx().clone());
+        app.frame(ui);
+    });
     after_window(instance, end, &relaunch);
     r
 }
