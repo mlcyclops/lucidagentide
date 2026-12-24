@@ -24,14 +24,21 @@ Not there: a package that people have been given (it is held, see step 6), a sig
 
 ## 3. The next steps, in order
 
-1. **#1253**, staging's own clippy line (one function had 101 lines of the 100 allowed). Marked ready. It waits for its Linux check and a merge. Until it is in, the Rust check of every other pull request fails on the merge with staging.
-2. **#1250**, emertins' fix for points 1 and 2 of his review of #1228. Marked ready. It waits for its macOS check; its Windows run failed with 5 tests, whether all 5 are staging's own is not checked. #1254 (points 3 to 10) stands on it.
-3. **#1248**, sessions start when LUCID's own extensions have reported. A draft. Its own review point is fixed; it waits for the commits that answer three review points it shares with #1246, its twin against master.
-4. **#1249**, an answer names its request. A draft with conflicts. It waits for the fix of emertins' blocking point, which comes for it and for its twin #1247 together, then for a merge of staging and a check in the real window.
-5. **#1235**, omp stops only when it says that nothing is open. A draft with conflicts, finished locally on top of #1248. It waits for #1248, then one push with an answer to each of the three review points.
-6. **The cure of #1208** (the package). emertins' review has one blocking point, and the first package is held until that point is cured and shown by a real run. #1208 conflicts with staging; #1229 stands on it.
-7. **The first package**, built from staging with #1228 and #1235. CoreSmoke (#1220) and `tools/lean_measure.ts` (#1194) run on it, and the table of both goes to the head. The Mac package is tried by hand (section 6) while the runner has no Accessibility permission.
-8. **emertins' blocking points** on #1185, #1193 and #1200. Each blocks only its own draft and what stands on it. The review ledger lists all 83 points of his reviews with what is on staging.
+**First, a decision that shapes the order (Alexander, 2026-12-24).** The first package ships without the `lucid` launcher (`lucid acp`, `lucid tui`, `lucid rpc`) and without any use of it; the package check has to prove that no such program is in it. The launcher part of #1246 is not on staging: the app's own starts (chat, agent lanes, side session, built agents) wait for the report of LUCID's extensions, the launcher does not have that wait. It comes to staging right after the first package and before any later package that has the launcher. What it takes is on the other pull request's branch: the launcher part of commit e60e20c00 (`harness/launcher/start_gate.ts`, `lucid_acp.ts`, `ide_client.ts`, `left_out.ts` and their tests), then 879b597da, 0df86207f and 5a15a2e69.
+
+State read on 2026-12-24 at about 07:20 UTC.
+
+1. **Staging is green again.** #1253 (one function had 101 lines of the 100 clippy allows) is merged. #1241 (the TypeScript tests run for pull requests into staging), #1234, #1238, #1244, #1231 and #1232 are merged too.
+2. **#1250**, emertins' fix for points 1 and 2 of his review of #1228. Ready, green on Linux and macOS. It waits for the merge. #1254 and #1255 stand on it.
+3. **#1248**, sessions start when LUCID's own extensions have reported. A draft at 867748edd. emertins' point on it is fixed and answered. It waits for two things: its checks, and a run on Windows with the real omp in the packaged app that opens five new sessions on one engine (a test of that case gets no answer on Windows in #1246, cause open). When both pass it is marked ready.
+4. **#1249**, an answer names its request. A draft at 10a7f093d with the fix for emertins' blocking point (a held key) in it, answered. It waits for its checks.
+5. **#1235**, omp stops only when it says that nothing is open. Finished on top of #1248 and pushed as `port/lean-work-next` (bd63475b6). When #1248 is merged: merge staging, push that head to `port/lean-work`, post the text and the answers to emertins' three points (both are files in the unit's folder).
+6. **#1208**, the package. emertins' blocking point is cured in a6c4b8260 and shown by a real run (the preview leaves the scheduled tasks of an installed LUCID alone). Still to do there: the check that no `lucid` program is in the package, the browser relay not offered for install in the preview, one finished package run on the commit that goes out.
+7. **The first package**, built from staging with #1228, #1248, #1235 and #1208. CoreSmoke (#1220) and `tools/lean_measure.ts` run on it, five runs each against the released app, and the table goes to the head. The Mac package is tried by hand (section 6).
+8. **The launcher part of #1246**, as said above.
+9. **emertins' blocking points** on #1185, #1193 and #1200. Each blocks only its own draft and what stands on it. The review ledger lists all 83 points of his reviews with the ones that are live on staging.
+
+Fixed, answered and waiting only for green checks: #1236, #1237, #1240, #1242, #1254, #1255. #1239 is ready and green. #1251 (a read does not wait for a key store that has to make the vault's key) is a draft with its Mac proof and needs one look.
 
 ## 4. Open pull requests of the port
 
@@ -114,7 +121,7 @@ The drafts 1183, 1184, 1189 to 1193 and 1195 have an old base and need a merge o
 
 Worktrees are under `~/projects/personal/lucidagentide-wt/<name>` on r630, on frmwrk and on the 3090 host, one per unit and named after it or its branch. r630 held 236 of them when this was written. A worktree is removed only when `git status --porcelain` is empty and nothing in it is unpushed.
 
-Each unit's report is `/tmp/rexagents/LaRustLead2/<Unit>/result.md` on r630. The lead's own files are in the same folder: `backlog.md` (the order of work is at its top), `update-latest.md` (the last report to the head) and `windows-open.md`. `/tmp` on r630 is a tmpfs: all of this is gone after a reboot, so what has to last must be copied out first.
+Each unit's report is `/tmp/rexagents/LaRustLead2/<Unit>/result.md` on r630. The lead's own files are in the same folder: `backlog.md` (the order of work is at its top), `update-latest.md` (the last report to the head) and `windows-open.md`. `/tmp` on r630 is a tmpfs, so all of this is gone after a reboot. A timer copies the folder to `~/rexagents-backup` every 20 minutes on r630 and on frmwrk; read from there after a reboot.
 
 The saved reviews of emertins are `/tmp/rexagents/LaRustLead2/emertins-reviews/<number>.md`, 59 files. The table made from them is `ReviewLedger/ledger.md` in the same folder, with a summary in `ReviewLedger/result.md`. Both are on the tmpfs too; the reviews themselves are on GitHub.
 
@@ -124,8 +131,8 @@ On GitHub, #914 is the place to start: its index links each merged change to a c
 
 ## 7. Open decisions for Alexander
 
-1. Seven groups of emertins' review points are on TypeScript pull requests against master (#1164, #1142 with #1172, #1173, #1149 with #1157, #1167, #1138, #1147). They are in no unit of the port. Who takes them on the master side?
-2. Does the ARM Mac runner get the Accessibility permission, so that CoreSmoke can run there? Until then the Mac is tried by hand.
+1. Answered on 2026-12-24: the review points on TypeScript pull requests against master (#1164, #1142 with #1172, #1173, #1149 with #1157, #1167, #1138, #1147) belong to the lead of that side, not to the port.
+2. Answered on 2026-12-24: the port does not wait for the Accessibility permission on the ARM Mac runner. Alexander tries the Mac package by hand from the list of 18 steps.
 3. Signing and notarization of the package are open with mlcyclops. When, and with whose certificate?
 4. #1173 and #1166 are in staging through #1230 but not in master. Are they closed, or do they go to master on their own?
 5. #914 still lists one open check before the merge to master: the real Electron app and the real Rust app run at the same time on one machine (item 8 of ADR-R004). Who runs it, and when?
