@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use egui::accesskit::Role;
 use egui::{Key, Modifiers, Vec2};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use lucid_api::ChatEvent;
 use lucid_ui::areas::{
     AreaId, Engine, EngineCall, EngineReply, EngineStream, StreamCall, StreamSink,
@@ -240,7 +240,6 @@ fn the_fleet_button_brings_a_minimized_dock_back() {
 /// The window starts omp only when it needs it; the form offers the models it already knows meanwhile.
 #[test]
 fn spawn_offers_the_known_models_while_the_engine_starts_omp() {
-    use egui_kittest::kittest::NodeT;
     let known = json!([{ "id": "model", "currentValue": "openai/gpt-6-sol",
         "options": [{ "value": "openai/gpt-6-sol", "name": "Kept Sol" }] }]);
     let engine = Fake::default();
@@ -268,4 +267,29 @@ fn spawn_offers_the_known_models_while_the_engine_starts_omp() {
     engine.known(&[]);
     h.run_steps(5);
     assert!(ready(&h), "an empty list says nothing about the known one");
+}
+
+/// Tab walks the title bar, the rail, the message box and the Fleet, and comes round again.
+#[test]
+fn tab_runs_through_every_part_of_the_window() {
+    let mut h = window(Fake::default());
+    open(&mut h, AreaId::Fleet);
+    let mut seen: Vec<String> = Vec::new();
+    for _ in 0..250 {
+        h.key_press(Key::Tab);
+        h.run_steps(2);
+        let node = h.query_by(|n| n.is_focused() && n.role() != Role::Window);
+        let name = node.map_or_else(String::new, |n| {
+            let n = n.accesskit_node();
+            format!("{:?} {}", n.role(), n.label().unwrap_or_default())
+        });
+        if seen.len() > 5 && seen.first() == Some(&name) {
+            break;
+        }
+        seen.push(name);
+    }
+    assert!(seen.len() < 250, "it comes round: {seen:?}");
+    for part in ["Search", "Settings", "MultilineTextInput", "+ Agent"] {
+        assert!(seen.iter().any(|s| s.contains(part)), "{part}: {seen:?}");
+    }
 }

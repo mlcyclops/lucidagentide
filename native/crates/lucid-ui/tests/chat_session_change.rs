@@ -481,3 +481,53 @@ fn the_slash_popup_keeps_its_marked_row_when_a_list_lands() {
     press(&mut h, Key::Tab);
     assert_eq!(field(&h).trim(), "/zulu");
 }
+
+#[test]
+fn queued_prompts_wait_for_send_now_in_another_session() {
+    let e = Eng::new();
+    let mut h = chat(&e);
+    start(&mut h, &e, "go");
+    queue(&mut h, "for session one");
+    e.set("/api/session", ok(&json!({"messages": [], "total": 0})));
+    raise(&mut h, &ShellEvent::SessionOpened { id: "s2".into() });
+    h.run_steps(4);
+    start(&mut h, &e, "hello");
+    e.done();
+    h.run_steps(4);
+    assert_eq!(
+        e.sends(),
+        ["go", "hello"],
+        "the end of a turn sends nothing"
+    );
+    assert_eq!(staged(&h), ["for session one"]);
+
+    // What is queued here still goes out by itself.
+    start(&mut h, &e, "again");
+    queue(&mut h, "for session two");
+    e.done();
+    h.run_steps(4);
+    assert_eq!(e.sends()[2..], ["again", "for session two"]);
+    e.done();
+    h.run_steps(4);
+    click(&mut h, "Send now");
+    assert_eq!(e.sends()[4..], ["for session one"]);
+}
+
+#[test]
+fn a_push_refused_after_the_session_changed_is_queued() {
+    let e = Eng::new();
+    e.hold("/api/interject");
+    let mut h = chat(&e);
+    start(&mut h, &e, "go");
+    type_in(&mut h, "note");
+    press(&mut h, Key::Enter);
+    click(&mut h, "Push mid-turn");
+    e.set("/api/session", ok(&json!({"messages": [], "total": 0})));
+    raise(&mut h, &ShellEvent::SessionOpened { id: "s2".into() });
+    h.run_steps(4);
+    let idle = json!({"ok": false, "code": "idle", "error": "the turn had already ended"});
+    e.release("/api/interject", &idle.to_string());
+    h.run_steps(4);
+    assert_eq!(e.sends(), ["go"]);
+    assert_eq!(staged(&h), ["note"]);
+}

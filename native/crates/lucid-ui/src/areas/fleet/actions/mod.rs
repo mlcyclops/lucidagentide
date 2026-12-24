@@ -141,18 +141,12 @@ pub(crate) struct Run {
     drain_at: f64,
     /// The request the card showed last frame: its words and its kind.
     request: Option<(String, String)>,
-    /// ui time the shown request took the place of another one.
-    ask_since: Option<f64>,
     /// The whole text of the request is open under its buttons.
     ask_whole: bool,
     /// An answer is on its way to the engine.
     answering: bool,
     /// ui time the engine took the last answer.
     answered_at: Option<f64>,
-    /// Whether Cancel stood beside Send last frame.
-    busy: Option<bool>,
-    /// ui time Cancel came up beside Send.
-    busy_since: Option<f64>,
 }
 
 /// The Stop command button (`data-lane-stopcall`).

@@ -54,10 +54,38 @@ async fn connect_to_file(path: &Path) -> io::Result<(Stream, Option<u32>)> {
         }
     };
     let listener = stream.peer_cred()?.pid();
-    Ok((
-        Box::new(stream),
-        listener.and_then(|pid| u32::try_from(pid).ok()),
-    ))
+    let listener = listener.and_then(|pid| u32::try_from(pid).ok());
+    #[cfg(target_os = "linux")]
+    let listener = listener.filter(|_| listener_runs(&stream));
+    Ok((Box::new(stream), listener))
+}
+
+/// Whether the process that listens at the other end runs, which Linux tells from 6.5 on.
+#[cfg(target_os = "linux")]
+fn listener_runs(stream: &tokio::net::UnixStream) -> bool {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
+
+    let mut fd: libc::c_int = -1;
+    let mut len: libc::socklen_t = 4;
+    // SAFETY: the socket is open while `stream` lives, `fd` has the four bytes that `len` says, and both outlive the call.
+    let failed = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERPIDFD,
+            (&raw mut fd).cast(),
+            &raw mut len,
+        )
+    };
+    if failed != 0 {
+        return io::Error::last_os_error().raw_os_error() == Some(libc::ENOPROTOOPT);
+    }
+    // SAFETY: the call has just made this file for us, and nobody else knows of it.
+    let process = unsafe { OwnedFd::from_raw_fd(fd) };
+    // It can be read once the process has ended.
+    let mut asked = [PollFd::new(&process, PollFlags::IN)];
+    matches!(poll(&mut asked, Some(&Timespec::default())), Ok(0))
 }
 
 /// tokio has no socket files on Windows. To everything a connection is used for here they are like any other socket.
@@ -127,8 +155,6 @@ fn listener(socket: &socket2::Socket) -> io::Result<u32> {
     Ok(pid)
 }
 
-/// The folder in the data folder.
-pub const FOLDER: &str = "engine-socket";
 /// The longest path of a socket file. The systems take 103 to 107 bytes.
 const LONGEST: usize = 100;
 /// `/01234567.sock`
@@ -143,12 +169,13 @@ pub struct SocketFolder {
 }
 
 impl SocketFolder {
-    /// In the data folder or, when that path is too long for a socket file, a new one among the temporary files.
+    /// In the data folder, one for each public port, or, when that path is too long for a socket file, a new one among
+    /// the temporary files.
     ///
     /// # Errors
     /// The system gives no random name.
-    pub fn new(data: &Path) -> io::Result<Self> {
-        let folder = data.join(FOLDER);
+    pub fn new(data: &Path, public_port: u16) -> io::Result<Self> {
+        let folder = data.join(format!("engine-socket-{public_port}"));
         let fits = folder
             .to_str()
             .is_some_and(|f| f.len() + NAME <= LONGEST && folder.is_absolute());
@@ -222,35 +249,72 @@ fn make_private(folder: &Path) -> io::Result<()> {
 mod tests {
     use super::*;
 
+    /// The listener of the next test, in a process of its own.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "started by a_listener_that_has_ended_is_not_named"]
+    fn listens_on_standard_input() {
+        rustix::net::listen(std::io::stdin(), 8).expect("a socket");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_listener_that_has_ended_is_not_named() {
+        use socket2::{Domain, SockAddr, Socket, Type};
+        let file = std::env::temp_dir().join(format!("le-{}.sock", std::process::id()));
+        let socket = Socket::new(Domain::UNIX, Type::STREAM, None).expect("a socket");
+        socket
+            .bind(&SockAddr::unix(&file).expect("a path"))
+            .expect("binds");
+        // The socket stays open here, so it takes connections after the end of the process that listens.
+        let input = std::os::fd::OwnedFd::from(socket.try_clone().expect("a second one"));
+        let ended = std::process::Command::new(std::env::current_exe().expect("a path"))
+            .args(["--exact", "link::tests::listens_on_standard_input"])
+            .args(["--ignored"])
+            .stdin(input)
+            .status();
+        assert!(ended.expect("it runs").success());
+        let (_, listener) = connect_to_file(&file).await.expect("connects");
+        assert_eq!(listener, None);
+        socket.listen(8).expect("listens");
+        let (_, listener) = connect_to_file(&file).await.expect("connects");
+        assert_eq!(listener, Some(std::process::id()), "one that runs is");
+        std::fs::remove_file(&file).expect("it is ours");
+    }
+
     #[test]
     fn each_engine_gets_a_new_path_in_a_folder_of_the_user_and_old_files_go() {
         let data = std::env::temp_dir().join(format!("ll-{}", std::process::id()));
-        let sockets = SocketFolder::new(&data).expect("a name");
+        let sockets = SocketFolder::new(&data, 5319).expect("a name");
         let first = sockets.next().expect("a path");
-        assert_eq!(first.parent(), Some(data.join(FOLDER).as_path()));
-        let other = data.join(FOLDER).join("other.txt");
+        let own = data.join("engine-socket-5319");
+        assert_eq!(first.parent(), Some(own.as_path()));
+        let beside = SocketFolder::new(&data, 5320).expect("a name");
+        let beside = beside.next().expect("a path");
+        std::fs::write(&beside, "").expect("written");
+        let other = own.join("other.txt");
         for file in [&first, &other] {
             std::fs::write(file, "").expect("written");
         }
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt as _;
-            let folder = data.join(FOLDER);
             let open = std::fs::Permissions::from_mode(0o755);
-            std::fs::set_permissions(&folder, open).expect("it is ours");
+            std::fs::set_permissions(&own, open).expect("it is ours");
         }
         assert_ne!(sockets.next().expect("a path"), first);
         assert!(!first.exists(), "the file of an engine that is gone");
         assert!(other.exists(), "nothing else is removed");
+        assert!(beside.exists(), "nor the file of an engine on another port");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt as _;
             let mode = |p: &Path| p.metadata().expect("there").permissions().mode() & 0o777;
-            assert_eq!(mode(&data.join(FOLDER)), 0o700, "closed again");
+            assert_eq!(mode(&own), 0o700, "closed again");
             // A link in its place is not followed.
-            std::fs::remove_dir_all(data.join(FOLDER)).expect("it is ours");
+            std::fs::remove_dir_all(&own).expect("it is ours");
             std::fs::create_dir(data.join("elsewhere")).expect("a folder");
-            std::os::unix::fs::symlink(data.join("elsewhere"), data.join(FOLDER)).expect("a link");
+            std::os::unix::fs::symlink(data.join("elsewhere"), &own).expect("a link");
             let refused = sockets.next().expect_err("a link");
             assert!(
                 refused.to_string().contains("not a folder of this user"),
@@ -263,7 +327,7 @@ mod tests {
     #[test]
     fn a_long_data_folder_is_replaced_by_a_temporary_one() {
         let data = std::env::temp_dir().join("d".repeat(LONGEST));
-        let sockets = SocketFolder::new(&data).expect("a name");
+        let sockets = SocketFolder::new(&data, 5319).expect("a name");
         let path = sockets.next().expect("a path");
         assert!(
             path.to_str().is_some_and(|p| p.len() <= LONGEST),

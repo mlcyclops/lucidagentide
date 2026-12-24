@@ -13,7 +13,7 @@ use egui::{
 };
 use lucid_ui_kit::look::{Look, Part, look};
 use lucid_ui_kit::paint::alpha;
-use lucid_ui_kit::parts::{Button, ButtonKind, Dialog};
+use lucid_ui_kit::parts::{Button, ButtonKind, Dialog, settling};
 use lucid_ui_kit::type_scale::{CAPTION, NOTE, TITLE, TypeStyle};
 use lucid_ui_kit::widgets::tooltip;
 
@@ -24,14 +24,8 @@ use super::super::skin::{IconBtn, at, band, line, line_in, mini, mini_width, sel
 use super::super::wire::Lane;
 use super::{Act, Actions, Ask, RiskModal, StopCall, rules};
 use crate::areas::AreaId;
-use crate::areas::chat::stop_guard::STOP_ARM_MS;
+use crate::areas::plain_sight::plain;
 use crate::areas::settings::form::clicked_once;
-
-/// Whether a control that came up at `since` (ui time), where another one had been, has been in view long
-/// enough for a press to be meant for it. `None`: it took nobody's place.
-fn settled(ui: &Ui, since: Option<f64>) -> bool {
-    since.is_none_or(|t| (ui.input(|i| i.time) - t) * 1000.0 >= STOP_ARM_MS)
-}
 
 /// How long (s) a card "Next that needs you" brought up stays outlined.
 const FLASH: f64 = 1.6;
@@ -411,11 +405,8 @@ pub(crate) fn card_body(
         .approval
         .as_ref()
         .map(|x| (x.summary.as_str(), x.kind.as_str()));
-    let now = ui.input(|i| i.time);
     let run = a.run_of(&id);
     if run.request.as_ref().map(|(s, k)| (s.as_str(), k.as_str())) != ask {
-        let follows = run.request.is_some() || run.answering || run.answered_at.is_some();
-        run.ask_since = (ask.is_some() && follows).then_some(now);
         run.request = ask.map(|(s, k)| (s.to_owned(), k.to_owned()));
         run.ask_whole = false;
     }
@@ -600,15 +591,16 @@ fn checkin(ui: &mut Ui, a: &mut Actions, lane: &Lane, now_ms: f64) {
 
 fn approval(ui: &mut Ui, a: &mut Actions, lane: &Lane) {
     let l = look(ui.ctx());
-    let summary = lane
-        .approval
-        .as_ref()
-        .map_or("The agent asks to run a gated action.", |x| {
-            x.summary.as_str()
-        });
+    let summary = plain(
+        lane.approval
+            .as_ref()
+            .map_or("The agent asks to run a gated action.", |x| {
+                x.summary.as_str()
+            }),
+    );
     let tip = match &lane.approval {
         Some(x) if !x.kind.is_empty() => format!("{summary} ({})", x.kind),
-        _ => summary.to_owned(),
+        _ => summary.clone(),
     };
     let button = |label, icon, kind, name, tip| BandButton {
         label,
@@ -618,12 +610,14 @@ fn approval(ui: &mut Ui, a: &mut Actions, lane: &Lane) {
         tip,
     };
     let run = a.run_of(&lane.id);
-    let ready = settled(ui, run.ask_since);
-    let pressed = asking(
+    // A press meant for the request before this one answers nothing.
+    let wait = settling(ui.ctx(), Id::unique(("fleet-ask", &lane.id)), &run.request);
+    ui.visuals_mut().disabled_alpha = 1.0;
+    let pressed = ui.add_enabled_ui(!wait, |ui| asking(
         ui,
         &l.lane_ask,
         alpha(l.red, 0.4),
-        (summary, &tip),
+        (&summary, &tip),
         &[
             button("Allow", "check", ButtonKind::Ok, "Allow", ""),
             button(
@@ -636,9 +630,8 @@ fn approval(ui: &mut Ui, a: &mut Actions, lane: &Lane) {
             button("Deny", "close", ButtonKind::Danger, "\u{d7} Deny", ""),
         ],
         Some(&mut run.ask_whole),
-    );
-    // A press meant for the request before this one answers nothing.
-    match pressed.filter(|_| ready) {
+    )).inner;
+    match pressed {
         Some(0) => a.push(Act::Answer(lane.id.clone(), true, false)),
         Some(1) => a.push(Act::Answer(lane.id.clone(), true, true)),
         Some(_) => a.push(Act::Answer(lane.id.clone(), false, false)),
@@ -667,12 +660,8 @@ fn compose(ui: &mut Ui, a: &mut Actions, lanes: &mut Lanes, lane: &Lane) {
             status: &lane.status,
         });
         let busy = run.streaming || lane.status == "working";
-        if run.busy != Some(busy) {
-            let came = busy && run.busy.is_some();
-            run.busy_since = came.then(|| ui.input(|i| i.time));
-            run.busy = Some(busy);
-        }
-        let cancel_ready = settled(ui, run.busy_since);
+        // Cancel comes up where Send stood: its second press must not cancel what the first one sent.
+        let wait = settling(ui.ctx(), Id::unique(("fleet-cancel", &id)), busy);
         let in_flight = run.staging;
         let gap = l.lane_compose.gap;
         let cancel_w = if busy {
@@ -738,8 +727,10 @@ fn compose(ui: &mut Ui, a: &mut Actions, lanes: &mut Lanes, lane: &Lane) {
             );
             at(ui, spot, "cancel", |ui| {
                 let kind = ButtonKind::Danger;
-                // Send stood here: its second press must not cancel what the first one sent.
-                if mini(ui, "Cancel", CANCEL, kind, "\u{d7} Cancel").clicked() && cancel_ready {
+                if wait {
+                    ui.disable();
+                }
+                if mini(ui, "Cancel", CANCEL, kind, "\u{d7} Cancel").clicked() {
                     a.push(Act::Cancel(id.clone()));
                 }
             });
@@ -828,6 +819,34 @@ fn centered(ui: &mut Ui, text: &str) {
     ui.painter().galley(rect.center_top(), g, l.txt_3);
 }
 
+/// What the risk modal says, over its box and buttons.
+fn risk_words(ui: &mut Ui, title: &str, agent: &str) {
+    let l = look(ui.ctx());
+    let part = &l.dialog_icon;
+    let full = ui.available_width();
+    let (row, _) = ui.allocate_exact_size(vec2(full, 46.0 + 12.0), Sense::hover());
+    let icon_box =
+        Rect::from_center_size(pos2(row.center().x, row.top() + 23.0), Vec2::splat(46.0));
+    part.rest.paint(ui.painter(), icon_box);
+    let glyph = Rect::from_center_size(icon_box.center(), Vec2::splat(24.0));
+    lucid_ui_kit::paint::paint_icon(ui.painter(), glyph, "bolt", part.rest.text);
+    // The dialog is named by it already.
+    let title_g = TITLE.wrapped(ui.ctx(), title, l.txt, full);
+    let (row, _) = ui.allocate_exact_size(vec2(full, title_g.size().y + 7.0), Sense::hover());
+    let at = pos2(row.center().x - title_g.size().x / 2.0, row.top());
+    ui.painter().galley(at, title_g, l.txt);
+    centered(ui, &format!("Agent: {agent}"));
+    ui.add_space(9.0);
+    for t in [
+        "Every approval this agent asks for - commands, file edits, network access - will be granted automatically, without asking you.",
+        "LUCID's security gate still scans every tool call and quarantines suspicious content. Auto-mode removes the human approval step only.",
+        "By enabling it you accept the risk of the commands the agent chooses to run.",
+    ] {
+        centered(ui, t);
+        ui.add_space(15.0);
+    }
+}
+
 /// The full auto-mode risk modal; Esc and Cancel close it without action, and focus starts on Cancel. It
 /// closes when its agent is gone from `lanes`, and stays open with the reason when the engine refuses.
 pub(crate) fn risk_modal(ctx: &egui::Context, a: &mut Actions, lanes: Option<&[Lane]>) {
@@ -841,92 +860,70 @@ pub(crate) fn risk_modal(ctx: &egui::Context, a: &mut Actions, lanes: Option<&[L
     let mut accept = None;
     let mut open = true;
     let title = "Enable full auto-mode?";
-    Dialog::new(Id::unique("fleet-auto-risk"), title).show(ctx, &mut open, |ui| {
-        let l = look(ui.ctx());
-        ui.spacing_mut().item_spacing = Vec2::ZERO;
-        let part = &l.dialog_icon;
-        // The words scroll on their own, so that the buttons below stay in view in a low window.
-        let room = ctx.content_rect().height() * 0.86 - l.dialog.margin().sum().y - risk.foot;
-        ScrollArea::vertical()
-            .id_salt("risk-words")
-            .max_height(room.max(40.0))
-            .min_scrolled_height(room.max(40.0))
-            .auto_shrink([false, true])
-            .show(ui, |ui| {
-        let full = ui.available_width();
-        let (row, _) = ui.allocate_exact_size(vec2(full, 46.0 + 12.0), Sense::hover());
-        let icon_box = Rect::from_center_size(
-            pos2(row.center().x, row.top() + 23.0),
-            Vec2::splat(46.0),
-        );
-        part.rest.paint(ui.painter(), icon_box);
-        let glyph = Rect::from_center_size(icon_box.center(), Vec2::splat(24.0));
-        lucid_ui_kit::paint::paint_icon(ui.painter(), glyph, "bolt", part.rest.text);
-        // The dialog is named by it already.
-        let title_g = TITLE.wrapped(ui.ctx(), title, l.txt, full);
-        let (row, _) = ui.allocate_exact_size(vec2(full, title_g.size().y + 7.0), Sense::hover());
-        let at = pos2(row.center().x - title_g.size().x / 2.0, row.top());
-        ui.painter().galley(at, title_g, l.txt);
-        centered(ui, &format!("Agent: {}", lane.name));
-        ui.add_space(9.0);
-        for t in [
-            "Every approval this agent asks for - commands, file edits, network access - will be granted automatically, without asking you.",
-            "LUCID's security gate still scans every tool call and quarantines suspicious content. Auto-mode removes the human approval step only.",
-            "By enabling it you accept the risk of the commands the agent chooses to run.",
-        ] {
-            centered(ui, t);
-            ui.add_space(15.0);
-        }
+    let id = Id::unique("fleet-auto-risk");
+    let wait = settling(ctx, id, &risk.lane);
+    Dialog::new(id, title)
+        .settling(wait)
+        .show(ctx, &mut open, |ui| {
+            let l = look(ui.ctx());
+            ui.spacing_mut().item_spacing = Vec2::ZERO;
+            // The words scroll on their own, so that the buttons below stay in view in a low window.
+            let room = ctx.content_rect().height() * 0.86 - l.dialog.margin().sum().y - risk.foot;
+            ScrollArea::vertical()
+                .id_salt("risk-words")
+                .max_height(room.max(40.0))
+                .min_scrolled_height(room.max(40.0))
+                .auto_shrink([false, true])
+                .show(ui, |ui| risk_words(ui, title, &lane.name));
+            let full = ui.available_width();
+            let foot = ui.cursor().top();
+            let all = "Apply to all agents, including new ones";
+            let words = (RISK_ALL, l.txt_2);
+            let w = text_width(ui, RISK_ALL, all) + 19.0;
+            ui.horizontal(|ui| {
+                ui.add_space((full - w) / 2.0);
+                super::super::skin::check(ui, &mut risk.all, all, all, words);
             });
-        let full = ui.available_width();
-        let foot = ui.cursor().top();
-        let all = "Apply to all agents, including new ones";
-        let words = (RISK_ALL, l.txt_2);
-        let w = text_width(ui, RISK_ALL, all) + 19.0;
-        ui.horizontal(|ui| {
-            ui.add_space((full - w) / 2.0);
-            super::super::skin::check(ui, &mut risk.all, all, all, words);
-        });
-        if let Some(why) = &risk.refused {
-            ui.add_space(8.0);
-            let r = RISK_TEXT.label(ui, why, l.red_txt);
-            r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, why));
-        }
-        ui.add_space(14.0);
-        ui.horizontal(|ui| {
-            let cancel = Button::new("Cancel").in_dialog();
-            let go = Button::new("Accept risk and enable")
-                .icon("bolt")
-                .kind(ButtonKind::Danger)
-                .in_dialog();
-            let used = cancel.measure(ui) + go.measure(ui) + 9.0;
-            ui.add_space(((full - used) / 2.0).max(0.0));
-            let cancel = ui.add(cancel);
-            if !risk.focused {
-                cancel.request_focus();
-                risk.focused = true;
+            if let Some(why) = &risk.refused {
+                ui.add_space(8.0);
+                let r = RISK_TEXT.label(ui, why, l.red_txt);
+                r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, why));
             }
-            if cancel.clicked() {
+            ui.add_space(14.0);
+            ui.horizontal(|ui| {
+                let cancel = Button::new("Cancel").in_dialog();
+                let go = Button::new("Accept risk and enable")
+                    .icon("bolt")
+                    .kind(ButtonKind::Danger)
+                    .in_dialog();
+                let used = cancel.measure(ui) + go.measure(ui) + 9.0;
+                ui.add_space(((full - used) / 2.0).max(0.0));
+                let cancel = ui.add(cancel);
+                if !risk.focused && !wait {
+                    cancel.request_focus();
+                    risk.focused = true;
+                }
+                if cancel.clicked() {
+                    close = true;
+                }
+                ui.add_space(9.0);
+                if ui.add_enabled(!risk.asking, go).clicked() {
+                    accept = Some((risk.lane.clone(), risk.all));
+                    risk.asking = true;
+                    risk.refused = None;
+                }
+            });
+            // Room for the focus ring, which the dialog's scroll area would cut.
+            ui.add_space(3.0);
+            let foot = ui.cursor().top() - foot;
+            if (foot - risk.foot).abs() > 0.5 {
+                risk.foot = foot;
+                ui.ctx().request_discard("the dialog's foot");
+            }
+            if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) && !wait {
                 close = true;
             }
-            ui.add_space(9.0);
-            if ui.add_enabled(!risk.asking, go).clicked() {
-                accept = Some((risk.lane.clone(), risk.all));
-                risk.asking = true;
-                risk.refused = None;
-            }
         });
-        // Room for the focus ring, which the dialog's scroll area would cut.
-        ui.add_space(3.0);
-        let foot = ui.cursor().top() - foot;
-        if (foot - risk.foot).abs() > 0.5 {
-            risk.foot = foot;
-            ui.ctx().request_discard("the dialog's foot");
-        }
-        if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
-            close = true;
-        }
-    });
     if let Some((lane, all)) = accept {
         a.push(Act::AutoAccept(lane, all));
     }

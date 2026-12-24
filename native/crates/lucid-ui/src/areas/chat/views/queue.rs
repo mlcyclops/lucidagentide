@@ -87,7 +87,8 @@ pub fn chooser_ui(ui: &mut Ui, text: &str) -> Option<ChooserAct> {
     act
 }
 
-/// Draws the stack; nothing when `items` is empty. `running`: a turn streams now.
+/// Draws the stack; nothing when `items` is empty. `running`: a turn streams now. `from_before`: the ones
+/// queued before the session changed.
 #[expect(
     clippy::fn_params_excessive_bools,
     clippy::too_many_lines,
@@ -98,6 +99,7 @@ pub fn stack_ui(
     items: &[QueueEntry],
     running: bool,
     stop_holds: bool,
+    from_before: &[QueueEntry],
 ) -> Option<QueueAct> {
     let mut act = None;
     if items.is_empty() {
@@ -193,7 +195,11 @@ pub fn stack_ui(
             .inner
         });
         // The text is the menu target: a sense over the whole pill would sit above its buttons.
+        let moved = from_before.iter().any(|b| std::sync::Arc::ptr_eq(b, q));
         let tip = match (q.mode, stop_holds) {
+            (QueueMode::Hold, _) if moved => {
+                "Held because the session changed - it waits until you press Send now|Right-click or long-press to copy it"
+            }
             (QueueMode::Hold, true) => {
                 "Held because you pressed Stop - it waits until you send|Right-click or long-press to copy it"
             }
