@@ -60,6 +60,8 @@ impl Engine for Plugins {
 #[derive(Debug, Clone, Default)]
 struct Turn {
     calls: Arc<Mutex<Vec<String>>>,
+    /// The question was answered in another window: the stream says so after it.
+    answered: bool,
 }
 
 impl Engine for Turn {
@@ -73,6 +75,14 @@ impl Engine for Turn {
                 r#"{"ok":true,"data":{"messages":[{"role":"user","text":"said in the old window"},{"role":"assistant","text":"answered there"},{"role":"user","text":"go three"}],"total":3}}"#
             }
             "/api/chat/status" => r#"{"data":{"turnId":"t9","running":true,"sessionId":"s1"}}"#,
+            "/api/chat/attach" if self.answered => concat!(
+                r#"{"type":"turn-snapshot","snapshot":{"turnId":"t9","requestId":"r9","status":"running","prompt":"go three","text":"Before the question. ","pending":[]}}"#,
+                "\n",
+                r#"{"type":"permission","id":"p9","tool":"bash","detail":"sudo true","exec":true,"options":[{"optionId":"exec:allow-once","name":"Allow once","kind":"allow_once"},{"optionId":"exec:deny","name":"Deny","kind":"reject_once"}]}"#,
+                "\n",
+                r#"{"type":"permission-resolved","id":"p9"}"#,
+                "\n",
+            ),
             "/api/chat/attach" => concat!(
                 r#"{"type":"turn-snapshot","snapshot":{"turnId":"t9","requestId":"r9","status":"running","prompt":"go three","text":"Before the question. ","pending":[]}}"#,
                 "\n",
@@ -382,4 +392,23 @@ fn a_turn_the_old_window_started_is_followed_here_with_its_question() {
     }
     assert!(w.h.query_by_label("Allow once").is_some(), "its question");
     assert!(w.h.query_by_label("Stop").is_some(), "and Stop");
+}
+
+#[test]
+fn a_question_answered_in_the_other_window_leaves_the_conversation() {
+    let engine = Turn {
+        answered: true,
+        ..Turn::default()
+    };
+    let mut w = window_with(Box::new(engine));
+    let id = w.trainer();
+    w.click("Back to LUCID");
+    w.says(id, &leave("", ""));
+    w.h.run_steps(8);
+    assert!(w.has("Before the question."), "the turn is followed");
+    assert!(
+        w.h.query_by_label("Allow once").is_none(),
+        "the card of the answered question is gone"
+    );
+    assert!(w.h.query_by_label("Stop").is_some(), "the turn goes on");
 }
