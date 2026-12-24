@@ -6,6 +6,8 @@
 //! arrows move, Enter opens, Escape or a press off the card closes, Ctrl+K toggles and `/` opens
 //! it while no text field has focus. A dialog that owns the keyboard keeps both keys.
 
+use std::collections::HashMap;
+
 use egui::{
     Align2, Color32, Context, CornerRadius, CursorIcon, FontId, Frame, Id, Key, Margin, Modal,
     Modifiers, Rect, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, WidgetInfo, pos2, vec2,
@@ -13,6 +15,7 @@ use egui::{
 
 use super::palette_rank::{Rankable, rank_palette};
 use crate::paint::{self, Fill, Gradient};
+use crate::parts::keyed;
 use crate::theme::Palette;
 
 /// `.palette` width: `min(580px, 92vw)`.
@@ -208,8 +211,13 @@ impl CommandPalette {
     ) -> Option<&'a T> {
         let mut picked = None;
         let mut focused = None;
+        let mut twins = HashMap::new();
         for (i, item) in ranked.iter().enumerate() {
-            let r = row(ui, p, *item, i == self.sel);
+            // Models and sessions come in while it is open. A press stays with the row it began on.
+            let nth = twins.entry((item.title(), item.hint())).or_insert(0_usize);
+            *nth += 1;
+            let key = ("pal-item", item.title(), item.hint(), *nth);
+            let r = keyed(ui, key, |ui| row(ui, p, *item, i == self.sel));
             // Only a moving pointer selects (ui.ts mousemove): a resting one must not override the
             // keyboard.
             if r.hovered() && ui.input(|i| i.pointer.delta() != egui::Vec2::ZERO) {
