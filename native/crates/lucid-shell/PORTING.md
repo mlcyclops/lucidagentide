@@ -68,7 +68,7 @@ which imports the TS functions and writes the JSON the Rust tests read with `inc
 | `LUCID_ENGINE_NONCE` | `randomBytes(16)` hex | `desktop/main.ts:551`, `:1133` | `engine_env`, `launch_keys::Nonce::generate` |
 | `LUCID_MAIN_PID` | `process.pid` | `desktop/main.ts:551` | `engine_env` |
 | `LUCID_HOST_EXE` | `basename(process.execPath)` | `desktop/main.ts:551` | `engine_env` |
-| `LUCID_ELECTRON_EXE` | `process.execPath` | `desktop/main.ts:551` | `engine_env` (see Quirks: it now names the Rust host) |
+| `LUCID_ELECTRON_EXE` | `process.execPath` | `desktop/main.ts:551` | `engine_env`: the Bun of the app (see Quirks) |
 
 ### The front door
 
@@ -142,9 +142,10 @@ which imports the TS functions and writes the JSON the Rust tests read with `inc
 - `verifyDiscovery` uses `res.json()`, so a non-JSON body is false even when the status is 200.
 - Discovery listings sort by `startedAt` string; TS uses `localeCompare`, Rust byte order. They agree for the ISO
   timestamps the engine writes.
-- `LUCID_ELECTRON_EXE` and `LUCID_HOST_EXE` name the host executable. Under the Rust shell that is no longer
-  Electron, so server plugins that run "under this binary with `ELECTRON_RUN_AS_NODE`" (P-PLUGINS.2) will not get
-  a Node runtime from it. Ported as is; the plugin owner decides.
+- `LUCID_ELECTRON_EXE` names the program that runs server plugins and their `node` MCP servers (P-PLUGINS.2). The
+  Rust app has no Electron and ships no Node, so it names the app's Bun, which runs the same CommonJS entry file and
+  ignores `ELECTRON_RUN_AS_NODE`. `desktop/plugins/runtime.ts` (`nodeArgs`) then adds the flags every Bun script of
+  LUCID gets. `LUCID_HOST_EXE` still names the host executable.
 - Engine name and command matching (`orphan_engine.ts:36-38`, `/i` without the `u` flag) folds ASCII case only:
   JS never maps a non-ASCII char to an ASCII one there, so `lucıd-engine` (dotless i) or the Kelvin sign (U+212A) does
   not match. `orphan::engine_name` uses `to_ascii_lowercase`, the same answer.

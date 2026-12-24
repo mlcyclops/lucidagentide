@@ -392,6 +392,8 @@ pub struct EngineEnvInputs<'a> {
     pub main_pid: u32,
     /// `process.execPath`: the host executable.
     pub host_exe: &'a Path,
+    /// The Bun that runs server plugins (`LUCID_ELECTRON_EXE`).
+    pub plugin_exe: &'a Path,
     /// `process.platform` string (Windows env keys ignore case).
     pub platform: &'a str,
 }
@@ -511,7 +513,7 @@ pub fn engine_env(i: &EngineEnvInputs<'_>) -> EnvPlan {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default(),
     );
-    env.set("LUCID_ELECTRON_EXE", i.host_exe.display().to_string());
+    env.set("LUCID_ELECTRON_EXE", i.plugin_exe.display().to_string());
     env
 }
 
@@ -755,6 +757,7 @@ mod tests {
             engine_nonce: &nonce,
             main_pid: 1,
             host_exe: Path::new("C:/l/lucid.exe"),
+            plugin_exe: Path::new("C:/l/bun.exe"),
             platform: "win32",
         };
         let win = engine_env(&inputs);
@@ -804,6 +807,7 @@ mod tests {
             engine_nonce: &nonce,
             main_pid: 4242,
             host_exe: Path::new("/opt/lucid/lucid-app"),
+            plugin_exe: Path::new("/b/bun"),
             platform: "linux",
         };
         let spawn = resolve_engine_spawn(
@@ -840,7 +844,7 @@ mod tests {
             ("LUCID_WHISPER_PORT", "9112"),
             ("LUCID_RESOURCES", ""),
             ("LUCID_HOST_EXE", "lucid-app"),
-            ("LUCID_ELECTRON_EXE", "/opt/lucid/lucid-app"),
+            ("LUCID_ELECTRON_EXE", "/b/bun"),
             ("LUCID_FIGMA_TOKEN", "FIGMA-SECRET"),
         ] {
             assert_eq!(e.get(k), Some(v), "{k}");
