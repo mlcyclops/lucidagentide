@@ -293,3 +293,38 @@ fn tab_runs_through_every_part_of_the_window() {
         assert!(seen.iter().any(|s| s.contains(part)), "{part}: {seen:?}");
     }
 }
+
+/// The window has no other frame: a dialog over everything must not keep it from being closed or moved.
+#[test]
+fn the_window_can_be_closed_under_a_first_start_question() {
+    let engine = Fake {
+        first_start: true,
+        ..Fake::default()
+    };
+    let mut h = window(engine.clone());
+    engine.known(&[]);
+    h.run_steps(6);
+    assert!(h.query_all_by_label_contains("what's your role").count() > 0);
+    let at = h.get_by_label("Close window").rect().center();
+    h.hover_at(at);
+    h.run_steps(2);
+    h.drag_at(at);
+    h.step();
+    h.event(egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: Modifiers::NONE,
+    });
+    let mut closed = false;
+    for _ in 0..4 {
+        h.step();
+        closed |= h
+            .output()
+            .viewport_output
+            .values()
+            .any(|v| v.commands.contains(&egui::ViewportCommand::Close));
+    }
+    assert!(closed);
+    assert!(h.query_all_by_label_contains("what's your role").count() > 0);
+}
