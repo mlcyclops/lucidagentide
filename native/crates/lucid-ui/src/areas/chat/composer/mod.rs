@@ -47,6 +47,8 @@ pub const PLACEHOLDER: &str = "Ask the agent\u{2026} every tool call is scanned"
 pub struct ComposerOpts {
     /// Placeholder of the empty field.
     pub placeholder: String,
+    /// What a screen reader calls the field.
+    pub name: String,
     /// Rows shown before the field scrolls (app.ts `autosize` grows to 3).
     pub max_rows: usize,
     /// egui id salt; give each composer on screen its own.
@@ -62,6 +64,7 @@ impl Default for ComposerOpts {
     fn default() -> Self {
         Self {
             placeholder: PLACEHOLDER.to_owned(),
+            name: "Message the agent".to_owned(),
             max_rows: 3,
             id_salt: "lucid-composer".to_owned(),
             attachments: None,
@@ -73,8 +76,10 @@ impl Default for ComposerOpts {
 impl ComposerOpts {
     /// The defaults with `placeholder`.
     pub fn with_placeholder(placeholder: impl Into<String>) -> Self {
+        let placeholder = placeholder.into();
         Self {
-            placeholder: placeholder.into(),
+            name: placeholder.clone(),
+            placeholder,
             ..Self::default()
         }
     }
@@ -367,6 +372,12 @@ impl Composer {
             self.policy_asked = true;
             self.tray.ensure_policy(engine);
         }
+        if focused
+            && !self.had_focus
+            && let Some(s) = &mut self.slash
+        {
+            s.on_focus(engine);
+        }
         self.had_focus = focused;
         self.tray.set_image_count(self.images.len());
         if self.tray.drain(engine) || self.tray.has_replies() {
@@ -478,6 +489,17 @@ impl Composer {
             Some(s) => s.prepare(text, atts, ctx),
             None => Prepared::Send(text.to_owned()),
         }
+    }
+
+    /// The prompt in the field, once the engine took the skills it waited for ([`Self::prepare`]).
+    pub(in super::super) fn take_ready(&mut self, ctx: &AreaCtx<'_>) -> Option<String> {
+        let text = self.text.trim();
+        if self.paused || !self.slash.as_mut()?.skills_on(text, ctx) {
+            return None;
+        }
+        let text = text.to_owned();
+        self.text.clear();
+        Some(text)
     }
 
     /// A command the agent saved joins the "/" list.
@@ -682,6 +704,7 @@ impl Composer {
             })
             .inner;
         ui.ctx().accesskit_node_builder(id, |n| {
+            n.set_label(self.opts.name.as_str());
             n.set_placeholder(self.opts.placeholder.as_str());
         });
         let height = (used + 2.0 * pad.y).max(BOX_H);

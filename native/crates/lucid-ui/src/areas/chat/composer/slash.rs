@@ -162,6 +162,16 @@ pub(in crate::areas) enum Prepared {
     Done,
     /// Not sent; the text goes back into the field.
     Keep,
+    /// The command did its work; this text after it goes back into the field.
+    Rest(String),
+}
+
+/// A prompt that waits for the engine to take its skills.
+#[derive(Debug)]
+struct Waiting {
+    text: String,
+    /// The skills still unanswered, by chip label.
+    names: Vec<String>,
 }
 
 /// The "/" state of one prompt bar.
@@ -184,11 +194,30 @@ pub(super) struct Slash {
     refused: Option<String>,
     /// The skill the engine holds, by its chip label.
     active: Option<String>,
+    waiting: Option<Waiting>,
 }
 
 impl Slash {
     pub(super) fn active_skill(&self) -> Option<&str> {
         self.active.as_deref()
+    }
+
+    /// Asks once for the saved commands, so a pasted "/word" finds them read.
+    pub(super) fn on_focus(&mut self, engine: &dyn Engine) {
+        if matches!(self.user, List::Unasked) {
+            self.load_user(engine);
+        }
+    }
+
+    /// Whether the skills of the waiting prompt `text` are all on: it can go now.
+    pub(super) fn skills_on(&mut self, text: &str, ctx: &AreaCtx<'_>) -> bool {
+        if self.waiting.is_none() {
+            return false;
+        }
+        self.drain(ctx);
+        self.waiting
+            .as_ref()
+            .is_some_and(|w| w.names.is_empty() && w.text == text)
     }
 
     fn load(&mut self, engine: &dyn Engine) {
@@ -241,6 +270,15 @@ impl Slash {
             std::mem::take(&mut *self.inbox.lock().unwrap_or_else(PoisonError::into_inner));
         for r in replies {
             self.version += 1;
+            if let Reply::Activated { name, ok, .. } = &r
+                && let Some(w) = &mut self.waiting
+                && let Some(at) = w.names.iter().position(|n| n == name)
+            {
+                w.names.remove(at);
+                if !ok {
+                    self.waiting = None;
+                }
+            }
             match r {
                 Reply::Omp(v) => self.omp.land(v),
                 Reply::User(v) => self.user.land(v),
@@ -410,15 +448,17 @@ impl Slash {
         if let Some((c, args)) = leading {
             if c.mode == "skill" {
                 self.activate_command(ctx.engine(), c);
-                return Prepared::Done;
+                return if args.is_empty() {
+                    Prepared::Done
+                } else {
+                    Prepared::Rest(args.to_owned())
+                };
             }
             return Prepared::Send(expand_body(&c.body, args));
         }
         let inline = expand_inline(text, user);
-        for name in &inline.skills {
-            if let Some(c) = user.iter().find(|c| &c.name == name) {
-                self.activate_command(ctx.engine(), c);
-            }
+        if !inline.skills.is_empty() && !self.turn_on(&inline.skills, text, ctx) {
+            return Prepared::Keep;
         }
         if !inline.text.is_empty() {
             Prepared::Send(inline.text)
@@ -427,6 +467,25 @@ impl Slash {
         } else {
             Prepared::Send(text.to_owned())
         }
+    }
+
+    /// Turns on the `skills` of the prompt `text`; true once the engine has them all. The prompt waits in the
+    /// field until then, and a refusal leaves it there.
+    fn turn_on(&mut self, skills: &[String], text: &str, ctx: &AreaCtx<'_>) -> bool {
+        if self.waiting.as_ref().is_none_or(|w| w.text != text) {
+            let mut names = Vec::new();
+            for c in self.user.get().iter().filter(|c| skills.contains(&c.name)) {
+                self.activate_command(ctx.engine(), c);
+                names.push(format!("/{}", c.name));
+            }
+            self.waiting = Some(Waiting {
+                text: text.to_owned(),
+                names,
+            });
+            // An engine that answers at once.
+            self.drain(ctx);
+        }
+        self.waiting.take_if(|w| w.names.is_empty()).is_some()
     }
 
     fn close(&mut self) {

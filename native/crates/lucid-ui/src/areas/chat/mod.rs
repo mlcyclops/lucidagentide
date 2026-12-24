@@ -213,6 +213,9 @@ pub struct ChatArea {
     chooser: Option<String>,
     /// The composer takes focus at its next draw (the chooser was canceled).
     focus_composer: bool,
+    /// The heights of the queue and of what stands under it, last frame.
+    queue_h: f32,
+    under_queue: f32,
     /// The user pressed Stop: staged prompts wait until they send again.
     stop_holds: bool,
     /// Prompts staged before the session changed: only Send now runs them.
@@ -282,6 +285,8 @@ impl Default for ChatArea {
             staged: Vec::new(),
             chooser: None,
             focus_composer: false,
+            queue_h: 0.0,
+            under_queue: 0.0,
             stop_holds: false,
             from_before: Vec::new(),
             moves: 0,
@@ -930,6 +935,10 @@ impl ChatArea {
         let wire = match self.composer.prepare(&text, ctx) {
             Prepared::Send(w) => w,
             Prepared::Done => return,
+            Prepared::Rest(rest) => {
+                self.composer.put_back_text(rest);
+                return;
+            }
             Prepared::Keep => {
                 self.composer.put_back_text(text);
                 return;
@@ -1321,15 +1330,12 @@ impl Area for ChatArea {
             self.release_held(ctx, now);
         }
         self.was_running = self.transcript.is_running();
-        if let Some(act) = stack_ui(
-            ui,
-            &self.staged,
-            running,
-            self.stop_holds,
-            &self.from_before,
-        ) {
+        self.send_ready(ctx, now);
+        let room = bottom - ui.cursor().top() - self.under_queue - THREAD_LEFT;
+        if let Some(act) = self.queue_ui(ui, room) {
             self.queue_act(act, ui, ctx);
         }
+        let queue_end = ui.cursor().top();
         self.chooser_ui(ui, ctx, now);
         // Enter while a turn runs asks: hold it or push it (app.ts send() mid-turn).
         let field = self.composer.field_id();
@@ -1370,6 +1376,13 @@ impl Area for ChatArea {
             None => {}
         }
         self.tools_row(ui, ctx);
+        let under_queue = ui.cursor().top() - queue_end;
+        if (under_queue - self.under_queue).abs() > 0.5 {
+            self.under_queue = under_queue;
+            if !self.staged.is_empty() {
+                ui.ctx().request_repaint();
+            }
+        }
         let under_dock = ui.cursor().top() - dock_end;
         if (under_dock - self.under_dock).abs() > 0.5 {
             self.under_dock = under_dock;
@@ -1415,6 +1428,46 @@ impl ChatArea {
             self.staged.retain(|q| !Arc::ptr_eq(q, &next));
             self.send_item(&next, ctx, now);
         }
+    }
+
+    /// Sends the prompt that waited for its skills, unless a turn began meanwhile.
+    fn send_ready(&mut self, ctx: &AreaCtx<'_>, now: f64) {
+        if !self.transcript.is_running()
+            && let Some(text) = self.composer.take_ready(ctx)
+        {
+            self.restage_before = None;
+            self.send(text, ctx, now);
+        }
+    }
+
+    /// The staged prompts, scrolling where they need more than `room`: the message box and Stop stay in the
+    /// window.
+    fn queue_ui(&mut self, ui: &mut Ui, room: f32) -> Option<QueueAct> {
+        /// A pill and a half: enough to see that there is more.
+        const LEAST: f32 = 45.0;
+        let running = self.transcript.is_running();
+        let (items, stop_holds, before) = (&self.staged, self.stop_holds, &self.from_before);
+        let room = room.max(LEAST);
+        let top = ui.cursor().top();
+        if self.queue_h <= room {
+            let act = stack_ui(ui, items, running, stop_holds, before);
+            self.queue_h = ui.cursor().top() - top;
+            if self.queue_h > room {
+                ui.ctx().request_repaint();
+            }
+            return act;
+        }
+        let out = egui::ScrollArea::vertical()
+            .id_salt("lucid-queue")
+            .auto_shrink([false, true])
+            .max_height(room)
+            .min_scrolled_height(room)
+            .show(ui, |ui| {
+                lucid_ui_kit::clip::report_clip(ui);
+                stack_ui(ui, items, running, stop_holds, before)
+            });
+        self.queue_h = out.content_size.y;
+        out.inner
     }
 
     /// Another session is on screen: what is staged now was meant for the one before, so it waits for Send

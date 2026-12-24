@@ -64,6 +64,7 @@ enum Detail {
 
 /// The dock's state. Owned by the chat area; [`TimelineDock::toggle`] opens and closes it.
 #[derive(Debug)]
+#[expect(clippy::struct_excessive_bools, reason = "independent facts")]
 pub struct TimelineDock {
     open: bool,
     state: ListState,
@@ -93,6 +94,8 @@ pub struct TimelineDock {
     restored: bool,
     /// The place kept last, to write only a change.
     saved: Option<Rect>,
+    /// The user is moving or resizing the window: only that is kept, never a fit to a small app window.
+    placing: bool,
 }
 
 impl Default for TimelineDock {
@@ -118,6 +121,7 @@ impl Default for TimelineDock {
             on_dock: false,
             restored: false,
             saved: None,
+            placing: false,
         }
     }
 }
@@ -344,17 +348,17 @@ impl TimelineDock {
             .default_size(kept.size())
             .min_size(vec2(320.0, 240.0))
             .show(ectx, |ui| self.body(ui, ctx, filter_id));
-        self.rect = shown.map(|r| r.response.rect);
+        let was = std::mem::replace(&mut self.rect, shown.map(|r| r.response.rect));
+        let down = ectx.input(|i| i.pointer.any_down());
+        self.placing |= down && was.is_some() && was != self.rect;
         // The close button closes from inside the window.
         if !self.open {
             keep(ctx, PREF_OPEN, "0");
         }
         // Written once a drag or a resize ends, not on every frame of it.
         if let Some(r) = self.rect
-            && !ectx.input(|i| i.pointer.any_down())
-            && self.saved.is_none_or(|s| {
-                (s.min - r.min).length() > 0.5 || (s.size() - r.size()).length() > 0.5
-            })
+            && !down
+            && std::mem::take(&mut self.placing)
         {
             self.saved = Some(r);
             let shape = serde_json::json!({ "shape": {

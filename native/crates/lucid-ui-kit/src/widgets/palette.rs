@@ -90,7 +90,7 @@ impl CommandPalette {
         self.back = back;
     }
 
-    /// Closes without running anything: the field it came from gets the focus back.
+    /// Closes; the field it came from gets the focus back.
     fn dismiss(&mut self, ctx: &Context) {
         self.close();
         self.restore = self.back.take();
@@ -107,6 +107,8 @@ impl CommandPalette {
     ) -> Option<&'a T> {
         if !self.open
             && let Some(id) = self.restore.take()
+            // What a picked row opened keeps the focus it took.
+            && ctx.memory(|m| m.focused().is_none() && m.top_modal_layer().is_none())
         {
             ctx.memory_mut(|m| m.request_focus(id));
         }
@@ -186,9 +188,7 @@ impl CommandPalette {
                 line(ui, color("line-soft"));
                 foot(ui, p);
             });
-        if picked.is_some() {
-            self.close();
-        } else if modal.should_close() {
+        if picked.is_some() || modal.should_close() {
             self.dismiss(ctx);
         }
         picked
