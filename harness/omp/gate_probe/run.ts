@@ -21,6 +21,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { gitExe } from "../../runs/sandbox_exec.ts";
 import { scriptPrompt, startFakeModel, type Step } from "./fake_model.ts";
 import defaultCases from "./cases.ts";
 import { recordPass } from "../../../tools/omp_pin.ts";
@@ -117,7 +118,7 @@ async function runCase(name: string, c: Case, omp: { cli: string; version: strin
   const workspace = join(dir, "ws");
   const data = join(dir, "data");
   for (const d of [join(home, ".omp", "agent"), workspace, data]) mkdirSync(d, { recursive: true });
-  Bun.spawnSync(["git", "init", "-q", workspace]);
+  Bun.spawnSync([gitExe(), "init", "-q", workspace]);
 
   const model = startFakeModel(workspace);
   writeFileSync(join(home, ".omp", "agent", "models.yml"), `providers:\n  fake:\n    baseUrl: ${model.url}/v1\n    api: openai-completions\n    apiKey: none\n    models:\n      - id: fake-1\n        name: Fake\n        contextWindow: 200000\n        maxTokens: 8000\n`);
