@@ -187,7 +187,7 @@ impl Frame {
 
     /// The next poll reads now ("Refresh dashboards now").
     pub(super) fn refresh_now(&mut self) {
-        self.next_poll = 0.0;
+        self.last_poll = f64::NEG_INFINITY;
     }
 
     /// Reads what the chips show, on the renderer's refresh beat.
