@@ -146,7 +146,7 @@ async function boot(name: string, idle: number | null): Promise<Engine> {
   return {
     ws, home, api,
     ask: (prompt, onEvent) => live(prompt, onEvent ?? allow),
-    omps: () => tree().filter((r) => / acp -e /.test(r.cmd) && !/bwrap/.test(r.cmd)),
+    omps: () => tree().filter((r) => / acp (-e|--cwd) /.test(r.cmd) && !/bwrap/.test(r.cmd)),
     rest: () => ({ engineMb: Math.round(Number(/^Pss:\s+(\d+)/m.exec(readFileSync(`/proc/${proc.pid}/smaps_rollup`, "utf8"))?.[1] ?? 0) / 1024), below: tree().length }),
     log: () => readFileSync(out, "utf8") + readFileSync(`${out}.err`, "utf8"),
     // What the agent started outside the engine's tree (a service, a detached program) is ended by pid.
