@@ -775,6 +775,9 @@ fn onboarding_an_answer_belongs_to_its_own_save() {
     h.input_mut().time = Some(100.0);
     h.run_steps(3);
     assert!(has(&h, "The engine did not answer."));
+    // The clock stands where the test set it; the error moved the buttons.
+    h.input_mut().time = Some(101.0);
+    h.run_steps(3);
     press(&mut h, "Save");
     assert_eq!(fake.posts("/api/settings").len(), 2);
     // The answer to the first save leaves the second one waiting.
