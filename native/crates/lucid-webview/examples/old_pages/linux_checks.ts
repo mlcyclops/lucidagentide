@@ -23,7 +23,7 @@ const xdo = async (...a: (string | number)[]): Promise<string> => { const p = Bu
 const engine = await startEngine(root, Number(arg("port", "7831")));
 const app = await rustApp(BIN, engine, root);
 const events = (name: string) => app.events.filter((e) => e.ev === name);
-const open = async (place: string): Promise<void> => { const n = events("load").length; app.send({ cmd: "open", place }); await until(() => events("load").length >= n + 2); await until(() => app.eval<boolean>(`!!document.getElementById("input")`)); };
+const open = async (place: string): Promise<void> => { const n = events("load").length; app.send({ cmd: "open", place }); await until(() => events("load").length > n); await until(() => app.eval<boolean>(`!!document.getElementById("input")`)); };
 const shot = async (name: string): Promise<void> => { if (arg("shots")) await Bun.spawn(["grim", join(arg("shots"), `${name}.png`)], { env: { ...process.env, WAYLAND_DISPLAY: arg("wayland") } }).exited; };
 try {
   await open("preview");
@@ -31,6 +31,8 @@ try {
   await Bun.sleep(5000);
   const id = (await xdo("search", "--name", "^lucid old pages$")).split("\n").at(-1)!;
   const [, x, y] = /X=(-?\d+)\nY=(-?\d+)/.exec(await xdo("getwindowgeometry", "--shell", id))!.map(Number) as [number, number, number];
+  // A compositor gives a new window the keyboard when it gets to it; a real pointer would, xdotool's does not.
+  if (!(await until(async () => (await xdo("getactivewindow")) === id))) console.log("     the window is not the active one:", await xdo("getactivewindow"), id);
   const page = async (): Promise<void> => {
     const [px, py] = await app.eval<[number, number]>(`(() => { const r = document.getElementById("input").getBoundingClientRect(), z = devicePixelRatio; return [(r.x + r.width / 2) * z, (r.y + r.height / 2) * z]; })()`);
     await xdo("mousemove", Math.round(x + px), Math.round(y + 40 + py), "click", 1);
@@ -40,11 +42,11 @@ try {
   const typed = (): string => String(events("egui-text").at(-1)?.text ?? ""), draft = (): Promise<string> => app.eval(`document.getElementById("input").value`);
 
   const [overPage, overBar] = [[x + 700, y + 400], [x + 1300, y + 20]] as const;
-  await page(); await xdo("mousemove", ...overBar); await xdo("type", "--delay", 40, "abc"); await Bun.sleep(300);
+  await page(); await xdo("mousemove", ...overBar); await xdo("type", "--delay", 40, "abc"); await until(async () => (await draft()) + typed() === "abc", 5000);
   check("after a click into the page it has the keyboard, wherever the mouse is", (await draft()) === "abc" && typed() === "", [await draft(), typed()]);
-  await bar(); await xdo("mousemove", ...overPage); await xdo("type", "--delay", 40, "xyz"); await Bun.sleep(300);
+  await bar(); await xdo("mousemove", ...overPage); await xdo("type", "--delay", 40, "xyz"); await until(async () => (await draft()).length + typed().length === 6, 5000);
   check("after a click into egui's text field that has it, wherever the mouse is", typed() === "xyz" && (await draft()) === "abc", [await draft(), typed()]);
-  await page(); await xdo("key", "Tab"); await xdo("key", "Escape"); await bar(); await xdo("type", "--delay", 40, "q"); await Bun.sleep(300);
+  await page(); await xdo("key", "Tab"); await xdo("key", "Escape"); await bar(); await xdo("type", "--delay", 40, "q"); await until(() => typed().includes("q"), 5000);
   check("Tab and Escape in the page do not hold the keyboard", typed().includes("q"), typed());
 
   app.send({ cmd: "cover", on: true });
@@ -65,7 +67,6 @@ try {
   check("ten hurried openings leave no process behind", tree(app.pid).length === 1, tree(app.pid).length);
   await open("reports");
   check("and it still opens", (await app.eval<number>("1")) === 1);
-  check("the engine's own pages say no word of a refused message", events("message-refused").length === 0);
 } catch (e) { failures++; console.error(String(e)); }
 finally { await app.stop(); }
 

@@ -28,7 +28,7 @@ import { mountComposerRunner, type RunnerHandle } from "./mascot_runner.ts"; // 
 import { miniLucidCardHtml, miniMount, noteVisit, parseMascotSize, parsePresence, readLedger, readMascotHidden, readMascotSize, readPresence, shouldVisit, writeMascotHidden, writeMascotSize, writePresence, type MiniMount } from "./mini_lucid.ts"; // P-MINI.1 (ADR-0580): visits and the preference; P-MINI.3 (ADR-0596): size and the right-click turn-off
 import { mountAgentArcade, type AgentArcadeHandle } from "./mascot_game.ts";
 import { ARCADE_GAMES, type ArcadeGameId } from "../arcade_games.ts";
-import { companion, openPlace } from "./companion.ts"; // ADR-R010: this window beside the Rust app
+import { companion, openPlace, typedWork } from "./companion.ts"; // ADR-R010: this window beside the Rust app
 import { nextGap, readinessChecklist, resolveAgentTierModel, restoreModel, type AgentModelTier, type AgentPrior, type ReadyItem } from "./agent_flow.ts"; // P-AVATAR.4: the enter flow
 import { approvalPrompt, matchApprovalUtterance, pickOption, type ApprovalOption } from "./voice_approval.ts"; // P-AVATAR.5: approve tool calls by voice
 import { mountBootCinematic } from "./boot_cinematic.ts"; // P-AVATAR.6: the hero opening over the config warm
@@ -13656,14 +13656,20 @@ function renderCodeSide(id: string | null): void {
   </div>`;
   syncKgSideOpen();
 }
+/** Open the file at `abs` in the Monaco IDE panel. False when the engine cannot read it. */
+async function openFileInIde(abs: string): Promise<boolean> {
+  const r = await bridge.editorRead(abs).catch(() => null);
+  if (!r?.ok || typeof r.content !== "string") return false;
+  await openIde({ path: abs, code: r.content, sha256: r.sha256, mtime: r.mtime });
+  return true;
+}
 /** Open a code-graph file (relative to the workspace root) in the Monaco IDE panel. */
 async function openCodeFile(id: string): Promise<void> {
   const rel = (id || "").split("#")[0]!; // a symbol id is `file#symbol` - open the file
   if (!rel) return;
   if (!codeGraphRoot) { showToast({ tone: "warn", title: "Can't open", desc: "The workspace root is unknown - re-run the code graph.", timeout: 2600 }); return; }
   const abs = `${codeGraphRoot.replace(/[\\/]+$/, "")}/${rel}`;
-  const r = await bridge.editorRead(abs).catch(() => null);
-  if (r?.ok && typeof r.content === "string") { await openIde({ path: abs, code: r.content, sha256: r.sha256, mtime: r.mtime }); return; }
+  if (await openFileInIde(abs)) return;
   showToast({ tone: "warn", title: "Couldn't open the file", desc: `${rel} wasn't readable on disk (it may have moved since the last ingest - try Update).`, timeout: 3400 });
 }
 // Inline unlock for the Knowledge graph - enter the passphrase here instead of going to Settings.
@@ -19105,6 +19111,11 @@ function openPluginTab(pluginId: string, name: string, url: string): void {
 // P-KGPACK.5 (ADR-0205): the Role KG Packs storefront (public SKU surface). A scrim
 // modal with live search; "Get pack" opens the product page; "Import a pack you own" routes a .lkgpack
 // through the P-KGPACK.4 gate (importPackFlow). The packs themselves live in the private add-on repo.
+/** The tab of a plugin that already runs. */
+async function openRunningPlugin(id: string): Promise<void> {
+  const p = (await bridge.pluginsList().catch(() => null))?.plugins.find((x) => x.id === id);
+  if (p?.url) openPluginTab(p.id, p.name, p.url); else openPluginsDrawer("installed");
+}
 function openKgPacks(): void {
   if ($("#kgpackModal")) return; // already open - don't stack
   const ov = el(`<div id="kgpackModal" class="mkt-scrim">${kgPacksHtml(KG_PACKS, "")}</div>`);
@@ -23113,6 +23124,7 @@ initResize();
 seedThread();
 void recoverMasterTurn();
 const beside = companion(); // ADR-R010: the second window beside the Rust app, which has done its own start
+document.documentElement.classList.toggle("beside", !!beside);
 if (!beside) void startupRecovery(); // P-RECOVER.1 (ADR-0385): resume the previous session after an unclean exit, report either way
 mountSecretIntake(); // P-SECRET-INTAKE.1 (ADR-0476): re-open a secret request still waiting after a reload
 // Sessions panel: remember your choice across launches; default OPEN so a past
@@ -23298,7 +23310,25 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) { re
 // ADR-R010: beside the Rust app this window opens at one place, and a turn the other window starts shows here too.
 if (beside) {
   const pause = (ms: number): Promise<void> => { const p = Promise.withResolvers<void>(); window.setTimeout(p.resolve, ms); return p.promise; };
-  void openPlace(beside.openAt, (sel) => document.querySelector<HTMLElement>(sel), pause);
+  const go = (place: string): void => void openPlace(place, (sel) => document.querySelector<HTMLElement>(sel), pause, {
+    file: (path) => void openFileInIde(path),
+    kgpacks: openKgPacks,
+    plugin: (id) => void openRunningPlugin(id),
+    resources: () => void openResourcePanelLive(),
+    settings: openSettingsTo,
+    tour: () => startTour(state.userRole ?? "developer"),
+  });
+  go(beside.openAt);
+  beside.on("open", (place) => {
+    closeDockedViews();
+    for (const sel of ["[data-kgw-close]", "[data-viz-close]"]) $<HTMLElement>(sel)?.click();
+    go(place);
+  });
+  beside.on("leave", () => {
+    const file = $("#ideDot"), lost = file && !file.hidden ? "The open file has changes that are not saved."
+      : dictatingBar() ? "A dictation is running." : typedWork($$("input, textarea") as (HTMLInputElement | HTMLTextAreaElement)[]);
+    return { lost, draft: ($("#input") as HTMLTextAreaElement | null)?.value ?? "" };
+  });
   adaptivePoll(2000, () => {
     if (state.streaming || activeTurnView || isLaneTarget(state.composerTarget)) return;
     void bridge.chatStatus().then((s) => { if (s?.running && !state.streaming && !activeTurnView) void recoverMasterTurn(); }).catch(() => { /* the net monitor speaks for a silent engine */ });

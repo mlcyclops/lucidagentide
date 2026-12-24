@@ -15,6 +15,7 @@ pub mod guides;
 pub mod kg;
 pub mod kg_picker;
 pub mod meetings;
+pub mod old_window;
 pub mod preview_chip;
 pub mod preview_curtain;
 pub mod preview_tabs;

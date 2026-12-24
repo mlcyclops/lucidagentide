@@ -2,14 +2,25 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // What the old window gets in place of Electron's preload (window.lucid). The host puts this text in front of the
-// page's own scripts, in the page's own document only, called with SETTINGS = { token, ticket, openAt }. `ticket` goes
-// with every message to the host, which takes no other.
-(({ token, ticket, openAt }) => {
+// page's own scripts, in the page's own document only, called with SETTINGS = { token, ticket, openAt, calls }.
+// `ticket` goes with every message to the host, which takes no other. A function the app does not answer is left out,
+// so the page falls back as it does in a browser.
+(({ token, ticket, openAt, calls }) => {
   const post = (m) => window.ipc.postMessage(JSON.stringify({ ...m, ticket }));
   const waiting = new Map();
-  let calls = 0;
-  const ask = (name, arg) => new Promise((done) => { waiting.set(++calls, done); post({ call: calls, name, arg }); });
-  Object.defineProperty(window, "__lucidAnswer", { value: (id, value) => { waiting.get(id)?.(value); waiting.delete(id); } });
+  let asked = 0;
+  const ask = (name, arg) => new Promise((done) => { waiting.set(++asked, done); post({ call: asked, name, arg: arg ?? null }); });
+  const tells = { open: () => {}, leave: () => ({}) };
+  const heard = {
+    answer: ([id, value]) => { waiting.get(id)?.(value); waiting.delete(id); },
+    open: (place) => tells.open(place),
+    // On macOS the requests of a closed view stay for seconds and hold up the next one, so they end first.
+    leave: () => { const said = tells.leave(); post({ leave: said }); if (!said.lost) window.stop(); },
+    end: () => window.stop(),
+  };
+  /*TRIAL*/
+  // What the app says: the answer to a call, another place to open, or that it is about to close the window.
+  Object.defineProperty(window, "lucidWindow", { value: (m) => { for (const what of Object.keys(m)) heard[what]?.(m[what]); } });
 
   // Only this document may give a frame an address: it says so to the host first, and the host refuses the rest.
   const absolute = (url) => { try { return new URL(url, document.baseURI).href; } catch { return null; } };
@@ -29,10 +40,11 @@
     isElectron: true,
     token: () => token,
     setZoom: (factor) => post({ zoom: Number(factor) }),
-    openExternal: (url) => ask("openExternal", String(url)),
+    ...Object.fromEntries(calls.map((name) => [name, (arg) => ask(name, arg)])),
     win,
     companion: Object.freeze({
       openAt,
+      on: (what, tell) => { tells[what] = tell; },
       frameTicket: (address) => {
         const t = hex();
         void register("/api/frame-ticket", { method: "POST", headers: { "x-lucid-token": token, "content-type": "application/json" }, body: JSON.stringify({ ticket: t, address }) });

@@ -330,7 +330,7 @@ impl Shell {
         );
         self.model_chip = Some(model.rect);
         if model.clicked() {
-            self.open_area(AreaId::Providers);
+            self.open_area(ui.ctx(), AreaId::Providers);
         }
         let ctx =
             AreaCtx::new(p, &self.requests, self.engine.as_ref()).with_prefs(self.prefs.as_ref());
@@ -433,7 +433,7 @@ impl Shell {
                     "Ask Lucid|A side conversation that does not interrupt your session. Lucid can see your fleet agents, the Fleet Orbit and the knowledge graph.",
                 );
                 if ask.clicked() {
-                    self.open_area(AreaId::AskLucid);
+                    self.open_area(ui.ctx(), AreaId::AskLucid);
                 }
                 let ctx = AreaCtx::new(p, &self.requests, self.engine.as_ref())
                     .with_prefs(self.prefs.as_ref());

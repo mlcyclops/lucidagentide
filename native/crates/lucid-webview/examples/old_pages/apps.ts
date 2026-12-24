@@ -63,7 +63,7 @@ export async function rustApp(bin: string, engine: Engine, root: string): Promis
   const child = Bun.spawn([bin], { env, stdin: "pipe", stdout: "pipe", stderr: "inherit" });
   const send = (o: unknown): void => { child.stdin.write(`${JSON.stringify(o)}\n`); child.stdin.flush(); };
   const events: App["events"] = [];
-  type Ev = { ev: string; started?: boolean; why?: string; value?: { id: number; v?: unknown; error?: string } };
+  type Ev = { ev: string; why?: string; value?: { id: number; v?: unknown; error?: string } };
   const waiting = new Set<{ match: (e: Ev) => boolean; done: (e: Ev) => void }>();
   void (async () => {
     let rest = "";
@@ -92,8 +92,8 @@ export async function rustApp(bin: string, engine: Engine, root: string): Promis
     pid: child.pid, origin: { x: 0, y: 40 }, events, send,
     async open(kind) {
       const at = Date.now();
-      const committed = next((e) => (e.ev === "load" && !!e.started) || e.ev === "open-failed", "load");
-      send({ cmd: "open", place: PLACE[kind], query: "?kgwDemo=1&vizDemo=1" });
+      const committed = next((e) => e.ev === "load" || e.ev === "open-failed", "load");
+      send({ cmd: "open", place: PLACE[kind] });
       const e = await committed;
       if (e.ev === "open-failed") throw new Error(e.why);
       if (PLACE[kind] === "preview") {

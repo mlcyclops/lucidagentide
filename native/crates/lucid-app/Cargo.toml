@@ -23,5 +23,9 @@ serde_json.workspace = true
 egui_kittest.workspace = true
 lucid-ui-kit = { workspace = true, features = ["kittest"] }
 
+# The X error hook of the window's own toolkit (src/web.rs); the version eframe has.
+[target.'cfg(target_os = "linux")'.dependencies]
+winit = "0.30"
+
 [lints]
 workspace = true

@@ -17,6 +17,7 @@ use super::host::Host;
 use super::links::{self, Invite};
 use super::share::{Busy, Share};
 use crate::areas::AreaCtx;
+use crate::old_window::{Place, button_to};
 
 /// The column's widest line.
 const WIDTH: f32 = 660.0;
@@ -123,6 +124,8 @@ fn ready(ui: &mut Ui, ctx: &AreaCtx<'_>, share: &mut Share, relay: &CollabRelay)
                 ctx.palette(),
                 "This relay needs a signed-in account, and signing in is not in this app yet. Change to a self-hosted relay, or share from the Electron app.",
             );
+            let place = Place::new("Share session (live)", "share");
+            button_to(ui, ctx, "Sign in and share", place);
             return;
         }
         note(

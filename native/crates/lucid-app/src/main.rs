@@ -15,6 +15,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod boot;
+mod calls;
 mod dialogs;
 mod frameless;
 mod packaged;
@@ -173,6 +174,8 @@ fn after_window<L, E>(instance: L, engine: E, relaunch: &RelaunchCell) {
 /// The window: the splash, the failure, or the shell over the live engine.
 struct App {
     shell: Shell,
+    /// The engine of the old window, once it runs.
+    old: web::Engine,
     /// The engine side, on its way from the thread that starts it.
     arriving: Option<Receiver<Result<Wire, String>>>,
     /// Makes the shell over the engine that arrived.
@@ -209,6 +212,7 @@ impl App {
             match came {
                 Ok(Ok(w)) => {
                     self.shell = (self.make_shell)(Box::new(w.engine.clone()));
+                    *lock(&self.old) = lock(&w.run).take_old();
                     self.wire = Some(w);
                 }
                 Ok(Err(why)) => self.failed = Some(why),
@@ -427,6 +431,11 @@ fn main() -> eframe::Result {
         Err(_) => None,
     };
     let user_data = launch.as_ref().ok().map(|l| l.user_data.clone());
+    let old = web::Engine::default();
+    let offers_old = launch
+        .as_ref()
+        .is_ok_and(|l| l.old_window)
+        .then(|| Arc::clone(&old));
     let product = launch.as_ref().map_or("LUCID", |l| l.flavor.product_name);
     let ending = Ending::default();
     let (thread, arriving, failed) = match launch {
@@ -453,6 +462,7 @@ fn main() -> eframe::Result {
     };
     let relaunch = RelaunchCell::default();
     let mut app = App {
+        old,
         shell: make_shell(Box::new(NoEngine)),
         arriving,
         make_shell: Box::new(make_shell),
@@ -477,9 +487,15 @@ fn main() -> eframe::Result {
         options,
         Box::new(move |cc| {
             let _ = ctx_cell.set(cc.egui_ctx.clone());
-            Ok(Box::new(web::Window::new(&cc.egui_ctx, move |ui| {
-                app.frame(ui);
-            })))
+            #[cfg(target_os = "linux")]
+            web::keep_errors_apart(cc);
+            Ok(Box::new(web::Window::new(
+                &cc.egui_ctx,
+                offers_old,
+                move |ui| {
+                    app.frame(ui);
+                },
+            )))
         }),
     );
     after_window(instance, end, &relaunch);

@@ -10,6 +10,8 @@ use serde_json::{Value, json};
 #[cfg(any(test, not(web_host)))]
 use crate::message::LucidMessage;
 use crate::views::{Command, Event, Source, ViewId};
+#[cfg(any(test, web_host))]
+use crate::window::OldWindow;
 
 /// One message: the head as JSON text, and the bytes that go with it.
 pub(crate) type Parts = (String, Vec<u8>);
@@ -34,8 +36,22 @@ pub(crate) fn command_out(command: Command) -> Parts {
             json!({ "do": "remote", "url": url, "sandbox": sandbox }),
             Vec::new(),
         ),
+        Command::Load(id, Source::Window(w)) => (
+            id,
+            json!({
+                "do": "window",
+                "engine": w.engine,
+                "token": w.token,
+                "ticket": w.ticket,
+                "place": w.place,
+                "calls": w.calls,
+                "store": w.store.to_string_lossy(),
+            }),
+            Vec::new(),
+        ),
         Command::Call(id, call) => (id, json!({ "do": "call", "call": call }), Vec::new()),
         Command::Shot(id) => (id, json!({ "do": "shot" }), Vec::new()),
+        Command::Blur(id) => (id, json!({ "do": "blur" }), Vec::new()),
         Command::Close(id) => (id, json!({ "do": "close" }), Vec::new()),
     };
     head["id"] = id.number().into();
@@ -67,8 +83,27 @@ pub(crate) fn command_in(head: &[u8], body: &[u8]) -> Option<Command> {
                 sandbox: fixed(text("sandbox")?),
             },
         ),
+        "window" => {
+            let own = |k| text(k).map(str::to_owned);
+            Command::Load(
+                id,
+                Source::Window(Box::new(OldWindow {
+                    engine: own("engine")?,
+                    token: own("token")?,
+                    ticket: own("ticket")?,
+                    place: own("place")?,
+                    calls: head["calls"]
+                        .as_array()?
+                        .iter()
+                        .map(|c| c.as_str().map(str::to_owned))
+                        .collect::<Option<_>>()?,
+                    store: own("store")?.into(),
+                })),
+            )
+        }
         "call" => Command::Call(id, head.get_mut("call")?.take()),
         "shot" => Command::Shot(id),
+        "blur" => Command::Blur(id),
         "close" => Command::Close(id),
         _ => return None,
     })
@@ -153,7 +188,19 @@ mod tests {
             Command::Load(ID, document(Some("allow-scripts"))),
             Command::Load(ID, remote),
             Command::Call(ID, json!({ "layout": { "w": 1.5 } })),
+            Command::Load(
+                ID,
+                Source::Window(Box::new(OldWindow {
+                    engine: "http://127.0.0.1:7811".into(),
+                    token: "t\"".into(),
+                    ticket: "k".into(),
+                    place: "world".into(),
+                    calls: vec!["a".into(), "b".into()],
+                    store: "/home/\u{fc}/x y".into(),
+                })),
+            ),
             Command::Shot(ID),
+            Command::Blur(ID),
             Command::Close(ID),
         ] {
             let (head, body) = command_out(command.clone());

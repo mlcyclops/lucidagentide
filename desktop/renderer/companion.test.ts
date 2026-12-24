@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, test } from "bun:test";
-import { companion, frameAddress, openPlace } from "./companion.ts";
+import { companion, frameAddress, openPlace, typedWork } from "./companion.ts";
 
 const control = (hidden = false) => { const c = { hidden, clicks: 0, click() { this.clicks++; } }; return c as typeof c & HTMLElement; };
 
@@ -15,7 +15,7 @@ describe("the window beside the Rust app", () => {
 
   test("beside the Rust app an address carries a ticket and never the token", () => {
     const asked: string[] = [];
-    const c = { openAt: "world", frameTicket: (a: string) => { asked.push(a); return "abc"; } };
+    const c = { openAt: "world", on: () => {}, frameTicket: (a: string) => { asked.push(a); return "abc"; } };
     expect(frameAddress("/api/kgw/asset?id=1", "token", c)).toBe("/api/kgw/asset?id=1&k=abc");
     expect(asked).toEqual(["/api/kgw/asset?id=1"]);
   });
@@ -26,6 +26,22 @@ describe("the window beside the Rust app", () => {
     const pause = async (): Promise<void> => { if (++waited === 3) { rail.hidden = false; found['[data-studio-tab="design"]'] = tab; } };
     expect(await openPlace("design", (s) => found[s] ?? null, pause)).toBe(true);
     expect([rail.clicks, tab.clicks, waited]).toEqual([1, 1, 3]);
+  });
+
+  test("a place with a rest goes to its opener, and its name alone to its control", async () => {
+    const asked: string[] = [], button = control(), pause = async (): Promise<void> => {};
+    const direct = { settings: (sec: string) => { asked.push(sec); }, tour: () => { asked.push("tour"); } };
+    for (const place of ["settings/voice", "settings", "tour", "settings/a/b"]) expect(await openPlace(place, () => button, pause, direct)).toBe(true);
+    expect([asked, button.clicks]).toEqual([["voice", "tour", "a/b"], 1]);
+    expect(await openPlace("toString/x", () => null, pause, direct)).toBe(false);
+  });
+
+  test("only text the user typed into a form counts as work", () => {
+    const field = (value: string, defaultValue = "", other = false) => ({ value, defaultValue, matches: () => other }) as unknown as HTMLInputElement;
+    const shown = (): boolean => true;
+    expect(typedWork([field("a", "a"), field(" "), field("search", "", true)], shown)).toBe("");
+    expect(typedWork([field("x")], () => false)).toBe("");
+    expect(typedWork([field("a", "a"), field("x")], shown)).toContain("not saved");
   });
 
   test("an unknown or absent place opens nothing", async () => {

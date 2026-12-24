@@ -42,6 +42,7 @@ use crate::areas::{
     self, Area, AreaCtx, AreaId, Engine, FileDialogs, MemPrefs, NoDialogs, Relaunch,
     RelaunchOutcome, RelaunchTicket, Requests, ShellEvent, UiPrefs,
 };
+use crate::old_window::{self, Offered, OldPage, Place};
 
 /// The window title, `BUILD.displayName` of the Lucid Agent flavor (`desktop/build_flavor.ts`).
 pub const WINDOW_TITLE: &str = "Lucid Agent";
@@ -183,6 +184,8 @@ pub struct Shell {
     zoom_shown: bool,
     /// Where the model chip is, for what hangs from it.
     model_chip: Option<Rect>,
+    /// The old window, while a place that is not ported is open.
+    old: Option<OldPage>,
 }
 
 impl Shell {
@@ -210,6 +213,7 @@ impl Shell {
             bar_end_w: 260.0,
             zoom_shown: false,
             model_chip: None,
+            old: None,
         }
     }
 
@@ -317,8 +321,40 @@ impl Shell {
         theme::palette(self.theme.id).unwrap_or_else(theme::lucid_dark)
     }
 
+    /// Opens the old window for an area that is not ported. `false`: the area opens here.
+    fn instead(&mut self, ctx: &egui::Context, id: AreaId) -> bool {
+        match old_window::of_area(id).filter(|_| old_window::offered(ctx) == Offered::Yes) {
+            Some(place) => {
+                self.open_old(ctx, place);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Shows `place` in the old window, over everything under the title bar.
+    fn open_old(&mut self, ctx: &egui::Context, place: Place) {
+        // A dialog would lie over the page, and hide it.
+        self.nav = self.nav.back();
+        if let Some(old) = &mut self.old {
+            old.go(place);
+        } else {
+            self.old = OldPage::open(ctx, place);
+            if self.old.is_none() {
+                self.toasts.push(ToastOpts::new(
+                    "The engine is not ready",
+                    "Try again in a moment.",
+                ));
+            }
+        }
+        ctx.request_repaint();
+    }
+
     /// Shows `id` in its place, or closes it when it already shows: a press on its button.
-    fn open_area(&mut self, id: AreaId) {
+    fn open_area(&mut self, ctx: &egui::Context, id: AreaId) {
+        if self.instead(ctx, id) {
+            return;
+        }
         match id {
             // Ask Lucid docks or floats over whatever is open; it never replaces it.
             AreaId::AskLucid => self.floating = (self.floating != Some(id)).then_some(id),
@@ -328,7 +364,10 @@ impl Shell {
     }
 
     /// Shows `id` in its place.
-    fn show_area(&mut self, id: AreaId) {
+    fn show_area(&mut self, ctx: &egui::Context, id: AreaId) {
+        if self.instead(ctx, id) {
+            return;
+        }
         match id {
             AreaId::AskLucid => self.floating = Some(id),
             _ if form(id) == Form::Sidebar => {
@@ -365,13 +404,14 @@ impl Shell {
             ui.ctx().options_mut(|o| o.zoom_with_keyboard = false);
             self.applied = Some(self.theme.id);
         }
+        self.requests.set_old_window(old_window::offered(ui.ctx()));
         self.frame.load(self.prefs.as_ref());
         let mut window = ui.max_rect();
         // Before a dialog that opens in this frame takes it.
         let focused = ui.memory(egui::Memory::focused);
         let time = ui.input(|i| i.time);
         let now_ms = self.mounts.now_ms(time);
-        self.frame_start(palette, time);
+        self.frame_start(ui.ctx(), palette, time);
         self.shortcuts(ui);
         {
             let ctx = AreaCtx::new(palette, &self.requests, self.engine.as_ref())
@@ -400,7 +440,12 @@ impl Shell {
         self.reserve_ask_lucid(ui, palette, &mut window);
         let mut avoid = Vec::new();
         let mut surfaces = Vec::new();
-        let rect = if form(self.nav.main()) == Form::Full {
+        let rect = if self.old.is_some() {
+            CentralPanel::default()
+                .frame(Frame::NONE.fill(color(palette, "bg-0")))
+                .show(ui, |ui| self.old_page(ui, palette))
+                .inner
+        } else if form(self.nav.main()) == Form::Full {
             CentralPanel::default()
                 .frame(Frame::NONE.fill(color(palette, "bg-0")))
                 .show(ui, |ui| self.full_view(ui, palette))
@@ -578,7 +623,7 @@ impl Shell {
             self.toggle_sidebar();
         }
         if let Some(id) = self.requests.take_open() {
-            self.show_area(id);
+            self.show_area(ui.ctx(), id);
         }
         // Right-edge surfaces are mutually exclusive (`closeIde` in app.ts).
         if self.nav != self.last_nav {
@@ -637,7 +682,7 @@ impl Shell {
     }
 
     /// Before any area draws: dialog results, last frame's events, and floats areas ask for.
-    fn frame_start(&mut self, palette: &'static Palette, time: f64) {
+    fn frame_start(&mut self, ctx: &egui::Context, palette: &'static Palette, time: f64) {
         for (t, r) in self.dialogs.poll() {
             self.requests.deliver_dialog(t, r);
         }
@@ -652,6 +697,9 @@ impl Shell {
                 self.nav = self.nav.open(AreaId::Chat);
             }
             self.last_nav = self.nav;
+        }
+        if let Some(place) = events.iter().rev().find_map(|e| e.get::<Place>()) {
+            self.open_old(ctx, place.clone());
         }
         let ctx = AreaCtx::new(palette, &self.requests, self.engine.as_ref())
             .with_prefs(self.prefs.as_ref())

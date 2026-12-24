@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Two toolkits in one X11 program: winit draws the window, GTK the view inside it.
+//! The keyboard in one X11 window of two toolkits: winit has the window, GTK the view inside it.
 
 use std::cell::Cell;
 use std::os::fd::AsRawFd as _;
@@ -11,9 +11,7 @@ use gtk::gdk;
 use gtk::glib;
 use gtk::glib::object::Cast as _;
 use gtk::prelude::*;
-use wry::raw_window_handle::{
-    HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle,
-};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use wry::{WebView, WebViewExtUnix as _};
 use x11rb::connection::Connection as _;
 use x11rb::protocol::xproto::{
@@ -21,26 +19,12 @@ use x11rb::protocol::xproto::{
 };
 use x11rb::rust_connection::RustConnection;
 
-/// Xlib has one error handler per program and winit's is the last one set. It keeps any error for the next call it
-/// checks and panics there, also one of GTK's connection (seen: `GLXBadWindow`). GTK expects such errors and goes on, so
-/// only errors of winit's own connection may reach winit. `false`: the window is not on X11.
-pub fn keep_errors_apart(window: &impl HasDisplayHandle) -> bool {
-    let Ok(RawDisplayHandle::Xlib(own)) = window.display_handle().map(|h| h.as_raw()) else {
-        return false;
-    };
-    let own = own.display.map_or(0, |d| d.as_ptr().addr());
-    winit::platform::x11::register_xlib_error_hook(Box::new(move |display, _| {
-        display.addr() != own
-    }));
-    true
-}
-
 /// Who gets the keyboard, the window or the view inside it. For the desktop both are one window and the window gets it.
 ///
 /// On an X server of its own the view is given the input focus. A Wayland compositor puts the focus back at once, so
 /// there the view grabs the keyboard instead, only while the window is the active one. `XWayland` gets keys only for
 /// its own windows, so the grab takes nothing from the desktop.
-pub struct Keyboard {
+pub(super) struct Keyboard {
     x: RustConnection,
     /// The window as a whole.
     window: u32,
@@ -54,9 +38,9 @@ pub struct Keyboard {
 }
 
 impl Keyboard {
-    /// Follow the clicks into `web`, a view inside the window of `frame`. `None`: not on X11.
-    pub fn new(web: &WebView, frame: &eframe::Frame) -> Option<Rc<Self>> {
-        let window = match frame.window_handle().ok()?.as_raw() {
+    /// Follow the clicks into `web`, a view inside `window`. `None`: not on X11.
+    pub(super) fn new<W: HasWindowHandle>(web: &WebView, window: &W) -> Option<Rc<Self>> {
+        let window = match window.window_handle().ok()?.as_raw() {
             RawWindowHandle::Xlib(h) => u32::try_from(h.window).ok()?,
             RawWindowHandle::Xcb(h) => h.window.get(),
             _ => return None,
@@ -104,7 +88,7 @@ impl Keyboard {
     }
 
     /// A click into egui: the window has the keyboard again.
-    pub fn to_window(&self) {
+    pub(super) fn to_window(&self) {
         if self.in_view.replace(false) {
             self.settle(true);
         }
@@ -121,6 +105,7 @@ impl Keyboard {
             == Some(self.window)
     }
 
+    #[expect(clippy::fn_params_excessive_bools, reason = "a plain yes or no")]
     fn settle(&self, active: bool) {
         let to_view = self.in_view.get() && active;
         // X11 gives a key to the window under the mouse when that lies inside the focused one, so the view and the

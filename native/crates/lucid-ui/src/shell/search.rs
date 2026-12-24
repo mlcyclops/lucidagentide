@@ -12,6 +12,7 @@ use super::frame::{Inspector, Tab, ZOOM_STEP};
 use super::{Shell, titlebar};
 use crate::areas::settings::nav::{SETTINGS_SECTIONS, settings_category};
 use crate::areas::{AreaCtx, AreaId, ShellEvent};
+use crate::old_window::{self, Offered, Place};
 
 /// What an entry does.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -26,6 +27,8 @@ enum Act {
     Minimize,
     Maximize,
     Close,
+    /// A place of the old window: its title and name.
+    Old(&'static str, &'static str),
 }
 
 #[derive(Debug)]
@@ -65,7 +68,7 @@ const COMMANDS: &[(&str, &str, Act)] = &[
     ("Close window", "window", Act::Close),
 ];
 
-fn entries() -> Vec<Entry> {
+fn entries(old: Offered) -> Vec<Entry> {
     let areas = AreaId::ALL
         .into_iter()
         .filter(|a| a.on_rail())
@@ -90,7 +93,17 @@ fn entries() -> Vec<Entry> {
             keywords: format!("{}/{}", s.sub, s.keywords.join("/")),
             act: Act::Setting(s.sec),
         });
-    areas.chain(commands).chain(settings).collect()
+    let more =
+        old_window::MORE
+            .iter()
+            .filter(|_| old == Offered::Yes)
+            .map(|&(title, at, words)| Entry {
+                title: title.to_owned(),
+                hint: "view",
+                keywords: words.to_owned(),
+                act: Act::Old(title, at),
+            });
+    areas.chain(more).chain(commands).chain(settings).collect()
 }
 
 impl Shell {
@@ -98,7 +111,7 @@ impl Shell {
     pub(super) fn search(&mut self, ui: &Ui, p: &'static Palette) {
         // Built only while it can be seen; the shortcuts work on an empty list.
         let list = if self.frame.search.is_open() {
-            entries()
+            entries(old_window::offered(ui.ctx()))
         } else {
             Vec::new()
         };
@@ -108,9 +121,9 @@ impl Shell {
         }
         let Some(act) = act else { return };
         match act {
-            Act::Open(id) => self.show_area(id),
+            Act::Open(id) => self.show_area(ui.ctx(), id),
             Act::Setting(sec) => {
-                self.show_area(AreaId::Settings);
+                self.show_area(ui.ctx(), AreaId::Settings);
                 AreaCtx::new(p, &self.requests, self.engine.as_ref())
                     .raise(ShellEvent::SettingsTarget(sec));
             }
@@ -132,6 +145,7 @@ impl Shell {
             }
             Act::Minimize => ui.ctx().send_viewport_cmd(ViewportCommand::Minimized(true)),
             Act::Maximize => titlebar::toggle_maximized(ui),
+            Act::Old(title, at) => self.open_old(ui.ctx(), Place::new(title, at)),
             Act::Close => ui.ctx().send_viewport_cmd(ViewportCommand::Close),
         }
         ui.ctx().request_repaint();
@@ -146,10 +160,13 @@ mod tests {
 
     #[test]
     fn every_area_and_settings_card_is_found_by_its_name() {
-        let all = entries();
+        let all = entries(Offered::Yes);
         for a in AreaId::ALL.into_iter().filter(|a| a.on_rail()) {
             let first = rank_palette(&all, a.title())[0];
             assert_eq!(first.act, Act::Open(a), "{}", a.title());
+        }
+        for &(title, at, _) in old_window::MORE {
+            assert_eq!(rank_palette(&all, title)[0].act, Act::Old(title, at));
         }
         let vault = rank_palette(&all, "credential vault");
         assert_eq!(vault[0].act, Act::Setting("vault"));

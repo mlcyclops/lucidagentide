@@ -46,6 +46,13 @@ export async function startEngine(root: string, port: number, extraEnv: Record<s
     copyFileSync(process.execPath, bun);
     writeFileSync(omp, `#!${bun}\n${agent}`);
   }
+  // The engine asks git with a limit of 5 seconds. On a Mac `git` is a shim that looks for its real program first, which
+  // takes longer in a home it has not seen, so it is asked once here.
+  if (process.platform === "darwin") {
+    const asked = Date.now();
+    const git = Bun.spawnSync(["git", "--version"], { env: cleanEnv(home) as Record<string, string>, stdout: "pipe", stderr: "pipe" });
+    console.log(`     first git: ${Date.now() - asked} ms, ${String(git.stdout).trim()} ${String(git.stderr).trim()}`);
+  }
   const log = openSync(join(root, "engine.log"), "w");
   const child = Bun.spawn([process.execPath, join(REPO, "desktop", "dev.ts")], {
     cwd: REPO, stdin: "ignore", stdout: log, stderr: log, windowsHide: true,

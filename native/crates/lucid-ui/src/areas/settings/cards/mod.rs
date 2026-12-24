@@ -12,6 +12,7 @@ use lucid_ui_kit::theme::THEMES;
 use lucid_ui_kit::widgets::one_line_label;
 
 use crate::areas::AreaCtx;
+use crate::old_window::{Place, button_to};
 
 mod agents;
 mod appearance;
@@ -130,7 +131,17 @@ pub(super) fn create(sec: &str) -> Option<Box<dyn Card>> {
 }
 
 /// The body of a card that is not ported yet.
-pub(super) fn not_ported(ui: &mut Ui) {
+pub(super) fn not_ported(ui: &mut Ui, ctx: &AreaCtx<'_>, title: &str, sec: &str) {
+    if ctx.old_window() {
+        one_line_label(ui, "This card opens in the old window.");
+        button_to(
+            ui,
+            ctx,
+            &format!("Open {title}"),
+            Place::setting(title, sec),
+        );
+        return;
+    }
     one_line_label(ui, "This card is not ported to the Rust app yet.");
     ui.label(RichText::new("Use the Electron app to change it.").weak());
 }

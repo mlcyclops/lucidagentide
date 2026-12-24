@@ -1986,27 +1986,31 @@ name = "lucid-old-pages"
 version = "0.0.0"
 dependencies = [
  "eframe",
- "gdkx11",
- "glib-unix",
- "gtk",
  "lucid-base",
  "lucid-webview",
  "serde",
  "serde_json",
- "webview2-com",
- "windows",
  "winit",
- "wry",
- "x11rb",
 ]
 
 [[package]]
 name = "lucid-webview"
 version = "0.1.0"
 dependencies = [
+ "gdkx11",
+ "glib-unix",
+ "gtk",
+ "libloading",
  "lucid-base",
+ "png",
+ "raw-window-handle",
  "serde_json",
  "url",
+ "webkit2gtk",
+ "webview2-com",
+ "windows",
+ "wry",
+ "x11rb",
 ]
 
 [[package]]

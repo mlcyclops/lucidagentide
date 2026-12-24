@@ -135,6 +135,7 @@ mod plugin {
         at: *const Placed,
         len: usize,
         pixels_per_point: f64,
+        native_pixels_per_point: f64,
         sink: Sink,
         ctx: *mut c_void,
     ) -> bool {
@@ -151,7 +152,7 @@ mod plugin {
         }
         let scale = Scale {
             pixels_per_point,
-            native_pixels_per_point: pixels_per_point,
+            native_pixels_per_point,
         };
         let place = |id: crate::views::ViewId| {
             let p = places.iter().find(|p| p.id == id.number())?;
@@ -203,6 +204,7 @@ mod app {
         bool,
         *const Placed,
         usize,
+        f64,
         f64,
         Sink,
         *mut c_void,
@@ -405,6 +407,7 @@ mod app {
                     places.as_ptr(),
                     places.len(),
                     scale.pixels_per_point,
+                    scale.native_pixels_per_point,
                     take,
                     (&raw mut events).cast(),
                 )

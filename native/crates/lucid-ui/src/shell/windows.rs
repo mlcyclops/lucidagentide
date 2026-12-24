@@ -6,7 +6,8 @@
 
 use egui::{
     Align, Area as EguiArea, Color32, CursorIcon, FontId, Frame, Id, Key, Layout, Margin, Modal,
-    Modifiers, Order, Panel, Rect, Sense, Stroke, Ui, UiBuilder, UiKind, pos2, vec2,
+    Modifiers, Order, Panel, Rect, Sense, Stroke, Ui, UiBuilder, UiKind, ViewportCommand, pos2,
+    vec2,
 };
 use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::widgets::tooltip;
@@ -16,6 +17,7 @@ use super::places::{self, Form, form};
 use super::titlebar::{self, Look, QUIET, icon_button};
 use super::{Shell, rail, signals, slot, statusbar};
 use crate::areas::{AreaCtx, AreaId};
+use crate::old_window::{self, Wish};
 
 /// `.set-head`: `padding: 13px 16px` around a 30 px button, and the line below.
 const HEAD_H: f32 = 48.0;
@@ -25,6 +27,8 @@ const CLOSE: Look = Look {
     radius: 8,
     ..QUIET
 };
+/// The bar over the old window.
+const OLD_BAR_H: f32 = 34.0;
 /// The part of a dock that moves it: `.share-dock-head`.
 const DOCK_HEAD_H: f32 = 42.0;
 /// `.share-dock-rz`.
@@ -196,6 +200,55 @@ impl Shell {
             ui.reset_style();
             self.draw_area(ui, p, id);
         });
+        body
+    }
+
+    /// The old window under a bar with its title and the way back. Returns the page's rect.
+    pub(super) fn old_page(&mut self, ui: &mut Ui, p: &'static Palette) -> Rect {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let (bar, body) = old_window::split(ui, OLD_BAR_H);
+        let now = ui.input(|i| i.time);
+        let Some(old) = &mut self.old else {
+            return body;
+        };
+        let painter = ui.painter();
+        painter.hline(
+            bar.x_range(),
+            bar.bottom() - 0.5,
+            Stroke::new(1.0, color(p, "line-soft")),
+        );
+        let at = Rect::from_center_size(pos2(bar.left() + 21.0, bar.center().y), vec2(26.0, 26.0));
+        let back = icon_button(
+            ui,
+            p,
+            (at, at),
+            "close",
+            "Back to LUCID",
+            "Back to LUCID|Closes this page",
+            CLOSE,
+        );
+        let font = FontId::proportional(13.0);
+        let room = bar.width() - 60.0;
+        let title = paint::line(ui, &old.place.title, font, color(p, "txt"), 0.0, room);
+        paint::put(ui.painter(), bar.left() + 42.0, bar.center().y, title);
+        let on_top =
+            self.floating.is_some() || self.prompt.is_some() || self.frame.search.is_open();
+        let esc = !on_top && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+        if back.clicked() || esc {
+            old.leave(now);
+        }
+        let ctx =
+            AreaCtx::new(p, &self.requests, self.engine.as_ref()).with_prefs(self.prefs.as_ref());
+        for wish in old.ui(ui, &ctx, body) {
+            match wish {
+                Wish::Closed => self.old = None,
+                Wish::Minimize => ui.ctx().send_viewport_cmd(ViewportCommand::Minimized(true)),
+                Wish::Maximize => titlebar::toggle_maximized(ui),
+            }
+        }
+        if self.old.is_none() {
+            ui.request_repaint();
+        }
         body
     }
 

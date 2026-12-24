@@ -8,9 +8,15 @@
 export interface Companion {
   /** Where to open: a key of PLACES. */
   readonly openAt: string;
+  /** Called when the app wants another place (`open`), and for what is lost when it closes the window (`leave`). */
+  on(what: "open", tell: (place: string) => void): void;
+  on(what: "leave", tell: () => Leaving): void;
   /** Registers a random ticket for an address of the engine and returns it (desktop/frame_tickets.ts). */
   frameTicket(address: string): string;
 }
+
+/** What closing the window would lose (empty: nothing), and the unsent prompt, which the app takes over. */
+export interface Leaving { readonly lost: string; readonly draft: string }
 
 /** The control each place opens with, pressed as the user would. */
 const PLACES: Readonly<Record<string, readonly string[]>> = {
@@ -27,6 +33,13 @@ const PLACES: Readonly<Record<string, readonly string[]>> = {
   knowledge: ['[data-rail="knowledge"]'],
   settings: ['[data-rail="settings"]'],
   plugins: ["#railMarket"],
+  agentBuilder: ['[data-rail="agentBuilder"]'],
+  chat: ['[data-rail="chat"]'],
+  memory: ['[data-rail="memory"]'],
+  orbit: ["#ctFleet"],
+  remote: ["#railRemote"],
+  security: ['[data-rail="security"]'],
+  share: ["#railShare"],
 };
 
 export const companion = (): Companion | null => (typeof window === "undefined" ? null : window.lucid?.companion ?? null);
@@ -37,8 +50,22 @@ export function frameAddress(address: string, token: string, c: Companion | null
   return token ? `${address}&t=${encodeURIComponent(token)}` : address;
 }
 
-/** Press the controls of `place`, each once it is there and not hidden by the build (Creator Studio shows late). */
-export async function openPlace(place: string, find: (sel: string) => HTMLElement | null, pause: (ms: number) => Promise<void>): Promise<boolean> {
+/** Fields the app shows its own state in, or that hold a search: nothing typed there is work. */
+const NO_WORK = '#input, [type="search"], [type="checkbox"], [type="radio"], [type="range"], [type="hidden"], [role="combobox"], [readonly], [data-palette]';
+
+/** What the user typed into a form and did not send. `shown`: whether the field is on screen. */
+export function typedWork(fields: Iterable<HTMLInputElement | HTMLTextAreaElement>, shown: (f: HTMLElement) => boolean = (f) => f.offsetParent !== null): string {
+  for (const f of fields) {
+    if (!f.matches(NO_WORK) && f.value.trim() && f.value !== f.defaultValue && shown(f)) return "Text you typed into a form is not saved yet.";
+  }
+  return "";
+}
+
+/** Open `place`: `name` or `name/rest` with an opener of `direct`, else press its controls, each once it is there and
+ *  not hidden by the build (Creator Studio shows late). */
+export async function openPlace(place: string, find: (sel: string) => HTMLElement | null, pause: (ms: number) => Promise<void>, direct: Readonly<Record<string, (rest: string) => void>> = {}): Promise<boolean> {
+  const [, name = "", rest = ""] = /^([^/]*)\/?(.*)$/s.exec(place)!;
+  if (Object.hasOwn(direct, name) && (rest || !Object.hasOwn(PLACES, name))) { direct[name]!(rest); return true; }
   for (const sel of Object.hasOwn(PLACES, place) ? PLACES[place]! : []) {
     let control = find(sel);
     for (let i = 0; (!control || control.hidden) && i < 100; i++) { await pause(50); control = find(sel); }
