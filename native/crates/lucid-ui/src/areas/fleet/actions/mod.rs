@@ -348,8 +348,10 @@ impl Actions {
             .iter()
             .flat_map(|s| s.lanes.iter().map(|l| l.id.clone()))
             .collect();
-        // A card gone from the poll takes its local state with it.
-        self.runs.retain(|k, _| ids.contains(k));
+        // A card gone from the poll takes its local state with it, unless its lane is still coming back.
+        if f.last.as_ref().is_none_or(|s| !s.restoring) {
+            self.runs.retain(|k, _| ids.contains(k));
+        }
         for (id, run) in &mut self.runs {
             if let Some(text) = run.note.take() {
                 f.lanes.note(id, now, &text);
@@ -423,7 +425,7 @@ impl Actions {
             Act::Stop(id) => {
                 let stopped = lane_mut(f, &id).is_some_and(|lane| lane.status == "stopped");
                 if stopped {
-                    // `dismissLane`: the card leaves at once; a refusal puts it back with a note.
+                    // `dismissLane`: the card leaves once the engine says so, else it says why it stays.
                     let gone = id.clone();
                     self.post(
                         ctx,
@@ -432,8 +434,8 @@ impl Actions {
                         move |reply| {
                             let d = reply.ok().as_deref().and_then(data);
                             match d.as_ref().and_then(|d| d.get("ok")?.as_bool()) {
-                                Some(false) => Some(Landed::NotRemoved(gone, d)),
-                                _ => Some(Landed::Removed(gone)),
+                                Some(true) => Some(Landed::Removed(gone)),
+                                _ => Some(Landed::NotRemoved(gone, d)),
                             }
                         },
                     );
@@ -725,7 +727,10 @@ impl Actions {
                 f.status_at = None;
             }
             Landed::NotRemoved(id, d) => {
-                self.note(&id, reason(&d, "that agent could not be dismissed"));
+                self.note(
+                    &id,
+                    reason(&d, "This agent was not removed: the engine did not answer."),
+                );
                 f.status_at = None;
             }
             Landed::Respawned(id, d) => {
@@ -811,9 +816,11 @@ impl Actions {
                 }
             }
             Landed::Model(id, next, d) => {
-                if ok(&d)
-                    && let Some(lane) = lane_mut(f, &id)
-                {
+                // A refusal leaves the lane's model as it was, so the select shows it again.
+                if !ok(&d) {
+                    let why = reason(&d, "the engine did not answer");
+                    self.note(&id, format!("The model was not changed: {why}."));
+                } else if let Some(lane) = lane_mut(f, &id) {
                     lane.acts.model = d
                         .as_ref()
                         .and_then(|d| d.get("model")?.as_str().map(str::to_owned))
@@ -821,7 +828,6 @@ impl Actions {
                     // Push now reads the lane card's model: it starts the new agent on this one.
                     lane.card.model.clone_from(&lane.acts.model);
                 }
-                // A refusal leaves the lane's model as it was, so the picker shows it again.
             }
             Landed::Asked(id, body) => {
                 let accepted = body.as_ref().and_then(|b| b.get("ok")?.as_bool()) == Some(true);

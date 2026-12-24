@@ -8,6 +8,8 @@
 
 mod unlocked;
 
+mod double_press;
+
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
@@ -542,7 +544,7 @@ fn fleet_dock_never_prunes_with_a_stale_status() {
 }
 
 #[test]
-fn fleet_dock_enter_twice_on_disband_frees_one_group() {
+fn fleet_dock_a_held_enter_on_disband_frees_one_group() {
     let mut h = harness("lucid-dark", WIDE, BOARDS_TWO);
     make_group(&mut h);
     h.run();
@@ -555,10 +557,11 @@ fn fleet_dock_enter_twice_on_disband_frees_one_group() {
     h.run();
     h.get_by_label("Disband group core").focus();
     h.run();
-    h.key_press(Key::Enter);
+    h.key_down(Key::Enter);
     h.run();
-    h.key_press(Key::Enter);
+    double_press::enter_repeat(&h);
     h.run();
+    h.key_up(Key::Enter);
     assert!(h.query_by_label("Disband group core").is_none());
     h.get_by_label("Disband group ops");
 }
@@ -1051,4 +1054,26 @@ mod by_repo {
     fn lucid_light_narrow() {
         shot("lucid-light", "narrow");
     }
+}
+
+/// The next group's heading moves up when a group is disbanded.
+#[test]
+fn a_double_click_on_disband_frees_one_group() {
+    let mut h = harness("lucid-dark", WIDE, BOARDS_TWO);
+    make_group(&mut h);
+    h.run();
+    h.get_all_by_label("Group").nth(1).expect("chip").click();
+    h.run();
+    h.get_by_label("New group").click();
+    h.run();
+    h.get_by_label("New group").type_text("ops");
+    h.key_press(Key::Enter);
+    h.run();
+    let groups =
+        |h: &Harness<'static, State>| h.query_all_by_label_contains("Disband group").count();
+    assert_eq!(groups(&h), 2);
+    let first = h.query_all_by_label_contains("Disband group").next();
+    let at = first.expect("a group").rect().center();
+    double_press::double_click(&mut h, at);
+    assert_eq!(groups(&h), 1);
 }
