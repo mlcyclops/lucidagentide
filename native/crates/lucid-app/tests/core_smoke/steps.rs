@@ -526,6 +526,7 @@ fn fleet(w: &mut World, _: &mut Numbers) -> Res<()> {
             .any(|n| n.editable() && n.enabled() && n.name == field)
             .then_some(())
     })?;
+    w.see("prompt this agent below", 60)?;
     w.fill(field, "Please say hello from the lane")?;
     w.desk.key(&[], ENTER)?;
     w.see("all is well: tamarind", 60)?;
