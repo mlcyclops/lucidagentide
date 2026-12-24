@@ -40,11 +40,9 @@ esac
 pid=$!
 answer=
 for _ in $(seq 1 300); do
-    # The front door answers before the engine behind it is up; the engine says so in its log.
-    if grep -rqs --include=engine.log "desktop renderer" "$work/home"; then
-        answer=$(curl -s -m 2 http://127.0.0.1:5329/api/health || true)
-    fi
-    [ -z "$answer" ] || break
+    answer=$(curl -s -m 2 http://127.0.0.1:5329/api/health || true)
+    # The front door answers before the engine behind it is up, with "ok":false.
+    case $answer in *'"ok":true'*) break ;; esac
     kill -0 "$pid" 2>/dev/null || break
     sleep 0.2
 done
@@ -73,6 +71,6 @@ done
 cat "$work/app.log"
 find "$work/home" -name engine.log -exec tail -n 20 {} +
 chmod -R u+w "$work" && rm -rf "$work" || true
-[ -n "$answer" ] || { echo "::error::the engine did not answer"; exit 1; }
+[[ $answer == *'"ok":true'* ]] || { echo "::error::the engine did not answer"; exit 1; }
 [ "$alive" = yes ] || { echo "::error::the app ended by itself"; exit 1; }
 [ -z "$left" ] || { echo "::error::left running: $left"; exit 1; }
