@@ -127,7 +127,7 @@ describe("SessionStart", () => {
 
 describe("ACPClient", () => {
   /** A stand-in agent: `report` is what it writes to stderr before it answers session/new or session/load. */
-  const agent = (report: string): ACPClient => new ACPClient(process.execPath, ["-e", `
+  const agent = (report: string, starts?: SessionStart): ACPClient => new ACPClient(process.execPath, ["-e", `
     const start = process.env.${START_ENV};
     const say = (session, parts, value = start) => process.stderr.write("\\n${STARTED}" + JSON.stringify({ start: value, session, parts }) + "\\n");
     const PARTS = ["security_extension"];
@@ -137,7 +137,7 @@ describe("ACPClient", () => {
       const id = m.params?.sessionId ?? "s" + ++sessions;
       if (/new|load/.test(m.method)) { ${report} }
       console.log(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: { sessionId: id, saw: m.method } }));
-    }`, "--trusted-extension", "/r/security_extension.ts"], process.cwd());
+    }`, "--trusted-extension", "/r/security_extension.ts"], process.cwd(), {}, starts ? { starts } : {});
   const ask = (c: ACPClient, method: string, sessionId?: string) => c.request<{ sessionId: string; saw: string }>(method, { sessionId, prompt: [] }, { timeoutMs: 10_000 });
 
   test("a session gets its prompt after its report; one that is not open gets none", async () => {
@@ -189,18 +189,25 @@ describe("ACPClient", () => {
   }, 55_000);
 
   test("the second session needs a report of its own", async () => {
-    const c = agent("if (sessions === 1) say(id, PARTS); else say(id, [])");
-    const err: string[] = [];
-    c.onStderr = (t) => { err.push(t); };
+    // What the agent wrote arrives here piece by piece, and the agent says on stderr what it got and that it answered.
+    const starts = new SessionStart(["security_extension"]);
+    const pieces: string[] = [];
+    const read = starts.read.bind(starts);
+    starts.read = (chunk) => { pieces.push(chunk.replaceAll(starts.env[START_ENV]!, "<value>")); return read(chunk); };
+    const c = agent('process.stderr.write("got " + m.method + " " + id + "\\n"); if (sessions === 1) say(id, PARTS); else say(id, []); setTimeout(() => process.stderr.write("answered " + id + "\\n"), 0);', starts);
     c.start();
-    // A step without an answer fails by its name, with what the agent wrote (a real clock: the agent is a real process).
+    // A step without an answer fails by its name (a real clock: the agent is a real process).
     const step = <T>(name: string, p: Promise<T>): Promise<T> => {
       const late = Promise.withResolvers<never>();
-      const timer = setTimeout(() => late.reject(new Error(`${name}: no answer in 20 s, ended=${c.isDead}, stderr=${JSON.stringify(err.join(""))}`)), 20_000);
+      const timer = setTimeout(() => late.reject(new Error(`${name}: no answer in 12 s`)), 12_000);
       return Promise.race([p, late.promise]).finally(() => clearTimeout(timer));
     };
     await step("first session", ask(c, "session/new"));
-    await expect(step("second session", ask(c, "session/new"))).rejects.toThrow("(security_extension)");
+    const second = await step("second session", ask(c, "session/new")).then(() => "opened", (e: Error) => e.message);
+    if (!second.includes("(security_extension)")) {
+      const probe = await step("a prompt for the first", ask(c, "session/prompt", "s1")).then((r) => r.saw, (e: Error) => e.message);
+      throw new Error(`${second}; ended=${c.isDead}; second open=${c.hasStarted("s2")}; prompt for the first: ${probe}; pieces=${JSON.stringify(pieces)}`);
+    }
     await expect(ask(c, "session/prompt", "s1")).rejects.toThrow("(security_extension)"); // the agent has ended
-  });
+  }, 40_000);
 });
