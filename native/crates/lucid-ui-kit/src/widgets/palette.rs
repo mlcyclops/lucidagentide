@@ -6,7 +6,6 @@
 //! arrows move, Enter opens, Escape or a press off the card closes, Ctrl+K toggles and `/` opens
 //! it while no text field has focus. A dialog that owns the keyboard keeps both keys.
 
-use egui::accesskit::Role;
 use egui::{
     Align2, Color32, Context, CornerRadius, CursorIcon, FontId, Frame, Id, Key, Margin, Modal,
     Modifiers, Rect, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, WidgetInfo, pos2, vec2,
@@ -20,8 +19,6 @@ use crate::theme::Palette;
 const WIDTH: f32 = 580.0;
 /// A `.pal-item` row.
 const ROW: f32 = 38.0;
-/// Accessible name of the dialog.
-const TITLE: &str = "Search LUCID";
 
 /// The command palette state; call [`CommandPalette::show`] every frame.
 #[derive(Debug, Default)]
@@ -140,10 +137,6 @@ impl CommandPalette {
             .frame(card)
             .backdrop_color(scrim)
             .show(ctx, |ui| {
-                ui.ctx().accesskit_node_builder(ui.unique_id(), |n| {
-                    n.set_role(Role::Dialog);
-                    n.set_label(TITLE);
-                });
                 ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                 ui.set_width(WIDTH.min(screen.width() * 0.92));
                 self.input(ui, p);
@@ -205,7 +198,12 @@ impl CommandPalette {
                     ui.add_space(10.0);
                     let field = ui.add(
                         TextEdit::singleline(&mut self.query)
-                            .hint_text("Search views, settings, sessions, agents, commands\u{2026}")
+                            .hint_text(
+                                egui::RichText::new(
+                                    "Search views, settings, sessions, agents, commands\u{2026}",
+                                )
+                                .size(15.0),
+                            )
                             .font(FontId::proportional(15.0))
                             .frame(Frame::NONE)
                             .desired_width(f32::INFINITY),

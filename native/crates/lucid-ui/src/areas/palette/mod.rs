@@ -106,15 +106,13 @@ fn entry(title: impl Into<String>, icon: &'static str, hint: impl Into<String>, 
 }
 
 /// The fixed commands, in the original's order.
-fn commands() -> [Entry; 17] {
+fn commands() -> [Entry; 15] {
     let zoom = if cfg!(target_os = "macos") {
         "\u{2318}"
     } else {
         "Ctrl+"
     };
     [
-        entry("Security", "shield", "view", Act::Security),
-        entry("Memory & context", "layers", "view", Act::Memory),
         entry(
             "Choose model \u{00B7} mode \u{00B7} thinking\u{2026}",
             "spark",
@@ -185,16 +183,43 @@ const HELD: &[AreaId] = &[
     AreaId::Onboarding,
 ];
 
+/// The places in the original's order (the Ask Lucid button, then the rail), then those the
+/// old rail does not list.
+fn places() -> impl Iterator<Item = Entry> {
+    let place = |a: AreaId| {
+        let hint = if a == AreaId::AskLucid {
+            "tool"
+        } else {
+            "view"
+        };
+        let mut e = entry(a.title(), a.icon(), hint, Act::Open(a));
+        e.keywords = a.module().replace('_', "/");
+        e
+    };
+    const FIRST: [AreaId; 4] = [
+        AreaId::AskLucid,
+        AreaId::Chat,
+        AreaId::KnowledgeFlat,
+        AreaId::Preview,
+    ];
+    let rest = AreaId::ALL
+        .into_iter()
+        .filter(|a| a.on_rail() && !HELD.contains(a) && !FIRST.contains(a));
+    [
+        place(AreaId::AskLucid),
+        entry("Sessions panel", "sidebar", "view", Act::Sidebar),
+        place(AreaId::Chat),
+        entry("Security", "shield", "view", Act::Security),
+        entry("Memory & context", "layers", "view", Act::Memory),
+        place(AreaId::KnowledgeFlat),
+        place(AreaId::Preview),
+    ]
+    .into_iter()
+    .chain(rest.map(place))
+}
+
 /// Every entry: `models` as [`PickerScreen::choices`], `slash` as `GET /api/commands` answered.
 fn entries(models: Vec<(String, String, bool)>, slash: &[Value]) -> Vec<Entry> {
-    let areas = AreaId::ALL
-        .into_iter()
-        .filter(|a| a.on_rail() && !HELD.contains(a))
-        .map(|a| {
-            let mut e = entry(a.title(), a.icon(), "view", Act::Open(a));
-            e.keywords = a.module().replace('_', "/");
-            e
-        });
     let models = models.into_iter().map(|(value, name, current)| {
         let hint = if current { "current" } else { "" };
         entry(format!("Model: {name}"), "spark", hint, Act::Model(value))
@@ -238,7 +263,7 @@ fn entries(models: Vec<(String, String, bool)>, slash: &[Value]) -> Vec<Entry> {
         e.keywords = format!("{}/{}", s.sub, s.keywords.join("/"));
         e
     });
-    areas
+    places()
         .chain(commands())
         .chain(models)
         .chain(slash)
