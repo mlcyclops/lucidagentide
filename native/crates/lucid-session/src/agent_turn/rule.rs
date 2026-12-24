@@ -13,18 +13,23 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
+use std::sync::{Mutex, PoisonError};
 
 use lucid_policy::egress_policy::{
-    EgressStore, EgressVerdict, decide_egress, is_local_file_target,
+    EgressStore, EgressVerdict, decide_egress, default_egress_path, is_local_file_target,
+    load_egress,
 };
 use lucid_policy::exec_policy::{
-    ExecOpts, ExecStore, ExecVerdict, UNKNOWN_PROGRAM, classify_exec_ask, exec_verdict,
-    managed_denied,
+    ExecOpts, ExecStore, ExecVerdict, UNKNOWN_PROGRAM, classify_exec_ask, default_exec_path,
+    exec_store, exec_verdict, load_exec, managed_denied, save_exec,
 };
 use lucid_policy::json::Value as Rated;
 use lucid_policy::lockdown_route::lockdown_egress_exempt;
-use lucid_policy::managed_config::{ManagedEgressPolicy, RiskTier};
-use lucid_policy::network_whitelist::{WhitelistContext, WhitelistStore};
+use lucid_policy::managed_config::{ManagedConfig, ManagedEgressPolicy, RiskTier, managed_config};
+use lucid_policy::network_whitelist::{
+    EgressPosture, WhitelistContext, WhitelistStore, default_whitelist_path, empty_store,
+    load_whitelist,
+};
 use serde_json::Value;
 
 use super::places::{self, Address};
@@ -40,17 +45,53 @@ pub struct Network {
     pub whitelist: WhitelistStore,
     /// The user's standing answers per host.
     pub hosts: EgressStore,
-    /// The project, and whether a loop runs.
-    pub context: WhitelistContext,
+}
+
+impl Network {
+    /// The policy in force and the user's files, read now. Without a home folder nothing is known
+    /// of them, and every host asks.
+    fn in_force() -> Self {
+        let whitelist = default_whitelist_path().map(|path| load_whitelist(&path));
+        let hosts = default_egress_path().map(|path| load_egress(&path));
+        Self {
+            managed: managed_config()
+                .policy
+                .config()
+                .and_then(ManagedConfig::egress_policy),
+            whitelist: whitelist.unwrap_or_else(|| WhitelistStore {
+                posture: EgressPosture {
+                    allow_all: false,
+                    allow_web_search: false,
+                },
+                unreadable: true,
+                ..empty_store()
+            }),
+            hosts: hosts.unwrap_or_else(|| EgressStore {
+                unreadable: true,
+                ..EgressStore::default()
+            }),
+        }
+    }
+}
+
+/// Change the user's standing answers about commands. What the organization limits is not written.
+fn keep(change: impl FnOnce(&mut ExecStore)) {
+    static ONE_WRITER: Mutex<()> = Mutex::new(());
+    let _one = ONE_WRITER.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(path) = default_exec_path() {
+        let mut store = load_exec(&path);
+        change(&mut store);
+        save_exec(&path, &store);
+    }
 }
 
 /// What the rules read and where they keep things. Called on the thread that reads omp: every
 /// method returns at once.
+///
+/// The rules themselves are those of `lucid-policy`: the policy in force and the user's files, read
+/// at every question, so a change counts from the next one on. The app says what only it knows
+/// about a session.
 pub trait Policy: Send + Sync {
-    /// The command rules, with the organization's limits applied.
-    fn commands(&self) -> ExecStore;
-    /// The network rules.
-    fn network(&self) -> Network;
     /// For a session that must reach no public site: the hosts that still count as inside. None
     /// for every other session.
     fn confined(&self, session: &str) -> Option<BTreeSet<String>>;
@@ -58,12 +99,31 @@ pub trait Policy: Send + Sync {
     fn person(&self, session: &str) -> bool;
     /// Whether `session` asks about every tool that changes something or is LUCID's own.
     fn asks_all(&self, session: &str) -> bool;
-    /// A person allowed this program for good.
-    fn keep_program(&self, program: &str);
-    /// A person allowed every command for good.
-    fn keep_everything(&self);
+    /// The project of `session`, and whether a loop runs in it.
+    fn context(&self, session: &str) -> WhitelistContext;
     /// Record a decision.
     fn record(&self, decision: &Decision);
+
+    /// The command rules, with the organization's limits applied.
+    fn commands(&self) -> ExecStore {
+        exec_store()
+    }
+    /// The network rules.
+    fn network(&self) -> Network {
+        Network::in_force()
+    }
+    /// A person allowed this program for good.
+    fn keep_program(&self, program: &str) {
+        keep(|store| {
+            if !store.allow_programs.iter().any(|p| p == program) {
+                store.allow_programs.push(program.to_owned());
+            }
+        });
+    }
+    /// A person allowed every command for good.
+    fn keep_everything(&self) {
+        keep(|store| store.danger_mode = true);
+    }
 }
 
 /// The [`Judge`] over a [`Policy`].
@@ -270,43 +330,45 @@ impl<P: Policy> Rules<P> {
             unattended: !attended,
             turn_allowed: false,
         };
-        let denied = managed_denied(&store, &class);
-        match exec_verdict(&store, &class, opts) {
-            ExecVerdict::Block => refuse(format!(
-                "{}, and nobody is there to answer",
-                denied.as_deref().unwrap_or(&class.reason)
-            )),
-            // What has no name is not allowed by a rule, whatever its command looks like.
-            ExecVerdict::Allow if request.tool.is_some() => allow(&class.reason),
-            ExecVerdict::Allow | ExecVerdict::Prompt if !attended => {
-                refuse("a call without a tool name needs a person, and nobody is there to answer")
-            }
-            ExecVerdict::Allow | ExecVerdict::Prompt => {
-                let told = !class.programs.iter().any(|p| p == UNKNOWN_PROGRAM);
-                let always_ask = class.always_prompt || denied.is_some() || request.tool.is_none();
-                Verdict::AskCommand(Command {
-                    // No name stands for a command that cannot be allowed by name.
-                    program: class.key.filter(|_| !class.starts_program && !always_ask),
-                    reason: denied.unwrap_or(class.reason),
-                    always_ask,
-                    programs: if told { class.programs } else { Vec::new() },
-                    reach: rank(class.tier),
-                })
-            }
+        let verdict = exec_verdict(&store, &class, opts);
+        if verdict == ExecVerdict::Allow && request.tool.is_some() {
+            return allow(&class.reason);
         }
+        let denied = managed_denied(&store, &class);
+        if !attended {
+            // What has no name is not allowed by a rule, whatever its command looks like.
+            let why = if verdict == ExecVerdict::Allow {
+                "a call without a tool name needs a person"
+            } else {
+                denied.as_deref().unwrap_or(&class.reason)
+            };
+            return refuse(format!("{why}, and nobody is there to answer"));
+        }
+        let told = !class.programs.iter().any(|p| p == UNKNOWN_PROGRAM);
+        let always_ask = class.always_prompt || denied.is_some() || request.tool.is_none();
+        Verdict::AskCommand(Command {
+            // No name stands for a command that cannot be allowed by name.
+            program: class.key.filter(|_| !class.starts_program && !always_ask),
+            reason: denied.unwrap_or(class.reason),
+            always_ask,
+            programs: if told { class.programs } else { Vec::new() },
+            reach: rank(class.tier),
+        })
     }
 
     /// Whether the network rules allow `address` without a person. The same decision reads the
     /// organization's host lists, and asks about an address without a host, as a file has none.
-    fn open(network: &Network, address: &Address) -> bool {
+    fn open(network: &Network, context: &WhitelistContext, address: &Address) -> bool {
         let Address::Site(address) = address else {
             return false;
         };
         let managed = network.managed.as_ref();
         let (whitelist, hosts) = (&network.whitelist, &network.hosts);
         let site = places::site(address);
-        decide_egress(&site, &network.context, managed, whitelist, hosts).verdict
-            == EgressVerdict::Allow
+        let decision = decide_egress(&site, context, managed, whitelist, hosts);
+        // Nobody counts the calls of a loop here, so an entry with a limit allows none of them.
+        let limited = decision.entry.is_some_and(|e| e.call_budget.is_some());
+        decision.verdict == EgressVerdict::Allow && !(limited && context.r#loop == Some(true))
     }
 
     /// A call that reaches out; None when it does not.
@@ -361,7 +423,9 @@ impl<P: Policy> Rules<P> {
                 ask
             });
         }
-        let allowed = !addresses.is_empty() && addresses.iter().all(|a| Self::open(&network, a));
+        let context = self.0.context(request.session);
+        let allowed =
+            !addresses.is_empty() && addresses.iter().all(|a| Self::open(&network, &context, a));
         Some(if allowed {
             allow("the network rules allow every address of the call")
         } else {

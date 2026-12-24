@@ -11,7 +11,9 @@ use std::sync::Mutex;
 use lucid_policy::egress_policy::EgressStore;
 use lucid_policy::exec_policy::ExecStore;
 use lucid_policy::managed_config::{ManagedEgressPolicy, PolicyList, RiskTier};
-use lucid_policy::network_whitelist::{WhitelistContext, empty_store};
+use lucid_policy::network_whitelist::{
+    EntryKind, NetZone, TrustScope, WhitelistContext, WhitelistEntry, empty_store,
+};
 use lucid_session::agent_turn::{
     Command, Decision, Judge, Meaning, Network, Policy, Request, Rules, Verdict,
 };
@@ -29,6 +31,9 @@ struct Desk {
     inside: Option<BTreeSet<String>>,
     nobody: bool,
     asks_all: bool,
+    in_a_loop: bool,
+    /// How many calls the entry for `counted.example.com` allows in a loop.
+    counted: bool,
     kept: Mutex<Vec<String>>,
 }
 
@@ -41,6 +46,18 @@ impl Policy for Desk {
         // Nothing is allowed that this test did not allow.
         whitelist.posture.allow_all = false;
         whitelist.posture.allow_web_search = !self.no_search;
+        if self.counted {
+            whitelist.entries.push(WhitelistEntry {
+                call_budget: Some(5.0),
+                ..WhitelistEntry::new(
+                    "e1",
+                    EntryKind::Domain,
+                    "counted.example.com",
+                    NetZone::External,
+                    TrustScope::Always,
+                )
+            });
+        }
         Network {
             managed: self.managed.clone(),
             whitelist,
@@ -48,7 +65,6 @@ impl Policy for Desk {
                 allow_hosts: self.allowed.clone(),
                 ..EgressStore::default()
             },
-            context: WhitelistContext::default(),
         }
     }
     fn confined(&self, session: &str) -> Option<BTreeSet<String>> {
@@ -59,6 +75,12 @@ impl Policy for Desk {
     }
     fn asks_all(&self, _: &str) -> bool {
         self.asks_all
+    }
+    fn context(&self, _: &str) -> WhitelistContext {
+        WhitelistContext {
+            project: None,
+            r#loop: Some(self.in_a_loop),
+        }
     }
     fn keep_program(&self, program: &str) {
         self.kept.lock().expect("kept").push(program.to_owned());
@@ -552,4 +574,46 @@ fn only_what_a_person_may_keep_for_good_is_kept() {
     assert_eq!(*rules.0.kept.lock().expect("kept"), ["npm"]);
     rules.remember(&asked("npm install a"), Meaning::Everything);
     assert_eq!(*rules.0.kept.lock().expect("kept"), ["npm", "*"]);
+}
+
+#[test]
+fn an_address_with_a_limit_of_calls_is_a_persons_in_a_loop() {
+    let page = json!({ "url": "https://counted.example.com/a" });
+    let desk = |in_a_loop| Desk {
+        in_a_loop,
+        counted: true,
+        ..knows(&["docs.example.com"])
+    };
+    assert!(allowed(&says(desk(false), "fetch", &page)));
+    assert_eq!(says(desk(true), "fetch", &page), Verdict::Ask);
+    let docs = json!({ "url": "https://docs.example.com/a" });
+    assert!(allowed(&says(desk(true), "fetch", &docs)));
+}
+
+#[test]
+fn a_refusal_with_nobody_there_says_why() {
+    let why = |desk: Desk, tool: Option<&str>, line: &str| match in_session(
+        desk,
+        "s1",
+        tool,
+        &bash(line),
+    ) {
+        Verdict::Refuse { reason } => reason,
+        other => panic!("not refused: {other:?}"),
+    };
+    let denied = Desk {
+        commands: ExecStore {
+            deny_programs: vec!["git".into()],
+            ..ExecStore::default()
+        },
+        ..nobody()
+    };
+    assert_eq!(
+        why(denied, Some("bash"), "git status"),
+        "git is denied by your organization's policy, and nobody is there to answer"
+    );
+    assert_eq!(
+        why(nobody(), None, "ls"),
+        "a call without a tool name needs a person, and nobody is there to answer"
+    );
 }

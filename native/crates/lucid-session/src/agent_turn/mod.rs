@@ -60,6 +60,8 @@ const PENDING_SHOWN: usize = 6;
 const REASON_SHOWN: usize = 200;
 /// A clock set further than this does not end.
 const FOREVER: Duration = Duration::from_hours(24 * 365);
+/// The clocks of a turn look no more often than this for a limit that is shorter.
+const SHORTEST_SLEEP: Duration = Duration::from_millis(20);
 
 /// Every lock here guards a value that is whole between two statements.
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -623,21 +625,28 @@ impl Inner {
         self.refuse(gone.unwrap_or_default(), &Decided::TakenBack);
     }
 
-    /// Refuse the questions nobody answered in time. True: Stop came too long ago.
-    fn tick(&self) -> bool {
+    /// Refuse the questions nobody answered in time. Then how long the clocks may sleep; None: Stop
+    /// came too long ago.
+    fn tick(&self) -> Option<Duration> {
+        let Limits { answer, stop, .. } = self.limits;
+        // A question or a Stop that comes while the clocks sleep is due a whole limit later, so a
+        // sleep no longer than the shorter limit misses none.
+        let mut sleep = answer.min(stop).max(SHORTEST_SLEEP);
         let now = Instant::now();
         let (late, overdue) = {
             let mut live = locked(&self.live);
             let Some(live) = live.as_mut() else {
-                return false;
+                return Some(sleep);
             };
-            let overdue = live
-                .stopped
-                .is_some_and(|at| now.duration_since(at) >= self.limits.stop);
-            (live.withdraw(|p| p.until <= now), overdue)
+            let late = live.withdraw(|p| p.until <= now);
+            let stops = live.stopped.map(|at| at + stop);
+            for due in live.parked.iter().map(|p| p.until).chain(stops) {
+                sleep = sleep.min(due.saturating_duration_since(now));
+            }
+            (late, stops.is_some_and(|at| at <= now))
         };
         self.refuse(late, &Decided::NoAnswer);
-        overdue
+        (!overdue).then_some(sleep)
     }
 }
 
@@ -652,13 +661,16 @@ struct Watch {
 impl Watch {
     fn run(mut self, reply: Pending) {
         let mut ending = false;
-        let reply = reply.wait_while(|| {
-            if !ending && self.inner.tick() {
+        let reply = reply.wait_looking(|| {
+            if !ending && let Some(sleep) = self.inner.tick() {
+                return sleep;
+            }
+            if !ending {
                 ending = true;
                 // It ends the wait for the reply too; the caller finds a dead client.
                 self.client.stop();
             }
-            true
+            FOREVER
         });
         let open = self.close();
         self.inner.refuse(open, &Decided::NoTurn);

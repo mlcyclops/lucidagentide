@@ -307,7 +307,7 @@ fn tidy(events: &[TurnEvent], ws: &str, asked: &mut usize) -> Vec<Value> {
     out
 }
 
-/// Stricter than the original: omp is answered for one call at a time. An option that omp would
+/// omp is answered for one call at a time. An option that omp would
 /// keep is not offered here, and where the table chooses one, this call is allowed.
 fn once(option: &Value) -> Value {
     match option.as_str() {
@@ -1576,7 +1576,6 @@ impl Policy for Open {
             managed: None,
             whitelist,
             hosts: lucid_policy::egress_policy::EgressStore::default(),
-            context: lucid_policy::network_whitelist::WhitelistContext::default(),
         }
     }
     fn confined(&self, _: &str) -> Option<std::collections::BTreeSet<String>> {
@@ -1587,6 +1586,9 @@ impl Policy for Open {
     }
     fn asks_all(&self, _: &str) -> bool {
         false
+    }
+    fn context(&self, _: &str) -> lucid_policy::network_whitelist::WhitelistContext {
+        lucid_policy::network_whitelist::WhitelistContext::default()
     }
     fn keep_program(&self, _: &str) {}
     fn keep_everything(&self) {}
@@ -1684,4 +1686,26 @@ fn the_rule_of_the_chat_stands_between_omp_and_every_tool() {
     let mut replies = vec![once; 7];
     replies.push(json!({ "action": "decline" }));
     assert_eq!(bench.replies(), replies);
+}
+
+#[test]
+fn a_question_that_comes_while_the_clocks_sleep_is_refused_when_its_time_is_over() {
+    let answer = Duration::from_millis(600);
+    let limits = Limits {
+        answer,
+        ..Limits::default()
+    };
+    // The clocks looked at the start of the turn and look again 600 ms later.
+    let steps = json!({ "Q": [{ "pause": 300 }, command("c1", "make")] });
+    let bench = Bench::new(&steps, limits, Rule::default());
+    let mut waited = Duration::ZERO;
+    bench.run("Q", |event| {
+        if asked(event).is_some() {
+            let since = Instant::now();
+            until("the refusal", || bench.replies().len() == 1);
+            waited = since.elapsed();
+        }
+    });
+    assert_eq!(bench.how(), [(false, Decided::NoAnswer)]);
+    assert!(waited < answer * 2, "{waited:?}");
 }
