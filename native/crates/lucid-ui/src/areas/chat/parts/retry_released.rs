@@ -86,13 +86,21 @@ mod tests {
         ShellEvent, StreamCall,
     };
 
-    /// Counts the turns it was asked to run; each ends right away.
+    /// Counts the turns it was asked to run; each ends right away. A turn of its own runs in the session "b".
     #[derive(Debug, Default)]
     struct Turns(RefCell<Vec<String>>);
 
     impl Engine for Turns {
-        fn call(&self, _: EngineCall, reply: EngineReply) {
-            reply(Err(EngineError::NotStarted));
+        fn call(&self, call: EngineCall, reply: EngineReply) {
+            reply(match call.path.as_str() {
+                p if p.starts_with("/api/session?id=b&") => {
+                    Ok(r#"{"data":{"messages":[],"total":0}}"#.to_owned())
+                }
+                "/api/chat/status" => {
+                    Ok(r#"{"data":{"running":true,"sessionId":"b","turnId":"t"}}"#.to_owned())
+                }
+                _ => Err(EngineError::NotStarted),
+            });
         }
 
         fn is_running(&self) -> bool {
@@ -152,5 +160,28 @@ mod tests {
         Area::on_event(&mut chat, &ShellEvent::SessionReset, &ctx);
         Area::on_event(&mut chat, &released(), &ctx);
         assert_eq!(engine.0.borrow().len(), 2, "another thread");
+    }
+
+    #[test]
+    fn a_release_in_another_sessions_turn_does_not_send_the_prompt_of_the_session_before() {
+        let engine = Turns::default();
+        let q = Requests::default();
+        let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &q, &engine);
+        let mut chat = ChatArea::default();
+        chat.send("delete the old logs".to_owned(), &ctx, 0.0);
+        chat.background(&ctx);
+        chat.background(&ctx);
+
+        // A turn runs in the session that is opened next: it is taken over, and it ends.
+        let opened = ShellEvent::SessionOpened { id: "b".into() };
+        Area::on_event(&mut chat, &opened, &ctx);
+        for _ in 0..4 {
+            chat.background(&ctx);
+        }
+        let before = engine.0.borrow().len();
+        assert_eq!(before, 2, "one sent, one taken over");
+
+        approve(&mut chat, &ctx);
+        assert_eq!(engine.0.borrow().len(), before, "{:?}", engine.0.borrow());
     }
 }
