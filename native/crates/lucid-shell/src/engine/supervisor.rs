@@ -242,6 +242,25 @@ fn push_tail(tail: &mut String, d: &str) {
 pub struct StdSpawner {
     /// engine.log, appended to (best-effort).
     pub log: Option<PathBuf>,
+    /// The output of the child it started last.
+    pub output: LatestOutput,
+}
+
+/// The end of the output of the child that a [`StdSpawner`] started last, for a thread that must not wait for the
+/// supervisor.
+#[derive(Debug, Clone, Default)]
+pub struct LatestOutput(Arc<Mutex<Arc<Mutex<String>>>>);
+
+impl LatestOutput {
+    /// What `look` makes of it.
+    ///
+    /// # Panics
+    /// A thread panicked while it held the output.
+    pub fn read<T>(&self, look: impl FnOnce(&str) -> T) -> T {
+        let tail = Arc::clone(&self.0.lock().expect("engine output lock poisoned"));
+        let tail = tail.lock().expect("engine output tail lock poisoned");
+        look(&tail)
+    }
 }
 
 /// Adds a dated section to engine.log. Best-effort, as the engine's own output is.
@@ -318,6 +337,7 @@ impl Spawner for StdSpawner {
             let _ = stdin.write_all(line.expose().as_bytes());
         }
         let tail = Arc::new(Mutex::new(String::new()));
+        *self.output.0.lock().expect("engine output lock poisoned") = Arc::clone(&tail);
         let log = self.log.clone();
         pump(
             child.take_stdout(),
