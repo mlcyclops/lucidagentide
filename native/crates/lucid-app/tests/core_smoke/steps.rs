@@ -56,7 +56,7 @@ const SECOND: (&str, &str) = ("Grok 4.5", "grok-4.5");
 fn own_programs(w: &mut World, n: &mut Numbers) -> Res<()> {
     w.start()?;
     w.wait_ready()?;
-    let until = Instant::now() + Duration::from_secs(20);
+    let until = Instant::now() + crate::world::patient(20);
     loop {
         n.programs.extend(w.programs());
         let omp = n.programs.iter().any(|p| p.contains("/omp acp"));
@@ -74,7 +74,33 @@ fn own_programs(w: &mut World, n: &mut Numbers) -> Res<()> {
 fn start(w: &mut World, _: &mut Numbers) -> Res<()> {
     w.end();
     w.start()?;
-    w.wait_ready()
+    w.wait_ready()?;
+    first_questions(w)
+}
+
+/// What a home of its own is asked at the first start: skipped, as someone in a hurry does.
+fn first_questions(w: &World) -> Res<()> {
+    // A question takes no answer in its first half second.
+    let settle = || sleep(Duration::from_millis(900));
+    w.see("what's your role?", 30)?;
+    settle();
+    w.escape()?;
+    w.see("Set your work email", 20)?;
+    settle();
+    w.escape()?;
+    w.see("Do you handle Government CUI?", 20)?;
+    settle();
+    w.press_if("No - standard use", |n| {
+        n.name.starts_with("No - standard use")
+    })?;
+    w.see("Connect an AI provider", 20)?;
+    settle();
+    w.press_if("I'll do it later", |n| {
+        n.name.starts_with("I'll do it later")
+    })?;
+    w.wait("no question left", 10, |_, n| {
+        (!says(n, "Connect an AI provider")).then_some(())
+    })
 }
 
 /// The last turn the model was asked for that holds `words`.
@@ -114,12 +140,22 @@ fn pick_model(w: &World, model: (&str, &str)) -> Res<()> {
     w.wait(&format!("the chip \"{chip}\""), 20, |_, n| {
         n.iter().any(|n| n.name == chip).then_some(())
     })?;
-    w.press("Close Providers and models")
+    // Not by its button: the note "Model: ..." lies over it for some seconds, as in the original.
+    for _ in 0..3 {
+        if !button(&w.nodes()?, "Close Providers and models") {
+            return Ok(());
+        }
+        w.escape()?;
+        sleep(Duration::from_millis(300));
+    }
+    Err("the window of providers and models does not close".to_owned())
 }
 
 fn sign_in(w: &mut World, _: &mut Numbers) -> Res<()> {
     w.be_ready()?;
+    // The chip opens the model list; the providers are one tab over.
     w.press_if("the model chip", |n| n.name.starts_with("Model: "))?;
+    w.press("Providers")?;
     w.press_if("the xAI tile", |n| n.name.starts_with("xAI"))?;
     w.fill("XAI_API_KEY", KEY)?;
     w.press("Save")?;
@@ -298,6 +334,7 @@ fn question(w: &World, prompt: &str, folder: &str) -> Res<()> {
     w.send(prompt)?;
     w.see("The agent wants to run", 60)?;
     w.see(folder, 5)?;
+    sleep(Duration::from_millis(900));
     if w.project().join(folder).exists() {
         return Err("the command ran before it was allowed".to_owned());
     }

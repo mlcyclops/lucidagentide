@@ -145,6 +145,11 @@ fn harness(theme_id: &str, size: Vec2, agents: Agents) -> (Harness<'static, Stat
         .build_ui_state(
             |ui, s: &mut State| {
                 let requests = Requests::default();
+                if !lucid_ui_kit::look::enabled(ui.ctx()) {
+                    lucid_ui_kit::look::enable(ui.ctx());
+                    ui.ctx().request_repaint();
+                    return;
+                }
                 if !s.applied {
                     theme::apply(ui.ctx(), s.palette);
                     s.applied = true;
@@ -160,6 +165,8 @@ fn harness(theme_id: &str, size: Vec2, agents: Agents) -> (Harness<'static, Stat
             },
             state,
         );
+    h.run();
+    h.get_by_label("More").click();
     h.run();
     h.get_by_label("Agent Builder").click();
     h.run();
@@ -397,7 +404,7 @@ fn escape_in_a_dropdown_or_text_field_closes_only_that() {
     h.key_press(egui::Key::Escape);
     h.run();
     assert!(
-        h.get_by_label("Agent Builder").is_focused(),
+        h.get_by_label("More").is_focused(),
         "focus returns to the opener"
     );
 }

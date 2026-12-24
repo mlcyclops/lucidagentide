@@ -42,8 +42,8 @@ jobs:
     name: Core smoke (Linux, report only)
     if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, Linux, X64]
-    # A cold build takes 12 minutes, a run with every step failing 15.
-    timeout-minutes: 45
+    # A cold build takes 12 minutes; a run in which every step waits out its limit, 45.
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -78,6 +78,8 @@ jobs:
         working-directory: native
         env:
           LUCID_SMOKE_OUT: ${{ runner.temp }}/core-smoke
+          # The runner draws in software beside other jobs: every wait gets three times as long.
+          LUCID_SMOKE_SLOW: "3"
         run: cargo test --release --locked -p lucid-app --test core_smoke -- run
       - name: summary
         if: always()

@@ -5,6 +5,8 @@
 //! `/api/secret/*` reply shapes of `desktop/secret_routes.ts`: pending list, submit, submit-file,
 //! cancel, the text-file fallback and the manager answer; snapshots and a box audit.
 
+mod lockdown_off;
+
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
@@ -112,6 +114,9 @@ impl FakeEngine {
 
 impl Engine for FakeEngine {
     fn call(&self, call: EngineCall, reply: EngineReply) {
+        if let Some(body) = lockdown_off::answer(&call.path) {
+            return reply(Ok(body.to_owned()));
+        }
         let queued = self
             .replies
             .lock()

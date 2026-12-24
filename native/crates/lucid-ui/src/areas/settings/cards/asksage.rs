@@ -24,6 +24,8 @@ use super::super::form::{
     trail_width, voice_row,
 };
 use super::{Card, CardReq};
+use crate::areas::ShellEvent;
+use crate::areas::providers::ProvidersChanged;
 use crate::areas::providers::hub_ui::KEY_NOT_CLEARED;
 use crate::areas::settings::fetch::{Call, Fetch, Load, arr, b, not_done, ready, refusal, s};
 use crate::areas::{AreaCtx, EngineCall};
@@ -242,11 +244,13 @@ impl KeyRow {
                 );
             } else {
                 self.text.clear();
+                ctx.raise(ShellEvent::of(ProvidersChanged::Known));
             }
             return true;
         }
         if r.as_ref().ok().and_then(data).is_some() {
             self.text.clear();
+            ctx.raise(ShellEvent::of(ProvidersChanged::Known));
             ctx.toast(
                 ToastOpts::new(
                     format!("{env} saved"),
@@ -365,7 +369,7 @@ impl AskSage {
             self.account_changed = true;
         }
         // `app.ts:20651`: the provider list is re-read so an enclave box ticked a moment ago counts.
-        // A failed read counts as no providers: stricter than the original.
+        // A failed read counts as no providers.
         if let Some(r) = self.lp_call.poll() {
             let providers = r
                 .ok()

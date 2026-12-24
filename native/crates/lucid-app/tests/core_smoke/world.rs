@@ -19,6 +19,18 @@ use crate::procs;
 /// How often the screen is read while waiting for something.
 const LOOK_EVERY: Duration = Duration::from_millis(30);
 
+/// `secs` on this computer: `LUCID_SMOKE_SLOW=3` gives every wait three times as long, for a slow one.
+/// A wait ends as soon as what it waits for is there, so a fast computer loses nothing.
+pub(crate) fn patient(secs: u64) -> Duration {
+    static SLOW: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    let slow = SLOW.get_or_init(|| {
+        let set = std::env::var("LUCID_SMOKE_SLOW").ok();
+        set.and_then(|s| s.parse().ok())
+            .map_or(1, |n: u64| n.clamp(1, 10))
+    });
+    Duration::from_secs(secs * slow)
+}
+
 /// One start of the app, as measured.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Start {
@@ -262,8 +274,8 @@ impl World {
             if let Some(end) = self.ended()? {
                 return Err(format!("the app ended before it showed a window ({end})"));
             }
-            if began.elapsed() > Duration::from_secs(30) {
-                return Err("no window after 30 s".to_owned());
+            if began.elapsed() > patient(30) {
+                return Err("no window in time".to_owned());
             }
             sleep(Duration::from_millis(5));
         }
@@ -334,7 +346,7 @@ impl World {
     pub(crate) fn close(&mut self) -> Res<Duration> {
         self.press("Close window")?;
         let at = Instant::now();
-        while at.elapsed() < Duration::from_secs(45) {
+        while at.elapsed() < patient(45) {
             if self.ended()?.is_some() {
                 self.app = None;
                 return Ok(at.elapsed());
@@ -355,7 +367,8 @@ impl World {
         secs: u64,
         f: impl Fn(&Self, &[Node]) -> Option<T>,
     ) -> Res<T> {
-        let until = Instant::now() + Duration::from_secs(secs);
+        let limit = patient(secs);
+        let until = Instant::now() + limit;
         let mut last = String::new();
         loop {
             match self.nodes() {
@@ -368,6 +381,7 @@ impl World {
                 Err(e) => last = format!(" ({e})"),
             }
             if Instant::now() > until {
+                let secs = limit.as_secs();
                 return Err(format!("not on the screen after {secs} s: {what}{last}"));
             }
             sleep(LOOK_EVERY);
@@ -504,7 +518,7 @@ impl World {
         let mut sent = self.type_and_enter(s)?;
         // Text that vanished, as it can right after a start, is typed once more, as a user does. It
         // is neither at the engine nor on the screen then.
-        let until = sent + Duration::from_secs(3);
+        let until = sent + patient(3);
         while asked() == before
             && !self.nodes()?.iter().any(|n| n.name.contains(s))
             && !self.box_has(s)?

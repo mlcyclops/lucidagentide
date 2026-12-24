@@ -13,7 +13,7 @@
 //! later and owns nothing. No clock is compared for that. Where the mark of the live process cannot be read,
 //! the live pid owns the lock. A lock without a `start` is its live pid's until it is three times as old as
 //! [`LockOptions::stale`]: long enough for the slowest write, and a pid used again does not hold it for
-//! ever. A process that ended and that its parent has not waited for is gone (read on Linux).
+//! ever. A process that ended and that its parent has not waited for is gone.
 //!
 //! One process at a time judges and removes a dead owner's lock: it holds an operating system lock on
 //! `<lock>.takeover`, a file that is never deleted.
@@ -32,10 +32,10 @@ use lucid_base::atomic_file::{RETRYABLE, err_code, with_retry};
 use serde_json::{Value, json};
 
 use super::VaultError;
-use super::start_mark::{has_ended, own_start_mark, start_mark};
+use super::start_mark::{own_start_mark, start_mark};
 use crate::files::{open_no_follow, read_open};
 use crate::js;
-use crate::secret_fallback::{create_new_private, pid_alive};
+use crate::secret_fallback::create_new_private;
 
 /// A lock body is under 100 bytes.
 const MAX_LOCK_BYTES: u64 = 4096;
@@ -193,8 +193,7 @@ impl Owner {
     /// units of the stale time.
     fn is_alive(&self, age: f64) -> bool {
         self.pid.is_some_and(|pid| {
-            pid_alive(pid)
-                && !has_ended(pid)
+            !lucid_base::processes::has_ended(pid)
                 && self.start.as_ref().map_or(age <= 3.0, |then| {
                     start_mark(pid).is_none_or(|now| *then == now)
                 })
