@@ -10,6 +10,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { parseArgs } from "node:util";
+import { gitExe } from "../harness/runs/sandbox_exec.ts";
 
 const NAMED = /(?<![\w/.-])[\w./-]+?\.(?:tsx|ts|mjs|js|css)\b/g;
 const SOURCE = /(?<![\w/.-])(?:desktop|harness)\/[\w./-]+?\.(?:tsx|ts|mjs|js|css)\b/g;
@@ -33,7 +34,7 @@ const ref = positionals[0] ?? "origin/master";
 let root = process.cwd();
 function git(...args: string[]): string {
   // A fixed length: git picks one by the number of objects it holds, which a clone without blobs has fewer of.
-  return execFileSync("git", ["-C", root, "-c", "core.abbrev=9", ...args], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).trim();
+  return execFileSync(gitExe(), ["-C", root, "-c", "core.abbrev=9", ...args], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).trim();
 }
 root = git("rev-parse", "--show-toplevel");
 const at = git("rev-parse", "--verify", "--short", `${ref}^{commit}`);

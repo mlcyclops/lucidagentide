@@ -6,25 +6,38 @@
 //! [`Act`]s and applied after the frame's drawing.
 
 use egui::{
-    Align, Button, Color32, FontId, Frame, Id, Key, KeyboardShortcut, Label, Layout, Margin, Modal,
-    Modifiers, Rect, RichText, Role, ScrollArea, Sense, Stroke, TextEdit, Ui, WidgetInfo, vec2,
+    Align, Color32, Frame, Id, Key, KeyboardShortcut, Label, Margin, Modal, Modifiers, Rect, Role,
+    ScrollArea, Sense, Shape, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, Vec2, WidgetInfo, pos2,
+    vec2,
 };
-use lucid_ui_kit::theme::Palette;
-use lucid_ui_kit::widgets::{icon_button, one_line_label, tooltip};
+use lucid_ui_kit::look::look;
+use lucid_ui_kit::paint::{alpha, hairline};
+use lucid_ui_kit::parts::form::Chip;
+use lucid_ui_kit::parts::{Button, ButtonKind, set_face, surface};
+use lucid_ui_kit::type_scale::{CAPTION, NOTE, SMALL, TypeStyle};
+use lucid_ui_kit::widgets::tooltip;
 
+use super::super::skin::{IconBtn, at, line, line_in, text_width};
 use super::model::{File, NOTE_MAX_ROWS, Row, RowKind, note_location, range_label, select_in_hunk};
 use super::store::Note;
 use super::{NoteBox, Open, Review, Sel, commit, plural};
 use crate::areas::AreaCtx;
 
-/// `.dnr-side` width.
-const SIDE_W: f32 = 290.0;
-/// One diff row.
-const ROW_H: f32 = 18.0;
-/// The gutter "+".
-const PLUS_W: f32 = 18.0;
-/// Each line-number column.
-const NO_W: f32 = 38.0;
+/// `.dnr-body`: the notes beside the diff; in a window up to [`STACKED`] wide, under it.
+const SIDE_W: f32 = 300.0;
+const STACKED: f32 = 980.0;
+/// `.dnr-row`: a line of code, its gutter and its two number columns.
+const CODE: TypeStyle = TypeStyle::new(12.0).line(20.0 / 12.0).mono();
+const PLUS_W: f32 = 24.0;
+const NO_W: f32 = 42.0;
+/// `.dnr-head` and the rule under `.dnr-base`, `.dnr-foot`.
+const HEAD_H: f32 = 42.0;
+const BASE_H: f32 = 30.0;
+/// `.dnr-hint`, `.dnr-note-text`, `.dnr-note-loc`, `.dnr-box-h`.
+const HINT_TEXT: TypeStyle = TypeStyle::new(11.5).line(1.5);
+const NOTE_TEXT: TypeStyle = NOTE.line(1.45);
+const PLACE: TypeStyle = TypeStyle::new(11.5).line(1.5).mono();
+const NOTE_LINES: usize = 5;
 const HINT: &str = "Hover a line and press + for a note, or drag from + over more lines. Shift-drag selects lines; press C to write a note on them.";
 
 /// What the user did this frame.
@@ -58,51 +71,61 @@ struct Press {
     drag: bool,
 }
 
-fn c(p: &Palette, token: &str) -> Color32 {
-    p.color(token).unwrap_or(Color32::GRAY)
-}
-
-fn mono(text: &str, size: f32, color: Color32) -> RichText {
-    RichText::new(text)
-        .font(FontId::monospace(size))
-        .color(color)
-}
-
 /// Draws the dialog and applies what the user did.
 pub(super) fn dialog(ui: &mut Ui, ctx: &AreaCtx<'_>, rv: &mut Review) {
-    let p = ctx.palette();
     let screen = ui.ctx().content_rect();
-    let w = (screen.width() - 48.0).min(1180.0);
-    let h = (screen.height() * 0.88).min(820.0);
+    let wide = (screen.width() * 0.96).min(1180.0);
+    let tall = (screen.height() * 0.92).min(860.0);
     let mut acts = Vec::new();
     keys(ui, rv, &mut acts);
     let Some(o) = rv.open.as_ref() else { return };
     let notes = rv.notes_of(&o.lane).to_vec();
     let mut opener = None;
-    let modal = Modal::new(Id::unique("fleet-review")).show(ui.ctx(), |ui| {
-        ui.set_width(w);
-        ui.set_height(h);
-        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-        let Some(o) = rv.open.as_mut() else { return };
-        head(ui, o, &mut acts);
-        let base = Label::new(RichText::new(&o.base).size(12.0).color(c(p, "txt-3"))).truncate();
-        ui.add(base);
-        let body_h = (ui.available_height() - 40.0).max(120.0);
-        ui.horizontal_top(|ui| {
-            let diff_w = (ui.available_width() - SIDE_W - 12.0).max(200.0);
-            ui.allocate_ui_with_layout(vec2(diff_w, body_h), Layout::top_down(Align::Min), |ui| {
-                ui.set_width(diff_w);
-                ui.set_height(body_h);
-                diff(ui, p, o, &notes, &mut acts);
-            });
-            ui.allocate_ui_with_layout(vec2(SIDE_W, body_h), Layout::top_down(Align::Min), |ui| {
-                ui.set_width(SIDE_W);
-                ui.set_height(body_h);
-                side(ui, p, o, &notes, &mut acts);
-            });
+    let area = Modal::default_area(Id::unique("fleet-review"))
+        .role(egui::accesskit::Role::Dialog)
+        .accessible_name("Review changes");
+    let l = look(ui.ctx());
+    let modal = Modal::new(Id::unique("fleet-review"))
+        .area(area)
+        .frame(Frame::NONE)
+        .backdrop_color(lucid_ui_kit::parts::Scrim::Dialog.color(l))
+        .show(ui.ctx(), |ui| {
+            let (rect, _) = ui.allocate_exact_size(vec2(wide, tall), Sense::hover());
+            l.review_panel.rest.paint(ui.painter(), rect);
+            let Some(o) = rv.open.as_mut() else { return };
+            let room = rect.shrink(1.0);
+            let band = |top: f32, h: f32| {
+                Rect::from_min_size(pos2(room.left(), top), vec2(room.width(), h))
+            };
+            head(ui, band(room.top(), HEAD_H), o, &mut acts);
+            let base = band(room.top() + HEAD_H, BASE_H);
+            let words = base
+                .shrink2(vec2(14.0, 0.0))
+                .with_max_y(base.bottom() - 11.0);
+            line_in(ui, words, SMALL, &o.base, l.txt_3).on_hover_text(&o.base);
+            rule(ui, base.with_min_y(base.bottom() - 1.0));
+            let foot_h = l.review_send.height() + 21.0;
+            let last = band(room.bottom() - foot_h, foot_h);
+            let body = Rect::from_min_max(base.left_bottom(), last.right_top());
+            let (left, right) = if screen.width() > STACKED {
+                let x = body.right() - SIDE_W;
+                rule(
+                    ui,
+                    Rect::from_min_max(pos2(x, body.top()), pos2(x + 1.0, body.bottom())),
+                );
+                (body.with_max_x(x), body.with_min_x(x + 1.0))
+            } else {
+                let y = body.bottom() - (body.height() * 0.36).max(150.0);
+                rule(
+                    ui,
+                    Rect::from_min_max(pos2(body.left(), y), pos2(body.right(), y + 1.0)),
+                );
+                (body.with_max_y(y), body.with_min_y(y + 1.0))
+            };
+            region(ui, left, "diff", |ui| diff(ui, o, &notes, &mut acts));
+            region(ui, right, "side", |ui| side(ui, o, &notes, &mut acts));
+            opener = Some(foot(ui, last, o, &notes, &mut acts));
         });
-        opener = Some(foot(ui, p, o, &notes, &mut acts));
-    });
     if modal.backdrop_response.clicked() {
         acts.push(Act::Close);
     }
@@ -117,6 +140,29 @@ pub(super) fn dialog(ui: &mut Ui, ctx: &AreaCtx<'_>, rv: &mut Review) {
     for a in acts {
         apply(ui, ctx, rv, a);
     }
+}
+
+/// A line between two regions of the dialog.
+fn rule(ui: &Ui, rect: Rect) {
+    hairline(ui.painter(), rect, look(ui.ctx()).line);
+}
+
+/// A region of the dialog that scrolls: 12 px around what it holds.
+fn region(ui: &mut Ui, rect: Rect, salt: &str, add: impl FnOnce(&mut Ui)) {
+    let b = UiBuilder::new().id_salt(salt).max_rect(rect);
+    let mut child = ui.new_child(b.layout(egui::Layout::top_down(Align::Min)));
+    child.set_clip_rect(rect.intersect(ui.clip_rect()));
+    ScrollArea::vertical()
+        .id_salt(salt)
+        .auto_shrink(false)
+        .show(&mut child, |ui| {
+            lucid_ui_kit::clip::report_clip(ui);
+            Frame::new().inner_margin(12).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.spacing_mut().item_spacing = Vec2::ZERO;
+                add(ui);
+            });
+        });
 }
 
 /// Esc, C and the gutter's Up and Down (`onKey`).
@@ -145,31 +191,50 @@ fn keys(ui: &Ui, rv: &mut Review, acts: &mut Vec<Act>) {
     }
 }
 
-fn head(ui: &mut Ui, o: &Open, acts: &mut Vec<Act>) {
-    ui.horizontal(|ui| {
-        ui.add(Label::new(RichText::new("Review changes").strong().size(14.0)).selectable(false));
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if icon_button(
-                ui,
-                "\u{d7}",
-                "Close the review|Your notes stay until you send them.",
-            )
-            .clicked()
-            {
-                acts.push(Act::Close);
-            }
-            let reload = ui.add(Button::new("Reload").min_size(vec2(0.0, 24.0)));
-            if tooltip(
-                reload,
-                "Reload|Read the agent's changes again. Your notes stay.",
-            )
-            .clicked()
-            {
-                acts.push(Act::Reload);
-            }
-            ui.add(Label::new(RichText::new(&o.name).size(12.5)).truncate());
-        });
-    });
+/// `.dnr-head`: the title, the lane, Reload and Close.
+fn head(ui: &mut Ui, rect: Rect, o: &Open, acts: &mut Vec<Act>) {
+    const TITLE: TypeStyle = TypeStyle::new(15.0).weight(650.0);
+    let l = look(ui.ctx());
+    let row = Rect::from_min_max(rect.min + vec2(14.0, 12.0), rect.max - vec2(14.0, 4.0));
+    // The dialog is named by it already.
+    let title_g = TITLE.one_line(ui.ctx(), "Review changes", l.txt, row.width());
+    let w = title_g.size().x;
+    let from = pos2(row.left(), row.center().y - title_g.size().y / 2.0);
+    ui.painter().galley(from, title_g, l.txt);
+    let mut x = row.right();
+    for (icon, name, tip, act) in [
+        (
+            "close",
+            "Close the review",
+            "Close|Your notes stay until you send them.",
+            Act::Close,
+        ),
+        (
+            "refresh",
+            "Reload",
+            "Reload|Read the agent's changes again. Your notes stay.",
+            Act::Reload,
+        ),
+    ] {
+        x -= 26.0;
+        let btn = IconBtn {
+            part: &l.review_icon,
+            icon: (icon, 13.0),
+            name,
+            tip,
+            ink: None,
+        };
+        let spot = Rect::from_min_size(pos2(x, row.top()), Vec2::splat(26.0));
+        if at(ui, spot, icon, |ui| btn.show(ui)).clicked() {
+            acts.push(act);
+        }
+        x -= 10.0;
+    }
+    let lane = Rect::from_min_max(
+        pos2(row.left() + w + 10.0, row.top()),
+        pos2(x, row.bottom()),
+    );
+    line_in(ui, lane, NOTE, &o.name, l.txt_3).on_hover_text(&o.name);
 }
 
 fn counts(f: &File) -> String {
@@ -179,74 +244,112 @@ fn counts(f: &File) -> String {
     format!("+{add} -{del}")
 }
 
-fn diff(ui: &mut Ui, p: &Palette, o: &mut Open, notes: &[Note], acts: &mut Vec<Act>) {
+fn diff(ui: &mut Ui, o: &mut Open, notes: &[Note], acts: &mut Vec<Act>) {
     // Taken out for the frame, so rows can update the selection while the files are read.
     let Some(review) = o.review.take() else {
         return;
     };
+    let l = look(ui.ctx());
     if review.files.is_empty() {
-        o.review = Some(review);
-        ui.label(RichText::new("This agent has not changed anything yet.").color(c(p, "txt-3")));
-        return;
+        ui.add_space(12.0);
+        let text = "This agent has not changed anything yet.";
+        TypeStyle::new(13.0).label(ui, text, l.txt_3);
     }
     // Row rects of the selection's hunk, for a drag that runs over them.
     let mut sel_rows: Vec<Rect> = Vec::new();
-    ScrollArea::both()
-        .id_salt("dnr-diff")
-        .auto_shrink(false)
-        .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            for (fi, f) in review.files.iter().enumerate() {
-                ui.push_id(("dnr-file", fi), |ui| {
-                    file_head(ui, p, f);
-                    for (hi, hunk) in f.hunks.iter().enumerate() {
-                        ui.add_space(4.0);
-                        ui.add(Label::new(mono(&hunk.header, 11.0, c(p, "txt-4"))).truncate());
-                        for (ri, row) in hunk.rows.iter().enumerate() {
-                            let rect = diff_row(ui, p, o, notes, (fi, hi, ri), row, acts);
-                            if o.sel.is_some_and(|s| s.at.file == fi && s.at.hunk == hi) {
-                                sel_rows.push(rect);
+    for (fi, f) in review.files.iter().enumerate() {
+        ui.push_id(("dnr-file", fi), |ui| {
+            surface(ui, &l.review_file, &l.review_file.rest, |ui| {
+                ui.set_width(ui.available_width());
+                ui.spacing_mut().item_spacing = Vec2::ZERO;
+                file_head(ui, f);
+                for (hi, hunk) in f.hunks.iter().enumerate() {
+                    ui.add_space(8.0);
+                    let slot = ui.painter().add(Shape::Noop);
+                    let out = Frame::new()
+                        .outer_margin(Margin::symmetric(8, 0))
+                        .inner_margin(1)
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            hunk_head(ui, &hunk.header);
+                            for (ri, row) in hunk.rows.iter().enumerate() {
+                                let rect = diff_row(ui, o, notes, (fi, hi, ri), row, acts);
+                                if o.sel.is_some_and(|s| s.at.file == fi && s.at.hunk == hi) {
+                                    sel_rows.push(rect);
+                                }
+                                if let Some(NoteBox::New(at)) = o.note_box
+                                    && (at.file, at.hunk, at.to) == (fi, hi, ri)
+                                {
+                                    let loc = note_location(&f.path, &hunk.rows[at.from..=at.to]);
+                                    note_box(ui, o, &loc, acts);
+                                }
                             }
-                            if let Some(NoteBox::New(at)) = o.note_box
-                                && (at.file, at.hunk, at.to) == (fi, hi, ri)
-                            {
-                                let loc = note_location(&f.path, &hunk.rows[at.from..=at.to]);
-                                note_box(ui, p, o, &loc, acts);
-                            }
-                        }
-                    }
-                    ui.add_space(10.0);
-                });
-            }
+                        });
+                    let rect = out.response.rect.shrink2(vec2(8.0, 0.0));
+                    set_face(ui, slot, rect, &l.review_hunk.rest);
+                }
+                ui.add_space(8.0);
+            });
         });
+        ui.add_space(12.0);
+    }
     o.review = Some(review);
     drag(ui, o, &sel_rows);
 }
 
-fn file_head(ui: &mut Ui, p: &Palette, f: &File) {
-    ui.add_space(4.0);
-    Frame::new()
-        .fill(c(p, "bg-2"))
-        .inner_margin(Margin::symmetric(8, 4))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                let right = 150.0;
-                let path_w = (ui.available_width() - right).max(60.0);
-                ui.allocate_ui_with_layout(
-                    vec2(path_w, 16.0),
-                    Layout::left_to_right(Align::Center),
-                    |ui| {
-                        ui.set_width(path_w);
-                        ui.add(Label::new(mono(&f.path, 11.5, c(p, "txt"))).truncate());
-                    },
-                );
-                ui.label(RichText::new(&f.status).size(11.0).color(c(p, "txt-3")));
-                ui.label(mono(&counts(f), 11.0, c(p, "txt-2")));
-            });
-        });
+/// `.dnr-file-h` and the engine's remark on the file.
+fn file_head(ui: &mut Ui, f: &File) {
+    const PATH: TypeStyle = SMALL.line(1.4).mono();
+    const COUNT: TypeStyle = CAPTION.line(1.4).mono();
+    let l = look(ui.ctx());
+    let state = &l.review_state;
+    let size = vec2(ui.available_width(), state.height() + 13.0);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    rule(ui, rect.with_min_y(rect.bottom() - 1.0));
+    let row = Rect::from_min_max(rect.min + vec2(10.0, 6.0), rect.max - vec2(10.0, 7.0));
+    let count = counts(f);
+    let mut x = row.right() - text_width(ui, COUNT, &count);
+    line_in(ui, row.with_min_x(x), COUNT, &count, l.txt_3);
+    let w = text_width(ui, state.text, &f.status) + state.margin().sum().x;
+    x -= 8.0 + w;
+    let pill = Rect::from_min_size(pos2(x, row.top()), vec2(w, row.height()));
+    state.rest.paint(ui.painter(), pill);
+    let ink = match f.status.as_str() {
+        "added" | "untracked" => l.green_txt,
+        "deleted" => l.red_txt,
+        _ => state.rest.text,
+    };
+    let words = pill.with_min_x(pill.left() + state.margin().leftf());
+    line_in(ui, words, state.text, &f.status, ink);
+    line_in(ui, row.with_max_x(x - 8.0), PATH, &f.path, l.txt).on_hover_text(&f.path);
     if let Some(note) = &f.note {
-        ui.add(Label::new(RichText::new(note).size(11.5).color(c(p, "amber"))).truncate());
+        Frame::new()
+            .inner_margin(Margin {
+                left: 10,
+                right: 10,
+                top: 8,
+                bottom: 0,
+            })
+            .show(ui, |ui| SMALL.label(ui, note, l.txt_3));
+    }
+}
+
+/// `.dnr-hh`.
+fn hunk_head(ui: &mut Ui, text: &str) {
+    const HEAD: TypeStyle = CAPTION.line(1.5).mono();
+    let l = look(ui.ctx());
+    let size = vec2(ui.available_width(), HEAD.line_px() + 6.0);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    ui.painter().rect_filled(rect, 0.0, alpha(tint(l), 0.04));
+    line_in(ui, rect.shrink2(vec2(10.0, 3.0)), HEAD, text, l.txt_3);
+}
+
+/// `--tint-rgb`: white over a dark theme, black over a light one.
+fn tint(l: &lucid_ui_kit::look::Look) -> Color32 {
+    if l.dark {
+        Color32::WHITE
+    } else {
+        Color32::BLACK
     }
 }
 
@@ -258,69 +361,50 @@ fn mark_of(kind: RowKind) -> &'static str {
     }
 }
 
-/// One row: the gutter "+", both line numbers and the code, painted one line.
+/// One row: the gutter "+", both line numbers and the code, wrapped inside its column.
 fn diff_row(
     ui: &mut Ui,
-    p: &Palette,
     op: &mut Open,
     notes: &[Note],
     at: (usize, usize, usize),
     row: &Row,
     acts: &mut Vec<Act>,
 ) -> Rect {
+    let l = look(ui.ctx());
     let (fi, hi, ri) = at;
-    // The row is as wide as its code, so a long line scrolls sideways instead of being cut.
-    let code = ui.painter().layout_no_wrap(
-        format!("{}{}", mark_of(row.kind), row.text),
-        FontId::monospace(11.5),
-        c(p, "txt"),
-    );
-    let need = PLUS_W + 4.0 + NO_W * 2.0 + 4.0 + code.size().x + 8.0;
-    let (rect, _) =
-        ui.allocate_exact_size(vec2(ui.available_width().max(need), ROW_H), Sense::hover());
+    let width = ui.available_width();
+    let left = PLUS_W + NO_W * 2.0;
+    let text = format!("{}{}", mark_of(row.kind), row.text);
+    let code = CODE.wrapped(ui.ctx(), &text, l.txt_2, (width - left - 10.0).max(40.0));
+    let size = vec2(width, code.size().y.max(CODE.line_px()));
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let in_range =
         |a: &super::Anchor| a.file == fi && a.hunk == hi && (a.from..=a.to).contains(&ri);
     let sel = op.sel.is_some_and(|s| in_range(&s.at));
     let marked = notes.iter().any(|n| n.at.as_ref().is_some_and(in_range));
-    let tint = match row.kind {
-        RowKind::Add => c(p, "green").gamma_multiply(0.12),
-        RowKind::Del => c(p, "red").gamma_multiply(0.12),
+    let ground = match row.kind {
+        _ if sel => alpha(l.accent, 0.24),
+        RowKind::Add => alpha(l.green, 0.10),
+        RowKind::Del => alpha(l.red, 0.10),
         RowKind::Ctx => Color32::TRANSPARENT,
     };
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 0, tint);
+    painter.rect_filled(rect, 0, ground);
     if marked {
-        painter.rect_filled(
-            Rect::from_min_size(rect.min, vec2(3.0, ROW_H)),
-            0,
-            c(p, "amber"),
-        );
+        painter.rect_filled(rect.with_max_x(rect.left() + 3.0), 0, l.amber);
     }
-    if sel {
-        painter.rect_filled(rect, 0, c(p, "accent").gamma_multiply(0.22));
-    }
-    let body = Rect::from_min_max(rect.min + vec2(PLUS_W + 4.0, 0.0), rect.max);
+    let body = rect.with_min_x(rect.left() + PLUS_W);
     let row_id = ui.scope_id().with(("dnr-row", op.shown, hi, ri));
     let resp = ui.interact(body, row_id, Sense::CLICK | Sense::DRAG);
-    let font = FontId::monospace(11.5);
-    let y = rect.center().y;
     let mut x = body.left();
     for n in [row.old, row.new] {
-        let t = n.map_or_else(String::new, |n| n.to_string());
-        painter.text(
-            egui::pos2(x + NO_W - 6.0, y),
-            egui::Align2::RIGHT_CENTER,
-            t,
-            font.clone(),
-            c(p, "txt-4"),
-        );
         x += NO_W;
+        if let Some(n) = n {
+            let g = CODE.one_line(ui.ctx(), &n.to_string(), l.txt_4, NO_W);
+            painter.galley(pos2(x - 8.0 - g.size().x, rect.top()), g, l.txt_4);
+        }
     }
-    painter.galley(
-        egui::pos2(x + 4.0, y - code.size().y / 2.0),
-        code,
-        c(p, "txt"),
-    );
+    painter.galley(pos2(x, rect.top()), code, l.txt_2);
     let shift = ui.input(|i| i.modifiers.shift);
     if resp.drag_started() && shift {
         acts.push(Act::Press(Press {
@@ -339,7 +423,7 @@ fn diff_row(
             drag: false,
         }));
     }
-    gutter(ui, p, op, at, rect, shift, acts);
+    gutter(ui, op, at, rect, shift, acts);
     if op
         .scroll_to
         .is_some_and(|a| a.file == fi && a.hunk == hi && a.from == ri)
@@ -358,7 +442,6 @@ fn diff_row(
 )]
 fn gutter(
     ui: &mut Ui,
-    p: &Palette,
     op: &mut Open,
     at: (usize, usize, usize),
     rect: Rect,
@@ -370,23 +453,21 @@ fn gutter(
     let hovered = ui.rect_contains_pointer(rect);
     let key_here = op.key_row == Some((fi, hi, ri));
     if hovered || key_here || ri == 0 {
-        let plus_rect = Rect::from_min_size(rect.min, vec2(PLUS_W, ROW_H));
+        let l = look(ui.ctx());
+        let mark = Rect::from_min_size(rect.min + vec2(4.0, 2.0), Vec2::splat(16.0));
         let id = plus_id(op.shown, at);
-        let plus = ui.interact(plus_rect, id, Sense::click_and_drag());
+        let plus = ui.interact(mark, id, Sense::click_and_drag());
         plus.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Add a note on this line"));
-        let on = plus.hovered() || plus.has_focus();
-        painter.rect_filled(
-            plus_rect.shrink(1.0),
-            3,
-            if on { c(p, "accent") } else { c(p, "bg-2") },
-        );
-        painter.text(
-            plus_rect.center(),
-            egui::Align2::CENTER_CENTER,
-            "+",
-            FontId::monospace(12.0),
-            if on { c(p, "bg-0") } else { c(p, "txt-3") },
-        );
+        // `.dnr-plus`: seen on the row under the pointer, and where the keyboard is.
+        if hovered || plus.has_focus() {
+            painter.rect_filled(mark, 5.0, l.accent);
+            let g = CODE.weight(700.0).one_line(ui.ctx(), "+", l.on_fill, 16.0);
+            painter.galley(mark.center() - g.size() / 2.0, g, l.on_fill);
+        }
+        if plus.has_focus() {
+            let ring = Stroke::new(2.0, l.accent_2);
+            painter.rect_stroke(mark.expand(1.0), 6.0, ring, StrokeKind::Outside);
+        }
         if plus.has_focus() {
             let dir = ui.input_mut(|i| {
                 if i.consume_key(Modifiers::NONE, Key::ArrowDown) {
@@ -486,16 +567,20 @@ fn drag(ui: &Ui, o: &mut Open, rows: &[Rect]) {
     }
 }
 
-fn note_box(ui: &mut Ui, p: &Palette, o: &mut Open, loc: &str, acts: &mut Vec<Act>) {
-    Frame::new()
-        .fill(c(p, "bg-2"))
-        .stroke(Stroke::new(1.0, c(p, "line")))
-        .corner_radius(6)
-        .inner_margin(Margin::same(8))
-        .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 8.0;
-            ui.set_width(ui.available_width().min(560.0));
-            ui.add(Label::new(mono(loc, 11.0, c(p, "txt-2"))).truncate());
+/// `.dnr-box`: a new note under its rows.
+fn note_box(ui: &mut Ui, o: &mut Open, loc: &str, acts: &mut Vec<Act>) {
+    let l = look(ui.ctx());
+    let outer = Margin {
+        left: 32,
+        right: 10,
+        top: 8,
+        bottom: 10,
+    };
+    Frame::new().inner_margin(outer).show(ui, |ui| {
+        surface(ui, &l.review_box, &l.review_box.rest, |ui| {
+            ui.set_width(ui.available_width());
+            line(ui, PLACE, loc, l.txt_2, loc);
+            ui.add_space(6.0);
             draft_field(
                 ui,
                 o,
@@ -503,25 +588,37 @@ fn note_box(ui: &mut Ui, p: &Palette, o: &mut Open, loc: &str, acts: &mut Vec<Ac
                 Some("Note for the agent. Enter saves, Shift+Enter adds a line, Esc cancels."),
                 acts,
             );
-            ui.horizontal(|ui| {
-                if ui
-                    .add(Button::new("Cancel").min_size(vec2(0.0, 24.0)))
-                    .clicked()
-                {
-                    acts.push(Act::CancelBox);
-                }
-                if ui
-                    .add(Button::new("Save note").min_size(vec2(0.0, 24.0)))
-                    .clicked()
-                {
-                    acts.push(Act::SaveBox);
-                }
-            });
+            ui.add_space(8.0);
+            let save = Button::new("Save note").kind(ButtonKind::Ok);
+            let cancel = Button::new("Cancel");
+            let (left, right) = pair(ui, cancel, save);
+            if left {
+                acts.push(Act::CancelBox);
+            }
+            if right {
+                acts.push(Act::SaveBox);
+            }
         });
+    });
+}
+
+/// Two buttons at the right end of their row; which of them was pressed.
+fn pair(ui: &mut Ui, left: Button<'_>, right: Button<'_>) -> (bool, bool) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        let used = left.measure(ui) + right.measure(ui) + 8.0;
+        ui.add_space((ui.available_width() - used).max(0.0));
+        let left = ui.add(left).clicked();
+        ui.add_space(8.0);
+        (left, ui.add(right).clicked())
+    })
+    .inner
 }
 
 /// The note field: Enter saves, Shift+Enter adds a line; it grows up to 220 px.
 fn draft_field(ui: &mut Ui, o: &mut Open, label: &str, hint: Option<&str>, acts: &mut Vec<Act>) {
+    let l = look(ui.ctx());
+    let part = &l.review_input;
     let id = ui.scope_id().with("dnr-input");
     if ui.memory(|m| m.has_focus(id))
         // `consume_key` with no modifiers also matches Shift held: Shift+Enter is a new line.
@@ -529,145 +626,164 @@ fn draft_field(ui: &mut Ui, o: &mut Open, label: &str, hint: Option<&str>, acts:
     {
         acts.push(Act::SaveBox);
     }
-    ScrollArea::vertical()
-        .id_salt("dnr-input-scroll")
-        .max_height(220.0)
-        .show(ui, |ui| {
-            let mut te = TextEdit::multiline(&mut o.draft)
-                .id(id)
-                .desired_rows(3)
-                .desired_width(f32::INFINITY)
-                .return_key(KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter));
-            if let Some(h) = hint {
-                te = te.hint_text(h);
-            }
-            let r = ui.add(te);
-            ui.ctx()
-                .accesskit_node_builder(r.id, |n| n.set_label(label));
-            if std::mem::take(&mut o.focus_box) {
-                r.request_focus();
-            }
-        });
+    let slot = ui.painter().add(Shape::Noop);
+    let out = Frame::new().inner_margin(part.margin()).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ScrollArea::vertical()
+            .id_salt("dnr-input-scroll")
+            .max_height(220.0)
+            .show(ui, |ui| {
+                let mut te = TextEdit::multiline(&mut o.draft)
+                    .id(id)
+                    .frame(Frame::NONE)
+                    .font(egui::FontId::proportional(part.text.size))
+                    .text_color(l.txt)
+                    .desired_rows(3)
+                    .desired_width(f32::INFINITY)
+                    .return_key(KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter));
+                if let Some(h) = hint {
+                    te = te.hint_text(h);
+                }
+                let r = ui.add(te);
+                ui.ctx()
+                    .accesskit_node_builder(r.id, |n| n.set_label(label));
+                if std::mem::take(&mut o.focus_box) {
+                    r.request_focus();
+                }
+                r.has_focus()
+            })
+            .inner
+    });
+    let face = if out.inner { &part.focus } else { &part.rest };
+    set_face(ui, slot, out.response.rect, face);
 }
 
-fn side(ui: &mut Ui, p: &Palette, o: &mut Open, notes: &[Note], acts: &mut Vec<Act>) {
-    ui.add(Label::new(RichText::new("Notes").strong()).selectable(false));
-    tooltip(one_line_label(ui, HINT), HINT);
-    ScrollArea::vertical()
-        .id_salt("dnr-notes")
-        .auto_shrink(false)
-        .show(ui, |ui| {
-            if notes.is_empty() {
-                ui.label(RichText::new("No notes yet.").color(c(p, "txt-3")));
-                return;
-            }
-            for n in notes {
-                ui.push_id(("dnr-note", n.id), |ui| note_item(ui, p, o, n, acts));
-            }
-        });
-}
-
-fn note_item(ui: &mut Ui, p: &Palette, o: &mut Open, n: &Note, acts: &mut Vec<Act>) {
-    Frame::new()
-        .stroke(Stroke::new(1.0, c(p, "line")))
-        .corner_radius(6)
-        .inner_margin(Margin::same(8))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            let loc = note_location(&n.path, &n.rows);
-            let tip = format!("{}, {}", n.path, range_label(&n.rows));
-            let goto = ui.add(
-                Button::new(mono(&loc, 11.0, c(p, "accent-2")))
-                    .frame(false)
-                    .truncate(),
-            );
-            if goto.on_hover_text(tip).clicked() {
-                acts.push(Act::Goto(n.id));
-            }
-            if n.at.is_none() && o.review.is_some() {
-                let stale = "These lines changed since. The note quotes them as you saw them.";
-                tooltip(
-                    ui.add(
-                        Label::new(RichText::new(stale).size(11.0).color(c(p, "amber"))).truncate(),
-                    ),
-                    stale,
-                );
-            }
-            let editing = o.note_box == Some(NoteBox::Edit(n.id));
-            if editing {
-                draft_field(ui, o, "Edit the note", None, acts);
-            } else {
-                let first = n.text.lines().next().unwrap_or_default();
-                let l = ui.add(
-                    Label::new(RichText::new(first).size(12.0))
-                        .truncate()
-                        .show_tooltip_when_elided(false),
-                );
-                l.on_hover_text(&n.text);
-            }
-            ui.horizontal(|ui| {
-                ui.add_enabled_ui(!o.sending, |ui| {
-                    if ui
-                        .add(
-                            Button::new(if editing { "Save" } else { "Edit" })
-                                .min_size(vec2(0.0, 22.0)),
-                        )
-                        .clicked()
-                    {
-                        acts.push(Act::Edit(n.id));
-                    }
-                    if ui
-                        .add(Button::new("Delete").min_size(vec2(0.0, 22.0)))
-                        .clicked()
-                    {
-                        acts.push(Act::Delete(n.id));
-                    }
-                });
+/// `.dnr-side`: how to write a note, then the notes.
+fn side(ui: &mut Ui, o: &mut Open, notes: &[Note], acts: &mut Vec<Act>) {
+    let l = look(ui.ctx());
+    line(ui, NOTE.weight(650.0), "Notes", l.txt, "");
+    ui.add_space(4.0);
+    HINT_TEXT.label(ui, HINT, l.txt_3);
+    ui.add_space(10.0);
+    if notes.is_empty() {
+        line(ui, SMALL, "No notes yet.", l.txt_4, "");
+        return;
+    }
+    for n in notes {
+        ui.push_id(("dnr-note", n.id), |ui| {
+            surface(ui, &l.review_note, &l.review_note.rest, |ui| {
+                ui.set_width(ui.available_width());
+                ui.spacing_mut().item_spacing = Vec2::ZERO;
+                note_item(ui, o, n, acts);
             });
         });
-    ui.add_space(2.0);
+        ui.add_space(10.0);
+    }
 }
 
-/// The footer. Returns where the Commit button is, the commit panel's anchor.
-fn foot(ui: &mut Ui, p: &Palette, o: &Open, notes: &[Note], acts: &mut Vec<Act>) -> (Rect, Id) {
-    let row = ui.horizontal(|ui| {
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let label = if o.sending {
-                "Sending...".to_owned()
-            } else {
-                format!("Send {} to agent", plural(notes.len(), "note"))
-            };
-            let can = !o.sending && !notes.is_empty() && o.note_box.is_none();
-            if ui
-                .add_enabled(can, Button::new(label).min_size(vec2(0.0, 26.0)))
-                .clicked()
-            {
-                acts.push(Act::Send);
-            }
-            let commit = ui.add(
-                Button::new("Commit")
-                    .selected(o.commit.is_some())
-                    .min_size(vec2(0.0, 26.0)),
-            );
-            let commit = tooltip(
-                commit,
-                "Commit|Opens the commit panel: commit this agent's staged files, or draft the message with AI",
-            );
-            if commit.clicked() {
-                acts.push(Act::Commit);
-            }
-            let opener = (commit.rect, commit.id);
-            let tone = if o.tone == super::Tone::Warn {
-                c(p, "amber")
-            } else {
-                c(p, "txt-3")
-            };
-            ui.add(Label::new(RichText::new(&o.msg).size(11.5).color(tone)).truncate());
-            opener
-        })
-        .inner
+fn note_item(ui: &mut Ui, o: &mut Open, n: &Note, acts: &mut Vec<Act>) {
+    let l = look(ui.ctx());
+    let loc = note_location(&n.path, &n.rows);
+    let size = vec2(ui.available_width(), PLACE.line_px());
+    let (rect, goto) = ui.allocate_exact_size(size, Sense::click());
+    goto.widget_info(|| WidgetInfo::labeled(Role::Link, true, &loc));
+    let place_g = PLACE.one_line(ui.ctx(), &loc, l.accent_2, rect.width());
+    if goto.hovered() || goto.has_focus() {
+        let under = Rect::from_min_size(
+            pos2(rect.left(), rect.center().y + 6.0),
+            vec2(place_g.size().x, 1.0),
+        );
+        hairline(ui.painter(), under, l.accent_2);
+    }
+    ui.painter().galley(rect.min, place_g, l.accent_2);
+    let tip = format!("{}, {}", n.path, range_label(&n.rows));
+    if goto
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(tip)
+        .clicked()
+    {
+        acts.push(Act::Goto(n.id));
+    }
+    if n.at.is_none() && o.review.is_some() {
+        ui.add_space(4.0);
+        let stale = "These lines changed since. The note quotes them as you saw them.";
+        CAPTION.label(ui, stale, l.amber);
+    }
+    let editing = o.note_box == Some(NoteBox::Edit(n.id));
+    if editing {
+        ui.add_space(6.0);
+        draft_field(ui, o, "Edit the note", None, acts);
+    } else {
+        ui.add_space(4.0);
+        let mut job = NOTE_TEXT.job(ui.ctx(), &n.text, l.txt_2, ui.available_width());
+        job.wrap.max_rows = NOTE_LINES;
+        let place_g = ui.painter().layout_job(job);
+        let cut = place_g.elided;
+        let r = ui.add(Label::new(place_g));
+        if cut {
+            r.on_hover_text(&n.text);
+        }
+    }
+    ui.add_space(8.0);
+    ui.add_enabled_ui(!o.sending, |ui| {
+        let edit = Button::new(if editing { "Save" } else { "Edit" });
+        let (edit, delete) = pair(ui, edit, Button::new("Delete"));
+        if edit {
+            acts.push(Act::Edit(n.id));
+        }
+        if delete {
+            acts.push(Act::Delete(n.id));
+        }
     });
-    row.inner
+}
+
+/// `.dnr-foot`: what happened, Commit and Send. Returns where the Commit button is, the commit
+/// panel's anchor.
+fn foot(ui: &mut Ui, rect: Rect, o: &Open, notes: &[Note], acts: &mut Vec<Act>) -> (Rect, Id) {
+    let l = look(ui.ctx());
+    rule(ui, rect.with_max_y(rect.top() + 1.0));
+    let row = Rect::from_min_max(rect.min + vec2(14.0, 11.0), rect.max - vec2(14.0, 10.0));
+    let label = if o.sending {
+        "Sending...".to_owned()
+    } else {
+        format!("Send {} to agent", plural(notes.len(), "note"))
+    };
+    let part = &l.review_send;
+    let pad = part.margin().sum().x;
+    let w = (text_width(ui, part.text, &label) + pad).ceil();
+    let spot = row.with_min_x(row.right() - w);
+    let can = !o.sending && !notes.is_empty() && o.note_box.is_none();
+    let send = at(ui, spot, "send", |ui| {
+        ui.add_enabled(can, Chip::new(part, &label))
+    });
+    if send.clicked() {
+        acts.push(Act::Send);
+    }
+    let w = (text_width(ui, part.text, "Commit") + pad + 17.0).ceil();
+    let right = spot.left() - 12.0;
+    let spot = Rect::from_min_max(pos2(right - w, row.top()), pos2(right, row.bottom()));
+    let commit = at(ui, spot, "commit", |ui| {
+        ui.add(
+            Chip::new(part, "Commit")
+                .icon("git", 11.0)
+                .selected(o.commit.is_some()),
+        )
+    });
+    let commit = tooltip(
+        commit,
+        "Commit|Opens the commit panel: commit this agent's staged files, or draft the message with AI",
+    );
+    if commit.clicked() {
+        acts.push(Act::Commit);
+    }
+    let ink = if o.tone == super::Tone::Warn {
+        l.amber
+    } else {
+        l.txt_3
+    };
+    let words = row.with_max_x(spot.left() - 12.0);
+    line_in(ui, words, SMALL, &o.msg, ink).on_hover_text(&o.msg);
+    (commit.rect, commit.id)
 }
 
 fn apply(ui: &Ui, ctx: &AreaCtx<'_>, rv: &mut Review, a: Act) {
