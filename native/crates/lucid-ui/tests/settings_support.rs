@@ -96,6 +96,11 @@ impl FakeEngine {
         self
     }
 
+    /// How many held calls wait for [`FakeEngine::release`].
+    pub(crate) fn waiting(&self) -> usize {
+        self.parked.borrow().0.len()
+    }
+
     /// Answers every held call, oldest first.
     pub(crate) fn release(&self) {
         let parked = std::mem::take(&mut self.parked.borrow_mut().0);

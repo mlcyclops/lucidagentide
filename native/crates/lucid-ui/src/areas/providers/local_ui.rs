@@ -149,6 +149,8 @@ pub struct LocalScreen {
     removing: bool,
     /// A row's key is on its way to the vault and its provider; the field is off until that ended.
     rekeying: bool,
+    /// The next load leaves the open key field and what is typed in it.
+    keep_key: bool,
     focus_url: bool,
     pending_preset: Option<String>,
     inbox: Inbox,
@@ -270,6 +272,7 @@ impl LocalScreen {
             adding: false,
             removing: false,
             rekeying: false,
+            keep_key: false,
             focus_url: false,
             pending_preset: None,
             inbox: Arc::default(),
@@ -315,8 +318,10 @@ impl LocalScreen {
             self.list = Load::Loading;
         }
         self.reset_add();
-        self.rekey = None;
-        self.rekey_text.0.clear();
+        if !std::mem::take(&mut self.keep_key) {
+            self.rekey = None;
+            self.rekey_text.0.clear();
+        }
         self.confirms.clear();
         let push = self.sink();
         ctx.engine().call(
@@ -434,8 +439,9 @@ impl LocalScreen {
                 self.adding = false;
             }
             if let Msg::KeyStored(KeyFor::Row(_, bind), r) = &m {
-                // A stored key leaves its field; a refused one stays for another try.
-                if r.is_ok() {
+                // A stored key leaves its field once its provider uses it; a refused one stays for
+                // another try.
+                if r.is_ok() && *bind == Bind::No {
                     self.rekey_text.0.clear();
                 }
                 self.rekeying = r.is_ok() && *bind == Bind::Yes;
@@ -731,7 +737,7 @@ impl LocalScreen {
 
     /// Saves the provider of a just stored key as it is now, with only the key's vault ref set: it may
     /// have been changed or removed while the vault was busy. True when the card should load again.
-    fn bind_key(&self, ctx: &AreaCtx<'_>, stored: LocalProviderDef, r: Reply) -> bool {
+    fn bind_key(&mut self, ctx: &AreaCtx<'_>, stored: LocalProviderDef, r: Reply) -> bool {
         let name = stored.name;
         let d = match r {
             Ok(d) => d,
@@ -751,6 +757,13 @@ impl LocalScreen {
             ctx.toast(warn("Key stored in the vault", why));
             return true;
         };
+        // The key was typed for the address the row showed: after a change it stays in its field.
+        if def.base_url != stored.base_url {
+            let why = "Its address was changed meanwhile: check it, then save the key again.";
+            ctx.toast(unbound(&name, why));
+            self.keep_key = true;
+            return true;
+        }
         def.vault_ref = stored.vault_ref;
         self.upsert(ctx, &def, move |r| Msg::Rebound(name, r));
         false

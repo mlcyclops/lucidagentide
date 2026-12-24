@@ -549,6 +549,8 @@ const HANDOFF_S: f64 = 10.0;
 struct Lists {
     drawn: HashMap<Site, Drawn>,
     handoff: Option<Handoff>,
+    /// When a key last pressed a [`clicked_once`] button.
+    key_press: Option<f64>,
 }
 
 /// Runs `f` on the lists of this window with the focused widget, the time and the pass. A handoff ends
@@ -570,8 +572,17 @@ fn lists<R>(ctx: &Context, f: impl FnOnce(&mut Lists, Option<Id>, f64, u64) -> R
     })
 }
 
-/// True when Enter or Space only repeats in this pass: the key is still down from an earlier press.
-fn key_held(ctx: &Context) -> bool {
+/// What Enter and Space did in this pass.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum KeyPress {
+    None,
+    /// A press of its own.
+    Fresh,
+    /// Only repeats: the key is still down from an earlier press.
+    Held,
+}
+
+fn key_press(ctx: &Context) -> KeyPress {
     ctx.input(|i| {
         let mut repeats = i.events.iter().filter_map(|e| match e {
             Event::Key {
@@ -582,13 +593,18 @@ fn key_held(ctx: &Context) -> bool {
             } => Some(*repeat),
             _ => None,
         });
-        repeats.next() == Some(true) && repeats.all(|r| r)
+        match repeats.next() {
+            None => KeyPress::None,
+            Some(first) if first && repeats.all(|r| r) => KeyPress::Held,
+            Some(_) => KeyPress::Fresh,
+        }
     })
 }
 
 /// The press on a button that takes its row out of a list. The list closes up, so nothing may press the
 /// button that moves into its place: the second and third click of a double click are not presses, nor
-/// are the repeats of a key that is held down. The keyboard stays on the list: once the row has left,
+/// are the repeats of a key that is held down, nor a second press of the key within the double-click
+/// time. A slower press is a press of its own. The keyboard stays on the list: once the row has left,
 /// the focus is on the next row's button, else on the one before, else on [`after_last_row`].
 #[track_caller]
 pub(crate) fn clicked_once(r: &Response) -> bool {
@@ -597,8 +613,18 @@ pub(crate) fn clicked_once(r: &Response) -> bool {
 
 /// [`clicked_once`] for a list whose rows are drawn by a shared function: `from` is the list.
 fn clicked_once_at(from: Site, r: &Response) -> bool {
-    let pressed = r.clicked() && !r.double_clicked() && !r.triple_clicked() && !key_held(&r.ctx);
+    let key = key_press(&r.ctx);
+    let quick = r.ctx.options(|o| o.input_options.max_double_click_delay);
+    let clicked =
+        r.clicked() && !r.double_clicked() && !r.triple_clicked() && key != KeyPress::Held;
+    let mut pressed = clicked;
     let takes_focus = lists(&r.ctx, |l, focused, now, pass| {
+        if clicked && key == KeyPress::Fresh {
+            pressed = l.key_press.is_none_or(|at| now - at >= quick);
+            if pressed {
+                l.key_press = Some(now);
+            }
+        }
         let d = l.drawn.entry(from).or_default();
         if d.pass != pass {
             d.last = if d.pass + 1 == pass { d.seen } else { 0 };

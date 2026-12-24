@@ -160,6 +160,10 @@ impl Notifications {
                     .timeout(4000.0),
             );
         }
+        // One write at a time: a read while a write is out would bring the old switches back.
+        if !self.flips.is_empty() && !self.fresh.busy() && !self.save.busy() {
+            self.fresh.send(ctx, EngineCall::get("/api/ui/prefs"));
+        }
     }
 }
 
@@ -214,8 +218,6 @@ impl Card for Notifications {
                 self.flips.push((i, *is));
             }
         }
-        if !self.flips.is_empty() && !self.fresh.busy() {
-            self.fresh.send(ctx, EngineCall::get("/api/ui/prefs"));
-        }
+        self.land(ctx);
     }
 }

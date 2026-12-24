@@ -1315,3 +1315,96 @@ fn a_refused_account_stays_in_its_fields() {
         assert_eq!(name.len(), if taken { 0 } else { 4 }, "taken {taken}");
     }
 }
+
+/// A stored key is bound to its provider only while the provider has the address the key was typed
+/// for: after a change the provider is left as it is and the card says why.
+#[test]
+fn a_key_is_not_bound_after_the_address_changed() {
+    let mut e = all()
+        .get("/api/local-providers", &keyed())
+        .post("/api/vault/put", r#"{"ok":true,"data":{}}"#)
+        .post(
+            "/api/local-providers",
+            r#"{"ok":true,"data":{"saved":true}}"#,
+        );
+    e.hold(Method::Post, "/api/vault/put");
+    let mut h = open("models", "localProviders", e);
+    click(&mut h, "Key");
+    type_row_key(&mut h, "typed");
+    click(&mut h, "Save key");
+    let moved = keyed().replace("http://box.lan:8000/v1", "http://other.lan:8000/v1");
+    h.state_mut().engine =
+        std::mem::take(&mut h.state_mut().engine).get("/api/local-providers", &moved);
+    h.state().engine.release();
+    steps(&mut h, 8);
+    assert_eq!(posts(&h, "/api/local-providers").len(), 0);
+    let toasts = h.state().requests.take_toasts();
+    let told: Vec<_> = toasts.iter().map(|t| t.desc.as_str()).collect();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].contains("address was changed"), "{told:?}");
+    // The key is still in its field, and the next Save key sends it again.
+    click(&mut h, "Save key");
+    let puts = posts(&h, "/api/vault/put");
+    assert_eq!(puts.len(), 2, "{puts:?}");
+    assert_eq!(puts[1]["value"], "typed");
+}
+
+/// A second notification switch flipped while the first is being written waits for it, so it is
+/// written over what the first one left.
+#[test]
+fn a_second_notification_switch_keeps_the_first() {
+    let stored = |done: bool| {
+        let value =
+            json!({ "enabled": true, "sound": false, "kinds": { "done": done } }).to_string();
+        json!({ "ok": true, "data": { "prefs": { "lucid.attention.v1": value } } }).to_string()
+    };
+    let mut e = all()
+        .get("/api/ui/prefs", &stored(true))
+        .post("/api/ui/prefs", r#"{"ok":true}"#);
+    e.hold(Method::Post, "/api/ui/prefs");
+    let mut h = open("appearance", "notifications", e);
+    click(&mut h, "Finished");
+    click(&mut h, "Play a sound");
+    // The first write lands: from here the engine has it.
+    h.state_mut().engine =
+        std::mem::take(&mut h.state_mut().engine).get("/api/ui/prefs", &stored(false));
+    h.state().engine.release();
+    steps(&mut h, 4);
+    // The second write, when it waited for the first.
+    if h.state().engine.waiting() > 0 {
+        h.state().engine.release();
+        steps(&mut h, 4);
+    }
+    let sent = posts(&h, "/api/ui/prefs");
+    let last = sent.last().expect("a write");
+    let value: Value = serde_json::from_str(last["value"].as_str().expect("value")).expect("json");
+    assert_eq!(value["kinds"]["done"], false, "{value}");
+    assert_eq!(value["sound"], true, "{value}");
+}
+
+/// Two presses of Enter within the double-click time take one row; a slower one takes the next.
+#[test]
+fn two_quick_enters_take_one_row() {
+    let kept: Value = serde_json::from_str(&fixture("whitelist/list.json")).expect("json");
+    let mut left = kept["data"].as_array().expect("rows").clone();
+    let e = all().post("/api/whitelist/remove", r#"{"ok":true}"#);
+    let mut h = open_at("security", "whitelist", e, 0.05);
+    left.remove(0);
+    let list = json!({ "ok": true, "data": left }).to_string();
+    h.state_mut().engine = std::mem::take(&mut h.state_mut().engine).get("/api/whitelist", &list);
+    h.query_all(saying("Remove"))
+        .next()
+        .expect("Remove")
+        .focus();
+    steps(&mut h, 3);
+    // 0.05 s a step: the second press comes well inside 0.3 s, with the list drawn anew.
+    for _ in 0..2 {
+        h.key_press(egui::Key::Enter);
+        steps(&mut h, 2);
+    }
+    assert_eq!(posts(&h, "/api/whitelist/remove").len(), 1, "quick");
+    steps(&mut h, 10);
+    h.key_press(egui::Key::Enter);
+    steps(&mut h, 4);
+    assert_eq!(posts(&h, "/api/whitelist/remove").len(), 2, "slow");
+}
