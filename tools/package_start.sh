@@ -27,7 +27,7 @@ Linux)
 *)
     home=$(cygpath -w "$HOME")
     export USERPROFILE="$home" APPDATA="$home\\AppData\\Roaming" LOCALAPPDATA="$home\\AppData\\Local"
-    export PATH="/c/Windows/System32:/c/Windows:/usr/bin" ;;
+    export PATH="/usr/bin:/c/Windows/System32:/c/Windows" ;;
 esac
 
 "${start[@]}" >"$work/app.log" 2>&1 &
