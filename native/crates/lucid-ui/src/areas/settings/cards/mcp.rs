@@ -8,7 +8,7 @@
 
 use egui::{Id, Ui};
 use lucid_ui_kit::look::look;
-use lucid_ui_kit::parts::{ButtonKind, TextInput, Tone, badge, empty_state};
+use lucid_ui_kit::parts::{ButtonKind, TextInput, Tone, badge, empty_state, keyed};
 use lucid_ui_kit::type_scale::LABEL;
 use lucid_ui_kit::widgets::ToastOpts;
 use serde_json::{Value, json};
@@ -89,7 +89,9 @@ impl Card for Mcp {
                 );
             }
             for m in servers {
-                if let Some(a) = server_row(ui, m, &self.act) {
+                if let Some(a) = keyed(ui, ("mcp", s(m, "id"), s(m, "name")), |ui| {
+                    server_row(ui, m, &self.act)
+                }) {
                     act = Some(a);
                 }
             }

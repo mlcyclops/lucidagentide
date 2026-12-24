@@ -276,7 +276,14 @@ impl Flow<'_> {
         for (i, (at, url)) in line.links.iter().enumerate() {
             self.link(ui, rect.min, line, (at, url), id.with(("link", i)));
         }
-        if !ui.is_rect_visible(rect) {
+        // egui drops a selection as soon as the line with one of its ends is not handed to it, and copies only
+        // the lines that are.
+        let selecting = || {
+            let state = ui.ctx().plugin::<LabelSelectionState>();
+            let some = state.lock().has_selection();
+            some
+        };
+        if !ui.is_rect_visible(rect) && !selecting() {
             return;
         }
         let l = self.l;

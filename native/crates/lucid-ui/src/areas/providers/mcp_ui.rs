@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use egui::{
     Align, Color32, CornerRadius, Frame, Key, Margin, RichText, Role, ScrollArea, Stroke, Ui, vec2,
 };
+use lucid_ui_kit::parts::keyed;
 use lucid_ui_kit::widgets::{
     ToastOpts, ToastTone, button, one_line_label, secret_field, text_field,
 };
@@ -733,7 +734,7 @@ impl McpScreen {
             }
             Load::Ready(list) => {
                 for m in list {
-                    server_row(ui, ctx, m, act);
+                    keyed(ui, ("mcp", &m.name), |ui| server_row(ui, ctx, m, act));
                     ui.add_space(6.0);
                 }
             }

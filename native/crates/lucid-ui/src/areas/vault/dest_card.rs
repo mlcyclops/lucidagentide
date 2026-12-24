@@ -16,7 +16,7 @@ use egui::{Color32, Context, Key, Role, Sense, Shape, Stroke, Ui, WidgetInfo, po
 use lucid_ui_kit::look::look;
 use lucid_ui_kit::parts::form::{Span, check, note_rich, note_with, skeleton};
 use lucid_ui_kit::parts::{
-    Button, ButtonKind, IconButton, IconButtonKind, NoteTone, TextInput, Tone,
+    Button, ButtonKind, IconButton, IconButtonKind, NoteTone, TextInput, Tone, keyed,
 };
 use lucid_ui_kit::type_scale::LABEL;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone, tooltip};
@@ -629,7 +629,7 @@ impl DestCard {
                 result: result.map(|(_, ok, l)| (*ok, l.as_str())),
                 entries: (!self.counting).then_some(self.refs.len()),
             };
-            if let Some(a) = ui.push_id(&d.id, |ui| row(ui, d, &st)).inner {
+            if let Some(a) = keyed(ui, &d.id, |ui| row(ui, d, &st)) {
                 asks.push((d.clone(), a));
             }
         }

@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use egui::{Color32, Context, Role, Sense, Shape, Stroke, Ui, WidgetInfo, pos2, vec2};
 use lucid_ui_kit::look::look;
 use lucid_ui_kit::parts::form::{Span, check, note_rich, note_with};
-use lucid_ui_kit::parts::{Button, ButtonKind, NoteTone, Tone, badge, empty_state};
+use lucid_ui_kit::parts::{Button, ButtonKind, NoteTone, Tone, badge, empty_state, keyed};
 use lucid_ui_kit::type_scale::ROW_LARGE;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 use serde_json::{Value, json};
@@ -465,9 +465,7 @@ impl EnvCard {
             .zip(confirmed.iter_mut())
         {
             // Ids per scan: a press on the old list cannot release on the new one.
-            ui.push_id(scans, |ui| {
-                ui.push_id(&r.name, |ui| scan_row(ui, r, tick, conf));
-            });
+            keyed(ui, (scans, &r.name), |ui| scan_row(ui, r, tick, conf));
         }
         if let Some(c) = &committed {
             note_with(ui, NoteTone::Plain, "info", &[Span::T(c)], |ui| {

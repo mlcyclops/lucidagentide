@@ -18,7 +18,7 @@ use egui::{
 use lucid_ui_kit::look::look;
 use lucid_ui_kit::parts::form::{Span, link, note_rich, note_with, rich, skeleton};
 use lucid_ui_kit::parts::thread::{chevron, turned};
-use lucid_ui_kit::parts::{Button, ButtonKind, NoteTone, TextInput, Tone, badge, surface};
+use lucid_ui_kit::parts::{Button, ButtonKind, NoteTone, TextInput, Tone, badge, keyed, surface};
 use lucid_ui_kit::type_scale::{NOTE, ROW_LARGE};
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, text_field, tooltip};
 
@@ -1241,7 +1241,7 @@ impl HubUi {
         let mut act = None;
         if let Some(sec) = sections.iter().find(|s| s.key == key) {
             for hp in &sec.providers {
-                self.row(ui, ctx, hp, &mut act);
+                keyed(ui, &hp.id, |ui| self.row(ui, ctx, hp, &mut act));
             }
         }
         if let Some(a) = act {
@@ -1287,11 +1287,9 @@ impl HubUi {
                 };
                 Frame::new().inner_margin(pad).show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    ui.push_id(&hp.id, |ui| {
-                        ui.spacing_mut().item_spacing.y = 10.0;
-                        self.accounts_ui(ui, ctx, &pa, act);
-                        prov(ui, |ui| self.card_body(ui, ctx, &pa, act));
-                    });
+                    ui.spacing_mut().item_spacing.y = 10.0;
+                    self.accounts_ui(ui, ctx, &pa, act);
+                    prov(ui, |ui| self.card_body(ui, ctx, &pa, act));
                 });
             }
         });
@@ -1547,25 +1545,29 @@ impl HubUi {
         let n = cols as usize;
         let tile_w = (avail - GAP * (cols - 1.0)) / cols;
         let mut row: Vec<(&HubProvider, usize)> = Vec::with_capacity(n);
-        let flush =
-            |ui: &mut Ui, row: &mut Vec<(&HubProvider, usize)>, act: &mut Option<Action>| {
-                if row.is_empty() {
-                    return;
-                }
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = GAP;
-                    for (hp, n_accts) in row.drain(..) {
-                        if tile(ui, ctx, hp, tile_w, Open::No, n_accts).clicked() {
-                            *act = Some(Action::Toggle(hp.id.clone()));
-                        }
+        let flush = |ui: &mut Ui,
+                     row: &mut Vec<(&HubProvider, usize)>,
+                     act: &mut Option<Action>| {
+            if row.is_empty() {
+                return;
+            }
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = GAP;
+                for (hp, n_accts) in row.drain(..) {
+                    let add = |ui: &mut Ui| tile(ui, ctx, hp, tile_w, Open::No, n_accts).clicked();
+                    if keyed(ui, (&sec.key, &hp.id), add) {
+                        *act = Some(Action::Toggle(hp.id.clone()));
                     }
-                });
-                ui.add_space(GAP);
-            };
+                }
+            });
+            ui.add_space(GAP);
+        };
         for hp in &sec.providers {
             if self.open_tile.as_deref() == Some(hp.id.as_str()) {
                 flush(ui, &mut row, act);
-                self.open_item(ui, ctx, hp, avail, act);
+                keyed(ui, (&sec.key, &hp.id), |ui| {
+                    self.open_item(ui, ctx, hp, avail, act);
+                });
                 ui.add_space(GAP);
             } else {
                 row.push((hp, self.accounts.get(&hp.id).map_or(0, Vec::len)));

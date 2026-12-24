@@ -11,7 +11,7 @@
 
 use egui::Ui;
 use lucid_ui_kit::parts::form::{Span, info_dot, toggle};
-use lucid_ui_kit::parts::{ButtonKind, TextInput, Tone, badge, badge_icon, empty_state};
+use lucid_ui_kit::parts::{ButtonKind, TextInput, Tone, badge, badge_icon, empty_state, keyed};
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone, tooltip};
 use serde_json::{Value, json};
 
@@ -275,17 +275,18 @@ impl Whitelist {
             );
         }
         for e in entries {
-            prov(ui, |ui| {
-                let zone = s(e, "zone");
-                let zone_tone = if zone == "internal" {
-                    Tone::Green
-                } else {
-                    Tone::Cyan
-                };
-                let kind = if s(e, "kind") == "ip" { "IP" } else { "domain" };
-                let tags = [(kind, Tone::Cyan), (zone, zone_tone)];
-                prov_head(ui, None, s(e, "pattern"), &tags, |_| {});
-                ui.horizontal_wrapped(|ui| {
+            keyed(ui, ("wl", s(e, "id")), |ui| {
+                prov(ui, |ui| {
+                    let zone = s(e, "zone");
+                    let zone_tone = if zone == "internal" {
+                        Tone::Green
+                    } else {
+                        Tone::Cyan
+                    };
+                    let kind = if s(e, "kind") == "ip" { "IP" } else { "domain" };
+                    let tags = [(kind, Tone::Cyan), (zone, zone_tone)];
+                    prov_head(ui, None, s(e, "pattern"), &tags, |_| {});
+                    ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
                     let scope = s(e, "scope");
                     let r = badge(ui, scope_label(scope), Tone::Green);
@@ -301,13 +302,14 @@ impl Whitelist {
                         tooltip(r, &format!("Auth attached|{kind} · stored OS-encrypted; the whitelist keeps only a reference, never the secret."));
                     }
                 });
-                let gone = ui.add_enabled_ui(!self.remove.busy(), |ui| {
-                    icon_btn(ui, "close", "Remove", ButtonKind::Danger).clicked()
-                });
-                if gone.inner {
-                    let body = json!({ "id": s(e, "id") }).to_string();
-                    self.remove.send(ctx, EngineCall::post(REMOVE, body));
-                }
+                    let gone = ui.add_enabled_ui(!self.remove.busy(), |ui| {
+                        icon_btn(ui, "close", "Remove", ButtonKind::Danger).clicked()
+                    });
+                    if gone.inner {
+                        let body = json!({ "id": s(e, "id") }).to_string();
+                        self.remove.send(ctx, EngineCall::post(REMOVE, body));
+                    }
+                })
             });
         }
     }

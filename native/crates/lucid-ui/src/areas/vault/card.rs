@@ -20,7 +20,7 @@ use egui::{
 use lucid_ui_kit::look::look;
 use lucid_ui_kit::parts::form::{Span, note_rich, note_with, skeleton};
 use lucid_ui_kit::parts::{
-    Button, ButtonKind, NoteTone, TextInput, Tone, badge, card_dashed, empty_state,
+    Button, ButtonKind, NoteTone, TextInput, Tone, badge, card_dashed, empty_state, keyed,
 };
 use lucid_ui_kit::type_scale::{LABEL, NOTE};
 use lucid_ui_kit::widgets::tip_text::tip_esc;
@@ -628,7 +628,8 @@ impl VaultArea {
             empty_state(ui, EMPTY);
         }
         for m in &list.entries {
-            let out = row(ui, m, self.confirm_remove.as_deref());
+            let ask = self.confirm_remove.as_deref();
+            let out = keyed(ui, ("key", &m.reference), |ui| row(ui, m, ask));
             if out.rotate {
                 rotate_hit = Some((m.reference.clone(), out.rotate_rect));
             }

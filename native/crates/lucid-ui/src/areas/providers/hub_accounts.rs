@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use egui::{Align, Color32, Layout, Response, Role, Sense, Stroke, Ui, WidgetInfo, vec2};
 use lucid_ui_kit::look::look;
 use lucid_ui_kit::parts::form::{Span, note_rich};
-use lucid_ui_kit::parts::{Button, ButtonKind, NoteTone, TextInput, Tone, badge};
+use lucid_ui_kit::parts::{Button, ButtonKind, NoteTone, TextInput, Tone, badge, keyed};
 use lucid_ui_kit::type_scale::NOTE;
 use serde_json::Value;
 
@@ -344,37 +344,39 @@ pub fn accounts_block(
             });
             continue;
         }
-        row(ui, |ui| {
-            let small = |icon, tip| Button::new(tip).icon(icon).icon_size(12.0).glyph(ICO_PAD);
-            let trash = small("trash", "Remove this account").kind(ButtonKind::Danger);
-            if a.removable && ui.add(trash).clicked() {
-                edit.renaming = None;
-                edit.removing = Some(a.id.clone());
-            }
-            if ui.add(small("pen", "Rename this account")).clicked() {
-                edit.removing = None;
-                edit.renaming = Some((a.id.clone(), a.name.clone()));
-            }
-            if a.parked {
-                badge(ui, "parked", Tone::Neutral);
-            }
-            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                if dot(ui, ctx, a).clicked() {
-                    act = Some(AcctAction::Switch(a.id.clone()));
+        keyed(ui, ("acct", &a.id), |ui| {
+            row(ui, |ui| {
+                let small = |icon, tip| Button::new(tip).icon(icon).icon_size(12.0).glyph(ICO_PAD);
+                let trash = small("trash", "Remove this account").kind(ButtonKind::Danger);
+                if a.removable && ui.add(trash).clicked() {
+                    edit.renaming = None;
+                    edit.removing = Some(a.id.clone());
                 }
-                let suffix = account_suffix(a);
-                let (style, ink) = if a.active {
-                    (NOTE.weight(600.0), l.txt)
-                } else {
-                    (NOTE, l.txt_2)
-                };
-                let mut job = style.job(ui.ctx(), &a.name, ink, f32::INFINITY);
-                if !suffix.is_empty() {
-                    let text = format!(" \u{b7} {suffix}");
-                    job.append(&text, 0.0, style.format(ui.ctx(), l.txt_4));
+                if ui.add(small("pen", "Rename this account")).clicked() {
+                    edit.removing = None;
+                    edit.renaming = Some((a.id.clone(), a.name.clone()));
                 }
-                ui.add(egui::Label::new(job).truncate());
-            });
+                if a.parked {
+                    badge(ui, "parked", Tone::Neutral);
+                }
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    if dot(ui, ctx, a).clicked() {
+                        act = Some(AcctAction::Switch(a.id.clone()));
+                    }
+                    let suffix = account_suffix(a);
+                    let (style, ink) = if a.active {
+                        (NOTE.weight(600.0), l.txt)
+                    } else {
+                        (NOTE, l.txt_2)
+                    };
+                    let mut job = style.job(ui.ctx(), &a.name, ink, f32::INFINITY);
+                    if !suffix.is_empty() {
+                        let text = format!(" \u{b7} {suffix}");
+                        job.append(&text, 0.0, style.format(ui.ctx(), l.txt_4));
+                    }
+                    ui.add(egui::Label::new(job).truncate());
+                });
+            })
         });
     }
     if !accts.is_empty() {

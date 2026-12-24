@@ -528,6 +528,8 @@ impl Shell {
         let area = &mut areas[slot(center)];
         let ground = Frame::new().fill(color(palette, "bg-0"));
         let window_w = ui.ctx().content_rect().width();
+        // The panel only knows its height of the last frame; what may grow in it needs the room there is.
+        let room = ui.available_height() - 28.0;
         let composer = (center == AreaId::Chat).then(|| {
             // `.composer-wrap`: `padding: 10px 26px 18px`.
             Panel::bottom("lucid-composer")
@@ -544,7 +546,8 @@ impl Shell {
                     let all = ui.available_rect_before_wrap();
                     let w = all.width().min(1080.0).min(window_w * 0.94);
                     let left = (all.center().x - w / 2.0).round();
-                    let column = Rect::from_x_y_ranges(left..=left + w, all.y_range());
+                    let column =
+                        Rect::from_x_y_ranges(left..=left + w, all.top()..=all.top() + room);
                     ui.scope_builder(UiBuilder::new().max_rect(column), |ui| {
                         ui.spacing_mut().item_spacing.y = 8.0;
                         area.composer_ui(ui, &ctx);

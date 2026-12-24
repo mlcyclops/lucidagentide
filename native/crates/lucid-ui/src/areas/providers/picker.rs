@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use egui::{
     Color32, Key, Pos2, RichText, Role, ScrollArea, Sense, Shape, Stroke, Ui, WidgetInfo, vec2,
 };
+use lucid_ui_kit::parts::keyed;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, one_line_label, text_field, tooltip};
 use serde_json::{Value, json};
 
@@ -717,7 +718,9 @@ impl PickerScreen {
             )
         {
             for m in &local {
-                self.row(ui, ctx, m, &rows, act);
+                keyed(ui, ("local", &m.value), |ui| {
+                    self.row(ui, ctx, m, &rows, act)
+                });
             }
             for pm in &pending {
                 if culled(ui) {
@@ -736,7 +739,9 @@ impl PickerScreen {
         let starred = starred_of(&filtered, &self.favs);
         if !starred.is_empty() && self.header(ui, ctx, "favs", "Favorites", starred.len(), act) {
             for m in &starred {
-                self.row(ui, ctx, m, &rows, act);
+                keyed(ui, ("favs", &m.value), |ui| {
+                    self.row(ui, ctx, m, &rows, act)
+                });
             }
         }
         let order = self
@@ -747,7 +752,9 @@ impl PickerScreen {
         for (fam, ms) in group_by_family(&rest, order) {
             if self.header(ui, ctx, fam.id, fam.label, ms.len(), act) {
                 for m in &ms {
-                    self.row(ui, ctx, m, &rows, act);
+                    keyed(ui, (fam.id, &m.value), |ui| {
+                        self.row(ui, ctx, m, &rows, act)
+                    });
                 }
             }
         }

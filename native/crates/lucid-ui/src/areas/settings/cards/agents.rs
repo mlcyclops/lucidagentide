@@ -7,7 +7,7 @@
 
 use egui::Ui;
 use lucid_ui_kit::look::look;
-use lucid_ui_kit::parts::{ButtonKind, TextInput, Tone, badge, empty_state};
+use lucid_ui_kit::parts::{ButtonKind, TextInput, Tone, badge, empty_state, keyed};
 use lucid_ui_kit::type_scale::CODE_SMALL;
 use lucid_ui_kit::widgets::ToastOpts;
 use serde_json::{Value, json};
@@ -63,7 +63,8 @@ impl Card for Agents {
                 );
             }
             for a in agents {
-                if let Some(x) = agent_row(ui, a, &self.act) {
+                if let Some(x) = keyed(ui, ("agent", s(a, "id")), |ui| agent_row(ui, a, &self.act))
+                {
                     act = Some(x);
                 }
             }

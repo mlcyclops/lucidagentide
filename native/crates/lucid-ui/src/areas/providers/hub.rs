@@ -15,7 +15,7 @@ use super::auth::{AuthStatus, ProviderAuth};
 pub const HUB_NON_MODEL_EXCLUDE: [&str; 2] = ["elevenlabs", "typesafe"];
 
 /// Which hub section.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum HubSectionKey {
     /// Government gateway.

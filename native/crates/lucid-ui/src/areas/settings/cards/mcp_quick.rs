@@ -11,7 +11,9 @@ use egui::{Align, Key, Layout, Sense, Ui, UiBuilder, Vec2, vec2};
 use lucid_ui_kit::look::look;
 use lucid_ui_kit::paint::paint_icon;
 use lucid_ui_kit::parts::form::{Chip, Span, link, note_rich};
-use lucid_ui_kit::parts::{Button, ButtonKind, NoteTone, TextInput, Tone, badge, empty_state};
+use lucid_ui_kit::parts::{
+    Button, ButtonKind, NoteTone, TextInput, Tone, badge, empty_state, keyed,
+};
 use lucid_ui_kit::type_scale::{LABEL, ROW, SMALL};
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 use serde_json::{Map, Value, json};
@@ -274,7 +276,7 @@ impl Quick {
                         let open = e.auth == "token" && self.token_for == e.id;
                         let field = open.then_some((&mut self.token, &mut self.focus));
                         let size = vec2(tile_w, height);
-                        ui.push_id(&e.id, |ui| {
+                        keyed(ui, &e.id, |ui| {
                             if let Some(a) = tiles.tile(ui, size, e, conn, field) {
                                 act = Some(a);
                             }

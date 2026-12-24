@@ -31,9 +31,25 @@ pub use row::{ListRow, RowKind};
 pub use segmented::{Tab, segmented, tab_strip};
 pub use surface::{NoteTone, card, card_dashed, dashed, empty_state, note, section, surface};
 
-use egui::{Color32, Context, Painter, Rect, Response, Ui};
+use egui::{Color32, Context, Painter, Rect, Response, Ui, UiBuilder};
 
 use crate::look::{Face, Part, State, T, look, motion};
+
+/// Draws a row of a list, with ids that follow `key` (the row's path, name or id) and never its place: the
+/// keyboard focus and a held press stay with the row when others come, go or scroll out of view.
+///
+/// `Ui::push_id` does not do this. It mixes in how many children the parent has made so far, so a row above
+/// that draws one child less moves the focus to the next row.
+///
+/// `key` must be unique among the rows drawn in the same `Ui` and in its unnamed children.
+pub fn keyed<R>(
+    ui: &mut Ui,
+    key: impl std::hash::Hash + std::fmt::Debug,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    let id = ui.scope_id().with(key);
+    ui.scope_builder(UiBuilder::new().scope_id(id), add).inner
+}
 
 #[cfg(feature = "kittest")]
 fn forced_id() -> egui::Id {

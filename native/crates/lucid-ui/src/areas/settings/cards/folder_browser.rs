@@ -14,7 +14,7 @@ use egui::{
 use lucid_ui_kit::look::look;
 use lucid_ui_kit::paint::paint_icon;
 use lucid_ui_kit::parts::form::skeleton;
-use lucid_ui_kit::parts::{Button, ButtonKind, IconButton, Tone, badge};
+use lucid_ui_kit::parts::{Button, ButtonKind, IconButton, Tone, badge, keyed};
 use lucid_ui_kit::type_scale::{CODE_SMALL, PANEL_TITLE, ROW, ROW_LARGE, SMALL};
 use serde_json::Value;
 
@@ -220,7 +220,9 @@ impl FolderBrowser {
                         quiet(ui, "No subfolders here.");
                     } else {
                         for x in arr(d, "dirs") {
-                            if folder_row(ui, Folder::of(x), s(x, "name")).clicked() {
+                            let row =
+                                |ui: &mut Ui| folder_row(ui, Folder::of(x), s(x, "name")).clicked();
+                            if keyed(ui, s(x, "path"), row) {
                                 go = Some(s(x, "path").to_owned());
                             }
                         }
