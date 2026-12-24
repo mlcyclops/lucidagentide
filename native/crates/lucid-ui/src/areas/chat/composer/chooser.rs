@@ -40,15 +40,10 @@ impl ChatArea {
 
     /// Puts the waiting text back, ahead of anything typed since.
     pub(in super::super) fn cancel_chooser(&mut self) {
-        let Some(mut text) = self.chooser.take() else {
+        let Some(text) = self.chooser.take() else {
             return;
         };
-        let typed = self.composer.text();
-        if !typed.trim().is_empty() {
-            text.push('\n');
-            text.push_str(typed);
-        }
-        self.composer.set_text(text);
+        self.composer.put_back_text(text);
         self.focus_composer = true;
     }
 
@@ -69,6 +64,10 @@ impl ChatArea {
         let running = self.transcript.is_running();
         if act == ChooserAct::Cancel {
             self.cancel_chooser();
+            return;
+        }
+        // Only staging for later stays possible while Send is paused.
+        if (!running || act == ChooserAct::Push) && self.sending_paused(ctx) {
             return;
         }
         if act == ChooserAct::Push && running && self.composer.draft_atts() > 0 {
@@ -100,6 +99,19 @@ impl ChatArea {
         } else {
             self.stage(text, ctx);
         }
+    }
+
+    /// Whether Send is paused (the session is changing or its status is being checked); says so.
+    pub(in super::super) fn sending_paused(&self, ctx: &AreaCtx<'_>) -> bool {
+        let paused = self.composer.is_paused();
+        if paused {
+            warn(
+                ctx,
+                "Not sent yet",
+                "Sending is paused until session status is confirmed. Your prompt is kept; try again in a moment.",
+            );
+        }
+        paused
     }
 
     /// Stages `text` with the bar's images and files as a "next turn" item.

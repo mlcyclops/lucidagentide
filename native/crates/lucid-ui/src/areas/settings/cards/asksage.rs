@@ -244,13 +244,13 @@ impl KeyRow {
                 );
             } else {
                 self.text.clear();
-                ctx.raise(ShellEvent::of(ProvidersChanged));
+                ctx.raise(ShellEvent::of(ProvidersChanged::Known));
             }
             return true;
         }
         if r.as_ref().ok().and_then(data).is_some() {
             self.text.clear();
-            ctx.raise(ShellEvent::of(ProvidersChanged));
+            ctx.raise(ShellEvent::of(ProvidersChanged::Known));
             ctx.toast(
                 ToastOpts::new(
                     format!("{env} saved"),
@@ -369,7 +369,7 @@ impl AskSage {
             self.account_changed = true;
         }
         // `app.ts:20651`: the provider list is re-read so an enclave box ticked a moment ago counts.
-        // A failed read counts as no providers: stricter than the original.
+        // A failed read counts as no providers.
         if let Some(r) = self.lp_call.poll() {
             let providers = r
                 .ok()

@@ -82,6 +82,8 @@ pub(super) struct Panel {
     status_error: Option<String>,
     failure: Option<Failure>,
     message: String,
+    /// The message as it was when Draft or Commit was pressed.
+    asked_with: String,
     note: Option<(String, Tone)>,
     /// A draft or commit is out: the buttons are off.
     busy: bool,
@@ -211,6 +213,14 @@ impl Panel {
                     self.busy = false;
                     self.note = Some((e, Tone::Bad));
                 }
+                (Action::Draft, Ok(_)) if self.message != self.asked_with => {
+                    self.busy = false;
+                    self.note = Some((
+                        "The draft was not used: you changed the message while it was written."
+                            .to_owned(),
+                        Tone::Ok,
+                    ));
+                }
                 (Action::Draft, Ok(d)) => {
                     self.busy = false;
                     self.message = text_of(&d, "message");
@@ -222,7 +232,10 @@ impl Panel {
                 (Action::Commit, Ok(d)) => {
                     self.busy = false;
                     if let Some(head) = d.get("head").and_then(Json::as_str) {
-                        self.message.clear();
+                        // Words typed since belong to the next commit.
+                        if self.message == self.asked_with {
+                            self.message.clear();
+                        }
                         let note = if head.is_empty() {
                             d.get("note")
                                 .and_then(Json::as_str)
@@ -282,6 +295,7 @@ impl Panel {
         });
         if let Some(action) = pressed {
             self.busy = true;
+            self.asked_with.clone_from(&self.message);
             let doing = if action == Action::Draft {
                 "Drafting from the staged diff\u{2026}"
             } else {

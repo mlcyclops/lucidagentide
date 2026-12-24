@@ -26,6 +26,9 @@ pub struct CommandPalette {
     open: bool,
     query: String,
     sel: usize,
+    /// Title and hint of the highlighted row as last drawn: it stays highlighted when the list
+    /// changes under it.
+    on: Option<(String, String)>,
     focus: bool,
     /// The text field that had the focus when it opened; it gets it back.
     back: Option<Id>,
@@ -142,6 +145,12 @@ impl CommandPalette {
                 self.input(ui, p);
                 line(ui, color("line-soft"));
                 let ranked = rank_palette(items, &self.query);
+                if let Some((title, hint)) = &self.on
+                    && !ranked.get(self.sel).is_some_and(|r| is(*r, title, hint))
+                    && let Some(at) = ranked.iter().position(|r| is(*r, title, hint))
+                {
+                    self.sel = at;
+                }
                 self.sel = self.sel.min(ranked.len().saturating_sub(1));
                 if down {
                     self.sel = (self.sel + 1).min(ranked.len().saturating_sub(1));
@@ -160,22 +169,20 @@ impl CommandPalette {
                     }
                     let high = 380.0_f32.min(screen.height() * 0.56) - 16.0;
                     ScrollArea::vertical().max_height(high).show(ui, |ui| {
-                        for (i, item) in ranked.iter().enumerate() {
-                            let r = row(ui, p, *item, i == self.sel);
-                            // Only a moving pointer selects (ui.ts mousemove): a resting one
-                            // must not override the keyboard.
-                            if r.hovered() && ui.input(|i| i.pointer.delta() != egui::Vec2::ZERO) {
-                                self.sel = i;
-                            }
-                            if r.clicked() {
-                                picked = Some(*item);
-                            }
-                            if i == self.sel && (down || up) {
-                                r.scroll_to_me(None);
-                            }
+                        if let Some(item) = self.rows(ui, p, &ranked, down || up) {
+                            picked = Some(item);
                         }
                     });
                 });
+                let on = ranked.get(self.sel);
+                if !on.is_some_and(|r| self.on.as_ref().is_some_and(|(t, h)| is(*r, t, h))) {
+                    self.on = on.map(|r| {
+                        (
+                            r.title().to_owned(),
+                            r.hint().unwrap_or_default().to_owned(),
+                        )
+                    });
+                }
                 line(ui, color("line-soft"));
                 foot(ui, p);
             });
@@ -183,6 +190,51 @@ impl CommandPalette {
             self.close();
         } else if modal.should_close() {
             self.dismiss(ctx);
+        }
+        picked
+    }
+
+    /// The rows; returns the one clicked. `moved` says an arrow moved the highlight.
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "one flag, named where it is passed"
+    )]
+    fn rows<'a, T: Rankable>(
+        &mut self,
+        ui: &mut Ui,
+        p: &Palette,
+        ranked: &[&'a T],
+        moved: bool,
+    ) -> Option<&'a T> {
+        let mut picked = None;
+        let mut focused = None;
+        for (i, item) in ranked.iter().enumerate() {
+            let r = row(ui, p, *item, i == self.sel);
+            // Only a moving pointer selects (ui.ts mousemove): a resting one must not override the
+            // keyboard.
+            if r.hovered() && ui.input(|i| i.pointer.delta() != egui::Vec2::ZERO) {
+                self.sel = i;
+            }
+            // Tab moves the highlight, so Enter runs the row with the ring.
+            if r.gained_focus() {
+                self.sel = i;
+                r.scroll_to_me(None);
+            }
+            if r.has_focus() {
+                focused = Some(i);
+            }
+            if r.clicked() {
+                picked = Some(*item);
+            }
+            if i == self.sel && moved {
+                r.scroll_to_me(None);
+            }
+        }
+        // The highlight left the row with the ring (arrows, pointer, a new list): the field takes the
+        // focus back.
+        if focused.is_some_and(|i| i != self.sel) {
+            self.focus = true;
+            ui.ctx().request_repaint();
         }
         picked
     }
@@ -217,6 +269,7 @@ impl CommandPalette {
                     }
                     if field.changed() {
                         self.sel = 0; // Enter always takes the best match
+                        self.on = None;
                     }
                     let ink = if field.has_focus() {
                         color("accent-2")
@@ -228,6 +281,10 @@ impl CommandPalette {
                 });
             });
     }
+}
+
+fn is<T: Rankable>(row: &T, title: &str, hint: &str) -> bool {
+    row.title() == title && row.hint().unwrap_or_default() == hint
 }
 
 fn line(ui: &mut Ui, color: Color32) {

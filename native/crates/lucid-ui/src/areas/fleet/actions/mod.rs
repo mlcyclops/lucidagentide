@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use serde_json::{Value as Json, json};
 
 use super::Fleet;
-use super::model::lane_view_model::{LaneActivity, lane_stages, staged_chip};
+use super::model::lane_view_model::{LaneActivity, LaneImage, lane_stages, staged_chip};
 use super::wire::{Lane, data};
 use crate::areas::{AreaCtx, AreaId, EngineCall};
 
@@ -119,6 +119,10 @@ enum Ask {
 
 /// A card's local state (`LaneRun` minus the transcript, which is the lane view's).
 #[derive(Debug, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent flags of one card"
+)]
 pub(crate) struct Run {
     view: CardView,
     ask: Ask,
@@ -135,6 +139,20 @@ pub(crate) struct Run {
     bars: String,
     /// ui time of the last drain (`drainAt`).
     drain_at: f64,
+    /// The request the card showed last frame: its words and its kind.
+    request: Option<(String, String)>,
+    /// ui time the shown request took the place of another one.
+    ask_since: Option<f64>,
+    /// The whole text of the request is open under its buttons.
+    ask_whole: bool,
+    /// An answer is on its way to the engine.
+    answering: bool,
+    /// ui time the engine took the last answer.
+    answered_at: Option<f64>,
+    /// Whether Cancel stood beside Send last frame.
+    busy: Option<bool>,
+    /// ui time Cancel came up beside Send.
+    busy_since: Option<f64>,
 }
 
 /// The Stop command button (`data-lane-stopcall`).
@@ -179,24 +197,65 @@ pub(crate) enum Act {
 /// A reply that landed.
 #[derive(Debug)]
 enum Landed {
-    AutoOn(String, bool),
+    /// The engine answered an [`Act::Answer`]; an error is why it did not.
+    Answered(String, Result<(), String>),
+    /// Full auto-mode on was asked for: the lane, "all agents", and why it was refused.
+    AutoOn(String, bool, Result<(), String>),
+    /// Full auto-mode off was refused, and why.
+    AutoStays(String, String),
     Removed(String),
     NotRemoved(String, Option<Json>),
     Respawned(String, Option<Json>),
-    /// A stream ended: the lane, the prompt it carried (text, images) when it was a send, the body.
-    Stream(String, Option<(String, usize)>, Result<String, String>),
+    /// A stream ended: the lane, the prompt it carried when it was a send, the body.
+    Stream(String, Option<Sent>, Result<String, String>),
     Staged(String, String, usize, Option<Json>),
     Model(String, String, Option<Json>),
     Asked(String, Option<Json>),
     CallStopped(String, Option<Json>),
 }
 
-/// The risk modal: which lane, and the "all agents" box.
+/// A prompt that left the box, kept until the engine took it.
+#[derive(Debug)]
+struct Sent {
+    text: String,
+    images: Vec<LaneImage>,
+}
+
+/// The risk modal: which lane, the "all agents" box, and how the engine answered.
 #[derive(Debug, Default)]
 pub(crate) struct RiskModal {
     lane: String,
     all: bool,
     focused: bool,
+    /// Accepted, and the engine has not answered yet.
+    asking: bool,
+    /// Why the engine did not turn it on.
+    refused: Option<String>,
+    /// The height of the box, the buttons and what is said there, from the last frame.
+    foot: f32,
+}
+
+/// Whether a prompt stream ended before a turn began: no answer, no event, or an error first.
+fn refused_prompt(r: &Result<String, String>) -> bool {
+    r.as_ref().is_ok_and(|body| {
+        body.lines()
+            .filter_map(|x| serde_json::from_str::<Json>(x).ok())
+            .find(|e| e["type"] != "ping")
+            .is_none_or(|e| e["type"] == "error")
+    }) || r.is_err()
+}
+
+/// `Ok` when a `/api/fleet/auto` reply says yes, else why not.
+fn auto_reply(reply: Result<String, String>) -> Result<(), String> {
+    let d = data(&reply?).ok_or("the engine's answer could not be read")?;
+    if d.get("ok").and_then(Json::as_bool) == Some(true) {
+        return Ok(());
+    }
+    Err(d
+        .get("reason")
+        .and_then(Json::as_str)
+        .unwrap_or("the engine refused")
+        .to_owned())
 }
 
 /// The write side's state between frames.
@@ -285,7 +344,7 @@ impl Actions {
         let landed =
             std::mem::take(&mut *self.inbox.lock().unwrap_or_else(PoisonError::into_inner));
         for l in landed {
-            self.land(l, f);
+            self.land(l, f, now);
         }
         let ids: Vec<String> = f
             .last
@@ -324,6 +383,7 @@ impl Actions {
         let none = |_reply| None;
         match act {
             Act::Answer(id, allow, session) => {
+                self.run_of(&id).answering = true;
                 if let Some(lane) = lane_mut(f, &id) {
                     lane.approval = None;
                     set_status(lane, "working");
@@ -332,18 +392,19 @@ impl Actions {
                 if session {
                     body["scope"] = json!("session");
                 }
-                self.post(ctx, "/api/fleet/answer", &body, none);
+                self.post(ctx, "/api/fleet/answer", &body, move |reply| {
+                    Some(Landed::Answered(id, reply.map(drop)))
+                });
             }
             Act::AutoOff(id) => {
                 if let Some(lane) = lane_mut(f, &id) {
                     lane.acts.auto = false;
                 }
-                self.post(
-                    ctx,
-                    "/api/fleet/auto",
-                    &json!({ "laneId": id, "on": false }),
-                    none,
-                );
+                let body = json!({ "laneId": id, "on": false });
+                self.post(ctx, "/api/fleet/auto", &body, move |reply| {
+                    let why = auto_reply(reply).err()?;
+                    Some(Landed::AutoStays(id, why))
+                });
             }
             Act::AutoAsk(id) => {
                 self.modal = Some(RiskModal {
@@ -359,12 +420,7 @@ impl Actions {
                     json!({ "laneId": id, "on": true, "acceptRisk": true })
                 };
                 self.post(ctx, "/api/fleet/auto", &body, move |reply| {
-                    let ok = reply
-                        .ok()
-                        .as_deref()
-                        .and_then(data)
-                        .and_then(|d| d.get("ok")?.as_bool());
-                    (ok == Some(true)).then_some(Landed::AutoOn(id, all))
+                    Some(Landed::AutoOn(id, all, auto_reply(reply)))
                 });
             }
             Act::Stop(id) => {
@@ -533,11 +589,11 @@ impl Actions {
         set_status(lane, "working");
         let (draft, images, _) = f.lanes.composer(id);
         draft.clear();
-        images.clear();
+        let images = std::mem::take(images);
         f.lanes.sent(id, Some(&text));
-        let chip_text = text;
+        let sent = Sent { text, images };
         self.post(ctx, "/api/fleet/prompt", &body, move |r| {
-            Some(Landed::Stream(key, Some((chip_text, n_pics)), r))
+            Some(Landed::Stream(key, Some(sent), r))
         });
     }
 
@@ -556,7 +612,15 @@ impl Actions {
             }
         }
         for lane in &mut polled.lanes {
-            let drained = self.runs.get(&lane.id).is_some_and(|r| asked <= r.drain_at);
+            let run = self.runs.get(&lane.id);
+            // A status asked before the engine took the answer still lists the answered request.
+            let answered =
+                run.is_some_and(|r| r.answering || r.answered_at.is_some_and(|t| asked <= t));
+            if answered && lane.status == "needs-approval" {
+                lane.approval = None;
+                set_status(lane, "working");
+            }
+            let drained = run.is_some_and(|r| asked <= r.drain_at);
             if let Some(l) = local
                 .and_then(|s| s.lanes.iter().find(|l| l.id == lane.id))
                 .filter(|_| drained)
@@ -606,7 +670,7 @@ impl Actions {
     }
 
     #[expect(clippy::too_many_lines, reason = "one arm per reply kind, each short")]
-    fn land(&mut self, l: Landed, f: &mut Fleet) {
+    fn land(&mut self, l: Landed, f: &mut Fleet, now: f64) {
         let reason = |d: &Option<Json>, dflt: &str| {
             d.as_ref()
                 .and_then(|d| d.get("reason")?.as_str().map(str::to_owned))
@@ -614,12 +678,47 @@ impl Actions {
         };
         let ok = |d: &Option<Json>| d.as_ref().and_then(|d| d.get("ok")?.as_bool()) == Some(true);
         match l {
-            Landed::AutoOn(id, all) => {
+            Landed::Answered(id, r) => {
+                let run = self.run_of(&id);
+                run.answering = false;
+                run.answered_at = Some(now);
+                if let Err(e) = r {
+                    run.note = Some(format!(
+                        "Your answer may not have reached the agent: {e}. If it still waits, it asks again here."
+                    ));
+                }
+            }
+            Landed::AutoOn(id, all, Ok(())) => {
                 for lane in f.last.iter_mut().flat_map(|s| s.lanes.iter_mut()) {
                     if all || lane.id == id {
                         lane.acts.auto = true;
                     }
                 }
+                if self
+                    .modal
+                    .as_ref()
+                    .is_some_and(|m| m.asking && m.lane == id)
+                {
+                    self.modal = None;
+                }
+            }
+            Landed::AutoOn(id, _, Err(why)) => {
+                let said = format!("Full auto-mode was not turned on: {why}.");
+                match self.modal.as_mut().filter(|m| m.asking && m.lane == id) {
+                    Some(m) => {
+                        m.asking = false;
+                        m.refused = Some(said);
+                    }
+                    None => self.note(&id, said),
+                }
+                f.status_at = None;
+            }
+            Landed::AutoStays(id, why) => {
+                if let Some(lane) = lane_mut(f, &id) {
+                    lane.acts.auto = true;
+                }
+                self.note(&id, format!("Full auto-mode is still on: {why}."));
+                f.status_at = None;
             }
             Landed::Removed(id) => {
                 if let Some(s) = f.last.as_mut() {
@@ -644,9 +743,24 @@ impl Actions {
                     f.status_at = None;
                 }
             }
-            Landed::Stream(id, sent, r) => {
+            Landed::Stream(id, mut sent, r) => {
                 let run = self.run_of(&id);
                 run.streaming = false;
+                // Not taken: the prompt goes back into the box, ahead of anything typed since.
+                if refused_prompt(&r)
+                    && let Some(back) = sent.take()
+                {
+                    f.lanes.sent(&id, None);
+                    let (draft, images, _) = f.lanes.composer(&id);
+                    let newer = std::mem::replace(draft, back.text);
+                    if !newer.trim().is_empty() {
+                        draft.push('\n');
+                        draft.push_str(&newer);
+                    }
+                    images.splice(0..0, back.images);
+                    run.note =
+                        Some("The agent did not take the prompt. It is back in the box.".into());
+                }
                 match r {
                     Err(e) => run.note = Some(e),
                     Ok(body) => {
@@ -659,10 +773,10 @@ impl Actions {
                                     f.lanes.sent(&id, None);
                                     run.stage_key = None;
                                     run.note = Some("This agent was still busy, so your prompt was staged. It runs when the current turn ends.".into());
-                                    if let (Some(lane), Some((text, pics))) =
+                                    if let (Some(lane), Some(sent)) =
                                         (lane_mut(f, &id), sent.as_ref())
                                     {
-                                        stage_local(lane, text, *pics);
+                                        stage_local(lane, &sent.text, sent.images.len());
                                     }
                                     break;
                                 }

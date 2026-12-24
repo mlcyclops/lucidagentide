@@ -20,6 +20,7 @@ use super::model::{
     outcome_pill, repo_label, row_meta, row_target, run_line,
 };
 use super::{JobsSheet, Load};
+use crate::areas::settings::form::clicked_once;
 
 /// Deliberate: no local zone reaches areas yet, so clock times read in the sheet's fixed zone
 /// (UTC by default) and say which; the shell must pass the local zone (`JobsSheet::with_clock`).
@@ -291,7 +292,7 @@ fn row(ui: &mut Ui, s: &JobsSheet, j: &Job, now: i64, running: &[String]) -> Opt
                 act = Some(Act::History(j.id.clone()));
             }
             let del = small("Delete").icon("trash").kind(ButtonKind::Danger);
-            if ui.add(del).clicked() {
+            if clicked_once(&ui.add(del)) {
                 act = Some(Act::Delete(j.id.clone()));
             }
         });

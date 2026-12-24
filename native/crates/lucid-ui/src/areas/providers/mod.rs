@@ -35,7 +35,13 @@ pub(crate) struct ModelsRefreshed;
 
 /// A key was saved or a sign-in finished, here or in Settings: the model list is out of date.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct ProvidersChanged;
+pub(crate) enum ProvidersChanged {
+    /// The engine restarted the agent for it already: reading the list again is enough.
+    Known,
+    /// The first sign-in of a provider, which the engine may not have noticed: the agent has to start
+    /// again to list its models.
+    FirstSignIn,
+}
 
 /// Which screen of the area shows.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -98,8 +104,13 @@ impl Area for ProvidersArea {
         if event.get::<ShowModels>().is_some() {
             self.screen = Screen::Models;
         }
-        if event.get::<ProvidersChanged>().is_some() {
-            self.picker.providers_changed(ctx);
+        match event.get() {
+            Some(ProvidersChanged::Known) => self.picker.reread(ctx),
+            Some(ProvidersChanged::FirstSignIn) => self.picker.first_sign_in(ctx),
+            None => {}
+        }
+        if *event == ShellEvent::TurnEnded {
+            self.picker.turn_ended(ctx);
         }
         if let Some(&crate::areas::palette::ShowProviders(screen)) = event.get() {
             self.screen = screen;

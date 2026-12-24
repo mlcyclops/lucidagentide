@@ -215,7 +215,7 @@ impl Shell {
         // Esc or a press outside belongs to a float or dialog drawn above the overlay.
         let on_top =
             self.floating.is_some() || self.prompt.is_some() || self.frame.search.is_open();
-        if resp.inner || (resp.should_close() && !on_top) {
+        if resp.inner || (!on_top && resp.should_close()) {
             self.nav = self.nav.back();
             ui.ctx().request_repaint();
         }

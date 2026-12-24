@@ -28,6 +28,7 @@ use super::store::{self, AgentColor, AgentRecord, Purpose, Theme, norm_folder};
 use super::{
     ADD_ID, Activate, AddFlow, Agents, HOVER_GRACE_S, HOVER_INTENT_S, Module, RING_S, UNDO_S,
 };
+use crate::areas::settings::form::clicked_once;
 
 /// `.rail-head`: two 32 by 30 buttons, 6 apart; the shell draws the left one (expand).
 const HEAD: (f32, f32, f32) = (32.0, 30.0, 6.0);
@@ -770,7 +771,8 @@ fn module_actions(ui: &mut Ui, p: &Palette, h: &Head<'_>, md: &mut Module, ev: &
     if md.confirm_remove {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Remove?").color(c(p, "red")));
-            ev.remove = ui.button("Yes").clicked();
+            // It stands where "Remove from rail" was pressed.
+            ev.remove = clicked_once(&ui.button("Yes"));
             if ui.button("Cancel").clicked() {
                 md.confirm_remove = false;
             }

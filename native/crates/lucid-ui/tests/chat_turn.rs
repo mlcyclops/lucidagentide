@@ -963,6 +963,8 @@ fn a_removed_prompt_does_not_hand_its_focus_to_the_next() {
     send(&mut h, "go");
     for text in ["first", "second", "third"] {
         send(&mut h, text);
+        h.get_by_label("Queue for next turn").click();
+        h.run();
     }
     let staged = |h: &Harness<'static, Direct>| -> Vec<String> {
         h.state()

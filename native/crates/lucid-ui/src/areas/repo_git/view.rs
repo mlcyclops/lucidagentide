@@ -25,6 +25,7 @@ use super::glyph::{self, Glyph};
 
 use super::search::{Found, mark_spans};
 use super::sessions::{Listing, SessionRow};
+use crate::areas::settings::form::clicked_once;
 use crate::session_switch::{BadgeTone, LiveBadge};
 use crate::shell::signals;
 
@@ -550,7 +551,8 @@ fn action_button(
             line(&[(-4.5, -3.5), (-3.5, 6.0), (3.5, 6.0), (4.5, -3.5)]);
         }
     }
-    let clicked = response.clicked();
+    // An archived or restored row leaves, and the next one moves under the pointer.
+    let clicked = clicked_once(&response);
     tooltip(response, tip);
     clicked
 }

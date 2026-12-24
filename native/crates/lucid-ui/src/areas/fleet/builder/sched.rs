@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use super::super::super::EngineCall;
 use super::Key2;
 use super::schedule::{self, Cron, DAY_NAMES, Job, PROMPT_MAX, REPEATS, Repeat, ScheduleForm};
+use crate::areas::settings::form::clicked_once;
 
 /// The form and the jobs it lists.
 #[derive(Debug, Default)]
@@ -253,7 +254,7 @@ fn job_row(ui: &mut Ui, p: &Palette, j: &Job, now: i64, calls: &mut Vec<(Key2, E
                         ));
                     }
                 }
-                if tooltip(ui.button("Delete"), "Delete this schedule").clicked() {
+                if clicked_once(&tooltip(ui.button("Delete"), "Delete this schedule")) {
                     let body = json!({ "id": j.id });
                     calls.push((
                         Key2::JobChange,

@@ -464,6 +464,21 @@ impl Slash {
         pick.then_some(self.selected)
     }
 
+    /// Rebuilds the rows. A list that lands late keeps the marked row marked, so Enter never runs
+    /// another one.
+    fn set_rows(&mut self, prefix: &str, usage: &Value) {
+        let rows = self.filter(prefix, usage);
+        if self.rows_for.as_ref().is_some_and(|(p, _)| p == prefix)
+            && let Some(on) = self.rows.get(self.selected)
+            && let Some(at) = rows
+                .iter()
+                .position(|r| r.kind == on.kind && r.label == on.label)
+        {
+            self.selected = at;
+        }
+        self.rows = rows;
+    }
+
     /// Rows for `prefix` (`filterSlash`): prefix matches first, then loose ones, each by use.
     fn filter(&self, prefix: &str, usage: &Value) -> Vec<Item> {
         let used = |k: &str| usage.get(k).and_then(Value::as_u64).unwrap_or(0);
@@ -602,7 +617,7 @@ impl Slash {
                 .get(USAGE_KEY)
                 .and_then(|s| serde_json::from_str(&s).ok())
                 .unwrap_or_default();
-            self.rows = self.filter(prefix, &usage);
+            self.set_rows(prefix, &usage);
             self.rows_for = Some((prefix.to_owned(), self.version));
         }
         let failed = matches!(self.omp, List::Failed)

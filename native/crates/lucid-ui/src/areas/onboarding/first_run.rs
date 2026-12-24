@@ -479,7 +479,7 @@ impl FirstRun {
                 self.ask_gov(ctx);
             }
             Tag::Key => {
-                ctx.raise(ShellEvent::of(ProvidersChanged));
+                ctx.raise(ShellEvent::of(ProvidersChanged::Known));
                 if let Step::GovSetup { plan: Some(p), .. } = &self.step {
                     let body = json!({ "baseUrl": p.base_url, "only": true });
                     self.save(ctx, egui, Tag::Lockdown, "/api/asksage", &body);
