@@ -56,7 +56,7 @@ if (ALONE) {
 // After the environment is set: the modules read it when they are loaded.
 type Backend = typeof import("./acp_backend.ts").backend;
 const shared = ALONE ? (await import("./acp_backend.ts")).backend : null;
-const { restartLine } = await import("./acp_backend.ts");
+const { restartLine } = await import("./interject_store.ts");
 
 interface Event { pid: number; event: string; session?: string; text?: string; reply?: string; child?: number }
 const events = (): Event[] => (existsSync(LOG) ? readFileSync(LOG, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
@@ -412,6 +412,48 @@ describe.if(ALONE)("omp", () => {
     expect(running()).toHaveLength(1);
     expect(count("start")).toBe(1);
   }, 30_000);
+
+  test("an empty word from elsewhere does not take back that a job runs", async () => {
+    const backend = engine(400); // omp speaks every 200 ms, and its word counts for 600 ms: room for a late one on a busy machine
+    // Right behind every word of omp that names something open comes an empty one for the same session.
+    const real = backend.noteOpenWork.bind(backend);
+    let empties = 0;
+    backend.noteOpenWork = (r) => { const noted = real(r); if (r.open.length > 0 && real({ ...r, open: [] })) empties++; return noted; };
+    await ask(backend, "[job 2500]");
+    await Bun.sleep(1_900);
+    expect(empties).toBeGreaterThan(2);
+    expect(count("job ended")).toBe(0);
+    expect(running()).toHaveLength(1);
+    await until(() => count("job ended") === 1);
+    await asleep(1);
+  }, 30_000);
+
+  test("a word for a session that was never the chat's is not taken and keeps nothing", async () => {
+    const backend = engine(80);
+    await ask(backend, "one");
+    const word = { spawn: (backend as unknown as { openWorkSpawn: string }).openWorkSpawn, session: "not-a-session", open: ["x"] };
+    expect(backend.noteOpenWork(word)).toBe(false);
+    const other = setInterval(() => backend.noteOpenWork(word), 20);
+    try { await asleep(1); } finally { clearInterval(other); }
+  }, 30_000);
+
+  test("omp's word has bounds: the entries of what is open, and the sessions kept", async () => {
+    const backend = engine(600_000);
+    await ask(backend, "one");
+    const spawn = (backend as unknown as { openWorkSpawn: string }).openWorkSpawn;
+    const first = backend.currentSessionId()!;
+    expect(backend.noteOpenWork({ spawn, session: first, open: Array<string>(17).fill("y") })).toBe(false);
+    expect(backend.noteOpenWork({ spawn, session: first, open: Array<string>(16).fill("y") })).toBe(true);
+    expect(backend.noteOpenWork({ spawn, session: `${first}x`, open: [] })).toBe(false);
+    const taken: boolean[] = [];
+    for (let i = 0; i < 66; i++) {
+      await backend.newSession();
+      taken.push(backend.noteOpenWork({ spawn, session: backend.currentSessionId()!, open: [] }));
+    }
+    expect(taken.filter(Boolean)).toHaveLength(63); // with the first one, 64
+    expect(taken.slice(-3)).toEqual([false, false, false]);
+    expect(backend.noteOpenWork({ spawn, session: first, open: [] })).toBe(true); // one that is kept still speaks
+  }, 60_000);
 
   test("after a stop the agent is told once that its process is new, and the chat shows it", async () => {
     const backend = engine(100);

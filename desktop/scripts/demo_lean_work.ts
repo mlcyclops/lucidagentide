@@ -189,6 +189,10 @@ const keeps = (start: (e: Engine) => Step[], done: string | null, after?: (e: En
   },
   ok: (s) => s.stayed === true && s.written !== false && s.ok !== false,
 });
+/** What another program of the same user can read of omp's start, and a word posted with it. */
+const envOf = (pid: number): Record<string, string> => Object.fromEntries(readFileSync(`/proc/${pid}/environ`, "utf8").split("\0").filter(Boolean).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
+const post = (url: string, body: unknown): Promise<string> => fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then(async (r) => `${r.status} ${(await r.text()).slice(0, 60)}`, (x) => `ERR ${x}`);
+const chat = async (e: Engine): Promise<string> => (await e.api("/api/session/busy")).data.sessionId as string;
 const loop = (e: Engine): string => `while :; do echo x >> ${join(e.ws, "beat")}; sleep 1; done`;
 const beats = async (e: Engine): Promise<Seen> => ({ ok: await grows(join(e.ws, "beat")) });
 
@@ -220,6 +224,84 @@ const CASES: Record<string, Case> = {
       return { first, started, stopped: await stops(e), again: said(await e.ask("two")) };
     },
     ok: (s) => s.first === true && s.started === 1 && s.stopped === true && s.again === "users=2",
+  },
+  // -- the second review --
+  "the line about the new process is not part of what the user wrote": {
+    async run(e) {
+      await e.ask(script(sh("export X=kept; echo set"), "ok"));
+      const stopped = await stops(e);
+      const live = notes(await e.ask("my real words")).filter((n) => n.startsWith(LINE)).length;
+      const id = await chat(e);
+      const folder = join(e.home, ".omp", "agent", "sessions");
+      const file = readdirSync(folder, { recursive: true }).map((f) => join(folder, String(f))).find((f) => f.endsWith(".jsonl") && readFileSync(f, "utf8").includes("my real words"))!;
+      const stored = readFileSync(file, "utf8").split("\n").filter((l) => l.includes('"role":"user"') && l.includes(LINE)).length;
+      const page = (await e.api(`/api/session?id=${id}&limit=0`)).data.messages as { role: string; text: string; note?: string }[];
+      const { sessionToHistory } = await import(join(ROOT, "desktop", "session_transfer.ts"));
+      const exported = sessionToHistory(readFileSync(file, "utf8"), id, { includeImages: false, sanitize: (s: string) => s });
+      return {
+        stopped, told: lastUser().includes(LINE), live, stored,
+        shown: page.filter((m) => m.role === "user").at(-1)?.text,
+        note: page.filter((m) => m.note?.startsWith(LINE)).length,
+        inText: page.some((m) => m.text.includes(LINE)),
+        inExport: JSON.stringify(exported).includes(LINE),
+        inList: JSON.stringify(await e.api("/api/sessions")).includes(LINE),
+        inSearch: JSON.stringify((await e.api("/api/sessions/search?q=restarted")).data ?? "none").includes(id),
+      };
+    },
+    ok: (s) => s.stopped === true && s.told === true && s.live === 1 && s.stored === 1 && s.shown === "my real words" && s.note === 1
+      && s.inText === false && s.inExport === false && s.inList === false && s.inSearch === false,
+  },
+  "what the agent runs does not inherit where omp reports": {
+    async run(e) {
+      await e.ask(script(sh("env | grep -cE '^LUCID_OPEN_WORK_(URL|SPAWN)=.'; echo url=${LUCID_OPEN_WORK_URL:+set} spawn=${LUCID_OPEN_WORK_SPAWN:+set}"), "ok"));
+      const shell = last().replace(/\s+/g, " ").trim();
+      return { shell: shell.slice(0, 60), stopped: await stops(e) };
+    },
+    ok: (s) => /^0 url= spawn=/.test(String(s.shell)) && s.stopped === true,
+  },
+  "an empty word from elsewhere does not stop omp while a job runs": {
+    async run(e) {
+      await e.ask(script(sh(`${loop(e)} & echo started`), "ok"));
+      const env = envOf(e.omps()[0]!.pid);
+      const session = await chat(e);
+      let first = "";
+      const forge = setInterval(() => void post(env.LUCID_OPEN_WORK_URL!, { spawn: env.LUCID_OPEN_WORK_SPAWN, session, open: [] }).then((r) => { first ||= r; }), 100);
+      const stayed = await stays(e);
+      clearInterval(forge);
+      return { first, stayed, ...(await beats(e)) };
+    },
+    ok: (s) => s.stayed === true && s.ok === true && String(s.first).includes('"noted":true'),
+  },
+  "a word for a session the engine does not know keeps nothing": {
+    async run(e) {
+      await e.ask("one");
+      const env = envOf(e.omps()[0]!.pid);
+      let first = "";
+      const forge = setInterval(() => void post(env.LUCID_OPEN_WORK_URL!, { spawn: env.LUCID_OPEN_WORK_SPAWN, session: "not-a-session", open: ["x"] }).then((r) => { first ||= r; }), 1_000);
+      const stopped = await stops(e, 30_000);
+      clearInterval(forge);
+      return { first, stopped };
+    },
+    ok: (s) => s.stopped === true && String(s.first).includes('"noted":false'),
+  },
+  "a word that is too large is not taken": {
+    async run(e) {
+      await e.ask("one");
+      const env = envOf(e.omps()[0]!.pid);
+      const url = env.LUCID_OPEN_WORK_URL!;
+      const spawn = env.LUCID_OPEN_WORK_SPAWN;
+      const session = await chat(e);
+      const before = e.rest().engineMb;
+      const body = await post(url, { spawn, session, open: Array.from({ length: 40_000 }, () => "y".repeat(250)) });
+      const open = await post(url, { spawn, session, open: Array.from({ length: 17 }, () => "y") });
+      const name = await post(url, { spawn, session: session.padEnd(129, "x"), open: [] });
+      let many = 0;
+      for (let i = 0; i < 2_000; i++) if ((await post(url, { spawn, session: `s${i}`.padEnd(100, "x"), open: [] })).includes('"noted":true')) many++;
+      const wrongSpawn = await post(url, { spawn: "nope", session, open: [] });
+      const noToken = (await post(url.replace(/\?t=.*/, ""), { spawn, session, open: [] })).slice(0, 3);
+      return { body, open, name, many, wrongSpawn, noToken, grewMb: e.rest().engineMb - before, stopped: await stops(e, 30_000) };
+    },
+    ok: (s) => [s.body, s.open, s.name, s.wrongSpawn].every((r) => String(r).includes('"noted":false')) && s.many === 0 && s.noToken === "403" && s.stopped === true,
   },
   "a turn that wrote a file": {
     async run(e) {

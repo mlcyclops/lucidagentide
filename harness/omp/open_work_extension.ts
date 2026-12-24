@@ -10,7 +10,8 @@
 //
 // No answer keeps omp: an omp without `ctx.getAsyncJobSnapshot`, a session that has had no event yet, a failed POST.
 // Only the master chat's omp gets LUCID_OPEN_WORK_URL, LUCID_OPEN_WORK_SPAWN and LUCID_OPEN_WORK_MS, and only when the
-// engine stops omp when idle; without them nothing here runs.
+// engine stops omp when idle; without them nothing here runs. The first two are read once and then emptied, so that what
+// the agent starts does not inherit them.
 
 import { engineFetch } from "./engine_channel.ts";
 
@@ -57,12 +58,26 @@ export function sessionOf(ctx: unknown): string | null {
   }
 }
 
+/** Where this process posts. omp loads this file again for every session; the values are in the environment only the
+ *  first time. Emptied, not deleted: omp's shell inherits the environment the process began with, and what omp lays
+ *  over it can replace a value but not remove a name. */
+const KEPT = Symbol.for("lucid.open_work");
+interface Target { url: string; spawn: string; every: number }
+
+function target(): Target | undefined {
+  const kept = globalThis as { [KEPT]?: Target };
+  const url = (process.env.LUCID_OPEN_WORK_URL ?? "").trim();
+  const spawn = (process.env.LUCID_OPEN_WORK_SPAWN ?? "").trim();
+  if (url && spawn) kept[KEPT] = { url, spawn, every: Number(process.env.LUCID_OPEN_WORK_MS) };
+  if (process.env.LUCID_OPEN_WORK_URL !== undefined) process.env.LUCID_OPEN_WORK_URL = "";
+  if (process.env.LUCID_OPEN_WORK_SPAWN !== undefined) process.env.LUCID_OPEN_WORK_SPAWN = "";
+  return kept[KEPT];
+}
+
 export default function openWorkExtension(pi: unknown): void {
   try {
     const api = (pi ?? {}) as { on?: (event: string, handler: (event: unknown, ctx: unknown) => void) => void };
-    const url = (process.env.LUCID_OPEN_WORK_URL ?? "").trim();
-    const spawn = (process.env.LUCID_OPEN_WORK_SPAWN ?? "").trim();
-    const every = Number(process.env.LUCID_OPEN_WORK_MS);
+    const { url, spawn, every } = target() ?? { url: "", spawn: "", every: 0 };
     if (typeof api.on !== "function" || !url || !spawn || !(every >= 50)) return;
     let ctx: unknown = null;
     for (const event of EVENTS) api.on(event, (_event, c) => { ctx = c; });

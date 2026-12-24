@@ -11,7 +11,7 @@ use lucid_api::sessions::SessionPage;
 use serde_json::Value as Json;
 
 use super::approvals::Approvals;
-use super::transcript::Transcript;
+use super::transcript::{Notice, NoticeKind, Transcript};
 
 use super::{ChatArea, Hud, Incoming, TurnView, push};
 use crate::areas::{AreaCtx, EngineCall, ShellEvent};
@@ -158,6 +158,10 @@ impl ChatArea {
     fn show_page(&mut self, page: &SessionPage) {
         self.transcript = Transcript::new();
         for m in &page.messages {
+            if let Some(note) = m.note.as_deref().filter(|n| !n.is_empty()) {
+                self.transcript
+                    .push_notice(Notice::new(NoticeKind::Note, note));
+            }
             self.transcript.push_restored(&m.role, &m.text);
         }
         let shown = page.messages.len();

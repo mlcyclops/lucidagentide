@@ -90,7 +90,7 @@ import { extractUrls, type IterStat, type LocStat, type LoopBlock, type LoopMetr
 import { type LoopDial, clampDialRow, loopVerdict } from "./exec_policy.ts";
 import { type PendingCall, type PendingView, parseTaskCall, pendingSnapshot, settleToolCall, trackToolCall } from "./turn_pending.ts"; // P-STALL.2 (ADR-0263)
 import { CompactionWatch, HEALTH_DEFAULTS, HEALTH_PROBE_NOTE, RecoverMarker, RESUME_MAX_PER_RUN, buildResumeNote, healthVerdict, newEpisode, onActivity, onProbe, onRecover, resumeVerdict, type HealthAction, type HealthEpisode, type HealthInput, type HealthVerdict } from "./health_watch.ts"; // P-HEALTH.1; P-HEALTH.2 resume
-import { addInterject } from "./interject_store.ts"; // P-HEALTH.1: the probe rides the operator-note path
+import { addInterject, restartLine } from "./interject_store.ts"; // P-HEALTH.1: the probe rides the operator-note path
 import { DurationHistory, PROGRESS_TICK_MS, QUIET_MS, progressView, type ProgressView } from "./turn_progress.ts"; // P-PROGRESS.1
 import { PulseTracker, oldestCallStart, pulseVerdict, stoppedCallNote, type SubagentSignal } from "./call_pulse.ts"; // P-LIVENESS.1 (ADR-0418)
 import { stopCallProcesses, workerProcesses } from "./call_pulse_proc.ts"; // P-LIVENESS.1
@@ -176,10 +176,10 @@ function egressTarget(tc: any): string | null {
 /** How often the chat's omp says what it has open, at most (harness/omp/open_work_extension.ts, docs/parity/lean-start.md);
  *  the engine waits three of these for its word. */
 const OPEN_WORK_REPORT_MS = 2_000;
-/** What the agent is told once after its process was replaced under a session that goes on. */
-export function restartLine(why: string): string {
-  return `[LUCID] The agent process was restarted${why ? ` ${why}` : ""}. What it held in memory is gone: shell variables, functions and activated environments, variables of eval cells, background jobs. MCP servers were connected again. Set up again what you need before you rely on it.`;
-}
+/** What omp's word may hold: the entries of `open`, and the sessions kept. A session's name needs no bound of its own:
+ *  only a name the engine gave out itself is taken up. */
+const OPEN_WORK_OPEN_MAX = 16;
+const OPEN_WORK_SESSIONS_MAX = 64;
 const ACP_CONFIG = repoAsset("harness", "omp", "acp_config.yml");
 
 /** The settings overlays EVERY ACP omp child gets (master, util, fleet lane), in order: the static overlay
@@ -824,8 +824,8 @@ class Backend {
   private openWorkUrl: (() => string) | null = null;
   private openWorkSpawn = "";
   private openWorkMs = OPEN_WORK_REPORT_MS;
-  /** What each session of the running omp said last, and when. */
-  private readonly openWork = new Map<string, { at: number; open: string[] }>();
+  /** When each session of the running omp spoke last, and when it last named something open and what. */
+  private readonly openWork = new Map<string, { at: number; openAt: number; open: string }>();
   private openWorkHeard: (() => void) | null = null;
   /** The process and session the last prompt went to: a later prompt in the same session on another process tells the
    *  agent that what the old one held is gone. */
@@ -875,13 +875,25 @@ class Backend {
   /** open_work_extension.ts in the omp that runs now says what `session` has open. Never a sign of use. */
   noteOpenWork(r: { spawn: string; session: string; open: string[] }): boolean {
     if (!this.idle || !r.spawn || r.spawn !== this.openWorkSpawn || !r.session) return false;
-    this.openWork.set(r.session, { at: performance.now(), open: r.open });
+    if (r.open.length > OPEN_WORK_OPEN_MAX) return false;
+    const now = performance.now();
+    const was = this.openWork.get(r.session);
+    if (!was) {
+      // A session is taken up only while it is the chat's, and only so many of them; one that has been silent for
+      // longer than any question looks back makes room.
+      if (r.session !== this.sessionId) return false;
+      if (this.openWork.size >= OPEN_WORK_SESSIONS_MAX) for (const [id, said] of this.openWork) if (said.at < now - 6 * this.openWorkMs) this.openWork.delete(id);
+      if (this.openWork.size >= OPEN_WORK_SESSIONS_MAX) return false;
+    }
+    const named = r.open.length > 0;
+    this.openWork.set(r.session, { at: now, openAt: named ? now : was?.openAt ?? -Infinity, open: named ? r.open[0]! : was?.open ?? "" });
     if (r.session === this.sessionId) this.openWorkHeard?.();
     return true;
   }
 
-  /** omp's own word. Null only if the chat's session said after this question that it has nothing open, and no other
-   *  session of this omp said otherwise in that time. No answer, an older omp, an error: omp stays. */
+  /** omp's own word. Null only if the chat's session said after this question that it has nothing open, and no session
+   *  of this omp named something open in that time: a later empty answer does not take that back. No answer, an older
+   *  omp, an error: omp stays. */
   private async ompSaysOpen(): Promise<string | null> {
     const asked = performance.now();
     const id = this.sessionId;
@@ -894,7 +906,7 @@ class Backend {
     this.openWorkHeard = null;
     const mine = id && id === this.sessionId ? this.openWork.get(id) : undefined;
     if (!mine || mine.at < asked) return "omp did not say that nothing is open";
-    for (const said of this.openWork.values()) if (said.at >= asked - wait && said.open.length > 0) return said.open[0]!;
+    for (const said of this.openWork.values()) if (said.openAt >= asked - wait) return said.open;
     return null;
   }
 

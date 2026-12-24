@@ -5,7 +5,7 @@
 // desktop/scripts/demo_lean_work.ts.
 
 import { describe, expect, test } from "bun:test";
-import { openWork, sessionOf } from "./open_work_extension.ts";
+import openWorkExtension, { openWork, sessionOf } from "./open_work_extension.ts";
 
 const none = { queued: 0, delivering: false, pendingJobIds: [] };
 const ctx = (over: object = {}) => ({
@@ -40,6 +40,24 @@ describe("what a session of omp has open", () => {
     expect(openWork(ctx({ isIdle: undefined }))).toBeNull();
     expect(openWork(ctx({ getAsyncJobSnapshot: () => null }))).toBeNull();
     expect(openWork(ctx({ getAsyncJobSnapshot: () => ({}) }))).toBeNull();
+  });
+
+  test("where to post is read once and emptied in the environment; a later session of the same omp still reports", async () => {
+    const got: { spawn: string; session: string }[] = [];
+    const server = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) { got.push(await req.json() as { spawn: string; session: string }); return Response.json({ ok: true }); } });
+    try {
+      Object.assign(process.env, { LUCID_OPEN_WORK_URL: `http://127.0.0.1:${server.port}/x`, LUCID_OPEN_WORK_SPAWN: "omp-1", LUCID_OPEN_WORK_MS: "50" });
+      const load = (id: string): void => openWorkExtension({ on: (_event: string, handler: (event: unknown, c: unknown) => void) => handler({}, ctx({ sessionManager: { getSessionId: () => id } })) });
+      load("a");
+      expect([process.env.LUCID_OPEN_WORK_URL, process.env.LUCID_OPEN_WORK_SPAWN]).toEqual(["", ""]);
+      load("b");
+      for (let i = 0; i < 100 && new Set(got.map((g) => g.session)).size < 2; i++) await Bun.sleep(20);
+      expect([...new Set(got.map((g) => `${g.spawn} ${g.session}`))].sort()).toEqual(["omp-1 a", "omp-1 b"]);
+    } finally {
+      delete (globalThis as Record<symbol, unknown>)[Symbol.for("lucid.open_work")];
+      for (const name of ["LUCID_OPEN_WORK_URL", "LUCID_OPEN_WORK_SPAWN", "LUCID_OPEN_WORK_MS"]) delete process.env[name];
+      await server.stop(true);
+    }
   });
 
   test("the session it speaks for", () => {

@@ -4738,6 +4738,8 @@ return Bun.serve({
       // docs/parity/lean-start.md: open_work_extension posts { spawn, session, open } from the chat's omp. The idle stop
       // waits for an empty `open` from the omp that runs now; anything else keeps omp. It never counts as use.
       if (p === "/api/agent/open-work" && req.method === "POST") {
+        // omp's word is a few short strings: a body without a stated length, or a longer one, is not read.
+        if (!(Number(req.headers.get("content-length")) <= 8_192)) return json({ ok: true, data: { noted: false } });
         const b = await readBody<{ spawn?: unknown; session?: unknown; open?: unknown }>(req);
         const noted = typeof b.spawn === "string" && typeof b.session === "string" && Array.isArray(b.open)
           && backend.noteOpenWork({ spawn: b.spawn, session: b.session, open: b.open.filter((x): x is string => typeof x === "string").map((x) => x.slice(0, 200)) });
