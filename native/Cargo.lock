@@ -2541,11 +2541,13 @@ name = "lucid-policy"
 version = "0.1.0"
 dependencies = [
  "idna",
+ "lucid-attach",
  "lucid-base",
  "regex",
  "serde",
  "serde_json",
  "url",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
