@@ -46,7 +46,13 @@ jobs:
         if: runner.os == 'macOS'
         shell: bash
         run: echo "CARGO_HOME=$(dirname "$(dirname "$RUNNER_WORKSPACE")")/cargo-home" >> "$GITHUB_ENV"
-      - uses: ./.github/actions/setup-bundled-bun
+      # Not setup-bundled-bun: it reads the version with PowerShell, which the Mac runners do not have.
+      - name: Bun, the version the package holds
+        shell: bash
+        run: echo "BUN_PIN=$(sed -n 's/^const BUN_VERSION = "\([0-9.]*\)";.*/\1/p' desktop/build/fetch-runtimes.ts)" >> "$GITHUB_ENV"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_PIN }}
       - name: Install (root)
         run: bun install --frozen-lockfile
       - name: Install (desktop)
