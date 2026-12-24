@@ -42,6 +42,7 @@ fn dec_engine(v: &Value) -> Option<EngineRecord> {
     (!v.is_null()).then(|| EngineRecord {
         pid: v["pid"].as_u64().unwrap(),
         started_at: v["startedAt"].as_f64().unwrap(),
+        start_ticks: None,
         exe: v["exe"].as_str().unwrap().to_string(),
     })
 }

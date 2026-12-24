@@ -111,7 +111,7 @@ import { WhistleClient, type WhistleTranscriber } from "../harness/voice/whistle
 import { WHISTLE_ASSETS, WHISTLE_MODEL_SHA256, resolveWhistleDir, verifyWhistleAsset } from "./whistle_assets.ts"; // CREATOR-WHISTLE: pinned assets
 import { stageWhistleAssets } from "./whistle_stage.ts"; // CREATOR-WHISTLE: dev-run staging of the pinned assets
 import { installWhisper, removeWhisperModel, shouldAutostartWhisper, startWhisper, stopWhisper, whisperOwned, whisperStatus as whisperRuntimeStatus, type WhisperRuntimeDeps } from "./whisper_runtime.ts"; // P-STT.2b: managed offline Whisper
-import { downloadWhisperModel, resolveWhisperBin, spawnWhisperServer } from "./whisper_manager.ts";
+import { downloadWhisperModel, leftWhisperServers, resolveWhisperBin, spawnWhisperServer } from "./whisper_manager.ts";
 import { stageWhisperBinary } from "./whisper_binary_stage.ts"; // P-STT.7: dev-run pinned-binary staging
 import { whisperServeUrl, type WhisperTier } from "./whisper_install.ts";
 import { devSnapshot, securitySnapshot, type SecuritySnapshot } from "../tools/web/data.ts";
@@ -501,9 +501,10 @@ function whisperDeps(): WhisperRuntimeDeps {
             if (m && Number(m[1]) === port) Bun.spawnSync([system32Exe("taskkill.exe"), "/PID", m[2]!, "/F"]);
           }
         } else {
-          const out = Bun.spawnSync(["lsof", "-ti", `tcp:${port}`, "-sTCP:LISTEN"]).stdout.toString();
-          for (const line of out.split("\n")) {
-            const pid = Number(line.trim());
+          // Many Linux systems have no lsof.
+          const pids = process.platform === "linux" && !Bun.which("lsof") ? leftWhisperServers()
+            : Bun.spawnSync(["lsof", "-ti", `tcp:${port}`, "-sTCP:LISTEN"]).stdout.toString().split("\n").map((line) => Number(line.trim()));
+          for (const pid of pids) {
             if (pid > 0 && pid !== process.pid) { try { process.kill(pid, "SIGTERM"); } catch { /* gone */ } }
           }
         }
@@ -841,6 +842,8 @@ const whisperOnDemand = HANDOFF?.whisperIdleMs ? new WhisperOnDemand({
 // First launch downloads the default tiny model (~78MB); fire-and-forget so the HTTP server never waits.
 void (async () => {
   try {
+    // One that a crashed engine left would be used by the first clip and never stopped.
+    if (whisperOnDemand) for (const pid of leftWhisperServers()) { try { process.kill(pid, "SIGTERM"); } catch { /* gone */ } }
     const d = whisperDeps();
     const v = voiceSettings();
     if (!shouldAutostartWhisper(whisperRuntimeStatus(d), v)) return;
