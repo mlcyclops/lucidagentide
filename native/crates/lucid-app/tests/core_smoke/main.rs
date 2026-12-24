@@ -19,7 +19,8 @@
 //! On GitHub the steps of [`INTERNAL`] run, but are in no report there.
 //!
 //! Results: `report.md`, `report.json`, and for a failed step a picture and the accessibility tree.
-//! Ends with exit code 1 when any step fails. Linux only so far.
+//! Ends with exit code 1 when any step fails, or when the app's log says a part of it did not load.
+//! Linux only so far.
 
 #[cfg(target_os = "linux")]
 mod alone;
@@ -85,9 +86,23 @@ fn verdict(results: &[report::Outcome]) -> bool {
     results.iter().all(|r| r.why.is_none())
 }
 
-/// One failed step among passed ones fails the run, whichever step it is.
+/// The first line of the app's log that says a part of it did not load.
+#[cfg(target_os = "linux")]
+fn left_out(log: &str) -> Option<&str> {
+    log.lines()
+        .find(|l| l.contains("did not load and is left out"))
+}
+
+/// One failed step among passed ones fails the run, whichever step it is, and so does a part the
+/// log says was left out.
 #[cfg(target_os = "linux")]
 fn verdict_rule() -> Result<(), String> {
+    let log = "[front-door] the TypeScript engine is up\n[extensions] judgment_extension did not load and is left out: A Scope\n";
+    if left_out(log).is_none_or(|l| !l.starts_with("[extensions] judgment_extension"))
+        || left_out("[front-door] the TypeScript engine is up\n").is_some()
+    {
+        return Err("a part that did not load does not fail the run".to_owned());
+    }
     let step = |number, why: Option<&str>| report::Outcome {
         number,
         name: "a step",
@@ -103,7 +118,20 @@ fn verdict_rule() -> Result<(), String> {
     }
 }
 
-/// Runs the steps (`only` these, or all). True when every step passed.
+/// Keeps the app's log with the results of the run (`app.txt`). False, with the line, when it says a
+/// part of the app was left out.
+#[cfg(target_os = "linux")]
+#[expect(clippy::print_stdout, reason = "the result of the run")]
+fn log_is_clean(from: &std::path::Path, out: &std::path::Path) -> bool {
+    let log = std::fs::read_to_string(from).unwrap_or_default();
+    let _ = std::fs::write(out.join("app.txt"), &log);
+    left_out(&log).is_none_or(|line| {
+        println!("FAILED: the app's log says: {line}");
+        false
+    })
+}
+
+/// Runs the steps (`only` these, or all). True when every step passed and the log is clean.
 #[cfg(target_os = "linux")]
 #[expect(clippy::print_stdout, reason = "the result of each step as it ends")]
 fn run(only: &[usize]) -> Result<bool, String> {
@@ -199,12 +227,13 @@ fn run(only: &[usize]) -> Result<bool, String> {
         }
     }
     // The verdict is made on every step, before any of them leaves the report.
-    let passed = verdict(&results);
+    let steps_passed = verdict(&results);
     if public {
         results.retain(|r| !INTERNAL.contains(&r.number));
         n.programs.clear();
     }
     w.end();
+    let passed = log_is_clean(&dir.join("app.log"), &out) && steps_passed;
     n.lost = w.lost.take();
     let t = report::write(&out, &program, &results, &w.starts, &n, &w.routes())
         .map_err(text("the report"))?;
