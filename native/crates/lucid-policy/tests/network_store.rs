@@ -54,8 +54,9 @@ fn long_input_is_read_in_one_pass() {
         assert_eq!(normalize_host(t), None);
         let _ = parse_host_entry(t);
     }
+    // Seven seconds and more on a loaded machine. Reading that is not linear would take hours at this length.
     assert!(
-        start.elapsed() < Duration::from_secs(5),
+        start.elapsed() < Duration::from_secs(60),
         "{:?}",
         start.elapsed()
     );
