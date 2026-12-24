@@ -16,7 +16,7 @@ use lucid_settings::clock::Clock;
 use lucid_settings::owner::{FollowUp, Owner, Request, Response};
 use lucid_settings::registry::Effect;
 use lucid_settings::sender::{Delivery, Sender, Transport};
-use lucid_settings::vault_names::{Secret, Vault, VaultError};
+use lucid_settings::vault_names::{Secret, Vault, VaultChange, VaultError};
 use serde_json::{Value, json};
 
 pub(crate) const TOKEN: &str = "a token for the tests";
@@ -187,6 +187,22 @@ impl Vault for MemoryVault {
         }
         Ok(())
     }
+    fn update(&self, change: &mut VaultChange<'_>) -> Result<(), VaultError> {
+        self.open()?;
+        if self.unreadable.load(Ordering::SeqCst) {
+            self.asked.fetch_add(1, Ordering::SeqCst);
+            return Err(VaultError("it cannot be decrypted".into()));
+        }
+        // Read and written under one lock, as the engine's vault does under its lock file.
+        let mut secrets = self.secrets.lock().expect("no test panicked");
+        for (name, secret) in change(&secrets) {
+            match secret {
+                Some(secret) => secrets.insert(name, secret),
+                None => secrets.remove(&name),
+            };
+        }
+        Ok(())
+    }
 }
 
 /// Something a test does in the middle of a call, once.
@@ -197,6 +213,8 @@ pub(crate) struct Hooked {
     pub(crate) inner: Arc<MemoryVault>,
     /// Before the next read.
     pub(crate) on_read: Once,
+    /// After the next read that is not part of an update: whoever writes what it read then writes over this.
+    pub(crate) after_read: Once,
     /// After the next write that stores a secret.
     pub(crate) on_store: Once,
 }
@@ -206,6 +224,7 @@ impl Hooked {
         Arc::new(Self {
             inner: Arc::clone(inner),
             on_read: Once::default(),
+            after_read: Once::default(),
             on_store: Once::default(),
         })
     }
@@ -221,11 +240,25 @@ fn run_once(once: &Once) {
 impl Vault for Hooked {
     fn read(&self) -> Result<BTreeMap<String, Secret>, VaultError> {
         run_once(&self.on_read);
-        self.inner.read()
+        let read = self.inner.read();
+        run_once(&self.after_read);
+        read
     }
     fn write(&self, changes: &[(String, Option<Secret>)]) -> Result<(), VaultError> {
         let written = self.inner.write(changes);
         if changes.iter().any(|(_, secret)| secret.is_some()) {
+            run_once(&self.on_store);
+        }
+        written
+    }
+    fn update(&self, change: &mut VaultChange<'_>) -> Result<(), VaultError> {
+        let mut stores = false;
+        let written = self.inner.update(&mut |now| {
+            let changes = change(now);
+            stores = changes.iter().any(|(_, secret)| secret.is_some());
+            changes
+        });
+        if stores {
             run_once(&self.on_store);
         }
         written

@@ -290,16 +290,24 @@ impl Owner {
         let (file, bytes) = self.current(writing)?;
         // The new secrets go in before the file that names them.
         let stored: Vec<_> = taken.entries.into_iter().chain(taken.keys).collect();
-        let mut before = Vec::new();
+        // What each name held, taken in the same step that stores the new secret.
+        let mut before: Option<Vec<(String, Option<Secret>)>> = None;
         if !stored.is_empty() {
-            // A vault that cannot be read may start afresh with the first new secret; there is nothing to put back.
-            let vault = self.vault.read().unwrap_or_default();
-            before.extend(
-                stored
-                    .iter()
-                    .map(|(name, _)| (name.clone(), vault.get(name).cloned())),
-            );
-            self.vault.write(&stored)?;
+            let known = self.vault.update(&mut |vault| {
+                before = Some(
+                    stored
+                        .iter()
+                        .map(|(name, _)| (name.clone(), vault.get(name).cloned()))
+                        .collect(),
+                );
+                stored.clone()
+            });
+            if known.is_err() {
+                // A vault that cannot be read may start afresh with the first new secret; there is nothing to put
+                // back.
+                before = None;
+                self.vault.write(&stored)?;
+            }
         }
         if changes.is_empty() {
             return Ok(());
@@ -313,7 +321,9 @@ impl Owner {
             take_plain(&mut new);
         }
         if let Err(e) = file::write(&self.path, bytes.as_deref(), &new, &|| true, &*self.log) {
-            self.put_back(&stored, before);
+            if let Some(before) = &before {
+                self.put_back(&stored, before);
+            }
             return Err(e.into());
         }
         self.remove_unused(&changes, &file, &new);
@@ -321,22 +331,16 @@ impl Owner {
     }
 
     /// After a save that could not write the file: each name gets back what it held `before`, where it still holds
-    /// what that save `stored`. Someone else may have stored a newer secret meanwhile.
-    fn put_back(&self, stored: &[(String, Option<Secret>)], before: Vec<(String, Option<Secret>)>) {
-        if stored.is_empty() {
-            return;
-        }
-        let written = self.vault.read().and_then(|now| {
-            let back: Vec<_> = stored
+    /// what that save `stored`. Someone else may have stored a newer secret meanwhile, so the vault is read,
+    /// compared and written in one step.
+    fn put_back(&self, stored: &[(String, Option<Secret>)], before: &[(String, Option<Secret>)]) {
+        let written = self.vault.update(&mut |now| {
+            stored
                 .iter()
                 .zip(before)
                 .filter(|((name, new), _)| now.get(name) == new.as_ref())
-                .map(|(_, old)| old)
-                .collect();
-            if back.is_empty() {
-                return Ok(());
-            }
-            self.vault.write(&back)
+                .map(|(_, old)| old.clone())
+                .collect()
         });
         if let Err(e) = written {
             (self.log)(&format!("an unused secret stays in the vault: {e}"));
@@ -370,8 +374,7 @@ impl Owner {
         let secrets = take_plain(&mut moved);
         // A vault that cannot be read is left as it is.
         self.vault
-            .read()
-            .and_then(|_| self.vault.write(&secrets))
+            .update(&mut |_| secrets.clone())
             .map_err(|e| e.to_string())?;
         let bytes = json::to_text(&Value::Object(moved.clone())).into_bytes();
         // The generation before is written without the secrets too.
@@ -405,7 +408,7 @@ impl Owner {
             return;
         }
         // A vault that cannot be read is left as it is.
-        if let Err(e) = self.vault.read().and_then(|_| self.vault.write(&unused)) {
+        if let Err(e) = self.vault.update(&mut |_| unused.clone()) {
             (self.log)(&format!("an unused secret stays in the vault: {e}"));
         }
     }

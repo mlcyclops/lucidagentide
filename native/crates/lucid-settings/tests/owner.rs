@@ -818,6 +818,39 @@ fn a_failed_save_does_not_put_back_over_a_newer_secret() {
 }
 
 #[test]
+fn putting_a_secret_back_leaves_no_time_for_another_writer_between_reading_and_writing() {
+    let scratch = Scratch::new();
+    scratch.put("{}");
+    let vault = MemoryVault::with(&[("key:K", "old")]);
+    let hooked = Hooked::new(&vault);
+    let owner = owner(&scratch, &FakeClock::new(), &hooked);
+    // The file cannot be written, so the owner puts the key back. Someone else stores a newer key right after the
+    // owner has read the vault for that, if it reads the vault in a step of its own.
+    let ran = Arc::new(AtomicU32::new(0));
+    let (sender, blocked) = (Arc::clone(&vault), block(scratch.file()));
+    let (hooks, count) = (Arc::clone(&hooked), Arc::clone(&ran));
+    *hooked.on_store.lock().expect("no test panicked") = Some(Box::new(move || {
+        blocked();
+        *hooks.after_read.lock().expect("no test panicked") = Some(Box::new(move || {
+            let newer = [("key:K".to_owned(), Some(Secret::new("newer")))];
+            sender.write(&newer).expect("stored");
+            count.fetch_add(1, Ordering::SeqCst);
+        }));
+    }));
+    let saved = owner.update(|settings| {
+        settings.values["keys"] = json!({"K": "mine"});
+        settings.values.insert("theme".into(), json!("b"));
+    });
+    assert!(matches!(saved, Err(SaveError::File(_))));
+    let want = if ran.load(Ordering::SeqCst) == 0 {
+        "old"
+    } else {
+        "newer"
+    };
+    assert_eq!(vault.get("key:K").as_deref(), Some(want));
+}
+
+#[test]
 fn an_own_save_keeps_the_old_secret_until_the_file_is_written() {
     let scratch = Scratch::new();
     scratch.put(r#"{"mcpServers":[{"id":"a","tokenRef":"mcp:a@11111111"}]}"#);

@@ -37,6 +37,11 @@ impl fmt::Debug for Secret {
 #[error("{0}")]
 pub struct VaultError(pub String);
 
+/// What [`Vault::update`] is given: it gets every name with its secret and says what to store, `None` to remove a
+/// name.
+pub type VaultChange<'a> =
+    dyn FnMut(&BTreeMap<String, Secret>) -> Vec<(String, Option<Secret>)> + 'a;
+
 /// The engine's vault: folder `lucid-engine-vault` beside the settings file, or `LUCID_ENGINE_VAULT_DIR`.
 pub trait Vault: Send + Sync {
     /// Every name with its secret. Empty when nothing is stored.
@@ -54,6 +59,14 @@ pub trait Vault: Send + Sync {
     /// # Errors
     /// When nothing was stored.
     fn write(&self, changes: &[(String, Option<Secret>)]) -> Result<(), VaultError>;
+
+    /// Reads the vault and stores what `change` makes of it, as [`Self::write`] does, in one step and under the
+    /// vault's lock for several processes: nobody else writes between the two. `change` is called once at most.
+    ///
+    /// # Errors
+    /// When the vault cannot be read, and then `change` is not called and nothing is written; or when nothing was
+    /// stored.
+    fn update(&self, change: &mut VaultChange<'_>) -> Result<(), VaultError>;
 }
 
 /// An entry that may have a secret.
