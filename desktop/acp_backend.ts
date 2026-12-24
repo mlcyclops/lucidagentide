@@ -19,6 +19,8 @@ import { ACPClient, acpLogPath } from "./acp.ts";
 import { LiveTurn, type TurnAttachment, type TurnSnapshot, type TurnStatus } from "./turn_recovery.ts";
 import { engineIncident, logTail } from "./engine_recovery.ts"; // P-RECOVER.1 (ADR-0385)
 import { engineDataRoot, incidentDir, recordIncident } from "./incident_store.ts"; // P-RECOVER.1 (ADR-0385)
+import { IdleStop, ompWork, readCatalog, selected, type SessionReply, writeCatalog } from "./lean_start.ts"; // docs/parity/lean-start.md
+import { APP_VERSION } from "./version.ts";
 import type { IncidentEvent, IncidentKind, IncidentOutcome } from "./incident_report.ts";
 import { ACP_INTERACTIVE_CLIENT_CAPS } from "./acp_client_caps.ts"; // P-FLEET.L14 (ADR-0337): one shared definition
 import { AGENT_BUILDER_POLICY, BUILD_POLICY, DATA_INTEGRATION_POLICY, DELEGATION_POLICY, ENGAGEMENT_POLICY, JEV_POLICY, PREVIEW_POLICY, SLASH_COMMAND_POLICY } from "../harness/prompt/assembler.ts";
@@ -900,6 +902,128 @@ class Backend {
   // session's task to the other writers (the user's last prompt, clipped).
   onAuthoredPath: ((path: string) => void) | null = null;
   private readonly pendingWrites = new PendingWrites();
+  // -- docs/parity/lean-start.md: all of it null, and never looked at again, unless the engine's starter asked for it --
+  /** Stops the chat's omp after an idle time. */
+  private idle: IdleStop | null = null;
+  /** The same for the omp of side completions. */
+  private utilIdle: IdleStop | null = null;
+  /** Why omp has to stay although no turn runs (a guest who may drive). */
+  private neededElsewhere: () => string | null = () => null;
+  /** The session the stopped omp held and what it had selected. start() opens it again before anyone gets the process. */
+  private asleep: { id: string; mode: string; selected: Record<string, string> } | null = null;
+  /** Counts restart(), so that a start it overtook does not hand out a process with the old settings. */
+  private restarts = 0;
+  /** Set while a prompt waits for omp; Stop marks it, and then it is not sent. */
+  private unsent: { stopped: boolean } | null = null;
+  private catalogFile: string | null = null;
+  /** restart() was asked for because something changed: only a new omp knows the lists. */
+  private catalogStale = false;
+  /** When omp gave the lists; null once it has given them in this run and nothing changed since. */
+  private listsAt: number | null = 0;
+
+  /** Run omp only while it is needed. Called once, before the first request. */
+  startLean(o: { idleMs: number; neededElsewhere: () => string | null; sessionFile: (id: string) => string | undefined }): void {
+    this.neededElsewhere = o.neededElsewhere;
+    this.idle = new IdleStop({
+      idleMs: o.idleMs,
+      runs: () => !!this.acp && !this.acp.isDead,
+      busy: () => this.whyAwake(),
+      look: () => ompWork(this.acp!, (this.sessionId && o.sessionFile(this.sessionId)) || null, o.idleMs),
+      stop: () => this.fallAsleep(),
+    });
+    this.utilIdle = new IdleStop({
+      idleMs: o.idleMs,
+      runs: () => !!this.utilAcp && !this.utilAcp.isDead,
+      busy: () => this.utilPending > 0 || this.spareWarming || this.utilAcp?.isWaiting ? "a side completion runs" : null,
+      stop: () => { const old = this.utilAcp; this.utilAcp = null; this.spare = null; void old?.stop(); },
+    });
+    void ompBinAsync().catch(() => {}); // which omp to run is found out once, and not when somebody waits
+    const root = engineDataRoot();
+    this.catalogFile = root && join(root, "omp-catalog.json");
+    const known = readCatalog(this.catalogFile, currentWorkspace(), APP_VERSION);
+    if (!known) return;
+    this.configOptions = known.configOptions;
+    this.listsAt = known.at;
+    if (known.here) { this.availableModes = known.modes; this.commands = known.commands; }
+    else this.catalogStale = true;
+  }
+
+  /** omp is about to be used: have it ready, with the session open. */
+  async needed(): Promise<void> { if (this.idle) await this.ensureSession(); }
+
+  /** Not to be stopped yet; one that sleeps is left asleep. */
+  keepAwake(): void { this.idle?.used(); }
+
+  /** What speaks against stopping omp now, or null. */
+  private whyAwake(): string | null {
+    if (this.switchBlocker() || this.listener) return "a turn runs";
+    if (this.permPending.size > 0 || this.pendingPerms > 0) return "a question is open";
+    if (this.openCalls.size > 0) return "a tool runs";
+    if (this.compaction.active) return "omp shortens its context";
+    if (this.sessioning || this.acp?.isWaiting) return "omp works on a request";
+    if (this.healthBusy || this.folderHold) return "a recovery or a folder change runs";
+    if (this.utilPending > 0) return "a side completion runs";
+    return this.neededElsewhere();
+  }
+
+  private fallAsleep(): void {
+    const old = this.acp!;
+    if (this.sessionId) this.asleep = { id: this.sessionId, mode: this.currentModeId, selected: selected(this.configOptions) };
+    this.acp = null;
+    this.starting = null;
+    this.retired = old; // start() waits for its end
+    void old.stop();
+    console.log("[lean] omp was idle and is stopped until it is needed");
+  }
+
+  /** Open the session of the stopped omp in the new one, `acp`, with the same mode, model and thinking. If that fails
+   *  nothing is handed out and the next start tries again; only a session omp no longer has is given up. */
+  private async wake(acp: ACPClient): Promise<void> {
+    const was = this.asleep!;
+    const at = Date.now();
+    this.replaying = true;
+    try {
+      const s = await acp.request<SessionReply | null>("session/resume", { sessionId: was.id, cwd: currentWorkspace(), mcpServers: mcpServersForAcp() }, { timeoutMs: RESUME_MS });
+      if (Array.isArray(s?.configOptions)) this.configOptions = s.configOptions;
+      if (s?.modes) this.availableModes = s.modes.availableModes ?? [];
+      this.currentModeId = String(s?.modes?.currentModeId ?? "default");
+      if (was.mode !== this.currentModeId) {
+        await acp.request("session/set_mode", { sessionId: was.id, modeId: was.mode }, { timeoutMs: SESSION_MS });
+        this.currentModeId = was.mode;
+      }
+      for (const configId of ["model", "thinking"]) {
+        const value = was.selected[configId];
+        if (!value || selected(this.configOptions)[configId] === value) continue;
+        const r = await acp.request<SessionReply | null>("session/set_config_option", { sessionId: was.id, configId, value }, { timeoutMs: SESSION_MS });
+        if (Array.isArray(r?.configOptions)) this.configOptions = r.configOptions;
+      }
+      if (this.asleep === was) { this.asleep = null; this.syncModelEnv(); }
+    } catch (e) {
+      if (!/session not found/i.test(errText(e))) {
+        this.retired = acp;
+        void acp.stop();
+        throw new Error(`The chat session could not be opened again: ${errText(e)}`);
+      }
+      if (this.asleep !== was) return;
+      this.asleep = null;
+      this.sessionId = null;
+      this.memoryRecallDelivered = false;
+      this.recordRecovery("session-unrecoverable", "not-recovered",
+        "LUCID tried to reopen the chat session after an idle time and the agent no longer has it. The next message starts a new chat session.",
+        [{ at, what: "The agent process was started again after an idle time." }, { at: Date.now(), what: `The agent could not open the session (${errText(e)}).` }]);
+    } finally {
+      this.replaying = false;
+    }
+  }
+
+  /** Write down the lists for the next run of the engine. */
+  private keepCatalog(): void {
+    if (this.catalogStale) return;
+    writeCatalog(this.catalogFile, currentWorkspace(), APP_VERSION, { configOptions: this.shownOptions(), modes: this.availableModes, commands: this.commands });
+  }
+
+  /** Whether the lists omp gave last can be shown without asking it. */
+  private catalogKnown(): boolean { return !!this.idle && !this.catalogStale && this.configOptions.length > 0; }
   private readonly aiLoc = new AiLocCaptureTracker();
   checkoutBriefing: (() => Promise<string>) | null = null;
   /** ADR-0414: drains the operator notes still waiting for "master" into a block that opens the next
@@ -1259,8 +1383,10 @@ class Backend {
     // watchdog noticed, and after the watchdog's budget it never did. The util connection already had
     // this rule (startUtil); the master now shares it, and resumes the session the dead child held.
     if (this.acp?.isDead) this.dropDeadMaster();
+    this.idle?.used();
     if (this.acp) return;
     if (!this.starting) {
+      const restarts = this.restarts;
       this.starting = (async () => {
         // P-RECOVER.1 (ADR-0385): never spawn beside the child restart() retired. Its whole process tree must
         // be confirmed ended first (ACPClient.stop), or the old agent and its tools could still be working in
@@ -1341,6 +1467,7 @@ class Backend {
         const requestFile = mxcRequestFileOf(spawnPlan.args);
         if (spawnPlan.contained && requestFile) acp.releaseAfterStart(() => releaseMxcRequest(requestFile));
         acp.onNotify = (method, params) => {
+          this.idle?.used();
           if (method !== "session/update") {
             if (this.acp === acp && !this.replaying && this.streamArm && this.compaction.observe(method, params?.sessionId, this.sessionId)) {
               this.streamArm();
@@ -1496,12 +1623,13 @@ class Backend {
               break;
             }
             case "usage_update": this.emit({ type: "usage", used: Number(u.used ?? 0), size: Number(u.size ?? 0), cost: Number(u.cost?.amount ?? 0) }); break;
-            case "available_commands_update": this.commands = u.availableCommands ?? []; break;
+            case "available_commands_update": this.commands = u.availableCommands ?? []; this.keepCatalog(); break;
             case "config_option_update": if (u.configOptions) { this.configOptions = u.configOptions; this.syncModelEnv(); } break;
             case "current_mode_update": this.currentModeId = String(u.currentModeId ?? this.currentModeId); break;
           }
         };
         acp.onRequest = async (m, params) => {
+          this.idle?.used();
           // P-EXEC.2 (ADR-0110): omp (≥16.1) routes its per-tool "Approve/Deny" approval — and plan-mode
           // approval — through an ACP FORM elicitation (`elicitation/create`), gated on the client
           // advertising `elicitation.form`. This approval runs as an INNER wrapper, AFTER (and only if)
@@ -1685,11 +1813,18 @@ class Backend {
         // other caller awaits `starting`, so none can see a session-less child and mint a fresh session
         // that the resume would then silently replace.
         if (this.revivePending || this.reviveId) await this.finishRevival(acp);
+        else if (this.asleep) await this.wake(acp);
+        if (this.idle && restarts !== this.restarts) {
+          // restart() came in between: this process has the old settings and belongs to nobody.
+          if (!(await acp.stop())) throw new Error(AGENT_NOT_STOPPED);
+          return this.start();
+        }
         this.acp = acp;
+        this.idle?.used();
       })().catch((e) => {
         // A failed handshake must not poison every later call: drop the memoized promise so the NEXT
         // start() respawns. Without this, one timed-out initialize disables chat until app restart.
-        this.starting = null;
+        if (!this.idle || restarts === this.restarts) this.starting = null;
         if (this.revivePending) this.failRevival(e);
         throw e;
       });
@@ -1712,9 +1847,10 @@ class Backend {
         const s: any = await this.acp!.request("session/new", { cwd: currentWorkspace(), mcpServers: mcpServersForAcp() }, { timeoutMs: SESSION_MS });
         this.sessionId = s?.sessionId ?? s?.id ?? null;
         if (Array.isArray(s?.configOptions)) this.configOptions = s.configOptions;
+        this.catalogStale = false; this.listsAt = null;
         this.modelNext = this.startupTarget(remembered);
         if (s?.modes) { this.availableModes = s.modes.availableModes ?? []; this.currentModeId = String(s.modes.currentModeId ?? "default"); }
-        await sleep(350); // let available_commands_update arrive
+        if (!this.idle) await sleep(350); // let available_commands_update arrive
         this.syncModelEnv();
         // ADR-0217 + R-07 (#347): on a FRESH session (launch / respawn), apply the model policy (AskSage
         // lockdown + managed allowed/denied) so the picker + status reflect a permitted model. FIRE-AND-FORGET
@@ -1806,18 +1942,36 @@ class Backend {
    *  a brand-new install's first session (before the model is learned) record model 'unknown'; every
    *  session after that is exact. (ADR-0031, revised under P-IDE.1b.) */
   private syncModelEnv(): void {
+    this.keepCatalog();
     const model = this.activeModel();
     if (!model || (this.modelNext && model !== this.modelNext)) return;
     setLastModel(model);
     process.env.LUCID_MODEL = model;
   }
 
+  /** `/api/config`. With omp on demand it answers at once with what is known, and `asOf` says how old that is (0: nothing
+   *  is known) until omp has given the list in this run. `fresh` gives omp's own list: it waits for a start that is
+   *  under way or about to come, and asks for one itself only if nothing is known. */
+  async config(fresh: boolean): Promise<{ data: any[]; asOf?: number }> {
+    if (!this.idle) return { data: await this.getConfig() };
+    if (fresh && this.listsAt !== null) {
+      const coming = () => this.starting || this.sessioning || !this.catalogKnown();
+      for (let i = 0; i < 50 && !coming() && this.listsAt !== null; i++) await sleep(200);
+      if (coming()) await this.ensureSession().catch(() => {});
+    }
+    return { data: this.shownOptions(), ...(this.listsAt === null ? {} : { asOf: this.listsAt }) };
+  }
   async getConfig(): Promise<any[]> {
+    if (this.catalogKnown()) return this.shownOptions();
     // Never block the model picker on a slow/hung omp session init. Warm the session, but cap the wait:
     // if it isn't ready in time, return whatever config we have so far and let ensureSession keep warming
     // in the background — the renderer re-polls and adopts the live list once session/new lands. This turns
     // "picker frozen on 'updating…' forever" into "worst case, a briefly-stale list that self-heals".
     await Promise.race([this.ensureSession().catch(() => {}), sleep(CONFIG_WARM_MS)]);
+    return this.shownOptions();
+  }
+  /** The options with the model that is being switched to. */
+  private shownOptions(): any[] {
     const next = this.modelNext;
     return next ? this.configOptions.map((c) => (c?.id === "model" ? { ...c, currentValue: next } : c)) : this.configOptions;
   }
@@ -1830,7 +1984,7 @@ class Backend {
   }
   /** P-ACP.2/3: the ACP session modes + the active omp mode + the derived 3-way UI mode. */
   async getModes(): Promise<{ available: any[]; current: string; ui: string; permissionMode: string }> {
-    await this.ensureSession();
+    if (!this.catalogKnown()) await this.ensureSession();
     return { available: this.availableModes, current: this.currentModeId, ui: this.uiMode(), permissionMode: this.permissionMode };
   }
   /** Switch the ACP session mode via session/set_mode (canonical; emits current_mode_update). */
@@ -2018,7 +2172,7 @@ class Backend {
     fn(optionId && optionId.length ? optionId : null);
     return true;
   }
-  async getCommands(): Promise<any[]> { await this.ensureSession(); return this.commands.map((c) => ({ name: c.name, description: c.description, hint: c.input?.hint })); }
+  async getCommands(): Promise<any[]> { if (!this.catalogKnown()) await this.ensureSession(); return this.commands.map((c) => ({ name: c.name, description: c.description, hint: c.input?.hint })); }
   async setConfig(configId: string, value: string): Promise<any[]> {
     await this.ensureSession();
     const r: any = await this.acp!.request("session/set_config_option", { sessionId: this.sessionId, configId, value }).catch(() => null);
@@ -2131,7 +2285,10 @@ class Backend {
     // switchBlocker(), so this never widens a plain switch into a work-canceling path (#390).
     await this.stopGoalForSwitch();
     this.clearTurnRecovery();
-    await this.start();
+    const { asleep, restarts } = this;
+    this.asleep = null; // omp need not open the session that is left
+    try { await this.start(); }
+    catch (e) { if (restarts === this.restarts) this.asleep ??= asleep; throw e; }
     await this.releaseOtherSession(this.acp!, id);
     this.replaying = true;
     try {
@@ -2145,7 +2302,10 @@ class Backend {
   async newSession(): Promise<void> {
     await this.stopGoalForSwitch(); // #460 case 1: same contract as loadSession above
     this.clearTurnRecovery();
-    await this.start();
+    const { asleep, restarts } = this;
+    this.asleep = null;
+    try { await this.start(); }
+    catch (e) { if (restarts === this.restarts) this.asleep ??= asleep; throw e; }
     if (this.sessionId) await this.acp!.request("session/close", { sessionId: this.sessionId }).catch(() => {});
     this.sessionId = null;
     this.memoryRecallDelivered = false; // re-deliver the cross-session recall once in the fresh session
@@ -2163,6 +2323,7 @@ class Backend {
     if (old) { this.retired = old; try { void old.stop(); } catch { /* ignore */ } }
     try { this.utilAcp?.stop(); } catch { /* ignore */ } // P-KG-INGEST.4: respawn the util omp too (fresh env/keys)
     this.starting = null; this.sessionId = null; this.modelNext = ""; this.listener = null;
+    this.asleep = null; this.restarts++; this.catalogStale = true; this.listsAt ??= Date.now();
     this.reviveId = null; this.revivePending = false; // P-RECOVER.1: a deliberate restart supersedes an on-demand revival
     this.utilAcp = null; this.utilStarting = null; this.utilSink = null;
     this.memoryRecallDelivered = false; // persona/skill/profile are re-delivered every turn anyway (#54)
@@ -2262,6 +2423,7 @@ class Backend {
     this.execTurnPrograms.clear(); this.execTurnAll = false; // P-EXEC.1: allow-turn scope is per-turn
     this.chatGate.begin(); // P-KG-INGEST.3: a chat turn is live → background extraction should yield to it
     this.turnDiag(`prompt.start session=${this.sessionId}`);
+    if (this.idle) this.unsent = { stopped: false };
     try {
       await this.ensureSession();
       await this.modelReady();
@@ -2311,6 +2473,8 @@ class Backend {
       let carried = "";
       if (this.carriedNotes) { try { carried = this.carriedNotes(); } catch { carried = ""; } }
       if (carried) content[0] = { type: "text" as const, text: `${head}${carried}\n\n${text}` };
+      if (this.unsent?.stopped) return; // Stop came while omp was starting
+      this.unsent = null;
       progressTimer = setInterval(this.progressTick, PROGRESS_TICK_MS);
       progressTimer.unref?.();
       arm(); // start the slow-notice clock now (covers silence BEFORE the first token)
@@ -2949,6 +3113,7 @@ class Backend {
     // A user Stop that reaches a running /goal loop through the plain chat cancel (the composer's turn view
     // routes Stop there) must end the LOOP, not just this iteration, or the next iteration starts at once.
     if (!opts?.forRecover && this.goalActive) this.goalCancelled = true;
+    if (this.unsent) this.unsent.stopped = true;
     try { if (this.acp && this.sessionId) this.acp.notify("session/cancel", { sessionId: this.sessionId }); } catch { /* best-effort */ }
   }
 
@@ -3326,6 +3491,7 @@ class Backend {
   /** Lazily spawn the dedicated util omp. Returns null on spawn failure (→ shared-connection fallback). */
   private async startUtil(): Promise<ACPClient | null> {
     if (this.utilAcp?.isDead) this.utilAcp = null; // a dead connection is worse than none: it never answers
+    this.utilIdle?.used();
     if (this.utilAcp) return this.utilAcp;
     if (!this.utilStarting) {
       this.utilStarting = (async () => {
@@ -3357,6 +3523,7 @@ class Backend {
           acp.start();
           await acp.request("initialize", { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false } } }, { timeoutMs: HANDSHAKE_MS });
           this.utilAcp = acp;
+          this.utilIdle?.used();
           return acp;
         } catch {
           // Handshake timed out or the spawn failed: kill the half-open child so it can't linger, and
@@ -3386,7 +3553,7 @@ class Backend {
       // backstop that guarantees utilLock always advances, so a batch import can never wedge on one call.
       const deadline = deadlineSignal(COMPLETE_MS, opts.signal);
       try {
-        await this.start();
+        if (!this.catalogKnown()) await this.start(); // the list of models below comes from it
         // CUI lockdown: a throwaway util session starts on omp's DEFAULT model (a direct provider), so under
         // lockdown the model is always pinned through the same governed clamp as a turn, or refused + audited.
         const pin = this.completionModel(opts.model);
@@ -3399,12 +3566,13 @@ class Backend {
         const util = await this.startUtil();
         const fb = opts.fallbackModel && opts.fallbackModel !== opts.model ? this.completionModel(opts.fallbackModel) : null;
         const inner = { ...opts, model: pin.model, fallbackModel: fb?.ok ? fb.model : undefined, signal: deadline.signal };
+        if (!util) await this.start();
         return completionPath(!!util) === "dedicated" ? await this.completeOn(util!, system, user, inner) : await this.completeShared(system, user, inner);
       } catch { return ""; } // start()/startUtil() can now REJECT (timeout); an extraction failure is just "no facts"
       finally { deadline.dispose(); }
     });
     this.utilLock = run.then(() => {}, () => {}); // next complete() waits for this one
-    void this.utilLock.then(() => { this.utilPending--; });
+    void this.utilLock.then(() => { this.utilPending--; this.utilIdle?.used(); });
     return run;
   }
 

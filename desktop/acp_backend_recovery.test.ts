@@ -107,9 +107,10 @@ if (process.env.FAKE_LOAD_FAIL === "1") {
   await import(${JSON.stringify(pathToFileURL(FAKE_AGENT).href)});
 }
 // Registered AFTER the agent's own stdin listener: attaching first would start the stream flowing before
-// the agent listens, and it could miss the first request.
+// the agent listens, and it could miss the first request. It still runs first, so a request is
+// in the trace before its answer is out.
 let traceBuf = "";
-process.stdin.on("data", (c) => {
+process.stdin.prependListener("data", (c) => {
   traceBuf += String(c);
   let nl;
   while ((nl = traceBuf.indexOf("\\n")) >= 0) {
