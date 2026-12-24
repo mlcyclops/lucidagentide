@@ -36,9 +36,10 @@ pub(crate) struct CardModels {
 }
 
 impl CardModels {
-    /// The labelled list, `None` until it is known.
+    /// The labelled list, `None` until the engine named a model.
     pub(crate) fn offered(&self) -> Option<&[ModelOption]> {
-        self.all.is_some().then_some(&self.offered)
+        let known = self.all.as_ref().is_some_and(|all| !all.is_empty());
+        known.then_some(&self.offered)
     }
 
     /// The list may have changed: the next pump reads it again.

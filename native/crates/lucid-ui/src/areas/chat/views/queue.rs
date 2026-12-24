@@ -23,6 +23,8 @@ const TEXT: TypeStyle = CAPTION;
 const COUNT: TypeStyle = TINY.weight(600.0);
 /// `.q-pill { gap }`.
 const GAP: f32 = 7.0;
+/// The least of a prompt that is shown.
+const LEAST_TEXT: f32 = 20.0;
 
 /// What the user asked of one staged item (by index).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -137,9 +139,9 @@ pub fn stack_ui(
         let all = ui.available_width() - 4.0;
         let margin = l.queued.margin();
         let push = &l.queued_push;
-        let fixed = margin.sum().x
-            + text_width(ui, BADGE, &badge.to_uppercase())
-            + GAP
+        let badge_w = text_width(ui, BADGE, &badge.to_uppercase()) + GAP;
+        let mut fixed = margin.sum().x
+            + badge_w
             + images
                 .as_deref()
                 .map_or(0.0, |t| text_width(ui, COUNT, t) + GAP)
@@ -150,7 +152,15 @@ pub fn stack_ui(
             + 18.0
             + GAP;
         let wanted = text_width(ui, TEXT, &q.text.replace('\n', " ")) + 1.0;
-        let text_w = wanted.min((all * 0.72 - fixed).max(90.0)).max(20.0);
+        // A narrow column goes without the badge; the tip says the same.
+        let badged = fixed + LEAST_TEXT <= all;
+        if !badged {
+            fixed -= badge_w;
+        }
+        let text_w = wanted
+            .min((all * 0.72 - fixed).max(90.0))
+            .min(all - fixed)
+            .max(LEAST_TEXT);
         let width = (fixed + text_w).min(all);
         // By the prompt itself: a sent one leaves, and a second Enter must not remove the next.
         // The buttons of two pills have the same names: the group says whose they are.
@@ -171,7 +181,9 @@ pub fn stack_ui(
                             Layout::left_to_right(Align::Center),
                             |ui| {
                                 ui.spacing_mut().item_spacing.x = GAP;
-                                caps(ui, BADGE, badge, l.txt_4);
+                                if badged {
+                                    caps(ui, BADGE, badge, l.txt_4);
+                                }
                                 if let Some(t) = &images {
                                     tooltip(
                                         COUNT.line_label(ui, t, l.txt_3),

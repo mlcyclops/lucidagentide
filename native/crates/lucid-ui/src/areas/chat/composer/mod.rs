@@ -372,12 +372,6 @@ impl Composer {
             self.policy_asked = true;
             self.tray.ensure_policy(engine);
         }
-        if focused
-            && !self.had_focus
-            && let Some(s) = &mut self.slash
-        {
-            s.on_focus(engine);
-        }
         self.had_focus = focused;
         self.tray.set_image_count(self.images.len());
         if self.tray.drain(engine) || self.tray.has_replies() {
@@ -491,10 +485,10 @@ impl Composer {
         }
     }
 
-    /// The prompt in the field, once the engine took the skills it waited for ([`Self::prepare`]).
+    /// The prompt in the field, once the engine gave the answers it waited for ([`Self::prepare`]).
     pub(in super::super) fn take_ready(&mut self, ctx: &AreaCtx<'_>) -> Option<String> {
         let text = self.text.trim();
-        if self.paused || !self.slash.as_mut()?.skills_on(text, ctx) {
+        if self.paused || !self.slash.as_mut()?.ready(text, ctx) {
             return None;
         }
         let text = text.to_owned();

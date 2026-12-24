@@ -213,8 +213,8 @@ pub struct ChatArea {
     chooser: Option<String>,
     /// The composer takes focus at its next draw (the chooser was canceled).
     focus_composer: bool,
-    /// The heights of the queue and of what stands under it, last frame.
-    queue_h: f32,
+    /// The size of the queue and the height of what stands under it, last frame.
+    queue: egui::Vec2,
     under_queue: f32,
     /// The user pressed Stop: staged prompts wait until they send again.
     stop_holds: bool,
@@ -285,7 +285,7 @@ impl Default for ChatArea {
             staged: Vec::new(),
             chooser: None,
             focus_composer: false,
-            queue_h: 0.0,
+            queue: egui::Vec2::ZERO,
             under_queue: 0.0,
             stop_holds: false,
             from_before: Vec::new(),
@@ -1430,7 +1430,7 @@ impl ChatArea {
         }
     }
 
-    /// Sends the prompt that waited for its skills, unless a turn began meanwhile.
+    /// Sends the prompt that waited for its skills or the saved commands, unless a turn began meanwhile.
     fn send_ready(&mut self, ctx: &AreaCtx<'_>, now: f64) {
         if !self.transcript.is_running()
             && let Some(text) = self.composer.take_ready(ctx)
@@ -1445,19 +1445,27 @@ impl ChatArea {
     fn queue_ui(&mut self, ui: &mut Ui, room: f32) -> Option<QueueAct> {
         /// A pill and a half: enough to see that there is more.
         const LEAST: f32 = 45.0;
+        if self.staged.is_empty() {
+            self.queue = egui::Vec2::ZERO;
+            return None;
+        }
+        // The pills stand as near to the message box as to each other.
+        ui.spacing_mut().item_spacing.y = 4.0;
         let running = self.transcript.is_running();
         let (items, stop_holds, before) = (&self.staged, self.stop_holds, &self.from_before);
         let room = room.max(LEAST);
         let top = ui.cursor().top();
-        if self.queue_h <= room {
-            let act = stack_ui(ui, items, running, stop_holds, before);
-            self.queue_h = ui.cursor().top() - top;
-            if self.queue_h > room {
-                ui.ctx().request_repaint();
+        let least = egui::vec2(ui.available_width(), room);
+        let fits = |size: egui::Vec2| size.x <= least.x + 0.5 && size.y <= least.y;
+        if fits(self.queue) {
+            let out = ui.scope(|ui| stack_ui(ui, items, running, stop_holds, before));
+            self.queue = egui::vec2(out.response.rect.width(), ui.cursor().top() - top);
+            if !fits(self.queue) {
+                ui.ctx().request_discard("the queue needs to scroll");
             }
-            return act;
+            return out.inner;
         }
-        let out = egui::ScrollArea::vertical()
+        let out = egui::ScrollArea::both()
             .id_salt("lucid-queue")
             .auto_shrink([false, true])
             .max_height(room)
@@ -1466,7 +1474,7 @@ impl ChatArea {
                 lucid_ui_kit::clip::report_clip(ui);
                 stack_ui(ui, items, running, stop_holds, before)
             });
-        self.queue_h = out.content_size.y;
+        self.queue = out.content_size;
         out.inner
     }
 

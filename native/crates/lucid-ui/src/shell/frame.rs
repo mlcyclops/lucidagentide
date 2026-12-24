@@ -503,6 +503,18 @@ mod tests {
     }
 
     #[test]
+    fn another_folder_starts_the_context_figure_over() {
+        let mut f = Frame {
+            live: Some(LiveUsage::new(800_000.0, 1_000_000.0)),
+            ..Frame::default()
+        };
+        assert!(f.context_is_live());
+        f.on_event(&ShellEvent::WorkspaceOpened("/w/other".into()));
+        assert!(!f.context_is_live());
+        assert_eq!(f.context_fill(), None);
+    }
+
+    #[test]
     fn stored_nonsense_falls_back_and_zoom_stays_in_range() {
         let prefs = MemPrefs::default();
         for (k, v) in [

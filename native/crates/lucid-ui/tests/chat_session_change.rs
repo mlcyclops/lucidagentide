@@ -531,3 +531,178 @@ fn a_push_refused_after_the_session_changed_is_queued() {
     assert_eq!(e.sends(), ["go"]);
     assert_eq!(staged(&h), ["note"]);
 }
+
+fn focus<S>(h: &Harness<'static, S>) -> Option<Role> {
+    #[expect(
+        clippy::redundant_closure_for_method_calls,
+        reason = "the method itself is not general enough over the node's lifetime"
+    )]
+    let node = h.query_all_by(|n| n.is_focused()).next();
+    node.map(|n| n.accesskit_node().role())
+}
+
+#[test]
+fn a_prompt_goes_once_the_engine_has_its_skill() {
+    let e = Eng::new();
+    e.set(
+        "/api/usercommand",
+        ok(&json!([command("terse", "Be terse", "skill")])),
+    );
+    e.hold("/api/skill");
+    let mut h = chat(&e);
+    type_in(&mut h, "look /terse at it");
+    press(&mut h, Key::Enter);
+    press(&mut h, Key::Enter);
+    assert_eq!(e.sends(), [""; 0]);
+    assert_eq!(field(&h), "look /terse at it");
+    assert_eq!(e.count("/api/skill"), 1);
+    e.release("/api/skill", &ok(&json!({"active": "terse"})));
+    h.run_steps(4);
+    assert_eq!(e.sends().len(), 1);
+    assert_eq!(field(&h), "");
+    assert_eq!(e.count("/api/skill"), 1);
+
+    // Refused, it stays in the field.
+    e.done();
+    h.run_steps(4);
+    e.set("/api/skill", json!({"ok": false}).to_string());
+    type_in(&mut h, "and /terse here");
+    press(&mut h, Key::Enter);
+    h.run_steps(4);
+    assert_eq!(e.sends().len(), 1);
+    assert_eq!(field(&h), "and /terse here");
+}
+
+#[test]
+fn a_prompt_typed_while_a_skill_turns_on_waits_for_it() {
+    let e = Eng::new();
+    e.hold("/api/skill");
+    let mut h = chat(&e);
+    type_in(&mut h, "/code-rev");
+    press(&mut h, Key::Enter);
+    type_in(&mut h, "do it");
+    press(&mut h, Key::Enter);
+    assert_eq!(e.sends(), [""; 0]);
+    e.release("/api/skill", &ok(&json!({"active": "code-review"})));
+    h.run_steps(4);
+    assert_eq!(e.sends(), ["do it"]);
+}
+
+#[test]
+fn a_pasted_command_goes_once_the_saved_ones_are_read() {
+    let e = Eng::new();
+    e.hold("/api/usercommand");
+    let mut h = chat(&e);
+    h.get_by_role(Role::MultilineTextInput).focus();
+    h.run_steps(3);
+    h.event(Event::Paste("please look in /tmp for the log".into()));
+    h.run_steps(1);
+    press(&mut h, Key::Enter);
+    e.release("/api/usercommand", &ok(&json!([])));
+    h.run_steps(4);
+    assert_eq!(e.sends(), ["please look in /tmp for the log"]);
+    assert_eq!(field(&h), "");
+}
+
+#[test]
+fn text_after_a_skill_command_stays_in_the_field() {
+    let e = Eng::new();
+    e.set(
+        "/api/usercommand",
+        ok(&json!([command("terse", "Be terse", "skill")])),
+    );
+    let mut h = chat(&e);
+    type_in(&mut h, "/terse fix the bug");
+    press(&mut h, Key::Enter);
+    assert_eq!(e.sends(), [""; 0]);
+    assert_eq!(field(&h), "fix the bug");
+}
+
+#[test]
+fn a_command_from_search_goes_in_front_of_the_draft() {
+    let e = Eng::new();
+    e.set("/api/commands", ok(&json!([{"name": "compact"}])));
+    let mut h = window(&e);
+    type_in(&mut h, "a long draft");
+    search(&mut h);
+    h.get_by_role_and_label(Role::TextInput, SEARCH)
+        .type_text("/compact");
+    h.run_steps(4);
+    press(&mut h, Key::Enter);
+    h.run_steps(4);
+    assert_eq!(field(&h), "/compact a long draft");
+}
+
+#[test]
+fn the_message_box_gets_the_focus_back() {
+    let e = Eng::new();
+    let mut h = window(&e);
+    start(&mut h, &e, "go");
+    type_in(&mut h, "second");
+    press(&mut h, Key::Enter);
+    h.get_by_role_and_label(Role::Button, QUEUE).focus();
+    h.run_steps(2);
+    press(&mut h, Key::Enter);
+    assert_eq!(
+        focus(&h),
+        Some(Role::MultilineTextInput),
+        "after the choice"
+    );
+
+    search(&mut h);
+    h.get_by_role_and_label(Role::TextInput, SEARCH)
+        .type_text("Zoom in");
+    h.run_steps(4);
+    press(&mut h, Key::Enter);
+    assert_eq!(
+        focus(&h),
+        Some(Role::MultilineTextInput),
+        "after a row of search"
+    );
+}
+
+#[test]
+fn queued_prompts_and_the_message_box_have_names() {
+    let e = Eng::new();
+    let mut h = chat(&e);
+    start(&mut h, &e, "go");
+    queue(&mut h, "first one");
+    queue(&mut h, "second one");
+    for text in ["first one", "second one"] {
+        let name = format!("Queued prompt: {text}");
+        let pill = h.get_by_role_and_label(Role::Group, &name);
+        assert_eq!(pill.query_all_by_label("Update").count(), 1);
+    }
+    h.get_by_role_and_label(Role::MultilineTextInput, "Message the agent");
+}
+
+#[test]
+fn a_long_queue_leaves_stop_and_the_message_box_in_the_window() {
+    let e = Eng::new();
+    let size = Vec2::new(870.0, 556.0) / 1.5;
+    let mut h = Harness::builder()
+        .with_size(size)
+        .with_pixels_per_point(1.5)
+        .with_step_dt(1.0 / 60.0)
+        .build_ui_state(
+            |ui, s: &mut Shell| s.ui(ui),
+            Shell::new(Box::new(e.clone())),
+        );
+    h.run_steps(8);
+    start(&mut h, &e, "go");
+    for i in 0..8 {
+        type_in(
+            &mut h,
+            &format!("queued prompt number {i} that goes on and on"),
+        );
+        press(&mut h, Key::Enter);
+        click(&mut h, QUEUE);
+    }
+    let window = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+    let stop = h.get_by_role_and_label(Role::Button, "Stop").rect();
+    let field = h.get_by_role(Role::MultilineTextInput).rect();
+    assert!(window.contains_rect(stop), "{stop:?}");
+    assert!(window.contains_rect(field), "{field:?}");
+    // The last one is reached by scrolling.
+    assert_eq!(h.query_all_by_label("Remove staged prompt").count(), 8);
+}
