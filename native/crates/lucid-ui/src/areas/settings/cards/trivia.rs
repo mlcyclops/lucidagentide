@@ -35,7 +35,7 @@ pub(in crate::areas::settings) fn create() -> Box<dyn Card> {
         settings: Fetch::new("/api/settings"),
         chosen: Fetch::new("/api/model/chosen"),
         last: Fetch::new("/api/model/last"),
-        config: Fetch::new("/api/config"),
+        config: Fetch::omp_list(),
         reseed: Call::default(),
         role: String::new(),
         on: false,
@@ -263,7 +263,7 @@ impl Card for Trivia {
         self.settings = Fetch::new("/api/settings");
         self.chosen = Fetch::new("/api/model/chosen");
         self.last = Fetch::new("/api/model/last");
-        self.config = Fetch::new("/api/config");
+        self.config = Fetch::omp_list();
         true
     }
 

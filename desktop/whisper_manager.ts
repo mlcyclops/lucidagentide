@@ -12,9 +12,9 @@
 // for build-staged assets. If none resolves, the install/start route stages the pinned server.
 
 import { spawn } from "node:child_process";
-import { readFileSync, readdirSync, readlinkSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { dirname } from "node:path";
-import { looksLikeWhisperModel, whisperModelFileNames, whisperServerArgs, type WhisperModel } from "./whisper_install.ts";
+import { looksLikeWhisperModel, whisperServerArgs, type WhisperModel } from "./whisper_install.ts";
 import type { WhisperProc } from "./whisper_runtime.ts";
 
 export interface BinResolveIO {
@@ -49,12 +49,15 @@ export function resolveWhisperBin(io: BinResolveIO): ResolvedBin | null {
   return onPath ? { path: onPath, source: "path" } : null;
 }
 
+/** In the environment of a server on Linux: the process id of the engine that started it. */
+const STARTED_BY = "LUCID_WHISPER_STARTED_BY";
+
 /** Start the native server without a shell, preserving Windows argv and bounded startup diagnostics. */
 export function spawnWhisperServer(bin: string, args: string[]): WhisperProc {
   const libDir = dirname(bin);
   // ELF needs an explicit library directory; macOS uses @loader_path and Windows the exe directory.
   const env = process.platform === "linux"
-    ? { ...process.env, LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH ? `${libDir}:${process.env.LD_LIBRARY_PATH}` : libDir }
+    ? { ...process.env, [STARTED_BY]: String(process.pid), LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH ? `${libDir}:${process.env.LD_LIBRARY_PATH}` : libDir }
     : process.env;
   const proc = spawn(bin, args, { stdio: ["ignore", "ignore", "pipe"], windowsHide: true, env });
   let stderr = "";
@@ -70,25 +73,20 @@ export function spawnWhisperServer(bin: string, args: string[]): WhisperProc {
   };
 }
 
-/** Linux, from /proc: the processes that listen on `port` and were started as LUCID starts its server
- *  (whisperServerArgs, with one of its models from `modelDir`). Processes of other users cannot be read and are left out. */
-export function ownWhisperServers(port: number, modelDir: string): number[] {
-  const read = (path: string): string => { try { return readFileSync(path, "utf8"); } catch { return ""; } };
-  const sockets = new Set<string>();
-  for (const line of `${read("/proc/net/tcp")}\n${read("/proc/net/tcp6")}`.split("\n")) {
-    const f = line.trim().split(/\s+/); // sl, local address:port in hex, remote, state (0A = LISTEN), ..., inode
-    if (f[3] === "0A" && parseInt(f[1]!.split(":").at(-1)!, 16) === port) sockets.add(`socket:[${f[9]}]`);
-  }
-  if (!sockets.size) return [];
-  const dir = modelDir.replace(/\/$/, "");
-  const ours = whisperModelFileNames().map((file) => `\0${whisperServerArgs(`${dir}/${file}`, port).join("\0")}\0`);
-  return readdirSync("/proc").filter((pid) => /^\d+$/.test(pid)).filter((pid) => {
-    const command = read(`/proc/${pid}/cmdline`);
-    if (!ours.some((args) => command.endsWith(args))) return false;
+/** Linux, from /proc: the servers of engines that have ended without stopping them, on any port. A server holds the process
+ *  id of its engine in its environment, and it gets another parent only when that engine has ended. */
+export function leftWhisperServers(): number[] {
+  if (process.platform !== "linux") return [];
+  const args = whisperServerArgs("", 0).slice(2, -1).join("\0");
+  return readdirSync("/proc").filter((pid) => /^\d+$/.test(pid)).map(Number).filter((pid) => {
     try {
-      return readdirSync(`/proc/${pid}/fd`).some((fd) => { try { return sockets.has(readlinkSync(`/proc/${pid}/fd/${fd}`)); } catch { return false; } });
-    } catch { return false; }
-  }).map(Number);
+      if (!readFileSync(`/proc/${pid}/cmdline`, "utf8").includes(args)) return false;
+      const engine = readFileSync(`/proc/${pid}/environ`, "utf8").split("\0").find((e) => e.startsWith(`${STARTED_BY}=`))?.split("=")[1];
+      const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+      // The parent is the second field after the name, which is in brackets and may hold anything.
+      return engine !== undefined && engine !== stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1];
+    } catch { return false; } // it has ended, or it is another user's
+  });
 }
 
 export interface DownloadIO {
