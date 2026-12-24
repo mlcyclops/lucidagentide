@@ -37,12 +37,7 @@ fn the_dock_reopens_where_it_was_left() {
     let mut h = chat_with(&engine, &prefs, WIDE);
     click(&mut h, "Timeline - review any session");
     assert_eq!(prefs.get("lucid.timelineDock.open").as_deref(), Some("1"));
-    assert!(
-        prefs
-            .get("lucid.timelineDock.v1")
-            .expect("place")
-            .contains("shape")
-    );
+    assert_eq!(prefs.get("lucid.timelineDock.v1"), None, "not moved");
     drop(h);
     let mut h = chat_with(&engine, &prefs, WIDE);
     assert!(has(&h, "Refresh"), "open after a restart");
@@ -51,4 +46,45 @@ fn the_dock_reopens_where_it_was_left() {
     drop(h);
     let h = chat_with(&engine, &prefs, WIDE);
     assert!(!has(&h, "Refresh"), "stays closed");
+}
+
+#[test]
+fn the_dock_keeps_its_size_through_a_small_window() {
+    let list = r#"{"ok":true,"data":{"entries":[],"total":0,"selfTest":0}}"#;
+    let engine = Fake::default().on("/api/timeline", Ok(list));
+    let prefs = Rc::new(MemPrefs::default());
+    let kept = r#"{"shape":{"x":100.0,"y":60.0,"w":900.0,"h":600.0}}"#;
+    prefs.set("lucid.timelineDock.v1", kept).expect("set");
+    prefs.set("lucid.timelineDock.open", "1").expect("set");
+    let mut h = chat_with(&engine, &prefs, egui::Vec2::new(700.0, 500.0));
+    h.run_steps(8);
+    assert!(has(&h, "Refresh"));
+    assert_eq!(prefs.get("lucid.timelineDock.v1").as_deref(), Some(kept));
+
+    // Moved by hand, the new place is kept.
+    let from = h
+        .query_all_by_label("Timeline")
+        .next()
+        .expect("the title")
+        .rect()
+        .center();
+    h.hover_at(from);
+    h.step();
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    h.event(button(from, true));
+    h.step();
+    let to = from + egui::vec2(-40.0, 30.0);
+    for _ in 0..3 {
+        h.hover_at(to);
+        h.step();
+    }
+    h.event(button(to, false));
+    h.step();
+    h.step();
+    assert_ne!(prefs.get("lucid.timelineDock.v1").as_deref(), Some(kept));
 }

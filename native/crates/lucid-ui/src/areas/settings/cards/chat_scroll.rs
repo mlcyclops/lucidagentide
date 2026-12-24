@@ -2,19 +2,22 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! The `chatScroll` card (`secChatScroll`, P-SCROLL.1): where switching between Main and an agent
-//! lands the chat. The original keeps the choice in localStorage (`spokeSwitchScroll`); there is no
-//! prefs store in the Rust app yet, so it lives in the card's memory for now.
+//! lands the chat. The choice is kept in the UI preferences under the original's key
+//! (`spoke_prefs.ts`). The conversation does not read it yet.
 
 use egui::Ui;
 
 use super::super::form::{goal_row, note, pick};
-use super::{Card, CardReq};
+use super::{Card, CardReq, keep};
 use crate::areas::AreaCtx;
 
 /// Creates this card.
 pub(in crate::areas::settings) fn create() -> Box<dyn Card> {
-    Box::new(ChatScroll { pick: "latest" })
+    Box::new(ChatScroll)
 }
+
+/// `SWITCH_SCROLL_KEY`: `latest` or `resume`.
+const KEY: &str = "lucid.spoke-switch-scroll";
 
 /// A `goal-row`: a one-line label over a select of `(value, label)` options. Returns true when the
 /// user picked a different value. Shared by the Appearance cards.
@@ -35,26 +38,25 @@ pub(super) fn select_row(
 }
 
 #[derive(Debug)]
-struct ChatScroll {
-    /// `latest` or `resume`.
-    pick: &'static str,
-}
+struct ChatScroll;
 
 impl Card for ChatScroll {
-    fn reopen(&mut self) -> bool {
-        true
-    }
-
-    fn ui(&mut self, ui: &mut Ui, _ctx: &AreaCtx<'_>, _req: &mut CardReq) {
-        select_row(
+    fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, _req: &mut CardReq) {
+        let mut at = match ctx.prefs().get(KEY).as_deref() {
+            Some("resume") => "resume",
+            _ => "latest",
+        };
+        if select_row(
             ui,
             "Switching agents",
-            &mut self.pick,
+            &mut at,
             &[
                 ("latest", "Jump to the newest message"),
                 ("resume", "Return to where I left off"),
             ],
-        );
+        ) {
+            keep(ctx, KEY, at);
+        }
         note(
             ui,
             "The chat always follows new output while you are at the bottom. Scrolling up to re-read \
