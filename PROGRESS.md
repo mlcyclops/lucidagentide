@@ -7193,3 +7193,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-23):** P-POLICY.1 (ADR-0840): a multi-line command is rated like any other compound command; host lists apply in every egress posture via the pure `egressDecide`.
 - **stubbed:** none.
 - **next:** the same two rules in the Rust policy port, on its own branch.
+## P-SCANPROC.1: the scanner's Python runs with its own environment
+- **shipped (2026-12-23):** the scanner sidecar starts with `-E -s -B` and only PATH, the home, temp, system root, locale and SCANNER_* variables; a broken pipe or exit refuses every waiting scan at once and the next scan starts a new sidecar.
+- **stubbed:** none.
+- **next:** a Windows and macOS packaged run of the scanner start.
