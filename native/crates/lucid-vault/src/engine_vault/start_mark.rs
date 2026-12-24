@@ -16,8 +16,31 @@ use std::sync::OnceLock;
 /// The start mark of this process.
 pub(super) fn own_start_mark() -> Option<&'static str> {
     static OWN: OnceLock<Option<String>> = OnceLock::new();
-    OWN.get_or_init(|| start_mark(i64::from(std::process::id())))
-        .as_deref()
+    remembered(&OWN, || start_mark(i64::from(std::process::id())))
+}
+
+/// What `read` gave, kept in `cell`.
+fn remembered(
+    cell: &OnceLock<Option<String>>,
+    read: impl FnOnce() -> Option<String>,
+) -> Option<&str> {
+    cell.get_or_init(read).as_deref()
+}
+
+/// What two start marks say about the processes they were read from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Told {
+    /// One process.
+    Same,
+    /// Two processes.
+    Other,
+    /// Nothing.
+    Nothing,
+}
+
+/// Compares the mark a lock holds with the one read now for the same pid.
+pub(super) fn told(then: &str, now: &str) -> Told {
+    if then == now { Told::Same } else { Told::Other }
 }
 
 /// The start mark of a process, `None` where it cannot be read.
@@ -138,7 +161,20 @@ pub(super) fn start_mark(_: i64) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::lstart_text;
+    use std::sync::OnceLock;
+
+    use super::{lstart_text, remembered};
+
+    #[test]
+    fn a_start_of_this_process_that_could_not_be_read_is_asked_for_again() {
+        let cell = OnceLock::new();
+        assert_eq!(remembered(&cell, || None), None);
+        let read = || Some("b:100".to_owned());
+        assert_eq!(remembered(&cell, read), Some("b:100"));
+        // Read once: it does not change.
+        assert_eq!(remembered(&cell, || None), Some("b:100"));
+        assert_eq!(remembered(&cell, || Some("b:101".to_owned())), Some("b:100"));
+    }
 
     #[test]
     fn a_start_time_reads_as_ps_prints_it_in_the_c_locale_and_utc() {
