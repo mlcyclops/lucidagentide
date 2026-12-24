@@ -68,7 +68,8 @@ The view itself allows:
 - one address, the engine's own page, and in frames what that page gives them (`WindowGate`);
 - a link to the web, which goes to the user's browser;
 - a file the page made or the engine serves, saved to the Downloads folder under a new name if there is one already;
-- the microphone and reading the clipboard. The camera, the place, notifications and the rest are refused;
+- the microphone (Dictate records in the page on Linux and stops with the button or with Back) and reading the
+  clipboard. The camera, the place, notifications and the rest are refused;
 - its own settings, kept in `old-window` in the app's data folder.
 
 ## Leaving
@@ -92,7 +93,8 @@ A click decides who has the keyboard, the page or the Rust window. While the pag
 are those of the old app, and the Rust window's do not.
 
 On Wayland the app runs through XWayland, and there the view takes the keyboard with a grab while the window is the
-active one. The grab reaches XWayland windows only. Input methods inside the page are GTK's; they have not been tried.
+active one. The grab reaches XWayland windows only. Input methods inside the page are GTK's: with `GTK_IM_MODULE=cyrillic_translit` the page's message box
+writes Cyrillic from Latin keys. One with a candidate window (fcitx5, ibus) has not been tried.
 
 Copy and paste work between the page and the Rust window. Text that was copied in the page is handed to the Rust side
 when the user goes back, as plain text; a copied picture is not.
