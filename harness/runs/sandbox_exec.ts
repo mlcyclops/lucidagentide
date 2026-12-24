@@ -452,7 +452,12 @@ export function appContainerRuntimeGrants(i: { repoRoot: string; home: string; b
   };
   const rx = [i.repoRoot];
   if (i.bunBin && w.isAbsolute(i.bunBin)) rx.push(w.dirname(i.bunBin));
-  if (i.ompBin && w.isAbsolute(i.ompBin) && !under(i.ompBin, i.repoRoot)) rx.push(w.dirname(w.dirname(i.ompBin)));
+  // omp's install root: a launcher (`<root>\bin\omp.exe`) two levels up; a script Bun runs directly (ADR-0838,
+  // `...\node_modules\@oh-my-pi\pi-coding-agent\dist\cli.js`) by the node_modules folder that holds its dependencies.
+  if (i.ompBin && w.isAbsolute(i.ompBin) && !under(i.ompBin, i.repoRoot)) {
+    const nm = i.ompBin.toLowerCase().indexOf("\\node_modules\\");
+    rx.push(nm > 0 && /\.(c|m)?js$/i.test(i.ompBin) ? i.ompBin.slice(0, nm + "\\node_modules".length) : w.dirname(w.dirname(i.ompBin)));
+  }
   // P-SANDBOX.11 (ADR-0389): the shell the user pinned in omp's config, by its install root.
   if (i.shellPath && w.isAbsolute(i.shellPath)) rx.push(shellInstallRoot(i.shellPath));
   // P-SANDBOX.16 (ADR-0397): the discovered git install (discoverGitRoot), so the agent can exec it.

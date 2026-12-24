@@ -30150,6 +30150,27 @@ Three shipped binaries start with an agent-writable working folder:
 **Proof.** `make demo-P-ATTACH.2`: unit tests (a Word file with a byte-order mark, zero-width spaces and an emoji joiner stages cleaned with its count; right-to-left text with embedding marks stages; a clean file carries no count; tag characters still block with the plain message; the chip tip), and `desktop/scripts/demo_p_attach_2.mjs` with real input against the real scanner, wide and narrow in Lucid Dark and wide in Lucid Light, failing against the old build.
 
 **Consequences.** Documents with invisible formatting attach instead of failing. The model sees text without zero-width or direction marks, which carry no meaning for it. A homoglyph or private-use finding rated high still blocks, now named in the message.
+## ADR-0838: P-SEC.AUTOLOAD2, omp starts on LUCID's Bun with the workspace's `bunfig.toml` and dotenv files unread (2026-12-21)
+
+**Status.** Accepted. Follow-up to ADR-0834 ("Not covered: omp itself").
+
+**Context.** LUCID starts omp through its Bun shim (`node_modules/.bin/omp.exe` beside `omp.bunx` on Windows, a link to `dist/cli.js` with a `#!/usr/bin/env bun` line on macOS and Linux) with the workspace as its working folder. Bun then loads the workspace's `bunfig.toml`, so a `preload` entry runs the workspace's code inside omp: before any LUCID extension, in the process that holds the session's secrets, and with no tool approval. Measured on the installed v2.8.2-beta.1 (omp 19.6.0, Bun 1.4.4): `omp.exe --version` in a folder with a planted preload ran it. Two more Bun entry points had the same exposure:
+- Chrome's relay host and an OS wake task in a dev checkout run `bun harness/launcher/lucid_acp.ts` (`lucidLauncherCommand`), and the side panel's sessions start in the folder the panel chose, so that folder's `.env` could set `LUCID_OMP_BIN` or `SCANNER_PYTHON` for the launcher.
+- `lucid acp`, `lucid tui` and `lucid rpc` start omp the same way in the project.
+
+A shim cannot pass Bun flags. `BUN_OPTIONS` can, but every program the agent starts would inherit it (omp keeps the other `BUN_OPTIONS` words for its tool children), which would break the user's own `bun test` preloads. Bun does not parse quotes in `BUN_OPTIONS`, so a LUCID-owned config file under a path with spaces is not an option either.
+
+**Decision.**
+1. `ompLaunchArgv` (`desktop/omp_bin.ts`) turns the resolved omp into `<LUCID's bun> --config=<null device> --no-env-file <cli.js>`: the script is read from `omp.bunx` (Windows) or from the link target with a bun shebang (POSIX). The null device is `NUL` on Windows and `/dev/null` elsewhere. Anything it cannot read that way (no absolute bundled Bun, a native omp, a test double) starts unchanged.
+2. Every omp spawn uses it: the main session, Fleet lanes (and the lane holder through them), the utility session, built agents (`agent_run.ts`), the OAuth broker, and the launcher's `execGated`. The launcher picks its Bun from `LUCID_BUN_BIN`, then the install's `runtimes` folder (the compiled `lucid`), then the Bun running it.
+3. `lucidLauncherCommand` adds the same two flags between Bun and `lucid_acp.ts`. A host registered before this change reads as needing repair, and the engine rewrites it at the next start (the existing repair path for a moved Bun).
+4. The sandbox grants omp's read access by the `node_modules` folder that holds `cli.js`, and the runtime probe runs the same launch head.
+
+**What this does not change.** omp reads the workspace's `.env` itself on purpose (`pi-utils` `env.ts`, fill-only, never overriding a set variable). With `--no-env-file` omp knows its launch environment and strips those values from its tool shells exactly. omp's own helper processes (JS eval, local title and embedding workers) re-enter `bun cli.js` in the workspace without these flags, so a planted preload can still run there when one of them starts. That needs an omp change (pass the flags to its workers) and is left as a follow-up. The daemon starts in its own folder and is not affected.
+
+**Proof.** `desktop/omp_bin.test.ts`: the launch rule for Windows (bundled and global shims), POSIX links and copies, and every fallback. `harness/launcher/lucid_acp.test.ts` (run on Linux and Windows CI): a Bun-shim omp starts on LUCID's Bun with the flags, and a real Bun run with a planted preload and three dotenv files loads neither, with a control run showing Bun loads both without the flags. `browser_relay_host.test.ts` and `sandbox_exec.test.ts` for the host command and the grant. Manually: the installed omp 19.6.0 answered ACP `initialize` and `session/new` through the new launch in a folder with a planted preload, and the preload did not run (the shim launch ran it).
+
+**Consequences.** omp runs on the Bun LUCID ships rather than whichever `bun` the shim finds on PATH. A project's `.env.local` and `.env.<mode>` files no longer reach omp; its `.env` still does.
 ## ADR-0840: P-POLICY.1, a multi-line command is rated like any other compound command, and host lists apply in every posture (2026-12-23)
 
 **Status.** Accepted.
