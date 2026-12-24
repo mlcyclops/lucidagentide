@@ -6,7 +6,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { armJob, armSnapshot, wakeVerdict } from "./job_wake.ts";
-import { ephemeralInstallReason, launcherKey, REARM_TO_KEEP, reconcileJobOsTasks, syncJobOsTask } from "./job_os_task.ts";
+import { changeRefusal, ephemeralInstallReason, jobOsTasks, launcherKey, REARM_TO_KEEP, reconcileJobOsTasks, syncJobOsTask } from "./job_os_task.ts";
 import type { WakeTaskAction } from "./os_schedule.ts";
 import { createJob, type ScheduledJob } from "./scheduled_jobs.ts";
 
@@ -101,6 +101,36 @@ describe("an install that is one of several on the job store (LUCID_JOB_TASK_OWN
   test("a job that is no longer armed loses its task, whoever registered it", () => {
     const r = run([{ ...theirs, armed: false }], { launcher: "/new/lucid", owner: "preview" });
     expect(r.calls).toEqual([["job_installed", "disable"]]);
+  });
+
+  test("the switch for running while closed, pressed in it, leaves the tasks of the other installs", () => {
+    // Off for this install alone (its key store did not answer), and off because the user switched it off.
+    for (const register of [true, false]) {
+      const applied: string[] = [];
+      const tasks = jobOsTasks({ platform: "linux", policy: () => ({ enabled: true, allowExternalWake: false, offReason: "no OS key store is available" }), launcher: () => ({ exe: "/b/lucid", exeArgs: [] }), apply: (plan) => { applied.push(plan.disable); return { ok: true, output: "" }; }, owner: "preview" });
+      const r = tasks.reconcile([theirs, other, own], { register });
+      expect(applied.length).toBe(1);
+      expect(applied[0]).toContain("job_own");
+      expect(r.changed).toEqual(["job_own"]);
+      expect(r.jobs[0]).toBe(theirs);
+      expect(r.jobs[1]).toBe(other);
+      expect(r.jobs[2]!.osTask?.registered).toBe(false);
+    }
+  });
+
+  test("it refuses to change a job that another install runs, and only such a job", () => {
+    const sentence = "This job is run by the installed LUCID. Change it there.";
+    expect(changeRefusal(theirs, "preview")).toBe(sentence);
+    expect(changeRefusal(other, "preview")).toBe(sentence);
+    expect(changeRefusal(own, "preview")).toBeNull();
+    // A job without a system task (armed in this install, or never armed) is this install's to change.
+    expect(changeRefusal(armJob(base("job_plain")), "preview")).toBeNull();
+    expect(changeRefusal({ ...theirs, osTask: { platform: "linux", registered: false, reason: "off" } }, "preview")).toBeNull();
+    // An install without a name changes every job, as before.
+    expect(changeRefusal(theirs, undefined)).toBeNull();
+    const deps = { platform: "linux" as const, policy: () => ({ enabled: true, allowExternalWake: true }), launcher: () => ({ exe: "/b/lucid", exeArgs: [] }), apply: () => ({ ok: true, output: "" }) };
+    expect(jobOsTasks({ ...deps, owner: "preview" }).refusal(theirs)).toBe(sentence);
+    expect(jobOsTasks(deps).refusal(theirs)).toBeNull();
   });
 
   test("without a name every task is this install's, as before", () => {
