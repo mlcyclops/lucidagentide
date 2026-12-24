@@ -1031,10 +1031,7 @@ fn escape_that_closes_a_field_does_not_close_settings() {
 fn a_git_token_reply_lands_after_reopening() {
     for (reply, title) in [
         (r#"{"ok":true,"data":{}}"#, "Git token saved"),
-        (
-            r#"{"ok":false,"error":"locked"}"#,
-            "Couldn't save token",
-        ),
+        (r#"{"ok":false,"error":"locked"}"#, "Couldn't save token"),
     ] {
         let mut e = all()
             .get("/api/workspace", &fixture("workspace/workspace.json"))
@@ -1061,5 +1058,29 @@ fn a_git_token_reply_lands_after_reopening() {
         steps(&mut h, 4);
         let told: Vec<String> = said(&h).into_iter().map(|t| t.0).collect();
         assert_eq!(told, [title]);
+    }
+}
+
+/// In the smallest window at 150% the Chat background card is no wider than the cards around it,
+/// with and without an image set.
+#[test]
+fn the_chat_background_card_fits_the_smallest_window() {
+    for chat_bg in ["appear1/chat-bg.json", "appear1/chat-bg-empty.json"] {
+        let e = all().get("/api/chat-bg", &fixture(chat_bg));
+        let mut h = harness_at(lucid_dark(), vec2(561.0, 322.0), e, 0.25, |a| {
+            show_card(a, "appearance", "appearance");
+        });
+        steps(&mut h, 8);
+        let cards = lucid_ui::areas::settings::drawn_cards(&h.ctx);
+        let right: Vec<(String, f32)> = cards
+            .iter()
+            .map(|(name, rect, _)| (name.clone(), rect.right()))
+            .collect();
+        let widest = right.iter().map(|c| c.1).fold(f32::MIN, f32::max);
+        let narrowest = right.iter().map(|c| c.1).fold(f32::MAX, f32::min);
+        assert!(
+            right.len() >= 2 && widest - narrowest < 0.1,
+            "{chat_bg}: {right:?}"
+        );
     }
 }
