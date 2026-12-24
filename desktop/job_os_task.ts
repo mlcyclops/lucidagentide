@@ -159,9 +159,19 @@ export function reconcileJobOsTasks(jobs: readonly ScheduledJob[], o: { sync: (j
   return { jobs: out, changed };
 }
 
+/** What an install that is one of several on the job list says to a change of a job another install runs. */
+export const RUN_ELSEWHERE = "This job is run by the installed LUCID. Change it there.";
+
+/** PURE: [`RUN_ELSEWHERE`] when `job` has a registered system task that the install named `owner` did not register;
+ *  null otherwise, and always for an install without a name. An edit, a disarm or a delete made here would take that
+ *  task away (this install can register none in its place), so the route refuses it before anything is written. */
+export function changeRefusal(job: ScheduledJob, owner: string | undefined): string | null {
+  return owner !== undefined && job.osTask?.registered === true && job.osTask.owner !== owner ? RUN_ELSEWHERE : null;
+}
+
 /** The reconcile of one install, bound to its `deps`: the policy and the owner in `deps` hold at every place the
  *  engine calls it (its start, the Jobs sheet's switch), so neither can be left out at one of them. */
-export function jobOsTasks(deps: OsTaskDeps): { sync: (job: ScheduledJob, action: WakeTaskAction) => OsTaskState; reconcile: (jobs: readonly ScheduledJob[], o?: { register?: boolean; launcher?: string | null }) => { jobs: ScheduledJob[]; changed: string[] } } {
+export function jobOsTasks(deps: OsTaskDeps): { sync: (job: ScheduledJob, action: WakeTaskAction) => OsTaskState; refusal: (job: ScheduledJob) => string | null; reconcile: (jobs: readonly ScheduledJob[], o?: { register?: boolean; launcher?: string | null }) => { jobs: ScheduledJob[]; changed: string[] } } {
   const sync = (job: ScheduledJob, action: WakeTaskAction): OsTaskState => syncJobOsTask(job, action, deps);
-  return { sync, reconcile: (jobs, o = {}) => reconcileJobOsTasks(jobs, { ...o, sync, wake: deps.policy(), owner: deps.owner }) };
+  return { sync, refusal: (job) => changeRefusal(job, deps.owner), reconcile: (jobs, o = {}) => reconcileJobOsTasks(jobs, { ...o, sync, wake: deps.policy(), owner: deps.owner }) };
 }

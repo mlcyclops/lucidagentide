@@ -7480,6 +7480,8 @@ return Bun.serve({
         if (managedJobsPolicy().lock && !(Object.keys(patch).length === 1 && patch.armed === false)) return json({ ok: false, error: JOBS_LOCKED });
         const current = loadJobs().find((j) => j.id === id);
         if (!current) return json({ ok: false, error: "no such job" });
+        const elsewhere = osTasks.refusal(current); // an edit or a disarm would take another install's task away
+        if (elsewhere) return json({ ok: false, error: elsewhere });
         const merged = normalizeJobSpec({ name: current.name, prompt: current.prompt, target: current.target, cron: current.cron, armed: current.armed, autoApprove: current.autoApprove, maxMinutes: current.maxMinutes, missed: current.missed, once: current.once === true, ...patch });
         if (!merged.ok) return json({ ok: false, error: merged.reason });
         // Arming a suspended job is the user saying "I fixed it": the suspension clears and the cursor
@@ -7511,6 +7513,8 @@ return Bun.serve({
         const id = String(b.id ?? "");
         if (managedJobsPolicy().lock) return json({ ok: false, error: JOBS_LOCKED });
         const before = loadJobs();
+        const elsewhere = before.filter((j) => j.id === id).map(osTasks.refusal).find((r) => r !== null);
+        if (elsewhere) return json({ ok: false, error: elsewhere });
         const after = before.filter((j) => j.id !== id);
         if (after.length === before.length) return json({ ok: false, error: "no such job" });
         saveJobs(after);
