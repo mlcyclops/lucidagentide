@@ -571,9 +571,13 @@ export interface FolderRunDeps<S extends FolderState = FolderState, J extends Jo
 
 type StateMoved = { mainMoved: boolean; jobsMoved: number; sessionsMoved: number };
 
+/** The jobs could not be saved, and the settings, which name the new folder, are not known to be set back. */
+class SettingsNotSetBack extends Error {}
+
 /** Write LUCID's state for a change whose disk part has happened. Throws only before anything is half written: a
- *  failed jobs write puts the settings back. Sessions and the ledger are best effort (a session left behind is still
- *  on disk, under the old folder). Idempotent: run again, nothing more moves. */
+ *  failed jobs write puts the settings back and waits until that is on disk; when it is not, it throws
+ *  SettingsNotSetBack and the caller leaves the folder where the settings name it. Sessions and the ledger are best
+ *  effort (a session left behind is still on disk, under the old folder). Idempotent: run again, nothing more moves. */
 async function commitState<S extends FolderState, J extends JobLike>(from: string, to: string, mode: FolderMode, deps: FolderRunDeps<S, J>): Promise<StateMoved> {
   const fromGone = !existsSync(from);
   const prev = deps.settings.load();
@@ -582,7 +586,12 @@ async function commitState<S extends FolderState, J extends JobLike>(from: strin
   const { jobs, jobsMoved } = repointState(prev, deps.jobs.load(), from, to, mode, fromGone); // read after the wait: others change jobs too
   if (jobsMoved) {
     try { deps.jobs.save(jobs); } catch (e) {
-      if (mode !== "copy") { try { if (deps.settings.undo) deps.settings.undo(prev, next.settings); else deps.settings.save(prev); } catch { /* the error below is what the user sees */ } }
+      if (mode !== "copy") {
+        try {
+          if (deps.settings.undo) deps.settings.undo(prev, next.settings); else deps.settings.save(prev);
+          if (deps.settings.saved) await deps.settings.saved();
+        } catch { throw new SettingsNotSetBack(errCode(e) ?? (e instanceof Error ? e.message : String(e)), { cause: e }); }
+      }
       throw e;
     }
   }
@@ -650,6 +659,8 @@ async function applyChange<S extends FolderState, J extends JobLike>(req: Folder
   if (how) note({ ...base, phase: "commit", how, at: Date.now() });
   let moved: StateMoved;
   try { moved = await commitState(from, to, mode, deps); } catch (e) {
+    // The settings may still name the new folder: it stays there, and so does the journal.
+    if (e instanceof SettingsNotSetBack) throw new FolderError(`LUCID could not save the Agent's new folder (${e.message}) and could not set its settings back. The folder is at ${to}: choose Point at to use it there.`);
     const back = undo ? await undo().then(() => true, () => false) : true;
     if (back) note(null); // else the journal stays: the next start writes the state for where the folder is
     const why = errCode(e) ?? (e instanceof Error ? e.message : String(e));
