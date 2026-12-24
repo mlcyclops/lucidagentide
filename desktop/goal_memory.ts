@@ -13,7 +13,7 @@
 
 import { closeSync, constants, fchmodSync, fstatSync, fsyncSync, futimesSync, linkSync, lstatSync, mkdirSync, openSync, readSync, readdirSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, win32 } from "node:path";
 import { type LoopRunRecord, parseRunLog, runRecordLine } from "./loop_runlog.ts";
 
 // P-GOAL.15 (ADR-0845): every file here is a regular, single-link file directly in the real
@@ -353,6 +353,10 @@ export function parseGoalMemory(content: string): ParsedGoalMemory | null {
 
 /** A goal memory file name: `*.md`, not a report or a preflight. */
 const isMemoryName = (f: string): boolean => f.endsWith(".md") && !f.endsWith(".report.md") && !f.endsWith(".preflight.md");
+
+/** The loop id of a memory file's rel: its file name up to the first `-`. The rel may use `/` or
+ *  `\` on any platform, as `parseRel` reads it (`win32.basename` splits on both). */
+export function loopIdOf(rel: string): string { return win32.basename(rel).split("-")[0] ?? ""; }
 
 export interface ResumableLoop { rel: string; goal: string; condition: string; command?: string; iterations: number; updatedAt: number }
 

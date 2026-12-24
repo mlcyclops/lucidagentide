@@ -3,8 +3,9 @@
 
 import { afterAll, beforeAll, describe, expect, mock, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { join } from "node:path";
-import { appendGoalIteration, finishGoalMemory, startGoalMemory } from "./goal_memory.ts";
+import { tmpdir } from "node:os";
+import { join, posix, win32 } from "node:path";
+import { appendGoalIteration, finishGoalMemory, loopIdOf, saveGoalReport, startGoalMemory } from "./goal_memory.ts";
 
 describe("memory appends follow the loops folder (P-GOAL.15)", () => {
   const { mkdirSync, renameSync, symlinkSync, writeFileSync } = require("node:fs") as typeof import("node:fs");
@@ -180,6 +181,19 @@ describe("goal memory names and run log lines (P-GOAL.15)", () => {
       fs.writeFileSync(join(dir, "run-log.jsonl"), '{"ts":1,"id":"a"');
       expect(appendRunLog(ws, { ts: 2, id: "b", goal: "g", outcome: "met", iterations: 1 } as never)).toBe(true);
       expect(readRunLog(ws).map((r) => r.id)).toEqual(["b"]);
+    } finally { rmSync(ws, { recursive: true, force: true }); }
+  });
+});
+
+describe("a resumed loop's report sits beside its memory file (P-GOAL.15)", () => {
+  test("the loop id is the same for a rel with either separator, and names the report", () => {
+    const ws = mkdtempSync(join(tmpdir(), "lucid-loopid-"));
+    try {
+      for (const p of [win32, posix]) {
+        const id = loopIdOf(p.join(".omp", "loops", "abc-ship-it.md"));
+        expect(id).toBe("abc");
+        expect(saveGoalReport(ws, id, "Ship it", "# r")).toBe(join(".omp", "loops", "abc-ship-it.report.md"));
+      }
     } finally { rmSync(ws, { recursive: true, force: true }); }
   });
 });
