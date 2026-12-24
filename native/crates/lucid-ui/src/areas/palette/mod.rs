@@ -186,6 +186,12 @@ const HELD: &[AreaId] = &[
 /// The places in the original's order (the Ask Lucid button, then the rail), then those the
 /// old rail does not list.
 fn places() -> impl Iterator<Item = Entry> {
+    const FIRST: [AreaId; 4] = [
+        AreaId::AskLucid,
+        AreaId::Chat,
+        AreaId::KnowledgeFlat,
+        AreaId::Preview,
+    ];
     let place = |a: AreaId| {
         let hint = if a == AreaId::AskLucid {
             "tool"
@@ -196,12 +202,6 @@ fn places() -> impl Iterator<Item = Entry> {
         e.keywords = a.module().replace('_', "/");
         e
     };
-    const FIRST: [AreaId; 4] = [
-        AreaId::AskLucid,
-        AreaId::Chat,
-        AreaId::KnowledgeFlat,
-        AreaId::Preview,
-    ];
     let rest = AreaId::ALL
         .into_iter()
         .filter(|a| a.on_rail() && !HELD.contains(a) && !FIRST.contains(a));
