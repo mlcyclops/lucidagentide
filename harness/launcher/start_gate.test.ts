@@ -19,14 +19,21 @@ const GUARD_REFUSAL = protectionRefusal(["session_guard_extension"], "silent");
 
 describe("the launcher's start gate", () => {
   /** What reached omp and the client. `report` is omp's stderr, once the client's lines are in; omp answers a request for
-   *  a session with `opened`. A line of the client's that is a string goes in as it is. */
-  async function gate(lines: (object | string)[], report: (value: string) => string, opened: object = { result: { sessionId: "s1" } }): Promise<{ omp: string[]; client: { error?: unknown; id?: unknown }[]; killed: boolean; err: string }> {
+   *  a session with `opened`: one answer for all, or one for each in turn, and with null it does not answer. A line of
+   *  the client's that is a string goes in as it is. */
+  async function gate(lines: (object | string)[], report: (value: string) => string, opened: object | null | (object | null)[] = { result: { sessionId: "s1" } }): Promise<{ omp: string[]; client: { error?: unknown; id?: unknown }[]; killed: boolean; err: string }> {
+    const answers = Array.isArray(opened) ? [...opened] : null;
     const starts = SessionStart.of(ARGS)!;
     const omp = { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), killed: false, kill() { this.killed = true; } };
     const io = { stdin: new PassThrough(), stdout: new PassThrough(), text: "", err(s: string) { this.text += s; } };
     const read = (s: PassThrough): (() => string[]) => { let t = ""; s.on("data", (d) => { t += String(d); }); return () => t.split("\n").filter(Boolean); };
     const toOmp = read(omp.stdin), toClient = read(io.stdout);
-    omp.stdin.on("data", (d) => { for (const l of String(d).split("\n")) if (/session\/(new|load)/.test(l)) omp.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: (JSON.parse(l) as { id: number }).id, ...opened })}\n`); });
+    omp.stdin.on("data", (d) => {
+      for (const l of String(d).split("\n")) {
+        const answer = /session\/(new|load)/.test(l) ? (answers ? answers.shift() : opened) : null;
+        if (answer) omp.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: (JSON.parse(l) as { id: number }).id, ...answer })}\n`);
+      }
+    });
     const ended = gateStart(omp, io, starts, 300);
     for (const l of lines) { io.stdin.write(`${typeof l === "string" ? l : JSON.stringify(l)}\n`); await Bun.sleep(5); }
     await Bun.sleep(30);
@@ -47,6 +54,26 @@ describe("the launcher's start gate", () => {
     for (const report of [() => "", (start: string) => line({ start, session: "s2", parts: PARTS })]) {
       expect(await gate(acp, report)).toEqual({ omp: ["initialize", "session/new"], client: [NEW, { jsonrpc: "2.0", id: 3, error: { code: -32000, message: GUARD_REFUSAL } }] as object[], killed: true, err: `${GUARD_REFUSAL}\n` });
     }
+  });
+  test("acp: the limit starts with the request for a session: one that omp does not answer gets the reason, and omp is ended", async () => {
+    const load = { id: 2, method: "session/load", params: { sessionId: "old" } };
+    for (const open of [acp[1]!, load]) {
+      expect(await gate([acp[0]!, open], () => "", null)).toEqual({ omp: ["initialize", open.method], client: [{ jsonrpc: "2.0", id: 2, error: { code: -32000, message: GUARD_REFUSAL } }] as object[], killed: true, err: `${GUARD_REFUSAL}\n` });
+    }
+    // a loaded session that has reported may take longer over its answer
+    expect(await gate([load], (start) => line({ start, session: "old", parts: PARTS }), null)).toEqual({ omp: ["session/load"], client: [], killed: false, err: "" });
+    // and one whose report lacks a part is refused without a prompt
+    const why = protectionRefusal(["security_extension"]);
+    expect(await gate([load], (start) => line({ start, session: "old", parts: ["mcp_result_gate"] }), null)).toEqual({ omp: ["session/load"], client: [{ jsonrpc: "2.0", id: 2, error: { code: -32000, message: why } }] as object[], killed: true, err: `${why}\n` });
+  });
+  test("acp: a load that fails takes its wait with it: the same load again gets its own report, and its prompt goes on", async () => {
+    const gone = { error: { code: -32002, message: "Session not found" } }, there = { result: { sessionId: "old" } };
+    const lines = [{ id: 2, method: "session/load", params: { sessionId: "old" } }, { id: 3, method: "session/prompt", params: { sessionId: "old" } }, { id: 4, method: "session/load", params: { sessionId: "old" } }, { id: 5, method: "session/prompt", params: { sessionId: "old" } }];
+    expect(await gate(lines, (start) => line({ start, session: "old", parts: PARTS }), [gone, there])).toEqual({
+      omp: ["session/load", "session/load", "session/prompt"],
+      client: [{ jsonrpc: "2.0", id: 2, ...gone }, { jsonrpc: "2.0", id: 3, error: { code: -32000, message: NOT_OPEN } }, { jsonrpc: "2.0", id: 4, ...there }] as object[],
+      killed: false, err: "",
+    });
   });
   test("rpc: every command waits for the one session", async () => {
     expect((await gate(rpc, (start) => line({ start, session: "any", parts: PARTS }))).omp).toEqual(rpc.map((m) => m.type));

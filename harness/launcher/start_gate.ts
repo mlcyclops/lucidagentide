@@ -6,14 +6,16 @@
 //
 // The client's lines go on to omp in order. Over ACP a `session/prompt` waits for the report of its session. In omp's RPC
 // mode, which has one session, every command waits for that one. Without the report the client gets an error that names
-// the missing part, and omp is ended. omp's answers go to the client as they are, except the one that says a session did
-// not start: the client reads LUCID's words for it.
+// the missing part, and omp is ended. The limit for the report starts with the request that opens the session, and a
+// request that omp does not answer within it ends the same way. omp's answers go to the client as they are, except the
+// one that says a session did not start: the client reads LUCID's words for it.
 
 import type { Readable, Writable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
 import { NOT_OPEN } from "../../desktop/acp.ts";
 import { SESSION_START_MS, type SessionStart } from "../../desktop/session_start.ts";
-import { refusalIn, REPAIR } from "../omp/protection_refusal.ts";
+import { GUARD } from "../omp/loaded_marks.ts";
+import { protectionRefusal, refusalIn, REPAIR } from "../omp/protection_refusal.ts";
 
 /** Where the client speaks to the launcher, and where it reads. */
 export interface ClientIo { stdin: Readable; stdout: Writable; err: (s: string) => void }
@@ -57,20 +59,27 @@ export function gateStart(omp: OmpIo, client: ClientIo, starts: SessionStart, li
     omp.kill();
   };
 
-  /** The client's open requests for a session, by id, with the session one names; and the sessions omp was asked for. */
-  const opening = new Map<unknown, string | null>();
+  /** The client's open requests for a session, by id: the session one names, when its limit ends, and what ends its wait. */
+  type Opening = { named: string | null; until: number; timer?: ReturnType<typeof setTimeout>; dropped?: AbortController };
+  const opening = new Map<unknown, Opening>();
+  /** The sessions omp was asked for; the wait of one that is being loaded (undefined: its request failed); and when the
+   *  limit of a new one ends. */
   const known = new Set<string>();
+  const loading = new Map<string, Promise<string | null | undefined>>();
+  const limits = new Map<string, number>();
   const fromOmp = (line: string): void => {
     if (over) return;
     if (opening.size > 0) {
       let m: Message = null;
       try { m = JSON.parse(line) as Message; } catch { /* not a message */ }
       if (m && typeof m === "object" && m.method === undefined && opening.has(m.id)) {
-        const named = opening.get(m.id)!;
+        const { named, until, timer, dropped } = opening.get(m.id)!;
         opening.delete(m.id);
+        clearTimeout(timer);
         const id = m.result?.sessionId ?? m.result?.id;
-        if (typeof id === "string") known.add(id);
+        if (typeof id === "string") { known.add(id); if (named === null) limits.set(id, until); }
         if (m.error) {
+          if (dropped) { dropped.abort(); starts.close(named!); } // the wait ends with its request
           if (named !== null && !starts.isOpen(named)) known.delete(named);
           const why = refusalIn(JSON.stringify(m.error));
           if (why) return refuse(m, why.slice(0, why.indexOf(REPAIR) + REPAIR.length));
@@ -93,12 +102,31 @@ export function gateStart(omp: OmpIo, client: ClientIo, starts: SessionStart, li
       let why: string | null = null;
       if (typeof m.method === "string" && OPENS.includes(m.method)) {
         const named = /load|resume/.test(m.method) ? id : null;
-        opening.set(m.id, named);
-        if (named !== null) known.add(named);
+        const o: Opening = { named, until: Date.now() + limitMs };
+        opening.set(m.id, o);
+        if (named === null) o.timer = setTimeout(() => refuse(m, protectionRefusal([GUARD], "silent")), limitMs);
+        else {
+          known.add(named);
+          // A loaded session reports before its history is replayed, which may take longer than the limit.
+          if (!starts.isOpen(named)) {
+            const dropped = o.dropped = new AbortController();
+            const wait = starts.confirm(named, o.until, dropped.signal).then((said) => {
+              if (loading.get(named) === wait) loading.delete(named);
+              if (dropped.signal.aborted) return undefined;
+              if (said !== null) refuse(m, said);
+              return said;
+            });
+            loading.set(named, wait);
+          }
+        }
       } else if (m.method === "session/prompt" && !starts.isOpen(id)) {
         if (!known.has(id)) { answer(m, NOT_OPEN); return false; }
-        why = await starts.confirm(id, Date.now() + limitMs);
-      } else if (m.method === "session/close") { starts.close(id); known.delete(id); }
+        const load = loading.get(id);
+        const said = load ? await load : await starts.confirm(id, limits.get(id) ?? Date.now() + limitMs);
+        if (said === undefined) { answer(m, NOT_OPEN); return false; }
+        if (load && said !== null) return false; // the request that loads it was given the reason
+        why = said;
+      } else if (m.method === "session/close") { starts.close(id); known.delete(id); limits.delete(id); }
       if (why === null && typeof m.type === "string" && !rpcStarted && !RPC_DURING_START.includes(m.type)) {
         why = await starts.confirm(null, Date.now() + limitMs);
         rpcStarted = why === null;
@@ -132,6 +160,7 @@ export function gateStart(omp: OmpIo, client: ClientIo, starts: SessionStart, li
   client.stdin.on("end", onEnd);
   return async () => {
     ended = true;
+    for (const o of opening.values()) clearTimeout(o.timer);
     starts.end();
     client.stdin.off("data", onData).off("end", onEnd);
     client.stdin.pause();
