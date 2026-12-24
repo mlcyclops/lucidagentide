@@ -140,5 +140,5 @@ describe("collectRepoActivity report period (real git history, offline)", () => 
     expect(month.totals.commits).toBe(4);
     expect([month.totals.added, month.totals.files]).toEqual([40, 3]);
     expect((await run(5 as number)).totals.commits).toBe(3); // an unknown period reads as the default, 7
-  });
+  }, 60_000); // five commits and four reports, each many git calls: slow where starting a process is
 });
