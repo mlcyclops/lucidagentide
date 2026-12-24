@@ -215,6 +215,8 @@ if (process.env.TEST_ON_TERM) process.on("SIGTERM", () => {
 });
 if (process.env.TEST_GRANDCHILD) Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 20000)"], { stdio: ["ignore", "inherit", "ignore"] });
 let printed = 0;
+// Its own end, for a test program that was killed: sooner when it also burns a core.
+setTimeout(() => process.exit(1), process.env.TEST_NOISE ? 90_000 : 600_000).unref();
 if (process.env.TEST_NOISE) setInterval(() => { for (let i = 0; i < 200; i++) { printed += 1000; console.log("n".repeat(999)); } }, 1);
 Bun.serve({ unix: engineSocket, fetch(req) {
   if (req.headers.get("host") !== "127.0.0.1:" + publicPort) return new Response("forbidden", { status: 403 });

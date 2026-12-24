@@ -29,7 +29,7 @@ With `publicPort` and no `engineSocket` the engine listens on the port that `POR
 
 ## The proof
 
-A question `GET /api/health` with the header `x-lucid-challenge: <64 hexadecimal digits>` gets the field `proof` in its answer: the HMAC-SHA256 of these digits with `engineSecret` as the key, in hexadecimal. `lucid-engine-rs` asks a new question at the start of every connection and passes a request on only after the right answer, on the same connection. Without an answer within 30 seconds the request gets 503. A client cannot ask through it: the header is not passed on. An engine without a secret leaves the field out.
+A question `GET /api/health` with the header `x-lucid-challenge: <64 hexadecimal digits>` gets the field `proof` in its answer: the HMAC-SHA256 of these digits with `engineSecret` as the key, in hexadecimal. `lucid-engine-rs` asks a new question at the start of every connection and passes requests on only after the right answer, on the same connection. It keeps up to 16 connections open for the next requests. Without an answer within 30 seconds the request gets 503. A client cannot ask through it: the header is not passed on. An engine without a secret leaves the field out.
 
 ## The socket file
 
