@@ -191,6 +191,10 @@ fn field_seed(f: &ProviderField) -> String {
 }
 
 /// The hub's state across frames. `Debug` is hand-written so typed secrets never print.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent flags of one screen"
+)]
 pub struct HubUi {
     auth: Load,
     ack: bool,
@@ -216,6 +220,8 @@ pub struct HubUi {
     ack_seq: u64,
     /// The egui pass this hub was last drawn in; a gap means the user came back to it.
     last_pass: Option<u64>,
+    /// A key was saved or a sign-in finished: the model list is out of date.
+    changed: bool,
 }
 
 impl std::fmt::Debug for HubUi {
@@ -295,6 +301,7 @@ impl HubUi {
             attempt: 0,
             ack_seq: 0,
             last_pass: None,
+            changed: false,
         }
     }
 
@@ -844,6 +851,7 @@ impl HubUi {
                 }
                 Msg::Saved { env, ok, cleared } => {
                     refresh = true;
+                    self.changed |= ok.is_ok();
                     match (ok, cleared) {
                         (Ok(()), Cleared::No) => ctx.toast(
                             ToastOpts::new(
@@ -1052,10 +1060,39 @@ impl HubUi {
             if let Some(snap) = snap {
                 self.accounts = snap;
             }
+            self.changed |= matches!(verdict, Verdict::Landed(..));
             ctx.toast(match verdict {
                 Verdict::Failed(title, desc) => ToastOpts::new(title, desc).tone(ToastTone::Danger),
                 Verdict::Landed(title, desc) => ToastOpts::new(title, desc).timeout(6000.0),
             });
+        }
+    }
+
+    /// Takes "a key was saved or a sign-in finished".
+    pub fn take_changed(&mut self) -> bool {
+        std::mem::take(&mut self.changed)
+    }
+
+    /// Lands replies and runs a sign-in's checks, drawn or not.
+    pub fn background(&mut self, ctx: &AreaCtx<'_>) {
+        if self.drain(ctx) {
+            self.load(ctx);
+        }
+        self.check(ctx, ctx.time());
+    }
+
+    /// Runs a waiting sign-in's check once it is due.
+    fn check(&mut self, ctx: &AreaCtx<'_>, now: f64) {
+        if let Some(p) = &mut self.poll
+            && now >= p.next_at
+        {
+            p.tries += 1;
+            p.next_at = now + POLL_EVERY_S;
+            if p.tries > POLL_TRIES {
+                self.poll = None;
+            } else {
+                self.poll_fetch(ctx);
+            }
         }
     }
 
@@ -1070,16 +1107,9 @@ impl HubUi {
         if self.drain(ctx) || back {
             self.load(ctx);
         }
-        if let Some(p) = &mut self.poll {
-            if now >= p.next_at {
-                p.tries += 1;
-                p.next_at = now + POLL_EVERY_S;
-                if p.tries > POLL_TRIES {
-                    self.poll = None;
-                } else {
-                    self.poll_fetch(ctx);
-                }
-            }
+        self.check(ctx, now);
+        // A waiting sign-in keeps the frames coming.
+        if self.poll.is_some() {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_secs_f64(POLL_EVERY_S));
         }

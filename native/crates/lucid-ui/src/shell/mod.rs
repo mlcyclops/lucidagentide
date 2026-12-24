@@ -38,6 +38,7 @@ use self::paint::color;
 use self::places::{Form, form};
 use crate::areas::ask_lucid::screen::{self, Surface};
 use crate::areas::jobs::about::UpdateState;
+use crate::areas::providers::ModelsRefreshed;
 use crate::areas::{
     self, Area, AreaCtx, AreaId, Engine, FileDialogs, MemPrefs, NoDialogs, Relaunch,
     RelaunchOutcome, RelaunchTicket, Requests, ShellEvent, UiPrefs,
@@ -656,6 +657,9 @@ impl Shell {
         let ctx = AreaCtx::new(palette, &self.requests, self.engine.as_ref())
             .with_prefs(self.prefs.as_ref())
             .with_time(time);
+        if events.iter().any(|e| e.get::<ModelsRefreshed>().is_some()) {
+            self.frame.reload_model(&ctx);
+        }
         for a in &mut self.areas {
             for e in &events {
                 a.on_event(e, &ctx);

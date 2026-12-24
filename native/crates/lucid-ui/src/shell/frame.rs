@@ -205,6 +205,11 @@ impl Frame {
         );
     }
 
+    /// The model list changed: the badge reads it now rather than at the next beat.
+    pub(super) fn reload_model(&mut self, ctx: &AreaCtx<'_>) {
+        self.model.reload(ctx);
+    }
+
     pub(super) fn net(&mut self) -> &mut NetMonitor {
         &mut self.net
     }

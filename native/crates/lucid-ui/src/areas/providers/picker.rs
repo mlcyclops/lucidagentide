@@ -15,6 +15,7 @@ use egui::{
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, one_line_label, text_field, tooltip};
 use serde_json::{Value, json};
 
+use super::ModelsRefreshed;
 use super::auth::{AuthStatus, ProviderAuth, truthy};
 use super::hub::{configured_provider_count, credentialed_provider_ids};
 use super::hub_signin::{is_paste_flow, show_code_flow};
@@ -27,7 +28,7 @@ use super::picker_families::{
     split_local_models, starred_of, toggle_fav, usage_from_sessions,
 };
 use super::relogin::{LOGIN_TIP, LoginState, login_choices, provider_short_name};
-use crate::areas::{AreaCtx, AreaId, EngineCall, EngineError};
+use crate::areas::{AreaCtx, AreaId, EngineCall, EngineError, ShellEvent};
 
 /// The footer button.
 pub const ADD_PROVIDERS: &str = "Add or manage providers";
@@ -215,6 +216,8 @@ enum Msg {
     Platform(String),
     Oauth(Result<Option<String>, String>),
     Picked(Result<ModelConfig, String>),
+    /// The re-read after a key or sign-in, with its number.
+    Refreshed(Result<ModelConfig, String>, u64),
 }
 
 type Inbox = Arc<Mutex<Vec<Msg>>>;
@@ -234,6 +237,10 @@ enum Action {
 /// The model picker's state across frames. Favorites and collapsed sections live here (the
 /// Electron app keeps them in `localStorage`; the Rust app has no store for them yet).
 #[derive(Debug, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent answers and flags"
+)]
 pub struct PickerScreen {
     config: Option<Load>,
     auth: Option<AuthStatus>,
@@ -248,6 +255,9 @@ pub struct PickerScreen {
     china_ok: bool,
     locals: Vec<LocalProviderRef>,
     platform: Option<String>,
+    /// Number of the last re-read sent, and whether its answer is still out.
+    refresh: u64,
+    refreshing: bool,
     /// The curated list; `None` after anything it reads changed.
     curated: Option<Vec<ModelOption>>,
     favs: Vec<String>,
@@ -317,6 +327,39 @@ impl PickerScreen {
     /// Takes the provider card a Login asked the hub to open.
     pub fn take_focus(&mut self) -> Option<String> {
         self.focus.take()
+    }
+
+    /// A key was saved or a sign-in finished: the engine reads the models again, as the Refresh
+    /// button does.
+    pub fn providers_changed(&mut self, ctx: &AreaCtx<'_>) {
+        self.refresh += 1;
+        self.refreshing = true;
+        let n = self.refresh;
+        self.call(
+            ctx,
+            EngineCall::post("/api/config/refresh", "{}"),
+            move |r| {
+                let r = r
+                    .map(|d| ModelConfig::from_json(&d))
+                    .map_err(|e| e.to_string());
+                Some(Msg::Refreshed(r, n))
+            },
+        );
+        self.call(ctx, EngineCall::get("/api/auth"), |r| {
+            r.ok().map(|d| Msg::Auth(AuthStatus::from_json(&d)))
+        });
+    }
+
+    /// Whether that re-read is still out.
+    pub fn refreshing(&self) -> bool {
+        self.refreshing
+    }
+
+    /// Lands the re-read while the picker is not on screen.
+    pub fn background(&mut self, ctx: &AreaCtx<'_>) {
+        if self.refreshing {
+            self.drain(ctx);
+        }
     }
 
     /// The starred model ids, oldest first.
@@ -419,6 +462,19 @@ impl PickerScreen {
                     }
                     self.config = Some(Load::Ready(c));
                 }
+                Msg::Refreshed(r, n) if n == self.refresh => {
+                    self.refreshing = false;
+                    match r {
+                        Ok(c) => {
+                            self.config = Some(Load::Ready(c));
+                            ctx.raise(ShellEvent::of(ModelsRefreshed));
+                        }
+                        Err(why) => ctx.toast(
+                            ToastOpts::new("Couldn't update the model list", why)
+                                .tone(ToastTone::Danger),
+                        ),
+                    }
+                }
                 Msg::Config(Err(EngineError::NotStarted)) => {
                     self.config = Some(Load::Offline(fallback_models()));
                 }
@@ -452,7 +508,7 @@ impl PickerScreen {
                     }
                 }
                 // No page to open, or an answer to an older policy read.
-                Msg::Oauth(Ok(None)) | Msg::Gov(..) | Msg::Managed(..) => {}
+                Msg::Oauth(Ok(None)) | Msg::Gov(..) | Msg::Managed(..) | Msg::Refreshed(..) => {}
                 Msg::Oauth(Err(why)) | Msg::Picked(Err(why)) => {
                     ctx.toast(
                         ToastOpts::new("The engine refused that", why).tone(ToastTone::Danger),
@@ -568,7 +624,7 @@ impl PickerScreen {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Model").strong().color(col("txt")));
             one_line_label(ui, &cur_name);
-            if matches!(self.config, Some(Load::Loading)) {
+            if self.refreshing || matches!(self.config, Some(Load::Loading)) {
                 ui.spinner();
                 one_line_label(ui, "updating\u{2026}");
             }
@@ -644,6 +700,7 @@ impl PickerScreen {
         }
     }
 
+    #[expect(clippy::too_many_lines, reason = "one list top to bottom")]
     fn list(
         &self,
         ui: &mut Ui,
@@ -679,6 +736,10 @@ impl PickerScreen {
             }
         }
         if models.is_empty() {
+            if self.refreshing {
+                one_line_label(ui, "Updating models\u{2026}");
+                return;
+            }
             one_line_label(ui, "No models yet. Connect a provider, then Refresh.");
             if button(ui, "Refresh").clicked() {
                 *act = Some(Action::Refresh);

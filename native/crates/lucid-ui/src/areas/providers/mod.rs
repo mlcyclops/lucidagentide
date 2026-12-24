@@ -23,6 +23,10 @@ pub mod picker_families;
 pub mod relogin;
 pub mod role_icons;
 
+/// The engine answered a model re-read: whoever shows a model reads the config again.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct ModelsRefreshed;
+
 /// Which screen of the area shows.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -75,6 +79,12 @@ impl Area for ProvidersArea {
 
     fn background(&mut self, ctx: &AreaCtx<'_>) {
         self.local.background(ctx);
+        // A key save or a sign-in finishes wherever the user has gone meanwhile.
+        self.hub.background(ctx);
+        if self.hub.take_changed() {
+            self.picker.providers_changed(ctx);
+        }
+        self.picker.background(ctx);
     }
 
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
@@ -87,6 +97,12 @@ impl Area for ProvidersArea {
             }
         });
         ui.add_space(8.0);
+        if self.picker.refreshing() && self.screen != Screen::Models {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                lucid_ui_kit::widgets::one_line_label(ui, "Updating models\u{2026}");
+            });
+        }
         match self.screen {
             Screen::Hub => self.hub.ui(ui, ctx),
             Screen::Models => self.picker.ui(ui, ctx),
