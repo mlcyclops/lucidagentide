@@ -507,3 +507,25 @@ fn a_question_in_the_answer_keeps_its_text_above_its_buttons() {
         text.rect()
     );
 }
+
+/// The card shares the room between its texts by what it drew last: that comes to rest at every height,
+/// also where the card is a point too tall.
+#[test]
+fn a_question_comes_to_rest_at_every_window_height() {
+    let e = Eng::taking();
+    let shell = Shell::new(Box::new(e.clone()));
+    let mut h = Harness::builder()
+        .with_size(Vec2::new(870.0, 600.0))
+        .with_max_steps(20)
+        .build_ui_state(|ui, s: &mut Shell| s.ui(ui), shell);
+    h.run_steps(8);
+    ask(&mut h, &e, &[exec("c", "ls")]);
+    let mut moving = Vec::new();
+    for height in (440_u16..600).step_by(2) {
+        h.set_size(Vec2::new(870.0, f32::from(height)));
+        if h.try_run().is_err() {
+            moving.push(height);
+        }
+    }
+    assert!(moving.is_empty(), "{moving:?}");
+}
