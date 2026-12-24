@@ -529,6 +529,8 @@ fn a_login_that_lands_after_settings_closed_is_reported() {
     ] {
         let e = full().post("/api/auth/oauth", r#"{"ok":true,"data":{"started":true}}"#);
         let mut h = card_of(card, row, e);
+        h.get_by_label("Connect via OAuth").scroll_to_me();
+        h.run();
         h.get_by_label("Connect via OAuth").click();
         h.run();
         close(&mut h);

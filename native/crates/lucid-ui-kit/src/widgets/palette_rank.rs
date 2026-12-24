@@ -21,6 +21,10 @@ pub trait Rankable {
     fn keywords(&self) -> Option<&str> {
         None
     }
+    /// The `icons.ts` glyph the palette draws before the title.
+    fn icon(&self) -> &'static str {
+        "command"
+    }
 }
 
 /// First occurrence of `q` in `s` at or after `from` (char positions, like JS `indexOf`).
