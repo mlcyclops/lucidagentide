@@ -6,6 +6,8 @@
 //! above the composer (`#egressDock`); the rest sit in the turn. An ask still open when the turn
 //! ends is denied. The engine decides what each option means; the card only reads its kind.
 
+use std::sync::{Arc, Mutex, PoisonError};
+
 use egui::{Align, Color32, Id, Layout, Role, Ui, vec2};
 use lucid_ui_kit::look::{Look, Part, look};
 use lucid_ui_kit::paint::{mix, paint_icon};
@@ -17,6 +19,7 @@ use serde_json::Value as Json;
 
 use super::events::PermOption;
 use super::views::common::{PartSize, glyph, named, padded, part_button, text_width};
+use crate::areas::{AreaCtx, EngineCall};
 
 /// Where Radar's check opens (app.ts `perm-radar`).
 pub const RADAR_URL: &str = "https://radar.cloudflare.com/scan";
@@ -126,6 +129,52 @@ pub struct Approvals {
     cards: Vec<PermCard>,
     /// Ids already answered, so a replayed event does not reopen a docked card that left.
     answered: std::collections::HashSet<String>,
+    /// The TLDR of each command card that asked for one.
+    explained: std::collections::HashMap<String, Explained>,
+    /// Card ids whose TLDR was pressed and not yet sent.
+    wanted: Vec<String>,
+    replies: Replies,
+}
+
+/// `/api/explain` replies, by card id.
+type Replies = Arc<Mutex<Vec<(String, Option<String>)>>>;
+
+/// A command card's TLDR (app.ts `.perm-tldr-out`).
+#[derive(Debug)]
+enum Explained {
+    Asking,
+    Said {
+        text: String,
+        model: Option<String>,
+        hidden: bool,
+    },
+    Failed(String),
+}
+
+/// What an `/api/explain` reply says. Only a clear yes with words reads as an explanation.
+fn explanation(body: Option<&str>) -> Explained {
+    let v: Json = body
+        .and_then(|b| serde_json::from_str(b).ok())
+        .unwrap_or_default();
+    let d = &v["data"];
+    let said = d["text"].as_str().filter(|t| !t.is_empty());
+    match said {
+        Some(text) if d["ok"].as_bool() == Some(true) => Explained::Said {
+            text: text.to_owned(),
+            model: d["model"]
+                .as_str()
+                .filter(|m| !m.is_empty())
+                .map(str::to_owned),
+            hidden: false,
+        },
+        _ => Explained::Failed(
+            d["error"]
+                .as_str()
+                .or_else(|| v["error"].as_str())
+                .unwrap_or("Could not explain - the model was unreachable.")
+                .to_owned(),
+        ),
+    }
 }
 
 impl Approvals {
@@ -309,11 +358,50 @@ impl Approvals {
         out
     }
 
+    /// Sends the TLDRs asked for and lands the replies. A failed one can be asked again.
+    pub(super) fn explain(&mut self, ctx: &AreaCtx<'_>) {
+        for (id, body) in
+            std::mem::take(&mut *self.replies.lock().unwrap_or_else(PoisonError::into_inner))
+        {
+            if self.explained.contains_key(&id) {
+                self.explained.insert(id, explanation(body.as_deref()));
+            }
+        }
+        for id in std::mem::take(&mut self.wanted) {
+            let Some(AskKind::Command { cmd, .. }) =
+                self.cards.iter().find(|c| c.id == id).map(|c| &c.kind)
+            else {
+                continue;
+            };
+            let body = serde_json::json!({ "command": cmd }).to_string();
+            let replies = Arc::clone(&self.replies);
+            self.explained.insert(id.clone(), Explained::Asking);
+            ctx.engine().call(
+                EngineCall::post("/api/explain", body),
+                Box::new(move |r| {
+                    replies
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .push((id, r.ok()));
+                }),
+            );
+        }
+    }
+
+    /// TLDR pressed on `id`: asks once, then shows and hides what was said.
+    fn tldr(&mut self, id: &str) {
+        match self.explained.get_mut(id) {
+            Some(Explained::Said { hidden, .. }) => *hidden = !*hidden,
+            Some(Explained::Asking) => {}
+            Some(Explained::Failed(_)) | None => self.wanted.push(id.to_owned()),
+        }
+    }
+
     /// Draws the dock above the composer. Copy and Radar act here; a pressed option comes back.
     /// It is at most `room` high: more asks than that scroll, and a card gives its long texts only what
     /// its answers leave, so that the first card's Block needs no scrolling.
     pub fn dock_ui(
-        &self,
+        &mut self,
         ui: &mut Ui,
         room: f32,
         on_radar: &mut dyn FnMut(&str),
@@ -332,12 +420,13 @@ impl Approvals {
     }
 
     fn cards_ui(
-        &self,
+        &mut self,
         ui: &mut Ui,
         room: f32,
         on_radar: &mut dyn FnMut(&str),
     ) -> Option<(String, String)> {
         let mut out = None;
+        let mut pressed = None;
         let l = look(ui.ctx());
         for c in self.cards.iter().filter(|c| c.docked()) {
             let danger = matches!(c.kind, AskKind::Command { danger: true, .. });
@@ -351,12 +440,10 @@ impl Approvals {
             // What the card needs besides its long texts, from the last frame.
             let rest_id = Id::unique(("lucid-ask-rest", &c.id));
             let rest = ui.data(|d| d.get_temp::<f32>(rest_id));
-            let texts = match &c.kind {
-                AskKind::Command {
-                    program, reason, ..
-                } if program.is_some() || reason.is_some() => 2.0,
-                _ => 1.0,
-            };
+            let explained = self.explained.get(&c.id);
+            let has_why = matches!(&c.kind, AskKind::Command { program, reason, .. } if program.is_some() || reason.is_some());
+            let has_tldr = matches!(explained, Some(Explained::Said { hidden: false, .. }));
+            let texts = 1.0 + f32::from(u8::from(has_why)) + f32::from(u8::from(has_tldr));
             let text_h = rest.map_or(TEXT_MAX, |r| {
                 ((room - r) / texts).clamp(WHY.line_px(), TEXT_MAX)
             });
@@ -376,7 +463,17 @@ impl Approvals {
                             HEAD.line_label(ui, head, ink);
                         });
                         ui.add_space(5.0);
-                        text_drawn += target_ui(ui, c, target, copy_tip, text_h);
+                        let tldr = matches!(c.kind, AskKind::Command { .. })
+                            .then(|| matches!(explained, Some(Explained::Asking)));
+                        let (h, asked) = target_ui(ui, c, (target, text_h), copy_tip, tldr);
+                        text_drawn += h;
+                        if asked {
+                            pressed = Some(c.id.clone());
+                        }
+                        if let Some(e) = explained {
+                            ui.add_space(6.0);
+                            text_drawn += explained_ui(ui, &c.id, e, text_h);
+                        }
                         ui.add_space(7.0);
                         match &c.kind {
                             AskKind::Website { url } => {
@@ -425,6 +522,10 @@ impl Approvals {
                 ui.ctx().request_repaint();
             }
         }
+        if let Some(id) = pressed {
+            self.tldr(&id);
+            ui.ctx().request_repaint();
+        }
         out
     }
 }
@@ -433,6 +534,9 @@ impl Approvals {
 const DOCK_MIN: f32 = 96.0;
 /// A long command, address or reason scrolls from here on.
 const TEXT_MAX: f32 = 120.0;
+
+/// Room for the TLDR button.
+const TLDR_W: f32 = 52.0;
 
 /// `.perm-exec-why`, `.perm-eg-head` and `.perm-url`: a card's text is mono throughout.
 const WHY: TypeStyle = type_scale::LABEL.line(1.45).mono();
@@ -468,7 +572,14 @@ fn dock_width(ui: &Ui, l: &Look, c: &PermCard) -> f32 {
     options
         .chain([
             text_width(ui, HEAD, head) + 20.0,
-            text_width(ui, TARGET, target) + copy + l.ask_target.margin().sum().x,
+            text_width(ui, TARGET, target)
+                + copy
+                + if matches!(c.kind, AskKind::Command { .. }) {
+                    6.0 + TLDR_W
+                } else {
+                    0.0
+                }
+                + l.ask_target.margin().sum().x,
             why,
         ])
         .fold(260.0, f32::max)
@@ -527,46 +638,96 @@ fn dock_head<'a>(
     }
 }
 
-/// `.perm-egress-target`: the address or the command in full, with Copy at its right.
-/// Returns the height its text took.
-fn target_ui(ui: &mut Ui, c: &PermCard, target: &str, copy_tip: &str, max_h: f32) -> f32 {
+/// `.perm-tldr-out`: the explanation under the command, or why there is none. Returns the height the
+/// explanation took.
+fn explained_ui(ui: &mut Ui, id: &str, e: &Explained, max_h: f32) -> f32 {
+    let l = look(ui.ctx());
+    match e {
+        Explained::Asking => {
+            WHY.label(ui, "Explaining\u{2026}", l.txt_3);
+        }
+        Explained::Said { hidden: true, .. } => {}
+        Explained::Said { text, model, .. } => {
+            let h = full_text(ui, (&id.to_owned(), "tldr"), WHY, text, (l.txt, max_h));
+            if let Some(model) = model {
+                WHY.label(ui, &format!("explained by {model}"), l.txt_4);
+            }
+            return h;
+        }
+        Explained::Failed(why) => {
+            ui.horizontal(|ui| {
+                glyph(ui, "info", 12.0, l.amber);
+                ui.add_space(7.0);
+                ui.vertical(|ui| WHY.label(ui, why, l.txt_2));
+            });
+        }
+    }
+    0.0
+}
+
+/// `.perm-egress-target`: the address or the command in full, with Copy at its right and, beside a
+/// command's Copy, TLDR (`tldr` says whether one is being fetched). Returns the height its text took and
+/// whether TLDR was pressed.
+fn target_ui(
+    ui: &mut Ui,
+    c: &PermCard,
+    (target, max_h): (&str, f32),
+    copy_tip: &str,
+    tldr: Option<bool>,
+) -> (f32, bool) {
     const ICON: f32 = 12.0;
     let l = look(ui.ctx());
     let copy = &l.ask_copy;
     let m = copy.margin();
     let size = vec2(ICON, ICON) + m.sum();
     let mut text_h = 0.0;
+    let mut pressed = false;
+    let tools_w = if tldr.is_some() {
+        size.x + 6.0 + TLDR_W
+    } else {
+        size.x
+    };
     boxed(ui, &l.ask_target, None, |ui| {
         let all = ui.available_width();
         ui.set_min_width(all);
         ui.horizontal_top(|ui| {
             // The scroll area is given room to be measured in: a zero height would hide the command.
-            let text = vec2(all - size.x - l.ask_target.gap, max_h);
+            let text = vec2(all - tools_w - l.ask_target.gap, max_h);
             ui.allocate_ui_with_layout(text, Layout::top_down(Align::Min), |ui| {
                 ui.set_min_width(text.x);
                 let color = (l.txt_2, max_h);
                 text_h = full_text(ui, (&c.id, "target"), TARGET, target, color);
             });
             ui.add_space(l.ask_target.gap);
-            let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
-            named(&r, Role::Button, "Copy");
-            let face = if r.has_focus() {
-                &copy.focus
-            } else if r.hovered() {
-                &copy.hover
-            } else {
-                &copy.rest
-            };
-            face.paint(ui.painter(), rect);
-            let at = egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(ICON));
-            paint_icon(ui.painter(), at, "copy", face.text);
-            let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
-            if tooltip(r, copy_tip).clicked() {
-                ui.ctx().copy_text(target.to_owned());
-            }
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
+                named(&r, Role::Button, "Copy");
+                let face = if r.has_focus() {
+                    &copy.focus
+                } else if r.hovered() {
+                    &copy.hover
+                } else {
+                    &copy.rest
+                };
+                face.paint(ui.painter(), rect);
+                let at = egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(ICON));
+                paint_icon(ui.painter(), at, "copy", face.text);
+                let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
+                if tooltip(r, copy_tip).clicked() {
+                    ui.ctx().copy_text(target.to_owned());
+                }
+                if let Some(asking) = tldr {
+                    ui.add_enabled_ui(!asking, |ui| {
+                        let tip = "Explain this command in plain terms (uses a cheap model)";
+                        let r = part_button(ui, &mono(&l.button), None, "TLDR", PartSize::Fit);
+                        pressed = tooltip(r, tip).clicked();
+                    });
+                }
+            });
         });
     });
-    text_h
+    (text_h, pressed)
 }
 
 /// What the user judges, wrapped in full (app.ts `.perm-detail`); text over `max_h` scrolls. Returns the

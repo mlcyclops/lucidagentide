@@ -1262,6 +1262,7 @@ impl Area for ChatArea {
         let now = ui.input(|i| i.time);
         self.drain(ctx, now);
         if self.approvals.has_dock() {
+            self.approvals.explain(ctx);
             let mut radar = false;
             let room = bottom - ui.cursor().top() - under_dock - THREAD_LEFT;
             let picked = self.approvals.dock_ui(ui, room, &mut |_| radar = true);
