@@ -96,7 +96,7 @@ pub(crate) fn set_turn(ctx: &Context, runs: bool) {
     }
 }
 
-/// `None` where no conversation is drawn.
+/// `None` before the conversation said.
 pub(crate) fn turn_runs(ctx: &Context) -> Option<bool> {
     ctx.data(|d| d.get_temp(turn()))
 }

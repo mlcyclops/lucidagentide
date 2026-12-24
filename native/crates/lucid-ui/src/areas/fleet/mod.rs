@@ -31,7 +31,7 @@ mod view;
 mod wire;
 
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use egui::Ui;
 
@@ -96,6 +96,8 @@ struct Fleet {
     /// When the area was last drawn, and in which pass, to tell a return from another area.
     drawn_at: Option<f64>,
     drawn_in: u64,
+    /// The same by the computer's clock: frame time stands still while it sleeps.
+    drawn_wall: Option<SystemTime>,
 }
 
 #[derive(Debug, Default)]
@@ -251,17 +253,18 @@ impl Area for FleetArea {
         // or the computer asleep) keeps its cards, and the prompt being typed in one.
         let pass = ui.ctx().cumulative_pass_nr();
         let away = pass > std::mem::replace(&mut self.fleet.drawn_in, pass) + 1;
-        if away
-            && self
-                .fleet
-                .drawn_at
-                .is_some_and(|t| now - t > 2.0 * POLL.as_secs_f64())
-        {
+        let long = 2.0 * POLL.as_secs_f64();
+        let wall = SystemTime::now();
+        let gap = self.fleet.drawn_at.is_some_and(|t| now - t > long)
+            || policy::long_since(self.fleet.drawn_wall.replace(wall), wall, long);
+        if gap {
+            // Lockdown may have changed meanwhile, whatever kept the dock from being drawn.
+            self.fleet.policy.reset();
+        }
+        if away && gap {
             self.fleet.last = None;
             self.fleet.offline = false;
             self.fleet.status_at = None;
-            // Lockdown may have changed there.
-            self.fleet.policy.reset();
         }
         self.fleet.drawn_at = Some(now);
         self.poll(ui, ctx);

@@ -104,6 +104,11 @@ impl Default for Mounts {
 }
 
 impl Mounts {
+    /// The first settings read is back, or failed: what covers the window at the start can show.
+    pub(super) fn knows_first(&self) -> bool {
+        matches!(self.boot, Boot::Due { .. } | Boot::Done)
+    }
+
     /// Offers "Show report file" on incident reports, revealing them with `reveal`.
     pub(super) fn set_reveal(&mut self, reveal: Reveal) {
         self.recovery = RecoverySupervisor::desktop();

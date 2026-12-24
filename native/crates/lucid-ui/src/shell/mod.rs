@@ -213,6 +213,23 @@ fn is_typing(e: &egui::Event) -> bool {
     }
 }
 
+/// Enter, with or without Shift, down or up.
+fn is_enter(e: &egui::Event) -> bool {
+    matches!(
+        e,
+        egui::Event::Key {
+            key: egui::Key::Enter,
+            ..
+        }
+    )
+}
+
+/// A text field other than the message box has the focus.
+fn other_field(ui: &Ui) -> bool {
+    ui.ctx().text_edit_focused()
+        && ui.memory(egui::Memory::focused) != Some(areas::chat::message_box())
+}
+
 /// Takes the Escape presses out of this frame's input.
 fn take_escape(i: &mut egui::InputState) -> Vec<egui::Event> {
     let is = |e: &mut egui::Event| {
@@ -423,10 +440,11 @@ impl Shell {
         }
     }
 
-    /// Hands over what was typed before there was a window to type in ([`Shell::typed`]): the
-    /// message box gets it as soon as it can take keys.
+    /// Hands over what was typed before the window showed ([`Shell::typed`]): the message box gets
+    /// it once the window knows what it shows first. An Enter among it sends nothing, since nobody
+    /// had a message box to look at.
     pub fn type_ahead(&mut self, typed: Vec<egui::Event>) {
-        self.ahead.extend(typed);
+        self.ahead.extend(typed.into_iter().filter(|e| !is_enter(e)));
     }
 
     /// The typing in this frame's input: text, pastes, and keys without Ctrl, Alt or Cmd.
@@ -446,11 +464,16 @@ impl Shell {
         if typed {
             self.typed_at = Some(ui.input(|i| i.time));
         }
-        if typed && self.mounts.about.is_open() {
-            // What's new opened by itself and has no text field: the box gets the text once it closes.
-            let text =
-                |e: &mut egui::Event| matches!(e, egui::Event::Text(_) | egui::Event::Paste(_));
-            ui.input_mut(|i| self.ahead.extend(i.events.extract_if(.., text)));
+        // A field that has the focus keeps its keys.
+        let elsewhere = other_field(ui);
+        // All of it, so that Backspace takes away what it was typed after. Enter never waits: it
+        // stays with what is on the screen.
+        let kept = |e: &mut egui::Event| is_typing(e) && !is_enter(e);
+        if self.mounts.about.is_open() {
+            // What's new opened by itself and has no text field: the box gets the typing once it closes.
+            if !elsewhere {
+                ui.input_mut(|i| self.ahead.extend(i.events.extract_if(.., kept)));
+            }
             return;
         }
         if !typed && self.ahead.is_empty() {
@@ -463,7 +486,7 @@ impl Shell {
             || form(self.nav.main()) == Form::Full
             || (form(self.nav.main()) == Form::Center && self.nav.main() != AreaId::Chat)
             || ui.memory(egui::Memory::top_modal_layer).is_some();
-        if covered {
+        if covered || elsewhere {
             return;
         }
         let field = areas::chat::message_box();
@@ -473,28 +496,18 @@ impl Shell {
             }
             return;
         }
-        // Up to the next Enter: the box takes one per frame.
-        let enter = |e: &egui::Event| {
-            matches!(e, egui::Event::Key { key: egui::Key::Enter, pressed: true, modifiers, .. }
-                if !modifiers.shift)
-        };
-        let n = match self.ahead.iter().position(enter) {
-            // On its own, so that it finds the text before it in the box.
-            Some(0) => 1,
-            Some(n) => n,
-            None => self.ahead.len(),
-        };
-        let mut events: Vec<_> = self.ahead.drain(..n).collect();
+        if !self.mounts.knows_first() {
+            // A first-start question or a sign-in may still come up over the box. What is typed
+            // now comes after what waits.
+            ui.input_mut(|i| self.ahead.extend(i.events.extract_if(.., kept)));
+            return;
+        }
+        let mut events = std::mem::take(&mut self.ahead);
         ui.memory_mut(|m| m.request_focus(field));
         ui.input_mut(|i| {
-            // What is typed now comes after it.
-            if self.ahead.is_empty() {
-                events.append(&mut i.events);
-            } else {
-                let now = i.events.extract_if(.., |e| is_typing(e));
-                self.ahead.extend(now);
-                events.append(&mut i.events);
-            }
+            // The text arrives in this frame: an Enter of the same frame was not typed under it.
+            i.events.retain(|e| !is_enter(e));
+            events.append(&mut i.events);
             i.events = events;
         });
         ui.ctx().request_repaint();
@@ -617,6 +630,10 @@ impl Shell {
         self.frame.poll(ui, &ctx);
         for area in &mut self.areas {
             area.background(&ctx);
+        }
+        // Also with another area in front: a turn that starts or ends there changes what is read how often.
+        if let Some(runs) = self.requests.turn() {
+            signals::set_turn(ui.ctx(), runs);
         }
     }
 
@@ -773,10 +790,12 @@ impl Shell {
         let ctx = AreaCtx::new(palette, &self.requests, self.engine.as_ref())
             .with_prefs(self.prefs.as_ref());
         let tour = (self.nav.main() == AreaId::Onboarding).then_some(AreaId::Onboarding);
-        // Nor while the user types: the popup would take the keys.
+        // Nor while the user types, in the message box or in a field of an area: the popup would
+        // take the keys.
         let typing = self
             .typed_at
-            .is_some_and(|at| ui.input(|i| i.time) - at < TYPING_S);
+            .is_some_and(|at| ui.input(|i| i.time) - at < TYPING_S)
+            || other_field(ui);
         self.mounts
             .whats_new(ui, &ctx, typing || self.prompt.or(tour).is_some());
         self.mounts.overlays(ui, &ctx, avoid);

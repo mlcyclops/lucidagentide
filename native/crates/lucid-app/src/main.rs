@@ -199,7 +199,7 @@ impl App {
         }
     }
 
-    /// Nothing typed under the splash is lost: the message box gets it.
+    /// What is typed under the splash is kept for the message box. An Enter among it sends nothing.
     fn keep_typed(&mut self, ui: &egui::Ui) {
         let typed = Shell::typed(ui);
         if self.wire.is_some() {

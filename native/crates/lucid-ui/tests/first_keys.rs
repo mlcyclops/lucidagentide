@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! What the user types in the first moments of the window, with an engine that comes up late and
-//! answers late: nothing typed is lost, and Enter sends once.
+//! answers late: nothing typed is lost, Enter sends once, and nothing typed before there was a
+//! message box to look at is sent. And what the window reads by itself while the user is elsewhere:
+//! a field of an area, another area, another window.
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -14,9 +16,9 @@ use egui::{Event, Key, Modifiers, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use lucid_ui::areas::{
-    Engine, EngineCall, EngineError, EngineReply, EngineStream, StreamCall, StreamSink,
+    AreaId, Engine, EngineCall, EngineError, EngineReply, EngineStream, StreamCall, StreamSink,
 };
-use lucid_ui::shell::Shell;
+use lucid_ui::shell::{Nav, Shell};
 use serde_json::json;
 
 const TEXT: &str = "Please read the notes and tell me what changed since last week.";
@@ -31,6 +33,10 @@ struct State {
     sent: RefCell<Vec<String>>,
     sinks: RefCell<Vec<StreamSink>>,
     upgraded: Cell<bool>,
+    /// A first start: no role chosen yet.
+    fresh: Cell<bool>,
+    /// Every path asked for.
+    asked: RefCell<Vec<String>>,
 }
 
 /// An engine that is up from some frame on and answers some frames after it was asked.
@@ -48,6 +54,8 @@ impl Engine for Late {
         if !self.is_running() {
             return reply(Err(EngineError::NotStarted));
         }
+        let path = call.path.split('?').next().unwrap_or_default();
+        self.0.asked.borrow_mut().push(path.to_owned());
         let at = self.0.frame.get() + self.0.slow.get();
         self.0
             .waiting
@@ -88,7 +96,13 @@ impl Late {
             };
             let data = match path.split('?').next().unwrap_or_default() {
                 "/api/build-info" => json!({ "version": "2.8.2-beta.4" }),
+                "/api/settings" if self.0.fresh.get() => json!({ "role": null }),
                 "/api/settings" => json!({ "whatsNewSeen": seen, "role": "developer" }),
+                "/api/managed" => json!({ "managed": false, "asksageOnly": false }),
+                "/api/asksage" => json!({ "configured": false, "only": false }),
+                "/api/local-providers" => json!([]),
+                "/api/secret/pending" => json!({ "requests": [] }),
+                "/api/memory" | "/api/security" => json!({}),
                 "/api/auth" => json!({}),
                 "/api/config" => json!([{ "id": "model", "currentValue": "p/one",
                     "options": [{ "value": "p/one", "name": "One" }] }]),
@@ -245,30 +259,158 @@ fn whats_new_does_not_open_over_a_message_being_typed() {
     assert_eq!(message_box(&h), format!("{long}??!"));
 }
 
-#[test]
-fn keys_typed_under_the_splash_are_replayed() {
-    let engine = Late::default();
-    engine.0.up.set(true);
-    let mut typed: Vec<Event> = TEXT.chars().map(|c| Event::Text(c.to_string())).collect();
-    typed.push(Event::Key {
+fn enter(modifiers: Modifiers) -> Event {
+    Event::Key {
         key: Key::Enter,
         physical_key: None,
         pressed: true,
         repeat: false,
-        modifiers: Modifiers::NONE,
-    });
-    typed.push(Event::Text("next".to_owned()));
+        modifiers,
+    }
+}
+
+fn text(t: &str) -> Vec<Event> {
+    t.chars().map(|c| Event::Text(c.to_string())).collect()
+}
+
+/// The window over what was typed while the splash showed.
+fn after_splash(engine: &Late, typed: Vec<Event>) -> Harness<'static, Shell> {
     let mut shell = Shell::new(Box::new(engine.clone()));
     shell.type_ahead(typed);
-    let mut h = Harness::builder()
+    Harness::builder()
         .with_size(vec2(1320.0, 860.0))
         .with_step_dt(0.05)
-        .build_ui_state(|ui, shell: &mut Shell| shell.ui(ui), shell);
-    for _ in 0..20 {
-        step(&mut h, &engine);
+        .build_ui_state(|ui, shell: &mut Shell| shell.ui(ui), shell)
+}
+
+fn steps(h: &mut Harness<'_, Shell>, engine: &Late, n: usize) {
+    for _ in 0..n {
+        step(h, engine);
     }
-    sent_once(&engine, "splash");
-    assert_eq!(message_box(&h), "next");
+}
+
+fn nothing_sent(engine: &Late, how: &str) {
+    let sent = engine.0.sent.borrow();
+    assert!(sent.is_empty(), "{how}: {sent:?}");
+}
+
+#[test]
+fn keys_typed_under_the_splash_are_in_the_box_and_not_sent() {
+    let engine = Late::default();
+    engine.0.up.set(true);
+    let mut typed = text(TEXT);
+    typed.push(enter(Modifiers::NONE));
+    typed.extend(text("next"));
+    let mut h = after_splash(&engine, typed);
+    steps(&mut h, &engine, 40);
+    nothing_sent(&engine, "splash");
+    assert_eq!(message_box(&h), format!("{TEXT}next"));
+    // The user reads it and sends it.
+    key(&h, Key::Enter, None);
+    steps(&mut h, &engine, 40);
+    assert_eq!(engine.0.sent.borrow().len(), 1);
+    assert_eq!(message_box(&h), "");
+}
+
+#[test]
+fn a_line_break_typed_under_the_splash_does_not_send_later() {
+    let engine = Late::default();
+    engine.0.up.set(true);
+    let mut typed = text("one");
+    typed.push(enter(Modifiers::SHIFT));
+    typed.extend(text("two"));
+    let mut h = after_splash(&engine, typed);
+    steps(&mut h, &engine, 40);
+    nothing_sent(&engine, "Shift+Enter");
+    assert_eq!(message_box(&h), "onetwo");
+}
+
+#[test]
+fn what_was_typed_under_the_splash_waits_for_the_settings() {
+    let engine = Late::default();
+    engine.0.up.set(true);
+    engine.0.slow.set(7);
+    let mut h = after_splash(&engine, text(TEXT));
+    steps(&mut h, &engine, 4);
+    assert_eq!(message_box(&h), "", "nothing is known about the start yet");
+    // What is typed meanwhile comes after it.
+    type_in(&mut h, &engine, " ok");
+    steps(&mut h, &engine, 30);
+    assert_eq!(message_box(&h), format!("{TEXT} ok"));
+    nothing_sent(&engine, "slow settings");
+}
+
+#[test]
+fn the_first_start_question_comes_before_what_was_typed_under_the_splash() {
+    let engine = Late::default();
+    engine.0.up.set(true);
+    engine.0.fresh.set(true);
+    let mut typed = text("hunter2");
+    typed.push(enter(Modifiers::NONE));
+    let mut h = after_splash(&engine, typed);
+    for _ in 0..60 {
+        step(&mut h, &engine);
+        nothing_sent(&engine, "first start");
+    }
+    assert!(
+        h.query_all_by_label_contains("what's your role?")
+            .next()
+            .is_some()
+    );
+}
+
+fn whats_new(engine: &Late) -> Harness<'static, Shell> {
+    engine.0.up.set(true);
+    engine.0.upgraded.set(true);
+    let mut h = window(engine);
+    steps(&mut h, engine, 200);
+    h.get_by_label_contains("What's new in LUCID");
+    h
+}
+
+#[test]
+fn backspace_under_whats_new_takes_away_what_was_typed_there() {
+    let engine = Late::default();
+    let mut h = whats_new(&engine);
+    type_in(&mut h, &engine, "ab");
+    key(&h, Key::Backspace, None);
+    step(&mut h, &engine);
+    type_in(&mut h, &engine, "c");
+    // Enter stays the popup's: it closes it and sends nothing.
+    key(&h, Key::Enter, None);
+    steps(&mut h, &engine, 8);
+    assert!(h.query_by_label_contains("What's new in LUCID").is_none());
+    assert_eq!(message_box(&h), "ac");
+    nothing_sent(&engine, "Enter under What's new");
+}
+
+#[test]
+fn ime_text_under_whats_new_reaches_the_box_as_without_it() {
+    for open in [false, true] {
+        let engine = Late::default();
+        let mut h = if open {
+            whats_new(&engine)
+        } else {
+            engine.0.up.set(true);
+            let mut h = window(&engine);
+            steps(&mut h, &engine, 30);
+            h
+        };
+        h.event(Event::Ime(egui::ImeEvent::Preedit {
+            text: "ni".into(),
+            active_range_chars: None,
+        }));
+        step(&mut h, &engine);
+        h.event(Event::Ime(egui::ImeEvent::Commit("NI".into())));
+        step(&mut h, &engine);
+        h.event(Event::Paste("PASTE".into()));
+        step(&mut h, &engine);
+        if open {
+            key(&h, Key::Escape, None);
+        }
+        steps(&mut h, &engine, 8);
+        assert_eq!(message_box(&h), "NIPASTE", "What's new open: {open}");
+    }
 }
 
 #[test]
@@ -293,4 +435,140 @@ fn a_click_into_the_box_and_keys_while_answers_land() {
             sent_once(&engine, &how);
         }
     }
+}
+
+fn click_at(h: &mut Harness<'_, Shell>, engine: &Late, at: egui::Pos2) {
+    h.event(Event::PointerMoved(at));
+    for pressed in [true, false] {
+        h.event(Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        step(h, engine);
+    }
+}
+
+fn search_field(h: &Harness<'_, Shell>) -> (egui::Pos2, String) {
+    let n = h.get_by_role(Role::TextInput);
+    (
+        n.rect().center(),
+        n.accesskit_node().value().unwrap_or_default(),
+    )
+}
+
+#[test]
+fn whats_new_does_not_open_over_a_field_of_an_area_being_used() {
+    let engine = Late::default();
+    engine.0.up.set(true);
+    engine.0.upgraded.set(true);
+    let mut h = window(&engine);
+    steps(&mut h, &engine, 2);
+    let (at, _) = search_field(&h);
+    click_at(&mut h, &engine, at);
+    h.event(Event::Paste("made-up".to_owned()));
+    // The user pauses, far longer than the wait before the popup.
+    steps(&mut h, &engine, 300);
+    assert!(h.query_by_label_contains("What's new in LUCID").is_none());
+    h.event(Event::Paste(" value".to_owned()));
+    steps(&mut h, &engine, 4);
+    assert_eq!(search_field(&h).1, "made-up value");
+    assert_eq!(message_box(&h), "");
+    // It comes once the user has left the field.
+    click(&mut h, &engine);
+    steps(&mut h, &engine, 300);
+    h.get_by_label_contains("What's new in LUCID");
+    assert_eq!(message_box(&h), "");
+}
+
+/// The window in front of the others, or behind one.
+fn in_front(h: &mut Harness<'_, Shell>, front: bool) {
+    let root = h.input().viewport_id;
+    h.input_mut().viewports.entry(root).or_default().focused = Some(front);
+}
+
+fn asked(engine: &Late, path: &str) -> usize {
+    engine.0.asked.borrow().iter().filter(|p| *p == path).count()
+}
+
+#[test]
+fn a_refresh_asked_for_while_a_read_is_out_follows_it() {
+    let engine = Late::default();
+    engine.0.up.set(true);
+    let mut h = window(&engine);
+    in_front(&mut h, true);
+    steps(&mut h, &engine, 40);
+    engine.0.slow.set(40);
+    engine.0.asked.borrow_mut().clear();
+    // Back in front reads at once; and once more while that read is still out.
+    for _ in 0..2 {
+        in_front(&mut h, false);
+        steps(&mut h, &engine, 2);
+        in_front(&mut h, true);
+        steps(&mut h, &engine, 2);
+    }
+    assert_eq!(asked(&engine, "/api/security"), 1, "one read at a time");
+    steps(&mut h, &engine, 100);
+    for path in ["/api/security", "/api/memory", "/api/config"] {
+        assert_eq!(asked(&engine, path), 2, "{path}");
+    }
+}
+
+#[test]
+fn a_turn_that_ends_under_another_area_ends_the_fast_reads() {
+    let engine = Late::default();
+    engine.0.up.set(true);
+    let mut h = window(&engine);
+    in_front(&mut h, true);
+    steps(&mut h, &engine, 30);
+    click(&mut h, &engine);
+    type_in(&mut h, &engine, "go");
+    key(&h, Key::Enter, None);
+    steps(&mut h, &engine, 5);
+    assert_eq!(engine.0.sent.borrow().len(), 1);
+    engine.0.asked.borrow_mut().clear();
+    steps(&mut h, &engine, 600);
+    let in_turn = asked(&engine, "/api/secret/pending");
+    assert!(in_turn >= 9, "every 3 s while the agent can ask: {in_turn}");
+    // Another area fills the window; the turn ends under it.
+    h.state_mut().set_nav(Nav::default().open(AreaId::Viz));
+    steps(&mut h, &engine, 5);
+    let sink = engine.0.sinks.borrow_mut().pop().expect("a turn");
+    sink.push(lucid_api::ChatEvent::Done {
+        text: Some("done".to_owned()),
+        model: None,
+        usage_limit: None,
+    });
+    sink.finish(Ok(()));
+    steps(&mut h, &engine, 10);
+    engine.0.asked.borrow_mut().clear();
+    steps(&mut h, &engine, 600);
+    let at_rest = asked(&engine, "/api/secret/pending");
+    assert!(at_rest <= 3, "every 15 s at rest: {at_rest}");
+}
+
+#[test]
+fn the_fleet_reads_the_lockdown_rules_again_after_a_gap_without_frames() {
+    let engine = Late::default();
+    engine.0.up.set(true);
+    let mut shell = Shell::new(Box::new(engine.clone()));
+    shell.set_nav(Nav::default().open(AreaId::Fleet));
+    let mut h = Harness::builder()
+        .with_size(vec2(1320.0, 860.0))
+        .with_step_dt(0.05)
+        .build_ui_state(|ui, shell: &mut Shell| shell.ui(ui), shell);
+    in_front(&mut h, true);
+    steps(&mut h, &engine, 60);
+    assert!(asked(&engine, "/api/local-providers") >= 1, "read at first");
+    engine.0.asked.borrow_mut().clear();
+    steps(&mut h, &engine, 200);
+    assert_eq!(asked(&engine, "/api/local-providers"), 0, "not while it is drawn");
+    // No frame for a minute: the window was covered, or the computer slept.
+    let now = h.ctx.input(|i| i.time);
+    h.input_mut().time = Some(now + 60.0);
+    step(&mut h, &engine);
+    h.input_mut().time = None;
+    steps(&mut h, &engine, 20);
+    assert_eq!(asked(&engine, "/api/local-providers"), 1);
 }

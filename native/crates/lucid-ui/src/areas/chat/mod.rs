@@ -1283,6 +1283,7 @@ impl Area for ChatArea {
     /// The turn's stream is read whatever area is open, so a lost connection is seen at once.
     fn background(&mut self, ctx: &AreaCtx<'_>) {
         self.drain(ctx, ctx.time());
+        ctx.turn_runs(self.transcript.is_running());
         self.each_part(|p, chat| p.background(chat, ctx));
     }
 
@@ -1446,14 +1447,14 @@ impl ChatArea {
     }
 
     /// Another conversation opened while a message waited for the engine: it was not written for that
-    /// one, so it goes back into the box.
+    /// one, so it goes back into the box, ahead of a draft typed since.
     fn unstage_waiting(&mut self, ctx: &AreaCtx<'_>) {
-        if !std::mem::take(&mut self.sends_when_up) || self.composer.has_draft() {
+        if !std::mem::take(&mut self.sends_when_up) {
             return;
         }
         if let Some((q, rest)) = next_hold(&self.staged) {
             self.staged = rest;
-            self.composer.set_text(q.text.clone());
+            self.composer.put_back_text(q.text.clone());
             self.composer.put_back_images(q.atts.clone());
             self.composer.tray_mut().restore(&q.files);
             ctx.toast(ToastOpts::new(

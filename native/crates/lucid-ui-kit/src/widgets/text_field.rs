@@ -48,8 +48,9 @@ pub fn secret_field(ui: &mut Ui, value: &mut String, name: &str) -> Response {
 
 /// The id of the text field `name` in `ui`, the same whatever is drawn before it. egui numbers a
 /// field that has none by the widgets in front of it, so it loses the focus, and the keys that
-/// follow, as soon as one more of them shows. The second field of that name in the same place
-/// counts on.
+/// follow, as soon as one more of them shows. Two fields of one name in one scope are told apart
+/// only by the order they are drawn in, so each row of a list needs a scope of its own (`push_id`
+/// with the row's key).
 pub fn field_id(ui: &Ui, name: &str) -> Id {
     let id = ui.scope_id().with(("lucid-field", name));
     let pass = ui.ctx().cumulative_pass_nr();
@@ -163,12 +164,20 @@ fn field(ui: &mut Ui, value: &mut String, name: &str, placeholder: &str, kind: K
     }
 }
 
-/// The accessible name, the undo rule for secrets and the clipboard menu.
+/// The accessible name, the undo rules and the clipboard menu.
 fn finish(ui: &Ui, mut resp: Response, value: &mut String, name: &str, kind: Kind) -> Response {
     ui.ctx()
         .accesskit_node_builder(resp.id, |node| node.set_label(name));
-    // A secret keeps no undo history, so Ctrl+Z cannot bring back a wiped passphrase.
-    if kind == Kind::Secret
+    let pass = ui.ctx().cumulative_pass_nr();
+    let last = ui.data_mut(|d| {
+        std::mem::replace(
+            d.get_temp_mut_or_default::<u64>(resp.id.with("drawn")),
+            pass,
+        )
+    });
+    // A field that was away may show another record now: Ctrl+Z must not bring the old one's
+    // text into it. And a secret keeps no undo history, so it cannot bring back a wiped passphrase.
+    if (kind == Kind::Secret || pass > last + 1)
         && let Some(mut state) = TextEdit::load_state(ui.ctx(), resp.id)
     {
         state.clear_undoer();

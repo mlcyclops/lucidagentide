@@ -19,7 +19,7 @@ use egui::{
 };
 use lucid_ui_kit::widgets::tip_text::tip_esc;
 use lucid_ui_kit::widgets::{
-    ToastOpts, ToastTone, button, one_line_label, secret_field, text_field, tooltip,
+    ToastOpts, ToastTone, button, field_id, one_line_label, secret_field, text_field, tooltip,
 };
 use serde_json::{Map, Value, json};
 
@@ -649,8 +649,10 @@ fn enter_step(ui: &mut Ui, o: &mut Open, muted: Color32, red: Color32, act: &mut
                         let r = egui::ScrollArea::vertical()
                             .max_height(rows)
                             .show(ui, |ui| {
+                                let id = field_id(ui, "Secret value");
                                 ui.add(
                                     TextEdit::multiline(&mut o.value)
+                                        .id(id)
                                         .password(!o.show)
                                         .desired_rows(4)
                                         .desired_width(w),
