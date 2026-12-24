@@ -25,7 +25,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use egui::Ui;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 
-use super::{Area, AreaCtx, AreaId, EngineCall, EngineError};
+use super::{Area, AreaCtx, AreaId, EngineCall, EngineError, ShellEvent};
 use serde_json::{Value as Json, json};
 use view::{Job, JobFormValues, JobSpec, JobTarget, JobsData};
 
@@ -471,6 +471,12 @@ impl JobsArea {
 impl Area for JobsArea {
     fn id(&self) -> AreaId {
         AreaId::Jobs
+    }
+
+    fn on_event(&mut self, event: &ShellEvent, ctx: &AreaCtx<'_>) {
+        if event.get() == Some(&crate::areas::palette::OpenJobsSheet) {
+            self.open_sheet(ctx);
+        }
     }
 
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {

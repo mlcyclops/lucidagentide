@@ -7,6 +7,7 @@
 //! against a scripted engine; snapshot evidence in both themes, wide and narrow.
 
 mod chat_fake;
+mod lockdown_off;
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -102,6 +103,9 @@ fn answer(reply: EngineReply, r: Reply) {
 
 impl Engine for Script {
     fn call(&self, call: EngineCall, reply: EngineReply) {
+        if let Some(body) = lockdown_off::answer(&call.path) {
+            return reply(Ok(body.to_owned()));
+        }
         let path = call.path.clone();
         self.calls.lock().expect("lock").push(call);
         let next = self
@@ -301,18 +305,24 @@ const ASKS: &str = concat!(
     "\n",
     r#"{"type":"permission","id":"p1","tool":"edit","detail":"a.ts","options":[{"optionId":"allow","name":"Allow","kind":"allow_once"},{"optionId":"deny","name":"Deny","kind":"reject_once"}]}"#,
     "\n",
-    r#"{"type":"permission","id":"e1","tool":"fetch","detail":"https://example.com","egress":true,"url":"https://example.com","options":[{"optionId":"site","name":"Allow this site","kind":"allow"},{"optionId":"no","name":"Block","kind":"reject"}]}"#,
+    r#"{"type":"permission","id":"e1","tool":"fetch","detail":"https://example.com","egress":true,"url":"https://example.com","options":[{"optionId":"egress:allow-once","name":"Allow once","kind":"allow"},{"optionId":"egress:allow-site","name":"Always allow this site","kind":"allow"},{"optionId":"egress:danger","name":"Always allow every site","kind":"danger"},{"optionId":"egress:deny","name":"Block","kind":"reject"}]}"#,
     "\n",
-    r#"{"type":"permission","id":"c1","tool":"bash","detail":"rm -rf build","exec":true,"program":"rm","reason":"deletes files","options":[{"optionId":"once","name":"Run once","kind":"allow"},{"optionId":"block","name":"Block command","kind":"reject"}]}"#,
+    r#"{"type":"permission","id":"c1","tool":"bash","detail":"rm -rf build","exec":true,"program":"rm","reason":"deletes files","options":[{"optionId":"exec:allow-once","name":"Allow once (this command)","kind":"allow"},{"optionId":"exec:allow-turn","name":"Allow for the rest of this turn","kind":"allow"},{"optionId":"exec:deny","name":"Block","kind":"reject"}]}"#,
     "\n"
 );
 
 #[test]
 fn permission_cards_answer_dock_and_deny_at_turn_end() {
     // APPA-254, APPA-264, APPA-265, APPA-266, APPA-351, APPA-375
-    let engine = Script::default().on("/api/chat", Reply::Body(ASKS));
+    const TAKEN: &str = r#"{"ok":true,"data":{"resolved":true}}"#;
+    let engine = Script::default()
+        .on("/api/chat", Reply::Body(ASKS))
+        .on("/api/chat/permission", Reply::Body(TAKEN))
+        .on("/api/chat/permission", Reply::Body(TAKEN));
     let mut h = direct(engine.clone());
     send(&mut h, "fetch it");
+    // A card takes no press in its first moments.
+    advance(&mut h, 4);
     assert!(has(&h, "Approve tool call?"));
     assert!(has(&h, "edit \u{b7} a.ts"));
     assert!(has(&h, "The agent wants to visit a website"));
@@ -327,13 +337,14 @@ fn permission_cards_answer_dock_and_deny_at_turn_end() {
     let field_y = h.get_by_role(Role::MultilineTextInput).rect().top();
     assert!(dock_y < field_y, "dock above the composer");
 
-    h.get_by_label("Block").click();
-    h.run();
+    let block = h.query_all_by_label("Block").next();
+    block.expect("the website's").click();
+    advance(&mut h, 4);
     let perm = engine.calls_to("/api/chat/permission");
     assert_eq!(perm[0].method, Method::Post);
     assert_eq!(
         perm[0].body.as_deref(),
-        Some(r#"{"id":"e1","optionId":"no"}"#)
+        Some(r#"{"id":"e1","optionId":"egress:deny"}"#)
     );
     let t = toasts(&h);
     assert_eq!(
@@ -646,6 +657,8 @@ fn a_second_enter_does_not_answer_the_next_ask() {
     let engine = Script::default().on("/api/chat", Reply::Body(TWO));
     let mut h = direct(engine.clone());
     send(&mut h, "q");
+    // A card takes no answer in its first moments.
+    advance(&mut h, 4);
     h.get_all_by_label("Block")
         .next()
         .expect("first ask")
@@ -881,7 +894,9 @@ fn a_finished_turn_raises_turn_ended_once() {
     assert!(h.state().requests.take_events().is_empty(), "still running");
     engine.release("/api/chat", Reply::Body(FULL_TURN));
     h.run();
-    let ended = h.state().requests.take_events();
+    // The turn's usage samples travel as slice events; only the turn's own are counted here.
+    let mut ended = h.state().requests.take_events();
+    ended.retain(|e| !matches!(e, lucid_ui::areas::ShellEvent::Slice(_)));
     assert_eq!(ended, [lucid_ui::areas::ShellEvent::TurnEnded]);
 }
 
@@ -1003,6 +1018,8 @@ fn a_removed_prompt_does_not_hand_its_focus_to_the_next() {
     send(&mut h, "go");
     for text in ["first", "second", "third"] {
         send(&mut h, text);
+        h.get_by_label("Queue for next turn").click();
+        h.run();
     }
     let staged = |h: &Harness<'static, Direct>| -> Vec<String> {
         h.state()

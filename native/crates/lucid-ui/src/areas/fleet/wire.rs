@@ -32,6 +32,8 @@ pub(crate) struct Lane {
     pub(crate) chip: String,
     /// The codebase's identity (`spokeRepo(v).key`): "By repo" sections on it.
     pub(crate) repo_key: String,
+    /// The color of that codebase (`spokeRepo(v).hue`), 0 to 359.
+    pub(crate) repo_hue: u16,
     /// The engine's status.
     pub(crate) status: String,
     /// The status shown ([`display_status`]).
@@ -156,6 +158,14 @@ fn repo_key(v: &Json) -> String {
     root.replace('\\', "/").trim_end_matches('/').to_lowercase()
 }
 
+/// `hueOf`: FNV-1a over the key's UTF-16, folded to a hue, so a codebase has one color everywhere.
+fn repo_hue(key: &str) -> u16 {
+    let h = key.encode_utf16().fold(0x811c_9dc5_u32, |h, unit| {
+        (h ^ u32::from(unit)).wrapping_mul(0x0100_0193)
+    });
+    u16::try_from(h % 360).unwrap_or(0)
+}
+
 /// One `LaneView`.
 pub(crate) fn lane(v: &Json) -> Lane {
     let status = str_of(v, "status");
@@ -170,12 +180,14 @@ pub(crate) fn lane(v: &Json) -> Lane {
         ..StatusIn::new(status)
     })
     .to_owned();
+    let repo_key = repo_key(v);
     Lane {
         id: str_of(v, "id").to_owned(),
         name: str_of(v, "name").to_owned(),
         cwd: str_of(v, "cwd").to_owned(),
         chip: chip_name(v),
-        repo_key: repo_key(v),
+        repo_hue: repo_hue(&repo_key),
+        repo_key,
         status: status.to_owned(),
         shown,
         turns: count(v, "turns"),

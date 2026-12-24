@@ -5,6 +5,8 @@
 //! real route shapes (`native/fixtures/lucid-ui/skills_plugins/replies/`), plus snapshot evidence
 //! with the kit's box audit.
 
+mod lockdown_off;
+
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
@@ -132,6 +134,9 @@ impl FakeEngine {
 
 impl Engine for FakeEngine {
     fn call(&self, call: EngineCall, reply: EngineReply) {
+        if let Some(body) = lockdown_off::answer(&call.path) {
+            return reply(Ok(body.to_owned()));
+        }
         let hold = {
             let mut i = self.inner.lock().expect("lock");
             i.calls.push(call.clone());

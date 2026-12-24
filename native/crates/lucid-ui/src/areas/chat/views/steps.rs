@@ -5,7 +5,7 @@
 //! plain words, neighbouring short and repeated calls folded into a summary line, long and open calls on their
 //! own row with their duration, and the arguments under a chevron.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
 use egui::{Id, Ui};
@@ -183,7 +183,17 @@ pub fn steps_ui(ui: &mut Ui, id: Id, steps: &[ToolStep], phase: TurnPhase, took_
     };
     let time = ui.input(|i| i.time);
     let lines = window(steps, &|index| live && waits(ui, id, index, time));
-    let drawn = draw_list(ui, id, steps, &lines, phase);
+    // How long each open call has run, counted from the first frame that saw it.
+    let ran: HashMap<usize, String> = steps
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| live && s.ok.is_none())
+        .filter_map(|(i, _)| {
+            let since = ui.data(|d| d.get_temp::<f64>(id.with(("since", i))))?;
+            Some((i, human_ms((time - since) * 1000.0)))
+        })
+        .collect();
+    let drawn = draw_list(ui, id, steps, &lines, &ran, phase);
     let width = drawn.iter().map(|d| d.row.width(ui)).fold(0.0, f32::max);
     let open = is_open(ui, id, if live { Open::Yes } else { Open::No });
     let count = steps.len().to_string();
@@ -230,6 +240,7 @@ fn draw_list<'a>(
     id: Id,
     steps: &'a [ToolStep],
     lines: &'a [StepLine],
+    ran: &'a HashMap<usize, String>,
     phase: TurnPhase,
 ) -> Vec<Drawn<'a>> {
     let l = look(ui.ctx());
@@ -260,13 +271,20 @@ fn draw_list<'a>(
         match line {
             StepLine::Row(r) => {
                 let state = match steps.get(r.index).and_then(|s| s.ok) {
-                    None if phase == TurnPhase::Live => RowState::Running,
+                    None if phase == TurnPhase::Live => {
+                        RowState::Running(ran.get(&r.index).map_or("", String::as_str))
+                    }
                     // It never got its report: say so instead of spinning on.
                     None => RowState::Unknown,
                     Some(true) => RowState::Done(&r.state),
                     Some(false) => RowState::Failed,
                 };
-                let name = format!("{} \u{b7} {}", r.doing, r.state);
+                let mut name = format!("{} \u{b7} {}", r.doing, r.state);
+                if let RowState::Running(ran) = state
+                    && !ran.is_empty()
+                {
+                    name = format!("{name} {ran}");
+                }
                 out.push(call(r.index, name, &r.doing, Some(state), 0.0, "row"));
             }
             StepLine::Fold(f) => {
