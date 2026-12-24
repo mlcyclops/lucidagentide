@@ -8,7 +8,7 @@ use std::time::Duration;
 use egui::{Context, Id, Key};
 
 /// How long a card or dialog that just came up takes no input.
-pub const SETTLE_SECS: f64 = 0.4;
+pub const SETTLE_SECS: f64 = 0.5;
 
 #[derive(Clone, Copy)]
 struct Place {
@@ -161,7 +161,7 @@ mod tests {
         let mut h = deck();
         click(&mut h);
         button(&mut h, true);
-        h.run_steps(30);
+        h.run_steps(40);
         button(&mut h, false);
         h.run_steps(3);
         assert_eq!(h.state().answered, ["a"]);
