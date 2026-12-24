@@ -17,6 +17,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import openWorkExtension from "../../omp/open_work_extension.ts";
+import { reportStarted } from "./fake_started.ts";
 
 const log = (event: string, more: object = {}): void => appendFileSync(process.env.LEAN_LOG!, `${JSON.stringify({ pid: process.pid, event, ...more })}\n`);
 if (process.argv.includes("--version")) { console.log("fake-omp 0.0.0"); process.exit(0); }
@@ -73,6 +74,7 @@ async function answer(method: string, p: NonNullable<Message["params"]>): Promis
     save(fresh, { type: "session", id: fresh });
     open.set(fresh, read(fresh));
     opened(fresh);
+    reportStarted(fresh);
     return { sessionId: fresh, ...view(open.get(fresh)!) };
   }
   if (method === "session/resume" || method === "session/load") {
@@ -80,6 +82,7 @@ async function answer(method: string, p: NonNullable<Message["params"]>): Promis
     if (!existsSync(fileOf(id))) throw new Error(`ACP session not found: ${id}`);
     open.set(id, read(id));
     opened(id);
+    if (process.env.FAKE_REPORT !== "none") reportStarted(id);
     return view(open.get(id)!);
   }
   const s = open.get(id);

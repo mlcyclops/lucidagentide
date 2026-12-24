@@ -532,6 +532,48 @@ fn a_refused_prompt_survives_a_folder_change() {
     );
 }
 
+/// What the engine sends for a prompt when a part of LUCID is missing, taken from a run without
+/// `harness/omp/checkin_extension.ts`. A reader may stop at the error, so `done` may be missing.
+const NOT_STARTED: &str = concat!(
+    r#"{"type":"turn-snapshot","snapshot":{"turnId":"1600da97be16e0d9","sessionId":null,"startedAt":1798084824824,"running":true,"prompt":"What does this project do?","text":"","pending":[]}}"#,
+    "\n",
+    r#"{"type":"error","message":"LUCID did not start this session: a part that protects it did not load: the check-in with other agents (checkin_extension). Reinstall LUCID to repair it: your settings and sessions stay."}"#,
+    "\n",
+    r#"{"type":"done","text":""}"#,
+    "\n"
+);
+
+#[test]
+fn a_session_that_did_not_start_ends_the_turn_and_the_next_prompt_goes_out() {
+    const ANSWER: &str = concat!(
+        r#"{"type":"turn-snapshot","snapshot":{"turnId":"t2","running":true,"sessionId":"s","pending":[],"text":"","prompt":"p"}}"#,
+        "\n",
+        r#"{"type":"done","text":"here again"}"#,
+        "\n"
+    );
+    let cut = NOT_STARTED.find(r#"{"type":"done""#).expect("done");
+    for stream in [NOT_STARTED, &NOT_STARTED[..cut]] {
+        let engine = Script::default()
+            .on("/api/chat", Reply::Body(stream))
+            .on("/api/chat", Reply::Body(ANSWER));
+        let mut h = direct(engine.clone());
+        send(&mut h, "What does this project do?");
+        assert!(has(&h, "The agent did not start"));
+        assert!(
+            h.query_all_by_label_contains("(checkin_extension). Reinstall LUCID")
+                .count()
+                == 1,
+            "the reason, once"
+        );
+        for gone in [CONNECTION_LOST, MAY_STILL_RUN, "Stop"] {
+            assert!(!has(&h, gone), "{gone}");
+        }
+        send(&mut h, "again");
+        assert_eq!(engine.calls_to("/api/chat").len(), 2, "sent, not queued");
+        assert!(has(&h, "here again"));
+    }
+}
+
 #[test]
 fn reconnect_banner_rejoins_or_says_why_not() {
     // APPA-394, APPA-395, CHAT-128

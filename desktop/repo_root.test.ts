@@ -17,7 +17,8 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, posix, win32 } from "node:path";
-import { KEYSTONE, gatePath, gateRefusal, repoAsset, repoCandidates, resolveRepo, resolvedRepo } from "./repo_root.ts";
+import { chatSession, LANE_SESSION, sessionArgs, SIDE_SESSION, TERMINAL_SESSION } from "../harness/launcher/omp_start.ts";
+import { KEYSTONE, repoAsset, repoCandidates, resolveRepo, resolvedRepo } from "./repo_root.ts";
 
 const px = { join: posix.join, dirname: posix.dirname };
 const wx = { join: win32.join, dirname: win32.dirname };
@@ -98,33 +99,17 @@ describe("resolveRepo", () => {
 });
 
 describe("the gate contract", () => {
-  test("gatePath() resolves to a file that is actually on disk in this checkout", () => {
-    const gate = gatePath();
-    expect(gate).not.toBeNull();
-    expect(existsSync(gate!)).toBe(true);
-  });
-
-  test("every omp -e asset acp_backend names is on disk under the resolved root", () => {
-    // The direct form of "the -e path exists". The asset NAMES are read out of the production source
-    // rather than restated here, so adding an extension to the spawn without shipping its file fails
-    // this test instead of failing at runtime as an omp log line nobody reads.
-    const src = readFileSync(join(import.meta.dir, "acp_backend.ts"), "utf8");
-    const named = [...src.matchAll(/repoAsset\("harness", "omp", "([^"]+)"\)/g)].map((m) => m[1]!);
-    expect(named.length).toBeGreaterThanOrEqual(10); // the real spawn carries a dozen; a regex matching nothing must not pass
-    for (const file of named) expect(existsSync(repoAsset("harness", "omp", file))).toBe(true);
+  test("every extension file a session starts with is on disk under the resolved root", () => {
+    for (const s of [chatSession({ codeGraph: true }), LANE_SESSION, SIDE_SESSION, TERMINAL_SESSION]) {
+      const args = sessionArgs({ ...s, repo: resolvedRepo().root, configs: [] });
+      const files = args.filter((_, i) => args[i - 1] === "--trusted-extension");
+      expect(files.length).toBeGreaterThanOrEqual(3);
+      for (const file of files) expect(existsSync(file)).toBe(true);
+    }
   });
 
   test("repoAsset builds under the resolved root", () => {
     expect(repoAsset("harness", "omp", "security_extension.ts")).toBe(join(resolvedRepo().root, "harness", "omp", "security_extension.ts"));
-  });
-
-  test("the refusal NAMES every path it probed, so a broken install is diagnosable from the message", () => {
-    // The failure this replaces was diagnosable only by reading omp's own log file, which no user does.
-    // Whatever surface shows this string has to carry enough to act on: what was looked for, and where.
-    const unproven = resolveRepo({ ...POSIX_VIRTUAL, ...px }, () => false);
-    const msg = gateRefusal(unproven);
-    expect(msg).toContain("fail-closed");
-    for (const probed of unproven.rejected) expect(msg).toContain(probed);
   });
 });
 

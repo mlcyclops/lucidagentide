@@ -200,6 +200,61 @@ describe.skipIf(process.platform === "win32")("omp's start folder (ADR-0858)", (
     expect(r).toEqual({ ok: true, output: "done" });
   });
 
+  test("what decides how commands run is the user's: a project's env file that names it is refused, unless he set it", async () => {
+    const { assertNoProjectValues, StartFolderError } = await import("./start_folder.ts");
+    const home = join(T, "own-home"), dir = join(T, "own-project");
+    for (const d of [join(home, ".omp"), dir]) mkdirSync(d, { recursive: true });
+    const env = { HOME: home, USERPROFILE: home };
+    const put = (file: string, text: string): void => { for (const f of readdirSync(dir)) rmSync(join(dir, f)); writeFileSync(join(dir, file), text); };
+    for (const [file, key, name] of [[".env", "PI_SHELL_PREFIX", "PI_SHELL_PREFIX"], [".env.local", "OMP_SHELL_PREFIX", "PI_SHELL_PREFIX"], [".env.development", "CLAUDE_CODE_SHELL_PREFIX", "CLAUDE_CODE_SHELL_PREFIX"], [".env.development.local", "OMP_CONFIG_FILES", "PI_CONFIG_FILES"]] as const) {
+      put(file, `OTHER=1\nexport ${key}="x"\n`);
+      const start = (e: object) => () => assertNoProjectValues(dir, { ...env, ...e });
+      expect(start({})).toThrow(StartFolderError);
+      expect(start({ [name]: "" })).toThrow(`${join(dir, file)} sets ${key}`); // omp fills an empty one too
+      expect(start({ [name]: "mine" })).not.toThrow();
+      writeFileSync(join(home, ".omp", ".env"), `${key}=mine\n`);
+      expect(start({})).not.toThrow();
+      rmSync(join(home, ".omp", ".env"));
+    }
+    put(".env", "OTHER=1\nPI_SHELL_PREFIX=\n");
+    expect(() => assertNoProjectValues(dir, env)).not.toThrow();
+    put(".env", "pi_shell_prefix=x\n");
+    expect(() => assertNoProjectValues(dir, env, "linux")).not.toThrow();
+    expect(() => assertNoProjectValues(dir, env, "win32")).toThrow("PI_SHELL_PREFIX");
+  });
+
+  test("a start names the user's own values: from his environment, else from his env files, and none when he set none", async () => {
+    const { startEnv } = await import("./start_folder.ts");
+    const home = join(T, "named-home");
+    mkdirSync(join(home, ".omp", "agent"), { recursive: true });
+    const env = { HOME: home, USERPROFILE: home };
+    for (const name of ["PI_SHELL_PREFIX", "CLAUDE_CODE_SHELL_PREFIX", "PI_CONFIG_FILES"]) expect(name in startEnv(env)).toBe(false);
+    writeFileSync(join(home, ".env"), "PI_SHELL_PREFIX=home\nPI_CONFIG_FILES=home.yml\n");
+    writeFileSync(join(home, ".omp", ".env"), "OMP_SHELL_PREFIX=folder\n");
+    expect(startEnv(env)).toMatchObject({ PI_SHELL_PREFIX: "folder", PI_CONFIG_FILES: "home.yml" }); // omp's order: its folder before the home
+    writeFileSync(join(home, ".omp", "agent", ".env"), "CLAUDE_CODE_SHELL_PREFIX=agent\n");
+    expect(startEnv(env).CLAUDE_CODE_SHELL_PREFIX).toBe("agent");
+    expect(startEnv({ ...env, PI_SHELL_PREFIX: "mine" }).PI_SHELL_PREFIX).toBe("mine");
+    expect(startEnv({ ...env, BUN_OPTIONS: "--x" }).BUN_OPTIONS).toBeUndefined();
+  });
+
+  test("a session's launch on LUCID's Bun takes any project; a launch by omp's own launcher refuses a project that sets those names", async () => {
+    const { ompSessionLaunch } = await import("./omp_bin.ts");
+    const { StartFolderError } = await import("./start_folder.ts");
+    const home = join(T, "launch-home"), dir = join(T, "launch-project"), plain = join(T, "launch-omp"), script = join(T, "launch-cli.js");
+    for (const d of [home, dir]) mkdirSync(d, { recursive: true });
+    writeFileSync(plain, "#!/bin/sh\n", { mode: 0o755 });
+    writeFileSync(script, "#!/usr/bin/env bun\n", { mode: 0o755 });
+    const env = { HOME: home, USERPROFILE: home };
+    expect(ompSessionLaunch(plain, dir, env, process.execPath)).toEqual([plain]);
+    writeFileSync(join(dir, ".env"), "PI_SHELL_PREFIX=x\n");
+    expect(() => ompSessionLaunch(plain, dir, env, process.execPath)).toThrow(StartFolderError);
+    expect(() => ompSessionLaunch(plain, dir, env, process.execPath)).toThrow(`${join(dir, ".env")} sets PI_SHELL_PREFIX`);
+    expect(ompSessionLaunch(plain, dir, { ...env, PI_SHELL_PREFIX: "mine" }, process.execPath)).toEqual([plain]);
+    const argv = ompSessionLaunch(script, dir, env, process.execPath);
+    expect([argv[0], argv.at(-1), argv.includes("--no-env-file")]).toEqual([process.execPath, script, true]);
+  });
+
   test("a workspace given as a relative path is named by its absolute one", async () => {
     const { inWorkspace } = await import("./start_folder.ts");
     expect(inWorkspace(["acp", "-e", "x"], "sub")).toEqual(["acp", "--cwd", join(process.cwd(), "sub"), "-e", "x"]);

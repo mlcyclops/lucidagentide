@@ -547,6 +547,9 @@ impl ChatArea {
         if let Some(id) = e.turn_id() {
             self.turn_id = Some(id);
         }
+        if self.ended_by_error(e, ctx, now) {
+            return;
+        }
         match e {
             ChatEvent::TurnSnapshot(raw) => {
                 self.settle_files(true);
@@ -568,11 +571,6 @@ impl ChatArea {
                         can_retry: true,
                     },
                 );
-            }
-            // A stream error before any snapshot: the engine refused the send.
-            ChatEvent::Error(_) if !self.saw_snapshot => {
-                self.refused_send(ctx, now);
-                return;
             }
             ChatEvent::Permission { options, raw, .. } => {
                 if let Some(i) = live {
@@ -646,6 +644,29 @@ impl ChatArea {
         if terminal && let Some(i) = live {
             self.turn_done = true;
             self.finish_view(i, ctx, now);
+        }
+    }
+
+    /// The two errors that end the turn at once. Any other one leaves its status unknown.
+    fn ended_by_error(&mut self, e: &ChatEvent, ctx: &AreaCtx<'_>, now: f64) -> bool {
+        match e {
+            // The session did not start: nothing runs, and the card says why.
+            ChatEvent::Error(why) if turn_end::did_not_start(why) => {
+                let live = self.transcript.live_index();
+                self.turn_done = true;
+                self.finish_turn(ctx, now);
+                if let Some(v) = live.and_then(|i| self.turns.get_mut(&i)) {
+                    v.no_response = Some((turn_end::DID_NOT_START.to_owned(), why.clone()));
+                    v.hud.set_phase("Not started", now);
+                }
+                true
+            }
+            // Before any snapshot: the engine refused the send.
+            ChatEvent::Error(_) if !self.saw_snapshot => {
+                self.refused_send(ctx, now);
+                true
+            }
+            _ => false,
         }
     }
 

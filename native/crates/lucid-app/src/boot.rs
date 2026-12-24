@@ -319,6 +319,29 @@ fn last_line(tail: &str) -> Option<&str> {
     tail.lines().map(str::trim).rfind(of_engine)
 }
 
+/// The file of LUCID that Bun did not find when it read the engine's sources, by its full path.
+fn missing_file(tail: &str) -> Option<String> {
+    let (_, rest) = tail.split_once("Cannot find module '")?;
+    let (file, rest) = rest.split_once("' from '")?;
+    let (from, _) = rest.split_once('\'')?;
+    if !file.starts_with('.') {
+        return None;
+    }
+    let slash = if from.contains('\\') { '\\' } else { '/' };
+    let mut path: Vec<&str> = from.split(slash).collect();
+    path.pop();
+    for part in file.split('/') {
+        match part {
+            "." => {}
+            ".." => {
+                path.pop();
+            }
+            _ => path.push(part),
+        }
+    }
+    Some(path.join(&slash.to_string()))
+}
+
 /// The run ledger of this run, and whether its file is ours to write.
 #[derive(Debug)]
 struct Book {
@@ -732,6 +755,12 @@ impl EngineRun {
             },
             None => "The engine did not answer its health check in time.".to_owned(),
         };
+        if let Some(file) = missing_file(&tail) {
+            return format!(
+                "LUCID did not start: its file {file} is missing. Reinstall LUCID to repair it: your settings and sessions stay.\nEngine log: {}",
+                self.log.display()
+            );
+        }
         let last = last_line(&tail)
             .map(|l| format!("\nLast engine output: {l}"))
             .unwrap_or_default();
@@ -913,6 +942,27 @@ mod tests {
             .map(|d| d.join(name))
             .find(|p| p.is_file())
             .expect("cargo build -p lucid-engine")
+    }
+
+    #[test]
+    fn a_missing_file_of_the_engine_is_named() {
+        let bun = |file: &str, from: &str| {
+            format!("error: Cannot find module '{file}' from '{from}'\n\nBun v1.4.4 (Linux x64)\n")
+        };
+        assert_eq!(
+            missing_file(&bun(
+                "../security/gate.ts",
+                "/opt/l/repo/harness/agent/import_gate.ts"
+            ))
+            .as_deref(),
+            Some("/opt/l/repo/harness/security/gate.ts")
+        );
+        assert_eq!(
+            missing_file(&bun("./acp.ts", r"C:\l\repo\desktop\dev.ts")).as_deref(),
+            Some(r"C:\l\repo\desktop\acp.ts")
+        );
+        assert_eq!(missing_file(&bun("duckdb", "/l/desktop/dev.ts")), None);
+        assert_eq!(missing_file("[engine] up\n"), None);
     }
 
     /// An isolated launch, as `desktop/scripts/fleet_demo/start_qa_fleet.mjs` isolates its engine:
