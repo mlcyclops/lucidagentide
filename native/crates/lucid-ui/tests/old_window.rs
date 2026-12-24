@@ -56,17 +56,32 @@ impl Engine for Plugins {
     }
 }
 
+/// The answer to the turn's stream, kept until the test gives it.
+#[derive(Clone, Default)]
+struct Later(Arc<Mutex<Option<EngineReply>>>);
+
+impl std::fmt::Debug for Later {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Later")
+    }
+}
 /// An engine on session `s1` with a turn of the old window that still runs and asks.
 #[derive(Debug, Clone, Default)]
 struct Turn {
     calls: Arc<Mutex<Vec<String>>>,
     /// The question was answered in another window: the stream says so after it.
     answered: bool,
+    /// The stream answers only when the test ends the turn.
+    ends: Option<Later>,
 }
 
 impl Engine for Turn {
     fn call(&self, call: EngineCall, reply: EngineReply) {
         self.calls.lock().expect("calls").push(call.path.clone());
+        if let (Some(later), "/api/chat/attach") = (&self.ends, call.path.as_str()) {
+            *later.0.lock().expect("later") = Some(reply);
+            return;
+        }
         let body = match call.path.as_str() {
             "/api/asksage" => r#"{"ok":true,"data":{"configured":false,"only":false}}"#,
             "/api/managed" => r#"{"ok":true,"data":{"managed":false,"asksageOnly":false}}"#,
@@ -411,4 +426,43 @@ fn a_question_answered_in_the_other_window_leaves_the_conversation() {
         "the card of the answered question is gone"
     );
     assert!(w.h.query_by_label("Stop").is_some(), "the turn goes on");
+}
+
+#[test]
+fn a_prompt_that_came_along_starts_when_the_turn_it_waited_for_ends() {
+    let later = Later::default();
+    let engine = Turn {
+        ends: Some(later.clone()),
+        ..Turn::default()
+    };
+    let mut w = window_with(Box::new(engine.clone()));
+    let id = w.trainer();
+    w.click("Back to LUCID");
+    let said = json!({ "__lucid": "leave", "leave": {
+        "lost": "", "draft": "",
+        "staged": [{ "text": "then this", "pictures": [], "files": [] }],
+    } });
+    w.says(id, &said.to_string());
+    w.h.run_steps(8);
+    assert!(w.h.query_by_label("Stop").is_some(), "the turn runs here");
+    let end = later.0.lock().expect("later").take().expect("its stream");
+    end(Ok(concat!(
+        r#"{"type":"turn-snapshot","snapshot":{"turnId":"t9","requestId":"r9","status":"running","prompt":"go three","text":"Before the question. ","pending":[]}}"#,
+        "\n",
+        r#"{"type":"done","text":"After the question."}"#,
+        "\n",
+    )
+    .to_owned()));
+    w.h.run_steps(8);
+    assert!(w.has("After the question."), "the turn ended here");
+    let calls = engine.calls.lock().expect("calls").clone();
+    assert_eq!(
+        calls.iter().filter(|c| *c == "/api/chat").count(),
+        1,
+        "the staged prompt was sent, once: {calls:?}"
+    );
+    assert!(
+        w.h.query_by_label("Send now").is_none(),
+        "and it does not wait for a press"
+    );
 }

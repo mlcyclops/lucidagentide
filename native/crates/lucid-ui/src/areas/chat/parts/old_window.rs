@@ -51,6 +51,7 @@ fn take(chat: &mut ChatArea, unsent: &Unsent, ctx: &AreaCtx<'_>) {
         // Refused: empty, or the same text as the one before it.
         if let Ok(staged) = add_queued(&chat.staged, &prompt.text, QueueMode::Hold, opts) {
             chat.staged = staged;
+            chat.came_along.extend(chat.staged.last().cloned());
             moved += 1;
         }
     }
