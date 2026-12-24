@@ -377,8 +377,13 @@ fn lane_shows_the_running_turn_as_it_streams_and_settles_it_from_the_record() {
         ],
     );
     h.get_by_label("Now the handler.");
-    // The turn ends: the record is read, and what streamed makes room for it.
+    // Until then the polls leave the record alone: it holds this turn's prompt and calls already.
     let before = reads(&h, "lane-a");
+    for _ in 0..40 {
+        h.step();
+    }
+    assert_eq!(reads(&h, "lane-a"), before, "nothing shows twice");
+    // The turn ends: the record is read, and what streamed makes room for it.
     say(&mut h, "lane-a", &[r#"{"type":"done"}"#]);
     h.run();
     assert!(reads(&h, "lane-a") > before);

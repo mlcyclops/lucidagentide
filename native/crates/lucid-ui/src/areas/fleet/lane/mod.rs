@@ -277,7 +277,10 @@ impl Lanes {
             // `changed` clears itself on the read below, so it needs no poll gate.
             let changed = c.turns != l.turns || c.status != l.status;
             let want = !c.read.once || followed || changed || (c.read.again && !c.read.seeding);
-            if !want {
+            // The record of a turn that streams here holds its prompt and its calls already: read now, they
+            // would show twice. The end of the turn asks for it.
+            let streams = !c.live.now.is_empty() && lane_busy(&l.status);
+            if !want || c.read.once && streams {
                 continue;
             }
             if c.read.seeding {

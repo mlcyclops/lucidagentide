@@ -740,7 +740,8 @@ Code: `lane/live.rs`, `lane/view.rs` (`live_block`).
 
 - A busy card holds one `POST /api/fleet/watch` open (`StreamCall::Lines`) and draws what arrives: thinking, tool calls, text. At most `FOLLOW_MAX` (2) cards are watched at a time.
 - When the turn ends the card reads the lane's transcript, and the record takes the place of what streamed.
-- A prompt shows in its card as soon as it is sent.
+- A prompt shows in its card as soon as it is sent. The record is not read while its turn streams, or the prompt would show twice.
+- `bun tools/fleet_engine_check.ts` works the Fleet against the real engine and omp with a scripted model: start, watch, allow, deny, cancel, review, stop, respawn, remove.
 
 ## Place in the window
 
