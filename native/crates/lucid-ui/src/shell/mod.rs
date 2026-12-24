@@ -483,10 +483,14 @@ impl Shell {
         self.mounts_ui(ui, palette, &avoid, now_ms);
         self.search(ui, palette);
         self.frame_end(ui, palette, focused);
-        self.focus_layer = ui
-            .memory(egui::Memory::focused)
-            .and_then(|id| ui.ctx().read_response(id))
-            .map(|r| r.layer_id);
+        // Not `read_response`: that takes the focus from a widget another layer was pressed over.
+        self.focus_layer = ui.memory(egui::Memory::focused).and_then(|id| {
+            ui.ctx().viewport(|v| {
+                let w = v.this_pass.widgets.get(id);
+                w.or_else(|| v.prev_pass.widgets.get(id))
+                    .map(|w| w.layer_id)
+            })
+        });
         screen::publish(
             ui.ctx(),
             screen::Layout {
