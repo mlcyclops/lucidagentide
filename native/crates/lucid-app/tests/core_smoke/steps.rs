@@ -42,7 +42,7 @@ pub(crate) const STEPS: &[Step] = &[
     step("open again: the old session is listed", reopen),
     step("resume it and go on", resume),
     step("a setting is there after a restart", setting),
-    step("a security notice shows and can be read", notice),
+    step("a security notice is shown and can be read", notice),
     step("a Fleet agent: start, watch, answer, stop", fleet),
 ];
 
@@ -100,18 +100,14 @@ fn pick_model(w: &World, model: (&str, &str)) -> Res<()> {
         w.press_if("the model chip", |n| n.name.starts_with("Model: "))?;
     }
     w.press("Models")?;
-    // The empty list says to press Refresh; the user does, for half a minute.
-    let at = Instant::now();
-    while at.elapsed() < Duration::from_secs(30) {
-        let n = w.nodes()?;
-        if !says(&n, "No models yet") && !says(&n, "Loading models") {
-            break;
-        }
-        if button(&n, "Refresh") {
-            w.press("Refresh")?;
-        }
-        sleep(Duration::from_secs(3));
-    }
+    // The list fills by itself: nothing here presses Refresh.
+    // Over it stands how many there are, "Search 23 models"; without a number there are none.
+    w.wait("the models, by themselves", 15, |_, n| {
+        n.iter()
+            .filter_map(|n| n.name.strip_prefix("Search "))
+            .any(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+            .then_some(())
+    })?;
     w.fill("Search models", model.0)?;
     w.press(model.0)?;
     let chip = format!("Model: {}", model.0);
@@ -171,6 +167,11 @@ fn close_overlays(w: &World) -> Res<()> {
 
 fn prompt(w: &mut World, n: &mut Numbers) -> Res<()> {
     w.be_ready()?;
+    // Only after a sign-in that did not get as far as the model.
+    let chosen = format!("Model: {}", FIRST.0);
+    if !button(&w.nodes()?, &chosen) {
+        pick_model(w, FIRST)?;
+    }
     let from = Numbers::now();
     let sent = w.send("Tell me the lighthouse story")?;
     let early = w.wait("the first word of the answer", 60, |_, n| {

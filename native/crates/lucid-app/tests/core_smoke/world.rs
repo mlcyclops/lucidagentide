@@ -261,7 +261,8 @@ impl World {
         }
     }
 
-    fn ended(&mut self) -> Res<Option<std::process::ExitStatus>> {
+    /// How the app ended, if it did.
+    pub(crate) fn ended(&mut self) -> Res<Option<std::process::ExitStatus>> {
         match &mut self.app {
             Some(a) => a.child.try_wait().map_err(text("the app")),
             None => Ok(None),
@@ -410,8 +411,9 @@ impl World {
         let mut place = self.desk.place(node)?;
         for _ in 0..40 {
             let (x, y) = place.center();
-            // The title bar and the status line cover what scrolls under them.
-            if place.w > 0 && (60..h - 180).contains(&y) || (0..60).contains(&y) {
+            // The Fleet window ends near y 780, so what lies lower may be cut off. A thing that does
+            // not move with the wheel is taken where it is.
+            if place.w > 0 && (0..740).contains(&y) {
                 return Ok(place);
             }
             let step = if y > h / 2 { 2 } else { -2 };

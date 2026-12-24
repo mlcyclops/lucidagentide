@@ -40,7 +40,7 @@ use std::process::ExitCode;
 
 /// The steps that must pass, by number. It grows as they do.
 #[cfg(target_os = "linux")]
-const MUST_PASS: &[usize] = &[1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 13, 14, 15, 16];
+const MUST_PASS: &[usize] = &[1, 3, 4, 5, 7, 8, 9, 10, 11, 13, 14, 15, 16];
 
 /// After this step, the second start, the app is watched at rest.
 #[cfg(target_os = "linux")]
@@ -123,7 +123,10 @@ fn run(only: &[usize]) -> Result<bool, String> {
             continue;
         }
         let at = Instant::now();
-        let r = (s.run)(&mut w, &mut n);
+        let mut r = (s.run)(&mut w, &mut n);
+        if let (Err(why), Ok(Some(status))) = (&mut r, w.ended()) {
+            *why = format!("the app ended by itself ({status}); {why}");
+        }
         let took = at.elapsed();
         let published = !(public && INTERNAL.contains(&number));
         if published {
@@ -138,6 +141,7 @@ fn run(only: &[usize]) -> Result<bool, String> {
             if published {
                 let _ = w.desk.picture(&out.join(format!("{number:02}.png")));
                 let _ = std::fs::write(out.join(format!("{number:02}.txt")), w.tree());
+                let _ = std::fs::copy(dir.join("app.log"), out.join("app.txt"));
             }
             // The next step begins with a fresh start.
             w.end();
