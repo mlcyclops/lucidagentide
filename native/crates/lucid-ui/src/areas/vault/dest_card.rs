@@ -12,16 +12,20 @@
 use std::fmt;
 use std::sync::{Arc, Mutex};
 
-use egui::{
-    Align, Checkbox, Color32, ComboBox, Context, CornerRadius, Frame, Key, Label, Layout, Margin,
-    RichText, Role, Sense, Shape, Stroke, Ui, WidgetInfo, pos2, vec2,
+use egui::{Color32, Context, Key, Role, Sense, Shape, Stroke, Ui, WidgetInfo, pos2, vec2};
+use lucid_ui_kit::look::look;
+use lucid_ui_kit::parts::form::{Span, check, note_rich, note_with, skeleton};
+use lucid_ui_kit::parts::{
+    Button, ButtonKind, IconButton, IconButtonKind, NoteTone, TextInput, Tone, keyed,
 };
-use lucid_ui_kit::widgets::tip_text::tip_esc;
-use lucid_ui_kit::widgets::{
-    ToastOpts, ToastTone, button, icon_button, one_line_label, text_field, tooltip,
-};
+use lucid_ui_kit::type_scale::LABEL;
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone, tooltip};
 use serde_json::{Value, json};
 
+use super::super::settings::form::{
+    ROW_GAP, fold_form, icon_btn, name_lines, name_lines_height, note_lead, pick, saved_row,
+    split_row,
+};
 use super::super::{AreaCtx, Engine, EngineCall, EngineError};
 use super::dest_view::{
     AUTHS, AUTO_LABEL, CLOUDS, DestForm, DestRow, DestinationsData, EMPTY, FORM_ADD_TITLE,
@@ -36,7 +40,6 @@ const UNREADABLE_REPLY: &str = "the engine answered with something this build ca
 const REMOVE_TIP: &str =
     "Remove this destination|Removes it from LUCID only; nothing is deleted at the destination.";
 const HEADER_H: f32 = 34.0;
-const FIELD_LABEL_W: f32 = 280.0;
 /// The client-secret picker's label and accessible name.
 const REF_PICKER: &str = "Client secret (vault entry)";
 
@@ -310,6 +313,15 @@ impl DestCard {
 
     /// Draws the card and runs its engine calls.
     pub fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        self.warm(ui, ctx);
+        self.header(ui, ctx);
+        if self.open {
+            let ectx = ui.ctx().clone();
+            self.body(ui, &ectx, ctx);
+        }
+    }
+
+    fn warm(&mut self, ui: &Ui, ctx: &AreaCtx<'_>) {
         let ectx = ui.ctx().clone();
         if self.ectx.is_none() {
             self.ectx = Some(ectx.clone());
@@ -321,10 +333,6 @@ impl DestCard {
         }
         if self.confirm.is_some() && ui.input(|i| i.key_pressed(Key::Escape)) {
             self.confirm = None;
-        }
-        self.header(ui, ctx);
-        if self.open {
-            self.body(ui, &ectx, ctx);
         }
     }
 
@@ -575,34 +583,33 @@ impl DestCard {
     }
 
     fn body(&mut self, ui: &mut Ui, ectx: &Context, actx: &AreaCtx<'_>) {
-        let red = color(actx, "red-txt", ui.visuals().error_fg_color);
-        let amber = color(actx, "amber-txt", ui.visuals().warn_fg_color);
-        let green = color(actx, "green-txt", ui.visuals().text_color());
-        let muted = color(actx, "txt-3", ui.visuals().weak_text_color());
+        ui.spacing_mut().item_spacing.y = ROW_GAP;
+        note_lead(ui);
         let data = match &self.load {
             Load::Loading => {
-                one_line_label(ui, "Loading the vault destinations");
+                skeleton(ui, "Loading the vault destinations");
                 return;
             }
             Load::Error(e) => {
-                ui.label(RichText::new(e).color(amber));
+                note_rich(ui, NoteTone::Warn, "info", &[Span::T(e)]);
                 return;
             }
             Load::Data(d) => d,
         };
         let installed = data.addon.installed;
         if installed {
-            ui.label(RichText::new(installed_banner(data.addon.version.as_deref())).color(green));
+            let text = installed_banner(data.addon.version.as_deref());
+            note_rich(ui, NoteTone::Ok, "shield", &[Span::T(&text)]);
         } else {
-            ui.label(RichText::new(NOT_INSTALLED).color(amber));
-            ui.label(RichText::new(&data.addon.note).color(muted));
+            note_rich(ui, NoteTone::Warn, "shield", &[Span::T(NOT_INSTALLED)]);
+            note_rich(ui, NoteTone::Plain, "info", &[Span::T(&data.addon.note)]);
             if !data.destinations.is_empty() {
-                ui.label(RichText::new(stale_note(data.destinations.len())).color(muted));
+                let text = stale_note(data.destinations.len());
+                note_rich(ui, NoteTone::Plain, "info", &[Span::T(&text)]);
             }
         }
-        ui.add_space(6.0);
         if installed && data.destinations.is_empty() {
-            ui.label(RichText::new(EMPTY).color(muted));
+            note_rich(ui, NoteTone::Plain, "info", &[Span::T(EMPTY)]);
         }
         let mut asks: Vec<(DestRow, RowAsk)> = Vec::new();
         for d in &data.destinations {
@@ -621,12 +628,10 @@ impl DestCard {
                 confirm: self.confirm.as_ref().filter(|c| c.id() == d.id),
                 result: result.map(|(_, ok, l)| (*ok, l.as_str())),
                 entries: (!self.counting).then_some(self.refs.len()),
-                red,
             };
-            if let Some(a) = ui.push_id(&d.id, |ui| row(ui, actx, d, &st)).inner {
+            if let Some(a) = keyed(ui, &d.id, |ui| row(ui, d, &st)) {
                 asks.push((d.clone(), a));
             }
-            ui.add_space(6.0);
         }
         for (d, ask) in asks {
             self.on_ask(ectx, actx, &d, ask);
@@ -686,60 +691,40 @@ impl DestCard {
     }
 
     fn form_ui(&mut self, ui: &mut Ui, ectx: &Context, actx: &AreaCtx<'_>) {
-        let muted = color(actx, "txt-3", ui.visuals().weak_text_color());
         let title = self
             .editing
             .as_deref()
             .map_or_else(|| FORM_ADD_TITLE.to_owned(), edit_title);
         let mut save = false;
         let mut cancel = false;
-        frame(actx, ui).show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            let r = ui.add(
-                egui::Button::new(format!("+ {title}"))
-                    .frame(false)
-                    .truncate()
-                    .min_size(vec2(0.0, 28.0)),
-            );
-            let open = self.form_open;
-            r.widget_info(|| WidgetInfo::selected(Role::Button, true, open, &title));
-            if tooltip(r, &tip_esc(&title)).clicked() {
-                self.form_open = !self.form_open;
-            }
-            if !self.form_open {
-                return;
-            }
-            ui.spacing_mut().item_spacing.y = 8.0;
+        let mut open = self.form_open;
+        fold_form(ui, &title, &mut open, |ui| {
+            let full = ui.available_width();
+            let half = (full - 6.0) / 2.0;
             let f = &mut self.form;
-            labeled(ui, "Name (e.g. Team Key Vault)", |ui| {
-                let r = text_field(ui, &mut f.name, "Name");
-                if std::mem::take(&mut self.focus_name) {
-                    r.request_focus();
-                }
-            });
-            cap(&mut f.name, 80);
-            labeled(ui, "Key Vault name (e.g. contoso-lucid-kv)", |ui| {
-                text_field(ui, &mut f.vault, "Key Vault name");
-            });
-            cap(&mut f.vault, 24);
-            labeled(ui, "Cloud", |ui| {
-                select(ui, "Cloud", &mut f.cloud, &CLOUDS);
-            });
-            labeled(ui, "Sign-in", |ui| {
-                select(ui, "Sign-in", &mut f.auth, &AUTHS);
-            });
-            labeled(ui, "Tenant id or domain (optional for Azure CLI)", |ui| {
-                text_field(ui, &mut f.tenant, "Tenant id or domain");
-            });
-            if f.client_secret_auth() {
-                labeled(ui, "Application (client) id", |ui| {
-                    text_field(ui, &mut f.client, "Application (client) id");
-                });
-                labeled(ui, REF_PICKER, |ui| {
-                    ref_select(ui, &mut f.secret_ref, &self.refs);
-                });
+            let field = TextInput::new(&mut f.name, "Name").hint("Name (e.g. Team Key Vault)");
+            let r = ui.add(field.width(full));
+            if std::mem::take(&mut self.focus_name) {
+                r.request_focus();
             }
-            ui.add(Checkbox::new(&mut f.auto_backup, AUTO_LABEL));
+            cap(&mut f.name, 80);
+            let field = TextInput::new(&mut f.vault, "Key Vault name")
+                .hint("Key Vault name (e.g. contoso-lucid-kv)");
+            ui.add(field.width(full));
+            cap(&mut f.vault, 24);
+            ui.horizontal(|ui| {
+                select(ui, "Cloud", half, &mut f.cloud, &CLOUDS);
+                select(ui, "Sign-in", half, &mut f.auth, &AUTHS);
+            });
+            let field = TextInput::new(&mut f.tenant, "Tenant id or domain")
+                .hint("Tenant id or domain (optional for Azure CLI)");
+            ui.add(field.width(full));
+            if f.client_secret_auth() {
+                let name = "Application (client) id";
+                ui.add(TextInput::new(&mut f.client, name).hint(name).width(full));
+                ref_select(ui, full, &mut f.secret_ref, &self.refs);
+            }
+            check(ui, &mut f.auto_backup, AUTO_LABEL, AUTO_LABEL);
             ui.horizontal(|ui| {
                 let label = if self.saving {
                     "Saving\u{2026}"
@@ -747,15 +732,17 @@ impl DestCard {
                     "Save destination"
                 };
                 save = ui
-                    .add_enabled_ui(!self.saving, |ui| button(ui, label))
-                    .inner
-                    .clicked();
+                    .add_enabled_ui(!self.saving, |ui| {
+                        icon_btn(ui, "check", label, ButtonKind::Ok).clicked()
+                    })
+                    .inner;
                 if self.editing.is_some() {
-                    cancel = button(ui, "Cancel edit").clicked();
+                    cancel = ui.add(Button::new("Cancel edit")).clicked();
                 }
             });
-            ui.label(RichText::new(FORM_NOTE).color(muted));
+            note_rich(ui, NoteTone::Plain, "info", &[Span::T(FORM_NOTE)]);
         });
+        self.form_open = open;
         if cancel {
             self.form = DestForm::default();
             self.editing = None;
@@ -783,47 +770,45 @@ struct RowState<'a> {
     result: Option<(bool, &'a str)>,
     /// Vault entries a push would send; `None` while they are being re-read.
     entries: Option<usize>,
-    red: Color32,
 }
 
-fn row(ui: &mut Ui, actx: &AreaCtx<'_>, d: &DestRow, st: &RowState<'_>) -> Option<RowAsk> {
-    let muted = color(actx, "txt-3", ui.visuals().weak_text_color());
-    let green = color(actx, "green-txt", ui.visuals().text_color());
-    let amber = color(actx, "amber-txt", ui.visuals().warn_fg_color);
+fn row(ui: &mut Ui, d: &DestRow, st: &RowState<'_>) -> Option<RowAsk> {
     let mut ask = None;
-    frame(actx, ui).show(ui, |ui| {
-        ui.set_min_width(ui.available_width());
-        ui.horizontal(|ui| {
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if icon_button(ui, "\u{d7}", REMOVE_TIP).clicked() {
+    saved_row(ui, |ui| {
+        let l = look(ui.ctx());
+        let kind = kind_label(&d.kind);
+        split_row(
+            ui,
+            name_lines_height(1),
+            |ui| {
+                let gone = IconButton::new("close", REMOVE_TIP).kind(IconButtonKind::Boxed);
+                if ui.add(gone.glyph_size(12.0)).clicked() {
                     ask = Some(RowAsk::Remove);
                 }
-                badge(ui, actx, kind_label(&d.kind));
-                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    let r = ui.add(Label::new(RichText::new(&d.name).strong()).truncate());
-                    tooltip(r, &tip_esc(&d.name));
-                });
-            });
-        });
-        ui.add(Label::new(RichText::new(dest_summary(d)).color(muted)).truncate())
-            .on_hover_text(dest_summary(d));
+            },
+            |ui| {
+                let summary = dest_summary(d);
+                name_lines(ui, &d.name, (kind, Tone::Green, kind), &[&summary]);
+            },
+        );
         if st.installed {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
                 for act in Act::ALL {
                     let busy = st.busy.contains(&act);
                     let label = if busy { act.busy_label() } else { act.label() };
-                    let r = ui.add_enabled_ui(!busy, |ui| button(ui, label)).inner;
+                    let r = ui.add_enabled(!busy, Button::new(label));
                     if tooltip(r, act.tip()).clicked() {
                         ask = Some(RowAsk::Run(act));
                     }
                 }
-                if tooltip(button(ui, "Edit"), "Edit this destination").clicked() {
+                if tooltip(ui.add(Button::new("Edit")), "Edit this destination").clicked() {
                     ask = Some(RowAsk::Edit);
                 }
             });
             let mut on = d.auto_backup;
             let r = ui.add_enabled_ui(!st.auto_busy, |ui| {
-                ui.add(Checkbox::new(&mut on, AUTO_LABEL))
+                check(ui, &mut on, AUTO_LABEL, AUTO_LABEL)
             });
             if r.inner.changed() {
                 ask = Some(RowAsk::Auto(on));
@@ -832,18 +817,19 @@ fn row(ui: &mut Ui, actx: &AreaCtx<'_>, d: &DestRow, st: &RowState<'_>) -> Optio
         let auto = auto_backup_line(d);
         if !auto.is_empty() {
             let failed = d.last_auto_backup.as_ref().is_some_and(|l| !l.ok);
-            let c = if failed { st.red } else { muted };
-            let r = ui.add(Label::new(RichText::new(&auto).color(c)).truncate());
-            tooltip(r, &tip_esc(&auto));
+            let ink = if failed { l.amber } else { l.txt_2 };
+            LABEL.line_label(ui, &auto, ink);
         }
         if let Some((ok, line)) = st.result {
-            let r = ui.add(
-                Label::new(RichText::new(line).color(if ok { green } else { amber })).truncate(),
-            );
-            tooltip(r, &tip_esc(line));
+            let (tone, icon) = if ok {
+                (NoteTone::Ok, "check")
+            } else {
+                (NoteTone::Warn, "info")
+            };
+            note_rich(ui, tone, icon, &[Span::T(line)]);
         }
         if let Some(c) = st.confirm
-            && let Some(a) = confirm_row(ui, actx, c, st.entries)
+            && let Some(a) = confirm_row(ui, c, st.entries)
         {
             ask = Some(a);
         }
@@ -851,55 +837,38 @@ fn row(ui: &mut Ui, actx: &AreaCtx<'_>, d: &DestRow, st: &RowState<'_>) -> Optio
     ask
 }
 
-fn confirm_row(
-    ui: &mut Ui,
-    actx: &AreaCtx<'_>,
-    c: &Confirm,
-    entries: Option<usize>,
-) -> Option<RowAsk> {
-    let amber = color(actx, "amber", ui.visuals().warn_fg_color);
-    let red = color(actx, "red-txt", ui.visuals().error_fg_color);
-    let (title, desc, label, danger) = match c {
+fn confirm_row(ui: &mut Ui, c: &Confirm, entries: Option<usize>) -> Option<RowAsk> {
+    let (title, desc, label, kind) = match c {
         Confirm::Push { name, .. } => (
             PUSH_TITLE.to_owned(),
-            push_desc(entries.unwrap_or_default(), name),
+            entries.map_or_else(
+                || "Counting the vault entries\u{2026}".to_owned(),
+                |n| push_desc(n, name),
+            ),
             "Push",
-            false,
+            ButtonKind::Ok,
         ),
-        Confirm::Remove { name, .. } => {
-            (remove_title(name), REMOVE_DESC.to_owned(), "Remove", true)
-        }
+        Confirm::Remove { name, .. } => (
+            remove_title(name),
+            REMOVE_DESC.to_owned(),
+            "Remove",
+            ButtonKind::Danger,
+        ),
     };
-    Frame::new()
-        .stroke(Stroke::new(1.0, amber))
-        .corner_radius(CornerRadius::same(6))
-        .inner_margin(Margin::same(8))
-        .show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            let r = ui.add(Label::new(RichText::new(&title).strong()).truncate());
-            tooltip(r, &tip_esc(&title));
-            if entries.is_none() && matches!(c, Confirm::Push { .. }) {
-                ui.label("Counting the vault entries\u{2026}");
-            } else {
-                ui.label(desc);
+    let ask = [Span::B(&title), Span::T(" "), Span::T(&desc)];
+    note_with(ui, NoteTone::Warn, "info", &ask, |ui| {
+        ui.horizontal(|ui| {
+            if ui.add(Button::new("Cancel")).clicked() {
+                return Some(RowAsk::Canceled);
             }
-            ui.horizontal(|ui| {
-                if button(ui, "Cancel").clicked() {
-                    return Some(RowAsk::Canceled);
-                }
-                let text = if danger {
-                    RichText::new(label).color(red)
-                } else {
-                    RichText::new(label)
-                };
-                // A push waits for the fresh count it states.
-                let ready = entries.is_some() || !matches!(c, Confirm::Push { .. });
-                let r = ui.add_enabled(ready, egui::Button::new(text).min_size(vec2(0.0, 28.0)));
-                r.clicked().then(|| RowAsk::Confirmed(c.clone()))
-            })
-            .inner
+            // A push waits for the fresh count it states.
+            let ready = entries.is_some() || !matches!(c, Confirm::Push { .. });
+            let r = ui.add_enabled(ready, Button::new(label).kind(kind));
+            r.clicked().then(|| RowAsk::Confirmed(c.clone()))
         })
         .inner
+    })
+    .inner
 }
 
 /// Right when collapsed, down when open.
@@ -921,29 +890,6 @@ fn chevron(c: egui::Pos2, open: bool, fill: Color32) -> Shape {
     Shape::convex_polygon(pts, fill, Stroke::NONE)
 }
 
-fn badge(ui: &mut Ui, actx: &AreaCtx<'_>, text: &str) {
-    let fg = color(actx, "green-txt", ui.visuals().text_color());
-    let bg = color(actx, "bg-3", ui.visuals().faint_bg_color);
-    Frame::new()
-        .fill(bg)
-        .corner_radius(CornerRadius::same(4))
-        .inner_margin(Margin::symmetric(6, 1))
-        .show(ui, |ui| {
-            ui.add(Label::new(RichText::new(text).small().color(fg)).selectable(false));
-        });
-}
-
-/// A field with its one-line label (the original's placeholder) in a fixed column on the left.
-fn labeled(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui)) {
-    ui.horizontal(|ui| {
-        ui.allocate_ui(vec2(FIELD_LABEL_W, 28.0), |ui| {
-            ui.set_min_width(FIELD_LABEL_W);
-            one_line_label(ui, label);
-        });
-        add(ui);
-    });
-}
-
 /// The `maxlength` of an input.
 fn cap(s: &mut String, max: usize) {
     if let Some((i, _)) = s.char_indices().nth(max) {
@@ -951,52 +897,33 @@ fn cap(s: &mut String, max: usize) {
     }
 }
 
-fn select(ui: &mut Ui, name: &str, idx: &mut usize, options: &[(&str, &str)]) {
-    let current = options.get(*idx).map_or("", |o| o.1);
-    ComboBox::from_id_salt(name)
-        .width(280.0)
-        .truncate()
-        .selected_text(current)
-        .show_ui(ui, |ui| {
-            for (i, (_, label)) in options.iter().enumerate() {
-                ui.selectable_value(idx, i, *label);
-            }
-        })
-        .response
-        .widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, name));
+fn select(ui: &mut Ui, name: &str, width: f32, idx: &mut usize, options: &[(&str, &str)]) {
+    let now = options.get(*idx).map_or("", |o| o.0);
+    if let Some(v) = pick(ui, name, now, width, options).1 {
+        *idx = options.iter().position(|o| o.0 == v).unwrap_or(*idx);
+    }
 }
 
 /// The client-secret picker: vault references only, never a typed value.
-fn ref_select(ui: &mut Ui, picked: &mut String, refs: &[VaultRefOption]) {
+fn ref_select(ui: &mut Ui, width: f32, picked: &mut String, refs: &[VaultRefOption]) {
     let none = if refs.is_empty() { NO_REFS } else { PICK_REF };
-    let current = refs
-        .iter()
-        .find(|r| &r.reference == picked)
-        .map_or_else(|| none.to_owned(), ref_option_label);
-    ComboBox::from_id_salt("vd-secret-ref")
-        .width(280.0)
-        .truncate()
-        .selected_text(current)
-        .show_ui(ui, |ui| {
-            ui.selectable_value(picked, String::new(), none);
-            for r in refs {
-                ui.selectable_value(picked, r.reference.clone(), ref_option_label(r));
-            }
-        })
-        .response
-        .widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, REF_PICKER));
-}
-
-fn frame(actx: &AreaCtx<'_>, ui: &Ui) -> Frame {
-    let line = color(
-        actx,
-        "line",
-        ui.visuals().widgets.noninteractive.bg_stroke.color,
-    );
-    Frame::new()
-        .stroke(Stroke::new(1.0, line))
-        .corner_radius(CornerRadius::same(6))
-        .inner_margin(Margin::same(10))
+    let labels: Vec<String> = refs.iter().map(ref_option_label).collect();
+    let options: Vec<(&str, &str)> = std::iter::once(("", none))
+        .chain(
+            refs.iter()
+                .zip(&labels)
+                .map(|(r, l)| (r.reference.as_str(), l.as_str())),
+        )
+        .collect();
+    // A reference that is no longer in the vault shows as none picked.
+    let now = if refs.iter().any(|r| &r.reference == picked) {
+        picked.as_str()
+    } else {
+        ""
+    };
+    if let Some(v) = pick(ui, REF_PICKER, now, width, &options).1 {
+        v.clone_into(picked);
+    }
 }
 
 fn color(actx: &AreaCtx<'_>, token: &str, fallback: Color32) -> Color32 {

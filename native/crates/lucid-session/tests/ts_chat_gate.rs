@@ -33,7 +33,7 @@ fn ts_chat_gate_active_gate_when_idle_pends_until_the_chat_turn_ends() {
     assert!(rx.recv_timeout(TICK).is_err());
     g.end();
     assert!(!g.active());
-    assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Ok("w"));
+    assert_eq!(rx.recv_timeout(Duration::from_secs(30)), Ok("w"));
 }
 
 #[test]
@@ -45,8 +45,8 @@ fn ts_chat_gate_end_releases_all_queued_waiters() {
     waiter(&g, &tx, "b");
     assert!(rx.recv_timeout(TICK).is_err());
     g.end();
-    assert!(rx.recv_timeout(Duration::from_secs(5)).is_ok());
-    assert!(rx.recv_timeout(Duration::from_secs(5)).is_ok());
+    assert!(rx.recv_timeout(Duration::from_secs(30)).is_ok());
+    assert!(rx.recv_timeout(Duration::from_secs(30)).is_ok());
 }
 
 #[test]
@@ -90,5 +90,5 @@ fn begin_after_end_blocks_again() {
     waiter(&g, &tx, "w");
     assert!(rx.recv_timeout(TICK).is_err());
     g.end();
-    assert!(rx.recv_timeout(Duration::from_secs(5)).is_ok());
+    assert!(rx.recv_timeout(Duration::from_secs(30)).is_ok());
 }

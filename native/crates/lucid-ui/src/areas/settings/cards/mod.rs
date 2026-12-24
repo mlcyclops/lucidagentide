@@ -68,8 +68,13 @@ pub(in crate::areas::settings) trait Card: std::fmt::Debug {
 
     /// Whether the card is drawn at all (the original leaves some cards empty, for example the
     /// restricted-origin card when no such models exist). Called every frame before drawing.
-    fn shown(&mut self, _ctx: &AreaCtx<'_>) -> bool {
+    fn shown(&mut self, _ui: &Ui, _ctx: &AreaCtx<'_>) -> bool {
         true
+    }
+
+    /// Whether the card opens by itself, asked until it answers. `None` while that is not known.
+    fn starts_open(&self) -> Option<bool> {
+        None
     }
 
     /// Runs every frame, drawn or not: lands a reply whose next call must not wait for the card
@@ -146,9 +151,10 @@ pub(super) fn header_sub(sec: &str) -> Cow<'static, str> {
         "providers" => "U.S. frontier \u{b7} key or OAuth",
         "asksage" => "accredited proxy",
         "localProviders" => "self-hosted \u{b7} Ollama \u{b7} vLLM \u{b7} VPN",
+        "others" => "acknowledge to reveal",
         "subagents" => "Per-call model choice",
         "judgment" => "None by default \u{b7} Jev \u{b7} your models",
-        "compression" => "headroom \u{b7} on-device \u{b7} opt-in",
+        "compression" => "on-device \u{b7} opt-in",
         "mcpQuick" => "official MCP servers",
         "mcp" => "model context protocol",
         "agents" => "hermes \u{b7} openclaw \u{b7} ACP firewall",

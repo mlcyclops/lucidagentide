@@ -40,7 +40,6 @@ pub(super) fn area(
     zone: Option<&str>,
 ) -> Vec<Action> {
     let mut out = Vec::new();
-    ui.heading("Jobs");
     one_line_label(
         ui,
         "The jobs tile of the right rail lives here until the shell has a metrics rail.",

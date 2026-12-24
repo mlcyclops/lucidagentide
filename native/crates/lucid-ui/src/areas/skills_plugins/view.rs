@@ -65,10 +65,8 @@ fn muted(ctx: &AreaCtx<'_>) -> Color32 {
 pub(crate) fn draw(ui: &mut Ui, ctx: &AreaCtx<'_>, st: &mut State<'_>) -> Vec<Act> {
     let mut acts = Vec::new();
     ui.spacing_mut().item_spacing = egui::vec2(GAP, GAP);
-    ui.horizontal(|ui| {
-        ui.heading("Skills");
-        one_line_label(ui, "directory & governance");
-    });
+    // The title is in the panel's head, drawn by the shell.
+    one_line_label(ui, "directory & governance");
     ui.horizontal(|ui| {
         let r = button(ui, "Draft skills from recent work");
         if tooltip(

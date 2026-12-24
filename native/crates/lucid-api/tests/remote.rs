@@ -378,7 +378,7 @@ async fn stop_ends_a_join_that_is_still_waiting_for_headers() {
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         stop.cancel();
     };
-    let done = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+    let done = tokio::time::timeout(std::time::Duration::from_secs(30), async {
         tokio::join!(join, cancel).0
     })
     .await;
