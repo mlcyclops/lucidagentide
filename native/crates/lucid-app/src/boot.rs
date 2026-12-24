@@ -935,6 +935,8 @@ mod tests {
     use std::process::Command;
 
     use lucid_base::leftover_reaper::engine_record_from_probe;
+    #[cfg(unix)]
+    use lucid_base::short_folder::ShortFolder;
 
     use super::*;
 
@@ -1404,22 +1406,21 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_end_of_the_run_settles_omps_helper() {
-        let root = std::env::temp_dir().join(format!("lucid-app-omp-{}", std::process::id()));
-        let l = no_engine(&root);
-        let asked = omps_helper(&l, &root, usize::MAX);
+        let root = ShortFolder::new().expect("a folder");
+        let l = no_engine(root.path());
+        let asked = omps_helper(&l, root.path(), usize::MAX);
         let (mut run, _client) = EngineRun::start(&l, &Arc::default()).expect("start");
         assert!(run.end(QUIT_BUDGET));
         assert!(asked.iter().any(|op| op == "stop"), "it was asked to");
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// The run is on record before the helper is waited for, and the wait is short.
     #[cfg(unix)]
     #[test]
     fn a_helper_that_stops_answering_costs_two_seconds_after_the_record() {
-        let root = std::env::temp_dir().join(format!("lucid-mute-{}", std::process::id()));
-        let l = no_engine(&root);
-        let asked = omps_helper(&l, &root, 1);
+        let root = ShortFolder::new().expect("a folder");
+        let l = no_engine(root.path());
+        let asked = omps_helper(&l, root.path(), 1);
         let (mut run, _client) = EngineRun::start(&l, &Arc::default()).expect("start");
         let (ledger, log) = (run.book.path.clone(), run.log.clone());
         let looks = std::thread::spawn(move || {
@@ -1437,15 +1438,14 @@ mod tests {
         assert!(log.contains("exit"), "written before the wait: {log}");
         let took = ended - from;
         assert!(took < Duration::from_secs(4), "{took:?}");
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[cfg(unix)]
     #[test]
     fn a_close_without_time_left_does_not_wait_for_omps_helper() {
-        let root = std::env::temp_dir().join(format!("lucid-late-{}", std::process::id()));
-        let l = no_engine(&root);
-        let asked = omps_helper(&l, &root, 1);
+        let root = ShortFolder::new().expect("a folder");
+        let l = no_engine(root.path());
+        let asked = omps_helper(&l, root.path(), 1);
         let (mut run, _client) = EngineRun::start(&l, &Arc::default()).expect("start");
         run.end(Duration::ZERO);
         let long = Duration::from_secs(10);
@@ -1453,7 +1453,6 @@ mod tests {
         let more = asked.recv_timeout(long);
         let gone = std::sync::mpsc::RecvTimeoutError::Disconnected;
         assert_eq!(more, Err(gone), "nothing after it");
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// The process table of a made-up machine; it never answers when `rows` is `None`.
