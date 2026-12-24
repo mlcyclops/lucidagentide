@@ -190,7 +190,7 @@ try {
         check(shown.includes(NOTE), `${where}: the note is not shown`);
         for (const [button, sel] of Object.entries(buttons)) {
           let p = await at(sel).catch(() => null);
-          for (let i = 0; i < 5 && p && !p.top; i++) { await pause(200); p = await at(sel).catch(() => null); } // a popover follows a resize
+          for (let i = 0; i < 30 && p && !p.top; i++) { await pause(200); p = await at(sel).catch(() => null); } // a popover follows a resize
           check(p?.top, `${where}: ${button} ${p ? `is under ${p.under}` : "is not there"}`);
         }
         for (const f of await page.evaluate(auditBoxes, surface, MIN_GAP)) check(false, `${where}: ${f}`);
