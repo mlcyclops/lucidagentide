@@ -53,7 +53,7 @@ literal() { printf %s "$1" | sed 's/[][().*^$?+{}|\\]/\\&/g'; }
 ours() {
     case $(uname -s) in
     Darwin | Linux) pgrep -f "$(literal "$place")" || true ;;
-    *) /c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { \$_.ExecutablePath -like '*lucid-agent-rust*' } | ForEach-Object { \$_.ProcessId }" | tr -d '\r' ;;
+    *) PLACE=$(cygpath -w "$place") /c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { \$_.ExecutablePath -and \$_.ExecutablePath.StartsWith(\$env:PLACE, 'OrdinalIgnoreCase') } | ForEach-Object { \$_.ProcessId }" | tr -d '\r' ;;
     esac
 }
 sleep 3

@@ -245,7 +245,11 @@ impl Launch {
         let p = platform();
         let inherited_path = env_value(&self.inherited, EnvKeys::for_platform(p), "PATH");
         if let Some(package) = &self.package {
-            return package.env(inherited_path.as_deref(), p);
+            let mut env = package.env(inherited_path.as_deref(), p);
+            // One of several installs on the job store: desktop/job_os_task.ts.
+            let owner = format!("rust:{}", self.user_data.display());
+            env.push(("LUCID_JOB_TASK_OWNER".to_owned(), owner));
+            return env;
         }
         let omp_global = self.user_data.join("runtimes").join("bun-global");
         let mut env = Vec::new();

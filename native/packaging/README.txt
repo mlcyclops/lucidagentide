@@ -6,7 +6,9 @@ Install
   Linux    Run ./install.sh. It copies this folder to ~/.local/opt/lucid-agent-rust and adds a menu entry.
            ./install.sh --remove takes both away. You can also start ./lucid-app right here. If you move the
            installed folder, the menu entry points to nothing: run install.sh again instead.
-           It needs glibc 2.35 or newer and libxkbcommon-x11 (Debian, Ubuntu: libxkbcommon-x11-0).
+           It needs glibc 2.35 or newer and what a desktop has: on Debian and Ubuntu libxkbcommon-x11-0,
+           libxcursor1, libxi6, libxrandr2, libgl1 and libegl1.
+           Install bubblewrap for the sandbox: without it the commands of the agent run without one.
            Web pages will need WebKitGTK 4.1: libwebkit2gtk-4.1-0 (Debian, Ubuntu), webkit2gtk4.1 (Fedora),
            webkit2gtk-4.1 (Arch). Everything else works without it.
   macOS    macOS 13 or newer, Apple silicon. Move the app to Applications and open it. macOS says that it cannot
@@ -14,7 +16,8 @@ Install
            down to the line about Lucid Agent (Rust), choose Open Anyway and confirm. This is needed once. On macOS
            13 and 14 a right click on the app and Open does the same.
   Windows  Unpack the whole folder and start lucid-app.exe. Windows may show "Windows protected your PC": choose
-           More info, then Run anyway. Without that button, your organization has turned it off.
+           More info, then Run anyway. Without that button, your organization has turned it off. If
+           Windows says that Smart App Control blocked the app, this preview cannot run there until it is signed.
 
 Disk space
   The folder takes 550 to 620 MB, by system. At its first start the app copies the engine into its data folder, about
