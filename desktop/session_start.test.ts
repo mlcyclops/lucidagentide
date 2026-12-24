@@ -5,6 +5,9 @@
 // in session_start_live.test.ts.
 
 import { describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { partsGiven, START_ENV, STARTED } from "../harness/omp/loaded_marks.ts";
 import { protectionRefusal, refusalIn, REPAIR } from "../harness/omp/protection_refusal.ts";
 import { ACPClient } from "./acp.ts";
@@ -54,6 +57,26 @@ describe("SessionStart", () => {
     expect(await s.confirm(null, soon())).toBeNull();
     expect(s.isOpen("any")).toBe(true);
     expect(await make().confirm(null, soon())).toContain("session_guard_extension");
+  });
+
+  test("a session omp replaced is found in the folder of the profile in use", async () => {
+    const home = mkdtempSync(join(tmpdir(), "lucid-session-start-"));
+    const names = ["HOME", "USERPROFILE", "OMP_PROFILE", "PI_PROFILE", "PI_CONFIG_DIR", "PI_CODING_AGENT_DIR"];
+    const before = names.map((n) => process.env[n]);
+    try {
+      for (const n of names) delete process.env[n];
+      Object.assign(process.env, { HOME: home, USERPROFILE: home, OMP_PROFILE: "work" });
+      const dir = join(home, ".omp", "profiles", "work", "agent");
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "acp-session-handles.json"), JSON.stringify({ s1: "s2" }));
+      const s = make();
+      s.read(line(s, { session: "s2" }));
+      expect(await s.confirm("s1", soon())).toBeNull();
+      expect(s.isOpen("s1")).toBe(true);
+    } finally {
+      names.forEach((n, i) => { if (before[i] === undefined) delete process.env[n]; else process.env[n] = before[i]; });
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 
   test("nobody waits for an omp that has ended", async () => {

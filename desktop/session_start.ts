@@ -14,9 +14,9 @@
 
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { GUARD, partsGiven, START_ENV, STARTED } from "../harness/omp/loaded_marks.ts";
+import { ompFolders } from "./start_folder.ts";
 import { protectionRefusal } from "../harness/omp/protection_refusal.ts";
 
 /** From the request for a session to its line. The guard inside omp gives up 25 s after omp loaded it and names what is
@@ -108,8 +108,7 @@ export class SessionStart {
 /** omp keeps a session's id for its client when a command replaces the session behind it, and notes the new one here. */
 function movedTo(session: string): string | null {
   try {
-    const dir = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".omp", "agent");
-    const moved: unknown = JSON.parse(readFileSync(join(dir, "acp-session-handles.json"), "utf8"))?.[session];
+    const moved: unknown = JSON.parse(readFileSync(join(ompFolders().agentDir, "acp-session-handles.json"), "utf8"))?.[session];
     return typeof moved === "string" ? moved : null;
   } catch { return null; }
 }
