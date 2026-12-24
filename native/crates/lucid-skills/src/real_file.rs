@@ -29,14 +29,26 @@ pub(crate) fn open_at(dir: impl std::os::fd::AsFd, path: &Path) -> io::Result<Fi
     )?))
 }
 
-/// The regular file at `path` itself.
+/// The regular file at `path` itself. While a rename puts another file at `path`, Windows can say for a moment that
+/// there is no such file, or that it is in use (measured: up to 80 ms); those answers are asked for again for 150 ms,
+/// so a rename over `path` gives the old file or the new one. A file that is not there costs that wait.
 #[cfg(not(unix))]
 pub(crate) fn open(path: &Path) -> io::Result<File> {
     let mut options = std::fs::OpenOptions::new();
     options.read(true);
     #[cfg(windows)]
     std::os::windows::fs::OpenOptionsExt::custom_flags(&mut options, 0x0020_0000); // FILE_FLAG_OPEN_REPARSE_POINT
-    regular(options.open(path)?)
+    let mut tries = 0;
+    loop {
+        match options.open(path) {
+            // ERROR_FILE_NOT_FOUND, ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION
+            Err(e) if tries < 15 && matches!(e.raw_os_error(), Some(2 | 5 | 32)) => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            opened => return regular(opened?),
+        }
+    }
 }
 
 fn regular(file: File) -> io::Result<File> {
