@@ -40,10 +40,11 @@ for _ in $(seq 1 300); do
     sleep 0.2
 done
 echo "engine: ${answer:-no answer}"
+kill -0 "$pid" 2>/dev/null || echo "the app has ended: $(wait "$pid" && echo 0 || echo $?)"
 ours() {
     case $(uname -s) in
     Darwin | Linux) pgrep -f "$place" || true ;;
-    *) powershell.exe -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { \$_.ExecutablePath -like '*lucid-agent-rust*' } | ForEach-Object { \$_.ProcessId }" | tr -d '\r' ;;
+    *) /c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { \$_.ExecutablePath -like '*lucid-agent-rust*' } | ForEach-Object { \$_.ProcessId }" | tr -d '\r' ;;
     esac
 }
 sleep 3
