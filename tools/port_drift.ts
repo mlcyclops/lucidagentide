@@ -32,7 +32,8 @@ const ref = positionals[0] ?? "origin/master";
 
 let root = process.cwd();
 function git(...args: string[]): string {
-  return execFileSync("git", ["-C", root, ...args], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).trim();
+  // A fixed length: git picks one by the number of objects it holds, which a clone without blobs has fewer of.
+  return execFileSync("git", ["-C", root, "-c", "core.abbrev=9", ...args], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).trim();
 }
 root = git("rev-parse", "--show-toplevel");
 const at = git("rev-parse", "--verify", "--short", `${ref}^{commit}`);
@@ -97,7 +98,7 @@ for (const file of files) {
 
 /** Where a path that is gone from the ref went, or that it was deleted. */
 function gone(entry: Entry): void {
-  const removal = git("log", "-1", "--diff-filter=DR", "--format=%H", ref, "--", entry.path);
+  const removal = git("log", "-1", "--no-renames", "--diff-filter=D", "--format=%H", ref, "--", entry.path);
   if (!removal) {
     entry.state = "deleted";
     entry.note = `never in ${ref}`;
@@ -115,10 +116,15 @@ function gone(entry: Entry): void {
 /** The commits that touched a changed path after the one that brought in the copied blob. */
 function changed(entry: Entry): void {
   entry.state = "changed";
-  const introduced = git("log", "--full-history", "--diff-merges=first-parent", "--no-patch", "--format=%H", `--find-object=${entry.copied}`, ref, "--", entry.path)
-    .split("\n")
-    .filter(Boolean)
-    .at(-1);
+  // The oldest commit whose diff of this path has the copied blob on either side, as `--find-object` picks them.
+  // Read from `--raw`: `--find-object` reads file contents, which a clone without blobs fetches one by one.
+  let commit = "";
+  let introduced = "";
+  const history = git("log", "--full-history", "--diff-merges=first-parent", "--no-renames", "--raw", "--no-abbrev", "--format=%H", ref, "--", entry.path);
+  for (const line of history.split("\n")) {
+    if (!line.startsWith(":")) commit = line || commit;
+    else if (entry.copied && line.split(" ").slice(2, 4).includes(entry.copied)) introduced = commit;
+  }
   if (!introduced) {
     entry.note = `the copied blob is not in ${ref} history`;
     return;

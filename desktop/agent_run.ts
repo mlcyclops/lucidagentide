@@ -22,7 +22,8 @@ import { loadSpecFile, loadSpecTrust } from "../harness/agent/file_store.ts";
 import { TraceRecorder } from "../harness/agent/trace.ts"; // P-AGENT.13: best-effort run provenance
 import { buildKmsFetchRequest } from "../harness/agent/kms.ts"; // P-AGENT.16: provider-sourced secrets
 import { connectorStatus, runConnector } from "./addon_seam.ts"; // P-AGENT.16: enterprise kms connector
-import { bunProbeVerdict, OMP_PROBE_TIMEOUT_MS, resolveOmpBin } from "./omp_bin.ts"; // one probed omp resolver, shared with dev.ts + acp_backend.ts
+import { bunProbeVerdict, OMP_PROBE_TIMEOUT_MS, ompLaunch, resolveOmpBin } from "./omp_bin.ts"; // one probed omp resolver, shared with dev.ts + acp_backend.ts
+import { inWorkspace, lucidStart, startFolder } from "./start_folder.ts"; // P-SEC.STARTFOLDER1 (ADR-0858)
 import { gatePath, gateRefusal, repoAsset } from "./repo_root.ts"; // P-GATE-PATH.1 (ADR-0356): one probed repo root, never import.meta.dir
 import { validateSpec, type AgentSpec } from "../harness/agent/spec.ts";
 import type { TrustLabel } from "../harness/contracts.ts";
@@ -34,10 +35,11 @@ import { savedKeysReady } from "./settings_store.ts";
 let ompBinCache: string | null = null;
 function ompBin(): string {
   if (ompBinCache) return ompBinCache;
+  startFolder(); // throws its own reason; inside the probe it would read as "no omp"
   // P-OMP-BOOT.2 (ADR-0358): a timeout is "slow machine", not "missing binary". See omp_bin.ts.
   const probe = (candidate: string): boolean | "timeout" => {
     try {
-      return bunProbeVerdict(Bun.spawnSync([candidate, "--version"], { stdout: "ignore", stderr: "ignore", timeout: OMP_PROBE_TIMEOUT_MS }));
+      return bunProbeVerdict(Bun.spawnSync([candidate, "--version"], { ...lucidStart(), stdout: "ignore", stderr: "ignore", timeout: OMP_PROBE_TIMEOUT_MS }));
     } catch { return false; }
   };
   const r = resolveOmpBin(
@@ -164,13 +166,12 @@ function spawnGatedOmp(o: SpawnOpts): AgentRunResult {
   const providerArgs = existsSync(azureEntra) ? ["-e", azureEntra] : [];
   const args = ["-p", "--model", o.model, "--no-lsp", "--no-session", ...gateArgs, ...providerArgs, ...o.ompExtensionArgs, "--append-system-prompt", o.systemPrompt, o.prompt];
   try {
-    const proc = Bun.spawnSync([ompBin(), ...args], {
-      cwd: o.runDir,
+    const proc = Bun.spawnSync([...ompLaunch(ompBin()), ...inWorkspace(args, o.runDir)], { // ADR-0838, ADR-0858
+      ...lucidStart({ ...process.env, ...o.env }), // P-AGENT.16: o.env is for this child only, never persisted
       stdout: "pipe",
       stderr: "pipe",
       timeout: o.timeoutMs ?? 120_000,
       killSignal: "SIGKILL",
-      ...(o.env ? { env: { ...process.env, ...o.env } } : {}), // P-AGENT.16: child env only, never persisted
     });
     const output = new TextDecoder().decode(proc.stdout).trim();
     const err = new TextDecoder().decode(proc.stderr).trim();
