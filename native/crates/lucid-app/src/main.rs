@@ -432,10 +432,11 @@ fn main() -> eframe::Result {
     };
     let user_data = launch.as_ref().ok().map(|l| l.user_data.clone());
     let old = web::Engine::default();
-    let offers_old = launch
-        .as_ref()
-        .is_ok_and(|l| l.old_window)
-        .then(|| Arc::clone(&old));
+    let offers_old = launch.as_ref().ok().filter(|l| l.old_window).map(|l| {
+        let creator = l.flavor.creator_build || l.capabilities.iter().any(|c| c == "creator");
+        let without = if creator { &[] } else { web::CREATOR };
+        (Arc::clone(&old), without)
+    });
     let product = launch.as_ref().map_or("LUCID", |l| l.flavor.product_name);
     let ending = Ending::default();
     let (thread, arriving, failed) = match launch {

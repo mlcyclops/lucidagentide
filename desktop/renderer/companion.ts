@@ -36,7 +36,6 @@ const PLACES: Readonly<Record<string, readonly string[]>> = {
   agentBuilder: ['[data-rail="agentBuilder"]'],
   chat: ['[data-rail="chat"]'],
   memory: ['[data-rail="memory"]'],
-  orbit: ["#ctFleet"],
   remote: ["#railRemote"],
   security: ['[data-rail="security"]'],
   share: ["#railShare"],

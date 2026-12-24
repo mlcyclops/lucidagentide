@@ -11,6 +11,7 @@ use std::time::Duration;
 use eframe::egui;
 use lucid_shell::engine::launch_keys::Nonce;
 use lucid_shell::os::opener;
+use lucid_ui::areas::AreaId;
 use lucid_ui::areas::preview::{Desktop, place_of};
 use lucid_ui::old_window::OldWindows;
 use lucid_webview::geom::{Rect, visible_bounds};
@@ -27,6 +28,9 @@ const GTK_TURN: Duration = Duration::from_millis(16);
 
 /// The engine the old window talks to; `None` while there is none.
 pub(crate) type Engine = Arc<Mutex<Option<OldEngine>>>;
+
+/// What only the Creator build has.
+pub(crate) const CREATOR: &[AreaId] = &[AreaId::Creator, AreaId::Design];
 
 /// What the old window needs of the engine.
 pub(crate) struct OldEngine {
@@ -85,15 +89,20 @@ pub(crate) struct Window<F> {
 
 impl<F: FnMut(&mut egui::Ui)> Window<F> {
     /// `old`: the engine of the old window, when that is switched on.
-    pub(crate) fn new(ctx: &egui::Context, old: Option<Engine>, draw: F) -> Self {
+    pub(crate) fn new(
+        ctx: &egui::Context,
+        old: Option<(Engine, &'static [AreaId])>,
+        draw: F,
+    ) -> Self {
         let views = Views::default();
         let wake = ctx.clone();
         let host = Host::new(views.clone(), Arc::new(move || wake.request_repaint()));
-        if let (Some(engine), true) = (old, host.is_some()) {
+        if let (Some((engine, without)), true) = (old, host.is_some()) {
             OldWindows {
                 views: views.clone(),
                 open: Arc::new(move |place| old_window(&engine, place)),
                 answer: Arc::new(calls::answer),
+                without,
             }
             .install(ctx);
         }

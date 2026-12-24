@@ -23310,19 +23310,23 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) { re
 // ADR-R010: beside the Rust app this window opens at one place, and a turn the other window starts shows here too.
 if (beside) {
   const pause = (ms: number): Promise<void> => { const p = Promise.withResolvers<void>(); window.setTimeout(p.resolve, ms); return p.promise; };
-  const go = (place: string): void => void openPlace(place, (sel) => document.querySelector<HTMLElement>(sel), pause, {
-    file: (path) => void openFileInIde(path),
-    kgpacks: openKgPacks,
-    plugin: (id) => void openRunningPlugin(id),
-    resources: () => void openResourcePanelLive(),
-    settings: openSettingsTo,
-    tour: () => startTour(state.userRole ?? "developer"),
-  });
-  go(beside.openAt);
+  const go = async (place: string): Promise<void> => {
+    const open = await openPlace(place, (sel) => document.querySelector<HTMLElement>(sel), pause, {
+      file: (path) => void openFileInIde(path),
+      kgpacks: openKgPacks,
+      orbit: openFleetOrbit,
+      plugin: (id) => void openRunningPlugin(id),
+      resources: () => void openResourcePanelLive(),
+      settings: openSettingsTo,
+      tour: () => startTour(state.userRole ?? "developer"),
+    });
+    if (!open) showToast({ tone: "warn", title: "This page is not in this build", desc: place.startsWith("creator") || place === "design" ? "Creator Studio comes with the Creator build of LUCID." : "Close this window to go back.", timeout: 8000 });
+  };
+  void go(beside.openAt);
   beside.on("open", (place) => {
     closeDockedViews();
     for (const sel of ["[data-kgw-close]", "[data-viz-close]"]) $<HTMLElement>(sel)?.click();
-    go(place);
+    void go(place);
   });
   beside.on("leave", () => {
     const file = $("#ideDot"), lost = file && !file.hidden ? "The open file has changes that are not saved."

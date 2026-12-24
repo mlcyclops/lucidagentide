@@ -423,6 +423,10 @@ impl Shell {
             }
         }
 
+        // A tooltip of the bar would lie over the old window, and hide it.
+        if self.old.is_some() {
+            ui.style_mut().interaction.tooltip_delay = f32::INFINITY;
+        }
         // Under Settings the bar is drawn last instead, so the window can still be moved.
         let bar_on_top = self.nav.overlay() == Some(AreaId::Settings);
         let titlebar = Panel::top("lucid-titlebar")

@@ -41,6 +41,8 @@ pub struct OldWindows {
     pub open: Open,
     /// Answers the page's calls.
     pub answer: Answer,
+    /// Areas this build does not have, so Search does not list them.
+    pub without: &'static [AreaId],
 }
 
 impl fmt::Debug for OldWindows {
@@ -79,6 +81,11 @@ pub(crate) fn offered(ctx: &Context) -> Offered {
     }
 }
 
+/// The areas Search leaves out.
+pub(crate) fn without(ctx: &Context) -> &'static [AreaId] {
+    OldWindows::of(ctx).map_or(&[], |o| o.without)
+}
+
 /// A place of the old window (`desktop/renderer/companion.ts`) and what the bar above it says.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Place {
@@ -112,7 +119,7 @@ pub fn of_area(area: AreaId) -> Option<Place> {
         AreaId::Viz => "viz",
         AreaId::Orbit => "orbit",
         AreaId::Onboarding => "tour",
-        AreaId::Mascot => "settings/mascot",
+        AreaId::Mascot => "settings/miniLucid",
         _ => return None,
     };
     Some(Place::new(area.title(), at))

@@ -10,7 +10,7 @@ use egui::{
     vec2,
 };
 use lucid_ui_kit::theme::Palette;
-use lucid_ui_kit::widgets::tooltip;
+use lucid_ui_kit::widgets::{button, tooltip};
 
 use super::paint::{self, color};
 use super::places::{self, Form, form};
@@ -217,24 +217,22 @@ impl Shell {
             bar.bottom() - 0.5,
             Stroke::new(1.0, color(p, "line-soft")),
         );
-        let at = Rect::from_center_size(pos2(bar.left() + 21.0, bar.center().y), vec2(26.0, 26.0));
-        let back = icon_button(
-            ui,
-            p,
-            (at, at),
-            "close",
-            "Back to LUCID",
-            "Back to LUCID|Closes this page",
-            CLOSE,
-        );
-        let font = FontId::proportional(13.0);
-        let room = bar.width() - 60.0;
-        let title = paint::line(ui, &old.place.title, font, color(p, "txt"), 0.0, room);
-        paint::put(ui.painter(), bar.left() + 42.0, bar.center().y, title);
+        // A word, no tooltip: whatever is drawn over the page hides it.
+        let inner = UiBuilder::new()
+            .max_rect(bar.shrink2(vec2(8.0, 3.0)))
+            .layout(Layout::left_to_right(Align::Center));
+        let back = ui
+            .scope_builder(inner, |ui| {
+                let back = button(ui, "Back to LUCID").clicked();
+                ui.add_space(10.0);
+                ui.label(&old.place.title);
+                back
+            })
+            .inner;
         let on_top =
             self.floating.is_some() || self.prompt.is_some() || self.frame.search.is_open();
         let esc = !on_top && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
-        if back.clicked() || esc {
+        if back || esc {
             old.leave(now);
         }
         let ctx =

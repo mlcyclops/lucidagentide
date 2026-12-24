@@ -68,10 +68,10 @@ const COMMANDS: &[(&str, &str, Act)] = &[
     ("Close window", "window", Act::Close),
 ];
 
-fn entries(old: Offered) -> Vec<Entry> {
+fn entries(old: Offered, without: &[AreaId]) -> Vec<Entry> {
     let areas = AreaId::ALL
         .into_iter()
-        .filter(|a| a.on_rail())
+        .filter(|a| a.on_rail() && !without.contains(a))
         .map(|a| Entry {
             title: a.title().to_owned(),
             hint: "view",
@@ -111,7 +111,7 @@ impl Shell {
     pub(super) fn search(&mut self, ui: &Ui, p: &'static Palette) {
         // Built only while it can be seen; the shortcuts work on an empty list.
         let list = if self.frame.search.is_open() {
-            entries(old_window::offered(ui.ctx()))
+            entries(old_window::offered(ui.ctx()), old_window::without(ui.ctx()))
         } else {
             Vec::new()
         };
@@ -160,7 +160,7 @@ mod tests {
 
     #[test]
     fn every_area_and_settings_card_is_found_by_its_name() {
-        let all = entries(Offered::Yes);
+        let all = entries(Offered::Yes, &[]);
         for a in AreaId::ALL.into_iter().filter(|a| a.on_rail()) {
             let first = rank_palette(&all, a.title())[0];
             assert_eq!(first.act, Act::Open(a), "{}", a.title());
