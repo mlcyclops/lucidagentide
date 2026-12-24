@@ -777,7 +777,7 @@ fn signalable(pid: u32) -> Option<i32> {
 
 /// The one-letter state and the start in clock ticks since boot, from `/proc/<pid>/stat`.
 #[cfg(target_os = "linux")]
-fn proc_stat(pid: u32) -> io::Result<(u8, u64)> {
+pub(crate) fn proc_stat(pid: u32) -> io::Result<(u8, u64)> {
     let stat = std::fs::read(format!("/proc/{pid}/stat"))?;
     // The name in field 2 may hold spaces and parentheses; field 3 follows its last ')'.
     let after = stat.iter().rposition(|&b| b == b')').map_or(0, |i| i + 1);
