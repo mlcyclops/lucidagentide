@@ -1,8 +1,8 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// The process list and `pid_alive`, against real processes. The only processes any test signals are
-// children that the test itself spawned.
+// The process list, `pid_alive` and `has_ended`, against real processes. The only processes any test
+// signals are children that the test itself spawned.
 #![expect(missing_docs, reason = "test file: lints not enforced on tests")]
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 
@@ -15,9 +15,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use lucid_base::leftover_reaper::{
-    ProcRow, ProcessOps as _, QUERY_LIMIT, SystemProcesses, process_list_spec, read_process_list,
+    EngineVerdict, ProcRow, ProcessOps as _, QUERY_LIMIT, SystemProcesses,
+    engine_record_from_probe, plan_leftovers, process_list_spec, read_process_list,
 };
-use lucid_base::processes::pid_alive;
+use lucid_base::processes::{has_ended, pid_alive};
+use lucid_base::run_ledger::EngineRecord;
 
 const LINUX: bool = cfg!(target_os = "linux");
 const PLATFORM: &str = if LINUX { "linux" } else { "darwin" };
@@ -113,6 +115,33 @@ fn arguments_read_as_ps_shows_them() {
     );
 }
 
+/// The record that a run writes about an engine in such a folder names it to the next run.
+#[test]
+fn an_engine_whose_path_is_not_ascii_is_known() {
+    let name = format!("lucid-jos\u{e9} \u{65e5}-{}", std::process::id());
+    let dir = std::env::temp_dir().join(name);
+    std::fs::create_dir_all(&dir).expect("dir");
+    // A link: macOS runs no copies of its programs.
+    let exe = dir.join("sleep");
+    std::os::unix::fs::symlink("/bin/sleep", &exe).expect("link");
+    let kid = Kid::start(Command::new(&exe).arg("30"));
+    let row = kid.row(" 30");
+    let (pid, path) = (kid.0.id(), exe.display().to_string());
+    let mut record = engine_record_from_probe(PLATFORM, pid, Some(&row), &path, now_ms());
+    let all = rows(None);
+    // A self pid that owns nothing here: the child is this process's own.
+    let plan = |record: &EngineRecord| {
+        plan_leftovers(&all, Some(record), u32::MAX, PLATFORM, None, now_ms())
+    };
+    let found = plan(&record);
+    assert_eq!(found.engine_verdict, EngineVerdict::AliveOurs, "{row:?}");
+    assert_eq!(found.targets.first().map(|t| t.row.pid), Some(pid));
+    record.exe = path.replace('\u{e9}', "e");
+    assert_eq!(plan(&record).engine_verdict, EngineVerdict::PidReused);
+    drop(kid);
+    std::fs::remove_dir_all(&dir).expect("clean up");
+}
+
 /// Only an empty first argument: `ps` of Linux shows a dash.
 #[cfg(target_os = "linux")]
 #[test]
@@ -125,6 +154,7 @@ fn a_process_with_an_empty_command_line_is_a_dash() {
 fn a_reaped_child_is_gone_and_a_zombie_is_as_ps_and_kill_see_it() {
     let mut kid = Command::new("sleep").arg("30").spawn().expect("spawn");
     let pid = kid.id();
+    assert!(!has_ended(pid.into()));
     kid.kill().expect("kill");
     // Until it is a zombie: nobody waited for it yet.
     let from = Instant::now();
@@ -141,9 +171,10 @@ fn a_reaped_child_is_gone_and_a_zombie_is_as_ps_and_kill_see_it() {
         assert!(from.elapsed() < Duration::from_secs(10), "{row:?}");
     }
     assert!(pid_alive(pid.into()), "a zombie still has its number");
+    assert!(has_ended(pid.into()), "and has ended");
     assert_eq!(rows(None).iter().any(|r| r.pid == pid), !LINUX);
     kid.wait().expect("wait");
-    assert!(!pid_alive(pid.into()));
+    assert!(!pid_alive(pid.into()) && has_ended(pid.into()));
     assert_eq!(rows(Some(pid)), []);
 }
 
@@ -156,6 +187,13 @@ fn only_no_such_process_is_dead() {
     assert!(!pid_alive((1 << 22) + 7));
     assert!(!pid_alive(i64::from(u32::MAX)));
     assert!(!pid_alive(i64::MAX));
+    for (pid, ended) in [
+        (std::process::id().into(), false),
+        (1, false),
+        (i64::MAX, true),
+    ] {
+        assert_eq!(has_ended(pid), ended, "{pid}");
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -176,6 +214,86 @@ fn a_thread_is_no_process() {
     assert!(!rows(None).iter().any(|r| r.pid == tid));
     drop(end);
     thread.join().expect("joined");
+}
+
+/// Runs `test` of this file again as `script` starts it ("$@"), in namespaces that `flags` name. The second
+/// one finds `INSIDE` set. Where the system gives this user no namespaces, it does not run.
+#[cfg(target_os = "linux")]
+fn in_namespaces(test: &str, flags: &str, script: &str) {
+    let run = |command: &[&str]| {
+        let mut unshare = Command::new("unshare");
+        unshare
+            .args([flags, "sh", "-c", script, "sh"])
+            .args(command);
+        unshare.env(INSIDE, "1").stdin(Stdio::null()).output()
+    };
+    if !run(&["true"]).is_ok_and(|out| out.status.success()) {
+        println!("not run: no namespaces here");
+        return;
+    }
+    let this = std::env::current_exe().expect("this program");
+    let this = this.to_str().expect("a path");
+    let out = run(&[this, "--exact", test, "--nocapture"]).expect("unshare");
+    let text = [out.stdout, out.stderr].concat();
+    let text = String::from_utf8_lossy(&text);
+    assert!(out.status.success(), "{text}");
+    assert!(text.contains("1 passed"), "{text}");
+}
+
+#[cfg(target_os = "linux")]
+const INSIDE: &str = "LUCID_TEST_INSIDE";
+
+/// `/proc` leaves out what this user may not see (`hidepid`). Asked about alone, that is no "it is gone".
+#[cfg(target_os = "linux")]
+#[test]
+fn a_process_that_may_not_be_seen_is_not_gone() {
+    const TEST: &str = "a_process_that_may_not_be_seen_is_not_gone";
+    match std::env::var(INSIDE).as_deref() {
+        Err(_) => in_namespaces(
+            TEST,
+            "-Urpfm",
+            "mount -t proc -o hidepid=2 proc /proc && exec setpriv --bounding-set=-all --inh-caps=-all \"$@\"",
+        ),
+        // The process nobody may see, and its child, which looks.
+        Ok("1") => {
+            let this = std::env::current_exe().expect("this program");
+            let hidden = rustix::process::DumpableBehavior::NotDumpable;
+            rustix::process::set_dumpable_behavior(hidden).expect("hidden");
+            let mut looks = Command::new(this);
+            looks.args(["--exact", TEST, "--nocapture"]);
+            assert!(looks.env(INSIDE, "2").status().expect("runs").success());
+        }
+        Ok(_) => {
+            let hidden = std::os::unix::process::parent_id();
+            assert!(pid_alive(hidden.into()) && !has_ended(hidden.into()));
+            let one = |pid| SystemProcesses::new().list(NonZeroU32::new(pid), QUERY_LIMIT);
+            let answer = one(hidden).map_err(|e| e.kind());
+            assert_eq!(answer, Err(ErrorKind::PermissionDenied));
+            // A number that no process has, and the whole table without the hidden one.
+            assert_eq!(one((1 << 22) + 7).expect("an answer"), []);
+            let all = rows(None);
+            assert!(all.iter().all(|r| r.pid != hidden));
+        }
+    }
+}
+
+/// In a pid namespace of its own that still has the `/proc` of the outer one, the numbers there are not
+/// those of this process: no list, and nobody is taken for ended by what is read there.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_proc_of_another_pid_namespace_is_not_read() {
+    if std::env::var(INSIDE).is_err() {
+        let test = "the_proc_of_another_pid_namespace_is_not_read";
+        return in_namespaces(test, "-Upf", "exec \"$@\"");
+    }
+    let own = std::process::id();
+    let mut processes = SystemProcesses::new();
+    for pid in [None, NonZeroU32::new(own)] {
+        let answer = processes.list(pid, QUERY_LIMIT);
+        assert!(answer.is_err(), "{:?}", answer.map(|rows| rows.len()));
+    }
+    assert!(!has_ended(own.into()));
+    assert_eq!(lucid_base::processes::own_start_ticks(), None);
 }
 
 fn ps(pid: Option<NonZeroU32>) -> std::io::Result<Output> {
@@ -324,10 +442,7 @@ fn compare(round: u32, before: &[ProcRow], ps: &[ProcRow], after: &[ProcRow]) ->
             .as_deref()
             .is_some_and(|c| c.ends_with("<defunct>"))
     };
-    let ended = |pid: u32| {
-        let stat = || std::fs::read_to_string(format!("/proc/{pid}/stat"));
-        !pid_alive(pid.into()) || (LINUX && stat().is_ok_and(|s| s.contains(") Z ")))
-    };
+    let ended = |pid: u32| has_ended(pid.into());
     for theirs in ps {
         if zombie(theirs) || after.contains_key(&theirs.pid) || ended(theirs.pid) {
             continue;

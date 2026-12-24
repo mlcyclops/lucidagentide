@@ -139,7 +139,8 @@ jobs:
           sandbox-exec -p "$profile" cargo test --workspace --all-features --locked --tests -- \
             real:: owned_child::tests:: engine::discovery::tests:: \
             steps_the_change_of_a_process_that_still_runs_is_left_alone \
-            this_process_and_its_child arguments_read_as_ps a_reaped_child only_no_such_process
+            this_process_and_its_child arguments_read_as_ps a_reaped_child only_no_such_process \
+            an_engine_whose_path_is_not_ascii
       - name: doc (-D warnings)
         if: steps.tests.outputs.scope != 'none'
         env:

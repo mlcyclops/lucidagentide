@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! Which processes run, asked of the system itself on Linux and macOS (`windows_processes` is the
-//! Windows one), and whether one does ([`pid_alive`]). The TypeScript starts `ps` for both. That takes some
-//! 0.4 s on a busy machine and fails where `ps` may not run.
+//! Windows one), and whether one does ([`pid_alive`], [`has_ended`]). The TypeScript starts `ps` for both.
+//! That takes some 0.4 s on a busy machine and fails where `ps` may not run.
 //!
 //! The rows are what `LC_ALL=C TZ=UTC0 ps -e -o pid=,ppid=,lstart=,args=` gives, so what one engine writes
 //! down about a process still matches what the other one lists. `ps` comes from `procps-ng` on Linux and
@@ -66,6 +66,53 @@ fn alive(_pid: i32) -> bool {
     true
 }
 
+/// Has this process ended: is it gone, or does only its number stay until its parent has asked how it
+/// went? A process whose first thread ended while another runs has not. A question that cannot be answered
+/// counts as no.
+pub fn has_ended(pid: i64) -> bool {
+    !pid_alive(pid) || i32::try_from(pid).is_ok_and(unwaited)
+}
+
+#[cfg(target_os = "linux")]
+fn unwaited(pid: i32) -> bool {
+    linux::own_numbers().is_ok()
+        && std::fs::read(format!("/proc/{pid}/stat"))
+            .is_ok_and(|stat| parse_stat(&stat).is_some_and(|s| s.ended()))
+}
+
+#[cfg(target_os = "macos")]
+fn unwaited(pid: i32) -> bool {
+    macos::is_zombie(pid)
+}
+
+/// Windows keeps no such processes, and [`pid_alive`] knows an ended one there.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn unwaited(_pid: i32) -> bool {
+    false
+}
+
+/// What tells this start of the machine from every other one. Linux only.
+pub fn boot_id() -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        let id = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
+        Some(id.trim().to_owned()).filter(|id| !id.is_empty())
+    }
+    #[cfg(not(target_os = "linux"))]
+    None
+}
+
+/// When this process started, in clock ticks since boot, as a list has it in `start_ticks`. Linux only.
+pub fn own_start_ticks() -> Option<u64> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::own_numbers().ok()?;
+        start_ticks(std::process::id()).ok()
+    }
+    #[cfg(not(target_os = "linux"))]
+    None
+}
+
 /// The name in `/proc/<pid>/stat`, the state, the parent and the start in clock ticks since boot.
 #[cfg(any(target_os = "linux", test))]
 #[derive(Debug, PartialEq)]
@@ -73,7 +120,16 @@ struct Stat<'a> {
     name: &'a [u8],
     state: u8,
     parent: u32,
+    threads: u32,
     ticks: u64,
+}
+
+#[cfg(any(target_os = "linux", test))]
+impl Stat<'_> {
+    /// No thread of it runs. One whose first thread has ended shows as a zombie while others still run.
+    fn ended(&self) -> bool {
+        self.state == b'X' || (self.state == b'Z' && self.threads < 2)
+    }
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -86,12 +142,14 @@ fn parse_stat(stat: &[u8]) -> Option<Stat<'_>> {
     let mut fields = fields.split_ascii_whitespace();
     let state = fields.next()?.bytes().next()?;
     let parent = fields.next()?.parse().ok()?;
-    // Field 22.
-    let ticks = fields.nth(17)?.parse().ok()?;
+    // Fields 20 and 22.
+    let threads = fields.nth(15)?.parse().ok()?;
+    let ticks = fields.nth(1)?.parse().ok()?;
     Some(Stat {
         name,
         state,
         parent,
+        threads,
         ticks,
     })
 }
@@ -109,10 +167,17 @@ fn procps_text(raw: &[u8]) -> String {
     raw.iter().take(end).map(shown).collect()
 }
 
-/// The arguments in a `KERN_PROCARGS2` answer, joined by blanks, read as `ps` of macOS reads them: the
-/// count, the program's path, padding, then that many strings. `None` when there are none to show.
+/// The first of arguments that a zero byte ends each, `None` when it is empty.
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+fn first_argument(raw: &[u8]) -> Option<String> {
+    let first = raw.split(|&b| b == 0).next()?;
+    (!first.is_empty()).then(|| String::from_utf8_lossy(first).into_owned())
+}
+
+/// The arguments in a `KERN_PROCARGS2` answer, a zero byte between two, read as `ps` of macOS reads them:
+/// the count, the program's path, padding, then that many strings. `None` when there are none to show.
 #[cfg(any(target_os = "macos", test))]
-fn joined_arguments(data: &[u8]) -> Option<Vec<u8>> {
+fn mac_arguments(data: &[u8]) -> Option<&[u8]> {
     let (count, rest) = data.split_first_chunk::<4>()?;
     let count = i32::from_ne_bytes(*count);
     let path_end = rest.iter().position(|&b| b == 0)?;
@@ -128,21 +193,52 @@ fn joined_arguments(data: &[u8]) -> Option<Vec<u8>> {
         last = Some(at);
     }
     let last: usize = last.filter(|&at| at > 0)?;
-    let mut joined = rest.get(..last)?.to_vec();
-    for b in &mut joined {
-        if *b == 0 {
-            *b = b' ';
-        }
-    }
-    Some(joined)
+    rest.get(..last)
 }
 
-/// `strvis(VIS_TAB | VIS_NL | VIS_NOSLASH)` in the C locale, as `ps` of macOS prints a command line.
+/// What asking macOS for the arguments of a process came to.
+#[cfg(any(target_os = "macos", all(test, unix)))]
+#[derive(Debug, PartialEq)]
+enum Asked {
+    /// So many bytes.
+    Read(usize),
+    /// This user may not.
+    Refused,
+    Ended,
+}
+
+/// Asks with `read` for the arguments of a process that has `ended` or not. Refused is only what the system
+/// says when it refuses. Anything else is asked again for a moment, because a process on its way out may
+/// give such answers too, and then it is an error: a process must not lose its name because memory was short.
+#[cfg(any(target_os = "macos", all(test, unix)))]
+fn ask_arguments(
+    mut read: impl FnMut() -> io::Result<usize>,
+    ended: impl Fn() -> bool,
+) -> io::Result<Asked> {
+    let mut tries = 0;
+    loop {
+        let e = match read() {
+            Ok(len) => return Ok(Asked::Read(len)),
+            Err(_) if ended() => return Ok(Asked::Ended),
+            Err(e) => e,
+        };
+        match e.raw_os_error() {
+            Some(libc::EINVAL | libc::EPERM) => return Ok(Asked::Refused),
+            _ if tries == 4 => return Err(e),
+            _ => tries += 1,
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+/// Arguments as `ps` of macOS prints them: joined by blanks, `strvis(VIS_TAB | VIS_NL | VIS_NOSLASH)` in the
+/// C locale.
 #[cfg(any(target_os = "macos", test))]
 fn strvis(raw: &[u8]) -> String {
     let mut out = String::with_capacity(raw.len());
-    for &b in raw.iter().take_while(|&&b| b != 0) {
+    for &b in raw {
         match b {
+            0 => out.push(' '),
             b' '..=b'~' => out.push(char::from(b)),
             b'\t' => out.push_str("\\011"),
             b'\n' => out.push_str("\\012"),
@@ -173,20 +269,20 @@ fn strvis(raw: &[u8]) -> String {
 ///
 /// # Errors
 ///
-/// The table, or an entry of it, could not be read. That never means "nothing is running".
-#[cfg(target_os = "linux")]
+/// The table, or an entry of it, could not be read, or `pid` runs and this user may not see it. That never
+/// means "nothing is running".
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) fn list(pid: Option<u32>) -> io::Result<Vec<crate::leftover_reaper::ProcRow>> {
-    linux::list(pid)
-}
-
-/// Every process, or only `pid`.
-///
-/// # Errors
-///
-/// The table could not be read. That never means "nothing is running".
-#[cfg(target_os = "macos")]
-pub(crate) fn list(pid: Option<u32>) -> io::Result<Vec<crate::leftover_reaper::ProcRow>> {
-    macos::list(pid)
+    #[cfg(target_os = "linux")]
+    let rows = linux::list(pid)?;
+    #[cfg(target_os = "macos")]
+    let rows = macos::list(pid)?;
+    match (pid, rows) {
+        (Some(pid), Some(rows)) if rows.is_empty() && !has_ended(pid.into()) => {
+            Err(io::ErrorKind::PermissionDenied.into())
+        }
+        (_, rows) => Ok(rows.unwrap_or_default()),
+    }
 }
 
 /// The start of `pid` in clock ticks since boot.
@@ -203,25 +299,42 @@ mod linux {
     use std::io::{self, Read as _};
     use std::time::Duration;
 
-    use super::{parse_stat, procps_text};
+    use super::{first_argument, parse_stat, procps_text};
     use crate::leftover_reaper::{ProcRow, is_holder, posix_row};
 
     /// The most of a file that is read: `ps` cuts its line at 128 KiB.
     const MAX: u64 = 128 * 1024;
 
-    pub(super) fn list(pid: Option<u32>) -> io::Result<Vec<ProcRow>> {
+    /// `/proc` can show the processes of another pid namespace. The numbers of this one mean other processes
+    /// there, so nothing is read from it.
+    pub(super) fn own_numbers() -> io::Result<()> {
+        let own = std::fs::read_link("/proc/self")?;
+        let own = own.to_str().and_then(|n| n.parse().ok());
+        if own == Some(std::process::id()) {
+            Ok(())
+        } else {
+            Err(io::Error::other(
+                "/proc shows the processes of another pid namespace",
+            ))
+        }
+    }
+
+    /// `None` when `pid` is the number of a thread.
+    pub(super) fn list(pid: Option<u32>) -> io::Result<Option<Vec<ProcRow>>> {
+        own_numbers()?;
         let clock = Clock::read()?;
         let mut buf = Vec::new();
         let mut rows = Vec::new();
         if let Some(pid) = pid {
             // `/proc/<number>` answers for a thread too, which is no process.
             let line = format!("\nTgid:\t{pid}\n");
-            if read(pid, "status", &mut buf)? == Read::Whole
-                && buf.windows(line.len()).any(|w| w == line.as_bytes())
-            {
+            if read(pid, "status", &mut buf)? == Read::Whole {
+                if !buf.windows(line.len()).any(|w| w == line.as_bytes()) {
+                    return Ok(None);
+                }
                 rows.extend(row(pid, &clock, &mut buf)?);
             }
-            return Ok(rows);
+            return Ok(Some(rows));
         }
         for entry in std::fs::read_dir("/proc")? {
             let name = entry?.file_name();
@@ -229,7 +342,7 @@ mod linux {
                 rows.extend(row(pid, &clock, &mut buf)?);
             }
         }
-        Ok(rows)
+        Ok(Some(rows))
     }
 
     /// What `ps` adds to the ticks of a process to get the moment it started.
@@ -287,17 +400,18 @@ mod linux {
             return Ok(None);
         }
         let stat = parse_stat(buf).ok_or(io::ErrorKind::InvalidData)?;
-        // A process whose first thread has ended shows as a zombie while others still run.
-        let zombie = stat.state == b'Z';
-        let threads = || std::fs::read_dir(format!("/proc/{pid}/task")).map_or(0, Iterator::count);
-        if stat.state == b'X' || (zombie && threads() < 2) {
+        if stat.ended() {
             return Ok(None);
         }
-        let (parent, ticks) = (stat.parent, stat.ticks);
+        let (zombie, parent, ticks) = (stat.state == b'Z', stat.parent, stat.ticks);
         let name = procps_text(stat.name);
+        let mut argv0 = None;
         let mut command = match read(pid, "cmdline", buf)? {
             Read::Gone => return Ok(None),
-            Read::Whole if !buf.is_empty() => Some(procps_text(buf)).filter(|c| !c.is_empty()),
+            Read::Whole if !buf.is_empty() => {
+                argv0 = first_argument(buf);
+                Some(procps_text(buf)).filter(|c| !c.is_empty())
+            }
             // A kernel thread, or one that lets nobody read it.
             Read::Whole | Read::Refused => Some(format!("[{name}]")),
         }
@@ -306,6 +420,7 @@ mod linux {
             command.push_str(" <defunct>");
         }
         let mut row = posix_row(pid, parent, &command, Some(clock.start(ticks)));
+        row.argv0 = argv0;
         row.start_ticks = Some(ticks);
         row.holder = std::fs::read_link(format!("/proc/{pid}/exe"))
             .is_ok_and(|f| is_holder(&f.to_string_lossy()));
@@ -318,7 +433,7 @@ mod macos {
     use std::io;
     use std::time::Duration;
 
-    use super::{joined_arguments, pid_alive, strvis};
+    use super::{Asked, ask_arguments, first_argument, has_ended, mac_arguments, strvis};
     use crate::leftover_reaper::{ProcRow, is_holder, posix_row};
 
     /// `struct kinfo_proc` of `<sys/sysctl.h>`, the same on both 64-bit Macs: its size, and where the
@@ -415,9 +530,16 @@ mod macos {
             .ok_or_else(|| io::ErrorKind::InvalidData.into())
     }
 
-    pub(super) fn list(pid: Option<u32>) -> io::Result<Vec<ProcRow>> {
+    pub(super) fn is_zombie(pid: i32) -> bool {
+        table(Some(pid))
+            .and_then(|record| field(&record, STATE))
+            .is_ok_and(|state| state == [ZOMBIE])
+    }
+
+    /// Always `Some`: the numbers of threads are not among those of processes here.
+    pub(super) fn list(pid: Option<u32>) -> io::Result<Option<Vec<ProcRow>>> {
         let pid = match pid.map(libc::c_int::try_from) {
-            Some(Err(_)) => return Ok(Vec::new()),
+            Some(Err(_)) => return Ok(Some(Vec::new())),
             pid => pid.and_then(Result::ok),
         };
         let table = table(pid)?;
@@ -426,7 +548,7 @@ mod macos {
         for record in table.as_chunks::<RECORD>().0 {
             rows.extend(row(record, &mut buf)?);
         }
-        Ok(rows)
+        Ok(Some(rows))
     }
 
     /// The row of one record; `None` for the kernel's own entry, which `ps` leaves out, and for a process
@@ -441,25 +563,28 @@ mod macos {
         let started = u64::try_from(started)
             .ok()
             .map(|s| Duration::from_secs(s).as_secs_f64() * 1000.0);
+        let mut argv0 = None;
         let command = if field::<1>(record, STATE)? == [ZOMBIE] {
             "<defunct>".to_owned()
         } else {
             let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, number];
-            let arguments = sysctl(&mut mib, Some(buf))
-                .ok()
-                .and_then(|len| joined_arguments(buf.get(..len)?));
-            match arguments {
-                Some(arguments) => strvis(&arguments),
-                // Another user's process, or one that is gone by now.
-                None if !pid_alive(pid.into()) => return Ok(None),
-                None => {
-                    let name: [u8; 17] = field(record, NAME)?;
-                    let name = name.split(|&b| b == 0).next().unwrap_or_default();
-                    format!("({})", strvis(name))
-                }
+            let read = || sysctl(&mut mib, Some(&mut *buf));
+            let arguments = match ask_arguments(read, || has_ended(pid.into()))? {
+                Asked::Read(len) => buf.get(..len).and_then(mac_arguments),
+                Asked::Refused => None,
+                Asked::Ended => return Ok(None),
+            };
+            if let Some(arguments) = arguments {
+                argv0 = first_argument(arguments);
+                strvis(arguments)
+            } else {
+                let name: [u8; 17] = field(record, NAME)?;
+                let name = name.split(|&b| b == 0).next().unwrap_or_default();
+                format!("({})", strvis(name))
             }
         };
         let mut row = posix_row(pid, parent, &command, started);
+        row.argv0 = argv0;
         let mut path = [0_u8; 4096];
         // SAFETY: `path` is writable for the 4096 bytes given, the most this call takes.
         let len = unsafe { libc::proc_pidpath(number, path.as_mut_ptr().cast(), 4096) };
@@ -471,7 +596,7 @@ mod macos {
 
 #[cfg(test)]
 mod tests {
-    use super::{Stat, joined_arguments, parse_stat, procps_text, strvis};
+    use super::{Stat, first_argument, mac_arguments, parse_stat, procps_text, strvis};
 
     #[test]
     fn a_name_with_blanks_and_brackets_does_not_move_the_fields() {
@@ -480,11 +605,74 @@ mod tests {
             name: b"a) Z (b",
             state: b'S',
             parent: 7,
+            threads: 1,
             ticks: 218_101_431,
         };
         assert_eq!(parse_stat(line), Some(want));
         assert_eq!(parse_stat(b"42 (cut) S 7 42"), None);
         assert_eq!(parse_stat(b"42 cut"), None);
+    }
+
+    /// Only the first thread of `Z` may have ended while others run.
+    #[test]
+    fn a_process_has_ended_when_no_thread_of_it_runs() {
+        for (state, threads, ended) in [
+            ("Z", 1, true),
+            ("Z", 0, true),
+            ("X", 0, true),
+            ("Z", 2, false),
+            ("S", 1, false),
+        ] {
+            let line = format!("42 (a) {state} 7 42 42 0 -1 4 1 0 0 0 0 0 0 0 20 0 {threads} 0 9");
+            let stat = parse_stat(line.as_bytes()).expect("a line");
+            assert_eq!(stat.ended(), ended, "{line}");
+        }
+    }
+
+    #[test]
+    fn the_first_argument_is_kept_as_it_was_given() {
+        for (raw, first) in [
+            (&b"/a b/\xc3\xa9/x\x0030\x00"[..], Some("/a b/\u{e9}/x")),
+            (b"x", Some("x")),
+            (b"\xff\x00", Some("\u{fffd}")),
+            (b"\x0030\x00", None),
+            (b"", None),
+        ] {
+            assert_eq!(first_argument(raw).as_deref(), first, "{raw:?}");
+        }
+    }
+
+    /// What is no refusal is asked again, then it is an error, unless the process has ended by then.
+    #[cfg(unix)]
+    #[test]
+    fn only_a_refusal_hides_the_arguments_of_a_mac_process() {
+        use super::{Asked, ask_arguments};
+        use std::io::Error;
+
+        let failing = |code, ended| {
+            let answer = ask_arguments(|| Err(Error::from_raw_os_error(code)), || ended);
+            answer.map_err(|e| e.raw_os_error())
+        };
+        for code in [libc::EINVAL, libc::EPERM] {
+            assert_eq!(failing(code, false), Ok(Asked::Refused), "{code}");
+        }
+        for code in [libc::ENOMEM, libc::EIO] {
+            assert_eq!(failing(code, false), Err(Some(code)));
+            assert_eq!(failing(code, true), Ok(Asked::Ended), "{code}");
+        }
+        let mut asked = 0;
+        let answer = ask_arguments(
+            || {
+                asked += 1;
+                if asked < 3 {
+                    Err(Error::from_raw_os_error(libc::ENOMEM))
+                } else {
+                    Ok(9)
+                }
+            },
+            || false,
+        );
+        assert_eq!(answer.expect("the third time"), Asked::Read(9));
     }
 
     #[test]
@@ -508,7 +696,7 @@ mod tests {
     #[test]
     fn mac_arguments_end_before_the_environment() {
         let data = procargs(3, b"/bin/sleep\0\0\0\0sleep\0 a \0\0HOME=/x\0");
-        assert_eq!(joined_arguments(&data).as_deref(), Some(&b"sleep  a  "[..]));
+        assert_eq!(mac_arguments(&data), Some(&b"sleep\0 a \0"[..]));
         // Nothing to show: no arguments, an answer cut inside the first one.
         for data in [
             procargs(0, b"/bin/sleep\0\0sleep\0"),
@@ -516,7 +704,7 @@ mod tests {
             procargs(1, b"/bin/sleep"),
             vec![1, 0],
         ] {
-            assert_eq!(joined_arguments(&data), None, "{data:?}");
+            assert_eq!(mac_arguments(&data), None, "{data:?}");
         }
     }
 
@@ -524,6 +712,7 @@ mod tests {
     fn mac_text_is_that_of_strvis_in_the_c_locale() {
         for (raw, shown) in [
             (&b"a b\\c \"d\""[..], "a b\\c \"d\""),
+            (b"sleep\0 a \0", "sleep  a  "),
             (b"\t\n\r\x01\x7f", "\\011\\012^M^A^?"),
             (b"\xc3\xa9\xa0\x80\xff", "M-CM-)\\240M^@M^?"),
         ] {

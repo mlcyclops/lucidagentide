@@ -976,6 +976,7 @@ impl<S: Spawner, N: EngineNet, P: ProcessOps> Supervisor<S, N, P> {
                         name: name.to_owned(),
                         exe: None,
                         command: None,
+                        argv0: None,
                         started_at: Some(e.started_at),
                         start_ticks: None,
                         holder: false,
@@ -1114,6 +1115,7 @@ mod tests {
             name: name.into(),
             exe: None,
             command: None,
+            argv0: None,
             started_at: Some(started_at),
             start_ticks: None,
             holder: false,
@@ -1858,13 +1860,14 @@ mod tests {
     #[cfg(unix)]
     mod real {
         use lucid_base::leftover_reaper::SystemProcesses;
+        use lucid_base::processes::has_ended;
 
         use super::*;
 
         type Real = Supervisor<StdSpawner, LoopbackNet, SystemProcesses>;
 
-        /// Runs `script` with sh as the engine, until `ready` helpers called sleep are there.
-        fn engine(script: &str, ready: usize) -> Real {
+        /// A supervisor that runs `script` with sh as the engine, not started yet.
+        fn over(procs: SystemProcesses, script: &str) -> Real {
             let platform = if cfg!(target_os = "macos") {
                 "darwin"
             } else {
@@ -1879,10 +1882,10 @@ mod tests {
                 env,
                 compiled: false,
             };
-            let mut s = Supervisor::new(
+            Supervisor::new(
                 StdSpawner::default(),
                 LoopbackNet,
-                SystemProcesses::new(),
+                procs,
                 EngineTarget {
                     plan,
                     port: 1,
@@ -1891,7 +1894,12 @@ mod tests {
                     self_pid: std::process::id(),
                     ending: Arc::default(),
                 },
-            );
+            )
+        }
+
+        /// Runs `script` with sh as the engine, until `ready` helpers called sleep are there.
+        fn engine(script: &str, ready: usize) -> Real {
+            let mut s = over(SystemProcesses::new(), script);
             s.start(QUERY_LIMIT, &mut |_| {});
             let started = Instant::now();
             loop {
@@ -1971,6 +1979,54 @@ mod tests {
             wait_exit(&mut s);
             let r = s.stop(QUIT_BUDGET);
             settle(s, &r);
+        }
+
+        /// The system does not answer who runs.
+        fn hangs(_: Option<NonZeroU32>) -> io::Result<Vec<ProcRow>> {
+            loop {
+                std::thread::park();
+            }
+        }
+
+        #[test]
+        fn a_quit_ends_the_engine_in_time_when_the_process_list_does_not_answer() {
+            let mut s = over(SystemProcesses::reading(hangs), "exec sleep 65");
+            s.start(Duration::ZERO, &mut |_| {});
+            let pid = s.pid().expect("an engine");
+            let from = Instant::now();
+            let r = s.end_run(QUIT_BUDGET);
+            assert!(from.elapsed() < QUIT_BUDGET, "{:?}", from.elapsed());
+            assert!(s.exit().is_some() && has_ended(pid.into()), "it runs on");
+            assert!(r.unchecked && !r.verified, "{r:?}");
+        }
+
+        #[test]
+        fn a_restart_does_not_wait_for_a_process_list_that_does_not_answer() {
+            let dir = crate::engine::discovery::temp_dir("restart").expect("tmp");
+            let first = dir.join("first");
+            // The second engine ends at once, so that nobody waits for its answer.
+            let script = format!(
+                "[ -e {0} ] && exit 3; : > {0}; exec sleep 66",
+                first.display()
+            );
+            let mut s = over(SystemProcesses::reading(hangs), &script);
+            // From here on a list waits.
+            s.start(Duration::from_millis(100), &mut |_| {});
+            let old = s.pid().expect("an engine");
+            let from = Instant::now();
+            while !first.exists() {
+                assert!(from.elapsed() < Duration::from_secs(20), "never ran");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let from = Instant::now();
+            assert!(s.observe().is_none());
+            let r = s.restart("requested", &mut |_| {});
+            assert!(from.elapsed() < QUERY_LIMIT, "{:?}", from.elapsed());
+            assert_eq!(r.reason, RestartReason::EngineDown);
+            assert!(has_ended(old.into()), "the first engine runs on");
+            assert_ne!(s.pid(), Some(old));
+            assert_eq!(s.exit(), Some(EngineExit { code: Some(3) }));
+            std::fs::remove_dir_all(&dir).expect("clean up");
         }
     }
 }

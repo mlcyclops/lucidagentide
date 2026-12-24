@@ -37,19 +37,23 @@
 //!
 //! Every call here blocks, and every call takes the moment by which the whole job must be over
 //! (`end`, on the clock of [`ProcessOps::now`]): a query gets what is left of it, at most
-//! [`QUERY_LIMIT`]. The callers' budgets are in `lucid_shell::engine::supervisor`.
+//! [`QUERY_LIMIT`]. The callers' budgets are in `lucid_shell::engine::supervisor`. A query of
+//! [`SystemProcesses`] runs on a thread of its own, one at a time in this process: when it is not done by
+//! its limit, it and every later one until it ends answer `TimedOut`.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::hash::BuildHasher;
 use std::io;
 use std::num::NonZeroU32;
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
 use crate::exe_path::powershell_exe;
 use crate::jsnode::{is_js_space, js_trim};
+use crate::limited::Slot;
 use crate::run_ledger::EngineRecord;
 
 /// One process-table row. `Debug` never prints the command line: arguments can hold tokens.
@@ -66,6 +70,9 @@ pub struct ProcRow {
     pub exe: Option<String>,
     /// Full command line (POSIX `args`); `None` on win32.
     pub command: Option<String>,
+    /// The first argument alone and unprinted, as it was given: the program as it was started (Linux and
+    /// macOS). `command` has only its printable form.
+    pub argv0: Option<String>,
     /// Creation time, epoch ms. POSIX `lstart` has one-second resolution.
     pub started_at: Option<f64>,
     /// Start in clock ticks since boot (Linux only): exact, and not moved by setting the clock.
@@ -86,6 +93,7 @@ impl fmt::Debug for ProcRow {
             .field("name", &self.name)
             .field("exe", &self.exe)
             .field("command", &self.command.as_ref().map(|_| "<redacted>"))
+            .field("argv0", &self.argv0.as_ref().map(|_| "<redacted>"))
             .field("started_at", &self.started_at)
             .field("start_ticks", &self.start_ticks)
             .field("holder", &self.holder)
@@ -181,6 +189,9 @@ fn same_image(platform: &str, row: &ProcRow, exe: &str) -> bool {
     }
     if let Some(x) = row.exe.as_deref().filter(|x| !x.is_empty()) {
         return x == exe;
+    }
+    if row.argv0.as_deref() == Some(exe) {
+        return true;
     }
     // ps has no image-path column: the recorded exe is the command that was spawned, so the command
     // line must start with it as a whole token.
@@ -389,10 +400,15 @@ pub fn plan_leftovers(
     let is_prev = |pid: u32| u64::from(pid) == prev.pid;
     let skip = never_ours(rows, self_pid);
     let holder = rows.iter().find(|r| is_prev(r.pid));
+    // Clock ticks since boot are exact and stay when the clock is set, so where both know them they decide.
+    let same_start = |r: &ProcRow| match (prev.start_ticks, r.start_ticks, r.started_at) {
+        (Some(then), Some(now), _) => then == now,
+        (_, _, Some(now)) => (now - prev.started_at).abs() <= tolerance,
+        _ => false,
+    };
     if let Some(engine) = holder
         && same_image(platform, engine, &prev.exe)
-        && let Some(started) = engine.started_at
-        && (started - prev.started_at).abs() <= tolerance
+        && same_start(engine)
     {
         let why = "the previous run's engine (pid, image path and start time match the run ledger)";
         return live_plan(rows, engine, why, platform, &skip, listed_at);
@@ -467,6 +483,7 @@ pub fn engine_record_from_probe(
     EngineRecord {
         pid: u64::from(pid),
         started_at: row.and_then(|r| r.started_at).unwrap_or(spawned_at),
+        start_ticks: row.and_then(|r| r.start_ticks),
         exe: image.unwrap_or(spawned_cmd).to_owned(),
     }
 }
@@ -602,6 +619,7 @@ pub(crate) fn posix_row(pid: u32, parent: u32, command: &str, started_at: Option
         name: first.rsplit(['\\', '/']).next().unwrap_or(first).to_owned(),
         exe: None,
         command: Some(command.to_owned()),
+        argv0: None,
         started_at,
         start_ticks: None,
         holder: false,
@@ -631,6 +649,7 @@ fn parse_win_row(item: &Value) -> Option<ProcRow> {
         name: string("n").unwrap_or("").to_owned(),
         exe: exe.map(str::to_owned),
         command: None,
+        argv0: None,
         started_at: number("c").filter(|c| c.is_finite() && *c > 0.0),
         start_ticks: None,
         holder: exe.is_some_and(is_holder),
@@ -743,17 +762,35 @@ pub fn list_until(
     ops.list(pid, limit)
 }
 
+/// How a process table is read, without a time limit.
+type Reader = fn(Option<NonZeroU32>) -> io::Result<Vec<ProcRow>>;
+
 /// The real process table, read from the system, and signals or `TerminateProcess`.
 #[derive(Debug, Clone)]
 pub struct SystemProcesses {
     started: Instant,
+    read: Reader,
+    slot: Arc<Slot>,
 }
 
 impl SystemProcesses {
     /// This machine's table.
     pub fn new() -> Self {
+        /// One for the whole process: a query that hangs must not cost a thread per caller.
+        static SLOT: LazyLock<Arc<Slot>> = LazyLock::new(Arc::default);
+        Self {
+            slot: Arc::clone(&SLOT),
+            ..Self::reading(system_list)
+        }
+    }
+
+    /// The same over a table that `read` gives, for tests.
+    #[doc(hidden)]
+    pub fn reading(read: Reader) -> Self {
         Self {
             started: Instant::now(),
+            read,
+            slot: Arc::default(),
         }
     }
 }
@@ -890,6 +927,7 @@ fn system_list(pid: Option<NonZeroU32>) -> io::Result<Vec<ProcRow>> {
         holder: p.exe.as_deref().is_some_and(is_holder),
         exe: p.exe,
         command: None,
+        argv0: None,
         started_at: p.started_at,
         start_ticks: None,
         cpu_ms: p.cpu_ms,
@@ -909,9 +947,9 @@ fn incomplete() -> io::Error {
 }
 
 impl ProcessOps for SystemProcesses {
-    /// It takes milliseconds, so it needs no limit.
-    fn list(&mut self, pid: Option<NonZeroU32>, _limit: Duration) -> io::Result<Vec<ProcRow>> {
-        let rows = system_list(pid)?;
+    fn list(&mut self, pid: Option<NonZeroU32>, limit: Duration) -> io::Result<Vec<ProcRow>> {
+        let read = self.read;
+        let rows = self.slot.run(limit, move || read(pid))?;
         if pid.is_none() && !rows.iter().any(|r| r.pid == std::process::id()) {
             return Err(incomplete());
         }

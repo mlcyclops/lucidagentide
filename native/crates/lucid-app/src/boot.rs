@@ -33,6 +33,7 @@ use lucid_base::leftover_reaper::{
     ChildRecord, LeftoverTarget, ProcRow, ProcessOps, StopFate, SystemProcesses, list_until,
     plan_leftovers, recorded_alive, stop_processes,
 };
+use lucid_base::processes::own_start_ticks;
 use lucid_base::run_ledger::EngineRecord;
 use lucid_shell::engine::launch::{
     self, EngineEnvInputs, EnvKeys, FlavorInfo, Install, bun_fallback, flavor_info, identity_port,
@@ -516,11 +517,19 @@ impl EngineRun {
         l: &Launch,
         ending: &Arc<AtomicBool>,
     ) -> io::Result<(Self, lucid_api::Client)> {
+        Self::start_with(l, ending, SystemProcesses::new())
+    }
+
+    /// [`Self::start`], with the process table it reads.
+    fn start_with(
+        l: &Launch,
+        ending: &Arc<AtomicBool>,
+        mut procs: SystemProcesses,
+    ) -> io::Result<(Self, lucid_api::Client)> {
         let p = platform();
         let started = Instant::now();
         std::fs::create_dir_all(&l.user_data)?;
         let self_pid = std::process::id();
-        let mut procs = SystemProcesses::new();
         let ledger_path = run_ledger_path(&l.user_data);
         let log = l.log_path();
         let mut found = Recovery::default();
@@ -584,8 +593,10 @@ impl EngineRun {
         );
         let notice = left_running_notice(l.flavor.product_name, found.left.iter(), found.unchecked);
         sup.carry(found.earlier, child_records(found.left));
+        let mut ledger = RunLedger::fresh(self_pid, epoch_ms(), port, env!("CARGO_PKG_VERSION"));
+        ledger.main_start_ticks = own_start_ticks();
         let mut book = Book {
-            ledger: RunLedger::fresh(self_pid, epoch_ms(), port, env!("CARGO_PKG_VERSION")),
+            ledger,
             path: ledger_path,
             ours: !found.keep_ledger,
         };
@@ -1226,6 +1237,7 @@ mod tests {
             name: name.into(),
             exe: None,
             command: Some(name.into()),
+            argv0: None,
             started_at: Some(1_700_000_000_000.0),
             start_ticks: None,
             holder: false,
@@ -1238,6 +1250,7 @@ mod tests {
         let engine = |pid| EngineRecord {
             pid,
             started_at: 1_700_000_000_000.0,
+            start_ticks: None,
             exe: "bun".into(),
         };
         let mut l =
@@ -1501,6 +1514,56 @@ mod tests {
         assert!(write_ledger(&run_ledger_path(&l.user_data), &ledger));
         let (mut run, _client) = EngineRun::start(&l, &Arc::default()).expect("start");
         assert!(!engine.runs(), "the dead run's engine is still there");
+        assert!(run.end(QUIT_BUDGET));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A start after an unclean end, on a machine that does not say which processes run: a new engine
+    /// starts, the old one is left alone and stays on record, the user is told, and the quit ends ours.
+    #[cfg(unix)]
+    #[test]
+    fn a_start_after_an_unclean_end_works_when_the_process_list_does_not_answer() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let root = std::env::temp_dir().join(format!("lucid-app-hangs-{}", std::process::id()));
+        let mut l = no_engine(&root);
+        l.bun = root.join("bun");
+        std::fs::create_dir_all(&l.repo).expect("repo");
+        std::fs::create_dir_all(&l.user_data).expect("data");
+        std::fs::write(&l.bun, "#!/bin/sh\nexec sleep 67\n").expect("engine");
+        let run = std::fs::Permissions::from_mode(0o755);
+        std::fs::set_permissions(&l.bun, run).expect("mode");
+        let path = std::env::var("PATH").expect("PATH");
+        l.inherited.push(("PATH".to_owned(), path));
+        let (main, old) = (Idle::start(), Idle::start());
+        let ledger = ledger_of(&main, &old);
+        main.stop();
+        let ledger_path = run_ledger_path(&l.user_data);
+        assert!(write_ledger(&ledger_path, &ledger));
+
+        let hangs = SystemProcesses::reading(|_| {
+            loop {
+                std::thread::park();
+            }
+        });
+        let from = Instant::now();
+        let started = EngineRun::start_with(&l, &Arc::default(), hangs);
+        let (mut run, _client) = started.expect("start");
+        assert!(from.elapsed() < START_BUDGET, "{:?}", from.elapsed());
+        assert!(!run.exited(), "no engine");
+        assert!(old.runs(), "a process nobody looked at was ended");
+        let told = run.take_notice().expect("told");
+        assert!(told.contains("could not check"), "{told}");
+        let from = Instant::now();
+        assert!(!run.end(QUIT_BUDGET), "nobody could look");
+        assert!(from.elapsed() < QUIT_BUDGET, "{:?}", from.elapsed());
+        assert!(run.exited(), "the engine runs on");
+        assert_eq!(read_ledger_text(&ledger_path), Some(ledger.serialize()));
+
+        // The next start can look: it ends the old engine.
+        l.bun = root.join("no-such-bun");
+        let (mut run, _client) = EngineRun::start(&l, &Arc::default()).expect("start");
+        assert!(!old.runs(), "the old engine is still there");
         assert!(run.end(QUIT_BUDGET));
         let _ = std::fs::remove_dir_all(&root);
     }
