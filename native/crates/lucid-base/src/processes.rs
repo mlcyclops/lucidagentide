@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Which processes run, asked of the system itself on Linux and macOS ([`crate::windows_processes`] is the
+//! Which processes run, asked of the system itself on Linux and macOS (`windows_processes` is the
 //! Windows one), and whether one does ([`pid_alive`]). The TypeScript starts `ps` for both. That takes some
 //! 0.4 s on a busy machine and fails where `ps` may not run.
 //!
