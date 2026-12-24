@@ -774,13 +774,8 @@ impl LocalScreen {
         let why = match now {
             Some(Some(p)) if p.base_url == shown.base_url => {
                 let vault_ref = shown.vault_ref.clone().unwrap_or_default();
-                self.store_key(
-                    ctx,
-                    &shown,
-                    &vault_ref,
-                    key,
-                    KeyFor::Row(shown.clone(), bind),
-                );
+                let then = KeyFor::Row(shown.clone(), bind);
+                self.store_key(ctx, shown, &vault_ref, key, then);
                 return false;
             }
             Some(Some(_)) => format!("{} was not given the key. {ADDRESS_CHANGED}", shown.name),
