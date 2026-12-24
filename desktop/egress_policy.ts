@@ -197,9 +197,12 @@ function forbidsAllowAll(m: ManagedEgressPolicy): boolean {
   return !!m.disableDangerMode || (m.allowedHosts?.length ?? 0) > 0 || managedListsUnreadable(m);
 }
 
-/** The effective egress posture (user's toggles, clamped by any managed policy). */
+/** The effective egress posture (user's toggles, clamped by any managed policy). While one of the two store
+ *  files cannot be read both toggles are off, so a web search asks as every site does. */
 export function egressPosture(): EgressPosture {
-  return clampPosture(loadWhitelist().posture ?? DEFAULT_POSTURE, managedConfig().config?.security?.egress);
+  const whitelist = loadWhitelist();
+  if (whitelist.unreadable || loadEgress().unreadable) return { allowAll: false, allowWebSearch: false };
+  return clampPosture(whitelist.posture ?? DEFAULT_POSTURE, managedConfig().config?.security?.egress);
 }
 
 /** True when an enterprise-managed policy forces the whitelist on (allow-all is not the user's to toggle) -
