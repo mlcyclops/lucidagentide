@@ -935,6 +935,9 @@ class Backend {
   /** omp is about to be used: have it ready, with the session open. */
   async needed(): Promise<void> { if (this.idle) await this.ensureSession(); }
 
+  /** Not to be stopped yet; one that sleeps is left asleep. */
+  keepAwake(): void { this.idle?.used(); }
+
   /** What speaks against stopping omp now, or null. */
   private whyAwake(): string | null {
     if (this.switchBlocker() || this.listener) return "a turn runs";

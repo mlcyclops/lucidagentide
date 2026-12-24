@@ -264,20 +264,20 @@ fn turn_end_sends_the_first_staged_prompt() {
     assert_eq!(staged(&h), Vec::<String>::new());
 }
 
-/// Entering the message box has omp started (docs/parity/lean-start.md); drawing it does not.
+/// omp stays while prompts wait (docs/parity/lean-start.md). The window starts it, not this area.
 #[test]
-fn entering_the_message_box_says_that_omp_is_needed() {
+fn omp_stays_while_prompts_are_staged() {
     let engine = RouteEngine::new(None);
     let mut h = direct(engine.clone(), 0.25);
-    h.run_steps(20);
     let needed = || *engine.needed.lock().expect("needed");
-    assert_eq!(needed(), 0, "nobody has touched the box");
-    h.get_by_role(Role::MultilineTextInput).focus();
-    h.run_steps(3);
-    assert_eq!(needed(), 1);
-    h.get_by_role(Role::MultilineTextInput).type_text("hello");
+    type_enter(&mut h, "first");
     h.run_steps(20);
-    assert_eq!(needed(), 1, "once is enough");
+    assert_eq!(needed(), 0, "nothing is staged");
+    type_enter(&mut h, "next");
+    h.run_steps(20);
+    assert_eq!(needed(), 1);
+    h.run_steps(300);
+    assert_eq!(needed(), 2, "again after a minute");
 }
 
 /// CHAT-115, CHAT-119, CHAT-127, APPA-406, APPA-415, APPA-416.

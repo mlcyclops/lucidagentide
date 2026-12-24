@@ -7668,9 +7668,10 @@ return Bun.serve({
         rewarm();
         return json({ ok: reply.ok, data: reply, ...(reply.error ? { error: reply.error } : {}) });
       }
-      // docs/parity/lean-start.md: the message box is about to be used. Answers once omp has the session open; without lean
-      // start there is nothing to do. UI token only.
+      // docs/parity/lean-start.md: somebody is in front of the window. Answers once omp has the session open; without lean
+      // start there is nothing to do. With `keep` it only stays if it runs. UI token only.
       if (p === "/api/needed" && req.method === "POST") {
+        if ((await readBody<{ keep?: unknown }>(req)).keep === true) { backend.keepAwake(); return json({ ok: true, data: { ready: false } }); }
         try { await backend.needed(); return json({ ok: true, data: { ready: true } }); }
         catch (e) { return json({ ok: false, error: clientError(e, "omp could not be started") }); }
       }

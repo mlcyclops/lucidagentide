@@ -8,6 +8,7 @@
 
 mod mounts;
 mod nav;
+mod omp_needed;
 
 pub use mounts::Reveal;
 pub use nav::Nav;
@@ -134,6 +135,7 @@ pub struct Shell {
     last_nav: Nav,
     relaunch: Option<(Relaunch, Vec<RelaunchTicket>)>,
     mounts: mounts::Mounts,
+    omp_needed: omp_needed::OmpNeeded,
 }
 
 impl Shell {
@@ -155,6 +157,7 @@ impl Shell {
             last_nav: Nav::default(),
             relaunch: None,
             mounts: mounts::Mounts::default(),
+            omp_needed: omp_needed::OmpNeeded::default(),
         }
     }
 
@@ -332,6 +335,7 @@ impl Shell {
         avoid.extend(self.float_ui(ui, palette, window));
         self.mounts_ui(ui, palette, &avoid, now_ms);
         self.frame_end(ui, palette);
+        self.omp_needed.frame(ui, self.engine.as_ref());
         screen::publish(
             ui.ctx(),
             screen::Layout {

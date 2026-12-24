@@ -412,6 +412,17 @@ describe.if(ALONE)("omp", () => {
     expect(await ask(backend, "two")).toContain("1 prompts");
   }, 30_000);
 
+  test("waiting prompts keep it, and start none", async () => {
+    const backend = engine(300);
+    await backend.needed();
+    for (let i = 0; i < 12; i++) { backend.keepAwake(); await Bun.sleep(50); }
+    expect(running()).toHaveLength(1);
+    await asleep(1);
+    backend.keepAwake();
+    await Bun.sleep(500);
+    expect(count("start")).toBe(1);
+  }, 30_000);
+
   test("a new start waits until the old process has ended", async () => {
     const backend = engine(80);
     await backend.needed();
