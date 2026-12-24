@@ -20,12 +20,12 @@
 //! - PORT ROLL SEAM: the busy default port rolls to a free one; the holder text
 //!   (`LUCID_PORT_ROLL_HOLDER`) and the dialog of `reapOrphanedEngine` belong here. Leftovers of an
 //!   unclean run are reaped from the run ledger.
-//! - PACKAGING SEAM: a build counts as packaged when `<exe dir>/resources/repo` exists. There is
-//!   no native package yet, so no `lucidBuildFlavor` or capability stamp is read: a packaged
-//!   build is the Agent flavor with no capabilities.
+//!
+//! An installed app finds its engine through [`packaged`]. It is the Agent flavor with no capabilities.
 
 use std::fmt::Write as _;
 use std::io;
+use std::mem;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -36,6 +36,7 @@ use lucid_base::leftover_reaper::{
     ChildRecord, LeftoverTarget, ProcRow, ProcessOps, StopFate, SystemProcesses, list_until,
     plan_leftovers, recorded_alive, stop_processes,
 };
+use lucid_base::omp_helper::{self, OmpHelpers, Patience};
 use lucid_base::processes::own_start_ticks;
 use lucid_base::run_ledger::EngineRecord;
 use lucid_shell::engine::front_door;
@@ -54,6 +55,8 @@ use lucid_shell::os::run_ledger::{
     PreviousRun, RunLedger, assess_previous_run, read_ledger_text, run_ledger_path, write_ledger,
 };
 use lucid_ui::areas::RelaunchOutcome;
+
+use crate::packaged::{self, Package};
 
 /// The supervisor the app runs.
 pub(crate) type Sup = Supervisor<StdSpawner, LoopbackNet, SystemProcesses>;
@@ -100,16 +103,17 @@ fn resolve_bun(home: &Path) -> Option<PathBuf> {
 }
 
 /// The repo the dev engine runs from: the first ancestor of this executable holding
-/// `desktop/dev.ts`, else the checkout this binary was built from.
+/// `desktop/dev.ts`, else, in a debug build, the checkout this binary was built from. A release build does not
+/// know the build machine's folders (as `lucid_base::repo_root`).
 fn dev_repo(exe: &Path) -> Option<PathBuf> {
     let has_dev = |d: &Path| d.join("desktop").join("dev.ts").is_file();
-    exe.ancestors()
-        .find(|d| has_dev(d))
-        .map(Path::to_owned)
-        .or_else(|| {
-            let built = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-            has_dev(&built).then_some(built)
-        })
+    let found = exe.ancestors().find(|d| has_dev(d)).map(Path::to_owned);
+    #[cfg(debug_assertions)]
+    let found = found.or_else(|| {
+        let built = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        has_dev(&built).then_some(built)
+    });
+    found
 }
 
 /// Where and how the engine of this launch runs. `Debug` prints env keys only.
@@ -129,15 +133,15 @@ pub(crate) struct Launch {
     pub(crate) identity_port: f64,
     /// The inherited env, scrubbed. May hold secrets: `Debug` prints its keys only.
     pub(crate) inherited: Vec<(String, String)>,
-    /// `process.resourcesPath` when packaged.
-    pub(crate) resources: Option<PathBuf>,
+    /// The installed app's own programs; `None` in a source checkout.
+    pub(crate) package: Option<Package>,
     /// The build flavor.
     pub(crate) flavor: &'static FlavorInfo,
     /// `LUCID_BUILD_CAPABILITIES` of a dev run.
     pub(crate) capabilities: Vec<String>,
-    /// The bun that runs `desktop/dev.ts` (the fallback path when none was found).
+    /// The bun that runs `desktop/dev.ts` and server plugins (the fallback path when none was found).
     pub(crate) bun: PathBuf,
-    /// This process's executable (`LUCID_HOST_EXE`, `LUCID_ELECTRON_EXE`).
+    /// This process's executable (`LUCID_HOST_EXE`).
     pub(crate) host_exe: PathBuf,
     /// The front door's program: beside the packaged engine, in a dev run beside this one. `None` starts the engine
     /// without it.
@@ -171,12 +175,19 @@ impl Launch {
         scrub_inherited_env(&mut inherited, p);
         let keys = EnvKeys::for_platform(p);
         let get = |k: &str| env_value(&inherited, keys, k);
+        let host_exe =
+            std::env::current_exe().map_err(|e| format!("The app cannot find itself: {e}"))?;
+        let package = packaged::find(&host_exe, p)?;
         let flavor = flavor_info(resolve_build_flavor(
             get("LUCID_BUILD_FLAVOR").as_deref(),
-            None,
+            package.as_ref().map(|_| "agent"),
         ));
-        let lucid_port = get("LUCID_PORT");
-        let identity = identity_port(lucid_port.as_deref(), flavor.default_port);
+        let lucid_port = get("LUCID_PORT").filter(|v| package.is_none() || !v.trim().is_empty());
+        let named = lucid_port.as_deref();
+        let identity = identity_port(
+            named.or(package.as_ref().map(|_| packaged::PORT)),
+            flavor.default_port,
+        );
         // Number -> port without a cast: "5319" parses, NaN, fractions and 0 do not.
         let port: u16 = format!("{identity}")
             .parse()
@@ -191,30 +202,29 @@ impl Launch {
         let home = std::env::home_dir().ok_or("This account has no home folder.")?;
         let base = app_data(&home).join(flavor.product_name);
         let user_data = user_data_dir(&base, identity, flavor.default_port);
-        let host_exe =
-            std::env::current_exe().map_err(|e| format!("The app cannot find itself: {e}"))?;
-        let exe_dir = host_exe.parent().unwrap_or(&host_exe).to_owned();
-        let packaged = exe_dir.join("resources").join("repo");
-        let (resources, repo) = if packaged.is_dir() {
-            (Some(exe_dir.join("resources")), packaged)
-        } else {
-            let repo = dev_repo(&host_exe).ok_or(
+        let repo = match &package {
+            Some(p) => p.repo(),
+            None => dev_repo(&host_exe).ok_or(
                 "No engine to start: this build is not packaged and no LUCID checkout (desktop/dev.ts) was found.",
-            )?;
-            (None, repo)
+            )?,
         };
         // A packaged build never takes capabilities from the environment (ADR-0829).
         let capabilities = get("LUCID_BUILD_CAPABILITIES")
-            .filter(|_| resources.is_none())
+            .filter(|_| package.is_none())
             .unwrap_or_default()
             .split(',')
             .map(str::trim)
             .filter(|c| !c.is_empty())
             .map(str::to_owned)
             .collect();
-        let bun = resolve_bun(&home).unwrap_or_else(|| bun_fallback(&home, p));
+        let bun = match &package {
+            Some(p) => p.bun.clone(),
+            None => resolve_bun(&home).unwrap_or_else(|| bun_fallback(&home, p)),
+        };
         let direct = get(front_door::DIRECT).as_deref() == Some("1");
-        let programs = resources.as_ref().map_or(exe_dir, |_| repo.join("bin"));
+        let programs = package
+            .as_ref()
+            .map_or_else(|| host_exe.with_file_name(""), |p| p.repo().join("bin"));
         let front_door = (!direct).then(|| programs.join(front_door::exe_name(p)));
         Ok(Self {
             repo,
@@ -224,7 +234,7 @@ impl Launch {
             port_explicit: port_explicit(lucid_port.as_deref()),
             identity_port: identity,
             inherited,
-            resources,
+            package,
             flavor,
             capabilities,
             bun,
@@ -234,8 +244,14 @@ impl Launch {
     }
 
     /// The `ensureRuntimes` env (RUNTIME SEAM: no provisioning, only what already exists).
-    fn runtime_env(&self) -> Vec<(String, String)> {
+    pub(crate) fn runtime_env(&self) -> Vec<(String, String)> {
         let p = platform();
+        let inherited_path = env_value(&self.inherited, EnvKeys::for_platform(p), "PATH");
+        if let Some(package) = &self.package {
+            let mut env = package.env(inherited_path.as_deref(), p);
+            env.extend(packaged::beside_env(&self.user_data));
+            return env;
+        }
         let omp_global = self.user_data.join("runtimes").join("bun-global");
         let mut env = Vec::new();
         if self.bun.is_absolute() && self.bun.is_file() {
@@ -247,17 +263,12 @@ impl Launch {
         if omp.is_file() {
             env.push(("LUCID_OMP_BIN".to_owned(), omp.display().to_string()));
         }
-        let inherited_path = self
-            .inherited
-            .iter()
-            .find(|(k, _)| k == "PATH" || (p == "win32" && k.eq_ignore_ascii_case("PATH")))
-            .map(|(_, v)| v.as_str());
         env.push((
             "PATH".to_owned(),
             runtime_path(
                 self.bun.is_file().then_some(self.bun.as_path()),
                 &omp_global,
-                inherited_path,
+                inherited_path.as_deref(),
                 &self.repo,
                 p,
                 Path::exists,
@@ -266,8 +277,23 @@ impl Launch {
         env
     }
 
+    /// The program and arguments of the engine.
+    fn engine_spawn(&self) -> launch::EngineSpawn {
+        let mut spawn = resolve_engine_spawn(
+            self.install(),
+            &self.repo,
+            &self.bun,
+            Path::exists,
+            platform(),
+        );
+        if self.package.is_some() {
+            spawn.args = Package::engine_args();
+        }
+        spawn
+    }
+
     fn install(&self) -> Install {
-        if self.resources.is_some() {
+        if self.package.is_some() {
             Install::Packaged
         } else {
             Install::Dev
@@ -279,7 +305,7 @@ impl Launch {
         let Some(door) = self.front_door.as_ref().filter(|d| !d.is_file()) else {
             return Ok(());
         };
-        let fix = if self.resources.is_some() {
+        let fix = if self.package.is_some() {
             "Install the app again"
         } else {
             "Build it with `cargo build -p lucid-engine`"
@@ -317,6 +343,29 @@ fn epoch_ms() -> f64 {
 fn last_line(tail: &str) -> Option<&str> {
     let of_engine = |l: &&str| !l.is_empty() && !l.contains(front_door::LOG_MARK);
     tail.lines().map(str::trim).rfind(of_engine)
+}
+
+/// The file of LUCID that Bun did not find when it read the engine's sources, by its full path.
+fn missing_file(tail: &str) -> Option<String> {
+    let (_, rest) = tail.split_once("Cannot find module '")?;
+    let (file, rest) = rest.split_once("' from '")?;
+    let (from, _) = rest.split_once('\'')?;
+    if !file.starts_with('.') {
+        return None;
+    }
+    let slash = if from.contains('\\') { '\\' } else { '/' };
+    let mut path: Vec<&str> = from.split(slash).collect();
+    path.pop();
+    for part in file.split('/') {
+        match part {
+            "." => {}
+            ".." => {
+                path.pop();
+            }
+            _ => path.push(part),
+        }
+    }
+    Some(path.join(&slash.to_string()))
 }
 
 /// The run ledger of this run, and whether its file is ours to write.
@@ -534,6 +583,18 @@ pub(crate) struct EngineRun {
     log: PathBuf,
     output: LatestOutput,
     product: &'static str,
+    package: Option<Package>,
+    /// Where the helpers of this run's agents are.
+    omp_helpers: Vec<PathBuf>,
+}
+
+/// P-PORTGUARD.4: a default port that is still busy rolls to a free one. An explicit port never rolls.
+fn engine_port(l: &Launch) -> u16 {
+    if !l.port_explicit && port_accepting(l.port) {
+        pick_free_loopback_port().unwrap_or(l.port)
+    } else {
+        l.port
+    }
 }
 
 impl EngineRun {
@@ -576,13 +637,7 @@ impl EngineRun {
             found = recover(&mut procs, &prev, self_pid, p, end);
             append_log(&log, "startup recovery", &found.log);
         }
-        // P-PORTGUARD.4, after the reap as in main.ts:1687: a default port still busy rolls to a
-        // free one. An explicit port never rolls.
-        let port = if !l.port_explicit && port_accepting(l.port) {
-            pick_free_loopback_port().unwrap_or(l.port)
-        } else {
-            l.port
-        };
+        let port = engine_port(l); // after the reap, as in main.ts:1687
         let token = Token::generate()?;
         let vault_token = Token::generate()?;
         let nonce = Nonce::generate()?;
@@ -598,7 +653,7 @@ impl EngineRun {
             build_capabilities: &l.capabilities,
             user_data: &l.user_data,
             home: &l.home,
-            resources_path: l.resources.as_deref(),
+            resources_path: l.package.as_ref().map(|p| p.resources.as_path()),
             port: f64::from(port),
             identity_port: l.identity_port,
             port_roll_holder: None,
@@ -607,10 +662,10 @@ impl EngineRun {
             engine_nonce: &nonce,
             main_pid: self_pid,
             host_exe: &l.host_exe,
+            plugin_exe: &l.bun,
             platform: p,
         };
-        let spawn = resolve_engine_spawn(l.install(), &l.repo, &l.bun, Path::exists, p);
-        let mut plan = launch::plan(spawn, &l.repo, &inputs);
+        let mut plan = launch::plan(l.engine_spawn(), &l.repo, &inputs);
         if let Some(door) = &l.front_door {
             plan = front_door::put_in_front(door.clone(), plan, port, &token, &vault_token);
         }
@@ -657,6 +712,8 @@ impl EngineRun {
             log,
             output,
             product: l.flavor.product_name,
+            package: l.package.clone(),
+            omp_helpers: omp_helper::folders(|name| std::env::var_os(name), &l.home),
         };
         Ok((run, client))
     }
@@ -711,6 +768,10 @@ impl EngineRun {
 
     /// The user-facing reason our engine did not answer.
     fn down_why(&mut self) -> String {
+        // A damaged file says more than the end of the program it broke.
+        if let Some(Err(damage)) = self.package.as_ref().map(Package::check) {
+            return damage;
+        }
         let port = self.port;
         let mut tail = self.sup.tail();
         // Its last lines can arrive a moment after its end.
@@ -732,6 +793,12 @@ impl EngineRun {
             },
             None => "The engine did not answer its health check in time.".to_owned(),
         };
+        if let Some(file) = missing_file(&tail) {
+            return format!(
+                "LUCID did not start: its file {file} is missing. Reinstall LUCID to repair it: your settings and sessions stay.\nEngine log: {}",
+                self.log.display()
+            );
+        }
         let last = last_line(&tail)
             .map(|l| format!("\nLast engine output: {l}"))
             .unwrap_or_default();
@@ -817,7 +884,9 @@ impl EngineRun {
     /// `endRun`: stop the engine in at most `budget`; the run is marked clean only when the stop is
     /// verified. What is left is in engine.log, and in the ledger for the next start to tell about.
     pub(crate) fn end(&mut self, budget: Duration) -> bool {
-        let report = self.sup.end_run(budget);
+        let from = Instant::now();
+        let helpers = OmpHelpers::look(mem::take(&mut self.omp_helpers));
+        let report = self.sup.end_run(budget.saturating_sub(from.elapsed()));
         let mut lines = format!("- {}\n{}", report.event, report.log);
         if !report.verified {
             lines.push_str("- Not verified: the next start looks again.\n");
@@ -836,6 +905,11 @@ impl EngineRun {
                 self.book.write();
             }
         }
+        // Last, because the run is on record by now. The agents are gone, so what still has a user is somebody else's.
+        helpers.settle(Patience {
+            looks: 20,
+            limit: HELPERS_WAIT.min(budget.saturating_sub(from.elapsed())),
+        });
         report.verified
     }
 }
@@ -873,6 +947,9 @@ pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// How long the end of the run waits for omp's helpers.
+const HELPERS_WAIT: Duration = Duration::from_secs(2);
+
 /// One slice of the health wait.
 const WAIT_SLICE: Duration = Duration::from_millis(500);
 
@@ -887,6 +964,8 @@ mod tests {
     use std::process::Command;
 
     use lucid_base::leftover_reaper::engine_record_from_probe;
+    #[cfg(unix)]
+    use lucid_base::short_folder::ShortFolder;
 
     use super::*;
 
@@ -913,6 +992,27 @@ mod tests {
             .map(|d| d.join(name))
             .find(|p| p.is_file())
             .expect("cargo build -p lucid-engine")
+    }
+
+    #[test]
+    fn a_missing_file_of_the_engine_is_named() {
+        let bun = |file: &str, from: &str| {
+            format!("error: Cannot find module '{file}' from '{from}'\n\nBun v1.4.4 (Linux x64)\n")
+        };
+        assert_eq!(
+            missing_file(&bun(
+                "../security/gate.ts",
+                "/opt/l/repo/harness/agent/import_gate.ts"
+            ))
+            .as_deref(),
+            Some("/opt/l/repo/harness/security/gate.ts")
+        );
+        assert_eq!(
+            missing_file(&bun("./acp.ts", r"C:\l\repo\desktop\dev.ts")).as_deref(),
+            Some(r"C:\l\repo\desktop\acp.ts")
+        );
+        assert_eq!(missing_file(&bun("duckdb", "/l/desktop/dev.ts")), None);
+        assert_eq!(missing_file("[engine] up\n"), None);
     }
 
     /// An isolated launch, as `desktop/scripts/fleet_demo/start_qa_fleet.mjs` isolates its engine:
@@ -955,7 +1055,7 @@ mod tests {
             port_explicit: true,
             identity_port: f64::from(port),
             inherited,
-            resources: None,
+            package: None,
             flavor,
             capabilities: Vec::new(),
             bun: resolve_bun(&real_home).expect("bun on PATH or in ~/.bun/bin"),
@@ -1183,7 +1283,7 @@ mod tests {
             port_explicit: true,
             identity_port: 0.0,
             inherited: Vec::new(),
-            resources: None,
+            package: None,
             flavor: flavor_info(launch::BuildFlavor::Agent),
             capabilities: Vec::new(),
             bun: root.join("no-such-bun"),
@@ -1293,6 +1393,95 @@ mod tests {
         assert!(run.end(QUIT_BUDGET));
         assert_eq!(read_ledger_text(&electron), before);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A helper of omp's where the agents of `l` look for it, with one language server that has a user only at the first
+    /// look, as when the agent ends. Gives each request after the hello when it comes. `answers`: so many it answers.
+    #[cfg(unix)]
+    fn omps_helper(l: &Launch, root: &Path, answers: usize) -> std::sync::mpsc::Receiver<String> {
+        use std::io::{BufRead as _, BufReader, Write as _};
+        let folders = omp_helper::folders(|name| std::env::var_os(name), &l.home);
+        let folder = folders.first().expect("one");
+        assert!(folder.starts_with(root), "not the user's own");
+        std::fs::create_dir_all(folder).expect("the folder");
+        std::fs::write(folder.join("token"), "0".repeat(64)).expect("the token");
+        let listener = std::os::unix::net::UnixListener::bind(folder.join("daemon.sock"));
+        let listener = listener.expect("free");
+        let (tell, asked) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("a connection");
+            let mut lines = BufReader::new(stream.try_clone().expect("the same")).lines();
+            let _hello = lines.next();
+            writeln!(stream, r#"{{"v":1,"daemon":{{}}}}"#).expect("sent");
+            for (n, line) in lines.map_while(Result::ok).enumerate() {
+                let request: serde_json::Value = serde_json::from_str(&line).expect("JSON");
+                let _ = tell.send(request["op"].as_str().expect("a request").to_owned());
+                if n < answers {
+                    let unit = serde_json::json!({
+                        "id": "lsp", "generation": "1", "state": "ready", "leases": i32::from(n == 0),
+                        "policy": { "hold": "leases" },
+                    });
+                    let result = serde_json::json!({ "units": [unit] });
+                    let answer =
+                        serde_json::json!({ "id": request["id"], "ok": true, "result": result });
+                    // After a stop nobody waits for the answer.
+                    let _ = writeln!(stream, "{answer}");
+                }
+            }
+        });
+        asked
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_end_of_the_run_settles_omps_helper() {
+        let root = ShortFolder::new().expect("a folder");
+        let l = no_engine(root.path());
+        let asked = omps_helper(&l, root.path(), usize::MAX);
+        let (mut run, _client) = EngineRun::start(&l, &Arc::default()).expect("start");
+        assert!(run.end(QUIT_BUDGET));
+        assert!(asked.iter().any(|op| op == "stop"), "it was asked to");
+    }
+
+    /// The run is on record before the helper is waited for, and the wait is short.
+    #[cfg(unix)]
+    #[test]
+    fn a_helper_that_stops_answering_costs_two_seconds_after_the_record() {
+        let root = ShortFolder::new().expect("a folder");
+        let l = no_engine(root.path());
+        let asked = omps_helper(&l, root.path(), 1);
+        let (mut run, _client) = EngineRun::start(&l, &Arc::default()).expect("start");
+        let (ledger, log) = (run.book.path.clone(), run.log.clone());
+        let looks = std::thread::spawn(move || {
+            assert_eq!(asked.recv().expect("the first look"), "list");
+            assert_eq!(asked.recv().expect("the next"), "list");
+            let from = Instant::now();
+            let ledger = read_ledger_text(&ledger).and_then(|t| RunLedger::parse(&t));
+            let log = std::fs::read_to_string(log).unwrap_or_default();
+            (from, ledger.is_some_and(|l| l.clean), log)
+        });
+        assert!(run.end(QUIT_BUDGET));
+        let ended = Instant::now();
+        let (from, clean, log) = looks.join().expect("no panic");
+        assert!(clean, "marked before the wait");
+        assert!(log.contains("exit"), "written before the wait: {log}");
+        let took = ended - from;
+        assert!(took < Duration::from_secs(4), "{took:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_close_without_time_left_does_not_wait_for_omps_helper() {
+        let root = ShortFolder::new().expect("a folder");
+        let l = no_engine(root.path());
+        let asked = omps_helper(&l, root.path(), 1);
+        let (mut run, _client) = EngineRun::start(&l, &Arc::default()).expect("start");
+        run.end(Duration::ZERO);
+        let long = Duration::from_secs(10);
+        assert_eq!(asked.recv_timeout(long).as_deref(), Ok("list"), "the look");
+        let more = asked.recv_timeout(long);
+        let gone = std::sync::mpsc::RecvTimeoutError::Disconnected;
+        assert_eq!(more, Err(gone), "nothing after it");
     }
 
     /// The process table of a made-up machine; it never answers when `rows` is `None`.

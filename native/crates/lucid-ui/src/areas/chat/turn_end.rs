@@ -30,6 +30,13 @@ pub const MAY_STILL_RUN: &str =
 /// The answer text of a send the engine refused because a turn was running.
 pub const NOT_SENT_BUSY: &str =
     "Not sent: the engine reported that another turn was still running. Checking the engine.";
+/// The card's title when the session did not start.
+pub const DID_NOT_START: &str = "The agent did not start";
+/// Whether a stream's error is a session that did not start (`harness/omp/protection_refusal.ts`).
+#[must_use]
+pub fn did_not_start(error: &str) -> bool {
+    error.starts_with("LUCID did not start ")
+}
 /// The note once the refused prompt is back in the composer.
 pub const BACK_IN_COMPOSER: &str =
     "Your message is back in the composer. Send it again when you are ready.";
@@ -211,7 +218,7 @@ pub(super) struct Remedies {
     answers: Answers,
     /// When each was asked, egui seconds, indexed by [`Remedy`].
     asked: [Option<f64>; 2],
-    /// Stop command worked: its button goes.
+    /// Stop command worked: its button goes until the next progress view.
     pub(super) stopped: bool,
 }
 

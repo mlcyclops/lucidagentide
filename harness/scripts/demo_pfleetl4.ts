@@ -109,10 +109,11 @@ console.log("4) an open ask dies as a DENY; the revived lane RE-ASKS - never aut
   if (!rev.ok) fail(rev.reason ?? "respawn failed");
   const events: LaneEvent[] = [];
   const turn2 = f.prompt(id, "attempt it again", (e) => events.push(e));
-  let pending2 = false;
-  for (let i = 0; i < 50 && !pending2; i++) { await sleep(100); pending2 = !!(await f.status()).lanes[0]!.pendingApproval; }
+  let pending2: { id: string } | undefined;
+  for (let i = 0; i < 50 && !pending2; i++) { await sleep(100); pending2 = (await f.status()).lanes[0]!.pendingApproval; }
   if (!pending2) fail("the revived lane must RE-ASK for the same gated action");
-  f.answer(id, true);
+  await sleep(600); // an allow counts once the request has been open for 500 ms
+  f.answer(id, pending2!.id, true);
   await turn2;
   if (!tokens(events).includes('"selected"')) fail("the fresh explicit allow must reach the agent");
   ok("pre-respawn ask denied fail-closed; the revived lane asked a human again and only an explicit allow passed");

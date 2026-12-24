@@ -25,7 +25,9 @@ impl ChatPart for Part {
                 description,
                 hint,
             }) => {
-                chat.composer.set_text(format!("/{name} "));
+                // What was typed stays, behind the command.
+                let draft = chat.composer.text().trim_start().to_owned();
+                chat.composer.set_text(format!("/{name} {draft}"));
                 let what = if description.is_empty() {
                     "omp command"
                 } else {

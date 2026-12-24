@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use egui::Vec2;
 use egui::accesskit::Role;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{By, Queryable};
 use egui_kittest::{Harness, SnapshotOptions};
 use lucid_ui::areas::vault::VaultArea;
 use lucid_ui::areas::{
@@ -164,8 +164,18 @@ fn type_into(h: &mut Harness<'_, World>, label: &str, text: &str) {
     h.run();
 }
 
-fn click_button(h: &mut Harness<'_, World>, label: &str, nth: usize) {
-    h.get_all_by_role_and_label(Role::Button, label)
+/// The buttons that say `verb`, alone or before the name of their entry.
+fn saying(verb: &'static str) -> By<'static> {
+    By::new().role(Role::Button).predicate(move |n| {
+        let label = n.label().unwrap_or_default();
+        label
+            .strip_prefix(verb)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+    })
+}
+
+fn click_button(h: &mut Harness<'_, World>, label: &'static str, nth: usize) {
+    h.get_all(saying(label))
         .nth(nth)
         .expect("button")
         .click_accesskit();
@@ -200,10 +210,7 @@ fn list_loads_collapsed_and_shows_rows() {
     h.get_by_label("Workspace fake-shop \u{b7} DATABASE_URL");
     h.get_by_label("\u{2022}\u{2022}\u{2022}\u{2022}WXYZ");
     h.get_by_label_contains("crypto module FAKE-CRYPTO-MODULE (FIPS 140 validated)");
-    assert_eq!(
-        h.get_all_by_role_and_label(Role::Button, "Rotate").count(),
-        4
-    );
+    assert_eq!(h.get_all(saying("Rotate")).count(), 4);
 }
 
 #[test]
@@ -798,10 +805,7 @@ fn snapshot_error() {
 #[test]
 fn opening_rotate_with_enter_does_not_submit() {
     let (mut h, _) = opened("lucid-dark", WIDE, Some(LIST));
-    h.get_all_by_role_and_label(Role::Button, "Rotate")
-        .next()
-        .expect("button")
-        .focus();
+    h.get_all(saying("Rotate")).next().expect("button").focus();
     h.run();
     h.key_press(egui::Key::Enter);
     h.run();
