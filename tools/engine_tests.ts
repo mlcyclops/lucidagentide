@@ -78,12 +78,26 @@ export function testFiles(repo = REPO): string[] {
  *  `unshare -rn` makes the caller root of the new namespace, which it has to be to bring loopback up; the tests
  *  then run one user namespace further in, as the caller's own user again, so that file modes bind them and no
  *  test takes itself for root. */
-function offlinePrefix(): string[] {
-  if (process.platform !== "linux") return [];
+function offlinePrefix(): { prefix: string[] } | { lacks: string } {
+  if (process.platform !== "linux") return { lacks: `network namespaces are a Linux feature; this is ${process.platform}` };
   const script = 'ip link set lo up && u=$1 g=$2 && shift 2 && exec unshare -U --map-user="$u" --map-group="$g" -- "$@"';
   const prefix = ["unshare", "-rn", "sh", "-c", script, "sh", String(process.getuid!()), String(process.getgid!())];
-  try { return Bun.spawnSync([...prefix, "true"], { stdout: "ignore", stderr: "ignore" }).exitCode === 0 ? prefix : []; }
-  catch { return []; }
+  // Each step alone, in the order the prefix takes them: the first that fails is what the host lacks.
+  const steps: [string, string[]][] = [
+    ["a user and network namespace for this user (`unshare -rn`)", ["unshare", "-rn", "true"]],
+    ["`ip` (iproute2) to bring loopback up inside it", ["unshare", "-rn", "ip", "link", "set", "lo", "up"]],
+    ["a second user namespace inside it (`unshare -U --map-user`, util-linux 2.34 or later)", [...prefix, "true"]],
+  ];
+  for (const [what, argv] of steps) {
+    let said: string;
+    try {
+      const r = Bun.spawnSync(argv, { stdout: "ignore", stderr: "pipe" });
+      if (r.exitCode === 0) continue;
+      said = r.stderr.toString().trim() || `exit ${r.exitCode}`;
+    } catch (e) { said = e instanceof Error ? e.message : String(e); }
+    return { lacks: `${what}. \`${argv.slice(0, 6).join(" ")}\` said: ${said.split("\n")[0]}` };
+  }
+  return { prefix };
 }
 
 interface BatchResult { index: number; files: string[]; exit: number | null; log: string; seconds: Map<string, number>; cases: Case[]; problems: string[] }
@@ -116,11 +130,15 @@ async function main(): Promise<number> {
   const jobs = Math.max(1, Number(values.jobs) || Math.min(4, availableParallelism()));
   const rules = JSON.parse(readFileSync(join(import.meta.dir, "engine_tests_left_out.json"), "utf8")) as LeftOut[];
   const files = testFiles();
-  const prefix = values["host-network"] ? [] : offlinePrefix();
-  if (!prefix.length && !values["host-network"]) {
-    console.error("engine tests: no network namespace can be made here (needs Linux with `unshare -rn`, `unshare --map-user` and `ip`). Nothing was run. --host-network runs the tests on the host's own network, one batch at a time.");
+  const offline = values["host-network"] ? { prefix: [] } : offlinePrefix();
+  if ("lacks" in offline) {
+    const say = `engine tests: nothing was run. The tests run without a network, and this host lacks ${offline.lacks}`;
+    console.error(`${process.env.GITHUB_ACTIONS ? "::error title=Engine tests did not run::" : ""}${say}`);
+    console.error("--host-network runs them on the host's own network instead, one batch at a time.");
+    if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Engine tests\n\n${say}\n`);
     return 2;
   }
+  const prefix = offline.prefix;
   // Without a namespace of their own, batches would share the host's loopback ports: then one at a time.
   const side = prefix.length ? jobs : 1;
   const network = prefix.length ? "none (a network namespace per batch, loopback only)" : "THE HOST'S (--host-network)";

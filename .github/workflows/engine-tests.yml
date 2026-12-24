@@ -1,8 +1,8 @@
 name: Engine tests
 
 # The TypeScript engine (desktop/, harness/, tools/, plugins/) on staging/rust-integration: its type checks and
-# its tests, for pull requests into staging and pushes to it. ci.yml runs only for master, and the engine changes
-# on staging every day.
+# its tests, for pull requests into staging, for pull requests stacked on a port/ or fix/ branch, and for pushes
+# to staging. ci.yml runs only for master, and the engine changes on staging every day.
 #
 # One job on our Linux x64 runner. The repo is public, so fork pull requests never run here: the job checks
 # that the head repo is this repo before it takes a runner.
@@ -17,7 +17,7 @@ name: Engine tests
 
 on:
   pull_request:
-    branches: [staging/rust-integration]
+    branches: [staging/rust-integration, "port/**", "fix/**"]
     paths: &engine-paths
       - "**"
       - "!native/**"
