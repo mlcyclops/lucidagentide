@@ -545,8 +545,8 @@ async function ompProbeAsync(candidate: string): Promise<boolean | "timeout"> {
  *  WITHOUT the renderer-coupled ones (preview / agent-builder / slash-command / fleet_status - a lane has no canvas,
  *  and a lane calling fleet_status would recurse). A missing protecting file REFUSES (sessionArgs throws):
  *  FleetLaneManager.spawn turns this into a named refusal on the lane card. */
-export async function fleetLaneArgv(workspace: string = currentWorkspace()): Promise<{ cmd: string; args: string[] }> {
-  await savedKeysReady();
+export async function fleetLaneArgv(workspace: string = currentWorkspace(), running = false): Promise<{ cmd: string; args: string[] }> {
+  if (!running) await savedKeysReady(); // an agent that already runs has its keys; a slow keyring must not end it
   const session = sessionArgs({ ...LANE_SESSION, repo: resolvedRepo().root, configs: await ompConfigs(workspace) });
   const [cmd, ...head] = ompSessionLaunch(ompBin(), workspace);
   return { cmd: cmd!, args: [...head, "acp", ...session, "--append-system-prompt", `${DELEGATION_POLICY}\n\n${BUILD_POLICY}`] };
@@ -2339,12 +2339,12 @@ class Backend {
         [{ type: "text" as const, text: body }, ...imageBlocks];
       // P-WAIT.1: no folder lease. The turn starts now; it waits only if one of its writes lands on a
       // file another worker's running turn is editing (write_claims.ts, asked by the checkout gate hook).
+      if (this.unsent?.stopped) return; // Stop came while omp was starting: the notes below wait for the next prompt
       // ADR-0414: operator notes still waiting for the master (queued after the last tool step of an
       // earlier turn, or while it was idle) open this prompt, right before the user's text.
       let carried = "";
       if (this.carriedNotes) { try { carried = this.carriedNotes(); } catch { carried = ""; } }
       if (carried) content[0] = { type: "text" as const, text: `${head}${carried}\n\n${text}` };
-      if (this.unsent?.stopped) return; // Stop came while omp was starting
       this.unsent = null;
       progressTimer = setInterval(this.progressTick, PROGRESS_TICK_MS);
       progressTimer.unref?.();
