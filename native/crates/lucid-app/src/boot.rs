@@ -26,6 +26,7 @@
 
 use std::fmt::Write as _;
 use std::io;
+use std::mem;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -36,6 +37,7 @@ use lucid_base::leftover_reaper::{
     ChildRecord, LeftoverTarget, ProcRow, ProcessOps, StopFate, SystemProcesses, list_until,
     plan_leftovers, recorded_alive, stop_processes,
 };
+use lucid_base::omp_helper::{self, OmpHelpers, Patience};
 use lucid_base::processes::own_start_ticks;
 use lucid_base::run_ledger::EngineRecord;
 use lucid_shell::engine::front_door;
@@ -534,6 +536,17 @@ pub(crate) struct EngineRun {
     log: PathBuf,
     output: LatestOutput,
     product: &'static str,
+    /// Where the helpers of this run's agents are.
+    omp_helpers: Vec<PathBuf>,
+}
+
+/// P-PORTGUARD.4: a default port that is still busy rolls to a free one. An explicit port never rolls.
+fn engine_port(l: &Launch) -> u16 {
+    if !l.port_explicit && port_accepting(l.port) {
+        pick_free_loopback_port().unwrap_or(l.port)
+    } else {
+        l.port
+    }
 }
 
 impl EngineRun {
@@ -576,13 +589,7 @@ impl EngineRun {
             found = recover(&mut procs, &prev, self_pid, p, end);
             append_log(&log, "startup recovery", &found.log);
         }
-        // P-PORTGUARD.4, after the reap as in main.ts:1687: a default port still busy rolls to a
-        // free one. An explicit port never rolls.
-        let port = if !l.port_explicit && port_accepting(l.port) {
-            pick_free_loopback_port().unwrap_or(l.port)
-        } else {
-            l.port
-        };
+        let port = engine_port(l); // after the reap, as in main.ts:1687
         let token = Token::generate()?;
         let vault_token = Token::generate()?;
         let nonce = Nonce::generate()?;
@@ -658,6 +665,7 @@ impl EngineRun {
             log,
             output,
             product: l.flavor.product_name,
+            omp_helpers: omp_helper::folders(|name| std::env::var_os(name), &l.home),
         };
         Ok((run, client))
     }
@@ -818,7 +826,9 @@ impl EngineRun {
     /// `endRun`: stop the engine in at most `budget`; the run is marked clean only when the stop is
     /// verified. What is left is in engine.log, and in the ledger for the next start to tell about.
     pub(crate) fn end(&mut self, budget: Duration) -> bool {
-        let report = self.sup.end_run(budget);
+        let from = Instant::now();
+        let helpers = OmpHelpers::look(mem::take(&mut self.omp_helpers));
+        let report = self.sup.end_run(budget.saturating_sub(from.elapsed()));
         let mut lines = format!("- {}\n{}", report.event, report.log);
         if !report.verified {
             lines.push_str("- Not verified: the next start looks again.\n");
@@ -837,6 +847,11 @@ impl EngineRun {
                 self.book.write();
             }
         }
+        // Last, because the run is on record by now. The agents are gone, so what still has a user is somebody else's.
+        helpers.settle(Patience {
+            looks: 20,
+            limit: HELPERS_WAIT.min(budget.saturating_sub(from.elapsed())),
+        });
         report.verified
     }
 }
@@ -873,6 +888,9 @@ impl Drop for EndOnDrop {
 pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
+
+/// How long the end of the run waits for omp's helpers.
+const HELPERS_WAIT: Duration = Duration::from_secs(2);
 
 /// One slice of the health wait.
 const WAIT_SLICE: Duration = Duration::from_millis(500);
@@ -1293,6 +1311,98 @@ mod tests {
         assert!(engine.runs(), "the open app lost its engine");
         assert!(run.end(QUIT_BUDGET));
         assert_eq!(read_ledger_text(&electron), before);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A helper of omp's where the agents of `l` look for it, with one language server that has a user only at the first
+    /// look, as when the agent ends. Gives each request after the hello when it comes. `answers`: so many it answers.
+    #[cfg(unix)]
+    fn omps_helper(l: &Launch, root: &Path, answers: usize) -> std::sync::mpsc::Receiver<String> {
+        use std::io::{BufRead as _, BufReader, Write as _};
+        let folders = omp_helper::folders(|name| std::env::var_os(name), &l.home);
+        let folder = folders.first().expect("one");
+        assert!(folder.starts_with(root), "not the user's own");
+        std::fs::create_dir_all(folder).expect("the folder");
+        std::fs::write(folder.join("token"), "0".repeat(64)).expect("the token");
+        let listener = std::os::unix::net::UnixListener::bind(folder.join("daemon.sock"));
+        let listener = listener.expect("free");
+        let (tell, asked) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("a connection");
+            let mut lines = BufReader::new(stream.try_clone().expect("the same")).lines();
+            let _hello = lines.next();
+            writeln!(stream, r#"{{"v":1,"daemon":{{}}}}"#).expect("sent");
+            for (n, line) in lines.map_while(Result::ok).enumerate() {
+                let request: serde_json::Value = serde_json::from_str(&line).expect("JSON");
+                let _ = tell.send(request["op"].as_str().expect("a request").to_owned());
+                if n < answers {
+                    let unit = serde_json::json!({
+                        "id": "lsp", "generation": "1", "state": "ready", "leases": i32::from(n == 0),
+                        "policy": { "hold": "leases" },
+                    });
+                    let result = serde_json::json!({ "units": [unit] });
+                    let answer =
+                        serde_json::json!({ "id": request["id"], "ok": true, "result": result });
+                    // After a stop nobody waits for the answer.
+                    let _ = writeln!(stream, "{answer}");
+                }
+            }
+        });
+        asked
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_end_of_the_run_settles_omps_helper() {
+        let root = std::env::temp_dir().join(format!("lucid-app-omp-{}", std::process::id()));
+        let l = no_engine(&root);
+        let asked = omps_helper(&l, &root, usize::MAX);
+        let (mut run, _client) = EngineRun::start(&l, &Arc::default()).expect("start");
+        assert!(run.end(QUIT_BUDGET));
+        assert!(asked.iter().any(|op| op == "stop"), "it was asked to");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The run is on record before the helper is waited for, and the wait is short.
+    #[cfg(unix)]
+    #[test]
+    fn a_helper_that_stops_answering_costs_two_seconds_after_the_record() {
+        let root = std::env::temp_dir().join(format!("lucid-mute-{}", std::process::id()));
+        let l = no_engine(&root);
+        let asked = omps_helper(&l, &root, 1);
+        let (mut run, _client) = EngineRun::start(&l, &Arc::default()).expect("start");
+        let (ledger, log) = (run.book.path.clone(), run.log.clone());
+        let looks = std::thread::spawn(move || {
+            assert_eq!(asked.recv().expect("the first look"), "list");
+            assert_eq!(asked.recv().expect("the next"), "list");
+            let from = Instant::now();
+            let ledger = read_ledger_text(&ledger).and_then(|t| RunLedger::parse(&t));
+            let log = std::fs::read_to_string(log).unwrap_or_default();
+            (from, ledger.is_some_and(|l| l.clean), log)
+        });
+        assert!(run.end(QUIT_BUDGET));
+        let ended = Instant::now();
+        let (from, clean, log) = looks.join().expect("no panic");
+        assert!(clean, "marked before the wait");
+        assert!(log.contains("exit"), "written before the wait: {log}");
+        let took = ended - from;
+        assert!(took < Duration::from_secs(4), "{took:?}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_close_without_time_left_does_not_wait_for_omps_helper() {
+        let root = std::env::temp_dir().join(format!("lucid-late-{}", std::process::id()));
+        let l = no_engine(&root);
+        let asked = omps_helper(&l, &root, 1);
+        let (mut run, _client) = EngineRun::start(&l, &Arc::default()).expect("start");
+        run.end(Duration::ZERO);
+        let long = Duration::from_secs(10);
+        assert_eq!(asked.recv_timeout(long).as_deref(), Ok("list"), "the look");
+        let more = asked.recv_timeout(long);
+        let gone = std::sync::mpsc::RecvTimeoutError::Disconnected;
+        assert_eq!(more, Err(gone), "nothing after it");
         let _ = std::fs::remove_dir_all(&root);
     }
 
