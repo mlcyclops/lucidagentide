@@ -24,7 +24,7 @@ import { readVault } from "./engine_vault.ts";
 import { baseUrlOrigin, providerEnvVar, type LocalProviderDef } from "./local_providers.ts";
 import { materializeLocalProviders } from "./local_providers_runtime.ts";
 import { meetingHubToken, setMeetingHubToken } from "./meetings_hub.ts";
-import { embeddingsConfig, keyVaultDir, listCreatorEndpoints, listCreatorTargets, listLocalProviders } from "./settings_store.ts";
+import { embeddingsConfig, keyEnvNames, keyVaultDir, listCreatorEndpoints, listCreatorTargets, listLocalProviders } from "./settings_store.ts";
 
 export interface VaultEnvReport {
   /** Env names this engine now sets from its vault (sorted; never values). */
@@ -130,12 +130,13 @@ export function applyVaultEnv(): VaultEnvReport {
 
 /** Security review SECRET-INTAKE-AGENT-ENV-READBACK: the env NAMES (never values) through which a vault
  *  value reaches an omp child spawned with `overlay` (that session's workspace secrets) on top of
- *  process.env: the overlay's own names, every credential env this module applied, and every
+ *  process.env: the overlay's own names, every credential env this module applied, every name whose
+ *  process.env value this engine set from a stored key (whatever the vault holds now), and every
  *  settings-style `key:<ENV>` whose vault value is live in process.env. The child's
  *  harness/omp/vault_redact_extension.ts reads the values from its own env and replaces them in every tool
  *  result with `[vault:<NAME>]` before the model sees it. */
 export function vaultRedactEnv(overlay: Readonly<Record<string, string>>): { LUCID_VAULT_REDACT_NAMES: string } {
-  const names = new Set([...Object.keys(overlay), ...applied.keys()]);
+  const names = new Set([...Object.keys(overlay), ...applied.keys(), ...keyEnvNames()]);
   const vault = readVault(keyVaultDir());
   if (!vault.problem) {
     for (const [ref, value] of Object.entries(vault.secrets)) {

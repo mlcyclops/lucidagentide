@@ -22,7 +22,8 @@
 import { GATEWAY, MAJORS, OTHERS } from "./auth_status.ts";
 import { isEnvName } from "./engine_vault.ts";
 import { isReservedEnvName, workspaceNameState } from "./env_name_reserved.ts";
-import { vaultList } from "./vault_store.ts";
+import { keyEnvNames, putKeyEnv } from "./settings_store.ts";
+import { vaultGet, vaultList } from "./vault_store.ts";
 
 /** The provider key slots (`key:<ENV>`): the primary key env of every provider Settings lists. The only
  *  names an agent's request_secret may store as a global (every workspace) env secret. */
@@ -68,6 +69,23 @@ export function globalEnvStates(): Map<string, { ref: string; state: "in" | "out
  *  groups without an answer. */
 export function mayUseGlobalEnv(name: string, states = globalEnvStates()): boolean {
   return (states.get(name)?.state ?? globalNameState(name)) === "in";
+}
+
+/** Bring process.env in line with the vault for each settings-style `key:<ENV>` ref among `refs` (after a
+ *  vault write, an answer, a restore or a pull). A name that may be used now is set to the vault's value.
+ *  Otherwise the name is deleted when its value is one this engine put there, or when the vault no longer
+ *  holds it and the name is not reserved (a removed entry has no answer left). A value the engine was
+ *  started with under a name that may not be used is left as it is. */
+export function syncGlobalEnv(refs: Iterable<string>): void {
+  const states = globalEnvStates(); // one vault read for all refs
+  const ours = new Set(keyEnvNames());
+  for (const ref of refs) {
+    if (!ref.startsWith("key:")) continue;
+    const name = ref.slice(4);
+    const v = vaultGet(ref);
+    if (v && mayUseGlobalEnv(name, states)) putKeyEnv(name, v);
+    else if (ours.has(name) || (!v && mayHoldGlobalEnv(name))) delete process.env[name];
+  }
 }
 
 /** May a workspace-scoped secret (`ws:`) be injected into a session's env under `name`? */

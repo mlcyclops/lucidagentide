@@ -16,7 +16,9 @@ import { globalEnvStates, mayUseGlobalEnv } from "./env_name_policy.ts";
 import { envNameGroup, unusualSecretNameText, workspaceNameState } from "./env_name_reserved.ts";
 import { secretUnusualText } from "./renderer/secret_intake.ts";
 import { SecretIntake, type SecretIntakeDeps } from "./secret_intake.ts";
-import { _resetVaultEnvForTest } from "./vault_env.ts";
+import { sealVaultBackup } from "./vault_backup.ts";
+import { handleVaultBackupRoutes } from "./vault_backup_routes.ts";
+import { _resetVaultEnvForTest, vaultRedactEnv } from "./vault_env.ts";
 import { importEnvFile, workspaceSecretEnv, workspaceSecrets } from "./vault_env_import.ts";
 import { afterWrite, handleVaultRoutes } from "./vault_routes.ts";
 import { envNamesToastText } from "./renderer/vault_settings.ts";
@@ -324,6 +326,57 @@ describe("secrets saved for every workspace (key:)", () => {
       expect(child.stdout.toString()).toBe("(nothing)"); // a child started after the delete
       afterWrite("key:PATH");
       expect(process.env.PATH).toBe(pathBefore);
+    } finally { delete process.env.ORDERS_DB; }
+  });
+
+  const UI_TOKEN = "ui-token-0123456789abcdef0123456789abcdef";
+  const CTX = { uiToken: UI_TOKEN, mainToken: "main-vault-token-0123456789abcdef012345" };
+  const request = (path: string, body: unknown) => new Request(`http://127.0.0.1:1${path}`, { method: "POST", headers: { "content-type": "application/json", "x-lucid-token": UI_TOKEN }, body: JSON.stringify(body) });
+  const childSees = (name: string): string =>
+    Bun.spawnSync([process.execPath, "-e", `process.stdout.write(process.env.${name} ?? '(nothing)')`], { env: { ...process.env } as Record<string, string> }).stdout.toString();
+  const redactNames = (): string[] => vaultRedactEnv({}).LUCID_VAULT_REDACT_NAMES.split(",");
+
+  test("a restore with another value takes an answered global secret out of the engine env until it is answered again", async () => {
+    scratch();
+    const PASS = "correct horse battery staple";
+    try {
+      expect((await handleVaultRoutes(request("/api/vault/put", { value: "value-c", kind: "apikey", envName: "ORDERS_DB" }), "/api/vault/put", CTX))!.status).toBe(200);
+      expect(process.env.ORDERS_DB).toBe("value-c");
+      const file = sealVaultBackup(vaultExportEntries().map((e) => ({ ...e, value: "value-restored", updatedAt: e.updatedAt + 5_000 })), PASS);
+      const restored = await handleVaultBackupRoutes(request("/api/vault/restore", { file, passphrase: PASS }), "/api/vault/restore", { uiToken: UI_TOKEN });
+      expect(JSON.parse(await restored!.text()).data).toMatchObject({ updated: 1 });
+      expect(states()).toMatchObject({ ORDERS_DB: "ask" });
+      expect(process.env.ORDERS_DB).toBeUndefined();
+      expect(childSees("ORDERS_DB")).toBe("(nothing)"); // a session started after the restore
+      const again = await handleVaultRoutes(request("/api/vault/env/names", { answer: "sessions", shown: [{ ref: "key:ORDERS_DB", name: "ORDERS_DB" }] }), "/api/vault/env/names", CTX);
+      expect(JSON.parse(await again!.text()).data).toEqual({ names: ["ORDERS_DB"] });
+      expect(childSees("ORDERS_DB")).toBe("value-restored");
+    } finally { delete process.env.ORDERS_DB; }
+  }, 30_000);
+
+  test("\"Not for sessions\" takes a global secret out of the engine env; a value the engine set stays named for hiding while it is set", async () => {
+    scratch();
+    try {
+      expect((await handleVaultRoutes(request("/api/vault/put", { value: "value-c-long-enough", kind: "apikey", envName: "ORDERS_DB" }), "/api/vault/put", CTX))!.status).toBe(200);
+      expect(redactNames()).toContain("ORDERS_DB");
+      // Another value arrives under the ref with no refresh after it: the engine env still holds the value it set.
+      vaultImportEntries(vaultExportEntries().map((e) => ({ ...e, value: "value-other-long-enough", updatedAt: e.updatedAt + 5_000 })), "newer-wins");
+      expect(process.env.ORDERS_DB).toBe("value-c-long-enough");
+      expect(redactNames()).toContain("ORDERS_DB");
+      const res = await handleVaultRoutes(request("/api/vault/env/names", { answer: "not-sessions", shown: [{ ref: "key:ORDERS_DB", name: "ORDERS_DB" }] }), "/api/vault/env/names", CTX);
+      expect(JSON.parse(await res!.text()).data).toEqual({ names: ["ORDERS_DB"] });
+      expect(process.env.ORDERS_DB).toBeUndefined();
+      expect(childSees("ORDERS_DB")).toBe("(nothing)");
+    } finally { delete process.env.ORDERS_DB; }
+  });
+
+  test("a name the engine itself runs under is never unset by a vault entry of that name", () => {
+    scratch();
+    process.env.ORDERS_DB = "from-the-shell";
+    try {
+      vaultPut({ ref: "key:ORDERS_DB", value: "value-c", kind: "apikey", source: "restore" }); // waits for an answer
+      afterWrite("key:ORDERS_DB");
+      expect(process.env.ORDERS_DB).toBe("from-the-shell");
     } finally { delete process.env.ORDERS_DB; }
   });
 

@@ -16,11 +16,10 @@
 // value is ever written to a response, a log line or an event. The passphrase is accepted on the way in
 // and never echoed. Shape: `{ ok: true, data }` or `{ ok: false, error }`, like vault_routes.ts.
 
-import { globalEnvStates, mayUseGlobalEnv } from "./env_name_policy.ts";
+import { syncGlobalEnv } from "./env_name_policy.ts";
 import { tokenValid } from "./origin_guard.ts";
 import { backupFileName, createVaultBackup, restoreVaultBackup, VaultBackupError } from "./vault_backup.ts";
 import { applyVaultEnv } from "./vault_env.ts";
-import { vaultGet } from "./vault_store.ts";
 
 export const VAULT_BACKUP_ROUTES: readonly string[] = ["/api/vault/backup", "/api/vault/restore"];
 /** A backup of a few thousand entries is well under this; anything larger is not ours. */
@@ -43,17 +42,12 @@ function refusal(e: unknown, what: string): Response {
   return fail(500, `${what}: ${errText(e)}`);
 }
 
-/** After a restore: keep restored settings-style `key:<ENV>` refs live in process.env (as vault_routes.ts
- *  does after a write; a reserved name per env_name_policy.ts is skipped) and re-resolve the engine-side
+/** After a restore: bring restored settings-style `key:<ENV>` refs in line in process.env (as
+ *  vault_routes.ts does after a write: env_name_policy.ts syncGlobalEnv) and re-resolve the engine-side
  *  credential env. Never fails the restore. */
 function refreshEnv(refs: string[]): void {
   try {
-    const states = globalEnvStates(); // one vault read for all refs
-    for (const ref of refs) {
-      if (!ref.startsWith("key:") || !mayUseGlobalEnv(ref.slice(4), states)) continue;
-      const v = vaultGet(ref);
-      if (v) process.env[ref.slice(4)] = v;
-    }
+    syncGlobalEnv(refs);
     applyVaultEnv();
   } catch (e) {
     console.error(`[vault] env refresh after a restore failed: ${errText(e)}`);

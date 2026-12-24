@@ -33,7 +33,7 @@ import {
 } from "./cred_engine_client.ts"; // the one definition of the main <-> engine MAC layout
 import { isValidRef } from "./cred_vault.ts";
 import { isEnvName, VAULT_KINDS, type VaultKind } from "./engine_vault.ts";
-import { globalNameState, mayHoldGlobalEnv, mayUseGlobalEnv } from "./env_name_policy.ts";
+import { globalNameState, syncGlobalEnv } from "./env_name_policy.ts";
 import { workspaceNameState } from "./env_name_reserved.ts";
 import { tokenValid } from "./origin_guard.ts";
 import { applyVaultEnv } from "./vault_env.ts";
@@ -83,19 +83,12 @@ const str = (v: unknown): string => (typeof v === "string" ? v : "");
 const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
 const kindOf = (v: unknown): VaultKind | null => VAULT_KINDS.find((k) => k === v) ?? null;
 
-/** After a write: re-resolve the engine-side credential env (vault_env.ts), and keep a settings-style
- *  `key:<ENV>` ref live in process.env the way settings_store.setKey does, unless the name is reserved
- *  (env_name_policy.ts: a reserved name is neither set nor unset here). Never fails the write. */
+/** After a write: re-resolve the engine-side credential env (vault_env.ts), and bring a settings-style
+ *  `key:<ENV>` ref in line in process.env (env_name_policy.ts syncGlobalEnv, ADR-0849: set only while the
+ *  name may be used now). Never fails the write. */
 export function afterWrite(ref: string): void {
   try {
-    if (ref.startsWith("key:")) {
-      // ADR-0849: set only a name that may be used now; unset any name that is not reserved once the vault
-      // no longer holds it (a removed entry has no answer left, so its state alone would keep it set).
-      const name = ref.slice(4);
-      const v = vaultGet(ref);
-      if (v && mayUseGlobalEnv(name)) process.env[name] = v;
-      else if (!v && mayHoldGlobalEnv(name)) delete process.env[name];
-    }
+    syncGlobalEnv([ref]);
     applyVaultEnv();
   } catch (e) {
     console.error(`[vault] env refresh after a vault write failed: ${errText(e)}`);

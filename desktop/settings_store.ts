@@ -1038,11 +1038,23 @@ export function keyVaultDir(): string {
  *  not imported: this module is also bundled into Electron main, which must not load the provider table. */
 export function applyEnv(allow: (envName: string) => boolean = () => true): void {
   const s = load();
-  for (const [k, v] of Object.entries(s.keys ?? {})) if (v && allow(k)) process.env[k] = v;
+  for (const [k, v] of Object.entries(s.keys ?? {})) if (v && allow(k)) putKeyEnv(k, v);
   if (s.asksageBaseUrl) process.env.ASKSAGE_BASE_URL = s.asksageBaseUrl;
   if (s.asksageDatasets?.length) process.env.ASKSAGE_DATASETS = s.asksageDatasets.join(",");
   if (s.asksageQueryModel) process.env.ASKSAGE_QUERY_MODEL = s.asksageQueryModel;
   if (s.asksagePersona) process.env.ASKSAGE_PERSONA = s.asksagePersona;
+}
+/** Env name -> the value this engine last put into process.env for a stored key. Kept until the engine
+ *  ends, so a name can be told from one the engine itself was started with. */
+const keyEnv = new Map<string, string>();
+/** Put a stored key's value into process.env (every later child inherits it) and remember that. */
+export function putKeyEnv(name: string, value: string): void {
+  process.env[name] = value;
+  keyEnv.set(name, value);
+}
+/** The env names whose process.env value is the one this engine put there (putKeyEnv). */
+export function keyEnvNames(): string[] {
+  return [...keyEnv].filter(([name, value]) => process.env[name] === value).map(([name]) => name);
 }
 export function setAsksage(opts: { baseUrl?: string; only?: boolean; limit?: number; datasets?: string[]; queryModel?: string; persona?: string }): GuiSettings {
   const s = load();
@@ -1413,6 +1425,6 @@ export function setKey(env: string, key: string): GuiSettings {
   if (key && workspaceNameState(env) === "ask" && vaultStatus(keyVaultDir()).state === "ok") {
     updateVault(keyVaultDir(), { set: { [`key:${env}`]: key }, del: [], answers: { [`key:${env}`]: "sessions" } });
   }
-  if (key) process.env[env] = key; else delete process.env[env];
+  if (key) putKeyEnv(env, key); else delete process.env[env];
   return s;
 }

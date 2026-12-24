@@ -23,7 +23,7 @@
 // or a route response: replies carry names, versions and counts, and every detail string that leaves
 // this module is scrubbed of every value the call involved (item values, the resolved client secret,
 // pulled values; raw, JSON-escaped and base64 / base64url forms) as a final guard. A pulled `key:<ENV>`
-// reaches process.env only when env_name_policy.ts mayUseGlobalEnv allows the name.
+// reaches process.env only when env_name_policy.ts syncGlobalEnv allows the name.
 //
 // Without the add-on (connectorStatus("kms") not installed) nothing pretends: every connector operation
 // refuses with the seam's own "part of the LUCID enterprise add-on" note, and auto-backup records the
@@ -39,7 +39,7 @@ import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "no
 import { join } from "node:path";
 import { connectorStatus, connectorVersion, runConnectorReply, type ConnectorReply } from "./addon_seam.ts";
 import { isEnvName, VAULT_KINDS, type VaultEntryMeta, type VaultKind } from "./engine_vault.ts";
-import { globalEnvStates, mayUseGlobalEnv } from "./env_name_policy.ts";
+import { syncGlobalEnv } from "./env_name_policy.ts";
 import { createUserOnlyDir, wipeAndDelete } from "./secret_fallback.ts";
 import { load, save, type VaultDestination, type VaultDestinationKind } from "./settings_store.ts";
 import { applyVaultEnv } from "./vault_env.ts";
@@ -471,17 +471,12 @@ export interface DestinationPullResult {
   detail: string;
 }
 
-/** After a pull wrote values: keep a settings-style `key:<ENV>` live in process.env (only when
- *  mayUseGlobalEnv(ENV): a pulled NODE_OPTIONS stays in the vault, never in the env) and re-resolve the
+/** After a pull wrote values: bring each settings-style `key:<ENV>` in line in process.env (env_name_policy.ts
+ *  syncGlobalEnv: a pulled NODE_OPTIONS stays in the vault, never in the env) and re-resolve the
  *  engine-side credential env, as a vault route write does. Never fails the pull. */
 function refreshEnv(refs: readonly string[]): void {
   try {
-    const states = globalEnvStates(); // one vault read for all refs
-    for (const ref of refs) {
-      if (!ref.startsWith("key:") || !mayUseGlobalEnv(ref.slice(4), states)) continue; // never a reserved name (env_name_policy.ts)
-      const v = vaultGet(ref);
-      if (v) process.env[ref.slice(4)] = v;
-    }
+    syncGlobalEnv(refs);
     applyVaultEnv();
   } catch (e) {
     console.error(`[vault-dest] env refresh after a pull failed: ${errText(e)}`);
