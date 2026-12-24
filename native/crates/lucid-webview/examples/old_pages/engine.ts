@@ -63,7 +63,20 @@ export async function startEngine(root: string, port: number, extraEnv: Record<s
     },
   });
   const url = `http://127.0.0.1:${port}`;
-  const stop = async (): Promise<void> => { child.kill(); await child.exited; };
+  // An engine that does not answer for two seconds is held by a call that waits: its child processes say which.
+  let stalls = 0;
+  const watch = setInterval(() => {
+    const asked = Date.now();
+    const late = setTimeout(() => {
+      if (stalls++ >= 3 || process.platform === "win32") return;
+      const all = String(Bun.spawnSync(["ps", "-axo", "pid=,ppid=,etime=,command="]).stdout).split("\n").map((l) => /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/.exec(l)).filter((m) => m !== null);
+      const under = new Set([String(child.pid)]);
+      for (let grew = true; grew;) { grew = false; for (const m of all) if (under.has(m[2]!) && !under.has(m[1]!)) { under.add(m[1]!); grew = true; } }
+      console.log(`     the engine has not answered for 2 s; below it: ${all.filter((m) => under.has(m[1]!) && m[1] !== String(child.pid)).map((m) => `[${m[3]} ${m[4]!.slice(0, 160)}]`).join(" ") || "nothing"}`);
+    }, 2000);
+    void fetch(`${url}/api/health`).catch(() => null).then(() => { clearTimeout(late); if (Date.now() - asked > 2000) console.log(`     the engine answered after ${Date.now() - asked} ms`); });
+  }, 1000);
+  const stop = async (): Promise<void> => { clearInterval(watch); child.kill(); await child.exited; };
   for (const end = Date.now() + 120_000; ; await Bun.sleep(300)) {
     if (child.exitCode !== null || Date.now() > end) { await stop(); throw new Error(`the engine did not start, see ${join(root, "engine.log")}`); }
     const health = await fetch(`${url}/api/health`).then((r) => r.json() as Promise<{ nonce?: string }>).catch(() => null);
