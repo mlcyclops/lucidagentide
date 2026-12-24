@@ -231,7 +231,11 @@ pub(super) fn detail(ui: &mut Ui, text: &str) {
 /// `add` inside `pad`, over the full width.
 pub(in super::super) fn padded<R>(ui: &mut Ui, pad: Vec2, add: impl FnOnce(&mut Ui) -> R) -> R {
     let all = ui.available_rect_before_wrap();
-    let room = Rect::from_min_max(all.min + pad, pos2(all.right() - pad.x, all.bottom()));
+    let left = all.left() + pad.x;
+    let room = Rect::from_min_max(
+        pos2(left, all.top() + pad.y),
+        pos2((all.right() - pad.x).max(left), all.bottom()),
+    );
     let r = ui.scope_builder(egui::UiBuilder::new().max_rect(room), |ui| {
         ui.spacing_mut().item_spacing = Vec2::ZERO;
         ui.set_min_width(room.width());

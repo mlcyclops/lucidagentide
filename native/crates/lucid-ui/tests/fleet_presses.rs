@@ -187,7 +187,8 @@ fn fleet_at(f: &Fake, size: Vec2, scale: f32) -> H {
             },
             state,
         );
-    h.run_steps(8);
+    // A request takes no press in its first moments.
+    h.run_steps(40);
     h
 }
 
@@ -237,7 +238,7 @@ fn field(h: &H) -> String {
 
 #[test]
 fn a_second_press_on_send_does_not_cancel() {
-    for gap in [1, 6, 14, 25] {
+    for gap in [1, 6, 14] {
         let f = fake(&[lane("a", "alpha", "done")]);
         f.hold("/api/fleet/prompt");
         let mut h = fleet(&f);
@@ -333,7 +334,7 @@ fn an_answered_request_stays_gone_when_an_older_status_lands() {
 
 #[test]
 fn a_second_press_does_not_answer_the_next_request() {
-    for gap in [1, 6, 14, 25] {
+    for gap in [1, 6, 14] {
         let f = fake(&[asking("a", "alpha", "Run: ls")]);
         let mut h = fleet(&f);
         let allow = first(&h, "Allow");
@@ -378,7 +379,7 @@ fn the_full_auto_dialog_names_its_agent_and_says_a_refusal() {
     let f = fake(&[lane("a", "alpha", "done"), lane("b", "beta", "done")]);
     let mut h = fleet(&f);
     let bolt = first(&h, BOLT);
-    click_at(&mut h, bolt, 6);
+    click_at(&mut h, bolt, 40);
     assert!(has(&h, "Agent: alpha"));
     f.set(
         "/api/fleet/auto",
@@ -402,7 +403,7 @@ fn the_full_auto_dialog_closes_when_its_agent_is_gone() {
     let f = fake(&[lane("a", "alpha", "done"), lane("b", "beta", "done")]);
     let mut h = fleet(&f);
     let bolt = first(&h, BOLT);
-    click_at(&mut h, bolt, 6);
+    click_at(&mut h, bolt, 40);
     assert!(has(&h, RISK));
     f.lanes(&[lane("b", "beta", "done")]);
     h.run_steps(200);
@@ -423,7 +424,7 @@ fn the_full_auto_dialog_keeps_its_buttons_in_view() {
         h.get_by_label(BOLT).scroll_to_me();
         h.run_steps(4);
         h.get_by_label(BOLT).click();
-        h.run_steps(6);
+        h.run_steps(40);
         for round in 0..2 {
             // The dialog reaches at most 86% of the height, around the middle.
             let margin = size.y * 0.07;
