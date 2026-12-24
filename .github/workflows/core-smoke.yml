@@ -42,7 +42,8 @@ jobs:
     name: Core smoke (Linux, report only)
     if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, Linux, X64]
-    timeout-minutes: 20
+    # A cold build takes 12 minutes, a run with every step failing 15.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

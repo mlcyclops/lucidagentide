@@ -214,6 +214,8 @@ impl World {
         c.envs(self.desk.env())
             .env("HOME", self.home())
             .env("XDG_RUNTIME_DIR", &self.short)
+            // The project is in no repository, also when this run is inside of one.
+            .env("GIT_CEILING_DIRECTORIES", self.home().join("projects"))
             .env("LUCID_PORT", self.port.to_string())
             // No entries in the machine's task scheduler.
             .env("LUCID_JOB_OS_TASKS", "0")
@@ -492,9 +494,43 @@ impl World {
 
     /// Types a message and sends it. Returns when Enter was pressed.
     pub(crate) fn send(&self, s: &str) -> Res<Instant> {
+        let asked = || {
+            let log = fs::read_to_string(self.routes()).unwrap_or_default();
+            log.lines()
+                .filter(|l| l.ends_with("POST /api/chat"))
+                .count()
+        };
+        let before = asked();
+        let mut sent = self.type_and_enter(s)?;
+        // Text that vanished, as it can right after a start, is typed once more, as a user does. It
+        // is neither at the engine nor on the screen then.
+        let until = sent + Duration::from_secs(3);
+        while asked() == before
+            && !self.nodes()?.iter().any(|n| n.name.contains(s))
+            && !self.box_has(s)?
+        {
+            if Instant::now() > until {
+                self.lost
+                    .borrow_mut()
+                    .push(format!("the message box: \"{s}\""));
+                sent = self.type_and_enter(s)?;
+                break;
+            }
+            sleep(Duration::from_millis(100));
+        }
+        Ok(sent)
+    }
+
+    fn type_and_enter(&self, s: &str) -> Res<Instant> {
         self.write(s)?;
         self.desk.key(&[], ENTER)?;
         Ok(Instant::now())
+    }
+
+    fn box_has(&self, s: &str) -> Res<bool> {
+        let n = self.nodes()?;
+        let field = self.message_box(&n).map(|(field, _)| field);
+        Ok(field.is_some_and(|f| self.desk.typed(&f).is_ok_and(|t| t.contains(s))))
     }
 
     pub(crate) fn escape(&self) -> Res<()> {
