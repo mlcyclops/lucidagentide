@@ -12,7 +12,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use lucid_ui::areas::{
     Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, EngineStream, MemPrefs, Method,
-    Requests, StreamCall, fleet,
+    Requests, StreamCall, StreamSink, fleet,
 };
 use lucid_ui_kit::theme;
 use serde_json::{Value, json};
@@ -34,6 +34,7 @@ struct World {
     hold: Vec<String>,
     held: Vec<(String, Reply, EngineReply)>,
     posts: Vec<(String, Value)>,
+    watches: Vec<StreamSink>,
 }
 
 /// Answers from a table; a held path answers later, with what the table said when it was asked.
@@ -83,6 +84,13 @@ impl Fake {
         }
     }
 
+    /// What a lane's watch says when its agent asks for something: the status is read again.
+    fn wake(&self) {
+        for sink in &self.world().watches {
+            sink.line(r#"{"type":"permission"}"#.into());
+        }
+    }
+
     fn posts(&self, path: &str) -> Vec<Value> {
         let world = self.world();
         let of = world.posts.iter().filter(|(p, _)| p == path);
@@ -116,7 +124,9 @@ impl Engine for Fake {
     }
 
     fn stream(&self, _: StreamCall) -> EngineStream {
-        EngineStream::new().0
+        let (stream, sink) = EngineStream::new();
+        self.world().watches.push(sink);
+        stream
     }
 }
 
@@ -316,7 +326,7 @@ fn an_answered_request_stays_gone_when_an_older_status_lands() {
     assert!(!has(&h, "Run: ls"), "asked before the answer landed");
     f.lanes(&[asking("a", "alpha", "Run: cargo test")]);
     f.release("/api/fleet/answer");
-    h.run_steps(8);
+    h.run_steps(200);
     assert!(has(&h, "Run: cargo test"), "the next one shows");
     assert_eq!(f.posts("/api/fleet/answer").len(), 1);
 }
@@ -328,7 +338,9 @@ fn a_second_press_does_not_answer_the_next_request() {
         let mut h = fleet(&f);
         let allow = first(&h, "Allow");
         f.lanes(&[asking("a", "alpha", "Run: cargo test")]);
-        click_at(&mut h, allow, gap.max(3));
+        click_at(&mut h, allow, 0);
+        f.wake();
+        h.run_steps(gap.max(4));
         assert!(has(&h, "Run: cargo test"));
         let allow = first(&h, "Allow");
         click_at(&mut h, allow, 2);

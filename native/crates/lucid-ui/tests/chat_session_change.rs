@@ -344,7 +344,8 @@ fn a_queued_prompt_stays_queued_through_stop_and_switch() {
 #[test]
 fn a_double_click_removes_one_queued_prompt() {
     let e = Eng::new();
-    let mut h = chat(&e);
+    // The whole window: there the queue grows upward from the message box.
+    let mut h = window(&e);
     start(&mut h, &e, "go");
     queue(&mut h, "alpha");
     queue(&mut h, "gamma");
@@ -361,7 +362,8 @@ fn a_double_click_removes_one_queued_prompt() {
         });
         h.step();
     }
-    assert_eq!(staged(&h).len(), 1);
+    h.run_steps(4);
+    assert_eq!(h.query_all_by_label("Remove staged prompt").count(), 1);
 }
 
 #[test]

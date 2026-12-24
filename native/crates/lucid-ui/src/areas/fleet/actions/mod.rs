@@ -687,7 +687,6 @@ impl Actions {
                         "Your answer may not have reached the agent: {e}. If it still waits, it asks again here."
                     ));
                 }
-                f.status_at = None;
             }
             Landed::AutoOn(id, all, Ok(())) => {
                 for lane in f.last.iter_mut().flat_map(|s| s.lanes.iter_mut()) {
