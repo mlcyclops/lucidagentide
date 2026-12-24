@@ -124,7 +124,7 @@ Test's TESTMAP.md and `tests/notes_*.md` hold the per-test mapping (account 13+3
 ## Hardening and review follow-ups
 
 - Incident files are created with mode 0600 at open time (`OpenOptionsExt`, unix). The incident tmp file is 0600 and removed when the rename fails.
-- The whitelist is replaced by temp file, fsync and rename (`lucid_base::atomic_file`), at the target of a symlink. `update_whitelist` loads, changes and saves under one lock, which every writer of the file takes. Whoever changes what is there without the user asking uses `update_whitelist`, which leaves a file that cannot be read as it is. Another process is not kept out, kept as in the original.
+- The whitelist is replaced by temp file, fsync and rename (`lucid_base::atomic_file`), at the target of a symlink. `update_whitelist` loads, changes and saves under one lock, which every writer of the file takes. Whoever changes what is there without the user asking uses `update_whitelist`, which leaves a file that cannot be read as it is.
 - `os_home` and `default_whitelist_path` use `std::env::home_dir()` (HOME with passwd fallback on unix, USERPROFILE on Windows), as node `os.homedir()`; not deprecated on this toolchain (1.100).
 - `redact`: the key=value rule counts its 8-character minimum in UTF-16 units like JS (done in a closure, the class matches with `+`).
 - `http_host` delegates domain to ASCII to the `idna` crate (WHATWG config: non-transitional UTS46, CheckBidi, CheckJoiners, no STD3); errors return None (callers deny). Percent-decoding, forbidden code points, IPv4 and IPv6 stay local.
