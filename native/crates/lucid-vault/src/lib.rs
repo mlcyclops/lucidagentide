@@ -12,7 +12,7 @@ pub mod device_code;
 pub mod engine_vault;
 pub mod env_file;
 pub mod env_name_policy;
-mod files;
+pub mod files;
 pub mod fips_crypto;
 mod js;
 pub mod market_auth_store;

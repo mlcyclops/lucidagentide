@@ -49,7 +49,8 @@
 //!
 //! 1. After `secrets.lock` is made: nothing changed.
 //! 2. After the master key is created: an unused key, used by the next write.
-//! 3. While the temporary file is written, synced or checked: the old file stands. A `.tmp` file stays.
+//! 3. While the temporary file is written, synced or checked: the old file stands. A `.tmp` file stays until
+//!    a write that comes 30 seconds later or more.
 //! 4. After an unopenable file got its side name, before the new one took its name: the file is under both
 //!    names and is still reported as not opening. Where the file system has no hard links it is moved
 //!    instead, and [`EngineVault::status`] names it.
@@ -82,7 +83,7 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 use crate::cred_vault::{AuthKind, derive_last4};
-use crate::files::{open_regular, read_bounded, read_open};
+use crate::files::{file_id, open_no_follow, open_regular, read_bounded, read_open};
 use crate::fips_crypto::{CryptoError, FipsCrypto, IV_LEN, TAG_LEN, wipe};
 use crate::js;
 use crate::secret_fallback::resolve;
@@ -90,6 +91,7 @@ pub use crate::vault_types::{Secret, VaultKey, VaultKind, VaultSource, is_env_na
 
 mod key_store;
 mod lock;
+mod start_mark;
 
 #[cfg(windows)]
 pub use key_store::dpapi;
@@ -273,6 +275,8 @@ pub struct VaultEntryMeta {
     pub workspace: Option<String>,
     /// The environment variable it is for.
     pub env_name: Option<String>,
+    /// Of a git token: the host, and port, it was saved for, in lower case. The token goes nowhere else.
+    pub host: Option<String>,
     /// When it was first stored.
     pub added_at: f64,
     /// When it last changed.
@@ -312,8 +316,9 @@ pub struct VaultEntry {
 /// Every entry by ref.
 pub type VaultEntries = BTreeMap<String, VaultEntry>;
 
-/// Metadata to set. `None` keeps what is stored, or takes the default for a new ref. A value that is not
-/// valid (a time that is not a number, an empty text) replaces the stored one by the default.
+/// Metadata to set. `None` keeps what is stored, or takes the default for a new ref, and so does an
+/// `env_name` that names no variable. Any other value that is not valid (a time that is not a number, an
+/// empty text) replaces the stored one by the default.
 #[derive(Debug, Clone, Default, PartialEq)]
 #[expect(clippy::exhaustive_structs, reason = "mirrors the TS type")]
 pub struct VaultMetaPatch {
@@ -327,6 +332,9 @@ pub struct VaultMetaPatch {
     pub workspace: Option<String>,
     /// The environment variable it is for.
     pub env_name: Option<String>,
+    /// Of a git token: the host it was saved for. It belongs to the value: a write of another value that
+    /// names none removes it.
+    pub host: Option<String>,
     /// When it was first stored.
     pub added_at: Option<f64>,
     /// When it last changed.
@@ -347,7 +355,8 @@ impl VaultMetaPatch {
             label: self.label.or(base.label),
             source: self.source.or(base.source),
             workspace: self.workspace.or(base.workspace),
-            env_name: self.env_name.or(base.env_name),
+            env_name: self.env_name.filter(|n| is_env_name(n)).or(base.env_name),
+            host: self.host.or(base.host),
             added_at: self.added_at.or(base.added_at),
             updated_at: self.updated_at.or(base.updated_at),
             rotated_at: self.rotated_at.or(base.rotated_at),
@@ -374,6 +383,7 @@ impl VaultMetaPatch {
             }),
             workspace: entry.get("scope").map(|s| text(&s["workspace"])),
             env_name: entry.get("envName").map(text),
+            host: entry.get("host").map(text),
             added_at: time("addedAt"),
             // `patch.updatedAt ?? now`: null is "not given" here only.
             updated_at: time("updatedAt").filter(|_| !entry["updatedAt"].is_null()),
@@ -392,6 +402,7 @@ impl From<&VaultEntryMeta> for VaultMetaPatch {
             source: Some(m.source),
             workspace: m.workspace.clone(),
             env_name: m.env_name.clone(),
+            host: m.host.clone(),
             added_at: Some(m.added_at),
             updated_at: Some(m.updated_at),
             rotated_at: m.rotated_at,
@@ -456,6 +467,17 @@ pub fn infer_meta(reference: &str) -> InferredMeta {
     meta(VaultKind::Other, reference, None)
 }
 
+/// A host a git token can be saved for: a name or address, with a port or without.
+pub fn is_saved_host(s: &str) -> bool {
+    let (name, port) = s.split_once(':').map_or((s, None), |(n, p)| (n, Some(p)));
+    s.len() <= 260
+        && !name.is_empty()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+        && port.is_none_or(|p| (1..=5).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// Builds one entry, every field valid (`canonEntry`).
 fn canonical(
     reference: &str,
@@ -483,6 +505,10 @@ fn canonical(
             source: m.source.unwrap_or(fallback_source),
             workspace: m.workspace.filter(|w| !w.is_empty()),
             env_name,
+            host: m
+                .host
+                .filter(|h| is_saved_host(h))
+                .map(|h| h.to_ascii_lowercase()),
             added_at,
             updated_at: finite(m.updated_at).unwrap_or(added_at),
             rotated_at: finite(m.rotated_at),
@@ -517,6 +543,8 @@ pub(crate) struct EntryOut<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     env_name: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    host: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     rotated_at: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     expires_at: Option<Value>,
@@ -542,6 +570,7 @@ impl<'a> From<&'a VaultEntry> for EntryOut<'a> {
                 .as_deref()
                 .map(|workspace| ScopeOut { workspace }),
             env_name: m.env_name.as_deref(),
+            host: m.host.as_deref(),
             rotated_at: m.rotated_at.map(js::number_value),
             expires_at: m.expires_at.map(js::number_value),
             rotation_interval_days: m.rotation_interval_days.map(js::number_value),
@@ -666,9 +695,8 @@ pub fn open_vault(
     let v2 = number == Some(2.0);
     let known = v2 || number == Some(1.0);
     let text = |k: &str| sealed[k].as_str();
-    if (!known && (version.is_number() || version.is_string()))
-        || (known && text("alg").is_some_and(|a| a != ALG))
-    {
+    let unknown_alg = sealed.get("alg").is_some_and(|a| a != ALG);
+    if (!known && sealed.get("v").is_some()) || unknown_alg {
         return Err(VaultError::UnknownFormat);
     }
     let (true, Some(_), Some(file_kid), Some(iv), Some(tag), Some(ct)) = (
@@ -805,6 +833,8 @@ pub struct VaultStatus {
     /// The names of every file in the vault directory that a write set aside because it did not open, in
     /// name order, whatever the state is. Nothing chooses one or puts it back.
     pub set_aside_files: Vec<String>,
+    /// The vault directory, where they are.
+    pub vault_dir: PathBuf,
 }
 
 // ---- the vault ----
@@ -866,18 +896,15 @@ enum Old {
 struct FileSig {
     modified: Option<SystemTime>,
     len: u64,
-    inode: u64,
+    id: Option<(u64, u64)>,
 }
 
 impl FileSig {
-    fn of(meta: &fs::Metadata) -> FileSig {
+    fn of(file: &fs::File, meta: &fs::Metadata) -> FileSig {
         FileSig {
             modified: meta.modified().ok(),
             len: meta.len(),
-            #[cfg(unix)]
-            inode: std::os::unix::fs::MetadataExt::ino(meta),
-            #[cfg(not(unix))]
-            inode: 0,
+            id: file_id(file, meta),
         }
     }
 }
@@ -1007,7 +1034,7 @@ impl EngineVault {
 
     fn read_file(&self, file: fs::File, meta: &fs::Metadata) -> Result<VaultRead, VaultError> {
         let store = self.store()?.ok_or(VaultError::NoBackend)?;
-        let sig = FileSig::of(meta);
+        let sig = FileSig::of(&file, meta);
         let mut master = self.master_for_read(store, Some(sig));
         if let Ok(key) = &master {
             // Asked every time, so a policy that starts to require FIPS is not passed by from memory.
@@ -1224,6 +1251,7 @@ impl EngineVault {
         if u64::try_from(text.len()).map_or(true, |n| n > MAX_VAULT_BYTES) {
             return Err(VaultError::TooLarge);
         }
+        remove_old_temps(&self.dir);
         let (mut checked, mut lost, mut kept) = (false, false, None);
         let written = write_atomic_with(file, &text, |from, to| {
             if !checked {
@@ -1277,6 +1305,7 @@ impl EngineVault {
             state,
             detail,
             set_aside_files,
+            vault_dir: self.dir.clone(),
         }
     }
 
@@ -1382,7 +1411,11 @@ fn apply(
             return Err(VaultError::EmptyValue(reference));
         }
         let previous = current.get(&reference);
-        let patch = delta.meta.remove(&reference).unwrap_or_default();
+        let mut patch = delta.meta.remove(&reference).unwrap_or_default();
+        if patch.host.is_none() && previous.is_some_and(|p| p.value != value) {
+            // The host belongs to the value.
+            patch.host = Some(String::new());
+        }
         let updated_at = patch.updated_at;
         let base = previous.map_or_else(
             || VaultMetaPatch {
@@ -1431,6 +1464,40 @@ fn sealed_files_in(dir: &Path) -> Result<Vec<String>, VaultError> {
     Ok(names)
 }
 
+/// Removes what writes that were stopped left behind: ciphertext under the name [`write_atomic_with`] gives
+/// it, and only when it is as old as a lock that may be taken over. Runs inside `secrets.lock`. Best effort.
+fn remove_old_temps(dir: &Path) {
+    let is_ours = |name: &str| {
+        let middle = name
+            .strip_prefix(SECRETS_FILE)
+            .and_then(|r| r.strip_prefix('.'))
+            .and_then(|r| r.strip_suffix(".tmp"));
+        middle
+            .and_then(|m| m.split_once('.'))
+            .is_some_and(|(pid, random)| {
+                !pid.is_empty()
+                    && pid.bytes().all(|b| b.is_ascii_digit())
+                    && random.len() == 8
+                    && random
+                        .bytes()
+                        .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+            })
+    };
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        if !entry.file_name().to_str().is_some_and(is_ours) {
+            continue;
+        }
+        let age = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|at| at.elapsed().ok());
+        if age.is_some_and(|age| age > LockOptions::default().stale) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
 /// The step that gives the new file `from` the name `to`. With [`Old::SetAside`] the file there is moved
 /// aside directly before, and moved back if the step fails. `kept` names it while it is away.
 fn swap(
@@ -1463,19 +1530,27 @@ fn swap(
     renamed
 }
 
+/// Two names of one file. No when that cannot be told.
 fn same_file(a: &Path, b: &Path) -> bool {
-    let sig = |path: &Path| fs::symlink_metadata(path).ok().map(|m| FileSig::of(&m));
-    sig(a).is_some_and(|a| sig(b) == Some(a))
+    let id = |path: &Path| {
+        let file = open_no_follow(path, fs::OpenOptions::new().read(true)).ok()?;
+        file_id(&file, &file.metadata().ok()?)
+    };
+    id(a).is_some_and(|a| id(b) == Some(a))
 }
 
-/// Gives a file that does not open a free `.unreadable-<ms>` name: a second name for the same bytes, so
+/// Gives a file that does not open a free `.unreadable-<ms>` name (`-1`, `-2` after it when taken): a second name for the same bytes, so
 /// `file` is never without one, or by a rename where the file system has no hard links. Says whether `file`
 /// still has its name.
 fn set_file_aside(file: &Path) -> io::Result<(PathBuf, bool)> {
-    let mut stamp = crate::trunc_i64(js::now_ms());
+    let mut base = file.as_os_str().to_owned();
+    base.push(format!(".unreadable-{}", crate::trunc_i64(js::now_ms())));
+    let mut n = 0;
     loop {
-        let mut name = file.as_os_str().to_owned();
-        name.push(format!(".unreadable-{stamp}"));
+        let mut name = base.clone();
+        if n > 0 {
+            name.push(format!("-{n}"));
+        }
         let aside = PathBuf::from(name);
         // Inside `secrets.lock` nobody else makes such a name between this look and what follows.
         if aside.symlink_metadata().is_err() {
@@ -1489,7 +1564,7 @@ fn set_file_aside(file: &Path) -> io::Result<(PathBuf, bool)> {
                 }
             }
         }
-        stamp += 1;
+        n += 1;
     }
 }
 
@@ -1635,6 +1710,22 @@ mod tests {
         assert_eq!(kept, None);
         assert_eq!(fs::read_to_string(&file).expect("back"), "old");
         assert_eq!(fs::read_dir(&dir).expect("dir").count(), 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn files_set_aside_in_one_millisecond_get_names_of_their_own() {
+        let dir = std::env::temp_dir().join(format!("lucid-aside-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("dir");
+        let file = dir.join(SECRETS_FILE);
+        fs::write(&file, "old").expect("old");
+        for _ in 0..100 {
+            set_file_aside(&file).expect("a free name");
+        }
+        let names = sealed_files_in(&dir).expect("listed");
+        assert_eq!(names.len(), 101);
+        assert!(names.iter().any(|n| n.ends_with("-1")), "{names:?}");
         let _ = fs::remove_dir_all(&dir);
     }
 

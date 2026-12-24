@@ -639,7 +639,10 @@ pub(crate) fn open_existing(path: &Path, access: Access) -> io::Result<File> {
 }
 
 /// Creates a new file the owner alone can read; fails if it exists (TS `"wx"`, 0600).
-pub(crate) fn create_new_private(path: &Path) -> io::Result<File> {
+///
+/// # Errors
+/// Something is at `path`, or the file cannot be made.
+pub fn create_new_private(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
