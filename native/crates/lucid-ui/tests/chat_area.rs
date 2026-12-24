@@ -223,6 +223,8 @@ fn enter_while_running_stages_the_prompt() {
     h.run();
     h.key_press(Key::Enter);
     h.run();
+    h.get_by_label("Queue for next turn").click();
+    h.run();
     let value = h.get_by_role(Role::MultilineTextInput).value();
     assert_eq!(value.as_deref(), Some(""));
     assert!(

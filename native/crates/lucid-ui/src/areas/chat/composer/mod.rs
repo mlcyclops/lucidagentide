@@ -8,8 +8,13 @@
 
 pub mod attach_menu;
 pub mod attachments;
+mod chooser;
+pub mod commands;
 pub mod kinds;
+pub(super) mod slash;
 pub mod tray;
+
+use std::sync::Arc;
 
 use egui::{
     Color32, Frame, Id, Key, Modifiers, Rect, Sense, Stroke, TextBuffer, TextEdit, Ui, UiBuilder,
@@ -25,6 +30,7 @@ use self::attachments::{
     prompt_image_blocks, thumb_tip,
 };
 use self::kinds::StagedAttachment;
+use self::slash::{Prepared, Slash};
 use self::tray::{AddFrom, PickedFile, Settler, Tray, base64, folder_drop_note, mime_of};
 use super::super::{AreaCtx, AreaId};
 
@@ -46,6 +52,9 @@ pub struct ComposerOpts {
     pub id_salt: String,
     /// The "+" menu rows when this bar takes files; `None` = text only.
     pub attachments: Option<PlusMenuConfig>,
+    /// "/" commands and skills (the main composer only: a lane's own agent never sees them).
+    /// Needs [`ComposerOpts::with_attachments`].
+    pub slash: bool,
 }
 
 impl Default for ComposerOpts {
@@ -55,6 +64,7 @@ impl Default for ComposerOpts {
             max_rows: 3,
             id_salt: "lucid-composer".to_owned(),
             attachments: None,
+            slash: false,
         }
     }
 }
@@ -66,6 +76,13 @@ impl ComposerOpts {
             placeholder: placeholder.into(),
             ..Self::default()
         }
+    }
+
+    /// These options with "/" commands and skills.
+    #[must_use]
+    pub fn with_slash(mut self) -> Self {
+        self.slash = true;
+        self
     }
 
     /// These options with the "+" menu, file tray and image strip ([`PlusMenuConfig::full`] for
@@ -114,6 +131,9 @@ pub struct Composer {
     drop_zone: Option<egui::Rect>,
     /// The box's height last frame.
     box_h: f32,
+    /// Where the box drew last (the "/" popup sits above it).
+    box_rect: Rect,
+    slash: Option<Slash>,
     paused: bool,
 }
 
@@ -121,6 +141,7 @@ impl Composer {
     /// An empty composer.
     pub fn new(opts: ComposerOpts) -> Self {
         let menu = PlusMenu::new(&opts.id_salt);
+        let slash = opts.slash.then(Slash::default);
         Self {
             opts,
             text: String::new(),
@@ -132,6 +153,8 @@ impl Composer {
             policy_asked: false,
             drop_zone: None,
             box_h: BOX_H,
+            box_rect: Rect::NOTHING,
+            slash,
             paused: false,
         }
     }
@@ -168,6 +191,11 @@ impl Composer {
         }
     }
 
+    /// Takes the strip's images off the bar (to a staged prompt).
+    pub fn take_images(&mut self) -> Vec<Attachment> {
+        std::mem::take(&mut self.images)
+    }
+
     /// Puts the images of a prompt that was not sent back on the strip, ahead of newer ones.
     pub fn put_back_images(&mut self, mut staged: Vec<Attachment>) {
         staged.append(&mut self.images);
@@ -199,9 +227,41 @@ impl Composer {
             return;
         };
         let url = format!("data:{};base64,{}", mime_of(&f.name), base64(&bytes));
+        self.put_image(&url, Some(&f.name), ctx);
+    }
+
+    /// An image pasted from the clipboard (`addPastedImage`), sent on as a PNG.
+    fn paste_image(&mut self, image: &egui::ColorImage, ctx: &AreaCtx<'_>) {
+        let limit = self.tray.policy().filter(|p| p.enabled);
+        if limit.is_some_and(|p| self.draft_atts() >= p.files) {
+            ctx.toast(
+                ToastOpts::new("Couldn't attach image", "This message is full.")
+                    .tone(ToastTone::Warn),
+            );
+            return;
+        }
+        let Some(bytes) = png_of(image) else {
+            ctx.toast(
+                ToastOpts::new("Couldn't attach image", "The image could not be read.")
+                    .tone(ToastTone::Warn),
+            );
+            return;
+        };
+        if bytes.len() > MAX_ATTACHMENT_BYTES {
+            ctx.toast(
+                ToastOpts::new("Image too large", "The pasted image exceeds the limit.")
+                    .tone(ToastTone::Warn),
+            );
+            return;
+        }
+        let url = format!("data:image/png;base64,{}", base64(&bytes));
+        self.put_image(&url, None, ctx);
+    }
+
+    fn put_image(&mut self, url: &str, name: Option<&str>, ctx: &AreaCtx<'_>) {
         self.img_seq += 1;
         let id = format!("att_{}", self.img_seq);
-        match accept_attachment(&self.images, &url, &id, Some(&f.name)) {
+        match accept_attachment(&self.images, url, &id, name) {
             Ok(a) => {
                 self.images.push(a);
                 ctx.toast(
@@ -309,6 +369,21 @@ impl Composer {
         if enabled && focused && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::U)) {
             self.menu.pick_files();
         }
+        // An image on the clipboard arrives as its own event (text pastes go to the field).
+        if focused {
+            let pasted: Vec<_> = ui.input(|i| {
+                i.events
+                    .iter()
+                    .filter_map(|e| match e {
+                        egui::Event::PasteImage(image) => Some(Arc::clone(image)),
+                        _ => None,
+                    })
+                    .collect()
+            });
+            for image in pasted {
+                self.paste_image(&image, ctx);
+            }
+        }
         let top = ui.cursor().min;
         self.strip_ui(ui);
         if !self.tray.items().is_empty()
@@ -324,7 +399,20 @@ impl Composer {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(100));
         }
+        if !running
+            && let Some(s) = &mut self.slash
+            && let Some(i) = s.keys(ui, id, &self.text)
+        {
+            s.apply(i, ui, id, &mut self.text, ctx);
+        }
         let mut act = self.ui(ui, running);
+        // Hidden while a turn streams (`updateSlashAC`).
+        if let Some(s) = &mut self.slash {
+            let shown = if running { "" } else { &self.text };
+            if let Some(i) = s.popup(ui, id, shown, self.box_rect, ctx) {
+                s.apply(i, ui, id, &mut self.text, ctx);
+            }
+        }
         self.drop_ui(
             ui,
             egui::Rect::from_min_max(top, ui.min_rect().max),
@@ -347,21 +435,46 @@ impl Composer {
         act
     }
 
-    /// The "+" button and its menu, first in the tools row under the box. Draws nothing for a bar
-    /// without attachments or while the managed policy turns them off.
+    /// The "+" button and its menu, first in the tools row under the box, and the chip of the
+    /// active skill. No "+" for a bar without attachments or while the managed policy turns
+    /// them off.
     pub fn plus_ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
-        let Some(cfg) = self.opts.attachments.clone() else {
-            return;
-        };
-        if !self.tray.policy().is_some_and(|p| p.enabled) {
-            return;
+        if let Some(cfg) = self.opts.attachments.clone()
+            && self.tray.policy().is_some_and(|p| p.enabled)
+        {
+            match self.menu.button_ui(ui, &cfg) {
+                Some(PlusEvent::Open(PlusItemId::Knowledge)) => ctx.open(AreaId::KnowledgeFlat),
+                Some(PlusEvent::Open(PlusItemId::Skills)) => ctx.open(AreaId::SkillsPlugins),
+                Some(PlusEvent::Open(PlusItemId::Connectors)) => ctx.open(AreaId::Providers),
+                Some(PlusEvent::Add(files, from)) => self.add_files(files, from, ctx),
+                _ => {}
+            }
         }
-        match self.menu.button_ui(ui, &cfg) {
-            Some(PlusEvent::Open(PlusItemId::Knowledge)) => ctx.open(AreaId::KnowledgeFlat),
-            Some(PlusEvent::Open(PlusItemId::Skills)) => ctx.open(AreaId::SkillsPlugins),
-            Some(PlusEvent::Open(PlusItemId::Connectors)) => ctx.open(AreaId::Providers),
-            Some(PlusEvent::Add(files, from)) => self.add_files(files, from, ctx),
-            _ => {}
+        if let Some(s) = &self.slash
+            && let Some(name) = s.active_skill()
+        {
+            let label = format!("Skill: {name} \u{d7}");
+            let chip = lucid_ui_kit::parts::Button::new(&label)
+                .tip("Clear|Stop guiding the agent with this skill");
+            if ui.add(chip).clicked() {
+                s.clear_skill(ctx.engine());
+            }
+        }
+    }
+
+    /// Runs the "/" commands of a prompt about to be sent.
+    pub(in super::super) fn prepare(&mut self, text: &str, ctx: &AreaCtx<'_>) -> Prepared {
+        let atts = self.draft_atts();
+        match &mut self.slash {
+            Some(s) => s.prepare(text, atts, ctx),
+            None => Prepared::Send(text.to_owned()),
+        }
+    }
+
+    /// A command the agent saved joins the "/" list.
+    pub(in super::super) fn add_command(&mut self, c: lucid_api::agents::UserCommand) {
+        if let Some(s) = &mut self.slash {
+            s.add_command(c);
         }
     }
 
@@ -483,7 +596,8 @@ impl Composer {
         let (rect, _) = ui.allocate_exact_size(vec2(row, self.box_h), Sense::hover());
         // `.send-btn` sits at the bottom, outside the box.
         let send = Rect::from_min_max(rect.max - vec2(SEND, SEND), rect.max);
-        self.field_ui(ui, rect.with_max_x(send.left() - 8.0));
+        self.box_rect = rect.with_max_x(send.left() - 8.0);
+        self.field_ui(ui, self.box_rect);
         // Staged images or files are a prompt too (app.ts send: text, images or files). Read after
         // the field, so this frame's typing counts (app.ts: Send disabled when empty).
         let has = !self.images.is_empty() || self.tray.count() > 0 || !self.text.trim().is_empty();
@@ -594,6 +708,24 @@ impl Composer {
 const BOX_H: f32 = 54.5;
 /// `.send-btn`.
 const SEND: f32 = 36.0;
+
+/// `image` as a PNG file.
+fn png_of(image: &egui::ColorImage) -> Option<Vec<u8>> {
+    let [w, h] = image.resolution();
+    let mut out = Vec::new();
+    let mut encoder = png::Encoder::new(&mut out, u32::try_from(w).ok()?, u32::try_from(h).ok()?);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_compression(png::Compression::Fast);
+    let pixels: Vec<u8> = image
+        .pixels()
+        .iter()
+        .flat_map(Color32::to_srgba_unmultiplied)
+        .collect();
+    let mut writer = encoder.write_header().ok()?;
+    writer.write_image_data(&pixels).ok()?;
+    writer.finish().ok()?;
+    Some(out)
+}
 
 fn row_count(rows: usize) -> f32 {
     u16::try_from(rows).map_or(f32::from(u16::MAX), f32::from)
