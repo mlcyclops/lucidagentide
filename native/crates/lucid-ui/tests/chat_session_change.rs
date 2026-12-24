@@ -360,7 +360,8 @@ fn a_double_click_removes_one_queued_prompt() {
             pressed,
             modifiers: Modifiers::NONE,
         });
-        h.step();
+        // A frame each to lay the queue out again.
+        h.run_steps(2);
     }
     h.run_steps(4);
     assert_eq!(h.query_all_by_label("Remove staged prompt").count(), 1);
