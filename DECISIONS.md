@@ -29802,6 +29802,8 @@ A dock over the titlebar also hid the handle that moves the window.
 
 - **2026-12-16 clarification:** Persist protected enrollment transitions locally before success, including admin decisions and first authenticated use. Compare the issued leaf independently of PEM layout. A local journal commit is not an acknowledgment from a standby or remote signer.
 
+- **2026-12-21 amendment (verification of #874):** an admin approval of a protected enrollment now holds the request's serial in `enrolling` for the whole certificate server call, as the device's own request already did. `SIGNER_TIMEOUT` bounds each socket operation, not the call, so a call could outlast the 15 s settle time; the row then read `settled`, an admin could resolve it to waiting, the late signed answer was dropped and the next approval issued a second certificate. `admin_resolve_enrollment` and the `settled` flag now treat a held serial as in flight; the timer remains for a relay that stopped mid-call. Proof: `meet_hub::tests::a_signing_call_longer_than_the_settle_time_keeps_the_row_unresolvable`.
+
 ## ADR-0810: Make transition and release evidence explicit for Meet (2026-12-16)
 
 - **Status**: Accepted on the release branch. No deployment implied.
@@ -29814,6 +29816,7 @@ A dock over the titlebar also hid the handle that moves the window.
   - *Bounded stop.* Stop wakes the relay's event-feed long polls, and the final state save runs after a drain timeout too (the drain gets 17 s of the 25 s budget, the writes the rest); the stop still reports the timeout.
   - *Release start gate.* `stage` keeps checking the host loader digests in the signed inventory. The service start gate (`current --start`) and `activate` authenticate the signature, approval and files only, so a host library update never blocks a start or a rollback; installing a release on a patched host needs an inventory signed for that loader (`native/lucid-relay/docs/meet-release-runbook.md`, patch day).
   - *Migration.* An install from before signed releases is adopted rather than refused: Linux keeps a verified copy of the root-owned program file as the restore point (`adopt`, `restore`), and Docker adopts the recorded `lucid-relay-local:<version>` image once it is present and is the image the relay runs.
+  - *Migration, unit file (2026-12-21 amendment, verification of #874).* The new unit file was written at step 10, but the rollback that restores the adopted program and its unit was armed only at step 12. A failure in between (the firewall check, `systemctl enable`, `activate`) left the new unit on a host whose program was still the adopted regular file, so every later start failed the gate as an unmanaged installation. The Linux installer now arms a unit-only restore before it replaces the unit: on a failure before step 12 the unit goes back (or the one this run created is removed) and the running relay is not stopped. The full rollback also removes a unit this run created. Proof: `tests/deploy_scripts.rs` `meet_linux_failure_before_the_switch_restores_the_adopted_programs_unit_file` (Linux).
 
 ## ADR-0811: Include local command results in the Meet drain (2026-12-16)
 
