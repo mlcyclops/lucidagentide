@@ -47,7 +47,7 @@ pub(crate) enum Act {
 #[derive(Debug)]
 pub(crate) struct State<'a> {
     pub(crate) rows: &'a [SkillDirRow],
-    pub(crate) left_out: &'a [left_out::Item],
+    pub(crate) left_out: &'a left_out::LeftOut,
     pub(crate) load: &'a Load,
     pub(crate) confirm: Option<&'a str>,
     pub(crate) inspect: Option<&'a Inspect>,
@@ -147,7 +147,7 @@ fn directory(
     ui: &mut Ui,
     ctx: &AreaCtx<'_>,
     rows: &[SkillDirRow],
-    unused: &[left_out::Item],
+    unused: &left_out::LeftOut,
     acts: &mut Vec<Act>,
 ) {
     let (active, total) = counts(rows);

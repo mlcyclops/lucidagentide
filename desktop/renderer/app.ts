@@ -10000,7 +10000,8 @@ let skillsOpen = false;
 // on a real change (a toggle, a re-scan verdict, an added/removed skill) - never a needless flicker.
 let lastSkillsSig = "";
 let leftOut: LeftOutView["items"] = []; // P-GATE.2 (ADR-0853): program code for omp that LUCID does not use
-function checkLeftOut(): void { void noteLeftOut(bridge.leftOut, bridge.leftOutTold, openSkills); }
+function checkLeftOut(): void { void noteLeftOut(bridge.leftOut, bridge.leftOutTold, () => { goToLeftOut = true; openSkills(); }); }
+let goToLeftOut = false; // the note's "Show the list": the view opens at that list
 function openSkills(): void {
   skillsOpen = true;
   closeSettings(); closeKnowledge(); closePreview(); closeAgentBuilder(); closeIde();
@@ -10052,6 +10053,9 @@ async function renderSkills(): Promise<void> {
   const rows = skillRowsFrom(state.skills);
   if (skillsDirSig(rows) + leftOut.map((x) => x.path).join() !== lastSkillsSig || body.querySelector(".skdir-loading")) paintSkills(body, rows, false);
   else $("#skillsUpdating")?.remove(); // unchanged: just drop the "updating" chip
+  const list = goToLeftOut && $("#leftOut");
+  goToLeftOut = false;
+  if (list) { list.scrollIntoView({ block: "start" }); list.focus({ preventScroll: true }); }
 }
 /** Event-delegated per-row menu: toggle enable, inspect, re-scan, remove. */
 async function onSkillAction(e: Event): Promise<void> {

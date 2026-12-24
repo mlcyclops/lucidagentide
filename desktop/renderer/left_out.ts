@@ -20,7 +20,7 @@ export function leftOutSection(items: readonly LeftOut[]): string {
     const cut = x.path.search(/[\\/][^\\/]*$/) + 1;
     return `<div class="skdir-row leftout-row" data-tip="${esc(x.path)}"><span class="leftout-kind">${KIND[x.kind]}</span><b class="leftout-name">${esc(x.path.slice(cut))}</b><span class="leftout-path">${esc(x.path.slice(0, cut))}</span></div>`;
   }).join("");
-  return `<section class="skdir-group" id="leftOut"><h3 class="skdir-group-hd">Not used in LUCID <span class="skdir-count">${items.length}</span></h3>
+  return `<section class="skdir-group" id="leftOut" tabindex="-1" aria-label="Not used in LUCID"><h3 class="skdir-group-hd">Not used in LUCID <span class="skdir-count">${items.length}</span></h3>
     <div class="skdir-note">LUCID runs only its own program code in the agent. These files work in omp itself. An omp plugin from npm stays out whole, with its skills, text commands and agents; so do skills in a folder that <code>extensions:</code> names. Your other skills and text commands work here too.</div>${rows}</section>`;
 }
 

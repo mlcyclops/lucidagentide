@@ -92,6 +92,8 @@ try {
   await page.setViewport({ width: 1440, height: 900 }); await Bun.sleep(300);
   for (const b of await page.$$(`${NOTE} button`)) if ((await b.evaluate((n) => n.textContent.trim())) === "Show the list") { await b.click(); break; }
   await page.waitForSelector("#leftOut", { timeout: 15_000 }).catch(() => {});
+  await Bun.sleep(1500);
+  check(await page.evaluate(() => { const r = document.querySelector("#leftOut h3")?.getBoundingClientRect(); return !!r && r.top >= 0 && r.bottom <= innerHeight && document.activeElement?.id === "leftOut"; }), "the view opens at the list, with the focus on it");
   const rows = await page.$$eval("#leftOut .leftout-row", (r) => r.map((x) => x.textContent.trim()));
   check(rows.length === 3, `the Skills view lists them: ${rows.map((r) => r).join(", ")}`);
   for (const [t, width, height] of VIEWS) {

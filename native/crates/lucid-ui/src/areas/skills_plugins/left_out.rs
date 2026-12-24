@@ -7,8 +7,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use egui::Color32;
-use egui::{Label, RichText, Ui};
+use egui::{Align, Color32, Label, RichText, Ui};
 use lucid_ui_kit::widgets::{ToastAction, ToastOpts, ToastTone};
 
 use super::json::{Value, envelope_data, str_or_empty};
@@ -70,6 +69,8 @@ pub(crate) struct LeftOut {
     retry_at: Option<f64>,
     failed: u32,
     show: Option<ToastAction>,
+    /// The user asked for the list, and it has not been scrolled to yet.
+    pub(crate) reveal: bool,
     close: Option<ToastAction>,
 }
 
@@ -111,7 +112,9 @@ impl LeftOut {
         if self.close.as_ref().is_some_and(ToastAction::take_press) {
             self.close = None;
         }
-        self.show.as_ref().is_some_and(ToastAction::take_press)
+        let asked = self.show.as_ref().is_some_and(ToastAction::take_press);
+        self.reveal |= asked;
+        asked
     }
 
     fn land(&mut self, data: Option<Value>, ctx: &AreaCtx<'_>) {
@@ -145,15 +148,19 @@ impl LeftOut {
 
 /// The section of the directory; nothing when there is nothing to list. A row keeps one line, the
 /// name first; the tooltip has the whole path.
-pub(crate) fn section(ui: &mut Ui, ctx: &AreaCtx<'_>, items: &[Item]) {
+pub(crate) fn section(ui: &mut Ui, ctx: &AreaCtx<'_>, left_out: &LeftOut) {
+    let items = &left_out.items;
     if items.is_empty() {
         return;
     }
     let muted = ctx.palette().color("txt-3").unwrap_or(Color32::GRAY);
-    ui.horizontal(|ui| {
+    let head = ui.horizontal(|ui| {
         ui.label(RichText::new("Not used in LUCID").strong());
         ui.label(RichText::new(items.len().to_string()).small().color(muted));
     });
+    if left_out.reveal {
+        head.response.scroll_to_me(Some(Align::TOP));
+    }
     ui.label(
         RichText::new("LUCID runs only its own program code in the agent. These files work in omp itself. An omp plugin from npm stays out whole, with its skills, text commands and agents; so do skills in a folder that extensions: names. Your other skills and text commands work here too.")
             .small()

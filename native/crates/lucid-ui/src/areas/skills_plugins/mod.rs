@@ -703,13 +703,16 @@ impl Area for SkillsArea {
             ctx,
             &mut view::State {
                 rows: &self.rows,
-                left_out: &self.left_out.items,
+                left_out: &self.left_out,
                 load: &self.load,
                 confirm: self.confirm.as_ref().map(|c| c.name.as_str()),
                 inspect: self.inspect.as_ref(),
                 studio: self.studio.as_mut(),
             },
         );
+        if self.load == Load::Ready {
+            self.left_out.reveal = false; // the list has its place now
+        }
         for a in acts {
             self.act(a, ctx);
         }

@@ -1953,6 +1953,7 @@ body.resizing .sidebar,body.resizing .inspector{transition:none}
 .skdir-res-hd{font-size:11px;font-weight:600;text-transform:uppercase;color:var(--txt-3);margin:12px 0 6px}
 .skdir-res{font-size:12px;color:var(--txt-2);margin-bottom:4px}
 /* P-GATE.2 (ADR-0853): program code for omp that LUCID does not use */
+#leftOut:focus{outline:none} /* focused by the note's button, not by Tab */
 .leftout-row{align-items:center}
 .leftout-kind{flex:none;font-size:11px;color:var(--txt-2);white-space:nowrap}
 .leftout-name{flex:0 1 auto;min-width:60px;font-size:13px;font-weight:500;color:var(--txt);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

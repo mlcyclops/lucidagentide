@@ -853,6 +853,12 @@ fn files_made_for_omp_are_named_once_and_listed() {
         h.get_by_label("Show the list").click();
         h.run_steps(6);
         assert_eq!(h.state().nav().overlay(), Some(AreaId::SkillsPlugins));
+        // The first row, not the heading: the note has the same title while it fades.
+        let first = h.get_by_label("house-style.ts").rect();
+        assert!(
+            first.min.y > 0.0 && first.max.y < size.y,
+            "the list is in view: {first:?}"
+        );
         scroll_to(&mut h, "ticket.ts");
         for name in ["Not used in LUCID", "release-notes", "Custom tool"] {
             assert!(h.query_all_by_label(name).next().is_some(), "{name}");
