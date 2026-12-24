@@ -190,9 +190,17 @@ describe("ACPClient", () => {
 
   test("the second session needs a report of its own", async () => {
     const c = agent("if (sessions === 1) say(id, PARTS); else say(id, [])");
+    const err: string[] = [];
+    c.onStderr = (t) => { err.push(t); };
     c.start();
-    await ask(c, "session/new");
-    await expect(ask(c, "session/new")).rejects.toThrow("(security_extension)");
+    // A step without an answer fails by its name, with what the agent wrote (a real clock: the agent is a real process).
+    const step = <T>(name: string, p: Promise<T>): Promise<T> => {
+      const late = Promise.withResolvers<never>();
+      const timer = setTimeout(() => late.reject(new Error(`${name}: no answer in 20 s, ended=${c.isDead}, stderr=${JSON.stringify(err.join(""))}`)), 20_000);
+      return Promise.race([p, late.promise]).finally(() => clearTimeout(timer));
+    };
+    await step("first session", ask(c, "session/new"));
+    await expect(step("second session", ask(c, "session/new"))).rejects.toThrow("(security_extension)");
     await expect(ask(c, "session/prompt", "s1")).rejects.toThrow("(security_extension)"); // the agent has ended
   });
 });

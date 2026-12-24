@@ -22,7 +22,7 @@ test("lists program code for omp and nothing that still works in LUCID", async (
   put("home/.omp/plugins/node_modules/plain/package.json", "{}");
   put("market/p/hooks/post/x.ts");
   put("home/.omp/plugins/installed_plugins.json", JSON.stringify({ plugins: { p: [{ installPath: at("market/p") }] } }));
-  const found = (await findLeftOut(at("ws"), at("home/.omp/agent"))).map((x) => `${x.kind} ${x.path.slice(root.length + 1)}`).sort();
+  const found = (await findLeftOut(at("ws"), at("home/.omp/agent"))).map((x) => `${x.kind} ${x.path.slice(root.length + 1).replace(/\\/g, "/")}`).sort();
   expect(found).toEqual([
     "command ws/.omp/commands/c", "extension ws/.omp/extensions/a.ts", "extension ws/.omp/extensions/b", "extension ws/more.ts",
     "hook market/p/hooks/post/x.ts", "hook ws/.omp/hooks/pre/h.ts", "plugin home/.omp/plugins/node_modules/omp-one", "tool ws/.omp/tools/t.js",
