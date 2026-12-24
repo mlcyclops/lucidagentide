@@ -918,3 +918,63 @@ fn every_row_button_names_its_entry() {
         assert_eq!(names.len(), all, "{sec}: {names:?}");
     }
 }
+
+/// Tab walks a row from left to right, also where its buttons stand at the right end.
+#[test]
+fn tab_walks_a_row_as_it_reads() {
+    let accounts = r#"{"ok":true,"data":{"google":[{"id":"oauth:a","name":"Work","kind":"oauth","active":true,"identity":"a@x.com","removable":true},{"id":"oauth:b","name":"Home","kind":"oauth","active":false,"parked":true,"identity":"b@x.com","removable":true}]}}"#;
+    let keyed = local(1).replace(r#""authKind":"none""#, r#""authKind":"apikey""#);
+    for (sec, open_row, first, want) in [
+        (
+            "localProviders",
+            None,
+            "Enable / disable",
+            &[
+                "DGX enclave host, CUI-authorized",
+                "Test",
+                "Discover",
+                "Key",
+                "Remove this provider",
+            ][..],
+        ),
+        (
+            "providers",
+            Some("Google \u{b7} Gemini"),
+            "Rename this account",
+            &["Remove this account"][..],
+        ),
+    ] {
+        let e = all()
+            .get("/api/local-providers", &keyed)
+            .get("/api/accounts", accounts);
+        let mut h = open("models", sec, e);
+        if let Some(row) = open_row {
+            click(&mut h, row);
+        }
+        let focused = |h: &H| {
+            let node = h
+                .root()
+                .children_recursive()
+                .find(|n| n.accesskit_node().is_focused());
+            node.map(|n| (n.accesskit_node().label().unwrap_or_default(), n.rect()))
+        };
+        h.query_all_by_label(first)
+            .next()
+            .expect("the row's first control")
+            .focus();
+        steps(&mut h, 2);
+        let mut last = focused(&h).expect("focus").1;
+        for name in want {
+            h.key_press(egui::Key::Tab);
+            steps(&mut h, 2);
+            let (label, at) = focused(&h).expect("focus");
+            assert_eq!(&label, name, "{sec}");
+            // Onwards: further right on the same line, or on a line below.
+            assert!(
+                at.left() > last.left() || at.top() > last.top(),
+                "{sec}: {name} at {at:?} after {last:?}"
+            );
+            last = at;
+        }
+    }
+}

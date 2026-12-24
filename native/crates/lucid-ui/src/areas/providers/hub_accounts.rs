@@ -348,14 +348,12 @@ pub fn accounts_block(
             row(ui, |ui| {
                 let small = |icon, tip| Button::new(tip).icon(icon).icon_size(12.0).glyph(ICO_PAD);
                 let trash = small("trash", "Remove this account").kind(ButtonKind::Danger);
-                if a.removable && ui.add(trash).clicked() {
-                    edit.renaming = None;
-                    edit.removing = Some(a.id.clone());
-                }
-                if ui.add(small("pen", "Rename this account")).clicked() {
-                    edit.removing = None;
-                    edit.renaming = Some((a.id.clone(), a.name.clone()));
-                }
+                let trash = a.removable.then_some(trash);
+                let pen = small("pen", "Rename this account");
+                let gap = trash.as_ref().map_or(0.0, |t| t.measure(ui) + COL_GAP);
+                // Their room first, the buttons after the switch, so Tab walks the row as it reads.
+                let size = vec2(pen.measure(ui) + gap, 20.0);
+                let (at, _) = ui.allocate_exact_size(size, egui::Sense::hover());
                 if a.parked {
                     badge(ui, "parked", Tone::Neutral);
                 }
@@ -375,6 +373,20 @@ pub fn accounts_block(
                         job.append(&text, 0.0, style.format(ui.ctx(), l.txt_4));
                     }
                     ui.add(egui::Label::new(job).truncate());
+                });
+                let order = Layout::left_to_right(Align::Center);
+                ui.scope_builder(egui::UiBuilder::new().max_rect(at).layout(order), |ui| {
+                    ui.spacing_mut().item_spacing.x = COL_GAP;
+                    if ui.add(pen).clicked() {
+                        edit.removing = None;
+                        edit.renaming = Some((a.id.clone(), a.name.clone()));
+                    }
+                    if let Some(trash) = trash
+                        && ui.add(trash).clicked()
+                    {
+                        edit.renaming = None;
+                        edit.removing = Some(a.id.clone());
+                    }
                 });
             });
         });

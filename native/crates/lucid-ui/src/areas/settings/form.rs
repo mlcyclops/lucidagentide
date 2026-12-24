@@ -4,7 +4,9 @@
 //! The rows every settings card is built from (`.set-note`, `.voice-row`, `.goal-row`, `.prov-grid`,
 //! `.prov`), drawn with the kit's parts. The vault cards use them too.
 
-use egui::{Align, Layout, Rect, Response, Role, Sense, Ui, WidgetInfo, pos2, vec2};
+use std::cell::Cell;
+
+use egui::{Align, Layout, Rect, Response, Role, Sense, Ui, UiBuilder, WidgetInfo, pos2, vec2};
 use lucid_ui_kit::look::look;
 use lucid_ui_kit::paint::paint_icon;
 use lucid_ui_kit::parts::form::{Span, check, field_label, link, note_rich, rich, select};
@@ -310,6 +312,36 @@ pub(crate) fn split_row(
         trail(ui);
         ui.with_layout(Layout::left_to_right(Align::Center), lead);
     });
+}
+
+/// [`split_row`] for a row with controls on both sides: the room for `trail`, `width` wide and drawn
+/// left to right, is set aside first and `trail` drawn after `lead`, so Tab walks the row as it reads.
+pub(crate) fn split_row_in_order(
+    ui: &mut Ui,
+    height: f32,
+    width: f32,
+    trail: impl FnOnce(&mut Ui),
+    lead: impl FnOnce(&mut Ui),
+) {
+    let at = Cell::new(Rect::NOTHING);
+    split_row(
+        ui,
+        height,
+        |ui| {
+            at.set(
+                ui.allocate_exact_size(vec2(width, height), Sense::hover())
+                    .0,
+            )
+        },
+        |ui| {
+            lead(ui);
+            let order = Layout::left_to_right(Align::Center);
+            ui.scope_builder(UiBuilder::new().max_rect(at.get()).layout(order), |ui| {
+                ui.spacing_mut().item_spacing.x = COL_GAP;
+                trail(ui);
+            });
+        },
+    );
 }
 
 /// The height of [`name_lines`] with `subs` lines under the name.

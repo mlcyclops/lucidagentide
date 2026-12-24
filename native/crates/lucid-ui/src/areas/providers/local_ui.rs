@@ -31,8 +31,9 @@ use super::local_presets::{
     CHIPS_LABEL, LOCAL_MODEL_PRESETS, LocalModelDef, preset_chip_label, preset_chip_tip,
 };
 use crate::areas::settings::form::{
-    ROW_GAP, bare_row, field_width, fold_form, icon_btn, name_lines, name_lines_height, note_lead,
-    pick, plain_row, rule, saved_row, select_width, split_row, trail_width,
+    COL_GAP, ROW_GAP, bare_row, field_width, fold_form, icon_btn, name_lines, name_lines_height,
+    note_lead, pick, plain_row, rule, saved_row, select_width, split_row, split_row_in_order,
+    trail_width,
 };
 use crate::areas::{AreaCtx, EngineCall, EngineError};
 
@@ -1186,27 +1187,34 @@ impl LocalScreen {
         saved_row(ui, |ui| {
             let mut flipped = None;
             let mut enclave = None;
-            split_row(
+            // Left to right, as they stand.
+            let test = Button::new("Test");
+            let discover = Button::new("Discover");
+            let key = authed.then(|| Button::new("Key"));
+            let gone = Button::new("Remove this provider").icon("close");
+            let gone = gone.kind(ButtonKind::Danger).glyph(vec2(8.0, 4.0));
+            let buttons = [Some(&test), Some(&discover), key.as_ref(), Some(&gone)];
+            let widths = buttons.into_iter().flatten().map(|b| b.measure(ui));
+            let width = widths.fold(-COL_GAP, |sum, w| sum + w + COL_GAP);
+            split_row_in_order(
                 ui,
                 height,
+                width,
                 |ui| {
-                    let gone = Button::new("Remove this provider").icon("close");
-                    let gone = gone.kind(ButtonKind::Danger).glyph(vec2(8.0, 4.0));
-                    if clicked_once(&ui.add_enabled(!self.removing, gone)) {
-                        *act = Some(Action::Remove(pr.id.clone()));
-                    }
-                    let small = |ui: &mut Ui, label: &str, tip: &str| {
-                        tooltip(ui.add(Button::new(label)), tip).clicked()
-                    };
-                    if authed && small(ui, "Key", "Add / update the key in the vault") {
-                        *act = Some(Action::ToggleKey(pr.id.clone()));
+                    if tooltip(ui.add(test), TEST_TIP).clicked() {
+                        *act = Some(Action::Test(pr.base_url.clone()));
                     }
                     let tip = "Ask this endpoint what it serves and refresh the model list (uses the key from the vault)";
-                    if small(ui, "Discover", tip) {
+                    if tooltip(ui.add(discover), tip).clicked() {
                         *act = Some(Action::Discover(pr.id.clone()));
                     }
-                    if small(ui, "Test", TEST_TIP) {
-                        *act = Some(Action::Test(pr.base_url.clone()));
+                    if let Some(key) = key
+                        && tooltip(ui.add(key), "Add / update the key in the vault").clicked()
+                    {
+                        *act = Some(Action::ToggleKey(pr.id.clone()));
+                    }
+                    if clicked_once(&ui.add_enabled(!self.removing, gone)) {
+                        *act = Some(Action::Remove(pr.id.clone()));
                     }
                 },
                 |ui| {
