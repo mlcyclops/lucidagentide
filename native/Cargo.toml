@@ -119,3 +119,11 @@ enum_glob_use = "allow"                  # use Enum::* inside a function that ma
 [workspace.lints.cargo]
 # Empty crates declare their ADR-R001 dependencies now, so a wrong-direction import fails to compile.
 unused_dependencies = "allow"
+
+# Tests draw screens, compare pictures and hash passwords at their real cost, all in dependencies: unoptimized that
+# was most of their time (the UI test programs ran 3 to 5 times as long). The workspace's own crates stay
+# unoptimized, so a change to them builds as fast as before; a build from nothing takes longer. lucid-relay-client is
+# the exception: it instantiates the generic PBKDF2 itself.
+[profile.dev.package]
+"*".opt-level = 2
+lucid-relay-client.opt-level = 3
