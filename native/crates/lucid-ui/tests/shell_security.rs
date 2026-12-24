@@ -15,7 +15,9 @@ use std::sync::Arc;
 use egui::Vec2;
 use egui_kittest::kittest::Queryable;
 use egui_kittest::{Harness, SnapshotOptions};
-use lucid_ui::areas::{Engine, EngineCall, EngineReply, Method};
+use lucid_ui::areas::{
+    Engine, EngineCall, EngineError, EngineReply, EngineStream, Method, StreamCall,
+};
 use lucid_ui::shell::{MIN_SIZE, Shell};
 use lucid_ui_kit::audit::audit_harness;
 use serde_json::{Value, json};
@@ -583,6 +585,95 @@ fn a_press_never_releases_the_block_that_came_under_it() {
     h.run_steps(20);
     let new = json!([{ "id": "new" }]);
     assert_eq!(press(&mut h, &feed, at, 1), new, "once it was seen");
+}
+
+/// Ends every turn at once and keeps the answer to Approve until the test gives it.
+#[derive(Clone, Default)]
+struct Turns(Rc<RefCell<(Vec<String>, Vec<EngineReply>)>>);
+
+impl std::fmt::Debug for Turns {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Turns")
+    }
+}
+
+impl Engine for Turns {
+    fn call(&self, call: EngineCall, reply: EngineReply) {
+        if let Some(body) = lockdown_off::answer(&call.path) {
+            return reply(Ok(body.to_owned()));
+        }
+        match call.path.as_str() {
+            "/api/security" => reply(Ok(two_blocks().to_string())),
+            "/api/security/approve" => self.0.borrow_mut().1.push(reply),
+            _ => reply(Err(EngineError::Failed("refused".into()))),
+        }
+    }
+
+    fn is_running(&self) -> bool {
+        true
+    }
+
+    fn stream(&self, call: StreamCall) -> EngineStream {
+        let (stream, sink) = EngineStream::new();
+        if let StreamCall::Send(p) = call {
+            self.0.borrow_mut().0.push(p.text);
+            sink.push(lucid_api::ChatEvent::from_value(
+                json!({ "type": "done", "text": "ok" }),
+            ));
+        }
+        sink.finish(Ok(()));
+        stream
+    }
+}
+
+/// The prompts sent when Approve is answered late; with `second`, another prompt ran before the answer.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "one flag, named where it is passed"
+)]
+fn sent_around_a_late_release(second: bool) -> Vec<String> {
+    let engine = Turns::default();
+    let mut h = Harness::builder()
+        .with_size(WIDE)
+        .with_step_dt(0.03)
+        .build_ui_state(
+            |ui, shell: &mut Shell| shell.ui(ui),
+            Shell::new(Box::new(engine.clone())),
+        );
+    h.run_steps(20);
+    let say = |h: &mut Harness<'static, Shell>, text: &str| {
+        let field = egui::accesskit::Role::MultilineTextInput;
+        h.get_by_role(field).focus();
+        h.run_steps(3);
+        h.get_by_role(field).type_text(text);
+        h.run_steps(3);
+        h.key_press(egui::Key::Enter);
+        h.run_steps(8);
+    };
+    say(&mut h, "first");
+    h.get_by_label("Security").click();
+    h.run_steps(40);
+    press(&mut h, "Approve & retry");
+    if second {
+        say(&mut h, "second");
+    }
+    let reply = engine.0.borrow_mut().1.remove(0);
+    let mut done = block("b1", "bash");
+    done["status"] = json!("approved");
+    reply(Ok(json!({ "ok": true, "data": done }).to_string()));
+    h.run_steps(10);
+    assert!(shown(&h, "Released \u{b7} audited"), "the release landed");
+    engine.0.borrow().0.clone()
+}
+
+#[test]
+fn a_late_release_sends_the_stopped_prompt_only_when_no_other_ran_since() {
+    assert_eq!(sent_around_a_late_release(false), ["first", "first"]);
+    assert_eq!(
+        sent_around_a_late_release(true),
+        ["first", "second"],
+        "the newer prompt is not sent again"
+    );
 }
 
 #[test]

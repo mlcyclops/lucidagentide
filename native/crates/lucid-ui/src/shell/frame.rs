@@ -362,7 +362,9 @@ impl Frame {
         }
         match event {
             // Another session's figures, or a finished turn: read again now.
-            ShellEvent::SessionOpened { .. } | ShellEvent::SessionReset => {
+            ShellEvent::SessionOpened { .. }
+            | ShellEvent::SessionReset
+            | ShellEvent::WorkspaceOpened(_) => {
                 self.live = None;
                 self.memory = Fetch::new("/api/memory");
                 self.last_poll = f64::NEG_INFINITY;
@@ -498,6 +500,15 @@ mod tests {
         assert!(!again.sidebar.open);
         assert_eq!(again.sidebar.width, 300.0);
         assert_eq!(again.zoom(), 1.1);
+    }
+
+    #[test]
+    fn another_folder_drops_the_running_turns_figure() {
+        let mut f = Frame::default();
+        f.on_event(&ShellEvent::of(LiveUsage::new(420_000.0, 1_000_000.0)));
+        assert!(f.context_is_live());
+        f.on_event(&ShellEvent::WorkspaceOpened("/tmp/other".into()));
+        assert!(!f.context_is_live(), "it was the old folder's session");
     }
 
     #[test]

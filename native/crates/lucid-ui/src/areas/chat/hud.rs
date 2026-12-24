@@ -716,6 +716,8 @@ impl Hud {
             ChatEvent::Progress(raw) => {
                 if let Some(p) = Progress::parse(raw) {
                     self.progress = Some((p, now));
+                    // The view after a stop says whether a call can be stopped (`paintProgress`).
+                    self.remedies.stopped = false;
                 }
             }
             ChatEvent::Waiting(raw) => {
@@ -1327,6 +1329,19 @@ mod tests {
         assert_eq!(classify_intent("Summarize this"), Intent::Explain);
         assert_eq!(classify_intent("prefix suffix"), Intent::General);
         assert_eq!(classify_intent("hello"), Intent::General);
+    }
+
+    #[test]
+    fn the_next_progress_view_decides_about_stop_command_again() {
+        let stuck = ChatEvent::parse(
+            r#"{"type":"progress","progress":{"elapsedMs":4000,"lastSignalMs":1000,"stepsDone":0,"stepsOpen":[],"liveness":{"state":"stuck","label":"quiet for 5 m","detail":"d","canStopCall":true}}}"#,
+        )
+        .expect("progress");
+        let mut h = Hud::new("hi", 0, 0.0);
+        h.apply(&stuck, 1.0);
+        h.remedies.stopped = true;
+        h.apply(&stuck, 2.0);
+        assert!(!h.remedies.stopped, "another call of the turn got stuck");
     }
 
     #[test]

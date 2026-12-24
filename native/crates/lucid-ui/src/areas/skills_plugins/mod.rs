@@ -277,6 +277,9 @@ impl SkillsArea {
     /// `GET /api/skills`. It never posts: `POST /api/skills` replaces the engine's whole map of
     /// disabled built-in skills, and this app cannot read that map.
     fn refresh(&mut self, ctx: &AreaCtx<'_>) {
+        if let Some(kept) = Overrides::stored(ctx.prefs()) {
+            self.overrides = kept;
+        }
         self.load = if self.discovered.is_some() {
             Load::Updating
         } else {
@@ -453,6 +456,8 @@ impl SkillsArea {
                 let (key, gate) = (r.key.clone(), Gate::from(r.enableable));
                 let next = self.overrides.state(&key, gate).flip();
                 self.overrides.switch(&key, gate, next);
+                // The "/" list reads them there. A store that fails keeps the value for this run.
+                drop(self.overrides.keep(ctx.prefs()));
                 self.recompose();
                 self.list(ctx);
             }

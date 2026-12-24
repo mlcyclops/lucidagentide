@@ -15,7 +15,7 @@ use lucid_api::ChatEvent;
 use lucid_ui::areas::chat::ChatArea;
 use lucid_ui::areas::{
     Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, EngineStream, MemPrefs, Requests,
-    ShellEvent, StreamCall, StreamSink,
+    ShellEvent, StreamCall, StreamSink, UiPrefs,
 };
 use lucid_ui::shell::Shell;
 use serde_json::{Value, json};
@@ -158,6 +158,8 @@ fn chat(e: &Eng) -> Chat {
     let mut h = Harness::builder()
         .with_size(Vec2::new(1100.0, 800.0))
         .with_step_dt(1.0 / 60.0)
+        // Descriptions of bundled skills hold an arrow the test fonts lack.
+        .allow_missing_glyphs()
         .build_ui_state(
             |ui, s: &mut Direct| {
                 let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &s.requests, &s.engine)
@@ -277,6 +279,62 @@ fn the_chooser_keeps_its_prompt_while_the_session_changes() {
     raise(&mut h, &ShellEvent::SessionKept);
     click(&mut h, QUEUE);
     assert_eq!(e.sends(), ["go", "second"]);
+}
+
+#[test]
+fn the_chooser_closes_when_another_session_opens() {
+    let e = Eng::new();
+    let mut h = chat(&e);
+    start(&mut h, &e, "go");
+    type_in(&mut h, "for session one");
+    press(&mut h, Key::Enter);
+    assert!(h.query_by_label(QUEUE).is_some());
+    e.set("/api/session", ok(&json!({"messages": [], "total": 0})));
+    raise(&mut h, &ShellEvent::SessionOpened { id: "s2".into() });
+    h.run_steps(4);
+    assert!(
+        h.query_by_label(QUEUE).is_none(),
+        "no choice about the last session's turn"
+    );
+    assert_eq!(field(&h).trim(), "for session one", "the text is kept");
+    assert_eq!(e.sends(), ["go"]);
+}
+
+/// The rows of the "/" popup after `typed`, with `off` as the stored skill switches.
+fn slash_rows(off: &str, typed: &str) -> Vec<String> {
+    let skill = |name: &str| {
+        json!({"name": name, "description": "", "root": "project", "trust": "trusted",
+            "invocation": format!("/skill:{name}"), "enableable": true})
+    };
+    let e = Eng::new();
+    e.set(
+        "/api/skills",
+        ok(&json!([skill("zed-kept"), skill("zed-off")])),
+    );
+    let mut h = chat(&e);
+    h.state()
+        .prefs
+        .set("lucid.skill-enabled", off)
+        .expect("kept");
+    type_in(&mut h, typed);
+    h.query_all_by_role(Role::ListBoxOption)
+        .filter_map(|n| n.accesskit_node().label())
+        .collect()
+}
+
+#[test]
+fn the_slash_popup_leaves_out_skills_that_are_switched_off() {
+    let has = |rows: &[String], label: &str| rows.iter().any(|r| r == label);
+    let all = slash_rows("{}", "/skill:zed");
+    assert!(has(&all, "/skill:zed-kept") && has(&all, "/skill:zed-off"));
+    assert!(has(&slash_rows("{}", "/code"), "Code Review"));
+
+    let off = r#"{"project:zed-off":false,"bundled:code-review":false}"#;
+    let rows = slash_rows(off, "/skill:zed");
+    assert!(has(&rows, "/skill:zed-kept"), "{rows:?}");
+    assert!(!has(&rows, "/skill:zed-off"), "{rows:?}");
+    let rows = slash_rows(off, "/code");
+    assert!(!has(&rows, "Code Review"), "{rows:?}");
 }
 
 #[test]

@@ -363,6 +363,10 @@ pub struct PickerScreen {
     thinking: Option<Thinking>,
     /// The list shown is the kept copy; the engine has not answered yet.
     cached: bool,
+    /// Thinking level picks whose answer is still out.
+    thinks_out: u32,
+    /// The thinking level the engine last confirmed, while a pick is out.
+    think_before: Option<String>,
     /// The row under the pointer and since when.
     hover: Option<(String, f64)>,
     /// Number of the last re-read sent, and whether its answer is still out.
@@ -539,7 +543,7 @@ impl PickerScreen {
         }
         curated_models(cfg, &self.opts())
             .into_iter()
-            .filter(|m| self.claude_ok || !is_api_only_model(&m.value) || is_gov_model(&m.value))
+            .filter(|m| self.unavailable(&m.value).is_none())
             .map(|m| {
                 let name = clean_model_name(&m.name).to_owned();
                 let current = m.value == cfg.current;
@@ -700,7 +704,17 @@ impl PickerScreen {
                     self.set_current(before);
                 }
                 Msg::Thought(r, asked, before) => {
-                    if let Some(t) = r.ok().and_then(|(_, t)| t).filter(|t| t.current == asked) {
+                    self.thinks_out = self.thinks_out.saturating_sub(1);
+                    let applied = r.ok().and_then(|(_, t)| t).filter(|t| t.current == asked);
+                    // A later pick is still out: its answer decides, and falls back to what applied.
+                    if self.thinks_out > 0 {
+                        if applied.is_some() {
+                            self.think_before = Some(asked);
+                        }
+                        continue;
+                    }
+                    let before = self.think_before.take().unwrap_or(before);
+                    if let Some(t) = applied {
                         ctx.toast(
                             ToastOpts::new(
                                 format!("Thinking: {}", t.label(&asked)),
@@ -843,6 +857,8 @@ impl PickerScreen {
                     return;
                 };
                 let before = std::mem::replace(&mut t.current, v.clone());
+                self.think_before.get_or_insert_with(|| before.clone());
+                self.thinks_out += 1;
                 let body = json!({ "configId": "thinking", "value": v }).to_string();
                 self.call(ctx, EngineCall::post("/api/setConfig", body), |r| {
                     let r = r.map(|d| configs(&d)).map_err(|e| e.to_string());
@@ -1578,5 +1594,95 @@ impl<T: Copy> Read<T> {
             Self::Got(t) => Some(*t),
             Self::Pending | Self::Failed => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use super::*;
+    use crate::areas::{Engine, EngineReply, Requests};
+
+    /// Keeps every answer until the test gives it.
+    #[derive(Default)]
+    struct Held(RefCell<Vec<EngineReply>>);
+
+    impl std::fmt::Debug for Held {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("Held")
+        }
+    }
+
+    impl Engine for Held {
+        fn call(&self, _: EngineCall, reply: EngineReply) {
+            self.0.borrow_mut().push(reply);
+        }
+
+        fn is_running(&self) -> bool {
+            true
+        }
+    }
+
+    const OPUS: &str = "anthropic/claude-opus-5-5";
+    const MYTHOS: &str = "asksage-anthropic/claude-mythos-5";
+
+    fn ready() -> PickerScreen {
+        let options = [OPUS, MYTHOS].map(|v| ModelOption::new(v, v)).to_vec();
+        PickerScreen {
+            config: Some(Load::Ready(ModelConfig {
+                current: OPUS.to_owned(),
+                options,
+            })),
+            gov: Read::Got(GovState {
+                configured: true,
+                only: false,
+            }),
+            managed: Read::Got(ManagedLock::default()),
+            claude_ok: true,
+            thinking: Some(Thinking {
+                current: "low".to_owned(),
+                options: Vec::new(),
+            }),
+            ..PickerScreen::default()
+        }
+    }
+
+    #[test]
+    fn search_offers_no_model_the_list_calls_unavailable() {
+        let s = ready();
+        assert!(s.unavailable(MYTHOS).is_some());
+        let offered: Vec<String> = s.choices().into_iter().map(|c| c.0).collect();
+        assert_eq!(offered, [OPUS]);
+    }
+
+    /// The level shown after "high" and then "xhigh" were picked and answered in that order.
+    fn level_after(answers: [Result<&str, &str>; 2]) -> String {
+        let engine = Held::default();
+        let q = Requests::default();
+        let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &q, &engine);
+        let mut s = ready();
+        s.act(&ctx, Action::Think("high".to_owned()));
+        s.act(&ctx, Action::Think("xhigh".to_owned()));
+        let replies = engine.0.take();
+        for (reply, answer) in replies.into_iter().zip(answers) {
+            reply(match answer {
+                Ok(level) => Ok(json!({ "ok": true, "data": [
+                    { "id": "thinking", "currentValue": level,
+                      "options": [{ "value": level, "name": level }] }] })
+                .to_string()),
+                Err(why) => Err(EngineError::Failed(why.to_owned())),
+            });
+        }
+        s.drain(&ctx);
+        s.thinking.map(|t| t.current).unwrap_or_default()
+    }
+
+    #[test]
+    fn two_quick_thinking_picks_end_on_the_level_that_applied_last() {
+        assert_eq!(level_after([Err("500"), Err("500")]), "low");
+        assert_eq!(level_after([Ok("high"), Err("500")]), "high");
+        assert_eq!(level_after([Err("500"), Ok("xhigh")]), "xhigh");
+        assert_eq!(level_after([Ok("high"), Ok("xhigh")]), "xhigh");
     }
 }

@@ -391,6 +391,7 @@ const state = {
   asksageTokens: null as { used: number; remaining: number | null; limit: number } | null,
   asksageDatasetList: [] as string[], // ADR-0219: the account's full dataset list for the titlebar Datasets picker
   sessionMode: "cui" as "cui" | "search", // ADR-0219: this chat session's CUI (no web search) vs Search mode
+  sessionModeId: "" as string, // the session that mode was read for; "" until the engine named one
   dodAck: false as boolean, // ADR-0219: the DoD/STIG Notice & Consent banner has been acknowledged this launch
   chinaAck: false as boolean, // P-IDE.1c: user acknowledged the China-origin data-sovereignty warning (Settings unlock)
   thirdPartyAck: false as boolean, // user acknowledged the third-party / non-U.S. "More providers" warning
@@ -15335,6 +15336,7 @@ function showDodBanner(): void {
 async function loadSessionMode(): Promise<void> {
   const r = await bridge.sessionMode().catch(() => null);
   state.sessionMode = r?.mode === "search" ? "search" : "cui";
+  state.sessionModeId = r?.id ?? ""; // the session this mode was read for: a change names it
   renderSessionMode();
 }
 /** Sync the titlebar CUI/Search toggle + the violet CUI banner. Both appear ONLY under AskSage lockdown. */
@@ -15354,7 +15356,7 @@ async function applySessionMode(mode: "cui" | "search"): Promise<void> {
   if (mode === "search") { confirmSwitchToSearch(); return; }
   state.sessionMode = "cui";
   renderSessionMode();
-  await bridge.setSessionMode("cui").catch(() => null);
+  await bridge.setSessionMode("cui", state.sessionModeId || undefined).catch(() => null);
 }
 /** The spillage warning before enabling Search on a session that may hold CUI. */
 function confirmSwitchToSearch(): void {
@@ -15366,6 +15368,7 @@ function confirmSwitchToSearch(): void {
   </div>`);
   document.body.append(scrim, box);
   const close = () => { scrim.remove(); box.remove(); };
+  const asked = state.sessionModeId; // the question is about this session
   box.addEventListener("click", async (e) => {
     const t = e.target as HTMLElement;
     if (t.closest("[data-yes]")) {
@@ -15375,9 +15378,10 @@ function confirmSwitchToSearch(): void {
     }
     if (t.closest("[data-no]")) {
       close();
+      if (asked !== state.sessionModeId) return; // another session is open now: it was not asked about
       state.sessionMode = "search";
       renderSessionMode();
-      await bridge.setSessionMode("search").catch(() => null);
+      await bridge.setSessionMode("search", asked || undefined).catch(() => null);
       showToast({ tone: "ok", title: "Search enabled for this session", desc: "Web search is on for this chat. Do NOT select CUI datasets here.", timeout: 4200 });
     }
   });
