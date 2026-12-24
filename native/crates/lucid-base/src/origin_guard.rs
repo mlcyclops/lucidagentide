@@ -95,8 +95,9 @@ pub fn token_valid(provided: Option<&str>, expected: &str) -> bool {
     p.iter().zip(&e).fold(0u16, |acc, (a, b)| acc | (a ^ b)) == 0
 }
 
-/// Input of [`api_authorized`] (TS `ApiAuthInput`).
-#[derive(Debug, Clone, Copy)]
+/// Input of [`api_authorized`] (TS `ApiAuthInput`). Its `Debug` gives the path, the lengths of the tokens that
+/// came with the request and the two flags.
+#[derive(Clone, Copy)]
 pub struct ApiAuthInput<'a> {
     /// Request path.
     pub path: &'a str,
@@ -120,6 +121,18 @@ pub struct ApiAuthInput<'a> {
     pub channel_authorized: bool,
     /// Routes a channel's token opens.
     pub channel_routes: Option<&'a HashSet<String>>,
+}
+
+impl std::fmt::Debug for ApiAuthInput<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ApiAuthInput")
+            .field("path", &self.path)
+            .field("header_token_len", &self.header_token.map(str::len))
+            .field("query_token_len", &self.query_token.map(str::len))
+            .field("controller_authorized", &self.controller_authorized)
+            .field("channel_authorized", &self.channel_authorized)
+            .finish_non_exhaustive()
+    }
 }
 
 /// May this /api request proceed? Each token opens its own kind of route (UI, agent, controller) and anything

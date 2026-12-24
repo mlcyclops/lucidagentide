@@ -15,12 +15,13 @@
 use std::collections::BTreeMap;
 
 use egui::{
-    Align, Color32, CornerRadius, Frame, Label, Layout, Margin, RichText, Sense, Stroke,
+    Align, Color32, CornerRadius, Frame, Id, Label, Layout, Margin, RichText, Sense, Stroke,
     StrokeKind, Ui, vec2,
 };
 use lucid_ui_kit::paint::{alpha, mix};
 use lucid_ui_kit::parts::{
-    Button, ButtonKind, IconButton, IconButtonKind, Tone, empty_state, pill, section_sub, stat_chip,
+    Button, ButtonKind, IconButton, IconButtonKind, Tone, empty_state, keyed, pill, section_sub,
+    settling, stat_chip,
 };
 use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::widgets::format::{load_color, pct};
@@ -447,7 +448,9 @@ impl SecurityPanel {
                     );
                 }
                 for b in active {
-                    panel.block(ui, p, b, true, &mut pressed);
+                    keyed(ui, ("live-block", str_of(b, "id")), |ui| {
+                        panel.block(ui, p, b, true, &mut pressed);
+                    });
                 }
                 if !approved.is_empty() {
                     let n = approved.len();
@@ -467,7 +470,9 @@ impl SecurityPanel {
                         .id_salt("dismissed")
                         .show(ui, |ui| {
                             for b in dismissed {
-                                panel.block(ui, p, b, false, &mut pressed);
+                                keyed(ui, ("live-block", str_of(b, "id")), |ui| {
+                                    panel.block(ui, p, b, false, &mut pressed);
+                                });
                             }
                         });
                 }
@@ -562,38 +567,42 @@ impl SecurityPanel {
                 if own_line {
                     cut(ui, meta.clone());
                 }
-                ui.horizontal(|ui| {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if active {
-                            let dismiss = Button::new("Dismiss").icon("close").tip(
-                                "Dismiss|Acknowledge this block and move it to the Dismissed \
-                                 section. The call STAYS blocked - this only clears it from the \
-                                 active queue. The audit record is kept.",
-                            );
-                            if self.button(ui, dismiss) && !id.is_empty() {
+                // A new block comes first and moves the others: a press meant for another one answers nothing.
+                let rule = settling(ui.ctx(), Id::unique(("live-block", &id)), ());
+                rule.answers(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if active {
+                                let dismiss = Button::new("Dismiss").icon("close").tip(
+                                    "Dismiss|Acknowledge this block and move it to the Dismissed \
+                                     section. The call STAYS blocked - this only clears it from the \
+                                     active queue. The audit record is kept.",
+                                );
+                                if self.button(ui, dismiss) && !id.is_empty() {
+                                    *pressed = Some(Pressed {
+                                        act: Act::Dismiss(id.clone()),
+                                    });
+                                }
+                            }
+                            let approve = Button::new("Approve & retry")
+                                .kind(ButtonKind::Ok)
+                                .icon("check")
+                                .tip(
+                                    "Approve & retry|Release this one blocked call (audited) and \
+                                     re-send your last message so the agent can try again. Use only \
+                                     if you're sure it was a false positive.",
+                                );
+                            if self.button(ui, approve) && !id.is_empty() {
                                 *pressed = Some(Pressed {
-                                    act: Act::Dismiss(id.clone()),
+                                    act: Act::Approve(id.clone()),
                                 });
                             }
-                        }
-                        let approve = Button::new("Approve & retry")
-                            .kind(ButtonKind::Ok)
-                            .icon("check")
-                            .tip(
-                                "Approve & retry|Release this one blocked call (audited) and \
-                                 re-send your last message so the agent can try again. Use only \
-                                 if you're sure it was a false positive.",
-                            );
-                        if self.button(ui, approve) && !id.is_empty() {
-                            *pressed = Some(Pressed {
-                                act: Act::Approve(id.clone()),
-                            });
-                        }
-                        if !own_line {
-                            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                                cut(ui, meta);
-                            });
-                        }
+                            if !own_line {
+                                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                                    cut(ui, meta);
+                                });
+                            }
+                        });
                     });
                 });
             });

@@ -618,7 +618,10 @@ impl InstalledTab {
             ui.label(RichText::new(format!("No plugins match \"{}\".", query.trim())).color(muted));
         } else {
             for p in shown {
-                card(ui, ctx, p, self.notes.get(&p.id), &mut acts);
+                // The list is filtered and read again while it shows: a press stays with the card it began on.
+                lucid_ui_kit::parts::keyed(ui, ("plugin-card", &p.id), |ui| {
+                    card(ui, ctx, p, self.notes.get(&p.id), &mut acts);
+                });
             }
         }
         if let Some(s) = &mut self.sheet {

@@ -53,8 +53,8 @@ pub(crate) enum Kind {
     Secret,
 }
 
-/// One single-line field; the kit's inputs and the functions above draw through it.
-#[derive(Debug)]
+/// One single-line field; the kit's inputs and the functions above draw through it. Its `Debug` names its kind
+/// and the length of its text.
 pub(crate) struct Field<'a> {
     value: &'a mut String,
     name: &'a str,
@@ -64,6 +64,16 @@ pub(crate) struct Field<'a> {
     pub(crate) width: Option<f32>,
     /// Its text, when it is not the 13px of `.prov-key`.
     pub(crate) text: TypeStyle,
+}
+
+impl std::fmt::Debug for Field<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Field")
+            .field("name", &self.name)
+            .field("kind", &self.kind)
+            .field("len", &self.value.len())
+            .finish_non_exhaustive()
+    }
 }
 
 impl<'a> Field<'a> {
@@ -276,4 +286,22 @@ fn menu(resp: &Response, value: &mut String, kind: Kind) -> bool {
         resp.context_menu(&mut body);
     }
     changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn debug_text_names_kind_and_length() {
+        for kind in [Kind::Plain, Kind::Secret] {
+            let mut text = "sk-live-0042".to_owned();
+            let mut field = Field::new(&mut text, "Key");
+            field.kind = kind;
+            let shown = format!("{field:?}");
+            assert!(!shown.contains("0042"), "{shown}");
+            assert!(shown.contains(&format!("{kind:?}")), "{shown}");
+            assert!(shown.contains("len: 12"), "{shown}");
+        }
+    }
 }

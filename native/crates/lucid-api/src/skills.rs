@@ -44,8 +44,9 @@ pub struct McpServerStatus {
     pub token_last4: Option<String>,
 }
 
-/// The body of `mcpUpsert`. Absent fields are not sent; `id` absent creates a new server.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// The body of `mcpUpsert`. Absent fields are not sent; `id` absent creates a new server. Its `Debug` gives the
+/// length of the token.
+#[derive(Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct McpServerInput {
@@ -65,6 +66,39 @@ pub struct McpServerInput {
     /// Enabled flag.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
+}
+
+impl std::fmt::Debug for McpServerInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("McpServerInput")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .field("transport", &self.transport)
+            .field("url", &self.url)
+            .field("token_len", &self.token.as_ref().map(String::len))
+            .field("enabled", &self.enabled)
+            .finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::McpServerInput;
+
+    #[test]
+    fn debug_text_gives_the_length_of_the_token() {
+        let input = McpServerInput {
+            id: None,
+            name: "Docs".to_owned(),
+            transport: None,
+            url: "https://mcp.example/sse".to_owned(),
+            token: Some("tok-live-0042".to_owned()),
+            enabled: Some(true),
+        };
+        let shown = format!("{input:?}");
+        assert!(!shown.contains("0042"), "{shown}");
+        assert!(shown.contains("token_len: Some(13)"), "{shown}");
+    }
 }
 
 /// Where a skill comes from (`SKILL_ROOTS` in `desktop/skills_gov.ts`).

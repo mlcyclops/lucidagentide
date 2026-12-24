@@ -244,6 +244,8 @@ struct Inbox {
     saved: Vec<bool>,
     /// A write landed: read the list again.
     reload: bool,
+    /// A create was sent and has not answered: Save is off until it does.
+    saving: bool,
     /// The newest list read asked; an older reply landing late is dropped.
     // Deliberate: the TS `void renderAutomations` lets an out-of-order reply win.
     seq: u64,
@@ -314,11 +316,15 @@ impl Automations {
     fn post(&self, ctx: &AreaCtx<'_>, repaint: egui::Context, path: &str, body: &Json) {
         let inbox = Arc::clone(&self.inbox);
         let create = path == "/api/automations";
+        if create {
+            lock(&inbox).saving = true;
+        }
         ctx.engine().call(
             EngineCall::post(path, body.to_string()),
             Box::new(move |r| {
                 let mut i = lock(&inbox);
                 if create {
+                    i.saving = false;
                     i.saved.push(r.as_deref().is_ok_and(is_ok));
                 }
                 i.reload = true;
@@ -454,7 +460,8 @@ impl Automations {
                 .icon("check")
                 .kind(ButtonKind::Ok);
             ui.add_space((ui.available_width() - save.measure(ui)).max(0.0));
-            if ui.add(save).clicked() {
+            let saving = lock(&self.inbox).saving;
+            if ui.add_enabled(!saving, save).clicked() {
                 let goal = self.form.goal.trim();
                 if goal.is_empty() {
                     ctx.toast(

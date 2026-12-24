@@ -186,8 +186,8 @@ pub fn oauth_accounts_key(views: Option<&Vec<AccountView>>) -> String {
     ids.join("\n")
 }
 
-/// What the user did in the block.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// What the user did in the block. `Debug` gives the length of an added key.
+#[derive(Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum AcctAction {
     /// Make this account the active one.
@@ -205,6 +205,22 @@ pub enum AcctAction {
     Rename(String, String),
     /// Remove an account (confirmed).
     Remove(String),
+}
+
+impl std::fmt::Debug for AcctAction {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Switch(id) => f.debug_tuple("Switch").field(id).finish(),
+            Self::Add { name, key } => f
+                .debug_struct("Add")
+                .field("name", name)
+                .field("key", &super::hub_ui::Redacted(key.len()))
+                .finish(),
+            Self::AddMissing => f.write_str("AddMissing"),
+            Self::Rename(id, name) => f.debug_tuple("Rename").field(id).field(name).finish(),
+            Self::Remove(id) => f.debug_tuple("Remove").field(id).finish(),
+        }
+    }
 }
 
 /// Typing state of the block for the open tile. `Debug` leaves out the typed key.
@@ -435,6 +451,20 @@ fn row(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn debug_text_of_an_added_account_gives_the_length_of_its_key() {
+        let add = AcctAction::Add {
+            name: "Work".to_owned(),
+            key: "sk-live-0042".to_owned(),
+        };
+        let shown = format!("{add:?}");
+        assert!(!shown.contains("0042"), "{shown}");
+        assert!(
+            shown.contains("Work") && shown.contains("12 chars"),
+            "{shown}"
+        );
+    }
 
     #[test]
     fn snapshot_reads_and_words_match_app_ts() {
