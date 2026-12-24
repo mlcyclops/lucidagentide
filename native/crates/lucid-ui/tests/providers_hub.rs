@@ -394,6 +394,11 @@ fn harness(theme_id: &'static str, size: Vec2, engine: Box<dyn Engine>) -> Harne
     };
     let mut h = Harness::builder().with_size(size).build_ui_state(
         |ui, rig: &mut Rig| {
+            if !lucid_ui_kit::look::enabled(ui.ctx()) {
+                lucid_ui_kit::look::enable(ui.ctx());
+                ui.ctx().request_repaint();
+                return;
+            }
             let palette = theme::palette(rig.theme).expect("palette");
             theme::apply(ui.ctx(), palette);
             egui::CentralPanel::default().show(ui, |ui| {
@@ -745,7 +750,7 @@ fn providers_accounts_block_switch_add_rename_remove() {
         h.query_by_label("Work \u{b7} a@x.com").is_some(),
         "row name and identity"
     );
-    assert!(h.query_by_label("PARKED").is_some(), "parked badge");
+    assert!(h.query_by_label("parked").is_some(), "parked badge");
     assert!(
         h.query_by_label("Disconnect all").is_some(),
         "two OAuth accounts: Disconnect all"
@@ -980,16 +985,8 @@ fn open_ultra(h: &mut Harness<'static, Rig>) {
     h.run();
     h.get_by_label("Google \u{b7} AI Ultra").click();
     h.run();
-    // The opened card can end below the window; a row out of sight has no node.
-    let at = h.get_by_label("Google \u{b7} AI Ultra").rect().center();
-    h.hover_at(at);
-    h.event(egui::Event::MouseWheel {
-        unit: egui::MouseWheelUnit::Point,
-        delta: egui::vec2(0.0, -300.0),
-        modifiers: egui::Modifiers::NONE,
-        phase: egui::TouchPhase::Move,
-        source: egui::MouseWheelSource::Wheel,
-    });
+    h.get_by_label("Sign in with Google (AI Ultra)")
+        .scroll_to_me();
     h.run();
     h.get_by_label("Sign in with Google (AI Ultra)").click();
     h.run();
@@ -1197,7 +1194,7 @@ fn providers_card_badges_and_extra_fields_post_and_clear() {
     h.get_by_label("Amazon \u{b7} Bedrock").click();
     h.run();
     assert!(
-        h.query_by_label("CONFIGURED").is_some(),
+        h.query_by_label("configured").is_some(),
         "fields set, no key: configured"
     );
     assert!(h.query_by_label("Access key ID").is_some() && h.query_by_label("Region").is_some());
@@ -1250,10 +1247,12 @@ fn providers_card_badges_and_extra_fields_post_and_clear() {
     let report = audit_harness(&h);
     assert!(report.is_clean(), "fields: {report:?}");
 
+    h.get_by_label("Anthropic \u{b7} Claude").scroll_to_me();
+    h.run();
     h.get_by_label("Anthropic \u{b7} Claude").click();
     h.run();
     assert!(
-        h.query_by_label("OAUTH ACTIVE").is_some(),
+        h.query_by_label("OAuth active").is_some(),
         "card head badge"
     );
 }
@@ -1423,7 +1422,7 @@ fn providers_debug_never_prints_typed_secrets() {
 fn providers_hub_shows_the_subscription_notice() {
     let h = harness("lucid-dark", WIDE, Box::new(FakeEngine::new(Mode::Ok)));
     assert!(
-        h.query_by_label("Subscriptions are not unlimited agent time.")
+        h.query_by_label_contains("Subscriptions are not unlimited agent time.")
             .is_some()
     );
 }

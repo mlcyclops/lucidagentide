@@ -297,7 +297,7 @@ fn is_dropped_var(name: &OsStr) -> bool {
 }
 
 /// Takes out of `command`'s environment what would point its git elsewhere.
-fn drop_git_vars(command: &mut Command) {
+pub fn drop_git_vars(command: &mut Command) {
     for (name, _) in std::env::vars_os().filter(|(name, _)| is_dropped_var(name)) {
         command.env_remove(name);
     }

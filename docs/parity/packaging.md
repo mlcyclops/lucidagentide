@@ -38,7 +38,7 @@ omp comes from the registry with the hash in `bun.lock`, and only in a version t
   This ends when the Rust app becomes the released one, which needs an import of the old data folder.
 - **`lucid://` stays with the released app**: no package registers it.
 - **WebKitGTK is not linked into the Linux app.** The web view is `resources/liblucid_webview.so`, loaded with the first
-  page. Without WebKitGTK 4.1 the app works, and a page says what to install.
+  page. Without WebKitGTK 4.1 the app works, and a page says what to install. No screen opens a page yet.
 
 ## Measured
 

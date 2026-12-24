@@ -124,7 +124,7 @@ fn still(stills: &mut SnapshotResults, h: &mut Harness<'_, St>, card: &str, name
     stills.extend(h.take_snapshot_results());
 }
 
-/// A still with a select's list open over the card: a popup, so the card's box audit does not
+/// A still with a select's list or a popover open over the card: a popup, so the card's box audit does not
 /// apply.
 fn still_open_list(stills: &mut SnapshotResults, h: &mut Harness<'_, St>, name: &str) {
     h.remove_cursor();
@@ -367,7 +367,7 @@ fn local_add_toasts() {
     );
     press(&mut h, "Add provider");
     let confirm = toast(&h, "Couldn't save the provider");
-    click(&mut h, "No auth (open, e.g. local Ollama)");
+    click(&mut h, "Auth");
     click(&mut h, "Bearer token");
     press(&mut h, "Add provider");
     let paste = toast(&h, "Paste the API key");
@@ -497,7 +497,7 @@ fn vault_card_states() {
 
     let mut h = vault();
     press_nth(&mut h, "Rotate", 0);
-    still(&mut stills, &mut h, VAULT_CARD, "SETTINGS-580-after-rotate");
+    still_open_list(&mut stills, &mut h, "SETTINGS-580-after-rotate");
 
     let mut h = vault();
     press_nth(&mut h, "Remove", 0);
@@ -1179,10 +1179,10 @@ fn local_row_toasts_and_key_field() {
     let stored = toast(&h, "Key stored in the vault");
     let window = |h: &mut Harness<'static, St>, pick: &str, reply: String, title: &str| {
         post(h, "/api/result-window", reply);
-        h.get_by_role_and_label(Role::ComboBox, "Automatic (sized to the model)")
+        h.get_by_role_and_label(Role::ComboBox, "Tool output window")
             .scroll_to_me();
         settle(h);
-        h.get_by_role_and_label(Role::ComboBox, "Automatic (sized to the model)")
+        h.get_by_role_and_label(Role::ComboBox, "Tool output window")
             .click();
         settle(h);
         h.get_by_label(pick).click();

@@ -157,6 +157,7 @@ import { armJob, armSnapshot, CLI_CLIENT_HEADER, injectTokenMeta, isUiHeartbeat,
 import { applyWakeTask, type Platform as OsPlatform, type WakeTaskAction } from "./os_schedule.ts"; // P-WAKE.1: one OS task per armed job
 import { ephemeralInstallReason, externalWakeState, launcherKey, reconcileJobOsTasks, REARM_TO_KEEP, syncJobOsTask as syncOsTask, type ExternalWakeState, type OsTaskDeps } from "./job_os_task.ts"; // P-WAKE.1: arm, disarm and delete wiring
 import { loadJobArmKey, type JobArmKey } from "./job_arm_key.ts"; // P-WAKE.1: the vault-held key the arm snapshot is signed with
+import { keyringAnswered, readKeyringInBackground } from "./engine_vault.ts";
 import { keyVaultDir } from "./settings_store.ts";
 import { jobAutoAllowed, managedFleetMaxLanes, managedJobsPolicy } from "./managed_config.ts"; // P-WAKE.1 (ADR-0483 item 6): jobs.* and fleet.maxLanes
 import type { ScheduledJob } from "./scheduled_jobs.ts";
@@ -207,7 +208,7 @@ import { setDefaultWindowsHide } from "./acp.ts";
 import { HeadedBrowserRevealer } from "./headed_browser_reveal.ts"; // P-BROWSER.5 (ADR-0456): show the headed browser omp's broker spawns hidden
 import { bunProbeVerdict, isOmpSpawnFailure, OMP_PROBE_TIMEOUT_MS, ompUnavailableReport, resolveOmpBin } from "./omp_bin.ts"; // the omp binary, PROVEN runnable (fixes the v2.0.0 OAuth EPERM)
 import { listLocalProviders, upsertLocalProvider, removeLocalProvider, setLocalProviderEnabled, vaultHoldsRef } from "./settings_store.ts";
-import { onSettingsChanged, reloadEnv, settingsRoute, settingsSaved, takeSettingsToken, undoSettings, withSettingsSaved } from "./settings_store.ts";
+import { keyVaultStatus, onSettingsChanged, reloadEnv, savedKeysReady, settingsRoute, settingsSaved, takeSettingsToken, undoSettings, withSettingsSaved } from "./settings_store.ts";
 import { SETTINGS_CHANGE_ROUTE, SettingsNotSaved } from "./settings_path.ts";
 import { oauthMemory, setOauthMemory } from "./settings_store.ts"; // P-AUTH.RELOGIN1 (ADR-0640)
 import { setWorldUpdatesAnnounced, worldUpdatesAnnounced } from "./settings_store.ts"; // P-WORLDS.UPDATE1 (ADR-0685)
@@ -739,6 +740,11 @@ onSettingsChanged((effects) => {
     if (effects.has("workspace") && collabManager.active) collabManager.refreshOptions();
   }
 });
+// A keyring that is slow to answer holds up only what needs a saved key (savedKeysReady), not the start. One that
+// answers at once is waited for, so that nothing below ever sees the keys missing.
+readKeyringInBackground((dir) => { if (dir === keyVaultDir()) { reloadEnv(); applyVaultEnv(); } });
+keyVaultStatus(); // asks it
+if (!(await keyringAnswered(keyVaultDir(), 1000))) console.error("[vault] the keyring has not answered yet; the engine starts without waiting for it");
 applyEnv(mayHoldGlobalEnv); // make stored API keys available to a spawned omp acp (never under a reserved env name)
 applyVaultEnv(); // P-VAULT-V2.1 (ADR-0474): credentials the engine vault holds, under the env names main used to inject
 if (loadSettings().headroomEnabled) startHeadroom(); // resume the opt-in compression proxy
@@ -1977,7 +1983,7 @@ console.log(laneHolders ? `[fleet] lane holders on (${laneHolders.binary})` : "[
 const fleet: FleetLaneManager = new FleetLaneManager({
   holders: laneHolders,
   maxLanes: () => managedFleetMaxLanes(), // P-WAKE.1 (ADR-0483 item 6)
-  argv: fleetLaneArgv, masterModel: () => backend.activeModelName(), recordLaneSession: appendLaneLedger,
+  argv: fleetLaneArgv, masterModel: () => backend.activeModelName() || chosenModel() || lastChatModel(), recordLaneSession: appendLaneLedger,
   contain: containLaneSpawn, // P-SANDBOX.21 (ADR-0826): lanes run in the main session's sandbox
   masterSessionId: () => backend.currentSessionId(), // P-SWITCH.2 (ADR-0404): one session, one owner
   claims: backend.writeClaims, history: backend.durations, // P-WAIT.1: one set of file claims, P-PROGRESS.1: one estimate history, with the master
@@ -6290,6 +6296,9 @@ return Bun.serve({
         }
         return json({ ok: true, data: out });
       }
+      if (p === "/api/auth" || p === "/api/accounts") { // which keys are there: unknown, not "none", until the keyring says
+        try { await savedKeysReady(); } catch (e) { return json({ ok: false, error: clientError(e, "the saved keys could not be read") }); }
+      }
       if (p === "/api/auth") return json({ ok: true, data: authWithOauthErrors() });
       if (p === "/api/auth/key" && req.method === "POST") {
         const { env, key } = await readBody<{ env?: unknown; key?: unknown }>(req);
@@ -8708,9 +8717,12 @@ backend.startAutomationScheduler();
 // arm record (armed before P-WAKE.1, or stripped by a store writer) is disarmed for the user to re-arm, never signed
 // here; a job no longer armed loses its task; a task registered with a launcher this install no longer has is
 // registered again. No jobs: nothing to reconcile, and the OS key store is not touched.
-{
+async function startJobs(): Promise<void> {
   const jobs = loadJobs();
   if (jobs.length) {
+    // The key that signs a job comes from the keyring: no job is judged, and none fires, before it has answered.
+    keyVaultStatus();
+    while (!(await keyringAnswered(keyVaultDir(), 60_000))) { /* asked again */ }
     let launcher: string | null;
     try { launcher = launcherKey(wakeLauncher()); } catch { launcher = null; }
     const r = reconcileJobOsTasks(jobs, { sync: syncJobOsTask, wake: externalWake(), launcher });
@@ -8722,8 +8734,9 @@ backend.startAutomationScheduler();
       }
     }
   }
+  jobScheduler.start();
 }
-jobScheduler.start();
+void startJobs().catch((e) => { console.error(`[jobs] the scheduler did not start: ${e instanceof Error ? e.message : String(e)}`); });
 // The omp Chrome browser relay: under the `browserRelay: "auto"` policy, register the per-user native-messaging host now.
 // Detached (the bind never waits), idempotent (a host that is already ready is not touched), and it never loads the
 // extension into Chrome. Under `user` it only repairs a host the user installed whose launcher omp rewrote (ADR-0724).

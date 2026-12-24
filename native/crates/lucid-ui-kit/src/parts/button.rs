@@ -69,6 +69,8 @@ pub struct Button<'a> {
     tip: &'a str,
     width: Option<f32>,
     pad_x: Option<f32>,
+    ring: bool,
+    glyph: Option<egui::Vec2>,
 }
 
 impl<'a> Button<'a> {
@@ -82,6 +84,8 @@ impl<'a> Button<'a> {
             tip: "",
             width: None,
             pad_x: None,
+            ring: false,
+            glyph: None,
         }
     }
 
@@ -115,6 +119,35 @@ impl<'a> Button<'a> {
         self
     }
 
+    /// How wide it draws itself without a fixed width.
+    pub fn measure(&self, ui: &Ui) -> f32 {
+        let part = self.kind.part(look(ui.ctx()));
+        let text = if self.kind == ButtonKind::Link {
+            &ROW
+        } else {
+            &part.text
+        };
+        let pad = self
+            .pad_x
+            .map_or(part.pad.left + part.pad.right, |x| 2.0 * x);
+        let icon = self.icon.map_or(0.0, |_| self.icon_size + part.gap);
+        let g = text.one_line(
+            ui.ctx(),
+            self.label,
+            egui::Color32::PLACEHOLDER,
+            f32::INFINITY,
+        );
+        (g.size().x + icon + pad + 2.0 * part.rest.border.width)
+            .ceil()
+            .max(part.size.x)
+    }
+
+    /// The faint green line inside a button that saves a field (`.prov-row .btn-mini.ok`).
+    pub fn ringed(mut self) -> Self {
+        self.ring = true;
+        self
+    }
+
     /// The padding of `.modal-actions .btn-mini`: 6px and 16px.
     pub fn in_dialog(mut self) -> Self {
         self.pad_x = Some(16.0);
@@ -122,10 +155,40 @@ impl<'a> Button<'a> {
     }
 }
 
+impl Button<'_> {
+    /// The button as its icon alone (`.acct-ico`), `pad` around it. The label is its name.
+    pub fn glyph(mut self, pad: egui::Vec2) -> Self {
+        self.glyph = Some(pad);
+        self
+    }
+
+    fn glyph_ui(&self, ui: &mut Ui, part: &Part, pad: egui::Vec2) -> Response {
+        let size = egui::Vec2::splat(self.icon_size + 2.0 * part.rest.border.width) + 2.0 * pad;
+        let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+        resp.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), self.label));
+        if ui.is_rect_visible(rect) {
+            let painted = paint_part(ui, rect, &resp, part, Chosen::No);
+            let at = egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(self.icon_size));
+            if let Some(name) = self.icon {
+                paint_icon(&painted.painter, at, name, painted.text);
+            }
+        }
+        let tip = if self.tip.is_empty() {
+            self.label
+        } else {
+            self.tip
+        };
+        tooltip(resp.on_hover_cursor(egui::CursorIcon::PointingHand), tip)
+    }
+}
+
 impl Widget for Button<'_> {
     fn ui(self, ui: &mut Ui) -> Response {
         let l = look(ui.ctx());
         let part = self.kind.part(l);
+        if let Some(pad) = self.glyph {
+            return self.glyph_ui(ui, part, pad);
+        }
         // `.btn-link` inherits the font of the text around it: the 13px row.
         let text = if self.kind == ButtonKind::Link {
             &ROW
@@ -159,6 +222,14 @@ impl Widget for Button<'_> {
         resp.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), self.label));
         if ui.is_rect_visible(rect) {
             let painted = paint_part(ui, rect, &resp, part, Chosen::No);
+            if self.ring {
+                let ink = alpha(l.green, 0.22 + 0.23 * painted.hover);
+                let inner = rect.shrink(border);
+                let edge = egui::Stroke::new(1.0, ink);
+                let radius = part.rest.radius - border;
+                let kind = egui::StrokeKind::Inside;
+                painted.painter.rect_stroke(inner, radius, edge, kind);
+            }
             let shift = match painted.state {
                 State::Hover | State::Pressed => part.face(painted.state).shift_y,
                 _ => 0.0,

@@ -5,11 +5,15 @@
 //! `desktop/renderer/app.ts:5265` and `:6475`): drawn only once the gov gateway is configured,
 //! it reads `/api/asksage/tokens` (`dev.ts:6388`) into the monthly token usage strip.
 
-use egui::{Frame, Layout, RichText, Sense, Ui, Vec2};
+use egui::{Layout, Sense, Stroke, StrokeKind, Ui, Vec2};
+use lucid_ui_kit::look::look;
+use lucid_ui_kit::parts::form::info_dot;
+use lucid_ui_kit::parts::surface;
+use lucid_ui_kit::type_scale::{NOTE, SMALL};
 use lucid_ui_kit::widgets::format::fmt_num;
 use serde_json::Value;
 
-use super::asksage::{asksage_key_gen, ready_data, tok};
+use super::asksage::{asksage_key_gen, ready_data};
 use super::{Card, CardReq};
 use crate::areas::AreaCtx;
 use crate::areas::settings::fetch::{Fetch, Load, b, ready};
@@ -84,50 +88,52 @@ impl Card for Quota {
             return;
         }
         let t = ready_data(load).cloned();
-        Frame::group(ui.style()).show(ui, |ui| {
+        let l = look(ui.ctx());
+        surface(ui, &l.allowance, &l.allowance.rest, |ui| {
+            const TITLE: &str = "AskSage Monthly Token Usage";
             ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing = Vec2::new(7.0, 7.0);
+            let head = NOTE.weight(600.0);
             let Some(t) = t else {
-                // `!t`: the spinner stays while the gateway answers null (kept from the original).
-                ui.label(RichText::new("AskSage Monthly Token Usage").strong());
-                // A static line, not a spinner: a null answer never resolves, so a spinner would
-                // repaint forever.
-                ui.label(RichText::new("reading usage from the gov gateway…").weak());
+                // `!t`: the line stays while the gateway answers null (kept from the original).
+                head.line_label(ui, TITLE, l.txt);
+                SMALL.line_label(ui, "reading usage from the gov gateway…", l.txt_2);
                 return;
             };
             let num = |k: &str| t.get(k).and_then(Value::as_f64);
             let used = num("used").unwrap_or(0.0);
             let limit = num("limit").unwrap_or(0.0);
             let pct = quota_pct(used, limit);
-            ui.horizontal(|ui| {
-                ui.add(
-                    egui::Label::new(RichText::new("AskSage Monthly Token Usage").strong())
-                        .truncate(),
-                )
-                .on_hover_text(TIP);
-                ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(
-                        RichText::new(format!("{} / {}", fmt_num(used), fmt_num(limit))).strong(),
-                    );
+            let row = Vec2::new(ui.available_width(), 20.0);
+            ui.allocate_ui_with_layout(row, Layout::right_to_left(egui::Align::Center), |ui| {
+                let figure = format!("{} / {}", fmt_num(used), fmt_num(limit));
+                NOTE.weight(600.0).mono().line_label(ui, &figure, l.txt_2);
+                ui.with_layout(Layout::left_to_right(egui::Align::Center), |ui| {
+                    head.line_label(ui, TITLE, l.txt);
+                    info_dot(ui, &format!("{TITLE}|{TIP}"));
                 });
             });
+            // `.aq-bar`.
             let (rect, _) =
-                ui.allocate_exact_size(Vec2::new(ui.available_width(), 6.0), Sense::hover());
+                ui.allocate_exact_size(Vec2::new(ui.available_width(), 10.0), Sense::hover());
             let painter = ui.painter();
-            painter.rect_filled(rect, 3.0, tok(ctx, "line", ui.visuals().faint_bg_color));
-            let mut bar = rect;
-            bar.set_width(rect.width() * pct_f32(pct) / 100.0);
-            painter.rect_filled(
-                bar,
-                3.0,
-                tok(ctx, quota_color(pct), ui.visuals().text_color()),
-            );
+            let edge = Stroke::new(1.0, l.line_soft);
+            painter.rect(rect, 6.0, l.bg_sunk, edge, StrokeKind::Inside);
+            let color = match quota_color(pct) {
+                "red" => l.red,
+                "amber" => l.amber,
+                _ => l.green,
+            };
+            let mut bar = rect.shrink(1.0);
+            bar.set_width(bar.width() * pct_f32(pct) / 100.0);
+            painter.rect_filled(bar, 5.0, color);
             let mut line = format!("{}% used", (pct + 0.5).floor());
             if let Some(r) = num("remaining") {
                 line.push_str(" · ");
                 line.push_str(&fmt_num(r));
                 line.push_str(" left");
             }
-            ui.label(RichText::new(line).weak());
+            SMALL.line_label(ui, &line, l.txt_2);
         });
     }
 }

@@ -36,6 +36,14 @@ pub(super) fn flip(ui: &Ui, id: Id, was: Open) {
     ui.data_mut(|d| d.insert_temp(id, was == Open::No));
 }
 
+/// Asks for the next frame of an animation in `rect`, unless it is scrolled out of sight.
+pub(in super::super) fn animate(ui: &Ui, rect: Rect, ms: u64) {
+    if ui.is_rect_visible(rect) {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(ms));
+    }
+}
+
 /// A label of its own accessible name over a painted row.
 pub(in super::super) fn named(r: &Response, role: Role, name: &str) {
     r.widget_info(|| WidgetInfo::labeled(role, true, name));
@@ -163,8 +171,7 @@ fn paint_state(ui: &Ui, left: egui::Pos2, s: RowState<'_>) {
             let t = if lucid_ui_kit::look::reduced_motion(ui.ctx()) {
                 0.0
             } else {
-                ui.ctx()
-                    .request_repaint_after(std::time::Duration::from_millis(40));
+                animate(ui, at, 40);
                 ui.input(|i| i.time)
             };
             spinner(p, at, t, l.cyan);

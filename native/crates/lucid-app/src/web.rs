@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! The window with its web views: the Preview says what to show, `lucid-webview` puts it over the
+//! The window with the old window in it: `lucid_ui::old_window` says what to show, `lucid-webview` puts it over the
 //! rect egui reserved (ADR-R002).
 
 use std::path::PathBuf;
@@ -10,10 +10,8 @@ use std::time::Duration;
 
 use eframe::egui;
 use lucid_shell::engine::launch_keys::Nonce;
-use lucid_shell::os::opener;
 use lucid_ui::areas::AreaId;
-use lucid_ui::areas::preview::{Desktop, place_of};
-use lucid_ui::old_window::OldWindows;
+use lucid_ui::old_window::{OldWindows, place_of};
 use lucid_webview::geom::{Rect, visible_bounds};
 use lucid_webview::host::{Host, Scale};
 use lucid_webview::views::{Source, Views};
@@ -99,19 +97,13 @@ impl<F: FnMut(&mut egui::Ui)> Window<F> {
         let host = Host::new(views.clone(), Arc::new(move || wake.request_repaint()));
         if let (Some((engine, without)), true) = (old, host.is_some()) {
             OldWindows {
-                views: views.clone(),
+                views,
                 open: Arc::new(move |place| old_window(&engine, place)),
                 answer: Arc::new(calls::answer),
                 without,
             }
             .install(ctx);
         }
-        Desktop {
-            views: host.is_some().then_some(views),
-            show_in_folder: Arc::new(|path| opener::show_in_folder(path, &opener::SystemOpener)),
-            open_file: Arc::new(|path| opener::reveal_path(path, &opener::SystemOpener)),
-        }
-        .install(ctx);
         Self { draw, host }
     }
 }

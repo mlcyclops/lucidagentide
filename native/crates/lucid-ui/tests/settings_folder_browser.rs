@@ -112,7 +112,7 @@ fn browse_from_home_into_a_subfolder_up_and_confirm() {
     click(&mut h, "projects");
     h.get_by_label("/home/ada/projects");
     click(&mut h, "lucid-app, git");
-    h.get_by_label("Open lucid-app  git");
+    h.get_by_label("Open lucid-app");
     h.get_by_label("No subfolders here.");
     click(&mut h, "Up");
     h.get_by_label("/home/ada/projects");
@@ -240,6 +240,59 @@ fn evidence(p: &'static Palette, size: Vec2, name: &str, results: &mut SnapshotR
     let out = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../docs/parity/evidence");
     h.snapshot_options(name, &SnapshotOptions::new().output_path(out));
     results.extend(h.take_snapshot_results());
+}
+
+/// A focused folder stays the focused one when a repository above it is scrolled out of view.
+#[test]
+fn enter_opens_the_focused_folder_after_scrolling() {
+    let dirs: Vec<String> = (0..40)
+        .map(|i| {
+            let git = i % 3 == 0;
+            format!(r#"{{"name":"dir{i:02}","path":"/home/ada/dir{i:02}","isGit":{git}}}"#)
+        })
+        .collect();
+    let listing = format!(
+        r#"{{"ok":true,"data":{{"path":"/home/ada","parent":"/home","home":"/home/ada","dirs":[{}]}}}}"#,
+        dirs.join(",")
+    );
+    let mut h = opened(
+        FakeEngine::default()
+            .get("/api/workspace", &fx("workspace.json"))
+            .get("/api/vault/list", &fx("vault_list.json"))
+            .get(HOME, &listing),
+    );
+    last(&h, "dir08").focus();
+    h.run();
+    assert!(last(&h, "dir08").accesskit_node().is_focused());
+    // dir00, a repository, leaves the list at its top; dir08 stays in it.
+    let over = last(&h, "dir08").rect().center();
+    h.hover_at(over);
+    h.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, -120.0),
+        modifiers: egui::Modifiers::NONE,
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Wheel,
+    });
+    for _ in 0..12 {
+        h.step();
+    }
+    assert!(
+        last(&h, "dir08").rect().top() < over.y - 60.0,
+        "it scrolled"
+    );
+    h.key_press(egui::Key::Enter);
+    h.run();
+    let asked: Vec<String> = h
+        .state()
+        .engine
+        .calls
+        .borrow()
+        .iter()
+        .map(|c| c.path.clone())
+        .filter(|p| p.contains("fs/list?path="))
+        .collect();
+    assert_eq!(asked, ["/api/fs/list?path=%2Fhome%2Fada%2Fdir08"]);
 }
 
 #[test]

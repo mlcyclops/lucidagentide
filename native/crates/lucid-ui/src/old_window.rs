@@ -12,12 +12,11 @@ use std::time::Duration;
 use egui::{Context, EmbeddedView, Id, Rect, Sense, Ui, vec2};
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 use lucid_webview::message::LucidMessage;
-use lucid_webview::views::{Event, Source, View, Views};
+use lucid_webview::views::{Event, Source, View, ViewId, Views};
 use lucid_webview::window::answer;
 use serde_json::{Map, Value, json};
 
 use crate::areas::chat::parts::send_to_chat::SendToChat;
-use crate::areas::preview::place_of;
 use crate::areas::{AreaCtx, AreaId, ShellEvent};
 
 /// The preference that turns the old window on; it holds from the next start.
@@ -385,6 +384,11 @@ fn keep(ctx: &AreaCtx<'_>, draft: String) {
     if !draft.is_empty() {
         ctx.raise(ShellEvent::of(SendToChat(draft)));
     }
+}
+
+/// The name of the place the window reserves for `view` ([`egui::EmbeddedView`]).
+pub fn place_of(view: ViewId) -> Id {
+    Id::unique(("lucid-web-view", view))
 }
 
 /// Room for the view under a bar `high` points tall.

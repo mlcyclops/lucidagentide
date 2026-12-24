@@ -18,7 +18,9 @@ use super::events::ChatEvent;
 use super::stall::{SlowPending, slow_phase_label};
 use super::steps::{ToolCall, describe_tool};
 use super::subagent::human_ms;
-use super::views::common::{HUD, PartSize, caps, close_button, named, part_button, text_width};
+use super::views::common::{
+    HUD, PartSize, animate, caps, close_button, named, part_button, text_width,
+};
 
 /// The note the Check-in card's button sends into the running turn (app.ts `STATUS_ASK`).
 pub const STATUS_ASK: &str = "Please give a brief status update: what is finished, what you are doing now, what remains. Then continue.";
@@ -848,7 +850,11 @@ impl Hud {
         }
         let swap = ((now - self.phase_at) / SWAP_S).clamp(0.0, 1.0);
         if swap < 1.0 {
-            ui.ctx().request_repaint();
+            animate(
+                ui,
+                egui::Rect::from_min_size(ui.cursor().min, vec2(1.0, 20.0)),
+                0,
+            );
         }
         self.line_ui(ui, now, swap);
         if let Some((line, alive)) = self.strip_lines(now) {
@@ -996,8 +1002,7 @@ impl Hud {
                     reason = "a share of the slide, 0 to 1"
                 )]
                 let t = (now / 1.6).fract() as f32;
-                ui.ctx()
-                    .request_repaint_after(std::time::Duration::from_millis(40));
+                animate(ui, bar, 40);
                 t
             };
             let w = bar.width() * 0.3;
@@ -1054,8 +1059,7 @@ impl Hud {
         let share = if reduced_motion(ui.ctx()) {
             1.0
         } else {
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(60));
+            animate(ui, rect, 60);
             #[expect(
                 clippy::as_conversions,
                 clippy::cast_possible_truncation,

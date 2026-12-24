@@ -277,6 +277,7 @@ impl Area for FleetArea {
         acts.run(&mut self.fleet, ctx, ui.ctx(), now);
         self.fleet.acts = acts;
         dock::remember(&mut self.fleet, ctx);
+        crate::shell::signals::set_dock_pill(ui.ctx(), dock::minimized(&self.fleet));
         self.fleet.jobs.show(ui, ctx);
         self.fleet.automations.show(ui, ctx.palette(), ctx);
         // Preview opens one page today; the lane id goes along once it hosts one per agent.
