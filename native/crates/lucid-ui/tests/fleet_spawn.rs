@@ -113,6 +113,7 @@ impl FakeEngine {
             (Method::Get, "/api/vault/list") => VAULT_LIST.to_owned(),
             (Method::Post, "/api/vault/put") => self.put.to_owned(),
             (Method::Get, "/api/config") => self.config.to_owned(),
+            (Method::Get, "/api/config?fresh=1") => CONFIG.to_owned(),
             (Method::Get, "/api/asksage") => self.asksage.to_owned(),
             (Method::Get, "/api/managed") => self.managed.to_owned(),
             (Method::Get, "/api/local-providers") => self.locals.to_owned(),
@@ -618,6 +619,34 @@ fn spawn_waits_for_models_and_never_ticks_remember_after_typing() {
         "Remember stayed off"
     );
     assert_eq!(spawn_bodies(&h)[0]["model"], "anthropic/claude-opus-5-5");
+}
+
+/// `docs/parity/lean-start.md`: the form does not wait for omp.
+#[test]
+fn spawn_is_ready_before_omp_has_given_its_models() {
+    // Nothing known yet, and one model from an earlier run.
+    for (config, first) in [
+        (r#"{"ok":true,"data":[],"asOf":0}"#, Value::Null),
+        (
+            r#"{"ok":true,"asOf":1,"data":[{"id":"model","currentValue":"a/old","options":[{"value":"a/old","name":"Old"}]}]}"#,
+            "a/old".into(),
+        ),
+    ] {
+        for wait in [false, true] {
+            let mut h = harness_with("lucid-dark", WIDE, WORKSPACE, Some(OK.into()), |e| {
+                e.config = config;
+                e.hold = vec!["/api/config?fresh=1"];
+            });
+            if wait {
+                release(&mut h);
+            }
+            click_spawn(&mut h);
+            let model = spawn_bodies(&h)[0]["model"].clone();
+            // omp's own list takes the place of the old one.
+            let own: Value = "anthropic/claude-opus-5-5".into();
+            assert_eq!(model, if wait { own } else { first.clone() });
+        }
+    }
 }
 
 #[test]

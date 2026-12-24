@@ -347,6 +347,10 @@ enum Mode {
     Ok,
     Fail,
     Empty,
+    /// The list of an earlier run is there, omp's own is not.
+    Old,
+    /// The same, and omp does not start.
+    OldOnly,
     NoClaude,
     Lockdown,
     ManagedLockdown,
@@ -421,6 +425,12 @@ impl Engine for FakeEngine {
         let r: Result<String, EngineError> = match (self.mode, path.as_str()) {
             (Mode::Fail, _) => Err(EngineError::Failed("engine said no".into())),
             (Mode::Empty, "/api/config") => ok(json!([])),
+            (Mode::Old | Mode::OldOnly, "/api/config") => {
+                let data = config_json("xai/grok-4.7", &["xai/grok-4.7"]);
+                Ok(json!({ "ok": true, "data": data, "asOf": 1 }).to_string())
+            }
+            (Mode::OldOnly, "/api/config?fresh=1") => Err(EngineError::Failed("no omp".into())),
+            (_, "/api/config?fresh=1") => ok(config_json("openai/gpt-6-sol", IDS)),
             (Mode::Collide, "/api/config") => ok(config_json(
                 "xai/grok-4.7",
                 &["xai/grok-4.7", "xai-oauth/grok-4.7"],
@@ -996,4 +1006,18 @@ fn providers_picker_rereads_lockdown_when_an_overlay_closes() {
         h.query_by_label("Grok 4.7").is_none(),
         "direct rows hidden under the new lockdown"
     );
+}
+
+/// `docs/parity/lean-start.md`: the picker shows the last list until omp has given its own.
+#[test]
+fn the_picker_shows_the_last_list_and_then_omps_own() {
+    for (mode, more) in [(Mode::Old, true), (Mode::OldOnly, false)] {
+        let mut h = harness("lucid-dark", WIDE, Box::new(FakeEngine::new(mode)));
+        h.run();
+        // The current model has its name in two places.
+        let shows = |name| h.query_all_by_label(name).next().is_some();
+        assert!(shows("Grok 4.7"));
+        assert_eq!(shows("Gemini 4 Neon"), more);
+        assert!(h.query_by_label_contains("Couldn't load models").is_none());
+    }
 }
