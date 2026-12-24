@@ -6,12 +6,13 @@
 //! Pure decision cores first, each a port of one TypeScript module:
 //! [`launch`] (spawn command and environment), [`port_guard`] (the nonce handshake), [`orphan`]
 //! (reaping our own orphan), [`parent_watch`], [`discovery`]; `lucid_base::leftover_reaper` has the leftovers of
-//! an unclean run. [`launch_keys`] holds the per-launch token and nonce, [`supervisor`] the start, health,
+//! an unclean run. [`front_door`] puts the program in front of the engine that owns its port. [`launch_keys`] holds the per-launch token and nonce, [`supervisor`] the start, health,
 //! restart and stop loop over a [`supervisor::Spawner`] seam.
 
 mod js;
 
 pub mod discovery;
+pub mod front_door;
 pub mod launch;
 pub mod launch_keys;
 pub mod orphan;

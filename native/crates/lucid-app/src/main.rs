@@ -244,8 +244,14 @@ impl App {
                     if self.last_check.elapsed() >= LIVENESS_EVERY {
                         self.last_check = Instant::now();
                         if let Ok(mut run) = w.run.try_lock() {
-                            if run.exited() && w.engine.is_running() {
-                                w.engine.mark_down();
+                            let down = run.exited() || run.is_between_engines();
+                            // A restart from the window marks it itself.
+                            if down == w.engine.is_running() && self.restarting.is_none() {
+                                if down {
+                                    w.engine.mark_down();
+                                } else {
+                                    w.engine.mark_up();
+                                }
                             }
                             if let Some(text) = run.take_notice() {
                                 self.shell.show_notice(LEFT_RUNNING, &text);
