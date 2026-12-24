@@ -36,6 +36,8 @@ Beside an installed Lucid Agent
     macOS    ~/Library/Application Support/LucidAgentIDE-5329
     Windows  %APPDATA%\LucidAgentIDE-5329
   lucid:// links still open the installed Lucid Agent.
+  One file of the browser relay is written here although this app does not install the relay: omp, the agent
+  program inside, notes its version in ~/.omp/browser-relay/installs.json at its start when a relay is installed.
 
   You find again what lies in ~/.omp: your sessions, settings, model list, and the sign-ins of the agent.
   You do not find again what lies in the data folder of the other app: security findings and usage figures,
