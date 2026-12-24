@@ -84,6 +84,8 @@ struct World {
     /// What the next answers to a question get; held when there is none.
     replies: VecDeque<Result<String, EngineError>>,
     held: Vec<EngineReply>,
+    /// The explanations asked for (TLDR).
+    explain: Vec<EngineReply>,
 }
 
 #[derive(Default, Clone)]
@@ -134,6 +136,10 @@ impl Eng {
 
 impl Engine for Eng {
     fn call(&self, c: EngineCall, reply: EngineReply) {
+        if c.path == "/api/explain" {
+            self.0.lock().expect("lock").explain.push(reply);
+            return;
+        }
         if c.path != PERMISSION {
             return reply(Err(EngineError::Failed("no route".into())));
         }
@@ -426,6 +432,8 @@ fn an_answer_the_engine_did_not_take_can_be_given_again() {
         assert_eq!(said[0].0, "Your answer was not taken");
         assert!(said[0].1.starts_with("HTTP 500."), "{said:?}");
         assert!(says(&h, "Your answer was not taken. Answer again."));
+        // That line moved the answers.
+        h.run_steps(40);
         click(&mut h, "Block");
         assert_eq!(e.answers(), ["c exec:allow-once", "c exec:deny"]);
         assert_eq!(toasts(&h)[0].0, "Blocked");
@@ -528,4 +536,110 @@ fn a_question_comes_to_rest_at_every_window_height() {
         }
     }
     assert!(moving.is_empty(), "{moving:?}");
+}
+
+const EXEC: [&str; 5] = [
+    "Allow once (this command)",
+    "Allow for the rest of this turn",
+    "Always allow this program",
+    "Always allow every command",
+    "Block",
+];
+
+/// The places of the answers to a command.
+fn places(h: &H) -> Vec<Pos2> {
+    let at = |n: &str| h.get_by_label(n).rect().center();
+    EXEC.iter().map(|n| at(n)).collect()
+}
+
+#[test]
+fn a_double_click_on_an_answer_that_is_refused_gives_one_answer() {
+    for (i, id) in [
+        "exec:allow-once",
+        "exec:allow-turn",
+        "exec:allow-program",
+        "exec:danger",
+        "exec:deny",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let e = Eng::default();
+        e.replies([Err(EngineError::Failed("HTTP 500".into()))]);
+        let mut h = asked(&e, &[exec("c", "ls")]);
+        let before = places(&h);
+        click_at(&mut h, before[i]);
+        h.run_steps(4);
+        assert_ne!(places(&h), before, "the line above the answers moved them");
+        click_at(&mut h, before[i]);
+        h.run_steps(4);
+        assert_eq!(e.answers(), [format!("c {id}")]);
+    }
+}
+
+#[test]
+fn answers_that_an_explanation_moved_take_no_press_at_first() {
+    let e = Eng::taking();
+    let mut h = asked(&e, &[exec("c", "ls")]);
+    click(&mut h, "TLDR");
+    h.run_steps(30);
+    let before = places(&h);
+    let said = json!({"ok": true, "data": {"ok": true, "model": "m",
+        "text": "Prints the names of the files in this folder. It changes nothing."}});
+    let reply = e.0.lock().expect("lock").explain.remove(0);
+    reply(Ok(said.to_string()));
+    h.run_steps(3);
+    assert_ne!(places(&h), before);
+    for at in before {
+        click_at(&mut h, at);
+    }
+    h.run_steps(4);
+    assert_eq!(e.answers(), [""; 0]);
+    h.run_steps(40);
+    let at = places(&h)[4];
+    click_at(&mut h, at);
+    assert_eq!(e.answers(), ["c exec:deny"]);
+}
+
+/// The smallest window at the app's own scale and others: once shown, the card asks for no frame and its answers
+/// stand still.
+#[test]
+fn an_open_question_lets_the_window_rest() {
+    let long = "python3 tools/rename_everything.py --from old_name --to new_name && ".repeat(8);
+    for (size, scale) in [
+        ((940.0, 600.0), 1.08),
+        ((940.0, 600.0), 1.5),
+        ((1320.0, 860.0), 1.08),
+    ] {
+        for (n, command) in [(1, "ls"), (3, "ls"), (1, long.as_str())] {
+            let e = Eng::taking();
+            let shell = Shell::new(Box::new(e.clone()));
+            let mut h = Harness::builder()
+                .with_size(Vec2::from(size) / scale)
+                .with_pixels_per_point(scale)
+                .build_ui_state(|ui, s: &mut Shell| s.ui(ui), shell);
+            h.run_steps(8);
+            let asks: Vec<Value> = (0..n).map(|i| exec(&format!("c{i}"), command)).collect();
+            ask(&mut h, &e, &asks);
+            let mut places = Vec::new();
+            for _ in 0..80 {
+                h.step();
+                let own =
+                    h.ctx.repaint_causes().into_iter().find(|c| {
+                        c.file.ends_with("approvals.rs") || c.file.ends_with("settle.rs")
+                    });
+                assert!(own.is_none(), "{own:?}");
+                places.push(
+                    h.query_all_by_label("Block")
+                        .next()
+                        .expect("Block")
+                        .rect()
+                        .top(),
+                );
+            }
+            places.dedup();
+            let what = format!("{n} of {} letters at {size:?} and {scale}", command.len());
+            assert_eq!(places.len(), 1, "{what}: {places:?}");
+        }
+    }
 }

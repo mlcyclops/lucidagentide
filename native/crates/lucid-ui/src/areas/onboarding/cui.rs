@@ -14,7 +14,7 @@ use egui::{
     WidgetInfo, pos2, vec2,
 };
 use lucid_ui_kit::paint::{Fill, Gradient, fill_rect, paint_icon};
-use lucid_ui_kit::parts::{Button, ButtonKind, Dialog, Tone, badge_icon, settling};
+use lucid_ui_kit::parts::{Button, ButtonKind, Dialog, Settling, Tone, badge_icon, settling};
 use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::type_scale::{PANEL_TITLE, TypeStyle};
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone, tooltip};
@@ -480,21 +480,24 @@ impl CuiSession {
         let consent = self.consent == Consent::Showing;
         // The one on top: the consent notice.
         let top = if consent { "consent" } else { "search" };
-        let held = self.modal_open() && settling(egui, place(), top);
+        if !self.modal_open() {
+            return;
+        }
+        let rule = settling(egui, place(), top);
         if self.confirm_search {
-            self.search_dialog(egui, ctx, held || consent);
+            let rule = if consent { Settling::covered() } else { rule };
+            self.search_dialog(egui, ctx, rule);
         }
         if consent {
-            self.dod_dialog(egui, held);
+            self.dod_dialog(egui, rule);
         }
     }
 
-    #[expect(clippy::fn_params_excessive_bools, reason = "the answer of `settling`")]
-    fn search_dialog(&mut self, egui: &Context, ctx: &AreaCtx<'_>, held: bool) {
+    fn search_dialog(&mut self, egui: &Context, ctx: &AreaCtx<'_>, rule: Settling) {
         let mut open = true;
         let answer = Dialog::new(Id::unique("lucid-search-confirm"), "Switch to Search mode")
             .width(440.0)
-            .settling(held)
+            .settling(rule)
             .show(egui, &mut open, |ui| {
                 heading(ui, ctx.palette(), "search", "Enable web search for this session?");
                 ui.label("Web search will be enabled for this chat. Are you currently in a session grounded on CUI datasets?");
@@ -525,13 +528,12 @@ impl CuiSession {
     }
 
     /// The consent banner closes on its button (STIG).
-    #[expect(clippy::fn_params_excessive_bools, reason = "the answer of `settling`")]
-    fn dod_dialog(&mut self, egui: &Context, held: bool) {
+    fn dod_dialog(&mut self, egui: &Context, rule: Settling) {
         // The notice scrolls and the button below it stays in sight.
         let room = (egui.content_rect().height() * 0.86 - DOD_REST).max(64.0);
         let agreed = Dialog::new(Id::unique("lucid-dod"), DOD_TITLE)
             .width(640.0)
-            .settling(held)
+            .settling(rule)
             .show(egui, &mut true, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;

@@ -1,14 +1,17 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! A question that just came up takes no answer yet.
+//! A question that just came up, changed or moved takes no answer yet.
 
 use std::time::Duration;
 
-use egui::{Context, Id, Key};
+use egui::{Context, Id, Key, Rect, Sense, Ui};
 
-/// How long a card or dialog that just came up takes no input.
+/// How long a card or dialog that just came up, changed or moved takes no input.
 pub const SETTLE_SECS: f64 = 0.5;
+
+/// How far answers may shift without counting as moved.
+const STILL: f32 = 1.0;
 
 #[derive(Clone, Copy)]
 struct Place {
@@ -21,17 +24,92 @@ struct Place {
     settled: bool,
 }
 
-/// Whether what stands at `place` came up so recently that a press, Enter or Escape can still be meant for
-/// what stood there before.
+/// The rule for one place where a question is answered: a press, Enter or Escape that can still be meant for
+/// what stood there before does not count.
 ///
-/// Call it once in every frame that draws the place, before reading a key, with what is `shown` there: the id
-/// of the front card, or the step of a chain of dialogs. While it answers `true`, draw the content disabled
-/// (`Ui::add_enabled_ui`, `Dialog::settling`) and act on no key. It answers `true` for [`SETTLE_SECS`] after
+/// Make it with [`settling`], then draw the answers through it: [`Settling::answers`], or
+/// `Dialog::settling`. Both watch where the answers are painted, scrolling included, so the caller names only
+/// what is shown.
+#[must_use = "draw the answers with `answers` or `Dialog::settling`"]
+#[derive(Debug, Clone, Copy)]
+pub struct Settling {
+    /// `None` for a dialog under another one: the one on top watches the place.
+    place: Option<Id>,
+    held: bool,
+}
+
+impl Default for Settling {
+    fn default() -> Self {
+        Self::covered()
+    }
+}
+
+impl Settling {
+    /// For a dialog that stands under another one: it takes nothing.
+    pub fn covered() -> Self {
+        Self {
+            place: None,
+            held: true,
+        }
+    }
+
+    /// Whether what is shown came up or changed so recently that no key counts yet.
+    pub fn held(self) -> bool {
+        self.held
+    }
+
+    /// Draws the answers with `add`. They are disabled while [`Self::held`], and take no press for
+    /// [`SETTLE_SECS`] after they moved.
+    pub fn answers<R>(self, ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+        let out = ui.add_enabled_ui(!self.held, add);
+        self.painted(ui, out.response.rect);
+        out.inner
+    }
+
+    /// The answers were painted at `rect`. When they moved, a cover takes the presses. Keys still count:
+    /// they go to the answer with the focus, wherever it is.
+    pub(super) fn painted(self, ui: &Ui, rect: Rect) {
+        let Some(place) = self.place else { return };
+        let ctx = ui.ctx();
+        let key = place.with("lucid-settling-at");
+        let frame = ctx.cumulative_frame_nr();
+        let (mut at, mut moves, _) = ctx
+            .data(|d| d.get_temp::<(Rect, u32, u64)>(key))
+            .filter(|p| p.2 + 1 >= frame)
+            .unwrap_or((rect, 0, frame));
+        let far = |a: egui::Pos2, b: egui::Pos2| (a - b).abs().max_elem() > STILL;
+        if far(at.min, rect.min) || far(at.max, rect.max) {
+            at = rect;
+            moves = moves.wrapping_add(1);
+        }
+        ctx.data_mut(|d| d.insert_temp(key, (at, moves, frame)));
+        let place = place.with("moves");
+        if hold(ctx, place, Id::unique(moves)) {
+            // No Tab stop, and above the answers: the last widget drawn takes the press.
+            ui.interact(rect, place, Sense::CLICK | Sense::DRAG);
+        }
+    }
+}
+
+/// The [`Settling`] of `place`, where `shown` stands now: the id of the card, or the step of a chain of
+/// dialogs.
+///
+/// Call it once in every frame that draws the place, before reading a key. It holds for [`SETTLE_SECS`] after
 /// `shown` changed or the place was empty, and then until a frame in which no press, Enter, Space or Escape
 /// is held down, begins or ends. The time counts from the first paint, never from the input that brought it up.
 /// It asks for the repaint that ends it.
-pub fn settling(ctx: &Context, place: Id, shown: impl std::hash::Hash + std::fmt::Debug) -> bool {
-    let shown = Id::unique(shown);
+pub fn settling(
+    ctx: &Context,
+    place: Id,
+    shown: impl std::hash::Hash + std::fmt::Debug,
+) -> Settling {
+    Settling {
+        place: Some(place),
+        held: hold(ctx, place, Id::unique(shown)),
+    }
+}
+
+fn hold(ctx: &Context, place: Id, shown: Id) -> bool {
     let key = place.with("lucid-settling");
     let frame = ctx.cumulative_frame_nr();
     let keys = [Key::Enter, Key::Space, Key::Escape];
@@ -79,7 +157,7 @@ pub fn settling(ctx: &Context, place: Id, shown: impl std::hash::Hash + std::fmt
     reason = "a press or a release, as egui's own events say it"
 )]
 mod tests {
-    use egui::{Event, Id, Key, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
+    use egui::{Event, Id, Key, Modifiers, PointerButton, Pos2, pos2, vec2};
     use egui_kittest::Harness;
     use egui_kittest::kittest::{NodeT, Queryable};
 
@@ -90,6 +168,10 @@ mod tests {
     struct Deck {
         cards: Vec<&'static str>,
         answered: Vec<&'static str>,
+        /// The button each was answered with.
+        names: Vec<&'static str>,
+        /// What a line above the answers takes.
+        above: f32,
     }
 
     const AT: Pos2 = pos2(50.0, 20.0);
@@ -103,12 +185,16 @@ mod tests {
                     let Some(card) = d.cards.first().copied() else {
                         return;
                     };
-                    let held = settling(ui.ctx(), Id::unique("deck"), card);
-                    let esc = !held && ui.input(|i| i.key_pressed(Key::Escape));
-                    ui.add_enabled_ui(!held, |ui| {
-                        let at = Rect::from_min_size(pos2(0.0, 0.0), vec2(100.0, 40.0));
-                        if ui.put(at, egui::Button::new("Yes")).clicked() || esc {
-                            d.answered.push(d.cards.remove(0));
+                    let rule = settling(ui.ctx(), Id::unique("deck"), card);
+                    let esc = !rule.held() && ui.input(|i| i.key_pressed(Key::Escape));
+                    ui.add_space(d.above);
+                    rule.answers(ui, |ui| {
+                        for name in ["Yes", "No"] {
+                            let r = ui.add_sized([100.0, 40.0], egui::Button::new(name));
+                            if r.clicked() || (esc && name == "Yes") {
+                                d.answered.push(d.cards.remove(0));
+                                d.names.push(name);
+                            }
                         }
                     });
                 },
@@ -122,9 +208,13 @@ mod tests {
     }
 
     fn button(h: &mut Harness<'_, Deck>, pressed: bool) {
-        h.input_mut().events.push(Event::PointerMoved(AT));
+        press(h, AT, pressed);
+    }
+
+    fn press(h: &mut Harness<'_, Deck>, pos: Pos2, pressed: bool) {
+        h.input_mut().events.push(Event::PointerMoved(pos));
         h.input_mut().events.push(Event::PointerButton {
-            pos: AT,
+            pos,
             button: PointerButton::Primary,
             pressed,
             modifiers: Modifiers::NONE,
@@ -146,6 +236,43 @@ mod tests {
             repeat: false,
             modifiers: Modifiers::NONE,
         });
+    }
+
+    #[test]
+    fn answers_that_moved_take_no_press() {
+        let mut h = deck();
+        // Something comes up above them, or they are scrolled: "Yes" stands where "No" stood.
+        h.state_mut().above = 43.0;
+        h.step();
+        let no = AT + vec2(0.0, 43.0);
+        for _ in 0..2 {
+            for pressed in [true, false] {
+                press(&mut h, no, pressed);
+                h.step();
+            }
+            h.run_steps(8);
+        }
+        assert_eq!(h.state().names, [""; 0]);
+        h.run_steps(40);
+        for pressed in [true, false] {
+            press(&mut h, no, pressed);
+            h.step();
+        }
+        assert_eq!(h.state().names, ["Yes"]);
+    }
+
+    #[test]
+    fn a_key_counts_wherever_the_answer_with_the_focus_moved() {
+        let mut h = deck();
+        h.get_by_label("No").focus();
+        h.run_steps(2);
+        h.state_mut().above = 43.0;
+        h.step();
+        for pressed in [true, false] {
+            key(&mut h, Key::Enter, pressed);
+            h.step();
+        }
+        assert_eq!(h.state().names, ["No"]);
     }
 
     #[test]

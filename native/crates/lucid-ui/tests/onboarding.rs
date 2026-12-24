@@ -238,7 +238,8 @@ fn press(h: &mut Harness<'_, Shell>, label: &str) {
         .next()
         .unwrap_or_else(|| panic!("no {label}"))
         .click();
-    h.run_steps(4);
+    // What comes up or moves takes a press after half a second.
+    h.run_steps(8);
 }
 
 fn type_into(h: &mut Harness<'_, Shell>, field: &str, text: &str) {
@@ -251,7 +252,7 @@ fn type_into(h: &mut Harness<'_, Shell>, field: &str, text: &str) {
     h.get_by_role_and_label(role, field).focus();
     h.run_steps(2);
     h.get_by_role_and_label(role, field).type_text(text);
-    h.run_steps(3);
+    h.run_steps(7);
 }
 
 #[test]
@@ -266,7 +267,7 @@ fn onboarding_fresh_install_walks_role_email_gov_provider() {
     press(&mut h, "Save");
     assert!(has(&h, "Enter a valid email address"));
     h.key_press(Key::Escape);
-    h.run_steps(5);
+    h.run_steps(8);
     assert_eq!(fake.posts("/api/settings")[1], json!({ "skip": true }));
     assert!(has(&h, "Do you handle Government CUI?"));
     press(&mut h, "No - standard use");
@@ -599,7 +600,7 @@ fn onboarding_a_late_answer_to_a_mode_change_counts() {
     let fake = locked();
     let mut h = search_parked(&fake);
     h.input_mut().time = Some(100.0);
-    h.run_steps(3);
+    h.run_steps(7);
     assert!(has(&h, "The engine did not answer."));
     assert!(has(&h, "CUI MODE - Controlled"));
     fake.release(1);

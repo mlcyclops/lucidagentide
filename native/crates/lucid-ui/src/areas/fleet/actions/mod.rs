@@ -263,6 +263,8 @@ pub(crate) struct Actions {
     inbox: Arc<Mutex<Vec<Landed>>>,
     /// The card "Next that needs you" brought up, and when (ui time).
     pub(crate) focus: Option<(String, f64)>,
+    /// The agent whose X was pressed last, where, and when (ui time) a press was last seen there.
+    closing: Option<(String, egui::Pos2, f64)>,
     /// Wakes the frame loop when a reply lands.
     repaint: Option<egui::Context>,
 }
@@ -332,6 +334,7 @@ impl Actions {
     /// Sends what the controls asked for, lands the replies, and drains idle lanes.
     pub(crate) fn run(&mut self, f: &mut Fleet, ctx: &AreaCtx<'_>, egui: &egui::Context, now: f64) {
         self.repaint = Some(egui.clone());
+        self.end_closing(egui);
         for a in std::mem::take(&mut self.todo) {
             self.act(a, f, ctx);
         }
