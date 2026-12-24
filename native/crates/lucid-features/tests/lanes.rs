@@ -781,7 +781,11 @@ fn an_engine_that_goes_away_leaves_its_held_lanes_to_the_next() {
     let before = first.records();
     first.manager.shutdown();
     turn.join().expect("the turn's caller is let go");
-    assert_eq!(first.status(&busy), LaneStatus::Working, "let go of, not failed");
+    assert_eq!(
+        first.status(&busy),
+        LaneStatus::Working,
+        "let go of, not failed"
+    );
     assert_eq!(first.records(), before, "both records stay");
     assert!(
         before
@@ -868,6 +872,9 @@ fn an_answer_given_before_the_engine_went_is_not_asked_again_and_an_open_questio
     assert_eq!(asked(&first).expect("asked").summary, "first");
     assert!(first.manager.answer(&id, true, ApprovalScope::Once));
     until("the first piece", || text_of(&heard) == "a ");
+    // The record is written again in the middle of the turn: what was handled by now is further
+    // than where the turn began, and the next engine still replays the whole turn.
+    first.manager.set_auto(&id, false).expect("a switch");
     first.signal("go");
     until("the second question", || {
         asked(&first).is_some_and(|q| q.summary == "second")
