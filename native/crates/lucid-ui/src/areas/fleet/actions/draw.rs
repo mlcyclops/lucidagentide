@@ -6,6 +6,8 @@
 //! approval, recovery and progress bands, the composer, and the full auto-mode risk modal
 //! (`autoRiskModal`). Sizes are those of `.fleet-*` in `desktop/renderer/styles.css`.
 
+use egui::text::{CCursor, CCursorRange};
+use egui::text_edit::TextEditState;
 use egui::{
     Color32, FontId, Id, Key, Rect, ScrollArea, Sense, Shape, TextEdit, Ui, Vec2, pos2, vec2,
 };
@@ -321,6 +323,11 @@ fn asking(
             let field = reader(ui, tip);
             if opened {
                 field.request_focus();
+                // From the start; egui would begin after the last word.
+                let mut state = TextEditState::load(ui.ctx(), field.id).unwrap_or_default();
+                let start = CCursorRange::one(CCursor::default());
+                state.cursor.set_char_range(Some(start));
+                state.store(ui.ctx(), field.id);
             }
         }
         pressed

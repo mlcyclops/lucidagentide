@@ -344,24 +344,27 @@ fn a_queued_prompt_stays_queued_through_stop_and_switch() {
 #[test]
 fn a_double_click_removes_one_queued_prompt() {
     let e = Eng::new();
-    let mut h = chat(&e);
+    // The whole window: there the queue grows upward from the message box.
+    let mut h = window(&e);
     start(&mut h, &e, "go");
     queue(&mut h, "alpha");
     queue(&mut h, "gamma");
     let x = h.query_all_by_label("Remove staged prompt").last();
     let pos = x.expect("a queued prompt").rect().center();
-    h.hover_at(pos);
-    h.step();
     for pressed in [true, false, true, false] {
+        h.hover_at(pos);
+        h.step();
         h.event(Event::PointerButton {
             pos,
             button: PointerButton::Primary,
             pressed,
             modifiers: Modifiers::NONE,
         });
-        h.step();
+        // A frame each to lay the queue out again.
+        h.run_steps(2);
     }
-    assert_eq!(staged(&h).len(), 1);
+    h.run_steps(4);
+    assert_eq!(h.query_all_by_label("Remove staged prompt").count(), 1);
 }
 
 #[test]
