@@ -14,6 +14,7 @@
 // the strict DEFAULT_POLICY, fail-closed (scanner dead/malformed/timeout ⇒ blocked, never written).
 
 import { mkdirSync, writeFileSync } from "node:fs";
+import { mustOwn } from "./engine_owners.ts";
 import { dirname, join } from "node:path";
 import { ScannerClient } from "../harness/security/scanner_client.ts";
 import { DEFAULT_POLICY, scanAndDecide } from "../harness/security/gate.ts";
@@ -88,6 +89,7 @@ export async function importSkill(filename: string, content: string, workspace: 
   const target = pathWithin(root, join(root, slug, "SKILL.md"));
   if (!target) return { ok: false, name: slug, reason: "unsafe skill path" };
   try {
+    mustOwn("skills");
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, content, "utf8");
   } catch (e) {

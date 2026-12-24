@@ -269,6 +269,9 @@ impl App {
                             if let Some(text) = run.take_notice() {
                                 self.shell.show_notice(LEFT_RUNNING, &text);
                             }
+                            if let Some(text) = run.take_message() {
+                                self.shell.show_notice(ENGINE_CHANGE, &text);
+                            }
                         }
                     }
                     ctx.request_repaint_after(LIVENESS_EVERY);
@@ -323,6 +326,8 @@ fn single_instance(
 
 /// The title of the notice about programs that may still run.
 const LEFT_RUNNING: &str = "Some helper programs are still running";
+/// The title of what the front door tells the user.
+const ENGINE_CHANGE: &str = "A change to the engine";
 
 /// What the thread that starts the engine shares with [`EndOnDrop`].
 #[derive(Clone, Default)]

@@ -124,7 +124,7 @@ const FILES_BESIDE: u64 = 64;
 pub struct FrontDoor {
     public_port: u16,
     engine: watch::Receiver<EngineState>,
-    owners: OwnerTable,
+    owners: watch::Receiver<OwnerTable>,
     limits: Limits,
     late: Arc<Semaphore>,
 }
@@ -134,7 +134,7 @@ impl FrontDoor {
     pub fn new(
         public_port: u16,
         engine: watch::Receiver<EngineState>,
-        owners: OwnerTable,
+        owners: watch::Receiver<OwnerTable>,
         limits: Limits,
     ) -> Self {
         Self {
@@ -251,7 +251,11 @@ impl FrontDoor {
         if first == Some("internal") {
             return Err(Refusal::Forbidden);
         }
-        match self.owners.owner_of(request.method().as_str(), &path) {
+        let owner = self
+            .owners
+            .borrow()
+            .owner_of(request.method().as_str(), &path);
+        match owner {
             Owner::Typescript => {}
             Owner::Rust => return Err(Refusal::NotServed),
         }

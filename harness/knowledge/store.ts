@@ -13,6 +13,7 @@
 // machine-generated finite floats (never user text), so inlining is safe and keeps retrieval in SQL.
 
 import { join } from "node:path";
+import { mustOwn } from "../../desktop/engine_owners.ts";
 import { Snowflake } from "@oh-my-pi/pi-utils";
 import { Db } from "../memory/db.ts";
 import { resolveMigrationsDir } from "../migrations_dir.ts";
@@ -66,6 +67,7 @@ export class KnowledgeStore {
 
   /** Open (or create) knowledge.duckdb at `path` and apply the knowledge migration set. */
   static async open(path: string): Promise<KnowledgeStore> {
+    mustOwn("knowledge"); // DuckDB lets one process at a time open the file, a reader included
     return new KnowledgeStore(await Db.open(path, KNOWLEDGE_MIGRATIONS_DIR));
   }
 

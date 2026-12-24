@@ -35,6 +35,7 @@
 // memory for the Settings view.
 
 import { randomUUID } from "node:crypto";
+import { mustOwn, owns } from "./engine_owners.ts";
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { connectorStatus, connectorVersion, runConnectorReply, type ConnectorReply } from "./addon_seam.ts";
@@ -278,6 +279,7 @@ interface KmsCall { res: ConnectorReply; out: Record<string, string> | null }
 /** Write `request` 0600 in a fresh private dir, run the verb, read the pull `out` file when asked, and wipe
  *  the dir whatever happens (success, connector failure, a throw). */
 async function callKms(verb: DestinationVerb, request: Record<string, unknown>, timeoutMs: number, wantOut = false): Promise<KmsCall> {
+  mustOwn("settings");
   let dir: string;
   try { dir = createUserOnlyDir(REQUEST_DIR_PREFIX, requestDirOptions); } catch (e) {
     throw new DestinationError(`no private temp folder for the request: ${errText(e)}`, 500);
@@ -568,6 +570,7 @@ function startFlush(): void {
 
 /** vault_store.ts write observer: queue the stored ref for every auto-backup destination. */
 function queueAutoBackup(meta: VaultEntryMeta): void {
+  if (!owns("settings")) return;
   let any = false;
   try { any = listVaultDestinations().some((d) => d.autoBackup === true); } catch { return; }
   if (!any) return;

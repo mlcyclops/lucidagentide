@@ -13,6 +13,8 @@ use std::path::Path;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
+use crate::engine::HandOver;
+use crate::owners::{Group, Owner, OwnerTable};
 use crate::proof::Secret;
 
 /// Announces the line: `stdin`.
@@ -155,25 +157,33 @@ struct Line<'a> {
     settings_token: Option<&'a str>,
     engine_socket: &'a Path,
     engine_secret: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    internal_token: Option<&'a str>,
+    owners: BTreeMap<&'a str, Owner>,
 }
 
-/// The line for an engine behind `public_port` that listens on `socket` and proves itself with `secret`, its newline
+/// The line for an engine that listens on `socket`, proves itself with `secret` and has its part of `owners`, its newline
 /// included.
 pub(crate) fn write(
-    told: &Told,
-    public_port: u16,
+    what: &HandOver,
     socket: &Path,
     secret: &Secret,
+    owners: &OwnerTable,
 ) -> io::Result<Vec<u8>> {
     let mut line = serde_json::to_vec(&Line {
         v: 1,
-        main_token: &told.main_token,
-        vault_token: told.vault_token.as_deref(),
-        credentials: &told.credentials,
-        public_port,
-        settings_token: told.settings_token.as_deref(),
+        main_token: &what.told.main_token,
+        vault_token: what.told.vault_token.as_deref(),
+        credentials: &what.told.credentials,
+        public_port: what.public_port,
+        settings_token: what.told.settings_token.as_deref(),
         engine_socket: socket,
         engine_secret: secret.expose(),
+        internal_token: what.internal_token.as_deref(),
+        owners: owners
+            .groups()
+            .map(|g| (g.name(), Group::owner(g)))
+            .collect(),
     })?;
     line.push(b'\n');
     Ok(line)
@@ -182,6 +192,10 @@ pub(crate) fn write(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const TABLE: &str = r#"{ "version": 1, "groups": [
+        { "name": "skills", "step": 1, "owner": "rust", "routes": [], "files": [] },
+        { "name": "usage", "step": 1, "owner": "typescript", "routes": [], "files": [] }] }"#;
 
     /// The published cases, read as the app's line, and what an engine takes written again.
     #[test]
@@ -197,7 +211,8 @@ mod tests {
             if accept.is_null() {
                 let why = case["refuse"].as_str().expect("a reason");
                 // Fields that this program sets and does not read.
-                if ["publicPort", "engineSocket", "engineSecret"].contains(&why) {
+                let ours = "publicPort engineSocket engineSecret internalToken owners";
+                if ours.split(' ').any(|field| field == why) {
                     continue;
                 }
                 let got = got.expect_err("refused");
@@ -226,17 +241,20 @@ mod tests {
                 "{name}"
             );
             taken += 1;
-            let Some(secret) = field("engineSecret") else {
+            // This side always names the owners.
+            let (Some(secret), true) = (field("engineSecret"), accept["owners"].is_object()) else {
                 continue;
             };
             let port = accept["publicPort"].as_u64().expect("a port");
             let socket = Path::new(field("engineSocket").expect("a path"));
-            let line = write(
-                &got,
-                port.try_into().expect("a port"),
-                socket,
-                &Secret::given(secret),
-            );
+            let what = HandOver {
+                public_port: port.try_into().expect("a port"),
+                nonce: String::new(),
+                internal_token: field("internalToken").map(str::to_owned),
+                told: got,
+            };
+            let table = OwnerTable::from_json(TABLE).expect("a table");
+            let line = write(&what, socket, &Secret::given(secret), &table);
             let line = line.expect("a line");
             let line = line.strip_suffix(b"\n").expect("a newline");
             let line: Value = serde_json::from_slice(line).expect("JSON");
@@ -275,5 +293,12 @@ mod tests {
             ..Told::default()
         };
         assert_eq!(format!("{told:?}"), "Told { .. }");
+        let what = HandOver {
+            public_port: 1,
+            nonce: String::new(),
+            told,
+            internal_token: Some("SECRET".to_owned()),
+        };
+        assert_eq!(format!("{what:?}"), "HandOver { .. }");
     }
 }

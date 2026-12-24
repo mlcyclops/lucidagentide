@@ -532,6 +532,19 @@ async fn an_engine_without_the_nonce_or_the_secret_of_its_start_gets_nothing() {
 }
 
 #[tokio::test]
+async fn an_engine_that_does_not_hold_its_groups_gets_nothing() {
+    let data = Folder::new();
+    let _held = lucid_base::common_lock::group_lock(&data.0, "center", Duration::ZERO)
+        .expect("a lock")
+        .expect("free");
+    let program = Program::start(&data.0, &[("TEST_NO_LOCKS", "1")]);
+    let (body, _) = program
+        .until(|code, error| code == 200 || error.contains("from different releases"))
+        .await;
+    assert_eq!(body["code"], "engine_down", "{body}");
+}
+
+#[tokio::test]
 async fn an_engine_that_cannot_start_is_named_as_the_reason() {
     let data = Folder::new();
     let program = Program::start_with(&data.0, &data.0, &["lucid-no-such-program"], &[]);

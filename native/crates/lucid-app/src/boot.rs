@@ -522,6 +522,16 @@ fn left_running_notice<'a>(
     (!parts.is_empty()).then(|| parts.join(" "))
 }
 
+/// The front door's message in `tail` when it is not the one in `heard`, which it replaces.
+fn new_message(heard: &mut Option<String>, tail: &str) -> Option<String> {
+    let now = front_door::for_the_user(tail);
+    if now == heard.as_deref() {
+        return None;
+    }
+    *heard = now.map(str::to_owned);
+    heard.clone()
+}
+
 /// One run of the engine.
 #[derive(Debug)]
 pub(crate) struct EngineRun {
@@ -529,6 +539,8 @@ pub(crate) struct EngineRun {
     book: Book,
     /// What the user has not been told yet: programs that may still run.
     notice: Option<String>,
+    /// The front door's last message for the user, which has been shown.
+    heard: Option<String>,
     port: u16,
     log: PathBuf,
     output: LatestOutput,
@@ -642,6 +654,7 @@ impl EngineRun {
             sup,
             book,
             notice,
+            heard: None,
             port,
             log,
             output,
@@ -688,6 +701,11 @@ impl EngineRun {
     /// What the user should be told, once.
     pub(crate) fn take_notice(&mut self) -> Option<String> {
         self.notice.take()
+    }
+
+    /// What the front door tells the user, each message once.
+    pub(crate) fn take_message(&mut self) -> Option<String> {
+        new_message(&mut self.heard, &self.sup.tail())
     }
 
     /// The user-facing reason when a foreign program answered on the port.
@@ -1464,6 +1482,19 @@ mod tests {
         assert!(told.contains(&format!("(process {})", helper.0)), "{told}");
         assert!(!run.end(QUIT_BUDGET), "the helper is left");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_message_of_the_front_door_is_told_once() {
+        let mut heard = None;
+        let line = |text: &str| format!("noise\n[front-door] for the user: {text}\nmore\n");
+        assert_eq!(new_message(&mut heard, "noise\n"), None);
+        assert_eq!(new_message(&mut heard, &line("a")).as_deref(), Some("a"));
+        assert_eq!(new_message(&mut heard, &line("a")), None);
+        assert_eq!(new_message(&mut heard, &line("b")).as_deref(), Some("b"));
+        // It has left the end of the output: the same words are a new message.
+        assert_eq!(new_message(&mut heard, "noise\n"), None);
+        assert_eq!(new_message(&mut heard, &line("b")).as_deref(), Some("b"));
     }
 
     #[test]

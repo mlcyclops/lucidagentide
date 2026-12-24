@@ -11,6 +11,7 @@
 // Best-effort + confined (pathWithin): a failed write never breaks generation; a traversal rel is rejected.
 
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mustOwn } from "./engine_owners.ts";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathWithin } from "./path_guard.ts";
@@ -31,6 +32,7 @@ export function saveBrief(id: string, role: string, markdown: string): string | 
   const target = pathWithin(BRIEF_ROOT, join(BRIEF_ROOT, file));
   if (!target) return null;
   try {
+    mustOwn("reports");
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, markdown, "utf8");
     return file;
@@ -73,7 +75,7 @@ function moveBrief(rel: string, fromBase: string, toBase: string): boolean {
   const src = pathWithin(fromBase, join(fromBase, rel));
   const dst = pathWithin(toBase, join(toBase, rel));
   if (!src || !dst) return false;
-  try { mkdirSync(dirname(dst), { recursive: true }); renameSync(src, dst); return true; } catch { return false; }
+  try { mustOwn("reports"); mkdirSync(dirname(dst), { recursive: true }); renameSync(src, dst); return true; } catch { return false; }
 }
 /** Soft-delete: move an active brief into the archive. */
 export function archiveBrief(rel: string): boolean { return moveBrief(rel, BRIEF_ROOT, BRIEF_ARCHIVE); }
@@ -83,5 +85,5 @@ export function restoreBrief(rel: string): boolean { return moveBrief(rel, BRIEF
 export function deleteBrief(rel: string): boolean {
   const target = pathWithin(BRIEF_ARCHIVE, join(BRIEF_ARCHIVE, rel));
   if (!target) return false;
-  try { rmSync(target); return true; } catch { return false; } // NO force: a missing (i.e. not-archived) file → false
+  try { mustOwn("reports"); rmSync(target); return true; } catch { return false; } // NO force: a missing (i.e. not-archived) file → false
 }

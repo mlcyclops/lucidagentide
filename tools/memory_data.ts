@@ -14,6 +14,7 @@
 //   - Lucid memory layers + promotion gate   : agent_obs.duckdb (DuckDB READ_ONLY)
 
 import { homedir } from "node:os";
+import { mustOwn } from "../desktop/engine_owners.ts";
 import { basename, join } from "node:path";
 import { existsSync } from "node:fs";
 import { open, readFile, rename, stat, writeFile } from "node:fs/promises";
@@ -140,7 +141,7 @@ async function saveLedgerStore(scan: SessionFile[]): Promise<void> {
   const out: Record<string, { mtime: number; per: [string, Acc][] }> = {};
   for (const { p } of scan) { const e = fileCache.get(p); if (e) out[p] = { mtime: e.mtime, per: [...e.per] }; }
   const tmp = `${ledgerStore}.${process.pid}.tmp`;
-  try { await writeFile(tmp, JSON.stringify(out)); await rename(tmp, ledgerStore); }
+  try { mustOwn("usage"); await writeFile(tmp, JSON.stringify(out)); await rename(tmp, ledgerStore); }
   catch { /* best effort: the next change writes it again */ }
 }
 
@@ -355,7 +356,7 @@ async function saveActivityStore(): Promise<void> {
   const repos: Record<string, { key: string; stat: ActivityStat | null }> = {};
   for (const [path, e] of activityMemo) repos[path] = { key: e.key, stat: e.stat };
   const tmp = `${activityStore}.${process.pid}.tmp`;
-  try { await writeFile(tmp, JSON.stringify({ countedAt: activityCountedAt, repos })); await rename(tmp, activityStore); }
+  try { mustOwn("usage"); await writeFile(tmp, JSON.stringify({ countedAt: activityCountedAt, repos })); await rename(tmp, activityStore); }
   catch { /* best effort: the next count writes it again */ }
 }
 

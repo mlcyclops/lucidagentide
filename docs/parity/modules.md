@@ -11,7 +11,7 @@ Generated from `staging/rust-integration` @ 83896e85 by a static import scan of 
 
 | Crate | Modules | Lines | Depends on | Scope |
 |---|---|---|---|---|
-| `lucid-base` | 29 | 5531 | none | leaf helpers: atomic file writes, path guards, exe lookup, version/build flavor, process view, run ledger, addon seam |
+| `lucid-base` | 32 | 5902 | none | leaf helpers: atomic file writes, path guards, exe lookup, version/build flavor, process view, run ledger, addon seam |
 | `lucid-settings` | 1 | 457 | lucid-base | the settings file with one owner: owner, sender, reader (`settings-path.md`) |
 | `lucid-attach` | 7 | 1778 | lucid-base | attachment kinds, attachment store, preview resolution, fs browse |
 | `lucid-policy` | 20 | 4812 | lucid-base, lucid-attach | account, egress, exec, CUI, regulated, sandbox and network policy, security log, audit export, incidents |
@@ -107,9 +107,12 @@ Plan: `lucid-relay-client` shares wire types with `lucid-relay` by extracting th
 | `common_lock.ts` | 237 | 0 | 9 in common_lock.test.ts | - | scripts/common_lock_child |
 | `crash_dumps.ts` | 126 | 0 | 31 in crash_dumps.test.ts, crash_dumps_installer.test.ts | - | dev, main |
 | `engine_handoff.ts` | 121 | 0 | 40 in engine_handoff_line.test.ts, engine_public_port.test.ts | - | dev, settings_store |
+| `engine_owners.ts` | 180 | 0 | 5 in engine_owners.test.ts | common_lock | chat_bg, dev, engine_handoff, incident_store, kb_pack, kgw_assets, personal (+12) |
 | `exe_path.ts` | 118 | 0 | 8 in exe_path.test.ts | - | acp, addon_seam, browser_relay_host, compliance_report, dev, engine_pf_smoke, headroom, kg_device_unlock (+18) |
 | `git_url.ts` | 115 | 0 | 8 in git_url.test.ts | - | cred_env, env_file, repo_identity, repo_probe, workspace |
 | `health_watch.ts` | 400 | 0 | 55 in health_watch.test.ts | - | acp_backend, fleet_lanes, interject_store |
+| `internal_routes.ts` | 69 | 0 | in engine_owners.test.ts | origin_guard | dev |
+| `owned_program.ts` | 122 | 0 | in engine_owners.test.ts | engine_owners, exe_path | dev |
 | `origin_guard.ts` | 145 | 0 | 17 in origin_guard.test.ts | - | attention_routes, cred_engine_client, dev, lane_channel, lane_holder, main, market_auth_routes, secret_routes (+5) |
 | `parent_watch.ts` | 72 | 0 | 8 in parent_watch.test.ts | - | dev, scripts/demo_p_portguard_2 |
 | `path_guard.ts` | 24 | 0 | 3 in path_guard.test.ts | - | attachments, automations, dev, editor, goal_memory, kgw_assets, kgw_groom_job, lane_review (+6) |

@@ -4,7 +4,8 @@
 // desktop/common_lock.ts
 //
 // One lock protocol for the Electron app, the Bun engine and the Rust app (docs/parity/common-lock.md; the Rust side
-// is native/crates/lucid-base/src/common_lock.rs). The front door (native/crates/lucid-engine) takes a group lock there; nothing calls this side yet.
+// is native/crates/lucid-base/src/common_lock.rs). engine_owners.ts takes the group locks, and the front door
+// (native/crates/lucid-engine) one of its own; nothing calls the app lock yet.
 //
 // The lock is an operating system lock on a file, so it ends with the process, however that ends. Node has no call for
 // one, but SQLite takes one: an open BEGIN EXCLUSIVE on an empty database holds a write lock on fixed bytes of the file
@@ -15,7 +16,7 @@
 //
 // Runs under Bun, Node and Electron: no Bun globals here.
 
-import { closeSync, constants, fstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, constants, fstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { type AddressInfo, connect, createServer, type Socket } from "node:net";
 import { basename, dirname, join } from "node:path";
@@ -44,44 +45,101 @@ interface Db { exec(sql: string): unknown; close(): void }
 /** Garbage collection closes a database nobody refers to, and the lock with it. */
 const heldDbs = new Set<Db>();
 
-async function openDb(path: string): Promise<Db> {
+type OpenDb = new (path: string) => Db;
+async function sqlite(): Promise<OpenDb> {
   // The names are variables so that a bundler for one runtime leaves the other's module alone.
   const name: string = process.versions.bun ? "bun:sqlite" : "node:sqlite";
-  const m = await import(name) as Record<string, new (path: string) => Db>;
-  return new (m[process.versions.bun ? "Database" : "DatabaseSync"]!)(path);
+  const m = await import(name) as Record<string, OpenDb>;
+  return m[process.versions.bun ? "Database" : "DatabaseSync"]!;
 }
 
-/** One attempt. Null when it is held, or when another process is just trying: callers retry, see `groupLock`. */
-export async function tryFileLock(path: string): Promise<FileLock | null> {
+function openLockFile(Sqlite: OpenDb, path: string): Db {
   // Owner-only from the start. "wx" never opens a file that is already there.
   try { closeSync(openSync(path, "wx", 0o600)); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e; }
-  const db = await openDb(path);
+  return new Sqlite(path);
+}
+
+/** The low byte of SQLite's error, or 0. */
+const sqliteCode = (e: unknown): number => {
+  const { errcode, errno } = e as { errcode?: number; errno?: number };
+  return (errcode ?? errno ?? 0) & 0xff;
+};
+
+function lockDb(db: Db): FileLock | null {
   try {
     // The change makes a read-only file an error. It stays in memory, because nobody commits it.
     db.exec("PRAGMA busy_timeout=0; PRAGMA journal_mode=MEMORY; BEGIN EXCLUSIVE; PRAGMA user_version=1");
   } catch (e) {
     db.close();
-    const { errcode, errno } = e as { errcode?: number; errno?: number };
-    if (((errcode ?? errno ?? 0) & 0xff) === 5) return null; // SQLITE_BUSY
+    if (sqliteCode(e) === 5) return null; // SQLITE_BUSY
     throw e;
   }
   heldDbs.add(db);
   return { release: () => { if (heldDbs.delete(db)) db.close(); } };
 }
 
+/** One attempt. Null when it is held, or when another process is just trying: callers retry, see `groupLock`. */
+export async function tryFileLock(path: string): Promise<FileLock | null> {
+  return lockDb(openLockFile(await sqlite(), path));
+}
+
 /** A random pause, so that two processes trying at once do not keep refusing each other. */
 const pause = () => new Promise<void>((r) => setTimeout(r, 5 + Math.random() * 20));
+
+const lockFile = (folder: string, group: string): string => join(folder, "locks", `${group}.lock`);
+
+/** Takes a group's lock file its access rights, where the file system has any. Opens nothing, so a held lock stays. */
+export function shutLockFile(folder: string, group: string): void { shut(lockFile(folder, group)); }
+function shut(path: string): void {
+  if (process.platform === "win32") return; // it ties a lock to its handle
+  try { const file = statSync(path); if (file.isFile() && (file.mode & 0o777) !== 0) chmodSync(path, 0); } catch { /* it has none, or is not ours */ }
+}
+
+/** One attempt on a group's lock file. On Linux and macOS the file has no access rights except while somebody opens it for
+ *  its lock: the holder must not open it a second time, and like this it cannot. */
+async function tryGroupLock(path: string): Promise<FileLock | null> {
+  const Sqlite = await sqlite();
+  let db: Db;
+  // Nothing waits in here, which keeps the moment short.
+  try {
+    if (process.platform !== "win32") try { if ((statSync(path).mode & 0o777) === 0) chmodSync(path, 0o600); } catch { /* the open says why */ }
+    db = openLockFile(Sqlite, path);
+  } finally { shut(path); }
+  return lockDb(db);
+}
+
+/** Another process that tries the same lock shuts the file between two steps of ours, which looks like an error. One that
+ *  comes back for this long is real. */
+const ERRORS_MS = 250;
 
 /** The writer lock of one group of files, or null when another process still holds it after `waitMs`: then do not write.
  *  `folder` is where the files lie, so everybody who shares them meets at the same lock. */
 export async function groupLock(folder: string, group: string, waitMs: number): Promise<FileLock | null> {
   if (!/^[a-z0-9-]{1,64}$/.test(group)) throw new Error(`bad lock group name ${JSON.stringify(group)}`);
   mkdirSync(join(folder, "locks"), { recursive: true });
+  let errorsSince: number | undefined;
   for (const deadline = performance.now() + waitMs; ;) {
-    const lock = await tryFileLock(join(folder, "locks", `${group}.lock`));
-    if (lock || performance.now() >= deadline) return lock;
+    try {
+      const lock = await tryGroupLock(lockFile(folder, group));
+      if (lock || performance.now() >= deadline) return lock;
+      errorsSince = undefined;
+    } catch (e) {
+      errorsSince ??= performance.now();
+      if (performance.now() - errorsSince >= ERRORS_MS) throw e;
+    }
     await pause();
   }
+}
+
+/** Whether another process still holds the lock after `waitMs`. Takes it for a moment. */
+export async function isHeld(folder: string, group: string, waitMs: number): Promise<boolean> {
+  let lock: FileLock | null;
+  try { lock = await groupLock(folder, group, waitMs); } catch (e) {
+    if (sqliteCode(e) === 26) return false; // SQLITE_NOTADB: a file with content. SQLite reads it only when nobody holds it.
+    throw e;
+  }
+  lock?.release();
+  return !lock;
 }
 
 /** Become the one app of `dataDir`, or hand `argv` to the one that is running. `onSecond` gets the arguments of later

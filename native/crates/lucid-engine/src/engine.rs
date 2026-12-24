@@ -4,6 +4,7 @@
 //! Starting the TypeScript engine on a socket file, and starting it again when it ends.
 
 use std::ffi::OsString;
+use std::fmt;
 use std::io;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -19,9 +20,12 @@ use tokio::time::{Instant, sleep};
 
 pub use crate::health::Identity;
 use crate::health::{self, Asked};
+use crate::internal::InternalCalls;
 use crate::link::{Place, SocketFolder};
-use crate::log::{self, log};
+use crate::log::{self, log, tell};
 use crate::old_engine::{InTheWay, OldEngine};
+use crate::owner_switch::{NextStart, OwnerSwitch};
+use crate::owners::{Group, Owner, OwnerTable};
 use crate::proof::Secret;
 use crate::start_line::{self, Told};
 
@@ -50,6 +54,8 @@ struct Started {
     /// The engine's process.
     pid: u32,
     who: Arc<Identity>,
+    /// As many as there are copies of this: one for each request on its way.
+    _user: Arc<()>,
 }
 
 impl Engine {
@@ -64,6 +70,10 @@ impl Engine {
     /// An engine this program started as process `pid`, that listens on `socket` and proves itself as `who`, and the end
     /// at which its supervisor answers for it.
     pub fn started(socket: &Path, pid: u32, who: Identity) -> (Self, Lifeline) {
+        Self::with_users(socket, pid, who, Arc::new(()))
+    }
+
+    fn with_users(socket: &Path, pid: u32, who: Identity, users: Arc<()>) -> (Self, Lifeline) {
         let (asks, asked) = mpsc::channel(64);
         let engine = Self {
             place: Place::Socket(socket.into()),
@@ -71,9 +81,10 @@ impl Engine {
                 asks,
                 pid,
                 who: Arc::new(who),
+                _user: Arc::clone(&users),
             }),
         };
-        (engine, Lifeline(asked))
+        (engine, Lifeline { asked, users })
     }
 
     /// Whether the engine runs at this moment. Asked after a connection stands and before anything is sent.
@@ -107,12 +118,28 @@ impl Engine {
 
 /// The supervisor's end of the question whether an engine still runs. Dropping it says no, now and later.
 #[derive(Debug)]
-pub struct Lifeline(mpsc::Receiver<oneshot::Sender<()>>);
+pub struct Lifeline {
+    asked: mpsc::Receiver<oneshot::Sender<()>>,
+    users: Arc<()>,
+}
 
 impl Lifeline {
     /// The next question. Sending on it means yes, dropping it no. `None` when no request can come any more.
     pub async fn asked(&mut self) -> Option<oneshot::Sender<()>> {
-        self.0.recv().await
+        self.asked.recv().await
+    }
+
+    /// Lets no further request go out, and waits until those that did are answered, or for `wait`.
+    async fn finish(&mut self, wait: Duration) {
+        self.asked.close();
+        // The answer to those that asked before that is no.
+        while self.asked.try_recv().is_ok() {}
+        let answered = async {
+            while Arc::strong_count(&self.users) > 1 {
+                sleep(Duration::from_millis(5)).await;
+            }
+        };
+        let _ = tokio::time::timeout(wait, answered).await;
     }
 }
 
@@ -129,7 +156,7 @@ pub struct EngineCommand {
 }
 
 /// What every engine of this program is given.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct HandOver {
     /// The port the engine gives out and accepts in `Host`.
     pub public_port: u16,
@@ -137,6 +164,15 @@ pub struct HandOver {
     pub nonce: String,
     /// What this program was told for the engine.
     pub told: Told,
+    /// The token for [`InternalCalls`], which nobody else gets. Without it the engine takes none.
+    pub internal_token: Option<String>,
+}
+
+/// Nothing of it is ever printed.
+impl fmt::Debug for HandOver {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HandOver").finish_non_exhaustive()
+    }
 }
 
 /// Starts `engine` and tells it what only it may know, as one line on its standard input. The one place that does.
@@ -146,8 +182,9 @@ fn hand_over(
     what: &HandOver,
     socket: &Path,
     secret: &Secret,
+    owners: &OwnerTable,
 ) -> io::Result<Child> {
-    let line = start_line::write(&what.told, what.public_port, socket, secret)?;
+    let line = start_line::write(what, socket, secret, owners)?;
     for token in TOKENS {
         engine.env_remove(token);
     }
@@ -182,6 +219,8 @@ const STOP_WAIT: Duration = Duration::from_secs(5);
 /// How long a start waits for the end of an earlier engine on the same data folder. That one ends by itself soon after
 /// the program that started it.
 const OLD_ENGINE_WAIT: Duration = Duration::from_secs(10);
+/// How long requests may take to end before the engine is ended because a group changes its owner. Streams go on longer.
+const SWITCH_WAIT: Duration = Duration::from_secs(3);
 /// After this time a start without an end is worth a line in the log.
 const LONG_START: Duration = Duration::from_secs(30);
 /// The longest piece of the engine's output that is passed on at once.
@@ -201,20 +240,31 @@ pub enum FirstStart {
 
 /// Runs the engine until `stop` resolves, then ends it. When it ends by itself it is started again, after a pause
 /// that doubles from 0.5 s to 10 s. It never starts one while `old` says that another is in the way. `state` always
-/// says where the engine is, or why it is not there.
+/// says where the engine is, or why it is not there. When `owners` wants other owners the engine is ended and started
+/// again with them, once it says that it is not busy. When it does not come up with them, it goes on with the last ones
+/// it ran with.
 ///
 /// # Errors
 /// The engine did not come up at the first try, and `first` says to give up then. This is the reason.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "what the program is made of, for one caller"
+)]
 pub async fn supervise(
     command: EngineCommand,
     first: FirstStart,
     what: HandOver,
     sockets: SocketFolder,
     mut old: impl OldEngine,
+    mut owners: OwnerSwitch,
     state: watch::Sender<EngineState>,
     stop: impl Future<Output = ()>,
 ) -> Result<(), String> {
     tokio::pin!(stop);
+    let calls = what
+        .internal_token
+        .as_deref()
+        .map(|token| InternalCalls::new(state.subscribe(), what.public_port, token));
     let mut was_up = false;
     let mut pause = FIRST_PAUSE;
     loop {
@@ -224,32 +274,63 @@ pub async fn supervise(
             waited = wait_for_old(&mut old, &state) => waited,
             () = &mut stop => return Ok(()),
         };
-        let started = waited.map(|()| {
+        // What stands in the way of every start says nothing about the owners.
+        let free = waited.is_ok();
+        let started = waited.and_then(|()| owners.settle()).map(|table| {
             let (socket, secret) = (sockets.next()?, Secret::new()?);
-            let child = start(&command, &what, &socket, &secret, old.not_shared())?;
+            let apart = old.not_shared();
+            let child = start(&command, &what, &socket, &secret, &table, apart)?;
             let who = Identity {
                 public_port: what.public_port,
                 nonce: what.nonce.as_str().into(),
                 secret: Some(secret),
             };
-            Ok::<_, io::Error>((child, socket, who))
+            Ok::<_, io::Error>((child, socket, who, table))
         });
         let reason = match started {
             Err(reason) => reason,
             Ok(Err(e)) => format!("it could not be started: {e}"),
-            Ok(Ok((child, socket, who))) => {
+            Ok(Ok((child, socket, who, table))) => {
                 log(format_args!("the TypeScript engine starts"));
-                let ended = run(child, &who, &socket, &mut old, &state, &mut stop).await;
+                let ended = run(
+                    child,
+                    &who,
+                    &table,
+                    &socket,
+                    &mut old,
+                    &mut owners,
+                    calls.as_ref(),
+                    &state,
+                    &mut stop,
+                )
+                .await;
                 old.ended();
                 let _ = std::fs::remove_file(&socket);
-                let Some(ended) = ended else {
-                    return Ok(());
-                };
-                was_up |= ended.was_up;
-                ended.reason
+                match ended {
+                    Ended::Down {
+                        reason,
+                        was_up: this,
+                    } => {
+                        was_up |= this;
+                        reason
+                    }
+                    Ended::Switch => continue,
+                    Ended::Stopped => return Ok(()),
+                }
             }
         };
-        if !was_up && first == FirstStart::GiveUp {
+        let next = if free {
+            owners.fall_back(&reason)
+        } else {
+            NextStart::Same
+        };
+        if next == NextStart::Others {
+            log(format_args!(
+                "the TypeScript engine did not start with the new owners, the last ones count again: {reason}"
+            ));
+            continue;
+        }
+        if next == NextStart::Same && !was_up && first == FirstStart::GiveUp {
             return Err(reason);
         }
         if began.elapsed() >= RAN_WELL {
@@ -307,6 +388,7 @@ fn start(
     what: &HandOver,
     socket: &Path,
     secret: &Secret,
+    owners: &OwnerTable,
     not_shared: Vec<(&'static str, String)>,
 ) -> io::Result<Child> {
     let mut engine = Command::new(&command.program);
@@ -321,34 +403,62 @@ fn start(
         .kill_on_drop(true);
     #[cfg(windows)]
     engine.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    hand_over(engine, what, socket, secret)
+    hand_over(engine, what, socket, secret, owners)
 }
 
-/// How a started engine came to its end.
-struct Ended {
-    reason: String,
-    /// It had taken requests.
-    was_up: bool,
+/// How a run of the engine came to its end.
+enum Ended {
+    /// By itself or because it had to be ended.
+    Down {
+        reason: String,
+        /// It had taken requests.
+        was_up: bool,
+    },
+    /// For another one with other owners.
+    Switch,
+    /// Because this program ends.
+    Stopped,
 }
 
-/// Watches a started engine to its end, or gives `None` when it ended because of `stop`.
+/// Watches a started engine to its end.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "what one run needs, for one caller"
+)]
 async fn run(
     mut child: Child,
     who: &Identity,
+    table: &OwnerTable,
     socket: &Path,
     old: &mut impl OldEngine,
+    owners: &mut OwnerSwitch,
+    calls: Option<&InternalCalls>,
     state: &watch::Sender<EngineState>,
     stop: &mut (impl Future<Output = ()> + Unpin),
-) -> Option<Ended> {
-    let ended = |reason: String, was_up| Some(Ended { reason, was_up });
+) -> Ended {
+    let ended = |reason: String, was_up| Ended::Down { reason, was_up };
     if let Some(output) = child.stdout.take() {
         tokio::spawn(pass_output(output));
     }
     let Some(pid) = child.id() else {
         return ended("it ended at once".to_owned(), false);
     };
-    let proven = prove(socket, pid, who);
+    let proven = async {
+        let owns = prove(socket, pid, who).await?;
+        same_release(table, &owns)
+    };
     tokio::pin!(proven);
+    let keep_shut = owners.keep_shut();
+    tokio::pin!(keep_shut);
+    // Without calls nobody can ask it that.
+    let calls = calls.cloned();
+    let busy = || {
+        let calls = calls.clone();
+        async move { calls?.why_not_end().await }
+    };
+    let say = |text: String| tell(&text);
+    let due = owners.due(&busy, say);
+    tokio::pin!(due);
     let mut lifeline: Option<Lifeline> = None;
     let long_start = sleep(LONG_START);
     tokio::pin!(long_start);
@@ -371,7 +481,25 @@ async fn run(
                 // Requests on their way are refused at once and not after the engine's end.
                 drop(lifeline);
                 end(child).await;
-                return None;
+                return Ended::Stopped;
+            }
+            () = &mut due => {
+                state.send_replace(EngineState::Down(SWITCHING.to_owned()));
+                if let Some(line) = &mut lifeline {
+                    line.finish(SWITCH_WAIT).await;
+                    if !owners.wants_others() {
+                        // Taken back in the meantime.
+                        let (engine, again) = Engine::with_users(socket, pid, who.clone(), Arc::clone(&line.users));
+                        *line = again;
+                        state.send_replace(EngineState::Up(engine));
+                        due.set(owners.due(&busy, say));
+                        continue;
+                    }
+                }
+                // The app reads from it that the engine is away (`front_door::engine_is_down`).
+                log(format_args!("the TypeScript engine starts again, because a group changes its owner"));
+                end(child).await;
+                return Ended::Switch;
             }
             answers = &mut proven, if proving => match answers {
                 Ok(()) => {
@@ -382,10 +510,12 @@ async fn run(
                     lifeline = Some(line);
                     state.send_replace(EngineState::Up(engine));
                     log(format_args!("the TypeScript engine is up"));
+                    owners.worked();
                     continue;
                 }
                 Err(reason) => reason,
             },
+            () = &mut keep_shut => continue,
             () = &mut long_start, if proving && !told => {
                 told = true;
                 log(format_args!(
@@ -413,12 +543,14 @@ fn runs(child: &mut Child) -> bool {
     matches!(child.try_wait(), Ok(None))
 }
 
-/// Waits until the engine that runs as process `pid` answers on `socket` as `who`.
-async fn prove(socket: &Path, pid: u32, who: &Identity) -> Result<(), String> {
+/// Waits until the engine that runs as process `pid` answers on `socket` as `who`, and gives the groups it says it has taken.
+async fn prove(socket: &Path, pid: u32, who: &Identity) -> Result<Vec<String>, String> {
     let place = Place::Socket(socket.into());
     loop {
-        match health::ask(&place, Some(pid), who, Duration::from_secs(5)).await {
-            Asked::Answered(HealthVerdict::Ours) => return Ok(()),
+        let (asked, owns) =
+            health::ask_groups(&place, Some(pid), who, Duration::from_secs(5)).await;
+        match asked {
+            Asked::Answered(HealthVerdict::Ours) => return Ok(owns),
             Asked::Another
             | Asked::Answered(
                 HealthVerdict::ForeignMissingNonce | HealthVerdict::ForeignWrongNonce,
@@ -429,6 +561,23 @@ async fn prove(socket: &Path, pid: u32, who: &Identity) -> Result<(), String> {
         }
     }
 }
+
+/// An engine takes its groups before it listens, and names them when it proves itself. One that does not is not told of
+/// owners by its start line.
+fn same_release(table: &OwnerTable, owns: &[String]) -> Result<(), String> {
+    let mut its = table.groups().filter(|g| g.owner() == Owner::Typescript);
+    if its.all(|g| owns.iter().any(|name| name == Group::name(g))) {
+        Ok(())
+    } else {
+        Err(OTHER_RELEASE.to_owned())
+    }
+}
+
+const OTHER_RELEASE: &str = "it does not name its groups; lucid-engine-rs and the TypeScript engine are \
+     from different releases, install LUCID again";
+
+/// Requests in this time are refused and not kept.
+const SWITCHING: &str = "a group changes its owner";
 
 /// Another program is where the engine should be.
 pub(crate) const NOT_IT: &str = "the program on its socket is not the engine that was started";
@@ -503,10 +652,13 @@ mod tests {
             public_port: 1,
             nonce: String::new(),
             told: Told::default(),
+            internal_token: None,
         };
         let sockets = SocketFolder::new(&std::env::temp_dir().join("x".repeat(100)), 1);
         let sockets = sockets.expect("a name");
         let (state, mut seen) = watch::channel(EngineState::Down(String::new()));
+        let (_, wanted) = watch::channel(OwnerTable::embedded());
+        let (owners, _) = OwnerSwitch::new(&std::env::temp_dir(), wanted);
         let all = async {
             let mut all = Vec::new();
             loop {
@@ -522,7 +674,7 @@ mod tests {
         let watched = async {
             tokio::select! {
                 all = all => all,
-                _ = supervise(command, first, what, sockets, old, state, std::future::pending()) => unreachable!(),
+                _ = supervise(command, first, what, sockets, old, owners, state, std::future::pending()) => unreachable!(),
             }
         };
         tokio::time::timeout(Duration::from_secs(300), watched)

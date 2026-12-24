@@ -22,6 +22,7 @@
 // recovery into a failure. The newest KEEP incidents are retained.
 
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mustOwn, owns } from "./engine_owners.ts";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { buildIncident, incidentId, isIncidentKind, isIncidentOutcome, LOG_TAIL_CHARS, redact, stripDiagnostics, type Incident, type IncidentEvent, type IncidentInput, type IncidentOutcome, type IncidentProcess } from "./incident_report.ts";
@@ -197,7 +198,7 @@ export function recordIncident(input: IncidentInput, dir: string | null = incide
   if (!dir) return null;
   try {
     const meta = persist(dir, { v: 1, id: incidentId(now), createdAt: now, seen: false, input: storedInput(input) });
-    prune(dir);
+    if (owns("incidents")) prune(dir); // a new incident is always kept; deleting old ones is the owner's work
     return meta;
   } catch {
     return null;
@@ -234,6 +235,7 @@ export function incidentReport(id: string, dir: string | null = incidentDir()): 
 
 /** Mark the notice as shown. */
 export function markIncidentSeen(id: string, dir: string | null = incidentDir()): boolean {
+  mustOwn("incidents");
   if (!dir || !ID_SHAPE.test(id)) return false;
   const rec = readRecord(dir, id);
   if (!rec) return false;
@@ -243,6 +245,7 @@ export function markIncidentSeen(id: string, dir: string | null = incidentDir())
 /** Settle an incident's outcome and append what happened, rebuilding the report under the same id. New
  *  text is redacted with `home` like a new incident's. */
 export function updateIncident(id: string, patch: { outcome: IncidentOutcome; events?: IncidentEvent[]; summary?: string }, dir: string | null = incidentDir(), home: string = homedir()): IncidentMeta | null {
+  mustOwn("incidents");
   if (!dir || !ID_SHAPE.test(id) || !isIncidentOutcome(patch.outcome)) return null;
   const rec = readRecord(dir, id);
   if (!rec) return null;

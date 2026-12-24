@@ -1,0 +1,322 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! What this program asks the TypeScript engine to do while both run (`docs/parity/internal-calls.md`; the other side is
+//! `desktop/internal_routes.ts`).
+//!
+//! A call goes over the engine's socket file to the engine this program started, with a token that only the two of them
+//! have. Like every request it is sent at most once: after [`CallError::NoAnswer`] nobody knows whether it was done.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use http_body_util::{BodyExt as _, Full, Limited};
+use hyper::body::Bytes;
+use hyper::header::{HeaderMap, HeaderValue, InvalidHeaderValue};
+use hyper::{Request, client, header};
+use hyper_util::rt::TokioIo;
+use lucid_base::port_guard::HealthVerdict;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use tokio::sync::watch;
+use tokio::time::timeout;
+
+use crate::engine::{EngineState, Identity, NOT_IT};
+use crate::health;
+use crate::link::{self, Stream};
+
+const HEADER: &str = "x-lucid-internal";
+/// Longer than [`BUSY_WAIT`], so that one that takes no connection counts as silent there.
+const CONNECT_WAIT: Duration = Duration::from_secs(10);
+/// For everything but a clone, which takes as long as the network does.
+const ANSWER_WAIT: Duration = Duration::from_secs(30);
+/// For the question whether it is busy. One that is silent for longer hangs.
+const BUSY_WAIT: Duration = Duration::from_secs(5);
+const ANSWER_MAX: usize = 64 * 1024;
+
+/// Why a call has no result.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum CallError {
+    /// The engine did not get it. It can be made again.
+    #[error("the TypeScript engine was not asked: {0}")]
+    NotSent(String),
+    /// The engine may have done it.
+    #[error("the TypeScript engine did not answer, it may have done what it was asked: {0}")]
+    NoAnswer(String),
+    /// The engine did not do it, for this reason.
+    #[error("the TypeScript engine refused: {0}")]
+    Refused(String),
+}
+
+/// A call or a text that was blocked, for the Security panel. Never the content itself.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Block<'a> {
+    /// What was blocked, such as `skill_import`.
+    pub tool: &'a str,
+    /// `critical`, `high`, `medium`, `low` or `info`.
+    pub severity: &'a str,
+    /// A short summary of what was found.
+    pub findings: &'a str,
+    /// Why it was blocked.
+    pub reason: &'a str,
+    /// The session it happened in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<&'a str>,
+}
+
+/// The way to the engine's internal calls.
+#[derive(Clone)]
+pub struct InternalCalls {
+    engine: watch::Receiver<EngineState>,
+    public_port: u16,
+    token: Arc<str>,
+}
+
+/// The token is never printed.
+impl std::fmt::Debug for InternalCalls {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("InternalCalls").finish_non_exhaustive()
+    }
+}
+
+#[derive(Deserialize)]
+struct Answer<T> {
+    ok: bool,
+    data: Option<T>,
+    error: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Cloned {
+    ok: bool,
+    path: Option<PathBuf>,
+    error: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Recorded {
+    id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Session {
+    session_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Busy {
+    busy: Option<String>,
+}
+
+#[derive(Serialize)]
+struct Nothing {}
+
+impl InternalCalls {
+    /// `token` is the one the engine was handed at its start ([`crate::engine::HandOver::internal_token`]), and
+    /// `public_port` the port it expects in `Host`.
+    pub fn new(engine: watch::Receiver<EngineState>, public_port: u16, token: &str) -> Self {
+        Self {
+            engine,
+            public_port,
+            token: token.into(),
+        }
+    }
+
+    /// Restarts the agent program, so that it starts with what is stored now.
+    ///
+    /// # Errors
+    /// See [`CallError`]; the same holds for the other calls.
+    pub async fn restart_agent(&self) -> Result<(), CallError> {
+        self.done("/internal/agent/restart").await
+    }
+
+    /// Has the engine read the stored keys again. New ones are set and ones that are gone are removed. Agents started
+    /// after that get them.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn reload_credentials(&self) -> Result<(), CallError> {
+        self.done("/internal/credentials/reload").await
+    }
+
+    /// Records a block where the Security panel shows it, and gives its id.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn record_block(&self, block: &Block<'_>) -> Result<String, CallError> {
+        let recorded: Option<Recorded> = self.data("/internal/security/block", block).await?;
+        recorded.map(|r| r.id).ok_or_else(no_data)
+    }
+
+    /// The session of the main chat, if it has one.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn current_session(&self) -> Result<Option<String>, CallError> {
+        let session: Option<Session> = self.data("/internal/session", &Nothing {}).await?;
+        Ok(session.ok_or_else(no_data)?.session_id)
+    }
+
+    /// What would be cut off if the engine ended now (a chat turn, an import, a render), or `None`.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn busy(&self) -> Result<Option<String>, CallError> {
+        let busy: Option<Busy> = self.data("/internal/busy", &Nothing {}).await?;
+        Ok(busy.ok_or_else(no_data)?.busy)
+    }
+
+    /// Why the engine should not be ended now. One that is not up has nothing to lose, and one that is silent hangs. One
+    /// that gives another answer than a yes or a no works, and may work on something.
+    pub(crate) async fn why_not_end(&self) -> Option<String> {
+        let asked = timeout(BUSY_WAIT, self.busy()).await.ok()?;
+        if matches!(&*self.engine.borrow(), EngineState::Down(_)) {
+            return None;
+        }
+        asked.unwrap_or_else(|e| Some(format!("nobody knows whether it is busy: {e}")))
+    }
+
+    /// Clones a repository into LUCID's folder for clones, or finds it there, and gives its folder. It waits as long as
+    /// git takes. Dropping the future does not stop git.
+    ///
+    /// # Errors
+    /// See [`CallError`].
+    pub async fn clone_repository(&self, url: &str) -> Result<PathBuf, CallError> {
+        #[derive(Serialize)]
+        struct Clone<'a> {
+            url: &'a str,
+        }
+        let cloned: Cloned = self
+            .ask("/internal/workspace/clone", &Clone { url }, None)
+            .await?;
+        match cloned {
+            Cloned {
+                ok: true,
+                path: Some(path),
+                ..
+            } => Ok(path),
+            Cloned { error, .. } => Err(CallError::Refused(
+                error.unwrap_or_else(|| "no reason given".to_owned()),
+            )),
+        }
+    }
+
+    /// Marks a request that is passed on to the engine as one of this program, whatever it carried before. The engine
+    /// answers it for a group it does not own when the table lends the route ([`crate::owners::OwnerTable::is_lent`]).
+    /// Everything else it checks as for any request, the sender's own token included.
+    ///
+    /// # Errors
+    /// The token cannot stand in a header.
+    pub fn mark(&self, headers: &mut HeaderMap) -> Result<(), InvalidHeaderValue> {
+        let mut token = HeaderValue::from_str(&self.token)?;
+        token.set_sensitive(true);
+        headers.insert(HEADER, token);
+        Ok(())
+    }
+
+    async fn done(&self, path: &str) -> Result<(), CallError> {
+        let _: Option<serde_json::Value> = self.data(path, &Nothing {}).await?;
+        Ok(())
+    }
+
+    async fn data<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &impl Serialize,
+    ) -> Result<Option<T>, CallError> {
+        let answer: Answer<T> = self.ask(path, body, Some(ANSWER_WAIT)).await?;
+        if answer.ok {
+            Ok(answer.data)
+        } else {
+            let why = answer.error;
+            Err(CallError::Refused(
+                why.unwrap_or_else(|| "no reason given".to_owned()),
+            ))
+        }
+    }
+
+    /// A connection to the engine this program started, and who has to answer there before it is asked.
+    async fn connect(&self) -> Result<(Stream, Arc<Identity>), String> {
+        let engine = match &*self.engine.borrow() {
+            EngineState::Up(engine) => engine.clone(),
+            EngineState::Down(reason) => return Err(reason.clone()),
+        };
+        let Some(who) = engine.identity() else {
+            return Err("it was started by somebody else".to_owned());
+        };
+        let connecting = timeout(CONNECT_WAIT, link::connect(&engine.place));
+        let (stream, listener) = connecting
+            .await
+            .map_err(|_| "no connection in time".to_owned())?
+            .map_err(|e| e.to_string())?;
+        if !engine.runs().await {
+            return Err("it has just ended".to_owned());
+        }
+        if !engine.is(listener) {
+            return Err(NOT_IT.to_owned());
+        }
+        Ok((stream, who))
+    }
+
+    async fn ask<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &impl Serialize,
+        wait: Option<Duration>,
+    ) -> Result<T, CallError> {
+        let not_sent = |e: String| CallError::NotSent(e);
+        let body = serde_json::to_vec(body).map_err(|e| not_sent(e.to_string()))?;
+        let request = Request::post(path)
+            .header(header::HOST, format!("127.0.0.1:{}", self.public_port))
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(HEADER, &*self.token)
+            .body(Full::new(Bytes::from(body)))
+            .map_err(|e| not_sent(e.to_string()))?;
+        let (stream, who) = self.connect().await.map_err(not_sent)?;
+        let handshake = client::conn::http1::handshake(TokioIo::new(stream)).await;
+        let (mut sender, connection) = handshake.map_err(|e| not_sent(e.to_string()))?;
+        let exchange = async {
+            let answer = async {
+                // As on every connection: nothing before the engine has proven itself.
+                let proven = health::verdict(&mut sender, Full::default(), &who).await;
+                if proven != Some(HealthVerdict::Ours) || sender.ready().await.is_err() {
+                    return Err(not_sent(NOT_IT.to_owned()));
+                }
+                let failed = |e: hyper::Error| CallError::NoAnswer(e.to_string());
+                let response = sender.send_request(request).await.map_err(failed)?;
+                let status = response.status();
+                let body = Limited::new(response.into_body(), ANSWER_MAX);
+                let body = body.collect().await;
+                let body = body.map_err(|e| CallError::NoAnswer(e.to_string()))?;
+                Ok((status, body.to_bytes()))
+            };
+            tokio::pin!(answer);
+            // The connection has to be driven while the answer is read; its own end says nothing the answer does not.
+            tokio::select! {
+                answer = &mut answer => answer,
+                _ = connection => answer.await,
+            }
+        };
+        let (status, body) = match wait {
+            Some(wait) => timeout(wait, exchange)
+                .await
+                .map_err(|_| CallError::NoAnswer("it took too long".to_owned()))?,
+            None => exchange.await,
+        }?;
+        serde_json::from_slice(&body).map_err(|_| {
+            if status.is_success() {
+                CallError::NoAnswer("its answer cannot be read".to_owned())
+            } else {
+                CallError::Refused(format!("status {}", status.as_u16()))
+            }
+        })
+    }
+}
+
+fn no_data() -> CallError {
+    CallError::NoAnswer("its answer cannot be read".to_owned())
+}

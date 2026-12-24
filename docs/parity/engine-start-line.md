@@ -20,6 +20,10 @@ One JSON object in UTF-8, ended by a newline, at most 1 MiB. The starter may clo
 | `settingsToken` | token | the token for settings changes between programs ([settings-path.md](settings-path.md)) |
 | `engineSocket` | full path | the socket file the engine listens on instead of a port. Only with `publicPort` |
 | `engineSecret` | token | what the engine proves itself with to the program in front, new for every start. Only with `publicPort` |
+| `internalToken` | token | the token for the calls of the Rust engine ([internal-calls.md](internal-calls.md)). Only with `engineSocket`, and none of the other tokens. Without it the engine takes no such calls |
+| `owners` | object | group name to `typescript` or `rust`: who owns each group of the table in this run ([README.md](README.md), "Engine owners"). Without it the engine owns every group and takes no locks, and does not start while a `lucid-engine-rs` runs on its data folder or somebody holds a group there |
+
+With `owners` the engine reads the table, takes its lock for `publicPort` and makes sure that nobody holds one of its groups before it does anything else. It stops with the same kind of message when a group of the table is missing in `owners`, a name there is not in the table, the table cannot be read, the group `center` is not its own, `owners` and `LUCID_SETTINGS_ROLE` disagree on who writes the settings, or another process still holds its lock or one of its groups after 5 seconds.
 
 A token is 32 to 512 printable ASCII characters without spaces. Unknown fields are ignored. A known field of the wrong kind, no line in time, or a line that is not such an object stops the engine with code 1 and `[engine] error: not started: <reason>`; the reason never holds any part of the line. Tokens named in the environment do not count when a line was announced.
 
@@ -27,7 +31,7 @@ With `publicPort` and no `engineSocket` the engine listens on the port that `POR
 
 ## The proof
 
-A question `GET /api/health` with the header `x-lucid-challenge: <64 hexadecimal digits>` gets the field `proof` in its answer: the HMAC-SHA256 of these digits with `engineSecret` as the key, in hexadecimal. `lucid-engine-rs` asks a new question at the start of every connection and passes a request on only after the right answer, on the same connection. Without an answer within 30 seconds the request gets 503. A client cannot ask through it: the header is not passed on. An engine without a secret leaves the field out.
+A question `GET /api/health` with the header `x-lucid-challenge: <64 hexadecimal digits>` gets the field `proof` in its answer: the HMAC-SHA256 of these digits with `engineSecret` as the key, in hexadecimal. `lucid-engine-rs` asks a new question at the start of every connection and passes a request on only after the right answer, on the same connection. Without an answer within 30 seconds the request gets 503. A client cannot ask through it: the header is not passed on. An engine without a secret leaves the field out. One that was given `owners` adds `owns` to the same answer, the names of its groups.
 
 ## The socket file
 

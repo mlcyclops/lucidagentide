@@ -14,6 +14,7 @@
 // Electron main-process crypto oracle.
 
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mustOwn } from "../../desktop/engine_owners.ts";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -143,6 +144,7 @@ function isEntry(v: unknown): v is RemoteAgentEntry {
 
 /** Persist the registry at mode 0600 (dir 0700). Best-effort chmod so an existing file is re-tightened. */
 function save(agents: RemoteAgentEntry[]): void {
+  mustOwn("settings");
   const file = registryFile();
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
   writeFileSync(file, JSON.stringify({ agents }, null, 2), { mode: 0o600 });

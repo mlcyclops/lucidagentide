@@ -184,6 +184,14 @@ export function finishJob(io: JobIo, base: string, id: string, state: "done" | "
   return true;
 }
 
+/** Settle the jobs that a program of an earlier engine was doing: those programs end with their engine. Jobs of other
+ *  providers run on another machine and go on. Only for the engine that holds the group's lock. Returns how many. */
+export function closeLeftJobs(io: JobIo, base: string, providers: readonly string[]): number {
+  const left = listJobs(io, base).filter((j) => j.state === "running" && providers.includes(j.provider));
+  for (const j of left) finishJob(io, base, j.id, "failed", "LUCID's engine ended while this was running. Start it again.");
+  return left.length;
+}
+
 /** Ask a running job to stop. The state does NOT change here: only the runner's confirmation settles it. */
 export function requestJobCancel(io: JobIo, base: string, id: string): { ok: boolean; error?: string } {
   const cur = foldJobs(io.readText(jobsLedger(base))).find((j) => j.id === id);

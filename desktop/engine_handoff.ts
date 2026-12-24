@@ -31,9 +31,13 @@ export interface EngineHandoff {
   engineSocket?: string;
   /** What the engine proves itself with to the program in front (engineProof). Only with a publicPort. */
   engineSecret?: string;
+  /** The token for the calls the Rust engine makes to this one (internal_routes.ts). Only with an engineSocket. */
+  internalToken?: string;
+  /** Who owns each group of routes and files in this run (engine_owners.ts). */
+  owners?: Record<string, string>;
 }
 
-export type HandoffRefusal = "announcement" | "none" | "size" | "json" | "version" | "mainToken" | "vaultToken" | "credentials" | "publicPort" | "settingsToken" | "engineSocket" | "engineSecret";
+export type HandoffRefusal = "announcement" | "none" | "size" | "json" | "version" | "mainToken" | "vaultToken" | "credentials" | "publicPort" | "settingsToken" | "engineSocket" | "engineSecret" | "internalToken" | "owners";
 const WHY: Record<HandoffRefusal, string> = {
   announcement: `${HANDOFF_ENV} names a way this engine does not know (it knows "stdin")`,
   none: "the program that started it announced a line on standard input and none came",
@@ -46,6 +50,8 @@ const WHY: Record<HandoffRefusal, string> = {
   publicPort: "publicPort in the line on standard input is not a port",
   settingsToken: "settingsToken in the line on standard input is not a token",
   engineSocket: "engineSocket in the line on standard input is not a full path, or there is no publicPort with it",
+  internalToken: "internalToken in the line on standard input is not a token of its own, or there is no engineSocket with it",
+  owners: "owners in the line on standard input does not name one engine for each group",
   engineSecret: "engineSecret in the line on standard input is not a token, or there is no publicPort with it",
 };
 /** The message never holds any part of the line. */
@@ -80,6 +86,8 @@ export function parseHandoff(line: string): EngineHandoff {
   if (o.publicPort !== undefined && !isPort(o.publicPort)) throw new HandoffError("publicPort");
   if (o.settingsToken !== undefined && !isToken(o.settingsToken)) throw new HandoffError("settingsToken");
   if (o.engineSocket !== undefined && !(typeof o.engineSocket === "string" && isAbsolute(o.engineSocket) && !o.engineSocket.includes("\0") && o.publicPort)) throw new HandoffError("engineSocket");
+  if (o.internalToken !== undefined && !(isToken(o.internalToken) && o.engineSocket && ![o.mainToken, o.vaultToken, o.settingsToken, o.engineSecret].includes(o.internalToken))) throw new HandoffError("internalToken");
+  if (o.owners !== undefined && !(isObject(o.owners) && Object.values(o.owners).every((v) => v === "typescript" || v === "rust"))) throw new HandoffError("owners");
   if (o.engineSecret !== undefined && !(isToken(o.engineSecret) && o.publicPort)) throw new HandoffError("engineSecret");
   const credentials: Record<string, string> = {};
   for (const [name, value] of Object.entries(o.credentials ?? {})) {
@@ -90,6 +98,8 @@ export function parseHandoff(line: string): EngineHandoff {
     ...(o.publicPort === undefined ? {} : { publicPort: o.publicPort }),
     ...(o.settingsToken === undefined ? {} : { settingsToken: o.settingsToken }),
     ...(o.engineSocket === undefined ? {} : { engineSocket: o.engineSocket as string }),
+    ...(o.internalToken === undefined ? {} : { internalToken: o.internalToken as string }),
+    ...(o.owners === undefined ? {} : { owners: o.owners as Record<string, string> }),
     ...(o.engineSecret === undefined ? {} : { engineSecret: o.engineSecret as string }),
   };
 }

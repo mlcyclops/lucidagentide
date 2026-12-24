@@ -125,7 +125,7 @@ Rust engine run side by side. `bun tools/engine_owners.ts` checks it against the
 touches `desktop/`, `harness/` or the table: add a route or a file to a group in the same change, or the check fails.
 `bun tools/engine_owners.ts --list` prints what it reads from the source.
 
-The file is `{ "version": 1, "groups": [...] }`. A group has exactly these keys, and a reader refuses any other:
+The file is `{ "version": 1, "groups": [...] }`. A group has these keys, and a reader refuses any other:
 
 | Key | Value |
 | --- | --- |
@@ -133,6 +133,7 @@ The file is `{ "version": 1, "groups": [...] }`. A group has exactly these keys,
 | `step` | 0 to 5, the step of the engine port in which the group moves. A group moves as a whole |
 | `owner` | `typescript` or `rust` |
 | `routes` | `"METHOD /path"` strings. METHOD is `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, or `ANY` for a handler that takes every method (it may still answer 405) |
+| `lent` | optional: `"GET /path"` or `"POST /path"` strings without `*`, each one of `routes`. What the TypeScript engine still answers when the Rust engine owns the group, see below |
 | `files` | `{ "file": "root:path", "by": [modules] }`. `by` names the TypeScript modules that write or delete it; only the check reads it |
 
 In a path `*` stands for any run of characters without `/`, and a last `/**` for that folder and everything under it.
@@ -143,6 +144,63 @@ File roots: `data` is `LUCID_DATA_ROOT`, `settings` the folder of `LUCID_GUI_SET
 `LUCID_PERSONAL_DIR` (each `~/.omp` when unset); `omp` is `~/.omp` and `agent` is `~/.omp/agent`; `workspace` is
 the folder a session or agent works in; `temp` the system temp folder; `os` a place the operating system reads,
 such as scheduled tasks; `user` a folder the user picks.
+
+### While both engines run
+
+`lucid-engine-rs` decides who owns what and tells the TypeScript engine in its start line. Only that program sends the
+field; an engine started by the Electron app owns everything and does nothing of the following.
+
+| What | The TypeScript engine, for a group it does not own (`desktop/engine_owners.ts`) |
+| --- | --- |
+| requests | answers 409 with `{"ok": false, "error": ..., "code": "not_owner", "group": ..., "owner": "rust"}`, reads as well |
+| files | the modules under `by` ask `mustOwn("<group>")` before they write, and refuse. A database of the group is not opened at all, because DuckDB lets one process in |
+| timers and programs it starts by itself | ask `owns("<group>")` and do not start |
+| appending to the events, audit and blocks files, recording a new incident | always allowed; deleting old incidents is the owner's work |
+
+`bun tools/engine_owners.ts` fails when a module that writes a file of a group does not ask. `settings` has its own rule
+([settings-path.md](settings-path.md)): an engine that does not own it needs the part of a sender. `lucid-engine-rs` cannot
+hand that part over yet, so it refuses an owners file that gives `settings` away. The same holds for `center`, without which
+the engine does not start.
+
+**The locks** ([common-lock.md](common-lock.md)) lie in `locks/` in the data folder. A TypeScript engine with a start line that
+names owners holds `engine-<port>` for its whole run, and then makes sure that nobody holds one of its groups.
+`lucid-engine-rs` holds the lock of each group it owns. Before a group goes to it, it makes sure that no `engine-<port>` is
+held. So two LUCIDs on different ports share a folder as long as all groups are TypeScript, and no group moves while both run:
+the user is told which port the other one has.
+
+An engine that is given no owners first looks into that folder. When a `lucid-engine-rs` runs on it (it holds
+`front-door-<port>` for its whole run), or an engine behind one, or somebody holds a group of the table, it does not start and
+says what to do. Nothing else in the folder stops it, and without the folder it starts as ever.
+
+An engine that proves itself to `lucid-engine-rs` ([engine-start-line.md](engine-start-line.md), "The proof") also names its
+groups. One that does not is from another release: it is not used, and the log says so.
+
+**Lent routes.** A group in Rust may still need a single answer from the TypeScript engine. `lent` lists those requests. The
+TypeScript engine answers one only when it comes over the private socket with the token of the internal calls
+([internal-calls.md](internal-calls.md)) in `x-lucid-internal`; for everybody else it is refused like the rest of the group.
+All other checks stay, so the request also carries the token of the one who sent it. A lent route only reads, or only
+checks a sender. It never writes a file of a group its engine does not own, and `mustOwn` would refuse that.
+
+**Changing the owner while the app runs.** `lucid-engine-rs --owners FILE` reads a JSON object from group to owner that
+counts before the table, at the start and again for each line `owners` on standard input. The TypeScript engine ends as a
+whole, whichever group moves, and with it everything it does in the background. So `lucid-engine-rs` first asks it whether
+it is busy ([internal-calls.md](internal-calls.md)): a chat turn, a goal loop, an agent, a scheduled job, an import, the
+grooming of a knowledge graph or a render. While it is, the change waits, the log says for what, and
+everything goes on as before. After a minute the user is told too. An engine that refuses the question counts as busy; one
+that is silent for 5 seconds hangs and is ended. A file that names the present owners again takes the wish back.
+
+Then `lucid-engine-rs` refuses new requests, gives those on their way 3 seconds, ends the engine, takes or gives the locks
+and starts the engine again. Cut is what the engine does not count as busy and what begins in those 3 seconds: a long
+download, for example. A request in between gets an error and is not kept; nothing is sent twice. Measured on Linux with
+the real engine: the other groups were away for about a second. When the engine does not come up with the new owners twice
+in a row, the last ones that worked count again, until the next line `owners`. When none have worked since
+`lucid-engine-rs` started, the table does. The user is told once the engine is up.
+
+What the user is told is a line `[front-door] for the user: <text>` in the output of `lucid-engine-rs`. `lucid-app` shows it
+as a notice (`front_door::for_the_user`).
+
+**Programs that write files of a group.** A renderer that the engine has started ends with it, also when the engine is
+killed: `desktop/owned_program.ts`. Its time limit ends the programs it has started as well. The next engine that owns `creator` marks the jobs such a program was doing as failed.
 
 ## What the gate does not cover
 

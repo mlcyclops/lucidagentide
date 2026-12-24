@@ -18,6 +18,7 @@
 // P-SKILLREG.1 / ADR-0068/0069). Keys/signers come from env (managed config), fail-soft to unsigned.
 
 import { createPrivateKey, createPublicKey, sign as edSign, type KeyObject } from "node:crypto";
+import { mustOwn } from "./engine_owners.ts";
 import { appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, statSync, writeFileSync, copyFileSync, rmSync, type Stats } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { homedir, tmpdir } from "node:os";
@@ -201,6 +202,7 @@ export function logPackAttempt(entry: {
     },
   };
   try {
+    mustOwn("knowledge");
     mkdirSync(dirname(path), { recursive: true });
     appendFileSync(path, JSON.stringify(line) + "\n", "utf8");
   } catch { /* a diagnostic must never break the operation it describes */ }

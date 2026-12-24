@@ -1066,6 +1066,8 @@ export function configureSettingsPath(c: SettingsPathConfig | null): void {
   });
 }
 
+/** Whether this process writes the settings file itself: it is alone or the owner. */
+export function writesSettings(): boolean { return role === null || role === "owner"; }
 /** The owner's route for changes from outside; null when this process is not the owner. */
 export function settingsRoute(req: Request): Promise<Response> | null { return ownerRoute ? ownerRoute(req) : null; }
 /** What the owner does after a change from outside is written (the effects are named in settings_path.ts). */
