@@ -685,6 +685,8 @@ export class HubComponent implements Component {
   #kgFilter = "";
   #reader: { title: string; rows: string[] } | null = null;
   #data: HubData | null = null;
+  /** The open request's id by lane, as each agent pane last painted it: the one y, s and d answer. */
+  #painted = new Map<string, string>();
   #status = "";
   #timer: NodeJS.Timeout | undefined;
   #disposed = false;
@@ -1169,13 +1171,13 @@ export class HubComponent implements Component {
     await this.refresh();
   }
 
-  /** The focused agent pane's lane and its open request's id, when the lane is parked on a tool approval. */
-  #pendingApproval(): { laneId: string; askId: string } | null {
+  /** The focused agent pane's lane, when it is parked on a tool approval. */
+  #pendingApproval(): { laneId: string } | null {
     const leaf = this.#focusedLeaf();
     if (leaf.deck !== "agent" || !leaf.lane) return null;
     const lane = arr(this.#data?.fleet.lanes).map(rec).find((l) => str(l.id) === leaf.lane);
     const ask = rec(lane?.pendingApproval);
-    return ask.summary ? { laneId: leaf.lane, askId: str(ask.id) } : null;
+    return ask.summary ? { laneId: leaf.lane } : null;
   }
 
   /** Answer the lane's parked ask through the SAME route the GUI's lane card drives: y = allow once,
@@ -1185,7 +1187,7 @@ export class HubComponent implements Component {
     const ask = this.#pendingApproval();
     if (!ask) return;
     const allow = key !== "d";
-    const r = rec(await this.#post("/api/fleet/answer", { ...ask, allow, ...(key === "s" ? { scope: "session" } : allow ? { scope: "once" } : {}) }));
+    const r = rec(await this.#post("/api/fleet/answer", { laneId: ask.laneId, askId: this.#painted.get(ask.laneId) ?? "", allow, ...(key === "s" ? { scope: "session" } : allow ? { scope: "once" } : {}) }));
     this.#status = r.changed === true ? ASK_CHANGED : key === "d" ? "denied the tool call" : key === "s" ? "allowed - and for the rest of this session" : "allowed once";
     await this.refresh();
   }
@@ -1732,6 +1734,7 @@ export class HubComponent implements Component {
     }
     // The parked ask, impossible to miss: what the agent wants, and the keys that answer it.
     const ask = lane ? rec(lane.pendingApproval) : {};
+    if (leaf.lane) this.#painted.set(leaf.lane, str(ask.id));
     if (ask.summary) {
       lines.push("");
       lines.push(`\u0002⚠ approval needed (${str(ask.kind)})`);

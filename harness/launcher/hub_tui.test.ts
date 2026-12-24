@@ -530,4 +530,38 @@ describe("answering an agent's request", () => {
       expect(posts).toEqual([{ laneId: "lane_1", askId: "ask-1", allow: true, scope: "once" }, { laneId: "lane_1", askId: "ask-2", allow: false }]);
     } finally { await server.stop(true); }
   });
+
+  test("the hub names the request that is on screen, also while a newer status waits for the next paint", async () => {
+    const posts: { askId?: string }[] = [];
+    let open = { id: "ask-1", summary: "run make", kind: "execute" };
+    let gate: Promise<void> | null = null;
+    const held = Promise.withResolvers<void>();
+    const server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(req) {
+      const path = new URL(req.url).pathname;
+      if (path === "/api/fleet/answer") { posts.push(await req.json() as { askId?: string }); return Response.json({ ok: true, data: { ok: true } }); }
+      if (path === "/api/fleet/transcript" && gate) { held.resolve(); await gate; }
+      return Response.json({ ok: true, data: path === "/api/fleet/status" ? { lanes: [{ id: "lane_1", name: "scout", status: "needs-approval", pendingApproval: open }] } : {} });
+    } });
+    try {
+      const spaces = new Spaces();
+      spaces.rebind(undefined, "agent", { id: "lane_1", name: "scout" });
+      const engine = { v: 1 as const, pid: 1, port: server.port!, nonce: "n", token: "t", version: "9.9", flavor: "agent", startedAt: "2026-11-11T00:00:00.000Z" };
+      let screen = "";
+      const ui = { requestRender() { screen = Bun.stripANSI(hub.render(200).join("\n")); }, terminal: { rows: 30 } };
+      const hub = new HubComponent(ui, engine, { spaces, prioritiesPath: join(tmpdir(), "hub-painted-none.json") });
+      await hub.refresh();
+      open = { id: "ask-2", summary: "run make install", kind: "execute" };
+      const transcript = Promise.withResolvers<void>();
+      gate = transcript.promise;
+      const refresh = hub.refresh();
+      await held.promise;
+      expect(screen).not.toContain("run make install");
+      hub.handleInput("y");
+      while (!posts.length) await Bun.sleep(5);
+      gate = null;
+      transcript.resolve();
+      await refresh;
+      expect(posts[0]!.askId).toBe("ask-1");
+    } finally { await server.stop(true); }
+  });
 });
