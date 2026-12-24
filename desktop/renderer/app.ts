@@ -2353,6 +2353,7 @@ function renderNoResponseNotice(container: HTMLElement, model: string, stopReaso
     const cause = classifyTurnFailure({ reason, view: ns.view, browserOnline: ns.browserOnline });
     if (cause !== "model") { showNetStandby(container, cause, { model, stopReason, reason, limitPrompt }); return; }
   }
+  const last = state.lastPrompt; // the prompt this card is about; leaving the chat clears the field
   const opts = ((state.config.find((c) => c.id === "model")?.options ?? []) as { value: string; name?: string }[])
     .map((o) => ({ value: String(o.value), name: String(o.name ?? o.value) }));
   const provider = providerLabelOf(model);
@@ -2394,7 +2395,6 @@ function renderNoResponseNotice(container: HTMLElement, model: string, stopReaso
   container.querySelectorAll("[data-noresp-switch]").forEach((b) => b.addEventListener("click", async () => {
     const v = (b as HTMLElement).dataset.norespSwitch!;
     await applyConfig("model", v, { system: true }); // no-response fallback switch (system, not the user's sticky pick)
-    const last = state.lastPrompt;
     const ta = $("#input") as HTMLTextAreaElement | null;
     if (last && ta) { ta.value = last; autosize(ta); setSendEnabled(); void send(); } // re-send the same prompt
   }));
@@ -2546,6 +2546,7 @@ function leaveTurnView(): number {
   bridge.detachChat();
   setRecoveryChecking(false);
   state.streaming = false;
+  state.lastPrompt = ""; // it belongs to the chat that is left: Approve & retry must not send it in another one
   goalLoopRunning = false;
   $("#turnReconnect")?.remove();
   hideQuietReconnect(); // or a dead probe's button outlives the view that offered it
@@ -21089,14 +21090,17 @@ function wire(): void {
         const r = await bridge.securityApprove(id);
         if (!r) { showToast({ title: "Already handled", desc: "That block was already released.", actions: [{ label: "OK" }], timeout: 3000 }); return; }
         await refresh(); // drop it from the live-block list + counts + badge
-        const retry = state.lastPrompt.trim();
+        const retry = state.streaming ? "" : state.lastPrompt.trim();
+        const drafting = composerHasDraft();
         showToast({
           title: "Released · audited",
-          desc: retry ? "Re-sending your last message so the agent can try again." : "Block released and recorded in the audit log.",
+          desc: !retry ? "Block released and recorded in the audit log."
+            : drafting ? "Block released and recorded in the audit log. Your draft is unchanged; send your message again when you are ready."
+            : "Re-sending your last message so the agent can try again.",
           meta: `tool=${r.tool} · approved`,
           actions: [{ label: "OK" }], timeout: 4500,
         });
-        if (retry && !state.streaming) { const ta = $("#input") as HTMLTextAreaElement; ta.value = retry; void send(); }
+        if (retry && !drafting) { const ta = $("#input") as HTMLTextAreaElement; ta.value = retry; void send(); }
       })();
       return;
     }
