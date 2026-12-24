@@ -10,6 +10,7 @@
 // native-only is window controls + crisp text zoom, exposed by the Electron
 // preload as `window.lucid`; in a plain browser those fall back to CSS zoom.
 
+import type { LeftOutView } from "./left_out.ts"; // P-GATE.2 (ADR-0853)
 import { companion, frameAddress, type Companion } from "./companion.ts";
 import type { AgentSpec } from "../../harness/agent/spec.ts"; // P-AGENT.2b: Agent Builder spec type
 import type { SpecFileSummary } from "../../harness/agent/file_store.ts"; // P-AGENT.2b: spec list summary
@@ -335,6 +336,10 @@ export type LaneStatus = "starting" | "working" | "needs-approval" | "awaiting-i
 /** Approval scope: "once" answers only the pending ask; "session" also allows every same-kind ask for
  *  the rest of the lane's session (mirrors desktop/fleet_lanes.ts). */
 export type ApprovalScope = "once" | "session";
+/** A lane's open request; `id` names it in the answer (mirrors desktop/fleet_lanes.ts). */
+export interface PendingApproval { id: string; summary: string; kind: string }
+/** `changed`: the answer named another request than the open one, `pendingApproval`; nothing was answered. */
+export interface LaneAnswerView { ok: boolean; changed?: true; pendingApproval?: PendingApproval }
 export interface LaneView {
   id: string; name: string; cwd: string; model: string; status: LaneStatus;
   createdAt: number; lastActivityAt: number; turns: number;
@@ -348,7 +353,7 @@ export interface LaneView {
   /** P-SWITCH.3 (ADR-0410): the master session this spoke was born under, kept for life. The orbit shows
    *  a spoke under its own hub only; null (no master session at spawn) rides whichever hub is current. */
   hubSessionId: string | null;
-  pendingApproval?: { summary: string; kind: string };
+  pendingApproval?: PendingApproval;
   /** Full auto-mode: every ask is approved automatically (the security gate still scans every call). */
   autoApprove: boolean;
   /** Ask kinds the user allowed for the rest of this lane's session ("allow for session"). */
@@ -410,7 +415,7 @@ export type LaneEvent =
   | { type: "progress"; progress: ProgressView }
   /** P-WAIT.1: a write in the lane's turn waits for a file another worker is editing. */
   | { type: "waiting"; wait: WaitView }
-  | { type: "permission"; summary: string; kind: string }
+  | { type: "permission"; id: string; summary: string; kind: string }
   | { type: "auto-approved"; summary: string; mode: "auto" | "session" }
   /** P-FLEET.L7: this lane's OWN measured context fill, window, and cost. */
   | { type: "usage"; used: number; size: number; cost: number }
@@ -1361,7 +1366,8 @@ export interface LucidBridge {
   fleetRetry(laneId: string, onEvent: (e: LaneEvent) => void): Promise<void>;
   /** P-FLEET.L4: revive an error/stopped lane in place - same id, transcript memory carried. */
   fleetRespawn(laneId: string): Promise<{ ok: boolean; lane?: LaneView; reason?: string } | null>;
-  fleetAnswer(laneId: string, allow: boolean, scope?: ApprovalScope): Promise<{ ok: boolean } | null>;
+  /** Answer the request `askId` names, never another one. */
+  fleetAnswer(laneId: string, askId: string, allow: boolean, scope?: ApprovalScope): Promise<LaneAnswerView | null>;
   /** P-IDE-SPOKES.1 (ADR-0506): the remote-spokes hub plugin's spokes, scopes and actions, through the engine.
    *  Recall and parked actions come back scanned; recalled text is shown as text and enters a prompt only as the
    *  delimited `context`. Every action is re-gated by the hub certificate's scopes engine-side. */
@@ -1415,6 +1421,9 @@ export interface LucidBridge {
   /** The engine's own on/off choices for native skills. Only beside the Rust app (LUCID_COMPANION). */
   nativeSkillOverrides(): Promise<Record<string, boolean>>;
   skills(): Promise<SkillView[] | null>;
+  /** P-GATE.2 (ADR-0853): program code for omp that LUCID does not use, and the note when it is new. */
+  leftOut(): Promise<LeftOutView | null>;
+  leftOutTold(): Promise<unknown>;
   // P-SKILL.4 (ADR-0097): the directory's per-skill management menu (all confined, all additive).
   skillInspect(name: string): Promise<SkillInspectView | null>;
   skillRescan(name: string): Promise<SkillRescanView | null>;
@@ -2458,7 +2467,11 @@ export const bridge: LucidBridge = {
   repoContext: () => getData("/api/repo/context"), // P-REPO.1 (ADR-0406)
   repoChoices: () => getData("/api/repo/choices"),
   repoGithub: (refresh) => getData(`/api/repo/github${refresh ? "?refresh=1" : ""}`),
-  fleetSpawn: (opts) => post("/api/fleet/spawn", opts),
+  fleetSpawn: async (opts) => {
+    const r = await post("/api/fleet/spawn", opts);
+    if (r?.ok) window.dispatchEvent(new Event("lucid:lane-spawned")); // P-GATE.2 (ADR-0853): app.ts checkLeftOut
+    return r;
+  },
   timelineList: (limit = 100, offset = 0, includeSelfTest = false, kind) => getData(`/api/timeline?limit=${limit}&offset=${offset}${includeSelfTest ? "&selfTest=1" : ""}${kind ? `&kind=${kind}` : ""}`), // P-FLEET.L5
   timelineSession: (id, limit = 40) => post("/api/timeline/session", { id, limit }), // P-FLEET.L5
   fleetPrompt: (laneId, text, onEvent, images, attachments, stageId) => {
@@ -2503,7 +2516,7 @@ export const bridge: LucidBridge = {
     return streamNdjson("/api/fleet/retry", { laneId }, sink);
   },
   fleetRespawn: (laneId) => post("/api/fleet/respawn", { laneId }),
-  fleetAnswer: (laneId, allow, scope) => post("/api/fleet/answer", { laneId, allow, ...(scope ? { scope } : {}) }),
+  fleetAnswer: (laneId, askId, allow, scope) => post("/api/fleet/answer", { laneId, askId, allow, ...(scope ? { scope } : {}) }),
   remoteSpokes: () => getData("/api/remote-spokes"), // P-IDE-SPOKES.1 (ADR-0506)
   remoteSpokeRecall: (node, task, since) => post("/api/remote-spokes/recall", { node, ...(task ? { task } : {}), ...(since !== undefined ? { since } : {}) }),
   remoteSpokeStatus: (node) => getData(`/api/remote-spokes/status?node=${encodeURIComponent(node)}`),
@@ -2544,6 +2557,8 @@ export const bridge: LucidBridge = {
     return r.data;
   },
   skills: () => getData("/api/skills"),
+  leftOut: () => getData("/api/left-out"),
+  leftOutTold: () => post("/api/left-out", {}),
   userCommands: async () => (await getData("/api/usercommand")) ?? [], // P-CMD.1
   userCommandCreate: (command) => post("/api/usercommand", { command }), // P-CMD.1 (server validates + scans fail-closed)
   userCommandDelete: (name) => post("/api/usercommand/delete", { name }), // P-CMD.1

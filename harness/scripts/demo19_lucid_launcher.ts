@@ -23,10 +23,10 @@ function spy() {
 const a = assets();
 
 // 1) The gated command the IDE's `lucid acp` reproduces (same as desktop/acp_backend.ts).
-const args = buildAcpArgs({ gate: a.gate, asksage: a.asksage, acpConfig: a.acpConfig });
+const args = buildAcpArgs({ repo: a.repo });
 console.log("-- gated ACP command lucid would exec --");
 console.log(`  omp ${args.slice(0, 5).join(" ")} … --append-system-prompt <DELEGATION+BUILD policy>`);
-if (args[2] !== a.gate) fail("the security gate is not the first -e extension");
+if (args[2] !== a.gate) fail("the security gate is not the first extension");
 if (args[args.length - 2] !== "--append-system-prompt") fail("policy not appended");
 console.log(`  ✓ gate loaded in-process: ${a.gate.split(/[\\/]/).slice(-3).join("/")}`);
 
@@ -50,7 +50,7 @@ const codeOk = await runAcp({ scannerProbe: async () => ({ ok: true }), spawnFn:
 if (codeOk !== 0 || s2.calls.length !== 1) fail("expected omp to launch on the healthy path");
 if (!s2.calls[0]!.some((x) => x.endsWith("security_extension.ts"))) fail("gate not present on the healthy launch");
 console.log("\n-- healthy path: gate present + scanner reachable --");
-console.log("  ✓ lucid acp launches the GATED omp (gate -e present), workspace threaded as cwd");
+console.log("  ✓ lucid acp launches the GATED omp (gate present), workspace threaded as cwd");
 
 // 3) Informational: probe the REAL sidecar if the venv is provisioned on this machine.
 const real = await probeScanner(3000);

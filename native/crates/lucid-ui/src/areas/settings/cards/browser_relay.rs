@@ -82,11 +82,15 @@ fn lines(st: &Value) -> Vec<(Tone, String)> {
     }
     let state = s(st, "state");
     if state == "unsupported" {
-        let platform = s(st, "platform");
-        out.push((
-            Tone::Off,
-            format!("The browser relay is not available on {platform}."),
-        ));
+        // The engine's own sentence, when it has one (an install that leaves the host to the installed LUCID).
+        let own = Some(s(st, "note")).filter(|n| !n.is_empty());
+        let platform = || {
+            format!(
+                "The browser relay is not available on {}.",
+                s(st, "platform")
+            )
+        };
+        out.push((Tone::Off, own.map_or_else(platform, str::to_owned)));
         return out;
     }
     let host = s(st, "hostName");
@@ -331,6 +335,18 @@ mod tests {
     use serde_json::Value;
 
     use super::{Tone, button_label, header, lines};
+
+    #[test]
+    fn an_install_that_offers_no_host_says_so_in_the_engine_s_words() {
+        let st = serde_json::json!({ "state": "unsupported", "supported": false, "platform": "linux", "policy": {},
+            "note": "This preview does not install the browser relay. The installed LUCID does." });
+        let said: Vec<_> = lines(&st).into_iter().map(|(_, text)| text).collect();
+        assert_eq!(
+            said,
+            ["This preview does not install the browser relay. The installed LUCID does."]
+        );
+        assert_eq!(header(&st), Some("not available here"));
+    }
 
     #[test]
     fn lines_sub_and_button_match_the_typescript_builders() {

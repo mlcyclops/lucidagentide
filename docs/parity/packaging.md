@@ -17,7 +17,9 @@ build.
 | everything else | `resources/` | `Contents/Resources/` |
 
 `repo/` is the engine, `runtimes/bun` and `runtimes/python-<os>-<arch>` run it, `parts.json` lists what a start needs.
-The app (`crates/lucid-app/src/packaged.rs`) checks that list at each start and refuses with the name of a missing part.
+The app (`crates/lucid-app/src/packaged.rs`) looks at each start whether every file of that list is there with its size,
+and refuses with the name of the part and "Install LUCID again". The hashes are compared at the first start of an installed
+version, and again when the engine did not start.
 It uses its own Bun, omp and Python, never one of the user's; the build tries that on the finished package.
 `lucid-app --check-install` prints what a start would use.
 
@@ -25,20 +27,48 @@ omp comes from the registry with the hash in `bun.lock`, and only in a version t
 (`harness/omp/gate_probe/passed.json`). To raise it: change the pin, then
 `bun run harness/omp/gate_probe/run.ts --record`.
 
+A workspace may hold files that configure Bun. The build starts the finished package's engine on such a workspace
+(`tools/package_workspace_check.ts`), lets omp answer a chat there, and stops when one of the files was read.
+
+## Licences
+
+`LICENSE.txt` is LUCID's. `licenses/` has the notices of what others made, gathered by the build
+(`native/xtask/src/licenses.rs`) from what is in the package: the parts of `parts.json` by its field `license`, the crates of
+each program from `cargo metadata`, the npm packages from `node_modules` and from what the bundles took in, and the fonts. A
+package that only names its licence gets the text in `native/packaging/licenses/text`. Anything without a notice stops the
+build, and so does a new version of Bun or Python until its licence file is there.
+
 ## Decided
 
 - **Bun runs the engine, there is no compiled `lucid-engine`.** That was made because Bun 1.3 could not read a `.ts` or
   `.js` in a protected folder (ADR-0260). Bun 1.4.4 can: tried on a GitHub Windows runner in `C:\Program Files` with
   writing denied, where 1.3.14 still fails with EPERM. It saves a second Bun in the package.
-- **On Windows the engine is one file**, `desktop/dev.js`. On Linux and macOS it runs from its sources, which there is
-  faster and takes less memory. On Windows the file costs about 110 MB of memory and saves about a second; taking its
-  line out of `parts.json` goes back to the sources.
+- **The engine runs from its sources on every system.** As one file it answered about a second earlier on Windows, but took
+  110 MB more memory for as long as it runs, and 44 MB on disk beside the sources, which agents need anyway.
+- **The Windows sandbox helper has no Bun of its own.** `bin/lucid-appcontainer.exe` is a small program that starts
+  `tools/appcontainer/lucid_appcontainer.ts` on the Bun of the package.
 - **An instance of its own**, with identity port 5329 and the data folder `LucidAgentIDE-5329`, so that it runs beside the
   released app. `~/.omp` is shared, as between any two instances. `LUCID_PORT=5319` takes the released app's folder.
   This ends when the Rust app becomes the released one, which needs an import of the old data folder.
 - **`lucid://` stays with the released app**: no package registers it.
+- **Scheduled jobs stay with the installed LUCID.** Both use one job list. A task of the system (systemd timer, launchd
+  agent, Task Scheduler) belongs to the install that registered it: the packaged app names itself to the engine
+  (`LUCID_JOB_TASK_OWNER`), changes at its start only tasks that carry its name, and registers none, because it is removed
+  by deleting its folder. A job armed in it runs while it is open.
+- **No `lucid` launcher** (`lucid acp`, `tui`, `rpc`): a package holds no such program, and of `harness/launcher` only the modules the engine imports, and
+  the build stops when it finds one or a line that names it. The two things that would start it are off in a package: no
+  system task for a job, and no browser relay host (Settings says so in one sentence; the installed LUCID keeps its own).
+- **A copy before the first start.** Settings, the vault's file and the job list in `~/.omp` are used by the installed
+  LUCID too. Before its first start a packaged app copies the three to `~/.omp/lucid-preview-backup-<date>` (folder 0700,
+  each copy with the mode of its original), once: a mark in its own data folder remembers it, and a backup folder that
+  is there is never written over. When a copy cannot be made the app does not start and says why
+  (`packaged::backup_once`). The package's README says how to put them back.
 - **WebKitGTK is not linked into the Linux app.** The web view is `resources/liblucid_webview.so`, loaded with the first
   page. Without WebKitGTK 4.1 the app works, and a page says what to install. No screen opens a page yet.
+- **The app draws with OpenGL (glow) on all systems.** A Windows without OpenGL 2 (virtual machine, remote desktop, no
+  graphics driver) gets Mesa's OpenGL in software from `resources/software-gl`: the window fails to open, the app starts
+  once more with `--software-drawing`, and only then are those files loaded (`crates/lucid-app/src/software_gl.rs`). The window then
+  opens after about 0.6 s. The files are 62 MB of the package, 22 MB of the download.
 
 ## Measured
 
@@ -51,6 +81,18 @@ Engine alone, from start to the first answer, new home folder:
 | compiled `lucid-engine` | 0.97 to 1.12 s, 186 MB | not measured |
 
 Linux memory is PSS after 6 s, on a workstation. Windows is the working set after 5 s, on a GitHub runner.
+
+Drawing on Windows without a graphics card, the whole app at rest, on a GitHub runner (4 processors), 5 runs each:
+
+| | glow with Mesa (llvmpipe) | wgpu on DirectX 12 (WARP) |
+|---|---|---|
+| first window | 65 to 77 ms | 21 to 90 ms |
+| private memory | 77 to 78 MB | 144 to 147 MB |
+| working set | 97 to 98 MB | 93 to 96 MB |
+| processor at rest, of one core | 12 to 17 % | 164 to 182 % |
+
+Both draw about four pictures per second at rest; one costs WARP about ten times as much. Without vertical sync or with a
+shorter queue it was the same. There was no Windows with a graphics card to measure on.
 
 ## What an update function needs
 

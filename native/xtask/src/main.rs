@@ -14,6 +14,7 @@
 //! gate is unmet.
 
 mod affected;
+mod licenses;
 mod package;
 mod queue;
 

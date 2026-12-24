@@ -20,7 +20,8 @@ use lucid_ui_kit::theme::{Palette, lucid_dark, lucid_light};
 use lucid_ui_kit::widgets::ToastOpts;
 use serde_json::Value;
 use support::{
-    FakeEngine, NARROW, St, WIDE, evidence, evidence_card, fixture, harness, panel, show_card,
+    FakeEngine, NARROW, St, WIDE, evidence, evidence_card, fixture, harness, panel, saying,
+    show_card,
 };
 
 fn connectors(f: &str) -> String {
@@ -85,7 +86,11 @@ fn quick_connect_shows_the_community_catalog_and_filters_by_chip() {
         "Community catalog: official vendor endpoints only"
     ));
     assert!(shows(&h, "AWS Knowledge"));
-    assert!(shows(&h, "Official docs"));
+    assert!(
+        h.query_all_by_label_contains(" official docs")
+            .next()
+            .is_some()
+    );
     assert!(shows(
         &h,
         "Connecting adds the server to MCP connectors below"
@@ -139,9 +144,7 @@ fn quick_connect_oauth_tile_posts_the_catalog_entry_and_marks_it_connected() {
         "/api/mcp".to_owned(),
         Ok(r#"{"ok":true,"data":[{"id":"mcp-9","name":"Acme Docs","transport":"http","url":"https://docs.acme.example/mcp","enabled":true,"hasToken":false}]}"#.to_owned()),
     ));
-    let connect: Vec<_> = h
-        .query_all_by_role_and_label(Role::Button, "Connect")
-        .collect();
+    let connect: Vec<_> = h.query_all(saying("Connect")).collect();
     assert_eq!(connect.len(), 2);
     connect[0].click();
     run(&mut h);
@@ -157,16 +160,8 @@ fn quick_connect_oauth_tile_posts_the_catalog_entry_and_marks_it_connected() {
     assert_eq!(t[0].title, "Acme Docs added");
     assert!(t[0].desc.contains("/mcp reauth"));
     assert_eq!(h.query_all_by_label("Connected").count(), 1);
-    assert_eq!(
-        h.query_all_by_role_and_label(Role::Button, "Manage")
-            .count(),
-        1
-    );
-    assert_eq!(
-        h.query_all_by_role_and_label(Role::Button, "Connect")
-            .count(),
-        1
-    );
+    assert_eq!(h.query_all(saying("Manage")).count(), 1);
+    assert_eq!(h.query_all(saying("Connect")).count(), 1);
 }
 
 #[test]
@@ -178,7 +173,7 @@ fn quick_connect_token_tile_asks_for_the_token_then_connects_on_enter() {
         open("mcpQuick"),
     );
     run(&mut h);
-    h.query_all_by_role_and_label(Role::Button, "Connect")
+    h.query_all(saying("Connect"))
         .nth(1)
         .expect("button")
         .click();
@@ -188,7 +183,7 @@ fn quick_connect_token_tile_asks_for_the_token_then_connects_on_enter() {
         "first Connect reveals the field"
     );
     assert_eq!(body(&h, "/api/mcp"), Vec::<Value>::new());
-    h.query_all_by_role_and_label(Role::Button, "Connect")
+    h.query_all(saying("Connect"))
         .nth(1)
         .expect("button")
         .click();
@@ -225,7 +220,7 @@ fn quick_connect_configured_tile_shows_its_state_and_manage_jumps() {
     // mcp.json saves Linear (on) and GitHub Copilot's endpoint (trailing slash, off).
     assert!(shows(&h, "Added, off"));
     assert!(shows(&h, "Connected"));
-    h.query_all_by_role_and_label(Role::Button, "Manage")
+    h.query_all(saying("Manage"))
         .next()
         .expect("Manage")
         .click();
@@ -242,7 +237,7 @@ fn quick_connect_failed_save_says_so() {
     );
     let mut h = harness(lucid_dark(), WIDE, e, open("mcpQuick"));
     run(&mut h);
-    h.query_all_by_role_and_label(Role::Button, "Connect")
+    h.query_all(saying("Connect"))
         .next()
         .expect("button")
         .click();
@@ -275,13 +270,13 @@ fn mcp_rows_show_badges_and_toggle_and_remove() {
         &h,
         "Auth + config only - omp owns the MCP connection"
     ));
-    h.get_by_role_and_label(Role::Button, "Disable").click();
+    h.get(saying("Disable")).click();
     run(&mut h);
     assert_eq!(
         body(&h, "/api/mcp/toggle"),
         vec![serde_json::json!({ "id": "mcp-1a2b3c4d", "enabled": false })]
     );
-    h.query_all_by_role_and_label(Role::Button, "Remove")
+    h.query_all(saying("Remove"))
         .nth(1)
         .expect("button")
         .click();
@@ -367,13 +362,13 @@ fn agent_rows_show_policy_and_command_and_toggle_and_remove() {
     assert!(shows(&h, "perm: allow"));
     assert!(shows(&h, "hermes acp --url wss://hermes.example.com:18789"));
     assert!(shows(&h, "UNTRUSTED_CONTENT"));
-    h.get_by_role_and_label(Role::Button, "Enable").click();
+    h.get(saying("Enable")).click();
     run(&mut h);
     assert_eq!(
         body(&h, "/api/agents/toggle"),
         vec![serde_json::json!({ "id": "ra-2", "enabled": true })]
     );
-    h.query_all_by_role_and_label(Role::Button, "Remove")
+    h.query_all(saying("Remove"))
         .next()
         .expect("button")
         .click();
@@ -498,7 +493,7 @@ shots! {
 
 /// The add form's Connect: drawn after the Quick connect tiles' own Connect buttons.
 fn last_connect<'a>(h: &'a Harness<'_, St>) -> egui_kittest::Node<'a> {
-    h.query_all_by_role_and_label(Role::Button, "Connect")
+    h.query_all(saying("Connect"))
         .last()
         .expect("a Connect button")
 }
@@ -512,7 +507,7 @@ fn quick_connect_offers_nothing_until_the_organizations_list_is_known() {
     );
     let mut h = harness(lucid_dark(), WIDE, e, open("mcpQuick"));
     run(&mut h);
-    let mut buttons = h.query_all_by_label("Connect").peekable();
+    let mut buttons = h.query_all(saying("Connect")).peekable();
     assert!(buttons.peek().is_some());
     assert!(buttons.all(|b| b.accesskit_node().is_disabled()));
 }

@@ -21,11 +21,14 @@ mod frameless;
 mod packaged;
 mod prefs;
 mod screens;
+mod software_gl;
 mod web;
 
+use std::cell::Cell;
 use std::mem;
 use std::ops::ControlFlow;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -48,11 +51,16 @@ use boot::{EndOnDrop, EngineRun, LIVENESS_EVERY, Launch, OBSERVE_EVERY, lock};
 use screens::FailureChoice;
 
 /// The UI preferences store: the JSON file in the app's userData folder (which a contained agent
-/// cannot write, unlike `~/.omp`, ADR-0837), or memory when the launch has no such folder.
-fn open_prefs(user_data: Option<PathBuf>) -> Box<dyn UiPrefs> {
+/// cannot write, unlike `~/.omp`, ADR-0837), or memory when the launch has no such folder. True
+/// when a damaged file was set aside, so the choices start from their defaults.
+fn open_prefs(user_data: Option<PathBuf>) -> (Box<dyn UiPrefs>, bool) {
     match user_data {
-        Some(d) => Box::new(prefs::FilePrefs::load(d.join(prefs::FILE_NAME))),
-        None => Box::new(MemPrefs::default()),
+        Some(d) => {
+            let kept = prefs::FilePrefs::load(d.join(prefs::FILE_NAME));
+            let set_aside = kept.set_aside();
+            (Box::new(kept), set_aside)
+        }
+        None => (Box::new(MemPrefs::default()), false),
     }
 }
 
@@ -190,6 +198,8 @@ struct App {
     product: &'static str,
     last_check: Instant,
     relaunch: RelaunchCell,
+    /// The preferences file was damaged and set aside: said once, when the shell shows.
+    prefs_set_aside: Rc<Cell<bool>>,
     /// An engine restart under way: the tickets that asked, and where its outcome arrives.
     restarting: Option<(Vec<RelaunchTicket>, Receiver<RelaunchOutcome>)>,
 }
@@ -260,6 +270,9 @@ impl App {
                 }
             }
             Phase::Ready => {
+                if self.prefs_set_aside.take() {
+                    self.shell.show_notice(PREFS_SET_ASIDE.0, PREFS_SET_ASIDE.1);
+                }
                 self.shell.ui(ui);
                 if let Some(w) = &self.wire {
                     // The engine died under a live window: the status line says so at once.
@@ -332,6 +345,11 @@ fn single_instance(
 
 /// The title of the notice about programs that may still run.
 const LEFT_RUNNING: &str = "Some helper programs are still running";
+/// Title and text of the notice about a preferences file that could not be read.
+const PREFS_SET_ASIDE: (&str, &str) = (
+    "Your interface choices were reset",
+    "The file that keeps them could not be read, so they start from their defaults. It was set aside as lucid-native-ui-prefs.json.bad.",
+);
 
 /// What the thread that starts the engine shares with [`EndOnDrop`].
 #[derive(Clone, Default)]
@@ -348,6 +366,12 @@ fn wire(launch: &Launch, ctx: &Arc<OnceLock<egui::Context>>, end: &Ending) -> Re
             c.request_repaint();
         }
     });
+    if let Some(package) = &launch.package {
+        // Before the engine, which writes into `~/.omp`, and before anything else of this app does.
+        let today = packaged::day(std::time::SystemTime::now());
+        packaged::backup_once(&launch.home.join(".omp"), &launch.user_data, &today)?;
+        package.check_once(&launch.user_data)?;
+    }
     let (run, client) = EngineRun::start(launch, &end.flag)
         .map_err(|e| format!("The engine could not be started: {e}"))?;
     let output = run.output();
@@ -366,7 +390,11 @@ fn wire(launch: &Launch, ctx: &Arc<OnceLock<egui::Context>>, end: &Ending) -> Re
 /// `--check-install`: says which programs a start would use, or why it would not start. Opens nothing.
 #[expect(clippy::print_stdout, reason = "its answer goes to stdout")]
 fn check_install() -> eframe::Result {
-    match Launch::from_env() {
+    let whole = |l: Launch| match &l.package {
+        Some(p) => p.check().map(|()| l),
+        None => Ok(l),
+    };
+    match Launch::from_env().and_then(whole) {
         Ok(launch) => {
             println!("engine={}", launch.bun.display());
             for (name, value) in launch.runtime_env() {
@@ -432,6 +460,20 @@ fn main() -> eframe::Result {
     lucid_webview::host::prepare();
     let ctx_cell: Arc<OnceLock<egui::Context>> = Arc::default();
     let launch = Launch::from_env();
+    let software_gl = std::env::current_exe()
+        .ok()
+        .and_then(|exe| software_gl::file(&exe, boot::platform()));
+    #[cfg(windows)]
+    if let Some(file) = &software_gl
+        && software_gl::asked(&std::env::args_os().collect::<Vec<_>>())
+        && let Err(e) = software_gl::load(file)
+    {
+        software_gl::no_window(&format!(
+            "This Windows has no OpenGL 2, and the software that replaces it cannot be used ({}: {e}). Install LUCID again.",
+            file.display()
+        ));
+        return Ok(());
+    }
     let instance = match &launch {
         Ok(l) => match single_instance(l, &ctx_cell) {
             ControlFlow::Break(()) => return Ok(()),
@@ -462,16 +504,20 @@ fn main() -> eframe::Result {
         ending: ending.flag,
     };
     let dialogs_ctx = Arc::clone(&ctx_cell);
+    let prefs_set_aside = Rc::new(Cell::new(false));
+    let told = Rc::clone(&prefs_set_aside);
     let make_shell = move |engine| {
+        let (kept, set_aside) = open_prefs(user_data.clone());
+        told.set(told.get() || set_aside);
         Shell::new(engine)
-            .with_prefs(open_prefs(user_data.clone()))
+            .with_prefs(kept)
             .with_dialogs(Box::new(dialogs::AppDialogs::new(Arc::clone(&dialogs_ctx))))
             .with_file_reveal(Box::new(|path| {
                 opener::show_in_folder(path, &opener::SystemOpener)
             }))
     };
     let relaunch = RelaunchCell::default();
-    let mut app = App {
+    let app = App {
         old,
         shell: make_shell(Box::new(NoEngine)),
         arriving,
@@ -481,8 +527,32 @@ fn main() -> eframe::Result {
         product,
         last_check: Instant::now(),
         relaunch: Arc::clone(&relaunch),
+        prefs_set_aside,
         restarting: None,
     };
+    let r = show(app, ctx_cell, offers_old);
+    let second = std::env::current_exe().ok().and_then(|exe| {
+        let args = std::env::args_os().skip(1);
+        software_gl::second_start(&r, software_gl.as_deref(), &exe, args)
+    });
+    let r = if second.is_some() { Ok(()) } else { r };
+    if let Some(cmd) = second {
+        *lock(&relaunch) = Some(cmd);
+    }
+    after_window(instance, end, &relaunch);
+    #[cfg(windows)]
+    if let Err(e) = &r {
+        software_gl::no_window(&e.to_string());
+    }
+    r
+}
+
+/// Opens the window and draws `app` in it until it closes.
+fn show(
+    mut app: App,
+    ctx_cell: Arc<OnceLock<egui::Context>>,
+    offers_old: Option<(web::Engine, &'static [lucid_ui::areas::AreaId])>,
+) -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(WINDOW_TITLE)
@@ -492,7 +562,7 @@ fn main() -> eframe::Result {
             .with_min_inner_size(MIN_SIZE),
         ..Default::default()
     };
-    let r = web::run(
+    web::run(
         WINDOW_TITLE,
         options,
         Box::new(move |cc| {
@@ -507,9 +577,7 @@ fn main() -> eframe::Result {
                 },
             )))
         }),
-    );
-    after_window(instance, end, &relaunch);
-    r
+    )
 }
 
 #[cfg(test)]
@@ -575,7 +643,8 @@ mod tests {
 
         /// One launch of the app over the preferences in `dir`, showing Ask Lucid.
         fn launch(dir: &std::path::Path, theme: &str, size: egui::Vec2) -> Harness<'static, Shell> {
-            let mut shell = Shell::new(Box::new(NoEngine)).with_prefs(open_prefs(Some(dir.into())));
+            let mut shell =
+                Shell::new(Box::new(NoEngine)).with_prefs(open_prefs(Some(dir.into())).0);
             shell.set_theme(theme);
             shell.set_nav(shell.nav().open(AreaId::AskLucid));
             let mut h = Harness::builder()

@@ -4,6 +4,7 @@
 //! Drawing of the dock chrome: the header's Next, Ask, Agent, More and minimize buttons, the boards
 //! handle and tab row with its menus, the grouped and laid-out card body, and the minimized pill.
 
+use crate::areas::settings::form::clicked_once;
 use egui::{
     Color32, CursorIcon, FontId, Id, Key, Modifiers, Rect, Response, Role, Sense, Shape, Stroke,
     StrokeKind, TextEdit, Ui, Vec2, WidgetInfo, pos2, vec2,
@@ -1187,7 +1188,8 @@ pub(in crate::areas::fleet) fn overlays(ui: &Ui, f: &mut Fleet) {
     // Esc minimizes (agents keep running) once every menu and field had its turn at it; an
     // open Jobs sheet or automations panel (drawn after the grid) closes on it instead.
     let modal = f.jobs.is_open() || f.automations.is_open();
-    if !modal && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+    let typing = std::mem::replace(&mut f.dock.typing, ui.ctx().text_edit_focused());
+    if !modal && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) && !typing {
         f.dock.minimized = true;
     }
 }
@@ -1291,7 +1293,6 @@ fn divider(ui: &mut Ui, d: &mut Dock, s: &Section<'_>) {
                     ink: None,
                 }
                 .show(ui)
-                .clicked()
             })
         };
         if s.named_group {
@@ -1301,7 +1302,7 @@ fn divider(ui: &mut Ui, d: &mut Dock, s: &Section<'_>) {
                 ("chevronDown", "Collapse")
             };
             let tip = format!("{word}|The agents keep running either way; collapse only tidies the grid.");
-            if button(ui, x, icon, &format!("{word} {name}"), &tip) {
+            if button(ui, x, icon, &format!("{word} {name}"), &tip).clicked() {
                 d.groups = toggle_collapsed(&d.groups, name);
             }
             x += BTN + 7.0;
@@ -1323,7 +1324,8 @@ fn divider(ui: &mut Ui, d: &mut Dock, s: &Section<'_>) {
         line_in(ui, spot, COUNT, &count, l.txt_4);
         if s.named_group {
             let tip = "Disband group|Frees its agents back to the ungrouped tail. Never touches the agents themselves.";
-            if button(ui, row.right() - BTN, "close", &format!("Disband group {name}"), tip) {
+            let off = button(ui, row.right() - BTN, "close", &format!("Disband group {name}"), tip);
+            if clicked_once(&off) {
                 d.groups = remove_group(&d.groups, name);
             }
         }
@@ -1461,7 +1463,8 @@ fn edges(
         let r = ui.interact(
             strip,
             Id::unique(("fleet-edge", &lane.id, east)),
-            Sense::click_and_drag(),
+            // The pointer's alone: no Tab stop.
+            Sense::CLICK | Sense::DRAG,
         );
         edge_mark(ui, rect, east, &r);
         if r.double_clicked() && mode == BoardLayout::Side {

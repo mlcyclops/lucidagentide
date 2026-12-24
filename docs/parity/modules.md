@@ -16,14 +16,14 @@ Generated from `staging/rust-integration` @ 83896e85 by a static import scan of 
 | `lucid-attach` | 7 | 1778 | lucid-base | attachment kinds, attachment store, preview resolution, fs browse |
 | `lucid-policy` | 20 | 4812 | lucid-base, lucid-attach | account, egress, exec, CUI, regulated, sandbox and network policy, security log, audit export, incidents |
 | `lucid-vault` | 21 | 4340 | lucid-base, lucid-policy | credential and secret vault, auth status, OAuth relogin, env files, vault backup/destinations |
-| `lucid-models` | 26 | 4482 | lucid-base, lucid-policy | model catalog, roles, pricing, local providers, ACP client caps, engine discovery/launch |
+| `lucid-models` | 25 | 3978 | lucid-base, lucid-policy | model catalog, roles, pricing, local providers, ACP client caps, engine discovery/launch |
 | `lucid-jobs` | 10 | 1485 | lucid-base, lucid-policy, lucid-vault | job scheduler, cron, OS schedule, loops (budget, estimate, preflight, report), goals |
 | `lucid-workspace` | 19 | 4887 | lucid-base, lucid-policy | workspace setup, repo probe/identity, git broker, checkouts, lanes, worktrees, code/symbol graph |
 | `lucid-skills` | 11 | 1378 | lucid-base, lucid-attach, lucid-policy, lucid-vault, lucid-workspace | skills registry/import/scan, plugins install/ledger/runtime, KB and KGW stores |
 | `lucid-media` | 29 | 7243 | lucid-base, lucid-policy | whisper/whistle install and runtime, creator pipeline, voice flags |
 | `lucid-session` | 17 | 1489 | lucid-base, lucid-policy, lucid-models, lucid-workspace, lucid-skills | session ownership/steps/transfer, turns log/recovery, chat gate/stream, tool input/failure, ailoc logs |
 | `lucid-relay-client` | 42 | 8832 | lucid-base, lucid-policy, lucid-skills | collab relay client, signaling, WebRTC session, controller store/routes, remote spokes |
-| `lucid-features` | 52 | 11024 | lucid-base, lucid-attach, lucid-policy, lucid-vault, lucid-models, lucid-jobs, lucid-workspace, lucid-skills, lucid-session, lucid-relay-client | app glue that ties several crates together (ask_lucid, attention, agent run, fleet lanes, *_routes): port last |
+| `lucid-features` | 51 | 10963 | lucid-base, lucid-attach, lucid-policy, lucid-vault, lucid-models, lucid-jobs, lucid-workspace, lucid-skills, lucid-session, lucid-relay-client | app glue that ties several crates together (ask_lucid, attention, agent run, fleet lanes, *_routes): port last |
 
 The crate graph is acyclic. To get there, modules that import upward (for example `fleet_lanes.ts`, `sessions.ts`, `vault_env.ts`, every `*_routes.ts` that wires stores together) moved into `lucid-features`, which is ported last.
 
@@ -213,7 +213,6 @@ Plan: `lucid-relay-client` shares wire types with `lucid-relay` by extracting th
 | `market_config.ts` | 43 | 0 | 4 in market_config.test.ts | - | preload |
 | `model_pricing.ts` | 136 | 0 | 23 in model_pricing.test.ts | - | scripts/demo_p_model_8 |
 | `model_roles.ts` | 60 | 0 | 6 in model_roles.test.ts | - | acp_backend, scripts/demo_p_model_8 |
-| `acp.ts` | 504 | 1 | 30 in acp.test.ts, acp_backend_recovery.test.ts, acp_client_caps.test.ts | exe_path | acp_backend, dev, fleet_lanes, scripts/demo_p_kg_ingest_5, scripts/demo_p_stall_2, scripts/probe_lane_spawn |
 | `engine_pf_smoke.ts` | 89 | 1 | 14 in engine_pf_smoke.test.ts | engine_launch, exe_path | scripts/demo_p_winboot_2c |
 | `local_providers_runtime.ts` | 140 | 1 | 10 in local_providers_runtime.test.ts | local_providers, network_whitelist | main, vault_env |
 | `omp_bin.ts` | 225 | 1 | 41 in omp_bin.test.ts | exe_path | acp_backend, agent_run, dev, main, runtime |
@@ -407,7 +406,7 @@ Plan: `lucid-relay-client` shares wire types with `lucid-relay` by extracting th
 | `call_pulse.ts` | 168 | 2 | 8 in call_pulse.test.ts | leftover_reaper | acp_backend, call_pulse_proc, dev, fleet_lanes, turn_progress |
 | `scheduled_jobs.ts` | 306 | 2 | 14 in scheduled_jobs.test.ts | cron, repo_identity | dev, job_os_task, job_scheduler, job_wake, os_schedule |
 | `call_pulse_proc.ts` | 45 | 3 | none | call_pulse, leftover_reaper | acp_backend, fleet_lanes |
-| `lean_start.ts` | 251 | 3 | 31 in lean_start.test.ts | leftover_reaper, subagent_activity | acp_backend, dev |
+| `lean_start.ts` | 253 | 3 | 36 in lean_start.test.ts | leftover_reaper | acp_backend, dev |
 | `preview_resolve.ts` | 257 | 3 | 52 in preview_resolve.test.ts | egress_policy | acp_backend, dev, preview_file, preview_inline, scripts/demo_p_preview_1, scripts/demo_p_preview_2, scripts/demo_p_preview_3, scripts/demo_p_preview_3a (+3) |
 | `turn_progress.ts` | 426 | 3 | 25 in turn_progress.test.ts | call_pulse, turn_pending | acp_backend, eta_backtest, fleet_lanes |
 | `eta_backtest.ts` | 85 | 4 | 3 in eta_backtest.test.ts | turn_progress | - |
@@ -507,6 +506,7 @@ Harness files that the other desktop modules import (the allowlist; none reaches
 | Module | Moves last, reason |
 |---|---|
 | `acp_backend.ts` | harness/prompt/assembler.ts |
+| `acp.ts` | harness/omp/loaded_marks.ts |
 | `agent_buddy_service.ts` | harness/prompt/untrusted.ts |
 | `agent_run.ts` | harness/security/gate.ts |
 | `agent_talk_service.ts` | harness/prompt/untrusted.ts |
@@ -553,8 +553,12 @@ Harness files that the other desktop modules import (the allowlist; none reaches
 | `harness/launcher/hub_tui.ts` | @oh-my-pi |
 | `harness/launcher/job_cli.ts` | @oh-my-pi |
 | `harness/launcher/lucid_acp.ts` | @oh-my-pi |
+| `harness/launcher/omp_start.ts` | harness/omp/protection_refusal.ts |
 | `harness/mcp/agent_firewall.ts` | harness/prompt/assembler.ts |
 | `harness/mcp/testing/fake_acp_agent.ts` | harness/omp/engine_channel.ts |
+| `harness/mcp/testing/fake_acp_steps.ts` | harness/omp/loaded_marks.ts |
+| `harness/mcp/testing/fake_session_omp.ts` | harness/omp/open_work_extension.ts |
+| `harness/mcp/testing/fake_started.ts` | harness/omp/loaded_marks.ts |
 | `harness/memory/compaction.ts` | @oh-my-pi |
 | `harness/memory/db.ts` | harness/memory/db.ts |
 | `harness/memory/ingest.ts` | @oh-my-pi |
@@ -564,6 +568,7 @@ Harness files that the other desktop modules import (the allowlist; none reaches
 | `harness/memory/resume.ts` | @oh-my-pi |
 | `harness/memory/turns.ts` | @oh-my-pi |
 | `harness/omp/agent_builder_extension.ts` | harness/omp/agent_builder_extension.ts |
+| `harness/omp/agent_tools_extension.ts` | harness/omp/agent_tools_extension.ts |
 | `harness/omp/artifact_reentry.ts` | harness/omp/artifact_reentry.ts |
 | `harness/omp/artifact_tools_extension.ts` | harness/omp/artifact_tools_extension.ts |
 | `harness/omp/asksage_extension.ts` | harness/omp/asksage_extension.ts |
@@ -574,6 +579,7 @@ Harness files that the other desktop modules import (the allowlist; none reaches
 | `harness/omp/checkin_extension.ts` | harness/omp/checkin_extension.ts |
 | `harness/omp/codegraph_extension.ts` | harness/omp/codegraph_extension.ts |
 | `harness/omp/commit_gate_extension.ts` | harness/omp/commit_gate_extension.ts |
+| `harness/omp/convenience_extensions.ts` | harness/omp/convenience_extensions.ts |
 | `harness/omp/design_extension.ts` | harness/omp/design_extension.ts |
 | `harness/omp/dotenv_read.ts` | harness/omp/dotenv_read.ts |
 | `harness/omp/drift_extension.ts` | harness/omp/drift_extension.ts |
@@ -590,15 +596,19 @@ Harness files that the other desktop modules import (the allowlist; none reaches
 | `harness/omp/interject_extension.ts` | harness/omp/interject_extension.ts |
 | `harness/omp/judgment_extension.ts` | harness/omp/judgment_extension.ts |
 | `harness/omp/knowledge_extension.ts` | harness/omp/knowledge_extension.ts |
+| `harness/omp/loaded_marks.ts` | harness/omp/loaded_marks.ts |
 | `harness/omp/lucid_theme_extension.ts` | harness/omp/lucid_theme_extension.ts |
 | `harness/omp/lucid_welcome_extension.ts` | harness/omp/lucid_welcome_extension.ts |
 | `harness/omp/lucid_welcome.ts` | harness/omp/lucid_welcome.ts |
 | `harness/omp/mcp_result_gate.ts` | harness/omp/mcp_result_gate.ts |
+| `harness/omp/open_work_extension.ts` | harness/omp/open_work_extension.ts |
 | `harness/omp/openfilm_extension.ts` | harness/omp/openfilm_extension.ts |
 | `harness/omp/preview_extension.ts` | harness/omp/preview_extension.ts |
+| `harness/omp/protection_refusal.ts` | harness/omp/protection_refusal.ts |
 | `harness/omp/sandbox_grant_extension.ts` | harness/omp/sandbox_grant_extension.ts |
 | `harness/omp/secret_intake_extension.ts` | harness/omp/secret_intake_extension.ts |
 | `harness/omp/security_extension.ts` | harness/omp/security_extension.ts |
+| `harness/omp/session_guard_extension.ts` | harness/omp/session_guard_extension.ts |
 | `harness/omp/shared_scanner.ts` | harness/omp/shared_scanner.ts |
 | `harness/omp/slash_command_extension.ts` | harness/omp/slash_command_extension.ts |
 | `harness/omp/start_preload.ts` | harness/omp/start_preload.ts |
@@ -657,6 +667,7 @@ Harness files that the other desktop modules import (the allowlist; none reaches
 | `plugins/restore.ts` | gate decision: quarantines bytes the install gate refused |
 | `remote_spokes.ts` | harness/prompt/assembler.ts |
 | `security_log.ts` | @oh-my-pi |
+| `session_start.ts` | harness/omp/loaded_marks.ts |
 | `session_transfer_routes.ts` | harness/security/gate.ts |
 | `session_transfer.ts` | gate decision: imports or refuses a session on a GateDecision |
 | `sessions.ts` | harness/prompt/assembler.ts |
@@ -682,6 +693,7 @@ Harness files that the other desktop modules import (the allowlist; none reaches
 These import `electron` or use the DOM in code; `plan.md` gives each to a unit:
 
 - `attention_notifier.ts`: plan.md OS integration
+- `collab/ask_press.ts`: plan.md One press, one answer
 - `main.ts`: plan.md Engine supervision and OS integration (split by handler)
 - `navigation_policy.ts`: plan.md Web content (`lucid-webview`, ADR-R002 item 4)
 - `preload.ts`: plan.md OS integration

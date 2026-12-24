@@ -210,6 +210,7 @@ import { parseSettingsCat, parseSettingsLayout, resolveSettingsTarget, searchSet
 import { catalogEntryIsOfficial, configuredFor, MCP_CATEGORY_LABEL, MCP_COMMUNITY_CATALOG, MCP_OAUTH_HINT, normalizeOrgCatalog, type McpCatalogEntry } from "./mcp_catalog.ts"; // P-SETUX.1 (ADR-0616): Quick connect
 import { bumpSkillUsage, bundledSkillsByUsage, installedSkills, isSkillEnabled, setSkillEnabled, adoptNativeSkillOverrides, syncNativeSkillOverrides, taskProforma } from "./skills.ts"; // ADR-0460: flavor-gated built-ins
 import { renderSkillInspect, renderSkillsDirectory, renderStudioCandidate, skillsDirSig, type SkillDirRow } from "./skills_dir.ts"; // P-SKILL.4 (ADR-0097) / P-SKILL.5 (ADR-0101)
+import { isStartRefusal, leftOutSection, noteLeftOut, startRefusedCard, type LeftOutView } from "./left_out.ts"; // P-GATE.2 (ADR-0853)
 import { skillKey, type SkillRoot, trustEnableable } from "../skills_gov.ts"; // P-SKILL.4 (ADR-0097)
 import { CHECKER_TOKENS_PER_ITER, MAKER_TOKENS_PER_ITER, estimateGoalCost, estimateGoalTokens, formatTokens, formatUSD } from "../loop_estimate.ts";
 import { speakable } from "../../harness/brief/engineering_update.ts"; // P-REPORT.7: make read-aloud text TTS-friendly
@@ -392,6 +393,7 @@ const state = {
   asksageTokens: null as { used: number; remaining: number | null; limit: number } | null,
   asksageDatasetList: [] as string[], // ADR-0219: the account's full dataset list for the titlebar Datasets picker
   sessionMode: "cui" as "cui" | "search", // ADR-0219: this chat session's CUI (no web search) vs Search mode
+  sessionModeId: "" as string, // the session that mode was read for; "" until the engine named one
   dodAck: false as boolean, // ADR-0219: the DoD/STIG Notice & Consent banner has been acknowledged this launch
   chinaAck: false as boolean, // P-IDE.1c: user acknowledged the China-origin data-sovereignty warning (Settings unlock)
   thirdPartyAck: false as boolean, // user acknowledged the third-party / non-U.S. "More providers" warning
@@ -3279,11 +3281,11 @@ async function renderChatTurn(text: string, connect: (onEvent: (e: ChatEvent) =>
     }
     else if (e.type === "permission" && opts.laneId) {
       // P-FLEET.L19: a LANE's ask carries {summary, kind} and is answered through fleetAnswer, not the
-      // master's respondPermission; it has no id or options, so the master card cannot render it. The
+      // master's respondPermission; it has no options, so the master card cannot render it. The
       // persistent spoke ask dock above the composer owns it (with the once / session / deny choice).
-      const ask = e as unknown as { summary?: string; kind?: string };
+      const ask = e as unknown as { id?: string; summary?: string; kind?: string };
       setPhase("Needs approval"); paintHud();
-      noteSpokeAsk(opts.laneId, { summary: String(ask.summary ?? "a privileged action"), kind: String(ask.kind ?? "action") });
+      noteSpokeAsk(opts.laneId, { id: String(ask.id ?? ""), summary: String(ask.summary ?? "a privileged action"), kind: String(ask.kind ?? "action") });
     }
     else if (e.type === "permission-resolved") { // beside the Rust app: the other window answered it
       if (answeredPermissions.has(e.id)) return;
@@ -3342,6 +3344,7 @@ async function renderChatTurn(text: string, connect: (onEvent: (e: ChatEvent) =>
     // P-NORESP.1: the model produced nothing (overloaded/oversubscribed). Replace the empty bubble with a
     // clear notice + a recommended fallback the user can switch to and retry.
     else if (e.type === "no-response") { noResponse = true; setPhase(""); renderNoResponseNotice(streamEl, e.model, e.stopReason, e.reason, false, e.usageLimit && !opts.laneId ? text : undefined); scrollChat(); }
+    else if (e.type === "error" && isStartRefusal(e.message)) { terminal = true; noResponse = true; stopThinkingCues(); finishHud(); hud.remove(); /* its line is for a turn that ran */ streamEl.innerHTML = startRefusedCard(e.message); scrollChat(); } // P-GATE.2 (ADR-0853): the stream ends on "error"; settle() frees the composer
     else if (e.type === "done") {
       terminal = true;
       buf = canonicalTurnAnswer(buf, e.text);
@@ -4281,7 +4284,7 @@ function onLaneWatchEvent(e: LaneEvent): void {
   // P-FLEET.L19: an ask surfaces in the spoke ask dock whoever started the turn (this composer, the
   // lane's grid card, or its queue). The dock dedupes, so the prompt stream reporting it too is harmless.
   if (e.type === "permission") {
-    if (isLaneTarget(state.composerTarget)) noteSpokeAsk(state.composerTarget.laneId, { summary: e.summary, kind: e.kind });
+    if (isLaneTarget(state.composerTarget)) noteSpokeAsk(state.composerTarget.laneId, { id: e.id, summary: e.summary, kind: e.kind });
     return;
   }
   // The lane's own status is the authority on whether a turn is running, whoever started it. It also
@@ -10011,6 +10014,9 @@ let skillsOpen = false;
 // P-SKILL.6 (ADR-0243): signature of the last-painted Skills directory, so the SWR revalidation repaints only
 // on a real change (a toggle, a re-scan verdict, an added/removed skill) - never a needless flicker.
 let lastSkillsSig = "";
+let leftOut: LeftOutView["items"] = []; // P-GATE.2 (ADR-0853): program code for omp that LUCID does not use
+function checkLeftOut(): void { void noteLeftOut(bridge.leftOut, bridge.leftOutTold, () => { goToLeftOut = true; openSkills(); }); }
+let goToLeftOut = false; // the note's "Show the list": the view opens at that list
 function openSkills(): void {
   skillsOpen = true;
   closeSettings(); closeKnowledge(); closePreview(); closeAgentBuilder(); closeIde();
@@ -10044,9 +10050,9 @@ function skillRowsFrom(discovered: SkillView[]): SkillDirRow[] {
 }
 /** Paint the directory (studio CTA + optional "updating" chip + rows) and record the rendered signature. */
 function paintSkills(body: HTMLElement, rows: SkillDirRow[], updating: boolean): void {
-  lastSkillsSig = skillsDirSig(rows);
+  lastSkillsSig = skillsDirSig(rows) + leftOut.map((x) => x.path).join();
   const chip = updating ? `<span class="skdir-updating" id="skillsUpdating">${icon("refresh", 11)} updating\u2026</span>` : "";
-  body.innerHTML = `<div class="skdir-top"><button class="btn-mini skdir-studio-cta" id="skillStudioBtn" data-tip="Skill Studio - analyze your recent work and draft new skills (each scanned before it saves)">${icon("spark", 13)} Draft skills from recent work</button>${chip}</div>` + renderSkillsDirectory(rows);
+  body.innerHTML = `<div class="skdir-top"><button class="btn-mini skdir-studio-cta" id="skillStudioBtn" data-tip="Skill Studio - analyze your recent work and draft new skills (each scanned before it saves)">${icon("spark", 13)} Draft skills from recent work</button>${chip}</div>` + renderSkillsDirectory(rows) + leftOutSection(leftOut);
 }
 /** P-SKILL.6 (ADR-0243): stale-while-revalidate. Paint the CACHED discovered-skills list instantly (bundled
  *  skills are inline, always instant), or a loading spinner on a cold first open - never a blank panel - then
@@ -10056,11 +10062,15 @@ async function renderSkills(): Promise<void> {
   const cached = cachedSkills<SkillView[]>();
   if (cached) paintSkills(body, skillRowsFrom(cached), true);
   else if (!body.querySelector(".skdir-row")) body.innerHTML = `<div class="skdir-loading">${icon("refresh", 14)} Loading skills\u2026</div>`;
+  leftOut = (await bridge.leftOut().catch(() => null))?.items ?? leftOut;
   await loadSkills(); // refresh state.skills (discovered on-disk skills); bundled are inline
   setCachedSkills(state.skills); // seed the next open's instant paint
   const rows = skillRowsFrom(state.skills);
-  if (skillsDirSig(rows) !== lastSkillsSig || body.querySelector(".skdir-loading")) paintSkills(body, rows, false);
+  if (skillsDirSig(rows) + leftOut.map((x) => x.path).join() !== lastSkillsSig || body.querySelector(".skdir-loading")) paintSkills(body, rows, false);
   else $("#skillsUpdating")?.remove(); // unchanged: just drop the "updating" chip
+  const list = goToLeftOut && $("#leftOut");
+  goToLeftOut = false;
+  if (list) { list.scrollIntoView({ block: "start" }); list.focus({ preventScroll: true }); }
 }
 /** Event-delegated per-row menu: toggle enable, inspect, re-scan, remove. */
 async function onSkillAction(e: Event): Promise<void> {
@@ -14415,6 +14425,7 @@ function adoptWorkspace(info: WorkspaceInfo | null): void {
   renderWorkspaceBar();
   void refreshTitlebarRepo();
   seedThread(); state.liveUsage = null; renderStatus(); renderMetricsRail();
+  checkLeftOut();
   void renderSessions(); void renderSettings();
   if (p2pHostActive()) setP2PHostOptions(buildRendererCollabOptions()); // P-COLLAB.14: mirror the folder switch to direct-P2P edit guests
 }
@@ -15355,6 +15366,7 @@ function showDodBanner(): void {
 async function loadSessionMode(): Promise<void> {
   const r = await bridge.sessionMode().catch(() => null);
   state.sessionMode = r?.mode === "search" ? "search" : "cui";
+  state.sessionModeId = r?.id ?? ""; // the session this mode was read for: a change names it
   renderSessionMode();
 }
 /** Sync the titlebar CUI/Search toggle + the violet CUI banner. Both appear ONLY under AskSage lockdown. */
@@ -15374,7 +15386,7 @@ async function applySessionMode(mode: "cui" | "search"): Promise<void> {
   if (mode === "search") { confirmSwitchToSearch(); return; }
   state.sessionMode = "cui";
   renderSessionMode();
-  await bridge.setSessionMode("cui").catch(() => null);
+  await bridge.setSessionMode("cui", state.sessionModeId || undefined).catch(() => null);
 }
 /** The spillage warning before enabling Search on a session that may hold CUI. */
 function confirmSwitchToSearch(): void {
@@ -15386,6 +15398,7 @@ function confirmSwitchToSearch(): void {
   </div>`);
   document.body.append(scrim, box);
   const close = () => { scrim.remove(); box.remove(); };
+  const asked = state.sessionModeId; // the question is about this session
   box.addEventListener("click", async (e) => {
     const t = e.target as HTMLElement;
     if (t.closest("[data-yes]")) {
@@ -15395,9 +15408,10 @@ function confirmSwitchToSearch(): void {
     }
     if (t.closest("[data-no]")) {
       close();
+      if (asked !== state.sessionModeId) return; // another session is open now: it was not asked about
       state.sessionMode = "search";
       renderSessionMode();
-      await bridge.setSessionMode("search").catch(() => null);
+      await bridge.setSessionMode("search", asked || undefined).catch(() => null);
       showToast({ tone: "ok", title: "Search enabled for this session", desc: "Web search is on for this chat. Do NOT select CUI datasets here.", timeout: 4200 });
     }
   });
@@ -20262,7 +20276,7 @@ function wire(): void {
     // routes as Visualize's pop-out (a lane by fleetAnswer, Main by its chat card or the engine route)
     asks: {
       fleetStatus: () => bridge.fleetStatus(),
-      fleetAnswer: (laneId, allow, scope) => bridge.fleetAnswer(laneId, allow, scope),
+      fleetAnswer: bridge.fleetAnswer,
       respondMain: (id, oid) => { const pick = chatAsks.get(id); if (pick) pick(oid); else void bridge.respondPermission(id, oid); },
       explainCommand: (command) => bridge.explainCommand(command),
       mainPending: () => [...openMainPerms.values()],
@@ -23139,6 +23153,8 @@ setInspectorRail(true); // start with the right inspector slid into the metrics 
 renderStatus();
 loadCachedConfig(); renderStatus(); // P-IDE.1d: paint the cached model immediately, then refresh live
 void loadConfig().then(renderStatus);
+checkLeftOut();
+window.addEventListener("lucid:lane-spawned", checkLeftOut); // an agent in another folder has that folder's files
 // P-NETSTAT.1 (ADR-0423): the network indicator probes the host the CURRENT model's turns travel to. While
 // the boot is still waiting on the live model list and the link has just become stable, re-arm a warm
 // cycle (at most every 15s): a cold start on a bad connection spends loadConfig's retry budget while the

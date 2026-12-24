@@ -6,6 +6,8 @@
 //! driven through its widgets against a fake engine: the "+" menu, dropped and pasted images, the
 //! file tray on `POST /api/attachments`, the notes under a reply, plus snapshot evidence.
 
+mod double_press;
+
 use std::collections::HashMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -940,4 +942,34 @@ fn refused_and_oversize_files_are_never_read() {
     );
     assert_eq!(READS.load(std::sync::atomic::Ordering::SeqCst), 0);
     std::fs::remove_dir_all(&dir).expect("cleanup");
+}
+
+/// Image thumbnails and file chips close up when one is taken off.
+#[test]
+fn a_second_press_takes_no_second_attachment() {
+    let mut h = harness(engine());
+    drop_files(
+        &mut h,
+        &[
+            ("/a.png", PNG.to_vec()),
+            ("/b.png", PNG.to_vec()),
+            ("/c.png", PNG.to_vec()),
+        ],
+    );
+    double_press::one_each(&mut h, REMOVE_IMAGE, |h| {
+        3 - h.query_all_by_label(REMOVE_IMAGE).count()
+    });
+    let mut h = harness(engine());
+    drop_files(
+        &mut h,
+        &[
+            ("/a/n.md", b"# A".to_vec()),
+            ("/b/n.md", b"# B".to_vec()),
+            ("/c/n.md", b"# C".to_vec()),
+        ],
+    );
+    // The fake engine names every copy it stages alike.
+    double_press::one_each(&mut h, "Remove notes.md", |h| {
+        3 - h.query_all_by_label("Remove notes.md").count()
+    });
 }

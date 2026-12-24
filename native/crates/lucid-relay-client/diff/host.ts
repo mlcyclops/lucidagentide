@@ -33,7 +33,7 @@ export async function cases(): Promise<unknown[]> {
     { t: "prompt", text: pick(words), images: pick([undefined, [], ["data:image/png;base64,QQ=="]]), audio: pick([undefined, { b64: "QUJD", mime: "audio/wav" }, { b64: "!", mime: "audio/wav" }]), sttSource: pick([undefined, "host", "device-cloud", "device-local", "junk"]) },
     { t: "abort" }, { t: "set-model", value: pick(["m1", "m2", "zz", ""]) }, { t: "set-workspace", id: pick(["w1", "w9"]) },
     { t: "fleet-prompt", laneId: pick(["l1", ""]), text: pick(words) }, { t: "fleet-stop", laneId: pick(["l1", ""]) },
-    { t: "fleet-answer", laneId: pick(["l1", ""]), allow: pick([true, false, "yes"]), scope: pick([undefined, "once", "session", "forever"]) },
+    { t: "fleet-answer", laneId: pick(["l1", ""]), askId: pick([undefined, "a1", "gone", 7]), allow: pick([true, false, "yes"]), scope: pick([undefined, "once", "session", "forever"]) },
     { t: "interject", target: pick(["master", "l1", ""]), text: pick(words) },
     { t: "welcome" },
   ];
@@ -63,7 +63,7 @@ export async function cases(): Promise<unknown[]> {
       onGuestSetWorkspace: (v, g) => log.push(["workspace", who(g), v]),
       onGuestFleetPrompt: (l, t, g) => log.push(["fleet-prompt", who(g), l, t]),
       onGuestFleetStop: (l, g) => log.push(["fleet-stop", who(g), l]),
-      onGuestFleetAnswer: (l, a, s, g) => log.push(["fleet-answer", who(g), l, a, s ?? null]),
+      onGuestFleetAnswer: (l, ask, a, s, g) => { log.push(["fleet-answer", who(g), l, ask, a, s ?? null]); return ask === "gone" ? "changed" : undefined; },
       onGuestInterject: (t, x, g) => log.push(["interject", who(g), t, x]),
       onParticipant: (kind, g) => log.push([kind, who(g)]),
     });

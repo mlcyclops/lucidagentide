@@ -3002,6 +3002,7 @@ version = "0.1.0"
 dependencies = [
  "eframe",
  "egui_kittest",
+ "libloading",
  "lucid-api",
  "lucid-base",
  "lucid-shell",
@@ -3009,7 +3010,10 @@ dependencies = [
  "lucid-ui-kit",
  "lucid-updater",
  "lucid-webview",
+ "rfd",
+ "serde",
  "serde_json",
+ "sha2 0.10.9",
  "winit",
 ]
 
@@ -6837,6 +6841,7 @@ name = "xtask"
 version = "0.1.0"
 dependencies = [
  "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]

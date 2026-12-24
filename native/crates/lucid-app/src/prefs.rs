@@ -27,22 +27,24 @@ pub(crate) struct FilePrefs {
     path: PathBuf,
     /// The string values as last read or written.
     map: RefCell<BTreeMap<String, String>>,
+    /// Loading found a file that was no JSON object and set it aside.
+    set_aside: bool,
 }
 
 /// The file's object. A missing file is empty; an unreadable one is an error, so nothing is
 /// written over it. A file that is not a JSON object is set aside as `<name>.bad` and starts
-/// empty, as an empty `localStorage`.
-fn read_object(path: &Path) -> std::io::Result<Map<String, Value>> {
+/// empty, as an empty `localStorage`; the second value says so.
+fn read_object(path: &Path) -> std::io::Result<(Map<String, Value>, bool)> {
     let text = match fs::read_to_string(path) {
         Ok(t) => t,
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Map::new()),
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok((Map::new(), false)),
         Err(e) => return Err(e),
     };
     if let Ok(Value::Object(m)) = serde_json::from_str::<Value>(&text) {
-        Ok(m)
+        Ok((m, false))
     } else {
         fs::rename(path, path.with_extension("json.bad"))?;
-        Ok(Map::new())
+        Ok((Map::new(), true))
     }
 }
 
@@ -64,11 +66,19 @@ impl FilePrefs {
     /// Loads `path`. A missing file starts empty; an unreadable one starts empty in memory and
     /// stays untouched on disk until a write can read it.
     pub(crate) fn load(path: PathBuf) -> Self {
-        let map = read_object(&path).map(|o| strings(&o)).unwrap_or_default();
+        let (map, set_aside) = read_object(&path)
+            .map(|(o, aside)| (strings(&o), aside))
+            .unwrap_or_default();
         Self {
             path,
             map: RefCell::new(map),
+            set_aside,
         }
+    }
+
+    /// Whether loading set a damaged file aside, so every choice starts from its default.
+    pub(crate) fn set_aside(&self) -> bool {
+        self.set_aside
     }
 
     /// Under the file lock: reads the file again, sets (`Some`) or drops (`None`) `key` only,
@@ -84,7 +94,7 @@ impl FilePrefs {
             .open(self.path.with_extension("json.lock"))
             .map_err(io)?;
         lock.lock().map_err(io)?;
-        let mut obj = read_object(&self.path).map_err(io)?;
+        let (mut obj, _) = read_object(&self.path).map_err(io)?;
         match value {
             Some(v) => obj.insert(key.to_owned(), Value::String(v.to_owned())),
             None => obj.remove(key),
@@ -228,6 +238,24 @@ mod tests {
             fs::read_to_string(path.with_extension("json.bad")).expect("kept"),
             "not json"
         );
+        fs::remove_dir_all(dir).expect("cleanup");
+    }
+
+    /// A file cut short is set aside and said so once: the next load finds no file.
+    #[test]
+    fn a_damaged_file_is_reported_by_the_load_that_set_it_aside() {
+        let dir = scratch("cut");
+        let path = dir.join(FILE_NAME);
+        fs::create_dir_all(&dir).expect("dir");
+        let whole = FilePrefs::load(path.clone());
+        whole.set("lucid.settings.layout", "panel").expect("set");
+        assert!(!FilePrefs::load(path.clone()).set_aside(), "a whole file");
+        fs::write(&path, "{\"lucid.settings.layout\":\"panel\"").expect("cut short");
+        let cut = FilePrefs::load(path.clone());
+        assert_eq!(cut.get("lucid.settings.layout"), None);
+        assert!(cut.set_aside(), "the cut file");
+        assert!(path.with_extension("json.bad").exists());
+        assert!(!FilePrefs::load(path).set_aside(), "the load after");
         fs::remove_dir_all(dir).expect("cleanup");
     }
 
