@@ -496,7 +496,7 @@ async fn it_ends_with_the_program_that_started_it() {
     let data = Folder::new();
     let mut parent = Command::new("bun");
     parent
-        .args(["-e", "setInterval(() => {}, 1000)"])
+        .args(["-e", "setTimeout(() => {}, 600_000)"])
         .kill_on_drop(true);
     let mut parent = parent.spawn().expect("starts");
     let pid = parent.id().expect("runs").to_string();
