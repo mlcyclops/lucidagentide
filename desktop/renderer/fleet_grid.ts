@@ -501,7 +501,7 @@ function maxCols(): number { return maxCardW(gridWidth()); }
  *  helpers treat 0 as "unmeasured", never as "zero wide"). */
 function gridWidth(): number {
   const grid = dock ? ($("#fleetGrid", dock) as HTMLElement | null) : null;
-  return grid ? Math.round(grid.getBoundingClientRect().width) : 0;
+  return grid ? grid.offsetWidth : 0; // layout px, never the painted box: see measureFit
 }
 
 /** The size a drag starts from: the persisted entry if the user has sized this card, else its MEASURED
@@ -586,7 +586,10 @@ function fitSections(grid: HTMLElement): string[][] {
 /** The grid body's usable px. Group dividers and the + Lane form own full rows in autofit (styles.css),
  *  so their height comes off the top before tiling. Null while the body is unmeasurable (hidden /
  *  minimized): the caller then plans against its last good size instead of collapsing every card.
- *  P-FLEET-BOARDS.1: `heads` false measures the whole body (Focus one puts the dividers in its strip, not above it). */
+ *  P-FLEET-BOARDS.1: `heads` false measures the whole body (Focus one puts the dividers in its strip, not above it).
+ *  P-FLEET.RESTORE1: every number is LAYOUT px (offsetWidth, offsetHeight), never getBoundingClientRect. A restore
+ *  measures while the genie still scales the dock up from its pill; the painted box is then pill-sized, and since the
+ *  layout size never changes afterwards nothing would measure again, leaving every card a narrow sliver. */
 function measureFit(grid: HTMLElement, heads: boolean): { w: number; h: number } | null {
   const body = grid.parentElement;
   if (!body || body.clientHeight <= 0 || body.clientWidth <= 0) return null;
@@ -598,11 +601,11 @@ function measureFit(grid: HTMLElement, heads: boolean): { w: number; h: number }
   const sel = ":scope > .fleet-group-head, :scope > .fleet-spawn-card, :scope > .fleet-remote > .fleet-remote-head:not([data-board-off])";
   for (const x of heads ? grid.querySelectorAll<HTMLElement>(sel) : []) {
     const xs = getComputedStyle(x);
-    h -= x.getBoundingClientRect().height + px(xs.marginTop) + px(xs.marginBottom) + CARD_GAP;
+    h -= x.offsetHeight + px(xs.marginTop) + px(xs.marginBottom) + CARD_GAP;
   }
   // A + Lane form taller than the panel leaves nothing to tile: plan at 1px and autofit's own floor
   // (FIT_MIN_H tiles, the body scrolls) takes over, rather than report "unmeasured" and keep a stale plan.
-  return { w: Math.floor(grid.getBoundingClientRect().width), h: Math.max(1, Math.floor(h)) };
+  return { w: grid.offsetWidth, h: Math.max(1, Math.floor(h)) };
 }
 
 /** Plan and paint. The width is a flex basis exactly like the free layout (`0 1 Wpx`: shrink 1 so a
@@ -1689,12 +1692,15 @@ function buildCard(run: LaneRun): HTMLElement {
       <div class="fleet-attach" data-fleet-attach hidden></div>
       <!-- P-ATTACH.1 (ADR-0598): this lane's file chips, and the "+" menu at the start of its bar. -->
       <div class="att-tray fleet-files" data-fleet-files hidden></div>
-      <!-- P-STT.LANE1 (ADR-0754): the mic's live waveform while this lane's bar is dictating. -->
-      ${waveChipHtml("data-fleet-wave")}
       <div class="fleet-compose">
         <button class="fleet-card-btn fleet-plus" data-fleet-plus type="button" hidden aria-label="Add files and more" data-tip="${esc(plusButtonTip(true))}">${icon("plus", 13)}</button>
-        <textarea class="fleet-input" rows="1" data-fleet-input placeholder="Prompt this agent\u2026" spellcheck="false"></textarea>
-        <button class="fleet-card-btn fleet-mic${dictatingBar() === run.mic ? " recording" : ""}" data-fleet-mic type="button" data-tip="${esc(micButtonTip())}">${icon("mic", 13)}</button>
+        <!-- P-STT.LANE2: the mic sits inside the prompt box, Send's size, and steps out once there is text; its live
+             waveform takes the box's second row while this lane's bar is dictating. -->
+        <div class="fleet-prompt">
+          <textarea class="fleet-input" rows="1" data-fleet-input placeholder="Prompt this agent\u2026" spellcheck="false"></textarea>
+          ${waveChipHtml("data-fleet-wave")}
+          <button class="fleet-card-btn fleet-mic${dictatingBar() === run.mic ? " recording" : ""}" data-fleet-mic type="button" data-tip="${esc(micButtonTip())}">${icon("mic", 15)}</button>
+        </div>
         <button class="fleet-card-btn fleet-send" data-fleet-send aria-label="Send to this agent" data-tip="Send">${icon("send", 13)}</button>
         <button class="btn-mini danger fleet-cancel" data-fleet-cancel hidden>${icon("close", 11)} Cancel</button>
       </div>

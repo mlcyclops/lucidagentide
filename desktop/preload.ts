@@ -56,6 +56,8 @@ contextBridge.exposeInMainWorld("lucid", {
   // Open an external http(s) URL in the OS default browser (OAuth sign-in) — reliable path that doesn't
   // depend on the renderer's window.open reaching setWindowOpenHandler.
   openExternal: (url: string): Promise<boolean> => ipcRenderer.invoke("lucid:openExternal", url),
+  // P-PREVIEW.MUTE1 (ADR-0861): the Preview panel's mute, for the frames the renderer cannot reach (plugin apps, sites).
+  mutePreview: (on: boolean): Promise<void> => ipcRenderer.invoke("lucid:mutePreview", on),
   // P-RS-WINDOW.1 (ADR-0543): open (or bring forward) the Remote Spokes admin window at a freshly minted panel URL.
   openRemoteSpokesAdmin: (url: string): Promise<boolean> => ipcRenderer.invoke("lucid:openRemoteSpokesAdmin", url),
   revealPath: (path: string): Promise<boolean> => ipcRenderer.invoke("lucid:revealPath", path),

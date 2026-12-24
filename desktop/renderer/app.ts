@@ -774,6 +774,7 @@ function buildShell(): void {
             <button class="btn-mini prev-plugins" id="prevPlugins" data-plg-toggle aria-haspopup="dialog" data-tip="Plugins|Premium LUCID apps and free integrations. Installed apps open here in their own tab.">${icon("plugins", 14)}<span class="bl">Plugins</span></button>
             <button class="btn-mini" id="prevReload" data-tip="Reload the preview">${icon("refresh", 13)}<span class="bl">Reload</span></button>
             <button class="btn-mini" id="prevDevice" data-tip="Device viewport|Preview at phone or tablet size (portrait / landscape) - for reviewing a PWA or a mobile / responsive layout.">${devSvg("phone-portrait", 14)}<span class="bl">Device</span>${icon("chevron", 10)}</button>
+            <button class="btn-mini" id="prevMute" aria-pressed="false"></button>
             <button class="btn-mini" id="prevExternal" hidden data-tip="Open in your browser|Pop the file shown here out into your default browser, full size. It runs there as an ordinary local file, outside this sandbox and with normal network access, so use it for pages you trust (your own, or the bundled games). Desktop app only.">${icon("link", 13)}<span class="bl">Browser</span></button>
             ${pickButtonHtml()}
             <button class="btn-mini" id="prevShot" data-tip="Send a screenshot to chat|Capture the preview (with your markup) and attach it to the composer for the agent to react to. Desktop app only.">${icon("eye", 13)}<span class="bl">Screenshot \u2192 chat</span></button>
@@ -4813,6 +4814,28 @@ function startJobsPolling(): void {
   jobsTimer = window.setInterval(() => void refreshJobs(), 60_000);
 }
 
+/** The models a schedule can pick: the composer's curated list (P-SCHED.MODEL1). */
+function scheduleModels(): { value: string; label: string }[] {
+  return modelOptions().map((o) => ({ value: o.value, label: o.name ?? o.value }));
+}
+/** P-SCHED.REPORT1: a click on a run's report buttons (jobs_view runListHtml), in the Jobs sheet and on the Agent
+ *  module: open it in the browser, show it in its folder, or copy its path. True when the click was one of them. */
+function runFileAction(t: HTMLElement): boolean {
+  const b = t.closest<HTMLElement>("[data-run-open],[data-run-folder],[data-run-copy]");
+  if (!b) return false;
+  const { runOpen, runFolder, runCopy } = b.dataset;
+  void (async () => {
+    if (runCopy !== undefined) {
+      const ok = await navigator.clipboard.writeText(runCopy).then(() => true, () => false);
+      showToast(ok ? { title: "Path copied", desc: runCopy, timeout: 2600 } : { tone: "warn", title: "Could not copy the path", desc: runCopy, timeout: 6000 });
+      return;
+    }
+    const ok = await (runOpen !== undefined ? bridge.revealPath(runOpen) : bridge.showInFolder(runFolder ?? "")).catch(() => false);
+    if (!ok) showToast({ tone: "warn", title: "Report not found", desc: `It may have been moved or deleted: ${runOpen ?? runFolder}`, timeout: 6000 });
+  })();
+  return true;
+}
+
 /** The Jobs sheet: list, arm / run / history / delete, and the add form with a live next-three readout. */
 async function openJobsSheet(): Promise<void> {
   if ($("#jobsModal")) return;
@@ -4820,7 +4843,7 @@ async function openJobsSheet(): Promise<void> {
   if (!data) { showToast({ tone: "warn", title: "Scheduled jobs", desc: "The engine did not answer.", actions: [{ label: "OK" }], timeout: 4000 }); return; }
   const tlist = targets?.targets ?? [];
   state.jobs = data; // P-JOBEDIT.1: Edit prefills from the list the sheet shows
-  const ov = el(`<div id="jobsModal" class="mkt-scrim"><div class="jobs-card" role="dialog" aria-label="Scheduled jobs">${jobsSheetHtml(data, tlist, Date.now())}</div></div>`);
+  const ov = el(`<div id="jobsModal" class="mkt-scrim"><div class="jobs-card" role="dialog" aria-label="Scheduled jobs">${jobsSheetHtml(data, tlist, Date.now(), scheduleModels(), bridge.canRevealPath())}</div></div>`);
   const close = () => { ov.remove(); document.removeEventListener("keydown", onKey); void refreshJobs(); };
   const onKey = (ev: KeyboardEvent) => { if (ev.key === "Escape") { ev.preventDefault(); close(); } };
   const redraw = async () => {
@@ -4828,7 +4851,7 @@ async function openJobsSheet(): Promise<void> {
     if (!fresh) return;
     state.jobs = fresh;
     const list = ov.querySelector(".jobs-list");
-    if (list) list.innerHTML = fresh.jobs.map((j) => jobRowHtml(j, Date.now(), fresh.running.includes(j.id))).join("") || `<div class="cfg-empty">No jobs yet. Add one below; it starts disarmed.</div>`;
+    if (list) list.innerHTML = fresh.jobs.map((j) => jobRowHtml(j, Date.now(), fresh.running.includes(j.id), bridge.canRevealPath())).join("") || `<div class="cfg-empty">No jobs yet. Add one below; it starts disarmed.</div>`;
     // P-WAKE.1: the subtitle counts the armed jobs that need LUCID open, so it follows every arm and disarm too.
     const sub = ov.querySelector(".jobs-sub");
     if (sub) sub.textContent = jobsSubText(fresh.jobs);
@@ -4863,7 +4886,7 @@ async function openJobsSheet(): Promise<void> {
     if (focus && fresh) { fresh.scrollIntoView({ block: "nearest" }); (fresh.querySelector('[name="name"]') as HTMLInputElement | null)?.focus(); }
   };
   const endEdit = () => {
-    swapForm(jobFormHtml(tlist), false);
+    swapForm(jobFormHtml(tlist, undefined, undefined, scheduleModels()), false);
     const id = editOpener?.dataset.jobEdit;
     const back = id ? ov.querySelector(`[data-job-edit="${CSS.escape(id)}"]`) as HTMLElement | null : null;
     editOpener = null; back?.focus();
@@ -4904,12 +4927,13 @@ async function openJobsSheet(): Promise<void> {
     const t = ev.target as HTMLElement;
     if (t === ov || t.closest("[data-jobs-close]")) { close(); return; }
     if (t.closest("[data-job-edit-cancel]")) { endEdit(); return; }
+    if (runFileAction(t)) return;
     const edit = t.closest("[data-job-edit]") as HTMLElement | null;
     if (edit) {
       const j = state.jobs?.jobs.find((x) => x.id === edit.dataset.jobEdit);
       if (!j) return;
       editOpener = edit;
-      swapForm(jobFormHtml(tlist, jobFormValues(j), j), true);
+      swapForm(jobFormHtml(tlist, jobFormValues(j), j, scheduleModels()), true);
       return;
     }
     const arm = t.closest("[data-job-arm]") as HTMLElement | null;
@@ -10940,12 +10964,44 @@ function syncPrevPathField(path: string): void {
   for (const id of ["#prevSaveAs", "#prevCopyPath"]) { const b = $(id) as HTMLButtonElement | null; if (b) b.hidden = !askTab; }
   // P-PREVIEW.21: the pop-out. Present only where the native shell can open a file (Electron), and only
   // for a local file; a remote page has no file to hand over and belongs to the egress gate.
+  // P-PLUGINS.BROWSER1: a plugin tab is a running app at a loopback URL, so any browser can show it full size.
   const ext = $("#prevExternal") as HTMLButtonElement | null;
-  if (ext) { ext.hidden = !bridge.canRevealPath(); ext.disabled = !local; }
+  const plugin = !!path && prevLane.startsWith("plugin:");
+  if (ext) {
+    ext.hidden = !plugin && !bridge.canRevealPath();
+    ext.disabled = !local && !plugin;
+    ext.dataset.tip = plugin
+      ? "Open in your browser|Run this app full size in your default browser. It is the same running app; closing its tab here stops it."
+      : "Open in your browser|Pop the file shown here out into your default browser, full size. It runs there as an ordinary local file, outside this sandbox and with normal network access, so use it for pages you trust (your own, or the bundled games). Desktop app only.";
+  }
 }
-/** Open the visible lane's local file in the OS default browser (shell.openPath, existing files only). */
+// ── P-PREVIEW.MUTE1 (ADR-0861): the panel's mute ── Every page the panel shows, on every tab and behind the loading
+// curtain; never LUCID's own voice. Served pages hear it over postMessage (preview_mute.ts), plugin apps and sites
+// through Electron main. Kept across sessions.
+const PREVIEW_MUTE_KEY = "lucid.previewMuted";
+function previewMuted(): boolean { return localStorage.getItem(PREVIEW_MUTE_KEY) === "1"; }
+/** Tell the served preview pages the mute: all of them, or only the one that asked. */
+function tellPreviewMute(only?: MessageEventSource | null): void {
+  for (const f of $$("#prevStage iframe, #prevProbeHost iframe") as HTMLIFrameElement[]) {
+    if (!only || f.contentWindow === only) f.contentWindow?.postMessage({ __lucid: "preview-mute", on: previewMuted() }, "*");
+  }
+}
+function setPreviewMuted(on: boolean): void {
+  localStorage.setItem(PREVIEW_MUTE_KEY, on ? "1" : "0");
+  tellPreviewMute();
+  bridge.mutePreview(on);
+  const b = $("#prevMute") as HTMLButtonElement | null;
+  if (!b) return;
+  b.innerHTML = icon(on ? "volumeOff" : "volume", 14); // no label: the header holds seven buttons beside its title
+  b.classList.toggle("on", on);
+  b.setAttribute("aria-pressed", String(on));
+  b.setAttribute("aria-label", "Mute the preview");
+  b.dataset.tip = on ? "Sound is off|Pages in this panel play silently, also while the agent tests them. Click to turn their sound on." : "Mute the preview|Silence pages in this panel, also while the agent tests them. LUCID's own voice is not affected.";
+}
+/** Open the visible lane's local file (shell.openPath, existing files only) or running plugin app in the OS default browser. */
 async function openPreviewInBrowser(): Promise<void> {
   const path = (prevPathByLane[prevLane] ?? "").trim();
+  if (prevLane.startsWith("plugin:") && path) { await openPluginInBrowser(prevLane.slice("plugin:".length), prevLaneTabs.find((t) => t.id === prevLane)?.label ?? "The app", path); return; }
   if (!path || /^https?:\/\//i.test(path)) return;
   const ok = await bridge.revealPath(path).catch(() => false);
   if (ok) showToast({ title: "Opened in your browser", desc: path.split(/[\\/]/).pop() ?? path, timeout: 2600 });
@@ -11684,6 +11740,7 @@ function wirePreviewZoom(): void {
   $("#prevViewport")?.addEventListener("wheel", onWheel, { passive: false });
   window.addEventListener("message", (event) => {
     // P-PREVIEW.FIT1: a document reports its size from any tab (hidden ones too), so switching to it lands fitted.
+    if ((event.data as { __lucid?: unknown } | null)?.__lucid === "preview-mute-ready") { tellPreviewMute(event.source); return; }
     const sized = event.data as { __lucid?: unknown; w?: unknown; h?: unknown; vw?: unknown; vh?: unknown; fixed?: unknown } | null;
     if (sized && typeof sized === "object" && (sized.__lucid === "preview-size" || sized.__lucid === "preview-zoom-ready")) {
       const lane = previewLaneOf(event.source);
@@ -18978,6 +19035,7 @@ const pluginsFlyout = createPluginsFlyout({
   license: (id) => bridge.pluginsLicense(id),
   openExternal: (url) => void openAuthUrl(url),
   // P-RS-WINDOW.1 (ADR-0543): Remote Spokes' panel opens in its own window, not as one more Preview tab.
+  openPluginInBrowser: (id, name, url) => void openPluginInBrowser(id, name, url),
   openPluginTab: (id, name, url) => (id === REMOTE_SPOKES_PLUGIN ? void openRemoteAdmin(url) : openPluginTab(id, name, url)),
   toast: showToast,
   // P-WORLDS.STORE1: an open Preview panel anchors the drawer on its left edge; with it closed, the drawer sits on
@@ -19061,9 +19119,23 @@ async function showPreviousVersionLanes(): Promise<void> {
     actions: [{ label: "OK" }],
   });
 }
-/** Scripts, same-origin storage, forms, popups and downloads: what a real app needs. Safe to combine because the
+/** Scripts, same-origin storage, forms, popups, downloads and dialogs (without allow-modals `confirm()` answers false, so
+ *  a Delete button did nothing): what a real app needs. Safe to combine because the
  *  plugin's origin is never the renderer's, so allow-same-origin cannot reach this window. */
-const PLUGIN_FRAME_SANDBOX = "allow-scripts allow-same-origin allow-forms allow-popups allow-downloads";
+const PLUGIN_FRAME_SANDBOX = "allow-scripts allow-same-origin allow-forms allow-popups allow-downloads allow-modals";
+/** P-PLUGINS.BROWSER1: plugin apps are desktop apps. Laid out at the panel's own width they fell back to their phone
+ *  layouts, with tabs and table columns cut off; they get at least this width and the panel's Fit scales them. */
+const PLUGIN_LAYOUT_W = 1024;
+/** P-PLUGINS.BROWSER1: show a running plugin app in the OS browser. Its data is kept per browser, so say so once here. */
+async function openPluginInBrowser(id: string, name: string, url: string): Promise<void> {
+  if (!await openAuthUrl(url)) { showToast({ tone: "warn", title: "Could not open your browser", desc: `Open this address yourself: ${url}`, timeout: 8000 }); return; }
+  const tab = prevLaneTabs.some((t) => t.id === pluginTabId(id));
+  showToast({
+    title: `${name} is open in your browser`, timeout: 10_000,
+    desc: `Work an app saves in the browser stays in that browser, so it may not show in Preview. ${tab ? "Closing its Preview tab stops the app." : "It keeps running until you stop it."}`,
+    actions: [{ label: "OK" }, ...(tab ? [] : [{ label: "Stop the app", run: () => { void bridge.pluginsStop(id).catch(() => null); } }])],
+  });
+}
 /** A running plugin in its own Preview tab (ADR-0462). Its iframe is cross-origin to the renderer (its own
  *  loopback port), so it gets a real origin for its storage and API calls without reaching this window. */
 function openPluginTab(pluginId: string, name: string, url: string): void {
@@ -19077,7 +19149,7 @@ function openPluginTab(pluginId: string, name: string, url: string): void {
     f = document.createElement("iframe");
     f.className = "preview-frame";
     f.setAttribute("sandbox", PLUGIN_FRAME_SANDBOX);
-    f.setAttribute("allow", "clipboard-write");
+    f.setAttribute("allow", "clipboard-write; fullscreen; autoplay");
     f.setAttribute("referrerpolicy", "no-referrer");
     f.title = `${name} plugin`;
     if (prevDevice !== "desktop") { const d = PREV_DEVICES[prevDevice]; f.style.width = `${d.w}px`; f.style.height = `${d.h}px`; }
@@ -19087,6 +19159,7 @@ function openPluginTab(pluginId: string, name: string, url: string): void {
   f.src = url;
   prevPathByLane[id] = url;
   prevKindByLane[id] = "plugin";
+  prevContentByLane.set(id, { w: PLUGIN_LAYOUT_W, h: 0, fixed: false, grows: 0 });
   if (!previewOpen) openPreview({ reveal: id });
   else switchPrevLane(id);
 }
@@ -19268,6 +19341,8 @@ function wire(): void {
   $("#prevOpen")?.addEventListener("click", () => openPreviewFile((($("#prevPath") as HTMLInputElement | null)?.value ?? "").trim()));
   $("#prevPath")?.addEventListener("keydown", (e) => { if ((e as KeyboardEvent).key === "Enter") openPreviewFile(($("#prevPath") as HTMLInputElement).value.trim()); });
   $("#prevReload")?.addEventListener("click", () => { const f = laneFrame(); if (f && !f.hidden && f.src) f.src = f.src; }); // reload the visible lane
+  $("#prevMute")?.addEventListener("click", () => setPreviewMuted(!previewMuted()));
+  setPreviewMuted(previewMuted()); // paints the button and tells Electron main
   $("#prevExternal")?.addEventListener("click", () => void openPreviewInBrowser()); // P-PREVIEW.21: pop out to the OS browser
   // P-PREVIEW.14: reveal the previewed file in the OS file manager, SELECTED rather than just opening
   // its folder. Reuses the P-FSREVEAL.1 (ADR-0212) shell seam the chat feed already uses, so there is one
@@ -19905,7 +19980,9 @@ function wire(): void {
       if (v.mainMoved) void bridge.workspace().then((info) => adoptWorkspace(info)).catch(() => {});
     },
     // P-SCHED.AGENT1: Schedule this Agent writes the engine's scheduled jobs; the Jobs tile repaints after.
-    jobs: { list: () => bridge.jobsList(), create: (spec) => bridge.jobsCreate(spec), update: (id, patch) => bridge.jobsUpdate(id, patch), remove: (id) => bridge.jobsDelete(id), changed: () => { void refreshJobs(); } },
+    jobs: { list: () => bridge.jobsList(), create: (spec) => bridge.jobsCreate(spec), update: (id, patch) => bridge.jobsUpdate(id, patch), remove: (id) => bridge.jobsDelete(id), changed: () => { void refreshJobs(); }, fileAction: runFileAction, canOpen: () => bridge.canRevealPath() },
+    // P-SCHED.MODEL1: the schedule form's model list, starting on the model the main composer uses now.
+    models: { options: scheduleModels, current: () => state.model || state.config.find((c) => c.id === "model")?.currentValue || "" },
     perfTier: () => perfWatch.tier(),
   });
   // P-BUDDY.1 (ADR-0667): floating Agent buddies over the main composer and each Fleet card (Agent Worlds attaches its
