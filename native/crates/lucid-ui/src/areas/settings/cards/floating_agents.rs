@@ -7,7 +7,8 @@
 
 use egui::Ui;
 
-use super::notifications::{note, switch};
+use super::super::form::{lead, note};
+use super::notifications::switch;
 use super::{Card, CardReq};
 use crate::areas::AreaCtx;
 
@@ -31,6 +32,7 @@ impl Card for FloatingAgents {
     }
 
     fn ui(&mut self, ui: &mut Ui, _ctx: &AreaCtx<'_>, _req: &mut CardReq) {
+        lead(ui);
         switch(
             ui,
             &mut self.show,

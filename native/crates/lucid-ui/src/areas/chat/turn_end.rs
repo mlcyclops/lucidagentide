@@ -5,11 +5,14 @@
 //! card (`renderNoResponseNotice`), the health note chip (`noteHealth` / `addNoteChip`) and the
 //! reconnect banner text (`showTurnReconnect`).
 
-use egui::{CollapsingHeader, Frame, RichText, ScrollArea, Ui};
+use egui::{Id, Ui, vec2};
 use lucid_base::number::to_fixed;
-use lucid_ui_kit::widgets::{icon_button, one_line_label};
+use lucid_ui_kit::look::look;
+use lucid_ui_kit::parts::thread::{Fold, Lead, Open, Run, boxed};
+use lucid_ui_kit::type_scale::{BODY, ROW, SMALL};
 
 use super::events::ChatEvent;
+use super::views::common::{HEAD, event_row, padded, text_width};
 
 /// The phase while a dropped stream is followed again (`ndjson_stream.ts`).
 pub const REATTACHING: &str =
@@ -49,6 +52,9 @@ pub struct Reasoning {
     open: bool,
     /// Live, or settled with its length (`None` when unknown).
     finished: Finished,
+    /// How wide the text wants to be, and the length and pixels per point it was measured at. The fold
+    /// keeps that width while it is closed, and measuring lays the whole text out.
+    width: Option<(usize, f32, f32)>,
 }
 
 /// Whether a reasoning block settled, and how long it took.
@@ -63,6 +69,7 @@ impl Default for Reasoning {
         Self {
             open: true,
             finished: Finished::Live,
+            width: None,
         }
     }
 }
@@ -86,20 +93,40 @@ impl Reasoning {
     }
 
     /// Draws the block over `text` (plain text, not markdown); `salt` keeps each turn's scroll apart.
-    pub fn ui(&mut self, ui: &mut Ui, text: &str, salt: usize) {
-        let r = CollapsingHeader::new(self.head())
-            .id_salt(("reasoning", salt))
-            .open(Some(self.open))
-            .show(ui, |ui| {
-                ScrollArea::vertical()
-                    .id_salt(("reasoning-body", salt))
-                    .max_height(160.0)
-                    .stick_to_bottom(true)
-                    .show(ui, |ui| {
-                        ui.label(RichText::new(text).weak());
-                    });
+    pub fn ui(&mut self, ui: &mut Ui, text: &str, salt: impl std::hash::Hash + std::fmt::Debug) {
+        let l = look(ui.ctx());
+        let live = matches!(self.finished, Finished::Live);
+        let head = self.head();
+        // `.reasoning-body`: 12px mono at 1.55, `padding: 2px 12px 10px`.
+        let style = SMALL.mono();
+        let ppp = ui.ctx().pixels_per_point();
+        let width = match self.width {
+            Some((len, at, w)) if len == text.len() && at.to_bits() == ppp.to_bits() => w,
+            _ => text_width(ui, style, text),
+        };
+        self.width = Some((text.len(), ppp, width));
+        let pressed = Fold::new(
+            Id::unique(("lucid-reasoning", salt)),
+            &head,
+            Lead::Icon("bulb"),
+            if live { l.accent_2 } else { l.txt_4 },
+            vec![Run {
+                text: &head,
+                style: HEAD,
+                color: if live { l.txt_2 } else { l.txt_3 },
+            }],
+        )
+        .edge(l.accent_dim)
+        .body_width(width + 24.0)
+        .max_height(280.0)
+        .follow()
+        .show(ui, Open::from(self.open), |ui| {
+            padded(ui, vec2(12.0, 2.0), |ui| {
+                style.label(ui, text, l.txt_3);
             });
-        if r.header_response.clicked() {
+            ui.add_space(8.0);
+        });
+        if pressed {
             self.open = !self.open;
         }
     }
@@ -171,22 +198,20 @@ pub fn health_note(e: &ChatEvent) -> Option<String> {
     })
 }
 
-/// Draws the no-response card.
+/// Draws the no-response card (`.noresp-card`).
 pub fn no_response_ui(ui: &mut Ui, head: &str, body: &str) {
-    Frame::group(ui.style()).show(ui, |ui| {
-        ui.label(RichText::new(head).strong());
-        ui.label(body);
+    let l = look(ui.ctx());
+    boxed(ui, &l.no_response, Some(l.amber), |ui| {
+        ui.set_min_width(ui.available_width());
+        BODY.weight(600.0).label(ui, head, l.txt);
+        ui.add_space(8.0);
+        ROW.line(1.5).label(ui, body, l.txt_2);
     });
 }
 
 /// Draws a note chip; true when its dismiss was pressed.
 pub fn note_chip_ui(ui: &mut Ui, text: &str) -> bool {
-    let mut gone = false;
-    ui.horizontal(|ui| {
-        gone = icon_button(ui, "\u{d7}", "Dismiss this note").clicked();
-        one_line_label(ui, text);
-    });
-    gone
+    event_row(ui, "send", text, Some("Dismiss this note"))
 }
 
 #[cfg(test)]
