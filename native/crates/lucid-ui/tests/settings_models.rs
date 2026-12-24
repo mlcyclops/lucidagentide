@@ -153,7 +153,13 @@ fn asksage_key_row_saves_and_refuses() {
     h.run();
     h.run();
     assert_eq!(toasts(&h)[0].title, "ASKSAGE_API_KEY not saved");
-    // Clear posts an empty key, no toast.
+    // A refused Clear is told too; one that is done posts an empty key, no toast.
+    h.get_by_role_and_label(Role::Button, "Clear").click();
+    h.run();
+    h.run();
+    assert_eq!(toasts(&h)[0].title, "ASKSAGE_API_KEY not removed");
+    h.state_mut().engine =
+        std::mem::take(&mut h.state_mut().engine).post("/api/auth/key", r#"{"ok":true,"data":{}}"#);
     h.get_by_role_and_label(Role::Button, "Clear").click();
     h.run();
     h.run();
@@ -592,6 +598,8 @@ fn not_saved_toast_lasts_and_clear_empties_the_field() {
     h.run();
     h.run();
     assert_eq!(toasts(&h)[0].timeout_ms, Some(6000.0));
+    h.state_mut().engine =
+        std::mem::take(&mut h.state_mut().engine).post("/api/auth/key", r#"{"ok":true,"data":{}}"#);
     h.get_by_role_and_label(Role::Button, "Clear").click();
     h.run();
     h.run();
