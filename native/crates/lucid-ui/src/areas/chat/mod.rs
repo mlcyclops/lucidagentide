@@ -6,6 +6,7 @@
 pub mod answer;
 pub mod approvals;
 pub mod composer;
+mod cull;
 pub mod events;
 mod hero;
 pub mod hud;
@@ -117,6 +118,9 @@ impl Incoming {
 /// Inbox items tagged with the send they belong to; [`ChatArea::drain`] drops older ones.
 type Inbox = Arc<Mutex<VecDeque<(u64, Incoming)>>>;
 
+/// What stays free for the thread over a full approvals dock.
+const THREAD_LEFT: f32 = 40.0;
+
 /// Per-turn views around an assistant answer.
 #[derive(Debug)]
 struct TurnView {
@@ -131,6 +135,8 @@ struct TurnView {
     run: String,
     failures: Vec<report::Failure>,
     agents: usize,
+    /// The model that answered.
+    model: String,
 }
 
 impl TurnView {
@@ -145,6 +151,7 @@ impl TurnView {
             run: format!("run-{:.0}", epoch_ms()),
             failures: Vec::new(),
             agents: 0,
+            model: String::new(),
         }
     }
 }
@@ -202,6 +209,8 @@ pub struct ChatArea {
     stop_holds: bool,
     /// A turn ran at the last composer draw.
     was_running: bool,
+    /// The height of what the last frame drew under the docked approvals.
+    under_dock: f32,
     /// When the button last turned from Send to Stop, ms on the egui clock.
     stop_shown_at: f64,
     /// When the pointer last went down, ms on the egui clock.
@@ -257,6 +266,7 @@ impl Default for ChatArea {
             staged: Vec::new(),
             stop_holds: false,
             was_running: false,
+            under_dock: 120.0,
             stop_shown_at: 0.0,
             pressed_at: None,
             slow_toasted: false,
@@ -696,6 +706,7 @@ impl ChatArea {
             let ms = v.hud.elapsed_ms(now);
             v.hud.finish(now);
             v.reasoning.finish(Some(ms));
+            v.model.clone_from(&self.model);
             self.transcript.set_took(i, ms);
         }
         for a in self.approvals.finalize(i) {
@@ -1001,7 +1012,7 @@ fn cursor(ui: &mut Ui, now: f64, below_text: bool) {
     let share = if reduced_motion(ui.ctx()) {
         1.0
     } else {
-        ui.ctx().request_repaint_after(Duration::from_millis(50));
+        views::common::animate(ui, row, 50);
         // `caret`: full for 42% of the 1.05 s, down to .18 at 70%.
         #[expect(
             clippy::as_conversions,
@@ -1086,14 +1097,17 @@ impl Area for ChatArea {
             let (turns, approvals) = (&mut self.turns, &self.approvals);
             let banner = self.banner.as_ref().filter(|_| !self.recovering);
             let staged = self.staged.len();
-            let model = self.model.as_str();
+            for v in turns.values_mut() {
+                v.report.land(ctx);
+            }
+            let serial = self.transcript.serial();
             let transcript = &mut self.transcript;
             let mut hook = |ui: &mut Ui, slot: Slot<'_>| match slot {
                 Slot::BeforeAnswer(i, t) => {
                     if let Some(v) = turns.get_mut(&i)
                         && !t.thinking().is_empty()
                     {
-                        v.reasoning.ui(ui, t.thinking(), i);
+                        v.reasoning.ui(ui, t.thinking(), (serial, i));
                         ui.add_space(8.0);
                     }
                 }
@@ -1122,7 +1136,7 @@ impl Area for ChatArea {
                     if !t.is_live() && !t.tools().is_empty() {
                         let run = report::Run {
                             id: v.run.clone(),
-                            model,
+                            model: &v.model,
                             failures: &v.failures,
                             agents: v.agents,
                             hud: &v.hud,
@@ -1206,11 +1220,15 @@ impl Area for ChatArea {
     }
 
     fn composer_ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        // What must stay in the window under the approvals: the queue, the message box and Stop.
+        let bottom = ui.max_rect().bottom();
+        let under_dock = self.under_dock;
         let now = ui.input(|i| i.time);
         self.drain(ctx, now);
         if self.approvals.has_dock() {
             let mut radar = false;
-            let picked = self.approvals.dock_ui(ui, &mut |_| radar = true);
+            let room = bottom - ui.cursor().top() - under_dock - THREAD_LEFT;
+            let picked = self.approvals.dock_ui(ui, room, &mut |_| radar = true);
             if radar {
                 match ctx.open_external(RADAR_URL) {
                     Ok(()) => ctx.toast(
@@ -1229,6 +1247,7 @@ impl Area for ChatArea {
                 respond(ctx, a);
             }
         }
+        let dock_end = ui.cursor().top();
         let now_ms = now * 1000.0;
         if ui.input(|i| i.pointer.any_pressed()) {
             self.pressed_at = Some(now_ms);
@@ -1283,6 +1302,13 @@ impl Area for ChatArea {
             None => {}
         }
         self.tools_row(ui, ctx);
+        let under_dock = ui.cursor().top() - dock_end;
+        if (under_dock - self.under_dock).abs() > 0.5 {
+            self.under_dock = under_dock;
+            if self.approvals.has_dock() {
+                ui.ctx().request_repaint();
+            }
+        }
     }
 }
 

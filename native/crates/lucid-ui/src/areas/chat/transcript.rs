@@ -8,6 +8,8 @@
 //! Each assistant turn caches its parsed markdown with the generation it was parsed at. A token
 //! bumps only the live turn's generation, so settled turns are never parsed or laid out again.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use egui::{Id, Rect, ScrollArea, Ui, UiBuilder, Vec2, pos2};
 use lucid_ui_kit::look::look;
 use lucid_ui_kit::markdown::prose::{self, Ends};
@@ -15,6 +17,7 @@ use lucid_ui_kit::markdown::{self, Doc};
 use lucid_ui_kit::parts::thread::{Speaker, THREAD_GAP, THREAD_PAD, THREAD_WIDTH, message};
 use lucid_ui_kit::type_scale::CAPTION;
 
+use super::cull::Cull;
 use super::events::ChatEvent;
 use super::images::ChatImage;
 use super::judgment::JudgmentReport;
@@ -246,6 +249,9 @@ pub enum Entry {
     Delegation(Delegation),
 }
 
+/// Numbers the conversations of a run.
+static SERIAL: AtomicU64 = AtomicU64::new(0);
+
 /// The conversation.
 #[derive(Debug)]
 pub struct Transcript {
@@ -256,6 +262,10 @@ pub struct Transcript {
     head_note: Option<String>,
     /// What the user's messages are signed with.
     asker: String,
+    /// Tells this conversation from every other one drawn in the run. What the user folded is kept
+    /// under it, so the next conversation starts with its own folds.
+    serial: u64,
+    cull: Cull,
 }
 
 impl Default for Transcript {
@@ -265,6 +275,8 @@ impl Default for Transcript {
             live: None,
             head_note: None,
             asker: "You".to_owned(),
+            serial: SERIAL.fetch_add(1, Ordering::Relaxed),
+            cull: Cull::default(),
         }
     }
 }
@@ -273,6 +285,17 @@ impl Transcript {
     /// An empty conversation.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The number of this conversation in the run, for the ids of what is drawn in it.
+    pub(super) fn serial(&self) -> u64 {
+        self.serial
+    }
+
+    /// How many entries the last frame drew; the rest stood too far from the window.
+    #[must_use]
+    pub fn drawn(&self) -> usize {
+        self.cull.drawn()
     }
 
     /// Every entry, oldest first.
@@ -634,6 +657,13 @@ impl Transcript {
                         });
                         ui.add_space(THREAD_GAP);
                     }
+                    let count = self.entries.len();
+                    let serial = self.serial;
+                    self.cull.begin(ui, count, ui.available_width());
+                    // The last turn, and the running one when a prompt was steered into it.
+                    let prompt = |e: &Entry| matches!(e, Entry::User { .. });
+                    let last = self.entries.iter().rposition(prompt).unwrap_or(0);
+                    let last = self.live.map_or(last, |live| live.min(last));
                     let mut first = true;
                     for i in 0..self.entries.len() {
                         let (before, rest) = self.entries.split_at_mut(i);
@@ -648,10 +678,19 @@ impl Transcript {
                             ui.add_space(THREAD_GAP);
                         }
                         first = false;
-                        let id = Id::unique(("chat-entry", i));
-                        let asker = &self.asker;
-                        if let Some(d) = entry_ui(ui, (i, id, asker), e, after, now, hook) {
-                            out = Some(d);
+                        let at = At {
+                            i,
+                            serial,
+                            asker: &self.asker,
+                        };
+                        if i < last && self.cull.skip(ui, (i, at.id(i)), || words(e)) {
+                            continue;
+                        }
+                        let drawn = self.cull.draw(ui, (i, at.id(i)), |ui| {
+                            entry_ui(ui, at, e, after, now, hook)
+                        });
+                        if drawn.is_some() {
+                            out = drawn;
                         }
                     }
                     hook(ui, Slot::Tail);
@@ -714,23 +753,55 @@ pub enum Slot<'a> {
     Tail,
 }
 
+/// An entry's words, for a screen reader while the entry is not drawn.
+fn words(e: &Entry) -> String {
+    match e {
+        Entry::User { text, .. } => text.clone(),
+        Entry::Assistant(t) => t.text.clone(),
+        Entry::Notice(n) => n.text.clone(),
+        Entry::ToolFails(g) => {
+            let lines: Vec<&str> = g.iter().map(|f| f.reason.as_str()).collect();
+            lines.join("\n")
+        }
+        Entry::Images { title, .. } => title.clone(),
+        Entry::Delegation(d) => d.title.clone(),
+    }
+}
+
+/// Which entry is drawn.
+#[derive(Clone, Copy)]
+struct At<'a> {
+    i: usize,
+    /// [`Transcript::serial`].
+    serial: u64,
+    asker: &'a str,
+}
+
+impl At<'_> {
+    /// The id of entry `i` of this conversation.
+    fn id(&self, i: usize) -> Id {
+        Id::unique(("chat-entry", self.serial, i))
+    }
+}
+
 fn entry_ui(
     ui: &mut Ui,
-    (i, id, asker): (usize, Id, &str),
+    at: At<'_>,
     e: &mut Entry,
     after: &mut [Entry],
     now: f64,
     hook: &mut dyn FnMut(&mut Ui, Slot<'_>),
 ) -> Option<Download> {
+    let id = at.id(at.i);
     match e {
         Entry::User { doc, .. } => {
-            message(ui, Speaker::User, asker, |ui| prose(ui, doc, Ends::Trim));
+            message(ui, Speaker::User, at.asker, |ui| prose(ui, doc, Ends::Trim));
         }
         Entry::Assistant(t) => {
             message(ui, Speaker::Agent, "LucidAgent", |ui| {
-                turn_ui(ui, i, id, t, after, now, hook);
+                turn_ui(ui, at, t, after, now, hook);
             });
-            hook(ui, Slot::AfterMessage(i));
+            hook(ui, Slot::AfterMessage(at.i));
         }
         Entry::Notice(n) => notice_ui(ui, n),
         Entry::ToolFails(g) => toolfail_ui(ui, id, g),
@@ -744,13 +815,14 @@ fn entry_ui(
 /// then what the area adds (questions, the status line, the run's footer).
 fn turn_ui(
     ui: &mut Ui,
-    i: usize,
-    id: Id,
+    at: At<'_>,
     t: &mut AssistantTurn,
     after: &mut [Entry],
     now: f64,
     hook: &mut dyn FnMut(&mut Ui, Slot<'_>),
 ) {
+    let i = at.i;
+    let id = at.id(i);
     hook(ui, Slot::BeforeAnswer(i, t));
     let phase = if t.live {
         TurnPhase::Live
@@ -782,7 +854,7 @@ fn turn_ui(
     cards.reverse();
     for (n, d) in cards {
         ui.add_space(8.0);
-        card_ui(ui, Id::unique(("chat-entry", i + 1 + n)), d, now);
+        card_ui(ui, at.id(i + 1 + n), d, now);
     }
     if !chips_between && !t.tools.is_empty() {
         ui.add_space(8.0);

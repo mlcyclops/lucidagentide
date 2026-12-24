@@ -52,6 +52,9 @@ pub struct Reasoning {
     open: bool,
     /// Live, or settled with its length (`None` when unknown).
     finished: Finished,
+    /// How wide the text wants to be, and the length and pixels per point it was measured at. The fold
+    /// keeps that width while it is closed, and measuring lays the whole text out.
+    width: Option<(usize, f32, f32)>,
 }
 
 /// Whether a reasoning block settled, and how long it took.
@@ -66,6 +69,7 @@ impl Default for Reasoning {
         Self {
             open: true,
             finished: Finished::Live,
+            width: None,
         }
     }
 }
@@ -89,12 +93,18 @@ impl Reasoning {
     }
 
     /// Draws the block over `text` (plain text, not markdown); `salt` keeps each turn's scroll apart.
-    pub fn ui(&mut self, ui: &mut Ui, text: &str, salt: usize) {
+    pub fn ui(&mut self, ui: &mut Ui, text: &str, salt: impl std::hash::Hash + std::fmt::Debug) {
         let l = look(ui.ctx());
         let live = matches!(self.finished, Finished::Live);
         let head = self.head();
         // `.reasoning-body`: 12px mono at 1.55, `padding: 2px 12px 10px`.
         let style = SMALL.mono();
+        let ppp = ui.ctx().pixels_per_point();
+        let width = match self.width {
+            Some((len, at, w)) if len == text.len() && at.to_bits() == ppp.to_bits() => w,
+            _ => text_width(ui, style, text),
+        };
+        self.width = Some((text.len(), ppp, width));
         let pressed = Fold::new(
             Id::unique(("lucid-reasoning", salt)),
             &head,
@@ -107,7 +117,7 @@ impl Reasoning {
             }],
         )
         .edge(l.accent_dim)
-        .body_width(text_width(ui, style, text) + 24.0)
+        .body_width(width + 24.0)
         .max_height(280.0)
         .follow()
         .show(ui, Open::from(self.open), |ui| {

@@ -8,6 +8,7 @@
 
 use egui::{Align, Layout, Sense, Ui, vec2};
 use lucid_ui_kit::look::look;
+use lucid_ui_kit::parts::keyed;
 use lucid_ui_kit::parts::thread::boxed;
 use lucid_ui_kit::type_scale::{CAPTION, TINY, TypeStyle};
 use lucid_ui_kit::widgets::tooltip;
@@ -97,8 +98,9 @@ pub fn stack_ui(
         let wanted = text_width(ui, TEXT, &q.text.replace('\n', " ")) + 1.0;
         let text_w = wanted.min((all * 0.72 - fixed).max(90.0)).max(20.0);
         let width = (fixed + text_w).min(all);
-        let pill = ui
-            .horizontal(|ui| {
+        // By the prompt itself: a sent one leaves, and a second Enter must not remove the next.
+        let pill = keyed(ui, std::sync::Arc::as_ptr(q), |ui| {
+            ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 ui.add_space((all - width).max(0.0) + 2.0);
                 boxed(ui, &l.queued, None, |ui| {
@@ -137,7 +139,8 @@ pub fn stack_ui(
                     .inner
                 })
             })
-            .inner;
+            .inner
+        });
         // The text is the menu target: a sense over the whole pill would sit above its buttons.
         let tip = match (q.mode, stop_holds) {
             (QueueMode::Hold, true) => {

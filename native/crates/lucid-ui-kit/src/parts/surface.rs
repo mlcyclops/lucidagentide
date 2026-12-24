@@ -56,6 +56,24 @@ pub fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> InnerResponse<R> 
     out
 }
 
+/// [`card`] with a dashed border: the form that adds one more (`.prov` with `border-style: dashed`).
+pub fn card_dashed<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> InnerResponse<R> {
+    dashed(ui, &look(ui.ctx()).card, add)
+}
+
+/// A full-width surface drawn as `part` at rest, with its border dashed.
+pub fn dashed<R>(ui: &mut Ui, part: &Part, add: impl FnOnce(&mut Ui) -> R) -> InnerResponse<R> {
+    let mut face = part.rest.clone();
+    let border = std::mem::take(&mut face.border);
+    let out = surface(ui, part, &face, |ui| {
+        ui.set_width(ui.available_width());
+        add(ui)
+    });
+    let edge = out.response.rect.shrink(border.width / 2.0);
+    dashed_rect(ui, edge, face.radius, border);
+    out
+}
+
 /// `.acc`: a collapsible section. Its header names it and carries `count`; `add` draws the body while open.
 pub fn section<R>(
     ui: &mut Ui,
@@ -109,7 +127,10 @@ fn header(ui: &mut Ui, title: &str, count: &str, open: &mut bool) -> Response {
         part.outer_height(title_style.line_px()),
     );
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
-    resp.widget_info(|| WidgetInfo::selected(Role::Button, ui.is_enabled(), *open, title));
+    resp.widget_info(|| {
+        let name = format!("{title} {count}");
+        WidgetInfo::selected(Role::Button, ui.is_enabled(), *open, name.trim_end())
+    });
     if resp.clicked() {
         *open = !*open;
     }

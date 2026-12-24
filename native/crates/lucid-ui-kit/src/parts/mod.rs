@@ -10,6 +10,7 @@
 mod button;
 mod chip;
 mod floating;
+pub mod form;
 mod icon_button;
 mod input;
 mod menu;
@@ -20,7 +21,7 @@ pub mod thread;
 pub(crate) mod toast;
 
 pub use button::{Button, ButtonKind};
-pub use chip::{PillButton, Tone, badge, count_badge, fact, pill, stat_chip};
+pub use chip::{PillButton, Tone, badge, badge_icon, count_badge, fact, pill, stat_chip, tag};
 pub use floating::{Dialog, Dock, Drawer, Scrim, dialog_actions, dialog_header, panel_header};
 pub use icon_button::{IconButton, IconButtonKind};
 pub(crate) use input::frame_field;
@@ -28,11 +29,27 @@ pub use input::{SearchInput, TextInput};
 pub use menu::{context_menu, menu_item, menu_surface, tip};
 pub use row::{ListRow, RowKind};
 pub use segmented::{Tab, segmented, tab_strip};
-pub use surface::{NoteTone, card, empty_state, note, section, surface};
+pub use surface::{NoteTone, card, card_dashed, dashed, empty_state, note, section, surface};
 
-use egui::{Color32, Context, Painter, Rect, Response, Ui};
+use egui::{Color32, Context, Painter, Rect, Response, Ui, UiBuilder};
 
 use crate::look::{Face, Part, State, T, look, motion};
+
+/// Draws a row of a list, with ids that follow `key` (the row's path, name or id) and never its place: the
+/// keyboard focus and a held press stay with the row when others come, go or scroll out of view.
+///
+/// `Ui::push_id` does not do this. It mixes in how many children the parent has made so far, so a row above
+/// that draws one child less moves the focus to the next row.
+///
+/// `key` must be unique among the rows drawn in the same `Ui` and in its unnamed children.
+pub fn keyed<R>(
+    ui: &mut Ui,
+    key: impl std::hash::Hash + std::fmt::Debug,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    let id = ui.scope_id().with(key);
+    ui.scope_builder(UiBuilder::new().scope_id(id), add).inner
+}
 
 #[cfg(feature = "kittest")]
 fn forced_id() -> egui::Id {
@@ -59,8 +76,11 @@ fn forced(_: &Context) -> Option<State> {
 
 /// Whether a part is the chosen one of its group.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum Chosen {
+#[expect(clippy::exhaustive_enums, reason = "yes or no")]
+pub enum Chosen {
+    /// It is.
     Yes,
+    /// It is not.
     #[default]
     No,
 }
@@ -92,23 +112,22 @@ pub(crate) fn state_of(resp: &Response, chosen: Chosen) -> State {
 }
 
 /// What the content of a painted box needs: its color, and a painter at the box's opacity.
-pub(crate) struct Painted {
-    pub(crate) text: Color32,
-    pub(crate) painter: Painter,
-    pub(crate) state: State,
+#[expect(missing_debug_implementations, reason = "holds a painter")]
+#[non_exhaustive]
+pub struct Painted {
+    /// Text and icon color.
+    pub text: Color32,
+    /// Paints at the box's opacity.
+    pub painter: Painter,
+    /// The state it is in.
+    pub state: State,
     /// How far the hover fade has come, 0 to 1.
-    pub(crate) hover: f32,
+    pub hover: f32,
 }
 
 /// Paints `part`'s box in `rect` for the state of `resp`, fading between rest and hover as the CSS
 /// transitions do.
-pub(crate) fn paint_part(
-    ui: &Ui,
-    rect: Rect,
-    resp: &Response,
-    part: &Part,
-    chosen: Chosen,
-) -> Painted {
+pub fn paint_part(ui: &Ui, rect: Rect, resp: &Response, part: &Part, chosen: Chosen) -> Painted {
     let state = state_of(resp, chosen);
     let chosen = if state == State::Selected {
         Chosen::Yes
@@ -169,6 +188,11 @@ pub(crate) fn paint_part(
         state,
         hover,
     }
+}
+
+/// Puts `face`'s box around `rect` into `slot`, behind what was drawn since the slot was taken.
+pub fn set_face(ui: &Ui, slot: egui::layers::ShapeIdx, rect: Rect, face: &Face) {
+    ui.painter().set(slot, face.shape(ui.painter(), rect, 1.0));
 }
 
 /// The square of side `size` centered in `rect`.

@@ -5,8 +5,8 @@
 //! full view, the drawer and the dialog (`docs/parity/visual/places.md`).
 
 use egui::{
-    Align, Area as EguiArea, Color32, CursorIcon, FontId, Frame, Id, Key, Layout, Margin, Modal,
-    Modifiers, Order, Panel, Rect, Sense, Stroke, Ui, UiBuilder, UiKind, pos2, vec2,
+    Align, Align2, Area as EguiArea, Color32, CursorIcon, FontId, Frame, Id, Key, Layout, Margin,
+    Modal, Modifiers, Order, Panel, Rect, Sense, Stroke, Ui, UiBuilder, UiKind, pos2, vec2,
 };
 use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::widgets::tooltip;
@@ -83,6 +83,11 @@ fn close(ui: &Ui, p: &Palette, center: egui::Pos2, id: AreaId) -> bool {
     let at = Rect::from_center_size(center, vec2(30.0, 30.0));
     let name = format!("Close {}", id.title());
     icon_button(ui, p, (at, at), "close", &name, "Close", CLOSE).clicked()
+}
+
+/// `.modal-ov`. It also blurs what is under it by 3 px, which egui cannot do.
+pub(super) fn modal_scrim(p: &Palette) -> Color32 {
+    paint::alpha(p, "scrim-rgb", 0.6)
 }
 
 /// Where the Preview's width is kept, as in the original.
@@ -233,14 +238,16 @@ impl Shell {
             } else {
                 window.center()
             };
-            Rect::from_center_size(center.round(), size.round())
+            let at = Rect::from_center_size(center.round(), size.round());
+            // The title bar stays in reach above every dialog.
+            let under = window.top() + titlebar::HEIGHT;
+            at.translate(vec2(0.0, (under - at.top()).max(0.0)))
         };
         let id = Id::unique("lucid-overlay");
         let scrim = match (drawer, top) {
             (true, _) => Color32::TRANSPARENT,
             (false, AreaId::Settings) => paint::alpha(p, "scrim-rgb", 0.55),
-            // `.modal-ov` also blurs what is under it by 3 px, which egui cannot do.
-            (false, _) => paint::alpha(p, "scrim-rgb", 0.6),
+            (false, _) => modal_scrim(p),
         };
         let resp = Modal::new(id)
             .area(
@@ -265,12 +272,12 @@ impl Shell {
                     // Settings draws its own head, with room at the right for the button.
                     let own_head = top == AreaId::Settings;
                     let closed = if own_head {
-                        close(ui, p, rect.right_top() + vec2(-31.0, 28.0), top)
+                        close(ui, p, rect.right_top() + vec2(-32.0, 29.0), top)
                     } else {
                         head(ui, p, top).0
                     };
                     let pad = if own_head {
-                        vec2(16.0, 12.0)
+                        egui::Vec2::ZERO
                     } else {
                         vec2(18.0, 12.0)
                     };
@@ -299,6 +306,9 @@ impl Shell {
         let id = self.nav.dock()?;
         if form(self.nav.main()) == Form::Full {
             return None;
+        }
+        if signals::is_dock_pill(ui.ctx()) {
+            return Some(self.dock_pill_ui(ui, p, window, id));
         }
         let rect = places::clamp_dock(
             self.docks
@@ -337,7 +347,8 @@ impl Shell {
                 if let Some(r) = resize(ui, layer, rect) {
                     next = Some(places::clamp_dock(r, window));
                 }
-                // Esc in the dock puts it away; the agents keep running.
+                // The area takes Esc first and minimizes to its pill; this closes a dock whose area
+                // left the key alone. The agents keep running.
                 closed = ui.rect_contains_pointer(rect)
                     && !egui::Popup::is_any_open(ui.ctx())
                     && self.nav.overlay().is_none()
@@ -353,6 +364,19 @@ impl Shell {
             self.nav = self.nav.undock();
         }
         Some(rect)
+    }
+
+    /// The minimized Fleet dock (`#fleetDockPill`): the area draws its pill at the right end of the status
+    /// bar and covers nothing else. Returns where it is.
+    fn dock_pill_ui(&mut self, ui: &Ui, p: &'static Palette, window: Rect, id: AreaId) -> Rect {
+        let at = window.right_bottom() - vec2(14.0, statusbar::HEIGHT / 2.0);
+        EguiArea::new(Id::unique("lucid-dock-pill"))
+            .order(Order::Middle)
+            .pivot(Align2::RIGHT_CENTER)
+            .fixed_pos(at)
+            .show(ui.ctx(), |ui| self.draw_area(ui, p, id))
+            .response
+            .rect
     }
 }
 

@@ -232,11 +232,14 @@ pub(crate) fn has(h: &Screen, text: &str) -> bool {
 
 /// Steps until `done`: a history file is read on a worker thread.
 pub(crate) fn settle(h: &mut Screen, done: impl Fn(&Screen) -> bool) {
-    for _ in 0..1000 {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
         h.run_steps(1);
         if done(h) {
             break;
         }
+        // Going on would draw, and compare, a screen that is not there yet.
+        assert!(std::time::Instant::now() < end, "the screen never settled");
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     h.run_steps(4);
