@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! The "Trivia Wire" card (`secTrivia` and `reseedTrivia` in `desktop/renderer/app.ts`). The on
-//! switch (default off), the re-seed sources and the generated pack live in the original's
-//! localStorage and here in the card's memory (no prefs store yet). The role comes from
+//! switch (default off), the re-seed sources and each role's generated pack are kept in the UI
+//! preferences under the original's keys. The role comes from
 //! `/api/settings` (`state.userRole`, "developer" when none). The model stands in for
 //! `state.model`: the session model option's `currentValue` from `/api/config`, else the sticky
 //! pick from `/api/model/chosen`, else `/api/model/last`, as the renderer's boot default does.
@@ -11,6 +11,7 @@
 //! else the id without an `anthropic/` prefix.
 
 use std::borrow::Cow;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use egui::{Role, Sense, Ui, WidgetInfo, vec2};
 use lucid_ui_kit::look::look;
@@ -23,11 +24,30 @@ use serde_json::{Value, json};
 use super::super::fetch::{Call, Fetch, Load, arr, s};
 use super::super::form::{lead, note};
 use super::notifications::switch;
-use super::{Card, CardReq};
+use super::{Card, CardReq, keep};
 use crate::areas::{AreaCtx, EngineCall};
 
 /// `TRIVIA_MIN_PACK`: below this the current pack is kept.
 const MIN_PACK: usize = 8;
+
+const ON_KEY: &str = "lucid.trivia-enabled";
+const SOURCES_KEY: &str = "lucid.trivia-sources";
+/// The source names, in the order of [`Trivia::sources`].
+const SOURCES: [&str; 3] = ["sessions", "kg", "codegraph"];
+
+/// `TRIVIA_PACK_PREFIX`: a role's generated pack, `{questions, at, model}`.
+fn pack_key(role: &str) -> String {
+    format!("lucid.trivia-pack.{role}")
+}
+
+/// `storedTriviaPack`: the kept questions that pass [`is_question`], if there are enough.
+fn stored_pack(ctx: &AreaCtx<'_>, role: &str) -> Option<Vec<Value>> {
+    let raw = ctx.prefs().get(&pack_key(role))?;
+    let kept: Value = serde_json::from_str(&raw).ok()?;
+    let mut questions = arr(&kept, "questions").to_vec();
+    questions.retain(is_question);
+    (questions.len() >= MIN_PACK).then_some(questions)
+}
 
 /// Creates this card.
 pub(in crate::areas::settings) fn create() -> Box<dyn Card> {
@@ -38,6 +58,7 @@ pub(in crate::areas::settings) fn create() -> Box<dyn Card> {
         config: Fetch::omp_list(),
         reseed: Call::default(),
         role: String::new(),
+        model: String::new(),
         on: false,
         sources: [false; 3],
         pack: None,
@@ -51,14 +72,14 @@ struct Trivia {
     last: Fetch,
     config: Fetch,
     reseed: Call,
-    /// The role the in-flight re-seed asked for.
+    /// The role and model the in-flight re-seed asked for.
     role: String,
-    /// `triviaEnabled` (memory, default off).
+    model: String,
+    /// `triviaEnabled` (default off), as last read.
     on: bool,
-    /// `triviaSources` (memory, all off): sessions, kg, codegraph.
+    /// `triviaSources` (all off), as last read: see [`SOURCES`].
     sources: [bool; 3],
-    /// `storedTriviaPack`: the generated questions and their role (memory). The ticker that
-    /// plays them is not ported.
+    /// The pack shown and its role. The ticker that plays it is not ported.
     pack: Option<(Vec<Value>, String)>,
 }
 
@@ -177,6 +198,10 @@ impl Trivia {
                 )
                 .timeout(3600.0),
             );
+            let now = SystemTime::now().duration_since(UNIX_EPOCH);
+            let at = now.map_or(0, |t| t.as_millis());
+            let kept = json!({ "questions": questions, "at": at, "model": self.model });
+            keep(ctx, &pack_key(&role), &kept.to_string());
             self.pack = Some((questions, role));
             return;
         }
@@ -203,8 +228,39 @@ impl Trivia {
         ctx.toast(opts.timeout(4200.0));
     }
 
+    /// The re-seed's sources, kept when one is flipped.
+    fn sources_ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        sources_label(ui);
+        let rows: [(&str, &str); 3] = [
+            (
+                "Past sessions & chats",
+                "Recent work: reads the titles of your recent chats in this workspace to pick topics. On-device, scanned before use.",
+            ),
+            (
+                "Knowledge Graph",
+                "Your knowledge graph: reads your saved interests & skills. Only used when your Knowledge Graph is unlocked - otherwise it contributes nothing.",
+            ),
+            (
+                "Code graph",
+                "Workspace code: reads file/symbol names from the code graph to infer your stack. Only used once the code graph has been built.",
+            ),
+        ];
+        let mut flipped = false;
+        for (on, (label, tip)) in self.sources.iter_mut().zip(rows) {
+            flipped |= tooltip(check(ui, on, label, label), tip).changed();
+        }
+        if flipped {
+            let [sessions, kg, codegraph] = self.sources;
+            let kept = json!({ "sessions": sessions, "kg": kg, "codegraph": codegraph });
+            keep(ctx, SOURCES_KEY, &kept.to_string());
+        }
+    }
+
     /// The pack status line and its "Use built-in" reset.
     fn pack_status(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, role: &str) {
+        if self.pack.as_ref().is_none_or(|(_, r)| r != role) {
+            self.pack = stored_pack(ctx, role).map(|q| (q, role.to_owned()));
+        }
         match &self.pack {
             Some((q, r)) if r == role => {
                 let n = q.len();
@@ -215,6 +271,12 @@ impl Trivia {
                 });
                 if back.inner.clicked() {
                     self.pack = None;
+                    if let Err(why) = ctx.prefs().remove(&pack_key(role)) {
+                        ctx.toast(
+                            ToastOpts::new("Could not save the setting", why.to_string())
+                                .tone(ToastTone::Warn),
+                        );
+                    }
                     ctx.toast(
                         ToastOpts::new(
                             "Back to the built-in pack",
@@ -274,6 +336,13 @@ impl Card for Trivia {
     }
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, _req: &mut CardReq) {
         self.background(ctx);
+        self.on = ctx.prefs().get(ON_KEY).as_deref() == Some("1");
+        let kept: Value = ctx
+            .prefs()
+            .get(SOURCES_KEY)
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default();
+        self.sources = SOURCES.map(|name| kept[name] == true);
         lead(ui);
         if switch(
             ui,
@@ -281,6 +350,7 @@ impl Card for Trivia {
             "Show the Trivia Wire",
             "a word-game ticker that scrolls in the status bar while the agent works, or when you're idle with work to return to. Answer with a click or the A-D keys.",
         ) {
+            keep(ctx, ON_KEY, if self.on { "1" } else { "0" });
             let (title, desc) = if self.on {
                 (
                     "Trivia Wire on",
@@ -318,24 +388,7 @@ impl Card for Trivia {
             data_str(self.last.poll(ctx)).clone_into(&mut model);
         }
 
-        sources_label(ui);
-        let rows: [(&str, &str); 3] = [
-            (
-                "Past sessions & chats",
-                "Recent work: reads the titles of your recent chats in this workspace to pick topics. On-device, scanned before use.",
-            ),
-            (
-                "Knowledge Graph",
-                "Your knowledge graph: reads your saved interests & skills. Only used when your Knowledge Graph is unlocked - otherwise it contributes nothing.",
-            ),
-            (
-                "Code graph",
-                "Workspace code: reads file/symbol names from the code graph to infer your stack. Only used once the code graph has been built.",
-            ),
-        ];
-        for (on, (label, tip)) in self.sources.iter_mut().zip(rows) {
-            tooltip(check(ui, on, label, label), tip);
-        }
+        self.sources_ui(ui, ctx);
         let busy = self.reseed.busy();
         let label = if busy {
             "Generating…"

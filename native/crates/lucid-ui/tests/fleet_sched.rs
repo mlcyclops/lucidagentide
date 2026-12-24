@@ -6,6 +6,8 @@
 //! `jobs_view.ts` with their `jobs_view.test.ts` cases, and the sheet against a fake engine:
 //! snapshots and a box audit in Lucid Dark and Lucid Light, wide and narrow.
 
+mod double_press;
+
 use std::sync::{Arc, Mutex};
 
 use egui::Vec2;
@@ -794,4 +796,15 @@ fn sched_each_form_has_its_own_text_ids_for_undo() {
         .accesskit_node()
         .id();
     assert_ne!(before, after);
+}
+
+#[test]
+fn a_second_press_takes_no_second_job() {
+    let mut h = harness("lucid-dark", WIDE, Some(JOBS));
+    double_press::one_each(&mut h, "Delete", |h| {
+        posts(h)
+            .iter()
+            .filter(|p| p.0 == "/api/jobs/delete")
+            .count()
+    });
 }

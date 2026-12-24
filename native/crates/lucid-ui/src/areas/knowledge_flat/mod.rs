@@ -753,7 +753,7 @@ impl Knowledge {
                         ui,
                         &format!("{} \u{b7} conf {:.0}%", text.trust, text.confidence * 100.0),
                     );
-                    if button(ui, "forget").clicked() {
+                    if clicked_once(&button(ui, "forget")) {
                         forget = Some(f.id.clone());
                     }
                 });

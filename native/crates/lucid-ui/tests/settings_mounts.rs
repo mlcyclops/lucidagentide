@@ -16,7 +16,7 @@ use egui_kittest::{Harness, SnapshotResults};
 use lucid_ui::areas::{FileDialog, FileDialogResult, Method};
 use lucid_ui_kit::theme::{lucid_dark, lucid_light};
 use serde_json::{Value, json};
-use support::{FakeEngine, NARROW, St, WIDE, audit, evidence, harness, panel, show_card};
+use support::{FakeEngine, NARROW, St, WIDE, audit, evidence, harness, panel, saying, show_card};
 
 const LOCAL: &str = include_str!("../../../fixtures/lucid-ui/providers/local/local.json");
 
@@ -278,7 +278,7 @@ fn a_failed_rotation_is_told_while_the_card_is_away() {
     for away in AWAY {
         let engine = vault_engine().post("/api/vault/rotate", r#"{"ok":false,"error":"locked"}"#);
         let mut h = held(engine, "security", "vault", "/api/vault/rotate");
-        h.get_all_by_role_and_label(Role::Button, "Rotate")
+        h.get_all(saying("Rotate"))
             .next()
             .expect("row button")
             .click_accesskit();

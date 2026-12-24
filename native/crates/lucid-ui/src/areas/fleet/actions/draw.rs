@@ -21,6 +21,7 @@ use super::super::dock::menu_row;
 use super::super::lane::{self, Lanes};
 use super::super::model::lane_view_model::{LaneActivity, lane_stages};
 use super::super::skin::{IconBtn, at, band, line, line_in, mini, mini_width, select, text_width};
+use super::super::spawn::ModelOption;
 use super::super::wire::Lane;
 use super::{Act, Actions, Ask, RiskModal, StopCall, rules};
 use crate::areas::AreaId;
@@ -128,55 +129,51 @@ pub(crate) fn head_tags(l: &'static Look, lane: &Lane, now_ms: f64) -> [Option<H
 /// `.fleet-model { max-width }`.
 const MODEL_MAX: f32 = 168.0;
 
-fn model_words(lane: &Lane) -> &str {
-    if lane.acts.model.is_empty() {
-        "model"
-    } else {
-        &lane.acts.model
+fn model_words<'a>(lane: &'a Lane, models: &'a [ModelOption]) -> &'a str {
+    let id = lane.acts.model.as_str();
+    if id.is_empty() {
+        return "model";
     }
+    models
+        .iter()
+        .find(|m| m.value == id)
+        .map_or(id, |m| &m.label)
 }
 
 /// The model select is as wide as its words, its 4 px padding and Chromium's arrow.
-pub(crate) fn model_width(ui: &Ui, lane: &Lane) -> f32 {
+pub(crate) fn model_width(ui: &Ui, lane: &Lane, models: &[ModelOption]) -> f32 {
     let style = look(ui.ctx()).lane_model.text;
-    (text_width(ui, style, model_words(lane)) + 32.0)
+    (text_width(ui, style, model_words(lane, models)) + 32.0)
         .ceil()
         .min(MODEL_MAX)
 }
 
-fn model_select(ui: &mut Ui, a: &mut Actions, lane: &Lane, models: &[String]) {
+fn model_select(ui: &mut Ui, a: &mut Actions, lane: &Lane, models: &[ModelOption]) {
     let part = &look(ui.ctx()).lane_model;
     let x = &lane.acts;
-    let opts = rules::model_options(&x.model, models);
-    let mut pick = x.model.clone();
+    let words = model_words(lane, models);
+    let mut pick = x.model.as_str();
     let size = (ui.available_width(), part.size.y);
-    let combo = select(
-        ui,
-        ("fleet-model", &lane.id),
-        part,
-        size,
-        model_words(lane),
-        |ui| {
-            for m in &opts {
-                ui.selectable_value(&mut pick, m.clone(), m.as_str());
-            }
-        },
-    );
+    let combo = select(ui, ("fleet-model", &lane.id), part, size, words, |ui| {
+        for (value, label) in rules::model_options(&x.model, models) {
+            ui.selectable_value(&mut pick, value, label);
+        }
+    });
     let cid = combo.response.id;
     ui.ctx()
         .accesskit_node_builder(cid, |n| n.set_label("Agent model"));
     combo.response.on_hover_text(if x.model.is_empty() {
         "No model reported"
     } else {
-        x.model.as_str()
+        words
     });
     if pick != x.model {
-        a.push(Act::Model(lane.id.clone(), pick));
+        a.push(Act::Model(lane.id.clone(), pick.to_owned()));
     }
 }
 
 /// Draws one control of a card's head.
-pub(crate) fn tool(ui: &mut Ui, a: &mut Actions, lane: &Lane, tool: Tool, models: &[String]) {
+pub(crate) fn tool(ui: &mut Ui, a: &mut Actions, lane: &Lane, tool: Tool, models: &[ModelOption]) {
     let l = look(ui.ctx());
     let btn = |ui: &mut Ui, icon: &str, tip: &str, ink: Option<Color32>| {
         let name = lucid_ui_kit::widgets::tip_text::tip_name(tip);
