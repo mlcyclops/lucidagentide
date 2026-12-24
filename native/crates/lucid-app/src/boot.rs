@@ -587,8 +587,7 @@ impl EngineRun {
         } else {
             l.port
         };
-        let token = Token::generate()?;
-        let vault_token = Token::generate()?;
+        let (token, vault_token) = (Token::generate()?, Token::generate()?);
         let nonce = Nonce::generate()?;
         let client = lucid_api::Client::new(port, token.expose())
             .map_err(|e| io::Error::other(e.to_string()))?;
