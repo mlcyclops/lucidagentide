@@ -781,6 +781,7 @@ fn an_engine_that_goes_away_leaves_its_held_lanes_to_the_next() {
     let before = first.records();
     first.manager.shutdown();
     turn.join().expect("the turn's caller is let go");
+    assert_eq!(first.status(&busy), LaneStatus::Working, "let go of, not failed");
     assert_eq!(first.records(), before, "both records stay");
     assert!(
         before
