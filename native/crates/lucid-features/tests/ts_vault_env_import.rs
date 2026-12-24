@@ -873,7 +873,8 @@ fn char_materialize_every_cleanup_removes_the_temporary_files_of_the_file() {
         let left = [".env.123.0123abcd.tmp", ".env.4000000.89abcdef.tmp"];
         let kept = [
             ".env.123.0123abc.tmp",
-            ".env.123.0123ABCD.tmp",
+            // A number of its own: some file systems take upper and lower case for the same name.
+            ".env.124.0123ABCD.tmp",
             ".env.x.0123abcd.tmp",
             ".env.123.0123abcd.tmp.keep",
             ".env.local.123.0123abcd.tmp",
