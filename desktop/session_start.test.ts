@@ -140,7 +140,7 @@ describe("SessionStart", () => {
 
 describe("ACPClient", () => {
   /** A stand-in agent: `report` is what it writes to stderr before it answers session/new or session/load. It takes its
-   *  lines from stdin's events, as omp does, so what it wrote is out before the next line comes. */
+   *  lines from stdin's events, as omp does. */
   const agent = (report: string): ACPClient => new ACPClient(process.execPath, ["-e", `
     const start = process.env.${START_ENV};
     const say = (session, parts, value = start) => process.stderr.write("\\n${STARTED}" + JSON.stringify({ start: value, session, parts }) + "\\n");
@@ -222,7 +222,10 @@ describe("ACPClient", () => {
     const c = agent("if (sessions === 1) say(id, PARTS); else say(id, [])");
     c.start();
     await ask(c, "session/new");
-    await expect(ask(c, "session/new")).rejects.toThrow("(security_extension)");
+    // No `expect(...).rejects` for this one: bun waits for such a promise inside the call, and this line runs inside
+    // the callback that delivered the first answer, so on Windows the second answer is not read while it waits.
+    const second = await ask(c, "session/new").then(() => "opened", (e: Error) => e.message);
+    expect(second).toContain("(security_extension)");
     await expect(ask(c, "session/prompt", "s1")).rejects.toThrow("(security_extension)"); // the agent has ended
   });
 });
