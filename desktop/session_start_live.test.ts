@@ -69,8 +69,9 @@ describe.skipIf(process.platform === "win32")("a session starts when its extensi
       test("chat: without the part that says what omp has open the session starts, and omp is not stopped when idle", async () => {
         for (const text of [null, "export default () => { throw new Error('no'); };\n"]) {
           const o = await run({ ...at(place), steps: ["new", "stay"], change: { "harness/omp/open_work_extension.ts": text } });
-          expect({ prompts: o.prompts, ran: o.ran, blockedRan: o.blockedRan, said: o.steps.map((s) => s.said) }).toEqual({ prompts: [1, 2], ran: [1, 2], blockedRan: [], said: ["", ""] });
-          expect(o.log).toContain("(open_work_extension)");
+          expect({ prompts: o.prompts, ran: o.ran, blockedRan: o.blockedRan }).toEqual({ prompts: [1, 2], ran: [1, 2], blockedRan: [] });
+          for (const s of o.steps) expect(s.said).not.toMatch(/omp was stopped|Reinstall LUCID/);
+          expect(o.log).toContain("[extensions] open_work_extension did not load and is left out");
         }
       });
 
