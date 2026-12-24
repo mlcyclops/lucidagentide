@@ -193,6 +193,7 @@ impl std::fmt::Debug for GovSetupDialog {
             )
             .field("base", &self.base)
             .field("error", &self.error)
+            .field("focus_key", &self.focus_key)
             .finish()
     }
 }

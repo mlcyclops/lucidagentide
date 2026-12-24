@@ -357,6 +357,10 @@ impl FirstRun {
     }
 
     /// Lands replies and draws the open step. `under` tells that another dialog lies on top of it.
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "whether a dialog lies on top"
+    )]
     pub(super) fn show(&mut self, egui: &Context, ctx: &AreaCtx<'_>, under: bool) {
         let now = egui.input(|i| i.time);
         if self.boot.latest == 0 || self.boot.due(now) {
@@ -474,7 +478,7 @@ impl FirstRun {
                 // holds now counts.
                 match (tag, r) {
                     (Tag::Lockdown, Ok(d)) if d["only"] == true => self.lockdown_is_on(ctx),
-                    (Tag::Key, Ok(_)) => ctx.raise(ShellEvent::of(ProvidersChanged)),
+                    (Tag::Key, Ok(_)) => ctx.raise(ShellEvent::of(ProvidersChanged::Known)),
                     _ => {}
                 }
                 return;

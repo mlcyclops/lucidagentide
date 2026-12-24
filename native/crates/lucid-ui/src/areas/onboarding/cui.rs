@@ -109,6 +109,7 @@ struct Lock {
 }
 
 impl Lock {
+    #[expect(clippy::fn_params_excessive_bools, reason = "the engine's own flag")]
     fn land(&mut self, n: u64, on: bool) {
         if n >= self.from {
             self.on = Some(on);
@@ -488,6 +489,7 @@ impl CuiSession {
         }
     }
 
+    #[expect(clippy::fn_params_excessive_bools, reason = "the answer of `settling`")]
     fn search_dialog(&mut self, egui: &Context, ctx: &AreaCtx<'_>, held: bool) {
         let mut open = true;
         let answer = Dialog::new(Id::unique("lucid-search-confirm"), "Switch to Search mode")
@@ -523,6 +525,7 @@ impl CuiSession {
     }
 
     /// The consent banner closes on its button (STIG).
+    #[expect(clippy::fn_params_excessive_bools, reason = "the answer of `settling`")]
     fn dod_dialog(&mut self, egui: &Context, held: bool) {
         // The notice scrolls and the button below it stays in sight.
         let room = (egui.content_rect().height() * 0.86 - DOD_REST).max(64.0);
