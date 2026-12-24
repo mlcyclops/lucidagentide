@@ -63,6 +63,7 @@ use self::turn_end::{BACK_IN_COMPOSER, CONNECTION_LOST, MAY_STILL_RUN, NOT_SENT_
 use self::views::images::{Download, downloads_dir, save};
 use self::views::queue::{QueueAct, stack_ui};
 use self::views::subagent::{RunView, parse_runs};
+use super::context_meter::share_usage;
 use super::jobs::recovery::machine::Trigger;
 use super::jobs::recovery::{Outcome, RunOpts};
 use super::{
@@ -533,6 +534,7 @@ impl ChatArea {
         if let Some(id) = e.turn_id() {
             self.turn_id = Some(id);
         }
+        share_usage(e, ctx);
         match e {
             ChatEvent::TurnSnapshot(raw) => {
                 self.settle_files(true);

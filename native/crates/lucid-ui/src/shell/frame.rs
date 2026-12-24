@@ -9,13 +9,14 @@ use lucid_ui_kit::widgets::CommandPalette;
 use lucid_ui_kit::widgets::format::fmt_num;
 use serde_json::Value;
 
+use crate::areas::context_meter::{LiveUsage, window_of};
 use crate::areas::providers::picker::{ModelConfig, clean_model_name, fallback_models};
 use crate::areas::settings::fetch::{Fetch, Load};
 use crate::areas::settings::security::net_monitor::{NetMonitor, Probe};
 use crate::areas::settings::security::net_status::OsNet;
 use crate::areas::settings::security::perf_tier::Visibility;
 use crate::areas::settings::security::sec_review::split_reviewed;
-use crate::areas::{AreaCtx, UiPrefs};
+use crate::areas::{AreaCtx, ShellEvent, UiPrefs};
 
 const SIDEBAR_KEY: &str = "lucid.sidebar-collapsed";
 const SIDEBAR_W_KEY: &str = "lucid.sidebar-w";
@@ -75,6 +76,10 @@ pub(super) struct Frame {
     security: Fetch,
     net: NetMonitor,
     next_poll: f64,
+    /// The running session's last `usage` sample.
+    live: Option<LiveUsage>,
+    /// The window was minimized last frame.
+    hidden: bool,
 }
 
 /// The sessions sidebar.
@@ -103,6 +108,8 @@ impl Default for Frame {
             security: Fetch::new("/api/security"),
             net: NetMonitor::new(0.0),
             next_poll: 0.0,
+            live: None,
+            hidden: false,
         }
     }
 }
@@ -178,6 +185,12 @@ impl Frame {
     pub(super) fn poll(&mut self, ui: &Ui, ctx: &AreaCtx<'_>) {
         let now = ui.input(|i| i.time);
         let up = ctx.engine().is_running();
+        // Back from being minimized, everything reads at once.
+        let hidden = ui.input(|i| i.viewport().minimized == Some(true));
+        let back = std::mem::replace(&mut self.hidden, hidden) && !hidden;
+        if back {
+            self.next_poll = now;
+        }
         if up {
             let due = now >= self.next_poll;
             for read in [&mut self.model, &mut self.memory, &mut self.security] {
@@ -199,9 +212,13 @@ impl Frame {
             ctx,
             &model,
             now * 1000.0,
-            Visibility::Visible,
+            if hidden {
+                Visibility::Hidden
+            } else {
+                Visibility::Visible
+            },
             OsNet::Online,
-            Probe::WhenDue,
+            if back { Probe::Now } else { Probe::WhenDue },
         );
     }
 
@@ -313,11 +330,39 @@ impl Frame {
         ]
     }
 
-    /// Tokens in the context window and its size, `None` before a session has any.
+    /// What moves the context figure.
+    pub(super) fn on_event(&mut self, event: &ShellEvent) {
+        if let Some(live) = event.get::<LiveUsage>() {
+            self.live = Some(*live);
+            return;
+        }
+        match event {
+            // Another session's figures, or a finished turn: read again now.
+            ShellEvent::SessionOpened { .. } | ShellEvent::SessionReset => {
+                self.live = None;
+                self.memory = Fetch::new("/api/memory");
+                self.next_poll = 0.0;
+            }
+            ShellEvent::TurnEnded => self.next_poll = 0.0,
+            _ => {}
+        }
+    }
+
+    /// Tokens in the context window and the window's size, `None` before either is known.
     pub(super) fn context_fill(&self) -> Option<(f64, f64)> {
-        let s = data(&self.memory)?.get("session")?;
-        let n = |k: &str| s.get(k).and_then(Value::as_f64);
-        Some((n("current")?, n("window").filter(|w| *w > 0.0)?))
+        let listed = window_of(&self.model_id().0);
+        let known = |of: Option<f64>| listed.or(of).filter(|w| *w > 0.0);
+        if let Some(live) = self.live {
+            return Some((live.used(), known(live.size())?));
+        }
+        let session = data(&self.memory)?.get("session")?;
+        let n = |k: &str| session.get(k).and_then(Value::as_f64);
+        Some((n("current")?, known(n("window"))?))
+    }
+
+    /// Whether the figure comes from the running turn.
+    pub(super) fn context_is_live(&self) -> bool {
+        self.live.is_some()
     }
 }
 

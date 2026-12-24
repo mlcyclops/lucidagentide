@@ -92,9 +92,14 @@ impl Shell {
         let y = rect.center().y;
         ring(ui, p, pos2(rect.left() + 11.5, y), share);
         paint::put(ui.painter(), rect.left() + 26.0, y, text);
+        let live = if self.frame.context_is_live() {
+            " · live this session"
+        } else {
+            ""
+        };
         let tip = if fill.is_some() {
             format!(
-                "Context window|{} / {} tokens used ({percent})",
+                "Context window|{} / {} tokens used ({percent}){live}",
                 fmt_num(used),
                 fmt_num(of)
             )
