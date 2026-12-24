@@ -1037,7 +1037,14 @@ impl Book {
 /// An exclusive advisory lock on `console.lock`, held by a running relay for its whole life and by every offline
 /// command; the operating system lets it go when the process ends, so a crashed relay never blocks the CLI.
 pub struct StateLock {
-    _file: std::fs::File,
+    file: std::fs::File,
+}
+
+impl Drop for StateLock {
+    /// The lock is free at once, also while other threads start programs.
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
+    }
 }
 
 #[cfg(unix)]
@@ -1081,7 +1088,7 @@ pub fn lock_state(dir: &Path) -> Result<StateLock, String> {
             return Err(RUNNING.into());
         }
     }
-    Ok(StateLock { _file: file })
+    Ok(StateLock { file })
 }
 
 // ── Offline commands ──────────────────────────────────────────────────────────────────────────────────────────
