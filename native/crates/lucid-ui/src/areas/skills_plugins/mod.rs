@@ -15,6 +15,7 @@ pub mod catalog;
 pub mod dir;
 pub mod gov;
 mod json;
+mod left_out;
 pub mod market;
 pub mod plugins;
 pub mod restore;
@@ -26,7 +27,7 @@ use std::sync::{Arc, Mutex};
 use egui::Ui;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 
-use super::{Area, AreaCtx, AreaId, EngineCall, EngineError};
+use super::{Area, AreaCtx, AreaId, EngineCall, EngineError, ShellEvent};
 use bundled::{Flavor, installed_skills};
 use dir::{Gate, Overrides, SkillDirRow, SkillView, rows_from};
 use gov::{SkillRoot, Trust};
@@ -220,6 +221,7 @@ pub struct SkillsArea {
     plugins: plugins::PluginsDrawer,
     /// The overlay reopened on Plugins: the skills list reloads when the user switches to it.
     skills_stale: bool,
+    left_out: left_out::LeftOut,
 }
 
 /// Which surface of the overlay shows.
@@ -277,6 +279,9 @@ impl SkillsArea {
     /// `GET /api/skills`. It never posts: `POST /api/skills` replaces the engine's whole map of
     /// disabled built-in skills, and this app cannot read that map.
     fn refresh(&mut self, ctx: &AreaCtx<'_>) {
+        if let Some(kept) = Overrides::stored(ctx.prefs()) {
+            self.overrides = kept;
+        }
         self.load = if self.discovered.is_some() {
             Load::Updating
         } else {
@@ -453,6 +458,8 @@ impl SkillsArea {
                 let (key, gate) = (r.key.clone(), Gate::from(r.enableable));
                 let next = self.overrides.state(&key, gate).flip();
                 self.overrides.switch(&key, gate, next);
+                // The "/" list reads them there. A store that fails keeps the value for this run.
+                drop(self.overrides.keep(ctx.prefs()));
                 self.recompose();
                 self.list(ctx);
             }
@@ -641,6 +648,20 @@ impl Area for SkillsArea {
         AreaId::SkillsPlugins
     }
 
+    fn background(&mut self, ctx: &AreaCtx<'_>) {
+        if self.left_out.tick(ctx) {
+            self.plugins.close();
+            self.surface = Surface::Skills;
+            ctx.open(AreaId::SkillsPlugins);
+        }
+    }
+
+    fn on_event(&mut self, event: &ShellEvent, ctx: &AreaCtx<'_>) {
+        if matches!(event, ShellEvent::WorkspaceOpened(_)) {
+            self.left_out.ask(ctx);
+        }
+    }
+
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         // A gap in frames means the overlay was closed and is opening again: `openSkills`.
         let frame = ui.ctx().cumulative_frame_nr();
@@ -668,6 +689,7 @@ impl Area for SkillsArea {
             }
             self.recompose();
             self.refresh(ctx);
+            self.left_out.ask(ctx);
         }
         // A reply can start the next call (save, then list), and a fake or local engine may answer
         // at once: drain until nothing new landed.
@@ -686,12 +708,16 @@ impl Area for SkillsArea {
             ctx,
             &mut view::State {
                 rows: &self.rows,
+                left_out: &self.left_out,
                 load: &self.load,
                 confirm: self.confirm.as_ref().map(|c| c.name.as_str()),
                 inspect: self.inspect.as_ref(),
                 studio: self.studio.as_mut(),
             },
         );
+        if self.load == Load::Ready {
+            self.left_out.reveal = false; // the list has its place now
+        }
         for a in acts {
             self.act(a, ctx);
         }

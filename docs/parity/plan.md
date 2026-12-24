@@ -85,6 +85,7 @@ Waves run in order; everything inside a wave runs at once.
 | Spike: editor | `renderer/ide_panel.ts` (Monaco) | 370 | `lucid-ui/src/areas/ide/`; report becomes ADR-R003 | r630 |
 | Spike: 3D scene | one `kgw_scene.ts` view and one `viz_scene.ts` view | | none: ADR-R010 keeps both views | |
 | Audio | `renderer/dictation.ts`, `dictation_mic.ts`, `audio_clip.ts`, `voice_*.ts`, `speech*.ts` | 950 | `lucid-audio/` | Mac lead (CoreAudio) with Linux and Windows checked in CI |
+| One press, one answer | `collab/ask_press.ts` (a held key never answers a request) | 61 | `lucid-ui-kit/src/parts/settle.rs` | r630 |
 
 ### Wave U2: areas of `lucid-ui` (all parallel, after Skeleton, API client and Theme and kit)
 
@@ -95,7 +96,7 @@ rows belong to.
 | Area module | Source in `desktop/renderer/` (prefix globs) | Lines | Host |
 | --- | --- | --- | --- |
 | `shell` | `titlebar*`, `boot_*`, `status*`, `overlays`, `platform`, `first_*`, `enter_*`, app chrome in `app.ts` | 720 plus `app.ts` share | r630 |
-| `chat` | `composer_*`, `chat_*`, `answer_*`, `queue*`, `timeline*`, `steps*`, `tool_*`, `toolfail*`, `turn_*`, `stall*`, `stop_guard`, `subagent_*`, `judgment*`, `result_*`, `image_*`, `attach_ui`, transcript and composer in `app.ts` | 2,750 plus `app.ts` share | r630 |
+| `chat` | `composer_*`, `chat_*`, `left_out.ts`, `answer_*`, `queue*`, `timeline*`, `steps*`, `tool_*`, `toolfail*`, `turn_*`, `stall*`, `stop_guard`, `subagent_*`, `judgment*`, `result_*`, `image_*`, `attach_ui`, transcript and composer in `app.ts` | 2,750 plus `app.ts` share | r630 |
 | `settings` | `settings_*`, `config_*`, `personal_*`, `gov_*`, `sec_*`, `sandbox_*`, `net_*`, `budget_*`, `usage_*`, `token_*`, `perf_*`, `system_*`, `gpu_*`, settings cards in `app.ts` | 2,320 plus `app.ts` share | r630 |
 | `providers` | `provider_*`, `model_*`, `local_*`, `role_*`, `relogin`, `mcp_*` | 1,640 | r630 |
 | `vault` | `vault_*`, `secret_*` | 1,330 | r630 |

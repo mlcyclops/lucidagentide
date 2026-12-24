@@ -5,6 +5,7 @@
 //! line, the diff with its gutter, the notes side and the footer. Input is gathered into
 //! [`Act`]s and applied after the frame's drawing.
 
+use crate::areas::settings::form::clicked_once;
 use egui::{
     Align, Color32, Frame, Id, Key, KeyboardShortcut, Label, Margin, Modal, Modifiers, Rect, Role,
     ScrollArea, Sense, Shape, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, Vec2, WidgetInfo, pos2,
@@ -610,7 +611,7 @@ fn pair(ui: &mut Ui, left: Button<'_>, right: Button<'_>) -> (bool, bool) {
         ui.add_space((ui.available_width() - used).max(0.0));
         let left = ui.add(left).clicked();
         ui.add_space(8.0);
-        (left, ui.add(right).clicked())
+        (left, clicked_once(&ui.add(right)))
     })
     .inner
 }

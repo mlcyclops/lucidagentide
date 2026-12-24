@@ -81,8 +81,9 @@ export interface HostStartOpts {
   /** P-PWA-FLEET.1: an EDIT guest stops a fleet lane. */
   onGuestFleetStop?: (laneId: string, guest: CollabParticipant) => void;
   /** P-PWA-FLEET.1: an EDIT guest answers a lane's pending approval. `scope` already re-validated here
-   *  (only "once" / "session" / undefined ever reaches the callback - fail-closed on junk). */
-  onGuestFleetAnswer?: (laneId: string, allow: boolean, scope: "once" | "session" | undefined, guest: CollabParticipant) => void;
+   *  (only "once" / "session" / undefined ever reaches the callback - fail-closed on junk). A returned text is
+   *  why the answer was refused; the guest is told. */
+  onGuestFleetAnswer?: (laneId: string, askId: string, allow: boolean, scope: "once" | "session" | undefined, guest: CollabParticipant) => string | undefined;
   /** P-PWA-FLEET.1: an EDIT guest injects a mid-turn operator note ("master" or a laneId). The wiring
    *  delivers it OUTSIDE untrusted-content delimiters, marked operator-origin (AGENTS.md #5). */
   onGuestInterject?: (target: string, text: string, guest: CollabParticipant) => void;
@@ -116,7 +117,7 @@ export class CollabHost {
   #onGuestSetWorkspace?: (id: string, guest: CollabParticipant) => void;
   #onGuestFleetPrompt?: (laneId: string, text: string, guest: CollabParticipant) => void;
   #onGuestFleetStop?: (laneId: string, guest: CollabParticipant) => void;
-  #onGuestFleetAnswer?: (laneId: string, allow: boolean, scope: "once" | "session" | undefined, guest: CollabParticipant) => void;
+  #onGuestFleetAnswer?: (laneId: string, askId: string, allow: boolean, scope: "once" | "session" | undefined, guest: CollabParticipant) => string | undefined;
   #onGuestInterject?: (target: string, text: string, guest: CollabParticipant) => void;
   #options: CollabOptions | null;
   #posture?: () => { cui: boolean; lockdown: boolean };
@@ -316,7 +317,9 @@ export class CollabHost {
         const laneId = (frame.laneId ?? "").toString();
         // Fail-closed on junk scope: anything but the two known values collapses to undefined ("once").
         const scope = frame.scope === "once" || frame.scope === "session" ? frame.scope : undefined;
-        if (laneId) this.#onGuestFleetAnswer?.(laneId, frame.allow === true, scope, guest);
+        const askId = typeof frame.askId === "string" ? frame.askId : "";
+        const refused = laneId ? this.#onGuestFleetAnswer?.(laneId, askId, frame.allow === true, scope, guest) : undefined;
+        if (refused) this.#transport.send({ t: "error", message: refused }, fromPeer);
         return;
       }
       case "interject": {
