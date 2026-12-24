@@ -658,7 +658,7 @@ async fn nothing_is_sent_once_the_engine_has_ended() {
 enum Then {
     /// Answers them all.
     Serves,
-    /// Closes the connection after each answer without a word about it.
+    /// Closes the connection a moment after each answer without a word about it.
     Leaves,
     /// Says that it closes.
     Closes,
@@ -718,6 +718,10 @@ async fn keeping(
                     "HTTP/1.1 200 OK\r\n{close}Content-Length: 2\r\n\r\n{{}}"
                 ))
                 .await;
+                if then == Then::Leaves {
+                    // By now the connection rests.
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
                 if [Then::Leaves, Then::Closes].contains(&then) {
                     return;
                 }
