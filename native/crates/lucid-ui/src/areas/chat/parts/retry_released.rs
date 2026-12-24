@@ -4,7 +4,7 @@
 //! "Approve & retry" (app.ts `[data-approve]`): after the engine released a block, the last
 //! message goes out again so the agent can try once more.
 //!
-//! Stricter than the original: a draft in the composer is never overwritten or sent along, and
+//! A draft in the composer is never overwritten or sent along, and
 //! a message of another thread is never sent into this one.
 
 use lucid_ui_kit::widgets::ToastOpts;
