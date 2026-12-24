@@ -48,7 +48,7 @@ import { isLearnableAssistantText } from "./thinking_governance.ts";
 import { recordBlock } from "./security_log.ts";
 import { bunProbeVerdict, OMP_PROBE_TIMEOUT_MS, ompEntryOf, ompHeadLength, ompSessionLaunch, type OmpResolution, resolveOmpBin, resolveOmpBinAsync } from "./omp_bin.ts"; // one probed omp resolver, shared with dev.ts + agent_run.ts
 import { chatSession, LANE_SESSION, sessionArgs, SIDE_SESSION } from "../harness/launcher/omp_start.ts"; // P-GATE.2 (ADR-0853)
-import { extensionLeftOut, refusalIn } from "../harness/omp/protection_refusal.ts";
+import { extensionLeftOut, partLabel, refusalIn } from "../harness/omp/protection_refusal.ts";
 import { repoAsset, resolvedRepo } from "./repo_root.ts"; // P-GATE-PATH.1 (ADR-0356): one probed repo root, never import.meta.dir
 import { activeAccountId, addModelsSeen, asksageOnly, attribution, checkerModel, chosenModel, localProviderPrefixes, judgeFailures, judgmentOverlayFile, judgmentProvider, lastModel, listLocalProviders, load as loadSettings, mcpServersForAcp, modelRolesOverlayFile, modelsSeen, perCallModelOverlayFile, perCallModelSetting, resultWindowOverlayFile, resultWindowSetting, savedKeysReady, sessionMode, setCheckerModel, setLastModel, voiceSettings } from "./settings_store.ts";
 import { heavyRoleModel, writeModelRolesOverlay } from "./model_roles.ts"; // P-MODEL.8 (ADR-0448)
@@ -729,6 +729,7 @@ export type ChatEvent =
   // conversation could not be opened again). The Rust app shows it (lucid-ui, ChatEvent::Note); the Electron renderer
   // has no case for it.
   | { type: "note"; text: string }
+  | { type: "extension-left-out"; name: string } // P-GATE.2 (ADR-0853): a tool or meter of LUCID did not load; the session goes on
   | { type: "done"; text?: string; model?: string; usageLimit?: boolean }; // text = the authoritative full assistant reply (reconciles lossy streaming); model/usageLimit = P-ACCT.2 (ADR-0831), the model the turn ran on and whether it died of a usage limit after output
 
 // The agent often writes/edits with a RELATIVE path (relative to the workspace it runs in). Preview +
@@ -1036,6 +1037,8 @@ class Backend {
   // THIS interactive turn only. NEVER persisted; cleared at every turn boundary. `execTurnAll` is the
   // compound-command equivalent (no single program to key on).
   private execTurnPrograms = new Set<string>();
+  /** P-GATE.2 (ADR-0853): LUCID's own extensions that did not load, until the window was told at the next turn. */
+  private readonly extensionsLeftOut = new Set<string>();
   private execTurnAll = false;
   // P-GOAL.13 (ADR-0067): the active unattended-loop dial (per-command-type Speed↔Risk ceiling) + the
   // blocks it caused. Set while a /goal loop runs; null otherwise. `loopIter` tags each block.
@@ -1708,7 +1711,7 @@ class Backend {
         acp.onStderr = (chunk) => {
           for (const line of chunk.split("\n")) {
             const absent = extensionLeftOut(line); // P-GATE.2 (ADR-0853)
-            if (absent) { console.error(`[extensions] ${absent.name} did not load and is left out: ${absent.reason}`); continue; }
+            if (absent) { this.extensionsLeftOut.add(absent.name); console.error(`[extensions] ${absent.name} did not load and is left out: ${absent.reason}`); continue; }
             // P-ASKSAGE.1 (ADR-0059): capture AskSage call diagnostics into the ring + echo to the dev
             // server console for terminal visibility. Best-effort parse — a malformed line is ignored.
             const di = line.indexOf("[ASKSAGE_DIAG]");
@@ -2383,6 +2386,8 @@ class Backend {
       await this.modelReady();
       if (this.recoveryTurn !== turn) return;
       turn.sessionId = this.sessionId;
+      for (const name of this.extensionsLeftOut) onEvent({ type: "extension-left-out", name: partLabel(name) }); // the window names it
+      this.extensionsLeftOut.clear();
       // ADR-0217 + R-07 (#347): FAIL-CLOSED model policy. Force the model to one permitted by the AskSage
       // lockdown AND the managed allowed/denied lists before sending; when nothing qualifies, REFUSE the turn
       // rather than route to a denied provider. This is the authoritative enforcement (the renderer's
