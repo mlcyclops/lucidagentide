@@ -88,6 +88,8 @@ export type ChatEvent =
   // failure, typically an overloaded/oversubscribed gov model. `model` is the id that produced nothing.
   // P-ACCT.2 (ADR-0831): `usageLimit` - the engine classified the FULL error as a provider usage limit.
   | { type: "no-response"; model: string; stopReason?: string; reason?: string; usageLimit?: boolean }
+  | { type: "error"; message: string } // P-GATE.2 (ADR-0853): the session did not start; the message says why and how to repair it
+  | { type: "extension-left-out"; name: string } // P-GATE.2 (ADR-0853): a tool or meter of LUCID did not load; the session goes on
   | { type: "done"; text?: string; model?: string; usageLimit?: boolean } // text = the authoritative full assistant reply (reconciles lossy streaming); model/usageLimit = P-ACCT.2 (ADR-0831), the model the turn ran on and whether it died of a usage limit after output
   // P-PWA-FLEET.1: fleet + process mirroring for phone guests. Broadcast-only: these are tapped straight
   // into the collab share by the engine's fleet-status broadcaster, never emitted into the local chat

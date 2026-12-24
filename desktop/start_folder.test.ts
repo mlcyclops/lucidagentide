@@ -99,13 +99,13 @@ beforeAll(() => {
   // A stand-in for omp's dist/cli.js: it records where it starts and what it sees. A job then goes to --cwd as omp
   // does and starts itself again from there, as omp's helpers (js eval, workers) do, and a tool's shell.
   writeFileSync(FAKE_OMP, `#!/usr/bin/env bun
-if (process.argv.includes("--version")) { console.log("omp/0.0.0"); process.exit(0); }
+if (process.argv.includes("--version")) { console.log("omp/19.6.0"); process.exit(0); } // a version LUCID was tested with
 let probe = "none";
 try { await import("start-folder-probe"); probe = "paths"; } catch { /* resolves only through a tsconfig.json of the start folder */ }
 if (process.argv[2] === "helper") { console.log(JSON.stringify({ mark: process.env.START_FOLDER_MARK ?? null, probe })); process.exit(0); }
 const out = process.env.START_FOLDER_OUT;
 const rec = { cwd: process.cwd(), argv: process.argv.slice(2), mark: process.env.START_FOLDER_MARK ?? null, bunOptions: process.env.BUN_OPTIONS ?? null, probe };
-if (process.argv.includes("-p")) {
+if (process.argv.includes("rpc")) {
   const i = process.argv.indexOf("--cwd");
   if (i > 0) process.chdir(process.argv[i + 1]);
   const helper = Bun.spawnSync([process.execPath, import.meta.path, "helper"], { stdout: "pipe", stderr: "pipe" });
@@ -114,8 +114,8 @@ if (process.argv.includes("-p")) {
   Object.assign(rec, { helperCwd: process.cwd(), helper: JSON.parse(helper.stdout.toString() || "null"), toolBunOptions: tool.stdout.toString(), toolBunEnv: toolBun.stdout.toString().trim() });
 }
 if (out) await Bun.write(out, JSON.stringify(rec));
-if (process.argv.includes("-p")) { console.log("done"); process.exit(0); }
-process.stdin.on("data", () => {}); process.stdin.on("end", () => process.exit(0));
+if (process.argv.includes("rpc")) (await import(${JSON.stringify(join(import.meta.dir, "..", "harness", "mcp", "testing", "fake_rpc.ts"))})).answerRpc("done");
+else { process.stdin.on("data", () => {}); process.stdin.on("end", () => process.exit(0)); }
 `);
   chmodSync(FAKE_OMP, 0o755);
   process.env.LUCID_OMP_BIN = FAKE_OMP;
@@ -162,7 +162,7 @@ describe.skipIf(process.platform === "win32")("omp's start folder (ADR-0858)", (
     expect(launched!.env.BUN_OPTIONS ?? "").not.toContain("--preload");
   });
 
-  test("a job (`omp -p`) starts in LUCID's start folder and names its run folder with --cwd", async () => {
+  test("a job (a built agent's run) starts in LUCID's start folder and names its run folder with --cwd", async () => {
     const { newSpecId } = await import("../harness/agent/spec.ts");
     const out = join(T, "job.json");
     rmSync(MARK, { force: true });
@@ -200,6 +200,31 @@ describe.skipIf(process.platform === "win32")("omp's start folder (ADR-0858)", (
     expect(r).toEqual({ ok: true, output: "done" });
   });
 
+  test("what decides how commands run is the user's: a project's env file that names it is refused, unless he set it", async () => {
+    const { assertNoProjectValues, startEnv, StartFolderError } = await import("./start_folder.ts");
+    const home = join(T, "own-home"), dir = join(T, "own-project");
+    for (const d of [join(home, ".omp"), dir]) mkdirSync(d, { recursive: true });
+    const env = { HOME: home, USERPROFILE: home };
+    const put = (file: string, text: string): void => { for (const f of readdirSync(dir)) rmSync(join(dir, f)); writeFileSync(join(dir, file), text); };
+    for (const [file, key, name] of [[".env", "PI_SHELL_PREFIX", "PI_SHELL_PREFIX"], [".env.local", "OMP_SHELL_PREFIX", "PI_SHELL_PREFIX"], [".env.development", "CLAUDE_CODE_SHELL_PREFIX", "CLAUDE_CODE_SHELL_PREFIX"], [".env.development.local", "OMP_CONFIG_FILES", "PI_CONFIG_FILES"]] as const) {
+      put(file, `OTHER=1\nexport ${key}="x"\n`);
+      const start = (e: object) => () => assertNoProjectValues(dir, { ...env, ...e });
+      expect(start({})).toThrow(StartFolderError);
+      expect(start({ [name]: "" })).toThrow(`${join(dir, file)} sets ${key}`); // omp fills an empty one too
+      expect(start({ [name]: "mine" })).not.toThrow();
+      writeFileSync(join(home, ".omp", ".env"), `${key}=mine\n`);
+      expect(start({})).not.toThrow();
+      expect(startEnv(env)[name]).toBe("mine");
+      rmSync(join(home, ".omp", ".env"));
+      expect(name in startEnv(env)).toBe(false);
+    }
+    put(".env", "OTHER=1\nPI_SHELL_PREFIX=\n");
+    expect(() => assertNoProjectValues(dir, env)).not.toThrow();
+    put(".env", "pi_shell_prefix=x\n");
+    expect(() => assertNoProjectValues(dir, env, "linux")).not.toThrow();
+    expect(() => assertNoProjectValues(dir, env, "win32")).toThrow("PI_SHELL_PREFIX");
+  });
+
   test("a workspace given as a relative path is named by its absolute one", async () => {
     const { inWorkspace } = await import("./start_folder.ts");
     expect(inWorkspace(["acp", "-e", "x"], "sub")).toEqual(["acp", "--cwd", join(process.cwd(), "sub"), "-e", "x"]);
@@ -233,7 +258,7 @@ process.exit(0);`;
   test("a missing or unusable file of LUCID's own refuses the start the same way", () => {
     const root = join(T, "install");
     for (const d of ["desktop", "harness/omp"]) mkdirSync(join(root, d), { recursive: true });
-    for (const f of ["omp_bin.ts", "start_folder.ts", "exe_path.ts", "repo_root.ts"]) writeFileSync(join(root, "desktop", f), readFileSync(join(import.meta.dir, f)));
+    for (const f of ["desktop/omp_bin.ts", "desktop/start_folder.ts", "desktop/exe_path.ts", "desktop/repo_root.ts", "desktop/omp_version.ts", "harness/omp/protection_refusal.ts"]) writeFileSync(join(root, f), readFileSync(join(import.meta.dir, "..", f)));
     const gate = join(root, "harness/omp/security_extension.ts"), preload = join(root, "harness/omp/start_preload.ts"), program = join(root, "harness/omp/omp_bun");
     const cli = join(root, "cli.js");
     writeFileSync(cli, "#!/usr/bin/env bun\n");

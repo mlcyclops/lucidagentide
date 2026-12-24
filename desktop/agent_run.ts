@@ -3,16 +3,15 @@
 
 // desktop/agent_run.ts — P-AGENT.4-live (ADR-0133): run a BUILT agent one-shot INSIDE LUCID.
 //
-// Reuses the mechanism proven against a live model (demo_p_agent_4_live*): compile -> materialize -> spawn
-// `omp -p` with the mandatory security gate loaded FIRST, then the agent's generated allow-list extension,
-// then the compiled system prompt (TAIL). The tool allow-list is enforced by the extension at the omp layer.
+// Compile -> materialize -> spawn omp with the mandatory security gate loaded FIRST, then LUCID's
+// agent_tools_extension with the spec's tool list, then the compiled system prompt (TAIL). No file of the run's
+// folder is program code.
 //
 // Fail-closed BEFORE spawning: a spec that isn't runnable-trust (P-AGENT.5 `canAutoRun`) is refused; an
 // invalid spec is refused. Runs in an isolated per-agent dir under `.omp/agent-runs/` (v1 doesn't touch the
 // user's workspace). Bounded by a hard timeout so a wedged run can't hang the engine.
 
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { buildAgent } from "../harness/agent/compiler.ts";
 import { materializeBundle } from "../harness/agent/runner.ts";
@@ -22,34 +21,17 @@ import { loadSpecFile, loadSpecTrust } from "../harness/agent/file_store.ts";
 import { TraceRecorder } from "../harness/agent/trace.ts"; // P-AGENT.13: best-effort run provenance
 import { buildKmsFetchRequest } from "../harness/agent/kms.ts"; // P-AGENT.16: provider-sourced secrets
 import { connectorStatus, runConnector } from "./addon_seam.ts"; // P-AGENT.16: enterprise kms connector
-import { bunProbeVerdict, OMP_PROBE_TIMEOUT_MS, ompLaunch, resolveOmpBin } from "./omp_bin.ts"; // one probed omp resolver, shared with dev.ts + acp_backend.ts
-import { inWorkspace, lucidStart, startFolder } from "./start_folder.ts"; // P-SEC.STARTFOLDER1 (ADR-0858)
-import { gatePath, gateRefusal, repoAsset } from "./repo_root.ts"; // P-GATE-PATH.1 (ADR-0356): one probed repo root, never import.meta.dir
+import { AGENT_SESSION, sessionArgs } from "../harness/launcher/omp_start.ts"; // P-GATE.2 (ADR-0853)
+import { GUARD } from "../harness/omp/loaded_marks.ts";
+import { protectionRefusal, refusalIn } from "../harness/omp/protection_refusal.ts";
+import { ompSessionLaunch } from "./omp_bin.ts";
+import { engineOmpBin as ompBin } from "./omp_engine.ts";
+import { vaultRedactEnv } from "./vault_env.ts";
+import { SESSION_START_MS, SessionStart } from "./session_start.ts";
+import { inWorkspace, lucidStart } from "./start_folder.ts"; // P-SEC.STARTFOLDER1 (ADR-0858)
+import { resolvedRepo } from "./repo_root.ts"; // P-GATE-PATH.1 (ADR-0356): one probed repo root, never import.meta.dir
 import { validateSpec, type AgentSpec } from "../harness/agent/spec.ts";
 import type { TrustLabel } from "../harness/contracts.ts";
-
-// One probed omp resolver, shared with dev.ts + acp_backend.ts (desktop/omp_bin.ts). Existence is not
-// runnability: a packaged install's omp sits in an ACL-protected directory, which is how the v2.0.0
-// OAuth broker ended up spawning a path Bun could not read.
-let ompBinCache: string | null = null;
-function ompBin(): string {
-  if (ompBinCache) return ompBinCache;
-  startFolder(); // throws its own reason; inside the probe it would read as "no omp"
-  // P-OMP-BOOT.2 (ADR-0358): a timeout is "slow machine", not "missing binary". See omp_bin.ts.
-  const probe = (candidate: string): boolean | "timeout" => {
-    try {
-      return bunProbeVerdict(Bun.spawnSync([candidate, "--version"], { ...lucidStart(), stdout: "ignore", stderr: "ignore", timeout: OMP_PROBE_TIMEOUT_MS }));
-    } catch { return false; }
-  };
-  const r = resolveOmpBin(
-    { envBin: process.env.LUCID_OMP_BIN, home: homedir(), exeSuffix: process.platform === "win32" ? ".exe" : "", join },
-    probe,
-  );
-  if (r.indeterminate) console.error(`[omp] probe timed out; using ${r.bin} anyway (slow cold start): ${r.timedOut.join(", ")}`);
-  else if (!r.proven) console.error(`[omp] no runnable omp found; tried: ${r.rejected.join(", ")}`);
-  ompBinCache = r.bin;
-  return r.bin;
-}
 
 export interface AgentRunResult {
   ok: boolean;
@@ -111,7 +93,6 @@ export interface AgentRunOpts {
   model: string;
   workspace: string;
   trustLabel?: TrustLabel; // defaults to "trusted" (locally authored); imported specs pass their stored label
-  withGate?: boolean; // default true — load the fail-closed security gate first (invariant #4)
   timeoutMs?: number;
   /** P-AGENT.16: provider-fetched secrets for this run's child env (set by startAgentRun / execChildAgent). */
   env?: Record<string, string>;
@@ -130,55 +111,125 @@ export async function runBuiltAgent(opts: AgentRunOpts): Promise<AgentRunResult>
 
   const runDir = join(opts.workspace, ".omp", "agent-runs", v.spec!.spec_id);
   const run = materializeBundle(buildAgent(v.spec!), runDir);
-  return spawnGatedOmp({ runDir, model: opts.model, systemPrompt: run.systemPrompt, ompExtensionArgs: run.ompExtensionArgs, prompt: opts.prompt, withGate: opts.withGate, timeoutMs: opts.timeoutMs, env: opts.env });
+  return spawnGatedOmp({ runDir, model: opts.model, systemPrompt: run.systemPrompt, tools: v.spec!.tools, prompt: opts.prompt, timeoutMs: opts.timeoutMs, env: opts.env });
 }
 
 interface SpawnOpts {
   runDir: string;
   model: string;
   systemPrompt: string;
-  ompExtensionArgs: string[];
+  /** The spec's tool list: the only tools this run may call. */
+  tools: readonly string[];
   prompt: string;
-  withGate?: boolean;
   timeoutMs?: number;
   /** P-AGENT.16: provider-fetched secrets for THIS run's child env only (inject-then-drop). */
   env?: Record<string, string>;
 }
 
-/** One gated `omp -p` invocation (shared by the one-shot path and the P-AGENT.11a segment runner). The
- *  fail-closed gate loads FIRST (invariant #4), then the agent's generated allow-list extension. */
-function spawnGatedOmp(o: SpawnOpts): AgentRunResult {
-  // P-GATE-PATH.1 (ADR-0356): the gate loads FIRST (invariant #4), and a gate we cannot FIND is a
-  // REFUSAL, never a silent ungated run. This line used to read `existsSync(GATE) ? ["-e", GATE] : []`
-  // with GATE built from import.meta.dir, which in a compiled engine is Bun's virtual root - so on every
-  // packaged install the guard was false, the `-e` vanished, and the headless runner scanned nothing and
-  // said nothing. `withGate: false` remains an explicit caller opt-out; a missing file is not one.
-  const gateArgs: string[] = [];
-  if (o.withGate !== false) {
-    const gate = gatePath();
-    if (!gate) return { ok: false, blocked: true, reason: gateRefusal(), error: gateRefusal() };
-    gateArgs.push("-e", gate);
-  }
-  // ADR-0504: a built agent on an Azure model signs in exactly like the chat (Entra ID when
-  // AZURE_OPENAI_AUTH_MODE asks for it; a no-op on the key path). Optional, like every provider extension.
-  const azureEntra = repoAsset("harness", "omp", "azure_entra_extension.ts");
-  const providerArgs = existsSync(azureEntra) ? ["-e", azureEntra] : [];
-  const args = ["-p", "--model", o.model, "--no-lsp", "--no-session", ...gateArgs, ...providerArgs, ...o.ompExtensionArgs, "--append-system-prompt", o.systemPrompt, o.prompt];
+/** One gated omp run (shared by the one-shot path and the P-AGENT.11a segment runner), in omp's RPC mode without a
+ *  person (`--no-ui`): the task goes in once the session has reported its extensions (session_start.ts). They come from
+ *  sessionArgs (P-GATE.2, ADR-0853): the security gate first (invariant #4), then agent_tools_extension with the spec's
+ *  tool list. A session that cannot have both is a refusal, never a run without them. The texts in the arguments go in as
+ *  `--flag=value`, so omp reads each as text whatever it begins with. ADR-0504: a built agent on an Azure model signs in
+ *  exactly like the chat. */
+async function spawnGatedOmp(o: SpawnOpts): Promise<AgentRunResult> {
+  let launch: string[];
+  let args: string[];
   try {
-    const proc = Bun.spawnSync([...ompLaunch(ompBin()), ...inWorkspace(args, o.runDir)], { // ADR-0838, ADR-0858
-      ...lucidStart({ ...process.env, ...o.env }), // P-AGENT.16: o.env is for this child only, never persisted
-      stdout: "pipe",
-      stderr: "pipe",
-      timeout: o.timeoutMs ?? 120_000,
-      killSignal: "SIGKILL",
+    launch = ompSessionLaunch(ompBin(), o.runDir, { ...process.env, ...o.env });
+    args = ["--mode", "rpc", "--no-ui", "--no-lsp", "--no-session", ...sessionArgs({ ...AGENT_SESSION, repo: resolvedRepo().root, agentTools: o.tools, workspace: o.runDir }), `--model=${o.model}`, `--append-system-prompt=${o.systemPrompt}`];
+  } catch (e) {
+    const reason = e instanceof Error ? e.message : String(e);
+    return { ok: false, blocked: true, reason, error: reason };
+  }
+  const starts = SessionStart.of(args)!; // sessionArgs always names the gate
+  const until = Date.now() + SESSION_START_MS;
+  const limitMs = o.timeoutMs ?? 120_000;
+  try {
+    const proc = Bun.spawn([...launch, ...inWorkspace(args, o.runDir)], { // ompBin(), ADR-0838, ADR-0858
+      ...lucidStart({ ...process.env, ...o.env, ...vaultRedactEnv(o.env ?? {}), ...starts.env }), // P-AGENT.16: o.env is for this child only, never persisted
+      stdin: "pipe", stdout: "pipe", stderr: "pipe", windowsHide: true,
     });
-    const output = new TextDecoder().decode(proc.stdout).trim();
-    const err = new TextDecoder().decode(proc.stderr).trim();
-    if (!output && proc.exitCode !== 0) return { ok: false, error: err.slice(0, 500) || `omp exited ${proc.exitCode}` };
-    return { ok: true, output };
+    const late = Promise.withResolvers<never>();
+    const timer = setTimeout(() => late.reject(new Error(`the agent did not finish in ${Math.round(limitMs / 1000)} s`)), limitMs);
+    try {
+      return await Promise.race([converse(proc, starts, until, o.prompt), late.promise]);
+    } finally {
+      clearTimeout(timer);
+      starts.end();
+      proc.kill("SIGKILL"); // a run that came to its end has closed omp's input and seen it leave
+    }
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
   }
+}
+
+/** A line omp writes in RPC mode, as far as a run reads it. */
+interface Frame { id?: string; type?: string; success?: boolean; error?: string | { message?: string }; data?: { sessionId?: string; text?: string | null; agentInvoked?: boolean; commands?: { name: string; aliases?: string[]; source: string }[] }; status?: string; sessionSettled?: boolean }
+
+/** Ask omp for its session, wait for that session's report, give it the task, and return its last answer. */
+async function converse(proc: Bun.Subprocess<"pipe", "pipe", "pipe">, starts: SessionStart, until: number, prompt: string): Promise<AgentRunResult> {
+  let err = "";
+  const reading = (async () => {
+    const text = new TextDecoder();
+    for await (const chunk of proc.stderr) err = (err + starts.read(text.decode(chunk, { stream: true }))).slice(-64_000);
+  })().catch(() => {});
+  const seen: Frame[] = [];
+  let wake = Promise.withResolvers<void>();
+  let ended = false;
+  void (async () => {
+    const text = new TextDecoder();
+    let rest = "";
+    for await (const chunk of proc.stdout) {
+      const lines = (rest + text.decode(chunk, { stream: true })).split("\n");
+      rest = lines.pop()!;
+      for (const line of lines) try { seen.push(JSON.parse(line) as Frame); } catch { /* not a frame */ }
+      wake.resolve();
+    }
+  })().catch(() => {}).finally(() => { ended = true; starts.end(); wake.resolve(); });
+  /** The next frame that fits; frames before it are dropped. Throws omp's own reason when omp ends first. */
+  const next = async (fits: (f: Frame) => boolean): Promise<Frame> => {
+    for (;;) {
+      const i = seen.findIndex(fits);
+      if (i >= 0) return seen.splice(0, i + 1).at(-1)!;
+      if (ended) {
+        await Promise.race([reading, Bun.sleep(1000)]);
+        throw new Error(refusalIn(err) ?? (err.trim().slice(0, 500) || `omp exited ${await proc.exited}`));
+      }
+      wake = Promise.withResolvers<void>();
+      await wake.promise;
+    }
+  };
+  const ask = async (command: { type: string; [k: string]: unknown }): Promise<Frame> => {
+    proc.stdin.write(`${JSON.stringify({ id: command.type, ...command })}\n`);
+    Promise.resolve(proc.stdin.flush()).catch(() => {}); // omp ended: next() says why
+    const f = await next((x) => x.type === "response" && x.id === command.type);
+    if (f.success === false) throw new Error(typeof f.error === "string" ? f.error : `omp refused ${command.type}`);
+    return f;
+  };
+
+  const silent = Promise.withResolvers<null>();
+  const timer = setTimeout(() => silent.resolve(null), until - Date.now());
+  const state = await Promise.race([ask({ type: "get_state" }), silent.promise]).finally(() => clearTimeout(timer));
+  const refused = state?.data?.sessionId ? await starts.confirm(state.data.sessionId, until) : protectionRefusal([GUARD], "silent");
+  if (refused) return { ok: false, blocked: true, reason: refused, error: refused };
+
+  await ask({ type: "set_event_filter", events: [] }); // the run reads the answer at the end
+  // A task may begin with one of the user's text commands or a skill, which omp expands. It is no command of omp's own:
+  // with a leading space omp reads it as text.
+  const command = /^\/([^\s:]+)/.exec(prompt)?.[1];
+  const builtin = command && (await ask({ type: "get_available_commands" })).data?.commands?.some((c) => c.source === "builtin" && (c.name === command || c.aliases?.includes(command)));
+  const taken = await ask({ type: "prompt", message: builtin ? ` ${prompt}` : prompt });
+  if (taken.data?.agentInvoked !== false) {
+    const done = await next((f) => f.type === "prompt_result" && f.id === "prompt");
+    if (done.status !== "completed") return { ok: false, error: (typeof done.error === "object" ? done.error.message : done.error)?.slice(0, 500) || `the agent ended: ${done.status}` };
+    if (!done.sessionSettled) await next((f) => f.type === "session_settled"); // work it left running comes back as another turn
+  }
+  const output = ((await ask({ type: "get_last_assistant_text" })).data?.text ?? "").trim();
+  Promise.resolve(proc.stdin.end()).catch(() => {}); // omp leaves when its input ends
+  const grace = setTimeout(() => proc.kill("SIGKILL"), 5000);
+  await proc.exited.finally(() => clearTimeout(grace));
+  return { ok: true, output };
 }
 
 // ── P-AGENT.11a (ADR-0139): segmented runs with ENFORCED approval halts ─────────────────────────────────
@@ -191,9 +242,8 @@ interface PausedEntry {
   machine: SegmentedRun;
   runDir: string;
   model: string;
-  ompExtensionArgs: string[];
+  tools: readonly string[];
   prompt: string;
-  withGate?: boolean;
   timeoutMs?: number;
   parkedAt: number;
   workspace: string; // P-AGENT.11b: child specs + trust labels are loaded from here
@@ -212,7 +262,7 @@ function prunePaused(now: number): void {
 
 /** P-AGENT.11b: execute a subagent boundary — the CHILD agent under the CHILD's allow-list + trust label.
  *  Every guard hole is a run failure (fail-closed), never a skipped step. */
-function execChildAgent(entry: PausedEntry, boundary: SubagentBoundary): AgentRunResult {
+async function execChildAgent(entry: PausedEntry, boundary: SubagentBoundary): Promise<AgentRunResult> {
   const childSpec = boundary.specId ? loadSpecFile(entry.workspace, boundary.specId) : null;
   const guard = subagentGuard(entry.lineage, boundary, childSpec);
   if (!guard.ok) return { ok: false, error: guard.error };
@@ -220,7 +270,7 @@ function execChildAgent(entry: PausedEntry, boundary: SubagentBoundary): AgentRu
   const gate = canAutoRun(trust.trustLabel);
   if (!gate.allowed) return { ok: false, blocked: true, reason: `sub-agent "${childSpec!.name}": ${gate.reason}` };
   const childDir = join(entry.workspace, ".omp", "agent-runs", childSpec!.spec_id);
-  const run = materializeBundle(buildAgent(childSpec!), childDir); // the CHILD's bundle: its own allow-list extension
+  materializeBundle(buildAgent(childSpec!), childDir);
   const prior = entry.machine.transcript().filter((t) => t.trim()).join("\n\n");
   const childPrompt = `You are delegated the step \"${boundary.label}\" by a parent agent. Parent task: ${entry.prompt}${prior ? `\n\nContext from the parent agent's work so far:\n${prior}` : ""}`;
   const childRunId = `run_${crypto.randomUUID()}`;
@@ -237,13 +287,12 @@ function execChildAgent(entry: PausedEntry, boundary: SubagentBoundary): AgentRu
     childRecorder.status("blocked");
     return { ok: false, blocked: true, reason: `sub-agent "${childSpec!.name}" secrets: ${childSecrets.detail}`, runId: childRunId };
   }
-  const child = driveSegments({
+  const child = await driveSegments({
     machine: new SegmentedRun(childSpec!),
     runDir: childDir,
     model: entry.model,
-    ompExtensionArgs: run.ompExtensionArgs,
+    tools: childSpec!.tools, // the CHILD's own list
     prompt: childPrompt,
-    withGate: entry.withGate,
     timeoutMs: entry.timeoutMs,
     parkedAt: Date.now(),
     workspace: entry.workspace,
@@ -260,7 +309,7 @@ function execChildAgent(entry: PausedEntry, boundary: SubagentBoundary): AgentRu
 
 /** Drive the machine until it halts (approval), completes, or a segment fails. Subagent boundaries are
  *  resolved INLINE (the child runs now, under its own allow-list); approval boundaries park the run. */
-function driveSegments(entry: PausedEntry): AgentRunResult {
+async function driveSegments(entry: PausedEntry): Promise<AgentRunResult> {
   const m = entry.machine;
   const rec = entry.recorder;
   for (;;) {
@@ -270,15 +319,14 @@ function driveSegments(entry: PausedEntry): AgentRunResult {
       // TIGHTEST node timeout constraining the whole segment spawn.
       let r: AgentRunResult = { ok: false, error: "segment did not run" };
       for (let attempt = 0; attempt <= seg.policy.retryMax; attempt++) {
-        if (attempt > 0) Bun.sleepSync(Math.min(10_000, seg.policy.backoffMs * attempt));
+        if (attempt > 0) await Bun.sleep(Math.min(10_000, seg.policy.backoffMs * attempt));
         const t0 = Date.now();
-        r = spawnGatedOmp({
+        r = await spawnGatedOmp({
           runDir: entry.runDir,
           model: entry.model,
           systemPrompt: seg.systemPrompt,
-          ompExtensionArgs: entry.ompExtensionArgs,
+          tools: entry.tools,
           prompt: entry.prompt,
-          withGate: entry.withGate,
           timeoutMs: seg.policy.timeoutMs ?? entry.timeoutMs,
           env: entry.env, // P-AGENT.16
         });
@@ -315,7 +363,7 @@ function driveSegments(entry: PausedEntry): AgentRunResult {
     if (m.state === "awaiting-subagent") {
       const boundary = m.pendingSubagent()!;
       const t0 = Date.now();
-      const child = execChildAgent(entry, boundary);
+      const child = await execChildAgent(entry, boundary);
       rec.step({ kind: "subagent", node_ids: [boundary.nodeId], label: boundary.label, started_at: t0, finished_at: Date.now(), ok: child.ok, detail: child.ok ? `child ${child.runId ?? "?"}: ${child.output ?? ""}` : (child.error ?? child.reason ?? "sub-agent failed") });
       if (!child.ok) { rec.status(child.blocked ? "blocked" : "error"); return { ...child, runId: entry.runId }; }
       m.recordSubagentOutput(`Sub-agent \"${boundary.label}\" output:\n${child.output ?? ""}`);
@@ -375,7 +423,7 @@ export async function startAgentRun(opts: AgentRunOpts): Promise<AgentRunResult>
   if (!opts.prompt.trim()) return { ok: false, error: "enter a task for the agent to run" };
 
   const runDir = join(opts.workspace, ".omp", "agent-runs", v.spec!.spec_id);
-  const run = materializeBundle(buildAgent(v.spec!), runDir);
+  materializeBundle(buildAgent(v.spec!), runDir);
   const recorder = new TraceRecorder(opts.workspace, { run_id: runId, spec_id: v.spec!.spec_id, name: v.spec!.name, model: opts.model, prompt: opts.prompt, lineage: [v.spec!.spec_id] });
   // P-AGENT.16: provider-sourced secrets before the first segment; a failed attempt refuses the run.
   const secretsT0 = Date.now();
@@ -390,9 +438,8 @@ export async function startAgentRun(opts: AgentRunOpts): Promise<AgentRunResult>
     machine: new SegmentedRun(v.spec!),
     runDir,
     model: opts.model,
-    ompExtensionArgs: run.ompExtensionArgs,
+    tools: v.spec!.tools,
     prompt: opts.prompt,
-    withGate: opts.withGate,
     timeoutMs: opts.timeoutMs,
     parkedAt: Date.now(),
     workspace: opts.workspace,
@@ -404,7 +451,7 @@ export async function startAgentRun(opts: AgentRunOpts): Promise<AgentRunResult>
 }
 
 /** Resolve a parked approval. Unknown/expired run ids are refusals (fail-closed), never auto-continues. */
-export function approveAgentRun(runId: string, approve: boolean, reason?: string): AgentRunResult {
+export async function approveAgentRun(runId: string, approve: boolean, reason?: string): Promise<AgentRunResult> {
   prunePaused(Date.now());
   const entry = pausedRuns.get(runId);
   if (!entry) return { ok: false, error: "unknown or expired approval. Run the agent again" };

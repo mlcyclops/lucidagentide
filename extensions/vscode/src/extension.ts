@@ -10,7 +10,7 @@ import * as vscode from "vscode";
 import { existsSync } from "node:fs";
 import { delimiter } from "node:path";
 import { ACPClient } from "../../../desktop/acp.ts";
-import { buildLauncherCandidates, mapAcpUpdate, parseBlockLine, resolveLauncher } from "../../../harness/launcher/ide_client.ts";
+import { buildLauncherCandidates, mapAcpUpdate, parseBlockLine, resolveLauncher, startRefusal } from "../../../harness/launcher/ide_client.ts";
 
 const DOWNLOAD_URL = "https://github.com/mlcyclops/lucidagentide/releases";
 const PERMISSION_TIMEOUT_MS = 300_000; // 5 min, then fail-closed (deny)
@@ -76,6 +76,13 @@ class LucidChatProvider implements vscode.WebviewViewProvider {
   }
 
   private async start(): Promise<boolean> {
+    const refusal = startRefusal({ isolate: vscode.workspace.getConfiguration("lucid").get<boolean>("isolate", false) });
+    if (refusal) {
+      this.post({ type: "unavailable", reason: refusal });
+      const pick = await vscode.window.showErrorMessage(refusal, "Open Settings");
+      if (pick === "Open Settings") vscode.commands.executeCommand("workbench.action.openSettings", "lucid.isolate");
+      return false;
+    }
     const lucid = resolveLucid();
     if (!lucid) {
       this.post({ type: "unavailable", reason: "The Lucid launcher wasn't found. Install LucidAgentIDE or set `lucid.launcherPath`." });
@@ -85,10 +92,7 @@ class LucidChatProvider implements vscode.WebviewViewProvider {
       return false;
     }
     const cwd = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? process.cwd();
-    const isolate = vscode.workspace.getConfiguration("lucid").get<boolean>("isolate", false);
-    const args = isolate ? ["acp", "--isolate"] : ["acp"];
-
-    const acp = new ACPClient(lucid, args, cwd, {}, { startInCwd: true });
+    const acp = new ACPClient(lucid, ["acp"], cwd, {}, { startInCwd: true });
     this.acp = acp;
     acp.onNotify = (method, params) => this.onNotify(method, params);
     acp.onRequest = (method, params) => this.onRequest(method, params);

@@ -53,7 +53,7 @@ export interface SecuritySnapshot {
 
 /** Read-only security dashboard snapshot from agent_obs.duckdb (null if absent). */
 export async function securitySnapshot(): Promise<SecuritySnapshot | null> {
-  const dbPath = join(import.meta.dir, "..", "..", "agent_obs.duckdb");
+  const dbPath = OBS_DB_PATH;
   if (!existsSync(dbPath)) return null;
   let ro: Awaited<ReturnType<typeof openReadOnly>> | undefined;
   try {
@@ -84,7 +84,7 @@ export interface DevSnapshot {
 /** ADR-0009 Phase D: read-only developer-logging snapshot from agent_obs.duckdb (null if absent).
  *  Metadata only (the views never select raw content). The caller gates on Developer mode. */
 export async function devSnapshot(): Promise<DevSnapshot | null> {
-  const dbPath = join(import.meta.dir, "..", "..", "agent_obs.duckdb");
+  const dbPath = OBS_DB_PATH;
   if (!existsSync(dbPath)) return null;
   let ro: Awaited<ReturnType<typeof openReadOnly>> | undefined;
   try {

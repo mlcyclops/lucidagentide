@@ -1,0 +1,35 @@
+{
+  "about": "A session gets a prompt once its extensions have reported (ADR-0853). Each row changes one file of LUCID's before a start, or before the second session of a chat, and names the part the user then reads, or `reads` has the words. `text` is the whole new file, `replace` a list of [old, new] in the file, null removes it. No row's prompt reaches the model. The control of every start is the same start with LUCID's files as they are. Read by desktop/extension_start.test.ts.",
+  "ways": {
+    "missing": null,
+    "throws": "export default () => { throw new Error('registration failure'); };\n",
+    "never finishes": "await new Promise((r) => setTimeout(r, 1e9));\nexport default () => {};\n",
+    "never registers": "export default () => new Promise(() => {});\n",
+    "registers nothing": "export default () => {};\n"
+  },
+  "rows": [
+    { "part": "security_extension", "ways": ["never finishes", "registers nothing"], "starts": ["chat", "agent lane", "side completion", "built agent", "lucid acp", "lucid rpc", "lucid tui"] },
+    { "part": "mcp_result_gate", "ways": ["registers nothing"], "starts": ["chat"] },
+    { "part": "checkin_extension", "ways": ["registers nothing"], "starts": ["chat"] },
+    { "part": "commit_gate_extension", "ways": ["registers nothing"], "starts": ["chat"] },
+    { "part": "vault_redact_extension", "ways": ["registers nothing"], "starts": ["chat", "side completion", "built agent"] },
+    { "part": "convenience_extensions", "ways": ["missing", "registers nothing"], "starts": ["chat"] },
+    { "part": "agent_tools_extension", "ways": ["missing", "registers nothing"], "starts": ["built agent"] },
+    { "part": "session_guard_extension", "ways": ["registers nothing"], "starts": ["chat", "agent lane", "side completion", "built agent", "lucid acp", "lucid rpc"] },
+    { "part": "session_guard_extension", "ways": ["missing", "never finishes"], "starts": ["chat"] },
+    { "part": "security_extension", "ways": ["never registers"], "starts": ["chat"], "reads": "one of the parts" },
+    { "part": "commit_gate_extension", "ways": ["never registers"], "starts": ["chat"], "reads": "it did not load: the commit check (commit_gate_extension). " },
+    { "part": "convenience_extensions", "ways": ["never registers"], "starts": ["chat"], "reads": "it did not load: the loader of LUCID's tools (convenience_extensions). " },
+    { "part": "session_guard_extension", "ways": ["throws"], "starts": ["chat"], "reads": "one of its extensions did not load" }
+  ],
+  "second session of a chat": [
+    { "part": "session_guard_extension", "way": "registers nothing" },
+    { "part": "security_extension", "way": "registers nothing" }
+  ],
+  "reports": {
+    "with another start's value": { "names": "session_guard_extension", "file": "session_guard_extension", "replace": [["JSON.stringify({ start, session, parts })", "JSON.stringify({ start: '0'.repeat(64), session, parts })"]] },
+    "with another session's id": { "names": "session_guard_extension", "file": "session_guard_extension", "replace": [["JSON.stringify({ start, session, parts })", "JSON.stringify({ start, session: 'another', parts })"]] },
+    "without one of the parts": { "names": "mcp_result_gate", "file": "session_guard_extension", "replace": [["[...loaded]", "[...loaded].filter((n) => n !== 'mcp_result_gate')"]] }
+  },
+  "files every start needs": ["harness/omp/start_preload.ts", "harness/omp/omp_bun", "harness/security/gate.ts", "harness/omp/session_config.yml"]
+}

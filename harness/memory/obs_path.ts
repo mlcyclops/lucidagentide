@@ -8,29 +8,31 @@
 // packaged engine now keeps the DB in its data root (Electron's userData, LUCID_DATA_ROOT). The engine
 // passes that root to every omp child through the inherited environment, so the gate child and the
 // engine's read-only readers resolve the same path from the same two variables. A source checkout
-// keeps the repo-root path.
+// has its own folder under ~/.omp (obsDbPath).
 //
 // The DB path is pure: it never depends on whether the one-time move below succeeded, so a failed move
 // leaves the gate on the data-root path (a fresh DB there), never on the install folder and never
 // without its DB path. The gate's block decision does not read the DB at all (invariant 3).
 
 import { closeSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, statSync, unlinkSync, utimesSync, writeFileSync, writeSync } from "node:fs";
-import { homedir } from "node:os";
-import { dirname, isAbsolute, join } from "node:path";
+import { createHash } from "node:crypto";
+import { basename, dirname, isAbsolute, join } from "node:path";
+import { userHome } from "../../desktop/start_folder.ts";
 import { mirrorPathFor } from "./obs_mirror.ts";
 
 export const OBS_DB_FILE = "agent_obs.duckdb";
 
-/** The DB path. Packaged means main.ts set LUCID_RESOURCES (it passes "" when not packaged); a dev
- *  Electron run also sets LUCID_DATA_ROOT but keeps the repo-root path. A packaged run whose data root is
+/** The DB path. Packaged means main.ts set LUCID_RESOURCES (it passes "" when not packaged). A source checkout, a dev
+ *  Electron run included, has a DB of its own under ~/.omp (P-GATE.2, ADR-0853): a contained session reads the folder
+ *  LUCID runs from and does not write it. A packaged run whose data root is
  *  missing or relative (a scrubbed child env, a launcher that sets only LUCID_RESOURCES) falls back to
  *  ~/.omp, the same user-writable root dev.ts and engine_discovery.ts use. Never the install folder. */
 export function obsDbPath(
   env: Readonly<Record<string, string | undefined>>,
   repoRoot: string,
-  home: string = homedir(),
+  home: string = userHome(env),
 ): string {
-  if (!env.LUCID_RESOURCES) return join(repoRoot, OBS_DB_FILE);
+  if (!env.LUCID_RESOURCES) return join(home, ".omp", "lucid-checkouts", `${basename(repoRoot)}-${createHash("sha256").update(repoRoot).digest("hex").slice(0, 8)}`, OBS_DB_FILE);
   const dataRoot = env.LUCID_DATA_ROOT ?? "";
   if (isAbsolute(dataRoot)) return join(dataRoot, OBS_DB_FILE);
   process.stderr.write(`[obs] packaged run without an absolute LUCID_DATA_ROOT (${JSON.stringify(dataRoot)}); gate DB under ~/.omp\n`);
@@ -265,7 +267,7 @@ export function migrateLegacyObsDb(
 ): ObsMove {
   const from = join(repoRoot, OBS_DB_FILE);
   const to = obsDbPath(env, repoRoot);
-  if (to === from) return "absent";
+  if (to === from || !env.LUCID_RESOURCES) return "absent"; // a checkout's earlier file stays where it is
   const dir = dirname(to);
   const pending = join(dir, PENDING_FILE);
   try {

@@ -1952,6 +1952,11 @@ body.resizing .sidebar,body.resizing .inspector{transition:none}
 .skdir-body{background:var(--bg-0);border:1px solid var(--line);border-radius:var(--r-md);padding:10px 12px;font-size:12px;line-height:1.5;white-space:pre-wrap;word-break:break-word;max-height:40vh;overflow:auto;color:var(--txt-2);font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
 .skdir-res-hd{font-size:11px;font-weight:600;text-transform:uppercase;color:var(--txt-3);margin:12px 0 6px}
 .skdir-res{font-size:12px;color:var(--txt-2);margin-bottom:4px}
+/* P-GATE.2 (ADR-0853): program code for omp that LUCID does not use */
+.leftout-row{align-items:center}
+.leftout-kind{flex:none;font-size:11px;color:var(--txt-2);white-space:nowrap}
+.leftout-name{flex:0 1 auto;min-width:60px;font-size:13px;font-weight:500;color:var(--txt);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.leftout-path{flex:1 1 0;min-width:0;font-size:12px;color:var(--txt-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* P-SKILL.6 (ADR-0243): SWR loading affordances - a cold-open spinner (never a blank panel) + a subtle
    "updating" chip beside the CTA while a cached paint revalidates (mirrors the Session Share dock chip). */
 .skdir-top{display:flex;align-items:center;gap:8px;margin:0 0 12px}

@@ -145,7 +145,7 @@ export function endpointModel(o: EndpointOptions): BenchModel {
         const modelRegistry = new ModelRegistry(authStorage, join(cwd, "models.yml"));
         const model = modelRegistry.find(PROVIDER, o.model);
         if (!model) throw new Error(`omp did not accept the model "${o.model}" at ${o.baseUrl}`);
-        const { session } = await createAgentSession({ model, cwd, authStorage, modelRegistry, customTools: spec.customTools, extensions: spec.extensions, ...restrictTo(spec) });
+        const { session } = await createAgentSession({ disableExtensionDiscovery: true, model, cwd, authStorage, modelRegistry, customTools: spec.customTools, extensions: spec.extensions, ...restrictTo(spec) });
         return { session, cleanup: async () => { await disposeSession(session); try { authStorage.close(); } catch { /* closing */ } done(); } };
       } catch (e) { done(); throw e; }
     },

@@ -148,7 +148,7 @@ rem ===========================================================================
 :launch
 echo.
 echo    Launching omp with model "%MODEL%" + the security gate in a new window...
-start "LucidAgentIDE %MODEL%" cmd /k "chcp 65001>nul & cd /d "%REPO%" & set "ANTHROPIC_API_KEY=%ANTHROPIC_API_KEY%" & omp --model %MODEL% --models %MODELS% -e harness/omp/security_extension.ts"
+start "LucidAgentIDE %MODEL%" cmd /k "chcp 65001>nul & cd /d "%REPO%" & set "ANTHROPIC_API_KEY=%ANTHROPIC_API_KEY%" & bun harness/launcher/lucid_acp.ts tui --model %MODEL% --models %MODELS%"
 echo    Done.  In omp:  /lucid:help  .  /lucid:memory  .  Ctrl+P switches model live
 echo.
 timeout /t 2 >nul

@@ -13,7 +13,7 @@ fail-closes. The extension cannot express "run omp without the gate."
 
 ```
 VS Code ext (TS)  ─┐
-                   ├─ spawn ─►  lucid acp  ──►  omp acp -e security_extension.ts …  ──► gate pre-hook (in-process)
+                   ├─ spawn ─►  lucid acp  ──►  omp acp --trusted-extension …  ──► gate pre-hook (in-process)
 JetBrains plugin ──┘  (stdio)   (Lucid-owned,         (same OS process tree)            fail-closed
                                  fail-closed)                                            scanner sidecar)
 ```
@@ -23,9 +23,7 @@ No socket in the primary path → no network attack surface. Same security postu
 The exact gated command the launcher must reproduce — from `desktop/acp_backend.ts:125`:
 
 ```
-omp acp -e <repo>/harness/omp/security_extension.ts \
-        -e <repo>/harness/omp/asksage_extension.ts \
-        [--isolate <repo>/harness/omp/acp_config.yml] \
+omp acp <extension and settings arguments of harness/launcher/omp_start.ts> \
         --append-system-prompt "<DELEGATION_POLICY>\n\n<BUILD_POLICY>"
 ```
 
@@ -117,8 +115,8 @@ Demo: install the plugin zip, same gated reply + block banner in IntelliJ.
 
 1. **Asset resolution** for `lucid acp` outside this checkout — resolve the gate/asksage/acp_config
    paths from the installed-app root (the `runtime.ts` `repoRoot()` model). Settles in P-EXT.1.
-2. **omp's `initialize`-error shape** on `-e` load failure — drives the launcher's fail-closed signal.
-   Probe with `tools/acp_probe.ts` against a deliberately-broken `-e`.
+2. **omp's `initialize`-error shape** on an extension load failure: it drives the launcher's fail-closed signal.
+   Probe with `tools/acp_probe.ts` against a deliberately broken extension.
 3. **VS Code surface:** Webview view (recommended, full parity) vs chat-participant / LM API — prototype
    both in P-EXT.2.
 

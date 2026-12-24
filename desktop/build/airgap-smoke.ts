@@ -192,7 +192,7 @@ const preSaid = `${pre.stdout ?? ""}${pre.stderr ?? ""}`.trim();
 if (pre.status !== 0) {
   fail(
     `\`lucid check\` exited ${pre.status} from the packaged tree - the launcher cannot reach its own ` +
-      `bundled scanner interpreter (see ADR-0366; check harness/launcher/lucid_acp.ts scannerPythonCandidates):\n` +
+      `bundled scanner interpreter (see ADR-0366; check harness/security/scanner_env.ts):\n` +
       preSaid.split("\n").slice(0, 6).join("\n"),
   );
 }

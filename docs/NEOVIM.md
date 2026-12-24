@@ -24,7 +24,7 @@ reproduces the exact gated command the desktop shell uses and self-verifies at s
 plugin, or third-party ACP client **cannot** express "run the agent without the gate."[3]
 
 ```
-Neovim ──spawn──► lucid [tui] / lucid acp ──► omp -e security_extension.ts … ──► gate pre-hook (in-process)
+Neovim ──spawn──► lucid [tui] / lucid acp ──► omp --trusted-extension … ──► gate pre-hook (in-process)
  (untrusted)       (Lucid-owned, fail-closed)   (same OS process tree)          fail-closed scanner sidecar
 ```
 

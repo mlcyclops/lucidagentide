@@ -1,0 +1,24 @@
+# harness/omp/session_config.yml
+#
+# Settings of omp that EVERY LUCID session has (P-GATE.2, ADR-0853). harness/launcher/omp_start.ts passes this file as
+# the last `--config`, so it wins over the user's and the project's omp settings and over LUCID's other overlays.
+#
+# LUCID's extensions judge each tool call inside omp's process. A sub-agent in a worker thread, or in an isolated copy
+# of the workspace, would load the extension files again from disk. With these two settings every sub-agent uses the
+# extensions the session started with.
+task:
+  workerThreads: 0
+  isolation:
+    enabled: false
+
+# omp starts a language server, a Python and an MCP server by itself, without a tool call. Which program that is comes
+# from the user, the machine or LUCID, not from a file of the project. Off: language servers a project defines
+# (`.omp/lsp.json`), the project's own checkers for a whole-workspace diagnosis, and MCP servers of a project's
+# `.mcp.json`. An empty interpreter means omp finds Python by itself. MCP servers from LUCID's settings are not affected.
+lsp:
+  projectConfig: false
+  workspaceDiagnostics: false
+python:
+  interpreter: ''
+mcp:
+  enableProjectConfig: false

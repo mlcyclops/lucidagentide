@@ -95,6 +95,7 @@ import { specToN8n, n8nToSpec, isN8nWorkflowJson } from "../harness/agent/n8n.ts
 import { connectorStatus, runConnector } from "./addon_seam.ts"; // P-AGENT.10: enterprise add-on seam
 import { importSpec } from "../harness/agent/import_gate.ts"; // P-AGENT.5/.9: fail-closed imported spec scan + trust label
 import { ScannerClient } from "../harness/security/scanner_client.ts";
+import { resolveScannerEnv } from "../harness/security/scanner_env.ts";
 import { startAgentRun, approveAgentRun } from "./agent_run.ts"; // P-AGENT.4-live/.11a: gated runs + enforced approval halts
 import { listTraces, loadTrace } from "../harness/agent/trace.ts"; // P-AGENT.13: run traces
 import { probeEnabledServers } from "./mcp_probe.ts"; // P-AGENT.12: MCP tool discovery for the Builder catalog
@@ -202,8 +203,10 @@ import { engineDesktopDir } from "./engine_launch.ts"; // P-WINBOOT.2 (ADR-0260)
 import { ensureHiddenConsole, ompWindowsHide } from "./console_host.ts"; // P-BROWSER.4 (ADR-0415): a hidden console the omp children share
 import { setDefaultWindowsHide } from "./acp.ts";
 import { HeadedBrowserRevealer } from "./headed_browser_reveal.ts"; // P-BROWSER.5 (ADR-0456): show the headed browser omp's broker spawns hidden
-import { lucidStart, startEnv, startFolder, StartFolderError } from "./start_folder.ts"; // P-SEC.STARTFOLDER1 (ADR-0858)
-import { bunFlags, bunProbeVerdict, isOmpSpawnFailure, OMP_PROBE_TIMEOUT_MS, ompLaunch, ompUnavailableReport, resolveOmpBin } from "./omp_bin.ts"; // the omp binary, PROVEN runnable (fixes the v2.0.0 OAuth EPERM)
+import { lucidStart, startEnv, StartFolderError } from "./start_folder.ts"; // P-SEC.STARTFOLDER1 (ADR-0858)
+import { bunFlags, isOmpSpawnFailure, ompLaunch, ompUnavailableReport } from "./omp_bin.ts";
+import { engineOmp, engineOmpBin } from "./omp_engine.ts"; // the omp binary, PROVEN runnable and of a tested version
+import { findLeftOut, type LeftOut, LeftOutMemory, leftOutNote } from "../harness/launcher/left_out.ts"; // P-GATE.2 (ADR-0853)
 import { listLocalProviders, upsertLocalProvider, removeLocalProvider, setLocalProviderEnabled, vaultHoldsRef } from "./settings_store.ts";
 import { oauthMemory, setOauthMemory } from "./settings_store.ts"; // P-AUTH.RELOGIN1 (ADR-0640)
 import { setWorldUpdatesAnnounced, worldUpdatesAnnounced } from "./settings_store.ts"; // P-WORLDS.UPDATE1 (ADR-0685)
@@ -1737,53 +1740,17 @@ function agedResources(data: CreatorResourcesData, now: number): CreatorResource
   };
 }
 
-// The omp binary, resolved ONCE per engine process and PROVEN to run.
-//
-// v2.0.0 regression this fixes: this resolver accepted `LUCID_OMP_BIN` on existence alone. In a packaged
-// Windows install that path lives under C:\Program Files, whose ACLs made Bun's read of the shim's target
-// fail, so "Connect via OAuth" died with `EPERM reading ...pi-coding-agent\dist\cli.js` instead of
-// returning a sign-in URL. Existence was never the question. resolveOmpBin probes each candidate by
-// actually running it (`--version`) and falls through to one that works.
-//
-// Cached because the probe spawns: the broker, logout, and every later call reuse one answer.
+const leftOutMemory = new LeftOutMemory();
+
+// The omp binary: one per engine process, proven to run and of a tested version (omp_engine.ts).
 // P-OMP-BOOT.1 (ADR-0357): set once by ompBin() when NOTHING runs. Read by the request catch so the
-// hundredth identical failure costs one line, not one stack trace.
+// hundredth identical failure costs one line, not one stack trace. A slow probe does not set it.
 let ompUnrunnable: string | null = null;
 let ompFailures = 0; // requests already refused for that one reason, so the log stops repeating itself
-let ompBinCache: string | null = null;
 function ompBin(): string {
-  if (ompBinCache) return ompBinCache;
-  startFolder(); // throws its own reason (ADR-0858); inside the probe it would read as "no omp"
-  const probe = (candidate: string): boolean | "timeout" => {
-    try {
-      // A real capability probe. `--version` touches no auth, no network and no session state, so it is
-      // safe to run at resolve time. P-OMP-BOOT.2 (ADR-0358): the budget is now OMP_PROBE_TIMEOUT_MS and
-      // a timeout is reported as its own verdict, because 6 s condemned a perfectly good bundled omp on
-      // a cold, antivirus-scanned launch (10 of 21 boots in the reported reproduction).
-      return bunProbeVerdict(Bun.spawnSync([candidate, "--version"], { ...lucidStart(), stdout: "ignore", stderr: "ignore", timeout: OMP_PROBE_TIMEOUT_MS }));
-    } catch { return false; } // EPERM / ENOENT / EACCES all mean "cannot run this one"
-  };
-  const r = resolveOmpBin(
-    { envBin: process.env.LUCID_OMP_BIN, home: homedir(), exeSuffix: process.platform === "win32" ? ".exe" : "", join },
-    probe,
-  );
-  if (r.indeterminate) {
-    // NOT fatal, and deliberately does NOT set ompUnrunnable: a slow probe is no evidence that the
-    // binary is missing, and the old code's fall-through to a bare `omp` is what turned a slow laptop
-    // into ten days of dead turns. Use the candidate and say why once.
-    console.error(`[omp] probe timed out; using ${r.bin} anyway (slow cold start, not a missing binary): ${r.timedOut.join(", ")}`);
-  } else if (!r.proven) {
-    // Name every path we tried. This is the line that turns "OAuth just fails" into a diagnosable report,
-    // which is exactly what the field report for this bug lacked.
-    // P-OMP-BOOT.1 (ADR-0357): and record it, so the per-request catch can report THIS instead of
-    // reprinting a ten-line spawn stack on every /api/commands and /api/modes poll forever.
-    ompUnrunnable = ompUnavailableReport(r).detail;
-    console.error(`[omp] no runnable omp found; tried: ${r.rejected.join(", ")}`);
-  } else if (r.rejected.length) {
-    console.error(`[omp] using ${r.bin} (skipped unrunnable: ${r.rejected.join(", ")})`);
-  }
-  ompBinCache = r.bin;
-  return r.bin;
+  const r = engineOmp();
+  if (!r.proven && !r.indeterminate) ompUnrunnable = ompUnavailableReport(r).detail;
+  return engineOmpBin();
 }
 
 // P-WINBOOT.2 (ADR-0260): the engine's on-disk base. In the `bun build --compile` engine binary,
@@ -1846,6 +1813,7 @@ delete process.env.LUCID_MAIN_TOKEN;
 // attach to it (acp.ts spawns them with windowsHide only when there is none). omp decides from its own
 // console whether ITS children (the shared headed Chromium, the Python kernel, hub daemons) are spawned
 // with SW_HIDE; without this the agent's visible browser came up as a white, unclosable rectangle.
+resolveScannerEnv(process.env, REPO_DIR); // P-GATE.2 (ADR-0853): the scanner of every omp and scan from here on
 {
   const con = ensureHiddenConsole();
   setDefaultWindowsHide(ompWindowsHide); // omp children attach to the (hidden) console from here on
@@ -4138,7 +4106,7 @@ return Bun.serve({
       if (p === "/api/agent/run/approve" && req.method === "POST") {
         const b = await readBody<{ runId?: unknown; approve?: unknown; reason?: unknown }>(req);
         const runId = typeof b.runId === "string" ? b.runId : "";
-        const r = approveAgentRun(runId, b.approve === true, typeof b.reason === "string" ? b.reason : undefined);
+        const r = await approveAgentRun(runId, b.approve === true, typeof b.reason === "string" ? b.reason : undefined);
         return json({ ok: r.ok, data: { output: r.output ?? "", error: r.error ?? "", blocked: !!r.blocked, reason: r.reason ?? "", paused: r.paused ?? null, runId: r.runId ?? "" } });
       }
       // P-APPEAR.1: the personalized chat-interface background (image + display mode). Its own file, so
@@ -6473,6 +6441,16 @@ return Bun.serve({
         return json({ ok: true, data: { changed } });
       }
       if (p === "/api/skills") return json({ ok: true, data: await listSkills() });
+      // P-GATE.2 (ADR-0853): program code for omp that LUCID does not use: Main's folder for the Skills view, and a note
+      // for each folder with an agent whose set of files the user was not told about. POST: the user saw the note.
+      if (p === "/api/left-out") {
+        const folders = [...new Set([currentWorkspace(), ...(await fleet.status()).lanes.map((l) => l.cwd)])];
+        const found = await Promise.all(folders.map((f) => findLeftOut(f)));
+        if (req.method === "POST") { for (const items of found) if (items.length) await leftOutMemory.told(items); return json({ ok: true, data: {} }); }
+        const fresh = new Map<string, LeftOut>();
+        for (const items of found) if (await leftOutMemory.isNew(items)) for (const x of items) fresh.set(x.path, x);
+        return json({ ok: true, data: { items: found[0], note: fresh.size ? leftOutNote([...fresh.values()]) : null } });
+      }
       // P-SKILL.1 (ADR-0045): gated drop-import. Each dropped .md is scanned fail-closed; clean ones
       // are written under .omp/skills/<slug>/SKILL.md, flagged ones are held for Security-panel review.
       if (p === "/api/skills/import" && req.method === "POST") {

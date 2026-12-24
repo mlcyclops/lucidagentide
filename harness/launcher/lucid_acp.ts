@@ -19,14 +19,16 @@
 // └─────────────────────────────────────────────────────────────────────────┘
 
 import { launchDir } from "./launch_env.ts"; // stays first
-import { spawn as nodeSpawn } from "node:child_process";
+import { spawn as nodeSpawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
+import type { Readable, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
 import { setProjectDir } from "@oh-my-pi/pi-utils";
 import { BUILD_POLICY, DELEGATION_POLICY } from "../prompt/assembler.ts";
 import { ScannerClient, ScanUnavailableError } from "../security/scanner_client.ts";
+import { resolveScannerEnv } from "../security/scanner_env.ts";
 import { runAgentFirewall } from "../mcp/agent_firewall.ts";
 import { formatStats, rateLimits, sessionStats } from "../../tools/session_metrics.ts";
 // NOTE: tools/kb_cli.ts is imported LAZILY inside the `kb` subcommand (never at module top).
@@ -40,9 +42,15 @@ import { egressAuditSink } from "../../desktop/egress_audit.ts"; // P-SANDBOX.3 
 import { caps } from "../runs/profiles.ts";
 import { managedConfig, managedRequireIsolation } from "../../desktop/managed_config.ts";
 import { resolvedRepo } from "../../desktop/repo_root.ts"; // P-GATE-PATH.1 (ADR-0356): the ONE probed repo root
-import { programPath } from "../../desktop/exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
+import { judgeOmp, TESTED_OMP, versionOfPackage } from "../../desktop/omp_version.ts"; // P-GATE.2 (ADR-0853)
+import { protectionRefusal, REPAIR } from "../omp/protection_refusal.ts";
+import { findLeftOut, LeftOutMemory, leftOutNote } from "./left_out.ts";
+import { installedFolders, lastConfigs, sessionArgs, type SessionStart as Session, TERMINAL_SESSION } from "./omp_start.ts";
+import { gateStart } from "./start_gate.ts";
+import { SessionStart } from "../../desktop/session_start.ts";
 import { inWorkspace, lucidStart, startEnv } from "../../desktop/start_folder.ts"; // P-SEC.STARTFOLDER1 (ADR-0858)
-import { bunFlags, flagStartsOf, ompLaunch } from "../../desktop/omp_bin.ts"; // ADR-0838
+import { bunFlags, flagStartsOf, lucidOmpCandidates, nodeProbeVerdict, OMP_PROBE_TIMEOUT_MS, ompSessionLaunch, type OmpVerdict, resolveOmpBin } from "../../desktop/omp_bin.ts"; // ADR-0838
+import { ISOLATE_REFUSAL } from "./ide_client.ts";
 
 setProjectDir(launchDir); // the imports are loaded: back to the user's folder
 
@@ -61,105 +69,45 @@ export function repoRoot(): string {
   return resolvedRepo().root;
 }
 
-/** The desktop app's userData dir (Electron app.getPath('userData') == productName under the OS app-data
- *  root) — where first-run provisioning puts the scanner venv. The standalone launcher mirrors it so it
- *  can find that interpreter when an IDE (not Electron) spawned it. */
-function userDataDir(): string {
-  const home = homedir();
-  if (process.platform === "win32") return join(process.env.APPDATA || join(home, "AppData", "Roaming"), "LucidAgentIDE");
-  if (process.platform === "darwin") return join(home, "Library", "Application Support", "LucidAgentIDE");
-  return join(process.env.XDG_CONFIG_HOME || join(home, ".config"), "LucidAgentIDE");
-}
-
-/** Every interpreter the standalone launcher may use for the scanner, best first.
- *
- *  The BUNDLED relocatable CPython comes first, because that is the whole point of ADR-0225: a packaged
- *  install must provision its scanner interpreter OFFLINE. `desktop/runtime.ts` already does exactly
- *  this (`findScannerPython() = bundledPython() ?? venvs`), but it reads Electron's
- *  `process.resourcesPath`, which does not exist here, so this path had NO bundled branch at all and
- *  fell through `scanner_client.resolvePython()` to the bare name `python`.
- *
- *  P-SCANPY.1 (ADR-0366): that is why a packaged arm64 install failed `lucid check` with "scanner
- *  sidecar unreachable: scanner stdin not writable" on a box whose bundled interpreter was sitting
- *  right there and working. Ubuntu 24.04 ships `python3` and NO `python`, so the fallback could not
- *  resolve and the child died instantly. Nothing arm64-specific about it: `bin/lucid` is the binary the
- *  marketplace IDE extensions spawn (P-EXT.1/ADR-0038), so on ANY packaged platform without a global
- *  `python` or a pre-existing scanner venv, the gated ACP agent could not start.
- *
- *  Two bundled layouts, because the launcher runs from both: a packaged tree puts `repo` and `runtimes`
- *  side by side under `resources/`, while a dev checkout has `desktop/runtimes/` (build/fetch-runtimes
- *  writes there). POSIX prefers `bin/python3` and falls back to the versioned `bin/python3.12`, the real
- *  binary the aliases symlink to, matching runtime.ts bundledPython(). */
-function scannerPythonCandidates(repo: string): string[] {
-  const leaf = `python-${process.platform}-${process.arch}`;
-  const rel = process.platform === "win32"
-    ? [["python.exe"]]
-    : [["bin", "python3"], ["bin", "python3.12"], ["bin", "python"]];
-  const out: string[] = [];
-  for (const base of [join(repo, "..", "runtimes", leaf), join(repo, "desktop", "runtimes", leaf)]) {
-    for (const parts of rel) out.push(join(base, ...parts));
-  }
-  // Then the venvs: a dev checkout's project venv, then the desktop app's first-run provisioning.
-  const venvPy = process.platform === "win32" ? ["Scripts", "python.exe"] : ["bin", "python"];
-  for (const venv of [join(repo, "scanner-sidecar", ".venv"), join(userDataDir(), "runtimes", "scanner-venv")]) {
-    out.push(join(venv, ...venvPy));
-  }
-  return out;
-}
-
-/** Point the scanner at the REAL on-disk sidecar + a usable Python, so the gate's fail-closed scan can
- *  actually run from a standalone/compiled launch. Best-effort: if no interpreter is found the preflight
- *  simply fails closed (never a false "safe"). Mutates `env` (and so the omp child inherits it). */
-export function resolveScannerEnv(env: Env, repo: string): void {
-  env.LUCID_SCANNER_DIR = join(repo, "scanner-sidecar");
-  if (env.SCANNER_PYTHON && existsSync(env.SCANNER_PYTHON)) return;
-  for (const cand of scannerPythonCandidates(repo)) {
-    if (existsSync(cand)) {
-      env.SCANNER_PYTHON = cand;
-      return;
-    }
-  }
-}
-
 export interface LaunchAssets {
   repo: string;
-  /** The security gate omp extension — MANDATORY (its absence is fail-closed). */
+  /** The security gate omp extension: MANDATORY (its absence is fail-closed). */
   gate: string;
-  /** The MCP tool-result gate omp extension (P-MCP-GATE.1) — scans/withholds external MCP output. */
-  mcpResultGate: string;
-  /** The AskSage gov-gateway provider extension — no-op without ASKSAGE_API_KEY. */
-  asksage: string;
-  /** The Azure OpenAI Entra ID sign-in extension (ADR-0504), no-op unless AZURE_OPENAI_AUTH_MODE asks. */
-  azureEntra: string;
-  /** The LUCID skin extension (P-THEME.1) — cosmetic, fail-open; skins the TUI session only. */
-  lucidTheme: string;
-  /** The LUCID welcome extension (P-BRAND.1) — cosmetic, fail-open; paints the LUCID banner over omp's
-   *  suppressed welcome. TUI only. */
-  lucidWelcome: string;
   /** The `startup.quiet` config overlay that suppresses omp's own welcome box for the gated TUI. */
   lucidTuiConfig: string;
-  /** Task-isolation config overlay (ADR-0028) — used only with --isolate. */
+  /** The settings overlay every ACP and RPC session gets (ADR-0028). */
   acpConfig: string;
 }
 
 export function assets(repo: string = repoRoot()): LaunchAssets {
   const omp = (f: string) => join(repo, "harness", "omp", f);
-  return { repo, gate: omp("security_extension.ts"), asksage: omp("asksage_extension.ts"), azureEntra: omp("azure_entra_extension.ts"), acpConfig: omp("acp_config.yml"), mcpResultGate: omp("mcp_result_gate.ts"), lucidTheme: omp("lucid_theme_extension.ts"), lucidWelcome: omp("lucid_welcome_extension.ts"), lucidTuiConfig: omp("lucid_tui.config.yml") };
+  return { repo, gate: omp("security_extension.ts"), acpConfig: omp("acp_config.yml"), lucidTuiConfig: omp("lucid_tui.config.yml") };
 }
 
-/** Resolve the omp binary: explicit env → the bundled copy in the repo node_modules → the user's bun
- *  bin → the omp on PATH, by its absolute path. Mirrors acp_backend.ts ompBin(), and ALSO checks the bundled
- *  node_modules/.bin/omp that the desktop findOmp() misses (so a packaged launch needs no install). Null when
- *  there is none: never the bare `omp`, which Windows looks up in the working folder first (P-SEC.SPAWNPATH1,
- *  ADR-0833), and the launcher's working folder is usually the project the agent writes to. */
-export function resolveOmp(env: Env = process.env, repo: string = repoRoot()): string | null {
-  const candidates = [
-    env.LUCID_OMP_BIN,
-    join(repo, "node_modules", ".bin", `omp${EXE}`),
-    join(homedir(), ".bun", "bin", `omp${EXE}`),
-  ].filter((c): c is string => !!c);
-  for (const c of candidates) if (existsSync(c)) return c;
-  return programPath("omp", env);
+/** One omp, for the launcher: did it run, and was LUCID tested with its version (P-GATE.2, ADR-0853)? The script of an
+ *  npm package has its version beside it; any other program is asked. */
+function probeOmp(omp: string, env: Env): OmpVerdict {
+  const own = versionOfPackage(omp);
+  if (own !== null) return TESTED_OMP.includes(own) ? true : { untested: own };
+  const r = spawnSync(omp, ["--version"], { ...lucidStart(env), encoding: "utf8", timeout: OMP_PROBE_TIMEOUT_MS, windowsHide: true });
+  return judgeOmp(omp, nodeProbeVerdict(r), r.stdout ?? "");
+}
+
+/** The omp to start: the app's candidates in the app's order (omp_bin.ts): the one LUCID_OMP_BIN names, the bundled copy,
+ *  the user's bun bin, the omp on PATH by its absolute path. The first that runs and is a tested version is taken, and
+ *  `say` gets one line that names each untested one before it. Null when no candidate is a file; throws, with the text
+ *  for the user, when none of those that are may be started. Never the bare `omp`, which Windows looks up in the working
+ *  folder first (P-SEC.SPAWNPATH1, ADR-0833), and the launcher's working folder is usually the project the agent writes to. */
+export function launcherOmp(env: Env = process.env, repo: string = repoRoot(), say: (s: string) => void = () => {}, home: string = homedir()): string | null {
+  const r = resolveOmpBin(lucidOmpCandidates(env, repo, home), (c) => probeOmp(c, env));
+  if (r.proven || r.indeterminate) {
+    if (r.untested) say(`[lucid] LUCID was not tested with ${r.untested.map((u) => `omp ${u.version} (${u.bin})`).join(" or ")}, and runs ${r.bin}\n`);
+    return r.bin;
+  }
+  if (r.refusal) throw new Error(r.refusal);
+  const there = r.rejected.find((c) => existsSync(c));
+  if (there === undefined) return null;
+  throw new Error(`LUCID did not start its agent: ${there} did not run. ${REPAIR}`);
 }
 
 /** The Bun that runs omp (ADR-0838): LUCID_BUN_BIN, else the install's bundled runtime beside the repo (the compiled
@@ -171,83 +119,108 @@ export function launcherBun(env: Env = process.env, repo: string = repoRoot()): 
   return /^bun(\.exe)?$/i.test(basename(process.execPath)) ? process.execPath : undefined;
 }
 
-const NO_OMP = "omp is not installed (LUCID looked at LUCID_OMP_BIN, the bundled copy, ~/.bun/bin and the folders on PATH). Install it with: bun add -g @oh-my-pi/pi-coding-agent\n";
+const NO_OMP = `omp is not installed (LUCID looked at LUCID_OMP_BIN, the bundled copy, ~/.bun/bin and the folders on PATH). Install it with: bun add -g @oh-my-pi/pi-coding-agent@${TESTED_OMP[0]}\n`;
 
 /** The appended policy, byte-identical to acp_backend.ts:124 (DELEGATION then BUILD). Reproducing
  *  these bytes exactly keeps the cache prefix stable across the desktop shell and the IDE (inv. #6). */
 export const APPENDED_POLICY = `${DELEGATION_POLICY}\n\n${BUILD_POLICY}`;
 
-export interface BuildArgsOpts {
-  gate: string;
-  /** Included when present; a missing asksage extension is not security-critical, so it's omitted, not fatal. */
-  asksage?: string;
-  /** The Azure OpenAI Entra ID extension (ADR-0504); included when present, like asksage. */
-  azureEntra?: string;
-  acpConfig?: string;
-  /** The MCP tool-result gate extension (P-MCP-GATE.1); included when present. */
-  mcpResultGate?: string;
-  /** Opt-in task isolation (ADR-0028 containment). */
-  isolate?: boolean;
+function refuse(err: (s: string) => void, label: string, e: unknown): number {
+  err(`[${label}] FAIL-CLOSED: ${e instanceof Error ? e.message : String(e)}\n`);
+  return 1;
 }
 
-/** Assemble the omp argv for the gated ACP session. The gate `-e` is mandatory and first. */
-export function buildAcpArgs(o: BuildArgsOpts): string[] {
-  const args = ["acp", "-e", o.gate];
-  if (o.mcpResultGate) args.push("-e", o.mcpResultGate);
-  if (o.asksage) args.push("-e", o.asksage);
-  if (o.azureEntra) args.push("-e", o.azureEntra);
-  // The same `--config` overlay the desktop gives every omp child (acp_backend ompConfigArgs): approval
-  // prompts for egress/exec tools, the replace edit mode, and omp's `ask` tool off (P-ASK.1, ADR-0523).
-  if (o.acpConfig) args.push("--config", o.acpConfig);
-  if (o.isolate && o.acpConfig) args.push("--isolate", o.acpConfig);
-  args.push("--append-system-prompt", APPENDED_POLICY);
-  return args;
+/** Say once per set of files which program code for omp this session does not use. The search runs beside the start,
+ *  which waits a moment for it at most: a note that is not ready comes the next time. */
+function leftOutTeller(cwd: string, err: (s: string) => void, label: string): () => Promise<void> {
+  let open = true;
+  const told = (async () => {
+    const memory = new LeftOutMemory();
+    const items = await findLeftOut(cwd);
+    if (!open || !(await memory.isNew(items)) || !open) return;
+    err(`[${label}] ${leftOutNote(items)}\n`);
+    await memory.told(items);
+  })().catch(() => {});
+  return async () => { await Promise.race([told, Bun.sleep(250)]); open = false; };
+}
+
+/** Assemble the omp argv for the gated ACP session: the extensions and settings of sessionArgs (gate first), then the
+ *  policy. The same acp_config overlay the desktop gives every omp child (acp_backend ompConfigs): approval prompts
+ *  for egress/exec tools, the replace edit mode, and omp's `ask` tool off (P-ASK.1, ADR-0523). A missing --config file
+ *  is a hard error in omp, so an overlay goes in only when it is on disk. */
+export function buildAcpArgs(o: { repo: string; workspace?: string }): string[] {
+  return ["acp", ...sessionArgs(acpSession(o)), "--append-system-prompt", APPENDED_POLICY];
 }
 
 /** ADR-0724: the omp argv for a gated RPC session, the session omp's Chrome side panel starts through the
  *  browser relay's native host (`<launcher> --mode rpc [--resume <id>]`). The ACP session's gate, extensions,
  *  `--config` overlay and appended policy, without the `acp` subcommand; `passthru` carries `--mode rpc` and
  *  what the native host adds. No TUI-only extension: their output would corrupt the RPC stream. */
-export function buildRpcArgs(o: Omit<BuildArgsOpts, "isolate"> & { passthru: readonly string[] }): string[] {
-  return [...buildAcpArgs(o).slice(1), ...o.passthru];
+export function buildRpcArgs(o: { repo: string; workspace?: string; passthru: readonly string[] }): string[] {
+  const session = acpSession({ ...o, userConfigs: userConfigs(o.passthru) });
+  return [...sessionArgs(session), "--append-system-prompt", APPENDED_POLICY, ...withLastConfigs(o.passthru, session)];
 }
 
-export interface BuildTuiOpts {
-  gate: string;
-  /** Included when present; a missing asksage extension is not security-critical, so it's omitted, not fatal. */
-  asksage?: string;
-  /** The Azure OpenAI Entra ID extension (ADR-0504); included when present, like asksage. */
-  azureEntra?: string;
-  /** The MCP tool-result gate extension (P-MCP-GATE.1, ADR-0152); included when present so `lucid tui`
-   *  scans external MCP tool results exactly like `lucid acp`. */
-  mcpResultGate?: string;
-  /** The LUCID skin extension (P-THEME.1, ADR-0160); included when present so the gated terminal wears
-   *  the brand theme. Cosmetic + fail-open — never load-bearing, so absence is fine. */
-  lucidTheme?: string;
-  /** The LUCID welcome extension (P-BRAND.1, issue #314); included when present so the gated terminal
-   *  paints the LUCID banner over omp's suppressed welcome. Cosmetic + fail-open — absence is fine. */
-  lucidWelcome?: string;
-  /** The `startup.quiet` overlay path passed via `--config` to suppress omp's own welcome box. Included
-   *  only when the file exists (a missing --config file is a hard error in omp) and the welcome is on. */
-  quietConfig?: string;
-  /** omp args appended verbatim after the gated flags (initial prompt, --model, --continue, --resume, -p). */
-  passthru?: string[];
+function acpSession(o: { repo: string; workspace?: string; userConfigs?: string[] }): Session {
+  const { acpConfig } = assets(o.repo);
+  return { ...TERMINAL_SESSION, repo: o.repo, workspace: o.workspace ?? process.cwd(), userConfigs: o.userConfigs, configs: existsSync(acpConfig) ? [acpConfig] : [] };
 }
 
-/** Assemble the omp argv for the gated INTERACTIVE terminal session. Same gated `-e` extensions (gate
- *  first) + byte-identical appended policy as `buildAcpArgs`, but WITHOUT the `acp` subcommand — so omp
- *  runs its native TUI. User passthru args come last (omp reads them as flags + the initial prompt). */
-export function buildTuiArgs(o: BuildTuiOpts): string[] {
-  const args = ["-e", o.gate];
-  if (o.mcpResultGate) args.push("-e", o.mcpResultGate);
-  if (o.asksage) args.push("-e", o.asksage);
-  if (o.azureEntra) args.push("-e", o.azureEntra);
-  if (o.lucidTheme) args.push("-e", o.lucidTheme);
-  if (o.lucidWelcome) args.push("-e", o.lucidWelcome);
-  if (o.quietConfig) args.push("--config", o.quietConfig);
-  args.push("--append-system-prompt", APPENDED_POLICY);
-  if (o.passthru?.length) args.push(...o.passthru);
-  return args;
+/** omp's options that name an extension. */
+const EXTENSION_FLAG = /^(?:-e|--extension|--hook|--trusted-extension)(?:=|$)/;
+/** omp's options without a value that a `--` can follow. After any other option omp reads the `--` as its value. */
+const NO_VALUE = /^(?:-p|--print|-c|--continue|--yolo|--auto-approve|--no-[a-z-]+)$/;
+/** Where omp stops reading options in the user's arguments: at `--`, or at the end. */
+function passthruEnd(args: readonly string[]): number {
+  const i = args.findIndex((a, at) => a === "--" && !(args[at - 1]?.startsWith("-") && !args[at - 1]!.includes("=") && !NO_VALUE.test(args[at - 1]!)));
+  return i < 0 ? args.length : i;
+}
+
+/** The settings files the user's arguments name. */
+function userConfigs(passthru: readonly string[]): string[] {
+  return passthru.slice(0, passthruEnd(passthru)).flatMap((a, i, all) => (all[i - 1] === "--config" ? [a] : a.startsWith("--config=") ? [a.slice("--config=".length)] : []));
+}
+
+/** The approval mode the user's arguments name, if any. */
+function approvalMode(passthru: readonly string[]): string | undefined {
+  const args = passthru.slice(0, passthruEnd(passthru));
+  if (args.some((a) => a === "--yolo" || a === "--auto-approve")) return "yolo";
+  return args.flatMap((a, i) => (args[i - 1] === "--approval-mode" ? [a] : a.startsWith("--approval-mode=") ? [a.slice("--approval-mode=".length)] : [])).at(-1);
+}
+
+/** The user's arguments, with LUCID's last settings files again after the user's own: the last file wins. */
+function withLastConfigs(passthru: readonly string[], session: Session): string[] {
+  if (!session.userConfigs?.length) return [...passthru];
+  const end = passthruEnd(passthru);
+  return [...passthru.slice(0, end), ...lastConfigs(session), ...passthru.slice(end)];
+}
+
+/** Refuse a user's option that names an extension: LUCID loads only its own. */
+function refusedOption(passthru: readonly string[], err: (s: string) => void, label: string): boolean {
+  const foreign = passthru.slice(0, passthruEnd(passthru)).find((x) => EXTENSION_FLAG.test(x));
+  if (foreign) err(`[${label}] LUCID loads only its own extensions, so it does not take ${foreign.split("=")[0]}. In omp itself the option works as before.\n`);
+  return foreign !== undefined;
+}
+
+/** Assemble the omp argv for the gated INTERACTIVE terminal session. The same protecting extensions + byte-identical
+ *  appended policy as `buildAcpArgs`, plus LUCID's look (P-THEME.1, P-BRAND.1), but WITHOUT the `acp` subcommand, so omp
+ *  runs its native TUI. User passthru args come last (omp reads them as flags + the initial prompt); when they name
+ *  settings files, LUCID's session settings follow them, because the last file wins. */
+export function buildTuiArgs(o: { repo: string; workspace?: string; welcome?: boolean; passthru?: readonly string[] }): string[] {
+  const { lucidTuiConfig } = assets(o.repo);
+  const passthru = o.passthru ?? [];
+  const session: Session = {
+    ...TERMINAL_SESSION,
+    repo: o.repo,
+    workspace: o.workspace ?? process.cwd(),
+    // The terminal has no command policy of LUCID's: omp asks as the user set it, and not at all after --yolo.
+    asks: "as set",
+    convenience: [...TERMINAL_SESSION.convenience, "token_speed_extension", "lucid_theme_extension", ...(o.welcome ? ["lucid_welcome_extension"] : [])],
+    configs: o.welcome && existsSync(lucidTuiConfig) ? [lucidTuiConfig] : [],
+    userConfigs: userConfigs(passthru),
+    mode: approvalMode(passthru),
+  };
+  return [...sessionArgs(session), "--append-system-prompt", APPENDED_POLICY, ...withLastConfigs(passthru, session)];
 }
 
 export interface PreflightResult { ok: boolean; reason?: string }
@@ -270,14 +243,14 @@ export async function probeScanner(timeoutMs = 4000): Promise<PreflightResult> {
 /** Fail-closed startup preflight: the gate extension must EXIST and the scanner must be REACHABLE.
  *  `scannerProbe` is injectable so the gate cannot be bypassed and so tests need no live sidecar. */
 export async function preflight(o: { gate: string; scannerProbe?: () => Promise<PreflightResult> }): Promise<PreflightResult> {
-  if (!existsSync(o.gate)) return { ok: false, reason: `security gate extension missing: ${o.gate}` };
+  if (!existsSync(o.gate)) return { ok: false, reason: protectionRefusal([basename(o.gate)]) };
   const scan = await (o.scannerProbe ?? probeScanner)();
   if (!scan.ok) return { ok: false, reason: `scanner sidecar unreachable: ${scan.reason ?? "unknown"}` };
   return { ok: true };
 }
 
-interface SpawnedLike { on(ev: "exit" | "error", cb: (arg: any) => void): void }
-export type SpawnFn = (cmd: string, args: string[], opts: { cwd: string; stdio: "inherit"; env: Env }) => SpawnedLike;
+interface SpawnedLike { on(ev: "exit" | "error", cb: (arg: any) => void): void; stdin?: Writable | null; stdout?: Readable | null; stderr?: Readable | null; kill?(): void }
+export type SpawnFn = (cmd: string, args: string[], opts: { cwd: string; stdio: "inherit" | ["pipe", "pipe", "pipe"]; env: Env }) => SpawnedLike;
 
 export interface RunAcpOpts {
   cwd?: string;
@@ -292,6 +265,8 @@ export interface RunAcpOpts {
   /** Injectable for tests; defaults to starting the real mediated-egress proxy (ADR-0166). */
   proxyStart?: ProxyStartFn;
   stderr?: (s: string) => void;
+  /** Injectable for tests; defaults to this process's own stdin and stdout, where the client speaks. */
+  client?: { stdin?: Readable; stdout?: Writable };
 }
 
 /** ADR-0157 (P-SANDBOX.1): the real backend resolution for this machine — platform + PATH + the
@@ -323,10 +298,10 @@ const liveProxyStart: ProxyStartFn = async () => {
   };
 };
 
-/** Spawn the gated omp over inherited stdio; resolve the child's exit code (127 on spawn error). The
- *  single spawn path shared by `lucid acp` (ACP passthrough) and `lucid tui` (native terminal), so both
- *  surfaces inherit the same fail-closed launch. */
-async function execGated(o: { omp: string; args: string[]; cwd: string; env: Env; spawnFn: SpawnFn; sandbox: BackendResolution; proxyStart?: ProxyStartFn; err: (s: string) => void; label: string }): Promise<number> {
+/** Spawn the gated omp; resolve the child's exit code (127 on spawn error). The single spawn path shared by
+ *  `lucid acp` and the browser panel's session (`client`: their prompts wait for omp's report, start_gate.ts) and
+ *  `lucid tui` (native terminal, inherited stdio), so every surface has the same fail-closed launch. */
+async function execGated(o: { client?: { stdin?: Readable; stdout?: Writable }; omp: string; args: string[]; cwd: string; env: Env; spawnFn: SpawnFn; sandbox: BackendResolution; proxyStart?: ProxyStartFn; err: (s: string) => void; label: string }): Promise<number> {
   // P-SANDBOX.1 (ADR-0157): the runtime execution boundary, decided at THE spawn. The interactive
   // launcher session runs trusted-local caps; wrapForProfile owns the fail-closed rules (a managed
   // require-isolation with no backend refuses here, exactly like the scanner preflight).
@@ -342,20 +317,27 @@ async function execGated(o: { omp: string; args: string[]; cwd: string; env: Env
   }
   // P-SEC.STARTFOLDER1 (ADR-0858): omp starts on LUCID's Bun (ADR-0838) in LUCID's start folder and goes to the project by --cwd.
   let start: ReturnType<typeof lucidStart>;
-  let argv: string[];
+  let argv: string[], installRoots: string[];
   try {
     start = lucidStart(o.env);
-    argv = [...ompLaunch(o.omp, launcherBun(o.env)), ...inWorkspace(o.args, o.cwd)];
+    argv = [...ompSessionLaunch(o.omp, resolve(o.cwd), o.env, launcherBun(o.env)), ...inWorkspace(o.args, o.cwd)];
+    installRoots = installedFolders(repoRoot(), o.env.LUCID_BUN_BIN);
   } catch (e) { o.err(`[${o.label}] ${e instanceof Error ? e.message : String(e)}\n`); return 1; }
-  const d = wrapForProfile({ argv, caps: profileCaps, ctx: { workspace: resolve(o.cwd), proxy, startFolder: start.cwd }, resolution: o.sandbox });
+  const d = wrapForProfile({ argv, caps: profileCaps, ctx: { workspace: resolve(o.cwd), proxy, startFolder: start.cwd, installRoots }, resolution: o.sandbox });
   if (d.action === "refuse") {
     o.err(`[${o.label}] FAIL-CLOSED: ${d.reason}\n[${o.label}] refusing to start — exec must be runtime-isolated under this org's policy (ADR-0157).\n`);
     return Promise.resolve(1);
   }
   if (d.disclosed) o.err(`[${o.label}] ${sandboxDisclosure()}\n`);
-  const child = o.spawnFn(d.plan.cmd, d.plan.args, { cwd: start.cwd, stdio: "inherit", env: { ...start.env, ...d.plan.env } });
+  const starts = o.client ? SessionStart.of(o.args) : null;
+  const child = o.spawnFn(d.plan.cmd, d.plan.args, { cwd: start.cwd, stdio: starts ? ["pipe", "pipe", "pipe"] : "inherit", env: { ...start.env, ...d.plan.env, ...starts?.env } });
+  let refused = false;
+  const { stdin, stdout, stderr } = child;
+  const ended = starts && stdin && stdout && stderr
+    ? gateStart({ stdin, stdout, stderr, kill: () => { refused = true; child.kill?.(); } }, { stdin: o.client?.stdin ?? process.stdin, stdout: o.client?.stdout ?? process.stdout, err: o.err }, starts)
+    : async () => {};
   return new Promise<number>((resolve) => {
-    child.on("exit", (code: number | null) => resolve(code ?? 0));
+    child.on("exit", (code: number | null) => { void ended().then(() => resolve(refused ? 1 : code ?? 0)); });
     child.on("error", (e: unknown) => { o.err(`[${o.label}] failed to launch omp: ${String(e)}\n`); resolve(127); });
   });
 }
@@ -371,9 +353,15 @@ export async function runAcp(o: RunAcpOpts = {}): Promise<number> {
   const err = o.stderr ?? ((s) => void process.stderr.write(s));
   const a = assets();
 
+  if (o.isolate) {
+    err(`[lucid acp] ${ISOLATE_REFUSAL} Start it without --isolate.\n`);
+    return 2;
+  }
   // Real path only (tests inject scannerProbe): point the scanner at the on-disk sidecar + interpreter
   // so the fail-closed probe can actually run from a standalone/compiled launch. The omp child inherits it.
   if (!o.scannerProbe) resolveScannerEnv(process.env, a.repo);
+  const cwd = o.cwd ?? env.LUCID_WORKSPACE ?? process.cwd();
+  const tellLeftOut = o.scannerProbe ? null : leftOutTeller(cwd, err, "lucid acp"); // the real path only, like the scanner
 
   const pf = await preflight({ gate: a.gate, scannerProbe: o.scannerProbe });
   if (!pf.ok) {
@@ -381,22 +369,13 @@ export async function runAcp(o: RunAcpOpts = {}): Promise<number> {
     return 1;
   }
 
-  const omp = resolveOmp(env, a.repo);
+  let omp: string | null, args: string[];
+  try { omp = launcherOmp(env, a.repo, err); args = buildAcpArgs({ repo: a.repo, workspace: cwd }); } catch (e) { return refuse(err, "lucid acp", e); }
   if (!omp) { err(`[lucid acp] ${NO_OMP}`); return 1; }
-  const asksage = existsSync(a.asksage) ? a.asksage : undefined;
-  const azureEntra = existsSync(a.azureEntra) ? a.azureEntra : undefined;
-  // A missing --config file is a hard error in omp, so the overlay is present-only (as on the desktop).
-  // --isolate needs it, so an isolation request without it refuses rather than running un-isolated.
-  const acpConfig = existsSync(a.acpConfig) ? a.acpConfig : undefined;
-  if (o.isolate && !acpConfig) {
-    err(`[lucid acp] FAIL-CLOSED: --isolate needs ${a.acpConfig}, which is missing\n`);
-    return 1;
-  }
-  const args = buildAcpArgs({ gate: a.gate, asksage, azureEntra, acpConfig, isolate: o.isolate, mcpResultGate: existsSync(a.mcpResultGate) ? a.mcpResultGate : undefined });
-  const cwd = o.cwd ?? env.LUCID_WORKSPACE ?? process.cwd();
   const spawnFn = o.spawnFn ?? ((c, ar, op) => nodeSpawn(c, ar, op as never) as unknown as SpawnedLike);
+  await tellLeftOut?.();
 
-  return await execGated({ omp, args, cwd, env, spawnFn, sandbox: o.sandbox ?? liveSandboxResolution(), proxyStart: o.proxyStart, err, label: "lucid acp" });
+  return await execGated({ omp, args, cwd, env, spawnFn, sandbox: o.sandbox ?? liveSandboxResolution(), proxyStart: o.proxyStart, err, label: "lucid acp", client: o.client ?? {} });
 }
 
 export interface RunTuiOpts {
@@ -427,7 +406,10 @@ export async function runTui(o: RunTuiOpts = {}): Promise<number> {
   const err = o.stderr ?? ((s) => void process.stderr.write(s));
   const a = assets();
 
+  if (refusedOption(o.passthru ?? [], err, "lucid tui")) return 2;
   if (!o.scannerProbe) resolveScannerEnv(process.env, a.repo);
+  const cwd = o.cwd ?? env.LUCID_WORKSPACE ?? process.cwd();
+  const tellLeftOut = o.scannerProbe ? null : leftOutTeller(cwd, err, "lucid tui"); // the real path only, like the scanner
 
   const pf = await preflight({ gate: a.gate, scannerProbe: o.scannerProbe });
   if (!pf.ok) {
@@ -435,21 +417,14 @@ export async function runTui(o: RunTuiOpts = {}): Promise<number> {
     return 1;
   }
 
-  const omp = resolveOmp(env, a.repo);
-  if (!omp) { err(`[lucid tui] ${NO_OMP}`); return 1; }
-  const asksage = existsSync(a.asksage) ? a.asksage : undefined;
-  const azureEntra = existsSync(a.azureEntra) ? a.azureEntra : undefined;
-  const mcpResultGate = existsSync(a.mcpResultGate) ? a.mcpResultGate : undefined;
-  const lucidTheme = existsSync(a.lucidTheme) ? a.lucidTheme : undefined;
   // P-BRAND.1 (issue #314): the LUCID welcome replaces omp's own welcome box. `LUCID_WELCOME=off` restores
-  // omp's default (so we then skip BOTH the welcome -e AND the startup.quiet overlay). The overlay is only
-  // passed when the file exists — a missing --config file is a hard error in omp, so absence must fail OPEN.
-  const wantWelcome = !/^(off|0|false)$/i.test((env.LUCID_WELCOME ?? "").trim());
-  const lucidWelcome = wantWelcome && existsSync(a.lucidWelcome) ? a.lucidWelcome : undefined;
-  const quietConfig = wantWelcome && existsSync(a.lucidTuiConfig) ? a.lucidTuiConfig : undefined;
-  const args = buildTuiArgs({ gate: a.gate, asksage, azureEntra, mcpResultGate, lucidTheme, lucidWelcome, quietConfig, passthru: o.passthru });
-  const cwd = o.cwd ?? env.LUCID_WORKSPACE ?? process.cwd();
+  // omp's default (so we then skip BOTH the welcome extension AND the startup.quiet overlay).
+  const welcome = !/^(off|0|false)$/i.test((env.LUCID_WELCOME ?? "").trim());
+  let omp: string | null, args: string[];
+  try { omp = launcherOmp(env, a.repo, err); args = buildTuiArgs({ repo: a.repo, workspace: cwd, welcome, passthru: o.passthru }); } catch (e) { return refuse(err, "lucid tui", e); }
+  if (!omp) { err(`[lucid tui] ${NO_OMP}`); return 1; }
   const spawnFn = o.spawnFn ?? ((c, ar, op) => nodeSpawn(c, ar, op as never) as unknown as SpawnedLike);
+  await tellLeftOut?.();
 
   return await execGated({ omp, args, cwd, env, spawnFn, sandbox: o.sandbox ?? liveSandboxResolution(), proxyStart: o.proxyStart, err, label: "lucid tui" });
 }
@@ -469,25 +444,21 @@ export async function runRpc(o: RunRpcOpts): Promise<number> {
   const env = o.env ?? process.env;
   const err = o.stderr ?? ((s) => void process.stderr.write(s));
   const a = assets();
+  if (refusedOption(o.passthru, err, "lucid rpc")) return 2;
   if (!o.scannerProbe) resolveScannerEnv(process.env, a.repo);
+  const cwd = o.cwd ?? process.cwd(); // the native host starts the child in the directory the panel chose
+  const tellLeftOut = o.scannerProbe ? null : leftOutTeller(cwd, err, "lucid rpc"); // the real path only, like the scanner
   const pf = await preflight({ gate: a.gate, scannerProbe: o.scannerProbe });
   if (!pf.ok) {
     err(`[lucid rpc] FAIL-CLOSED: ${pf.reason}\n[lucid rpc] refusing to start: the Lucid security gate must be loaded (never an ungated agent).\n`);
     return 1;
   }
-  const omp = resolveOmp(env, a.repo);
+  let omp: string | null, args: string[];
+  try { omp = launcherOmp(env, a.repo, err); args = buildRpcArgs({ repo: a.repo, workspace: cwd, passthru: o.passthru }); } catch (e) { return refuse(err, "lucid rpc", e); }
   if (!omp) { err(`[lucid rpc] ${NO_OMP}`); return 1; }
-  const args = buildRpcArgs({
-    gate: a.gate,
-    asksage: existsSync(a.asksage) ? a.asksage : undefined,
-    azureEntra: existsSync(a.azureEntra) ? a.azureEntra : undefined,
-    acpConfig: existsSync(a.acpConfig) ? a.acpConfig : undefined,
-    mcpResultGate: existsSync(a.mcpResultGate) ? a.mcpResultGate : undefined,
-    passthru: o.passthru,
-  });
-  const cwd = o.cwd ?? process.cwd(); // the native host starts the child in the directory the panel chose
   const spawnFn = o.spawnFn ?? ((c, ar, op) => nodeSpawn(c, ar, op as never) as unknown as SpawnedLike);
-  return await execGated({ omp, args, cwd, env, spawnFn, sandbox: o.sandbox ?? liveSandboxResolution(), proxyStart: o.proxyStart, err, label: "lucid rpc" });
+  await tellLeftOut?.();
+  return await execGated({ omp, args, cwd, env, spawnFn, sandbox: o.sandbox ?? liveSandboxResolution(), proxyStart: o.proxyStart, err, label: "lucid rpc", client: o.client ?? {} });
 }
 
 /** The omp modules the native host needs, loaded at run time so `bun build --compile` (compile-lucid) never
@@ -528,7 +499,7 @@ export async function runRelayHost(o: { scannerProbe?: () => Promise<PreflightRe
 }
 
 /** CLI entry. Bare `lucid` (no subcommand — optionally with omp passthru args like an initial prompt,
- *  `--model`, `-p`) starts the gated TUI, exactly like `lucid tui`; `lucid acp [--isolate]` starts the
+ *  `--model`, `-p`) starts the gated TUI, exactly like `lucid tui`; `lucid acp` starts the
  *  gated ACP session; `lucid check` runs the fail-closed preflight and exits (a diagnostic the IDE /
  *  installer can use); `-h`/`--help`/`help` prints usage. `deps` is an injection seam for tests. */
 export async function main(argv: string[], env: Env = process.env, deps?: { tui?: typeof runTui; acp?: typeof runAcp; rpc?: typeof runRpc; relayHost?: typeof runRelayHost }): Promise<number> {
@@ -600,14 +571,14 @@ export async function main(argv: string[], env: Env = process.env, deps?: { tui?
     return runHerd(rest, env, repoRoot());
   }
   if (sub === "tui") return tui({ passthru: rest, env });
-  if (sub === "acp") return acp({ isolate: rest.includes("--isolate"), env });
+  if (sub === "acp") return acp({ isolate: rest.some((a) => /^--isolate(?:=|$)/.test(a)), env });
   // ADR-0724: the browser relay's native host, and the gated RPC session it starts for omp's Chrome side panel.
   if (sub === "browser-relay" && rest[0] === "native-host") return (deps?.relayHost ?? runRelayHost)();
   if (sub === "--mode" && rest[0] === "rpc") return (deps?.rpc ?? runRpc)({ passthru: argv, env });
 
   if (sub === "-h" || sub === "--help" || sub === "help") {
     process.stderr.write(
-      "usage: lucid [omp args…] | lucid acp [--isolate] | lucid tui [omp args…] | lucid herd [args…] | lucid kb [list|pages|show|search] | lucid stats [--json] | lucid check | lucid agent-firewall --conn <id>\n" +
+      "usage: lucid [omp args…] | lucid acp | lucid tui [omp args…] | lucid herd [args…] | lucid kb [list|pages|show|search] | lucid stats [--json] | lucid check | lucid agent-firewall --conn <id>\n" +
         "  (default)       Bare `lucid` starts the gated TUI — same as `lucid tui`. Non-subcommand args pass through to omp (initial prompt, --model, -p, …).\n" +
         "  acp             Start the gated Lucid ACP agent (omp + the in-process security gate) for an IDE client.\n" +
         "  tui             Start the gated Lucid agent in omp's native terminal UI (explicit alias of the default).\n" +

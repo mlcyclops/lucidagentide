@@ -54,7 +54,7 @@ async function until(cond: () => boolean, what: string, tries = 600): Promise<vo
 }
 
 function engine(pool: HolderPool): FleetLaneManager {
-  const fleet = new FleetLaneManager({ argv: () => ({ cmd: "bun", args: [FAKE] }), masterModel: () => "m", sample: async () => healthy, env: () => ({ LUCID_INTERJECT_TARGET: "lane-held" }), holders: pool });
+  const fleet = new FleetLaneManager({ argv: () => ({ cmd: "bun", args: [FAKE, "--trusted-extension", "/l/harness/omp/security_extension.ts"] }), masterModel: () => "m", sample: async () => healthy, env: () => ({ LUCID_INTERJECT_TARGET: "lane-held" }), holders: pool });
   fleets.push(fleet);
   return fleet;
 }
@@ -152,6 +152,28 @@ describe.skipIf(!BIN)("P-HOLDER.1: lanes under lucid-holder", () => {
     expect(after.childPid).toBe(before.childPid); // the agent never restarted
     expect(after.inFlight).toBeNull();
     expect(after.turns).toBe(1);
+  }, TIMEOUT);
+
+  // P-GATE.2 (ADR-0853): the record says that the session reported its extensions to the engine that opened it.
+  test("the next engine prompts a session that had started; one its record says nothing about gets a new agent first", async () => {
+    const pool = holderFolder();
+    const a = engine(pool);
+    const id = (await a.spawn({ cwd: temp("ws") })).lane!.id;
+    const rec = pool.all()[0]!;
+    expect(rec.started).toBe(true);
+    a.stopAll();
+    const b = engine(pool);
+    expect((await b.reattach(rec)).ok).toBe(true);
+    await b.prompt(id, "same agent", () => {});
+    expect(lastReply(b, id)).toContain("You said: same agent");
+    expect(pool.all()[0]!.childPid).toBe(rec.childPid);
+    b.stopAll();
+    const c = engine(pool);
+    expect((await c.reattach({ ...pool.all()[0]!, started: undefined })).ok).toBe(true);
+    await c.prompt(id, "new agent", () => {});
+    expect(lastReply(c, id)).toContain("new agent");
+    expect(pool.all()[0]!.childPid).not.toBe(rec.childPid);
+    expect(pool.all()[0]!.started).toBe(true);
   }, TIMEOUT);
 
   test("an ask answered before the engine went is not asked again; an ask left open is", async () => {

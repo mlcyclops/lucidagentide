@@ -62,12 +62,12 @@ describe("obsDbPath: packaged vs source (criterion 1)", () => {
     expect(p.startsWith(repo)).toBe(false);
   });
 
-  test("source checkout with no data root keeps the repo-root path", () => {
-    expect(obsDbPath({}, repo)).toBe(join(repo, "agent_obs.duckdb"));
-  });
-
-  test("dev Electron from a source checkout (LUCID_DATA_ROOT set, LUCID_RESOURCES empty) keeps the repo-root path", () => {
-    expect(obsDbPath({ LUCID_RESOURCES: "", LUCID_DATA_ROOT: data }, repo)).toBe(join(repo, "agent_obs.duckdb"));
+  test("a source checkout, dev Electron included, has its own folder in the user's ~/.omp", () => {
+    const home = join(tmpdir(), "lucid-user"), other = join(tmpdir(), "other", "repo");
+    const p = obsDbPath({}, repo, home);
+    expect(p).toStartWith(join(home, ".omp", "lucid-checkouts", "repo-"));
+    expect(obsDbPath({ LUCID_RESOURCES: "", LUCID_DATA_ROOT: data }, repo, home)).toBe(p);
+    expect(obsDbPath({}, other, home)).not.toBe(p);
   });
 
   test("siblings are the .wal and the dashboard mirror beside the DB", () => {

@@ -12,7 +12,7 @@
 // folder is hashed before and after; any added, removed or changed file fails the test. Every NSIS update
 // deletes the install folder, so whatever the app writes there is lost on the next update.
 //
-// A source checkout (LUCID_RESOURCES empty) keeps writing its DB at the repo root, and the engine's Memory
+// A source checkout (LUCID_RESOURCES empty) writes its DB under ~/.omp, and the engine's Memory
 // panel reader (tools/memory_data.ts OBS_DB_PATH) must name the same file the gate writes.
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -20,6 +20,8 @@ import { createHash } from "node:crypto";
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, sep } from "node:path";
+
+import { obsDbPath } from "../memory/obs_path.ts";
 
 const REPO = join(import.meta.dir, "..", "..");
 const DB = "agent_obs.duckdb";
@@ -130,15 +132,18 @@ describe("packaged layout: the install folder is byte-identical after a gated to
   }, 90_000);
 });
 
-describe("source checkout: the DB stays at the repo root (criterion 1)", () => {
-  test("LUCID_RESOURCES empty (dev Electron sets LUCID_DATA_ROOT anyway): the gate writes <repo>/agent_obs.duckdb", () => {
+describe("source checkout: the DB is in the user's ~/.omp", () => {
+  test("LUCID_RESOURCES empty (dev Electron sets LUCID_DATA_ROOT anyway): the gate writes there and not into the checkout", () => {
     const data = join(root, "userData-dev");
     mkdirSync(data, { recursive: true });
-    const { code, out } = runGateChild(childEnv({ LUCID_RESOURCES: "", LUCID_DATA_ROOT: data }), join(install, DB));
+    const home = join(root, "home-dev");
+    const db = obsDbPath({}, install, home);
+    const { code, out } = runGateChild(childEnv({ LUCID_RESOURCES: "", LUCID_DATA_ROOT: data, HOME: home, USERPROFILE: home, NODE_ENV: "" }), db);
     expect(code, out.slice(-3000)).toBe(0);
     const r = result(out);
     expect(r.dbSeen, out.slice(-3000)).toBe(true);
-    expect(r.dbPath).toBe(join(install, DB));
+    expect(r.dbPath).toBe(db);
+    expect(existsSync(join(install, DB))).toBe(false);
     expect(existsSync(join(data, DB))).toBe(false);
   }, 90_000);
 });

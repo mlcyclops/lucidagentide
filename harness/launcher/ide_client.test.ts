@@ -15,7 +15,14 @@ import {
   mapAcpUpdate,
   parseBlockLine,
   resolveLauncher,
+  startRefusal,
 } from "./ide_client.ts";
+
+test("an editor whose settings ask for task isolation starts no session and shows the launcher's reason", () => {
+  expect(startRefusal({})).toBeNull();
+  expect(startRefusal({ isolate: false })).toBeNull();
+  expect(startRefusal({ isolate: true })).toBe("LUCID has no separate copy of the project for sub-agents: they work in your folder, and every tool call is checked. Turn off lucid.isolate in the settings to start a session.");
+});
 
 test("launcher binary name is OS-correct", () => {
   expect(launcherBinaryName("win32")).toBe("lucid.exe");

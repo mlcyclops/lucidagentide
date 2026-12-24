@@ -47,6 +47,16 @@ export function installedAppLauncherPaths(env: Env = process.env, platform: Plat
   return [inRepo("/opt/LucidAgentIDE"), j("/usr/local/bin", bin)];
 }
 
+/** Why a session does not start with task isolation asked for: `lucid acp --isolate` says it and ends with code 2, and
+ *  an editor whose setting asks for it shows it and starts no session. */
+export const ISOLATE_REFUSAL = "LUCID has no separate copy of the project for sub-agents: they work in your folder, and every tool call is checked.";
+
+/** What an editor shows in place of a session when its settings ask for something `lucid acp` refuses; null when the
+ *  session may start. */
+export function startRefusal(settings: { isolate?: boolean }): string | null {
+  return settings.isolate ? `${ISOLATE_REFUSAL} Turn off lucid.isolate in the settings to start a session.` : null;
+}
+
 export interface LauncherCandidateOpts {
   /** The user's `lucid.launcherPath` setting (trusted first when set). */
   configPath?: string;

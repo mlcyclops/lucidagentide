@@ -35,7 +35,7 @@
         "lucid.isolate": {
           "type": "boolean",
           "default": false,
-          "description": "Run the agent with task isolation (subagents return a reviewable patch). Containment for risky tool calls."
+          "description": "Not available: LUCID has no separate copy of the project for sub-agents. With this on, no session starts and the chat says why."
         }
       }
     }
