@@ -362,7 +362,9 @@ impl Frame {
         }
         match event {
             // Another session's figures, or a finished turn: read again now.
-            ShellEvent::SessionOpened { .. } | ShellEvent::SessionReset => {
+            ShellEvent::SessionOpened { .. }
+            | ShellEvent::SessionReset
+            | ShellEvent::WorkspaceOpened(_) => {
                 self.live = None;
                 self.memory = Fetch::new("/api/memory");
                 self.last_poll = f64::NEG_INFINITY;
@@ -396,7 +398,7 @@ impl Frame {
 /// The selected model's id, and its name on the chip (`modelLabel`).
 fn model_of(read: &Fetch, kept: Option<&ModelConfig>) -> (String, String) {
     let config = match read.state() {
-        Load::Failed(_) => fallback_models(),
+        Load::Failed(_) => kept.cloned().unwrap_or_else(fallback_models),
         _ => data(read)
             .map(ModelConfig::from_json)
             .or_else(|| kept.cloned())
