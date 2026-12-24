@@ -34,7 +34,10 @@ esac
 pid=$!
 answer=
 for _ in $(seq 1 300); do
-    answer=$(curl -s -m 2 http://127.0.0.1:5329/api/health || true)
+    # The front door answers before the engine behind it is up; the engine says so in its log.
+    if grep -rqs --include=engine.log "desktop renderer" "$work/home"; then
+        answer=$(curl -s -m 2 http://127.0.0.1:5329/api/health || true)
+    fi
     [ -z "$answer" ] || break
     kill -0 "$pid" 2>/dev/null || break
     sleep 0.2
