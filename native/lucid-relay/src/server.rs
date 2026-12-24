@@ -413,7 +413,14 @@ pub const CLI_WITH_CONSOLE_HIGH: &str = "Under the High profile the console and 
 
 /// An exclusive advisory lock on `fleet.lock`; the operating system lets it go when the process ends.
 pub struct FleetLock {
-    _file: std::fs::File,
+    file: std::fs::File,
+}
+
+impl Drop for FleetLock {
+    /// The lock is free at once, also while other threads start programs.
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
+    }
 }
 
 #[cfg(unix)]
@@ -462,7 +469,7 @@ pub fn file_lock(path: &Path) -> Result<FleetLock, String> {
             return Err(CLI_FLEET_RUNNING.into());
         }
     }
-    Ok(FleetLock { _file: file })
+    Ok(FleetLock { file })
 }
 
 /// 2.2 start checks, before anything is opened: `with_console` (the console role in this process) is refused under
@@ -817,6 +824,56 @@ pub async fn run(listener: TcpListener, relay: Arc<Relay>, acceptor: Option<TlsA
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_lock_let_go_is_free_while_other_threads_start_programs() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let dir = std::env::temp_dir().join(format!("lucid-relay-unlock-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let done = AtomicBool::new(false);
+        let mut busy = [0; 3];
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    while !done.load(Ordering::Relaxed) {
+                        let mut c = std::process::Command::new("/bin/true");
+                        // SAFETY: only sleeps, which is async-signal-safe.
+                        unsafe {
+                            std::os::unix::process::CommandExt::pre_exec(&mut c, || {
+                                std::thread::sleep(std::time::Duration::from_millis(5));
+                                Ok(())
+                            });
+                        }
+                        let _ = c.status();
+                    }
+                });
+            }
+            let free = |name: &str| {
+                let file = std::fs::File::open(dir.join(name)).unwrap();
+                file.try_lock().is_ok() && file.unlock().is_ok()
+            };
+            // Held long enough for a program to be started meanwhile.
+            let held = || std::thread::sleep(std::time::Duration::from_millis(1));
+            for _ in 0..100 {
+                let lock = fleet_lock(&dir);
+                held();
+                drop(lock);
+                busy[0] += u32::from(!free(FLEET_LOCK));
+                let lock = crate::console_auth::lock_state(&dir);
+                held();
+                drop(lock);
+                busy[1] += u32::from(!free(crate::console_auth::LOCK_FILE));
+                let lock = crate::fleet_local::FileLock::local(&dir);
+                held();
+                drop(lock);
+                busy[2] += u32::from(!free(crate::fleet_local::LOCAL_LOCK));
+            }
+            done.store(true, Ordering::Relaxed);
+        });
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(busy, [0; 3], "still locked, of 100 rounds each");
+    }
 
     #[test]
     fn the_license_gate_table_names_every_exempt_route_and_refuses_the_rest() {
