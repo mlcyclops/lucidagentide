@@ -175,14 +175,18 @@ export function selected(options: readonly SessionOption[]): Record<string, stri
 /** What the model picker and the command list show before omp runs. Never a basis for a decision: a turn reads omp's own
  *  answer after its start. */
 export interface Catalog { configOptions: SessionOption[]; modes: unknown[]; commands: unknown[] }
+/** `at`: when omp gave it. `here`: for this workspace and this version; if not, only the models are of use. */
+export interface KnownCatalog extends Catalog { at: number; here: boolean }
 
-export function readCatalog(file: string | null, workspace: string, version: string): Catalog | null {
+export function readCatalog(file: string | null, workspace: string, version: string): KnownCatalog | null {
   if (!file) return null;
   try {
     const c = JSON.parse(readFileSync(file, "utf8"));
-    if (c?.v !== 1 || c.version !== version || c.workspace !== workspace) return null;
+    if (c?.v !== 1) return null;
     const { configOptions, modes, commands } = c;
-    return [configOptions, modes, commands].every(Array.isArray) && configOptions.length ? { configOptions, modes, commands } : null;
+    return [configOptions, modes, commands].every(Array.isArray) && configOptions.length
+      ? { configOptions, modes, commands, at: Number(c.at) || 0, here: c.version === version && c.workspace === workspace }
+      : null;
   } catch { return null; }
 }
 
@@ -191,7 +195,7 @@ export function writeCatalog(file: string | null, workspace: string, version: st
   try {
     mkdirSync(dirname(file), { recursive: true });
     const next = `${file}.${process.pid}.tmp`;
-    writeFileSync(next, JSON.stringify({ v: 1, version, workspace, ...c }), { mode: 0o600 });
+    writeFileSync(next, JSON.stringify({ v: 1, at: Date.now(), version, workspace, ...c }), { mode: 0o600 });
     renameSync(next, file);
   } catch { /* the next start asks omp */ }
 }

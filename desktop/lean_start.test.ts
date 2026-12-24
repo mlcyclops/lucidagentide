@@ -209,9 +209,9 @@ test("the lists shown before omp runs belong to one version and one folder", () 
   const file = join(ROOT, "catalog", "c.json");
   const lists = { configOptions: [{ id: "model", currentValue: "a" }], modes: [], commands: [{ name: "x" }] };
   writeCatalog(file, "/ws", "1", lists);
-  expect(readCatalog(file, "/ws", "1")).toEqual(lists);
-  expect(readCatalog(file, "/other", "1")).toBeNull();
-  expect(readCatalog(file, "/ws", "2")).toBeNull();
+  expect(readCatalog(file, "/ws", "1")).toEqual({ ...lists, here: true, at: expect.any(Number) });
+  expect(readCatalog(file, "/other", "1")?.here).toBe(false);
+  expect(readCatalog(file, "/ws", "2")?.here).toBe(false);
   writeFileSync(file, "{");
   expect(readCatalog(file, "/ws", "1")).toBeNull();
   expect(readdirSync(join(ROOT, "catalog"))).toEqual(["c.json"]);
@@ -291,6 +291,39 @@ describe.if(ALONE)("omp", () => {
     next.restart();
     await next.getConfig();
     expect(count("start")).toBe(3);
+  }, 30_000);
+
+  test("the list of models is answered at once, whatever omp does", async () => {
+    const at = async (backend: Backend, fresh = false) => { const t = performance.now(); return { ...(await backend.config(fresh)), ms: performance.now() - t }; };
+    const first = engine(60_000);
+    const nothing = await at(first);
+    expect([nothing.data, nothing.asOf]).toEqual([[], 0]);
+    expect(count("start")).toBe(0); // the question alone starts nothing
+    const own = await at(first, true);
+    expect([own.data.length, own.asOf, count("start")]).toEqual([3, undefined, 1]);
+
+    // Something changed: the last list, with its age, until the new omp has answered.
+    first.restart();
+    const old = await at(first);
+    expect(old.data).toEqual(own.data);
+    expect(Date.now() - old.asOf!).toBeLessThan(60_000);
+    const waits = at(first, true);
+    expect((await at(first)).data).toEqual(own.data);
+    expect((await waits).asOf).toBeUndefined();
+    expect(count("start")).toBe(2);
+
+    // The next run of the app. Who asks for omp's own list gets it from the start that the window asks for.
+    const next = engine(60_000);
+    const known = await at(next);
+    expect(known.data).toEqual(own.data);
+    expect(known.asOf).toBeGreaterThan(0);
+    const later = at(next, true);
+    await Bun.sleep(100);
+    expect(count("start")).toBe(2);
+    await next.needed();
+    expect((await later).asOf).toBeUndefined();
+    expect(count("start")).toBe(3);
+    for (const { ms } of [nothing, old, known]) expect(ms).toBeLessThan(50);
   }, 30_000);
 
   test("after the stop the same session goes on: transcript, model, thinking, mode", async () => {

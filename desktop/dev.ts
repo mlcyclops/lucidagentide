@@ -6519,7 +6519,7 @@ return Bun.serve({
         const pdText = typeof b.pdText === "string" ? b.pdText : undefined;
         return json({ ok: true, data: await trainerSetRole({ role, tasks, pdText }) });
       }
-      if (p === "/api/config") return json({ ok: true, data: await backend.getConfig() });
+      if (p === "/api/config") return json({ ok: true, ...(await backend.config(url.searchParams.get("fresh") === "1")) });
       // P-MODELDEF: the user's explicitly-chosen model (sticky default across launches). GET reads it;
       // POST {value} persists it ("" clears). The renderer sets it only on a genuine user pick.
       if (p === "/api/model/chosen") {

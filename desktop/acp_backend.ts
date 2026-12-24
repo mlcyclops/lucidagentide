@@ -910,6 +910,8 @@ class Backend {
   private catalogFile: string | null = null;
   /** restart() was asked for because something changed: only a new omp knows the lists. */
   private catalogStale = false;
+  /** When omp gave the lists; null once it has given them in this run and nothing changed since. */
+  private listsAt: number | null = 0;
 
   /** Run omp only while it is needed. Called once, before the first request. */
   startLean(o: { idleMs: number; neededElsewhere: () => string | null; sessionFile: (id: string) => string | undefined }): void {
@@ -931,7 +933,11 @@ class Backend {
     const root = engineDataRoot();
     this.catalogFile = root && join(root, "omp-catalog.json");
     const known = readCatalog(this.catalogFile, currentWorkspace(), APP_VERSION);
-    if (known) { this.configOptions = known.configOptions; this.availableModes = known.modes; this.commands = known.commands; }
+    if (!known) return;
+    this.configOptions = known.configOptions;
+    this.listsAt = known.at;
+    if (known.here) { this.availableModes = known.modes; this.commands = known.commands; }
+    else this.catalogStale = true;
   }
 
   /** omp is about to be used: have it ready, with the session open. */
@@ -1832,7 +1838,7 @@ class Backend {
         const s: any = await this.acp!.request("session/new", { cwd: currentWorkspace(), mcpServers: mcpServersForAcp() }, { timeoutMs: SESSION_MS });
         this.sessionId = s?.sessionId ?? s?.id ?? null;
         if (Array.isArray(s?.configOptions)) this.configOptions = s.configOptions;
-        this.catalogStale = false;
+        this.catalogStale = false; this.listsAt = null;
         if (s?.modes) { this.availableModes = s.modes.availableModes ?? []; this.currentModeId = String(s.modes.currentModeId ?? "default"); }
         if (!this.idle) await sleep(350); // let available_commands_update arrive
         this.syncModelEnv();
@@ -1919,6 +1925,18 @@ class Backend {
     process.env.LUCID_MODEL = model;
   }
 
+  /** `/api/config`. With omp on demand it answers at once with what is known, and `asOf` says how old that is (0: nothing
+   *  is known) until omp has given the list in this run. `fresh` gives omp's own list: it waits for a start that is
+   *  under way or about to come, and asks for one itself only if nothing is known. */
+  async config(fresh: boolean): Promise<{ data: any[]; asOf?: number }> {
+    if (!this.idle) return { data: await this.getConfig() };
+    if (fresh && this.listsAt !== null) {
+      const coming = () => this.starting || this.sessioning || !this.catalogKnown();
+      for (let i = 0; i < 50 && !coming() && this.listsAt !== null; i++) await sleep(200);
+      if (coming()) await this.ensureSession().catch(() => {});
+    }
+    return { data: this.configOptions, ...(this.listsAt === null ? {} : { asOf: this.listsAt }) };
+  }
   async getConfig(): Promise<any[]> {
     if (this.catalogKnown()) return this.configOptions;
     // Never block the model picker on a slow/hung omp session init. Warm the session, but cap the wait:
@@ -2276,7 +2294,7 @@ class Backend {
     if (old) { this.retired = old; try { void old.stop(); } catch { /* ignore */ } }
     try { this.utilAcp?.stop(); } catch { /* ignore */ } // P-KG-INGEST.4: respawn the util omp too (fresh env/keys)
     this.starting = null; this.sessionId = null; this.listener = null;
-    this.asleep = null; this.restarts++; this.catalogStale = true;
+    this.asleep = null; this.restarts++; this.catalogStale = true; this.listsAt ??= Date.now();
     this.reviveId = null; this.revivePending = false; // P-RECOVER.1: a deliberate restart supersedes an on-demand revival
     this.utilAcp = null; this.utilStarting = null; this.utilSink = null;
     this.memoryRecallDelivered = false; // persona/skill/profile are re-delivered every turn anyway (#54)
