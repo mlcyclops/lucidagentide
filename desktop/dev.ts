@@ -31,8 +31,8 @@ import { appendFileSync, copyFileSync } from "node:fs"; // CREATOR-0 (ADR-0281):
 import { execFileSync } from "node:child_process"; // CREATOR-0 (ADR-0283): the fixed-argv GPU query
 import { tmpdir, totalmem, cpus, freemem } from "node:os";
 import { buildChangeGraph, buildSchemaChanges, renderAnnexes } from "../harness/brief/change_graph.ts"; // P-REPORT.8: report annexes
-import { foldActivity, renderRepoActivityAnnex } from "../harness/brief/repo_activity.ts"; // P-REPORT.9: cross-repo activity annex
-import { addReportRepo, collectRepoActivity, ghAvailable, listReportRepos, periodStart, reportPeriod, type RepoSelection } from "./repo_collect.ts"; // P-REPORT.9 (ADR-0162)
+import { clean, foldActivity, renderRepoActivityAnnex } from "../harness/brief/repo_activity.ts"; // P-REPORT.9: cross-repo activity annex
+import { addReportRepo, collectRepoActivity, ghAvailable, listReportRepos, periodStart, reportPeriod, windowDiff, type RepoSelection } from "./repo_collect.ts"; // P-REPORT.9 (ADR-0162)
 import { loadChatBg, saveChatBg, type ChatBg } from "./chat_bg.ts"; // P-APPEAR.1: personalized chat background
 import { ingestCodeGraph, loadCodeGraph } from "./code_graph.ts"; // P-KG-CODE.1: workspace code graph
 import { ingestSymbolGraph, loadSymbolGraph } from "./symbol_graph.ts"; // P-KG-SYM.1: AST symbol graph
@@ -98,6 +98,7 @@ import { ScannerClient } from "../harness/security/scanner_client.ts";
 import { startAgentRun, approveAgentRun } from "./agent_run.ts"; // P-AGENT.4-live/.11a: gated runs + enforced approval halts
 import { listTraces, loadTrace } from "../harness/agent/trace.ts"; // P-AGENT.13: run traces
 import { probeEnabledServers } from "./mcp_probe.ts"; // P-AGENT.12: MCP tool discovery for the Builder catalog
+import { cleanCopies, removeOldCopies } from "./report_copy.ts";
 import { archiveBrief, deleteBrief, listBriefs, readBrief, restoreBrief, saveBrief } from "./report_store.ts";
 import { OpenAiCompatibleTtsBackend } from "../harness/brief/tts_backend.ts";
 import { ElevenLabsTtsBackend, ElevenLabsSttBackend, elevenLabsMusic, elevenLabsSpeak, listElevenVoices } from "../harness/voice/elevenlabs.ts";
@@ -500,7 +501,7 @@ function whisperDeps(): WhisperRuntimeDeps {
 }
 import { authorizeRelayBind, collabServeAllowed, emailDomainAllowed, managedAsksageOnly, managedConfig, managedLocks, managedMcpCatalog, managedPolicyDamaged, managedRequireIsolation, managedSandboxFoldersLocked, managedSandboxLocksOn, modelAllowed, skipAllowed } from "./managed_config.ts";
 import { mxcHostPrepSteps, planModeChange, refuseGrantPath, refuseUserFolderAdd, runtimeFolderView, sandboxControlView, type ModeRequest, type RuntimeFolderView, type SandboxControlView } from "./sandbox_control.ts"; // P-SANDBOX.12 (ADR-0390)
-import { appContainerRuntimeGrants, discoverGitRoot, gitCmdDir, gitExe, loopbackExempted, parseOmpShellPath, prependPathOverlay, resetLoopbackExemptCache } from "../harness/runs/sandbox_exec.ts"; // P-SANDBOX.12/.13
+import { appContainerRuntimeGrants, discoverGitRoot, gitCmdDir, loopbackExempted, parseOmpShellPath, prependPathOverlay, resetLoopbackExemptCache } from "../harness/runs/sandbox_exec.ts"; // P-SANDBOX.12/.13
 import { absoluteProgram, system32Exe } from "./exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
 import { runningEgressProxyUrl } from "../harness/runs/egress_proxy.ts";
 import { brokerScope, refusedGitCall, runBrokeredGit } from "./git_broker.ts"; // P-SANDBOX.17 (ADR-0399)
@@ -2118,7 +2119,6 @@ const jobScheduler = new JobScheduler({
 // saveJobs, the store's one writer, so the change is LUCID's own and the scheduler sees it as such.
 const folderChanges = new FolderChanges();
 const folderDeps: FolderRunDeps<GuiSettings, ScheduledJob> = {
-  git: gitExe,
   lanes: async () => (await fleet.status()).lanes,
   main: {
     folder: currentWorkspace,
@@ -2326,6 +2326,8 @@ backend.startHealthWatch();
 // ADR-0827: import the old folder grant list from the agent-writable ~/.omp as unconfirmed rows (listed and
 // revocable, never launched until the user adds the folder again), then delete it. Never throws.
 migrateLegacyGrants();
+cleanCopies(); // ADR-0851: each report copy's config is its plain format at start
+void removeOldCopies(); // ADR-0851: the copies are kept in the app's data folder
 setInterval(() => { void fleet.healthTick().catch(() => {}); }, 30_000).unref?.();
 // P-LIVENESS.1 (ADR-0418): evidence for OPEN tool calls. The watchdog above never touches a turn with an open
 // call (ADR-0263), so a hung command and a long build looked identical. While any worker has an open call
@@ -2867,15 +2869,6 @@ function listAgentTemplates(): AgentTemplateSummary[] {
   return out;
 }
 
-// P-REPORT.8: gather the git change inputs (numstat + name-status) for the report annexes. Default range
-// is the recent cycle (up to the last 10 commits); on a shallow/single-commit repo it falls back to the
-// working tree. Fail-soft: any git error → empty strings (the annex then reports "no changes detected").
-function gitOut(repo: string, args: string[]): string {
-  try {
-    const r = Bun.spawnSync([gitExe(), ...args], { cwd: repo, stdout: "pipe", stderr: "ignore", timeout: 8000 });
-    return r.exitCode === 0 ? r.stdout.toString() : "";
-  } catch { return ""; }
-}
 /** P-REPORTS.FIT1 (ADR-0701): the brief's update from the repos it is about: each one's own PROGRESS.md and
  *  DECISIONS.md, dated to the period. (It read the engine's own folder, which an installed app ships without
  *  either file, so the installed brief said nothing shipped while its annex listed every commit.) */
@@ -2895,14 +2888,6 @@ function exportSlug(label: string): string {
 /** The update for a route that follows a generated brief, or (none generated yet) the current workspace's. */
 function briefUpdateOrWorkspace(): EngineeringUpdate {
   return lastBrief?.u ?? repoLogsUpdate([currentWorkspace()].filter((p) => p && existsSync(p)), 7);
-}
-
-/** The change graph's input: the diff of the report period (P-REPORTS.FIT1, ADR-0701; it was the last 10
- *  commits), from the last commit before `since` (or the empty tree when all history is newer) to HEAD. */
-function gitChangeInputs(repo: string, sinceDays: number): { numstat: string; nameStatus: string; range: string } {
-  if (!gitOut(repo, ["rev-parse", "--verify", "-q", "HEAD"]).trim()) return { numstat: "", nameStatus: "", range: "the working tree" };
-  const base = gitOut(repo, ["rev-list", "-1", `--before=${periodStart(sinceDays)}`, "HEAD"]).trim() || "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
-  return { numstat: gitOut(repo, ["diff", "--numstat", base, "HEAD"]), nameStatus: gitOut(repo, ["diff", "--name-status", base, "HEAD"]), range: `the last ${sinceDays} days` };
 }
 
 /** providerAuth() + the last per-provider OAuth failure (oauth_failure.ts) merged onto the rows, so the
@@ -3574,8 +3559,8 @@ return Bun.serve({
         // P-REPORT.8: technical audiences (developer/security) get the change-annotated dependency graph +
         // schema-change annexes of the first selected repo appended (page-broken in print).
         if ((role === "developer" || role === "security") && sel[0]) {
-          const gi = gitChangeInputs(sel[0].path, days);
-          brief += "\n\n" + renderAnnexes(buildChangeGraph(gi.numstat, gi.nameStatus, gi.range), buildSchemaChanges(gi.numstat, gi.nameStatus));
+          const gi = await windowDiff(sel[0].path, periodStart(days));
+          brief += "\n\n" + renderAnnexes(buildChangeGraph(gi.numstat, gi.nameStatus, `the last ${days} days`), buildSchemaChanges(gi.numstat, gi.nameStatus), gi.why && `Not read: ${clean(gi.why, 200)}`);
         }
         // P-REPORT.9: the cross-repo activity annex, for ALL roles, when repos were selected.
         if (picked.length) brief += "\n\n" + renderRepoActivityAnnex(activities, { periodDays: days });
@@ -8421,7 +8406,7 @@ return Bun.serve({
       // P-GOAL.10 (ADR-0055): cross-run evaluation — success rate / avg iters / failure breakdown + recent runs.
       if (p === "/api/goal/stats") return json({ ok: true, data: backend.loopRunStats() });
       // P-GOAL.12 (ADR-0057): Pre-Flight Audit — git scopes for the picker, and the readiness/design pass.
-      if (p === "/api/goal/scopes") return json({ ok: true, data: backend.loopScopes() });
+      if (p === "/api/goal/scopes") return json({ ok: true, data: await backend.loopScopes() });
       if (p === "/api/goal/preflight" && req.method === "POST") {
         const b = await readBody<Record<string, unknown>>(req);
         const spec = {

@@ -7209,3 +7209,7 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-23):** P-POLICY.5 (ADR-0844): the machine file and Group Policy win over `LUCID_MANAGED_CONFIG`; a policy that is present and cannot be read is the strictest policy, and the window says so with the reason at start and in Settings; every setting of the wrong type has its strictest value; shared cases for the Rust engine, `demo_p_policy_5.mjs` wide and narrow, dark and light.
 - **stubbed:** none.
 - **next:** the Rust engine reads `desktop/fixtures/policy_cases/policy_file.json` and follows the same rules.
+## P-REPORT.12 (ADR-0851): LUCID's own git on the user's repositories goes through host git
+- **shipped (2026-12-23):** the report, the change graph, the goal loop's scopes, the vault's .env scan, the code activity count and the Agent folder repair use host git; the report fetches https and ssh origins into a copy LUCID keeps, names what it did not read, and shows origins without user info.
+- **stubbed:** none.
+- **next:** the same rule in the Rust port of the report collector.
