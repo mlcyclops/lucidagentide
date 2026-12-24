@@ -223,6 +223,9 @@ pub struct ChatArea {
     stop_holds: bool,
     /// Prompts staged before the session changed: only Send now runs them.
     from_before: Vec<QueueEntry>,
+    /// Prompts the old window handed over: they were staged for the session Main is on, which this
+    /// window opens next.
+    came_along: Vec<QueueEntry>,
     /// How often the session on screen changed.
     moves: u64,
     /// A turn ran at the last composer draw.
@@ -294,6 +297,7 @@ impl Default for ChatArea {
             under_queue: 0.0,
             stop_holds: false,
             from_before: Vec::new(),
+            came_along: Vec::new(),
             moves: 0,
             was_running: false,
             back_tries: 0,
