@@ -83,16 +83,14 @@ fn lines(st: &Value) -> Vec<(Tone, String)> {
     let state = s(st, "state");
     if state == "unsupported" {
         // The engine's own sentence, when it has one (an install that leaves the host to the installed LUCID).
-        let note = s(st, "note");
-        let text = if note.is_empty() {
+        let own = Some(s(st, "note")).filter(|n| !n.is_empty());
+        let platform = || {
             format!(
                 "The browser relay is not available on {}.",
                 s(st, "platform")
             )
-        } else {
-            note.to_owned()
         };
-        out.push((Tone::Off, text));
+        out.push((Tone::Off, own.map_or_else(platform, str::to_owned)));
         return out;
     }
     let host = s(st, "hostName");
