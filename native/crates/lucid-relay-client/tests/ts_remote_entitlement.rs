@@ -8,10 +8,11 @@ use std::cell::RefCell;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use lucid_policy::json::Value;
+use lucid_relay_client::relay_client::RELAY_NOT_ENTITLED_REASON;
 use lucid_relay_client::remote_entitlement::{
-    Account, Admission, CHECKOUT_REPLY_MAX_BYTES, RELAY_NOT_ENTITLED_REASON, REMOTE_ACCESS_ID,
-    RemoteClaims, RemoteGate, create_remote_checkout, decode_claims, entitlement_active,
-    has_remote_access, is_entitlement_denied, remote_gate,
+    Account, Admission, CHECKOUT_REPLY_MAX_BYTES, REMOTE_ACCESS_ID, RemoteClaims, RemoteGate,
+    create_remote_checkout, decode_claims, entitlement_active, has_remote_access,
+    is_entitlement_denied, remote_gate,
 };
 use lucid_relay_client::support::{Fetch, HttpRequest, HttpResponse};
 
