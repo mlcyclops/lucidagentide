@@ -18,7 +18,7 @@ Opening or starting a session, a prompt, a scheduled job, a goal loop and a chan
 
 **Lists.** Models, modes and commands are shown from `omp-catalog.json` in the data folder until omp has given them in this run. Modes and commands belong to one app version and one workspace; after a change that restarts omp (a key, an MCP server, the workspace) omp is asked for them again.
 
-`GET /api/config` never waits for omp. It gives the last known models, also those of another workspace or from before a restart, and `asOf` with the time omp gave them (0: none are known) until omp has given its list in this run. `GET /api/config?fresh=1` answers when omp has given it. The New agent form and the model picker show the first answer and take the second when it comes. With no models known the form offers the engine's default, and the picker shows that it is loading.
+`GET /api/config` never waits for omp. It gives the last known models, also those of another workspace or from before a restart, and `asOf` with the time omp gave them (0: none are known) until omp has given its list in this run. `GET /api/config?fresh=1` answers when omp has given it. The New agent form, the model picker and the cards in Settings show the first answer and take the second when it comes. The title bar reads the first one again and again and so starts nothing. With no models known the form offers the engine's default, and the picker shows that it is loading.
 
 A turn never uses the file: the model rules are applied to what omp itself says after its start.
 

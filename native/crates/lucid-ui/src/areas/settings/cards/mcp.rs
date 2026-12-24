@@ -3,30 +3,23 @@
 
 //! The `mcp` card, "MCP connectors" (`secMcp` in `desktop/renderer/app.ts`, P-MCP.1, ADR-0020):
 //! the saved MCP servers with Disable/Enable and Remove, and the "Add an MCP server" form. Auth and
-//! config only: omp owns the MCP connection. Also holds the small drawing helpers the other
-//! Connectors cards share (badge, hinted field, the MCP list revision).
+//! config only: omp owns the MCP connection. Also holds the revision of that list, which the
+//! Quick connect card shares.
 
-use egui::{
-    Align, Color32, ComboBox, CornerRadius, Frame, Id, Label, Layout, Response, RichText, Stroke,
-    TextStyle, Ui, vec2,
-};
-use lucid_ui_kit::widgets::{ToastOpts, button, one_line_label, secret_field, text_field};
+use egui::{Id, Ui};
+use lucid_ui_kit::look::look;
+use lucid_ui_kit::parts::{ButtonKind, TextInput, Tone, badge, empty_state, keyed};
+use lucid_ui_kit::type_scale::LABEL;
+use lucid_ui_kit::widgets::ToastOpts;
 use serde_json::{Value, json};
 
-use super::super::fetch::{Call, Fetch, arr, b, ready, s};
+use super::super::fetch::{Call, Fetch, arr, b, not_done, ready, refusal, s};
+use super::super::form::{
+    RowPress, field_row, field_width, fill_btn, note, on_badge, pick, prov, prov_head, prov_new,
+    toggle_remove, trail_width,
+};
 use super::{Card, CardReq};
 use crate::areas::{AreaCtx, EngineCall};
-
-/// Room between controls (the kit box audit's `MIN_GAP` is 6 px).
-pub(super) const GAP: f32 = 8.0;
-/// Width of a form field label column.
-const LABEL_W: f32 = 96.0;
-/// Width of the transport picker.
-const PICK_W: f32 = 84.0;
-/// Widest a form field grows.
-const FIELD_MAX: f32 = 380.0;
-/// Room for the Connect button beside the token field.
-const CONNECT_W: f32 = 100.0;
 
 /// Creates this card.
 pub(in crate::areas::settings) fn create() -> Box<dyn Card> {
@@ -79,7 +72,6 @@ impl std::fmt::Debug for Mcp {
 
 impl Card for Mcp {
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, _req: &mut CardReq) {
-        ui.spacing_mut().item_spacing = vec2(GAP, GAP);
         // Quick connect adds servers too: follow the shared revision (`hydrateMcp` refills both).
         let rev = rev(ui);
         if self.seen_rev.is_some_and(|r| r != rev) {
@@ -91,22 +83,25 @@ impl Card for Mcp {
         if let Some(v) = ready(ui, self.list.poll(ctx)) {
             let servers = arr(v, "data");
             if servers.is_empty() {
-                ui.label(
+                empty_state(
+                    ui,
                     "No MCP servers yet. Add one below - it's handed to the agent via omp's native MCP support.",
                 );
             }
             for m in servers {
-                if let Some(a) = server_row(ui, ctx, m, &self.act) {
+                if let Some(a) = keyed(ui, ("mcp", s(m, "id"), s(m, "name")), |ui| {
+                    server_row(ui, m, &self.act)
+                }) {
                     act = Some(a);
                 }
             }
         }
-        if self.form(ui, ctx) {
+        if self.form(ui) {
             self.add(ui, ctx);
         }
         note(
             ui,
-            "Auth + config only - omp owns the MCP connection (ADR-0020). The token is stored on this machine (git-ignored) and sent as an Authorization: Bearer header; MCP tool output is still scanned by the security gate. Enterprise IdP sign-in (Okta / Entra / GCP WIF) lands in P-MCP.2.",
+            "Auth + config only - **omp owns the MCP connection** (ADR-0020). The token is stored on this machine (git-ignored) and sent as an `Authorization: Bearer` header; MCP tool output is still scanned by the security gate. Enterprise IdP sign-in (Okta / Entra / GCP WIF) lands in P-MCP.2.",
         );
         match act {
             Some(RowAct::Toggle(id, on)) => {
@@ -127,10 +122,18 @@ impl Card for Mcp {
 }
 
 impl Mcp {
-    /// Acts on a landed reply. The original toasts and reloads whatever the engine answered
-    /// (`bridge.post` swallows failures), so a failed add still says "added": kept, flagged.
+    /// Acts on a landed reply. What was typed stays when the engine did not take it.
     fn landed(&mut self, ui: &Ui, ctx: &AreaCtx<'_>) {
-        if self.act.poll().is_none() {
+        let Some(r) = self.act.poll() else { return };
+        let pend = self.pend.take();
+        bump_rev(ui);
+        if let Some(why) = refusal(&r) {
+            let title = match pend {
+                Some(Pend::Add(_)) => "MCP connector not added",
+                Some(Pend::Remove) => "Connector not removed",
+                Some(Pend::Toggle) | None => "Connector not changed",
+            };
+            not_done(ctx, title, why);
             return;
         }
         // `fillSec` re-renders the card, so the form empties after every action.
@@ -138,9 +141,8 @@ impl Mcp {
         self.url.clear();
         self.token.clear();
         self.sse = false;
-        bump_rev(ui);
         let meta = Some("omp owns the connection · tool output is still scanned".to_owned());
-        match self.pend.take() {
+        match pend {
             Some(Pend::Add(name)) => {
                 let who = if name.is_empty() { "Server" } else { &name };
                 let mut t = ToastOpts::new(
@@ -163,44 +165,45 @@ impl Mcp {
     }
 
     /// The dashed "Add an MCP server" box; true when Connect was pressed.
-    fn form(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) -> bool {
+    fn form(&mut self, ui: &mut Ui) -> bool {
+        const PICK_W: f32 = 84.0;
         let busy = self.act.busy();
-        let mut go = false;
-        boxed(ui, ctx, "line-soft", |ui| {
-            ui.label(RichText::new("+ Add an MCP server").strong());
-            let w = field_width(ui, LABEL_W + CONNECT_W);
-            ui.spacing_mut().text_edit_width = w;
-            form_row(ui, "Name", |ui| {
-                let r = text_field(ui, &mut self.name, "Name");
-                hint(ui, &r, &self.name, "e.g. Linear, internal-tools");
-            });
-            form_row(ui, "Server URL", |ui| {
-                let r = text_field(ui, &mut self.url, "Server URL");
-                hint(
-                    ui,
-                    &r,
-                    &self.url,
-                    "e.g. https://mcp.example.com/mcp (or /sse)",
-                );
-                let r = ComboBox::from_id_salt("mcpTransport")
-                    .width(PICK_W - 16.0)
-                    .selected_text(if self.sse { "SSE" } else { "HTTP" })
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut self.sse, false, "HTTP");
-                        ui.selectable_value(&mut self.sse, true, "SSE");
-                    });
-                name_node(ui, &r.response, "Transport");
-            });
-            form_row(ui, "Bearer token", |ui| {
-                let r = secret_field(ui, &mut self.token, "Bearer token");
-                hint(ui, &r, &self.token, "Optional");
-                go = ui
-                    .add_enabled_ui(!busy, |ui| button(ui, "Connect"))
+        prov_new(ui, "Add an MCP server", |ui| {
+            let trail = trail_width(ui, &[&[("check", "Connect")]]).max(PICK_W);
+            let w = field_width(ui, trail);
+            let field = TextInput::new(&mut self.name, "Name").hint("e.g. Linear, internal-tools");
+            field_row(ui, "Name", w, |ui| ui.add(field.width(w)), |_| {});
+            let field = TextInput::new(&mut self.url, "Server URL")
+                .hint("e.g. https://mcp.example.com/mcp (or /sse)");
+            let kinds = [("http", "HTTP"), ("sse", "SSE")];
+            let now = if self.sse { "sse" } else { "http" };
+            let (_, (_, picked)) = field_row(
+                ui,
+                "Server URL",
+                w,
+                |ui| ui.add(field.width(w)),
+                |ui| pick(ui, "Transport", now, trail, &kinds),
+            );
+            if let Some(kind) = picked {
+                self.sse = kind == "sse";
+            }
+            let field = TextInput::new(&mut self.token, "Bearer token")
+                .hint("Optional")
+                .secret();
+            field_row(
+                ui,
+                "Bearer token",
+                w,
+                |ui| ui.add(field.width(w)),
+                |ui| {
+                    ui.add_enabled_ui(!busy, |ui| {
+                        fill_btn(ui, "check", "Connect", ButtonKind::Ok).clicked()
+                    })
                     .inner
-                    .clicked();
-            });
-        });
-        go
+                },
+            )
+            .1
+        })
     }
 
     fn add(&mut self, ui: &Ui, ctx: &AreaCtx<'_>) {
@@ -233,154 +236,25 @@ enum RowAct {
     Remove(String),
 }
 
-fn server_row(ui: &mut Ui, ctx: &AreaCtx<'_>, m: &Value, call: &Call) -> Option<RowAct> {
-    let on = b(m, "enabled");
-    let id = s(m, "id");
-    let mut act = None;
-    boxed(ui, ctx, "line", |ui| {
-        head(
-            ui,
-            |ui| {
-                if b(m, "hasToken") {
-                    badge(
-                        ui,
-                        ctx,
-                        &format!("token ••{}", s(m, "tokenLast4")),
-                        Tone::Set,
-                    );
-                }
-                on_badge(ui, ctx, m);
-            },
-            |ui| {
-                ui.add(Label::new(RichText::new(s(m, "name")).strong()).truncate());
-                badge(ui, ctx, s(m, "transport"), Tone::Set);
-            },
-        );
-        ui.add(Label::new(RichText::new(s(m, "url")).monospace().weak()).truncate());
-        ui.add_enabled_ui(!call.busy(), |ui| {
-            ui.horizontal(|ui| {
-                if button(ui, if on { "Disable" } else { "Enable" }).clicked() {
-                    act = Some(RowAct::Toggle(id.to_owned(), !on));
-                }
-                if button(ui, "Remove").clicked() {
-                    act = Some(RowAct::Remove(id.to_owned()));
-                }
-            });
+fn server_row(ui: &mut Ui, m: &Value, call: &Call) -> Option<RowAct> {
+    prov(ui, |ui| {
+        let tags = [(s(m, "transport"), Tone::Cyan)];
+        prov_head(ui, None, s(m, "name"), &tags, |ui| {
+            if b(m, "hasToken") {
+                let token = format!("token ••{}", s(m, "tokenLast4"));
+                badge(ui, &token, Tone::Cyan);
+            }
+            on_badge(ui, m);
         });
-    });
-    act
-}
-
-// Shared by the Connectors cards.
-
-/// The badge looks (`.abadge.ok`, `.set`, `.none`).
-#[derive(Debug, Clone, Copy)]
-pub(super) enum Tone {
-    Ok,
-    Set,
-    None,
-}
-
-/// A small pill badge, never wrapping.
-pub(super) fn badge(ui: &mut Ui, ctx: &AreaCtx<'_>, text: &str, tone: Tone) -> Response {
-    let p = ctx.palette();
-    let tok = match tone {
-        Tone::Ok => "green",
-        Tone::Set => "cyan",
-        Tone::None => "txt-4",
-    };
-    let c = p.color(tok).unwrap_or(Color32::GRAY);
-    let mut t = RichText::new(text).size(11.0).color(c).strong();
-    if matches!(tone, Tone::Set) {
-        t = t.monospace();
-    }
-    Frame::new()
-        .fill(c.gamma_multiply(0.14))
-        .stroke(Stroke::new(1.0, c.gamma_multiply(0.35)))
-        .corner_radius(CornerRadius::same(9))
-        .inner_margin(vec2(7.0, 1.0))
-        .show(ui, |ui| ui.add(Label::new(t).extend()))
-        .inner
-}
-
-/// The "on" / "off" badge.
-pub(super) fn on_badge(ui: &mut Ui, ctx: &AreaCtx<'_>, row: &Value) {
-    if b(row, "enabled") {
-        badge(ui, ctx, "on", Tone::Ok);
-    } else {
-        badge(ui, ctx, "off", Tone::None);
-    }
-}
-
-/// A `.prov` box (dashed in the original for the add form; a weaker line here).
-pub(super) fn boxed(ui: &mut Ui, ctx: &AreaCtx<'_>, line: &str, add: impl FnOnce(&mut Ui)) {
-    let p = ctx.palette();
-    let line = p.color(line).unwrap_or(Color32::GRAY);
-    Frame::new()
-        .stroke(Stroke::new(1.0, line))
-        .corner_radius(CornerRadius::same(8))
-        .inner_margin(10)
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            add(ui);
-        });
-}
-
-/// A row header: `left` (name, ellipsized) and `right` (status badges, drawn right to left).
-pub(super) fn head(ui: &mut Ui, right: impl FnOnce(&mut Ui), left: impl FnOnce(&mut Ui)) {
-    ui.horizontal(|ui| {
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            right(ui);
-            ui.with_layout(Layout::left_to_right(Align::Center), left);
-        });
-    });
-}
-
-/// A labelled form row (`.prov-field`).
-pub(super) fn form_row(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui)) {
-    ui.horizontal(|ui| {
-        ui.allocate_ui_with_layout(
-            vec2(LABEL_W, ui.spacing().interact_size.y),
-            Layout::left_to_right(Align::Center),
-            |ui| {
-                ui.set_width(LABEL_W);
-                one_line_label(ui, label);
-            },
-        );
-        add(ui);
-    });
-}
-
-/// One width for every stacked field: what is left after `beside` and the gaps, capped.
-pub(super) fn field_width(ui: &Ui, beside: f32) -> f32 {
-    (ui.available_width() - beside - 2.0 * GAP).clamp(120.0, FIELD_MAX)
-}
-
-/// Paints `text` as the placeholder of an empty field (the kit fields have none: kit candidate).
-pub(super) fn hint(ui: &Ui, r: &Response, value: &str, text: &str) {
-    if !value.is_empty() {
-        return;
-    }
-    let font = TextStyle::Body.resolve(ui.style());
-    let color = ui.visuals().weak_text_color();
-    let rect = r.rect.shrink2(vec2(4.0, 0.0));
-    let galley = ui.painter().layout_no_wrap(text.to_owned(), font, color);
-    ui.painter().with_clip_rect(rect).galley(
-        egui::pos2(rect.left(), rect.center().y - galley.size().y / 2.0),
-        galley,
-        color,
-    );
-}
-
-/// Gives a control without its own text an accessible name.
-pub(super) fn name_node(ui: &Ui, r: &Response, name: &str) {
-    ui.ctx()
-        .accesskit_node_builder(r.id, |node| node.set_label(name));
-}
-
-/// A `.set-note` paragraph: wraps, weaker text.
-pub(super) fn note(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).weak().size(12.0));
+        let ink = look(ui.ctx()).txt_3;
+        LABEL.mono().line_label(ui, s(m, "url"), ink);
+        let press = ui.add_enabled_ui(!call.busy(), |ui| toggle_remove(ui, m));
+        let id = s(m, "id").to_owned();
+        Some(match press.inner? {
+            RowPress::Toggle => RowAct::Toggle(id, !b(m, "enabled")),
+            RowPress::Remove => RowAct::Remove(id),
+        })
+    })
 }
 
 fn rev_id() -> Id {

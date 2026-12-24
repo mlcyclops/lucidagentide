@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use egui::{
     Color32, Key, Pos2, RichText, Role, ScrollArea, Sense, Shape, Stroke, Ui, WidgetInfo, vec2,
 };
+use lucid_ui_kit::parts::keyed;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, one_line_label, text_field, tooltip};
 use serde_json::{Value, json};
 
@@ -743,7 +744,7 @@ impl PickerScreen {
             )
         {
             for m in &local {
-                self.row(ui, ctx, m, &rows, act);
+                self.row(ui, ctx, ("local", m), &rows, act);
             }
             for pm in &pending {
                 if culled(ui) {
@@ -762,7 +763,7 @@ impl PickerScreen {
         let starred = starred_of(&filtered, &self.favs);
         if !starred.is_empty() && self.header(ui, ctx, "favs", "Favorites", starred.len(), act) {
             for m in &starred {
-                self.row(ui, ctx, m, &rows, act);
+                self.row(ui, ctx, ("favs", m), &rows, act);
             }
         }
         let order = self
@@ -773,7 +774,7 @@ impl PickerScreen {
         for (fam, ms) in group_by_family(&rest, order) {
             if self.header(ui, ctx, fam.id, fam.label, ms.len(), act) {
                 for m in &ms {
-                    self.row(ui, ctx, m, &rows, act);
+                    self.row(ui, ctx, (fam.id, m), &rows, act);
                 }
             }
         }
@@ -829,7 +830,21 @@ impl PickerScreen {
         open
     }
 
+    /// One model of `section`. The same model may stand in two sections.
     fn row(
+        &self,
+        ui: &mut Ui,
+        ctx: &AreaCtx<'_>,
+        (section, m): (&str, &ModelOption),
+        rows: &RowCtx<'_>,
+        act: &mut Option<Action>,
+    ) {
+        keyed(ui, (section, &m.value), |ui| {
+            self.row_ui(ui, ctx, m, rows, act);
+        });
+    }
+
+    fn row_ui(
         &self,
         ui: &mut Ui,
         ctx: &AreaCtx<'_>,

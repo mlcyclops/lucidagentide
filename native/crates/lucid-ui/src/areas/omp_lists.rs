@@ -11,5 +11,10 @@ pub(crate) const FRESH_CONFIG: &str = "/api/config?fresh=1";
 
 /// Whether this answer of `/api/config` is from before omp's start.
 pub(crate) fn list_is_old(body: &str) -> bool {
-    serde_json::from_str::<Value>(body).is_ok_and(|v| v.get("asOf").is_some())
+    serde_json::from_str(body).is_ok_and(|v| is_old(&v))
+}
+
+/// The same for a parsed answer.
+pub(crate) fn is_old(answer: &Value) -> bool {
+    answer.get("asOf").is_some()
 }

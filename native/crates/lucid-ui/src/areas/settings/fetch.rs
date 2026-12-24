@@ -9,10 +9,13 @@
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use egui::{RichText, Spinner, Ui};
-use lucid_ui_kit::widgets::one_line_label;
+use egui::Ui;
+use lucid_ui_kit::parts::NoteTone;
+use lucid_ui_kit::parts::form::{Span, note_rich, skeleton};
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 use serde_json::Value;
 
+use crate::areas::omp_lists::{FRESH_CONFIG, is_old};
 use crate::areas::{AreaCtx, EngineCall, EngineError};
 
 type Slot = Arc<Mutex<Option<Result<String, EngineError>>>>;
@@ -74,6 +77,10 @@ pub(crate) struct Fetch {
     path: &'static str,
     slot: Option<Slot>,
     state: Load,
+    /// Asked when the reply is from before omp's start.
+    again: Option<&'static str>,
+    /// The read in flight is that second one.
+    second: bool,
 }
 
 impl Fetch {
@@ -83,6 +90,16 @@ impl Fetch {
             path,
             slot: None,
             state: Load::Idle,
+            again: None,
+            second: false,
+        }
+    }
+
+    /// `/api/config` for a card: the last known list, then omp's own.
+    pub(crate) fn omp_list() -> Self {
+        Self {
+            again: Some(FRESH_CONFIG),
+            ..Self::new("/api/config")
         }
     }
 
@@ -96,8 +113,16 @@ impl Fetch {
         if let Some(slot) = &self.slot
             && let Some(l) = take(slot)
         {
-            self.state = l;
             self.slot = None;
+            let old = matches!(&l, Load::Ready(v) if is_old(v));
+            // A second read that failed leaves the first answer shown.
+            if !std::mem::take(&mut self.second) || matches!(l, Load::Ready(_)) {
+                self.state = l;
+            }
+            if let Some(path) = self.again.take_if(|_| old) {
+                self.second = true;
+                self.slot = Some(start(ctx, EngineCall::get(path)));
+            }
         }
         &self.state
     }
@@ -124,6 +149,7 @@ impl Fetch {
         if self.state == Load::Idle {
             self.state = Load::Loading;
         }
+        self.second = false;
         self.slot = Some(start(ctx, EngineCall::get(self.path)));
     }
 }
@@ -134,7 +160,7 @@ impl fmt::Debug for Fetch {
             .field("path", &self.path)
             .field("pending", &self.slot.is_some())
             .field("state", &self.state)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -173,20 +199,49 @@ impl Call {
     }
 }
 
+/// Why the engine did not do what a POST asked; `None` when it did.
+pub(crate) fn refusal(r: &Result<Value, String>) -> Option<String> {
+    let why = match r {
+        Ok(v) if b(v, "ok") => return None,
+        Ok(v) => s(v, "error"),
+        Err(why) => why,
+    };
+    let why = if why.is_empty() {
+        "The engine did not confirm it."
+    } else {
+        why
+    };
+    Some(why.to_owned())
+}
+
+/// Says that a change was not made, and why.
+pub(crate) fn not_done(ctx: &AreaCtx<'_>, title: &str, why: String) {
+    ctx.toast(
+        ToastOpts::new(title, why)
+            .tone(ToastTone::Danger)
+            .timeout(6000.0),
+    );
+}
+
 /// Draws the loading and error states every card shares; returns the value when ready.
 pub(crate) fn ready<'a>(ui: &mut Ui, load: &'a Load) -> Option<&'a Value> {
     match load {
         Load::Ready(v) => Some(v),
         Load::Idle | Load::Loading => {
-            ui.horizontal(|ui| {
-                ui.add(Spinner::new());
-                one_line_label(ui, "Reading the current state");
-            });
+            skeleton(ui, "Reading the current state");
             None
         }
         Load::Failed(why) => {
-            one_line_label(ui, "Could not load this card.");
-            ui.label(RichText::new(why.as_str()).weak());
+            note_rich(
+                ui,
+                NoteTone::Warn,
+                "info",
+                &[
+                    Span::B("Could not load this card."),
+                    Span::T(" "),
+                    Span::T(why),
+                ],
+            );
             None
         }
     }

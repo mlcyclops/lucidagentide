@@ -7,12 +7,20 @@
 //! `MCP_COMMUNITY_CATALOG` (`desktop/renderer/mcp_catalog.ts`, owned by the providers area),
 //! written by `native/fixtures/lucid-ui/settings/connectors/gen.ts`. Not collapsible.
 
-use egui::{Color32, Key, Label, RichText, Ui, vec2};
-use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, one_line_label, secret_field};
+use egui::{Align, Key, Layout, Sense, Ui, UiBuilder, Vec2, vec2};
+use lucid_ui_kit::look::look;
+use lucid_ui_kit::paint::paint_icon;
+use lucid_ui_kit::parts::form::{Chip, Span, link, note_rich};
+use lucid_ui_kit::parts::{
+    Button, ButtonKind, NoteTone, TextInput, Tone, badge, empty_state, keyed,
+};
+use lucid_ui_kit::type_scale::{LABEL, ROW, SMALL};
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 use serde_json::{Map, Value, json};
 
 use super::super::fetch::{Call, Fetch, Load, arr, b, s};
-use super::mcp::{GAP, Tone, badge, boxed, bump_rev, head, hint, note, rev};
+use super::super::form::note;
+use super::mcp::{bump_rev, rev};
 use super::{Card, CardReq};
 use crate::areas::{AreaCtx, EngineCall};
 
@@ -138,7 +146,6 @@ impl Card for Quick {
     }
 
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, req: &mut CardReq) {
-        ui.spacing_mut().item_spacing = vec2(GAP, GAP);
         let r = rev(ui);
         if self.seen_rev.is_some_and(|x| x != r) {
             self.list.reload(ctx);
@@ -181,6 +188,7 @@ impl Card for Quick {
 }
 
 impl Quick {
+    #[expect(clippy::too_many_lines, reason = "one card, top to bottom")]
     fn draw(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) -> Option<Act> {
         let mut act = None;
         let org = self.org.as_deref().unwrap_or_default();
@@ -204,7 +212,7 @@ impl Quick {
             };
             format!("Authorized by {who}")
         };
-        one_line_label(ui, &src);
+        source_line(ui, if org.is_empty() { "check" } else { "shield" }, &src);
         if self.org_unknown {
             note(
                 ui,
@@ -222,14 +230,17 @@ impl Quick {
         } else {
             "all"
         };
+        let l = look(ui.ctx());
         ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
             for c in std::iter::once("all").chain(cats.iter().copied()) {
                 let label = if c == "all" {
                     "All"
                 } else {
                     label_of(&self.labels, c)
                 };
-                if ui.selectable_label(c == cat, label).clicked() {
+                let chip = Chip::new(&l.filter, label).selected(c == cat);
+                if ui.add(chip).clicked() {
                     act = Some(Act::Cat(c.to_owned()));
                 }
             }
@@ -239,7 +250,7 @@ impl Quick {
             .filter(|e| cat == "all" || e.category == cat)
             .collect();
         if shown.is_empty() {
-            ui.label("Nothing in this category.");
+            empty_state(ui, "Nothing in this category.");
         }
         let w = ui.available_width();
         let mut cols: u16 = 1;
@@ -247,36 +258,50 @@ impl Quick {
             cols += 1;
         }
         let tiles = TileCtx {
-            ctx,
             labels: &self.labels,
             // One connect at a time (a second would replace the first one's result), and none
             // until the organization's list is known.
             idle: self.connecting.is_none() && self.org.is_some() && !self.org_unknown,
         };
-        for row in shown.chunks(usize::from(cols)) {
-            ui.columns(usize::from(cols), |cs| {
-                for (c, e) in cs.iter_mut().zip(row) {
-                    let conn = servers
-                        .and_then(|list| configured_for(e, list))
-                        .map(|m| b(m, "enabled"));
-                    let open = e.auth == "token" && self.token_for == e.id;
-                    let field = open.then_some((&mut self.token, &mut self.focus));
-                    if let Some(a) = tiles.tile(c, e, conn, field) {
-                        act = Some(a);
+        let tile_w = (w - f32::from(cols - 1) * TILE_GAP) / f32::from(cols);
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing = vec2(TILE_GAP, TILE_GAP);
+            for row in shown.chunks(usize::from(cols)) {
+                let height = row_height(ui, row, tile_w);
+                ui.horizontal_top(|ui| {
+                    for e in row {
+                        let conn = servers
+                            .and_then(|list| configured_for(e, list))
+                            .map(|m| b(m, "enabled"));
+                        let open = e.auth == "token" && self.token_for == e.id;
+                        let field = open.then_some((&mut self.token, &mut self.focus));
+                        let size = vec2(tile_w, height);
+                        keyed(ui, &e.id, |ui| {
+                            if let Some(a) = tiles.tile(ui, size, e, conn, field) {
+                                act = Some(a);
+                            }
+                        });
                     }
-                }
-            });
-        }
-        note(
+                });
+            }
+        });
+        let lead = if org.is_empty() {
+            "Every entry is the vendor's own endpoint, checked against the vendor's own documentation page; look-alike servers are left out."
+        } else {
+            "Your organization's policy lists these servers."
+        };
+        note_rich(
             ui,
-            &format!(
-                "{} Connecting adds the server to MCP connectors below, where you can turn it off or remove it. Tool output is still scanned by the security gate.",
-                if org.is_empty() {
-                    "Every entry is the vendor's own endpoint, checked against the vendor's own documentation page; look-alike servers are left out."
-                } else {
-                    "Your organization's policy lists these servers."
-                }
-            ),
+            NoteTone::Plain,
+            "info",
+            &[
+                Span::T(lead),
+                Span::T(" Connecting adds the server to "),
+                Span::B("MCP connectors"),
+                Span::T(
+                    " below, where you can turn it off or remove it. Tool output is still scanned by the security gate.",
+                ),
+            ],
         );
         act
     }
@@ -354,97 +379,153 @@ impl Quick {
     }
 }
 
-struct TileCtx<'a, 'c> {
-    ctx: &'a AreaCtx<'c>,
+struct TileCtx<'a> {
     labels: &'a Map<String, Value>,
     idle: bool,
 }
 
-impl TileCtx<'_, '_> {
-    /// `mcpQuickTile`. `conn` is the matching saved server's `enabled`; `field` the open token field.
+impl TileCtx<'_> {
+    /// `mcpQuickTile` in a box of `size`. `conn` is the matching saved server's `enabled`; `field`
+    /// the open token field.
     fn tile(
+        &self,
+        ui: &mut Ui,
+        size: Vec2,
+        e: &Entry,
+        conn: Option<bool>,
+        field: Option<(&mut String, &mut bool)>,
+    ) -> Option<Act> {
+        let l = look(ui.ctx());
+        let part = &l.catalog_tile;
+        let official = is_official(e);
+        let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+        part.rest.paint(ui.painter(), rect);
+        let mut ui = ui.new_child(
+            UiBuilder::new()
+                .max_rect(rect - part.margin())
+                .layout(Layout::top_down(Align::Min)),
+        );
+        let ui = &mut ui;
+        if !official {
+            ui.multiply_opacity(0.7);
+        }
+        ui.spacing_mut().item_spacing = vec2(8.0, LINE_GAP);
+        let row = vec2(ui.available_width(), ROW.line_px());
+        ui.allocate_ui_with_layout(row, Layout::right_to_left(Align::Center), |ui| {
+            if let Some(on) = conn {
+                let text = if on { "Connected" } else { "Added, off" };
+                badge(ui, text, Tone::Green);
+            }
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                ROW.weight(700.0).line_label(ui, &e.name, l.txt);
+            });
+        });
+        LABEL.line_label(ui, &e.vendor, l.txt_3);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 5.0;
+            badge(ui, label_of(self.labels, &e.category), Tone::Cyan);
+            let auth = match e.auth.as_str() {
+                "oauth" => "OAuth sign-in",
+                "token" => "Token",
+                _ => "No sign-in",
+            };
+            badge(ui, auth, Tone::Plain);
+        });
+        if let Some(text) = tile_note(e) {
+            let ink = if official { l.txt_3 } else { l.amber_txt };
+            LABEL.line(1.5).label(ui, text, ink);
+        }
+        // `.mcpq-foot { margin-top: auto }`.
+        let foot = ui.max_rect().with_min_y(ui.max_rect().bottom() - FOOT_H);
+        let layout = Layout::left_to_right(Align::Center);
+        let mut ui = ui.new_child(UiBuilder::new().max_rect(foot).layout(layout));
+        self.foot(&mut ui, e, conn, field)
+    }
+
+    /// The docs link and what can be done with the server.
+    fn foot(
         &self,
         ui: &mut Ui,
         e: &Entry,
         conn: Option<bool>,
         field: Option<(&mut String, &mut bool)>,
     ) -> Option<Act> {
-        let ctx = self.ctx;
-        let official = is_official(e);
         let mut act = None;
-        boxed(ui, ctx, "line", |ui| {
-            head(
-                ui,
-                |ui| {
-                    if let Some(on) = conn {
-                        badge(
-                            ui,
-                            ctx,
-                            if on { "Connected" } else { "Added, off" },
-                            Tone::Ok,
-                        );
-                    }
-                },
-                |ui| {
-                    ui.add(Label::new(RichText::new(&e.name).strong()).truncate());
-                },
-            );
-            ui.add(Label::new(RichText::new(&e.vendor).weak()).truncate());
-            ui.horizontal(|ui| {
-                badge(ui, ctx, label_of(self.labels, &e.category), Tone::Set);
-                let auth = match e.auth.as_str() {
-                    "oauth" => "OAuth sign-in",
-                    "token" => "Token",
-                    _ => "No sign-in",
-                };
-                badge(ui, ctx, auth, Tone::None);
+        let right = Layout::right_to_left(Align::Center);
+        if !is_official(e) {
+            ui.with_layout(right, |ui| {
+                ui.add_enabled(false, Button::new("Not offered"));
             });
-            if !official {
-                let amber = ctx.palette().color("amber").unwrap_or(Color32::YELLOW);
-                ui.label(
-                    RichText::new("Not offered: its endpoint or docs page is not on a domain the vendor owns.")
-                        .color(amber)
-                        .size(12.0),
-                );
-            } else if !e.note.is_empty() {
-                note(ui, &e.note);
+            return None;
+        }
+        if link(ui, LABEL, "Official docs").clicked() {
+            act = Some(Act::Docs(e.docs_url.clone()));
+        }
+        if conn.is_some() {
+            ui.with_layout(right, |ui| {
+                if ui.add(Button::new("Manage")).clicked() {
+                    act = Some(Act::Manage);
+                }
+            });
+            return act;
+        }
+        let mut enter = false;
+        let connect = Button::new("Connect").kind(ButtonKind::Ok);
+        if let Some((token, focus)) = field {
+            let name = format!("{} token", e.name);
+            let w = (ui.available_width() - connect.measure(ui) - 8.0).max(60.0);
+            let r = ui.add(TextInput::new(token, &name).hint(&name).secret().width(w));
+            if *focus {
+                r.request_focus();
+                *focus = false;
             }
-            ui.horizontal(|ui| {
-                if official && ui.link("Official docs").clicked() {
-                    act = Some(Act::Docs(e.docs_url.clone()));
-                }
-                if !official {
-                    ui.add_enabled_ui(false, |ui| button(ui, "Not offered"));
-                } else if conn.is_some() {
-                    if button(ui, "Manage").clicked() {
-                        act = Some(Act::Manage);
-                    }
-                } else {
-                    let idle = self.idle;
-                    let mut enter = false;
-                    if let Some((token, focus)) = field {
-                        let name = format!("{} token", e.name);
-                        ui.spacing_mut().text_edit_width = (ui.available_width() - 90.0).max(80.0);
-                        let r = secret_field(ui, token, &name);
-                        hint(ui, &r, token, &name);
-                        if *focus {
-                            r.request_focus();
-                            *focus = false;
-                        }
-                        enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-                    }
-                    let press = ui
-                        .add_enabled_ui(idle, |ui| button(ui, "Connect"))
-                        .inner
-                        .clicked();
-                    if idle && (press || enter) {
-                        act = Some(Act::Connect(Box::new(e.clone())));
-                    }
-                }
-            });
-        });
+            enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+        }
+        let press = ui
+            .with_layout(right, |ui| ui.add_enabled(self.idle, connect).clicked())
+            .inner;
+        if self.idle && (press || enter) {
+            act = Some(Act::Connect(Box::new(e.clone())));
+        }
         act
     }
+}
+
+/// `.mcpq-tile { gap: 5px }`.
+const LINE_GAP: f32 = 5.0;
+/// `.mcpq-foot`: 4px over a button or the token field.
+const FOOT_H: f32 = 30.0;
+
+/// The words under a tile's badges.
+fn tile_note(e: &Entry) -> Option<&str> {
+    if !is_official(e) {
+        return Some("Not offered: its endpoint or docs page is not on a domain the vendor owns.");
+    }
+    (!e.note.is_empty()).then_some(e.note.as_str())
+}
+
+/// The height of a row of tiles `width` wide: the tallest one's.
+fn row_height(ui: &Ui, row: &[&Entry], width: f32) -> f32 {
+    let l = look(ui.ctx());
+    let margin = l.catalog_tile.margin().sum();
+    let fixed = ROW.line_px() + LABEL.line_px() + l.badge_cyan.height() + FOOT_H + 3.0 * LINE_GAP;
+    let notes = row.iter().filter_map(|e| tile_note(e)).map(|text| {
+        let style = LABEL.line(1.5);
+        let g = style.wrapped(ui.ctx(), text, l.txt_3, width - margin.x);
+        g.size().y + LINE_GAP
+    });
+    (fixed + notes.fold(0.0, f32::max) + margin.y).ceil()
+}
+
+/// `.mcpq-src`: who vouches for the list.
+fn source_line(ui: &mut Ui, icon: &str, text: &str) {
+    let l = look(ui.ctx());
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 7.0;
+        let (at, _) = ui.allocate_exact_size(Vec2::splat(13.0), Sense::hover());
+        paint_icon(ui.painter(), at, icon, l.green);
+        SMALL.line_label(ui, text, l.txt_2);
+    });
 }
 
 fn label_of<'a>(labels: &'a Map<String, Value>, cat: &'a str) -> &'a str {

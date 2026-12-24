@@ -1080,7 +1080,7 @@ mod tests {
                 lucid_ui::shell::Shell::new(Box::new(engine.clone())),
             );
         h.step();
-        h.get_by_role_and_label(Role::Button, "Remote agents")
+        h.get_by_role_and_label(Role::Button, "Share session (live)")
             .click();
         // "Host the relay here", bound to loopback so nothing is exposed.
         until(&mut h, "the relay section", |h| {

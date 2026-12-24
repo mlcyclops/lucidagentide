@@ -193,7 +193,10 @@ fn child() {
                 let then = Arc::clone(&then);
                 let on_second = move |argv: Vec<String>| {
                     let then = then.lock().expect("then").clone();
-                    assert_ne!(then, "throw", "asked to");
+                    if then == "throw" {
+                        // Unwinds as a panic does, without the report that reads like a failed test.
+                        std::panic::resume_unwind(Box::new("this helper fails on purpose"));
+                    }
                     if then == "slow" {
                         std::thread::sleep(Duration::from_millis(20));
                     }
@@ -291,13 +294,18 @@ fn race(a: Runtime, b: Runtime) {
             std::hint::spin_loop();
         }
         p[1 - first].say("go");
-        // The winner says "primary" and then "second <name of the other>".
-        let said = [p[0].hear(), p[1].hear()];
+        // The winner says "primary" and "second <name of the other>", in either order: it can hear the other on its
+        // listening thread before its own `app_lock` call has returned.
+        let mut said = [p[0].hear(), p[1].hear()];
+        let early = said
+            .iter()
+            .position(|s| s.starts_with("second "))
+            .map(|i| std::mem::replace(&mut said[i], p[i].hear()));
         let winner = said.iter().position(|s| s == "primary");
         let winner = winner.unwrap_or_else(|| panic!("round {round}: nobody won: {said:?}"));
         assert_eq!(said[1 - winner], "handed-over", "round {round}: {said:?}");
         assert_eq!(
-            p[winner].hear(),
+            early.unwrap_or_else(|| p[winner].hear()),
             ["second b", "second a"][winner],
             "round {round}"
         );
@@ -489,10 +497,17 @@ fn a_failing_callback_does_not_end_the_listening() {
         let (_second, got) = Proc::ask(Runtime::Rust, "app", &dir.0, SHORT, "second");
         assert_eq!(got, "held", "{r:?}");
         first.say("take");
-        assert_eq!(first.hear(), "take");
+        // A try of the second launch that the holder had not got to when it gave up can be taken from now on,
+        // before or after anything else the holder says.
+        let next = |first: &Proc| {
+            std::iter::repeat_with(|| first.hear())
+                .find(|l| l != "second second")
+                .expect("endless")
+        };
+        assert_eq!(next(&first), "take");
         let (_third, got) = Proc::ask(Runtime::Rust, "app", &dir.0, LONG, "third");
         assert_eq!(got, "handed-over", "{r:?}");
-        assert_eq!(first.hear(), "second third", "{r:?}");
+        assert_eq!(next(&first), "second third", "{r:?}");
     }
 }
 

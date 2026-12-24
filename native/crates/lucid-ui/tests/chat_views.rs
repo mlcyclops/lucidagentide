@@ -19,7 +19,6 @@ use egui::{Key, Vec2};
 use egui_kittest::kittest::Queryable;
 use egui_kittest::{Harness, SnapshotOptions};
 use lucid_ui::areas::chat::ChatArea;
-use lucid_ui::areas::chat::views::stall::stall_ui;
 use lucid_ui::areas::{
     Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, EngineStream, Requests, StreamCall,
 };
@@ -100,6 +99,11 @@ impl Engine for RouteEngine {
         // Nor is the word that omp will be needed; `needed` counts it.
         if path == "/api/needed" {
             *self.needed.lock().expect("needed") += 1;
+            return;
+        }
+        // Nor is the profile, asked once for the name that signs the user's messages.
+        if path == "/api/settings" {
+            reply(Err(EngineError::NotStarted));
             return;
         }
         self.calls.lock().expect("calls").push(call);
@@ -471,7 +475,10 @@ fn chips_between_prose_replace_the_window() {
     type_enter(&mut h, "test **it**");
     // APPA-209: the user prompt renders its inline markdown (no literal asterisks).
     assert!(h.query_by_label_contains("**it**").is_none());
-    assert!(h.query_by_label("it").is_some());
+    assert!(
+        h.query_by_label("test it").is_some(),
+        "read out as one text"
+    );
     assert!(h.query_by_label("bash cargo test -p lucid-ui").is_some());
     assert!(h.query_by_label("I read the parser first.").is_some());
     assert!(h.query_by_label("The tests pass now.").is_some());
@@ -504,7 +511,12 @@ fn settled_turn_views() {
             .is_none()
     );
     assert!(h.query_by_label("Keep the tail after the loop.").is_some());
-    // Every call fired before the prose, so no chips: the step window stays.
+    // Every call fired before the prose, so no chips: the step window stays, folded to its summary.
+    assert!(
+        h.query_by_label_contains("Running the chat tests")
+            .is_none()
+    );
+    open_steps(&mut h);
     assert!(
         h.query_by_label("Running the chat tests \u{b7} 1 m 5 s")
             .is_some()
@@ -577,14 +589,110 @@ fn settled_turn_views() {
     std::fs::remove_dir_all(&dir).expect("cleanup");
 }
 
+/// CHAT-109, APPA-271: a chip opens to what the call did, its tool and time, and its arguments.
+#[test]
+fn a_chip_opens_to_its_call() {
+    let mut h = direct(RouteEngine::new(Some(CHIPS)), 0.25);
+    type_enter(&mut h, "test it");
+    let chip = "bash cargo test -p lucid-ui";
+    h.get_by_role_and_label(Role::Button, chip).click();
+    h.run();
+    assert!(h.query_by_label("Running the chat tests").is_some());
+    assert!(h.query_by_label_contains("Tool: bash").is_some());
+    h.get_by_role_and_label(Role::Button, chip).click();
+    h.run();
+    assert!(h.query_by_label_contains("Tool: bash").is_none());
+}
+
+const REPORT: &str = "Generate engineering report";
+
+/// APPA-274, APPA-275, APPA-352: the footer of a settled turn with tools counts its steps, sends what
+/// was observed, and offers the saved report.
+#[test]
+fn a_run_report_is_written_and_opens() {
+    let saved = r#"{"ok":true,"data":{"kind":"brief","id":"7","rel":"7-evals.md","title":"Run"}}"#;
+    let text = r##"{"ok":true,"data":{"kind":"brief","rel":"7-evals.md","markdown":"# Run"}}"##;
+    let engine = RouteEngine::new(Some(TURN))
+        .route("/api/subagents", RUNS)
+        .route("/api/eval/report", saved)
+        .route("/api/report?kind=brief&rel=7-evals.md", text);
+    let mut h = direct(engine.clone(), 0.25);
+    type_enter(&mut h, "fix the parser");
+    assert!(
+        h.query_by_label("\u{b7} 3 steps \u{b7} 0 files").is_some(),
+        "the run's figures"
+    );
+    h.get_by_label(REPORT).click();
+    h.run();
+    let at = engine
+        .paths()
+        .iter()
+        .position(|p| p == "/api/eval/report")
+        .expect("the report was asked for");
+    let body = engine.body(at);
+    assert_eq!(body["tools"].as_array().map(Vec::len), Some(3));
+    assert_eq!(body["failures"].as_array().map(Vec::len), Some(2));
+    assert_eq!(body["subagents"], 1);
+    assert!(h.query_by_label("Run report ready:").is_some());
+    h.get_by_label("Open report").click();
+    h.run();
+    let opened = h.state().requests.take_events().into_iter().any(
+        |e| matches!(e, lucid_ui::areas::ShellEvent::OpenInIde { code, .. } if code == "# Run"),
+    );
+    assert!(opened, "the report shows in the editor");
+}
+
+/// APPA-352: an answer without a tool call has no footer.
+#[test]
+fn a_plain_answer_offers_no_report() {
+    let plain = concat!(
+        r#"{"type":"token","text":"Four."}"#,
+        "\n",
+        r#"{"type":"done"}"#,
+        "\n"
+    );
+    let mut h = direct(RouteEngine::new(Some(plain)), 0.25);
+    type_enter(&mut h, "what is 2 + 2?");
+    assert!(h.query_by_label("Four.").is_some());
+    assert!(h.query_by_label(REPORT).is_none());
+}
+
+/// A report that could not be saved says so, and the button is back for another try.
+#[test]
+fn a_failed_report_can_be_asked_for_again() {
+    let engine = RouteEngine::new(Some(CHIPS)).route(
+        "/api/eval/report",
+        r#"{"ok":false,"error":"could not save report"}"#,
+    );
+    let mut h = direct(engine, 0.25);
+    type_enter(&mut h, "test it");
+    h.get_by_label(REPORT).click();
+    h.run();
+    let toasts = h.state().requests.take_toasts();
+    assert_eq!(toasts[0].title, "Could not generate report");
+    assert!(h.query_by_label(REPORT).is_some());
+}
+
+/// Opens the settled step window by its summary ("5 steps ...").
+fn open_steps<S: 'static>(h: &mut Harness<'static, S>) {
+    h.get_by(|n| {
+        n.role() == Role::DisclosureTriangle && n.label().is_some_and(|l| l.contains(" step"))
+    })
+    .click();
+    h.run();
+}
+
 /// CHAT-135, CHAT-136, CHAT-137, CHAT-138.
 #[test]
 fn step_window_folds_short_calls() {
     let mut h = direct(RouteEngine::new(Some(STEPS)), 0.25);
     type_enter(&mut h, "check");
-    h.get_by_label("Read 2 files, processing 1").click();
+    open_steps(&mut h);
+    // Neighbours fold together; a long call has its own row, and what follows it folds anew.
+    h.get_by_label("Read 2 files").click();
     h.run();
-    // The repeat of the first read counts as processing, listed with the quick calls.
+    h.get_by_label("Processing (1)").click();
+    h.run();
     assert_eq!(h.get_all_by_label("Reading src/a.ts").count(), 2);
     let row = "Running the chat tests \u{b7} 1 m 5 s";
     assert!(h.query_by_label("cargo test -p lucid-ui").is_none());
@@ -604,24 +712,10 @@ fn slow_notice_and_one_toast() {
         toasts[0].desc.lines().nth(1),
         Some("Waiting on: bash cargo build (12m) \u{b7} task ParserFix (3m)")
     );
-
-    let mut v = Harness::builder()
-        .with_size(Vec2::new(480.0, 120.0))
-        .build_ui(|ui| {
-            let pending = lucid_ui::areas::chat::stall::SlowPending {
-                label: "bash cargo build".into(),
-                elapsed_ms: 720_000.0,
-            };
-            stall_ui(ui, 180_000.0, &[pending]);
-        });
-    v.run();
+    // The status line names the wait; the thread itself stays quiet, as in the original.
     assert!(
-        v.query_by_label("Working \u{b7} waiting on 1 task \u{b7} quiet for 3 min")
-            .is_some()
-    );
-    assert!(
-        v.query_by_label("Waiting on: bash cargo build (12m)")
-            .is_some()
+        h.query_by_label_contains("waiting on 2 tasks").is_some(),
+        "phase line"
     );
 }
 

@@ -148,6 +148,11 @@ fn harness(theme: &str, size: Vec2, engine: &FakeEngine) -> H {
     };
     let mut h = Harness::builder().with_size(size).build_ui_state(
         |ui, w: &mut World| {
+            if !lucid_ui_kit::look::enabled(ui.ctx()) {
+                lucid_ui_kit::look::enable(ui.ctx());
+                ui.ctx().request_repaint();
+                return;
+            }
             apply(ui.ctx(), w.palette);
             let actx = AreaCtx::new(w.palette, &w.req, &w.engine);
             ScrollArea::vertical()
@@ -306,7 +311,7 @@ fn push_confirms_then_pushes() {
         r#"{"ok":true,"data":{"ok":false,"pushed":[{"ref":"key:a","name":"lucid-key-a"}],"skipped":[{"ref":"key:x","reason":"not in the vault"}],"detail":"batch 2 failed: 403"}}"#,
     );
     click(&mut h, "Push all now", 0);
-    h.get_by_label("Push every vault entry?");
+    h.get_by_label_contains("Push every vault entry?");
     h.get_by_label_contains("Sends all 2 entries in this machine's vault to \"Fake Team KV\".");
     assert!(engine.posts().is_empty(), "nothing before the confirm");
     click(&mut h, "Push", 0);
@@ -321,11 +326,17 @@ fn push_confirm_cancels_and_escape_closes() {
     let (mut h, engine) = rows_open();
     click(&mut h, "Push all now", 0);
     click(&mut h, "Cancel", 0);
-    assert!(h.query_by_label("Push every vault entry?").is_none());
+    assert!(
+        h.query_by_label_contains("Push every vault entry?")
+            .is_none()
+    );
     click(&mut h, "Push all now", 1);
     h.key_press(Key::Escape);
     h.run();
-    assert!(h.query_by_label("Push every vault entry?").is_none());
+    assert!(
+        h.query_by_label_contains("Push every vault entry?")
+            .is_none()
+    );
     assert_eq!(engine.posts(), []);
 }
 
@@ -363,8 +374,10 @@ fn remove_confirms_then_refreshes_and_reports_failure() {
         r#"{"ok":false,"error":"forbidden"}"#,
     );
     click(&mut h, "Remove this destination", 1);
-    h.get_by_label("Remove \"Fake App Registration KV\"?");
-    h.get_by_label("LUCID forgets this destination. Nothing is deleted at the destination itself.");
+    h.get_by_label_contains("Remove \"Fake App Registration KV\"?");
+    h.get_by_label_contains(
+        "LUCID forgets this destination. Nothing is deleted at the destination itself.",
+    );
     click(&mut h, "Remove", 0);
     let posts = engine.posts();
     assert_eq!(posts[0].0, "/api/vault/destinations/remove");
