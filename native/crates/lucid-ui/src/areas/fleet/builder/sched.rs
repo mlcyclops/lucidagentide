@@ -5,7 +5,6 @@
 //! saveSchedule): the Agent's schedules, then the form that writes one engine scheduled job.
 
 use egui::{Button, Color32, Frame, Label, Margin, RichText, TextEdit, Ui, vec2};
-use lucid_ui_kit::parts::clicked_once;
 use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::widgets::{one_line_label, text_field, tooltip};
 use serde_json::{Value, json};
@@ -13,6 +12,7 @@ use serde_json::{Value, json};
 use super::super::super::EngineCall;
 use super::Key2;
 use super::schedule::{self, Cron, DAY_NAMES, Job, PROMPT_MAX, REPEATS, Repeat, ScheduleForm};
+use crate::areas::settings::form::clicked_once;
 
 /// The form and the jobs it lists.
 #[derive(Debug, Default)]

@@ -9,7 +9,10 @@ use std::sync::{Arc, Mutex};
 use egui::Vec2;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
-use lucid_ui::areas::{AreaId, Engine, EngineCall, EngineError, EngineReply, Method};
+use lucid_ui::areas::{
+    Area, AreaCtx, AreaId, Engine, EngineCall, EngineError, EngineReply, Method, Requests,
+    ShellEvent,
+};
 use lucid_ui::shell::{Nav, Shell};
 use serde_json::{Value, json};
 
@@ -22,6 +25,10 @@ struct World {
     refuse_refresh: bool,
     held: Vec<EngineReply>,
     refreshes: usize,
+    /// Reads of `/api/config`, the first ones included.
+    reads: usize,
+    /// A chat turn runs in the engine.
+    turn: bool,
 }
 
 #[derive(Default, Clone)]
@@ -58,6 +65,7 @@ impl Engine for Fake {
         let r = match call.path.as_str() {
             "/api/auth/key" => {
                 w.connected = true;
+                w.refreshed = true; // the engine restarts the agent for it
                 ok(&Value::Null)
             }
             "/api/config/refresh" => {
@@ -73,7 +81,19 @@ impl Engine for Fake {
                     ok(&config(w.connected))
                 }
             }
-            "/api/config" => ok(&config(w.refreshed)),
+            "/api/config" => {
+                w.reads += 1;
+                if w.hold_refresh && w.connected {
+                    w.held.push(reply);
+                    return;
+                }
+                if w.refuse_refresh && w.connected {
+                    Err(EngineError::Failed("HTTP 500".into()))
+                } else {
+                    ok(&config(w.refreshed))
+                }
+            }
+            "/api/chat/status" => Ok(json!({ "data": { "running": w.turn } }).to_string()),
             "/api/auth" => ok(&json!({ "gateway": [], "others": [], "majors": [
                 { "id": "openai", "name": "OpenAI \u{b7} ChatGPT", "env": "OPENAI_API_KEY",
                   "oauthId": "openai-codex", "canOauth": true, "oauthActive": w.connected && !post,
@@ -141,8 +161,14 @@ fn providers_saved_key_rereads_the_models_and_the_badge_without_a_press() {
     let fake = Fake::default();
     fake.0.lock().expect("lock").hold_refresh = true;
     let mut h = providers(&fake);
+    let before = fake.0.lock().expect("lock").reads;
     save_key(&mut h);
-    assert_eq!(fake.0.lock().expect("lock").refreshes, 1);
+    assert_eq!(
+        fake.0.lock().expect("lock").refreshes,
+        0,
+        "no second restart"
+    );
+    assert!(fake.0.lock().expect("lock").reads > before);
     assert!(has(&h, "Updating models"), "it says so while it waits");
     press(&mut h, "Models");
     assert!(!has(&h, "No models yet"));
@@ -170,6 +196,58 @@ fn providers_finished_sign_in_rereads_the_models() {
     }
     assert_eq!(fake.0.lock().expect("lock").refreshes, 1);
     assert!(has(&h, "Model: Fresh Sol"));
+}
+
+/// Signs in while a turn runs: the agent restarts once, after that turn.
+#[test]
+fn providers_first_sign_in_waits_for_the_turn() {
+    let fake = Fake::default();
+    fake.0.lock().expect("lock").turn = true;
+    let mut area = lucid_ui::areas::providers::ProvidersArea::new();
+    let requests = Requests::default();
+    let mut h = Harness::builder()
+        .with_size(Vec2::new(1320.0, 860.0))
+        .build_ui_state(
+            |ui, (area, fake, requests, ended): &mut (_, Fake, Requests, usize)| {
+                let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), requests, fake);
+                let area: &mut lucid_ui::areas::providers::ProvidersArea = area;
+                for e in requests.take_events() {
+                    area.on_event(&e, &ctx);
+                }
+                for _ in 0..std::mem::take(ended) {
+                    area.on_event(&ShellEvent::TurnEnded, &ctx);
+                }
+                area.background(&ctx);
+                area.ui(ui, &ctx);
+            },
+            (std::mem::take(&mut area), fake.clone(), requests, 0),
+        );
+    h.run_steps(4);
+    for label in ["OpenAI \u{b7} ChatGPT", "Connect via OAuth"] {
+        h.get_by_label(label).scroll_to_me();
+        h.run_steps(30);
+        h.get_by_label(label).click();
+        h.run_steps(4);
+    }
+    for t in 1..6_u8 {
+        h.input_mut().time = Some(f64::from(t) * 20.0);
+        h.run_steps(3);
+    }
+    let refreshes = |f: &Fake| f.0.lock().expect("lock").refreshes;
+    assert_eq!(refreshes(&fake), 0, "a turn runs");
+    assert!(fake.0.lock().expect("lock").reads > 0, "the list is read");
+
+    // The next turn began before the answer: it is not ended either.
+    h.state_mut().3 = 1;
+    h.run_steps(4);
+    assert_eq!(refreshes(&fake), 0);
+    fake.0.lock().expect("lock").turn = false;
+    h.state_mut().3 = 1;
+    h.run_steps(4);
+    assert_eq!(refreshes(&fake), 1);
+    h.state_mut().3 = 1;
+    h.run_steps(4);
+    assert_eq!(refreshes(&fake), 1, "once");
 }
 
 #[test]

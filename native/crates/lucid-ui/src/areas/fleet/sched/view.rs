@@ -7,7 +7,6 @@
 use egui::{Id, Rect, Sense, Ui, Vec2, pos2, vec2};
 use lucid_ui_kit::look::look;
 use lucid_ui_kit::paint::paint_icon;
-use lucid_ui_kit::parts::clicked_once;
 use lucid_ui_kit::parts::{Button, ButtonKind, TextInput, Tone as Hue, pill, surface};
 use lucid_ui_kit::type_scale::{CAPTION, NOTE, SMALL, TypeStyle};
 
@@ -21,6 +20,7 @@ use super::model::{
     outcome_pill, repo_label, row_meta, row_target, run_line,
 };
 use super::{JobsSheet, Load};
+use crate::areas::settings::form::clicked_once;
 
 /// Deliberate: no local zone reaches areas yet, so clock times read in the sheet's fixed zone
 /// (UTC by default) and say which; the shell must pass the local zone (`JobsSheet::with_clock`).

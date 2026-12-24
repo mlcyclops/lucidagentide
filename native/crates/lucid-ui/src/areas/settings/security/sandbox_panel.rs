@@ -7,8 +7,8 @@
 //! them and sends the switch, prepare, add-folder and revoke actions. The engine decides every
 //! action (policy, administrator prompts); the panel reports what happened.
 
+use crate::areas::settings::form::clicked_once;
 use egui::{Color32, RichText, Role, Sense, Ui, WidgetInfo};
-use lucid_ui_kit::parts::clicked_once;
 use lucid_ui_kit::parts::{Button, ButtonKind, Tone as ChipTone, pill, section_sub};
 use lucid_ui_kit::type_scale::TypeStyle;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};

@@ -4,13 +4,13 @@
 //! Drawing of the dock chrome: the header's Next, Ask, Agent, More and minimize buttons, the boards
 //! handle and tab row with its menus, the grouped and laid-out card body, and the minimized pill.
 
+use crate::areas::settings::form::clicked_once;
 use egui::{
     Color32, CursorIcon, FontId, Id, Key, Modifiers, Rect, Response, Role, Sense, Shape, Stroke,
     StrokeKind, TextEdit, Ui, Vec2, WidgetInfo, pos2, vec2,
 };
 use lucid_ui_kit::look::{Part, look};
 use lucid_ui_kit::paint::{alpha, hairline, paint_icon};
-use lucid_ui_kit::parts::clicked_once;
 use lucid_ui_kit::parts::form::Chip;
 use lucid_ui_kit::parts::thread::chevron;
 use lucid_ui_kit::parts::{Button, ButtonKind, Chosen, paint_part, set_face};

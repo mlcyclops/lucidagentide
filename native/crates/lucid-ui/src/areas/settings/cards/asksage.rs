@@ -244,13 +244,13 @@ impl KeyRow {
                 );
             } else {
                 self.text.clear();
-                ctx.raise(ShellEvent::of(ProvidersChanged));
+                ctx.raise(ShellEvent::of(ProvidersChanged::Known));
             }
             return true;
         }
         if r.as_ref().ok().and_then(data).is_some() {
             self.text.clear();
-            ctx.raise(ShellEvent::of(ProvidersChanged));
+            ctx.raise(ShellEvent::of(ProvidersChanged::Known));
             ctx.toast(
                 ToastOpts::new(
                     format!("{env} saved"),

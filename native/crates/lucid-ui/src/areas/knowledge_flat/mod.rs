@@ -14,7 +14,6 @@ use std::collections::{HashMap, HashSet};
 use egui::{RichText, ScrollArea, TextEdit, Ui, UiBuilder, vec2};
 use lucid_api::knowledge::{CodeGraphView, KbGraphView, KgListView, encode_uri_component};
 use lucid_api::personal::{PersonalGraphData, PersonalStatus};
-use lucid_ui_kit::parts::clicked_once;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, one_line_label};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -28,6 +27,7 @@ use super::settings::security::system_guard::{
     GuardAction, SystemStatus, guard_blocked_ui, resource_panel_ui, system_status,
 };
 use super::{Area, AreaCtx, AreaId, EngineCall};
+use crate::areas::settings::form::clicked_once;
 use crate::kg::ops::{self, Edge, Fact, GraphData, Node};
 use crate::kg_picker::{GraphMode, KgViewState};
 

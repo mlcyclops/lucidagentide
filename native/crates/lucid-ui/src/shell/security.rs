@@ -14,12 +14,12 @@
 
 use std::collections::BTreeMap;
 
+use crate::areas::settings::form::clicked_once;
 use egui::{
     Align, Color32, CornerRadius, Frame, Label, Layout, Margin, RichText, Sense, Stroke,
     StrokeKind, Ui, vec2,
 };
 use lucid_ui_kit::paint::{alpha, mix};
-use lucid_ui_kit::parts::clicked_once;
 use lucid_ui_kit::parts::{
     Button, ButtonKind, IconButton, IconButtonKind, Tone, empty_state, pill, section_sub, stat_chip,
 };

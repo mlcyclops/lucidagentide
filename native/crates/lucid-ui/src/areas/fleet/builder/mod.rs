@@ -16,7 +16,6 @@ pub mod spec;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use egui::{Button, Color32, Frame, Key, Label, Margin, RichText, ScrollArea, TextEdit, Ui, vec2};
-use lucid_ui_kit::parts::clicked_once;
 use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::widgets::{
     ToastOpts, ToastTone, icon_button, one_line_label, text_field, tooltip,
@@ -24,6 +23,7 @@ use lucid_ui_kit::widgets::{
 use serde_json::{Value, json};
 
 use super::super::{AreaCtx, AreaId, EngineCall};
+use crate::areas::settings::form::clicked_once;
 use spec::{list, text};
 
 /// Which engine reply landed.

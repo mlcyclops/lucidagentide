@@ -23,6 +23,7 @@ use serde_json::{Map, Value as Json};
 use super::super::{AreaCtx, DialogTicket, EngineCall, FileDialog, FileDialogResult};
 use super::policy::{Policy, PolicyReads};
 use super::skin::{IconBtn, at, check, line, line_in, mini, mini_width, select, text_width};
+use crate::areas::providers::picker::cached_config;
 use git_url::{Scheme, git_auth_hint, git_cred_ref, parse_git_remote, provider_label};
 use lucid_api::workspace::GithubVia;
 use models::{ModelOption, fleet_model_options, start_model};
@@ -386,7 +387,11 @@ impl SpawnForm {
             }
             self.send_spawn(ctx);
         }
-        let config = lock(&self.inbox).config.take();
+        // Until omp is ready the engine lists no model: that says nothing about the known ones.
+        let config = lock(&self.inbox)
+            .config
+            .take()
+            .filter(|c| self.catalog.is_none() || !matches!(c, Ok((o, _)) if o.is_empty()));
         if config.is_some() || self.policy_seen != policy.changes() {
             self.catalog = config.or(self.catalog.take());
             self.policy_seen = policy.changes();
@@ -515,6 +520,15 @@ impl SpawnForm {
     fn send_loads(&mut self, ctx: &AreaCtx<'_>) {
         self.picker.load(ctx);
         self.ws_wanted += 1;
+        // `deps.getModelOptions`: the form offers what the window already knows. The engine answers this
+        // read only once omp runs, several seconds after a cold start.
+        self.catalog = cached_config(ctx).map(|c| {
+            let options = c.options.into_iter().map(|o| ModelOption {
+                value: o.value,
+                label: o.name,
+            });
+            Ok((options.collect(), c.current))
+        });
         let inbox = Arc::clone(&self.inbox);
         ctx.engine().call(
             EngineCall::get("/api/config"),

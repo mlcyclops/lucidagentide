@@ -20,9 +20,9 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
+use crate::areas::settings::form::clicked_once;
 use egui::accesskit::{Live, Role};
 use egui::{Align, Layout, Modal, RichText, ScrollArea, Ui, UiBuilder};
-use lucid_ui_kit::parts::clicked_once;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, one_line_label};
 use serde_json::Value as Json;
 

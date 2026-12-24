@@ -8,10 +8,10 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
+use crate::areas::settings::form::clicked_once;
 use egui::{Id, Rect, Role, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, pos2, vec2};
 use lucid_ui_kit::look::look;
 use lucid_ui_kit::paint::{alpha, mix, paint_icon};
-use lucid_ui_kit::parts::clicked_once;
 use lucid_ui_kit::parts::{Button, ButtonKind, TextInput};
 use lucid_ui_kit::type_scale::{SMALL, TINY, TypeStyle};
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone, tooltip};

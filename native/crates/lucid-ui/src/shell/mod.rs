@@ -28,8 +28,8 @@ pub use titlebar::bare_titlebar;
 
 use egui::accesskit::Role;
 use egui::{
-    Area as EguiArea, CentralPanel, Frame, Id, Key, KeyboardShortcut, Modal, Modifiers, Order,
-    Panel, Rect, Ui, UiBuilder, vec2,
+    Area as EguiArea, CentralPanel, Frame, Id, Key, KeyboardShortcut, LayerId, Modal, Modifiers,
+    Order, Panel, Rect, Ui, UiBuilder, vec2,
 };
 use lucid_ui_kit::theme::{self, Palette, Scheme, ThemeDef};
 use lucid_ui_kit::widgets::{ToastOpts, ToastStack, ToastTone};
@@ -41,7 +41,7 @@ use crate::areas::ask_lucid::screen::{self, Surface};
 use crate::areas::jobs::about::UpdateState;
 use crate::areas::providers::ModelsRefreshed;
 use crate::areas::{
-    self, Area, AreaCtx, AreaId, Engine, FileDialogs, MemPrefs, NoDialogs, Relaunch,
+    self, Area, AreaCtx, AreaId, Engine, FileDialogs, MemPrefs, NoDialogs, PressArea, Relaunch,
     RelaunchOutcome, RelaunchTicket, Requests, ShellEvent, UiPrefs,
 };
 
@@ -187,6 +187,9 @@ pub struct Shell {
     zoom_shown: bool,
     /// Where the model chip is, for what hangs from it.
     model_chip: Option<Rect>,
+    /// The layer that had the keyboard focus last frame: egui drops the focus on Escape before
+    /// anything is drawn.
+    focus_layer: Option<LayerId>,
 }
 
 /// Takes the Escape presses out of this frame's input.
@@ -230,6 +233,7 @@ impl Shell {
             bar_end_w: 260.0,
             zoom_shown: false,
             model_chip: None,
+            focus_layer: None,
         }
     }
 
@@ -338,11 +342,13 @@ impl Shell {
     }
 
     /// Shows `id` in its place, or closes it when it already shows: a press on its button.
-    fn open_area(&mut self, id: AreaId) {
+    fn open_area(&mut self, ctx: &egui::Context, id: AreaId) {
         match id {
             // Ask Lucid docks or floats over whatever is open; it never replaces it.
             AreaId::AskLucid => self.floating = (self.floating != Some(id)).then_some(id),
             _ if form(id) == Form::Sidebar => self.toggle_sidebar(),
+            // The pill is not the dock: a press brings the dock back (`fleet_button_action`).
+            _ if form(id) == Form::Dock && signals::is_dock_pill(ctx) => self.show_area(id),
             _ => self.nav = self.nav.press(id),
         }
     }
@@ -354,7 +360,13 @@ impl Shell {
             _ if form(id) == Form::Sidebar => {
                 self.frame.show_sidebar(true, self.prefs.as_ref());
             }
-            _ => self.nav = self.nav.open(id),
+            _ => {
+                if form(id) == Form::Dock {
+                    AreaCtx::new(self.palette(), &self.requests, self.engine.as_ref())
+                        .raise(ShellEvent::of(areas::fleet::ShowDock));
+                }
+                self.nav = self.nav.open(id);
+            }
         }
     }
 
@@ -391,7 +403,7 @@ impl Shell {
         let focused = ui.memory(egui::Memory::focused);
         let time = ui.input(|i| i.time);
         let now_ms = self.mounts.now_ms(time);
-        self.frame_start(palette, time);
+        self.frame_start(ui.ctx(), palette, time);
         self.shortcuts(ui);
         {
             let ctx = AreaCtx::new(palette, &self.requests, self.engine.as_ref())
@@ -418,6 +430,19 @@ impl Shell {
             .response
             .rect;
         let whole = window;
+        // One Escape closes one thing: what is in front is drawn last, so the key waits for it.
+        let in_float = self
+            .focus_layer
+            .is_some_and(|l| l.id == Id::unique("lucid-float"));
+        let front = self.nav.overlay().is_some()
+            || self.prompt.is_some()
+            || self.frame.search.is_open()
+            || self.mounts.about.is_open()
+            || in_float;
+        let mut escapes = Vec::new();
+        if front {
+            escapes = ui.input_mut(take_escape);
+        }
         self.reserve_ask_lucid(ui, palette, &mut window);
         let mut avoid = Vec::new();
         let mut surfaces = Vec::new();
@@ -443,11 +468,16 @@ impl Shell {
             || crate::areas::vault::intake::request_open(ui.ctx());
         self.main_rect = (!covered).then_some(rect);
 
+        // `liveDockEscapes`: Escape in the page is not the dock's.
+        if self.focus_layer.is_some_and(|l| l == LayerId::background()) {
+            escapes.extend(ui.input_mut(take_escape));
+        }
         // In front first, as Ask Lucid reads them.
         if let Some(dock) = self.dock_ui(ui, palette, window) {
             avoid.push(dock);
             surfaces.insert(0, surface(AreaId::Fleet.title(), "", dock));
         }
+        ui.input_mut(|i| i.events.append(&mut escapes));
         // A secret request is drawn with the bar, so here after Settings, but it stands above it:
         // Escape is its own (`secret_intake.ts`).
         let held = (bar_on_top.is_some() && crate::areas::vault::intake::request_open(ui.ctx()))
@@ -481,6 +511,10 @@ impl Shell {
         self.mounts_ui(ui, palette, &avoid, now_ms);
         self.search(ui, palette);
         self.frame_end(ui, palette, focused);
+        self.focus_layer = ui
+            .memory(egui::Memory::focused)
+            .and_then(|id| ui.ctx().read_response(id))
+            .map(|r| r.layer_id);
         screen::publish(
             ui.ctx(),
             screen::Layout {
@@ -679,11 +713,14 @@ impl Shell {
     }
 
     /// Before any area draws: dialog results, last frame's events, and floats areas ask for.
-    fn frame_start(&mut self, palette: &'static Palette, time: f64) {
+    fn frame_start(&mut self, egui: &egui::Context, palette: &'static Palette, time: f64) {
         for (t, r) in self.dialogs.poll() {
             self.requests.deliver_dialog(t, r);
         }
         let events = self.requests.take_events();
+        for PressArea(id) in events.iter().filter_map(ShellEvent::get) {
+            self.open_area(egui, *id);
+        }
         // Opening the Editor closes Settings and the knowledge graph (`setIdeExclusivity`).
         if events
             .iter()
@@ -738,10 +775,8 @@ impl Shell {
             // The Editor drawer is egui too: an embedded web view would cover it.
             self.main_rect = None;
             if self.prompt.is_some() {
-                ui.ctx().move_to_top(egui::LayerId::new(
-                    Order::Foreground,
-                    Id::unique("lucid-prompt"),
-                ));
+                ui.ctx()
+                    .move_to_top(LayerId::new(Order::Foreground, Id::unique("lucid-prompt")));
             }
         }
         drawn

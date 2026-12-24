@@ -19,6 +19,7 @@ use serde_json::Value as Json;
 
 use super::events::PermOption;
 use super::views::common::{PartSize, glyph, named, padded, part_button, text_width};
+use crate::areas::settings::form::clicked_once;
 use crate::areas::{AreaCtx, EngineCall};
 
 /// Where Radar's check opens (app.ts `perm-radar`).
@@ -768,7 +769,8 @@ fn option_row(ui: &mut Ui, c: &PermCard) -> Option<(String, String)> {
                 if r.gained_focus() {
                     r.scroll_to_me(None);
                 }
-                if r.clicked() {
+                // The next card moves up under the pointer: a double click answers one card.
+                if clicked_once(&r) {
                     out = Some((c.id.clone(), o.option_id.clone()));
                 }
             });

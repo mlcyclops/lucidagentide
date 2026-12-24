@@ -13,7 +13,6 @@ use egui::{
 use lucid_ui_kit::look::{Look, look};
 use lucid_ui_kit::markdown::{self, prose};
 use lucid_ui_kit::paint::{alpha, hairline, mix, paint_icon};
-use lucid_ui_kit::parts::clicked_once;
 use lucid_ui_kit::parts::thread::{chevron, turned};
 use lucid_ui_kit::parts::{Chosen, context_menu, menu_item, paint_part};
 use lucid_ui_kit::type_scale::{CAPTION, MICRO, TINY, TypeStyle};
@@ -34,6 +33,7 @@ use super::transcript::{
     transcript_copy_text, turn_reply_text,
 };
 use super::{Card, Lanes, idle_label, push};
+use crate::areas::settings::form::clicked_once;
 
 /// `.fleet-out { max-height }`, on a card no layout sized.
 const OUT_H: f32 = 180.0;

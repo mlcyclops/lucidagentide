@@ -202,10 +202,6 @@ fn field_seed(f: &ProviderField) -> String {
 }
 
 /// The hub's state across frames. `Debug` is hand-written so typed secrets never print.
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "independent flags of one screen"
-)]
 pub struct HubUi {
     auth: Load,
     ack: bool,
@@ -894,7 +890,7 @@ impl HubUi {
                     refresh = true;
                     self.saving.insert(env.clone(), true);
                     if ok.is_ok() {
-                        ctx.raise(ShellEvent::of(ProvidersChanged));
+                        ctx.raise(ShellEvent::of(ProvidersChanged::Known));
                     }
                     match (ok, cleared) {
                         (Ok(()), Cleared::No) => ctx.toast(
@@ -1097,6 +1093,11 @@ impl HubUi {
             return;
         };
         let verdict = poll_verdict(&auth, snap.as_ref(), &poll.oauth_id, &poll.base);
+        let change = if poll.base.was_active {
+            ProvidersChanged::Known
+        } else {
+            ProvidersChanged::FirstSignIn
+        };
         if let Some(verdict) = verdict {
             if poll.attempt == self.attempt {
                 self.flow = None;
@@ -1107,7 +1108,7 @@ impl HubUi {
                 self.accounts = snap;
             }
             if matches!(verdict, Verdict::Landed(..)) {
-                ctx.raise(ShellEvent::of(ProvidersChanged));
+                ctx.raise(ShellEvent::of(change));
             }
             ctx.toast(match verdict {
                 Verdict::Failed(title, desc) => ToastOpts::new(title, desc).tone(ToastTone::Danger),

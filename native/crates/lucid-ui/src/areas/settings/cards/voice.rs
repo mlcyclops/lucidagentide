@@ -7,10 +7,10 @@
 //! picker and the read-aloud flags. Every setting is the engine's (`/api/voice-settings`); the card
 //! adopts each reply, so what it shows is what the engine stored.
 
+use crate::areas::settings::form::clicked_once;
 use egui::{Align, Layout, Role, Sense, Ui, WidgetInfo, vec2};
 use lucid_ui_kit::look::look;
 use lucid_ui_kit::paint::hairline;
-use lucid_ui_kit::parts::clicked_once;
 use lucid_ui_kit::parts::form::{self, Span, group_label, note_rich};
 use lucid_ui_kit::parts::{
     Button, ButtonKind, IconButton, IconButtonKind, NoteTone, TextInput, Tone, badge, badge_icon,
@@ -640,7 +640,7 @@ impl Voice {
                 ui.set_min_height(row.y);
                 if running {
                     let stop = ui.add_enabled_ui(!self.wstop.busy(), |ui| {
-                        icon_btn(ui, "close", "Stop", ButtonKind::Default).clicked()
+                        clicked_once(&icon_btn(ui, "close", "Stop", ButtonKind::Default))
                     });
                     if stop.inner {
                         self.wstop.send(ctx, EngineCall::post("/api/whisper/stop", "{}"));
@@ -649,7 +649,7 @@ impl Voice {
                     let busy = self.wstart.busy();
                     let label = if busy { "Working\u{2026}" } else { "Install & start" };
                     let start = ui.add_enabled_ui(b(st, "binAvailable") && !busy, |ui| {
-                        icon_btn(ui, "expand", label, ButtonKind::Ok).clicked()
+                        clicked_once(&icon_btn(ui, "expand", label, ButtonKind::Ok))
                     });
                     if start.inner {
                         ctx.toast(

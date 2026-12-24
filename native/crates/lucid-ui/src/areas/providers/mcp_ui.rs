@@ -7,10 +7,10 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
+use crate::areas::settings::form::clicked_once;
 use egui::{
     Align, Color32, CornerRadius, Frame, Key, Margin, RichText, Role, ScrollArea, Stroke, Ui, vec2,
 };
-use lucid_ui_kit::parts::clicked_once;
 use lucid_ui_kit::parts::keyed;
 use lucid_ui_kit::widgets::{
     ToastOpts, ToastTone, button, one_line_label, secret_field, text_field,

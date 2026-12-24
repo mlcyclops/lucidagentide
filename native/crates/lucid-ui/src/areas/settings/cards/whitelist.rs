@@ -9,8 +9,8 @@
 //! the credential vault, which lives in the Electron main process (`credStore`, `credList`,
 //! `credRotate`), and no engine route reaches it.
 
+use crate::areas::settings::form::clicked_once;
 use egui::Ui;
-use lucid_ui_kit::parts::clicked_once;
 use lucid_ui_kit::parts::form::{Span, info_dot, toggle};
 use lucid_ui_kit::parts::{ButtonKind, TextInput, Tone, badge, badge_icon, empty_state, keyed};
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone, tooltip};

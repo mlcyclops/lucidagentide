@@ -11,9 +11,9 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::areas::settings::form::clicked_once;
 use egui::{Color32, Key, RichText, ScrollArea, Ui, vec2};
 use lucid_ui_kit::look::look;
-use lucid_ui_kit::parts::clicked_once;
 use lucid_ui_kit::parts::form::{Chip, Span, check, note_rich, select, skeleton};
 use lucid_ui_kit::parts::{Button, ButtonKind, NoteTone, TextInput, Tone as KitTone, keyed, tag};
 use lucid_ui_kit::type_scale::CAPTION;

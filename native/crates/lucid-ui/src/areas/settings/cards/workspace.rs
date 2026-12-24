@@ -15,13 +15,13 @@
 use std::borrow::Cow;
 use std::path::PathBuf;
 
+use crate::areas::settings::form::clicked_once;
 use egui::{
     Color32, CornerRadius, CursorIcon, Rect, Role, ScrollArea, Sense, Stroke, StrokeKind, Ui, Vec2,
     WidgetInfo, pos2, vec2,
 };
 use lucid_ui_kit::look::look;
 use lucid_ui_kit::paint::paint_icon;
-use lucid_ui_kit::parts::clicked_once;
 use lucid_ui_kit::parts::form::skeleton;
 use lucid_ui_kit::parts::{ButtonKind, TextInput, Tone, badge, surface};
 use lucid_ui_kit::type_scale::{CAPTION, CODE_SMALL, LABEL, ROW_LARGE};

@@ -15,7 +15,6 @@ use egui::{
 use lucid_api::sessions::Lanes;
 use lucid_ui_kit::look::look;
 use lucid_ui_kit::paint::paint_icon;
-use lucid_ui_kit::parts::clicked_once;
 use lucid_ui_kit::parts::{IconButton, IconButtonKind};
 use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::type_scale::TypeStyle;
@@ -26,6 +25,7 @@ use super::glyph::{self, Glyph};
 
 use super::search::{Found, mark_spans};
 use super::sessions::{Listing, SessionRow};
+use crate::areas::settings::form::clicked_once;
 use crate::session_switch::{BadgeTone, LiveBadge};
 use crate::shell::signals;
 
@@ -551,11 +551,8 @@ fn action_button(
             line(&[(-4.5, -3.5), (-3.5, 6.0), (3.5, 6.0), (4.5, -3.5)]);
         }
     }
-    // Archive and Restore move the row out of its group; Delete only asks first.
-    let clicked = match glyph {
-        RowIcon::Archive | RowIcon::Restore => clicked_once(&response),
-        RowIcon::Trash | RowIcon::Rule => response.clicked(),
-    };
+    // An archived or restored row leaves, and the next one moves under the pointer.
+    let clicked = clicked_once(&response);
     tooltip(response, tip);
     clicked
 }

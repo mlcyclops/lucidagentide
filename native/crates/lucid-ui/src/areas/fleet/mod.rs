@@ -195,6 +195,9 @@ impl Area for FleetArea {
         if matches!(event, ShellEvent::FirstRoleChosen) {
             self.agents.adopt_first_run_default();
         }
+        if event.get::<ShowDock>().is_some() {
+            dock::show(&mut self.fleet);
+        }
     }
 
     /// The Agents view of the window's right rail: the toggle in its head and, when it is on, the
@@ -290,6 +293,10 @@ impl Area for FleetArea {
         }
     }
 }
+
+/// The Fleet was asked for: a minimized dock comes back ([`model::dock::FleetButtonAction::RestoreGrid`]).
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct ShowDock;
 
 /// Creates this area.
 pub fn area() -> Box<dyn Area> {

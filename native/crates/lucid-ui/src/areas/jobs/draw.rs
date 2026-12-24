@@ -8,12 +8,12 @@ use egui::{
     Align, Button, Checkbox, Color32, ComboBox, DragValue, Frame, Layout, Modal, RichText, Role,
     ScrollArea, Sense, TextEdit, Ui, Vec2, WidgetInfo, vec2,
 };
-use lucid_ui_kit::parts::clicked_once;
 use lucid_ui_kit::widgets::{icon_button, one_line_label, text_field};
 
 use super::cron::DOW;
 use super::view::{self, CadenceKind, Fill, Missed};
 use super::{Action, AreaCtx, JobsArea, Sheet};
+use crate::areas::settings::form::clicked_once;
 
 /// The sheet's widest size.
 const SHEET_W: f32 = 680.0;

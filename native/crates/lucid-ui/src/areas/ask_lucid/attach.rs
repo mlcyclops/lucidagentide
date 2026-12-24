@@ -19,12 +19,12 @@ use egui::{
     Button, ColorImage, Event, Frame, Image, Margin, Rect, RichText, Sense, TextureHandle,
     TextureOptions, Ui, WidgetInfo, vec2,
 };
-use lucid_ui_kit::parts::clicked_once;
 use lucid_ui_kit::widgets::popover_place::Side;
 use lucid_ui_kit::widgets::tip_text::tip_value;
 use lucid_ui_kit::widgets::{Popover, icon_button, one_line_label, tooltip};
 use serde_json::Value as Json;
 
+use crate::areas::settings::form::clicked_once;
 use crate::areas::{AreaCtx, AreaId, EngineCall, EngineError};
 
 const KB: f64 = 1024.0;

@@ -47,7 +47,7 @@ fn parse_page(body: &str) -> Option<SessionPage> {
 
 impl ChatArea {
     /// Send waits while Main switches or the opened transcript is still on its way.
-    fn hold_send(&mut self) {
+    pub(super) fn hold_send(&mut self) {
         if self.opened.switching || self.opened.loading {
             self.composer.pause();
         } else {

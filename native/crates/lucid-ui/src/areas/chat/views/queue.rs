@@ -6,9 +6,9 @@
 //! image count, Update and Send now on "next turn" items, remove, and a context menu with Copy
 //! prompt, Copy and remove, and Steer running turn.
 
+use crate::areas::settings::form::clicked_once;
 use egui::{Align, Layout, Sense, Ui, vec2};
 use lucid_ui_kit::look::look;
-use lucid_ui_kit::parts::clicked_once;
 use lucid_ui_kit::parts::thread::boxed;
 use lucid_ui_kit::parts::{Button, keyed};
 use lucid_ui_kit::type_scale::{CAPTION, TINY, TypeStyle};

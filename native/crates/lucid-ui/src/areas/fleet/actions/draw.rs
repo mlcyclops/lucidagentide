@@ -11,7 +11,6 @@ use egui::{
 };
 use lucid_ui_kit::look::{Look, Part, look};
 use lucid_ui_kit::paint::alpha;
-use lucid_ui_kit::parts::clicked_once;
 use lucid_ui_kit::parts::{Button, ButtonKind, Dialog};
 use lucid_ui_kit::type_scale::{CAPTION, NOTE, TITLE, TypeStyle};
 use lucid_ui_kit::widgets::tooltip;
@@ -23,6 +22,14 @@ use super::super::skin::{IconBtn, at, band, line, line_in, mini, mini_width, sel
 use super::super::wire::Lane;
 use super::{Act, Actions, Ask, RiskModal, StopCall, rules};
 use crate::areas::AreaId;
+use crate::areas::chat::stop_guard::STOP_ARM_MS;
+use crate::areas::settings::form::clicked_once;
+
+/// Whether a control that came up at `since` (ui time), where another one had been, has been in view long
+/// enough for a press to be meant for it. `None`: it took nobody's place.
+fn settled(ui: &Ui, since: Option<f64>) -> bool {
+    since.is_none_or(|t| (ui.input(|i| i.time) - t) * 1000.0 >= STOP_ARM_MS)
+}
 
 /// How long (s) a card "Next that needs you" brought up stays outlined.
 const FLASH: f64 = 1.6;
@@ -232,7 +239,7 @@ pub(crate) fn tool(ui: &mut Ui, a: &mut Actions, lane: &Lane, tool: Tool, models
             } else {
                 "Stop the agent. The card stays so you can read it, and Respawn revives it in place. Click again once stopped to dismiss it."
             };
-            // Dismiss takes the card out of the grid, and Stop turns into Dismiss in place.
+            // One press stops, the next dismisses, and then the next card stands here.
             if clicked_once(&btn(ui, "close", tip, gone.then_some(l.red))) {
                 a.push(Act::Stop(lane.id.clone()));
             }
@@ -264,13 +271,15 @@ struct BandButton<'a> {
 }
 
 /// What a card asks or says on one line, cut with an ellipsis, with its buttons at the right
-/// (`.fleet-approve`, `.fleet-recover`). Returns the button pressed.
+/// (`.fleet-approve`, `.fleet-recover`). With `whole`, words that are cut are a button that opens all of
+/// them below. Returns the button pressed.
 fn asking(
     ui: &mut Ui,
     part: &Part,
     edge: Color32,
     (text, tip): (&str, &str),
     buttons: &[BandButton<'_>],
+    whole: Option<&mut bool>,
 ) -> Option<usize> {
     const GAP: f32 = 6.0;
     band(ui, part, edge, |ui| {
@@ -284,7 +293,18 @@ fn asking(
         let mut x = row.right() - used + GAP;
         let words = row.with_max_x((x - part.gap).max(row.left()));
         let ink = look(ui.ctx()).txt;
-        line_in(ui, words, BAND_TEXT, text, ink).on_hover_text(tip);
+        let cut = text.contains('\n') || text_width(ui, BAND_TEXT, text) > words.width();
+        let whole = whole.filter(|_| cut);
+        let mut read = None;
+        if let Some(open) = whole {
+            let r = cut_words(ui, words, text, tip, *open);
+            if r.clicked() {
+                *open = !*open;
+            }
+            read = open.then(|| r.clicked());
+        } else {
+            line_in(ui, words, BAND_TEXT, text, ink).on_hover_text(tip);
+        }
         let mut pressed = None;
         for (i, (b, w)) in buttons.iter().zip(widths).enumerate() {
             let spot = Rect::from_min_size(pos2(x, row.top()), vec2(w, height));
@@ -292,12 +312,72 @@ fn asking(
             let r = ui.scope_builder(egui::UiBuilder::new().max_rect(spot), |ui| {
                 mini(ui, b.label, b.icon, b.kind, b.name)
             });
-            if tooltip(r.inner, b.tip).clicked() {
+            if clicked_once(&tooltip(r.inner, b.tip)) {
                 pressed = Some(i);
+            }
+        }
+        if let Some(opened) = read {
+            ui.add_space(6.0);
+            let field = reader(ui, tip);
+            if opened {
+                field.request_focus();
             }
         }
         pressed
     })
+}
+
+/// Words cut at the end of `rect`, as a button that shows or hides all of them.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "whether they are shown, read once"
+)]
+fn cut_words(ui: &mut Ui, rect: Rect, text: &str, tip: &str, open: bool) -> egui::Response {
+    let l = look(ui.ctx());
+    let g = BAND_TEXT.one_line(ui.ctx(), text, l.txt, rect.width());
+    let at = pos2(rect.left(), rect.center().y - g.size().y / 2.0);
+    let r = ui.interact(rect, ui.scope_id().with("cut-words"), Sense::click());
+    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, open, text));
+    ui.ctx().accesskit_node_builder(r.id, |n| {
+        n.set_expanded(open);
+        n.set_description("Shows the whole request");
+    });
+    if r.has_focus() {
+        let ring = egui::Stroke::new(1.0, l.accent_2);
+        let kind = egui::StrokeKind::Outside;
+        ui.painter().rect_stroke(rect, 3.0, ring, kind);
+    }
+    ui.painter().galley(at, g, l.txt);
+    r.on_hover_text(tip)
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// How much of a whole request shows at once; the rest scrolls with the caret.
+const READER_MAX: f32 = 96.0;
+
+/// All of a request, to read with the pointer or the arrow keys. It cannot be changed.
+fn reader(ui: &mut Ui, text: &str) -> egui::Response {
+    let l = look(ui.ctx());
+    ScrollArea::vertical()
+        .id_salt("whole-request")
+        .max_height(READER_MAX)
+        .min_scrolled_height(0.0)
+        .show(ui, |ui| {
+            let mut shown = text;
+            let field = ui.add(
+                TextEdit::multiline(&mut shown)
+                    .id_salt("whole-request-text")
+                    .frame(egui::Frame::NONE)
+                    .font(FontId::monospace(BAND_TEXT.size))
+                    .text_color(l.txt)
+                    .desired_rows(1)
+                    .desired_width(f32::INFINITY),
+            );
+            ui.ctx()
+                .accesskit_node_builder(field.id, |n| n.set_label("The whole request"));
+            field
+        })
+        .inner
 }
 
 /// The Check in card, on top of the transcript (`toggleLaneCheckin`).
@@ -324,7 +404,15 @@ pub(crate) fn card_body(
         .approval
         .as_ref()
         .map(|x| (x.summary.as_str(), x.kind.as_str()));
-    let streaming = a.run_of(&id).streaming;
+    let now = ui.input(|i| i.time);
+    let run = a.run_of(&id);
+    if run.request.as_ref().map(|(s, k)| (s.as_str(), k.as_str())) != ask {
+        let follows = run.request.is_some() || run.answering || run.answered_at.is_some();
+        run.ask_since = (ask.is_some() && follows).then_some(now);
+        run.request = ask.map(|(s, k)| (s.to_owned(), k.to_owned()));
+        run.ask_whole = false;
+    }
+    let streaming = run.streaming;
     let bars = format!(
         "{}|{streaming}|{:?}|{}",
         lane.status, ask, lane.acts.liveness
@@ -437,7 +525,7 @@ fn recover(ui: &mut Ui, a: &mut Actions, lane: &Lane, msg: &str, retry: bool) {
         tip: "",
     });
     let last = buttons.len() - 1;
-    match asking(ui, part, edge, (msg, msg), &buttons) {
+    match asking(ui, part, edge, (msg, msg), &buttons, None) {
         Some(i) if i == last => a.push(Act::Respawn(lane.id.clone())),
         Some(_) => a.push(Act::Retry(lane.id.clone())),
         None => {}
@@ -522,6 +610,8 @@ fn approval(ui: &mut Ui, a: &mut Actions, lane: &Lane) {
         name,
         tip,
     };
+    let run = a.run_of(&lane.id);
+    let ready = settled(ui, run.ask_since);
     let pressed = asking(
         ui,
         &l.lane_ask,
@@ -538,8 +628,10 @@ fn approval(ui: &mut Ui, a: &mut Actions, lane: &Lane) {
             ),
             button("Deny", "close", ButtonKind::Danger, "\u{d7} Deny", ""),
         ],
+        Some(&mut run.ask_whole),
     );
-    match pressed {
+    // A press meant for the request before this one answers nothing.
+    match pressed.filter(|_| ready) {
         Some(0) => a.push(Act::Answer(lane.id.clone(), true, false)),
         Some(1) => a.push(Act::Answer(lane.id.clone(), true, true)),
         Some(_) => a.push(Act::Answer(lane.id.clone(), false, false)),
@@ -568,6 +660,12 @@ fn compose(ui: &mut Ui, a: &mut Actions, lanes: &mut Lanes, lane: &Lane) {
             status: &lane.status,
         });
         let busy = run.streaming || lane.status == "working";
+        if run.busy != Some(busy) {
+            let came = busy && run.busy.is_some();
+            run.busy_since = came.then(|| ui.input(|i| i.time));
+            run.busy = Some(busy);
+        }
+        let cancel_ready = settled(ui, run.busy_since);
         let in_flight = run.staging;
         let gap = l.lane_compose.gap;
         let cancel_w = if busy {
@@ -633,7 +731,8 @@ fn compose(ui: &mut Ui, a: &mut Actions, lanes: &mut Lanes, lane: &Lane) {
             );
             at(ui, spot, "cancel", |ui| {
                 let kind = ButtonKind::Danger;
-                if mini(ui, "Cancel", CANCEL, kind, "\u{d7} Cancel").clicked() {
+                // Send stood here: its second press must not cancel what the first one sent.
+                if mini(ui, "Cancel", CANCEL, kind, "\u{d7} Cancel").clicked() && cancel_ready {
                     a.push(Act::Cancel(id.clone()));
                 }
             });
@@ -722,9 +821,15 @@ fn centered(ui: &mut Ui, text: &str) {
     ui.painter().galley(rect.center_top(), g, l.txt_3);
 }
 
-/// The full auto-mode risk modal; Esc and Cancel close it without action, and focus starts on Cancel.
-pub(crate) fn risk_modal(ctx: &egui::Context, a: &mut Actions) {
+/// The full auto-mode risk modal; Esc and Cancel close it without action, and focus starts on Cancel. It
+/// closes when its agent is gone from `lanes`, and stays open with the reason when the engine refuses.
+pub(crate) fn risk_modal(ctx: &egui::Context, a: &mut Actions, lanes: Option<&[Lane]>) {
     let Some(risk) = a.modal.as_mut() else { return };
+    let Some(lane) = lanes.and_then(|l| l.iter().find(|l| l.id == risk.lane)) else {
+        a.modal = None::<RiskModal>;
+        a.return_focus = None;
+        return;
+    };
     let mut close = false;
     let mut accept = None;
     let mut open = true;
@@ -733,6 +838,14 @@ pub(crate) fn risk_modal(ctx: &egui::Context, a: &mut Actions) {
         let l = look(ui.ctx());
         ui.spacing_mut().item_spacing = Vec2::ZERO;
         let part = &l.dialog_icon;
+        // The words scroll on their own, so that the buttons below stay in view in a low window.
+        let room = ctx.content_rect().height() * 0.86 - l.dialog.margin().sum().y - risk.foot;
+        ScrollArea::vertical()
+            .id_salt("risk-words")
+            .max_height(room.max(40.0))
+            .min_scrolled_height(room.max(40.0))
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
         let full = ui.available_width();
         let (row, _) = ui.allocate_exact_size(vec2(full, 46.0 + 12.0), Sense::hover());
         let icon_box = Rect::from_center_size(
@@ -747,6 +860,8 @@ pub(crate) fn risk_modal(ctx: &egui::Context, a: &mut Actions) {
         let (row, _) = ui.allocate_exact_size(vec2(full, title_g.size().y + 7.0), Sense::hover());
         let at = pos2(row.center().x - title_g.size().x / 2.0, row.top());
         ui.painter().galley(at, title_g, l.txt);
+        centered(ui, &format!("Agent: {}", lane.name));
+        ui.add_space(9.0);
         for t in [
             "Every approval this agent asks for - commands, file edits, network access - will be granted automatically, without asking you.",
             "LUCID's security gate still scans every tool call and quarantines suspicious content. Auto-mode removes the human approval step only.",
@@ -755,6 +870,9 @@ pub(crate) fn risk_modal(ctx: &egui::Context, a: &mut Actions) {
             centered(ui, t);
             ui.add_space(15.0);
         }
+            });
+        let full = ui.available_width();
+        let foot = ui.cursor().top();
         let all = "Apply to all agents, including new ones";
         let words = (RISK_ALL, l.txt_2);
         let w = text_width(ui, RISK_ALL, all) + 19.0;
@@ -762,6 +880,11 @@ pub(crate) fn risk_modal(ctx: &egui::Context, a: &mut Actions) {
             ui.add_space((full - w) / 2.0);
             super::super::skin::check(ui, &mut risk.all, all, all, words);
         });
+        if let Some(why) = &risk.refused {
+            ui.add_space(8.0);
+            let r = RISK_TEXT.label(ui, why, l.red_txt);
+            r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, why));
+        }
         ui.add_space(14.0);
         ui.horizontal(|ui| {
             let cancel = Button::new("Cancel").in_dialog();
@@ -780,19 +903,25 @@ pub(crate) fn risk_modal(ctx: &egui::Context, a: &mut Actions) {
                 close = true;
             }
             ui.add_space(9.0);
-            if ui.add(go).clicked() {
+            if ui.add_enabled(!risk.asking, go).clicked() {
                 accept = Some((risk.lane.clone(), risk.all));
+                risk.asking = true;
+                risk.refused = None;
             }
         });
         // Room for the focus ring, which the dialog's scroll area would cut.
         ui.add_space(3.0);
+        let foot = ui.cursor().top() - foot;
+        if (foot - risk.foot).abs() > 0.5 {
+            risk.foot = foot;
+            ui.ctx().request_discard("the dialog's foot");
+        }
         if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
             close = true;
         }
     });
     if let Some((lane, all)) = accept {
         a.push(Act::AutoAccept(lane, all));
-        close = true;
     }
     // A press outside answers nothing: only Cancel, Esc and the accept button do.
     if close {

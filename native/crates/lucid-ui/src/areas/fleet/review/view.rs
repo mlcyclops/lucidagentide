@@ -5,6 +5,7 @@
 //! line, the diff with its gutter, the notes side and the footer. Input is gathered into
 //! [`Act`]s and applied after the frame's drawing.
 
+use crate::areas::settings::form::clicked_once;
 use egui::{
     Align, Color32, Frame, Id, Key, KeyboardShortcut, Label, Margin, Modal, Modifiers, Rect, Role,
     ScrollArea, Sense, Shape, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, Vec2, WidgetInfo, pos2,
@@ -12,7 +13,6 @@ use egui::{
 };
 use lucid_ui_kit::look::look;
 use lucid_ui_kit::paint::{alpha, hairline};
-use lucid_ui_kit::parts::clicked_once;
 use lucid_ui_kit::parts::form::Chip;
 use lucid_ui_kit::parts::{Button, ButtonKind, set_face, surface};
 use lucid_ui_kit::type_scale::{CAPTION, NOTE, SMALL, TypeStyle};

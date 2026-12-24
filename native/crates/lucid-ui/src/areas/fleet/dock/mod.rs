@@ -204,6 +204,11 @@ pub(super) fn status_landed(f: &mut Fleet, lanes: &[super::wire::Lane]) {
     f.dock.landed = Some(lanes.iter().map(|l| l.id.clone()).collect());
 }
 
+/// Brings a minimized dock back.
+pub(super) fn show(f: &mut Fleet) {
+    f.dock.minimized = false;
+}
+
 /// Whether the dock is minimized to its pill.
 pub(super) fn minimized(f: &Fleet) -> bool {
     f.dock.minimized

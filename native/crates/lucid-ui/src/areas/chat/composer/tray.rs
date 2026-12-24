@@ -16,7 +16,6 @@ use std::time::Duration;
 
 use egui::accesskit::Role;
 use egui::{Color32, CornerRadius, Frame, Margin, RichText, Sense, Stroke, Ui, WidgetInfo, vec2};
-use lucid_ui_kit::parts::clicked_once;
 use lucid_ui_kit::widgets::tip_text::tip_value;
 use lucid_ui_kit::widgets::{one_line_label, tooltip};
 use serde_json::Value as Json;
@@ -26,6 +25,7 @@ use super::kinds::{
     AttachKind, AttachPolicy, StagedAttachment, attach_ext, attach_kind_of, attach_refusal, en_us,
     format_bytes, known_ext, limits,
 };
+use crate::areas::settings::form::clicked_once;
 
 /// What a chip is doing (`ChipState`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

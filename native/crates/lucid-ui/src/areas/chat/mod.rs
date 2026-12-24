@@ -326,7 +326,7 @@ fn failure_notice(e: &EngineError) -> Notice {
 }
 
 /// Whether a `/api/chat/status` reply says no turn runs. An unreadable reply does not.
-fn is_idle(body: &str) -> bool {
+pub(super) fn is_idle(body: &str) -> bool {
     serde_json::from_str::<Json>(body)
         .is_ok_and(|v| v.get("data").is_some() && v["data"]["running"].as_bool() != Some(true))
 }
@@ -778,9 +778,7 @@ impl ChatArea {
             self.recheck_at = Some(now + 1.0);
             return;
         }
-        if !self.opened.switching {
-            self.composer.resume();
-        }
+        self.hold_send();
         self.return_refused();
     }
 
@@ -907,7 +905,7 @@ impl ChatArea {
             Prepared::Send(w) => w,
             Prepared::Done => return,
             Prepared::Keep => {
-                self.composer.set_text(text);
+                self.composer.put_back_text(text);
                 return;
             }
         };
@@ -1370,8 +1368,8 @@ impl ChatArea {
     /// queue or the composer holds a draft.
     fn release_held(&mut self, ctx: &AreaCtx<'_>, now: f64) {
         // P-QUEUE-IMG.1 (app.ts releaseHeldPrompt): images and files are a draft too, never swept
-        // into this send.
-        if self.stop_holds || self.composer.has_draft() {
+        // into this send. While Send is paused the session may be about to change: they wait too.
+        if self.stop_holds || self.composer.is_paused() || self.composer.has_draft() {
             return;
         }
         if let Some((next, rest)) = next_hold(&self.staged) {
@@ -1420,7 +1418,9 @@ impl ChatArea {
             },
             QueueAct::SendNow(i) => {
                 // Never clobbers a draft: the item stays staged.
-                if let Some(q) = item(i).filter(|_| !self.composer.has_draft()) {
+                if let Some(q) =
+                    item(i).filter(|_| !self.composer.has_draft() && !self.sending_paused(ctx))
+                {
                     self.staged = without(&self.staged, i);
                     self.send_item(&q, ctx, ui.input(|i| i.time));
                 }
@@ -1455,7 +1455,7 @@ impl ChatArea {
                 }
             }
             QueueAct::Steer(i) => {
-                if let Some(q) = item(i) {
+                if let Some(q) = item(i).filter(|_| !self.sending_paused(ctx)) {
                     self.staged = without(&self.staged, i);
                     self.steer(q.text.clone(), i, ctx);
                 }
@@ -1495,7 +1495,8 @@ impl ChatArea {
         ctx: &AreaCtx<'_>,
         now: f64,
     ) {
-        let draft = self.composer.has_draft();
+        // While Send is paused the note is staged, as behind a draft.
+        let draft = self.composer.has_draft() || self.composer.is_paused();
         let plan = push_recovery(
             code,
             reason,

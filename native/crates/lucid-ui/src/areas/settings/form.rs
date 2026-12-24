@@ -7,7 +7,6 @@
 use egui::{Align, Layout, Rect, Response, Role, Sense, Ui, WidgetInfo, pos2, vec2};
 use lucid_ui_kit::look::look;
 use lucid_ui_kit::paint::paint_icon;
-use lucid_ui_kit::parts::clicked_once;
 use lucid_ui_kit::parts::form::{Span, check, field_label, link, note_rich, rich, select};
 use lucid_ui_kit::parts::thread::{chevron, turned};
 use lucid_ui_kit::parts::{
@@ -475,6 +474,17 @@ pub(crate) fn on_badge(ui: &mut Ui, row: &serde_json::Value) {
 pub(crate) enum RowPress {
     Toggle,
     Remove,
+}
+
+/// The press on a button that takes its row out of a list. The list closes up, so nothing may press the
+/// button that moves into its place: the second and third click of a double click are not presses, and
+/// the keyboard focus is let go, so a second Enter meets nothing.
+pub(crate) fn clicked_once(r: &Response) -> bool {
+    let pressed = r.clicked() && !r.double_clicked() && !r.triple_clicked();
+    if pressed {
+        r.surrender_focus();
+    }
+    pressed
 }
 
 /// The Disable/Enable and Remove buttons of a saved connection.
