@@ -101,16 +101,17 @@ fn resolve_bun(home: &Path) -> Option<PathBuf> {
 }
 
 /// The repo the dev engine runs from: the first ancestor of this executable holding
-/// `desktop/dev.ts`, else the checkout this binary was built from.
+/// `desktop/dev.ts`, else, in a debug build, the checkout this binary was built from. A release build does not
+/// know the build machine's folders (as `lucid_base::repo_root`).
 fn dev_repo(exe: &Path) -> Option<PathBuf> {
     let has_dev = |d: &Path| d.join("desktop").join("dev.ts").is_file();
-    exe.ancestors()
-        .find(|d| has_dev(d))
-        .map(Path::to_owned)
-        .or_else(|| {
-            let built = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-            has_dev(&built).then_some(built)
-        })
+    let found = exe.ancestors().find(|d| has_dev(d)).map(Path::to_owned);
+    #[cfg(debug_assertions)]
+    let found = found.or_else(|| {
+        let built = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        has_dev(&built).then_some(built)
+    });
+    found
 }
 
 /// Where and how the engine of this launch runs. `Debug` prints env keys only.
