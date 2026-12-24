@@ -14,6 +14,8 @@ pub mod kinds;
 pub(super) mod slash;
 pub mod tray;
 
+use std::sync::Arc;
+
 use egui::{
     Color32, Frame, Id, Key, Modifiers, Rect, Sense, Stroke, TextBuffer, TextEdit, Ui, UiBuilder,
     vec2,
@@ -225,9 +227,41 @@ impl Composer {
             return;
         };
         let url = format!("data:{};base64,{}", mime_of(&f.name), base64(&bytes));
+        self.put_image(&url, Some(&f.name), ctx);
+    }
+
+    /// An image pasted from the clipboard (`addPastedImage`), sent on as a PNG.
+    fn paste_image(&mut self, image: &egui::ColorImage, ctx: &AreaCtx<'_>) {
+        let limit = self.tray.policy().filter(|p| p.enabled);
+        if limit.is_some_and(|p| self.draft_atts() >= p.files) {
+            ctx.toast(
+                ToastOpts::new("Couldn't attach image", "This message is full.")
+                    .tone(ToastTone::Warn),
+            );
+            return;
+        }
+        let Some(bytes) = png_of(image) else {
+            ctx.toast(
+                ToastOpts::new("Couldn't attach image", "The image could not be read.")
+                    .tone(ToastTone::Warn),
+            );
+            return;
+        };
+        if bytes.len() > MAX_ATTACHMENT_BYTES {
+            ctx.toast(
+                ToastOpts::new("Image too large", "The pasted image exceeds the limit.")
+                    .tone(ToastTone::Warn),
+            );
+            return;
+        }
+        let url = format!("data:image/png;base64,{}", base64(&bytes));
+        self.put_image(&url, None, ctx);
+    }
+
+    fn put_image(&mut self, url: &str, name: Option<&str>, ctx: &AreaCtx<'_>) {
         self.img_seq += 1;
         let id = format!("att_{}", self.img_seq);
-        match accept_attachment(&self.images, &url, &id, Some(&f.name)) {
+        match accept_attachment(&self.images, url, &id, name) {
             Ok(a) => {
                 self.images.push(a);
                 ctx.toast(
@@ -334,6 +368,21 @@ impl Composer {
         // Ctrl+U (Cmd+U) on the focused field opens Add files (`isAttachShortcut`).
         if enabled && focused && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::U)) {
             self.menu.pick_files();
+        }
+        // An image on the clipboard arrives as its own event (text pastes go to the field).
+        if focused {
+            let pasted: Vec<_> = ui.input(|i| {
+                i.events
+                    .iter()
+                    .filter_map(|e| match e {
+                        egui::Event::PasteImage(image) => Some(Arc::clone(image)),
+                        _ => None,
+                    })
+                    .collect()
+            });
+            for image in pasted {
+                self.paste_image(&image, ctx);
+            }
         }
         let top = ui.cursor().min;
         self.strip_ui(ui);
@@ -659,6 +708,24 @@ impl Composer {
 const BOX_H: f32 = 54.5;
 /// `.send-btn`.
 const SEND: f32 = 36.0;
+
+/// `image` as a PNG file.
+fn png_of(image: &egui::ColorImage) -> Option<Vec<u8>> {
+    let [w, h] = image.resolution();
+    let mut out = Vec::new();
+    let mut encoder = png::Encoder::new(&mut out, u32::try_from(w).ok()?, u32::try_from(h).ok()?);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_compression(png::Compression::Fast);
+    let pixels: Vec<u8> = image
+        .pixels()
+        .iter()
+        .flat_map(Color32::to_srgba_unmultiplied)
+        .collect();
+    let mut writer = encoder.write_header().ok()?;
+    writer.write_image_data(&pixels).ok()?;
+    writer.finish().ok()?;
+    Some(out)
+}
 
 fn row_count(rows: usize) -> f32 {
     u16::try_from(rows).map_or(f32::from(u16::MAX), f32::from)

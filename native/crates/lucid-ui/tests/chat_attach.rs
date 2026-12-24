@@ -1126,3 +1126,23 @@ fn a_queued_prompt_takes_its_file_with_it() {
     assert_eq!(chat[1]["text"], "with file");
     assert_eq!(chat[1]["attachments"].as_array().map(Vec::len), Some(1));
 }
+
+/// CHAT-010: an image pasted into the focused field joins the strip and goes with the prompt.
+#[test]
+fn a_pasted_image_goes_with_the_prompt() {
+    let eng = Eng::new(POLICY_ON);
+    let mut h = direct(&eng);
+    h.get_by_role(egui::accesskit::Role::MultilineTextInput)
+        .focus();
+    h.run();
+    let image = egui::ColorImage::filled([2, 2], egui::Color32::RED);
+    h.event(egui::Event::PasteImage(Arc::new(image)));
+    h.run();
+    assert_eq!(h.state().requests.take_toasts()[0].title, "Image attached");
+    h.key_press(Key::Enter);
+    h.run();
+    let chat = eng.calls_to("/api/chat");
+    let sent = &chat[0]["images"][0];
+    assert_eq!(sent["mimeType"], "image/png");
+    assert!(sent["data"].as_str().expect("data").starts_with("iVBOR"));
+}
