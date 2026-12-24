@@ -65,6 +65,7 @@ import { isAutoPreviewPath } from "./preview_tabs.ts";
 import { fleetModelOptions, rememberedSpokeModel, rememberSpokeModel, spawnModelDefault } from "./spoke_prefs.ts"; // P-SCROLL.1: new lanes open on the last lane's model; colliding names show the route
 import type { ApprovalScope, BoardLayout, BoardsView, FleetStatusView, LaneEvent, LaneImage, LaneView, LucidBridge } from "./bridge.ts";
 import { gitAuthHint, parseGitRemote, providerLabel } from "../git_url.ts";
+import { cleared, onAddressChanged, onTokenTyped, readTokenState, tokenForSubmit, writeTokenState } from "./clone_token_host.ts"; // P-FLEET.L21 (ADR-0846)
 import { openRepoDetails, paintRepoChip } from "./repo_chip.ts"; // P-REPO.1 (ADR-0406): the lane's repo + push target
 import { repoSections, spokeRepo } from "./spoke_repo.ts"; // P-HUB-PICK.1 (ADR-0516): codebase name, color and the By repo grouping
 import { githubPickNote, mountRepoPicker, repoPickerHtml } from "./repo_picker.ts"; // P-REPO.1: pick a repo instead of typing a URL
@@ -2681,6 +2682,7 @@ function toggleSpawnForm(): void {
       </div>
       ${repoPickerHtml()}
       <div class="fleet-spawn-note" data-spawn-repo-note hidden></div>
+      <div class="fleet-spawn-note bad" data-spawn-pat-note role="status" hidden></div>
       <details class="fleet-spawn-more" data-spawn-more>
         <summary>Clone from a URL</summary>
         <label class="fleet-spawn-lbl">Repo URL <span class="fleet-spawn-opt">optional</span></label>
@@ -2762,6 +2764,13 @@ function paintRepoHint(form: HTMLElement): void {
   const auth = $("[data-spawn-auth]", form) as HTMLElement | null;
   const lbl = $("[data-spawn-cwd-lbl]", form) as HTMLElement | null;
   const remote = raw ? parseGitRemote(raw) : null;
+  // P-FLEET.L21 (ADR-0846): a typed token belongs to the host it was typed for; another address clears it.
+  const patIn = $("[data-spawn-pat]", form) as HTMLInputElement | null;
+  if (patIn) {
+    const r = onAddressChanged(readTokenState(patIn), raw);
+    writeTokenState(patIn, r.state);
+    if (r.note) showPatNote(form, "[data-spawn-pat-note]", r.note);
+  }
   if (lbl) lbl.textContent = remote ? "Clone into" : "Folder";
   const hide = (): void => { if (note) { note.hidden = true; note.textContent = ""; } if (auth) auth.hidden = true; };
   if (!raw) { hide(); return; }
@@ -2784,6 +2793,12 @@ function paintRepoHint(form: HTMLElement): void {
   if (save) { save.disabled = !vault; if (!vault) save.checked = false; }
 }
 
+/** P-FLEET.L21: the one line that says a token was cleared, and for which host it was typed. "" hides it. */
+function showPatNote(root: HTMLElement, sel: string, text: string): void {
+  const el = $(sel, root) as HTMLElement | null;
+  if (el) { el.textContent = text; el.hidden = !text; }
+}
+
 async function submitSpawn(): Promise<void> {
   if (!dock || !deps) return;
   const form = $(".fleet-spawn-card", dock) as HTMLElement | null; if (!form) return;
@@ -2792,7 +2807,6 @@ async function submitSpawn(): Promise<void> {
   const model = ($("[data-spawn-model]", form) as HTMLSelectElement | null)?.value ?? "";
   const repoRaw = ($("[data-spawn-repo]", form) as HTMLInputElement | null)?.value.trim() ?? "";
   const patInput = $("[data-spawn-pat]", form) as HTMLInputElement | null;
-  const pat = patInput?.value ?? "";
   const remember = ($("[data-spawn-save]", form) as HTMLInputElement | null)?.checked === true;
   const worktree = ($("[data-spawn-wt]", form) as HTMLInputElement | null)?.checked === true; // P-FLEET.WT1
   const err = $("[data-spawn-err]", form) as HTMLElement | null;
@@ -2800,6 +2814,9 @@ async function submitSpawn(): Promise<void> {
   const remote = repoRaw ? parseGitRemote(repoRaw) : null;
   if (repoRaw && !remote) { fail("That is not a repo URL. Paste an https:// link, or a git@host:org/repo remote."); return; }
   if (!repoRaw && !cwd) { fail("Pick the folder the agent works in, or paste a repo URL to clone."); return; }
+  // P-FLEET.L21: the same host check as typing, so an address pasted and sent in one step is covered too.
+  const sub = patInput ? tokenForSubmit(readTokenState(patInput), repoRaw) : { note: "" };
+  if (sub.note && patInput) { writeTokenState(patInput, { token: "", host: null }); showPatNote(form, "[data-spawn-pat-note]", sub.note); return; }
   const go = $("[data-spawn-go]", form) as HTMLButtonElement | null;
   const goHtml = go?.innerHTML ?? "";
   if (err) err.hidden = true;
@@ -2809,8 +2826,9 @@ async function submitSpawn(): Promise<void> {
   // HOST it was typed for - never a global "git token" any other remote could reach for. Failing to STORE it
   // is a warning, not a stop: the inline copy still authenticates this clone.
   let warn = "";
-  if (remote && remote.scheme === "https" && pat && remember) {
-    const s = await deps.saveGitToken({ host: remote.host, token: pat, label: `${providerLabel(remote.provider)} token (${remote.host})` })
+  // Remember stores the host the token was typed for, port included; the vault name keeps its form, without it.
+  if (remote && sub.pat && sub.patHost && remember) {
+    const s = await deps.saveGitToken({ host: sub.patHost, token: sub.pat, label: `${providerLabel(remote.provider)} token (${remote.host})` })
       .catch((e: unknown) => ({ ok: false, error: e instanceof Error ? e.message : String(e) }));
     if (!s.ok) warn = `Token not saved (${s.error ?? "vault unavailable"}) - used for this clone only.`;
   }
@@ -2826,12 +2844,12 @@ async function submitSpawn(): Promise<void> {
     model: model || undefined,
     name: name || undefined,
     ...(remote ? { repoUrl: repoRaw } : {}),
-    ...(remote && pat ? { pat } : {}),
+    ...(remote && sub.pat ? { pat: sub.pat, patHost: sub.patHost } : {}),
     ...(worktree ? { worktree: true } : {}),
   }).catch((e: unknown) => ({ ok: false, reason: e instanceof Error ? e.message : String(e) }));
   clearTimeout(slow);
   if (err && err.hidden === false && r?.ok) err.hidden = true; // the slow-note must not outlive a success
-  if (patInput) patInput.value = ""; // never leave the plaintext sitting in the DOM
+  if (patInput) writeTokenState(patInput, { token: "", host: null }); // never leave the plaintext sitting in the DOM
   if (r?.ok) {
     rememberSpokeModel(model); form.remove(); paintEmpty();
     const laneId = "lane" in r ? r.lane?.id : undefined;
@@ -3125,6 +3143,17 @@ function onInput(ev: Event): void {
   const t = ev.target;
   if (t instanceof HTMLTextAreaElement && t.matches("[data-fleet-input]")) {
     autosizeLaneInput(t, 64); // 1-2 rows, grows to a small cap
+    return;
+  }
+  // P-FLEET.L21: a token binds to the https host in the address field as it is typed or pasted.
+  if (t instanceof HTMLInputElement && t.matches("[data-spawn-pat]")) {
+    const form = t.closest(".fleet-spawn-card") as HTMLElement | null;
+    const addr = form ? ($("[data-spawn-repo]", form) as HTMLInputElement | null)?.value ?? "" : "";
+    const was = readTokenState(t).host;
+    const s = onTokenTyped(readTokenState(t), t.value, addr);
+    const off = s.token !== t.value && was; // the address moved without an input event: the token starts over
+    writeTokenState(t, s);
+    if (form) showPatNote(form, "[data-spawn-pat-note]", off ? cleared(off) : "");
     return;
   }
   // Typing a remote (or changing the destination) re-derives the provider, the clone path, and whether a

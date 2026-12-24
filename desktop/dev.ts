@@ -166,7 +166,7 @@ import { isRiskGatedLogin, lockdownLoginRefusal, loginUrlPattern, loginWarningFo
 import { parseJudgmentReport } from "../harness/judgment/trace_schema.ts"; // P-JEV.2 (ADR-0377): the loopback boundary for judgment traces
 import { createLaneWorktree, laneWorktreeRecord, removeLaneWorktree } from "./lane_worktree.ts"; // P-FLEET.WT1: a lane in its own git worktree
 import { readLaneReview, sendReviewNotes } from "./lane_review.ts"; // P-DIFFNOTE.1 (ADR-0782): Review changes on a lane
-import { cloneRepo, CLONE_ROOT, hostTokenForUrl, removeRecentWorkspace, setWorkspace, workspaceInfo, wsName } from "./workspace.ts";
+import { cloneRepo, cloneWithToken, type CloneResult, CLONE_ROOT, generalTokenHost, hostTokenForUrl, removeRecentWorkspace, setWorkspace, workspaceInfo, wsName } from "./workspace.ts";
 import { FOLDER_MODES, FolderChanges, readFolderJournal, recoverFolderChange, writeFolderJournal, type FolderRunDeps } from "./agent_folder.ts"; // P-AGENT.FOLDER1 (ADR-0806)
 import { ompSessionDirName } from "./session_transfer.ts"; // P-AGENT.FOLDER1: a moved folder's chats go where omp keeps the new folder's
 import { ghToken, githubRepoChoices, localRepoChoices, observeToolCall, peekRepoContext, repoContext, type RepoChoiceSource } from "./repo_probe.ts"; // P-REPO.1 (ADR-0406)
@@ -6040,8 +6040,18 @@ return Bun.serve({
         // `pat` (ADR-0216): an OPTIONAL, freshly-entered git token passed inline so a private clone works THIS
         // session before the vault-injected env var lands on the next launch. It is used only to spawn git
         // (redacted from any error) and is never logged, persisted here, or forwarded to the agent.
-        const { url, pat } = await readBody<{ url?: unknown; pat?: unknown }>(req);
-        const r = await cloneRepo(String(url ?? ""), typeof pat === "string" ? pat : undefined);
+        // P-FLEET.L21 (ADR-0846): a typed token names the host it was typed for (`patHost`) and is used only
+        // there. `patSaved` marks the general Settings token (the one main injects as LUCID_GIT_PAT): it goes
+        // only to the public hosts that token is for; elsewhere the host's own token applies.
+        const { url, pat, patHost, patSaved } = await readBody<{ url?: unknown; pat?: unknown; patHost?: unknown; patSaved?: unknown }>(req);
+        const u = String(url ?? "");
+        const p = typeof pat === "string" ? pat : undefined;
+        let r: CloneResult;
+        if (patSaved === true) {
+          const use = !!p && generalTokenHost(u);
+          r = await cloneWithToken(u, use ? p : undefined);
+          if (!r.ok && p && !use) r = { ...r, error: `The saved general token is only for github.com, gitlab.com and Azure DevOps, so it was not sent to this host. Save a token for this host. ${r.error ?? ""}`.trim() };
+        } else r = await cloneRepo(u, p, undefined, typeof patHost === "string" ? patHost : undefined);
         if (r.ok && r.path) { setWorkspace(r.path); backend.restart(); }
         return json({ ok: r.ok, data: { ...workspaceInfo(), cloned: r.ok, error: r.error } });
       }
@@ -7714,7 +7724,7 @@ return Bun.serve({
         return json(fleetBoards.update((s) => ({ ok: true, data: pruneBoards(s, live) })));
       }
       if (p === "/api/fleet/spawn" && req.method === "POST") {
-        const b = await readBody<{ cwd?: unknown; model?: unknown; name?: unknown; repoUrl?: unknown; pat?: unknown; sessionId?: unknown; worktree?: unknown }>(req);
+        const b = await readBody<{ cwd?: unknown; model?: unknown; name?: unknown; repoUrl?: unknown; pat?: unknown; patHost?: unknown; sessionId?: unknown; worktree?: unknown }>(req);
         // P-FLEET.L2: a lane can be spawned straight from a GitHub / GitLab / Azure DevOps remote. The clone
         // lands INSIDE the folder the user picked in the OS dialog (or under ~/.omp/lucid-workspaces when
         // they picked none) and an existing clone is reused, so re-spawning the same repo is idempotent.
@@ -7724,11 +7734,12 @@ return Bun.serve({
         const repoUrl = typeof b.repoUrl === "string" ? b.repoUrl.trim() : "";
         let cwd = String(b.cwd ?? "");
         if (repoUrl) {
-          let pat = typeof b.pat === "string" && b.pat ? b.pat : undefined;
+          const pat = typeof b.pat === "string" && b.pat ? b.pat : undefined;
           // P-REPO.1 (ADR-0406): a private repo the picker listed through the GitHub CLI sign-in clones with
-          // that same sign-in when no token was typed or saved for github.com.
-          if (!pat && /^https:\/\/github\.com\//i.test(repoUrl) && !hostTokenForUrl(repoUrl) && await ghAvailable()) pat = (await ghToken()) || undefined;
-          const c = await cloneRepo(repoUrl, pat, cwd || undefined);
+          // that same sign-in when no token was typed or saved for github.com. That token is bound to github.com
+          // by this check, so it skips the typed-token host rule (P-FLEET.L21) that `pat` + `patHost` go through.
+          const gh = !pat && /^https:\/\/github\.com\//i.test(repoUrl) && !hostTokenForUrl(repoUrl) && await ghAvailable() ? (await ghToken()) || undefined : undefined;
+          const c = gh ? await cloneWithToken(repoUrl, gh, cwd || undefined) : await cloneRepo(repoUrl, pat, cwd || undefined, typeof b.patHost === "string" ? b.patHost : undefined);
           if (!c.ok || !c.path) return json({ ok: true, data: { ok: false, reason: c.error || "git clone failed" } });
           cwd = c.path;
         }

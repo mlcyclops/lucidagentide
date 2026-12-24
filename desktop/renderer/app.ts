@@ -20061,9 +20061,11 @@ function wire(): void {
     // host. The plaintext goes renderer -> main's safeStorage and nowhere else; it never reaches the agent.
     saveGitToken: async ({ host, token, label }) => {
       if (!bridge.isElectron || !bridge.credStore) return { ok: false, error: "the encrypted vault needs the LUCID desktop app" };
-      const ref = gitCredRef(host);
+      // P-FLEET.L21 (ADR-0846): the vault name drops the port; the host it was saved for, port included, is
+      // stored beside the token and compared exactly by the engine.
+      const ref = gitCredRef(host.replace(/:\d+$/, ""));
       if (!ref) return { ok: false, error: `unusable host "${host}"` };
-      const r = await bridge.credStore({ ref, kind: "apikey", secret: token, label });
+      const r = await bridge.credStore({ ref, kind: "apikey", secret: token, label, host });
       if (r && "error" in r) return { ok: false, error: String(r.error) };
       state.creds = await bridge.credList().catch(() => state.creds);
       return { ok: true };
@@ -20121,9 +20123,11 @@ function wire(): void {
     // P-FLEET.L18: the on-orbit form clones too - identical vault path as the grid form's deps above.
     saveGitToken: async ({ host, token, label }) => {
       if (!bridge.isElectron || !bridge.credStore) return { ok: false, error: "the encrypted vault needs the LUCID desktop app" };
-      const ref = gitCredRef(host);
+      // P-FLEET.L21 (ADR-0846): the vault name drops the port; the host it was saved for, port included, is
+      // stored beside the token and compared exactly by the engine.
+      const ref = gitCredRef(host.replace(/:\d+$/, ""));
       if (!ref) return { ok: false, error: `unusable host "${host}"` };
-      const r = await bridge.credStore({ ref, kind: "apikey", secret: token, label });
+      const r = await bridge.credStore({ ref, kind: "apikey", secret: token, label, host });
       if (r && "error" in r) return { ok: false, error: String(r.error) };
       state.creds = await bridge.credList().catch(() => state.creds);
       return { ok: true };

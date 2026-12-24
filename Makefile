@@ -2386,7 +2386,14 @@ demo-P-ULTRA.1: ## P-ULTRA.1 (ADR-0808): omp 19.4.10 and the Google AI Ultra pla
 	$(BUN) test $(TEST_IGNORES) desktop/auth_status.test.ts desktop/lockdown_route.test.ts desktop/browser_relay_host.test.ts harness/omp/provider_catalog.test.ts harness/prompt/prefix_compaction.test.ts harness/adr_numbering.test.ts plugins/herd
 	node --check desktop/scripts/demo_p_ultra_1.mjs
 	@if [ -n "$$LUCID_DEMO_CDP_URL" ] && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_ultra_1.mjs; else echo "demo-P-ULTRA.1: set LUCID_DEMO_CDP_URL and LUCID_DEMO_URL to run the real-UI proof"; fi
+
 .PHONY: demo-P-GOAL.15
 demo-P-GOAL.15: ## P-GOAL.15 (ADR-0845): loop reports, memory and the run log stay plain files in the workspace loops folder; archive and restore never replace a report and say so. Real-UI proof (own engine and browser): LUCID_DEMO_CHROME=/path/to/chrome-headless-shell bun desktop/scripts/demo_p_goal_15.mjs
 	$(BUN) test $(TEST_IGNORES) desktop/goal_memory.test.ts desktop/goal_memory_files.test.ts harness/adr_numbering.test.ts
 	@if [ -n "$$LUCID_DEMO_CHROME" ]; then $(BUN) desktop/scripts/demo_p_goal_15.mjs; else echo "demo-P-GOAL.15: set LUCID_DEMO_CHROME to run the real-UI proof"; fi
+
+.PHONY: demo-P-FLEET.L21
+demo-P-FLEET.L21: ## P-FLEET.L21 (ADR-0846): a clone token belongs to the host it was typed or saved for: one host decision for typed, saved and CI tokens, the header in git's environment scoped to the address origin, same-origin renames only. Real-UI proof (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7811): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7811/ node desktop/scripts/demo_p_clonehost_1.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/renderer/clone_token_host.test.ts desktop/renderer/clone_token_host_http.test.ts desktop/workspace_token_host.test.ts desktop/workspace_host_decision.test.ts desktop/workspace_clone_redirect.test.ts desktop/saved_token_host.test.ts desktop/clone_token_round3.test.ts desktop/workspace.test.ts desktop/git_url.test.ts
+	node --check desktop/scripts/demo_p_clonehost_1.mjs
+	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_clonehost_1.mjs; else echo "demo-P-FLEET.L21: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi

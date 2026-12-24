@@ -7203,3 +7203,6 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-23):** P-COLLAB.22 (ADR-0847): hosting a share, engine relay or direct peer-to-peer, checks the managed relay list like the join path; reconnects are checked again; the loopback embedded relay follows allowServe and allowedBinds.
 - **stubbed:** none.
 - **next:** run the Share dock demo (desktop/scripts/demo_p_collab_22.mjs) on Windows.
+- **shipped (2026-12-23):** P-FLEET.L21 (ADR-0846): a typed clone token stays with the host it was typed for in both New agent forms, the engine refuses it elsewhere, the auth header is scoped to the address origin with same-origin rename follow, and the Settings token goes only to the public hosts.
+- **stubbed:** the Rust app on staging still sends `pat` without `patHost`.
+- **next:** send `patHost` from lucid-api workspace clone and fleet spawn on staging.

@@ -16,6 +16,7 @@
 
 import { $, el } from "./dom.ts";
 import { gitAuthHint, parseGitRemote, providerLabel } from "../git_url.ts"; // P-FLEET.L18: the on-orbit form clones too
+import { cleared, onAddressChanged, onTokenTyped, readTokenState, tokenForSubmit, writeTokenState } from "./clone_token_host.ts"; // P-FLEET.L21 (ADR-0846)
 import { ageStr, esc } from "./format.ts";
 import { icon, piMark } from "./icons.ts";
 import { webglRenderer } from "./gpu_probe.ts"; // P-VIZ.GPU1 (ADR-0651): one shared GPU probe
@@ -572,6 +573,7 @@ function paintSpawnPanel(): void {
       <button class="btn-mini orbit-btn" data-spawnp-browse data-tip="Browse|Open the OS folder dialog - browse anywhere on this machine, or create a new folder">${icon("folder", 12)} Browse</button></span></label>
     ${repoPickerHtml()}
     <small class="orbit-spawn-note" data-spawnp-repo-note hidden></small>
+    <small class="orbit-spawn-note bad" data-spawnp-pat-note role="status" hidden></small>
     <details class="orbit-spawn-more">
       <summary>Clone from a URL</summary>
       <label class="orbit-spawn-l">repo url <i>optional</i><input type="text" data-spawnp-repo spellcheck="false" autocomplete="off" placeholder="https://github.com/org/repo.git or git@host:org/repo"></label>
@@ -618,6 +620,13 @@ function paintOrbitRepoHint(): void {
   const auth = $("[data-spawnp-auth]", view) as HTMLElement | null;
   const lbl = $("[data-spawnp-cwd-lbl]", view) as HTMLElement | null;
   const remote = raw ? parseGitRemote(raw) : null;
+  // P-FLEET.L21 (ADR-0846): a typed token belongs to the host it was typed for; another address clears it.
+  const patIn = $("[data-spawnp-pat]", view) as HTMLInputElement | null;
+  if (patIn) {
+    const r = onAddressChanged(readTokenState(patIn), raw);
+    writeTokenState(patIn, r.state);
+    if (r.note) showOrbitPatNote(r.note);
+  }
   if (lbl) lbl.textContent = remote ? "clone into" : "folder";
   if (!raw) { if (note) { note.hidden = true; note.textContent = ""; } if (auth) auth.hidden = true; return; }
   if (!remote) {
@@ -637,6 +646,12 @@ function paintOrbitRepoHint(): void {
   if (saveTxt) saveTxt.textContent = vault ? `Remember this token for ${remote.host}, encrypted by this machine` : "This build cannot store tokens - it will be used for this clone only";
   const save = $("[data-spawnp-save]", view) as HTMLInputElement | null;
   if (save) { save.disabled = !vault; if (!vault) save.checked = false; }
+}
+
+/** P-FLEET.L21: the one line that says a token was cleared, and for which host it was typed. "" hides it. */
+function showOrbitPatNote(text: string): void {
+  const el = view ? ($("[data-spawnp-pat-note]", view) as HTMLElement | null) : null;
+  if (el) { el.textContent = text; el.hidden = !text; }
 }
 
 /** Same as the grid form: a long folder path must show its ending inside the panel. */
@@ -668,7 +683,6 @@ async function submitSpawnPanel(): Promise<void> {
   const model = ($("[data-spawnp-model]", view) as HTMLSelectElement | null)?.value ?? "";
   const repoRaw = ($("[data-spawnp-repo]", view) as HTMLInputElement | null)?.value.trim() ?? "";
   const patInput = $("[data-spawnp-pat]", view) as HTMLInputElement | null;
-  const pat = patInput?.value ?? "";
   const remember = ($("[data-spawnp-save]", view) as HTMLInputElement | null)?.checked === true;
   const worktree = ($("[data-spawnp-wt]", view) as HTMLInputElement | null)?.checked === true; // P-FLEET.WT1
   const err = $("[data-spawnp-err]", view) as HTMLElement | null;
@@ -677,21 +691,25 @@ async function submitSpawnPanel(): Promise<void> {
   const remote = repoRaw ? parseGitRemote(repoRaw) : null;
   if (repoRaw && !remote) { if (err) err.textContent = "That is not a repo URL. Paste an https:// link, or a git@host:org/repo remote."; return; }
   if (!repoRaw && !cwd) { if (err) err.textContent = "Pick the folder this agent works in, or paste a repo URL to clone."; return; }
+  // P-FLEET.L21: the same host check as typing, so an address pasted and sent in one step is covered too.
+  const sub = patInput ? tokenForSubmit(readTokenState(patInput), repoRaw) : { note: "" };
+  if (sub.note && patInput) { writeTokenState(patInput, { token: "", host: null }); showOrbitPatNote(sub.note); return; }
   if (err) err.textContent = "";
   const go = $("[data-spawnp-go]", view) as HTMLButtonElement | null;
   if (go) { go.disabled = true; go.innerHTML = remote ? `${icon("git", 12)} Cloning\u2026` : `${icon("bolt", 13)} Spawning\u2026`; }
   // Vault the token BEFORE the clone (a slow clone must not be able to lose it), under the host it was
   // typed for - the same per-host ref the grid form writes. Failing to STORE is a warning, not a stop.
   let warn = "";
-  if (remote && remote.scheme === "https" && pat && remember) {
-    const s = await deps.saveGitToken({ host: remote.host, token: pat, label: `${providerLabel(remote.provider)} token (${remote.host})` })
+  // Remember stores the host the token was typed for, port included; the vault name keeps its form, without it.
+  if (remote && sub.pat && sub.patHost && remember) {
+    const s = await deps.saveGitToken({ host: sub.patHost, token: sub.pat, label: `${providerLabel(remote.provider)} token (${remote.host})` })
       .catch((e: unknown) => ({ ok: false, error: e instanceof Error ? e.message : String(e) }));
     if (!s.ok) warn = `Token not saved (${s.error ?? "vault unavailable"}) - used for this clone only. `;
   }
-  const r = await deps.fleetSpawn({ cwd, ...(name ? { name } : {}), ...(model ? { model } : {}), ...(remote ? { repoUrl: repoRaw } : {}), ...(remote && pat ? { pat } : {}), ...(worktree ? { worktree: true } : {}) }).catch(() => null);
+  const r = await deps.fleetSpawn({ cwd, ...(name ? { name } : {}), ...(model ? { model } : {}), ...(remote ? { repoUrl: repoRaw } : {}), ...(remote && sub.pat ? { pat: sub.pat, patHost: sub.patHost } : {}), ...(worktree ? { worktree: true } : {}) }).catch(() => null);
   // The request is done with the token either way: never leave the plaintext sitting in the DOM (a
   // retry pastes it again; a remembered one is already in the vault).
-  if (patInput) patInput.value = "";
+  if (patInput) writeTokenState(patInput, { token: "", host: null });
   if (!r?.ok) {
     if (err) err.textContent = warn + (r?.reason ?? "The engine did not confirm the spawn.");
     if (go) { go.disabled = false; go.innerHTML = `${icon("bolt", 13)} Create agent`; }
@@ -865,6 +883,15 @@ function buildView(): HTMLElement {
   v.addEventListener("input", (ev) => {
     const t = ev.target as HTMLElement;
     if (t.matches?.("[data-spawnp-repo], [data-spawnp-cwd]")) paintOrbitRepoHint();
+    // P-FLEET.L21: a token binds to the https host in the address field as it is typed or pasted.
+    if (t instanceof HTMLInputElement && t.matches("[data-spawnp-pat]")) {
+      const addr = ($("[data-spawnp-repo]", v) as HTMLInputElement | null)?.value ?? "";
+      const was = readTokenState(t).host;
+      const s = onTokenTyped(readTokenState(t), t.value, addr);
+      const off = s.token !== t.value && was; // the address moved without an input event: the token starts over
+      writeTokenState(t, s);
+      showOrbitPatNote(off ? cleared(off) : "");
+    }
   });
   ($("[data-orbit-hub]", v) as HTMLElement).addEventListener("keydown", (e) => {
     if (e.key === "Enter" || e.key === " ") { e.preventDefault(); goHome(); }
