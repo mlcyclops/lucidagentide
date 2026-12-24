@@ -222,12 +222,16 @@ mod tests {
 
     #[test]
     fn a_night_asleep_is_a_gap_and_a_frame_later_is_none() {
-        let t = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_800_000_000);
-        let later = |s: u64| t + std::time::Duration::from_secs(s);
+        use std::time::Duration;
+        let t = SystemTime::UNIX_EPOCH + Duration::from_hours(500_000);
+        let later = |d: Duration| t + d;
         assert!(!long_since(None, t, 5.0), "first frame");
-        assert!(!long_since(Some(t), later(1), 5.0));
-        assert!(long_since(Some(t), later(8 * 3600), 5.0));
-        assert!(!long_since(Some(later(60)), t, 5.0), "clock set back");
+        assert!(!long_since(Some(t), later(Duration::from_secs(1)), 5.0));
+        assert!(long_since(Some(t), later(Duration::from_hours(8)), 5.0));
+        assert!(
+            !long_since(Some(later(Duration::from_mins(1))), t, 5.0),
+            "clock set back"
+        );
     }
 
     #[test]

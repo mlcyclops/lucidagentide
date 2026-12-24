@@ -636,6 +636,26 @@ pub(crate) fn request_open(ctx: &Context) -> bool {
         .is_some_and(|p| p + 1 >= ctx.cumulative_pass_nr())
 }
 
+/// The value field of a multi-line request: four rows that scroll, so a long key never pushes the
+/// buttons out.
+fn value_rows(ui: &mut Ui, field: TextEdit<'_>, w: f32) -> egui::Response {
+    let rows = 4.0 * ui.text_style_height(&egui::TextStyle::Body) + 8.0;
+    let r = egui::ScrollArea::vertical()
+        .max_height(rows)
+        .show(ui, |ui| {
+            ui.add(
+                field
+                    .id(field_id(ui, "Secret value"))
+                    .desired_rows(4)
+                    .desired_width(w),
+            )
+        })
+        .inner;
+    ui.ctx()
+        .accesskit_node_builder(r.id, |n| n.set_label("Secret value"));
+    r
+}
+
 fn enter_step(ui: &mut Ui, o: &mut Open, muted: Color32, red: Color32, act: &mut Option<Act>) {
     let multiline = o.view.multiline();
     let field = ui
@@ -644,24 +664,8 @@ fn enter_step(ui: &mut Ui, o: &mut Open, muted: Color32, red: Color32, act: &mut
             let r = ui
                 .push_id(&o.view.id, |ui| {
                     if multiline {
-                        // Four rows that scroll, so a long key never pushes the buttons out.
-                        let rows = 4.0 * ui.text_style_height(&egui::TextStyle::Body) + 8.0;
-                        let r = egui::ScrollArea::vertical()
-                            .max_height(rows)
-                            .show(ui, |ui| {
-                                let id = field_id(ui, "Secret value");
-                                ui.add(
-                                    TextEdit::multiline(&mut o.value)
-                                        .id(id)
-                                        .password(!o.show)
-                                        .desired_rows(4)
-                                        .desired_width(w),
-                                )
-                            })
-                            .inner;
-                        ui.ctx()
-                            .accesskit_node_builder(r.id, |n| n.set_label("Secret value"));
-                        r
+                        let field = TextEdit::multiline(&mut o.value).password(!o.show);
+                        value_rows(ui, field, w)
                     } else {
                         ui.spacing_mut().text_edit_width = w;
                         if o.show {

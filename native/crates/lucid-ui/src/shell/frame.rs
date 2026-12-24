@@ -92,12 +92,11 @@ pub(super) struct Frame {
     net: NetMonitor,
     /// When the dashboards were last read; `None` reads them now.
     last_poll: Option<f64>,
-    /// A dashboard read is due: it goes out once none is under way, so that one asked for while
-    /// an older read was out is not lost.
-    owed: bool,
+    /// Reads that are due: each goes out once none of its kind is under way, so that one asked for
+    /// while an older read was out is not lost.
+    owed: Owed,
     /// The same for the model, which changes only with what [`Self::on_event`] sees.
     model_poll: Option<f64>,
-    model_owed: bool,
     /// How often no model list came yet.
     warm: u32,
     /// The running session's last `usage` sample.
@@ -136,9 +135,8 @@ impl Default for Frame {
             awaiting: Awaiting::Nothing,
             net: NetMonitor::new(0.0),
             last_poll: None,
-            owed: false,
+            owed: Owed::default(),
             model_poll: None,
-            model_owed: false,
             warm: 0,
             live: None,
             seen: Seen::Front,
@@ -155,6 +153,14 @@ fn width(prefs: &dyn UiPrefs, key: &str, (default, min, max): (f32, f32, f32)) -
 fn number(prefs: &dyn UiPrefs, key: &str) -> Option<f32> {
     let n: f32 = prefs.get(key)?.parse().ok()?;
     (n.is_finite() && n > 0.0).then_some(n)
+}
+
+/// Which reads [`Frame::poll`] still has to send.
+#[derive(Debug, Default, Clone, Copy)]
+struct Owed {
+    /// `/api/memory` and `/api/security`.
+    dashboards: bool,
+    model: bool,
 }
 
 /// The model the app starts with until the engine names one.
@@ -249,10 +255,10 @@ impl Frame {
             };
             if seen.due(ui, self.last_poll, every) {
                 self.last_poll = Some(now);
-                self.owed = true;
+                self.owed.dashboards = true;
             }
-            if self.owed && !self.memory.pending() && !self.security.pending() {
-                self.owed = false;
+            if self.owed.dashboards && !self.memory.pending() && !self.security.pending() {
+                self.owed.dashboards = false;
                 again(&mut self.memory, ctx);
                 again(&mut self.security, ctx);
             }
@@ -263,10 +269,10 @@ impl Frame {
             };
             if ask {
                 self.model_poll = Some(now);
-                self.model_owed = true;
+                self.owed.model = true;
             }
-            if self.model_owed && !self.model.pending() {
-                self.model_owed = false;
+            if self.owed.model && !self.model.pending() {
+                self.owed.model = false;
                 again(&mut self.model, ctx);
             }
             self.memory.land(ctx);

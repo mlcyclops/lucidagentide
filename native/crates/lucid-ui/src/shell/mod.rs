@@ -444,7 +444,8 @@ impl Shell {
     /// it once the window knows what it shows first. An Enter among it sends nothing, since nobody
     /// had a message box to look at.
     pub fn type_ahead(&mut self, typed: Vec<egui::Event>) {
-        self.ahead.extend(typed.into_iter().filter(|e| !is_enter(e)));
+        self.ahead
+            .extend(typed.into_iter().filter(|e| !is_enter(e)));
     }
 
     /// The typing in this frame's input: text, pastes, and keys without Ctrl, Alt or Cmd.
@@ -496,7 +497,9 @@ impl Shell {
             }
             return;
         }
-        if !self.mounts.knows_first() {
+        // A click into the box shows that the user sees it.
+        let seen = ui.memory(egui::Memory::focused) == Some(field);
+        if !self.mounts.knows_first() && !seen {
             // A first-start question or a sign-in may still come up over the box. What is typed
             // now comes after what waits.
             ui.input_mut(|i| self.ahead.extend(i.events.extract_if(.., kept)));

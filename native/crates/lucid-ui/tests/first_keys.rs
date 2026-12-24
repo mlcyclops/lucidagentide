@@ -102,8 +102,7 @@ impl Late {
                 "/api/asksage" => json!({ "configured": false, "only": false }),
                 "/api/local-providers" => json!([]),
                 "/api/secret/pending" => json!({ "requests": [] }),
-                "/api/memory" | "/api/security" => json!({}),
-                "/api/auth" => json!({}),
+                "/api/auth" | "/api/memory" | "/api/security" => json!({}),
                 "/api/config" => json!([{ "id": "model", "currentValue": "p/one",
                     "options": [{ "value": "p/one", "name": "One" }] }]),
                 "/api/workspace" => json!({ "current": "/w", "name": "w", "isGit": true }),
@@ -341,6 +340,20 @@ fn what_was_typed_under_the_splash_waits_for_the_settings() {
 }
 
 #[test]
+fn a_click_into_the_box_brings_what_waits_also_without_the_settings() {
+    let engine = Late::default();
+    engine.0.up.set(true);
+    // No answer in the time of this test.
+    engine.0.slow.set(100_000);
+    let mut h = after_splash(&engine, text("abc"));
+    steps(&mut h, &engine, 20);
+    assert_eq!(message_box(&h), "");
+    click(&mut h, &engine);
+    type_in(&mut h, &engine, "d");
+    assert_eq!(message_box(&h), "abcd");
+}
+
+#[test]
 fn the_first_start_question_comes_before_what_was_typed_under_the_splash() {
     let engine = Late::default();
     engine.0.up.set(true);
@@ -482,14 +495,29 @@ fn whats_new_does_not_open_over_a_field_of_an_area_being_used() {
     assert_eq!(message_box(&h), "");
 }
 
-/// The window in front of the others, or behind one.
-fn in_front(h: &mut Harness<'_, Shell>, front: bool) {
+fn focused(h: &mut Harness<'_, Shell>, focused: Option<bool>) {
     let root = h.input().viewport_id;
-    h.input_mut().viewports.entry(root).or_default().focused = Some(front);
+    h.input_mut().viewports.entry(root).or_default().focused = focused;
+}
+
+/// The window in front of the others.
+fn in_front(h: &mut Harness<'_, Shell>) {
+    focused(h, Some(true));
+}
+
+/// The window behind another one.
+fn behind(h: &mut Harness<'_, Shell>) {
+    focused(h, Some(false));
 }
 
 fn asked(engine: &Late, path: &str) -> usize {
-    engine.0.asked.borrow().iter().filter(|p| *p == path).count()
+    engine
+        .0
+        .asked
+        .borrow()
+        .iter()
+        .filter(|p| *p == path)
+        .count()
 }
 
 #[test]
@@ -497,15 +525,15 @@ fn a_refresh_asked_for_while_a_read_is_out_follows_it() {
     let engine = Late::default();
     engine.0.up.set(true);
     let mut h = window(&engine);
-    in_front(&mut h, true);
+    in_front(&mut h);
     steps(&mut h, &engine, 40);
     engine.0.slow.set(40);
     engine.0.asked.borrow_mut().clear();
     // Back in front reads at once; and once more while that read is still out.
     for _ in 0..2 {
-        in_front(&mut h, false);
+        behind(&mut h);
         steps(&mut h, &engine, 2);
-        in_front(&mut h, true);
+        in_front(&mut h);
         steps(&mut h, &engine, 2);
     }
     assert_eq!(asked(&engine, "/api/security"), 1, "one read at a time");
@@ -520,7 +548,7 @@ fn a_turn_that_ends_under_another_area_ends_the_fast_reads() {
     let engine = Late::default();
     engine.0.up.set(true);
     let mut h = window(&engine);
-    in_front(&mut h, true);
+    in_front(&mut h);
     steps(&mut h, &engine, 30);
     click(&mut h, &engine);
     type_in(&mut h, &engine, "go");
@@ -558,17 +586,31 @@ fn the_fleet_reads_the_lockdown_rules_again_after_a_gap_without_frames() {
         .with_size(vec2(1320.0, 860.0))
         .with_step_dt(0.05)
         .build_ui_state(|ui, shell: &mut Shell| shell.ui(ui), shell);
-    in_front(&mut h, true);
+    in_front(&mut h);
     steps(&mut h, &engine, 60);
     assert!(asked(&engine, "/api/local-providers") >= 1, "read at first");
     engine.0.asked.borrow_mut().clear();
     steps(&mut h, &engine, 200);
-    assert_eq!(asked(&engine, "/api/local-providers"), 0, "not while it is drawn");
-    // No frame for a minute: the window was covered, or the computer slept.
+    assert_eq!(
+        asked(&engine, "/api/local-providers"),
+        0,
+        "not while it is drawn"
+    );
+    // No frame for ten minutes: the window was covered, or the computer slept.
     let now = h.ctx.input(|i| i.time);
-    h.input_mut().time = Some(now + 60.0);
+    h.input_mut().time = Some(now + 600.0);
     step(&mut h, &engine);
     h.input_mut().time = None;
     steps(&mut h, &engine, 20);
     assert_eq!(asked(&engine, "/api/local-providers"), 1);
+    // A window behind another one is drawn less often, and that is no gap.
+    behind(&mut h);
+    steps(&mut h, &engine, 20);
+    engine.0.asked.borrow_mut().clear();
+    for _ in 0..6 {
+        let now = h.ctx.input(|i| i.time);
+        h.input_mut().time = Some(now + 10.0);
+        step(&mut h, &engine);
+    }
+    assert_eq!(asked(&engine, "/api/local-providers"), 0);
 }
