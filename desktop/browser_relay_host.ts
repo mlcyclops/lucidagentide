@@ -28,6 +28,8 @@ import { mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from 
 import path, { type PlatformPath } from "node:path";
 import type { BrowserRelayPolicy } from "./managed_config.ts";
 import { system32Exe } from "./exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
+import { lucidStart } from "./start_folder.ts"; // P-SEC.STARTFOLDER1 (ADR-0858)
+import { bunIsolation } from "./omp_bin.ts"; // ADR-0838
 
 /** The native messaging host name omp registers with Chrome and the extension connects to. */
 export const RELAY_HOST_NAME = "sh.omp.browser";
@@ -357,14 +359,16 @@ export function installArgv(ompBin: string, extensionDir: string, loadIntoChrome
 
 const NO_HOST_COMMAND = "LUCID could not find its bundled bun and gated launcher, so it cannot register the browser relay host.";
 
-/** LUCID's gated launcher as an argv: `bunBin` and `launcher` (harness/launcher/lucid_acp.ts). Null unless both
- *  are absolute paths that exist. */
+/** LUCID's gated launcher as an argv: `bunBin`, the flags that keep Bun from reading the working folder's
+ *  bunfig.toml and .env (ADR-0838: Chrome's host and an OS wake task start it in a project folder, whose .env could
+ *  name the omp it runs), and `launcher` (harness/launcher/lucid_acp.ts). The command is saved and runs later, so its
+ *  config is the empty file in LUCID's code, not the one in the start folder. Null unless both are absolute paths that exist. */
 export function lucidLauncherCommand(
   o: { platform: NodeJS.Platform; bunBin: string | undefined; launcher: string; exists: (p: string) => boolean },
 ): string[] | null {
   const P = pathFor(o.platform);
   if (!o.bunBin || !P.isAbsolute(o.bunBin) || !o.exists(o.bunBin)) return null;
-  return P.isAbsolute(o.launcher) && o.exists(o.launcher) ? [o.bunBin, o.launcher] : null;
+  return P.isAbsolute(o.launcher) && o.exists(o.launcher) ? [o.bunBin, ...bunIsolation(P.join(P.dirname(o.launcher), "..", "omp", "empty_bunfig.toml")), o.launcher] : null;
 }
 
 /** Where LUCID keeps its own launcher (and, on Windows, its manifest): beside omp's host files, never in place of
@@ -476,7 +480,7 @@ export async function autoRegisterRelayHost(d: RelayHostDeps, policy: BrowserRel
 
 async function runChild(argv: string[], timeoutMs: number): Promise<RunResult> {
   try {
-    const child = Bun.spawn(argv, { stdin: "ignore", stdout: "pipe", stderr: "pipe", windowsHide: true });
+    const child = Bun.spawn(argv, { ...lucidStart(), stdin: "ignore", stdout: "pipe", stderr: "pipe", windowsHide: true });
     let timedOut = false;
     const timer = setTimeout(() => { timedOut = true; child.kill(); }, timeoutMs);
     try {

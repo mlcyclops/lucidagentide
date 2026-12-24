@@ -712,6 +712,32 @@ async fn front_doors_on_two_ports_share_a_data_folder() {
     assert!(behind(&after).exists(), "with its socket file");
 }
 
+/// The agents of the folder stay with the LUCID that has them, also after it ended: they wait for its next start. The one
+/// beside it, whose engine starts anew meanwhile, does not take them.
+#[tokio::test]
+async fn an_engine_that_starts_again_takes_no_agents_of_another_lucid() {
+    let data = Folder::new();
+    let holders = |answer: &Value| answer["env"]["LUCID_LANE_HOLDERS"].clone();
+    let mut first = Program::start(&data.0, &[]);
+    let (had, _) = first.until_up().await;
+    assert_eq!(holders(&had), Value::Null);
+    // Its own engine keeps them when it starts again.
+    first.ask("/die").await;
+    let (had, _) = first.until_up().await;
+    assert_eq!(holders(&had), Value::Null);
+    let second = Program::start(&data.0, &[]);
+    let (before, _) = second.until_up().await;
+    assert_eq!(holders(&before), "0");
+    first.child.kill().await.expect("it ends");
+    second.ask("/die").await;
+    let (after, _) = second.until_up().await;
+    assert_ne!(after["pid"], before["pid"]);
+    assert_eq!(holders(&after), "0");
+    let back = Program::start(&data.0, &[]);
+    let (back, _) = back.until_up().await;
+    assert_eq!(holders(&back), Value::Null, "the next start has them");
+}
+
 /// Many started in one moment.
 #[tokio::test]
 async fn many_front_doors_at_once_each_start_an_engine() {
@@ -862,11 +888,21 @@ async fn a_program_that_takes_the_engines_place_gets_nothing() {
             .await;
             let (code, body) = program.ask("/die").await;
             assert_eq!(code, 502, "{body}");
+        } else {
+            soon("the place to be taken", async {
+                while of(&taken.places) == 0 {
+                    tokio::time::sleep(AGAIN).await;
+                }
+            })
+            .await;
         }
         let began = std::time::Instant::now();
         while began.elapsed() < Duration::from_secs(3) {
-            let (code, body) = program.ask("/env?t=SECRET-query").await;
-            assert!([200, 502, 503].contains(&code), "{body}");
+            // Several at once: one of them has a kept connection, the others need new ones.
+            let ask = || program.ask("/env?t=SECRET-query");
+            for (code, body) in <[_; 3]>::from(tokio::join!(ask(), ask(), ask())) {
+                assert!([200, 502, 503].contains(&code), "{body}");
+            }
             tokio::time::sleep(AGAIN).await;
         }
         assert!(of(&taken.places) > 0, "{when:?}: it took a place");

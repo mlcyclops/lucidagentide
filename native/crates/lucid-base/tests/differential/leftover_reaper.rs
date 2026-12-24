@@ -43,6 +43,7 @@ fn row(v: &Value) -> ProcRow {
         name: st(&v["name"]).to_owned(),
         exe: text("exe"),
         command: text("command"),
+        argv0: None,
         started_at: v["startedAt"].as_f64(),
         start_ticks: None,
         holder: false,
@@ -163,6 +164,7 @@ fn record(v: &Value) -> Option<EngineRecord> {
     v.is_object().then(|| EngineRecord {
         pid: v["pid"].as_u64().expect("pid"),
         started_at: v["startedAt"].as_f64().expect("at"),
+        start_ticks: None,
         exe: st(&v["exe"]).to_owned(),
     })
 }
