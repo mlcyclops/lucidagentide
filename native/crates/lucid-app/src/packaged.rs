@@ -130,6 +130,23 @@ pub(crate) fn find(exe: &Path, platform: &str) -> Result<Option<Package>, String
     }))
 }
 
+/// What keeps an installed app, which runs beside an installed LUCID, to its own data folder `data` and `~/.omp`:
+/// - `LUCID_JOB_TASK_OWNER`: one of several installs on the job list and without a `lucid` launcher, so it registers no
+///   system task and no browser relay host and changes none of another install (`desktop/job_os_task.ts`,
+///   `desktop/browser_relay_host.ts`);
+/// - Bun keeps the files it has translated in the data folder, not in `~/.bun`.
+pub(crate) fn beside_env(data: &Path) -> Vec<(String, String)> {
+    [
+        ("LUCID_JOB_TASK_OWNER", format!("rust:{}", data.display())),
+        (
+            "BUN_RUNTIME_TRANSPILER_CACHE_PATH",
+            data.join("bun-cache").display().to_string(),
+        ),
+    ]
+    .map(|(k, v)| (k.to_owned(), v))
+    .into()
+}
+
 fn hex(hash: Sha256) -> String {
     format!("{:x}", hash.finalize())
 }
@@ -339,6 +356,18 @@ mod tests {
         std::fs::write(&list, text.replace("repo/", "../repo/")).expect("list");
         let why = find(&exe, platform()).expect_err("outside");
         assert!(why.contains("is not in the package"), "{why}");
+    }
+
+    #[test]
+    fn what_bun_and_the_job_list_keep_goes_to_the_data_folder() {
+        let data = Path::new("/home/u/.config/LucidAgentIDE-5329");
+        let env = beside_env(data);
+        let get = |k: &str| &env.iter().find(|(n, _)| n == k).expect(k).1;
+        assert_eq!(
+            get("LUCID_JOB_TASK_OWNER"),
+            "rust:/home/u/.config/LucidAgentIDE-5329"
+        );
+        assert!(Path::new(get("BUN_RUNTIME_TRANSPILER_CACHE_PATH")).starts_with(data));
     }
 
     #[test]
