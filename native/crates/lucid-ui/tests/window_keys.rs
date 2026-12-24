@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use egui::accesskit::Role;
 use egui::{Key, Modifiers, Vec2};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use lucid_api::ChatEvent;
 use lucid_ui::areas::{
     AreaId, Engine, EngineCall, EngineReply, EngineStream, StreamCall, StreamSink,
@@ -175,6 +175,8 @@ fn escape_answers_the_role_question_before_the_fleet_under_it() {
     h.run_steps(6);
     let asked = |h: &Window| h.query_all_by_label_contains("what's your role").count() > 0;
     assert!(asked(&h));
+    // What just came up takes no key for half a second.
+    h.run_steps(8);
     escape(&mut h);
     assert!(!asked(&h), "skipped");
     assert!(!has(&h, PILL), "the Fleet stayed");
@@ -237,35 +239,62 @@ fn the_fleet_button_brings_a_minimized_dock_back() {
     assert!(!has(&h, "+ Agent") && !has(&h, PILL), "a shown dock closes");
 }
 
-/// The window starts omp only when it needs it; the form offers the models it already knows meanwhile.
+/// Tab walks the title bar, the rail, the message box and the Fleet, and comes round again.
 #[test]
-fn spawn_offers_the_known_models_while_the_engine_starts_omp() {
-    use egui_kittest::kittest::NodeT;
-    let known = json!([{ "id": "model", "currentValue": "openai/gpt-6-sol",
-        "options": [{ "value": "openai/gpt-6-sol", "name": "Kept Sol" }] }]);
-    let engine = Fake::default();
-    let prefs = lucid_ui::areas::MemPrefs::default();
-    lucid_ui::areas::UiPrefs::set(
-        &prefs,
-        lucid_ui::areas::providers::picker::CONFIG_CACHE_KEY,
-        &known.to_string(),
-    )
-    .expect("kept");
-    let mut shell = Shell::new(Box::new(engine.clone())).with_prefs(Box::new(prefs));
-    shell.set_theme("lucid-dark");
-    let mut h: Window = Harness::builder()
-        .with_size(Vec2::new(1320.0, 860.0))
-        .with_step_dt(0.1)
-        .build_ui_state(|ui, shell: &mut Shell| shell.ui(ui), shell);
+fn tab_runs_through_every_part_of_the_window() {
+    let mut h = window(Fake::default());
     open(&mut h, AreaId::Fleet);
-    h.get_by_label("+ Agent").click();
-    h.run_steps(5);
-    let ready = |h: &Window| !h.get_by_label("Spawn").accesskit_node().is_disabled();
-    assert!(!ready(&h), "the lockdown setting is not known yet");
-    engine.known(&["/api/config"]);
-    h.run_steps(5);
-    assert!(ready(&h), "only omp's own list is missing");
+    let mut seen: Vec<String> = Vec::new();
+    for _ in 0..250 {
+        h.key_press(Key::Tab);
+        h.run_steps(2);
+        let node = h.query_by(|n| n.is_focused() && n.role() != Role::Window);
+        let name = node.map_or_else(String::new, |n| {
+            let n = n.accesskit_node();
+            format!("{:?} {}", n.role(), n.label().unwrap_or_default())
+        });
+        if seen.len() > 5 && seen.first() == Some(&name) {
+            break;
+        }
+        seen.push(name);
+    }
+    assert!(seen.len() < 250, "it comes round: {seen:?}");
+    for part in ["Search", "Settings", "MultilineTextInput", "+ Agent"] {
+        assert!(seen.iter().any(|s| s.contains(part)), "{part}: {seen:?}");
+    }
+}
+
+/// The window has no other frame: a dialog over everything must not keep it from being closed or moved.
+#[test]
+fn the_window_can_be_closed_under_a_first_start_question() {
+    let engine = Fake {
+        first_start: true,
+        ..Fake::default()
+    };
+    let mut h = window(engine.clone());
     engine.known(&[]);
-    h.run_steps(5);
-    assert!(ready(&h), "an empty list says nothing about the known one");
+    h.run_steps(6);
+    assert!(h.query_all_by_label_contains("what's your role").count() > 0);
+    let at = h.get_by_label("Close window").rect().center();
+    h.hover_at(at);
+    h.run_steps(2);
+    h.drag_at(at);
+    h.step();
+    h.event(egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: Modifiers::NONE,
+    });
+    let mut closed = false;
+    for _ in 0..4 {
+        h.step();
+        closed |= h
+            .output()
+            .viewport_output
+            .values()
+            .any(|v| v.commands.contains(&egui::ViewportCommand::Close));
+    }
+    assert!(closed);
+    assert!(h.query_all_by_label_contains("what's your role").count() > 0);
 }

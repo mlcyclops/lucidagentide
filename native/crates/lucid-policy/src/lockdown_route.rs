@@ -317,10 +317,26 @@ pub fn lockdown_voice_verdict(
 
 // ---- WHATWG URL host extraction (replaces `new URL(x).hostname`, no dependency) ----------------
 
-/// (lowercase scheme, hostname as `new URL(x).hostname` reports it), or None when `new URL(x)` throws.
+/// What `new URL(x)` reports of an address.
+pub(crate) struct UrlParts {
+    /// Lowercase scheme.
+    pub(crate) scheme: String,
+    /// `hostname` (IPv6 in brackets).
+    pub(crate) host: String,
+    /// The port as written; `None` when absent. The URL API also hides a scheme's default port.
+    pub(crate) port: Option<u16>,
+}
+
+/// (lowercase scheme, hostname), or None when `new URL(x)` throws.
+pub(crate) fn url_scheme_host(input: &str) -> Option<(String, String)> {
+    url_parts(input).map(|u| (u.scheme, u.host))
+}
+
+/// The parts of `new URL(input)`, or None when it throws.
 /// Covers special and non-special schemes, userinfo, ports, IPv4 number forms, IPv6 and punycode.
 /// Hostnames use the idna crate (WHATWG UTS46).
-pub(crate) fn url_scheme_host(input: &str) -> Option<(String, String)> {
+pub(crate) fn url_parts(input: &str) -> Option<UrlParts> {
+    let parts = |scheme, host, port| Some(UrlParts { scheme, host, port });
     let cleaned: String = input
         .trim_matches(|c: char| c <= ' ')
         .chars()
@@ -348,18 +364,18 @@ pub(crate) fn url_scheme_host(input: &str) -> Option<(String, String)> {
             .filter(|c| *c == '/' || *c == '\\')
             .count();
         if slashes < 2 {
-            return Some((scheme, String::new()));
+            return parts(scheme, String::new(), None);
         }
         let a = &rest[2..];
         auth = &a[..a.find(['/', '\\', '?', '#']).unwrap_or(a.len())];
         if auth.is_empty() {
-            return Some((scheme, String::new()));
+            return parts(scheme, String::new(), None);
         }
         // WHATWG file host state: a Windows drive letter ("C:" or "C|") is a path, not a host; any
         // other ':' or '@' in the host buffer is a failure (no userinfo, no port); only IPv6 may bracket.
         let b = auth.as_bytes();
         if b.len() == 2 && b[0].is_ascii_alphabetic() && (b[1] == b':' || b[1] == b'|') {
-            return Some((scheme, String::new()));
+            return parts(scheme, String::new(), None);
         }
         if auth.starts_with('[') {
             if auth.find(']') != Some(auth.len() - 1) {
@@ -374,7 +390,7 @@ pub(crate) fn url_scheme_host(input: &str) -> Option<(String, String)> {
     } else if let Some(a) = rest.strip_prefix("//") {
         auth = &a[..a.find(['/', '?', '#']).unwrap_or(a.len())];
     } else {
-        return Some((scheme, String::new()));
+        return parts(scheme, String::new(), None);
     }
     let hostport = match auth.rfind('@') {
         Some(i) => &auth[i + 1..],
@@ -408,7 +424,7 @@ pub(crate) fn url_scheme_host(input: &str) -> Option<(String, String)> {
         return if (special && scheme != "file") || (!special && !auth.is_empty()) {
             None
         } else {
-            Some((scheme, String::new()))
+            parts(scheme, String::new(), None)
         };
     }
     let h = parse_host(host, special)?;
@@ -417,7 +433,8 @@ pub(crate) fn url_scheme_host(input: &str) -> Option<(String, String)> {
     } else {
         h
     };
-    Some((scheme, h))
+    // Checked above: all digits and at most 65535 (or empty).
+    parts(scheme, h, port.parse().ok())
 }
 
 fn forbidden_host_cp(c: char) -> bool {

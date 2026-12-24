@@ -15,6 +15,7 @@ use lucid_ui_kit::parts::form::{Span, note_rich, skeleton};
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 use serde_json::Value;
 
+use crate::areas::omp_lists::{FRESH_CONFIG, is_old};
 use crate::areas::{AreaCtx, EngineCall, EngineError};
 
 type Slot = Arc<Mutex<Option<Result<String, EngineError>>>>;
@@ -76,6 +77,10 @@ pub(crate) struct Fetch {
     path: &'static str,
     slot: Option<Slot>,
     state: Load,
+    /// Asked when the reply is from before omp's start.
+    again: Option<&'static str>,
+    /// The read in flight is that second one.
+    second: bool,
 }
 
 impl Fetch {
@@ -85,23 +90,49 @@ impl Fetch {
             path,
             slot: None,
             state: Load::Idle,
+            again: None,
+            second: false,
+        }
+    }
+
+    /// `/api/config` for a card: the last known list, then omp's own.
+    pub(crate) fn omp_list() -> Self {
+        Self {
+            again: Some(FRESH_CONFIG),
+            ..Self::new("/api/config")
         }
     }
 
     /// Starts the call if it never ran, lands a reply if one came, and returns the state.
     /// The previous value stays shown while a reload is in flight (`hydrateSettings`).
     pub(crate) fn poll(&mut self, ctx: &AreaCtx<'_>) -> &Load {
+        self.land(ctx);
+        &self.state
+    }
+
+    /// [`Self::poll`], telling whether a reply came.
+    pub(crate) fn land(&mut self, ctx: &AreaCtx<'_>) -> bool {
         if self.state == Load::Idle && self.slot.is_none() {
             self.state = Load::Loading;
             self.slot = Some(start(ctx, EngineCall::get(self.path)));
         }
+        let mut landed = false;
         if let Some(slot) = &self.slot
             && let Some(l) = take(slot)
         {
-            self.state = l;
             self.slot = None;
+            landed = true;
+            let old = matches!(&l, Load::Ready(v) if is_old(v));
+            // A second read that failed leaves the first answer shown.
+            if !std::mem::take(&mut self.second) || matches!(l, Load::Ready(_)) {
+                self.state = l;
+            }
+            if let Some(path) = self.again.take_if(|_| old) {
+                self.second = true;
+                self.slot = Some(start(ctx, EngineCall::get(path)));
+            }
         }
-        &self.state
+        landed
     }
 
     /// The current state without polling.
@@ -126,6 +157,7 @@ impl Fetch {
         if self.state == Load::Idle {
             self.state = Load::Loading;
         }
+        self.second = false;
         self.slot = Some(start(ctx, EngineCall::get(self.path)));
     }
 }
@@ -136,7 +168,7 @@ impl fmt::Debug for Fetch {
             .field("path", &self.path)
             .field("pending", &self.slot.is_some())
             .field("state", &self.state)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 

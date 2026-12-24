@@ -79,11 +79,20 @@ impl Window {
 
     fn press(&mut self, label: &str) {
         self.sees(label, 20);
+        // What just came up takes no press yet.
+        self.h.run_steps(40);
         self.h
             .query_all_by_label(label)
             .next()
             .expect("seen above")
             .click();
+        self.h.run_steps(3);
+    }
+
+    /// Escape, once what just came up takes a key.
+    fn escape(&mut self) {
+        self.h.run_steps(40);
+        self.h.key_press(egui::Key::Escape);
         self.h.run_steps(3);
     }
 
@@ -95,6 +104,7 @@ impl Window {
                 .is_some_and(|l| l.starts_with(start))
         };
         self.until(start, 20, |h| h.query_all_by(|_| true).any(|n| begins(&n)));
+        self.h.run_steps(40);
         self.h
             .query_all_by(|_| true)
             .find(begins)
@@ -157,6 +167,18 @@ fn an_agent_is_started_watched_answered_stopped_and_brought_back() {
         shots: var("LUCID_FLEET_ENGINE_SHOTS").into(),
         at: Instant::now(),
     };
+
+    // The first start's questions, in a home of its own.
+    w.until("the role question", 30, |h| {
+        h.query_all_by_label_contains("what's your role?")
+            .next()
+            .is_some()
+    });
+    w.escape();
+    w.sees("Set your work email (optional)", 20);
+    w.escape();
+    w.press_first("No - standard use");
+    w.press_first("I'll do it later");
 
     // Start.
     w.press("+ Agent");

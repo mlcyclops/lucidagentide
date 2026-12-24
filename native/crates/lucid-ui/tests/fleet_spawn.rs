@@ -119,6 +119,7 @@ impl FakeEngine {
             (Method::Get, "/api/vault/list") => VAULT_LIST.to_owned(),
             (Method::Post, "/api/vault/put") => self.put.to_owned(),
             (Method::Get, "/api/config") => self.config.to_owned(),
+            (Method::Get, "/api/config?fresh=1") => CONFIG.to_owned(),
             (Method::Get, "/api/asksage") => self.asksage.to_owned(),
             (Method::Get, "/api/managed") => self.managed.to_owned(),
             (Method::Get, "/api/local-providers") => self.locals.to_owned(),
@@ -632,25 +633,32 @@ fn spawn_waits_for_models_and_never_ticks_remember_after_typing() {
     assert_eq!(spawn_bodies(&h)[0]["model"], "anthropic/claude-opus-5-5");
 }
 
-/// An engine that just started lists no models yet: the open form gets them once they are there.
+/// `docs/parity/lean-start.md`: the form does not wait for omp.
 #[test]
-fn a_form_opened_before_the_models_are_known_offers_the_chosen_one_when_they_are() {
-    let mut h = harness_with("lucid-dark", WIDE, WORKSPACE, Some(OK.into()), |e| {
-        e.config = r#"{"ok":true,"data":[]}"#;
-    });
-    h.run_steps(4);
-    h.state_mut().engine.config = CONFIG;
-    h.run_steps(16);
-    type_url(&mut h, URL);
-    click_spawn(&mut h);
-    assert_eq!(spawn_bodies(&h)[0]["model"], "anthropic/claude-opus-5-5");
-    let asks = |h: &Harness<'_, State>| {
-        let asked = h.state().engine.asked.lock().expect("lock");
-        asked.iter().filter(|(p, _)| p == "/api/config").count()
-    };
-    let n = asks(&h);
-    h.run_steps(40);
-    assert_eq!(asks(&h), n, "not asked again once the models are there");
+fn spawn_is_ready_before_omp_has_given_its_models() {
+    // Nothing known yet, and one model from an earlier run.
+    for (config, first) in [
+        (r#"{"ok":true,"data":[],"asOf":0}"#, Value::Null),
+        (
+            r#"{"ok":true,"asOf":1,"data":[{"id":"model","currentValue":"a/old","options":[{"value":"a/old","name":"Old"}]}]}"#,
+            "a/old".into(),
+        ),
+    ] {
+        for wait in [false, true] {
+            let mut h = harness_with("lucid-dark", WIDE, WORKSPACE, Some(OK.into()), |e| {
+                e.config = config;
+                e.hold = vec!["/api/config?fresh=1"];
+            });
+            if wait {
+                release(&mut h);
+            }
+            click_spawn(&mut h);
+            let model = spawn_bodies(&h)[0]["model"].clone();
+            // omp's own list takes the place of the old one.
+            let own: Value = "anthropic/claude-opus-5-5".into();
+            assert_eq!(model, if wait { own } else { first.clone() });
+        }
+    }
 }
 
 #[test]

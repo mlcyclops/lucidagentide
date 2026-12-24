@@ -28,8 +28,8 @@ use lucid_shell::engine::front_door::{self, EXIT_PORT_BUSY, put_in_front};
 use lucid_shell::engine::launch::{EnvKeys, EnvPlan, SpawnPlan};
 use lucid_shell::engine::launch_keys::{Nonce, Token};
 use lucid_shell::engine::supervisor::{
-    EngineTarget, LoopbackNet, QUIT_BUDGET, RestartReason, START_BUDGET, ServerWait, StdSpawner,
-    Supervisor,
+    EngineTarget, LatestOutput, LoopbackNet, QUIT_BUDGET, RestartReason, START_BUDGET, ServerWait,
+    StdSpawner, Supervisor,
 };
 
 type Sup = Supervisor<StdSpawner, LoopbackNet, SystemProcesses>;
@@ -67,6 +67,7 @@ impl Engine {
 /// The app's part in this process, with its engine started and not waited for.
 struct App {
     sup: Sup,
+    output: LatestOutput,
     port: u16,
 }
 
@@ -98,6 +99,15 @@ impl App {
         ] {
             env.set(name, value);
         }
+        #[cfg(unix)]
+        if engine.is_real() {
+            env.set("LUCID_WHISPER_BIN", text(&dictation_server(data, &home)));
+            // Both apps on one folder are told the same port, as those of one user are. Other tests have other folders.
+            let folder = text(data);
+            let (_, n) = folder.rsplit_once('-').expect("a number at its end");
+            let port = 19_000 + n.parse::<u16>().expect("a small number");
+            env.set("LUCID_WHISPER_PORT", port.to_string());
+        }
         let desktop = repo().join("desktop");
         let (args, cwd) = if engine.is_real() {
             (vec!["run".to_owned(), "desktop/dev.ts".to_owned()], repo())
@@ -115,8 +125,10 @@ impl App {
         };
         let token = || Token::generate().expect("random bytes");
         let door = env!("CARGO_BIN_EXE_lucid-engine-rs").into();
+        let spawner = StdSpawner::default();
+        let output = spawner.output.clone();
         let mut sup = Supervisor::new(
-            StdSpawner::default(),
+            spawner,
             LoopbackNet,
             SystemProcesses::new(PLATFORM),
             EngineTarget {
@@ -129,7 +141,7 @@ impl App {
             },
         );
         sup.start(START_BUDGET, &mut |_| {});
-        Self { sup, port }
+        Self { sup, output, port }
     }
 
     fn up(data: &Path, port: u16, engine: Engine) -> Self {
@@ -168,6 +180,7 @@ fn table() -> Vec<ProcRow> {
 
 /// Processes as they were at one moment, the front door first and the engine second. On Windows each also has a console
 /// that nobody sees, a process of its own.
+#[derive(Debug)]
 struct Programs(Vec<ProcRow>);
 
 impl Programs {
@@ -224,17 +237,41 @@ fn kill(row: &ProcRow) {
     SystemProcesses::new(PLATFORM).signal(row, Signal::Kill);
 }
 
+/// A stand-in for the dictation server, which the real engine starts by itself when it finds one with its model.
+#[cfg(unix)]
+fn dictation_server(data: &Path, home: &Path) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    const SERVER: &str = r#"#!/bin/sh
+exec bun -e '
+const port = Number(process.argv[process.argv.indexOf("--port") + 1]);
+Bun.serve({ hostname: "127.0.0.1", port, reusePort: true, fetch: () => Response.json({ status: "ok" }) });
+' -- "$@"
+"#;
+    let model = home.join(".omp/whisper/ggml-tiny.en.bin");
+    let program = data.join("whisper-server");
+    if !program.exists() {
+        std::fs::create_dir_all(model.parent().expect("a folder")).expect("a folder");
+        std::fs::write(model, "").expect("written");
+        // In one step: the other app may start it at this moment.
+        let new = data.join(format!("whisper-server-{:?}", std::thread::current().id()));
+        std::fs::write(&new, SERVER).expect("written");
+        std::fs::set_permissions(&new, PermissionsExt::from_mode(0o755)).expect("it is ours");
+        std::fs::rename(new, &program).expect("it is ours");
+    }
+    program
+}
+
 /// Nothing of a start is in the data folder that would only be there while it runs. Windows has no way to ask a program to
 /// end, so there the files stay until the next start.
-fn is_tidy(data: &Path) {
+fn is_tidy(data: &Path, port: u16) {
     if cfg!(windows) {
         return;
     }
-    let sockets = std::fs::read_dir(data.join("engine-socket"));
+    let sockets = std::fs::read_dir(data.join(format!("engine-socket-{port}")));
     let left: Vec<_> = sockets.into_iter().flatten().flatten().collect();
     assert!(left.is_empty(), "{left:?}");
     assert!(
-        !data.join("lucid-front-door.json").exists(),
+        !data.join(format!("lucid-front-door-{port}.json")).exists(),
         "the note is gone"
     );
 }
@@ -332,7 +369,7 @@ fn a_start_and_a_quit_leave_nothing() {
         }
         app.quit();
         programs.are_gone();
-        is_tidy(&data.0);
+        is_tidy(&data.0, port);
         assert!(cfg!(windows) || !discovery.exists());
     }
 }
@@ -366,7 +403,7 @@ fn a_crashed_engine_comes_back() {
     let programs = app.programs();
     app.quit();
     programs.are_gone();
-    is_tidy(&data.0);
+    is_tidy(&data.0, port);
 }
 
 /// The engine ends with it, the app sees its end, and a restart from the window works.
@@ -396,7 +433,7 @@ fn a_crashed_front_door_takes_the_engine_along() {
         let after = app.programs();
         app.quit();
         after.are_gone();
-        is_tidy(&data.0);
+        is_tidy(&data.0, port);
     }
 }
 
@@ -418,24 +455,8 @@ fn the_programs_of_a_killed_app_end() {
     let (data, port) = (Folder::new(), free_port());
     let mut longest = Duration::ZERO;
     for _ in 0..rounds() {
-        let mut app = std::process::Command::new(std::env::current_exe().expect("a path"))
-            .args([
-                "--exact",
-                "app_that_gets_killed",
-                "--ignored",
-                "--nocapture",
-            ])
-            .env("APP_DATA", &data.0)
-            .env("APP_PORT", port.to_string())
-            .stdout(Stdio::piped())
-            .spawn()
-            .expect("it starts");
-        let out = BufReader::new(app.stdout.take().expect("piped"));
-        let door = out.lines().map_while(Result::ok).find_map(|line| {
-            let pid = line.strip_prefix("up ")?;
-            pid.parse().ok()
-        });
-        let programs = Programs::under(door.expect("it comes up"));
+        let (mut app, door) = app_elsewhere(&data.0, port);
+        let programs = Programs::under(door);
         app.kill().expect("it runs");
         app.wait().expect("it ends");
         longest = longest.max(programs.are_gone());
@@ -444,7 +465,7 @@ fn the_programs_of_a_killed_app_end() {
         let programs = next.programs();
         next.quit();
         programs.are_gone();
-        is_tidy(&data.0);
+        is_tidy(&data.0, port);
     }
     println!("all ended within {longest:?}");
 }
@@ -483,29 +504,206 @@ fn a_taken_port_is_named_and_nothing_is_started() {
     }
 }
 
-/// Two apps on one data folder: the second one's engine starts only once the first one's has ended.
-#[test]
-fn a_second_app_waits_for_the_first_one() {
-    let (data, ports) = (Folder::new(), [free_port(), free_port()]);
-    for round in 0..rounds() {
-        let first = App::up(&data.0, ports[round % 2], Engine::Any);
-        let programs = first.programs();
-        let mut second = App::start(&data.0, ports[(round + 1) % 2], Engine::Any);
-        let early = second.sup.wait_for_server(Some(Duration::from_millis(400)));
-        assert_eq!(early, ServerWait::Down, "beside the first one");
-        assert_eq!(second.sup.exit(), None, "it waits");
-        let tail = second.sup.tail();
-        assert!(
-            tail.contains("another LUCID uses the data folder"),
-            "{tail}"
+/// How an app or one of its programs comes to its end.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Way {
+    Quit,
+    EngineCrash,
+    DoorCrash,
+    AppKilled,
+}
+
+/// What an app has while it runs: its programs, its dictation server with the real engine, and its files.
+#[derive(Debug, PartialEq)]
+struct Own {
+    door: u32,
+    engine: u32,
+    dictation: Option<u32>,
+    files: Vec<(String, String)>,
+}
+
+impl Own {
+    fn of(data: &Path, port: u16, door: u32) -> Self {
+        let began = Instant::now();
+        let real = Engine::Any.is_real() && cfg!(unix);
+        let (programs, dictation) = loop {
+            let programs = Programs::under(door);
+            let dictation = programs.0.iter().find(|r| {
+                let line = r.command.as_deref().unwrap_or_default();
+                line.contains("ggml-tiny") && line.contains("--port") && r.ppid == programs.0[1].pid
+            });
+            let dictation = dictation.map(|r| r.pid);
+            if dictation.is_some() || !real {
+                break (programs, dictation);
+            }
+            assert!(began.elapsed() < HANG, "no dictation server: {programs:?}");
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        let port = port.to_string();
+        let mut files = Vec::new();
+        for entry in std::fs::read_dir(data).expect("a folder").flatten() {
+            let name = entry.file_name().into_string().expect("UTF-8");
+            if !name.contains(&port) {
+                continue;
+            }
+            let content = if entry.path().is_dir() {
+                let inside = std::fs::read_dir(entry.path()).expect("a folder").flatten();
+                let names: Vec<_> = inside.map(|f| f.file_name()).collect();
+                format!("{names:?}")
+            } else {
+                std::fs::read_to_string(entry.path()).expect("text")
+            };
+            files.push((name, content));
+        }
+        files.sort();
+        // The socket folder and the note, and with the real engine two for other programs.
+        assert_eq!(
+            files.len(),
+            if Engine::Any.is_real() { 4 } else { 2 },
+            "{files:?}"
         );
-        assert!(first.port != second.port && ask(first.port, "/").is_some());
-        first.quit();
-        programs.are_gone();
-        second.wait();
-        second.quit();
-        is_tidy(&data.0);
+        Self {
+            door: programs.door().pid,
+            engine: programs.engine().pid,
+            dictation,
+            files,
+        }
     }
+}
+
+/// An app in a process of its own, which can be killed.
+fn app_elsewhere(data: &Path, port: u16) -> (std::process::Child, u32) {
+    let mut app = std::process::Command::new(std::env::current_exe().expect("a path"))
+        .args([
+            "--exact",
+            "app_that_gets_killed",
+            "--ignored",
+            "--nocapture",
+        ])
+        .env("APP_DATA", data)
+        .env("APP_PORT", port.to_string())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("it starts");
+    let out = BufReader::new(app.stdout.take().expect("piped"));
+    let door = out.lines().map_while(Result::ok).find_map(|line| {
+        let pid = line.strip_prefix("up ")?;
+        pid.parse().ok()
+    });
+    (app, door.expect("it comes up"))
+}
+
+/// Two apps on one data folder and two ports. Whichever of them ends, and however: nothing of the other one ends, starts
+/// again or goes from the folder, and the one that ended comes back beside it.
+#[test]
+fn two_apps_on_one_data_folder_leave_each_other_alone() {
+    use Way::{AppKilled, DoorCrash, EngineCrash, Quit};
+    for round in 0..rounds() {
+        for (way, first_leaves) in [Quit, EngineCrash, DoorCrash, AppKilled]
+            .into_iter()
+            .flat_map(|way| [(way, true), (way, false)])
+        {
+            let what = format!("{way:?}, first {first_leaves}");
+            let (data, ports) = (Folder::new(), [free_port(), free_port()]);
+            let data = &data.0;
+            let start = |port| {
+                if way == AppKilled {
+                    Err(app_elsewhere(data, port))
+                } else {
+                    Ok(App::up(data, port, Engine::Any))
+                }
+            };
+            let (stays, leaves) = if first_leaves {
+                let leaves = start(ports[1]);
+                // Its dictation server is there before the other one starts.
+                let door = leaves.as_ref().map_or_else(|(_, door)| *door, App::door);
+                Own::of(data, ports[1], door);
+                (App::up(data, ports[0], Engine::Any), leaves)
+            } else if round % 2 == 1 && way != AppKilled {
+                // Both at once.
+                let mut both = ports.map(|port| App::start(data, port, Engine::Any));
+                both.iter_mut().for_each(App::wait);
+                let [stays, leaves] = both;
+                (stays, Ok(leaves))
+            } else {
+                let stays = App::up(data, ports[0], Engine::Any);
+                Own::of(data, ports[0], stays.door());
+                (stays, start(ports[1]))
+            };
+            let mut stays = stays;
+            let before = Own::of(data, ports[0], stays.door());
+            let door = leaves.as_ref().map_or_else(|(_, door)| *door, App::door);
+            Own::of(data, ports[1], door);
+            let programs = Programs::under(door);
+            match leaves {
+                Ok(app) if way == Quit => app.quit(),
+                Ok(mut app) if way == EngineCrash => {
+                    kill(programs.engine());
+                    let began = Instant::now();
+                    while !front_door::engine_is_down(&app.sup.tail()) {
+                        assert!(began.elapsed() < HANG, "{}", app.sup.tail());
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    app.wait();
+                    app.quit();
+                }
+                Ok(mut app) => {
+                    kill(programs.door());
+                    let began = Instant::now();
+                    while app.sup.exit().is_none() {
+                        assert!(began.elapsed() < HANG, "its end is seen");
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                }
+                Err((mut app, _)) => {
+                    app.kill().expect("it runs");
+                    app.wait().expect("it ends");
+                }
+            }
+            Programs(vec![programs.door().clone(), programs.engine().clone()]).are_gone();
+            assert_eq!(Own::of(data, ports[0], stays.door()), before, "{what}");
+            assert_eq!(stays.sup.exit(), None, "{what}");
+            assert!(ask(ports[0], "/").is_some(), "{what}");
+
+            let again = App::up(data, ports[1], Engine::Any);
+            assert_eq!(Own::of(data, ports[0], stays.door()), before, "{what}");
+            stays.quit();
+            is_tidy(data, ports[0]);
+            assert!(ask(ports[1], "/").is_some(), "{what}");
+            again.quit();
+            is_tidy(data, ports[1]);
+        }
+    }
+}
+
+/// What the splash reads while the start waits, and what the user is told at the end of it.
+#[test]
+fn a_start_that_waits_says_so_at_once() {
+    let (data, port) = (Folder::new(), free_port());
+    let group = format!("front-door-{port}");
+    let lock = lucid_base::common_lock::group_lock(&data.0, &group, Duration::ZERO);
+    let lock = lock.expect("a lock").expect("it is free");
+    let mut app = App::start(&data.0, port, Engine::Counting);
+    let waits = || {
+        app.output
+            .read(|tail| front_door::waiting(tail).map(str::to_owned))
+    };
+    let began = Instant::now();
+    let why = loop {
+        if let Some(why) = waits() {
+            break why;
+        }
+        assert!(began.elapsed() < Duration::from_secs(5), "it says nothing");
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    println!("said after {:?}", began.elapsed());
+    let named = format!("another LUCID on port {port} uses the data folder");
+    assert!(why.contains(&named), "{why}");
+    drop(lock);
+    app.wait();
+    let waits = app.output.read(|tail| front_door::waiting(tail).is_some());
+    assert!(!waits, "it goes on");
+    app.quit();
 }
 
 /// The programs stand still for a moment, as in a computer that sleeps, all at once or one of them, and go on.

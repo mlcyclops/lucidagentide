@@ -118,13 +118,52 @@ pub(super) fn toggle_maximized(ui: &Ui) {
     ui.ctx().send_viewport_cmd(ViewportCommand::Maximized(!on));
 }
 
-/// The window buttons, from the right edge `right` leftwards. Returns their left edge.
-fn window_buttons(ui: &Ui, p: &Palette, bar: Rect, right: f32) -> f32 {
+/// Where Minimize, Maximize and Close stand, from the right edge `right` leftwards.
+fn button_rects(bar: Rect, right: f32) -> [Rect; 3] {
     let (w, h) = WIN_BUTTON;
     let at = |right: f32| Rect::from_center_size(pos2(right - w / 2.0, bar.center().y), vec2(w, h));
     let close = at(right);
     let max = at(close.left() - 2.0 - CLOSE_GAP);
-    let min = at(max.left() - 2.0);
+    [at(max.left() - 2.0), max, close]
+}
+
+/// While a dialog's scrim covers the bar, the bar still moves the window, and the window buttons under it
+/// still take a press: the window has no other frame. Nothing here takes the focus from the dialog.
+pub(super) fn window_grip(ui: &Ui, bar: Rect) {
+    let layer = Id::unique("lucid-window-grip");
+    let area = egui::Area::new(layer)
+        .order(egui::Order::Foreground)
+        .fixed_pos(bar.min)
+        .show(ui.ctx(), |ui| {
+            ui.set_min_size(bar.size());
+            let sense = Sense::CLICK | Sense::DRAG;
+            let r = ui.interact(bar, layer.with("bar"), sense);
+            if r.double_clicked() {
+                toggle_maximized(ui);
+            } else if r.drag_started_by(PointerButton::Primary) {
+                ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
+            }
+            let rects = button_rects(bar, bar.right() - PAD.1);
+            for (n, rect) in rects.into_iter().enumerate() {
+                let r = ui
+                    .interact(rect, layer.with(n), Sense::CLICK)
+                    .on_hover_cursor(CursorIcon::PointingHand);
+                if !r.clicked() {
+                    continue;
+                }
+                match n {
+                    0 => ui.ctx().send_viewport_cmd(ViewportCommand::Minimized(true)),
+                    1 => toggle_maximized(ui),
+                    _ => ui.ctx().send_viewport_cmd(ViewportCommand::Close),
+                }
+            }
+        });
+    ui.ctx().move_to_top(area.response.layer_id);
+}
+
+/// The window buttons, from the right edge `right` leftwards. Returns their left edge.
+fn window_buttons(ui: &Ui, p: &Palette, bar: Rect, right: f32) -> f32 {
+    let [min, max, close] = button_rects(bar, right);
     // The two sit 2 px apart; each takes presses only in its middle.
     let hit = |r: Rect| r.shrink2(vec2(2.0, 0.0));
     if icon_button(

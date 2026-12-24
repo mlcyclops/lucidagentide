@@ -20,10 +20,10 @@ use lucid_ui_kit::type_scale::{CAPTION, TypeStyle};
 use lucid_ui_kit::widgets::tooltip;
 use serde_json::{Map, Value as Json};
 
+use super::super::omp_lists::{FRESH_CONFIG, list_is_old};
 use super::super::{AreaCtx, DialogTicket, EngineCall, FileDialog, FileDialogResult};
 use super::policy::{Policy, PolicyReads};
 use super::skin::{IconBtn, at, check, line, line_in, mini, mini_width, select, text_width};
-use crate::areas::providers::picker::cached_config;
 use git_url::{Scheme, git_auth_hint, git_cred_ref, parse_git_remote, provider_label};
 use lucid_api::workspace::GithubVia;
 use models::{ModelOption, fleet_model_options, start_model};
@@ -119,11 +119,6 @@ enum Focus {
     AddFrom(Option<Id>),
 }
 
-/// How long an open form waits before it asks again for a model list that was empty.
-const MODELS_AGAIN_S: f64 = 1.5;
-/// How often it asks at most.
-const MODELS_TRIES: u32 = 10;
-
 /// Every model of `/api/config` and the master's model; `Err` when the read failed.
 type Catalog = Result<(Vec<ModelOption>, String), ()>;
 
@@ -133,6 +128,8 @@ struct Inbox {
     /// `/api/workspace`, by request number.
     workspace: Option<(u64, String)>,
     config: Option<Catalog>,
+    /// The list is from an earlier run of omp: ask for its own.
+    config_old: bool,
     /// `fleetSpawn`'s answer: `Ok(())` or the refusal text.
     spawned: Option<Result<(), String>>,
     /// `/api/vault/list` answered: whether the engine vault can store a token.
@@ -183,8 +180,6 @@ pub(crate) struct SpawnForm {
     models: Models,
     /// The unfiltered list, once `/api/config` answered.
     catalog: Option<Catalog>,
-    /// When the list was last asked for, and how often: an engine that just started has none yet.
-    models_asked: (f64, u32),
     /// The [`PolicyReads::changes`] that `models` was filtered with.
     policy_seen: u64,
     /// `rememberedSpokeModel()`; held for this run only.
@@ -356,7 +351,9 @@ impl SpawnForm {
     /// Sends what the form asked for and lands replies. True once a spawn succeeded, so the
     /// grid refreshes at once (`await refresh()`).
     pub(crate) fn pump(&mut self, now: f64, ctx: &AreaCtx<'_>, policy: &PolicyReads) -> bool {
-        self.load_lists(now, ctx);
+        if std::mem::take(&mut self.load) {
+            self.send_loads(ctx);
+        }
         self.picker.pump(ctx);
         self.pump_browse(ctx);
         if self.ws_asked < self.ws_wanted {
@@ -403,11 +400,8 @@ impl SpawnForm {
             }
             self.send_spawn(ctx);
         }
-        // Until omp is ready the engine lists no model: that says nothing about the known ones.
-        let config = lock(&self.inbox)
-            .config
-            .take()
-            .filter(|c| self.catalog.is_none() || !matches!(c, Ok((o, _)) if o.is_empty()));
+        self.ask_again(ctx);
+        let config = lock(&self.inbox).config.take();
         if config.is_some() || self.policy_seen != policy.changes() {
             self.catalog = config.or(self.catalog.take());
             self.policy_seen = policy.changes();
@@ -534,52 +528,20 @@ impl SpawnForm {
         r
     }
 
-    /// Reads what a newly opened form shows, and the model list again while it is empty.
-    fn load_lists(&mut self, now: f64, ctx: &AreaCtx<'_>) {
-        if std::mem::take(&mut self.load) {
-            self.models_asked = (now, 1);
-            self.send_loads(ctx);
-        } else if self.wants_models() && now - self.models_asked.0 >= MODELS_AGAIN_S {
-            self.models_asked = (now, self.models_asked.1 + 1);
-            self.ask_models(ctx);
-        }
-    }
-
-    /// The open form got a list without models, and may still get another.
-    fn wants_models(&self) -> bool {
-        self.open
-            && self.models_asked.1 < MODELS_TRIES
-            && match &self.catalog {
-                None => false,
-                Some(Ok((models, _))) => models.is_empty(),
-                Some(Err(())) => true,
-            }
-    }
-
-    fn ask_models(&self, ctx: &AreaCtx<'_>) {
-        let inbox = Arc::clone(&self.inbox);
-        ctx.engine().call(
-            EngineCall::get("/api/config"),
-            Box::new(move |r| {
-                lock(&inbox).config = Some(r.ok().and_then(|b| parse_models(&b)).ok_or(()));
-            }),
-        );
-    }
-
     /// Reads the folder, the model list and the vault state for a newly opened form.
     fn send_loads(&mut self, ctx: &AreaCtx<'_>) {
         self.picker.load(ctx);
         self.ws_wanted += 1;
-        // `deps.getModelOptions`: the form offers what the window already knows. The engine answers this
-        // read only once omp runs, several seconds after a cold start.
-        self.catalog = cached_config(ctx).map(|c| {
-            let options = c.options.into_iter().map(|o| ModelOption {
-                value: o.value,
-                label: o.name,
-            });
-            Ok((options.collect(), c.current))
-        });
-        self.ask_models(ctx);
+        let inbox = Arc::clone(&self.inbox);
+        ctx.engine().call(
+            EngineCall::get("/api/config"),
+            Box::new(move |r| {
+                let body = r.ok();
+                let mut i = lock(&inbox);
+                i.config_old = body.as_deref().is_some_and(list_is_old);
+                i.config = Some(body.and_then(|b| parse_models(&b)).ok_or(()));
+            }),
+        );
         let inbox = Arc::clone(&self.inbox);
         ctx.engine().call(
             EngineCall::get("/api/vault/list"),
@@ -589,6 +551,22 @@ impl SpawnForm {
                     d.get("status")?.get("state")?.as_str().map(str::to_owned)
                 });
                 lock(&inbox).vault = Some(state.as_deref() == Some("ok"));
+            }),
+        );
+    }
+
+    /// The list that came is from before omp's start: asks for omp's own, which takes its place.
+    fn ask_again(&self, ctx: &AreaCtx<'_>) {
+        if !std::mem::take(&mut lock(&self.inbox).config_old) {
+            return;
+        }
+        let inbox = Arc::clone(&self.inbox);
+        ctx.engine().call(
+            EngineCall::get(FRESH_CONFIG),
+            Box::new(move |r| {
+                if let Some(list) = r.ok().and_then(|b| parse_models(&b)) {
+                    lock(&inbox).config = Some(Ok(list));
+                }
             }),
         );
     }
@@ -951,10 +929,6 @@ impl SpawnForm {
     /// The Model select: the offered list once `/api/config` answered.
     fn model_combo(&mut self, ui: &mut Ui) {
         let l = look(ui.ctx());
-        if self.wants_models() {
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_secs_f64(MODELS_AGAIN_S));
-        }
         let shown = match &self.models {
             Models::Loading => "Loading models...".to_owned(),
             Models::Failed => "Engine default (the model list did not load)".to_owned(),

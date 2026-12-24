@@ -124,7 +124,7 @@ impl Default for Frame {
             zoom: 1.0,
             zoom_pinned: false,
             search: CommandPalette::default(),
-            model: Fetch::new("/api/config"),
+            model: Fetch::omp_list(),
             kept_model: None,
             memory: Fetch::new("/api/memory"),
             security: Fetch::new("/api/security"),
@@ -255,11 +255,11 @@ impl Frame {
                 self.model_poll = Some(now);
                 again(&mut self.model, ctx);
             }
-            land(&mut self.memory, ctx);
-            if land(&mut self.security, ctx) {
+            self.memory.land(ctx);
+            if self.security.land(ctx) {
                 self.awaiting = awaiting(&self.security);
             }
-            if land(&mut self.model, ctx) {
+            if self.model.land(ctx) {
                 self.keep_model(ctx.prefs());
                 self.chip = model_of(&self.model, self.kept_model.as_ref());
                 let listed = data(&self.model)
@@ -428,18 +428,11 @@ impl Frame {
     }
 }
 
-/// Asks again; the first read is [`land`]'s, and one in flight is never replaced.
+/// Asks again; the first read is [`Fetch::land`]'s, and one in flight is never replaced.
 fn again(read: &mut Fetch, ctx: &AreaCtx<'_>) {
     if !read.pending() && *read.state() != Load::Idle {
         read.reload(ctx);
     }
-}
-
-/// Lands a reply; true when one came.
-fn land(read: &mut Fetch, ctx: &AreaCtx<'_>) -> bool {
-    let waiting = read.pending() || *read.state() == Load::Idle;
-    read.poll(ctx);
-    waiting && !read.pending()
 }
 
 /// The selected model's id, and its name on the chip (`modelLabel`).

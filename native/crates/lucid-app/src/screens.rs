@@ -16,8 +16,8 @@ pub(crate) enum FailureChoice {
     Quit,
 }
 
-/// The splash: the product name and what is happening.
-pub(crate) fn splash(ui: &mut egui::Ui, product: &str) {
+/// The splash: the product name and what is happening, with what the start waits for.
+pub(crate) fn splash(ui: &mut egui::Ui, product: &str, waits: Option<&str>) {
     ui.with_layout(Layout::top_down(Align::Center), |ui| {
         ui.add_space((ui.available_height() / 2.0 - 60.0).max(0.0));
         ui.heading(RichText::new(format!("Starting {product}")).strong());
@@ -25,6 +25,13 @@ pub(crate) fn splash(ui: &mut egui::Ui, product: &str) {
         ui.label("Starting the engine…");
         ui.add_space(12.0);
         ui.spinner();
+        if let Some(why) = waits {
+            ui.add_space(12.0);
+            let width = ui.available_width().min(640.0);
+            ui.allocate_ui(egui::vec2(width, 0.0), |ui| {
+                ui.label(format!("It waits: {why}."));
+            });
+        }
     });
 }
 
@@ -65,7 +72,7 @@ pub(crate) const EVIDENCE: &str =
 mod tests {
     use eframe::egui::Vec2;
     use egui_kittest::kittest::Queryable as _;
-    use egui_kittest::{Harness, SnapshotOptions};
+    use egui_kittest::{Harness, SnapshotOptions, SnapshotResults};
 
     use super::*;
 
@@ -77,7 +84,7 @@ mod tests {
             .with_size(SIZE)
             .with_step_dt(0.0)
             .build_ui(|ui| {
-                egui::CentralPanel::default().show(ui, |ui| splash(ui, "LucidAgentIDE"));
+                egui::CentralPanel::default().show(ui, |ui| splash(ui, "LucidAgentIDE", None));
             });
         h.step();
         let _ = h.get_by_label("Starting the engine…");
@@ -85,6 +92,50 @@ mod tests {
             "ENGINE-splash",
             &SnapshotOptions::new().output_path(EVIDENCE),
         );
+    }
+
+    /// A long folder name takes more lines and stays in the smallest window.
+    #[test]
+    fn what_the_splash_waits_for_fits() {
+        let size = Vec2::from(lucid_ui::shell::MIN_SIZE);
+        let why = format!("another LUCID uses /home/{}", "a long name/".repeat(20));
+        let mut h = Harness::builder().with_size(size).build_ui(move |ui| {
+            egui::CentralPanel::default().show(ui, |ui| splash(ui, "LucidAgentIDE", Some(&why)));
+        });
+        h.run_steps(2);
+        let shown = h.get_by_label_contains("It waits: another LUCID").rect();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+        assert!(screen.contains_rect(shown), "{shown:?}");
+        assert!(shown.width() <= 640.0 && shown.height() > 20.0, "{shown:?}");
+        assert!(
+            (shown.center().x - screen.center().x).abs() < 20.0,
+            "{shown:?}"
+        );
+    }
+
+    /// With what the start waits for, in both themes, and in the light one without it.
+    #[test]
+    fn stills_of_a_splash_that_waits() {
+        const WHY: &str = "another LUCID on port 5319 uses the data folder /home/user/.config/LucidAgentIDE; close it to go on here";
+        let mut results = SnapshotResults::new();
+        for (theme, waits, name) in [
+            (egui::Theme::Dark, Some(WHY), "ENGINE-splash-waits-dark"),
+            (egui::Theme::Light, Some(WHY), "ENGINE-splash-waits-light"),
+            (egui::Theme::Light, None, "ENGINE-splash-light"),
+        ] {
+            let mut h = Harness::builder()
+                .with_size(SIZE)
+                .with_step_dt(0.0)
+                .build_ui(move |ui| {
+                    ui.ctx().set_theme(theme);
+                    egui::CentralPanel::default().show(ui, |ui| splash(ui, "LucidAgentIDE", waits));
+                });
+            h.run_steps(2);
+            let shown = h.query_by_label_contains("It waits: another LUCID on port 5319");
+            assert_eq!(shown.is_some(), waits.is_some(), "{name}");
+            h.snapshot_options(name, &SnapshotOptions::new().output_path(EVIDENCE));
+            results.extend_harness(&mut h);
+        }
     }
 
     #[test]

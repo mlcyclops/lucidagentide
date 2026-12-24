@@ -11,6 +11,7 @@ mod frame;
 mod inspector;
 mod mounts;
 mod nav;
+mod omp_needed;
 mod paint;
 mod places;
 mod rail;
@@ -181,6 +182,7 @@ pub struct Shell {
     typed_at: Option<f64>,
     relaunch: Option<(Relaunch, Vec<RelaunchTicket>)>,
     mounts: mounts::Mounts,
+    omp_needed: omp_needed::OmpNeeded,
     frame: frame::Frame,
     /// What global search lists.
     sources: crate::areas::palette::Sources,
@@ -248,6 +250,7 @@ impl Shell {
             typed_at: None,
             relaunch: None,
             mounts: mounts::Mounts::default(),
+            omp_needed: omp_needed::OmpNeeded::default(),
             frame: frame::Frame::default(),
             sources: crate::areas::palette::Sources::default(),
             docks: windows::Docks::default(),
@@ -504,18 +507,7 @@ impl Shell {
         self.frame_start(ui.ctx(), palette, time);
         self.shortcuts(ui);
         self.typing(ui);
-        {
-            let ctx = AreaCtx::new(palette, &self.requests, self.engine.as_ref())
-                .with_prefs(self.prefs.as_ref())
-                .with_time(time);
-            if std::mem::take(&mut self.mounts.settings_landed) {
-                self.frame.settings_ready(time);
-            }
-            self.frame.poll(ui, &ctx);
-            for area in &mut self.areas {
-                area.background(&ctx);
-            }
-        }
+        self.background(ui, palette, time);
 
         // Under a dialog the bar is drawn last instead: the window has no other frame to move,
         // minimize or close it by.
@@ -532,19 +524,7 @@ impl Shell {
             .response
             .rect;
         let whole = window;
-        // One Escape closes one thing: what is in front is drawn last, so the key waits for it.
-        let in_float = self
-            .focus_layer
-            .is_some_and(|l| l.id == Id::unique("lucid-float"));
-        let front = self.nav.overlay().is_some()
-            || self.prompt.is_some()
-            || self.frame.search.is_open()
-            || self.mounts.about.is_open()
-            || in_float;
-        let mut escapes = Vec::new();
-        if front {
-            escapes = ui.input_mut(take_escape);
-        }
+        let mut escapes = self.escape_in_front(ui);
         self.reserve_ask_lucid(ui, palette, &mut window);
         let mut avoid = Vec::new();
         let mut surfaces = Vec::new();
@@ -591,32 +571,24 @@ impl Shell {
             ui.input_mut(|i| i.events.extend(held));
         }
         if let Some(over) = bar_on_top {
-            let bar = EguiArea::new(Id::unique("lucid-titlebar-top"))
-                .order(Order::Foreground)
-                .fixed_pos(whole.min)
-                .show(ui.ctx(), |ui| {
-                    let bar = vec2(whole.width(), titlebar::HEIGHT);
-                    ui.set_min_size(bar);
-                    let bar = Rect::from_min_size(whole.min, bar);
-                    ui.scope_builder(UiBuilder::new().max_rect(bar), |ui| {
-                        self.titlebar(ui, palette);
-                    });
-                    // The scrim of a `.modal` covers the bar too; Settings' starts under it.
-                    if form(over) == Form::Dialog && over != AreaId::Settings {
-                        let scrim = windows::modal_scrim(palette);
-                        ui.painter().rect_filled(bar, 0, scrim);
-                    }
-                });
-            ui.ctx().move_to_top(bar.response.layer_id);
+            self.titlebar_over(ui, palette, whole, over);
         }
         avoid.extend(self.float_ui(ui, palette, whole));
         self.mounts_ui(ui, palette, &avoid, now_ms);
         self.search(ui, palette);
+        if bar_on_top.is_none() && ui.memory(|m| m.top_modal_layer().is_some()) {
+            titlebar::window_grip(ui, titlebar);
+        }
         self.frame_end(ui, palette, focused);
-        self.focus_layer = ui
-            .memory(egui::Memory::focused)
-            .and_then(|id| ui.ctx().read_response(id))
-            .map(|r| r.layer_id);
+        // Not `read_response`: that takes the focus from a widget another layer was pressed over.
+        self.focus_layer = ui.memory(egui::Memory::focused).and_then(|id| {
+            ui.ctx().viewport(|v| {
+                let w = v.this_pass.widgets.get(id);
+                w.or_else(|| v.prev_pass.widgets.get(id))
+                    .map(|w| w.layer_id)
+            })
+        });
+        self.omp_needed.frame(ui, self.engine.as_ref());
         screen::publish(
             ui.ctx(),
             screen::Layout {
@@ -624,6 +596,58 @@ impl Shell {
                 skip: self.toasts.layer_ids().collect(),
             },
         );
+    }
+
+    /// What runs whichever area shows: the reads of the chips, and each area's own.
+    fn background(&mut self, ui: &Ui, palette: &'static Palette, time: f64) {
+        let ctx = AreaCtx::new(palette, &self.requests, self.engine.as_ref())
+            .with_prefs(self.prefs.as_ref())
+            .with_time(time);
+        if std::mem::take(&mut self.mounts.settings_landed) {
+            self.frame.settings_ready(time);
+        }
+        self.frame.poll(ui, &ctx);
+        for area in &mut self.areas {
+            area.background(&ctx);
+        }
+    }
+
+    /// One Escape closes one thing: what is in front is drawn last, so the key waits for it.
+    fn escape_in_front(&self, ui: &mut Ui) -> Vec<egui::Event> {
+        let in_float = self
+            .focus_layer
+            .is_some_and(|l| l.id == Id::unique("lucid-float"));
+        let front = self.nav.overlay().is_some()
+            || self.prompt.is_some()
+            || self.frame.search.is_open()
+            || self.mounts.about.is_open()
+            || in_float;
+        if front {
+            ui.input_mut(take_escape)
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// The title bar over the dialog or drawer `over`, so it stays in reach.
+    fn titlebar_over(&mut self, ui: &mut Ui, palette: &'static Palette, whole: Rect, over: AreaId) {
+        let bar = EguiArea::new(Id::unique("lucid-titlebar-top"))
+            .order(Order::Foreground)
+            .fixed_pos(whole.min)
+            .show(ui.ctx(), |ui| {
+                let bar = vec2(whole.width(), titlebar::HEIGHT);
+                ui.set_min_size(bar);
+                let bar = Rect::from_min_size(whole.min, bar);
+                ui.scope_builder(UiBuilder::new().max_rect(bar), |ui| {
+                    self.titlebar(ui, palette);
+                });
+                // The scrim of a `.modal` covers the bar too; Settings' starts under it.
+                if form(over) == Form::Dialog && over != AreaId::Settings {
+                    let scrim = windows::modal_scrim(palette);
+                    ui.painter().rect_filled(bar, 0, scrim);
+                }
+            });
+        ui.ctx().move_to_top(bar.response.layer_id);
     }
 
     /// Everything between the title bar and the bottom edge: the status bar, the rail, the

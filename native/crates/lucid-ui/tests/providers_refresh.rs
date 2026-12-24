@@ -64,7 +64,7 @@ impl Engine for Fake {
     fn call(&self, call: EngineCall, reply: EngineReply) {
         let mut w = self.0.lock().expect("lock");
         let post = call.method == Method::Post;
-        let r = match call.path.as_str() {
+        let r = match call.path.trim_end_matches("?fresh=1") {
             "/api/auth/key" => {
                 w.connected = true;
                 w.refreshed = true; // the engine restarts the agent for it
