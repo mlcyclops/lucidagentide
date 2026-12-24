@@ -11,7 +11,7 @@ import type { VizBusEvent } from "./viz_bus.ts";
 import { createDemo, DEMO_ASK_MS, DEMO_CYCLE_MS } from "./viz_demo.ts";
 import {
   ASK_POLL_GRACE_MS, askChoice, askTypeOf, drainNewApprovals, LANE_ASK_MS, MAIN_ASK_MS, pendingApprovals, resolveApproval, triage,
-  applyEvent, applyFleet, applyLaneStatus, applyRuns, census, COMMIT_HOLD_MS, COMMIT_MAX_MS, committing, createVizState, cubeHalf, paintedAsk, describeNode, drainEvents, edgesOf, fmtRate, frameInterval,
+  applyEvent, applyFleet, applyLaneStatus, applyRuns, census, COMMIT_HOLD_MS, COMMIT_MAX_MS, committing, createVizState, cubeHalf, paintedAsk, popOutStep, describeNode, drainEvents, edgesOf, fmtRate, frameInterval,
   GONE_MS, HUB_ID, idleSeconds, layoutPositions, LOG_MAX, markAsked, personaFor, shortLabel, superviseText, teamOf, tick, vizTierOpts,
   type PowerKind, type VizApproval, type VizEvent, type VizState,
 } from "./viz_model.ts";
@@ -560,6 +560,21 @@ describe("P-VIZ.APPROVE1 approvals", () => {
     expect(paintedAsk(s, "L1", shown)?.summary).toBe("run make");
     applyEvent(s, laneAsk("L1", "run make install"), T0 + 2);
     expect(paintedAsk(s, "L1", shown)).toBeNull();
+  });
+
+  test("the pop-out shows the open ask, waits for its own answer, and closes with nothing open", () => {
+    const s = createVizState(T0);
+    applyFleet(s, [lane("L1", "working")], T0);
+    applyEvent(s, laneAsk("L1", "run make"), T0 + 1);
+    const shown = s.nodes.get("L1")!.approvals[0]!.id;
+    expect(popOutStep(s, "L1", shown, false)).toMatchObject({ ask: { summary: "run make" }, changed: false, open: true });
+    resolveApproval(s, shown);
+    expect(popOutStep(s, "L1", shown, true)).toEqual({ ask: null, changed: false, open: true });
+    expect(popOutStep(s, "L1", shown, false)).toEqual({ ask: null, changed: false, open: false });
+    applyEvent(s, laneAsk("L1", "run make install"), T0 + 2);
+    for (const underWay of [true, false]) {
+      expect(popOutStep(s, "L1", shown, underWay)).toMatchObject({ ask: { summary: "run make install" }, changed: true, open: true });
+    }
   });
 
   test("a subagent's ask surfaces on its parent lane (and Main's helpers on Main)", () => {

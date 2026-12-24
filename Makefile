@@ -2402,6 +2402,8 @@ demo-P-PARITY-CAPTURE: ## P-PARITY-CAPTURE (ADR-R001 parity gate): the capture h
 	node desktop/scripts/demo_p_parity_capture.mjs
 
 .PHONY: demo-P-FLEET.ASK1
-demo-P-FLEET.ASK1: ## P-FLEET.ASK1 (ADR-0862): an answer to a Fleet request names the request, an allow counts 500 ms after it opened, and every window sends the id it painted. Needs `bun run build-holder` (Rust)
+demo-P-FLEET.ASK1: ## P-FLEET.ASK1 (ADR-0862): an answer to a Fleet request names the request, an allow counts 500 ms after it opened, and every window sends the id it painted. Needs `bun run build-holder` (Rust). Real-UI proof (every window, wide and narrow, both themes, spacing audited, own engine): CHROME_PATH=<a Chromium> after `cd desktop && bun run build-renderer`
 	cd desktop && $(BUN) run build-holder
 	$(BUN) test $(TEST_IGNORES) desktop/fleet_answer.test.ts desktop/fleet_lanes.test.ts desktop/lane_holder.test.ts desktop/controller/remote_approval.test.ts desktop/collab/fleet_remote.test.ts desktop/collab/pwa_view.test.ts desktop/collab/lane_event_adapter.test.ts desktop/renderer/viz_model.test.ts desktop/renderer/kgw_asks.test.ts harness/launcher/hub_tui.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_fleet_ask_1.mjs
+	@if [ -n "$$CHROME_PATH" ]; then $(BUN) desktop/scripts/demo_p_fleet_ask_1.mjs; else echo "demo-P-FLEET.ASK1: set CHROME_PATH to a Chromium to run the real-UI proof"; fi

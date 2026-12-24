@@ -871,6 +871,14 @@ export function paintedAsk(s: VizState, nodeId: string, id: string | null): VizA
   return s.nodes.get(nodeId)?.approvals.find((a) => a.id === id) ?? null;
 }
 
+/** What an open pop-out on the node shows after it painted `id`: that ask, else the node's oldest (`changed`). With
+ *  none open it stays open only while its own answer is under way. */
+export function popOutStep(s: VizState, nodeId: string, id: string | null, underWay: boolean): { ask: VizApproval | null; changed: boolean; open: boolean } {
+  const own = s.nodes.get(nodeId)?.approvals ?? [];
+  const ask = own.find((a) => a.id === id) ?? own[0] ?? null;
+  return { ask, changed: !!ask && ask.id !== id, open: !!ask || underWay };
+}
+
 /** The ask with this id was settled (answered here or elsewhere): it leaves. The ask, or null when none was open. */
 export function resolveApproval(s: VizState, id: string): VizApproval | null {
   for (const n of s.nodes.values()) {
