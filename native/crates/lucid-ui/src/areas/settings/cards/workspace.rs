@@ -332,9 +332,9 @@ impl Card for Workspace {
         }
     }
 
-    /// Kept over a reopen while a switch or a dialog is under way.
+    /// Kept over a reopen while a switch, a token write or a dialog is under way.
     fn reopen(&mut self) -> bool {
-        self.call.busy() || self.dialog.is_some()
+        self.call.busy() || self.vault_call.busy() || self.dialog.is_some()
     }
 
     /// Reads the folder while the card is still closed, for the header's name.

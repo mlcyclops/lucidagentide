@@ -1025,3 +1025,41 @@ fn escape_that_closes_a_field_does_not_close_settings() {
         }
     }
 }
+
+/// The answer to a git token save is told when Settings was closed and opened again before it came.
+#[test]
+fn a_git_token_reply_lands_after_reopening() {
+    for (reply, title) in [
+        (r#"{"ok":true,"data":{}}"#, "Git token saved"),
+        (
+            r#"{"ok":false,"error":"locked"}"#,
+            "Couldn't save token",
+        ),
+    ] {
+        let mut e = all()
+            .get("/api/workspace", &fixture("workspace/workspace.json"))
+            .post("/api/vault/put", reply);
+        e.hold(Method::Post, "/api/vault/put");
+        let mut h = open("workspace", "workspace", e);
+        h.get_by_role_and_label(Role::PasswordInput, "Git access token")
+            .focus();
+        steps(&mut h, 2);
+        h.get_by_role_and_label(Role::PasswordInput, "Git access token")
+            .type_text("typed");
+        steps(&mut h, 2);
+        h.query_all_by_role_and_label(Role::Button, "Save")
+            .next()
+            .expect("Save")
+            .click();
+        steps(&mut h, 3);
+        said(&h);
+        h.state_mut().closed = true;
+        steps(&mut h, 4);
+        h.state_mut().closed = false;
+        steps(&mut h, 4);
+        h.state().engine.release();
+        steps(&mut h, 4);
+        let told: Vec<String> = said(&h).into_iter().map(|t| t.0).collect();
+        assert_eq!(told, [title]);
+    }
+}
