@@ -50,10 +50,10 @@ const work = mkdtempSync(join(tmpdir(), "lucid-network-store-"));
 afterAll(() => rmSync(work, { recursive: true, force: true }));
 const NAMES = { whitelist: "lucid-whitelist.json", egress: "lucid-egress.json" } as const;
 const SAVE = {
-  whitelist: `wl.saveWhitelist(wl.upsertEntry(wl.loadWhitelist(), { id: "n1", kind: "domain", pattern: "example.com", zone: "external", scope: "always" }));`,
+  whitelist: `try { wl.updateWhitelist((s) => wl.upsertEntry(s, { id: "n1", kind: "domain", pattern: "example.com", zone: "external", scope: "always" })); } catch { /* a change that cannot be saved is reported to the caller */ }`,
   egress: `eg.recordEgress("https://example.com/", "allow-site");`,
 };
-const ASKS = (url: string) => `return eg.egressDecision(${JSON.stringify(url)}) === "prompt";`;
+const ASKS = (url: string) => `return eg.egressDecisionDetailed(${JSON.stringify(url)}).verdict === "prompt";`;
 
 function freshHome(): { home: string; omp: string } {
   const home = mkdtempSync(join(work, "home-"));
@@ -143,7 +143,7 @@ describe("store files that could not be read", () => {
       writeFileSync(file, before, { mode: 0o000 });
       const change = kind === "egress"
         ? `const s = eg.applyEgressChoice(eg.loadEgress(), "https://example.com/", "allow-site"); fs.chmodSync(${JSON.stringify(file)}, 0o600); wl.writeStoreFile(${JSON.stringify(file)}, s);`
-        : `const s = [(w) => wl.setPosture(w, {}), (w) => wl.removeEntry(w, "x"), (w) => wl.upsertEntry(w, { id: "n1", kind: "domain", pattern: "example.com", zone: "external", scope: "always" })].reduce((w, f) => f(w), wl.loadWhitelist()); fs.chmodSync(${JSON.stringify(file)}, 0o600); wl.saveWhitelist(s);`;
+        : `const s = [(w) => wl.setPosture(w, {}), (w) => wl.removeEntry(w, "x"), (w) => wl.upsertEntry(w, { id: "n1", kind: "domain", pattern: "example.com", zone: "external", scope: "always" })].reduce((w, f) => f(w), wl.loadWhitelist()); fs.chmodSync(${JSON.stringify(file)}, 0o600); wl.writeStoreFile(${JSON.stringify(file)}, { ...wl.sanitizeStore(s), unreadable: s.unreadable });`;
       inHome(home, change);
       expect(readFileSync(file, "utf8")).toContain("example.com");
       expect(readFileSync(file, "utf8")).not.toContain("unreadable");
@@ -164,9 +164,9 @@ describe("store files that could not be read", () => {
     writeFileSync(join(omp, NAMES.egress), '{"alwaysAskHosts":["example.org"],');
     const { log } = inHome(home, SAVE.egress);
     expect(log).toContain("asks until");
-    expect(inHome(home, `return ["example.com", "example.org", "example.net"].map((h) => eg.egressDecision("https://" + h + "/"));`).out).toEqual(["allow", "prompt", "prompt"]);
+    expect(inHome(home, `return ["example.com", "example.org", "example.net"].map((h) => eg.egressDecisionDetailed("https://" + h + "/").verdict);`).out).toEqual(["allow", "prompt", "prompt"]);
     expect(inHome(home, `return wl.loadWhitelist().posture;`).out).toEqual({ allowAll: false, allowWebSearch: true });
-    inHome(home, `wl.saveWhitelist(wl.setPosture(wl.loadWhitelist(), { allowAll: true }));`);
+    inHome(home, `wl.updateWhitelist((s) => wl.setPosture(s, { allowAll: true }));`);
     expect(inHome(home, ASKS("https://example.net/")).out).toBe(false);
   });
 
@@ -174,7 +174,7 @@ describe("store files that could not be read", () => {
     const { home, omp } = freshHome();
     writeFileSync(join(omp, NAMES.egress), '{"alwaysAskHosts":["example.org"],');
     const DANGER = `eg.recordEgress("https://example.com/", "danger");`;
-    const ANSWERS = `return ["example.com", "example.org", "example.net"].map((h) => eg.egressDecision("https://" + h + "/"));`;
+    const ANSWERS = `return ["example.com", "example.org", "example.net"].map((h) => eg.egressDecisionDetailed("https://" + h + "/").verdict);`;
     const { log } = inHome(home, DANGER);
     expect(log).toContain("asks until");
     expect(JSON.parse(readFileSync(join(omp, NAMES.egress), "utf8"))).toEqual({ dangerMode: false, allowHosts: ["example.com"], alwaysAskHosts: [] });
@@ -194,7 +194,7 @@ describe("store files that could not be read", () => {
     const { home, omp } = freshHome();
     const before = '{"posture":{"allowAll":true';
     writeFileSync(join(omp, NAMES.whitelist), before);
-    const REGISTER = `const d = { id: "a", ompProvider: "a", name: "A", engine: "vllm", baseUrl: "http://127.0.0.1:8000/v1", zone: "internal", authKind: "none", models: [], enabled: true }; return [1, 2].map(() => lp.registerLocalProviderEgress([d], 1));`;
+    const REGISTER = `const d = { id: "a", ompProvider: "a", name: "A", engine: "vllm", baseUrl: "http://127.0.0.1:8000/v1", zone: "internal", authKind: "none", models: [], enabled: true }; return [await lp.registerLocalProviderEgress([d], 1), await lp.registerLocalProviderEgress([d], 1)];`;
     const r = inHome(home, REGISTER);
     expect(r.out).toEqual([0, 0]);
     expect(r.log.split("\n").filter((l) => l.includes(NAMES.whitelist))).toHaveLength(1);
@@ -202,6 +202,35 @@ describe("store files that could not be read", () => {
     expect(readFileSync(join(omp, NAMES.whitelist), "utf8")).toBe(before);
     writeFileSync(join(omp, NAMES.whitelist), "{}");
     expect(inHome(home, REGISTER).out).toEqual([1, 1]);
+  });
+
+  test("registering local providers leaves a whitelist with an entry it cannot use as it is, and Settings names the entry", () => {
+    const { home, omp } = freshHome();
+    const before = JSON.stringify({ version: 1, posture: { allowAll: false, allowWebSearch: true },
+      entries: [{ id: "w1", kind: "domain", pattern: "example.org", zone: "external", scope: "projct", project: "/a" }] });
+    writeFileSync(join(omp, NAMES.whitelist), before);
+    const REGISTER = `const d = { id: "a", ompProvider: "a", name: "A", engine: "vllm", baseUrl: "http://127.0.0.1:8000/v1", zone: "internal", authKind: "none", models: [], enabled: true }; return [await lp.registerLocalProviderEgress([d], 1), eg.networkListProblems()];`;
+    const r = inHome(home, REGISTER);
+    expect(r.out).toEqual([0, ['The whitelist entry "example.org" cannot be read, so it is not used.']]);
+    expect(readFileSync(join(omp, NAMES.whitelist), "utf8")).toBe(before);
+  });
+
+  test("a site choice on an unreadable egress file keeps the old whitelist text when an entry was left out", () => {
+    const { home, omp } = freshHome();
+    const before = JSON.stringify({ version: 1, posture: { allowAll: true, allowWebSearch: true },
+      entries: [{ id: "w1", kind: "domain", pattern: "example.org", zone: "external", scope: "projct", project: "/a" }] });
+    writeFileSync(join(omp, NAMES.whitelist), before);
+    writeFileSync(join(omp, NAMES.egress), "{");
+    inHome(home, SAVE.egress);
+    const copies = readdirSync(omp).filter((n) => n.startsWith(`${NAMES.whitelist}.`) && n.endsWith(".bad"));
+    expect(copies.map((n) => readFileSync(join(omp, n), "utf8"))).toEqual([before]);
+  });
+
+  test("an always-ask entry that cannot be read is named", () => {
+    const { home, omp } = freshHome();
+    writeFileSync(join(omp, NAMES.egress), JSON.stringify({ allowHosts: [], alwaysAskHosts: ["example.com", "https://*.example.org"] }));
+    expect(inHome(home, `return [eg.networkListProblems(), eg.unreadableNetworkFiles().length];`).out)
+      .toEqual([['The always-ask entry "https://*.example.org" cannot be read.'], 1]);
   });
 
   test("the files that could not be read are named", () => {

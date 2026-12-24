@@ -35,12 +35,12 @@
 // here we keep an in-memory, observable event log and reuse existing block plumbing.
 
 import { createSocket, type Socket as UdpSocket } from "node:dgram";
-import { connect as tcpConnect, createServer as createTcpServer, type Server as TcpServer, type Socket as TcpSocket } from "node:net";
+import { connect as tcpConnect, createServer as createTcpServer, isIP, type Server as TcpServer, type Socket as TcpSocket } from "node:net";
 import { getServers } from "node:dns";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { egressDecisionDetailed, extractHost, type EgressContext } from "../../desktop/egress_policy.ts";
+import { egressDecisionDetailed, extractHost, LOOKUP_TIMEOUT_MS, lookupAll, withinMs, type EgressContext } from "../../desktop/egress_policy.ts";
 import { MAX_AUTHORITY } from "../../desktop/network_whitelist.ts";
 
 export type EgressAction = "allow" | "deny";
@@ -66,15 +66,18 @@ export interface ProxyEvent {
 
 /** The pluggable decision brain. Returns the RAW verdict (allow/prompt) + how it was reached. Injectable
  *  so tests are hermetic; the default reuses `egressDecisionDetailed` — the agent's own egress brain. */
-export type DecideFn = (host: string, ctx?: EgressContext) => { verdict: "allow" | "prompt"; via: string };
+export type DecideFn = (host: string, ctx?: EgressContext, addresses?: string[]) => { verdict: "allow" | "prompt"; via: string; question?: string; refused?: string };
 
 /** Default brain: ask the exact same `egressDecisionDetailed` the browser/web tools use. IPv6 literals are
  *  bracketed so the URL parses; everything else rides through unchanged (inv: reuse, never re-derive). */
-export const defaultDecide: DecideFn = (host, ctx) => {
+export const defaultDecide: DecideFn = (host, ctx, addresses) => {
   const url = host.includes(":") && !host.startsWith("[") ? `https://[${host}]/` : `https://${host}/`;
-  const d = egressDecisionDetailed(url, ctx);
-  return { verdict: d.verdict, via: d.via };
+  const d = egressDecisionDetailed(url, ctx, addresses);
+  return { verdict: d.verdict, via: d.via, ...(d.question && { question: d.question }), ...(d.refused && { refused: d.refused }) };
 };
+
+/** P-POLICY.7: an IP address, as the proxy dials it without a lookup. */
+const isAddress = (h: string): boolean => isIP(h) !== 0;
 
 /** The longest DNS name, without its trailing dot. */
 const MAX_NAME = 253;
@@ -99,17 +102,18 @@ export function normalizeHost(raw: string): string {
  * verdict passes; a `prompt` (foreign ccTLD / public-IP literal / not-yet-approved host), an unparseable
  * host, or a decision that THROWS all deny. Over-tested (this is the gate the DNS-TXT exfil hits).
  */
-export function decideEgress(host: string, decide: DecideFn = defaultDecide, ctx?: EgressContext): EgressProxyDecision {
+export function decideEgress(host: string, decide: DecideFn = defaultDecide, ctx?: EgressContext, addresses?: string[]): EgressProxyDecision {
   const h = normalizeHost(host);
   if (!h) return { action: "deny", host: String(host ?? "").trim(), reason: "unparseable-host", via: "fail-closed" };
-  let d: { verdict: "allow" | "prompt"; via: string };
+  let d: ReturnType<DecideFn>;
   try {
-    d = decide(h, ctx);
+    d = addresses ? decide(h, ctx, addresses) : decide(h, ctx);
   } catch {
     return { action: "deny", host: h, reason: "decision-error", via: "fail-closed" };
   }
   if (d.verdict === "allow") return { action: "allow", host: h, reason: "allowed", via: d.via };
-  return { action: "deny", host: h, reason: "prompt-not-auto-allowed", via: d.via };
+  if (d.refused) return { action: "deny", host: h, reason: `refused: ${d.refused}`, via: d.via };
+  return { action: "deny", host: h, reason: d.question ? `prompt-not-auto-allowed: ${d.question}` : "prompt-not-auto-allowed", via: d.via };
 }
 
 // ── DNS wire format (RFC 1035): enough to read one question, rebuild it and craft a REFUSED reply ──────
@@ -164,6 +168,107 @@ function buildQuery(query: Uint8Array, q: DnsQuery, name: string): Uint8Array {
   return Uint8Array.from(out);
 }
 
+/** An empty NOERROR answer to `query`: its header and question, no records. Pure. */
+function buildEmptyAnswer(query: Uint8Array): Uint8Array {
+  const out = buildRefusal(query.subarray(0, readQname(query)!.end + 4));
+  out[3] = 0x80; // RA=1, RCODE=0
+  return out;
+}
+
+/** A name in a DNS message at `at`, with compression pointers followed: the labels and the offset after it in place.
+ *  Null when malformed. */
+function readName(buf: Uint8Array, at: number): { labels: Uint8Array[]; end: number } | null {
+  const labels: Uint8Array[] = [];
+  let end = -1;
+  for (let i = at, hops = 0; hops < 128; hops++) {
+    const len = buf[i];
+    if (len === undefined) return null;
+    if (len === 0) return { labels, end: end < 0 ? i + 1 : end };
+    if ((len & 0xc0) === 0xc0) {
+      if (i + 1 >= buf.length) return null;
+      if (end < 0) end = i + 2;
+      i = ((len & 0x3f) << 8) | buf[i + 1]!;
+      continue;
+    }
+    if (len & 0xc0 || i + 1 + len > buf.length) return null;
+    labels.push(buf.subarray(i + 1, i + 1 + len));
+    i += 1 + len;
+  }
+  return null;
+}
+
+const nameBytes = (labels: Uint8Array[]): number[] => [...labels.flatMap((l) => [l.length, ...l]), 0];
+
+/** Types whose data holds names that may be compressed (RFC 1035): NS, CNAME, PTR; MX after a preference; SOA. */
+const NAME_DATA: Record<number, { before: number; names: number }> = { 2: { before: 0, names: 1 }, 5: { before: 0, names: 1 }, 12: { before: 0, names: 1 }, 15: { before: 2, names: 1 }, 6: { before: 0, names: 2 } };
+
+/** P-POLICY.7: an upstream answer with the A and AAAA records `ok` refuses left out, and no SVCB or HTTPS record (they
+ *  carry address hints). An owner that is the question's name is written as a pointer to it, other names whole; the
+ *  authority and additional sections are dropped. An answer with nothing left out keeps the resolver's own bytes. When a
+ *  rewritten answer is larger than `limit` bytes (512, or the larger size the client offered), records are left off the
+ *  end and the truncated flag is set. Null when the answer cannot be read.
+ *  Each address is judged once. Pure. */
+export function filterAnswer(answer: Uint8Array, ok: (address: string) => boolean, limit = 512): Uint8Array | null {
+  if (answer.length < 12) return null;
+  const u16 = (at: number) => (answer[at]! << 8) | answer[at + 1]!;
+  if (u16(4) !== 1) return null;
+  const q = readName(answer, 12);
+  if (!q || q.end + 4 > answer.length) return null;
+  const qname = nameBytes(q.labels).join(",").toLowerCase();
+  const out: number[] = [...answer.subarray(0, 12), ...answer.subarray(12, q.end + 4)];
+  const judged = new Map<string, boolean>();
+  const records: number[][] = [];
+  let left = false;
+  let at = q.end + 4;
+  for (let n = u16(6); n > 0; n--) {
+    const owner = readName(answer, at);
+    if (!owner || owner.end + 10 > answer.length) return null;
+    const type = u16(owner.end);
+    const len = u16(owner.end + 8);
+    const data = owner.end + 10;
+    if (data + len > answer.length) return null;
+    at = data + len;
+    if (type === 64 || type === 65) { left = true; continue; }
+    let rdata: number[] = [...answer.subarray(data, data + len)];
+    if (type === 1 || type === 28) {
+      if (len !== (type === 1 ? 4 : 16)) return null;
+      const bytes = answer.subarray(data, data + len);
+      const text = type === 1 ? bytes.join(".") : Array.from({ length: 8 }, (_, i) => ((bytes[2 * i]! << 8) | bytes[2 * i + 1]!).toString(16)).join(":");
+      if (!judged.has(text)) judged.set(text, ok(text));
+      if (!judged.get(text)) { left = true; continue; }
+    } else if (NAME_DATA[type]) {
+      const { before, names } = NAME_DATA[type]!;
+      rdata = [...answer.subarray(data, data + before)];
+      let p = data + before;
+      for (let i = 0; i < names; i++) {
+        const name = readName(answer, p);
+        if (!name) return null;
+        rdata.push(...nameBytes(name.labels));
+        p = name.end;
+      }
+      rdata.push(...answer.subarray(p, at));
+    }
+    const ownerBytes = nameBytes(owner.labels);
+    const record = [...(ownerBytes.join(",").toLowerCase() === qname ? [0xc0, 12] : ownerBytes), ...answer.subarray(owner.end, owner.end + 8), rdata.length >> 8, rdata.length & 255, ...rdata];
+    records.push(record);
+  }
+  // Nothing left out: the resolver's own bytes up to the end of the answers (its pointers only point back).
+  if (!left) {
+    const same = Uint8Array.from(answer.subarray(0, at));
+    same[8] = 0; same[9] = 0; same[10] = 0; same[11] = 0;
+    return same;
+  }
+  let kept = 0;
+  for (const record of records) {
+    if (out.length + record.length > limit) { out[2] = out[2]! | 0x02; break; } // TC: the answer was cut
+    out.push(...record);
+    kept++;
+  }
+  out[6] = kept >> 8; out[7] = kept & 255;
+  out[8] = 0; out[9] = 0; out[10] = 0; out[11] = 0;
+  return Uint8Array.from(out);
+}
+
 /** Build a REFUSED (RCODE 5) response that echoes the query's header + question and carries no answers.
  *  A denied `gethostbyname` therefore fails to resolve — the exfil channel is dead — and the failure is
  *  a clean DNS error the child sees, not a hang. Pure. */
@@ -196,12 +301,19 @@ export interface EgressProxyOpts {
   ctx?: EgressContext;
   /** Upstream DNS resolver for ALLOWED queries (injectable for tests). Defaults to the system resolver. */
   upstream?: { host: string; port: number };
+  /** P-POLICY.7: every address a name resolves to (default: the system resolver). Asked once per request. */
+  resolve?: (name: string) => Promise<string[]>;
   /** Cap on the in-memory event ring (oldest dropped). */
   maxEvents?: number;
   onEvent?: (e: ProxyEvent) => void;
 }
 
 const LOOPBACK = "127.0.0.1";
+/** The 403 a child gets: the name and the kind of refusal, never an address (the event keeps the whole reason). */
+const refusal = (d: EgressProxyDecision): string =>
+  `HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\nLUCID egress proxy: ${d.host} denied (${d.reason.split(":")[0]}).\r\n`;
+/** The longest wait for one address to answer a dial. */
+const DIAL_TIMEOUT_MS = 5_000;
 /** Cap on a buffered plain-HTTP request head (bodies are never buffered). Over it ⇒ 431, refused. */
 const MAX_HEAD = 64 * 1024;
 /** Cap on a CONNECT line. Over it ⇒ 431, refused before the target is read. */
@@ -210,6 +322,7 @@ const MAX_CONNECT_LINE = 8 * 1024;
 export class EgressProxy {
   readonly events: ProxyEvent[] = [];
   private readonly decide: DecideFn;
+  private readonly resolve: (name: string) => Promise<string[]>;
   private readonly ctx?: EgressContext;
   private readonly upstream: { host: string; port: number };
   private readonly maxEvents: number;
@@ -222,6 +335,7 @@ export class EgressProxy {
 
   constructor(opts: EgressProxyOpts = {}) {
     this.decide = opts.decide ?? defaultDecide;
+    this.resolve = opts.resolve ?? lookupAll;
     this.ctx = opts.ctx;
     const sys = safeSystemResolver();
     this.upstream = opts.upstream ?? { host: sys, port: 53 };
@@ -241,6 +355,25 @@ export class EgressProxy {
     // A DNS name has no port.
     if (channel === "dns" && host.includes(":")) return this.record(channel, { action: "deny", host, reason: "unparseable-host", via: "fail-closed" });
     return this.record(channel, decideEgress(host, this.decide, this.ctx));
+  }
+
+  /** P-POLICY.7: decide a target to dial. A name allowed by itself is looked up once, in time, and decided again
+   *  with its addresses; the result names the addresses to dial, in order. A name refused by itself or an address
+   *  is not looked up. Only the final decision is logged. */
+  private async decideTarget(host: string): Promise<{ decision: EgressProxyDecision; addresses: string[] }> {
+    const first = decideEgress(host, this.decide, this.ctx);
+    if (first.action === "deny" || isAddress(first.host)) return { decision: this.record("connect", first), addresses: [first.host] };
+    let addresses: string[] = [];
+    try {
+      const got: unknown = await withinMs(this.resolve(first.host), LOOKUP_TIMEOUT_MS);
+      if (Array.isArray(got) && got.every((a) => typeof a === "string" && isAddress(a))) addresses = got;
+    } catch {
+      /* no answer in time: refused below */
+    }
+    if (!addresses.length) {
+      return { decision: this.record("connect", { action: "deny", host: first.host, reason: "lookup-failed", via: "fail-closed" }), addresses: [] };
+    }
+    return { decision: this.record("connect", decideEgress(first.host, this.decide, this.ctx, addresses)), addresses };
   }
 
   /** Every decision is logged here. A refused name can be any text: at most MAX_NAME characters of it are kept. */
@@ -337,6 +470,16 @@ export class EgressProxy {
     const decision = query
       ? this.decideHost(query.name, "dns")
       : this.record("dns", { action: "deny", host: parseDnsQuestion(msg), reason: "unparseable-host", via: "fail-closed" });
+    // P-POLICY.7: SVCB and HTTPS records carry address hints, and a question for every type (255) could bring them:
+    // every name gets an empty answer, never asked upstream, and clients use A and AAAA.
+    if (query && (query.type === 64 || query.type === 65 || query.type === 255)) {
+      try {
+        sock.send(buildEmptyAnswer(msg), port, address);
+      } catch {
+        /* ignore */
+      }
+      return;
+    }
     if (!query || decision.action === "deny") {
       try {
         sock.send(buildRefusal(msg), port, address); // REFUSED — never touches the upstream
@@ -345,7 +488,7 @@ export class EgressProxy {
       }
       return;
     }
-    // Allowed: send a query rebuilt from the decided name to the upstream resolver and relay its answer verbatim.
+    // Allowed: send a query rebuilt from the decided name to the upstream resolver and relay its answer, filtered.
     const relay = createSocket("udp4");
     let done = false;
     const finish = () => {
@@ -378,7 +521,9 @@ export class EgressProxy {
     relay.on("message", (answer) => {
       clearTimeout(timer);
       try {
-        sock.send(answer, port, address);
+        // Addresses the decision refuses for this name are left out of the answer.
+        const ok = (a: string) => decideEgress(decision.host, this.decide, this.ctx, [a]).action === "allow";
+        sock.send(filterAnswer(answer, ok, Math.max(512, query.ednsSize ?? 0)) ?? buildRefusal(msg), port, address);
       } catch {
         /* ignore */
       }
@@ -427,33 +572,15 @@ export class EgressProxy {
         return;
       }
       const target = m[1]!;
-      const decision = this.decideHost(target, "connect");
-      if (decision.action === "deny") {
-        client.end(`HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\nLUCID egress proxy: ${decision.host} denied (${decision.reason}).\r\n`);
-        return;
-      }
-      this.tunnel(client, target);
-    });
-  }
-
-  private tunnel(client: TcpSocket, target: string): void {
-    const host = normalizeHost(target);
-    const portMatch = /:(\d+)$/.exec(target);
-    const port = portMatch ? Number(portMatch[1]) : 443;
-    const upstream = tcpConnect({ host, port }, () => {
-      client.write("HTTP/1.1 200 Connection Established\r\nConnection: close\r\n\r\n");
-      client.pipe(upstream);
-      upstream.pipe(client);
-    });
-    this.sockets.add(upstream);
-    upstream.once("close", () => this.sockets.delete(upstream));
-    upstream.on("error", () => {
-      try {
-        client.end("HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n");
-      } catch {
-        /* ignore */
-      }
-      upstream.destroy();
+      client.pause();
+      void this.decideTarget(target).then(({ decision, addresses }) => {
+        if (decision.action === "deny") {
+          client.end(refusal(decision));
+          return;
+        }
+        const portMatch = /:(\d+)$/.exec(target);
+        this.dial(client, addresses, portMatch ? Number(portMatch[1]) : 443, null);
+      });
     });
   }
 
@@ -494,45 +621,60 @@ export class EgressProxy {
         /* unparseable ⇒ refused below */
       }
       if (!m || !url) return refuse("400 Bad Request");
-      const decision = this.decideHost(url.host, "connect");
-      if (decision.action === "deny") {
-        client.end(`HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\nLUCID egress proxy: ${decision.host} denied (${decision.reason}).\r\n`); // byte-identical to a denied CONNECT
-        return;
-      }
-      // Origin-form, Host from the URI (RFC 9112 3.2.2), hop-by-hop headers dropped, one request per connection.
-      const kept = headers.filter((h) => !/^(host|connection|proxy-connection|keep-alive|proxy-authorization)\s*:/i.test(h));
-      const head = [`${m[1]} ${url.pathname}${url.search} ${m[3]}`, `Host: ${url.host}`, ...kept, "Connection: close", "", ""].join("\r\n");
-      this.dial(client, decision.host, Number(url.port || 80), Buffer.concat([Buffer.from(head, "latin1"), buf.subarray(end + 4)]));
+      void this.decideTarget(url.host).then(({ decision, addresses }) => {
+        if (decision.action === "deny") {
+          client.end(refusal(decision)); // byte-identical to a denied CONNECT
+          return;
+        }
+        // Origin-form, Host from the URI (RFC 9112 3.2.2), hop-by-hop headers dropped, one request per connection.
+        const kept = headers.filter((h) => !/^(host|connection|proxy-connection|keep-alive|proxy-authorization)\s*:/i.test(h));
+        const head = [`${m[1]} ${url!.pathname}${url!.search} ${m[3]}`, `Host: ${url!.host}`, ...kept, "Connection: close", "", ""].join("\r\n");
+        this.dial(client, addresses, Number(url!.port || 80), Buffer.concat([Buffer.from(head, "latin1"), buf.subarray(end + 4)]));
+      });
     };
     client.on("data", onData);
     tryHead();
   }
 
-  private dial(client: TcpSocket, host: string, port: number, head: Buffer): void {
+  /** Dial the checked `addresses` in order (each within the time limit) and pipe the client to the first that
+   *  answers. `head` is written first for a plain HTTP request; null answers a CONNECT. None answers: 502. */
+  private dial(client: TcpSocket, addresses: string[], port: number, head: Buffer | null): void {
     let connected = false;
     const badGateway = () => {
       if (!connected) client.end("HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n");
       else client.destroy();
     };
-    let upstream: TcpSocket;
-    try {
-      upstream = tcpConnect({ host, port }, () => {
-        connected = true;
-        upstream.write(head);
-        client.pipe(upstream);
-        upstream.pipe(client);
-      });
-    } catch {
-      badGateway();
-      return;
-    }
-    this.sockets.add(upstream);
-    upstream.once("close", () => this.sockets.delete(upstream));
-    client.once("close", () => upstream.destroy());
-    upstream.on("error", () => {
-      badGateway();
-      upstream.destroy();
-    });
+    const attempt = (i: number): void => {
+      const address = addresses[i];
+      if (address === undefined || client.destroyed) return badGateway();
+      let upstream: TcpSocket;
+      let next = false;
+      const fail = () => {
+        clearTimeout(timer);
+        upstream?.destroy();
+        if (connected) return badGateway();
+        if (!next) { next = true; attempt(i + 1); }
+      };
+      const timer = setTimeout(fail, DIAL_TIMEOUT_MS);
+      try {
+        upstream = tcpConnect({ host: address, port }, () => {
+          clearTimeout(timer);
+          connected = true;
+          if (head) upstream.write(head);
+          else client.write("HTTP/1.1 200 Connection Established\r\nConnection: close\r\n\r\n");
+          client.pipe(upstream);
+          upstream.pipe(client);
+          client.resume();
+        });
+      } catch {
+        return fail();
+      }
+      this.sockets.add(upstream);
+      upstream.once("close", () => this.sockets.delete(upstream));
+      client.once("close", () => upstream.destroy());
+      upstream.on("error", fail);
+    };
+    attempt(0);
   }
 }
 

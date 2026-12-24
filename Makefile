@@ -562,6 +562,11 @@ demo-P-POLICY.4: ## P-POLICY.4 (ADR-0843): one reading of network targets, host 
 	$(BUN) test desktop/network_cases.test.ts desktop/network_store.test.ts harness/runs/egress_proxy_requests.test.ts
 	node --check desktop/scripts/demo_p_policy_4.mjs
 
+.PHONY: demo-P-POLICY.7
+demo-P-POLICY.7: ## P-POLICY.7 (ADR-0857): a name is judged together with the address it stands for; the proxy and LUCID's own requests dial the checked address; list changes hold a lock. Real-UI proof of the website card (QA engine, headless Chromium, needs DNS for nip.io; build the renderer first): node desktop/scripts/demo_p_policy_7.mjs
+	node --check desktop/scripts/demo_p_policy_7.mjs
+	$(BUN) test desktop/network_cases.test.ts desktop/network_store.test.ts desktop/resolved_cases.test.ts desktop/resolved_app.test.ts harness/runs/egress_proxy_resolved.test.ts desktop/plugins/install_resolved.test.ts desktop/image_edit.test.ts
+
 .PHONY: demo-P-AGENT.1
 demo-P-AGENT.1: ## P-AGENT.1 (ADR-0133): Agent Spec — a valid v1 DAG round-trips through DuckDB (migration 0010); a cyclic/invalid spec is refused fail-closed and never persisted
 	$(BUN) run harness/scripts/demo_p_agent_1.ts

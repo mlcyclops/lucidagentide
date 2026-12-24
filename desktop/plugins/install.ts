@@ -57,6 +57,8 @@ import {
   type CurrentPointer, type InstalledPlugin, type InstalledWorldView, type PluginSource,
 } from "./installed.ts";
 import { forgetInstall, readLedger, recordInstall } from "./ledger.ts";
+import { checkedAddress, type EgressStore } from "../egress_policy.ts";
+import { fetchPinned } from "../kgw_url_fetch.ts";
 import { managedHostProblem, normalizeHost } from "../network_whitelist.ts";
 import { managedConfig, type ManagedEgressPolicy } from "../managed_config.ts";
 import { isScannerUnavailable } from "../kb_pack.ts";
@@ -109,6 +111,10 @@ export interface InstallDeps {
   /** The enterprise egress ceiling (default: managed config). A managed-denied host, or a host outside a
    *  restrictive managed allow-list, refuses the download, the same tighten-only rule as clampEgress. */
   managedEgress?: ManagedEgressPolicy;
+  /** P-POLICY.7: every address the download host resolves to (default: the system resolver). */
+  resolve?: (host: string) => Promise<string[]>;
+  /** The user's egress lists (default: the saved ones); an always-ask entry for an address covers downloads too. */
+  egress?: EgressStore;
   /** Called after every gate passed and before the version pointer moves (the runtime stops the plugin). */
   beforeSwitch?: (id: string) => Promise<void>;
   record?: (b: { tool: string; severity?: string; findings?: string; reason: string }) => void;
@@ -139,10 +145,16 @@ export function downloadUrlProblem(url: string): string | null {
   return "plugin downloads must use https";
 }
 
-async function download(url: string, deps: InstallDeps): Promise<{ ok: true; bytes: Buffer } | { ok: false; reason: string }> {
+/** `addresses`: the checked addresses to send the request to, in order, with the name kept (null: the URL as it is). */
+async function download(url: string, addresses: string[] | null, deps: InstallDeps): Promise<{ ok: true; bytes: Buffer } | { ok: false; reason: string }> {
   const cap = deps.maxDownloadBytes ?? MAX_DOWNLOAD_BYTES;
+  const signal = AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS);
   let res: Response;
-  try { res = await (deps.fetchImpl ?? fetch)(url, { redirect: "error", signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) }); }
+  try {
+    res = addresses
+      ? await fetchPinned(new URL(url), addresses, { redirect: "error", signal }, deps.fetchImpl ?? fetch)
+      : await (deps.fetchImpl ?? fetch)(url, { redirect: "error", signal });
+  }
   catch (e) { return { ok: false, reason: `download failed: ${(e as Error).message}` }; }
   if (!res.ok) return { ok: false, reason: `download failed (${res.status})` };
   const declared = Number(res.headers.get("content-length") ?? "");
@@ -179,10 +191,17 @@ export async function installPluginFromUrl(url: string, expectId: string, deps: 
   }
   const problem = downloadUrlProblem(url);
   if (problem) return fail("download", problem);
-  if (managedHostProblem(deps.managedEgress ?? managedConfig().config?.security?.egress, url)) {
-    return fail("download", `your organization's network policy does not allow downloads from ${normalizeHost(url) ?? "this address"}`);
+  const managed = deps.managedEgress ?? managedConfig().config?.security?.egress;
+  const host = normalizeHost(url) ?? "this address";
+  if (managedHostProblem(managed, url)) {
+    return fail("download", `your organization's network policy does not allow downloads from ${host}`);
   }
-  const d = await download(url, deps);
+  // P-POLICY.7 (ADR-0857): the host is judged together with the addresses it stands for, and the download goes to
+  // the checked ones. The user's whitelist never gated downloads; the always-ask list and the organization's lists do.
+  let checked: { addresses: string[] | null; refused: string | null };
+  try { checked = await checkedAddress(url, { resolve: deps.resolve, whitelist: null, managed, egress: deps.egress }); } catch { return fail("download", `${host} could not be found`); }
+  if (checked.refused) return fail("download", `the network policy does not allow downloads from ${host} at ${checked.refused}`);
+  const d = await download(url, checked.addresses, deps);
   if (!d.ok) return fail("download", d.reason);
   const r = await installPluginBytes(d.bytes, expectId, deps);
   if (!r.ok) return fail(r.gate, r.reason);

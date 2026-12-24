@@ -18,7 +18,7 @@
 // Env: LUCID_DEMO_BROWSER (browser executable), LUCID_DEMO_PORT (7843), LUCID_DEMO_SHOTS=<folder> saves stills.
 
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -146,6 +146,61 @@ export async function verifyPolicy4(page, omp) {
   rmSync(egress);
   writeFileSync(whitelist, readable);
   console.log("  ok the unreadable egress file is named, and both files when there are two");
+
+  // P-POLICY.7 (ADR-0857): an always-ask entry that cannot be read is named on the line; a whitelist entry that is
+  // left out is named on its own line, and looking at the card writes nothing.
+  const kept = JSON.parse(readable);
+  const left = JSON.stringify({ ...kept, entries: [...(kept.entries ?? []), { id: "p7", kind: "domain", pattern: "docs.example.org", zone: "external", scope: "projct", project: "/a" }] });
+  for (const size of SIZES) {
+    await page.setViewport({ width: size.width, height: size.height });
+    for (const theme of THEMES) {
+      const id = `p7-${size.name}-${theme}`;
+      await page.evaluate(async (t) => {
+        localStorage.setItem("lucid.theme", t);
+        const token = document.querySelector('meta[name="lucid-token"]').content;
+        await fetch("/api/settings", { method: "POST", headers: { "content-type": "application/json", "x-lucid-token": token }, body: JSON.stringify({ theme: t }) });
+      }, theme);
+      writeFileSync(egress, JSON.stringify({ allowHosts: [], alwaysAskHosts: ["example.com", "https://*.example.org"] }));
+      await openCard();
+      await until(() => page.evaluate((t) => document.documentElement.dataset.theme === t, theme), `${id}: the theme did not apply`);
+      const pin = await line();
+      assert(pin?.includes(`File: ${egress}.`) && pin.includes('The always-ask entry "https://*.example.org" cannot be read.'), `${id}: the entry is not named: ${pin}`);
+      assert((await center("#wlUnreadable")).onTop, `${id}: the line is covered`);
+      let spacing = await page.evaluate(auditBoxes, CARD, MIN_GAP);
+      assert(!spacing.length, `${id}: spacing: ${spacing.slice(0, 4).join("; ")}`);
+      await shot(`${id}-always-ask-entry`);
+      rmSync(egress);
+      writeFileSync(whitelist, left);
+      await openCard();
+      const named = await page.evaluate((s) => document.querySelector(`${s} #wlProblems`)?.textContent.trim() ?? null, CARD);
+      assert(named === 'The whitelist entry "docs.example.org" cannot be read, so it is not used.', `${id}: the left-out entry is not named: ${named}`);
+      assert((await line()) === null, `${id}: a readable file shows the unreadable line`);
+      assert((await center("#wlProblems")).onTop, `${id}: the entry line is covered`);
+      spacing = await page.evaluate(auditBoxes, CARD, MIN_GAP);
+      assert(!spacing.length, `${id}: spacing: ${spacing.slice(0, 4).join("; ")}`);
+      assert(readFileSync(whitelist, "utf8") === left, `${id}: looking at the card changed the file`);
+      await shot(`${id}-left-out-entry`);
+      writeFileSync(whitelist, readable);
+    }
+  }
+  console.log("  ok entries that cannot be read are named, wide and narrow, dark and light");
+
+  // P-POLICY.7: a change that cannot be saved (the list folder refuses the lock) says so and changes nothing.
+  if (process.platform !== "win32" && process.getuid?.() !== 0) {
+    const text = readFileSync(whitelist, "utf8");
+    await openCard();
+    const was = (await toggles())[1];
+    chmodSync(omp, 0o500);
+    try {
+      await click("#wlAllowAll", "Allow all");
+      await until(() => page.evaluate(() => [...document.querySelectorAll("#toasts .toast")].some((t) => t.textContent.includes("Not saved"))), "no Not saved message");
+      await pause(800); // the message slides in
+      await shot("p7-not-saved");
+      await until(async () => (await toggles())[1] === was, "the switch shows a change that was not saved");
+    } finally { chmodSync(omp, 0o700); }
+    assert(readFileSync(whitelist, "utf8") === text, "the file changed");
+    console.log("  ok a change that cannot be saved says Not saved and changes nothing");
+  }
 
   // The preview: the frame gets the parser's text of the address.
   await page.reload({ waitUntil: "domcontentloaded" });

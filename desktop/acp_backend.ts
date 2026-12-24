@@ -99,7 +99,8 @@ import { execFileSync } from "node:child_process";
 import { type Automation, agentAutomationGate, listAutomations, nextDueAutomation, updateAutomation } from "./automations.ts";
 import { loadSpecFile, loadSpecTrust } from "../harness/agent/file_store.ts"; // P-AGENT.14: scheduled agent runs
 import { startAgentRun } from "./agent_run.ts"; // P-AGENT.14: same gated pipeline as the Builder's Run
-import { type EgressChoice, egressDecisionDetailed, egressPosture, extractHost, isLocalFileTarget, recordEgress } from "./egress_policy.ts";
+import { type EgressChoice, type EgressDecision, egressDecisionResolved, type RememberKind, egressPosture, extractHost, recordEgress } from "./egress_policy.ts";
+import { isLocalFileTarget } from "./local_file_target.ts";
 import { withinCallBudget } from "./network_whitelist.ts";
 import { normalizePreviewPath, previewOpenPath, previewablePath } from "./preview_resolve.ts";
 import { agentBuilderOpenSpec } from "../harness/agent/handoff.ts"; // P-AGENT.8.2: chat -> Agent Builder handoff
@@ -1586,9 +1587,16 @@ class Backend {
               // and enforce a matched entry's per-loop `callBudget`. In a loop, once a budgeted host's calls
               // are used up the whitelist stops auto-allowing it (falls through to prompt/fail-closed block).
               const inLoop = this.goalActive;
-              const d = !localFile && !!target
-                ? egressDecisionDetailed(target, { project: currentWorkspace(), loop: inLoop })
-                : { verdict: "prompt" as const, via: "host" as const };
+              // P-POLICY.7 (ADR-0857): the name is judged together with the addresses it stands for.
+              const d: EgressDecision = !localFile && !!target
+                ? await egressDecisionResolved(target, { project: currentWorkspace(), loop: inLoop })
+                : { verdict: "prompt", via: "host" };
+              // P-POLICY.7: a name the network's name service blocks (it answers 0.0.0.0) is refused without a question.
+              if (d.refused) {
+                emitSecurityEvent({ category: "egress", type: "egress_decision", decision: "block", severity: "medium", tool: "egress", reason: `${d.refused} · ${target}`.slice(0, 200), sessionId: this.sessionId ?? undefined });
+                this.emit({ type: "block", tool: toolName.slice(0, 40), reason: d.refused, severity: "medium", findings: "", quarantined: false, detail: target ?? undefined });
+                return { outcome: { outcome: "cancelled" } };
+              }
               let standingAllow = d.verdict === "allow";
               if (standingAllow && d.via === "whitelist" && inLoop && d.entry?.callBudget != null) {
                 const host = extractHost(target!) ?? target!;
@@ -1606,7 +1614,7 @@ class Backend {
                 const a = opts.find((o) => /allow/i.test(o.kind ?? o.optionId ?? "")) ?? opts[0];
                 return a ? { outcome: { outcome: "selected", optionId: a.optionId } } : { outcome: { outcome: "cancelled" } };
               }
-              if (this.askActive && this.listener) return this.askEgress(params, opts, target ?? toolName, localFile);
+              if (this.askActive && this.listener) return this.askEgress(params, opts, target ?? toolName, localFile, d.question, d.remember);
               // P-ENT.3 (ADR-0094): no live UI to ask → fail-closed block, now AUDITED (was a silent block
               // with no SecurityEvent — the one gate path that left no trail).
               emitSecurityEvent({ category: "egress", type: "egress_decision", decision: "block", severity: "medium", tool: localFile ? "egress-local-file" : "egress", reason: `blocked (no UI to ask) · ${target ?? toolName}`.slice(0, 200), sessionId: this.sessionId ?? undefined });
@@ -1839,11 +1847,12 @@ class Backend {
    *  egress store, then mapped back to omp's own allow/deny option. Fail-closed: timeout ⇒ deny.
    *  P-EGRESS.2 (ADR-0094): when `localFile`, the target is a local file open (not a website) — show the
    *  open-once/block options, label it a local-file event in the audit, and persist no host decision. */
-  private askEgress(params: any, opts: any[], target: string, localFile = false): Promise<any> {
+  private askEgress(params: any, opts: any[], target: string, localFile = false, question?: string, remember?: RememberKind): Promise<any> {
     const id = `perm_${++this.permSeq}`;
     const tc = params?.toolCall ?? params?.tool_call ?? {};
     this.pendingPerms++;
-    this.emit({ type: "permission", id, tool: String(tc.kind ?? "browser"), detail: target, url: target, egress: true, localFile, options: localFile ? EGRESS_LOCAL_OPTIONS : EGRESS_OPTIONS });
+    // P-POLICY.7: a site on the local network is asked about with the sentence that says so.
+    this.emit({ type: "permission", id, tool: String(tc.kind ?? "browser"), detail: target, url: target, egress: true, localFile, ...(question && { reason: question }), options: localFile ? EGRESS_LOCAL_OPTIONS : EGRESS_OPTIONS });
     const allowOpt = opts.find((o) => /allow/i.test(o.kind ?? o.optionId ?? "")) ?? opts[0];
     const denyOpt = opts.find((o) => /(deny|reject|cancel|no)/i.test(o.kind ?? o.optionId ?? ""));
     const approve = () => allowOpt ? { outcome: { outcome: "selected", optionId: allowOpt.optionId } } : { outcome: { outcome: "cancelled" } };
@@ -1863,7 +1872,10 @@ class Backend {
         emitSecurityEvent({ category: "egress", type: "egress_decision", decision: denied ? "block" : "allow", severity: "medium", tool: localFile ? "egress-local-file" : "egress", reason: `${denied ? gateDenyReason(optionId) : choice} · ${target}`.slice(0, 200), sessionId: this.sessionId ?? undefined });
         if (denied) { settle(block()); return; }
         // A local file has no host to remember (allow-once only), so persist nothing for it.
-        if (!localFile) { try { recordEgress(target, choice); } catch { /* best-effort persistence */ } }
+        // A choice that could not be saved holds for this request only, and the user is told.
+        if (!localFile && !recordEgress(target, choice, { remember })) {
+          this.emit({ type: "block", tool: "network list", reason: `Your choice for ${target} could not be saved; it holds for this request only`, severity: "low", findings: "", quarantined: false, detail: target });
+        }
         settle(approve());
       });
     });

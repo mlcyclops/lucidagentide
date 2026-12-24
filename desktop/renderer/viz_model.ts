@@ -303,7 +303,7 @@ function wake(n: VizNode, now: number): void {
 
 type Loose = { type: string; text?: unknown; status?: unknown; ok?: unknown; name?: unknown; id?: unknown; agent?: unknown; title?: unknown; assignments?: unknown; names?: unknown; message?: unknown; used?: unknown; size?: unknown; cost?: unknown; detail?: unknown; turns?: unknown; input?: unknown; intent?: unknown;
   /** P-VIZ.APPROVE1: a permission ask (Main's ChatEvent or a lane's LaneEvent). */
-  tool?: unknown; url?: unknown; options?: unknown; exec?: unknown; egress?: unknown; localFile?: unknown; danger?: unknown; summary?: unknown; kind?: unknown };
+  tool?: unknown; url?: unknown; reason?: unknown; options?: unknown; exec?: unknown; egress?: unknown; localFile?: unknown; danger?: unknown; summary?: unknown; kind?: unknown };
 
 /** Fold one tapped event in. Events for a source that is neither Main nor a known agent are dropped
  *  (another hub's lane, or a lane the fleet poll has not listed yet). True when the event was taken (not a
@@ -769,6 +769,8 @@ export interface VizApproval {
   /** The tool (Main) or the ask's kind (a lane). */
   tool: string;
   summary: string;
+  /** Main: the sentence the engine asks with (a site on the local network), when it sends one. */
+  reason?: string;
   type: AskType;
   /** Shown red: a command, a website or local file in the browser, a flagged danger, or a lane ask the exec floor always asks. */
   danger: boolean;
@@ -824,8 +826,9 @@ function takeAsk(s: VizState, from: VizNode, e: Loose, now: number): void {
       ? e.options.flatMap((o): AskOption[] => (o && typeof o === "object" && typeof o.optionId === "string" && o.optionId
         ? [{ optionId: o.optionId, name: str(o.name) || o.optionId, ...(typeof o.kind === "string" ? { kind: o.kind } : {}) }] : []))
       : [];
+    const reason = str(e.reason);
     addAsk(s, owner, {
-      id, node: owner.id, from: from.id, tool, summary: str(e.detail) || str(e.url) || tool, type,
+      id, node: owner.id, from: from.id, tool, summary: str(e.detail) || str(e.url) || tool, ...(reason && { reason }), type,
       danger: e.danger === true || flags.exec || flags.egress || type === "exec" || type === "egress",
       options, createdAt: now, expiresAt: now + MAIN_ASK_MS,
     });

@@ -170,8 +170,8 @@ import { cloneRepo, CLONE_ROOT, hostTokenForUrl, removeRecentWorkspace, setWorks
 import { FOLDER_MODES, FolderChanges, readFolderJournal, recoverFolderChange, writeFolderJournal, type FolderRunDeps } from "./agent_folder.ts"; // P-AGENT.FOLDER1 (ADR-0806)
 import { ompSessionDirName } from "./session_transfer.ts"; // P-AGENT.FOLDER1: a moved folder's chats go where omp keeps the new folder's
 import { ghToken, githubRepoChoices, localRepoChoices, observeToolCall, peekRepoContext, repoContext, type RepoChoiceSource } from "./repo_probe.ts"; // P-REPO.1 (ADR-0406)
-import { egressAllowAllManaged, egressDecision, egressDecisionDetailed, egressPosture, unreadableNetworkFiles } from "./egress_policy.ts"; // P-PREVIEW.3b + P-NETWL.5; P-ASKLUCID.9: image edits
-import { loadWhitelist, removeEntry, saveWhitelist, setPosture, upsertEntry, type WhitelistEntry } from "./network_whitelist.ts"; // P-NETWL.2/.5: whitelist CRUD + posture
+import { checkedAddress, egressAllowAllManaged, egressDecisionDetailed, egressDecisionResolved, egressPosture, networkListProblems, unreadableNetworkFiles } from "./egress_policy.ts"; // P-PREVIEW.3b + P-NETWL.5; P-ASKLUCID.9: image edits
+import { loadWhitelist, removeEntry, setPosture, updateWhitelist, upsertEntry, type WhitelistEntry } from "./network_whitelist.ts"; // P-NETWL.2/.5: whitelist CRUD + posture
 import { probePreviewFile, readPreviewFile, toFsPath } from "./preview_file.ts";
 import { getState as trainerState, submitAnswer as trainerAnswer, getGames as trainerGames, setRole as trainerSetRole, useDemoPack as trainerUseDemoPack } from "./trainer_session.ts"; // P-TRAINER.7/.8 (ADR-0255) // P-PREVIEW.4: read a local file's content for the preview
 import { PREVIEW_FRAME_CSP } from "./preview_resolve.ts"; // P-PREVIEW.4b: per-frame CSP for the served preview doc
@@ -2199,18 +2199,26 @@ const ASK_IMAGES_DIR = askLucidImagesDir(homedir());
 /** P-ASKLUCID.9: the egress check editImage runs before each request leaves (the provider call, and xAI's result
  *  link). CUI lockdown and the org ceiling block; otherwise the user's Confirm on the card is the approval. A
  *  block is audited with the existing egress_decision event. Fail-closed: a policy read that throws blocks. */
-function imageEditEgress(url: string): { allow: boolean; reason?: string } {
-  let v: { allow: boolean; reason?: string };
+async function imageEditEgress(url: string): Promise<{ allow: boolean; reason?: string; addresses?: string[] }> {
+  let v: { allow: boolean; reason?: string; addresses?: string[] };
   try {
     const managed = managedAsksageOnly();
     const locked = asksageOnly() || managed;
-    v = imageEgressVerdict({
+    const ctx = { project: currentWorkspace() };
+    const input = {
       host: httpHost(url),
-      verdict: egressDecisionDetailed(url, { project: currentWorkspace() }).verdict,
+      verdict: egressDecisionDetailed(url, ctx).verdict,
       locked,
       exempt: locked && lockdownEgressExempt(url, enclaveHostSet(listLocalProviders(), managed)),
       managed: managedConfig().config?.security?.egress ?? null,
-    });
+    };
+    v = imageEgressVerdict(input);
+    // P-POLICY.7 (ADR-0857): the host is judged with its addresses, and the request goes to the checked ones.
+    if (v.allow) {
+      let checked: { addresses: string[] | null; refused: string | null } | null = null;
+      try { checked = await checkedAddress(url, { ctx }); } catch { v = { allow: false, reason: `${input.host} could not be found.` }; }
+      if (checked) v = { ...imageEgressVerdict({ ...input, refusedAddress: checked.refused }), ...(checked.addresses && { addresses: checked.addresses }) };
+    }
   } catch {
     v = { allow: false, reason: "The network policy could not be read." };
   }
@@ -3431,14 +3439,14 @@ return Bun.serve({
           const id = typeof b.id === "string" && b.id ? b.id : `wl_${Date.now().toString(36)}_${Math.floor(Math.random() * 1e6).toString(36)}`;
           // A project-scoped entry (e.g. an Agent Builder connection the user approved) binds to THIS workspace.
           const project = b.scope === "project" && !b.project ? currentWorkspace() : b.project;
-          const store = upsertEntry(loadWhitelist(), { ...b, id, project } as WhitelistEntry);
-          saveWhitelist(store);
-          return json({ ok: true, data: store.entries.find((e) => e.id === id) ?? null });
+          let store;
+          try { store = updateWhitelist((s) => upsertEntry(s, { ...b, id, project } as WhitelistEntry)); } catch (e) { return json({ ok: false, error: clientError(e, "The whitelist could not be saved") }); }
+          return json({ ok: true, data: store?.entries.find((e) => e.id === id) ?? null });
         }
         const store = loadWhitelist();
         return json({ ok: true, data: store.entries, unreadable: !!store.unreadable }); // entries carry no secret, only an opaque vaultRef
       }
-      if (p === "/api/whitelist/remove" && req.method === "POST") { const b = await readBody<{ id?: unknown }>(req); saveWhitelist(removeEntry(loadWhitelist(), String(b.id ?? ""))); return json({ ok: true }); }
+      if (p === "/api/whitelist/remove" && req.method === "POST") { const b = await readBody<{ id?: unknown }>(req); try { updateWhitelist((s) => removeEntry(s, String(b.id ?? ""))); } catch (e) { return json({ ok: false, error: clientError(e, "The whitelist could not be saved") }); } return json({ ok: true, data: true }); }
       // P-NETWL.5 (ADR-0108): the egress posture (allow-all + web-search toggles). GET returns the EFFECTIVE
       // posture (clamped by any managed policy) + `managedLocked` so the UI can lock the toggle for enterprises, and
       // `unreadable`: the store files that could not be read (P-POLICY.4), which make every site ask.
@@ -3448,9 +3456,9 @@ return Bun.serve({
           const patch: { allowAll?: boolean; allowWebSearch?: boolean } = {};
           if (typeof b.allowAll === "boolean") patch.allowAll = b.allowAll;
           if (typeof b.allowWebSearch === "boolean") patch.allowWebSearch = b.allowWebSearch;
-          saveWhitelist(setPosture(loadWhitelist(), patch)); // stored raw; the effective value is clamped on read
+          try { updateWhitelist((s) => setPosture(s, patch)); } catch (e) { return json({ ok: false, error: clientError(e, "The setting could not be saved") }); } // stored raw; clamped on read
         }
-        return json({ ok: true, data: { ...egressPosture(), managedLocked: egressAllowAllManaged(), unreadable: unreadableNetworkFiles() } });
+        return json({ ok: true, data: { ...egressPosture(), managedLocked: egressAllowAllManaged(), unreadable: unreadableNetworkFiles(), problems: networkListProblems() } });
       }
       // ADR-0009 Phase D: developer-mode logging view. GET is gated server-side on developerMode
       // (returns null when off); POST {enabled} flips the mode. Read-only, metadata-only.
@@ -4476,7 +4484,8 @@ return Bun.serve({
       // the user already approved; anything else stays gated (the agent requests it via the normal flow).
       if (p === "/api/preview/egress-check") {
         const target = url.searchParams.get("url") ?? "";
-        return json({ ok: true, data: { allow: !!target && egressDecision(target) === "allow" } });
+        // P-POLICY.7 (ADR-0857): a name is judged together with the addresses it stands for.
+        return json({ ok: true, data: { allow: !!target && (await egressDecisionResolved(target)).verdict === "allow" } });
       }
       // P-PREVIEW.4 (ADR-0096): return a LOCAL previewable file's CONTENT so the renderer can show it via
       // the iframe's `srcdoc`. Needed because the renderer is served over http and Chromium blocks a
@@ -7496,7 +7505,7 @@ return Bun.serve({
         const edited = await editImage({ modelId, prompt, image: { data, mimeType } }, {
           env: process.env,
           fetch: (u, init) => fetch(u, init),
-          egress: async (u) => imageEditEgress(u),
+          egress: imageEditEgress,
           allowed: (ref) => modelAllowed(ref), // the org's model policy covers image models too
         });
         if (!edited.ok) return refuse(edited.error);

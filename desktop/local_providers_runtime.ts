@@ -18,7 +18,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { egressProposal, toOmpRuntimeOverlay, type LocalProviderDef, type OmpConfigOverlay } from "./local_providers.ts";
-import { loadWhitelist, saveWhitelist, upsertEntry, WHITELIST_FILE, type WhitelistEntry } from "./network_whitelist.ts";
+import { isPrivateOrLanHost, LOOKUP_TIMEOUT_MS, lookupAll, withinMs } from "./egress_policy.ts";
+import { ipv4Of, matchIp, normalizeHost, updateWhitelist, upsertEntry, WHITELIST_FILE, type WhitelistEntry } from "./network_whitelist.ts";
 
 /** omp's custom-provider registry. Primary is `models.yml` (JSON is valid YAML, so LUCID writes JSON there).
  *  `LUCID_OMP_MODELS_YAML` relocates it for tests — never set in production. */
@@ -110,7 +111,7 @@ function authRefKind(k: LocalProviderDef["authKind"]): "apikey" | "basic" {
 
 /** PURE: the whitelist entry an enabled provider needs (stable id `lp_<id>`, AuthRef→vault). Null when
  *  disabled or the base URL can't be parsed. */
-export function localProviderEgressEntry(d: LocalProviderDef, now: number): WhitelistEntry | null {
+export function localProviderEgressEntry(d: LocalProviderDef, now: number, addresses: readonly string[] | null = []): WhitelistEntry | null {
   if (!d.enabled) return null;
   const prop = egressProposal(d);
   if (!prop) return null;
@@ -122,27 +123,47 @@ export function localProviderEgressEntry(d: LocalProviderDef, now: number): Whit
     scope: "always",
     addedAt: now,
     auth: prop.vaultRef ? { kind: authRefKind(d.authKind), vaultRef: prop.vaultRef, note: `Local Provider · ${d.name}` } : null,
+    // P-POLICY.7: the user typed this endpoint; it keeps the answer for the local network or this machine when its address
+    // is there now (both fields named, so a server that moved loses the mark). `addresses` null: the name could not be
+    // looked up, and the marks the entry has stay as they are.
+    ...(addresses && {
+      localAddress: addresses.some((a) => isPrivateOrLanHost(a) && !isLoopbackAddress(a)) || undefined,
+      loopbackAddress: addresses.some(isLoopbackAddress) || undefined,
+    }),
   };
 }
 
 let unreadableLogged = false;
 
-/** Register each enabled provider's endpoint in the network whitelist (idempotent). Returns the number upserted.
+const isLoopbackAddress = (a: string): boolean => a === "::1" || matchIp("127.0.0.0/8", a);
+
+/** The addresses a provider's endpoint is at now (the address itself when typed as one); null when it cannot be found. */
+async function providerAddresses(d: LocalProviderDef, resolve: (host: string) => Promise<string[]>): Promise<string[] | null> {
+  const host = normalizeHost(d.baseUrl ?? "");
+  if (!host) return null;
+  if (ipv4Of(host) || host.includes(":")) return [host];
+  try { return await withinMs(resolve(host), LOOKUP_TIMEOUT_MS); } catch { return null; }
+}
+
+/** Register each enabled provider's endpoint in the network whitelist (idempotent), looking its name up first for the
+ *  local marks. Resolves to the number upserted.
  *  It runs at start without the user asking, so a whitelist file that could not be read is left as it is. */
-export function registerLocalProviderEgress(defs: LocalProviderDef[], now: number): number {
-  let store = loadWhitelist();
-  if (store.unreadable) {
-    if (!unreadableLogged) console.error(`[LOCAL_PROVIDERS] ${WHITELIST_FILE} could not be read; it is left as it is and no provider is added to it`);
-    unreadableLogged = true;
+export async function registerLocalProviderEgress(defs: LocalProviderDef[], now: number, resolve: (host: string) => Promise<string[]> = lookupAll): Promise<number> {
+  const enabled = defs.filter((d) => localProviderEgressEntry(d, now));
+  const entries = (await Promise.all(enabled.map(async (d) => localProviderEgressEntry(d, now, await providerAddresses(d, resolve))))).filter((e) => e !== null);
+  if (!entries.length) return 0; // nothing to add: no lock, no write
+  try {
+    const saved = updateWhitelist((loaded) => {
+      if (loaded.unreadable || loaded.dropped?.length) {
+        if (!unreadableLogged) console.error(`[LOCAL_PROVIDERS] ${WHITELIST_FILE} could not be read whole; it is left as it is and no provider is added to it`);
+        unreadableLogged = true;
+        return null;
+      }
+      return entries.reduce((store, e) => upsertEntry(store, e), loaded);
+    });
+    return saved ? entries.length : 0;
+  } catch (e) {
+    console.error(`[LOCAL_PROVIDERS] the providers could not be added to ${WHITELIST_FILE}: ${(e as Error).message}`);
     return 0;
   }
-  let n = 0;
-  for (const d of defs) {
-    const entry = localProviderEgressEntry(d, now);
-    if (!entry) continue;
-    store = upsertEntry(store, entry);
-    n++;
-  }
-  if (n) saveWhitelist(store);
-  return n;
 }

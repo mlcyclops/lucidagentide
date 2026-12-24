@@ -16,6 +16,7 @@
 import { createHash } from "node:crypto";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { sniffImage } from "../harness/creator/design/sniff.ts";
+import { fetchPinned } from "./kgw_url_fetch.ts";
 
 export type ImageProvider = "openai" | "google" | "xai";
 export type ImageKeyEnv = "OPENAI_API_KEY" | "GEMINI_API_KEY" | "XAI_API_KEY";
@@ -122,7 +123,7 @@ export interface ImageEditDeps {
   env: ImageEnv;
   fetch: ImageFetch;
   /** The engine's egress verdict for one URL (egress policy plus the CUI lockdown rules). */
-  egress: (url: string) => Promise<{ allow: boolean; reason?: string }>;
+  egress: (url: string) => Promise<{ allow: boolean; reason?: string; addresses?: string[] }>;
   /** The org's model policy for a `provider/model` id (modelAllowed). A model it forbids is refused even when the
    *  client names it directly. */
   allowed: (modelRef: string) => boolean;
@@ -265,10 +266,17 @@ export function buildImageEditRequest(model: ImageEditModel, key: string, prompt
   return { url, init: { method: "POST", headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" }, body: JSON.stringify(body) } };
 }
 
-async function allowed(deps: ImageEditDeps, url: string): Promise<void> {
-  let verdict: { allow: boolean; reason?: string };
+/** How to send a request to `url` after its egress check: to the checked addresses in order when the check names them
+ *  (the name stays the Host and TLS server name), else as it is. Redirects are never followed. */
+async function allowed(deps: ImageEditDeps, url: string): Promise<(init: RequestInit) => Promise<Response>> {
+  let verdict: { allow: boolean; reason?: string; addresses?: string[] };
   try { verdict = await deps.egress(url); } catch { verdict = { allow: false }; }
-  if (verdict?.allow === true) return;
+  if (verdict?.allow === true) {
+    const addresses = verdict.addresses;
+    return addresses?.length
+      ? (init) => fetchPinned(new URL(url), addresses, { ...init, redirect: "error" } as BunFetchRequestInit, deps.fetch as unknown as typeof fetch)
+      : (init) => deps.fetch(url, { ...init, redirect: "error" });
+  }
   const host = new URL(url).host;
   const why = sanitizeProviderMessage(verdict?.reason, "").replace(/[.\s]+$/, "");
   throw new EditFail(`The network policy does not allow ${host}${why ? `: ${why}` : ""}.`);
@@ -332,9 +340,9 @@ export async function editImage(req: ImageEditRequest, deps: ImageEditDeps): Pro
   const timer = setTimeout(() => { ctl.abort(); expire(TIMEOUT); }, ms);
 
   const run = async (): Promise<{ bytes: Uint8Array; mime: ImageMime }> => {
-    await allowed(deps, url);
+    const send = await allowed(deps, url);
     let res: Response;
-    try { res = await deps.fetch(url, { ...init, signal: ctl.signal }); } catch {
+    try { res = await send({ ...init, signal: ctl.signal }); } catch {
       if (ctl.signal.aborted) throw TIMEOUT;
       throw new EditFail(`Could not reach ${name}.`);
     }
@@ -378,9 +386,9 @@ async function fetchResultUrl(raw: string, name: string, deps: ImageEditDeps, si
   let u: URL;
   try { u = new URL(raw); } catch { throw new EditFail(`${name} returned an image link that is not valid.`); }
   if (u.protocol !== "https:") throw new EditFail(`${name} returned an image link that is not https.`);
-  await allowed(deps, u.href);
+  const send = await allowed(deps, u.href);
   let res: Response;
-  try { res = await deps.fetch(u.href, { method: "GET", redirect: "error", signal }); } catch {
+  try { res = await send({ method: "GET", signal }); } catch {
     if (signal.aborted) throw TIMEOUT;
     throw new EditFail(`Could not download the edited image from ${name}.`);
   }

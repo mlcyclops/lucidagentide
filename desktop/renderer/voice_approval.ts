@@ -110,7 +110,7 @@ export function commandImpact(raw: string): string {
 
 export interface ApprovalPromptInput {
   tool: string; detail?: string; url?: string;
-  exec?: boolean; egress?: boolean; localFile?: boolean; danger?: boolean; program?: string;
+  exec?: boolean; egress?: boolean; localFile?: boolean; danger?: boolean; program?: string; reason?: string;
 }
 
 /** The spoken prompt: what it DOES and the realistic impact - never a raw command dump (the card
@@ -125,7 +125,7 @@ export function approvalPrompt(e: ApprovalPromptInput): string {
   if (e.egress) {
     return e.localFile
       ? `The agent wants to open a local file in your browser. Say approve or deny.`
-      : `The agent wants to visit ${speakableHost(e.url ?? e.detail ?? "a website")}. Say approve or deny.`;
+      : `The agent wants to visit ${speakableHost(e.url ?? e.detail ?? "a website")}.${e.reason ? ` ${speakableTarget(e.reason, 120)}.` : ""} Say approve or deny.`;
   }
   return `Permission needed for the ${e.tool} tool${e.detail ? `: ${speakableTarget(e.detail, 60)}` : ""}. Say approve or deny.`;
 }

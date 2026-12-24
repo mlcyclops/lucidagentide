@@ -118,8 +118,26 @@ describe("network targets: store files", () => {
     }
   });
 
+  test.skipIf(process.platform === "win32")("a store path that is a pipe asks at once", () => {
+    for (const name of [NAMES.whitelist, NAMES.egress]) {
+      const { home, omp } = freshHome();
+      expect(Bun.spawnSync(["mkfifo", join(omp, name)]).exitCode).toBe(0);
+      const started = Date.now();
+      expect([name, inHome<Loaded>(home, LOAD).asks]).toEqual([name, true]);
+      expect(Date.now() - started).toBeLessThan(5000);
+    }
+  });
+
+  test("a store file over 4 MiB cannot be read", () => {
+    for (const name of [NAMES.whitelist, NAMES.egress]) {
+      const { home, omp } = freshHome();
+      writeFileSync(join(omp, name), `{"version":1,"entries":[],"posture":{"allowAll":true,"allowWebSearch":true},"pad":"${"x".repeat(4 * 1024 * 1024)}"}`);
+      expect([name, inHome<Loaded>(home, LOAD).asks]).toEqual([name, true]);
+    }
+  });
+
   const SAVE = {
-    whitelist: `wl.saveWhitelist(wl.upsertEntry(wl.loadWhitelist(), { id: "n1", kind: "domain", pattern: "example.com", zone: "external", scope: "always" }));`,
+    whitelist: `wl.updateWhitelist((s) => wl.upsertEntry(s, { id: "n1", kind: "domain", pattern: "example.com", zone: "external", scope: "always" }));`,
     egress: `eg.recordEgress("https://example.com/", "allow-site");`,
   };
   for (const kind of ["whitelist", "egress"] as const) {

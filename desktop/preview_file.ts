@@ -21,7 +21,7 @@
 // loopback+token only.
 
 import { readFileSync, statSync } from "node:fs";
-import { isLocalFileTarget } from "./egress_policy.ts";
+import { isLocalFileTarget } from "./local_file_target.ts";
 import { PREVIEWABLE_EXT, PREVIEW_KIND_EXT, previewKindOf, type PreviewKind } from "./preview_resolve.ts";
 
 /** 5 MB for text-ish kinds: generous for a single-file game, and a bigger text file is a mistake, not a doc. */

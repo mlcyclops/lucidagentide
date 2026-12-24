@@ -161,13 +161,15 @@ describe("withinCallBudget (P-NETWL.3) + normProject", () => {
 describe("sanitizeStore / upsertEntry / removeEntry", () => {
   test("sanitize drops entries missing id or pattern and normalizes enums", () => {
     const s = sanitizeStore({ entries: [
-      { id: "a", pattern: "example.com", kind: "weird", zone: "nope", scope: "bogus" },
+      { id: "a", pattern: "example.com", kind: "weird", zone: "nope" },
+      { id: "c", pattern: "example.org", scope: "bogus" },
       { pattern: "no-id.com" },
       { id: "b" },
       "junk",
     ] });
     expect(s.version).toBe(1);
     expect(s.entries.length).toBe(1);
+    expect(s.dropped).toEqual(["example.org", "no-id.com", "(no name)", "(no name)"]);
     expect(s.entries[0]).toMatchObject({ id: "a", kind: "domain", zone: "external", scope: "always" });
   });
   test("sanitize keeps a valid auth ref but drops a secret-less / bad-kind one", () => {

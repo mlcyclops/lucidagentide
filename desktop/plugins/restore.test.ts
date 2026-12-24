@@ -41,7 +41,7 @@ afterEach(() => {
   rmSync(work, { recursive: true, force: true });
 });
 
-const deps = (over: Partial<RestoreDeps> = {}): RestoreDeps => ({ trusted: KEY.trusted, decide: async () => CLEAN, record: () => {}, managedEgress: {}, now: () => NOW, ...over });
+const deps = (over: Partial<RestoreDeps> = {}): RestoreDeps => ({ trusted: KEY.trusted, decide: async () => CLEAN, record: () => {}, managedEgress: {}, resolve: async () => ["93.184.215.14"], egress: {}, now: () => NOW, ...over });
 
 const WORLD_JS = "export default (host) => ({ id: 'christmas', label: 'Christmas' });\n";
 function buildWorld(over: Record<string, unknown> = {}): Buffer {

@@ -85,6 +85,8 @@ function v6Reason(g: readonly number[]): string | null {
   if (zeroTo(8)) return "an unspecified address";
   if (zeroTo(7) && g7 === 1) return "a loopback address";
   if (zeroTo(5) && g5 === 0xffff) return v4Reason(v4Of(g6, g7)); // IPv4-mapped
+  if (zeroTo(4) && g4 === 0xffff && g5 === 0) return "a reserved address"; // IPv4-translated (::ffff:0:0/96)
+  if (g0 === 0x64 && g1 === 0xff9b && g2 === 1) return "a reserved address"; // local-use translation prefix (RFC 8215)
   if (zeroTo(6)) return "a reserved address"; // IPv4-compatible (deprecated)
   if (g0 === 0x64 && g1 === 0xff9b && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) return v4Reason(v4Of(g6, g7)); // NAT64
   if (g0 === 0x2002) return v4Reason(v4Of(g1, g2)); // 6to4
@@ -195,27 +197,62 @@ async function check(raw: string, resolve: (host: string) => Promise<string[]>, 
   return { ok: true, url, address: addresses[0]!, literal };
 }
 
-/** The request URL: the checked address in place of the host name. */
-function pinned(url: URL, address: string): string {
+/** A request pinned to a checked address: the URL with the address in place of the name, the Host header, and for
+ *  https the name as TLS server name and certificate identity. The one way LUCID dials a checked address with fetch. */
+export interface PinnedRequest { url: string; host: string; tls?: BunFetchRequestInit["tls"] }
+export function pinnedRequest(url: URL, address: string): PinnedRequest {
   const u = new URL(url.toString());
+  const name = url.hostname;
+  const literal = name === address || name === `[${address}]`;
   u.hostname = address.includes(":") ? `[${address}]` : address;
-  return u.toString();
+  // An address the URL cannot hold (one with a zone, `fe80::1%2`) leaves the name in place: never send that.
+  if (!literal && u.hostname === name) throw new Error(`${address} cannot be put in a web address`);
+  return {
+    url: u.toString(),
+    host: url.host,
+    ...(url.protocol === "https:" && !literal
+      ? { tls: { serverName: name, checkServerIdentity: (_host: string, cert: Parameters<typeof checkServerIdentity>[1]) => checkServerIdentity(name, cert) } }
+      : {}),
+  };
 }
 
-function requestInit(c: { url: URL; literal: boolean }, signal: AbortSignal): BunFetchRequestInit {
-  const name = c.url.hostname;
+/** A request sent to a checked address goes there directly: a proxy from the environment would get the address, not
+ *  the name its NO_PROXY list names. */
+const DIRECT = { proxy: false } as unknown as BunFetchRequestInit;
+
+/** Connect errors: nothing was sent, so the next checked address may be tried. */
+const NOT_CONNECTED = new Set(["ECONNREFUSED", "ENETUNREACH", "EHOSTUNREACH", "EADDRNOTAVAIL", "ConnectionRefused", "FailedToOpenSocket", "NetworkUnreachable", "HostUnreachable"]);
+
+/** Send `init` to `url` at the checked `addresses`, in order: the next one is tried only when the connection could not
+ *  be made (nothing was sent). The name stays the Host and the TLS server name; no proxy from the environment is used. */
+export async function fetchPinned(url: URL, addresses: readonly string[], init: BunFetchRequestInit, fetchImpl: typeof fetch = fetch): Promise<Response> {
+  for (let i = 0; ; i++) {
+    let p: PinnedRequest;
+    try { p = pinnedRequest(url, addresses[i]!); } catch (e) {
+      if (i + 1 >= addresses.length) throw e;
+      continue; // an address the URL cannot hold: nothing was sent
+    }
+    try {
+      return await fetchImpl(p.url, { ...init, ...DIRECT, headers: { ...(init.headers as Record<string, string> | undefined), host: p.host }, ...(p.tls && { tls: p.tls }) });
+    } catch (e) {
+      const code = (e as { code?: unknown } | null)?.code;
+      if (i + 1 >= addresses.length || !(typeof code === "string" && NOT_CONNECTED.has(code))) throw e;
+    }
+  }
+}
+
+function requestInit(p: PinnedRequest, signal: AbortSignal): BunFetchRequestInit {
   return {
+    ...DIRECT,
     method: "GET",
     redirect: "manual",
     signal,
     headers: {
-      host: c.url.host,
+      host: p.host,
       accept: "text/html, text/plain, text/markdown, application/json;q=0.9",
       "user-agent": "LUCID-Knowledge-World/1 (grooming one page the user asked for)",
     },
-    ...(c.url.protocol === "https:" && !c.literal
-      ? { tls: { serverName: name, checkServerIdentity: (_host: string, cert: Parameters<typeof checkServerIdentity>[1]) => checkServerIdentity(name, cert) } }
-      : {}),
+    ...(p.tls && { tls: p.tls }),
   };
 }
 
@@ -239,7 +276,9 @@ async function readCapped(res: Response, max: number): Promise<Uint8Array | null
 }
 
 function decode(bytes: Uint8Array, charset: string | undefined): string {
-  try { return new TextDecoder(charset || "utf-8").decode(bytes); }
+  // A label the page sent: an unknown one throws, and utf-8 is used. (Node's types list only the labels it knows.)
+  const label = (charset || "utf-8") as ConstructorParameters<typeof TextDecoder>[0];
+  try { return new TextDecoder(label).decode(bytes); }
   catch { return new TextDecoder("utf-8").decode(bytes); }
 }
 
@@ -260,7 +299,8 @@ export async function safeFetchText(url: string, o: SafeFetchOptions = {}): Prom
     for (let hop = 0; ; hop++) {
       const c = await check(current, resolve, ctl.signal);
       if (!c.ok) return c;
-      const res = await doFetch(pinned(c.url, c.address), requestInit(c, ctl.signal));
+      const p = pinnedRequest(c.url, c.address);
+      const res = await doFetch(p.url, requestInit(p, ctl.signal));
       if (REDIRECTS.has(res.status)) {
         void res.body?.cancel().catch(() => {});
         const location = res.headers.get("location");

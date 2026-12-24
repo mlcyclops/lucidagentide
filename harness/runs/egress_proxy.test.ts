@@ -182,11 +182,22 @@ test("DNS: a DENIED query gets REFUSED and the upstream is NEVER contacted", asy
   upstream.close();
 });
 
-test("DNS: an ALLOWED query is forwarded to the upstream and the answer relayed back verbatim", async () => {
+test("DNS: an HTTPS question for a refused name gets an empty answer too", async () => {
+  proxy = new EgressProxy({ decide: allowOnly([]) });
+  const ep = await proxy.start();
+  const q = dnsQuery("example.org");
+  q[q.length - 3] = 65; // QTYPE=HTTPS
+  const reply = await udpRoundTrip(ep.dnsPort, q);
+  expect({ rcode: reply[3]! & 15, answers: reply.readUInt16BE(6) }).toEqual({ rcode: 0, answers: 0 });
+  expect(proxy.events.at(-1)?.decision.action).toBe("deny");
+});
+
+test("DNS: an ALLOWED query is forwarded to the upstream and its answer relayed back", async () => {
   const upstream = createSocket("udp4");
   await new Promise<void>((r) => upstream.bind(0, "127.0.0.1", () => r()));
-  const marker = Uint8Array.from([0x12, 0x34, 0x81, 0x80, 0, 1, 0, 1, 0, 0, 0, 0, 0xde, 0xad, 0xbe, 0xef]);
-  upstream.on("message", (_m, rinfo) => upstream.send(marker, rinfo.port, rinfo.address));
+  const question = [4, ...Buffer.from("pypi"), 3, ...Buffer.from("org"), 0, 0, 1, 0, 1];
+  const marker = Uint8Array.from([0x12, 0x34, 0x81, 0x80, 0, 1, 0, 1, 0, 0, 0, 0, ...question, 0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 93, 184, 215, 14]);
+  upstream.on("message", (m, rinfo) => { marker[0] = m[0]!; marker[1] = m[1]!; upstream.send(marker, rinfo.port, rinfo.address); });
   const upstreamPort = upstream.address().port;
 
   proxy = new EgressProxy({ decide: allowOnly(["pypi.org"]), upstream: { host: "127.0.0.1", port: upstreamPort } });
