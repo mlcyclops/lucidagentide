@@ -127,7 +127,7 @@ impl Fake {
     /// What `desktop/dev.ts` answers.
     fn answer(&self, call: &EngineCall, reply: EngineReply) {
         let mut w = self.world();
-        let path = call.path.clone();
+        let path = call.path.trim_end_matches("?fresh=1").to_owned();
         let body = body_of(call);
         if w.refuse.iter().any(|p| *p == path) {
             drop(w);
@@ -185,6 +185,10 @@ impl Fake {
 
 impl Engine for Fake {
     fn call(&self, call: EngineCall, reply: EngineReply) {
+        // The window says that somebody is in front of it: nothing of the first start's.
+        if call.path == "/api/needed" {
+            return reply(Ok(json!({ "ok": true }).to_string()));
+        }
         let mut w = self.world();
         let path = call.path.clone();
         let post = call.method == Method::Post;

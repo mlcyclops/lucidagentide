@@ -19,6 +19,7 @@ use lucid_ui_kit::widgets::{ToastOpts, ToastTone, tooltip};
 use serde_json::{Value, json};
 
 use super::{ANSWER_WITHIN, Inbox, Repeat, keep_all, place, send, take, wake_at};
+use crate::areas::omp_lists::FRESH_CONFIG;
 use crate::areas::providers::ProvidersChanged;
 use crate::areas::providers::auth::AuthStatus;
 use crate::areas::providers::hub::configured_provider_count;
@@ -491,7 +492,7 @@ impl FirstRun {
     fn lockdown_is_on(&mut self, ctx: &AreaCtx<'_>) {
         self.lockdown_on = true;
         self.facts.asksage = Some(Ok(json!({ "only": true })));
-        self.get(ctx, Tag::Config, "/api/config", keep_all);
+        self.get(ctx, Tag::Config, FRESH_CONFIG, keep_all);
         match self.step {
             Step::GovSetup { .. } if self.waiting.is_none() => self.finish_setup(ctx),
             Step::Provider => self.ask_provider(ctx),
