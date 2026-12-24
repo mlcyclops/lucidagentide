@@ -84,6 +84,23 @@ mod tests {
         Some(cmd.get_args().map(|a| a.display().to_string()).collect())
     }
 
+    /// A start that fails before the window (a port, a missing runtime) has no `Launch`, and still has to find this.
+    #[test]
+    fn the_file_is_found_from_the_program_alone() {
+        let dir = std::env::temp_dir().join(format!("lucid-software-gl-{}", std::process::id()));
+        let exe = dir.join("lucid-app.exe");
+        let gl = dir.join("resources").join("software-gl");
+        std::fs::create_dir_all(&gl).unwrap();
+        assert_eq!(file(&exe, "win32"), None, "a package without the file");
+        std::fs::write(gl.join("opengl32.dll"), b"").unwrap();
+        let found = file(&exe, "win32").expect("the file beside the program");
+        assert!(
+            found.ends_with("resources/software-gl/opengl32.dll"),
+            "{found:?}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     fn no_opengl() -> eframe::Result {
         Err(eframe::Error::OpenGL(
             "egui_glow requires opengl 2.0+. ".to_owned().into(),
