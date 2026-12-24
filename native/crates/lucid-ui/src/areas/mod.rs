@@ -296,6 +296,10 @@ pub struct FloatingDialog {
     pub modal: bool,
 }
 
+/// A button of area `id` outside the rail was pressed: opens it, or closes it when it shows.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct PressArea(pub(crate) AreaId);
+
 /// Something that happened to the window, sent to every area ([`Area::on_event`]).
 ///
 /// # How to add an event
