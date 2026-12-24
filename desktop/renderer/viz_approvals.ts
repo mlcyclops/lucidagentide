@@ -20,6 +20,7 @@
 // else hidden. In the ?vizDemo=1 feed every answer resolves locally (VizDemo.answer) and every surface says DEMO.
 
 import { ASK_CHANGED } from "../collab/fleet_status.ts";
+import { askPress } from "../collab/ask_press.ts";
 import { el } from "./dom.ts";
 import { esc } from "./format.ts";
 import { icon } from "./icons.ts";
@@ -135,6 +136,7 @@ export function mountApprovals(d: ApprovalsDeps): ApprovalsView {
     const node = m.nodes.get(a.node);
     if (node && open) takeAsk(m, node, { type: "permission", ...open }, Date.now());
     if (pop?.node === a.node) { pop.id = popAsk(m)?.id ?? pop.id; pop.note = ASK_CHANGED; }
+    askPress.changed();
   }
 
   async function settle(a: VizApproval, choice: "once" | "auto" | "deny"): Promise<void> {
@@ -249,7 +251,7 @@ export function mountApprovals(d: ApprovalsDeps): ApprovalsView {
     // With no ask open it closes, unless its own answer is under way: then it waits for the reply as painted.
     const { ask: a, changed, open } = popOutStep(m, pop.node, pop.id, !!pop.id && busy.has(pop.id));
     if (!a) { if (!open) close(); return; }
-    if (changed) { pop.id = a.id; pop.note = ASK_CHANGED; } // the painted ask left and nothing from here settled it
+    if (changed) { pop.id = a.id; pop.note = ASK_CHANGED; askPress.changed(); } // the painted ask left and nothing from here settled it
     const own = m.nodes.get(pop.node)?.approvals.length ?? 0;
     const demo = !!d.demo();
     const autoOpt = a.options ? askChoice(a.options, "always") : null;
@@ -299,7 +301,7 @@ export function mountApprovals(d: ApprovalsDeps): ApprovalsView {
     const t = ev.target as HTMLElement;
     if (t.closest("[data-viz-ask-close]")) { close(); return; }
     const b = t.closest<HTMLButtonElement>("[data-viz-ask-act]");
-    if (!b || b.disabled) return;
+    if (!b || b.disabled || askPress.clickHeld()) return;
     const a = shownAsk();
     if (a) answer(a, b.dataset.vizAskAct as "once" | "auto" | "deny");
   });
@@ -311,6 +313,7 @@ export function mountApprovals(d: ApprovalsDeps): ApprovalsView {
     const approve = (ev.key === "Enter" && !(t.matches("button") && !t.matches("[data-viz-ask-act=once]"))) || k === "a";
     if (!approve && k !== "d") return;
     ev.preventDefault();
+    if (ev.repeat || askPress.keyHeld()) return; // one press, one answer (ask_press.ts)
     const a = shownAsk();
     if (a && !busy.has(a.id)) answer(a, approve ? "once" : "deny");
   });

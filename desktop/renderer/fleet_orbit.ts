@@ -31,6 +31,7 @@ import { mountOrbitCanvas, type OrbitCanvasHandle, type OrbitRing, type OrbitSpo
 import { fleetModelOptions, rememberedSpokeModel, rememberSpokeModel, spawnModelDefault } from "./spoke_prefs.ts"; // P-SCROLL.1: new spokes open on the last spoke's model; colliding names show the route
 import { statusEta } from "./status_prefs.ts"; // P-PROGRESS.3: the experimental estimate is opt-in
 import { ASK_CHANGED, LANE_STATUS_ORDER, LANE_STATUS_WORDS, displayStatus } from "../collab/fleet_status.ts"; // P-STUCK-SHOW.1 (ADR-0519)
+import { askPress } from "../collab/ask_press.ts";
 import { laneChipHostHtml, paintPreviewChip } from "./preview_chip.ts"; // P-PREVIEW.CHIP1: the one preview chip
 import type { ChipState } from "./preview_curtain.ts"; // P-PREVIEW-CURTAIN.1 (ADR-0621)
 import { closeDeployPanel, closeRemotePanel, initOrbitRemote, layoutRemote, onDeployPanelClick, onRemoteHubClick, onRemotePanelClick, paintDeployPanel, paintRemotePanel, reconcileRemote, refreshDeployPanel, refreshRemote, refreshRemotePanel, orbitRemoteList, remoteCounts, remoteDeployVisible, remoteHubSectionHtml, remoteHubVisible, remotePanelNode, type OrbitRemoteDeps } from "./orbit_remote.ts"; // P-IDE-SPOKES.1 (ADR-0506), ADR-0508, P-RS-VIEW.1 (ADR-0539)
@@ -895,6 +896,7 @@ function onViewClick(ev: Event): void {
   if (t.closest("[data-orbit-spawn]")) { togglePanel("spawn"); return; }
   if (t.closest("[data-orbit-panel]")) { onPanelClick(t); return; }
   if (t.closest("[data-orbit-hub]")) { goHome(); return; }
+  if (t.closest(".orbit-approve button") && askPress.clickHeld()) return; // one press, one answer
   const askId = (t.closest(".orbit-approve") as HTMLElement | null)?.dataset.askId ?? "";
   const approveSession = t.closest("[data-orbit-allow-session]") as HTMLElement | null;
   if (approveSession) { void answer(approveSession.dataset.orbitAllowSession!, askId, true, "session"); return; }
@@ -974,7 +976,8 @@ let changedAsk = "";
  *  for the rest of the lane's session; the engine ignores scope on a deny (fail-closed). */
 async function answer(laneId: string, askId: string, allow: boolean, scope: ApprovalScope = "once"): Promise<void> {
   const r = await deps?.fleetAnswer(laneId, askId, allow, scope);
-  if (r?.changed) changedAsk = r.pendingApproval?.id ?? "";
+  // changed: the request is still open (the engine may give the same one back), so the composer's box shows it again
+  if (r?.changed) { changedAsk = r.pendingApproval?.id ?? ""; answeredAsk = null; askPress.changed(); }
   void refresh(false);
   void bannerRefresh(); // the composer's ask dock and the banner chip settle now, not at the next poll
 }
@@ -1503,7 +1506,7 @@ export function noteSpokeAsk(laneId: string, ask: PendingApproval): void {
 function paintAskDock(laneId: string | null, name: string, ask: PendingApproval | undefined): void {
   if (!laneId || !ask) { askDock?.remove(); askDock = null; askKey = ""; return; }
   const key = `${laneId}\u0001${ask.id}`;
-  if (answeredAsk && answeredAsk.key === key && Date.now() - answeredAsk.at < ASK_ECHO_MS) return;
+  if (answeredAsk && answeredAsk.key === key && performance.now() - answeredAsk.at < ASK_ECHO_MS) return;
   const why = changedAsk && ask.id === changedAsk ? ASK_CHANGED : "Stays here until you answer. Clicking elsewhere never dismisses it.";
   if (askDock?.isConnected && key === askKey) { ($(".spoke-ask-why", askDock) as HTMLElement).textContent = why; return; }
   const wrap = $(".composer-wrap") as HTMLElement | null;
@@ -1528,10 +1531,10 @@ function paintAskDock(laneId: string | null, name: string, ask: PendingApproval 
   ($(".spoke-ask-kind", node) as HTMLElement).textContent = ask.kind;
   node.addEventListener("click", (ev) => {
     const b = (ev.target as HTMLElement).closest("[data-spoke-ask]") as HTMLElement | null;
-    if (!b) return;
+    if (!b || askPress.clickHeld()) return;
     const v = b.dataset.spokeAsk;
     for (const btn of node.querySelectorAll("button")) (btn as HTMLButtonElement).disabled = true;
-    answeredAsk = { key, at: Date.now() };
+    answeredAsk = { key, at: performance.now() };
     if (askDock === node) { askDock = null; askKey = ""; }
     node.remove();
     void answer(laneId, ask.id, v !== "deny", v === "session" ? "session" : "once");
@@ -1558,7 +1561,7 @@ async function openVitals(): Promise<void> {
     // Fail closed: answer only the lane the banner names AND the composer drives right now.
     const l = bannerLane;
     const t = deps?.getTarget();
-    if (!btn || !l || l.id !== bannerLaneId || !t || !isLaneTarget(t) || t.laneId !== l.id) return;
+    if (!btn || askPress.clickHeld() || !l || l.id !== bannerLaneId || !t || !isLaneTarget(t) || t.laneId !== l.id) return;
     const v = btn.dataset.vitAnswer;
     void answer(l.id, (btn.closest(".spoke-vit-ask") as HTMLElement | null)?.dataset.askId ?? "", v !== "deny", v === "session" ? "session" : "once");
   });

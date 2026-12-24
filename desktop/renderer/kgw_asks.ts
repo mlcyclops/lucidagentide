@@ -18,6 +18,7 @@
 
 import type { LaneAnswerView, LaneView } from "./bridge.ts";
 import { ASK_CHANGED } from "../collab/fleet_status.ts";
+import { askPress } from "../collab/ask_press.ts";
 import { esc } from "./format.ts";
 import { icon } from "./icons.ts";
 import {
@@ -334,6 +335,8 @@ export function createAsksCore(d: Omit<KgwAsksDeps, "stage">, onChange: () => vo
       mains.delete(id);
       local.delete(id);
     } else if (open) {
+      st.busy = false; // the engine may give the same request back: its card answers again
+      askPress.changed();
       applyEvent(s, { source: a.node, origin: "chat", e: { type: "permission", ...open } }, now());
       settle();
       const shown = s.nodes.get(a.node)?.approvals[0];
@@ -550,7 +553,7 @@ export function createKgwAsks(d: KgwAsksDeps): KgwAsks {
     const id = btn.closest<HTMLElement>("[data-kgw-ask]")?.dataset.kgwAsk ?? "";
     if (act === "collapse") core.toggleCollapse();
     else if (act === "more") core.toggleMore();
-    else if (act === "once" || act === "always" || act === "deny") { if (id) void core.answer(id, act); }
+    else if (act === "once" || act === "always" || act === "deny") { if (id && !askPress.clickHeld()) void core.answer(id, act); }
     else if (act === "explain") { if (id) void core.explain(id); }
     else if (act === "full") {
       if (!id) return;

@@ -69,6 +69,7 @@ import { openRepoDetails, paintRepoChip } from "./repo_chip.ts"; // P-REPO.1 (AD
 import { repoSections, spokeRepo } from "./spoke_repo.ts"; // P-HUB-PICK.1 (ADR-0516): codebase name, color and the By repo grouping
 import { githubPickNote, mountRepoPicker, repoPickerHtml } from "./repo_picker.ts"; // P-REPO.1: pick a repo instead of typing a URL
 import { ASK_CHANGED, displayStatus, laneRollup } from "../collab/fleet_status.ts"; // P-PWA-FLEET.2: order + wording + counts shared with the phone's fleet bar
+import { askPress } from "../collab/ask_press.ts";
 // P-FLEET.L7: the transcript MODEL's clipboard text (lane_view draws the rest of it).
 import { transcriptCopyText, turnReplyText } from "./lane_transcript.ts";
 import { agedProgress, humanMs, progressLine, STREAMING_MS, withoutEstimate, type ProgressView } from "../turn_progress.ts"; // P-PROGRESS.1: pure (DOM-free)
@@ -2597,6 +2598,7 @@ async function answer(run: LaneRun, bar: HTMLElement, allow: boolean, scope?: Ap
   paintFrame(run); paintPill();
   const r = await deps.fleetAnswer(run.view.id, askId, allow, scope).catch(() => null); // no answer: the next poll re-surfaces it
   if (!r?.changed) return;
+  askPress.changed();
   run.view.pendingApproval = r.pendingApproval;
   run.view.status = "needs-approval";
   paintFrame(run); paintPill();
@@ -3007,7 +3009,7 @@ function onClick(ev: Event): void {
   if (t.closest("[data-fleet-send]")) { sendPrompt(run); return; }
   if (t.closest("[data-fleet-mic]")) { void toggleDictation(run.mic); return; } // P-STT.LANE1 (ADR-0754)
   if (t.closest("[data-fleet-cancel]")) { void deps.fleetCancel(run.view.id).catch(() => { /* stream end resolves the state */ }); return; }
-  const askBar = t.closest("[data-fleet-approve]") as HTMLElement | null;
+  const askBar = askPress.clickHeld() ? null : t.closest("[data-fleet-approve]") as HTMLElement | null; // one press, one answer
   if (askBar && t.closest("[data-fleet-allow-session]")) { void answer(run, askBar, true, "session"); return; }
   if (t.closest("[data-fleet-auto]")) { toggleAuto(run); return; }
   if (askBar && t.closest("[data-fleet-allow]")) { void answer(run, askBar, true); return; }
