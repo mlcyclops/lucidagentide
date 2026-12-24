@@ -6,7 +6,6 @@
 //! image count, Update and Send now on "next turn" items, remove, and a context menu with Copy
 //! prompt, Copy and remove, and Steer running turn.
 
-use crate::areas::settings::form::clicked_once;
 use egui::{Align, Layout, Sense, Ui, vec2};
 use lucid_ui_kit::look::look;
 use lucid_ui_kit::parts::thread::boxed;
@@ -179,7 +178,7 @@ pub fn stack_ui(
                             .inner;
                         for (label, tip, what) in &buttons {
                             let b = part_button(ui, push, None, label, PartSize::Fit);
-                            if clicked_once(&tooltip(b, tip)) {
+                            if tooltip(b, tip).clicked() {
                                 act = Some(*what);
                             }
                         }

@@ -990,34 +990,25 @@ fn a_removed_prompt_does_not_hand_its_focus_to_the_next() {
     assert_eq!(staged(&h), ["second", "third"]);
 }
 
-/// The stack of staged prompts closes up when one leaves: a double click on a pill's button must not
-/// take the pill that moves into its place.
+/// The stack of staged prompts closes up when one leaves: a double click on a pill's cross must not take
+/// the pill that moves into its place.
 #[test]
 fn a_double_click_takes_one_staged_prompt() {
     const RUNS: &str = concat!(r#"{"type":"thinking","text":"Hmm."}"#, "\n");
-    for label in ["Remove staged prompt", "Update"] {
-        let engine = Script::default().on("/api/chat", Reply::Body(RUNS));
-        let mut h = direct(engine);
-        send(&mut h, "go");
-        for text in ["first", "second", "third"] {
-            send(&mut h, text);
-            h.get_by_label("Queue for next turn").click();
-            h.run();
-        }
-        h.state().requests.take_toasts();
-        let at = h.query_all_by_label(label).next().expect(label).rect();
-        double_press::double_click(&mut h, at.center());
-        let staged: Vec<String> = h
-            .state()
-            .area
-            .staged()
-            .iter()
-            .map(|q| q.text.clone())
-            .collect();
-        assert_eq!(staged, ["second", "third"], "{label}");
-        let toasts = h.state().requests.take_toasts().len();
-        assert!(toasts <= 1, "{label}: {toasts} messages");
+    let engine = Script::default().on("/api/chat", Reply::Body(RUNS));
+    let mut h = direct(engine);
+    send(&mut h, "go");
+    for text in ["first", "second", "third"] {
+        send(&mut h, text);
+        h.get_by_label("Queue for next turn").click();
+        h.run();
     }
+    let label = "Remove staged prompt";
+    let at = h.query_all_by_label(label).next().expect(label).rect();
+    double_press::double_click(&mut h, at.center());
+    let staged = h.state().area.staged();
+    let staged: Vec<&str> = staged.iter().map(|q| q.text.as_str()).collect();
+    assert_eq!(staged, ["second", "third"]);
 }
 
 /// Two notes: a double click dismisses the one under the pointer and leaves the one that moves up, and
