@@ -20,8 +20,8 @@ use crate::areas::jobs::recovery::{
     EngineRestart, Outcome, RecoveryRequest, RecoverySupervisor, RunId, Turn,
 };
 use crate::areas::{
-    AreaCtx, AreaId, EngineCall, RecoveryEvent, RecoveryMsg, Relaunch, RelaunchOutcome,
-    RelaunchTicket, ShellEvent,
+    AreaCtx, EngineCall, RecoveryEvent, RecoveryMsg, Relaunch, RelaunchOutcome, RelaunchTicket,
+    ShellEvent,
 };
 
 /// `window.setTimeout(decide, 1200)` in `maybeWhatsNew`.

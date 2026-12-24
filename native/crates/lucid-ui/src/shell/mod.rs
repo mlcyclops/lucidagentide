@@ -204,8 +204,8 @@ fn is_typing(e: &egui::Event) -> bool {
     match e {
         egui::Event::Text(_) | egui::Event::Paste(_) | egui::Event::Ime(_) => true,
         egui::Event::Key { key, modifiers, .. } => {
-            !(modifiers.ctrl || modifiers.alt || modifiers.command)
-                && !matches!(key, egui::Key::Escape | egui::Key::Tab)
+            let combined = modifiers.ctrl || modifiers.alt || modifiers.command;
+            !combined && !matches!(key, egui::Key::Escape | egui::Key::Tab)
         }
         _ => false,
     }

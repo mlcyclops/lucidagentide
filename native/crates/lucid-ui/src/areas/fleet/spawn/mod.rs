@@ -356,13 +356,7 @@ impl SpawnForm {
     /// Sends what the form asked for and lands replies. True once a spawn succeeded, so the
     /// grid refreshes at once (`await refresh()`).
     pub(crate) fn pump(&mut self, now: f64, ctx: &AreaCtx<'_>, policy: &PolicyReads) -> bool {
-        if std::mem::take(&mut self.load) {
-            self.models_asked = (now, 1);
-            self.send_loads(ctx);
-        } else if self.wants_models() && now - self.models_asked.0 >= MODELS_AGAIN_S {
-            self.models_asked = (now, self.models_asked.1 + 1);
-            self.ask_models(ctx);
-        }
+        self.load_lists(now, ctx);
         self.picker.pump(ctx);
         self.pump_browse(ctx);
         if self.ws_asked < self.ws_wanted {
@@ -538,6 +532,17 @@ impl SpawnForm {
             self.vault = Vault::On(on);
         }
         r
+    }
+
+    /// Reads what a newly opened form shows, and the model list again while it is empty.
+    fn load_lists(&mut self, now: f64, ctx: &AreaCtx<'_>) {
+        if std::mem::take(&mut self.load) {
+            self.models_asked = (now, 1);
+            self.send_loads(ctx);
+        } else if self.wants_models() && now - self.models_asked.0 >= MODELS_AGAIN_S {
+            self.models_asked = (now, self.models_asked.1 + 1);
+            self.ask_models(ctx);
+        }
     }
 
     /// The open form got a list without models, and may still get another.

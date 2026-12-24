@@ -636,7 +636,6 @@ impl ChatArea {
                 let mut t = ToastOpts::new("Tool call quarantined", format!("{reason}."));
                 t.meta = Some(meta);
                 ctx.toast(t);
-                ctx.raise(ShellEvent::of(crate::areas::context_meter::GateBlocked));
             }
             ChatEvent::Slow { waited_ms, pending } if !self.slow_toasted => {
                 // stall_notice.ts: the once-per-turn toast; Stop is the way out.
@@ -1304,17 +1303,7 @@ impl Area for ChatArea {
         if !running && self.was_running && self.turn_done {
             self.release_held(ctx, now);
         }
-        if self.sends_when_up
-            && !running
-            && ctx.engine().is_running()
-            && self.composer.draft_atts() == 0
-            // The previous session may come back first ([`Self::unstage_waiting`]).
-            && !crate::shell::signals::restoring(ui.ctx())
-            && !self.composer.is_paused()
-        {
-            self.sends_when_up = false;
-            self.send_next(ctx, now);
-        }
+        self.send_waiting(ui, ctx, now);
         self.was_running = self.transcript.is_running();
         crate::shell::signals::set_turn(ui.ctx(), self.was_running);
         if let Some(act) = stack_ui(ui, &self.staged, running, self.stop_holds) {
@@ -1336,13 +1325,7 @@ impl Area for ChatArea {
         self.each_part(|p, chat| p.composer_ui(chat, ui, ctx));
         match self.composer.ui_with(ui, running, ctx) {
             Some(ComposerAction::Send(text)) if !ctx.engine().is_running() => {
-                // Held above the box, and sent once when the engine is there.
-                self.stage(text, ctx);
-                self.sends_when_up = true;
-                ctx.toast(ToastOpts::new(
-                    "The engine is not ready yet",
-                    "Your message waits above the box and goes out as soon as it is.",
-                ));
+                self.wait_for_engine(text, ctx);
             }
             Some(ComposerAction::Send(text)) => {
                 // Sent, not re-staged: an Update's old slot no longer applies.
@@ -1403,6 +1386,31 @@ impl ChatArea {
             return;
         }
         self.send_next(ctx, now);
+    }
+
+    /// Holds a message above the box, to send it once when the engine is there.
+    fn wait_for_engine(&mut self, text: String, ctx: &AreaCtx<'_>) {
+        self.stage(text, ctx);
+        self.sends_when_up = true;
+        ctx.toast(ToastOpts::new(
+            "The engine is not ready yet",
+            "Your message waits above the box and goes out as soon as it is.",
+        ));
+    }
+
+    /// Sends what [`Self::wait_for_engine`] holds, when it can go.
+    fn send_waiting(&mut self, ui: &Ui, ctx: &AreaCtx<'_>, now: f64) {
+        if self.sends_when_up
+            && !self.transcript.is_running()
+            && ctx.engine().is_running()
+            && self.composer.draft_atts() == 0
+            // The previous session may come back first ([`Self::unstage_waiting`]).
+            && !crate::shell::signals::restoring(ui.ctx())
+            && !self.composer.is_paused()
+        {
+            self.sends_when_up = false;
+            self.send_next(ctx, now);
+        }
     }
 
     /// Another conversation opened while a message waited for the engine: it was not written for that
