@@ -5,8 +5,10 @@
 //
 // The rules are written as data in fixtures/policy_cases/network.json, so another implementation can read
 // the same file. `cases`: one decision each. `hosts`: target to host, or null for no host. `stored_files`:
-// the text of a store file (null: missing), what loading it gives, and whether https://example.org/ asks
-// when the other store file is `other`. `quiet`: everyday targets that do not ask with the default settings.
+// the text of a store file (null: missing), what loading it gives, whether https://example.org/ asks when the
+// other store file is `other`, and `posture`, the two switches in effect with both files (a web search is
+// approved without asking only while allowWebSearch is on). `quiet`: everyday targets that do not ask with the
+// default settings.
 //
 // The store files are read and written in a child process whose home is a temp folder.
 
@@ -25,7 +27,7 @@ interface NetworkCase {
 }
 interface StoredCase {
   id: string; file: "whitelist" | "egress"; text: string | null; other: string | null;
-  loaded: Record<string, unknown>; asks: boolean;
+  loaded: Record<string, unknown>; asks: boolean; posture: { allowAll: boolean; allowWebSearch: boolean };
 }
 const { cases, hosts, stored_files, quiet } = file as unknown as {
   cases: NetworkCase[]; hosts: Record<string, string | null>; stored_files: StoredCase[]; quiet: string[];
@@ -90,11 +92,12 @@ console.log("RESULT " + JSON.stringify(out ?? null));`;
   return JSON.parse(line.slice(7)) as T;
 }
 
-interface Loaded { whitelist: Record<string, unknown>; egress: Record<string, unknown>; asks: boolean }
+interface Loaded { whitelist: Record<string, unknown>; egress: Record<string, unknown>; asks: boolean; posture: StoredCase["posture"] }
 const LOAD = `const w = wl.loadWhitelist(); const g = eg.loadEgress() ?? {};
 return { whitelist: { allowAll: w.posture.allowAll, allowWebSearch: w.posture.allowWebSearch, entries: w.entries.length },
   egress: { dangerMode: g.dangerMode ?? false, allowHosts: (g.allowHosts ?? []).length },
-  asks: eg.egressDecide({ url: "https://example.org/", whitelist: w, egress: g }).verdict === "prompt" };`;
+  asks: eg.egressDecide({ url: "https://example.org/", whitelist: w, egress: g }).verdict === "prompt",
+  posture: eg.egressPosture() };`;
 
 describe("network targets: store files", () => {
   for (const s of stored_files) {
@@ -103,7 +106,7 @@ describe("network targets: store files", () => {
       if (s.text !== null) writeFileSync(join(omp, NAMES[s.file]), s.text);
       if (s.other !== null) writeFileSync(join(omp, NAMES[s.file === "whitelist" ? "egress" : "whitelist"]), s.other);
       const got = inHome<Loaded>(home, LOAD);
-      expect({ loaded: got[s.file], asks: got.asks }).toEqual({ loaded: s.loaded, asks: s.asks });
+      expect({ loaded: got[s.file], asks: got.asks, posture: got.posture }).toEqual({ loaded: s.loaded, asks: s.asks, posture: s.posture });
     });
   }
 
