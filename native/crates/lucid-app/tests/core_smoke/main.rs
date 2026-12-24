@@ -114,7 +114,7 @@ fn run(only: &[usize]) -> Result<bool, String> {
 
     let desk = desk::Desk::start(&bus, &dir.join("home"))?;
     let model = model::Model::start().map_err(text("the test provider"))?;
-    let mut w = world::World::new(desk, model, program.clone(), dir.clone())?;
+    let mut w = world::World::new(desk, model, program.clone(), dir.clone(), bus.clone())?;
     let public = std::env::var_os("GITHUB_ACTIONS").is_some();
     let mut n = report::Numbers::default();
     let mut results = Vec::new();
@@ -169,6 +169,7 @@ fn run(only: &[usize]) -> Result<bool, String> {
         n.programs.clear();
     }
     w.end();
+    n.lost = w.lost.take();
     let t = report::write(&out, &program, &results, &w.starts, &n, &w.routes())
         .map_err(text("the report"))?;
     let _ = std::fs::copy(w.routes(), out.join("routes.log"));

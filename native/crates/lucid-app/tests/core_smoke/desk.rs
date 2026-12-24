@@ -46,6 +46,10 @@ impl Node {
     pub(crate) fn is_button(&self) -> bool {
         matches!(self.role, 43 | 62)
     }
+    /// AT-SPI role `SCROLL_BAR` (48).
+    pub(crate) fn is_scroll_bar(&self) -> bool {
+        self.role == 48
+    }
     /// AT-SPI `ENABLED` (8) and `SENSITIVE` (24).
     pub(crate) fn enabled(&self) -> bool {
         self.states & (1 << 8) != 0 || self.states & (1 << 24) != 0

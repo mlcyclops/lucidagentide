@@ -45,10 +45,14 @@ pub(crate) struct World {
     package: Option<PathBuf>,
     /// Home, project and records of this run.
     pub(crate) dir: PathBuf,
+    /// A folder with a short path, for what holds sockets: their paths may have about 100 characters.
+    short: PathBuf,
     pub(crate) mark: String,
     port: u16,
     pub(crate) app: Option<App>,
     pub(crate) starts: Vec<Start>,
+    /// Fields that did not keep what was typed the first time.
+    pub(crate) lost: std::cell::RefCell<Vec<String>>,
 }
 
 /// Has a button with exactly this name.
@@ -85,19 +89,20 @@ const RECORDER: &str = ".omp/agent/core-smoke-record.js";
 const GREET: &str = r#"{"name":"greet","description":"Greets","body":"Please greet the gardener named $ARGS","mode":"send","spec_version":1,"created_at":1,"updated_at":1}"#;
 
 impl World {
-    pub(crate) fn new(desk: Desk, model: Model, program: PathBuf, dir: PathBuf) -> Res<Self> {
+    pub(crate) fn new(
+        desk: Desk,
+        model: Model,
+        program: PathBuf,
+        dir: PathBuf,
+        short: PathBuf,
+    ) -> Res<Self> {
         let package = program
             .parent()
             .and_then(|d| d.join("resources").canonicalize().ok())
             .filter(|d| d.join("repo").is_dir());
         let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
         let repo = package.is_none().then_some(checkout.as_path());
-        for d in [
-            "home/.omp/agent",
-            "home/projects/garden/.omp/commands",
-            "tmp",
-            "run",
-        ] {
+        for d in ["home/.omp/agent", "home/projects/garden/.omp/commands"] {
             fs::create_dir_all(dir.join(d)).map_err(text("the run's folder"))?;
         }
         // xAI's address leads to the offline provider; everything else is omp's own.
@@ -164,9 +169,11 @@ impl World {
             package,
             mark: format!("{}-{port}", std::process::id()),
             dir,
+            short,
             port,
             app: None,
             starts: Vec::new(),
+            lost: std::cell::RefCell::default(),
         })
     }
 
@@ -206,8 +213,7 @@ impl World {
         preload.push(self.home().join(RECORDER));
         c.envs(self.desk.env())
             .env("HOME", self.home())
-            .env("TMPDIR", self.dir.join("tmp"))
-            .env("XDG_RUNTIME_DIR", self.dir.join("run"))
+            .env("XDG_RUNTIME_DIR", &self.short)
             .env("LUCID_PORT", self.port.to_string())
             // No entries in the machine's task scheduler.
             .env("LUCID_JOB_OS_TASKS", "0")
@@ -271,7 +277,14 @@ impl World {
 
     /// Waits for the message box, and notes how long the start took.
     pub(crate) fn wait_ready(&mut self) -> Res<()> {
-        self.wait("the message box", 60, |w, n| w.message_box(n).map(|_| ()))?;
+        self.wait("the message box", 60, |w, n| {
+            // The screen of a failed start: its reason stands under its title.
+            let title = n.iter().position(|n| n.name.contains("did not start"));
+            if let Some(reason) = title.and_then(|i| n.get(i + 1)) {
+                return Some(Err(format!("the window says: {}", reason.name)));
+            }
+            w.message_box(n).map(|_| Ok(()))
+        })??;
         if let (Some(a), Some(s)) = (&self.app, self.starts.last_mut())
             && s.ready.is_none()
         {
@@ -405,19 +418,31 @@ impl World {
         Ok(at)
     }
 
-    /// Where `n` is, after turning the wheel over its column until it is on the screen.
+    /// From where to where the list right around `at` shows its rows: as far as its scroll bar goes.
+    fn shown_rows(&self, at: Place) -> Res<std::ops::Range<i32>> {
+        let bar = self
+            .nodes()?
+            .iter()
+            .filter(|n| n.is_scroll_bar())
+            .filter_map(|n| self.desk.place(n).ok())
+            .filter(|b| b.h > b.w && b.x >= at.x + at.w / 2)
+            .min_by_key(|b| b.x);
+        Ok(bar.map_or(0..i32::from(SCREEN.1), |b| b.y..b.y + b.h))
+    }
+
+    /// Where `node` is, after turning the wheel over its column until its list shows it. What the wheel
+    /// does not move is in no list, and is taken where it is.
     fn in_sight(&self, node: &Node, what: &str) -> Res<Place> {
-        let (w, h) = (i32::from(SCREEN.0), i32::from(SCREEN.1));
         let mut place = self.desk.place(node)?;
-        for _ in 0..40 {
+        for _ in 0..60 {
+            let rows = self.shown_rows(place)?;
             let (x, y) = place.center();
-            // The Fleet window ends near y 780, so what lies lower may be cut off. A thing that does
-            // not move with the wheel is taken where it is.
-            if place.w > 0 && (0..740).contains(&y) {
+            if place.w > 0 && rows.contains(&(y - 10)) && rows.contains(&(y + 10)) {
                 return Ok(place);
             }
-            let step = if y > h / 2 { 2 } else { -2 };
-            self.desk.wheel((x.clamp(20, w - 20), h / 2), step)?;
+            let middle = i32::midpoint(rows.start, rows.end);
+            let step = if y > middle { 1 } else { -1 };
+            self.desk.wheel((x, middle), step)?;
             let now = self.desk.place(node)?;
             if now == place {
                 return Ok(place);
@@ -427,8 +452,18 @@ impl World {
         Err(format!("{what} does not come into sight"))
     }
 
-    /// Clicks the field `name` and types `s` over what is there.
+    /// Clicks the field `name` and types `s` over what is there. Text that does not stay is typed once
+    /// more, as a user does, and the field is noted in [`World::lost`].
     pub(crate) fn fill(&self, name: &str, s: &str) -> Res<()> {
+        let first = self.type_into(name, s);
+        if first.is_ok() {
+            return first;
+        }
+        self.lost.borrow_mut().push(name.to_owned());
+        self.type_into(name, s)
+    }
+
+    fn type_into(&self, name: &str, s: &str) -> Res<()> {
         // The last: an account's own field for the key comes before the plain one.
         let field = |n: &[Node]| {
             n.iter()

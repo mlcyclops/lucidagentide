@@ -32,6 +32,8 @@ pub(crate) struct Numbers {
     /// What outlived the app, and when the last of it was gone.
     pub(crate) left: Vec<String>,
     pub(crate) all_gone: Option<Duration>,
+    /// Fields that lost typed text ([`crate::world::World::lost`]).
+    pub(crate) lost: Vec<String>,
     pub(crate) memory_idle: Memory,
     pub(crate) memory_turn: Memory,
     pub(crate) start: Option<Span>,
@@ -59,6 +61,7 @@ impl Default for Numbers {
             close: None,
             left: Vec::new(),
             all_gone: None,
+            lost: Vec::new(),
             memory_idle: Memory::new(),
             memory_turn: Memory::new(),
             start: None,
@@ -175,6 +178,9 @@ pub(crate) fn write(
     if let Some(d) = n.close {
         let _ = writeln!(t, "| close pressed to the app's end | {} |", ms(d));
     }
+    for f in &n.lost {
+        let _ = writeln!(t, "| a field lost typed text | {f} |");
+    }
     if let Some(d) = n.all_gone {
         let _ = writeln!(t, "| the app's end to its last process gone | {} |", ms(d));
     }
@@ -219,6 +225,7 @@ pub(crate) fn write(
         "closeMs": n.close.map(millis),
         "allGoneMs": n.all_gone.map(millis),
         "outlived": n.left,
+        "lostText": n.lost,
         "memoryIdleMb": n.memory_idle.iter().cloned().collect::<BTreeMap<_, _>>(),
         "memoryTurnMb": n.memory_turn.iter().cloned().collect::<BTreeMap<_, _>>(),
         "programs": n.programs,
