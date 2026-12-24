@@ -22,8 +22,8 @@
 //   node desktop/scripts/demo_p_asksage_key_1.mjs
 //   LUCID_DEMO_REPO=<baseline checkout> node desktop/scripts/demo_p_asksage_key_1.mjs   (expected to fail)
 // Env: LUCID_DEMO_BROWSER (browser executable), LUCID_DEMO_BROWSER_ARGS (more arguments for it, separated by blanks),
-// LUCID_DEMO_PORT (7841), LUCID_DEMO_CDP_PORT (9351), LUCID_DEMO_OUT (a folder for a picture of the page when a
-// check fails).
+// LUCID_DEMO_PORT (7841), LUCID_DEMO_CDP_PORT (9351), LUCID_DEMO_OUT (a folder for pictures of the page: at each
+// step, and when a check fails), LUCID_DEMO_THEME (a theme id such as lucid-light; without it the engine's default).
 // Attach mode: LUCID_DEMO_URL=http://127.0.0.1:<port>/ plus LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> (or
 // LUCID_DEMO_CDP_URL=ws://...) of a QA engine that has never been set up and a usable key vault; never a user session.
 
@@ -58,7 +58,7 @@ async function startGateways() {
   return { seen, base, stop: () => server.close() };
 }
 
-export async function verifyAsksageKey(page, url, gateways) {
+export async function verifyAsksageKey(page, url, gateways, shot = async () => {}) {
   const results = {};
   const token = /<meta name="lucid-token" content="([^"]+)"/.exec(await (await fetch(url)).text())?.[1] ?? "";
   assert(token, `no lucid-token in ${url}`);
@@ -142,6 +142,7 @@ export async function verifyAsksageKey(page, url, gateways) {
   await surface("CUI setup dialog", "#govSetup .modal", ["#govKey", "#govBase", "#govSetupLater", "#govSetupSave"]);
   await type("#govKey", KEY.a, "CUI setup dialog");
   await type("#govBase", gateways.base("a"), "CUI setup dialog");
+  await shot("dialog");
   await click("#govSetupSave", "CUI setup dialog");
   await until("the CUI setup dialog did not close", async () => !(await page.$("#govSetup")));
   assert(sent.length === 1 && sent[0].path === "/api/asksage", `the key and the address were not one request: ${JSON.stringify(sent.map((s) => s.path))}`);
@@ -172,6 +173,7 @@ export async function verifyAsksageKey(page, url, gateways) {
     return notices.size > 0;
   });
   assert([...notices].some((t) => t.includes("key removed")), `no notice says that the key was removed: ${JSON.stringify([...notices])}`);
+  await shot("card-key-removed");
   now = await stored();
   assert(!now.configured && now.base === gateways.base("b"), `after a new address without a key: ${JSON.stringify(now)}`);
   await pause(3000); // the card loads its usage and datasets from the new address
@@ -189,6 +191,7 @@ export async function verifyAsksageKey(page, url, gateways) {
   await until("the third address was never sent its key", () => gateways.seen.c.has(KEY.c));
   assert(gateways.seen.c.size === 1 && gateways.seen.b.size === 0 && gateways.seen.a.size === 1, "an address was sent a key that was not entered for it");
   results.withKey = { configured: true, keysSent: { a: gateways.seen.a.size, b: gateways.seen.b.size, c: gateways.seen.c.size } };
+  await shot("card-with-key");
 
   // 5. The served bundle.
   const js = await (await fetch(new URL("app.js", url))).text();
@@ -203,14 +206,15 @@ function killTree(child) {
   try { process.kill(-child.pid, "SIGTERM"); } catch { child.kill("SIGTERM"); }
 }
 
-if (process.argv[1]?.endsWith("demo_p_asksage_key_1.mjs")) {
+/** Runs `run(page, url)` on a new page of a QA engine: one this starts and stops, with a browser of its own, or
+ *  the one the environment names (see the header). `name` names the picture a failed check leaves. */
+export async function onQaPage(name, run) {
   const repo = resolve(process.env.LUCID_DEMO_REPO ?? join(HERE, "..", ".."));
   const port = Number(process.env.LUCID_DEMO_PORT ?? 7841);
   const cdpPort = Number(process.env.LUCID_DEMO_CDP_PORT ?? 9351);
   let url = process.env.LUCID_DEMO_URL;
   let browserURL = process.env.LUCID_DEMO_BROWSER_URL;
-  const temp = mkdtempSync(join(tmpdir(), "lucid-demo-asksage-key-"));
-  const gateways = await startGateways();
+  const temp = mkdtempSync(join(tmpdir(), `lucid-demo-${name}-`));
   let engine = null, chrome = null, browser = null;
   try {
     if (!url) {
@@ -244,18 +248,29 @@ if (process.argv[1]?.endsWith("demo_p_asksage_key_1.mjs")) {
     browser = await puppeteer.connect(process.env.LUCID_DEMO_CDP_URL ? { browserWSEndpoint: process.env.LUCID_DEMO_CDP_URL, defaultViewport: null } : { browserURL, defaultViewport: null });
     const page = await browser.newPage();
     await page.bringToFront();
-    const results = await verifyAsksageKey(page, url, gateways).catch(async (e) => {
-      if (process.env.LUCID_DEMO_OUT) await page.screenshot({ path: join(process.env.LUCID_DEMO_OUT, "p_asksage_key_1_failed.png") }).catch(() => {});
+    const out = process.env.LUCID_DEMO_OUT, theme = process.env.LUCID_DEMO_THEME;
+    if (theme) await page.evaluateOnNewDocument((t) => localStorage.setItem("lucid.theme", t), theme);
+    const shot = async (step) => {
+      if (theme) assert(await page.evaluate(() => document.documentElement.dataset.theme) === theme, `the page is not in the theme ${theme}`);
+      if (out) await page.screenshot({ path: join(out, `${name}_${theme ?? "default"}_${step}.png`) });
+    };
+    return await run(page, url, shot).catch(async (e) => {
+      if (out) await page.screenshot({ path: join(out, `${name}_failed.png`) }).catch(() => {});
       throw e;
     });
-    console.log(JSON.stringify(results, null, 2));
-    console.log("P-ASKSAGE-KEY.1 passed: the AskSage key and its address are one save in the CUI setup dialog and on the AskSage card, and no address is sent a key that was entered for another one.");
   } finally {
     await browser?.disconnect().catch(() => {});
     killTree(chrome);
     killTree(engine);
-    gateways.stop();
     await pause(500);
     rmSync(temp, { recursive: true, force: true });
   }
+}
+
+if (process.argv[1]?.endsWith("demo_p_asksage_key_1.mjs")) {
+  const gateways = await startGateways();
+  try {
+    console.log(JSON.stringify(await onQaPage("p_asksage_key_1", (page, url, shot) => verifyAsksageKey(page, url, gateways, shot)), null, 2));
+    console.log("P-ASKSAGE-KEY.1 passed: the AskSage key and its address are one save in the CUI setup dialog and on the AskSage card, and no address is sent a key that was entered for another one.");
+  } finally { gateways.stop(); }
 }

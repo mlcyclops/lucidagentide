@@ -222,6 +222,7 @@ describe("a secret and the address it was entered for", () => {
     const store = useFakeStore(key);
     const now = (): unknown[] => [load().asksageBaseUrl, load().keys?.ASKSAGE_API_KEY, process.env.ASKSAGE_API_KEY];
     // An address that comes from outside counts while none is stored.
+    setAsksage({ baseUrl: "" }); // whatever a test before this one left in the environment goes
     delete process.env.ASKSAGE_API_KEY;
     process.env.ASKSAGE_BASE_URL = "https://outside.example";
     setKey("ASKSAGE_API_KEY", "key-outside");

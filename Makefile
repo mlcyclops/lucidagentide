@@ -1755,6 +1755,11 @@ demo-P-ASKSAGE-KEY.1: ## P-ASKSAGE-KEY.1: the AskSage key and the address it is 
 	$(BUN) test $(TEST_IGNORES) desktop/settings_vault.test.ts
 	node --check desktop/scripts/demo_p_asksage_key_1.mjs
 
+.PHONY: demo-P-SHARE-TURN.1
+demo-P-SHARE-TURN.1: ## P-SHARE-TURN.1: a new TURN server in the Share form empties the saved TURN credential; another STUN server does not, and a typed credential stays. Real-UI proof (starts its own QA engine and browser): node desktop/scripts/demo_p_share_turn_1.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/renderer/share_dock.test.ts
+	node --check desktop/scripts/demo_p_share_turn_1.mjs
+
 .PHONY: demo-P-ASKPLUS.1
 demo-P-ASKPLUS.1: ## P-ASKPLUS.1 (ADR-0632): the Ask Lucid "+" menu opens in front of the panel and above the bar in every dock mode; Esc closes only the menu; Visualize and Orbit give way to a docked Ask Lucid. Real-UI proof: LUCID_DEMO_CDP_URL=ws://... LUCID_DEMO_URL=http://127.0.0.1:<port>/ node desktop/scripts/demo_p_askplus_1.mjs against a QA instance
 	$(BUN) test $(TEST_IGNORES) desktop/renderer/popover_place.test.ts desktop/renderer/attach_ui.test.ts tools/ux_pr_gate.test.ts harness/adr_numbering.test.ts

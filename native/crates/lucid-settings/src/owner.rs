@@ -284,7 +284,8 @@ impl Owner {
     }
 
     fn save_in(&self, writing: &MutexGuard<'_, ()>, settings: Settings) -> Result<(), SaveError> {
-        let (loaded, taken) = settings.take_out()?;
+        let (loaded, mut taken) = settings.take_out()?;
+        taken.find_unseen(&*self.vault)?;
         let changes = diff(&loaded, &taken.file);
         // The secrets the file itself still holds move first, so that an old one cannot go over a new one.
         let (file, bytes) = self.current(writing)?;
@@ -303,9 +304,8 @@ impl Owner {
                 stored.clone()
             });
             if let Err(e) = known {
-                // The vault was read and then could not store, or a secret has to go that a vault which cannot be read
-                // may hold: nothing is saved, and the vault holds what it held.
-                if before.is_some() || taken.unseen {
+                // The vault was read and then could not store: nothing is saved, and it holds what it held.
+                if before.is_some() {
                     return Err(e.into());
                 }
                 // A vault that cannot be read may start afresh with the first new secret; there is nothing to put

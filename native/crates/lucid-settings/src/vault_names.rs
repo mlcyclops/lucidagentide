@@ -86,10 +86,10 @@ const TURN_REF: &str = "collabTurnCredentialRef";
 const TURN_URLS: &str = "collabIceUrls";
 const ASKSAGE_URL: &str = "asksageBaseUrl";
 const ASKSAGE_KEY: &str = "ASKSAGE_API_KEY";
-/// Where the AskSage key goes when no address is stored (`ASKSAGE_DEFAULT_BASE` in `desktop/settings_store.ts`).
+/// Where the `AskSage` key goes when no address is stored (`ASKSAGE_DEFAULT_BASE` in `desktop/settings_store.ts`).
 const ASKSAGE_DEFAULT_BASE: &str = "https://api.civ.asksage.ai/server";
 
-/// The address the AskSage key of these settings is sent to.
+/// The address the `AskSage` key of these settings is sent to.
 fn asksage_address(doc: &Object) -> &str {
     text(doc.get(ASKSAGE_URL))
         .unwrap_or(ASKSAGE_DEFAULT_BASE)
@@ -291,9 +291,30 @@ pub(crate) struct TakenOut {
     pub entries: Vec<(String, Option<Secret>)>,
     /// Changed `keys`; `None` for a removed one.
     pub keys: Vec<(String, Option<Secret>)>,
-    /// One of `keys` is removed although these settings did not show it: the vault may hold it all the same. The save
-    /// needs a vault that can be read.
-    pub unseen: bool,
+    /// A key that has to go although these settings did not show it: the vault may hold it all the same. The save
+    /// needs a vault that can be read, and removes the name where the vault holds it.
+    pub unseen: Option<String>,
+}
+
+impl TakenOut {
+    /// Looks for [`Self::unseen`] in the vault and adds its removal to [`Self::keys`] when it is there.
+    ///
+    /// # Errors
+    /// When the vault cannot be read: nothing may be saved then.
+    pub(crate) fn find_unseen(&mut self, vault: &dyn Vault) -> Result<(), VaultError> {
+        let Some(name) = self.unseen.take() else {
+            return Ok(());
+        };
+        let mut held = false;
+        vault.update(&mut |secrets| {
+            held = secrets.contains_key(&name);
+            Vec::new()
+        })?;
+        if held {
+            self.keys.push((name, None));
+        }
+        Ok(())
+    }
 }
 
 /// An entry without an id has a secret that cannot be named.
@@ -373,12 +394,12 @@ pub(crate) fn take_out(now: &Object, file: &Object, shown: &Object) -> Result<Ta
     })
 }
 
-/// The changed keys, and whether one of them is removed without having been shown.
+/// The changed keys, and the name of one that has to go without having been shown.
 fn take_out_keys(
     out: &mut Object,
     file: &Object,
     shown: &Object,
-) -> (Vec<(String, Option<Secret>)>, bool) {
+) -> (Vec<(String, Option<Secret>)>, Option<String>) {
     let empty = Object::new();
     let object = |doc: &Object| match doc.get("keys") {
         Some(Value::Object(keys)) => keys.clone(),
@@ -389,16 +410,14 @@ fn take_out_keys(
     // again, also when the vault could not be read and nothing shows that there is one.
     let moved = asksage_address(out) != asksage_address(shown)
         && text(old.get(ASKSAGE_KEY)) == text(now.get(ASKSAGE_KEY));
-    let unseen = moved && text(now.shift_remove(ASKSAGE_KEY).as_ref()).is_none();
-    let mut changed: Vec<(String, Option<Secret>)> = old
+    let unseen = (moved && text(now.shift_remove(ASKSAGE_KEY).as_ref()).is_none())
+        .then(|| format!("key:{ASKSAGE_KEY}"));
+    let changed: Vec<(String, Option<Secret>)> = old
         .keys()
         .chain(now.keys().filter(|env| !old.contains_key(*env)))
         .filter(|env| text(old.get(*env)) != text(now.get(*env)))
         .map(|env| (format!("key:{env}"), text(now.get(env)).map(Secret::new)))
         .collect();
-    if unseen {
-        changed.push((format!("key:{ASKSAGE_KEY}"), None));
-    }
     // What the file itself holds stays there, except the keys that changed.
     let before = object(file);
     let kept: Object = before

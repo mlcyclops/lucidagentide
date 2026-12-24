@@ -402,7 +402,8 @@ impl Sender {
     /// Nothing was sent, and nothing was changed.
     pub fn save(&self, settings: Settings) -> Result<Saving, SaveError> {
         let shared = &self.0;
-        let (loaded, taken) = settings.take_out()?;
+        let (loaded, mut taken) = settings.take_out()?;
+        taken.find_unseen(&*shared.view.vault)?;
         let (notes, changes): (Vec<_>, Vec<_>) =
             diff(&without_plain(&loaded), &without_plain(&taken.file))
                 .into_iter()
@@ -429,10 +430,7 @@ impl Sender {
             .into_iter()
             .chain(taken.keys.iter().cloned())
             .collect();
-        if taken.unseen {
-            // A secret that has to go, and that a vault which cannot be read may hold: nothing is saved.
-            shared.view.vault.update(&mut |_| secrets.clone())?;
-        } else if !secrets.is_empty() {
+        if !secrets.is_empty() {
             shared.view.vault.write(&secrets)?;
         }
         let mut state = lock(&shared.state);
