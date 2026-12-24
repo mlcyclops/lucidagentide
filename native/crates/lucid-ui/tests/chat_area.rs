@@ -36,6 +36,7 @@ struct FakeEngine {
     calls: Arc<Mutex<Vec<EngineCall>>>,
     body: Option<&'static str>,
     held: Arc<Mutex<Vec<EngineReply>>>,
+    needed: Arc<Mutex<usize>>,
 }
 
 impl fmt::Debug for FakeEngine {
@@ -79,8 +80,9 @@ impl Engine for FakeEngine {
         {
             return reply(Err(EngineError::NotStarted));
         }
-        // Nor the word that omp will be needed (src/areas/chat/omp_needed.rs).
+        // Nor the word that somebody is in front of the window; `needed` counts it.
         if call.path == "/api/needed" {
+            *self.needed.lock().expect("needed lock") += 1;
             return;
         }
         // So does the title bar repo chip (tests/repo_git_repo_chip.rs covers it). No repo here.
@@ -393,4 +395,32 @@ fn chat_lucid_light_narrow() {
         "lucid-light",
         NARROW,
     );
+}
+
+/// `docs/parity/lean-start.md`: a window in front has omp started once; one behind others starts nothing.
+#[test]
+fn the_window_in_front_has_omp_started() {
+    for in_front in [true, false] {
+        let engine = FakeEngine::answering(STREAM);
+        let needed = Arc::clone(&engine.needed);
+        let mut shell = Shell::new(Box::new(engine));
+        shell.set_theme("lucid-dark");
+        let mut h = Harness::builder()
+            .with_size(WIDE)
+            .build_ui_state(|ui, shell: &mut Shell| shell.ui(ui), shell);
+        // Building it has drawn it: one that was in front the whole time has told by now.
+        *needed.lock().expect("needed lock") = 0;
+        h.input_mut().focused = false;
+        h.run_steps(5);
+        assert_eq!(*needed.lock().expect("needed lock"), 0);
+        // More than a minute, so that the first word does not count any more.
+        h.input_mut().time = Some(100.0);
+        h.step();
+        h.input_mut().focused = in_front;
+        for i in 0..20_u8 {
+            h.input_mut().time = Some(100.1 + f64::from(i));
+            h.step();
+        }
+        assert_eq!(*needed.lock().expect("needed lock"), usize::from(in_front));
+    }
 }

@@ -6,7 +6,7 @@ Code: `desktop/lean_start.ts`, the part of `desktop/acp_backend.ts` that starts 
 
 ## The setting
 
-`IDLE_STOP_MS` in `native/crates/lucid-engine/src/engine.rs`, 10 minutes. It goes into the line as `ompIdleMs` and `whisperIdleMs`.
+`IDLE_STOP_MS` in `native/crates/lucid-engine/src/start_line.rs`, 10 minutes. It goes into the line as `ompIdleMs` and `whisperIdleMs`.
 
 ## omp
 
