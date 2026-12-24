@@ -49,6 +49,8 @@ function stream(path: string, body: object): { events: Ev[]; ended: Promise<void
 const allow = (e: Ev): string => (e.options!.find((o) => /once/.test(o.optionId)) ?? e.options![0]!).optionId;
 
 const app = await rustApp(arg("bin", ""), engine, root);
+/** What the page waited for: a browser keeps six connections to one address, so a few slow answers hold up the rest. */
+const SLOW = `performance.getEntriesByType("resource").filter((r) => r.duration > 1000).map((r) => [new URL(r.name).pathname, Math.round(r.startTime), Math.round(r.requestStart), Math.round(r.responseEnd)])`;
 const CARDS = `[...document.querySelectorAll(".perm")].filter((c) => c.offsetWidth && c.querySelector("[data-oid]:not([disabled])")).length`;
 const THREAD = `document.getElementById("thread")?.innerText ?? ""`;
 const openAt = async (place: string): Promise<void> => {
@@ -131,6 +133,9 @@ try {
   check("a second text while a turn runs joins that turn", (await get("/api/chat/status")).data.turnId === id);
   await post("/api/chat/permission", { id: (await four.next("permission"))!.id, optionId: null });
   await within(four.ended, 20_000, "turn four");
+
+  const slow = await app.eval<unknown>(SLOW);
+  console.log("     requests over a second [path, asked, sent, answered]:", JSON.stringify(slow));
 
   // 8. A frame and what it is allowed.
   await app.close("reports");
