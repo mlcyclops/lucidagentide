@@ -538,14 +538,18 @@ pub fn repo_root(resources_path: Option<&Path>, app_path: &Path) -> PathBuf {
     )
 }
 
-/// The whole `startDevServer` spawn: [`resolve_engine_spawn`] plus [`engine_env`], and how long omp's helper stays
-/// when the app has closed ([`IDLE_GRACE`]), unless the user has set that.
-pub fn plan(spawn: EngineSpawn, repo_root: &Path, inputs: &EngineEnvInputs<'_>) -> SpawnPlan {
-    let mut env = engine_env(inputs);
+/// Tells omp's helper how long to stay when the app has closed ([`IDLE_GRACE`]), unless the user has set that.
+fn set_idle_grace(env: &mut EnvPlan) {
     let (name, ms) = IDLE_GRACE;
     if env.get(name).is_none() {
         env.set(name, ms);
     }
+}
+
+/// The whole `startDevServer` spawn: [`resolve_engine_spawn`] plus [`engine_env`] and [`set_idle_grace`].
+pub fn plan(spawn: EngineSpawn, repo_root: &Path, inputs: &EngineEnvInputs<'_>) -> SpawnPlan {
+    let mut env = engine_env(inputs);
+    set_idle_grace(&mut env);
     SpawnPlan {
         program: spawn.cmd,
         args: spawn.args,
@@ -765,6 +769,14 @@ mod tests {
     }
 
     #[test]
+    fn the_users_own_idle_grace_stays() {
+        let mut env = EnvPlan::default();
+        env.set("OMP_DAEMON_IDLE_GRACE_MS", "9");
+        set_idle_grace(&mut env);
+        assert_eq!(env.get("OMP_DAEMON_IDLE_GRACE_MS"), Some("9"));
+    }
+
+    #[test]
     fn plan_env_is_complete_ordered_and_redacted() {
         let main_token = Token::new("MAIN-SECRET-0123".into());
         let vault_token = Token::new("VAULT-SECRET-4567".into());
@@ -857,18 +869,5 @@ mod tests {
             assert!(!dbg.contains(secret), "{secret} leaked in Debug");
         }
         assert!(dbg.contains("LUCID_MAIN_TOKEN"));
-        // What the user has set stays.
-        let own = [("OMP_DAEMON_IDLE_GRACE_MS".to_owned(), "9".to_owned())];
-        let inputs = EngineEnvInputs {
-            inherited: &own,
-            ..inputs
-        };
-        let spawn = EngineSpawn {
-            cmd: "/b/bun".into(),
-            args: Vec::new(),
-            compiled: false,
-        };
-        let env = plan(spawn, Path::new("/repo"), &inputs).env;
-        assert_eq!(env.get("OMP_DAEMON_IDLE_GRACE_MS"), Some("9"));
     }
 }

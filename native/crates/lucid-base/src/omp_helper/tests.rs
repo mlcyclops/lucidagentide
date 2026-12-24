@@ -100,6 +100,10 @@ fn serve(stream: Stream, board: &Mutex<Vec<Value>>, stopped: &Mutex<Vec<String>>
         .expect("sent");
     while let Ok(request) = link.read() {
         let mut board = board.lock().expect("the board");
+        // This one's user is away at every second look.
+        for unit in board.iter_mut().filter(|u| u["id"] == "back-again") {
+            unit["leases"] = json!(1 - unit["leases"].as_u64().expect("a number"));
+        }
         let result = if request["op"] == "stop" {
             let id = request["unit"].as_str().expect("an id").to_owned();
             assert_eq!(request["generation"], format!("g-{id}"));
@@ -121,6 +125,7 @@ fn only_what_lost_its_last_user_in_the_close_is_stopped() {
     let board = vec![
         unit("ours", "leases", 2),
         unit("shared", "leases", 2),
+        unit("back-again", "leases", 0),
         unit("idle-before", "leases", 0),
         unit("to-stay", "persist", 1),
         unit("service", "detached", 0),

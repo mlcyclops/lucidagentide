@@ -126,6 +126,9 @@ fn work(folder: &Path, settle: &Receiver<Instant>, tell: &Sender<()>) -> io::Res
     let Ok(until) = settle.recv() else {
         return Ok(());
     };
+    // The units without a user at the look before. Only two such looks in a row count: the helper learns of an agent's end
+    // connection by connection, and one stopped in between keeps it for two seconds more.
+    let mut left = HashSet::new();
     let mut asked = HashSet::new();
     while Instant::now() < until {
         let units = link.units()?;
@@ -135,11 +138,16 @@ fn work(folder: &Path, settle: &Receiver<Instant>, tell: &Sender<()>) -> io::Res
         if used.is_empty() {
             break;
         }
-        for unit in units.iter().filter(|u| u.leases == 0) {
-            if used.contains(&unit.id) && asked.insert(unit.id.clone()) {
+        let free = units
+            .iter()
+            .filter(|u| u.leases == 0 && used.contains(&u.id));
+        let free: Vec<&Unit> = free.collect();
+        for unit in &free {
+            if left.contains(&unit.id) && asked.insert(unit.id.clone()) {
                 link.stop(unit)?;
             }
         }
+        left = free.iter().map(|u| u.id.clone()).collect();
         thread::sleep(AGAIN);
     }
     let _ = tell.send(());

@@ -152,6 +152,11 @@ which imports the TS functions and writes the JSON the Rust tests read with `inc
 - Time budgets (`supervisor` module docs): 10 s for the process work of a start, 10 s for the stop in a restart, 20 s for
   a quit. When one runs out the engine is killed by its handle. A restart gives up between its steps once the run ends.
 - `wait_for_server` bounds each health GET at 3 s.
+- The end of a run also settles omp's helper (`__omp_worker_daemon`), which every omp of the user shares and which outlives
+  the engine: `lucid_base::omp_helper`. It is asked over its own protocol to stop the units that lose their last user in
+  the close; its process is never ended from here. `launch::plan` sets `OMP_DAEMON_IDLE_GRACE_MS` to 1000 unless the user has
+  set it, so the helper leaves one second after its last user. When the app was killed, the front door (`lucid-engine`)
+  does the same.
 - Pids in the run ledger and in discovery records must fit `u32`; TS accepts any positive integer. Real pids fit.
 - `resolve_nonce_group` errors on a numeric gid beyond `u32` (TS would hand it to `chown`, which fails).
 - `pid_alive` cannot see EPERM through std: Linux checks `/proc/<pid>`, other unix uses `ps -p` (exit 0 for any user's process), Windows asks `tasklist`. TS `process.kill(0, 0)` is true for pid 0; callers never pass 0.
