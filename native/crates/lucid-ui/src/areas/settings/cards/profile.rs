@@ -8,12 +8,17 @@
 //! Not here: "Take the tour" (the walkthrough is a shell overlay) and the immersive stage the
 //! LUCID Agent role flips (the shell's); the role itself is saved.
 
-use egui::{Id, RichText, Ui};
-use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, text_field, tooltip};
+use egui::{Id, Ui};
+use lucid_ui_kit::look::look;
+use lucid_ui_kit::parts::form::{Chip, Span, note_rich};
+use lucid_ui_kit::parts::{ButtonKind, NoteTone, TextInput};
+use lucid_ui_kit::type_scale::CAPTION;
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone, tooltip};
 use serde_json::{Value, json};
 
-use super::super::fetch::{Call, Fetch, arr, b, ready, s};
-use super::workspace::{data, field_row, field_width, post};
+use super::super::fetch::{Call, Fetch, arr, b, not_done, ready, refusal, s};
+use super::super::form::{field_row, field_width, icon_btn, note, trail_width};
+use super::workspace::{data, post};
 use super::{Card, CardReq};
 use crate::areas::AreaCtx;
 
@@ -45,6 +50,9 @@ const ROLES: [(&str, &str, &str); 5] = [
         "Hands-free conversation with LUCID itself - rails away, voice in, the stage on.",
     ),
 ];
+
+/// The glyphs of [`ROLES`] (`ROLE_META[..].icon`).
+const ROLE_ICONS: [&str; 5] = ["command", "shield", "graph", "eye", "spark"];
 
 /// `isValidEmail` (`desktop/renderer/app.ts`): `/^[^\s@]+@[^\s@]+\.[^\s@]+$/` on the trimmed text.
 fn is_valid_email(s: &str) -> bool {
@@ -79,6 +87,8 @@ struct Profile {
     role: String,
     save: Call,
     role_call: Call,
+    /// The role `role_call` asked for, by its place in [`ROLES`].
+    asked_role: Option<usize>,
     /// The two fields' ids, to skip a refill while the user types in one (`app.ts` 7641).
     field_ids: [Option<Id>; 2],
 }
@@ -93,8 +103,17 @@ impl Default for Profile {
             role: String::new(),
             save: Call::default(),
             role_call: Call::default(),
+            asked_role: None,
             field_ids: [None; 2],
         }
+    }
+}
+
+/// The role of `settingsData`; without one it is the developer's.
+fn role_of(d: &Value) -> String {
+    match s(d, "role") {
+        "" => "developer".to_owned(),
+        r => r.to_owned(),
     }
 }
 
@@ -112,10 +131,7 @@ impl Profile {
             s(d, "username").clone_into(&mut self.name);
             s(d, "email").clone_into(&mut self.email);
         }
-        self.role = match s(d, "role") {
-            "" => "developer".to_owned(),
-            r => r.to_owned(),
-        };
+        self.role = role_of(d);
         self.cur = Some(d.clone());
     }
 }
@@ -175,31 +191,36 @@ impl Card for Profile {
         if let Some(r) = self.save.poll() {
             self.saved(ctx, r);
         }
-        if let Some(Ok(v)) = self.role_call.poll() {
-            let d = data(&v).clone();
-            if !d.is_null() {
-                self.adopt(ui, &d);
+        if let Some(r) = self.role_call.poll() {
+            let asked = self.asked_role.take();
+            if let Some(why) = refusal(&r) {
+                if let Some(cur) = &self.cur {
+                    self.role = role_of(cur);
+                }
+                not_done(ctx, "View not changed", why);
+            } else {
+                if let Some(d) = r.ok().map(|v| data(&v).clone()).filter(|d| !d.is_null()) {
+                    self.adopt(ui, &d);
+                }
+                if let Some((_, label, blurb)) = asked.and_then(|i| ROLES.get(i)) {
+                    ctx.toast(ToastOpts::new(format!("{label} view"), *blurb).timeout(2800.0));
+                }
             }
         }
-        ui.spacing_mut().item_spacing.y = 8.0;
-
-        let w = field_width(ui, 90.0);
-        let (n, ()) = field_row(
-            ui,
-            "Name",
-            w,
-            |ui| text_field(ui, &mut self.name, "Name"),
-            |_| {},
-        );
-        let mut save = false;
-        let (e, ()) = field_row(
+        let w = field_width(ui, trail_width(ui, &[&[("check", "Save")]]));
+        let name = TextInput::new(&mut self.name, "Name")
+            .hint("e.g. Ada Lovelace")
+            .width(w);
+        let (n, ()) = field_row(ui, "Name", w, |ui| ui.add(name), |_| {});
+        let email = TextInput::new(&mut self.email, "Email")
+            .hint("Optional, for code-activity attribution")
+            .width(w);
+        let (e, save) = field_row(
             ui,
             "Email",
             w,
-            |ui| text_field(ui, &mut self.email, "Email"),
-            |ui| {
-                save = button(ui, "Save").clicked();
-            },
+            |ui| ui.add(email),
+            |ui| icon_btn(ui, "check", "Save", ButtonKind::Ok).clicked(),
         );
         self.field_ids = [Some(n.id), Some(e.id)];
         if save {
@@ -225,12 +246,12 @@ impl Card for Profile {
 
         notes(ui, self.cur.as_ref());
         if let Some(i) = roles(ui, &self.role) {
-            let (id, label, blurb) = ROLES[i];
+            let id = ROLES[i].0;
             if self.role != id {
                 id.clone_into(&mut self.role);
                 self.role_call
                     .send(ctx, post("/api/settings", &json!({ "role": id })));
-                ctx.toast(ToastOpts::new(format!("{label} view"), blurb).timeout(2800.0));
+                self.asked_role = Some(i);
             }
         }
     }
@@ -261,7 +282,9 @@ fn notes(ui: &mut Ui, cur: Option<&Value>) {
         } else {
             format!(" ({})", domains.join(", "))
         };
-        ui.label(format!("Managed by {org}{req}{domains}."));
+        let rest = format!("{req}{domains}.");
+        let spans = [Span::T("Managed by "), Span::B(org), Span::T(&rest)];
+        note_rich(ui, NoteTone::Plain, "shield", &spans);
     }
     match att {
         Some(a) => {
@@ -270,43 +293,58 @@ fn notes(ui: &mut Ui, cur: Option<&Value>) {
             } else {
                 ""
             };
-            ui.label(format!(
-                "Code activity is attributed to {}{ws}.",
-                s(a, "identity")
-            ));
+            let (tone, icon) = if s(a, "source") == "email" {
+                (NoteTone::Ok, "check")
+            } else {
+                (NoteTone::Plain, "info")
+            };
+            let who = Span::B(s(a, "identity"));
+            let spans = [
+                Span::T("Code activity is attributed to "),
+                who,
+                Span::T(ws),
+                Span::T("."),
+            ];
+            note_rich(ui, tone, icon, &spans);
         }
-        None => {
-            ui.label(
-                "Your email tags how much code each model wrote, per repo (ADR-0030). Stored \
-                     on this machine only.",
-            );
-        }
+        None => note(
+            ui,
+            "Your email tags how much code each model wrote, per repo (ADR-0030). Stored on this machine only.",
+        ),
     }
 }
 
 /// The Role chips and the LUCID Agent hero; returns the clicked role's index.
 fn roles(ui: &mut Ui, role: &str) -> Option<usize> {
-    ui.label(RichText::new("Role").strong());
+    let l = look(ui.ctx());
+    CAPTION.weight(600.0).line_label(ui, "Role", l.txt_4);
     let mut pick: Option<usize> = None;
     ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
         for (i, (id, label, blurb)) in ROLES.iter().take(4).enumerate() {
-            let r = ui.selectable_label(role == *id, *label);
+            let chip = Chip::new(&l.role, label)
+                .icon(ROLE_ICONS[i], 13.0)
+                .selected(role == *id);
+            let r = ui.add(chip);
             if tooltip(r, &format!("{label} · {blurb}")).clicked() {
                 pick = Some(i);
             }
         }
     });
-    let (hid, _, hblurb) = ROLES[4];
-    let hero = ui.add_sized(
-        [ui.available_width(), 36.0],
-        egui::Button::selectable(
-            role == hid,
-            RichText::new("LUCID Agent   immersive stage · hands-free"),
-        ),
-    );
-    if tooltip(hero, hblurb).clicked() {
+    // `.role-seg-row { margin-bottom: 7px }`.
+    ui.add_space(7.0);
+    let (hid, label, hblurb) = ROLES[4];
+    let hero = Chip::new(&l.role_hero, label)
+        .icon(ROLE_ICONS[4], 14.0)
+        .rest("immersive stage · hands-free")
+        .width(ui.available_width())
+        .selected(role == hid);
+    if tooltip(ui.add(hero), hblurb).clicked() {
         pick = Some(4);
     }
-    ui.label(RichText::new("Shapes what you see first; nothing is ever locked away.").weak());
+    note(
+        ui,
+        "Shapes what you see first; nothing is ever locked away.",
+    );
     pick
 }
