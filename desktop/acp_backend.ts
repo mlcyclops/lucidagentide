@@ -870,6 +870,10 @@ class Backend {
   private folderHold: Promise<void> | null = null;
   private starting: Promise<void> | null = null;
   private sessioning: Promise<void> | null = null; // dedupe concurrent session/new (getConfig races it with a timeout)
+  /** The switch of a fresh session to the user's model, which session init does not wait for. Never rejects. */
+  private modelSet: Promise<unknown> | null = null;
+  /** How long a prompt waits for it. */
+  modelWaitMs = SESSION_MS;
   private listener: ((e: ChatEvent) => void) | null = null;
   // P-INTERJECT.1: when the current chat turn armed its listener (null when idle) - the /api/processes
   // "Master chat turn" entry. Meaningful only while `listener` is non-null.
@@ -903,8 +907,6 @@ class Backend {
   private restarts = 0;
   /** Set while a prompt waits for omp; Stop marks it, and then it is not sent. */
   private unsent: { stopped: boolean } | null = null;
-  /** The choice of the model for a new session. A prompt that was sent while omp started waits for it. */
-  private modelSet: Promise<unknown> | null = null;
   private catalogFile: string | null = null;
   /** restart() was asked for because something changed: only a new omp knows the lists. */
   private catalogStale = false;
@@ -1837,8 +1839,8 @@ class Backend {
         // ADR-0217 + R-07 (#347): on a FRESH session (launch / respawn), apply the model policy (AskSage
         // lockdown + managed allowed/denied) so the picker + status reflect a permitted model. FIRE-AND-FORGET
         // (never awaited): a slow/hung model switch must NOT block session init - which getConfig()/loadConfig()
-        // lean on - else the picker freezes on "updating...". The prompt() clamp (before every turn) is the
-        // authoritative fail-closed guarantee; this is best-effort UI sync.
+        // lean on - else the picker freezes on "updating...". prompt() waits for it instead (modelReady), and its
+        // clamp before every turn is the authoritative fail-closed guarantee.
         if (this.asksageLocked()) this.modelSet = this.enforceModelPolicy().catch(() => ({ ok: false }));
         // P-MODEL.1 (ADR-0250): otherwise never leave the fresh session on omp's hardcoded Opus default -
         // open on the last-used model, else the best one the user's configured providers expose, THEN clamp it to
@@ -1847,6 +1849,15 @@ class Backend {
       })().finally(() => { this.sessioning = null; });
     }
     await this.sessioning;
+  }
+
+  /** The fresh session has the user's model. Until then omp would answer with its own default. */
+  private async modelReady(): Promise<void> {
+    const late = Promise.withResolvers<"late">();
+    const timer = setTimeout(() => late.resolve("late"), this.modelWaitMs);
+    const done = await Promise.race([this.modelSet, late.promise]);
+    clearTimeout(timer);
+    if (done === "late") throw new Error("The agent has not switched to your model yet, so your message was not sent. Send it again in a moment.");
   }
 
   /** P-MODEL.1 (ADR-0250): apply the fresh-session model default. `remembered` is the last-used model
@@ -2368,7 +2379,7 @@ class Backend {
     if (this.idle) this.unsent = { stopped: false };
     try {
       await this.ensureSession();
-      if (this.idle) await Promise.race([this.modelSet, sleep(SESSION_MS)]);
+      await this.modelReady();
       if (this.recoveryTurn !== turn) return;
       turn.sessionId = this.sessionId;
       // ADR-0217 + R-07 (#347): FAIL-CLOSED model policy. Force the model to one permitted by the AskSage

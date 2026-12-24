@@ -2,7 +2,7 @@
 
 In the released app omp and whisper-server run from the first second. With the Rust app they run while they are in use. The TypeScript engine still starts both; `lucid-engine-rs` asks for this in the engine's start line ([engine-start-line.md](engine-start-line.md)). An engine without the two fields works as before.
 
-Code: `desktop/lean_start.ts`, the part of `desktop/acp_backend.ts` that starts at `startLean`, `native/crates/lucid-ui/src/areas/chat/omp_needed.rs`. Tests: `desktop/lean_start.test.ts`, with a stand-in for omp that runs as a real process.
+Code: `desktop/lean_start.ts`, the part of `desktop/acp_backend.ts` that starts at `startLean`, `native/crates/lucid-ui/src/shell/omp_needed.rs` and `native/crates/lucid-ui/src/areas/chat/omp_needed.rs`. Tests: `desktop/lean_start.test.ts`, with a stand-in for omp that runs as a real process, and `the_window_in_front_has_omp_started` in `native/crates/lucid-ui/tests/chat_area.rs`.
 
 ## The setting
 
@@ -10,7 +10,11 @@ Code: `desktop/lean_start.ts`, the part of `desktop/acp_backend.ts` that starts 
 
 ## omp
 
-**Start.** The message box sends `POST /api/needed` when it gets the focus, and at most once a minute while somebody types or prompts wait in the queue. The answer comes when omp has the session open. Opening or starting a session, a prompt, a scheduled job, a goal loop and a change of model or mode start omp as well. A prompt that is sent while omp starts waits for it. Stop in that time means that the prompt is not sent.
+**Start.** The window sends `POST /api/needed` when it comes to the front: at the start of the app after it has been drawn, and when the user returns from another program. After that it sends it on input, such as a click into the message box or a key. It never sends more than one a minute, so switching between windows does not repeat the start. A window behind others or a minimized one sends nothing, and a window in front that nobody touches lets omp stop. The answer comes when omp has the session open.
+
+While prompts wait in the queue the message box sends `{"keep":true}` once a minute. That keeps a running omp and starts none.
+
+Opening or starting a session, a prompt, a scheduled job, a goal loop and a change of model or mode start omp as well. A prompt that is sent while omp starts waits for it. Stop in that time means that the prompt is not sent.
 
 **Lists.** Models, modes and commands are shown from `omp-catalog.json` in the data folder until omp has given them in this run. The file belongs to one app version and one workspace. After a change that restarts omp (a key, an MCP server, the workspace) omp is asked again. A turn never uses the file: the model rules are applied to what omp itself says after its start.
 
