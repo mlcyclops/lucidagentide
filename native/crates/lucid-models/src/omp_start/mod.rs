@@ -12,15 +12,19 @@
 //! - A new folder of LUCID's own to start in, with the two empty settings files Bun is told to
 //!   use. omp goes to the workspace itself, by `--cwd`. LUCID's `start_preload.ts` keeps to that
 //!   for whatever omp starts of itself.
-//! - An environment made from a list (`Environment`), not the one of this process.
+//! - The environment the user started LUCID with, but for a few names, and LUCID's own variables
+//!   (`Environment`), not the one of this process.
 //! - LUCID's extensions and no others, through `native_session.ts`: one a session needs refuses
-//!   the session by name when it is not on disk, does not load or does not finish.
+//!   the session by name when it is not on disk, does not load or does not finish. One it can do
+//!   without is left out then, and `Omp::left_out` names it.
 //! - LUCID's settings files, the last word among omp's settings.
 //! - Nothing LUCID trusts, runs or cleans up lies in omp's own folder.
 
 mod bash_rules;
 mod environment;
 mod folder;
+mod models;
+mod parts;
 mod program;
 mod sandbox;
 
@@ -34,16 +38,17 @@ use lucid_base::repo_root::{KEYSTONE, RepoResolution, gate_refusal};
 use lucid_vault::env_name_policy::provider_key_envs;
 
 use crate::acp::{AcpClient, AcpSpawn, Handlers};
-use crate::omp_bin::{
-    OMP_PROBE_TIMEOUT, OmpCandidateInput, OmpResolution, PathOmp, ProbeVerdict, resolve_omp_bin,
-};
-use crate::proc::Tool;
+use crate::omp_bin::{OmpCandidateInput, OmpResolution, PathOmp, ProbeVerdict, resolve_omp_bin};
 
 pub use environment::Environment;
-pub use program::TESTED_OMP;
+pub use models::{OMP_ROLES, Permitted};
+pub use parts::LeftOut;
+pub use program::{TESTED_BUN, TESTED_OMP};
 pub use sandbox::{Carries, Isolation, Sandbox};
 
 use folder::StartFolder;
+use parts::Parts;
+use program::Program;
 
 /// The `--config` files written for this start, in the order omp reads them (later wins).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,8 +59,8 @@ use folder::StartFolder;
 pub struct ConfigOverlays {
     /// Who judges ([`lucid_policy::judgment_policy::write_judgment_overlay`]).
     pub judgment: PathBuf,
-    /// The heavy roles ([`crate::model_roles::write_model_roles_overlay`]). With
-    /// [`Models::Managed`] it is the host's part that each role has a permitted model.
+    /// The heavy roles ([`crate::model_roles::write_model_roles_overlay`]).
+    /// With [`Models::Managed`] the roles of [`Permitted`] win over it.
     pub model_roles: PathBuf,
     /// The tool-result window ([`crate::result_window::write_result_window_overlay`]).
     pub result_window: PathBuf,
@@ -71,7 +76,8 @@ pub struct ConfigOverlays {
 pub enum Redact {
     /// These names, never values, each as a shell variable is named. An empty list or any other
     /// text in it starts nothing: say [`Redact::Nothing`]. The provider keys and the secrets of
-    /// the workspace that this start hands over are hidden too.
+    /// the workspace that this start hands over are hidden too, and the user's own variables with
+    /// a name shaped like a credential's.
     Names(Vec<String>),
     /// The vault was read and hands no value to this process. Refused next to one that does.
     Nothing {
@@ -81,11 +87,11 @@ pub enum Redact {
 }
 
 /// Who decides which models omp may send text to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[expect(clippy::exhaustive_enums, reason = "a switch")]
 pub enum Models {
-    /// The organization's lists or the `AskSage` lock: omp goes to no other model by itself.
-    Managed,
+    /// The organization's lists or the `AskSage` lock: these and no others.
+    Managed(Permitted),
     /// The user.
     Free,
 }
@@ -243,6 +249,10 @@ pub enum LaunchError {
     /// The names to hide were none, or no names, or nothing to hide came without a reason or next
     /// to a secret.
     RedactNotStated,
+    /// The own folder lies in the workspace.
+    InWorkspace(PathBuf),
+    /// The permitted models say nothing, or a role has another one.
+    Models(String),
     /// The user's and the project's rules for shell commands could not be read.
     Rules(String),
     /// The question in which sandbox has no usable answer.
@@ -263,7 +273,13 @@ impl fmt::Display for LaunchError {
             Self::Program(problem)
             | Self::StartFolder(problem)
             | Self::Environment(problem)
+            | Self::Models(problem)
             | Self::Rules(problem) => write!(f, "{REFUSED}: {problem}"),
+            Self::InWorkspace(path) => write!(
+                f,
+                "{REFUSED}: {} is in the workspace, where LUCID keeps nothing it relies on",
+                path.display()
+            ),
             Self::Workspace(path) => {
                 write!(
                     f,
@@ -326,20 +342,55 @@ impl fmt::Debug for Ready {
 impl Ready {
     /// The client of this start. Nothing runs before its [`AcpClient::start`]. `log` takes omp's
     /// stderr ([`crate::acp::acp_log_path`]).
-    pub fn connect(self, handlers: Handlers, log: Option<PathBuf>) -> Omp {
+    pub fn connect(self, mut handlers: Handlers, log: Option<PathBuf>) -> Omp {
+        let parts = Parts::default();
+        handlers.on_stderr = parts.listen(handlers.on_stderr);
         let client = AcpClient::new(self.spawn, handlers, log);
         client.release_after_start(self.release);
         Omp {
             client,
+            parts,
             _folder: Arc::new(self.folder),
         }
     }
+}
+
+impl Ready {
+    /// As [`connect`](Self::connect), for an omp that a lane holder owns and keeps running after
+    /// this process ([`AcpClient::start_held`]). The folder it starts in then stays, also over
+    /// later starts, until [`remove_held_folder`] is called with the path given here, once that omp
+    /// has ended.
+    ///
+    /// # Errors
+    /// [`LaunchError::StartFolder`] when the folder could not be marked as held; nothing starts.
+    pub fn connect_held(
+        mut self,
+        handlers: Handlers,
+        log: Option<PathBuf>,
+    ) -> Result<(Omp, PathBuf), LaunchError> {
+        if let Err(error) = self.folder.hold() {
+            // Nothing starts, so nothing else will.
+            if let Some(release) = self.release.take() {
+                release();
+            }
+            return Err(error);
+        }
+        let folder = self.folder.path().to_owned();
+        Ok((self.connect(handlers, log), folder))
+    }
+}
+
+/// Remove the folder a held omp was started in ([`Ready::connect_held`]), once it has ended.
+/// Anything else stays as it is.
+pub fn remove_held_folder(folder: &Path) {
+    folder::remove_held(folder);
 }
 
 /// An omp that was started here, or is about to be. Clones share it; its folder goes with the last.
 #[derive(Debug, Clone)]
 pub struct Omp {
     client: AcpClient,
+    parts: Parts,
     _folder: Arc<StartFolder>,
 }
 
@@ -347,6 +398,12 @@ impl Omp {
     /// The connection.
     pub fn client(&self) -> &AcpClient {
         &self.client
+    }
+
+    /// The parts this session has to do without, with the reason. None: omp has not said so far,
+    /// which it does while it opens the session.
+    pub fn left_out(&self, session: &str) -> Option<Vec<LeftOut>> {
+        self.parts.left_out(session)
     }
 }
 
@@ -362,15 +419,11 @@ impl Base {
         Ok(root.join("harness").join("omp"))
     }
 
-    /// Bun's own part of a start: the program and its arguments up to omp's script.
-    fn command(
-        &self,
-        omp: &str,
-        folder: &StartFolder,
-    ) -> Result<(String, Vec<String>), LaunchError> {
+    /// What to run for `omp`, once all of it is there.
+    fn program(&self, omp: &str) -> Result<Program<'_>, LaunchError> {
         let parts = self.parts()?;
         self.outside_omp([Path::new(&self.bun), Path::new(omp), &parts])?;
-        program::command(omp, &self.bun, &parts, folder)
+        Program::find(omp, &self.bun, &parts, &self.environment)
     }
 
     fn folder(&self) -> Result<StartFolder, LaunchError> {
@@ -400,11 +453,16 @@ impl Launch {
         if !Path::new(&self.workspace).is_absolute() {
             return Err(LaunchError::Workspace(self.workspace.clone()));
         }
+        let workspace = environment::resolved(Path::new(&self.workspace));
+        if environment::within(&workspace, &environment::resolved(&self.base.own_folder)) {
+            return Err(LaunchError::InWorkspace(self.base.own_folder.clone()));
+        }
         let extensions = self.extensions(&parts)?;
         let settings = self.settings(&parts)?;
         let environment = self.environment()?;
+        let program = self.base.program(&self.omp)?;
         let folder = self.base.folder()?;
-        let (cmd, mut args) = self.base.command(&self.omp, &folder)?;
+        let (cmd, mut args) = program.command(&folder);
         args.extend(["acp".into(), "--cwd".into(), self.workspace.clone()]);
         args.extend(extensions);
         let mut config = |path: &Path| {
@@ -413,9 +471,11 @@ impl Launch {
         for path in &settings {
             config(path);
         }
+        if let Models::Managed(permitted) = &self.models {
+            config(&folder.write_roles(&permitted.roles(&self.model)?)?);
+        }
         if let Session::Chat { .. } = self.session {
-            let env = &environment;
-            let rules = bash_rules::of(&self.base, Path::new(&self.workspace), env, &folder)?;
+            let rules = bash_rules::of(&self.base, Path::new(&self.workspace), &folder)?;
             config(&folder.write_rules(&rules)?);
         }
         config(&on_disk(parts.join("native_session.yml"))?);
@@ -457,7 +517,7 @@ impl Launch {
         ])
     }
 
-    /// The settings files before the last two.
+    /// The settings files before those written for this start.
     fn settings(&self, parts: &Path) -> Result<Vec<PathBuf>, LaunchError> {
         let o = &self.overlays;
         let written = [
@@ -470,7 +530,7 @@ impl Launch {
         self.base.outside_omp(written.map(PathBuf::as_path))?;
         let mut files = vec![parts.join("acp_config.yml")];
         files.extend(written.map(Clone::clone));
-        if self.models == Models::Managed {
+        if let Models::Managed(_) = self.models {
             files.push(parts.join("native_managed_models.yml"));
         }
         if self.session == Session::ShortAnswer {
@@ -485,7 +545,18 @@ impl Launch {
             Session::Chat { secrets, .. } => secrets,
             Session::ShortAnswer => &nothing,
         };
-        let mut env = self.base.environment.build(&self.base.repo.root, secrets)?;
+        let permitted = match &self.models {
+            Models::Managed(permitted) => Some(permitted.to_text()?),
+            Models::Free => None,
+        };
+        let user = &self.base.environment;
+        let mut env = user.build(
+            &self.base.repo.root,
+            Path::new(&self.workspace),
+            secrets,
+            &self.models,
+        )?;
+        let credentials = user.credentials(&env)?;
         let keys = provider_key_envs();
         let handed = secrets.keys().map(String::as_str);
         let vault = self.base.environment.keys.keys().map(String::as_str);
@@ -499,6 +570,7 @@ impl Launch {
             Redact::Nothing { reason } if !reason.trim().is_empty() && hidden.is_empty() => {}
             Redact::Names(_) | Redact::Nothing { .. } => return Err(LaunchError::RedactNotStated),
         }
+        hidden.extend(credentials.iter().map(String::as_str));
         let hidden: Vec<&str> = hidden.into_iter().collect();
         for (name, value) in [
             ("LUCID_MODEL", self.model.clone()),
@@ -513,6 +585,9 @@ impl Launch {
             ("LUCID_VAULT_REDACT_NAMES", hidden.join(",")),
         ] {
             environment::put(&mut env, name, value);
+        }
+        if let Some(permitted) = permitted {
+            environment::put(&mut env, environment::PERMITTED_MODELS, permitted);
         }
         Ok(env.into_iter().collect())
     }
@@ -542,17 +617,14 @@ pub struct FoundOmp {
     pub refused: Vec<String>,
 }
 
-/// Which omp to start, proven by running `--version` (`ompBin`) the way a session is started:
-/// in an empty folder, with the same variables. One LUCID was not tested with is not tried.
-/// `env_bin` is `LUCID_OMP_BIN`. Takes up to 30 seconds per candidate on a slow machine, so ask
-/// once and keep the answer.
+/// Which omp to start: the first that is there, is one LUCID was tested with, and has everything a
+/// start needs. None is run for it; a start that fails says so itself. `env_bin` is
+/// `LUCID_OMP_BIN`.
 ///
 /// # Errors
-/// What is missing for any start: a file of LUCID's, a variable, or the folder to start in.
+/// What is missing for any start: a file of LUCID's, or the user's home folder.
 pub fn find_omp(env_bin: Option<&str>, base: &Base) -> Result<FoundOmp, LaunchError> {
     base.parts()?;
-    let env = base.environment.build(&base.repo.root, &BTreeMap::new())?;
-    let folder = base.folder()?;
     let home = base.environment.home()?.to_string_lossy().into_owned();
     let input = OmpCandidateInput {
         env_bin,
@@ -562,23 +634,13 @@ pub fn find_omp(env_bin: Option<&str>, base: &Base) -> Result<FoundOmp, LaunchEr
         path_omp: PathOmp::Lookup,
     };
     let mut refused = Vec::new();
-    let resolution = resolve_omp_bin(&input, |omp| {
-        let (cmd, args) = match base.command(omp, &folder) {
-            Ok(command) => command,
-            Err(why) => {
-                if Path::new(omp).exists() {
-                    refused.push(why.to_string());
-                }
-                return ProbeVerdict::Failed;
+    let resolution = resolve_omp_bin(&input, |omp| match base.program(omp) {
+        Ok(_) => ProbeVerdict::Ran,
+        Err(why) => {
+            if Path::new(omp).exists() {
+                refused.push(why.to_string());
             }
-        };
-        let mut command = Command::new(cmd);
-        command.args(args).arg("--version");
-        quiet(&mut command, &folder, &env);
-        match Tool::start(&mut command, OMP_PROBE_TIMEOUT).map(Tool::finish) {
-            Some(None) => ProbeVerdict::TimedOut,
-            Some(Some(done)) if done.success => ProbeVerdict::Ran,
-            None | Some(Some(_)) => ProbeVerdict::Failed,
+            ProbeVerdict::Failed
         }
     });
     Ok(FoundOmp {
@@ -587,13 +649,13 @@ pub fn find_omp(env_bin: Option<&str>, base: &Base) -> Result<FoundOmp, LaunchEr
     })
 }
 
-/// In LUCID's folder, with these variables only, without a window.
+/// In this folder, with these variables only, without a window.
 fn quiet<'a>(
     command: &mut Command,
-    folder: &StartFolder,
+    folder: &Path,
     env: impl IntoIterator<Item = (&'a String, &'a String)>,
 ) {
-    command.current_dir(folder.path()).env_clear().envs(env);
+    command.current_dir(folder).env_clear().envs(env);
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(command, 0x0800_0000); // CREATE_NO_WINDOW
 }

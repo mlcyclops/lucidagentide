@@ -6,3 +6,13 @@ memory:
   backend: "off"
 advisor:
   enabled: false
+compaction:
+  remoteEndpoint: ""
+auth:
+  broker:
+    url: ""
+live:
+  endpoint: ""
+spotlight:
+  experiment:
+    enabled: false

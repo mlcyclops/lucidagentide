@@ -1,5 +1,6 @@
 # P-OMPPROBE.1: the gate probe (harness/omp/gate_probe/) on the pinned omp. It runs when the pin, the
 # gate or the probe changes. It needs no secret and no model: a fake one answers on loopback.
+# The second job starts each omp LUCID was tested with the way the Rust engine does (tests/omp_real.rs).
 
 name: omp gate probe
 
@@ -10,7 +11,10 @@ on:
       - "package.json"
       - "bun.lock"
       - "harness/omp/gate_probe/**"
-      - "harness/omp/security_extension.ts"
+      - "harness/omp/*"
+      - "harness/security/**"
+      - "native/Cargo.lock"
+      - "native/crates/lucid-models/**"
       - ".github/workflows/omp-gate-probe.yml"
   push:
     branches: [master, staging/rust-integration]
@@ -37,3 +41,29 @@ jobs:
         run: bun install --frozen-lockfile
       - name: Probe
         run: bun run harness/omp/gate_probe/run.ts
+
+  start:
+    name: The Rust engine starts omp (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-bundled-bun
+      - name: Install (omp at the pinned version)
+        run: bun install --frozen-lockfile
+      - name: Install the other omp of TESTED_OMP
+        run: |
+          mkdir "$RUNNER_TEMP/omp" && cd "$RUNNER_TEMP/omp"
+          echo '{ "dependencies": { "@oh-my-pi/pi-coding-agent": "19.8.12" } }' > package.json
+          bun install
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: "1.100"
+      # Both have to be there: with LUCID_TEST_OMP set, a missing one fails instead of being skipped.
+      - name: Start omp
+        working-directory: native
+        env:
+          LUCID_TEST_OMP: ${{ runner.temp }}/omp/node_modules/@oh-my-pi/pi-coding-agent/dist/cli.js
+        run: cargo test -p lucid-models --locked --test omp_real -- --nocapture --test-threads 2
