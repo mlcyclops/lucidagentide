@@ -4,7 +4,7 @@ name: Package the Rust app
 #   git push origin HEAD:refs/heads/package/<name>
 # and delete the branch after. (workflow_dispatch would need this file on the default branch.)
 #
-# The files are unsigned. Linux is built on GitHub's Ubuntu 22.04: the program then runs on every system with glibc
+# Linux is built on GitHub's Ubuntu 22.04: the program then runs on every system with glibc
 # 2.35 or newer, and our own runners have no WebKitGTK. macOS is built on our ARM runner; there is no Intel build.
 
 on:

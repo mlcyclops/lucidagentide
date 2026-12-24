@@ -5,7 +5,7 @@
 //! it with the engine it starts. `native/packaging/parts.json` says what goes in; `lucid-app` checks the
 //! `resources/parts.json` written here at each start (`crates/lucid-app/src/packaged.rs`).
 //!
-//! The result is unsigned (macOS: signed for this machine only, which Apple silicon needs to run it).
+//! On macOS the app gets the local signature that Apple silicon needs to run it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
@@ -179,6 +179,16 @@ fn entries(patterns: &[String], files: &[String]) -> Result<Vec<String>> {
     Ok(out)
 }
 
+/// How Bun packs a program for itself. `omp-legacy-pi-modules` is resolved by omp's own loader, as in
+/// desktop/package.json, compile-engine.
+const FOR_BUN: [&str; 5] = [
+    "--target=bun",
+    "--external",
+    "*.node",
+    "--external",
+    "omp-legacy-pi-modules",
+];
+
 /// What starting some programs takes.
 struct Trace {
     /// The files Bun loads.
@@ -192,9 +202,9 @@ struct Trace {
 fn trace(bun: &Path, repo: &Path, entries: &[String], scratch: &Path) -> Result<Trace> {
     let meta = scratch.join("trace.json");
     let done = Command::new(bun)
-        .args(["build", "--target=bun", "--external", "*.node"])
-        // Resolved by omp's own loader (desktop/package.json, compile-engine).
-        .args(["--external", "omp-legacy-pi-modules", "--outdir"])
+        .arg("build")
+        .args(FOR_BUN)
+        .arg("--outdir")
         .arg(scratch.join("trace"))
         .arg(format!("--metafile={}", meta.display()))
         .args(entries)
@@ -349,15 +359,14 @@ impl Build {
             let out = self.scratch.join("bundle");
             let file = entry.rsplit('/').next().unwrap_or_default();
             let out_arg = out.display().to_string();
-            // Without a source map: twice the size, for a debugger nobody opens here.
-            self.script(&[
-                "build",
-                &entry,
-                "--target=browser",
-                "--minify",
-                "--outdir",
-                &out_arg,
-            ])?;
+            let mut args = vec!["build", entry.as_str(), "--outdir", out_arg.as_str()];
+            if part["for"] == "bun" {
+                args.extend(FOR_BUN);
+            } else {
+                // Without a source map: twice the size, for a debugger nobody opens here.
+                args.extend(["--target=browser", "--minify"]);
+            }
+            self.script(&args)?;
             out.join(file).with_extension("js")
         } else {
             let script = strings(&part["script"]);
@@ -498,6 +507,23 @@ impl Build {
             copy(&self.repo.join("node_modules/.bin").join(f), &bin.join(f))?;
         }
         Ok(())
+    }
+
+    /// Python's compiled form of the modules the scanner loads: an installed app cannot write them, and each start of
+    /// the scanner would compile them again. "Unchecked", because unpacking changes the times of the files.
+    fn compile_scanner(&self) -> Result<()> {
+        const CODE: &str = "import sys, py_compile as c; sys.path.insert(0, '.'); import server\n\
+            for m in list(sys.modules.values()):\n    \
+                f = getattr(m, '__file__', None)\n    \
+                if f and f.endswith('.py'): c.compile(f, doraise=True, invalidation_mode=c.PycInvalidationMode.UNCHECKED_HASH)";
+        let python = self
+            .needs
+            .iter()
+            .find(|(_, what)| what.starts_with("Python"));
+        let (python, _) = python.ok_or("parts.json names no Python")?;
+        run(Command::new(self.resources.join(python))
+            .args(["-c", CODE])
+            .current_dir(self.resources.join("repo/scanner-sidecar")))
     }
 
     /// Starts what the package holds, with nothing else to fall back on.
@@ -787,6 +813,7 @@ fn build(target: Target) -> Result<()> {
         b.part(part)?;
     }
     b.omp_start()?;
+    b.compile_scanner()?;
     for (path, what) in list["needs"].as_object().into_iter().flatten() {
         let what = what.as_str().unwrap_or_default().to_owned();
         b.needs.insert(target.fill(path), what);

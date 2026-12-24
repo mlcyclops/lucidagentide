@@ -21,7 +21,8 @@ case $(uname -s) in
 Darwin) export PATH=/usr/bin:/bin:/usr/sbin:/sbin ;;
 Linux)
     chmod -R a-w "$place"
-    if [ -z "${DISPLAY:-}" ]; then start=(xvfb-run -a "$app"); fi
+    # A screen of its own, never the one somebody works at.
+    start=(xvfb-run -a "$app")
     export PATH=/usr/bin:/bin LIBGL_ALWAYS_SOFTWARE=1 ;;
 *)
     home=$(cygpath -w "$HOME")

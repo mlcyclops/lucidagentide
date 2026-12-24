@@ -1,6 +1,6 @@
 Lucid Agent (Rust)
 
-The Rust version of Lucid Agent. It is a preview: unsigned, and without an update function.
+The Rust version of Lucid Agent. It is a preview, without an update function.
 
 Install
   Linux    Run ./install.sh. It copies this folder to ~/.local/opt/lucid-agent-rust and adds a menu entry.

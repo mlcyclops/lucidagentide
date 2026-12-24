@@ -111,6 +111,18 @@ impl Package {
         self.resources.join("repo")
     }
 
+    /// How Bun starts the engine, from the repository folder. Windows packages have it as one file. No `.ts` or `.js`
+    /// is a problem in a protected folder any more, as it was with the Bun of ADR-0260 (docs/parity/packaging.md).
+    pub(crate) fn engine_args(&self) -> Vec<String> {
+        let one = self.repo().join("desktop").join("dev.js").is_file();
+        let file = if one {
+            "desktop/dev.js"
+        } else {
+            "desktop/dev.ts"
+        };
+        vec!["run".to_owned(), file.to_owned()]
+    }
+
     /// `ensureRuntimes` of an installed app: its own programs, whatever the environment says. `LUCID_OMP_ONLY`
     /// keeps the engine from trying an omp of the user's.
     pub(crate) fn env(
@@ -206,6 +218,14 @@ mod tests {
         let dirs: Vec<_> = std::env::split_paths(get("PATH")).collect();
         let runtimes = p.resources.join("runtimes");
         assert_eq!(dirs, [runtimes, PathBuf::from("inherited")]);
+    }
+
+    #[test]
+    fn the_engine_starts_from_its_one_file_where_the_package_has_it() {
+        let p = found(&package("one file"));
+        assert_eq!(p.engine_args(), ["run", "desktop/dev.ts"]);
+        std::fs::write(p.repo().join("desktop").join("dev.js"), "").expect("file");
+        assert_eq!(p.engine_args(), ["run", "desktop/dev.js"]);
     }
 
     #[test]

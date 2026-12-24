@@ -45,7 +45,7 @@
     { "name": "small Rust programs", "cargo": "native/lucid-holder", "bin": "lucid-nc", "to": "repo/bin/netcat/nc.exe", "os": "win32" },
     { "name": "front door", "cargo": "native/crates/lucid-engine", "bin": "lucid-engine-rs", "to": "repo/bin/lucid-engine-rs{exe}", "optional": "it comes with port/front-door" },
     { "name": "Secure Enclave helper", "script": ["run", "desktop/build/compile-sep.ts"], "from": "bin/lucid-sep", "to": "repo/bin/lucid-sep", "os": "darwin" },
-    { "name": "engine as one program: Bun does not load .ts files from a protected folder there (ADR-0260)", "script": ["run", "--cwd", "desktop", "compile-engine"], "from": "bin/lucid-engine.exe", "to": "repo/bin/lucid-engine.exe", "os": "win32" },
+    { "name": "engine as one file: Windows opens thousands of small files slowly", "bundle": "desktop/dev.ts", "for": "bun", "to": "repo/desktop/dev.js", "os": "win32" },
     { "name": "AppContainer helper", "script": ["run", "--cwd", "desktop", "compile-appcontainer"], "from": "bin/lucid-appcontainer.exe", "to": "repo/bin/lucid-appcontainer.exe", "os": "win32" },
     { "name": "MXC sandbox", "script": ["run", "desktop/build/fetch-mxc.ts"], "from": "desktop/mxc/{os}-{arch}", "to": "mxc/{os}-{arch}", "needs": { "*": "wxc-exec.exe" }, "os": "win32" }
   ],

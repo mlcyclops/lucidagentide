@@ -355,7 +355,10 @@ impl EngineRun {
             host_exe: &l.host_exe,
             platform: p,
         };
-        let spawn = resolve_engine_spawn(l.install(), &l.repo, &l.bun, Path::exists, p);
+        let mut spawn = resolve_engine_spawn(l.install(), &l.repo, &l.bun, Path::exists, p);
+        if let Some(package) = &l.package {
+            spawn.args = package.engine_args();
+        }
         let plan = launch::plan(spawn, &l.repo, &inputs);
         drop(token);
         let log = l.log_path();
