@@ -33,12 +33,12 @@ interface Ctx {
  *  this omp cannot say. Pure. */
 export function openWork(ctx: unknown): string[] | null {
   const c = (ctx ?? {}) as Ctx;
-  if (typeof c.getAsyncJobSnapshot !== "function" || typeof c.isIdle !== "function") return null;
+  if (typeof c.getAsyncJobSnapshot !== "function" || typeof c.isIdle !== "function" || typeof c.hasPendingMessages !== "function") return null;
   const jobs = c.getAsyncJobSnapshot();
   if (!jobs || !Array.isArray(jobs.running)) return null;
   const open: string[] = [];
   if (!c.isIdle()) open.push("a turn runs");
-  if (typeof c.hasPendingMessages === "function" && c.hasPendingMessages()) open.push("a message waits");
+  if (c.hasPendingMessages()) open.push("a message waits");
   if (jobs.running.length > 0) {
     const kinds = [...new Set(jobs.running.map((j) => (typeof j?.type === "string" ? j.type : "job")))].sort().join(", ");
     open.push(`${jobs.running.length} background ${jobs.running.length === 1 ? "job runs" : "jobs run"} (${kinds})`);

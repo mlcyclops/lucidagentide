@@ -2232,6 +2232,7 @@ class Backend {
     await this.stopGoalForSwitch();
     this.clearTurnRecovery();
     this.leftByRestart = false;
+    this.lostNote = ""; // it was about the session that is left
     const { asleep, restarts } = this;
     this.asleep = null; // omp need not open the session that is left
     try { await this.start(); }
@@ -2252,6 +2253,7 @@ class Backend {
     await this.stopGoalForSwitch(); // #460 case 1: same contract as loadSession above
     this.clearTurnRecovery();
     this.leftByRestart = false;
+    this.lostNote = "";
     const { asleep, restarts } = this;
     this.asleep = null;
     try { await this.start(); }

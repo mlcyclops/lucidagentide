@@ -521,6 +521,26 @@ describe.if(ALONE)("omp", () => {
     expect(running()).toHaveLength(1);
   }, 30_000);
 
+  test("the note about a conversation that could not be opened again is not shown in another session", async () => {
+    const backend = engine(100);
+    await ask(backend, "kept");
+    const kept = backend.currentSessionId()!;
+    for (const leave of [() => backend.newSession(), () => backend.loadSession(kept)]) {
+      await backend.newSession();
+      await ask(backend, "one");
+      const lost = backend.currentSessionId()!;
+      const starts = count("start");
+      await asleep(starts);
+      rmSync(sessionFile(lost)!);
+      await backend.needed(); // the window asks for omp: the session is found to be gone
+      expect(backend.currentSessionId()).not.toBe(lost);
+      await leave();
+      await ask(backend, "elsewhere");
+      expect(notes).toEqual([]);
+    }
+    rmSync(join(ROOT, "incidents"), { recursive: true });
+  }, 60_000);
+
   test("a session omp no longer has is reported, and the prompt goes to a new one", async () => {
     const backend = engine(100);
     await ask(backend, "one");

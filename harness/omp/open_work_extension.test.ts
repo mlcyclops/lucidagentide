@@ -38,6 +38,7 @@ describe("what a session of omp has open", () => {
     expect(openWork({})).toBeNull();
     expect(openWork(ctx({ getAsyncJobSnapshot: undefined }))).toBeNull();
     expect(openWork(ctx({ isIdle: undefined }))).toBeNull();
+    expect(openWork(ctx({ hasPendingMessages: undefined }))).toBeNull();
     expect(openWork(ctx({ getAsyncJobSnapshot: () => null }))).toBeNull();
     expect(openWork(ctx({ getAsyncJobSnapshot: () => ({}) }))).toBeNull();
   });
