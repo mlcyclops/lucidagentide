@@ -6,6 +6,7 @@
 //! `desktop/dev.ts` does. Snapshot evidence for CHAT-014 (the tray) and APPA-098 (the menu).
 
 mod chat_fake;
+mod lockdown_off;
 
 mod double_press;
 
@@ -120,6 +121,9 @@ fn stage_answer(body: &str) -> String {
 
 impl Engine for Eng {
     fn call(&self, call: EngineCall, reply: EngineReply) {
+        if let Some(body) = lockdown_off::answer(&call.path) {
+            return reply(Ok(body.to_owned()));
+        }
         self.calls.lock().expect("calls").push(call.clone());
         let path = call.path.as_str();
         if self.fail.lock().expect("fail").contains(path) {

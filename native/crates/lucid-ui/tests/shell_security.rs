@@ -4,6 +4,7 @@
 //! SEC-01: the Security panel of the inspector (`securityHtml`, app.ts) driven through the whole
 //! shell, so a click lands on what the user would hit. Stills: `SECURITY-266-after-*`.
 
+mod lockdown_off;
 #[path = "settings_support.rs"]
 mod support;
 
@@ -39,6 +40,9 @@ struct Shared(Arc<FakeEngine>);
 
 impl Engine for Shared {
     fn call(&self, call: EngineCall, reply: EngineReply) {
+        if let Some(body) = lockdown_off::answer(&call.path) {
+            return reply(Ok(body.to_owned()));
+        }
         self.0.call(call, reply);
     }
 

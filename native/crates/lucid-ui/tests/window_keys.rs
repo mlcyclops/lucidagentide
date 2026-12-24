@@ -298,3 +298,46 @@ fn the_window_can_be_closed_under_a_first_start_question() {
     assert!(closed);
     assert!(h.query_all_by_label_contains("what's your role").count() > 0);
 }
+
+/// The first click after a dialog closed is taken, also when the window slept in between and
+/// movement and press come in one frame.
+#[test]
+fn the_first_click_after_a_dialog_closed_counts() {
+    for id in [AreaId::Providers, AreaId::Settings] {
+        let mut h = window(Fake::default());
+        open(&mut h, id);
+        h.run_steps(10);
+        let close = match id {
+            AreaId::Providers => "Close Providers and models",
+            _ => "Close Settings",
+        };
+        println!(
+            "{:?}",
+            h.query_all_by_label_contains("Close")
+                .map(|n| n.accesskit_node().label())
+                .collect::<Vec<_>>()
+        );
+        let at = h.get_by_label(close).rect().center();
+        press_at(&mut h, at);
+        assert_eq!(h.state().nav().overlay(), None);
+        let at = h.get_by_role(Role::MultilineTextInput).rect().center();
+        press_at(&mut h, at);
+        assert!(
+            h.get_by_role(Role::MultilineTextInput).is_focused(),
+            "{id:?}"
+        );
+    }
+}
+
+fn press_at(h: &mut Window, at: egui::Pos2) {
+    h.input_mut().events.push(egui::Event::PointerMoved(at));
+    for pressed in [true, false] {
+        h.input_mut().events.push(egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        h.step();
+    }
+}

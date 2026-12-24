@@ -7,6 +7,7 @@
 //! wide and narrow.
 
 mod double_press;
+mod lockdown_off;
 
 use std::sync::{Arc, Mutex};
 
@@ -55,6 +56,9 @@ struct FakeEngine {
 
 impl Engine for FakeEngine {
     fn call(&self, call: EngineCall, reply: EngineReply) {
+        if let Some(body) = lockdown_off::answer(&call.path) {
+            return reply(Ok(body.to_owned()));
+        }
         self.asked
             .lock()
             .expect("lock")

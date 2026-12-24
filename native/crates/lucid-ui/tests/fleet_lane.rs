@@ -530,7 +530,8 @@ fn lane_queue_remove_and_reorder_post_and_update_optimistically() {
     h.hover_at(egui::pos2(2.0, 2.0));
     h.run();
     h.get_by_label("Remove staged prompt 2").click();
-    h.run();
+    // Before the next poll.
+    h.run_steps(2);
     let p = posts(&h);
     assert_eq!(p[0].0, "/api/fleet/queue/move");
     assert_eq!(
