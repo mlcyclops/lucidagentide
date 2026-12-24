@@ -193,7 +193,10 @@ fn child() {
                 let then = Arc::clone(&then);
                 let on_second = move |argv: Vec<String>| {
                     let then = then.lock().expect("then").clone();
-                    assert_ne!(then, "throw", "asked to");
+                    if then == "throw" {
+                        // Unwinds as a panic does, without the report that reads like a failed test.
+                        std::panic::resume_unwind(Box::new("this helper fails on purpose"));
+                    }
                     if then == "slow" {
                         std::thread::sleep(Duration::from_millis(20));
                     }
