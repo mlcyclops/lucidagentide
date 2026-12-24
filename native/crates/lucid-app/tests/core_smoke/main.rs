@@ -42,6 +42,10 @@ use std::process::ExitCode;
 #[cfg(target_os = "linux")]
 const MUST_PASS: &[usize] = &[1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 13, 14, 15, 16];
 
+/// After this step, the second start, the app is watched at rest.
+#[cfg(target_os = "linux")]
+const IDLE_AFTER: usize = 13;
+
 /// The steps whose results are for the team only: on GitHub they run, and no report has them.
 #[cfg(target_os = "linux")]
 const INTERNAL: &[usize] = &[0, 8, 9, 16];
@@ -137,6 +141,10 @@ fn run(only: &[usize]) -> Result<bool, String> {
             }
             // The next step begins with a fresh start.
             w.end();
+        }
+        // Not part of the step: the app is left alone for its numbers at rest.
+        if number == IDLE_AFTER && r.is_ok() {
+            n.watch_idle(&w.mark);
         }
         results.push(report::Outcome {
             number,

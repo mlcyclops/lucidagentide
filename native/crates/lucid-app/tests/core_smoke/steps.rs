@@ -451,7 +451,6 @@ fn reopen(w: &mut World, n: &mut Numbers) -> Res<()> {
         n.iter().any(|n| n.name.starts_with(OLD)).then_some(())
     });
     n.start = Some((from, Numbers::now()));
-    n.watch_idle(&w.mark);
     listed
 }
 
