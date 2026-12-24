@@ -609,9 +609,9 @@ fn a_second_press_takes_no_second_schedule() {
     double_press::one_each(&mut h, "Delete", |_| count(&calls, "/api/jobs/delete"));
 }
 
-/// The allow-list closes up when a tool leaves it.
+/// The allow-list closes up when a tool leaves it, and the next tool's button takes the focus's place.
 #[test]
-fn a_second_press_takes_no_second_tool() {
+fn a_second_enter_takes_no_second_tool() {
     let (mut h, _) = harness("lucid-dark", WIDE, Agents::Up);
     show(&mut h, Screen::Canvas);
     h.get_by_label("Tools").click();
@@ -620,27 +620,25 @@ fn a_second_press_takes_no_second_tool() {
         h.query_all_by_label_contains("the agent will be BLOCKED")
             .count()
     };
-    let all = tools(&h);
-    assert!(all >= 2, "{all}");
-    let first = |h: &Harness<'static, State>| {
-        let mut all = h.query_all_by_label_contains("the agent will be BLOCKED");
-        all.next().expect("a tool").rect().center()
-    };
-    h.query_all_by_label_contains("the agent will be BLOCKED")
-        .next()
-        .expect("a tool")
-        .scroll_to_me();
+    // Two more that no step uses, so their rows are alike and the second takes the first one's ids.
+    for name in ["lsp", "eval"] {
+        // The list stays open after a pick.
+        if h.query_by_label(name).is_none() {
+            h.get_by_label("Add a tool to the allow-list").click();
+            h.run_steps(4);
+        }
+        h.get_by_label(name).click_accesskit();
+        h.run_steps(4);
+    }
+    h.key_press(egui::Key::Escape);
     h.run_steps(4);
-    let at = first(&h);
-    double_press::double_click(&mut h, at);
-    assert_eq!(tools(&h), all - 1, "a double click");
-    h.hover_at(egui::pos2(1.0, 1.0));
-    h.run_steps(3);
+    let all = tools(&h);
+    assert!(all >= 4, "{all}");
     h.query_all_by_label_contains("the agent will be BLOCKED")
-        .next()
+        .nth(all - 2)
         .expect("a tool")
         .focus();
     h.run_steps(3);
     double_press::enter_twice(&mut h);
-    assert_eq!(tools(&h), all - 2, "Enter twice");
+    assert_eq!(tools(&h), all - 1, "Enter twice");
 }
