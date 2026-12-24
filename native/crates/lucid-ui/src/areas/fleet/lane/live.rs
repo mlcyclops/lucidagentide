@@ -63,6 +63,10 @@ impl Live {
     }
 
     /// Opens or closes the watch as `want` says, and folds what arrived.
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "one flag, named where it is passed"
+    )]
     pub(super) fn sync(&mut self, ctx: &AreaCtx<'_>, lane: &str, want: bool, now: f64) -> Asks {
         if want && self.stream.is_none() && self.tried.is_none_or(|t| now - t >= RETRY_S) {
             self.tried = Some(now);

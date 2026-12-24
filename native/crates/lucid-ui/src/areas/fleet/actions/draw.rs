@@ -722,7 +722,7 @@ fn centered(ui: &mut Ui, text: &str) {
 
 /// The full auto-mode risk modal; Esc and Cancel close it without action, and focus starts on Cancel.
 pub(crate) fn risk_modal(ctx: &egui::Context, a: &mut Actions) {
-    let Some(m) = a.modal.as_mut() else { return };
+    let Some(risk) = a.modal.as_mut() else { return };
     let mut close = false;
     let mut accept = None;
     let mut open = true;
@@ -733,18 +733,18 @@ pub(crate) fn risk_modal(ctx: &egui::Context, a: &mut Actions) {
         let part = &l.dialog_icon;
         let full = ui.available_width();
         let (row, _) = ui.allocate_exact_size(vec2(full, 46.0 + 12.0), Sense::hover());
-        let tile = Rect::from_center_size(
+        let icon_box = Rect::from_center_size(
             pos2(row.center().x, row.top() + 23.0),
             Vec2::splat(46.0),
         );
-        part.rest.paint(ui.painter(), tile);
-        let glyph = Rect::from_center_size(tile.center(), Vec2::splat(24.0));
+        part.rest.paint(ui.painter(), icon_box);
+        let glyph = Rect::from_center_size(icon_box.center(), Vec2::splat(24.0));
         lucid_ui_kit::paint::paint_icon(ui.painter(), glyph, "bolt", part.rest.text);
         // The dialog is named by it already.
-        let g = TITLE.wrapped(ui.ctx(), title, l.txt, full);
-        let (row, _) = ui.allocate_exact_size(vec2(full, g.size().y + 7.0), Sense::hover());
-        let at = pos2(row.center().x - g.size().x / 2.0, row.top());
-        ui.painter().galley(at, g, l.txt);
+        let title_g = TITLE.wrapped(ui.ctx(), title, l.txt, full);
+        let (row, _) = ui.allocate_exact_size(vec2(full, title_g.size().y + 7.0), Sense::hover());
+        let at = pos2(row.center().x - title_g.size().x / 2.0, row.top());
+        ui.painter().galley(at, title_g, l.txt);
         for t in [
             "Every approval this agent asks for - commands, file edits, network access - will be granted automatically, without asking you.",
             "LUCID's security gate still scans every tool call and quarantines suspicious content. Auto-mode removes the human approval step only.",
@@ -758,7 +758,7 @@ pub(crate) fn risk_modal(ctx: &egui::Context, a: &mut Actions) {
         let w = text_width(ui, RISK_ALL, all) + 19.0;
         ui.horizontal(|ui| {
             ui.add_space((full - w) / 2.0);
-            super::super::skin::check(ui, &mut m.all, all, all, words);
+            super::super::skin::check(ui, &mut risk.all, all, all, words);
         });
         ui.add_space(14.0);
         ui.horizontal(|ui| {
@@ -770,16 +770,16 @@ pub(crate) fn risk_modal(ctx: &egui::Context, a: &mut Actions) {
             let used = cancel.measure(ui) + go.measure(ui) + 9.0;
             ui.add_space(((full - used) / 2.0).max(0.0));
             let cancel = ui.add(cancel);
-            if !m.focused {
+            if !risk.focused {
                 cancel.request_focus();
-                m.focused = true;
+                risk.focused = true;
             }
             if cancel.clicked() {
                 close = true;
             }
             ui.add_space(9.0);
             if ui.add(go).clicked() {
-                accept = Some((m.lane.clone(), m.all));
+                accept = Some((risk.lane.clone(), risk.all));
             }
         });
         // Room for the focus ring, which the dialog's scroll area would cut.

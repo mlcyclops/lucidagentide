@@ -104,8 +104,11 @@ impl<'a> Dialog<'a> {
             .show(ctx, |ui| {
                 surface(ui, part, &part.rest, |ui| {
                     ui.set_width(width - part.margin().sum().x);
+                    let most = (window.height() * 0.86 - part.margin().sum().y).max(0.0);
                     ScrollArea::vertical()
-                        .max_height((window.height() * 0.86 - part.margin().sum().y).max(0.0))
+                        .max_height(most)
+                        // Or the dialog keeps the height of its first frame and cuts its buttons off.
+                        .min_scrolled_height(most)
                         .auto_shrink([false, true])
                         .show(ui, add)
                         .inner

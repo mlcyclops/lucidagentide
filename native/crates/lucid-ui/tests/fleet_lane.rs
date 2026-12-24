@@ -76,7 +76,7 @@ impl Engine for FakeEngine {
     fn stream(&self, call: StreamCall) -> EngineStream {
         let (stream, sink) = EngineStream::new();
         if let StreamCall::Lines { path, body } = call {
-            assert_eq!(path, "/api/fleet/watch");
+            assert_eq!(path, "/api/fleet/watch", "the only stream a card opens");
             let body: serde_json::Value = serde_json::from_str(&body).expect("json body");
             let lane = body["laneId"].as_str().expect("a lane").to_owned();
             self.watches.lock().expect("lock").push((lane, sink));
@@ -383,6 +383,48 @@ fn lane_shows_the_running_turn_as_it_streams_and_settles_it_from_the_record() {
     h.run();
     assert!(reads(&h, "lane-a") > before);
     assert!(h.query_by_label("Now the handler.").is_none());
+}
+
+/// A turn while it runs: what it thinks, the call it made and the one it waits on, and the text so far.
+fn live_evidence(theme_id: &str, tag: &str) {
+    let size = if tag == "wide" { WIDE } else { NARROW };
+    let name = format!("FLEET-711-after-{theme_id}-{tag}");
+    let mut h = harness(theme_id, size);
+    say(
+        &mut h,
+        "lane-b",
+        &[
+            r#"{"type":"thinking","text":"The schema first, then the page that reads it."}"#,
+            r#"{"type":"tool","id":"t1","name":"read","detail":"src/schema.ts","status":"done","elapsedMs":1200}"#,
+            r#"{"type":"tool","id":"t2","name":"bash","detail":"bun test settings","status":"open"}"#,
+            r#"{"type":"token","text":"The overlay reads its **theme** from `settings.ts` now"}"#,
+        ],
+    );
+    h.get_by_label_contains("The overlay reads its");
+    let out = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../docs/parity/evidence");
+    h.snapshot_options(&name, &SnapshotOptions::new().output_path(out));
+    let report = audit_harness(&h);
+    assert!(report.is_clean(), "{name}: {report:?}");
+}
+
+#[test]
+fn lane_live_turn_lucid_dark_wide() {
+    live_evidence("lucid-dark", "wide");
+}
+
+#[test]
+fn lane_live_turn_lucid_dark_narrow() {
+    live_evidence("lucid-dark", "narrow");
+}
+
+#[test]
+fn lane_live_turn_lucid_light_wide() {
+    live_evidence("lucid-light", "wide");
+}
+
+#[test]
+fn lane_live_turn_lucid_light_narrow() {
+    live_evidence("lucid-light", "narrow");
 }
 
 #[test]

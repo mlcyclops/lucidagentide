@@ -473,8 +473,8 @@ fn check_in(
     }
     let words = Rect::from_min_size(pos2(at.right() + GAP, rect.top()), g.size());
     if name != text {
-        let d = ui.interact(words, r.id.with("description"), Sense::hover());
-        d.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
+        let words_r = ui.interact(words, r.id.with("description"), Sense::hover());
+        words_r.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
     }
     ui.painter().galley(words.min, g, ink);
     r.on_hover_cursor(CursorIcon::PointingHand)

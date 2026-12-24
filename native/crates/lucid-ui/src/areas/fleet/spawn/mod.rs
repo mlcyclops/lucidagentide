@@ -835,7 +835,7 @@ impl SpawnForm {
             r.widget_info(|| egui::WidgetInfo::labeled(Role::DisclosureTriangle, true, text));
             ui.ctx()
                 .accesskit_node_builder(r.id, |n| n.set_expanded(open));
-            let c = pos2(rect.left() + 4.0, rect.center().y);
+            let mark = pos2(rect.left() + 4.0, rect.center().y);
             let points = if open {
                 [vec2(-3.6, -2.4), vec2(3.6, -2.4), vec2(0.0, 3.2)]
             } else {
@@ -843,14 +843,14 @@ impl SpawnForm {
             };
             let ink = if r.has_focus() { l.txt } else { l.txt_3 };
             let shape = egui::Shape::convex_polygon(
-                points.iter().map(|v| c + *v).collect(),
+                points.iter().map(|v| mark + *v).collect(),
                 ink,
                 egui::Stroke::NONE,
             );
             ui.painter().add(shape);
-            let g = CAPTION.one_line(ui.ctx(), text, ink, rect.width() - 12.0);
-            let at = pos2(rect.left() + 11.6, rect.center().y - g.size().y / 2.0);
-            ui.painter().galley(at, g, ink);
+            let label_g = CAPTION.one_line(ui.ctx(), text, ink, rect.width() - 12.0);
+            let at = pos2(rect.left() + 11.6, rect.center().y - label_g.size().y / 2.0);
+            ui.painter().galley(at, label_g, ink);
             if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 open = !open;
                 ui.data_mut(|d| d.insert_temp(id, open));

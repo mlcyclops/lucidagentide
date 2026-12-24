@@ -74,8 +74,8 @@ struct Press {
 /// Draws the dialog and applies what the user did.
 pub(super) fn dialog(ui: &mut Ui, ctx: &AreaCtx<'_>, rv: &mut Review) {
     let screen = ui.ctx().content_rect();
-    let w = (screen.width() * 0.96).min(1180.0);
-    let h = (screen.height() * 0.92).min(860.0);
+    let wide = (screen.width() * 0.96).min(1180.0);
+    let tall = (screen.height() * 0.92).min(860.0);
     let mut acts = Vec::new();
     keys(ui, rv, &mut acts);
     let Some(o) = rv.open.as_ref() else { return };
@@ -90,7 +90,7 @@ pub(super) fn dialog(ui: &mut Ui, ctx: &AreaCtx<'_>, rv: &mut Review) {
         .frame(Frame::NONE)
         .backdrop_color(lucid_ui_kit::parts::Scrim::Dialog.color(l))
         .show(ui.ctx(), |ui| {
-            let (rect, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
+            let (rect, _) = ui.allocate_exact_size(vec2(wide, tall), Sense::hover());
             l.review_panel.rest.paint(ui.painter(), rect);
             let Some(o) = rv.open.as_mut() else { return };
             let room = rect.shrink(1.0);
@@ -197,10 +197,10 @@ fn head(ui: &mut Ui, rect: Rect, o: &Open, acts: &mut Vec<Act>) {
     let l = look(ui.ctx());
     let row = Rect::from_min_max(rect.min + vec2(14.0, 12.0), rect.max - vec2(14.0, 4.0));
     // The dialog is named by it already.
-    let g = TITLE.one_line(ui.ctx(), "Review changes", l.txt, row.width());
-    let w = g.size().x;
-    let from = pos2(row.left(), row.center().y - g.size().y / 2.0);
-    ui.painter().galley(from, g, l.txt);
+    let title_g = TITLE.one_line(ui.ctx(), "Review changes", l.txt, row.width());
+    let w = title_g.size().x;
+    let from = pos2(row.left(), row.center().y - title_g.size().y / 2.0);
+    ui.painter().galley(from, title_g, l.txt);
     let mut x = row.right();
     for (icon, name, tip, act) in [
         (
@@ -687,15 +687,15 @@ fn note_item(ui: &mut Ui, o: &mut Open, n: &Note, acts: &mut Vec<Act>) {
     let size = vec2(ui.available_width(), PLACE.line_px());
     let (rect, goto) = ui.allocate_exact_size(size, Sense::click());
     goto.widget_info(|| WidgetInfo::labeled(Role::Link, true, &loc));
-    let g = PLACE.one_line(ui.ctx(), &loc, l.accent_2, rect.width());
+    let place_g = PLACE.one_line(ui.ctx(), &loc, l.accent_2, rect.width());
     if goto.hovered() || goto.has_focus() {
         let under = Rect::from_min_size(
             pos2(rect.left(), rect.center().y + 6.0),
-            vec2(g.size().x, 1.0),
+            vec2(place_g.size().x, 1.0),
         );
         hairline(ui.painter(), under, l.accent_2);
     }
-    ui.painter().galley(rect.min, g, l.accent_2);
+    ui.painter().galley(rect.min, place_g, l.accent_2);
     let tip = format!("{}, {}", n.path, range_label(&n.rows));
     if goto
         .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -717,9 +717,9 @@ fn note_item(ui: &mut Ui, o: &mut Open, n: &Note, acts: &mut Vec<Act>) {
         ui.add_space(4.0);
         let mut job = NOTE_TEXT.job(ui.ctx(), &n.text, l.txt_2, ui.available_width());
         job.wrap.max_rows = NOTE_LINES;
-        let g = ui.painter().layout_job(job);
-        let cut = g.elided;
-        let r = ui.add(Label::new(g));
+        let place_g = ui.painter().layout_job(job);
+        let cut = place_g.elided;
+        let r = ui.add(Label::new(place_g));
         if cut {
             r.on_hover_text(&n.text);
         }

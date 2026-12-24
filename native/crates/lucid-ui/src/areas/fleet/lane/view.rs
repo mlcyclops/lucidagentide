@@ -276,7 +276,7 @@ fn turns(ui: &mut Ui, card: &mut Card, lane: &Lane, vp: Rect, now: f64, links: &
         }
         streams = true;
         ui.push_id(("live", i), |ui| {
-            live_block(ui, b, i == 1, safe, &mut toggle)
+            live_block(ui, b, i == 1, safe, &mut toggle);
         });
     }
     if !streams && !card.log.turns.is_empty() && super::lane_busy(&lane.status) {
@@ -621,15 +621,15 @@ fn staged(
     running: bool,
 ) -> Option<Action> {
     let l = look(ui.ctx());
-    let n = i + 1;
+    let place = i + 1;
     let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 16.0), Sense::hover());
-    let number = n.to_string();
-    let w = text_width(ui, STAGED_NO, &number).max(12.0);
-    let at = Rect::from_min_size(row.min, vec2(w, row.height()));
-    let g = text_width(ui, STAGED_NO, &number);
+    let number = place.to_string();
+    let number_w = text_width(ui, STAGED_NO, &number).max(12.0);
+    let at = Rect::from_min_size(row.min, vec2(number_w, row.height()));
+    let number_g = text_width(ui, STAGED_NO, &number);
     line_in(
         ui,
-        at.with_min_x(at.right() - g),
+        at.with_min_x(at.right() - number_g),
         STAGED_NO,
         &number,
         l.txt_4,
@@ -644,8 +644,11 @@ fn staged(
             continue;
         }
         let text = format!("{count} {word}");
-        let w = text_width(ui, STAGED_COUNT, &text);
-        let spot = Rect::from_min_max(pos2(right - w - 0.5, row.top()), pos2(right, row.bottom()));
+        let count_w = text_width(ui, STAGED_COUNT, &text);
+        let spot = Rect::from_min_max(
+            pos2(right - count_w - 0.5, row.top()),
+            pos2(right, row.bottom()),
+        );
         let plural = if count == 1 { "" } else { "s" };
         line_in(ui, spot, STAGED_COUNT, &text, l.txt_4)
             .on_hover_text(format!("{count} {ride}{plural} ride with this prompt"));
@@ -653,14 +656,14 @@ fn staged(
     }
     // `openStagedMenu`: the item menu on right-click anywhere on the prompt's words.
     let words = Rect::from_min_max(pos2(at.right() + 5.0, row.top()), pos2(right, row.bottom()));
-    let r = ui
+    let resp = ui
         .interact(words, ui.scope_id().with("words"), Sense::click())
         .on_hover_text(&s.text);
-    r.widget_info(|| WidgetInfo::labeled(Role::Label, true, &s.text));
-    let g = STAGED.one_line(ui.ctx(), &s.text, l.txt_2, words.width().max(0.0));
-    let y = words.center().y - g.size().y / 2.0;
-    ui.painter().galley(pos2(words.left(), y), g, l.txt_2);
-    context_menu(&r, |ui| {
+    resp.widget_info(|| WidgetInfo::labeled(Role::Label, true, &s.text));
+    let text_g = STAGED.one_line(ui.ctx(), &s.text, l.txt_2, words.width().max(0.0));
+    let y = words.center().y - text_g.size().y / 2.0;
+    ui.painter().galley(pos2(words.left(), y), text_g, l.txt_2);
+    context_menu(&resp, |ui| {
         if menu_item(ui, true, "Copy prompt", "").clicked() {
             act = Some(Action::Copy(i, false));
             ui.close();
