@@ -26,17 +26,20 @@ struct Place {
 /// Call it once in every frame that draws the place, before reading a key, with what is `shown` there: the id
 /// of the front card, or the step of a chain of dialogs. While it answers `true`, draw the content disabled
 /// (`Ui::add_enabled_ui`, `Dialog::settling`) and act on no key. It answers `true` for [`SETTLE_SECS`] after
-/// `shown` changed or the place was empty, and then until a press, Enter, Space or Escape that is held down is
-/// let go. It asks for the repaint that ends it.
+/// `shown` changed or the place was empty, and then until a frame in which no press, Enter, Space or Escape
+/// is held down, begins or ends. It asks for the repaint that ends it.
 pub fn settling(ctx: &Context, place: Id, shown: impl std::hash::Hash + std::fmt::Debug) -> bool {
     let shown = Id::unique(shown);
     let key = place.with("lucid-settling");
     let frame = ctx.cumulative_frame_nr();
-    let (now, held) = ctx.input(|i| {
-        let keys = [Key::Enter, Key::Space, Key::Escape];
+    let keys = [Key::Enter, Key::Space, Key::Escape];
+    let (now, down, edge) = ctx.input(|i| {
         (
             i.time,
             i.pointer.any_down() || keys.iter().any(|k| i.key_down(*k)),
+            i.pointer.any_pressed()
+                || i.pointer.any_released()
+                || keys.iter().any(|k| i.key_pressed(*k) || i.key_released(*k)),
         )
     });
     let mut at = ctx
@@ -57,9 +60,10 @@ pub fn settling(ctx: &Context, place: Id, shown: impl std::hash::Hash + std::fmt
     let left = at
         .since
         .map_or(SETTLE_SECS, |since| since + SETTLE_SECS - now);
-    at.settled |= left <= 0.0 && !held;
+    // egui counts a click in the frame that lets go, for a press it matched to what stood there before.
+    at.settled |= left <= 0.0 && !down && !edge;
     ctx.data_mut(|d| d.insert_temp(key, at));
-    if at.since.is_none() {
+    if at.since.is_none() || (!at.settled && left <= 0.0 && !down) {
         ctx.request_repaint();
     } else if left > 0.0 {
         ctx.request_repaint_after(Duration::from_secs_f64(left));
@@ -68,6 +72,10 @@ pub fn settling(ctx: &Context, place: Id, shown: impl std::hash::Hash + std::fmt
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "a press or a release, as egui's own events say it"
+)]
 mod tests {
     use egui::{Event, Id, Key, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
     use egui_kittest::Harness;
@@ -153,7 +161,7 @@ mod tests {
         let mut h = deck();
         click(&mut h);
         button(&mut h, true);
-        h.run_steps(60);
+        h.run_steps(30);
         button(&mut h, false);
         h.run_steps(3);
         assert_eq!(h.state().answered, ["a"]);
@@ -170,7 +178,7 @@ mod tests {
         }
         assert_eq!(h.state().answered, ["a"]);
         key(&mut h, Key::Escape, false);
-        h.step();
+        h.run_steps(3);
         key(&mut h, Key::Escape, true);
         h.step();
         assert_eq!(h.state().answered, ["a", "b"]);
