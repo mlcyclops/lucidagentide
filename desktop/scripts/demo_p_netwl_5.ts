@@ -7,19 +7,18 @@
 // a foreign-country-TLD site. An enterprise-managed policy clamps allow-all OFF. Hermetic: drives the REAL pure
 // code (egressAllowAllVerdict + clampPosture + egressWhitelistEntry), reproducing egressDecisionDetailed's order.
 
-import { clampPosture, egressAllowAllVerdict, egressWhitelistEntry, isForeignTld, isPrivateOrLanHost } from "../egress_policy.ts";
+import { egressAllowAllVerdict, egressDecide, isForeignTld, isPrivateOrLanHost } from "../egress_policy.ts";
 import { DEFAULT_POSTURE, emptyStore, upsertEntry, type WhitelistEntry, type WhitelistStore } from "../network_whitelist.ts";
 import type { ManagedEgressPolicy } from "../managed_config.ts";
 
 const fail = (msg: string): never => { console.error(`FAIL: ${msg}`); process.exit(1); };
 const ok = (msg: string): void => console.log(`   ${msg} ✓`);
 
-// Reproduce egressDecisionDetailed's decision ORDER purely (no disk): whitelist wins → allow-all → prompt.
+// egressDecisionDetailed's decision, purely (no disk), with an empty egress store.
 function decide(store: WhitelistStore, url: string, managed?: ManagedEgressPolicy): "allow(whitelist)" | "allow(all)" | "prompt" {
-  if (egressWhitelistEntry(store, url, managed)) return "allow(whitelist)";
-  const posture = clampPosture(store.posture ?? DEFAULT_POSTURE, managed);
-  if (posture.allowAll && egressAllowAllVerdict(url) === "allow") return "allow(all)";
-  return "prompt";
+  const d = egressDecide({ url, whitelist: store, egress: { dangerMode: false, allowHosts: [], alwaysAskHosts: [] }, managed });
+  if (d.verdict !== "allow") return "prompt";
+  return d.via === "whitelist" ? "allow(whitelist)" : d.via === "allow-all" ? "allow(all)" : "prompt";
 }
 
 console.log("== P-NETWL.5 — egress posture: allow-all + web-search, whitelist enforces only when allow-all is off ==");
