@@ -50,6 +50,17 @@ fn on_demand() -> bool {
     crate::library::exists()
 }
 
+/// Linux: gives GTK its turns until `fd` has something to read or it is `until`, and returns `false` at once when GTK has
+/// no work: then the caller waits by itself. GTK has no loop of its own in this process, and a page whose frames wait
+/// for the window's next one loses a third of them.
+#[cfg(target_os = "linux")]
+pub fn wait(fd: std::os::fd::RawFd, until: Option<std::time::Instant>) -> bool {
+    #[cfg(web_host)]
+    return native::wait(fd, until);
+    #[cfg(not(web_host))]
+    crate::library::wait(fd, until)
+}
+
 /// The native views of one window.
 pub struct Host {
     #[cfg(web_host)]
@@ -85,8 +96,7 @@ impl Host {
         self.inner.place(place, scale);
     }
 
-    /// Whether the window system needs the app's frames to keep the views alive: GTK has no loop of
-    /// its own in this process.
+    /// Whether GTK has work. A program that does not call [`wait`] has to draw frames for it then.
     pub fn needs_frames(&self) -> bool {
         #[cfg(target_os = "linux")]
         return self.inner.turns();
@@ -343,6 +353,62 @@ mod native {
     #[cfg(target_os = "linux")]
     const LAST_TURNS: std::time::Duration = std::time::Duration::from_secs(3);
 
+    /// Until when GTK has work.
+    #[cfg(target_os = "linux")]
+    #[derive(Clone, Copy)]
+    enum Work {
+        None,
+        Until(std::time::Instant),
+        /// A view is open.
+        Open,
+    }
+
+    #[cfg(target_os = "linux")]
+    thread_local! {
+        static WORK: Cell<Work> = const { Cell::new(Work::None) };
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn wait(fd: std::os::fd::RawFd, until: Option<std::time::Instant>) -> bool {
+        use gtk::glib;
+        let end = match WORK.get() {
+            Work::Open => None,
+            Work::Until(at) if at > std::time::Instant::now() => Some(at),
+            Work::Until(_) | Work::None => {
+                WORK.set(Work::None);
+                return false;
+            }
+        };
+        let (over, read) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(false)));
+        let ready = (Rc::clone(&over), Rc::clone(&read));
+        let input = glib_unix::unix_fd_add_local(fd, glib::IOCondition::IN, move |_, _| {
+            ready.0.set(true);
+            ready.1.set(true);
+            glib::ControlFlow::Break
+        });
+        let rung = Rc::new(Cell::new(false));
+        let timer = [until, end].into_iter().flatten().min().map(|at| {
+            let (over, rung) = (Rc::clone(&over), Rc::clone(&rung));
+            let left = at.saturating_duration_since(std::time::Instant::now());
+            glib::timeout_add_local_once(left, move || {
+                over.set(true);
+                rung.set(true);
+            })
+        });
+        let turns = glib::MainContext::default();
+        while !over.get() {
+            turns.iteration(true);
+        }
+        // A source that fired is gone already.
+        if !read.get() {
+            input.remove();
+        }
+        if let Some(timer) = timer.filter(|_| !rung.get()) {
+            timer.remove();
+        }
+        true
+    }
+
     pub(super) struct Native {
         views: Views,
         wake: Wake,
@@ -421,6 +487,17 @@ mod native {
             for open in self.open.values_mut() {
                 open.flush();
             }
+            #[cfg(target_os = "linux")]
+            self.note_work();
+        }
+
+        #[cfg(target_os = "linux")]
+        fn note_work(&self) {
+            WORK.set(match self.turns_until {
+                _ if !self.open.is_empty() => Work::Open,
+                Some(at) => Work::Until(at),
+                None => Work::None,
+            });
         }
 
         fn load<W: HasWindowHandle>(&mut self, window: &W, id: ViewId, source: Source) {
@@ -635,6 +712,8 @@ mod native {
                 for id in std::mem::take(&mut self.open).into_keys() {
                     self.views.push(id, Event::Closed);
                 }
+                #[cfg(target_os = "linux")]
+                self.note_work();
                 return;
             }
             for (id, open) in &mut self.open {

@@ -492,7 +492,7 @@ fn main() -> eframe::Result {
             .with_min_inner_size(MIN_SIZE),
         ..Default::default()
     };
-    let r = eframe::run_native(
+    let r = web::run(
         WINDOW_TITLE,
         options,
         Box::new(move |cc| {

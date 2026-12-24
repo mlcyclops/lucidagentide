@@ -169,6 +169,13 @@ mod plugin {
         side.host.needs_frames()
     }
 
+    /// [`crate::host::wait`]; `ms` below 0 is no limit.
+    #[unsafe(no_mangle)]
+    extern "C" fn lucid_web_wait(fd: i32, ms: i64) -> bool {
+        let left = u64::try_from(ms).ok().map(std::time::Duration::from_millis);
+        crate::host::wait(fd, left.map(|l| std::time::Instant::now() + l))
+    }
+
     /// # Safety
     /// `side` is from [`lucid_web_new`] and is not used again.
     #[unsafe(no_mangle)]
@@ -179,7 +186,7 @@ mod plugin {
 }
 
 #[cfg(all(target_os = "linux", not(web_host)))]
-pub(crate) use app::{Host, exists};
+pub(crate) use app::{Host, exists, wait};
 
 #[cfg(all(target_os = "linux", not(web_host)))]
 mod app {
@@ -210,6 +217,22 @@ mod app {
         *mut c_void,
     ) -> bool;
     type Free = unsafe extern "C" fn(*mut c_void);
+    type Wait = extern "C" fn(i32, i64) -> bool;
+
+    thread_local! {
+        /// Of the loaded library.
+        static WAIT: std::cell::Cell<Option<Wait>> = const { std::cell::Cell::new(None) };
+    }
+
+    pub(crate) fn wait(fd: i32, until: Option<std::time::Instant>) -> bool {
+        let Some(wait) = WAIT.get() else { return false };
+        // Rounded up, or the last part of a millisecond is spent in many short waits.
+        let left = |at: std::time::Instant| {
+            let left = at.saturating_duration_since(std::time::Instant::now());
+            i64::try_from(left.as_micros().div_ceil(1000)).unwrap_or(i64::MAX)
+        };
+        wait(fd, until.map_or(-1, left))
+    }
 
     /// Beside the installed app's other parts, by full path: the system's folders are not searched.
     fn path() -> Option<PathBuf> {
@@ -247,6 +270,9 @@ mod app {
             let place = unsafe { lib.get::<Place>(b"lucid_web_place") }.map_err(gone)?;
             // SAFETY: as above.
             let free = unsafe { lib.get::<Free>(b"lucid_web_free") }.map_err(gone)?;
+            // SAFETY: as above.
+            let wait = unsafe { lib.get::<Wait>(b"lucid_web_wait") }.map_err(gone)?;
+            WAIT.set(Some(*wait));
             let side = new();
             if side.is_null() {
                 return Err("the web view library has no web view".to_owned());

@@ -29,8 +29,6 @@ const METER: &str = include_str!("../pages/meter.js");
 const EVAL: &str = "heard.ran = ([id, run]) => { Promise.resolve().then(run).then((v) => ({ v: v ?? null }), (e) => ({ error: String(e) })).then((a) => post({ call: 0, name: \"answer\", arg: { id, ...a } })); };";
 /// How long a closing window has to say what the user typed.
 const LAST_WORDS: Duration = Duration::from_millis(700);
-/// How often GTK gets its turn, as in the app.
-const GTK_TURN: Duration = Duration::from_millis(16);
 /// The buttons of the trial's bar: label and place (`desktop/renderer/companion.ts`).
 const BUTTONS: [(&str, &str); 5] = [
     ("Reports", "reports"),
@@ -251,9 +249,7 @@ impl eframe::App for App {
                 });
         }
         self.host.run(frame);
-        if self.host.needs_frames() {
-            ctx.request_repaint_after(GTK_TURN);
-        } else if let Some(until) = self.until {
+        if let Some(until) = self.until {
             ctx.request_repaint_after(until.saturating_duration_since(Instant::now()));
         }
     }
@@ -300,6 +296,37 @@ fn keep_errors_apart(window: &impl winit::raw_window_handle::HasDisplayHandle) {
     }
 }
 
+/// Opens the window and runs it to its end.
+#[cfg(not(target_os = "linux"))]
+fn run(title: &str, options: eframe::NativeOptions, app: eframe::AppCreator<'_>) -> eframe::Result {
+    eframe::run_native(title, options, app)
+}
+
+/// As `lucid-app/src/web.rs` does. While a page is open the loop sleeps in GTK, which wakes for the page's work
+/// and for the window's own events ([`host::wait`]), so neither waits for the other; without a page it sleeps in winit.
+#[cfg(target_os = "linux")]
+fn run(title: &str, options: eframe::NativeOptions, app: eframe::AppCreator<'_>) -> eframe::Result {
+    use std::os::fd::AsRawFd as _;
+    use std::time::{Duration, Instant};
+
+    use eframe::EframePumpStatus::{Continue, Exit};
+    use winit::event_loop::{ControlFlow, EventLoop};
+
+    let mut events = EventLoop::<eframe::UserEvent>::with_user_event().build()?;
+    let mut app = eframe::create_native(title, options, app, &events);
+    let mut limit = Some(Duration::ZERO);
+    loop {
+        let until = match app.pump_eframe_app(&mut events, limit) {
+            Exit(_) => return Ok(()),
+            Continue(ControlFlow::Poll) => Some(Instant::now()),
+            Continue(ControlFlow::WaitUntil(at)) => Some(at),
+            Continue(ControlFlow::Wait) => None,
+        };
+        // Waited here: the next pump only collects. Else winit waits itself, for as long as it told.
+        limit = host::wait(events.as_raw_fd(), until).then_some(Duration::ZERO);
+    }
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     host::prepare();
     let mut lines = std::io::stdin().lock().lines();
@@ -318,7 +345,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         renderer: eframe::Renderer::Wgpu,
         ..Default::default()
     };
-    eframe::run_native(
+    run(
         "lucid old pages",
         options,
         Box::new(move |cc| {

@@ -6,13 +6,14 @@
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
 
 use eframe::egui;
 use lucid_shell::engine::launch_keys::Nonce;
 use lucid_ui::areas::AreaId;
 use lucid_ui::old_window::{OldWindows, place_of};
 use lucid_webview::geom::{Rect, visible_bounds};
+#[cfg(target_os = "linux")]
+use lucid_webview::host::wait;
 use lucid_webview::host::{Host, Scale};
 use lucid_webview::views::{Source, Views};
 use lucid_webview::window::OldWindow;
@@ -20,9 +21,6 @@ use lucid_webview::window::OldWindow;
 use winit::raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
 
 use crate::calls;
-
-/// How often GTK gets its turn while a page is open; without one a page stands still.
-const GTK_TURN: Duration = Duration::from_millis(16);
 
 /// The engine the old window talks to; `None` while there is none.
 pub(crate) type Engine = Arc<Mutex<Option<OldEngine>>>;
@@ -113,9 +111,6 @@ impl<F: FnMut(&mut egui::Ui)> eframe::App for Window<F> {
         (self.draw)(ui);
         if let Some(host) = &mut self.host {
             host.run(frame);
-            if host.needs_frames() {
-                ui.ctx().request_repaint_after(GTK_TURN);
-            }
         }
     }
 
@@ -144,8 +139,44 @@ impl<F: FnMut(&mut egui::Ui)> eframe::App for Window<F> {
                 native_pixels_per_point: native.into(),
             },
         );
-        if host.needs_frames() {
-            ctx.request_repaint_after(GTK_TURN);
-        }
+    }
+}
+
+/// Opens the window and runs it to its end.
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn run(
+    title: &str,
+    options: eframe::NativeOptions,
+    app: eframe::AppCreator<'_>,
+) -> eframe::Result {
+    eframe::run_native(title, options, app)
+}
+
+/// Opens the window and runs it to its end. While a page is open the loop sleeps in GTK, which wakes for the page's work
+/// and for the window's own events ([`wait`]), so neither waits for the other; without a page it sleeps in winit.
+#[cfg(target_os = "linux")]
+pub(crate) fn run(
+    title: &str,
+    options: eframe::NativeOptions,
+    app: eframe::AppCreator<'_>,
+) -> eframe::Result {
+    use std::os::fd::AsRawFd as _;
+    use std::time::{Duration, Instant};
+
+    use eframe::EframePumpStatus::{Continue, Exit};
+    use winit::event_loop::{ControlFlow, EventLoop};
+
+    let mut events = EventLoop::<eframe::UserEvent>::with_user_event().build()?;
+    let mut app = eframe::create_native(title, options, app, &events);
+    let mut limit = Some(Duration::ZERO);
+    loop {
+        let until = match app.pump_eframe_app(&mut events, limit) {
+            Exit(_) => return Ok(()),
+            Continue(ControlFlow::Poll) => Some(Instant::now()),
+            Continue(ControlFlow::WaitUntil(at)) => Some(at),
+            Continue(ControlFlow::Wait) => None,
+        };
+        // Waited here: the next pump only collects. Else winit waits itself, for as long as it told.
+        limit = wait(events.as_raw_fd(), until).then_some(Duration::ZERO);
     }
 }
