@@ -66,7 +66,7 @@ fn china_count(config: &Value) -> usize {
 /// Creates this card.
 pub(in crate::areas::settings) fn create() -> Box<dyn Card> {
     Box::new(Sovereignty {
-        config: Fetch::new("/api/config"),
+        config: Fetch::omp_list(),
         ack: Fetch::new("/api/china-ack"),
         set: Call::default(),
         typed: String::new(),

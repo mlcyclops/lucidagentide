@@ -212,6 +212,27 @@ fn sovereignty_hidden_without_china_models() {
     assert!(!has(&h, "Restricted-origin models"));
 }
 
+/// `docs/parity/lean-start.md`: the first answer can be from before omp's start.
+#[test]
+fn sovereignty_takes_omps_own_list_when_it_comes() {
+    for (comes, count) in [(true, 3), (false, 1)] {
+        let old = r#"{"ok":true,"asOf":1,"data":[{"id":"model","options":[{"value":"deepseek/deepseek-chat"}]}]}"#;
+        let mut e = FakeEngine::default()
+            .get("/api/config", old)
+            .get("/api/china-ack", &fixture("providers/ack-locked.json"));
+        if comes {
+            e = e.get("/api/config?fresh=1", &fixture("providers/config.json"));
+        }
+        let mut h = harness(lucid_dark(), WIDE, e, |a| {
+            show_card(a, "models", "sovereignty");
+        });
+        h.run();
+        let text = format!("{count} model(s) from China-based providers");
+        assert!(has(&h, &text), "{text}");
+        assert_eq!(h.state().engine.calls_to("/api/config?fresh=1").len(), 1);
+    }
+}
+
 fn shots(card: &str, row: &str, ack: &str) {
     let mut all = egui_kittest::SnapshotResults::default();
     let themes: [(&'static Palette, &str); 2] = [(lucid_dark(), "dark"), (lucid_light(), "light")];
