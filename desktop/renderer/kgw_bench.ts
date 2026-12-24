@@ -23,7 +23,8 @@
 
 import type { ImportVendor } from "../../harness/personal/import_adapters.ts";
 import { pickFiles } from "./attach_ui.ts";
-import { bridge, type KbIngestJobView, type KgListItemView, type LaneEvent, type LaneStatus } from "./bridge.ts";
+import { bridge, type KbIngestJobView, type KgListItemView, type LaneEvent, type LaneStatus, type PendingApproval } from "./bridge.ts";
+import { ASK_CHANGED } from "../collab/fleet_status.ts";
 import { esc } from "./format.ts";
 import { icon } from "./icons.ts";
 import { CHAT_EXPORT_GUIDES, CHAT_EXPORT_ORDER, WAIT_NOTE, pendingReminder, type ChatExportGuide } from "./kgw_exports.ts";
@@ -278,7 +279,7 @@ export function createBench(deps: KgwBenchDeps): KgwBench {
   let lane: Lane | null = null;
   let agentText = "";
   let progress = "";
-  let approval = "";
+  let approval: PendingApproval | null = null;
   let file: { path: string; name: string } | null = null;
   let kgs: KgListItemView[] = [];
   let done: KgwIngestDone | null = null;
@@ -593,7 +594,7 @@ export function createBench(deps: KgwBenchDeps): KgwBench {
 
   async function runAgent(g: number, id: string, text: string): Promise<void> {
     agentText = "";
-    approval = "";
+    approval = null;
     progress = "Opening the page";
     let ended = false;
     showRun();
@@ -610,7 +611,7 @@ export function createBench(deps: KgwBenchDeps): KgwBench {
         return;
       }
       // the ask comes as status needs-approval, then the permission event with its summary: shown once, with it
-      if (e.type === "permission") { approval = e.summary; showApprove(); return; }
+      if (e.type === "permission") { approval = e; showApprove(); return; }
       if (e.type === "status") {
         l.status = e.status;
         if (e.status === "awaiting-input") showWaiting();
@@ -629,11 +630,21 @@ export function createBench(deps: KgwBenchDeps): KgwBench {
     if (!ended && alive(g) && lane?.id === id) { ended = true; turnEnded(); }
   }
 
-  function showApprove(): void {
+  async function allowAsk(laneId: string): Promise<void> {
+    const g = gen;
+    const askId = approval?.id ?? "";
+    showRun();
+    const r = await bridge.fleetAnswer(laneId, askId, true, "once").catch(() => null);
+    if (!r?.changed || !r.pendingApproval || !alive(g) || lane?.id !== laneId) return;
+    approval = r.pendingApproval;
+    showApprove(ASK_CHANGED);
+  }
+
+  function showApprove(text = "The agent is waiting for your OK. Approve it in the agent browser or the Fleet panel, or allow it here."): void {
     show({
       id: "fleet-ask",
-      text: "The agent is waiting for your OK. Approve it in the agent browser or the Fleet panel, or allow it here.",
-      ...(approval ? { note: approval } : {}),
+      text,
+      ...(approval ? { note: approval.summary } : {}),
       actions: [{ id: "allow", label: "Allow", primary: true }, { id: "cancel", label: "Cancel" }],
     });
   }
@@ -891,7 +902,7 @@ export function createBench(deps: KgwBenchDeps): KgwBench {
         return;
       case "fleet-ask": {
         const id = lane?.id;
-        if (actionId === "allow" && id) { void bridge.fleetAnswer(id, true, "once").catch(() => null); showRun(); return; }
+        if (actionId === "allow" && id) { void allowAsk(id); return; }
         if (actionId === "cancel") fleetFallback("You stopped the agent.");
         return;
       }

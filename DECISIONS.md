@@ -30150,3 +30150,20 @@ Three shipped binaries start with an agent-writable working folder:
 **Proof.** `make demo-P-ATTACH.2`: unit tests (a Word file with a byte-order mark, zero-width spaces and an emoji joiner stages cleaned with its count; right-to-left text with embedding marks stages; a clean file carries no count; tag characters still block with the plain message; the chip tip), and `desktop/scripts/demo_p_attach_2.mjs` with real input against the real scanner, wide and narrow in Lucid Dark and wide in Lucid Light, failing against the old build.
 
 **Consequences.** Documents with invisible formatting attach instead of failing. The model sees text without zero-width or direction marks, which carry no meaning for it. A homoglyph or private-use finding rated high still blocks, now named in the message.
+
+## ADR-0862: P-FLEET.ASK1, an answer to a Fleet request names the request (2026-12-23)
+
+**Status:** accepted.
+
+**Context.** A Fleet agent can ask for permission several times in one turn, and its request can be answered in several places: the grid, the dock above the prompt box, the orbit card, the vitals popover, the Visualize window, the Knowledge World, the terminal hub and a phone guest. Each of them paints a copy of the status, so what a person reads and what is open can be up to one refresh apart.
+
+**Decision.**
+1. Each open request has an id, a random UUID, new for each request. The status (`pendingApproval.id`) and the `permission` event carry the same one. A remote lane uses the id its request already has.
+2. `POST /api/fleet/answer` takes `{ laneId, askId, allow, scope? }`. An answer counts only when it names the open request, for an allow, a deny and "for this session". Otherwise nothing is answered or remembered, and the reply is `{ ok: false, changed: true, pendingApproval }` with the open request.
+3. Every window sends the id that was painted with the text. On `changed` it shows the open request and "The request has changed. The new one is shown."
+4. Turning full auto on allows the request that is open at that moment, unless managed policy denies it.
+5. An allow through `/api/fleet/answer` counts from 500 ms after the request opened and 500 ms after an answer to that lane was refused with `changed`; earlier it gets the same `changed` reply. A deny counts at once.
+
+**Proof.** `desktop/fleet_answer.test.ts` against a real child process: ids, late, repeated, unnamed and wrong answers, for allow, deny and "for this session", after a respawn and after full auto. The windows: `kgw_asks`, `viz_model`, `hub_tui`, `pwa_view`, `fleet_remote`.
+
+**Consequences.** A script that posts to `/api/fleet/answer` has to send `askId`. A phone page that was open during the update has to be loaded again, once the new page is published, before it can answer.
