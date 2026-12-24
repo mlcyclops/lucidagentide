@@ -210,6 +210,19 @@ impl FolderHost for Engine {
         }
     }
     fn audit(&self, _: &FolderAudit) {}
+    fn job_folders(&self) -> io::Result<Vec<String>> {
+        Ok(self
+            .state
+            .lock()
+            .unwrap()
+            .1
+            .iter()
+            .map(|j| j.0.clone())
+            .collect())
+    }
+    fn set_journal_aside(&self) -> io::Result<()> {
+        Ok(())
+    }
     fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
         let own = [from, to].iter().any(|p| s(p).contains(".lucid-"));
         if self.across && !own {

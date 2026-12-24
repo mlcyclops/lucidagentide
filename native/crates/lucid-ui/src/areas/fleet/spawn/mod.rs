@@ -24,6 +24,7 @@ use super::super::{AreaCtx, EngineCall};
 use super::policy::{Policy, PolicyReads};
 use git_url::{Scheme, git_auth_hint, git_cred_ref, parse_git_remote, provider_label};
 use lucid_api::workspace::GithubVia;
+use lucid_base::git_url::{token_host, web_host};
 use models::{ModelOption, fleet_model_options, start_model};
 use repo_picker::{Pick, RepoPicker, keep_newest};
 
@@ -131,7 +132,7 @@ pub(crate) struct SpawnForm {
     cwd: String,
     repo: String,
     pat: String,
-    /// The https host `pat` was typed for; it is dropped when the URL names another.
+    /// The `host[:port]` `pat` was typed for (`patHost`); it is dropped when the URL names another.
     pat_host: String,
     /// Forms closed and reopened while their spawn was on its way; they still finish it.
     unfinished: Vec<SpawnForm>,
@@ -417,9 +418,10 @@ impl SpawnForm {
         }
     }
 
-    /// A token belongs to the host it was typed for: without that https host, it is dropped.
+    /// A token belongs to the host it was typed for: without that host, it is dropped.
     fn keep_token(&mut self, remote: Option<&git_url::Remote>) {
-        let same = remote.is_some_and(|rm| rm.scheme == Scheme::Https && rm.host == self.pat_host);
+        let same = remote.is_some_and(|rm| rm.scheme == Scheme::Https)
+            && web_host(&self.repo).is_some_and(|(host, _)| host == self.pat_host);
         if !same {
             self.pat.clear();
         }
@@ -437,7 +439,7 @@ impl SpawnForm {
             "Personal access token for this repository host",
         );
         if r.changed() {
-            host.clone_into(&mut self.pat_host);
+            self.pat_host = web_host(&self.repo).map_or_else(String::new, |(host, _)| host);
         }
         let text = match self.vault {
             Vault::Loading => VAULT_LOADING.to_owned(),
@@ -755,10 +757,14 @@ impl SpawnForm {
         if !name.is_empty() {
             b.insert("name".into(), name.into());
         }
+        // A token goes over https only, with the host it was typed for (ADR-0846).
+        let pat_host =
+            token_host(repo).filter(|host| !self.pat.is_empty() && *host == self.pat_host);
         if remote.is_some() {
             b.insert("repoUrl".into(), repo.into());
-            if !self.pat.is_empty() {
+            if let Some(host) = &pat_host {
                 b.insert("pat".into(), self.pat.clone().into());
+                b.insert("patHost".into(), host.clone().into());
             }
         }
         if self.worktree {
@@ -766,10 +772,10 @@ impl SpawnForm {
         }
         self.warn.clear();
         let save = remote
-            .filter(|rm| rm.scheme == Scheme::Https && !self.pat.is_empty())
+            .zip(pat_host)
             .filter(|_| self.vault == Vault::On(true));
         let mut put = None;
-        if let Some(rm) = save {
+        if let Some((rm, host)) = save {
             // `saveGitToken`: always under the HOST it was typed for (`gitCredRef`).
             let r = git_cred_ref(&rm.host);
             if r.is_empty() {
@@ -780,7 +786,7 @@ impl SpawnForm {
             } else {
                 let label = format!("{} token ({})", provider_label(rm.provider), rm.host);
                 let body = serde_json::json!({
-                    "ref": r, "kind": "apikey", "value": self.pat, "label": label,
+                    "ref": r, "kind": "apikey", "value": self.pat, "label": label, "host": host,
                 });
                 put = Some(body.to_string());
             }

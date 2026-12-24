@@ -1,0 +1,596 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! Which host a clone token goes to (the token rules of `desktop/workspace.ts`, ADR-0846): one host
+//! decision for every token, typed, saved or from the environment, the host the URL parser reads.
+//!
+//! The clone itself is not ported. Whoever ports it asks `clone_token` which token goes with a
+//! clone, runs git with `clone_command`, and on a refused redirect (`git_saw_redirect`) first
+//! lets git try the address with `.git`, then asks `follow_same_origin`.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::fmt::Write as _;
+use std::sync::LazyLock;
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+use lucid_base::git_url::{
+    git_label_host_env_name, git_saved_host_env_name, git_token_env_name, parse_git_remote,
+    token_host,
+};
+use regex::{Regex, RegexBuilder};
+use url::Url;
+
+use crate::js::{js_number, js_trim};
+use crate::repo_activity::first_units;
+
+/// What the user is told when a typed token came without its host.
+const NO_HOST_NOTE: &str =
+    "The typed token was not used: the request did not say which host it was typed for.";
+const DASH: &str = "A repository address or host cannot start with \"-\".";
+
+/// What happens to a token typed in a form.
+#[derive(Clone, Default, PartialEq, Eq)]
+#[expect(clippy::exhaustive_structs, reason = "mirrors the TS record")]
+pub struct TypedToken {
+    /// The token to use.
+    pub token: Option<String>,
+    /// The clone is refused with this, before anything runs.
+    pub refuse: Option<String>,
+    /// Said when the clone fails.
+    pub note: Option<&'static str>,
+}
+
+/// Prints no token.
+impl fmt::Debug for TypedToken {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TypedToken")
+            .field("used", &self.token.is_some())
+            .field("refuse", &self.refuse)
+            .field("note", &self.note)
+            .finish()
+    }
+}
+
+/// A token typed in a form is used only for the https host it was typed for (`pat_host`, host and
+/// port, lower case). Another host is refused, naming both. A request that does not name the host
+/// does not use the typed token and says why.
+pub fn typed_clone_token(url: &str, pat: Option<&str>, pat_host: Option<&str>) -> TypedToken {
+    let token = js_trim(pat.unwrap_or_default());
+    let Some(host) = token_host(url).filter(|_| !token.is_empty()) else {
+        return TypedToken::default();
+    };
+    let Some(typed_for) = pat_host.filter(|h| !h.is_empty()) else {
+        return TypedToken {
+            note: Some(NO_HOST_NOTE),
+            ..TypedToken::default()
+        };
+    };
+    let typed_for = js_trim(typed_for).to_lowercase();
+    if typed_for != host {
+        return TypedToken {
+            refuse: Some(format!(
+                "The token was typed for {typed_for}, so it is not sent to {host}. Type it again for {host}."
+            )),
+            ..TypedToken::default()
+        };
+    }
+    TypedToken {
+        token: Some(token.to_owned()),
+        ..TypedToken::default()
+    }
+}
+
+fn is_visualstudio(host: &str) -> bool {
+    host.strip_suffix(".visualstudio.com").is_some_and(|name| {
+        !name.is_empty()
+            && name
+                .bytes()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+    })
+}
+
+/// True for the public hosts the general token (`LUCID_GIT_PAT`, the Settings token) is for.
+pub fn general_token_host(url: &str) -> bool {
+    token_host(url).is_some_and(|h| {
+        matches!(h.as_str(), "github.com" | "gitlab.com" | "dev.azure.com") || is_visualstudio(&h)
+    })
+}
+
+/// The `host[:port]` a CI variable names (a bare host or a URL), lower case.
+fn named_host(value: Option<&String>) -> Option<String> {
+    let value = js_trim(value?);
+    if value.is_empty() {
+        return None;
+    }
+    let lower = value.to_ascii_lowercase();
+    let url = if lower.starts_with("http://") || lower.starts_with("https://") {
+        Url::parse(value)
+    } else {
+        Url::parse(&format!("https://{value}"))
+    }
+    .ok()?;
+    let host = url.host_str()?.to_lowercase();
+    Some(
+        url.port()
+            .map_or_else(|| host.clone(), |port| format!("{host}:{port}")),
+    )
+}
+
+fn trimmed<'a>(env: &'a BTreeMap<String, String>, name: &str) -> &'a str {
+    js_trim(env.get(name).map_or("", String::as_str))
+}
+
+/// The token saved under this host's vault name, when it was saved for this address. A token stored
+/// with its host (and port) is compared exactly; an older one is used only where its label or its
+/// vault name gives this host.
+fn saved_token<'a>(url: &str, host: &str, env: &'a BTreeMap<String, String>) -> Option<&'a str> {
+    let token = trimmed(env, &git_token_env_name(host));
+    if token.is_empty() {
+        return None;
+    }
+    let saved = trimmed(env, &git_saved_host_env_name(host)).to_lowercase();
+    let fits = if saved.is_empty() {
+        let labelled = trimmed(env, &git_label_host_env_name(host)).to_lowercase();
+        if labelled.is_empty() {
+            // Otherwise the clone asks for a token for this host, and saving it stores the host.
+            !host.contains(['-', '_'])
+        } else {
+            labelled == host
+        }
+    } else {
+        token_host(url).is_some_and(|at| at == saved)
+    };
+    fits.then_some(token)
+}
+
+fn is_https(url: &str) -> bool {
+    url.get(..8)
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("https://"))
+}
+
+/// A git-host token from the environment, chosen by the address's host. The token saved for this host
+/// comes first; CI tokens go only to their provider's public host or to the host the CI names, and
+/// the general token only to the public hosts.
+pub fn host_token_for_url(url: &str, env: &BTreeMap<String, String>) -> Option<String> {
+    if !is_https(url) {
+        return None;
+    }
+    let host = parse_git_remote(url)?.host;
+    if let Some(token) = saved_token(url, &host, env) {
+        return Some(token.to_owned());
+    }
+    let at = token_host(url);
+    let named = |var: &str| at.is_some() && named_host(env.get(var)) == at;
+    let at_is = |name: &str| at.as_deref() == Some(name);
+    // GITHUB_SERVER_URL naming a company server sends GitHub CI tokens there instead of github.com.
+    let github_ci = match named_host(env.get("GITHUB_SERVER_URL")) {
+        Some(server) => at.as_ref() == Some(&server),
+        None => at_is("github.com"),
+    };
+    let ci: &[&str] = if github_ci || named("GH_HOST") {
+        &["GITHUB_TOKEN", "GH_TOKEN", "LUCID_GITHUB_TOKEN"]
+    } else if at_is("gitlab.com") || named("CI_SERVER_URL") {
+        &["GITLAB_TOKEN", "LUCID_GITLAB_TOKEN"]
+    } else if at_is("dev.azure.com")
+        || at.as_deref().is_some_and(is_visualstudio)
+        || named("SYSTEM_COLLECTIONURI")
+    {
+        &[
+            "AZURE_DEVOPS_EXT_PAT",
+            "AZURE_DEVOPS_PAT",
+            "SYSTEM_ACCESSTOKEN",
+            "LUCID_AZURE_DEVOPS_TOKEN",
+        ]
+    } else {
+        &[]
+    };
+    let general: &[&str] = if general_token_host(url) {
+        &["LUCID_GIT_PAT"]
+    } else {
+        &[]
+    };
+    ci.iter()
+        .chain(general)
+        .map(|name| trimmed(env, name))
+        .find(|v| !v.is_empty())
+        .map(str::to_owned)
+}
+
+/// The line a failed clone adds when a token is saved under this address's vault name but not for
+/// this address: it asks for a token for this host.
+pub fn saved_token_note(url: &str, env: &BTreeMap<String, String>) -> Option<String> {
+    let host = parse_git_remote(url)?.host;
+    if !is_https(url)
+        || trimmed(env, &git_token_env_name(&host)).is_empty()
+        || saved_token(url, &host, env).is_some()
+    {
+        return None;
+    }
+    let saved = env.get(&git_saved_host_env_name(&host));
+    let other = saved
+        .filter(|v| !v.is_empty())
+        .or_else(|| env.get(&git_label_host_env_name(&host)));
+    let other = js_trim(other.map_or("", String::as_str)).to_lowercase();
+    Some(if other.is_empty() {
+        format!(
+            "The token saved under this host's name was saved without its host, so it was not used. Save a token for {host} again."
+        )
+    } else {
+        format!(
+            "The token saved under this host's name is for {other}, so it was not used. Save a token for {host} again."
+        )
+    })
+}
+
+/// The token a clone authenticates with: one the engine chose or checked (`given`, https only),
+/// else the environment's token for the host.
+pub fn resolve_clone_token(
+    url: &str,
+    given: Option<&str>,
+    env: &BTreeMap<String, String>,
+) -> Option<String> {
+    let given = js_trim(given.unwrap_or_default());
+    if !given.is_empty() && is_https(url) {
+        return Some(given.to_owned());
+    }
+    host_token_for_url(url, env)
+}
+
+/// What is refused before anything runs.
+///
+/// # Errors
+///
+/// The sentence for the user.
+pub fn check_clone_address(url: &str) -> Result<(), &'static str> {
+    static SCHEMES: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^(https?://|git@|ssh://)").expect("static pattern compiles"));
+    static DASHED: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^(?:(?i-u:ssh)://)?(?:[^@/:]*@)?-").expect("static pattern compiles")
+    });
+    let url = js_trim(url);
+    if !SCHEMES.is_match(url) {
+        return Err(if url.starts_with('-') {
+            DASH
+        } else {
+            "Enter an https:// or git@ repo URL."
+        });
+    }
+    let web = url.split_once("://").is_some_and(|(scheme, _)| {
+        scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
+    });
+    if web && parse_git_remote(url).is_none() {
+        return Err(
+            "This is not a plain repository address. Paste it as the host's Clone button shows it.",
+        );
+    }
+    if DASHED.is_match(url) {
+        return Err(DASH);
+    }
+    Ok(())
+}
+
+/// The decision for one clone.
+#[derive(Clone, PartialEq, Eq)]
+#[expect(clippy::exhaustive_structs, reason = "a plain record")]
+pub struct CloneToken {
+    /// The token to send.
+    pub token: Option<String>,
+    /// Said before the error when the clone fails.
+    pub note: Option<String>,
+}
+
+/// Prints no token.
+impl fmt::Debug for CloneToken {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CloneToken")
+            .field("used", &self.token.is_some())
+            .field("note", &self.note)
+            .finish()
+    }
+}
+
+/// Which token goes with a clone of `url`, `pat` being typed in a form for the host `pat_host`.
+///
+/// # Errors
+///
+/// The clone is refused before anything runs; the sentence for the user.
+pub fn clone_token(
+    url: &str,
+    pat: Option<&str>,
+    pat_host: Option<&str>,
+    env: &BTreeMap<String, String>,
+) -> Result<CloneToken, String> {
+    let url = js_trim(url);
+    let typed = typed_clone_token(url, pat, pat_host);
+    if let Some(refuse) = typed.refuse {
+        return Err(refuse);
+    }
+    check_clone_address(url)?;
+    let token = resolve_clone_token(url, typed.token.as_deref(), env);
+    let note = typed.note.map(str::to_owned).or_else(|| {
+        typed
+            .token
+            .is_none()
+            .then(|| saved_token_note(url, env))
+            .flatten()
+    });
+    Ok(CloneToken { token, note })
+}
+
+/// `scheme://host[:port]` of an http(s) address (default port dropped), lower case.
+fn origin_of(url: &str) -> Option<String> {
+    let url = Url::parse(url).ok()?;
+    matches!(url.scheme(), "http" | "https")
+        .then(|| url.origin().ascii_serialization().to_lowercase())
+}
+
+fn basic(token: &str) -> String {
+    STANDARD.encode(format!("x-access-token:{token}"))
+}
+
+/// The `git clone` arguments and what is added to git's environment. With a token, the auth header
+/// reaches git through `GIT_CONFIG_*`, never its arguments and never the cloned repository's config;
+/// it is scoped to the address's own origin and redirects are off. Entries already in `base` keep
+/// their numbers.
+pub fn clone_command(
+    url: &str,
+    dest: &str,
+    token: Option<&str>,
+    base: &BTreeMap<String, String>,
+) -> (Vec<String>, BTreeMap<String, String>) {
+    let argv = vec!["clone".to_owned(), url.to_owned(), dest.to_owned()];
+    let mut env = BTreeMap::new();
+    let Some(token) = token.filter(|t| !t.is_empty()) else {
+        return (argv, env);
+    };
+    // `parseInt(x, 10) || 0`, never below 0.
+    let given = base.get("GIT_CONFIG_COUNT").map_or("", |v| js_trim(v));
+    let digits = given.strip_prefix('+').unwrap_or(given);
+    let digits = digits
+        .split(|c: char| !c.is_ascii_digit())
+        .next()
+        .unwrap_or_default();
+    let first = if digits.is_empty() {
+        0
+    } else {
+        format!("{:.0}", js_number(digits)).parse().unwrap_or(0_u64)
+    };
+    let origin = origin_of(url).unwrap_or_default();
+    let settings = [
+        (
+            format!("http.{origin}/.extraHeader"),
+            format!("Authorization: Basic {}", basic(token)),
+        ),
+        ("http.followRedirects".to_owned(), "false".to_owned()),
+        (
+            format!("http.{origin}/.followRedirects"),
+            "false".to_owned(),
+        ),
+        (format!("http.{url}.followRedirects"), "false".to_owned()),
+    ];
+    let count = first.saturating_add(4);
+    env.insert("GIT_CONFIG_COUNT".to_owned(), count.to_string());
+    for (at, (key, value)) in (first..).zip(settings) {
+        env.insert(format!("GIT_CONFIG_KEY_{at}"), key);
+        env.insert(format!("GIT_CONFIG_VALUE_{at}"), value);
+    }
+    (argv, env)
+}
+
+/// True when git stopped at a redirect, judged by git's own message, never by a number elsewhere.
+pub fn git_saw_redirect(stderr: &str) -> bool {
+    static SAW: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?i-u)The requested URL returned error: 30[1278]\b|unable to update url base from redirection",
+        )
+        .expect("static pattern compiles")
+    });
+    SAW.is_match(stderr)
+}
+
+/// JavaScript `encodeURIComponent`.
+fn encode_component(s: &str) -> String {
+    let mut out = String::new();
+    for byte in s.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
+            out.push(char::from(byte));
+        } else {
+            // Writing to a `String` cannot fail.
+            let _ = write!(out, "%{byte:02X}");
+        }
+    }
+    out
+}
+
+/// Every spelling of a token that can show up in a URL, a header or a message.
+fn token_forms(token: &str) -> [String; 5] {
+    let hex = token.bytes().fold(String::new(), |mut hex, b| {
+        let _ = write!(hex, "{b:02x}");
+        hex
+    });
+    [
+        token.to_owned(),
+        encode_component(token),
+        hex,
+        basic(token),
+        STANDARD.encode(token),
+    ]
+}
+
+/// A host name holds only some of a token's characters, so a long run of them counts too.
+fn holds_token(text: &str, token: &str) -> bool {
+    let text = text.to_lowercase();
+    let token_lower = token.to_lowercase();
+    let pieces = token_lower
+        .split(|c: char| !(c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-'))
+        .filter(|p| p.len() >= 6);
+    token_forms(token)
+        .iter()
+        .map(|f| f.to_lowercase())
+        .filter(|f| !f.is_empty())
+        .chain(pieces.map(str::to_owned))
+        .any(|f| text.contains(&f))
+}
+
+/// Never lets a token, in any spelling a URL or header gives it, survive into a message.
+pub fn redact(text: &str, token: Option<&str>) -> String {
+    let mut out = text.to_owned();
+    for form in token
+        .filter(|t| !t.is_empty())
+        .map(token_forms)
+        .iter()
+        .flatten()
+    {
+        let pattern = RegexBuilder::new(&regex::escape(form))
+            .case_insensitive(true)
+            .size_limit(usize::MAX)
+            .build();
+        out = match pattern {
+            Ok(pattern) => pattern.replace_all(&out, "***").into_owned(),
+            // A token too large to search for: nothing of the message is kept.
+            Err(_) => return "***".to_owned(),
+        };
+    }
+    out
+}
+
+/// A server's answer to one request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(clippy::exhaustive_structs, reason = "a plain record")]
+pub struct Answer {
+    /// HTTP status.
+    pub status: u16,
+    /// Its `Location` header.
+    pub location: Option<String>,
+}
+
+/// Where a redirected repository is.
+#[derive(Clone, PartialEq, Eq)]
+#[expect(clippy::exhaustive_enums, reason = "the three TS answers")]
+pub enum Followed {
+    /// It was not a redirect after all: git's own error stands.
+    NotRedirected,
+    /// Clone this address.
+    Moved(String),
+    /// The sentence for the user.
+    Refused(String),
+}
+
+/// Prints no address: one can hold a login.
+impl fmt::Debug for Followed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Followed::NotRedirected => f.write_str("NotRedirected"),
+            Followed::Moved(_) => f.write_str("Moved"),
+            Followed::Refused(why) => f.debug_tuple("Refused").field(why).finish(),
+        }
+    }
+}
+
+/// The final address of a repository the server redirects (a rename), asked with the token only on
+/// the address's own origin: at most 4 redirects and the final answer. `ask` sends one GET to the
+/// address with the given `Authorization` value, follows nothing, and gives up after 10 seconds.
+pub fn follow_same_origin(
+    url: &str,
+    token: &str,
+    ask: &dyn Fn(&str, &str) -> Result<Answer, String>,
+) -> Followed {
+    let cannot = || {
+        let why = "The server moved this repository to an address git cannot clone.";
+        Followed::Refused(why.to_owned())
+    };
+    let Some(origin) = origin_of(url) else {
+        return cannot();
+    };
+    let auth = format!("Basic {}", basic(token));
+    let mut at = format!(
+        "{}/info/refs?service=git-upload-pack",
+        url.trim_end_matches('/')
+    );
+    for step in 0..5 {
+        let answer = match ask(&at, &auth) {
+            Ok(answer) => answer,
+            Err(why) => {
+                return Followed::Refused(redact(
+                    &format!(
+                        "Could not reach {origin} to follow the move: {why}. If the repository moved, paste its new address directly."
+                    ),
+                    Some(token),
+                ));
+            }
+        };
+        let location = answer.location.filter(|l| !l.is_empty());
+        let Some(location) = location.filter(|_| (300..400).contains(&answer.status)) else {
+            if step == 0 {
+                return Followed::NotRedirected;
+            }
+            let last = at
+                .rsplit_once("/info/refs")
+                .filter(|(_, rest)| rest.is_empty() || rest.starts_with('?'))
+                .map_or(at.as_str(), |(before, _)| before);
+            return if last == at || holds_token(last, token) {
+                cannot()
+            } else {
+                Followed::Moved(last.to_owned())
+            };
+        };
+        let Ok(next) = Url::parse(&at).and_then(|base| base.join(&location)) else {
+            return cannot();
+        };
+        let next_origin = origin_of(next.as_str());
+        if next_origin.as_ref() != Some(&origin) {
+            let place = next_origin.unwrap_or_else(|| format!("a {}: address", next.scheme()));
+            return Followed::Refused(if holds_token(&place, token) {
+                "The server sends this repository to another host than the one the token is for."
+                    .to_owned()
+            } else {
+                format!(
+                    "The server sends this repository to {place}, another place than the one the token is for. Clone that address directly if you trust it."
+                )
+            });
+        }
+        at = next.into();
+    }
+    Followed::Refused("The server redirected this repository too many times.".to_owned())
+}
+
+/// git's stderr as a short message the user can act on.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "a flag of the source function"
+)]
+pub fn clone_error_hint(stderr: &str, had_token: bool, ssh: bool) -> String {
+    static AUTH: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i-u)authentication failed|could not read (?:username|password)|terminal prompts disabled|invalid username or password|403|permission denied|repository not found|fatal: could not read")
+            .expect("static pattern compiles")
+    });
+    static KEY: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i-u)host key verification failed|permission denied \(publickey|no such identity|could not resolve hostname|passphrase|batch mode")
+            .expect("static pattern compiles")
+    });
+    let said = js_trim(stderr);
+    let auth = AUTH.is_match(said);
+    let hint = if ssh && (auth || KEY.is_match(said)) {
+        format!(
+            "SSH authentication failed. This remote needs an ssh key this machine can use without a prompt. Add the key to your agent (ssh-add), or paste the https:// URL instead and use a personal access token. {said}"
+        )
+    } else if auth && had_token {
+        format!(
+            "Authentication failed. The configured git token was rejected (check it has access to this private repo; sending it needs git 2.31 or newer). {said}"
+        )
+    } else if auth {
+        format!(
+            "Authentication failed. This looks like a private repo. Paste a personal access token in the form (GitHub: repo \u{b7} GitLab: read_repository \u{b7} Azure DevOps: Code read), or clone via the agent (which uses your saved git credentials). {said}"
+        )
+    } else {
+        said.to_owned()
+    };
+    let hint = first_units(&hint, 400);
+    if hint.is_empty() {
+        "git clone failed".to_owned()
+    } else {
+        hint
+    }
+}

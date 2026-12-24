@@ -177,6 +177,7 @@ fn workspace_clone_sends_the_inline_token_and_never_shows_it() {
     let b = body(&h, "/api/workspace/clone");
     assert_eq!(b["url"], "https://github.com/acme/demo");
     assert_eq!(b["pat"], "ghp_TOPSECRET123");
+    assert_eq!(b["patSaved"], true);
     let t = toasts(&h);
     assert_eq!(t[0].0, "Cloning…");
     assert_eq!(

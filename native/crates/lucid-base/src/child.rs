@@ -89,6 +89,55 @@ pub fn run_bounded(command: Command, timeout: Duration, max: u64) -> io::Result<
     })
 }
 
+/// Exit code and both streams of a finished child.
+#[derive(Debug)]
+#[expect(clippy::exhaustive_structs, reason = "a plain result record")]
+pub struct Output {
+    /// Exit code; `None` when a signal ended it.
+    pub code: Option<i32>,
+    /// Stdout.
+    pub stdout: Vec<u8>,
+    /// Stderr.
+    pub stderr: Vec<u8>,
+}
+
+/// [`run_bounded`] for a caller that writes `stdin` and reads stderr too.
+///
+/// # Errors
+///
+/// As [`run_bounded`]; `max` bounds each stream.
+pub fn run_piped(
+    command: Command,
+    stdin: Option<&str>,
+    timeout: Duration,
+    max: u64,
+) -> io::Result<Output> {
+    #[cfg(windows)]
+    let command = {
+        let mut command = command;
+        // CREATE_NO_WINDOW.
+        std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
+        command
+    };
+    let done = run(
+        command,
+        Limits {
+            stdin,
+            timeout,
+            max: usize::try_from(max).unwrap_or(usize::MAX),
+            grace: Duration::ZERO,
+            hold: false,
+            stderr: true,
+            group: true,
+        },
+    )?;
+    Ok(Output {
+        code: done.status.code(),
+        stdout: done.stdout,
+        stderr: done.stderr,
+    })
+}
+
 /// Runs `command` to its end with its output captured. Blocks the calling thread.
 ///
 /// # Errors

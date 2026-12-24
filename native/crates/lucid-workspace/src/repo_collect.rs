@@ -8,20 +8,19 @@
 //! reads recent commits across branches and, on GitHub with a signed-in `gh`, the pull requests. Every
 //! network reach-out leaves a security event. The output goes to [`crate::repo_activity`].
 //!
-//! Stricter than the original: nothing is fetched into the user's repository, and nothing in it is
-//! written. The remote's URL is read from it once; LUCID fetches that URL into a bare repository of
-//! its own (`OwnRepo`), with its own settings and no hooks, and reads the remote's branches there. It
-//! lives in a private folder under `ReportHost::fetch_dir` for as long as one repo of one report is
-//! read, and is then removed; one that a killed engine left is removed by a later report. A fetch takes
-//! commits only where the server can leave out the files, at most as many per branch as a report reads,
-//! and is bounded in time and size.
-//!
-//! A listed repo's own files and settings are not trusted: git runs with hooks, the file-system
-//! monitor and signature display off, and reading history opens no transport.
+//! Git on the user's repository goes through [`crate::host_git`] (ADR-0851): a repository whose
+//! settings it does not read is named in the report, and so is every part git gave no answer for.
+//! Nothing is fetched into the user's repository, and nothing in it is written. LUCID fetches the
+//! origin into a bare repository of its own (`OwnRepo`) under `ReportHost::fetch_dir`, with the
+//! user's own login, http and ssh settings passed in git's environment, and reads the origin's
+//! branches there. The repository lives for as long as one repo of one report is read, and is then
+//! removed; one that a killed engine left is removed by a later report. A fetch takes commits only
+//! where the server can leave out the files, at most as many per branch as a report reads, and is
+//! bounded in time and size.
 //!
 //! Calls block; git and gh runs are bounded in time and output.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::hash::{BuildHasher, Hasher, RandomState};
@@ -31,6 +30,7 @@ use std::process::Command;
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use lucid_base::atomic_file::write_atomic;
 use lucid_base::child::run_bounded;
 use lucid_base::exe_path::{is_executable, program_path};
 use serde::Serialize;
@@ -38,10 +38,14 @@ use serde_json::Value;
 
 use crate::agent_folder::is_id;
 use crate::git_broker::w;
-use crate::js::{js_number, js_number_to_string, js_trim, parse_json_lenient};
+use crate::host_git::{GitRun, HostGit, HostOptions, OwnOptions, empty_hooks_dir};
+use crate::js::{js_trim, parse_json_lenient};
 use crate::repo_activity::{
-    BranchLog, PrStatus, RemoteRef, RepoActivity, RepoRaw, build_repo_activity, parse_remote_url,
-    without_user_info,
+    BranchLog, GapKind, PrStatus, RemoteRef, RepoActivity, RepoGap, RepoRaw, build_repo_activity,
+    parse_remote_url, plain_reason, remote_address, without_user_info,
+};
+use crate::repo_fs::{
+    GitConfigEntry, RepoOrigin, alias_rule, branch_tips, global_config_paths, read_repo_origin,
 };
 
 /// The report periods the panel offers, in days.
@@ -55,6 +59,8 @@ const GIT_TIMEOUT: Duration = Duration::from_secs(8);
 const GH_AUTH_TIMEOUT: Duration = Duration::from_secs(6);
 const GH_AUTH_TTL: Duration = Duration::from_secs(60);
 const MAX_OUTPUT: u64 = 16 * 1024 * 1024;
+/// The repository of LUCID's own that stays empty.
+const EMPTY_NAME: &str = "empty.git";
 /// The most a fetch may bring.
 const MAX_FETCH: u64 = 256 * 1024 * 1024;
 /// When a fetch folder is surely left over: a report reads for minutes at most.
@@ -243,8 +249,21 @@ pub trait ReportHost {
     /// The settings cannot be read or written; they are as they were.
     fn update_report_repos(&self, change: &mut dyn FnMut(&mut Vec<String>)) -> io::Result<()>;
     /// The folder LUCID keeps its own repositories in while a report is made ([`report_fetch_dir`]).
-    /// Nothing else goes there. `None`: no home folder, so nothing is fetched.
+    /// Nothing else goes there. It lies under the engine's data root, never under `~/.omp`. `None`:
+    /// no data folder, so nothing is fetched and the picker shows no date.
     fn fetch_dir(&self) -> Option<PathBuf>;
+    /// The engine's environment, from which git's is made.
+    fn env(&self) -> BTreeMap<String, String> {
+        std::env::vars_os()
+            .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+            .collect()
+    }
+    /// The env names Settings > Providers configures and the keys the user saved, which git never
+    /// sees.
+    ///
+    /// # Errors
+    /// The names cannot be read; then no git runs.
+    fn provider_names(&self) -> Result<Vec<String>, String>;
     /// The most bytes one fetch may bring.
     fn fetch_limit(&self) -> u64 {
         MAX_FETCH
@@ -259,23 +278,25 @@ pub trait ReportHost {
 }
 
 /// Where the engine lets reports fetch ([`ReportHost::fetch_dir`]).
-pub fn report_fetch_dir(home: &Path) -> PathBuf {
-    home.join(".omp").join("lucid-report-fetch")
+pub fn report_fetch_dir(data_root: &Path) -> PathBuf {
+    data_root.join("report-fetch")
 }
 
-// ── git ─────────────────────────────────────────────────────────────────────────────────────────────
-
-/// The repository a git run is for.
-#[derive(Clone, Copy)]
-enum Place<'a> {
-    /// A listed repo: its files and settings are not trusted.
-    Listed(&'a str),
-    /// LUCID's own.
-    Own(&'a OwnRepo),
+/// What the host git calls of one listing or report share; `None` without git.
+fn host_git<H: ReportHost>(host: &H) -> Option<HostGit> {
+    let git = host.git().filter(|g| g.is_absolute())?;
+    let within = host.fetch_dir();
+    let hooks_dir = empty_hooks_dir(within.as_deref()).ok()?;
+    Some(HostGit {
+        git,
+        env: host.env(),
+        provider_names: host.provider_names(),
+        hooks_dir,
+    })
 }
 
-/// Inherited `GIT_*` variables that say how the user reaches a remote or where the user's own settings
-/// are. Every other one could point git at another repository or setting.
+/// Inherited `GIT_*` variables that say how the user reaches a remote or where the user's own
+/// settings are: gh, which runs git itself, keeps these and loses every other one.
 const KEPT_GIT_VARS: [&str; 12] = [
     "GIT_ASKPASS",
     "GIT_CONFIG_GLOBAL",
@@ -296,60 +317,13 @@ fn is_dropped_var(name: &OsStr) -> bool {
     name.starts_with("GIT_") && !KEPT_GIT_VARS.contains(&name.as_str())
 }
 
-/// Takes out of `command`'s environment what would point its git elsewhere.
-fn drop_git_vars(command: &mut Command) {
+/// gh in a folder that is no repository.
+fn gh_command(gh: &Path) -> Command {
+    let mut command = Command::new(gh);
     for (name, _) in std::env::vars_os().filter(|(name, _)| is_dropped_var(name)) {
         command.env_remove(name);
     }
-}
-
-/// gh, which runs git itself.
-fn gh_command(gh: &Path) -> Command {
-    let mut command = Command::new(gh);
-    drop_git_vars(&mut command);
-    command
-}
-
-/// git for `place` with everything a repo's settings could start on their own turned off. It answers
-/// for that repository only, never for one a parent folder holds.
-fn git_command(git: &Path, place: Place<'_>) -> Command {
-    let no_hooks = if cfg!(windows) {
-        "core.hooksPath=NUL"
-    } else {
-        "core.hooksPath=/dev/null"
-    };
-    let mut command = Command::new(git);
-    for setting in [
-        no_hooks,
-        "core.fsmonitor=false",
-        "log.showSignature=false",
-        "maintenance.auto=false",
-        "gc.auto=0",
-    ] {
-        command.args(["-c", setting]);
-    }
-    command.arg("--no-pager");
-    drop_git_vars(&mut command);
-    command
-        // No helper program a URL names. Git reads no `protocol.*` setting, the user's included, once
-        // this is set.
-        .env("GIT_ALLOW_PROTOCOL", "https:http:ssh:git:file")
-        // A partial clone fetches nothing on its own. A local remote's git inherits both.
-        .env("GIT_NO_LAZY_FETCH", "1")
-        .env("GIT_TERMINAL_PROMPT", "0");
-    match place {
-        Place::Listed(repo) => {
-            command.current_dir(repo);
-            let real = fs::canonicalize(repo);
-            let real = real.as_deref().unwrap_or(Path::new(repo));
-            if let Some(parent) = real.parent() {
-                command.env("GIT_CEILING_DIRECTORIES", parent);
-            }
-        }
-        Place::Own(own) => {
-            command.current_dir(&own.0).env("GIT_DIR", &own.0);
-        }
-    }
+    command.current_dir(std::env::temp_dir());
     command
 }
 
@@ -363,20 +337,162 @@ fn output_of(command: Command, timeout: Duration) -> io::Result<Option<String>> 
     Ok((done.code == Some(0)).then(|| text_of(done.stdout)))
 }
 
-/// Git could not answer: not the same as "nothing there".
-struct Unread;
+// ── git ─────────────────────────────────────────────────────────────────────────────────────────────
 
-/// Reading what is already there: no transport may be opened, so a partial clone fetches nothing.
-/// `None` is git's "no" (exit 1).
-fn read(git: &Path, place: Place<'_>, args: &[&str]) -> Result<Option<String>, Unread> {
-    let mut command = git_command(git, place);
-    command.args(args).env("GIT_ALLOW_PROTOCOL", "none");
-    let done = run_bounded(command, GIT_TIMEOUT, MAX_OUTPUT).map_err(|_| Unread)?;
-    match done.code {
-        Some(0) => Ok(Some(text_of(done.stdout))),
-        Some(1) => Ok(None),
-        _ => Err(Unread),
+/// Gives `use_it` `pairs` as the borrowed list the host git options take.
+fn borrowed(pairs: &[(String, String)]) -> Vec<(&str, &str)> {
+    pairs
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect()
+}
+
+/// The report's git on the user's repository: host git, only for the repository whose top folder is
+/// `repo`, with no transport and no lazy download.
+fn user_git(git: &HostGit, repo: &str, args: &[&str], stdin: Option<&str>) -> GitRun {
+    let options = HostOptions {
+        timeout: Some(GIT_TIMEOUT),
+        top: true,
+        stdin,
+        env: &[("GIT_OPTIONAL_LOCKS", "0"), ("GIT_ALLOW_PROTOCOL", "none")],
+        ..HostOptions::default()
+    };
+    git.run(repo, args, &options)
+}
+
+/// Why git gave no usable answer, in one line. An address in it is `shown`, the origin's.
+fn why_not(run: &GitRun, shown: &str) -> Option<String> {
+    if run.ok && !run.capped {
+        None
+    } else if let Some(key) = &run.refused_key {
+        Some(format!("its git settings name {key}"))
+    } else if run.capped {
+        Some("the answer was too long".to_owned())
+    } else {
+        Some(plain_reason(&run.err, shown))
     }
+}
+
+/// LUCID's own settings keys a fetch and its address need: logins, http, ssh and address settings,
+/// and the user's object checks with the exceptions they made.
+fn wanted(entry: &GitConfigEntry) -> bool {
+    match entry.section.as_str() {
+        "credential" | "http" | "ssh" | "url" => entry.name != "followredirects",
+        "core" => entry.sub.is_none() && entry.name == "sshcommand",
+        "transfer" => entry.sub.is_none() && entry.name == "fsckobjects",
+        "fetch" => match entry.sub.as_deref() {
+            None => entry.name == "fsckobjects",
+            Some(sub) => sub == "fsck" || sub.starts_with("fsck."),
+        },
+        _ => false,
+    }
+}
+
+/// The user's own (global and system) settings a fetch needs, as git finds them for the folder
+/// `repo`: an included file, also one for this folder or this origin only, counts. Empty when git
+/// gave no answer.
+fn user_settings(git: &HostGit, repo: &str) -> Vec<GitConfigEntry> {
+    let run = user_git(
+        git,
+        repo,
+        &["config", "--show-scope", "--includes", "--list", "-z"],
+        None,
+    );
+    if !run.ok || run.capped {
+        return Vec::new();
+    }
+    let mut fields = run.out.split('\0');
+    let mut out = Vec::new();
+    while let (Some(scope), Some(text)) = (fields.next(), fields.next()) {
+        if scope != "global" && scope != "system" {
+            continue;
+        }
+        let (key, value) = match text.split_once('\n') {
+            Some((key, value)) => (key, Some(value.to_owned())),
+            None => (text, None),
+        };
+        let Some((section, rest)) = key.split_once('.') else {
+            continue;
+        };
+        let (sub, name) = match rest.rsplit_once('.') {
+            Some((sub, name)) => (Some(sub.to_owned()), name),
+            None => (None, rest),
+        };
+        let entry = GitConfigEntry {
+            section: section.to_owned(),
+            sub,
+            name: name.to_owned(),
+            value,
+        };
+        if wanted(&entry) {
+            out.push(entry);
+        }
+    }
+    out
+}
+
+/// Is the login that the `insteadOf` text `base` adds to `address` for a host `base` does not name
+/// in full? Also when `base` ends inside the login, before any host.
+pub fn login_for_other_host(base: &str, address: &str) -> bool {
+    fn authority(url: &str) -> &str {
+        let url = js_trim(url);
+        url.split_at_checked(8)
+            .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("https://"))
+            .map_or("", |(_, rest)| {
+                rest.split(['/', '?', '#', '\\']).next().unwrap_or_default()
+            })
+    }
+    fn host(authority: &str) -> String {
+        let host = authority
+            .rsplit('@')
+            .next()
+            .unwrap_or_default()
+            .to_lowercase();
+        let port = host.strip_suffix(":443").or_else(|| host.strip_suffix(':'));
+        port.map_or_else(|| host.clone(), str::to_owned)
+    }
+    let (named, whole) = (authority(base), authority(address));
+    !named.is_empty()
+        && whole
+            .rfind('@')
+            .is_some_and(|at| at >= named.len() || host(whole) != host(named))
+}
+
+/// The origin with the user's `insteadOf` applied: what may be shown, and what may be fetched or why
+/// not.
+fn origin_address(
+    raw_url: &str,
+    user: &[GitConfigEntry],
+) -> (String, Result<String, &'static str>) {
+    let rule = alias_rule(raw_url, user, "insteadof");
+    let rewritten = rule.and_then(|(base, len)| Some(format!("{base}{}", raw_url.get(len..)?)));
+    let (shown, address) = remote_address(rewritten.as_deref().unwrap_or(raw_url));
+    let address = match (address, rule) {
+        (Some(address), Some((base, _))) if login_for_other_host(base, address) => {
+            Err("the login your insteadOf setting adds is not for this host")
+        }
+        (Some(address), _) => Ok(address.to_owned()),
+        (None, _) => {
+            Err("only https and ssh addresses are fetched, without % in the login or host")
+        }
+    };
+    (shown, address)
+}
+
+/// `folder` as a real folder of LUCID's own, private to the user; never one a link leads to.
+fn private_folder(folder: &Path) -> io::Result<()> {
+    let mut options = fs::DirBuilder::new();
+    options.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut options, 0o700);
+    options.create(folder)?;
+    if !fs::symlink_metadata(folder)?.is_dir() {
+        let name = folder.file_name().unwrap_or_default().to_string_lossy();
+        return Err(io::Error::other(format!("{name} is a link, not a folder")));
+    }
+    #[cfg(unix)]
+    fs::set_permissions(folder, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+    Ok(())
 }
 
 /// A bare repository of LUCID's own, in a private folder that is removed when this is dropped.
@@ -390,9 +506,19 @@ impl Drop for OwnRepo {
 }
 
 impl OwnRepo {
-    /// `like`: the listed repo, whose object format it must share to fetch the same history.
-    fn make(git: &Path, within: &Path, like: Place<'_>) -> Option<OwnRepo> {
-        fs::create_dir_all(within).ok()?;
+    fn path(&self) -> Result<&str, String> {
+        self.0
+            .to_str()
+            .ok_or_else(|| "its folder's path is not text".to_owned())
+    }
+
+    /// `sha256`: the object format of the listed repo, which it must share to fetch its history.
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "a flag of the source function"
+    )]
+    fn make(git: &HostGit, within: &Path, sha256: bool) -> Result<OwnRepo, String> {
+        private_folder(within).map_err(|e| e.to_string())?;
         remove_leftovers(within);
         let id = RandomState::new().build_hasher().finish();
         let folder = within.join(format!("{FETCH_PREFIX}{id:016x}"));
@@ -401,17 +527,20 @@ impl OwnRepo {
         std::os::unix::fs::DirBuilderExt::mode(&mut options, 0o700);
         #[cfg(not(unix))]
         let _ = &mut options;
-        options.create(&folder).ok()?;
+        options.create(&folder).map_err(|e| e.to_string())?;
         let own = OwnRepo(folder);
-        let format = read(git, like, &["rev-parse", "--show-object-format"]);
-        let mut command = git_command(git, Place::Own(&own));
+        let folder = own.path()?;
         // An empty template: no hooks and no settings but git's own.
-        command.args(["init", "--quiet", "--bare", "--template="]);
-        if matches!(format, Ok(Some(format)) if js_trim(&format) == "sha256") {
-            command.arg("--object-format=sha256");
+        let mut args = vec!["init", "--quiet", "--bare", "--template="];
+        if sha256 {
+            args.push("--object-format=sha256");
         }
-        output_of(command, GIT_TIMEOUT).ok()??;
-        Some(own)
+        let run = git.own(folder, &args, &OwnOptions::default());
+        if run.ok {
+            Ok(own)
+        } else {
+            Err(plain_reason(&run.err, ""))
+        }
     }
 }
 
@@ -445,267 +574,414 @@ fn size_of(folder: &Path) -> u64 {
         .fold(0, u64::saturating_add)
 }
 
-/// No file `command` writes may pass `max` bytes: a fetch writes one pack.
-#[cfg(unix)]
-fn limit_files(command: &mut Command, max: u64) {
-    use std::os::unix::process::CommandExt;
-    let mut limit = libc::rlimit {
-        rlim_cur: 0,
-        rlim_max: 0,
-    };
-    // SAFETY: `limit` is a valid, writable rlimit for the length of the call.
-    if unsafe { libc::getrlimit(libc::RLIMIT_FSIZE, &raw mut limit) } != 0 {
-        return;
-    }
-    limit.rlim_cur = max.min(limit.rlim_max);
-    let set = move || {
-        // SAFETY: setrlimit is async-signal-safe and only reads `limit`, which the closure owns.
-        if unsafe { libc::setrlimit(libc::RLIMIT_FSIZE, &raw const limit) } == 0 {
-            Ok(())
-        } else {
-            Err(io::Error::last_os_error())
-        }
-    };
-    // SAFETY: between fork and exec the closure makes one async-signal-safe call, allocates nothing
-    // and takes no lock.
-    unsafe { command.pre_exec(set) };
-}
-
-/// `url` as git reads it in `repo`, for a git that runs elsewhere: a relative folder is made absolute.
-fn from_anywhere(url: &str, repo: &str) -> OsString {
-    let head = url.split('/').next().unwrap_or_default();
-    let drive =
-        cfg!(windows) && matches!(head.as_bytes(), [d, b':', ..] if d.is_ascii_alphabetic());
-    if head.contains(':') && !drive {
-        return url.into();
-    }
-    Path::new(repo).join(url).into_os_string()
-}
-
-/// Fetches the branches at `url`, `origin` of `repo`, into a repository of LUCID's own. `Err`: why not,
-/// and whether a fetch was run.
+/// Fetches every branch of `address` into a repository of LUCID's own, with the user's settings.
+/// Nothing of them, the address included, is written to disk or stands in git's arguments. `Err`:
+/// why not, and whether a fetch was run.
 fn fetch<H: ReportHost>(
     host: &H,
-    git: &Path,
-    repo: &str,
-    url: &str,
+    git: &HostGit,
+    origin: &RepoOrigin,
+    address: &str,
+    user: &[GitConfigEntry],
+    shown: &str,
 ) -> Result<OwnRepo, (bool, String)> {
-    let own = host
+    let keep = |why: String| (false, format!("LUCID could not keep its copy: {why}"));
+    let within = host
         .fetch_dir()
         .filter(|dir| dir.is_absolute())
-        .and_then(|dir| OwnRepo::make(git, &dir, Place::Listed(repo)))
-        .ok_or_else(|| {
-            let why = "not fetched: LUCID could not make its own repository for it";
-            (false, why.to_owned())
-        })?;
+        .ok_or_else(|| keep("it has no folder for it".to_owned()))?;
+    let own = OwnRepo::make(git, &within, origin.sha256).map_err(keep)?;
+
+    // The address has the user's insteadOf applied already, and git applies it once.
+    let mut settings: Vec<(String, String)> = user
+        .iter()
+        .filter(|e| e.section != "url" && e.section != "core")
+        .map(|e| {
+            let key = e.sub.as_ref().map_or_else(
+                || format!("{}.{}", e.section, e.name),
+                |sub| format!("{}.{sub}.{}", e.section, e.name),
+            );
+            (key, e.value.clone().unwrap_or_else(|| "true".to_owned()))
+        })
+        .collect();
+    settings.push(("remote.origin.url".to_owned(), address.to_owned()));
+    settings.push((
+        "remote.origin.followRemoteHEAD".to_owned(),
+        "never".to_owned(),
+    ));
+    let mut env = vec![("GIT_CONFIG_COUNT".to_owned(), settings.len().to_string())];
+    for (at, (key, value)) in settings.into_iter().enumerate() {
+        env.push((format!("GIT_CONFIG_KEY_{at}"), key));
+        env.push((format!("GIT_CONFIG_VALUE_{at}"), value));
+    }
+    let ssh = user
+        .iter()
+        .rfind(|e| e.section == "core")
+        .and_then(|e| e.value.clone())
+        .unwrap_or_default();
+
     let max = host.fetch_limit();
-    let mut command = git_command(git, Place::Own(&own));
-    command
+    // git does not apply the user's object check exceptions to a fetch that leaves files out.
+    let exceptions = user.iter().any(|e| e.section == "fetch" && e.sub.is_some());
+    // As deep as a branch's log is read, and without files where the server can do that.
+    let filter = if exceptions {
+        "--no-filter"
+    } else {
+        "--filter=tree:0"
+    };
+    let depth = format!("--depth={MAX_COMMITS_PER_BRANCH}");
+    let args = [
+        "-c",
+        "fetch.unpackLimit=1",
+        "-c",
+        "transfer.unpackLimit=1",
+        "-c",
+        "fetch.writeCommitGraph=false",
+        "fetch",
+        "--quiet",
+        "--prune",
+        "--no-tags",
+        "--no-write-fetch-head",
+        "--no-auto-maintenance",
+        "--no-recurse-submodules",
+        &depth,
+        filter,
+        "--end-of-options",
+        "origin",
+        "+refs/heads/*:refs/remotes/origin/*",
+    ];
+    let env = borrowed(&env);
+    let options = OwnOptions {
+        timeout: Some(FETCH_TIMEOUT),
+        network: Some(&ssh),
+        env: &env,
         // One pack, so the bound on a file bounds the fetch.
-        .args(["-c", "fetch.unpackLimit=1"])
-        .args(["fetch", "--quiet", "--no-tags", "--no-write-fetch-head"])
-        .args(["--no-recurse-submodules", "--no-auto-gc", "--refmap="])
-        // As deep as a branch's log is read, and without files where the server can do that.
-        .arg(format!("--depth={MAX_COMMITS_PER_BRANCH}"))
-        .args(["--filter=tree:0", "lucid"])
-        .arg("+refs/heads/*:refs/remotes/origin/*")
-        // Not an argument: every program on the machine can read those, and a URL may hold a token.
-        .env("GIT_CONFIG_COUNT", "1")
-        .env("GIT_CONFIG_KEY_0", "remote.lucid.url")
-        .env("GIT_CONFIG_VALUE_0", from_anywhere(url, repo));
-    #[cfg(unix)]
-    limit_files(&mut command, max);
-    let done = output_of(command, FETCH_TIMEOUT);
+        max_file: Some(max),
+        ..OwnOptions::default()
+    };
+    let run = git.own(own.path().map_err(keep)?, &args, &options);
     if size_of(&own.0) >= max {
         let why = "the remote is larger than LUCID fetches for a report";
         return Err((true, why.to_owned()));
     }
-    match done {
-        Ok(Some(_)) => Ok(own),
-        Err(e) if e.kind() == io::ErrorKind::TimedOut => {
-            Err((true, "git fetch timed out".to_owned()))
-        }
-        _ => Err((true, "git fetch failed".to_owned())),
+    match why_not(&run, shown) {
+        None => Ok(own),
+        Some(why) => Err((true, why)),
     }
 }
 
-/// The URL of `origin`; `None` when there is no such remote.
-fn remote_url(git: &Path, repo: &str) -> Result<Option<String>, Unread> {
-    let place = Place::Listed(repo);
-    // Git's exit code for "no such remote" is not the same in every version; the setting's is.
-    let set = read(git, place, &["config", "--get-all", "remote.origin.url"])?;
-    if set.is_none() {
-        return Ok(None);
-    }
-    let url = read(git, place, &["remote", "get-url", "origin"])?.ok_or(Unread)?;
-    Ok(Some(js_trim(&url).to_owned()).filter(|url| !url.is_empty()))
+/// A branch of a repository.
+struct Branch {
+    /// `main`, or `origin/main` for one of the origin's.
+    name: String,
+    remote: bool,
+    /// Unix seconds of its newest commit.
+    date: i64,
+    id: String,
 }
 
-fn last_commit_epoch(git: &Path, repo: &str) -> u64 {
-    let out = read(
-        git,
-        Place::Listed(repo),
-        &[
-            "for-each-ref",
-            "--sort=-committerdate",
-            "--count=1",
-            "--format=%(committerdate:unix)",
-            "refs/heads",
-            "refs/remotes",
-        ],
-    );
-    let seconds = js_number(&out.ok().flatten().unwrap_or_default());
-    js_number_to_string(seconds).parse().unwrap_or(0)
+/// The branches of one repository.
+#[derive(Default)]
+struct Branches {
+    refs: Vec<Branch>,
+    /// The branches whose newest commit git does not have.
+    lost: Vec<Branch>,
+    /// What could not be read, and why.
+    why: Option<(&'static str, String)>,
 }
 
-/// A branch and the repository its history is read from.
-struct Branch<'a> {
-    /// Unix seconds of its last commit.
-    at: i64,
-    /// The full ref name.
-    full: String,
-    place: Place<'a>,
-}
-
-impl Branch<'_> {
-    /// `main`, or `origin/main` and `true`.
-    fn name(&self) -> (&str, bool) {
-        match self.full.strip_prefix("refs/heads/") {
-            Some(name) => (name, false),
-            None => (
-                self.full
-                    .strip_prefix("refs/remotes/")
-                    .unwrap_or(&self.full),
-                true,
-            ),
-        }
-    }
-}
-
-fn branches<'a>(git: &Path, place: Place<'a>, under: &[&str]) -> Result<Vec<Branch<'a>>, Unread> {
-    let mut args = vec!["for-each-ref", "--format=%(committerdate:unix) %(refname)"];
+/// The branches under `under`. Names first and dates second, so a branch whose commit is missing
+/// costs only itself.
+fn read_branches(git: &dyn Fn(&[&str], Option<&str>) -> GitRun, under: &[&str]) -> Branches {
+    let mut args = vec!["for-each-ref", "--format=%(objectname) %(refname)"];
     args.extend(under);
-    let refs = read(git, place, &args)?.ok_or(Unread)?;
-    Ok(refs
-        .lines()
-        .filter_map(|line| line.split_once(' '))
-        // The remote's HEAD is no branch of its own.
-        .filter(|(_, full)| !full.ends_with("/HEAD"))
-        .map(|(at, full)| Branch {
-            at: at.parse().unwrap_or(0),
-            full: full.to_owned(),
-            place,
+    let listed = git(&args, None);
+    if let Some(why) = why_not(&listed, "") {
+        return Branches {
+            why: Some(("the branches", why)),
+            ..Branches::default()
+        };
+    }
+    let rows: Vec<(&str, &str, &str)> = listed
+        .out
+        .split('\n')
+        .filter_map(|line| {
+            let (id, name) = line.split_once(' ')?;
+            let (kind, name) = name.strip_prefix("refs/")?.split_once('/')?;
+            let hex = |c: u8| matches!(c, b'0'..=b'9' | b'a'..=b'f');
+            ((40..=64).contains(&id.len())
+                && id.bytes().all(hex)
+                && matches!(kind, "heads" | "remotes"))
+            .then_some((id, kind, name))
         })
-        .collect())
+        .collect();
+    if rows.is_empty() {
+        return Branches::default();
+    }
+    let mut ids = String::new();
+    for (id, ..) in &rows {
+        ids.push_str(id);
+        ids.push('\n');
+    }
+    let dated = git(
+        &[
+            "rev-list",
+            "--no-walk=unsorted",
+            "--ignore-missing",
+            "--timestamp",
+            "--stdin",
+        ],
+        Some(&ids),
+    );
+    let undated = why_not(&dated, "");
+    let when: HashMap<&str, i64> = dated
+        .out
+        .split('\n')
+        .filter(|_| undated.is_none())
+        .filter_map(|line| {
+            let (at, id) = line.split_once(' ')?;
+            Some((js_trim(id), at.parse().ok()?))
+        })
+        .collect();
+    // The origin's HEAD is a second name of its default branch, not a branch.
+    let (refs, lost): (Vec<Branch>, Vec<Branch>) = rows
+        .into_iter()
+        .filter(|&(_, kind, name)| {
+            kind == "heads" || (name.starts_with("origin/") && name != "origin/HEAD")
+        })
+        .map(|(id, kind, name)| Branch {
+            name: name.to_owned(),
+            remote: kind == "remotes",
+            date: when.get(id).copied().unwrap_or(0),
+            id: id.to_owned(),
+        })
+        .partition(|b| undated.is_some() || when.contains_key(b.id.as_str()));
+    Branches {
+        refs,
+        lost,
+        why: undated.map(|why| ("the when of the branches", why)),
+    }
 }
 
-/// The most recently committed branches (local heads and `origin`), a head hiding its remote twin.
-/// `origin`'s are read from `own` when it was fetched. What cannot be read is named in `unread`.
-fn branch_commits(
-    git: &Path,
-    repo: &str,
-    own: Option<&OwnRepo>,
-    since: &str,
-    unread: &mut Vec<String>,
-) -> Vec<BranchLog> {
-    const HEADS: &str = "refs/heads";
-    const ORIGIN: &str = "refs/remotes/origin";
-    let here = Place::Listed(repo);
-    let sources: &[(Place<'_>, &[&str])] = match own {
-        Some(own) => &[(here, &[HEADS]), (Place::Own(own), &[ORIGIN])],
-        None => &[(here, &[HEADS, ORIGIN])],
+/// What the report says about branches it could not read.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "a flag of the source function"
+)]
+fn branch_gaps(branches: &Branches, of: &str, local: bool, gaps: &mut Vec<RepoGap>) {
+    let mut gap = |text: String| {
+        gaps.push(RepoGap {
+            what: GapKind::Branches,
+            text,
+        });
     };
-    let mut all = Vec::new();
-    for (place, under) in sources {
-        match branches(git, *place, under) {
-            Ok(some) => all.extend(some),
-            Err(Unread) => unread.push("its branches".to_owned()),
-        }
+    if let Some((what, why)) = &branches.why {
+        gap(format!("{what}{of}: {why}"));
     }
-    all.sort_by(|a, b| b.at.cmp(&a.at).then_with(|| a.full.cmp(&b.full)));
-    let mut local = HashSet::new();
-    let picked: Vec<&Branch<'_>> = all
+    let lost: Vec<&Branch> = branches
+        .lost
         .iter()
-        .filter(|branch| match branch.name() {
-            (name, true) => !name
-                .strip_prefix("origin/")
-                .is_some_and(|twin| local.contains(twin)),
-            (name, false) => local.insert(name),
-        })
-        .take(MAX_BRANCHES)
+        .filter(|b| !local || !b.remote)
         .collect();
+    for b in lost.iter().take(MAX_BRANCHES) {
+        gap(format!(
+            "the branch {}: its newest commit is missing",
+            b.name
+        ));
+    }
+    if lost.len() > MAX_BRANCHES {
+        gap(format!(
+            "{} more branches: their newest commits are missing",
+            lost.len() - MAX_BRANCHES
+        ));
+    }
+}
+
+/// The branches the report lists: newest first, at most `MAX_BRANCHES`, an origin branch left out
+/// when the local branch of that name is the same commit or newer.
+fn pick_branches<'a>(refs: impl Iterator<Item = &'a Branch> + Clone) -> Vec<&'a Branch> {
+    let local: HashMap<&str, &Branch> = refs
+        .clone()
+        .filter(|b| !b.remote)
+        .map(|b| (b.name.as_str(), b))
+        .collect();
+    let mut picked: Vec<&Branch> = refs
+        .filter(|b| {
+            let twin = b
+                .remote
+                .then(|| b.name.strip_prefix("origin/"))
+                .flatten()
+                .and_then(|name| local.get(name));
+            twin.is_none_or(|l| l.id != b.id && l.date <= b.date)
+        })
+        .collect();
+    picked.sort_by_key(|b| std::cmp::Reverse(b.date));
+    picked.truncate(MAX_BRANCHES);
+    picked
+}
+
+/// The period's log of each branch, by its commit id (a branch name never stands where git reads an
+/// option).
+fn branch_logs(
+    git: &(dyn Fn(&[&str], Option<&str>) -> GitRun + Sync),
+    branches: &[&Branch],
+    since: &str,
+    abbrev: &str,
+    gaps: &mut Vec<RepoGap>,
+) -> Vec<BranchLog> {
     let since = format!("--since={since}");
-    // One commit has one short id in both repositories, so it is counted once.
-    let head = read(git, here, &["rev-parse", "--short", "HEAD"]);
-    let length = match &head {
-        Ok(Some(id)) => js_trim(id).len(),
-        _ => 7,
-    };
-    let abbrev = format!("--abbrev={length}");
-    let read_log = |branch: &Branch<'_>| {
-        read(
-            git,
-            branch.place,
-            &[
-                "log",
-                &since,
-                "-n",
-                MAX_COMMITS_PER_BRANCH,
-                &abbrev,
-                "--pretty=format:%h%x1f%an%x1f%ad%x1f%s",
-                "--date=short",
-                &branch.full,
-                "--",
-            ],
-        )
-        .and_then(|log| log.ok_or(Unread))
-    };
-    let logs: Vec<_> = std::thread::scope(|scope| {
-        let logs: Vec<_> = picked
+    let since = since.as_str();
+    let runs: Vec<GitRun> = std::thread::scope(|scope| {
+        let runs: Vec<_> = branches
             .iter()
-            .map(|branch| scope.spawn(|| read_log(branch)))
+            .map(|branch| {
+                scope.spawn(move || {
+                    git(
+                        &[
+                            "log",
+                            since,
+                            "-n",
+                            MAX_COMMITS_PER_BRANCH,
+                            "--no-show-signature",
+                            abbrev,
+                            "--pretty=format:%h%x1f%an%x1f%ad%x1f%s",
+                            "--date=short",
+                            &branch.id,
+                            "--",
+                        ],
+                        None,
+                    )
+                })
+            })
             .collect();
-        logs.into_iter()
-            .map(|log| log.join().expect("git log thread panicked"))
+        runs.into_iter()
+            .map(|run| run.join().expect("git log thread panicked"))
             .collect()
     });
-    picked
-        .into_iter()
-        .zip(logs)
-        .filter_map(|(branch, log)| {
-            let (name, remote) = branch.name();
-            let Ok(log) = log else {
-                unread.push(format!("branch {name}"));
+    branches
+        .iter()
+        .zip(runs)
+        .filter_map(|(branch, run)| {
+            if let Some(why) = why_not(&run, "") {
+                gaps.push(RepoGap {
+                    what: GapKind::Log,
+                    text: format!("the log of {}: {why}", branch.name),
+                });
                 return None;
-            };
-            (!js_trim(&log).is_empty()).then(|| BranchLog {
-                branch: name.to_owned(),
-                remote,
-                log,
+            }
+            (!js_trim(&run.out).is_empty()).then(|| BranchLog {
+                branch: branch.name.clone(),
+                remote: branch.remote,
+                log: run.out,
             })
         })
         .collect()
 }
 
 /// The diff of the period on the checked-out branch: from its last commit before `since` (or, when
-/// the whole history is newer, the empty tree) to `HEAD`. Numstat and name-status.
-fn window_diff(git: &Path, repo: &str, since: &str) -> Result<(String, String), Unread> {
-    let read = |args: &[&str]| read(git, Place::Listed(repo), args);
-    if read(&["rev-parse", "--verify", "-q", "HEAD"])?.is_none() {
-        return Ok((String::new(), String::new()));
+/// the whole history is newer, the empty tree) to `HEAD`. Numstat and name-status. `Err`: why git
+/// gave no answer, so the totals are unknown.
+///
+/// # Errors
+///
+/// Why git gave no answer.
+pub fn window_diff(git: &HostGit, repo: &str, since: &str) -> Result<(String, String), String> {
+    let run = |args: &[&str]| user_git(git, repo, args, None);
+    let head = run(&["rev-parse", "--verify", "-q", "HEAD"]);
+    if head.code == 1 && head.err.is_empty() {
+        return Ok((String::new(), String::new())); // no commit yet
     }
     let before = format!("--before={since}");
-    let mut base = read(&["rev-list", "-1", &before, "HEAD"])?.ok_or(Unread)?;
-    if js_trim(&base).is_empty() {
-        // The empty tree's id in this repo's object format: git's stdin is empty.
-        base = read(&["hash-object", "-t", "tree", "--stdin"])?.ok_or(Unread)?;
+    let before = if head.ok {
+        run(&["rev-list", "-1", &before, "HEAD", "--"])
+    } else {
+        head.clone()
+    };
+    if let Some(why) = why_not(&before, "") {
+        return Err(why);
     }
-    let base = js_trim(&base);
-    let diff = |what| {
-        let args = ["diff", "--no-ext-diff", "--no-textconv", what, base, "HEAD"];
-        read(&args)?.ok_or(Unread)
+    let empty_tree = if js_trim(&head.out).len() == 64 {
+        "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321"
+    } else {
+        "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+    };
+    let base = Some(js_trim(&before.out))
+        .filter(|base| !base.is_empty())
+        .unwrap_or(empty_tree);
+    let diff = |how| {
+        let run = run(&[
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            how,
+            base,
+            "HEAD",
+            "--",
+        ]);
+        why_not(&run, "").map_or(Ok(run.out), Err)
     };
     Ok((diff("--numstat")?, diff("--name-status")?))
+}
+
+/// A bare repository with nothing in it: git reads another repository's commits through it (as an
+/// alternate) without reading that repository's config.
+fn empty_repo(within: &Path) -> io::Result<PathBuf> {
+    let repo = within.join(EMPTY_NAME);
+    for folder in [within, &repo] {
+        private_folder(folder)?;
+    }
+    for folder in ["objects", "refs"] {
+        fs::create_dir_all(repo.join(folder))?;
+    }
+    write_atomic(&repo.join("HEAD"), b"ref: refs/heads/none\n")?;
+    write_atomic(
+        &repo.join("config"),
+        b"[core]\n\trepositoryformatversion = 0\n\tbare = true\n\tlogallrefupdates = false\n",
+    )?;
+    Ok(repo)
+}
+
+/// Unix seconds of the newest commit on any branch; 0 if unknown. The branch tips come from the ref
+/// files and one git call dates them through an empty repository of LUCID's, so the repository's own
+/// config is never read. The two storage formats that cannot be read that way go through host git.
+fn last_commit_epoch(git: &HostGit, empty: Option<&str>, repo: &str, origin: &RepoOrigin) -> u64 {
+    if origin.reftable || origin.sha256 {
+        let read = |args: &[&str], stdin: Option<&str>| user_git(git, repo, args, stdin);
+        let branches = read_branches(&read, &["refs/heads", "refs/remotes"]);
+        let newest = branches.refs.iter().map(|b| b.date).max().unwrap_or(0);
+        return u64::try_from(newest).unwrap_or(0);
+    }
+    let tips = branch_tips(&origin.common);
+    let objects = origin.common.join("objects");
+    let (false, Some(empty), Some(objects)) = (tips.is_empty(), empty, objects.to_str()) else {
+        return 0;
+    };
+    let mut stdin = tips.join("\n");
+    stdin.push('\n');
+    let options = OwnOptions {
+        timeout: Some(GIT_TIMEOUT),
+        objects: Some(objects),
+        stdin: Some(&stdin),
+        ..OwnOptions::default()
+    };
+    let newest = git.own(
+        empty,
+        &[
+            "rev-list",
+            "--no-walk=sorted",
+            "--ignore-missing",
+            "--timestamp",
+            "--max-count=1",
+            "--stdin",
+        ],
+        &options,
+    );
+    newest
+        .out
+        .split_whitespace()
+        .next()
+        .and_then(|at| at.parse().ok())
+        .unwrap_or(0)
 }
 
 // ── repos ───────────────────────────────────────────────────────────────────────────────────────────
@@ -742,15 +1018,22 @@ pub fn report_repo_paths<H: ReportHost>(host: &H) -> Vec<String> {
         .collect()
 }
 
-fn describe(git: Option<&Path>, path: String) -> ReportRepo {
+fn describe(git: Option<&HostGit>, empty: Option<&str>, path: String) -> ReportRepo {
     let is_git = is_git_repo(&path);
-    let (url, last_active) = match git {
-        Some(git) if is_git => (
-            remote_url(git, &path).ok().flatten().unwrap_or_default(),
-            last_commit_epoch(git, &path),
-        ),
-        _ => (String::new(), 0),
-    };
+    let origin = git.filter(|_| is_git).and_then(|git| {
+        let env = |name: &str| git.env.get(name).map(OsString::from);
+        let origin = read_repo_origin(Path::new(&path), &global_config_paths(env))?;
+        Some((git, origin))
+    });
+    let (url, last_active) = origin.map_or_else(
+        || (String::new(), 0),
+        |(git, origin)| {
+            (
+                remote_address(&origin.url).0,
+                last_commit_epoch(git, empty, &path, &origin),
+            )
+        },
+    );
     let remote = parse_remote_url(&url);
     ReportRepo {
         name: ws_name(&path),
@@ -769,13 +1052,18 @@ fn describe(git: Option<&Path>, path: String) -> ReportRepo {
 ///
 /// A reader thread panicked.
 pub fn list_report_repos<H: ReportHost>(host: &H) -> Vec<ReportRepo> {
-    let git = host.git().filter(|g| g.is_absolute());
-    let git = git.as_deref();
+    let git = host_git(host);
+    let git = git.as_ref();
+    let empty = host
+        .fetch_dir()
+        .filter(|dir| dir.is_absolute())
+        .and_then(|dir| empty_repo(&dir).ok());
+    let empty = empty.as_deref().and_then(Path::to_str);
     let paths = report_repo_paths(host);
     std::thread::scope(|scope| {
         let repos: Vec<_> = paths
             .into_iter()
-            .map(|path| scope.spawn(move || describe(git, path)))
+            .map(|path| scope.spawn(move || describe(git, empty, path)))
             .collect();
         repos
             .into_iter()
@@ -833,7 +1121,7 @@ pub struct ReportCollector {
 /// What one collection shares.
 struct Run<'a, H> {
     host: &'a H,
-    git: Option<PathBuf>,
+    git: Option<HostGit>,
     options: CollectOptions,
     since: String,
 }
@@ -861,34 +1149,40 @@ impl ReportCollector {
         ok
     }
 
-    /// Open PRs and every PR merged in the period. A merged list that cannot be read is named in
-    /// `unread`.
+    /// Open PRs and every PR merged in the period, asked for by the parsed origin. Anything but two
+    /// lists is an error, never an empty list.
     fn prs<H: ReportHost>(
         &self,
         run: &Run<'_, H>,
         selection: &RepoSelection,
         remote: &RemoteRef,
-        unread: &mut Vec<String>,
     ) -> (Option<String>, PrStatus) {
-        let repo = selection.path.as_str();
         if !selection.prs.unwrap_or(run.options.prs) {
             return (None, PrStatus::SkippedOff);
         }
-        if !remote.is_git_hub {
+        let plain = |s: &str| {
+            !s.is_empty()
+                && s.bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b'-'))
+        };
+        if !remote.is_git_hub || !plain(&remote.owner) || !plain(&remote.repo) {
             return (None, PrStatus::SkippedNonhub);
         }
         let gh = run.host.gh().filter(|_| self.gh_available(run.host));
         let Some(gh) = gh else {
             return (None, PrStatus::SkippedUnauthed);
         };
+        // ssh over port 443 has its own name.
+        let host = match remote.host.as_str() {
+            "ssh.github.com" | "www.github.com" => "github.com",
+            host => host,
+        };
+        let repo = format!("{host}/{}/{}", remote.owner, remote.repo);
         let list = |args: &[&str]| {
             let mut command = gh_command(&gh);
             command
-                .current_dir(repo)
-                .args(["pr", "list"])
-                .args(args)
-                .args(["--json", PR_FIELDS]);
-            // Anything but a list is no answer.
+                .args(["pr", "list", "-R", &repo, "--json", PR_FIELDS])
+                .args(args);
             output_of(command, FETCH_TIMEOUT).ok().flatten().and_then(
                 |out| match parse_json_lenient(&out) {
                     Some(Value::Array(all)) => Some(all),
@@ -911,16 +1205,19 @@ impl ReportCollector {
             let open = list(&["--state", "open", "--limit", "30"]);
             (open, merged.join().expect("gh thread panicked"))
         });
-        let Some(mut all) = open else {
-            return (None, PrStatus::Error);
-        };
-        match merged {
-            Some(merged) => all.extend(merged),
-            None => unread.push("the merged pull requests".to_owned()),
+        match (open, merged) {
+            (Some(mut all), Some(merged)) => {
+                all.extend(merged);
+                (Some(Value::Array(all).to_string()), PrStatus::Ok)
+            }
+            _ => (None, PrStatus::Error),
         }
-        (Some(Value::Array(all).to_string()), PrStatus::Ok)
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the steps of one operation, in order"
+    )]
     fn one<H: ReportHost>(&self, run: &Run<'_, H>, selection: &RepoSelection) -> RepoActivity {
         let repo = selection.path.as_str();
         let mut raw = RepoRaw {
@@ -934,46 +1231,119 @@ impl ReportCollector {
             name_status: String::new(),
             pr_json: None,
             pr_status: PrStatus::SkippedOff,
-            unread: Vec::new(),
+            not_read: None,
+            gaps: Vec::new(),
+        };
+        let not_read = |mut raw: RepoRaw, why: String| {
+            raw.not_read = Some(why);
+            build_repo_activity(&raw)
         };
         if !Path::new(repo).exists() || !is_git_repo(repo) {
-            raw.fetch_reason = Some("not a git repository".to_owned());
-            return build_repo_activity(&raw);
+            return not_read(raw, "not a git repository".to_owned());
         }
-        let Some(git) = run.git.as_deref() else {
-            raw.fetch_reason = Some("git is not installed".to_owned());
-            return build_repo_activity(&raw);
+        let Some(git) = run.git.as_ref() else {
+            return not_read(raw, "git is not installed".to_owned());
         };
-        let mut unread = Vec::new();
-        if let Ok(url) = remote_url(git, repo) {
-            raw.remote_url = url.unwrap_or_default();
-        } else {
-            let why = "the repository's settings could not be read";
-            raw.fetch_reason = Some(why.to_owned());
-            unread.push("its settings".to_owned());
+        // The user's own branches. The first call also decides whether host git reads this
+        // repository at all.
+        let mine = |args: &[&str], stdin: Option<&str>| user_git(git, repo, args, stdin);
+        let own_branches = read_branches(&mine, &["refs/heads", "refs/remotes"]);
+        if let Some((_, why)) = &own_branches.why
+            && own_branches.refs.is_empty()
+        {
+            return not_read(raw, why.clone());
         }
-        let remote = parse_remote_url(&raw.remote_url);
-        let has_remote = !raw.remote_url.is_empty();
+        let env = |name: &str| git.env.get(name).map(OsString::from);
+        let Some(origin) = read_repo_origin(Path::new(repo), &global_config_paths(env)) else {
+            return not_read(raw, "its git settings could not be read".to_owned());
+        };
+        let user = user_settings(git, repo);
+        let (shown, address) = origin_address(&origin.raw_url, &user);
+        let remote = parse_remote_url(&shown);
+        raw.remote_url = shown;
+        // One commit has one short id in both repositories, so it is counted once.
+        let head = mine(&["rev-parse", "--short", "HEAD"], None);
+        let length = if head.ok { js_trim(&head.out).len() } else { 7 };
+        let abbrev = format!("--abbrev={length}");
+
+        // The origin's branches: fetched into LUCID's own repository (opt-in), else as the user
+        // last fetched them.
+        let wanted = selection.fetch.unwrap_or(run.options.fetch);
         let mut fetched = false;
-        let mut own = None;
-        if has_remote && selection.fetch.unwrap_or(run.options.fetch) {
-            match fetch(run.host, git, repo, &raw.remote_url) {
-                Ok(repo) => (fetched, raw.fetch_ok, own) = (true, true, Some(repo)),
-                Err((ran, why)) => (fetched, raw.fetch_reason) = (ran, Some(why)),
+        let mut copy = None;
+        raw.fetch_ok = true;
+        match &address {
+            Ok(address) if wanted => {
+                match fetch(run.host, git, &origin, address, &user, &raw.remote_url) {
+                    Ok(own) => (fetched, copy) = (true, Some(own)),
+                    Err((ran, why)) => {
+                        (fetched, raw.fetch_ok, raw.fetch_reason) = (ran, false, Some(why));
+                    }
+                }
             }
-        } else if has_remote {
-            raw.fetch_ok = true;
-        } else if raw.fetch_reason.is_none() {
-            raw.fetch_reason = Some("no remote configured".to_owned());
+            _ if origin.raw_url.is_empty() => {
+                (raw.fetch_ok, raw.fetch_reason) = (false, Some("no remote configured".to_owned()));
+            }
+            Err(why) if wanted => {
+                (raw.fetch_ok, raw.fetch_reason) = (false, Some((*why).to_owned()));
+            }
+            _ => {}
         }
-        raw.branch_logs = branch_commits(git, repo, own.as_ref(), &run.since, &mut unread);
-        drop(own);
+        if let Some(own) = &copy
+            && let Ok(folder) = own.path()
+        {
+            let theirs = |args: &[&str], stdin: Option<&str>| {
+                let options = OwnOptions {
+                    timeout: Some(GIT_TIMEOUT),
+                    stdin,
+                    env: &[("GIT_ALLOW_PROTOCOL", "none")],
+                    ..OwnOptions::default()
+                };
+                git.own(folder, args, &options)
+            };
+            let fetched_branches = read_branches(&theirs, &["refs/remotes/origin"]);
+            branch_gaps(&own_branches, "", true, &mut raw.gaps);
+            branch_gaps(&fetched_branches, " of origin", false, &mut raw.gaps);
+            let picked = pick_branches(
+                own_branches
+                    .refs
+                    .iter()
+                    .filter(|b| !b.remote)
+                    .chain(&fetched_branches.refs),
+            );
+            let (here, there): (Vec<&Branch>, Vec<&Branch>) =
+                picked.iter().partition(|b| !b.remote);
+            let mut logs = branch_logs(&mine, &here, &run.since, &abbrev, &mut raw.gaps);
+            logs.extend(branch_logs(
+                &theirs,
+                &there,
+                &run.since,
+                &abbrev,
+                &mut raw.gaps,
+            ));
+            raw.branch_logs = picked
+                .iter()
+                .filter_map(|b| {
+                    let at = logs
+                        .iter()
+                        .position(|l| l.branch == b.name && l.remote == b.remote)?;
+                    Some(logs.swap_remove(at))
+                })
+                .collect();
+        } else {
+            branch_gaps(&own_branches, "", false, &mut raw.gaps);
+            let picked = pick_branches(own_branches.refs.iter());
+            raw.branch_logs = branch_logs(&mine, &picked, &run.since, &abbrev, &mut raw.gaps);
+        }
+        drop(copy);
         match window_diff(git, repo, &run.since) {
             Ok(diff) => (raw.numstat, raw.name_status) = diff,
-            Err(Unread) => unread.push("the changed files".to_owned()),
+            Err(why) => raw.gaps.push(RepoGap {
+                what: GapKind::Diff,
+                text: format!("the line totals: {why}"),
+            }),
         }
-        (raw.pr_json, raw.pr_status) = self.prs(run, selection, &remote, &mut unread);
-        raw.unread = unread;
+        (raw.pr_json, raw.pr_status) = self.prs(run, selection, &remote);
         let outcome = ReachoutOutcome {
             fetched,
             fetch_ok: raw.fetch_ok,
@@ -986,7 +1356,7 @@ impl ReportCollector {
     }
 
     /// Collects, read-only, the activity of each picked repo. Fail-soft per repo: a failed fetch
-    /// still gives local history, and a bad folder a labeled empty entry.
+    /// still gives local history; a repo git does not read gives an entry that says why.
     ///
     /// # Panics
     ///
@@ -999,7 +1369,7 @@ impl ReportCollector {
     ) -> Vec<RepoActivity> {
         let run = Run {
             host,
-            git: host.git().filter(|g| g.is_absolute()),
+            git: host_git(host),
             options,
             since: period_start(report_period(options.since_days), SystemTime::now()),
         };

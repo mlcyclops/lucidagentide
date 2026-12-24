@@ -531,7 +531,8 @@ impl Workspace {
                 let body = if pat.is_empty() {
                     json!({ "url": url })
                 } else {
-                    json!({ "url": url, "pat": pat })
+                    // The general token: the engine sends it to the public hosts only (ADR-0846).
+                    json!({ "url": url, "pat": pat, "patSaved": true })
                 };
                 self.act = Act::Clone;
                 self.call.send(ctx, post("/api/workspace/clone", &body));

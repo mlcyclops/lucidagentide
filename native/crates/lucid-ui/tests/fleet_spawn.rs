@@ -329,7 +329,7 @@ fn spawn_posts_the_bridge_body_and_clears_the_token() {
     assert_eq!(
         spawn_bodies(&h),
         [
-            json!({"cwd": "/home/me/projects/lucidagentide", "model": "anthropic/claude-opus-5-5", "name": "scout", "repoUrl": URL, "pat": PAT, "worktree": true})
+            json!({"cwd": "/home/me/projects/lucidagentide", "model": "anthropic/claude-opus-5-5", "name": "scout", "repoUrl": URL, "pat": PAT, "patHost": "github.com", "worktree": true})
         ]
     );
     // Remember is on: the token is vaulted under its host before the spawn.
@@ -350,7 +350,7 @@ fn spawn_posts_the_bridge_body_and_clears_the_token() {
     .expect("json");
     assert_eq!(
         put,
-        json!({"ref": "git_pat_github_com", "kind": "apikey", "value": PAT, "label": "GitHub token (github.com)"})
+        json!({"ref": "git_pat_github_com", "kind": "apikey", "value": PAT, "label": "GitHub token (github.com)", "host": "github.com"})
     );
     // The refusal is the engine's words; the token field is empty after the attempt.
     h.get_by_label(HELD);
@@ -772,4 +772,33 @@ fn spawn_repo_placeholder_stills() {
             results.extend_harness(&mut h);
         }
     }
+}
+
+#[test]
+fn spawn_token_host_keeps_the_port() {
+    let ported = "https://git.example.org:8443/team/app.git";
+    let mut h = harness("lucid-dark", WIDE, WORKSPACE, Some(OK.into()));
+    type_url(&mut h, ported);
+    type_into(&mut h, TOKEN_FIELD, PAT);
+    click_spawn(&mut h);
+    assert_eq!(spawn_bodies(&h)[0]["patHost"], "git.example.org:8443");
+
+    let mut h = harness("lucid-dark", WIDE, WORKSPACE, Some(OK.into()));
+    type_url(&mut h, ported);
+    type_into(&mut h, TOKEN_FIELD, PAT);
+    retype_url(&mut h, "https://git.example.org/team/app.git");
+    click_spawn(&mut h);
+    assert_eq!(spawn_bodies(&h)[0].get("pat"), None);
+}
+
+#[test]
+fn spawn_token_is_sent_over_https_only() {
+    let mut h = harness("lucid-dark", WIDE, WORKSPACE, Some(OK.into()));
+    type_url(&mut h, "http://git.example.org/team/app.git");
+    type_into(&mut h, TOKEN_FIELD, PAT);
+    click_spawn(&mut h);
+    let body = &spawn_bodies(&h)[0];
+    assert_eq!((body.get("pat"), body.get("patHost")), (None, None));
+    let asked = h.state().engine.asked.lock().expect("lock").clone();
+    assert!(!asked.iter().any(|(p, _)| p == "/api/vault/put"));
 }

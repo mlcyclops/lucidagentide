@@ -25,7 +25,7 @@ bun native/crates/lucid-base/diff/gen.ts && bun native/crates/lucid-base/diff/ca
 - TS defaults that read the process (`process.env`, `process.platform`, `Date.now`, `os.homedir()`) are explicit parameters, so every function is testable without touching the host. The one exception is `Default for CompactionWatch`, which uses the system clock.
 - `unknown` and JSON-shaped inputs are `&serde_json::Value`. Env maps are `&HashMap<String, String>`.
 - `node:path` rules that the TS selects by platform string (`path.posix`, `path.win32`) live in the private `jsnode` module (join, normalize, basename, extname, dirname, resolve), plus JS `trim()` and `Number()` helpers. It carries its own unit tests.
-- `child` runs the programs the crate starts: a timeout, a byte cap per stream, and the child is killed when it passes either. A read error on a pipe fails the run, whatever was read before it. A timeout too large for the clock starts nothing. `child::run_bounded` (stdout only, the whole process group killed on unix) is what `leftover_reaper` and `lucid-workspace` use; `addon_seam` and `native_dialog` use the crate-private `child::run` under it (stdin, both streams, output kept at a timeout).
+- `child` runs the programs the crate starts: a timeout, a byte cap per stream, and the child is killed when it passes either. A read error on a pipe fails the run, whatever was read before it. A timeout too large for the clock starts nothing. `child::run_bounded` (stdout only, the whole process group killed on unix) is what `leftover_reaper` and `lucid-workspace` use, and `child::run_piped` adds stdin, both streams and the exit code for `lucid-workspace::host_git`; `addon_seam` and `native_dialog` use the crate-private `child::run` under it (stdin, both streams, output kept at a timeout).
 - Numbers that the TS contract defines on NaN or infinity stay `f64` (`health_watch`, `parent_watch`).
 - Test naming: `ts_<file>_<test name snake_case>` for a ported TS test, `char_<module>_<behavior>` for a characterization test (modules with no TS tests: `atomic_file`, `process_view`, `version`). Differential: `tests/differential/` runs the Rust port on `tests/fixtures/differential.json`, which `diff/gen.ts` writes from the original TS modules.
 
@@ -273,7 +273,9 @@ Covered: isFullyQualified (20), envValue (10), pathEnvFrom (10), findOnPath (21,
 
 ### git_url
 
-Source: `desktop/git_url.ts` @ `8d1800b1c4a343e92240e90a1a92acce2fc3227e`
+Source: `desktop/git_url.ts` @ `2ab22a203202fccaa61d5eb5d76a44fb316a520c` (the head of ADR-0846, `a2fed4c396`)
+
+ADR-0846: `web_host` and `token_host` (the host an address names, and the https host a token may go to), `git_saved_host_env_name`, `git_label_host_env_name` and `host_from_label`; `parse_git_remote` refuses a backslash, white space, a control character, a trailing dot on the host, `?` or `#` before the path, and an http(s) address whose host the URL parser reads differently. Their tests are in `lucid-workspace/tests/ts_clone_token.rs`.
 
 **Test mapping**
 

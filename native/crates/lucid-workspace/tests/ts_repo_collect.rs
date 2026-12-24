@@ -2,171 +2,25 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // Port of desktop/repo_collect.test.ts (`ts_`), plus characterization tests (`char_`). Real git in
-// temp repos, no network: the "remote" is a local bare repo.
+// temp repos, no network: the "remote" is a local bare repo (common/report.rs).
 #![expect(missing_docs, reason = "test file: lints not enforced on tests")]
 #![expect(clippy::unwrap_used, reason = "test helpers")]
 mod common;
+#[path = "common/report.rs"]
+mod report;
 
-use std::io;
+use std::path::Path;
 #[cfg(unix)]
-use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
-#[cfg(unix)]
-use std::process::Stdio;
-use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use common::Tmp;
 use lucid_workspace::repo_activity::{
-    AnnexOptions, PrStatus, RemoteRef, RepoActivity, parse_remote_url, render_repo_activity_annex,
+    AnnexOptions, PrStatus, RemoteRef, parse_remote_url, render_repo_activity_annex,
 };
 use lucid_workspace::repo_collect::*;
-
-fn s(p: &Path) -> String {
-    p.to_str().unwrap().to_owned()
-}
-
-fn git_env(cwd: &str, args: &[&str], env: &[(&str, &str)]) {
-    let out = Command::new("git")
-        .args(args)
-        .current_dir(cwd)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .envs(env.iter().copied())
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "git {args:?}: {out:?}");
-}
-fn git(cwd: &str, args: &[&str]) {
-    git_env(cwd, args, &[]);
-}
-
-fn repo(t: &Tmp, name: &str) -> String {
-    let dir = s(&t.path().join(name));
-    std::fs::create_dir_all(&dir).unwrap();
-    git(&dir, &["init", "-q", "-b", "main"]);
-    git(&dir, &["config", "user.email", "t@t.test"]);
-    git(&dir, &["config", "user.name", "Test"]);
-    dir
-}
-
-fn commit(dir: &str, file: &str, lines: usize, message: &str, days_ago: u64) {
-    let all: Vec<String> = (0..lines).map(|i| format!("line {i}")).collect();
-    let body = format!("{}\n", all.join("\n"));
-    std::fs::write(Path::new(dir).join(file), body).unwrap();
-    git(dir, &["add", "-A"]);
-    let at = SystemTime::now() - Duration::from_secs(days_ago * 86_400);
-    let when = format!(
-        "@{} +0000",
-        at.duration_since(UNIX_EPOCH).unwrap().as_secs()
-    );
-    git_env(
-        dir,
-        &["commit", "-q", "-m", message],
-        &[("GIT_AUTHOR_DATE", &when), ("GIT_COMMITTER_DATE", &when)],
-    );
-}
-
-/// A repo with one commit, pushed to a local bare `origin`.
-fn with_origin(t: &Tmp) -> String {
-    let bare = s(&t.path().join("bare"));
-    std::fs::create_dir_all(&bare).unwrap();
-    git(&bare, &["init", "-q", "--bare", "-b", "main"]);
-    let work = repo(t, "work");
-    commit(&work, "a.txt", 1, "init", 0);
-    git(&work, &["remote", "add", "origin", &bare]);
-    git(&work, &["push", "-q", "origin", "main"]);
-    work
-}
-
-/// An executable script, written by another process so no thread here holds it open for writing.
-#[cfg(unix)]
-fn script(path: &str, body: &str) {
-    let mut child = Command::new("sh")
-        .args(["-c", "cat > \"$0\" && chmod 755 \"$0\"", path])
-        .stdin(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut stdin = child.stdin.take().unwrap();
-    stdin
-        .write_all(format!("#!/bin/sh\n{body}\n").as_bytes())
-        .unwrap();
-    drop(stdin);
-    assert!(child.wait().unwrap().success(), "script written");
-}
-
-fn git_path() -> Option<PathBuf> {
-    let name = if cfg!(windows) { "git.exe" } else { "git" };
-    std::env::split_paths(&std::env::var_os("PATH")?)
-        .map(|d| d.join(name))
-        .find(|p| p.is_absolute() && p.is_file())
-}
-
-/// A temp folder of the fake's own.
-struct Scratch(Tmp);
-impl Default for Scratch {
-    fn default() -> Self {
-        Scratch(Tmp::new("own"))
-    }
-}
-impl Scratch {
-    fn path(&self) -> &Path {
-        self.0.path()
-    }
-}
-
-#[derive(Default)]
-struct Fake {
-    scratch: Scratch,
-    fetch_dir: Option<PathBuf>,
-    limit: Option<u64>,
-    workspace: String,
-    recent: Vec<String>,
-    tracked: Mutex<Vec<String>>,
-    git: Option<PathBuf>,
-    gh: Option<PathBuf>,
-    clone: Option<Result<String, String>>,
-    cloned: Mutex<Vec<String>>,
-    events: Mutex<Vec<SecurityEvent>>,
-}
-
-impl ReportHost for Fake {
-    fn git(&self) -> Option<PathBuf> {
-        self.git.clone().or_else(git_path)
-    }
-    fn gh(&self) -> Option<PathBuf> {
-        self.gh.clone()
-    }
-    fn current_workspace(&self) -> String {
-        self.workspace.clone()
-    }
-    fn recent_workspaces(&self) -> Vec<String> {
-        self.recent.clone()
-    }
-    fn report_repos(&self) -> Vec<String> {
-        self.tracked.lock().unwrap().clone()
-    }
-    fn update_report_repos(&self, change: &mut dyn FnMut(&mut Vec<String>)) -> io::Result<()> {
-        change(&mut self.tracked.lock().unwrap());
-        Ok(())
-    }
-    fn fetch_dir(&self) -> Option<PathBuf> {
-        self.fetch_dir
-            .clone()
-            .or_else(|| Some(self.scratch.path().join("own")))
-    }
-    fn fetch_limit(&self) -> u64 {
-        self.limit.unwrap_or(1 << 20)
-    }
-    fn clone_repo(&self, url: &str) -> Result<String, String> {
-        self.cloned.lock().unwrap().push(url.to_owned());
-        self.clone.clone().unwrap_or_else(|| Err(String::new()))
-    }
-    fn emit(&self, event: &SecurityEvent) {
-        self.events.lock().unwrap().push(event.clone());
-    }
-}
+use report::*;
 
 fn gh_ref() -> RemoteRef {
     parse_remote_url("https://github.com/acme/widgets.git")
@@ -294,62 +148,6 @@ fn ts_repo_collect_reason_never_carries_user_info_even_from_a_token_url() {
     }
 }
 
-const WEEK: CollectOptions = CollectOptions {
-    fetch: false,
-    prs: false,
-    since_days: 7.0,
-};
-
-/// What a report asks of a repo.
-#[derive(Clone, Copy)]
-#[cfg_attr(
-    not(unix),
-    expect(
-        dead_code,
-        reason = "the gh tests that ask for PRs alone run a shell script"
-    )
-)]
-enum Want {
-    /// Local history only.
-    History,
-    Fetch,
-    Prs,
-    Both,
-}
-
-fn select(path: &str, want: Want) -> RepoSelection {
-    RepoSelection {
-        path: path.to_owned(),
-        fetch: Some(matches!(want, Want::Fetch | Want::Both)),
-        prs: Some(matches!(want, Want::Prs | Want::Both)),
-    }
-}
-
-fn collect(host: &Fake, path: &str, want: Want) -> RepoActivity {
-    ReportCollector::default()
-        .collect_repo_activity(host, &[select(path, want)], WEEK)
-        .remove(0)
-}
-
-#[test]
-fn ts_repo_collect_a_fetch_from_a_local_origin_emits_one_report_fetch_no_fetch_none() {
-    let t = Tmp::new("collect");
-    let work = with_origin(&t);
-    let host = Fake::default();
-    let activity = collect(&host, &work, Want::Fetch);
-    assert!(activity.fetch.ok, "{:?}", activity.fetch);
-    let events = std::mem::take(&mut *host.events.lock().unwrap());
-    assert_eq!(types(&events), ["report_fetch"]);
-    assert_eq!(
-        (events[0].category, events[0].decision),
-        ("egress", "allow")
-    );
-    assert!(events[0].reason.contains("ok"));
-
-    collect(&host, &work, Want::History);
-    assert_eq!(*host.events.lock().unwrap(), []);
-}
-
 #[test]
 fn ts_repo_collect_7_14_and_30_days_count_exactly_what_was_committed_in_them() {
     let t = Tmp::new("period");
@@ -414,10 +212,7 @@ fn char_repo_collect_a_folder_that_is_no_repo_gives_a_labeled_empty_entry() {
     let t = Tmp::new("norepo");
     let host = Fake::default();
     let activity = collect(&host, &s(t.path()), Want::Both);
-    assert_eq!(
-        activity.fetch.reason.as_deref(),
-        Some("not a git repository")
-    );
+    assert_eq!(activity.not_read.as_deref(), Some("not a git repository"));
     assert_eq!(activity.pr_status, PrStatus::SkippedOff);
     assert_eq!(*host.events.lock().unwrap(), []);
 }
@@ -527,14 +322,6 @@ fn char_repo_collect_adding_a_repo_checks_it_and_keeps_20() {
     );
 }
 
-/// A `gh` that is signed in and lists one open and one merged PR.
-#[cfg(unix)]
-fn fake_gh(t: &Tmp, body: &str) -> PathBuf {
-    let path = s(&t.path().join("gh"));
-    script(&path, body);
-    PathBuf::from(path)
-}
-
 #[cfg(unix)]
 const GH_LISTS: &str = r#"case "$*" in
   "auth status") exit 0 ;;
@@ -598,7 +385,6 @@ fn char_repo_collect_hooks_and_monitors_of_a_repo_are_not_run() {
     let monitor = s(&t.path().join("monitor"));
     script(&monitor, &touch);
     git(&work, &["config", "core.fsmonitor", &monitor]);
-    git(&work, &["config", "log.showSignature", "true"]);
     // The fetch has a ref to write, which is when git would call the hook.
     git(&work, &["update-ref", "-d", "refs/remotes/origin/main"]);
     let _ = std::fs::remove_file(&marker);
@@ -616,16 +402,20 @@ fn char_repo_collect_a_repos_own_settings_do_not_reach_the_fetch() {
     let marker = s(&t.path().join("ran"));
     let program = s(&t.path().join("program"));
     script(&program, &format!("echo x >> {marker}; exit 1"));
-    for (key, value) in [
-        ("remote.origin.uploadpack", program.as_str()),
-        ("core.sshCommand", program.as_str()),
-        ("credential.helper", "!false"),
+    for (key, value, named) in [
+        (
+            "remote.origin.uploadpack",
+            program.as_str(),
+            "remote.<...>.uploadpack",
+        ),
+        ("core.sshCommand", program.as_str(), "core.sshcommand"),
+        ("credential.helper", "!false", "credential.helper"),
     ] {
         git(&work, &["config", key, value]);
-        let host = Fake::default();
-        let activity = collect(&host, &work, Want::Fetch);
-        assert!(activity.fetch.ok, "{key}: {:?}", activity.fetch);
-        assert_eq!(activity.totals.commits, 1, "{key}");
+        let activity = collect(&Fake::default(), &work, Want::Fetch);
+        let named = format!("its git settings name {named}");
+        assert_eq!(activity.not_read, Some(named), "{key}");
+        assert_eq!(activity.totals.commits, 0, "{key}");
         git(&work, &["config", "--unset", key]);
     }
     assert!(!Path::new(&marker).exists());
@@ -760,12 +550,14 @@ fn char_repo_collect_settings_that_change_before_the_sync_do_not_reach_it() {
     let host = Fake {
         git: Some(git_after(
             &t,
-            &format!("git -C {work} config remote.origin.uploadpack {program}"),
+            &format!("env -u GIT_DIR git -C {work} config remote.origin.uploadpack {program}"),
         )),
         ..Fake::default()
     };
     let activity = collect(&host, &work, Want::Fetch);
     assert!(activity.fetch.ok, "{:?}", activity.fetch);
+    // What comes after the fetch reads the repository again, and no longer does.
+    assert!(!activity.gaps.is_empty(), "{activity:?}");
     assert!(!Path::new(&marker).exists());
 }
 
@@ -811,7 +603,7 @@ fn char_repo_collect_what_could_not_be_read_is_said() {
     for claim in ["local only", "No recent commits", "no remote configured"] {
         assert!(!annex.contains(claim), "{annex}");
     }
-    assert!(annex.contains("could not be read"), "{annex}");
+    assert!(annex.contains("_not read: "), "{annex}");
 
     // One branch whose commit is gone: the others are listed and it is named.
     std::fs::write(&config, good).unwrap();
@@ -824,7 +616,10 @@ fn char_repo_collect_what_could_not_be_read_is_said() {
     std::fs::remove_file(Path::new(&work).join(".git/objects").join(dir).join(file)).unwrap();
     let activity = collect(&Fake::default(), &work, Want::History);
     let annex = render_repo_activity_annex(&[activity], AnnexOptions::default());
-    assert!(annex.contains("could not be read"), "{annex}");
+    assert!(
+        annex.contains("Could not read the branch broken"),
+        "{annex}"
+    );
     assert!(!annex.contains("No recent commits"), "{annex}");
 }
 
@@ -851,7 +646,7 @@ fn char_repo_collect_a_pr_list_that_cannot_be_read_is_an_error() {
             events[0].reason
         );
     }
-    // Only the merged list fails: the open ones are listed, and the gap is said.
+    // Only the merged list fails: no list is claimed.
     let gh = fake_gh(
         &t,
         r#"case "$*" in *"--state merged"*) exit 1 ;; *open*) echo '[{"number":2,"title":"t","state":"OPEN"}]' ;; esac"#,
@@ -861,9 +656,10 @@ fn char_repo_collect_a_pr_list_that_cannot_be_read_is_an_error() {
         ..Fake::default()
     };
     let activity = collect(&host, &work, Want::Prs);
-    assert_eq!((activity.pr_status, activity.prs.len()), (PrStatus::Ok, 1));
-    let annex = render_repo_activity_annex(&[activity], AnnexOptions::default());
-    assert!(annex.contains("merged pull requests"), "{annex}");
+    assert_eq!(
+        (activity.pr_status, activity.prs.len()),
+        (PrStatus::Error, 0)
+    );
 }
 
 #[test]
@@ -1015,7 +811,7 @@ fn char_repo_collect_a_fetch_is_bounded_in_size() {
     assert!(made.success());
     git(&work, &["add", "-A"]);
     git(&work, &["commit", "-qm", "noise"]);
-    git(&work, &["push", "-q", "origin", "main"]);
+    git(&work, &["push", "-q", &s(&t.path().join("bare")), "main"]);
     let small = Fake {
         limit: Some(100_000),
         ..Fake::default()
@@ -1033,15 +829,21 @@ fn char_repo_collect_a_fetch_is_bounded_in_size() {
     assert!(collect(&Fake::default(), &work, Want::Fetch).fetch.ok);
 }
 
+#[cfg(unix)]
 #[test]
-fn char_repo_collect_a_relative_origin_is_found() {
+fn char_repo_collect_a_path_origin_is_not_fetched() {
     let t = Tmp::new("relative");
     let work = with_origin(&t);
     git(&work, &["config", "remote.origin.url", "../bare"]);
     let activity = collect(&Fake::default(), &work, Want::Fetch);
-    assert!(activity.fetch.ok, "{:?}", activity.fetch);
+    assert_eq!(
+        activity.fetch.reason.as_deref(),
+        Some("only https and ssh addresses are fetched, without % in the login or host")
+    );
+    assert_eq!(activity.totals.commits, 1, "local history is still read");
 }
 
+#[cfg(unix)]
 #[test]
 fn char_repo_collect_a_sha256_repo_is_reported() {
     let t = Tmp::new("sha256");
@@ -1063,10 +865,11 @@ fn char_repo_collect_a_sha256_repo_is_reported() {
     commit(&work, "a.txt", 3, "init", 0);
     git(&work, &["remote", "add", "origin", &bare]);
     git(&work, &["push", "-q", "origin", "main"]);
+    git(&work, &["remote", "set-url", "origin", &address(&bare)]);
     let activity = collect(&Fake::default(), &work, Want::Fetch);
     assert!(activity.fetch.ok, "{:?}", activity.fetch);
     assert_eq!((activity.totals.commits, activity.totals.added), (1, 3));
-    assert_eq!(activity.unread, Vec::<String>::new());
+    assert_eq!(activity.gaps, []);
 }
 
 /// Two adds at once: the host's update is one step, so neither is lost.
@@ -1092,13 +895,8 @@ fn char_repo_collect_a_url_runs_no_helper_program_whatever_the_users_settings_al
     let t = Tmp::new("ext");
     let work = with_origin(&t);
     let marker = s(&t.path().join("ran"));
-    t.write("global", "[protocol \"ext\"]\n\tallow = always\n");
-    let global = s(&t.path().join("global"));
-    let set = format!("GIT_CONFIG_GLOBAL={global}; export GIT_CONFIG_GLOBAL");
-    let host = Fake {
-        git: Some(git_after(&t, &set)),
-        ..Fake::default()
-    };
+    let host = Fake::default();
+    host.global("[protocol \"ext\"]\n\tallow = always\n");
     let url = format!("ext::sh -c touch% {marker}");
     git(&work, &["config", "remote.origin.url", &url]);
     let activity = collect(&host, &work, Want::Fetch);
@@ -1106,7 +904,51 @@ fn char_repo_collect_a_url_runs_no_helper_program_whatever_the_users_settings_al
     assert!(!Path::new(&marker).exists());
     // With the same settings an ordinary remote is fetched.
     let bare = s(&t.path().join("bare"));
-    git(&work, &["config", "remote.origin.url", &bare]);
+    git(&work, &["config", "remote.origin.url", &address(&bare)]);
     let activity = collect(&host, &work, Want::Fetch);
     assert!(activity.fetch.ok, "{:?}", activity.fetch);
+}
+
+#[test]
+fn ts_report_copy_the_login_of_an_insteadof_is_for_its_own_host() {
+    for (part, address, other) in [
+        (
+            "https://u:p@example.com",
+            "https://u:p@example.com:443/r",
+            false,
+        ),
+        (
+            "https://u:p@example.com:443/",
+            "https://u:p@example.com/r",
+            false,
+        ),
+        ("https://u:p@[::1]:8443/", "https://u:p@[::1]:8443/r", false),
+        (
+            "https://u:p@Example.com/",
+            "https://u:p@example.com/r",
+            false,
+        ),
+        ("https://example.com/", "https://example.com/r@1", false),
+        ("https://", "https://me@example.com/r", false),
+        (
+            "https://u:p@example.com",
+            "https://u:p@example.com:8443/r",
+            true,
+        ),
+        ("https://u:p@example", "https://u:p@example.org/r", true),
+        ("https://u:p", "https://u:p@example.org/r", true),
+        ("https://u:8443", "https://u:8443@example.org/r", true),
+        ("https://p", "https://p@example.org/r", true),
+        (
+            "https://u:p@example.com",
+            "https://u:p@example.com@example.org/r",
+            true,
+        ),
+    ] {
+        assert_eq!(
+            login_for_other_host(part, address),
+            other,
+            "{part} {address}"
+        );
+    }
 }

@@ -5,6 +5,8 @@
 
 /// Changing the folder a right-rail Agent lives in (port of `desktop/agent_folder.ts`).
 pub mod agent_folder;
+/// Which host a clone token goes to (the rules of `desktop/workspace.ts`, ADR-0846).
+pub mod clone_token;
 /// File import graph of a workspace (port of `desktop/code_graph.ts`).
 pub mod code_graph;
 /// `DESIGN.md` detection and prompt block (port of `desktop/design_doc.ts`).
@@ -19,6 +21,8 @@ mod fsread;
 pub mod git_broker;
 /// Sweeping git commands in a shared checkout (port of `desktop/git_sweep.ts`).
 pub mod git_sweep;
+/// LUCID's own git on a repository an agent can write (port of `desktop/host_git.ts`).
+pub mod host_git;
 /// JavaScript semantics helpers shared by the ports.
 pub(crate) mod js;
 /// The runtime copy held lanes run from (port of `desktop/lane_runtime.ts`).
