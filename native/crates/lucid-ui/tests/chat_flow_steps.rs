@@ -6,11 +6,11 @@
 mod chat_fake;
 mod chat_flow_fake;
 
-use egui_kittest::kittest::{Queryable, NodeT};
+use chat_flow_fake::*;
+use egui_kittest::kittest::{NodeT, Queryable};
 use lucid_ui::areas::MemPrefs;
 use lucid_ui::areas::UiPrefs;
 use std::rc::Rc;
-use chat_flow_fake::*;
 
 #[test]
 fn a_running_step_says_how_long() {
