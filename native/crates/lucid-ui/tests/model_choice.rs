@@ -238,6 +238,21 @@ fn the_last_of_two_picks_decides() {
 }
 
 #[test]
+fn a_pick_is_kept_for_the_next_start_when_the_list_closes_first() {
+    let f = Fake::new();
+    let mut h = picker(&f);
+    f.hold(PICK);
+    f.set(PICK, &config(SOL));
+    pick(&mut h, SOL);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(8);
+    assert!(marked(&h).is_empty(), "the list is closed");
+    f.release(PICK);
+    h.run_steps(8);
+    assert_eq!(f.posts("/api/model/chosen"), ["openai/gpt-6-sol"]);
+}
+
+#[test]
 fn a_refused_pick_is_not_kept_for_the_next_start() {
     let f = Fake::new();
     let mut h = picker(&f);

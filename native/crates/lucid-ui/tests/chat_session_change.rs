@@ -542,6 +542,31 @@ fn focus<S>(h: &Harness<'static, S>) -> Option<Role> {
 }
 
 #[test]
+fn a_prompt_that_waits_for_its_skill_stays_in_the_session_it_was_sent_in() {
+    let e = Eng::new();
+    e.set(
+        "/api/usercommand",
+        ok(&json!([command("terse", "Be terse", "skill")])),
+    );
+    e.hold("/api/skill");
+    let mut h = chat(&e);
+    type_in(&mut h, "look /terse at it");
+    press(&mut h, Key::Enter);
+    press(&mut h, Key::Enter);
+    assert_eq!(e.count("/api/skill"), 1);
+    e.set("/api/session", ok(&json!({"messages": [], "total": 0})));
+    raise(&mut h, &ShellEvent::SessionOpened { id: "s2".into() });
+    e.release("/api/skill", &ok(&json!({"active": "terse"})));
+    h.run_steps(8);
+    assert_eq!(e.sends(), [""; 0], "the wait ended with the session");
+    assert_eq!(field(&h), "look /terse at it", "the text is kept");
+    // A press sends it.
+    press(&mut h, Key::Enter);
+    h.run_steps(4);
+    assert_eq!(e.sends().len(), 1);
+}
+
+#[test]
 fn a_prompt_goes_once_the_engine_has_its_skill() {
     let e = Eng::new();
     e.set(
