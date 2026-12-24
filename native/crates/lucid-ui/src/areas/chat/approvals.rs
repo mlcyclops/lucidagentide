@@ -417,7 +417,7 @@ impl Approvals {
                         }
                         ui.add_space(11.0);
                     });
-                })
+                });
             });
             let now = ui.min_rect().bottom() - top - text_drawn;
             if rest.is_none_or(|r| (r - now).abs() > 0.5) {

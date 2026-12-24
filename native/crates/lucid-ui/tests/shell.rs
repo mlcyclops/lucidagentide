@@ -4,11 +4,15 @@
 //! The shell in Lucid Dark and Lucid Light, wide and narrow: snapshot evidence and a box audit
 //! of the same frame, plus navigation driven through the rail.
 
-use egui::Vec2;
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use egui::accesskit::Role;
+use egui::{Rect, Vec2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::SnapshotOptions;
 use egui_kittest::kittest::{NodeT, Queryable};
-use lucid_ui::areas::{AreaId, NoEngine};
+use lucid_ui::areas::{AreaId, Engine, EngineCall, EngineError, EngineReply, NoEngine};
 use lucid_ui::shell::{MIN_SIZE, Nav, Shell};
 use lucid_ui_kit::audit::audit_harness;
 
@@ -268,6 +272,150 @@ fn settings_is_in_sight_on_the_rail_of_the_smallest_window() {
     press(&mut h, "Settings");
     h.run_steps(4);
     assert_eq!(h.state().nav().overlay(), Some(AreaId::Settings));
+}
+
+/// An engine with a long model name, a repository and something quarantined. Counts its reads.
+#[derive(Debug, Clone, Default)]
+struct Busy(Rc<RefCell<Vec<String>>>);
+
+impl Engine for Busy {
+    fn call(&self, call: EngineCall, reply: EngineReply) {
+        let body = match call.path.as_str() {
+            "/api/config" => {
+                r#"{"ok":true,"data":[{"id":"model","currentValue":"p/m","options":[{"value":"p/m","name":"A model with a rather long name for a narrow bar"}]}]}"#
+            }
+            "/api/repo/context" => {
+                r#"{"ok":true,"data":{"cwd":"/w","repo":{"root":"/w","name":"a-repository-with-a-long-name","branch":"feature/long-branch","head":"abc1234","worktree":false,"remotes":1,"push":{"remote":"origin","branch":"main","host":"github.com","provider":"github","owner":"someone","repo":"a-repository-with-a-long-name","webUrl":"https://github.com/someone/a"}},"source":"folder","others":[]}}"#
+            }
+            "/api/security" => r#"{"ok":true,"data":{"live":{"quarantined":[{}]},"approvals":[]}}"#,
+            _ => "",
+        };
+        self.0.borrow_mut().push(call.path);
+        reply(if body.is_empty() {
+            Err(EngineError::NotStarted)
+        } else {
+            Ok(body.to_owned())
+        });
+    }
+
+    fn is_running(&self) -> bool {
+        true
+    }
+}
+
+fn busy(size: Vec2) -> (Harness<'static, Shell>, Busy) {
+    let engine = Busy::default();
+    let mut h = Harness::builder().with_size(size).build_ui_state(
+        |ui, shell: &mut Shell| shell.ui(ui),
+        Shell::new(Box::new(engine.clone())),
+    );
+    h.run_steps(6);
+    (h, engine)
+}
+
+/// Every button of the title bar, left to right.
+fn bar(h: &Harness<'_, Shell>) -> Vec<(String, Rect)> {
+    let mut out: Vec<_> = h
+        .query_all_by_role(Role::Button)
+        .filter(|n| n.rect().center().y < 40.0)
+        .map(|n| (n.accesskit_node().label().unwrap_or_default(), n.rect()))
+        .collect();
+    out.sort_by(|a, b| a.1.left().total_cmp(&b.1.left()));
+    out
+}
+
+#[test]
+fn the_parts_of_the_title_bar_never_overlap() {
+    let repo = |parts: &[(String, Rect)]| parts.iter().any(|(n, _)| n.starts_with("Repository"));
+    for w in [484.0, 520.0, 560.0, 640.0, 679.0, 760.0, 870.0, 1222.0] {
+        let (h, _) = busy(vec2(w, 556.0));
+        let parts = bar(&h);
+        for pair in parts.windows(2) {
+            assert!(
+                pair[0].1.right() <= pair[1].1.left() + 0.01,
+                "{w}: {pair:?}"
+            );
+        }
+        for name in ["Text zoom", "Ask Lucid", "Minimize window", "Close window"] {
+            assert!(parts.iter().any(|(n, _)| n == name), "{w}: {name}");
+        }
+        let last = parts.last().expect("a bar").1;
+        assert!(last.right() <= w, "{w}: {last:?}");
+        assert_eq!(repo(&parts), w > 700.0, "{w}: {parts:?}");
+    }
+}
+
+#[test]
+fn tab_walks_the_title_bar_from_left_to_right() {
+    let (mut h, _) = busy(vec2(1222.0, 796.0));
+    let want: Vec<_> = bar(&h).into_iter().map(|(n, _)| n).collect();
+    assert!(want.len() >= 8, "{want:?}");
+    let mut got = Vec::new();
+    for _ in 0..want.len() {
+        h.key_press(egui::Key::Tab);
+        h.run_steps(2);
+        // The zoom controls drop down while the magnifier has the focus; they are not in the bar.
+        let on = h
+            .query_all_by_role(Role::Button)
+            .find(egui_kittest::Node::is_focused);
+        got.push(
+            on.and_then(|n| n.accesskit_node().label())
+                .unwrap_or_default(),
+        );
+    }
+    got.retain(|n| want.contains(n));
+    assert_eq!(got, want[..got.len()]);
+}
+
+#[test]
+fn a_window_that_is_not_in_front_reads_less_often() {
+    let (mut h, engine) = busy(vec2(1222.0, 796.0));
+    let mut reads = |focused: bool, minimized: bool, seconds: usize| {
+        engine.0.borrow_mut().clear();
+        for _ in 0..seconds * 4 {
+            let root = h.input().viewport_id;
+            let v = h.input_mut().viewports.entry(root).or_default();
+            (v.focused, v.minimized) = (Some(focused), Some(minimized));
+            h.step();
+        }
+        engine
+            .0
+            .borrow()
+            .iter()
+            .filter(|p| *p == "/api/security")
+            .count()
+    };
+    assert!((14..=16).contains(&reads(true, false, 60)), "in front");
+    assert!((3..=4).contains(&reads(false, false, 60)), "behind");
+    assert!((3..=4).contains(&reads(true, true, 60)), "minimized");
+    assert_eq!(reads(true, false, 1), 1, "at once when it comes back");
+}
+
+#[test]
+fn the_window_can_be_closed_under_every_dialog() {
+    for id in [
+        AreaId::Settings,
+        AreaId::Providers,
+        AreaId::Jobs,
+        AreaId::SkillsPlugins,
+    ] {
+        let mut h = harness("lucid-dark", vec2(870.0, 556.0));
+        let nav = h.state().nav().open(id);
+        h.state_mut().set_nav(nav);
+        h.run_steps(6);
+        h.get_by_label("Close window").click();
+        let mut closed = false;
+        for _ in 0..3 {
+            h.step();
+            closed |= h
+                .output()
+                .viewport_output
+                .values()
+                .any(|v| v.commands.contains(&egui::ViewportCommand::Close));
+        }
+        assert!(closed, "{id:?}");
+        assert_eq!(h.state().nav().overlay(), Some(id), "the dialog stays");
+    }
 }
 
 /// Pictures to look at, not evidence: `LUCID_LOOK=<dir> cargo test -p lucid-ui --test shell look`.

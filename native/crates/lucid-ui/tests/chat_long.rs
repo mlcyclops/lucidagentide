@@ -183,6 +183,10 @@ impl Bare {
         }
     }
 
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "the state of the button, as egui has it"
+    )]
     fn press(&mut self, pos: Pos2, pressed: bool) {
         self.frame(vec![
             Event::PointerMoved(pos),

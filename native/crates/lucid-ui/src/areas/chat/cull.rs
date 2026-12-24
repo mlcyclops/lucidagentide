@@ -39,7 +39,7 @@ fn join(a: &RangeInclusive<usize>, b: &RangeInclusive<usize>) -> RangeInclusive<
 
 /// Where the widget with the keyboard focus was last drawn.
 fn focused_at(ui: &Ui) -> Option<Rect> {
-    let id = ui.memory(|m| m.focused())?;
+    let id = ui.memory(egui::Memory::focused)?;
     ui.ctx().read_response(id).map(|r| r.rect)
 }
 
@@ -63,7 +63,7 @@ impl Cull {
             (None, near) => near,
             (s, None) => s.clone(),
         };
-        let now = ui.memory(|m| m.focused());
+        let now = ui.memory(egui::Memory::focused);
         self.focused = self.focused.filter(|(_, id)| now == Some(*id));
         self.drawn = 0;
     }
@@ -112,7 +112,7 @@ impl Cull {
     ) -> R {
         let top = ui.cursor().top();
         let start = self.place(ui, 0.0);
-        let focus = ui.memory(|m| m.focused());
+        let focus = ui.memory(egui::Memory::focused);
         let before = focused_at(ui);
         let out = ui
             .scope_builder(UiBuilder::new().scope_id(id.with("entry")), add)

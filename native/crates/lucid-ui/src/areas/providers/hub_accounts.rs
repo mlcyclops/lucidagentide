@@ -376,7 +376,7 @@ pub fn accounts_block(
                     }
                     ui.add(egui::Label::new(job).truncate());
                 });
-            })
+            });
         });
     }
     if !accts.is_empty() {

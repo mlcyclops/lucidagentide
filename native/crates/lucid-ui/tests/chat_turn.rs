@@ -845,9 +845,12 @@ fn a_finished_turn_raises_turn_ended_once() {
 
 /// `n` command asks with four answers each.
 fn asks(n: usize, command: &str, reason: &str) -> &'static str {
+    use std::fmt::Write as _;
+
     let mut out = String::new();
     for i in 0..n {
-        out += &format!(
+        let _ = write!(
+            out,
             r#"{{"type":"permission","id":"c{i}","tool":"bash","detail":"{command}","exec":true,"program":"python3","reason":"{reason}","options":[{{"optionId":"once","name":"Run once","kind":"allow_once"}},{{"optionId":"session","name":"Allow this session","kind":"allow_always"}},{{"optionId":"program","name":"Always allow this program","kind":"allow_always"}},{{"optionId":"deny","name":"Block","kind":"reject_once"}}]}}"#
         );
         out.push('\n');

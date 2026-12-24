@@ -398,14 +398,15 @@ impl Shell {
             }
         }
 
-        // Under Settings the bar is drawn last instead, so the window can still be moved.
-        let bar_on_top = self.nav.overlay() == Some(AreaId::Settings);
+        // Under a dialog the bar is drawn last instead: the window has no other frame to move,
+        // minimize or close it by.
+        let bar_on_top = self.nav.overlay();
         let titlebar = Panel::top("lucid-titlebar")
             .frame(Frame::NONE)
             .exact_size(titlebar::HEIGHT)
             .resizable(false)
             .show(ui, |ui| {
-                if !bar_on_top {
+                if bar_on_top.is_none() {
                     self.titlebar(ui, palette);
                 }
             })
@@ -444,7 +445,7 @@ impl Shell {
         }
         // A secret request is drawn with the bar, so here after Settings, but it stands above it:
         // Escape is its own (`secret_intake.ts`).
-        let held = (bar_on_top && crate::areas::vault::intake::request_open(ui.ctx()))
+        let held = (bar_on_top.is_some() && crate::areas::vault::intake::request_open(ui.ctx()))
             .then(|| ui.input_mut(take_escape));
         if let Some((id, rect)) = self.overlay_ui(ui, palette, window) {
             surfaces.insert(0, surface("Dialog", id.title(), rect));
@@ -452,15 +453,22 @@ impl Shell {
         if let Some(held) = held {
             ui.input_mut(|i| i.events.extend(held));
         }
-        if bar_on_top {
+        if let Some(over) = bar_on_top {
             let bar = EguiArea::new(Id::unique("lucid-titlebar-top"))
                 .order(Order::Foreground)
                 .fixed_pos(whole.min)
                 .show(ui.ctx(), |ui| {
                     let bar = vec2(whole.width(), titlebar::HEIGHT);
                     ui.set_min_size(bar);
-                    let bar = UiBuilder::new().max_rect(Rect::from_min_size(whole.min, bar));
-                    ui.scope_builder(bar, |ui| self.titlebar(ui, palette));
+                    let bar = Rect::from_min_size(whole.min, bar);
+                    ui.scope_builder(UiBuilder::new().max_rect(bar), |ui| {
+                        self.titlebar(ui, palette);
+                    });
+                    // The scrim of a `.modal` covers the bar too; Settings' starts under it.
+                    if form(over) == Form::Dialog && over != AreaId::Settings {
+                        let scrim = windows::modal_scrim(palette);
+                        ui.painter().rect_filled(bar, 0, scrim);
+                    }
                 });
             ui.ctx().move_to_top(bar.response.layer_id);
         }

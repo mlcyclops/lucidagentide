@@ -309,7 +309,7 @@ impl Whitelist {
                         let body = json!({ "id": s(e, "id") }).to_string();
                         self.remove.send(ctx, EngineCall::post(REMOVE, body));
                     }
-                })
+                });
             });
         }
     }

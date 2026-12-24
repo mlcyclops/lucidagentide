@@ -718,9 +718,7 @@ impl PickerScreen {
             )
         {
             for m in &local {
-                keyed(ui, ("local", &m.value), |ui| {
-                    self.row(ui, ctx, m, &rows, act)
-                });
+                self.row(ui, ctx, ("local", m), &rows, act);
             }
             for pm in &pending {
                 if culled(ui) {
@@ -739,9 +737,7 @@ impl PickerScreen {
         let starred = starred_of(&filtered, &self.favs);
         if !starred.is_empty() && self.header(ui, ctx, "favs", "Favorites", starred.len(), act) {
             for m in &starred {
-                keyed(ui, ("favs", &m.value), |ui| {
-                    self.row(ui, ctx, m, &rows, act)
-                });
+                self.row(ui, ctx, ("favs", m), &rows, act);
             }
         }
         let order = self
@@ -752,9 +748,7 @@ impl PickerScreen {
         for (fam, ms) in group_by_family(&rest, order) {
             if self.header(ui, ctx, fam.id, fam.label, ms.len(), act) {
                 for m in &ms {
-                    keyed(ui, (fam.id, &m.value), |ui| {
-                        self.row(ui, ctx, m, &rows, act)
-                    });
+                    self.row(ui, ctx, (fam.id, m), &rows, act);
                 }
             }
         }
@@ -810,7 +804,21 @@ impl PickerScreen {
         open
     }
 
+    /// One model of `section`. The same model may stand in two sections.
     fn row(
+        &self,
+        ui: &mut Ui,
+        ctx: &AreaCtx<'_>,
+        (section, m): (&str, &ModelOption),
+        rows: &RowCtx<'_>,
+        act: &mut Option<Action>,
+    ) {
+        keyed(ui, (section, &m.value), |ui| {
+            self.row_ui(ui, ctx, m, rows, act);
+        });
+    }
+
+    fn row_ui(
         &self,
         ui: &mut Ui,
         ctx: &AreaCtx<'_>,

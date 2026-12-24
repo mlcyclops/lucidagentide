@@ -279,9 +279,10 @@ impl Flow<'_> {
         // egui drops a selection as soon as the line with one of its ends is not handed to it, and copies only
         // the lines that are.
         let selecting = || {
-            let state = ui.ctx().plugin::<LabelSelectionState>();
-            let some = state.lock().has_selection();
-            some
+            ui.ctx()
+                .plugin::<LabelSelectionState>()
+                .lock()
+                .has_selection()
         };
         if !ui.is_rect_visible(rect) && !selecting() {
             return;
