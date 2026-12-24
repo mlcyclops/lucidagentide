@@ -82,8 +82,9 @@ export function attachHub(d: HubDiscovery, opts: { cols: number; rows: number; o
 const SERVER_START_MS = 60_000; // an engine spawn alone may take 45s (attachOrSpawnEngine)
 
 /** Start a DETACHED server for instance `name` (its own process group, no terminal, so closing this
- *  one does not end it) by running `entry server start --name <name>` with this bun, and wait for it
- *  to win the handshake. Its output goes to hub-<name>-server.log (0600) in the add-on data dir. */
+ *  one does not end it) by running `entry server start --name <name>` with this bun and the Bun
+ *  options this client was started with (ADR-0858), and wait for it to win the handshake. Its output
+ *  goes to hub-<name>-server.log (0600) in the add-on data dir. */
 async function startServer(env: Env, entry: string, data: string, name: string): Promise<{ hub: HubDiscovery | null; log: string }> {
   mkdirSync(data, { recursive: true });
   const { log } = instancePaths(data, name);
@@ -93,7 +94,7 @@ async function startServer(env: Env, entry: string, data: string, name: string):
   const color = env.FORCE_COLOR === undefined ? { FORCE_COLOR: String(chalk.level), LUCID_HUB_FORCED_COLOR: "1" } : {};
   let exited = false;
   try {
-    const child = spawn(process.execPath, [entry, "server", "start", "--name", name], {
+    const child = spawn(process.execPath, [...process.execArgv, entry, "server", "start", "--name", name], {
       detached: true,
       windowsHide: true,
       stdio: ["ignore", fd, fd],
