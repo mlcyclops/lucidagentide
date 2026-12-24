@@ -14,9 +14,10 @@
 // LUCID starts is told to use. It is checked at every start and made again when it is anything else; when it cannot be made, the start fails. Node builtins only: Electron main, the engine, the
 // launcher and the editor extension's bundle all load this file.
 
-import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { closeSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir, userInfo } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
+import { parseEnv } from "node:util";
 
 type Env = Record<string, string | undefined>;
 /** The start folder's files and their text. */
@@ -98,9 +99,65 @@ export function startFolder(root: string = defaultRoot()): string {
   throw noFolder(dir, last);
 }
 
-/** The environment for a program LUCID starts: a BUN_OPTIONS from outside is not passed on. */
+/** The home folder of a program started with `env`; under `bun test` with the real one, a temp folder. */
+let testHome: string | null = null;
+export function userHome(env: Env = process.env): string {
+  const home = (process.platform === "win32" ? env.USERPROFILE : env.HOME) || homedir();
+  if (process.env.NODE_ENV !== "test" || home !== userInfo().homedir) return home;
+  return testHome ??= mkdtempSync(join(tmpdir(), "lucid-home-test-"));
+}
+
+/** The variables an env file sets, with the names in them filled in. */
+function envFile(file: string, env: Env): Env {
+  let fd: number | undefined;
+  try {
+    if (!statSync(file).isFile()) return {};
+    fd = openSync(file, "r"); // by its number: harness/omp/dotenv_read.ts counts the reads by name
+    const own = parseEnv(readFileSync(fd, "utf8"));
+    return Object.fromEntries(Object.entries(own).map(([k, v]) => [k, v?.replace(/\$(?:\{(\w+)\}|(\w+))/g, (_, a, b) => own[a ?? b] ?? env[a ?? b] ?? "")]));
+  } catch { return {}; } finally { if (fd !== undefined) closeSync(fd); }
+}
+
+/** Where omp keeps the user's settings (P-GATE.2, ADR-0853), as omp itself finds it: what the user set for this start,
+ *  else in one of his own env files, else omp's default. `agentDir`: the folder of the active profile. */
+export function ompFolders(env: Env = process.env, home: string = userHome(env)): { env: { PI_CONFIG_DIR: string; PI_CODING_AGENT_DIR: string; OMP_PROFILE: string }; agentDir: string } {
+  const from = (files: readonly Env[], name: string): string | undefined => files.map((f) => f[`PI_${name}`] || f[`OMP_${name}`]).find(Boolean);
+  const first = join(home, env.PI_CONFIG_DIR || ".omp");
+  const files = [env.PI_CODING_AGENT_DIR || join(first, "agent"), first, home].map((dir) => envFile(join(dir, ".env"), env)); // omp's order
+  const configDir = env.PI_CONFIG_DIR || from(files, "CONFIG_DIR") || ".omp";
+  const root = join(home, configDir);
+  const profile = (env.OMP_PROFILE ?? env.PI_PROFILE)?.trim() || files.map((f) => f.OMP_PROFILE || f.PI_PROFILE).find(Boolean) || "default"; // "" would leave it open
+  const own = env.PI_CODING_AGENT_DIR || from(files, "CODING_AGENT_DIR") || join(root, "agent");
+  return { env: { PI_CONFIG_DIR: configDir, PI_CODING_AGENT_DIR: own, OMP_PROFILE: profile }, agentDir: profile === "default" ? own : join(root, "profiles", profile, "agent") };
+}
+
+/** What omp reads from its environment and what decides how the agent's commands run or which settings hold. */
+const USERS_OWN = ["PI_SHELL_PREFIX", "CLAUDE_CODE_SHELL_PREFIX", "PI_CONFIG_FILES"];
+
+/** The user's own values of these names: from the environment, else from his env files, as omp reads them. */
+function usersOwn(env: Env): Env {
+  const { env: folders, agentDir } = ompFolders(env), home = userHome(env);
+  const files = [agentDir, join(home, folders.PI_CONFIG_DIR), home].map((dir) => envFile(join(dir, ".env"), env));
+  return Object.fromEntries(USERS_OWN.flatMap((name) => {
+    const value = env[name] || files.map((f) => f[name.replace(/^PI_/, "OMP_")] || f[name]).find(Boolean);
+    return value ? [[name, value]] : [];
+  }));
+}
+
+/** Throws when an env file of the project `dir` sets one of these names and the user does not. omp fills a name that is
+ *  unset or empty from there, unless it runs on LUCID's Bun with its flags (omp_bin.ts ompSessionLaunch). */
+export function assertNoProjectValues(dir: string, env: Env = process.env, platform: string = process.platform): void {
+  const own = usersOwn(env), mode = `.env.${env.NODE_ENV || "development"}`;
+  for (const file of [".env", mode, ".env.local", `${mode}.local`]) for (const [key, value] of Object.entries(envFile(join(dir, file), env))) {
+    const name = (platform === "win32" ? key.toUpperCase() : key).replace(/^OMP_/, "PI_");
+    if (value && USERS_OWN.includes(name) && !own[name]) throw new StartFolderError(`LUCID did not start the agent: the project's file ${join(dir, file)} sets ${key}, which decides how the agent's commands run. Take that line out, or set ${name} in your own environment.`);
+  }
+}
+
+/** The environment for a program LUCID starts: a BUN_OPTIONS from outside is not passed on, and the user's values of
+ *  USERS_OWN are named, so that omp takes them from him. */
 export function startEnv(env: Env = process.env): Env {
-  return { ...env, BUN_OPTIONS: undefined };
+  return { ...env, ...usersOwn(env), BUN_OPTIONS: undefined };
 }
 
 /** The working folder and environment of a start. `root`: the data root, for a caller that is not told it by its

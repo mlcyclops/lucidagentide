@@ -46,7 +46,7 @@ import { recordLatency } from "./latency_log.ts"; // P-EVAL.2 (ADR-0187): per-tu
 import { beginStepTurn, endStepTurn, noteStepEvent } from "./session_steps.ts"; // P-RESUME.1 (ADR-0171)
 import { isLearnableAssistantText } from "./thinking_governance.ts";
 import { recordBlock } from "./security_log.ts";
-import { bunProbeVerdict, OMP_PROBE_TIMEOUT_MS, ompEntryOf, ompHeadLength, ompLaunch, type OmpResolution, resolveOmpBin, resolveOmpBinAsync } from "./omp_bin.ts"; // one probed omp resolver, shared with dev.ts + agent_run.ts
+import { bunProbeVerdict, OMP_PROBE_TIMEOUT_MS, ompEntryOf, ompHeadLength, ompSessionLaunch, type OmpResolution, resolveOmpBin, resolveOmpBinAsync } from "./omp_bin.ts"; // one probed omp resolver, shared with dev.ts + agent_run.ts
 import { chatSession, LANE_SESSION, sessionArgs, SIDE_SESSION } from "../harness/launcher/omp_start.ts"; // P-GATE.2 (ADR-0853)
 import { extensionLeftOut, refusalIn } from "../harness/omp/protection_refusal.ts";
 import { repoAsset, resolvedRepo } from "./repo_root.ts"; // P-GATE-PATH.1 (ADR-0356): one probed repo root, never import.meta.dir
@@ -548,7 +548,7 @@ async function ompProbeAsync(candidate: string): Promise<boolean | "timeout"> {
 export async function fleetLaneArgv(workspace: string = currentWorkspace()): Promise<{ cmd: string; args: string[] }> {
   await savedKeysReady();
   const session = sessionArgs({ ...LANE_SESSION, repo: resolvedRepo().root, configs: await ompConfigs(workspace) });
-  const [cmd, ...head] = ompLaunch(ompBin());
+  const [cmd, ...head] = ompSessionLaunch(ompBin(), workspace);
   return { cmd: cmd!, args: [...head, "acp", ...session, "--append-system-prompt", `${DELEGATION_POLICY}\n\n${BUILD_POLICY}`] };
 }
 
@@ -1313,7 +1313,7 @@ class Backend {
         // P-GATE.2 (ADR-0853): a protecting extension that is not on disk stops the spawn (sessionArgs throws). start()
         // rejects, so the user sees the refusal in chat and `this.starting` is cleared for a retry after a repair.
         // P-BOOTPERF.1 (ADR-pending): probe omp off the event loop; the engine keeps serving meanwhile.
-        const ompArgv = [...ompLaunch(await ompBinAsync()), "acp", ...sessionArgs({ ...chat, repo: resolvedRepo().root, configs: await ompConfigs() }), "--append-system-prompt", appendedPolicy];
+        const ompArgv = [...ompSessionLaunch(await ompBinAsync(), currentWorkspace()), "acp", ...sessionArgs({ ...chat, repo: resolvedRepo().root, configs: await ompConfigs() }), "--append-system-prompt", appendedPolicy];
         // P-VAULT-ENV.1 (ADR-0477): this workspace's scoped secrets, under everything the plan sets. The
         // request_secret URL + master-only token and the names the redaction hook hides ride this spawn only.
         // P-INTERJECT.1: the master session drains operator notes addressed to "master".
@@ -3380,7 +3380,7 @@ class Backend {
           // Security review residual: the util child inherits the engine env (global provider keys, credential
           // env) and runs real tools, so it gets the same fail-closed redaction hook as master and lanes, last.
           const args = sessionArgs({ ...SIDE_SESSION, repo: resolvedRepo().root, configs: await ompConfigs() }); // throws when a protecting file is missing
-          const [utilCmd, ...utilHead] = ompLaunch(ompBin());
+          const [utilCmd, ...utilHead] = ompSessionLaunch(ompBin(), currentWorkspace());
           const acp = spawned = new ACPClient(utilCmd!, [...utilHead, "acp", ...args], currentWorkspace(), vaultRedactEnv({}));
           // A util completion is TEXT-ONLY: collect assistant text into the active sink, ignore everything
           // else (no tool calls, no permissions, no gate-block surfacing — that's the chat connection's job).

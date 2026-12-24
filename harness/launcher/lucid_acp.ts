@@ -44,7 +44,7 @@ import { programPath } from "../../desktop/exe_path.ts"; // P-SEC.SPAWNPATH1 (AD
 import { protectionRefusal } from "../omp/protection_refusal.ts";
 import { sessionArgs, TERMINAL_SESSION } from "./omp_start.ts";
 import { inWorkspace, lucidStart, startEnv } from "../../desktop/start_folder.ts"; // P-SEC.STARTFOLDER1 (ADR-0858)
-import { bunFlags, flagStartsOf, ompLaunch } from "../../desktop/omp_bin.ts"; // ADR-0838
+import { bunFlags, flagStartsOf, ompSessionLaunch } from "../../desktop/omp_bin.ts"; // ADR-0838
 
 setProjectDir(launchDir); // the imports are loaded: back to the user's folder
 
@@ -316,7 +316,7 @@ async function execGated(o: { omp: string; args: string[]; cwd: string; env: Env
   let argv: string[];
   try {
     start = lucidStart(o.env);
-    argv = [...ompLaunch(o.omp, launcherBun(o.env)), ...inWorkspace(o.args, o.cwd)];
+    argv = [...ompSessionLaunch(o.omp, resolve(o.cwd), o.env, launcherBun(o.env)), ...inWorkspace(o.args, o.cwd)];
   } catch (e) { o.err(`[${o.label}] ${e instanceof Error ? e.message : String(e)}\n`); return 1; }
   const d = wrapForProfile({ argv, caps: profileCaps, ctx: { workspace: resolve(o.cwd), proxy, installRoots: installFolders(repoRoot(), o.env.LUCID_BUN_BIN), startFolder: start.cwd }, resolution: o.sandbox });
   if (d.action === "refuse") {
