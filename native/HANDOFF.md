@@ -1,77 +1,69 @@
 # Handoff of the Rust port
 
-State of 2026-12-24, 06:45 UTC, staging at `afe01c89e`. Sources: GitHub, and the lead's backlog, last update and review ledger on r630. Where they disagree, GitHub is used. "Not checked" marks what nobody verified for this file.
+State of 2026-12-24, 13:34 UTC, staging at `28c933cbd`. Sources: GitHub, and the lead's backlog, last update, package note and review ledger on r630. Where they disagree, GitHub is used. "Not checked" marks what nobody verified for this file.
 
 ## 1. What this is
 
-The Rust port replaces LUCID's Electron desktop app with a native Rust program. The code is one Cargo workspace at `native/Cargo.toml` with crates under `native/crates/`; `native/lucid-relay` and `native/lucid-holder` stay outside it. All port work merges into the branch `staging/rust-integration`. The umbrella pull request is #914 (staging into master, a draft). Its body holds the merge gate and an index of every pull request merged into staging, 171 at the last count.
+The Rust port replaces LUCID's Electron desktop app with a native Rust program. The code is one Cargo workspace at `native/Cargo.toml` with crates under `native/crates/`; `native/lucid-relay` and `native/lucid-holder` stay outside it. All port work merges into the branch `staging/rust-integration`. The umbrella pull request is #914 (staging into master, a draft). Its body holds the merge gate and an index of every pull request merged into staging.
 
 Who decides what:
 
 - Alexander Blackwell directs the port. He set the order of work on 2026-12-23 (core first) and proposes the records ADR-R001, R004, R008 and R010.
 - mlcyclops owns LUCID and accepts those records by merging #914, or says before what should be different. A person marks #914 ready. Nobody who works on the port merges it.
-- emertins reviews. He reviewed about fifty of the port's pull requests on 2026-12-24 between 05:04 and 05:43 UTC, and his PC runs the Windows tests.
+- emertins reviews. He reviewed about fifty of the port's pull requests on 2026-12-24 between 05:04 and 05:43 UTC. His PC runs the Windows tests and his Mac runs the macOS tests of each pushed head, and both post their result as a comment.
 
 ## 2. Where it stands
 
 Milestone 1 is a packaged Rust app with the core screens on today's engine. It is reached when CoreSmoke (#1220, an 18-step day of a user in the real app) passes on the package on Linux and the ARM Mac, and on Windows as far as emertins' machines allow.
 
-Merged into staging: the workspace and the client of the engine's HTTP API, the core screens (#1228), Settings in the look of the old app (#1187), the front door that starts the engine (#1152, #1211, #1223), omp and whisper-server started on demand (#1202), the close that ends omp's helpers (#1234), omp started in a folder of LUCID's own (#1230), and the TypeScript tests in staging's CI (#1241).
+A package exists. The second build is commit `6aab33ba1` on the branch `package/first-real-2`, run 51577197395, built for Linux, macOS and Windows from that one commit. Staging at `28c933cbd` has the same tree. The artifacts are `lucid-agent-rust-linux` (224 MB), `lucid-agent-rust-macos` (214 MB) and `lucid-agent-rust-windows` (241 MB); each holds the package and a folder `LucidAgent-rust-by-hand` with the 18 steps, a test file and a script that lists the system places on a Mac. The packages are not signed.
 
-With a build from staging a person can start the app, sign in with a provider key, choose a folder, chat with a streamed answer, attach a file, run a slash command, change the model, allow or refuse a tool, stop an answer, open and resume sessions, change a setting, read a security notice and run a Fleet agent. CoreSmoke passed 16 of 18 steps on a package; the two failing steps were cured by #1228 and #1234, which are merged since. The run after those merges is not checked.
+What was run on that build:
 
-Not there: a package that people have been given (it is held, see step 6), a signed or notarized build, and a green Windows run. No ported engine module is in use: all 15 route groups in `docs/parity/engine-owners.json` belong to the TypeScript engine, so the engine's memory is what it was. Pages that are not ported open nowhere yet, because the old window (#1245) is a draft and off by default. Everything under "later" in section 4 is missing from the Rust app.
+- CoreSmoke on the Linux package: 18 of 18 steps in three runs, exit code 0. The step with the Fleet agent passed 13 of 13 times.
+- A run beside the released LUCID 2.8.2-beta.4, on Linux and on a throwaway GitHub macOS machine. The system places (job tasks, autostart, browser host files) were the same before and after, line for line on Linux; on macOS the one new line was the preview's own data folder. Outside the preview's data folder and `~/.omp` no file of LUCID changed. On Linux the installed job still ran after the preview was deleted. On macOS its task fired and the released app took the job up, but the run ended in an error on that bare machine (no omp where the released app looks for it); a control run without the preview was going when this was written.
+- `tools/lean_measure.ts` (#1194, not on staging), five runs a side in turns against the released app on one Linux machine, median: memory at rest after the start 1,375 MB against 255 MB, start to the window 2,094 ms against 48 ms, start to the first answer 4,873 ms against 2,702 ms, idle CPU 19.0 % against 0.8 % of one core. At rest the released app has omp, whisper-server and the scanner running and the package has not. With omp running after a session of work the package rests at about 690 MB; there is no such number for the released app.
+
+Not run: the 18 steps on macOS or Windows (the program that drives them is Linux only). The Mac package and its note were given to the head for Alexander on 2026-12-24, to be tried by hand. Nobody else has a package.
+
+The first build (commit `45be4634c`) is not to be used. It had four faults that the second build cures: the preview could disable or remove the job tasks of an installed LUCID (#1262), a first click on "+ Agent" in the Fleet sometimes did nothing (#1265), the part that reports second opinions on answers stayed out from the second new session of one omp on, and no window said so (#1264), and no copy of the shared settings existed before the preview changed them (#1261).
+
+What the preview shares with an installed LUCID is `~/.omp`: the settings file, the vault file, the job list and the sessions. Before its first start it copies the first three to `~/.omp/lucid-preview-backup-<date>/`. The package has no `lucid` launcher, installs no browser relay, registers no system task and has no dictation.
+
+Not there: a signed or notarized build, and a Windows run of the 18 steps. No ported engine module is in use: all 15 route groups in `docs/parity/engine-owners.json` belong to the TypeScript engine. Pages that are not ported open nowhere yet, because the old window (#1245) is a draft and off by default. Everything under "later" in section 4 is missing from the Rust app.
 
 ## 3. The next steps, in order
 
-**First, a decision that shapes the order (Alexander, 2026-12-24).** The first package ships without the `lucid` launcher (`lucid acp`, `lucid tui`, `lucid rpc`) and without any use of it; the package check has to prove that no such program is in it. The launcher part of #1246 is not on staging: the app's own starts (chat, agent lanes, side session, built agents) wait for the report of LUCID's extensions, the launcher does not have that wait. It comes to staging right after the first package and before any later package that has the launcher. What it takes is on the other pull request's branch: the launcher part of commit e60e20c00 (`harness/launcher/start_gate.ts`, `lucid_acp.ts`, `ide_client.ts`, `left_out.ts` and their tests), then 879b597da, 0df86207f and 5a15a2e69.
+The order is the head's, given on 2026-12-24 after the second build.
 
-State read on 2026-12-24 at about 07:20 UTC.
+1. **#1245, the old window for pages that are not ported.** It goes through an internal review and is then switched on by default. Its branch is behind staging. #1225 (the trial in a web view) and #1251 (a read does not wait for a key store that has to make the vault's key, with its Mac proof) belong to the same work.
+2. **#1220 and #1194 into staging.** #1220 is CoreSmoke; its branch holds staging at `d16e4097e` and its last changes are from the package runs: step 0 knows how the package starts omp, any failed step ends the run with a non-zero exit code, and a line "did not load and is left out" in the app's log fails the run. #1194 is the measuring tool. For the package runs a private copy had two added switches, `--app` to measure a package as it is and `--only` to measure one side; they are not in the branch. The tool cannot send a chat and then read memory at rest.
+3. **The launcher part of #1246.** The packages ship without the `lucid` launcher (`lucid acp`, `lucid tui`, `lucid rpc`), and the package build stops when one is in it. Of `harness/launcher` a package holds only the modules the engine imports. The launcher's own start does not wait for the report of LUCID's extensions on staging. That part comes from the other pull request's branch before any package that has the launcher: the launcher part of commit e60e20c00 (`harness/launcher/start_gate.ts`, `lucid_acp.ts`, `ide_client.ts` and their tests), then 879b597da, 0df86207f and 5a15a2e69. Not checked for this file: whether those commits still apply as they are.
+4. **The macOS control run** of the installed job without the preview. Its result goes into the package note.
+5. **emertins' blocking points** on #1185, #1193 and #1200. Each blocks only its own draft and what stands on it. The review ledger lists all 83 points of his reviews with the ones that are live on staging.
 
-1. **Staging is green again.** #1253 (one function had 101 lines of the 100 clippy allows) is merged. #1241 (the TypeScript tests run for pull requests into staging), #1234, #1238, #1244, #1231 and #1232 are merged too.
-2. **#1250**, emertins' fix for points 1 and 2 of his review of #1228. Ready, green on Linux and macOS. It waits for the merge. #1254 and #1255 stand on it.
-3. **#1248**, sessions start when LUCID's own extensions have reported. A draft at 867748edd. emertins' point on it is fixed and answered. It waits for two things: its checks, and a run on Windows with the real omp in the packaged app that opens five new sessions on one engine (a test of that case gets no answer on Windows in #1246, cause open). When both pass it is marked ready.
-4. **#1249**, an answer names its request. A draft at 10a7f093d with the fix for emertins' blocking point (a held key) in it, answered. It waits for its checks.
-5. **#1235**, omp stops only when it says that nothing is open. Finished on top of #1248 and pushed as `port/lean-work-next` (bd63475b6). When #1248 is merged: merge staging, push that head to `port/lean-work`, post the text and the answers to emertins' three points (both are files in the unit's folder).
-6. **#1208**, the package. emertins' blocking point is cured in a6c4b8260 and shown by a real run (the preview leaves the scheduled tasks of an installed LUCID alone). Still to do there: the check that no `lucid` program is in the package, the browser relay not offered for install in the preview, one finished package run on the commit that goes out.
-7. **The first package**, built from staging with #1228, #1248, #1235 and #1208. CoreSmoke (#1220) and `tools/lean_measure.ts` run on it, five runs each against the released app, and the table goes to the head. The Mac package is tried by hand (section 6).
-8. **The launcher part of #1246**, as said above.
-9. **emertins' blocking points** on #1185, #1193 and #1200. Each blocks only its own draft and what stands on it. The review ledger lists all 83 points of his reviews with the ones that are live on staging.
-
-Fixed, answered and waiting only for green checks: #1236, #1237, #1240, #1242, #1254, #1255. #1239 is ready and green. #1251 (a read does not wait for a key store that has to make the vault's key) is a draft with its Mac proof and needs one look.
+Open and without an owner, from the lead's backlog: the 22 sandbox tests that need a real bwrap run in no CI job; three tests each failed once in CI and are suspected to depend on the machine's load (`lucid-base tests/ts_native_dialog.rs:436` on Linux, `lucid-app boot.rs:1584` on macOS, and `desktop/settings_path.test.ts:802` in the TypeScript job, which passed on a rerun of the same head); on "Workspace & profile" two buttons are both named "Save"; three DPAPI tests and one socket test fail on emertins' Windows machines.
 
 ## 4. Open pull requests of the port
 
-Base is `staging/rust-integration` unless the row says otherwise. "Conflicts" is GitHub's word for the branch against its base. Grouping follows the order of work; a pull request that the order does not name is placed by its area. For the rows under "later", the order of work says: no review and no follow-up for now.
+Base is `staging/rust-integration` unless the row says otherwise. "Conflicts" is GitHub's word for the branch against its base. The state column gives draft or ready and conflicts as GitHub reported them for this file; the state of the checks was not read for every row. For the rows under "later", the order of work says: no review and no follow-up for now.
 
 | # | What it is | State | Branch | Next step |
 |---|---|---|---|---|
 | 914 | Umbrella: staging into master | draft | `staging/rust-integration` | stays a draft until the parity gate passes |
 | **Milestone 1** | | | | |
-| 1253 | Engine port chosen in own function | ready, checks running | `fix/boot-start-lines` | merge (step 1) |
-| 1250 | Approve releases the block pressed | ready, macOS check open | `fix/approve-names-its-block` | merge (step 2) |
-| 1254 | Review points 3 to 10, core screens | draft, 2 checks failed | `fix/core-review-3-10` | after #1250; fix the checks |
-| 1255 | Plugin card presses, one save per press | draft | `fix/rows-keep-their-press` | review |
-| 1256 | Three tests that fail on Windows | draft, checks running | `fix/win-three` | Windows run on emertins' PC |
-| 1251 | A read does not wait for the key store | draft, no review yet | `fix/vault-key-once` | review |
-| 1248 | Sessions wait for LUCID's extensions | draft, waits for shared commits | `port/session-start` | step 3 |
-| 1249 | A Fleet answer names its request | draft, conflicts | `port/ask-ids-window` | step 4 |
-| 1235 | omp stops only when nothing is open | draft, conflicts, waits for #1248 | `port/lean-work` | step 5 |
-| 1236 | Typed text kept, quieter idle window | draft, 1 check failed | `port/core-faults-ui` | green, then ready by the lead |
-| 1237 | One press one row, Settings choices kept | draft, checks running | `port/settings-list` | third fix round |
-| 1242 | Typed text, picked model, Fleet models | draft, conflicts | `port/core-list` | merge staging, review points |
-| 1243 | More room for tests under load | ready, 2 checks failed | `port/loaded-limits` | checks; emertins found nothing to change |
-| 1245 | Old window for pages not ported | draft, off by default | `port/old-window` | review points, internal review |
-| 1225 | Old window in web view, trial | draft, conflicts | `port/old-pages-spike` | review points |
-| 1208 | Installable builds of the Rust app | draft, conflicts, blocking point | `port/pack-app` | step 6 |
-| 1229 | Windows draws without OpenGL 2 | draft, base `port/pack-app` | `port/pack-windows-gl` | after #1208 |
-| 1220 | CoreSmoke: a user's day, real app | draft, conflicts | `port/core-smoke` | merge staging; runs on the package |
-| 1194 | Measure Rust app beside released app | draft, conflicts | `port/lean-measure` | merge staging; runs on the package |
-| 1177 | Lane runtime copied on demand | draft, 1 check failed | `port/lane-copy` | two review points |
+| 1245 | Old window for pages not ported | draft, conflicts, off by default | `port/old-window` | merge staging, internal review, then on by default (step 1) |
+| 1225 | Old window in web view, trial | draft, conflicts | `port/old-pages-spike` | review points; goes with #1245 |
+| 1251 | A read does not wait for the key store | draft, conflicts | `fix/vault-key-once` | merge staging, one look; goes with #1245 |
+| 1220 | CoreSmoke: a user's day, real app | draft | `port/core-smoke` | holds staging at d16e4097e; ready when green (step 2) |
+| 1194 | Measure Rust app beside released app | draft, conflicts | `port/lean-measure` | merge staging, take in the two switches used for the package runs (`--app`, `--only`), then ready (step 2) |
+| 1255 | Plugin card presses, one save per press | draft, conflicts | `fix/rows-keep-their-press` | merge staging; it was red on Linux before |
+| 1236 | Typed text kept, quieter idle window | draft, conflicts | `port/core-faults-ui` | merge staging; four macOS pictures of the chat differ since the last merge |
+| 1243 | More room for tests under load | ready | `port/loaded-limits` | waits for the merge job; green on emertins' Mac too |
+| 1177 | Lane runtime copied on demand | draft | `port/lane-copy` | two review points |
 | **Milestone 2** | | | | |
-| 1239 | Engine start: front door, two LUCIDs | draft, 1 check failed | `port/review-engine-start` | green, then ready by the lead |
-| 1233 | Settings path, review points 6 to 9 | draft, 2 checks failed | `port/review-settings` | fix the checks |
-| 1240 | Vault and policy, review points 10 to 16 | draft, 1 check failed | `port/review-vault-policy` | one fix still in work, then the check |
+| 1239 | Engine start: front door, two LUCIDs | ready | `port/review-engine-start` | waits for the merge job |
+| 1233 | Settings path, review points 6 to 9 | draft | `port/review-settings` | holds staging at eeabea0cc; stays a draft until the Share form has its pull request |
 | 1163 | One chat turn with tool calls | draft, conflicts | `port/agent-turn` | recheck of its three blocking points |
 | 1176 | One start of omp for the engine | draft, conflicts | `port/omp-start` | one review with #1197 and #1212 |
 | 1197 | Chat rule for a tool omp asks about | draft, conflicts | `port/turn-judge` | same review |
@@ -81,16 +73,21 @@ Base is `staging/rust-integration` unless the row says otherwise. "Conflicts" is
 | 1186 | Usage group in Rust, compare tool | draft, conflicts | `port/usage-group` | merges #1198, keeps its `--owners` |
 | 1188 | Resolved addresses, egress proxy | draft, conflicts | `port/address-rules` | one review point |
 | **Later** | | | | |
-| 1120 | Job modules in lucid-jobs | draft, conflicts | `port/jobs-modules-3` | base of #1161 and #1185 |
-| 1161 | Loop files as plain workspace files | draft, base `port/jobs-modules-3` | `port/workspace-report-files` | after #1120 |
-| 1185 | Goal loops, run ownership, schedules | draft, conflicts, blocking point | `port/goal-loops` | step 8 |
+| 1016 | Parity rows, Claude release table | ready, conflicts (emertins) | `docs/parity-claude-releases` | question in section 7 |
+| 1096 | ADR-R006 proposal: visual acceptance | draft, conflicts | `docs/visual-check-adr` | not checked |
 | 1118 | Stores for agent notes and reports | draft, conflicts | `port/small-modules-2` | none |
+| 1119 | One inventory file per area | draft, conflicts | `port/inventory-split` | not checked |
+| 1120 | Job modules in lucid-jobs | draft, conflicts | `port/jobs-modules-3` | base of #1161 and #1185 |
+| 1122 | ADR-R007 proposal: no price lines | draft, conflicts | `docs/adr-r-price-lines` | not checked |
+| 1129 | List of harness behaviors to cover | draft | `docs/harness-behaviors` | not checked |
 | 1156 | Unicode 17.0.0 in both scanners | draft | `port/scanner-unicode` | one review point, part of this draft |
 | 1180 | Clean up and start, leftover lock | draft, conflicts | `port/clean-start` | none |
 | 1181 | Skills routes, stricter skill files | draft, conflicts | `port/skill-rules` | none |
 | 1182 | Git in reports, agent folder rules | draft, conflicts | `port/workspace-rules` | none |
 | 1183 | Meetings panel | draft, conflicts | `port/ui-meetings` | none |
 | 1184 | Goal loop form and saved runs | draft, conflicts | `port/ui-goal` | none |
+| 1161 | Loop files as plain workspace files | draft, base `port/jobs-modules-3` | `port/workspace-report-files` | after #1120 |
+| 1185 | Goal loops, run ownership, schedules | draft, conflicts, blocking point | `port/goal-loops` | step 8 |
 | 1189 | Share and join a session | draft, conflicts | `port/ui-share` | none |
 | 1190 | Engineering Reports panel and viewer | draft, conflicts | `port/ui-reports` | none |
 | 1191 | Preview beside the chat (unfinished) | draft, conflicts | `port/ui-preview` | none |
@@ -98,13 +95,9 @@ Base is `staging/rust-integration` unless the row says otherwise. "Conflicts" is
 | 1193 | Edit and save in the Editor | draft, conflicts, blocking point | `port/ui-editor` | step 8 |
 | 1195 | Voice on the composer | draft, conflicts | `port/ui-voice` | none |
 | 1215 | Shorter porting notes | draft, conflicts | `docs/porting-notes-short` | merge staging, then ready by the lead |
-| 1129 | List of harness behaviors to cover | draft | `docs/harness-behaviors` | not checked |
-| 1119 | One inventory file per area | draft, conflicts | `port/inventory-split` | not checked |
-| 1122 | ADR-R007 proposal: no price lines | draft, conflicts | `docs/adr-r-price-lines` | not checked |
-| 1096 | ADR-R006 proposal: visual acceptance | draft, conflicts | `docs/visual-check-adr` | not checked |
-| 1016 | Parity rows, Claude release table | ready, conflicts (emertins) | `docs/parity-claude-releases` | question in section 7 |
+| 1257 | This file | draft | `docs/handoff` | this file |
 
-The drafts 1183, 1184, 1189 to 1193 and 1195 have an old base and need a merge of staging before any review goes on. #1246 and #1247 are the twins of #1248 and #1249 against master. The other open pull requests against master are TypeScript fixes for the shipped app and are not listed here.
+Most drafts under "later" have an old base and need a merge of staging before any review goes on. #1246 and #1247 are the twins of #1248 and #1249 against master. The other open pull requests against master are TypeScript fixes for the shipped app and are not listed here.
 
 ## 5. Rules that cost us when broken
 
@@ -116,25 +109,34 @@ The drafts 1183, 1184, 1189 to 1193 and 1195 have an old base and need a merge o
 - The gate is Linux and the ARM Mac. Windows runs by hand: `git push origin HEAD:refs/heads/windows/<name>`, and the branch is deleted after. A cancelled CI run is not a result.
 - PROGRESS.md is not changed on feature branches.
 - Security work has internal notes; see the head. Nothing of it belongs in this repository.
+- A rerun of a pull request's checks does not take in a newer staging. Only a new merge of staging into the branch does.
+- Checks of an older head are never rerun: the rerun cancels the run of the newer head.
+- The merge job holds every pull request that has a review text or comment of a person without a later answer. Reviews, comments and inline comments are read and answered before a pull request is marked ready.
+- A branch that stands on staging from before #1240 and #1258 shows five or nine known test failures on emertins' Mac (the vault's lock tests, three `boot::tests` with the socket path, one helper test). The cure is a merge of staging, and it was confirmed on #1243.
+- A trial of the preview beside an installed LUCID presses every control that can reach the installed app: the switch for jobs in both states, and edit, disarm and delete of the installed app's job. The first package's trial pressed none of these and missed two faults.
 
 ## 6. How to pick up
 
-Worktrees are under `~/projects/personal/lucidagentide-wt/<name>` on r630, on frmwrk and on the 3090 host, one per unit and named after it or its branch. r630 held 236 of them when this was written. A worktree is removed only when `git status --porcelain` is empty and nothing in it is unpushed.
+Worktrees are under `~/projects/personal/lucidagentide-wt/<name>` on r630, on frmwrk and on the 3090 host, one per unit and named after it or its branch. A worktree is removed only when `git status --porcelain` is empty and nothing in it is unpushed.
 
-Each unit's report is `/tmp/rexagents/LaRustLead2/<Unit>/result.md` on r630. The lead's own files are in the same folder: `backlog.md` (the order of work is at its top), `update-latest.md` (the last report to the head) and `windows-open.md`. `/tmp` on r630 is a tmpfs, so all of this is gone after a reboot. A timer copies the folder to `~/rexagents-backup` every 20 minutes on r630 and on frmwrk; read from there after a reboot.
+Each unit's report is `/tmp/rexagents/LaRustLead2/<Unit>/result.md` on the host where the unit ran. The lead's own files are in the same folder on r630: `backlog.md` (open items), `update-latest.md` (the last report to the head) and `first-package.md` (both builds with their proofs; the lists and reports it names are in the folders `first-real` and `second` beside it). `/tmp` on r630 is a tmpfs, so all of this is gone after a reboot. A timer copies the folder to `~/rexagents-backup` every 20 minutes on r630 and on frmwrk; read from there after a reboot.
 
-The saved reviews of emertins are `/tmp/rexagents/LaRustLead2/emertins-reviews/<number>.md`, 59 files. The table made from them is `ReviewLedger/ledger.md` in the same folder, with a summary in `ReviewLedger/result.md`. Both are on the tmpfs too; the reviews themselves are on GitHub.
+The Linux package of the second build is unpacked on frmwrk under `~/.cache/lucid-packages/first-real-2/`. The released app used for the comparisons is the unpacked deb of 2.8.2-beta.4 on the same host.
 
-The list for trying the Mac package by hand is `/tmp/rexagents/LaRustLead2/mac-by-hand.md`: 18 steps in the order of CoreSmoke, about 15 minutes. The link to the package is added at its top once the package is built. The package is not signed.
+The saved reviews of emertins are `/tmp/rexagents/LaRustLead2/emertins-reviews/<number>.md`, 59 files. The table made from them is `ReviewLedger/ledger.md` in the same folder. The reviews themselves are on GitHub.
+
+The note for trying the Mac package by hand is `/tmp/rexagents/LaRustLead2/mac-by-hand.md`: where to get the package, how to open an unsigned app, what it shares with the installed LUCID, what was shown and what was not, and the 18 steps.
 
 On GitHub, #914 is the place to start: its index links each merged change to a comment with that change's description and evidence.
 
 ## 7. Open decisions for Alexander
 
 1. Answered on 2026-12-24: the review points on TypeScript pull requests against master (#1164, #1142 with #1172, #1173, #1149 with #1157, #1167, #1138, #1147) belong to the lead of that side, not to the port.
-2. Answered on 2026-12-24: the port does not wait for the Accessibility permission on the ARM Mac runner. Alexander tries the Mac package by hand from the list of 18 steps.
-3. Signing and notarization of the package are open with mlcyclops. When, and with whose certificate?
-4. #1173 and #1166 are in staging through #1230 but not in master. Are they closed, or do they go to master on their own?
-5. #914 still lists one open check before the merge to master: the real Electron app and the real Rust app run at the same time on one machine (item 8 of ADR-R004). Who runs it, and when?
-6. #1016 (emertins, marked ready, in conflict since 2026-12-22): merge after a refresh, or close?
-7. The reviews of #1157 announce more points by email. They are not in the saved files. Who has them?
+2. Answered on 2026-12-24: the port does not wait for the Accessibility permission on the ARM Mac runner. Alexander tries the Mac package by hand.
+3. Answered on 2026-12-24: omp writes one line with its version to `~/.omp/browser-relay/installs.json` at its start when a relay is installed. That is accepted, and the package's README says it.
+4. Open: the preview and the installed LUCID share one settings file, so the switch "Run armed jobs while LUCID is closed" is one setting for both. Switched off in the preview, the installed LUCID disables its own job tasks at its next start. A place of its own for the preview's settings, vault and job list would end that (three environment names the engine already reads); the user would sign in again in the preview.
+5. Signing and notarization of the package are open with mlcyclops. When, and with whose certificate?
+6. #1173 and #1166 are in staging through #1230 but not in master. Are they closed, or do they go to master on their own?
+7. #914 still lists one open check before the merge to master: the real Electron app and the real Rust app run at the same time on one machine (item 8 of ADR-R004). The run beside the released app described in section 2 covers the system places and the shared files; whether it counts for that item is not decided.
+8. #1016 (emertins, marked ready, in conflict since 2026-12-22): merge after a refresh, or close?
+9. The reviews of #1157 announce more points by email. They are not in the saved files. Who has them?
