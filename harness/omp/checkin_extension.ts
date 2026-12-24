@@ -30,6 +30,7 @@
 
 import { engineFetch } from "./engine_channel.ts";
 import { formatPeerNote } from "./interject_extension.ts";
+import { markLoaded } from "./loaded_marks.ts"; // P-GATE.2 (ADR-0853)
 import { writeStderrNotice } from "./stderr_notice.ts";
 
 // omp's plugin API is a library boundary whose type isn't exported to us; type the minimal surface we use.
@@ -204,7 +205,7 @@ export default function checkinExtension(piRaw: unknown): void {
     const pi = piRaw as OmpPluginApi;
     if (typeof pi?.registerTool !== "function") return;
     const env = checkinEnv();
-    if (!env) return; // not LUCID-spawned: no tools, no cost
+    if (!env) return markLoaded(piRaw, "checkin_extension"); // not LUCID-spawned: no tools, no cost
     const registerTool = pi.registerTool;
     // Author schemas via omp's injected TypeBox shim when it is HEALTHY, else structurally identical
     // JSON-Schema literals (preview_extension.ts pattern: a shim missing one constructor used to throw
@@ -322,9 +323,10 @@ export default function checkinExtension(piRaw: unknown): void {
         }
       },
     });
+    markLoaded(piRaw, "checkin_extension");
   } catch (e) {
-    // Never break omp launch: skip the tools if registration throws. Naming the schema mode makes a field
-    // report actionable ("literal" means the typebox shim was absent/malformed on that omp build).
+    // Not marked: session_guard_extension.ts ends the start and names this file (ADR-0853). The schema mode makes a
+    // field report actionable ("literal" means the typebox shim was absent/malformed on that omp build).
     writeStderrNotice(`\n[LucidAgentIDE] checkin tools not registered (schema mode: ${schemaMode}): ${errorMessage(e)}\n`);
   }
 }

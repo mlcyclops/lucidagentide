@@ -26,8 +26,10 @@
 import { accessSync, closeSync, constants, existsSync, openSync, readSync, realpathSync } from "node:fs";
 import { basename, posix, win32 } from "node:path";
 import { programPath } from "./exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
-import { repoAsset } from "./repo_root.ts";
-import { headLength, startBunfig, StartFolderError, startTsconfig } from "./start_folder.ts"; // P-SEC.STARTFOLDER1 (ADR-0858)
+import { untestedRefusal } from "./omp_version.ts"; // P-GATE.2 (ADR-0853)
+import { protectionRefusal } from "../harness/omp/protection_refusal.ts";
+import { repoAsset, resolvedRepo, type RepoResolution } from "./repo_root.ts";
+import { assertNoProjectValues, headLength, startBunfig, StartFolderError, startTsconfig } from "./start_folder.ts"; // P-SEC.STARTFOLDER1 (ADR-0858)
 
 /** Can this candidate actually be executed?
  *
@@ -37,8 +39,11 @@ import { headLength, startBunfig, StartFolderError, startTsconfig } from "./star
  *  first launch on a low-power laptop that takes longer than a short probe allows. A timeout means "this
  *  machine is slow", never "this binary is missing".
  *
+ *  `{ untested }` it runs, but LUCID was not tested with that version (P-GATE.2, ADR-0853): never started.
+ *
  *  MUST NOT throw: a probe that throws is a probe that failed. */
-export type OmpRunProbe = (candidate: string) => boolean | "timeout";
+export type OmpVerdict = boolean | "timeout" | { untested: string };
+export type OmpRunProbe = (candidate: string) => OmpVerdict;
 
 export interface OmpCandidateInput {
   /** LUCID_OMP_BIN, resolved by the Electron main process (bundled install, or an app-managed one). */
@@ -94,6 +99,9 @@ export interface OmpResolution {
   reason?: string;
   /** Candidates that did not answer in time, in order. Reported so a slow machine is diagnosable. */
   timedOut: string[];
+  /** P-GATE.2 (ADR-0853): set when no omp may be started because the ones that run are versions LUCID was not tested
+   *  with. The text for the user; a caller throws it and never spawns `bin`. */
+  refusal?: string;
 }
 
 /** Pick the first candidate that PROVABLY runs. Pure apart from the injected probe.
@@ -106,14 +114,14 @@ export function resolveOmpBin(i: OmpCandidateInput, canRun: OmpRunProbe): OmpRes
   const candidates = ompCandidates(i);
   const rejected: string[] = [];
   const timedOut: string[] = [];
+  const untested: Untested[] = [];
   for (const c of candidates) {
-    let verdict: boolean | "timeout" = false;
+    let verdict: OmpVerdict = false;
     try { verdict = canRun(c); } catch { verdict = false; } // a throwing probe is a failed probe
     if (verdict === true) return { bin: c, proven: true, rejected, timedOut };
-    if (verdict === "timeout") timedOut.push(c); // slow, not broken: still a usable fallback
-    else rejected.push(c);
+    note(c, verdict, rejected, timedOut, untested);
   }
-  return unproven(rejected, timedOut);
+  return unproven(rejected, timedOut, untested);
 }
 
 /** P-BOOTPERF.1 (ADR-pending): resolveOmpBin with an ASYNC probe. Same candidate order, same verdicts,
@@ -121,25 +129,34 @@ export function resolveOmpBin(i: OmpCandidateInput, canRun: OmpRunProbe): OmpRes
  *  Bun.spawnSync on the one event loop that serves every /api route: up to OMP_PROBE_TIMEOUT_MS per
  *  candidate on a cold, antivirus-scanned Windows launch, during which the workspace bar, the status
  *  probes and every other request simply waited. Pure apart from the injected probe. */
-export async function resolveOmpBinAsync(i: OmpCandidateInput, canRun: (candidate: string) => Promise<boolean | "timeout">): Promise<OmpResolution> {
+export async function resolveOmpBinAsync(i: OmpCandidateInput, canRun: (candidate: string) => Promise<OmpVerdict>): Promise<OmpResolution> {
   const rejected: string[] = [];
   const timedOut: string[] = [];
+  const untested: Untested[] = [];
   for (const c of ompCandidates(i)) {
-    let verdict: boolean | "timeout" = false;
+    let verdict: OmpVerdict = false;
     try { verdict = await canRun(c); } catch { verdict = false; } // a throwing probe is a failed probe
     if (verdict === true) return { bin: c, proven: true, rejected, timedOut };
-    if (verdict === "timeout") timedOut.push(c);
-    else rejected.push(c);
+    note(c, verdict, rejected, timedOut, untested);
   }
-  return unproven(rejected, timedOut);
+  return unproven(rejected, timedOut, untested);
+}
+
+type Untested = { bin: string; version: string };
+function note(bin: string, verdict: Exclude<OmpVerdict, true>, rejected: string[], timedOut: string[], untested: Untested[]): void {
+  if (verdict === "timeout") timedOut.push(bin); // slow, not broken: still a usable fallback
+  else {
+    rejected.push(bin);
+    if (verdict) untested.push({ bin, version: verdict.untested });
+  }
 }
 
 /** Nothing answered successfully. A candidate that timed out beats the rest. Otherwise the LAST candidate tried
  *  (the omp on PATH, else ~/.bun/bin/omp): an absolute path, so the spawn fails in the OS's own words naming it,
  *  and never the bare name a working folder could supply (P-SEC.SPAWNPATH1, ADR-0833). */
-function unproven(rejected: string[], timedOut: string[]): OmpResolution {
+function unproven(rejected: string[], timedOut: string[], untested: Untested[]): OmpResolution {
   if (timedOut.length) return { bin: timedOut[0]!, proven: false, indeterminate: true, rejected, timedOut };
-  return { bin: rejected[rejected.length - 1]!, proven: false, rejected, timedOut };
+  return { bin: rejected[rejected.length - 1]!, proven: false, rejected, timedOut, ...(untested.length ? { refusal: untestedRefusal(untested) } : {}) };
 }
 
 /** How long a capability probe may take before we call it INDETERMINATE rather than failed.
@@ -215,6 +232,7 @@ export function isOmpSpawnFailure(e: unknown): boolean {
  *  bug lacked exactly that and cost a diagnosis cycle. */
 export function ompUnavailableReport(r: OmpResolution): { title: string; detail: string } {
   const title = "LUCID cannot start its agent";
+  if (r.refusal) return { title, detail: r.refusal };
   if (r.reason) return { title, detail: `${r.reason}\n\nCheck that you own this folder and can write to it, then restart LUCID.` };
   return {
     title,
@@ -288,6 +306,12 @@ function ompShimScript(bin: string, d: OmpLaunchDeps): string | null {
   return head && /^#!\/usr\/bin\/env bun\s/.test(new TextDecoder().decode(head.subarray(0, 64))) ? target : null;
 }
 
+/** Throws when LUCID's folder has no security gate. Without that file a compiled engine does not find its folder either
+ *  (repo_root.ts), so this comes before every other file of LUCID's. */
+export function assertGateOnDisk(repo: Pick<RepoResolution, "proven"> = resolvedRepo()): void {
+  if (!repo.proven) throw new StartFolderError(protectionRefusal(["security_extension"]));
+}
+
 /** ompLaunchArgv on this machine. `bun` defaults to LUCID's bundled Bun (LUCID_BUN_BIN), else the Bun running this
  *  process. */
 export function ompLaunch(bin: string, bun: string | undefined = process.env.LUCID_BUN_BIN || (/^bun(\.exe)?$/i.test(basename(process.execPath)) ? process.execPath : undefined)): string[] {
@@ -312,6 +336,14 @@ export function ompLaunch(bin: string, bun: string | undefined = process.env.LUC
   if (argv.length > 1) for (const [file, mode] of [[preload, constants.R_OK], ...(process.platform === "win32" ? [] : [[repoAsset("harness", "omp", "omp_bun"), constants.X_OK]])] as [string, number][]) {
     try { accessSync(file, mode); } catch { throw new StartFolderError(`omp was not started. Install LUCID again: its file ${file} is missing or cannot be used.`); }
   }
+  return argv;
+}
+
+/** ompLaunch for a session in `workspace`. A launcher that does not start on LUCID's Bun reads the workspace's env files. */
+export function ompSessionLaunch(bin: string, workspace: string, env: Record<string, string | undefined> = process.env, bun?: string): string[] {
+  assertGateOnDisk();
+  const argv = ompLaunch(bin, bun);
+  if (argv.length === 1) assertNoProjectValues(workspace, env);
   return argv;
 }
 

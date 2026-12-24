@@ -13,7 +13,7 @@
 //     scanner ⇒ `quarantined`, never "safe" (invariant #3). Reuses skills_import's scan seam.
 //   • removeSkill  — delete a project/user skill dir under a pathWithin confinement; bundled + `.agents`
 //     are immutable and refused (mirrors the import write's own roots).
-// Extend-don't-fork (#1): omp's discoverSkills stays authoritative for WHICH skills exist; we only add
+// Extend-don't-fork (#1): omp's own skill lookup stays authoritative for WHICH skills exist; we only add
 // a governance layer around it. Bundled INSTALLED_SKILLS live in the renderer (they are inline, not on
 // disk) and are composed into the directory client-side — they never flow through this discovery path.
 
@@ -85,12 +85,14 @@ function removableRootDir(root: SkillRoot, workspace: string, home: string): str
 type DirectorySkill = OmpSkill & { nativeInvocation?: string };
 async function discoverRaw(workspace: string): Promise<DirectorySkill[]> {
   try {
-    const { discoverSkills } = await import("@oh-my-pi/pi-coding-agent");
+    // P-GATE.2 (ADR-0853): a LUCID session has no omp plugins and no `extensions:` folders, so their skills are not listed.
+    const { loadSkills } = await import("@oh-my-pi/pi-coding-agent/extensibility/skills");
+    const extensionRoots = { explicit: [], configured: [], configuredLevel: "user", mode: "explicit-only" } as const;
     const enabled = await shoppingSkillSettings(workspace);
     const builtinRoots = BUILTIN_SKILLS.map(builtinSkillRoot);
     const management = { ...enabled, customDirectories: [...(enabled.customDirectories ?? []).filter(p => !builtinRoots.includes(p)), ...builtinRoots] };
-    const runtime = await discoverSkills(workspace, undefined, enabled);
-    const directory = await discoverSkills(workspace, undefined, management);
+    const runtime = await loadSkills({ ...enabled, cwd: workspace, extensionRoots });
+    const directory = await loadSkills({ ...management, cwd: workspace, extensionRoots });
     // Collisions are resolved independently in each discovery: disabling a built-in can promote the
     // user's alias to a bare name. Match by resource path, never reconstruct a launch from its display id.
     const nativeNames = new Map(runtime.skills.map(s => [resolve(s.filePath), s.name]));

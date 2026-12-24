@@ -130,6 +130,7 @@ export async function createEchoSession(opts: EchoSessionOptions = {}): Promise<
     cwd,
     authStorage,
     modelRegistry,
+    disableExtensionDiscovery: true, // P-GATE.2 (ADR-0853): only what the caller passes
     ...(opts.systemPrompt !== undefined ? { systemPrompt: opts.systemPrompt } : {}),
     ...(opts.customTools !== undefined ? { customTools: opts.customTools } : {}),
     ...(opts.extensions !== undefined ? { extensions: opts.extensions } : {}),

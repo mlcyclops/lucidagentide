@@ -27,7 +27,7 @@ bun run start              # bundles main/preload, launches the window
 The desktop app spawns two children:
 
 1. `bun desktop/dev.ts` — serves the renderer + read-only `/api` dashboards.
-2. `omp acp -e harness/omp/security_extension.ts` — the agent loop **with the
+2. `omp acp --trusted-extension harness/omp/security_extension.ts …` : the agent loop **with the
    security gate loaded in-process** (invariant #4 holds on the GUI path too).
 
 It reuses your existing `~/.omp` credentials (OAuth or API key) — no re-login.

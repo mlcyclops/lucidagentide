@@ -3,10 +3,8 @@
 
 // harness/omp/security_extension.ts
 //
-// Load this into a real omp session to put the Lucid Agent IDE security gate in
-// front of every tool call:
-//
-//   omp -e harness/omp/security_extension.ts --model <model> "..."
+// The security gate in front of every tool call of an omp session. LUCID starts omp with it through
+// harness/launcher/omp_start.ts; in a terminal, `lucid tui` does the same.
 //
 // It scans every string in each tool_call (bash command, write content, custom
 // tool args, …) through the Python Unicode scanner and BLOCKS the call when the
@@ -17,6 +15,7 @@
 // Intentionally omp-import-free (typed `any`) so it loads under any omp version —
 // it only depends on our own scanner/gate/notification modules.
 
+import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { sharedScanner } from "./shared_scanner.ts";
@@ -24,12 +23,13 @@ import { scanAndDecide, type GatePolicy } from "../security/gate.ts";
 import { buildNotification, summarizeNotification } from "../security/notification.ts";
 import { writeHarnessMirror } from "../memory/obs_mirror.ts"; // fs-only (no DuckDB addon), safe to load statically
 import { obsDbPath } from "../memory/obs_path.ts"; // P-UPDATE.2 (ADR-0742)
+import { markLoaded } from "./loaded_marks.ts"; // P-GATE.2 (ADR-0853)
 import { writeStderrNotice } from "./stderr_notice.ts"; // P-RECOVER.1 (ADR-0385): a closed stderr never crashes omp
 import type { Db } from "../memory/db.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(HERE, "..", "..");
-// P-UPDATE.2 (ADR-0742): packaged -> <LUCID_DATA_ROOT>/agent_obs.duckdb, never the install folder.
+// P-UPDATE.2 (ADR-0742): packaged -> <LUCID_DATA_ROOT>/agent_obs.duckdb; never the folder LUCID runs from.
 export const DB_PATH = obsDbPath(process.env, REPO_ROOT);
 const LIVE_RUN = "omp-live";
 
@@ -61,6 +61,7 @@ async function getDb(): Promise<Db | null> {
         const { startRun } = await import("../runs/lineage.ts");
         // The one-time move of an install-folder DB runs in the engine before it spawns any omp child
         // (obs_path.ts migrateLegacyObsDb), so this child only opens DB_PATH and never races it.
+        mkdirSync(dirname(DB_PATH), { recursive: true });
         const db = await Db.open(DB_PATH);
         await startRun(db, { runId: LIVE_RUN, kind: "root", mode: "build", sandboxProfile: "trusted-local" }).catch(() => {});
         dbHandle = db;
@@ -244,4 +245,5 @@ export default function securityExtension(pi: any): void {
       /* best-effort memory gating; never affects the tool result */
     }
   });
+  markLoaded(pi, "security_extension");
 }

@@ -127,7 +127,7 @@ function resolvePython(dir: string): string | null {
   // Ubuntu 24.04 provides `python3` only (no python-is-python3 by default), so the spawn failed
   // instantly and the gate reported "scanner stdin not writable" (P-SCANPY.1 / ADR-0366). `python3` is
   // the correct name to ask for; a caller that needs a specific interpreter sets SCANNER_PYTHON, and
-  // the packaged launcher now always does (harness/launcher/lucid_acp.ts scannerPythonCandidates).
+  // the packaged launcher now always does (harness/security/scanner_env.ts).
   // P-SEC.SPAWNPATH1 (ADR-0833): by its absolute PATH location, never the bare name (the `lucid` launcher's
   // working folder is usually the project, and Windows looks there first). Null: none installed.
   return programPath(process.platform === "win32" ? "python" : "python3");

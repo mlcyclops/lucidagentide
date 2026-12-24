@@ -85,10 +85,7 @@ class LucidChatProvider implements vscode.WebviewViewProvider {
       return false;
     }
     const cwd = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? process.cwd();
-    const isolate = vscode.workspace.getConfiguration("lucid").get<boolean>("isolate", false);
-    const args = isolate ? ["acp", "--isolate"] : ["acp"];
-
-    const acp = new ACPClient(lucid, args, cwd, {}, { startInCwd: true });
+    const acp = new ACPClient(lucid, ["acp"], cwd, {}, { startInCwd: true });
     this.acp = acp;
     acp.onNotify = (method, params) => this.onNotify(method, params);
     acp.onRequest = (method, params) => this.onRequest(method, params);

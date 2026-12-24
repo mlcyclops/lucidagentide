@@ -11,9 +11,12 @@
 // and ships in every tag from v1.11.8 onward.
 
 import { describe, expect, test } from "bun:test";
-import { bunProbeVerdict, isOmpSpawnFailure, nodeProbeVerdict, OMP_PROBE_TIMEOUT_MS, ompCandidates, ompEntryOf, ompHeadLength, ompLaunchArgv, ompUnavailableReport, resolveOmpBin, resolveOmpBinAsync, type OmpCandidateInput, type OmpLaunchDeps, type OmpRunProbe } from "./omp_bin.ts";
+import { LANE_SESSION, sessionArgs } from "../harness/launcher/omp_start.ts";
+import { protectionRefusal } from "../harness/omp/protection_refusal.ts";
+import { resolveRepo } from "./repo_root.ts";
+import { assertGateOnDisk, bunProbeVerdict, isOmpSpawnFailure, nodeProbeVerdict, OMP_PROBE_TIMEOUT_MS, ompCandidates, ompEntryOf, ompHeadLength, ompLaunchArgv, ompUnavailableReport, resolveOmpBin, resolveOmpBinAsync, type OmpCandidateInput, type OmpLaunchDeps, type OmpRunProbe } from "./omp_bin.ts";
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 const posix = (...p: string[]) => p.join("/");
 /** The omp on PATH, as exe_path.programPath reports it: an absolute path (P-SEC.SPAWNPATH1, ADR-0833). */
@@ -448,3 +451,17 @@ describe("ompLaunchArgv", () => {
   });
 });
 // The real-Bun check of bunIsolation lives in harness/launcher/lucid_acp.test.ts, so Linux CI runs it too.
+
+// P-GATE.2 (ADR-0853): a compiled engine whose folder has no gate falls back to its own inner path.
+describe("a folder of LUCID's without the security gate", () => {
+  const inner = { sourceDir: "/$bunfs/desktop", execPath: "/app/resources/repo/bin/lucid-engine", join, dirname };
+  test("the refusal names the gate, not a file under the inner path", () => {
+    const repo = resolveRepo(inner, () => false);
+    expect(repo).toMatchObject({ root: join("/$bunfs"), proven: false });
+    expect(() => assertGateOnDisk(repo)).toThrow(protectionRefusal(["security_extension"]));
+    expect(() => assertGateOnDisk(resolveRepo(inner, (p) => p.startsWith(join("/app"))))).not.toThrow();
+  });
+  test("a start that asks for its arguments first says the same", () => {
+    expect(() => sessionArgs({ ...LANE_SESSION, repo: "/$bunfs", workspace: "/ws" }, () => false)).toThrow(protectionRefusal(["security_extension"]));
+  });
+});

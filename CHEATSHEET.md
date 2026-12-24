@@ -37,7 +37,7 @@ with real findings as you use it (demo data until the first block).
 | `!bun test harness` | run the test suite |
 | `Ctrl+P` | **switch model live** (cycles `--models`) · `/usage` token usage · `?` shortcuts |
 
-The gate is always on (`-e harness/omp/security_extension.ts`): every tool call
+The gate is always on (`lucid tui` loads it and refuses to start without it): every tool call
 is scanned, and quarantined content is blocked fail-closed.
 
 ## Switching model / provider
@@ -53,9 +53,9 @@ omp's model is fixed when the process starts (`--model`). Two ways to change it:
 Or relaunch omp directly:
 
 ```powershell
-omp --model claude-opus-4-8   -e harness/omp/security_extension.ts   # most capable
-omp --model claude-sonnet-4-6 -e harness/omp/security_extension.ts   # balanced
-omp --model claude-haiku-4-5  -e harness/omp/security_extension.ts   # fast/cheap
+bun harness/launcher/lucid_acp.ts tui --model claude-opus-4-8   # most capable
+bun harness/launcher/lucid_acp.ts tui --model claude-sonnet-4-6   # balanced
+bun harness/launcher/lucid_acp.ts tui --model claude-haiku-4-5   # fast/cheap
 ```
 
 Use the **full model id** (e.g. `claude-sonnet-4-6`), not the bare alias

@@ -23,8 +23,9 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import { delimiter as PATH_SEP, dirname, isAbsolute, join } from "node:path";
 import { homedir } from "node:os";
+import { nodeProbeVerdict, OMP_PROBE_TIMEOUT_MS, resolveOmpBin, type OmpResolution, type OmpVerdict } from "./omp_bin.ts"; // P-OMP-BOOT.1/.2: ONE probed omp resolver
+import { judgeOmp, TESTED_OMP } from "./omp_version.ts"; // P-GATE.2 (ADR-0853)
 import { lucidStart, startFolder } from "./start_folder.ts"; // P-SEC.STARTFOLDER1 (ADR-0858)
-import { nodeProbeVerdict, OMP_PROBE_TIMEOUT_MS, resolveOmpBin, type OmpResolution } from "./omp_bin.ts"; // P-OMP-BOOT.1/.2: ONE probed omp resolver
 import { programPath } from "./exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
 
 const EXE = process.platform === "win32" ? ".exe" : "";
@@ -119,10 +120,11 @@ export function findUv(): string | null {
  *
  *  P-OMP-BOOT.2 (ADR-0358): returns `"timeout"` distinctly, and the budget is OMP_PROBE_TIMEOUT_MS. A
  *  cold-start probe that runs out of time says nothing about whether the binary works. */
-function ompRuns(candidate: string, bunDir: string | null): boolean | "timeout" {
+function ompRuns(candidate: string, bunDir: string | null): OmpVerdict {
   try {
     const env = bunDir ? { ...process.env, PATH: [bunDir, process.env.PATH ?? ""].join(PATH_SEP) } : process.env;
-    return nodeProbeVerdict(spawnSync(candidate, ["--version"], { ...lucidStart(env, app.getPath("userData")), stdio: "ignore", timeout: OMP_PROBE_TIMEOUT_MS, windowsHide: true }));
+    const r = spawnSync(candidate, ["--version"], { ...lucidStart(env, app.getPath("userData")), stdio: ["ignore", "pipe", "ignore"], encoding: "utf8", timeout: OMP_PROBE_TIMEOUT_MS, windowsHide: true });
+    return judgeOmp(candidate, nodeProbeVerdict(r), r.stdout ?? "");
   } catch { return false; } // EPERM / ENOENT / EACCES all mean "cannot run this one"
 }
 
@@ -207,7 +209,7 @@ export async function ensureRuntimes(onStatus: (s: string) => void = () => {}): 
     try {
       mkdirSync(ompGlobalDir(), { recursive: true });
       onStatus("Installing the omp agent…");
-      await run(bun, ["add", "-g", "@oh-my-pi/pi-coding-agent"], { BUN_INSTALL: ompGlobalDir() });
+      await run(bun, ["add", "-g", `@oh-my-pi/pi-coding-agent@${TESTED_OMP[0]}`], { BUN_INSTALL: ompGlobalDir() });
       // P-OMP-BOOT.1 (ADR-0357): PROVE the freshly installed one too. `existsSync(managedOmp())` was
       // the same mistake one line further down the chain: `bun add -g` can lay down a shim and still
       // leave nothing runnable, and reporting that as success is what put an unrunnable path in

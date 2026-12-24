@@ -30,6 +30,7 @@ import { saveSpecFile } from "../harness/agent/file_store.ts"; // same: no HOME-
 import { newSpecId, SPEC_VERSION, type AgentSpec } from "../harness/agent/spec.ts";
 
 const REPO = join(import.meta.dir, "..");
+const PINNED_OMP = (JSON.parse(readFileSync(join(REPO, "package.json"), "utf8")) as { dependencies: Record<string, string> }).dependencies["@oh-my-pi/pi-coding-agent"]!; // the fake reports the version LUCID ships
 const FAKE_AGENT = join(REPO, "harness", "mcp", "testing", "fake_acp_agent.ts");
 const ROOT = mkdtempSync(join(tmpdir(), "lucid-recover-"));
 const HOME = join(ROOT, "home");
@@ -52,8 +53,10 @@ process.env.FAKE_PID_FILE = PIDS;
 
 const WRAPPER = `
 import { appendFileSync } from "node:fs";
+import { reportStarted } from ${JSON.stringify(pathToFileURL(join(REPO, "harness", "mcp", "testing", "fake_started.ts")).href)};
+import { answerRpc } from ${JSON.stringify(pathToFileURL(join(REPO, "harness", "mcp", "testing", "fake_rpc.ts")).href)};
 import { spawn } from "node:child_process";
-if (process.argv.includes("--version")) { console.log("fake-omp 0.0.0"); process.exit(0); }
+if (process.argv.includes("--version")) { console.log("omp/${PINNED_OMP}\\nfake-omp"); process.exit(0); }
 if (process.env.FAKE_PID_FILE) appendFileSync(process.env.FAKE_PID_FILE, process.pid + "\\n");
 if (process.env.FAKE_TOOL_CHILD === "1") {
   // Stands in for a tool the agent is running (a build, a dev server): it ignores stdin, so the agent's
@@ -61,7 +64,8 @@ if (process.env.FAKE_TOOL_CHILD === "1") {
   const tool = spawn(process.execPath, ["-e", "await Bun.sleep(60000)"], { stdio: "ignore", windowsHide: true });
   appendFileSync(process.env.FAKE_PID_FILE, "tool " + tool.pid + "\\n");
 }
-if (process.env.FAKE_LOAD_FAIL === "1") {
+if (process.argv.includes("rpc")) answerRpc("done");
+else if (process.env.FAKE_LOAD_FAIL === "1") {
   let buf = "";
   process.stdin.setEncoding("utf8");
   process.stdin.on("data", (c) => {
@@ -73,6 +77,7 @@ if (process.env.FAKE_LOAD_FAIL === "1") {
       if (m.id === undefined || !m.method) continue;
       const reply = m.method === "session/load" ? { error: { code: -32002, message: "Session not found" } }
         : { result: m.method === "initialize" ? { protocolVersion: 1, agentCapabilities: {} } : m.method === "session/new" ? { sessionId: "fresh-session-2" } : {} };
+      if (reply.result?.sessionId) reportStarted(reply.result.sessionId);
       process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, ...reply }) + "\\n");
     }
   });

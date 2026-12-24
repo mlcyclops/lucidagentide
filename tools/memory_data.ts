@@ -24,7 +24,7 @@ import { mirrorPathFor, readHarnessMirror, snapshotHarnessMemory, type HarnessMe
 import { obsDbPath } from "../harness/memory/obs_path.ts"; // P-UPDATE.2 (ADR-0742): packaged -> data root
 import { pathWithin } from "../desktop/path_guard.ts";
 import { gitExe } from "../harness/runs/sandbox_exec.ts";
-import { requireProgram } from "../desktop/exe_path.ts";
+import { engineOmpBinAsync } from "../desktop/omp_engine.ts";
 import { startEnv, startFolder } from "../desktop/start_folder.ts"; // P-SEC.STARTFOLDER1 (ADR-0858)
 import { aggregateAiLoc, readAiLocSamples } from "../desktop/ailoc_read.ts"; // P-LOC.4 (ADR-0211): AI-LOC from the GUI-owned ledger
 
@@ -449,14 +449,6 @@ export async function codeActivity(opts: { workspaces?: string[]; root?: string;
 }
 
 // ── omp compaction policy ─────────────────────────────────────────────────────
-/** Resolve the omp binary: PATH (inside an omp session) or the global bun bin. */
-export function ompBin(): string {
-  for (const c of [join(homedir(), ".bun", "bin", "omp.exe"), join(homedir(), ".bun", "bin", "omp")]) {
-    if (existsSync(c)) return c;
-  }
-  return requireProgram("omp"); // P-SEC.SPAWNPATH1 (ADR-0833): by absolute path, never the bare name
-}
-
 /** P-BOOTPERF.1 (ADR-pending): a fixed argv run OFF the event loop. stdout when it exits 0, null when it
  *  fails or outlives `timeoutMs` (then it is killed). Throws, like Bun.spawnSync did, only when the
  *  executable cannot be started at all (ENOENT). stderr is ignored, so a chatty child cannot fill a pipe. */
@@ -496,7 +488,7 @@ export async function compactionPolicy(): Promise<Record<string, string> | undef
 }
 async function _compactionPolicyUncached(): Promise<Record<string, string> | undefined> {
   try {
-    const out = await runStdout([ompBin(), "config", "list", "--json"], { cwd: startFolder(), timeoutMs: CP_TIMEOUT_MS });
+    const out = await runStdout([await engineOmpBinAsync(), "config", "list", "--json"], { cwd: startFolder(), timeoutMs: CP_TIMEOUT_MS });
     if (out === null) return undefined;
     const o = JSON.parse(out);
     const pick = (k: string) => (o[k]?.value === undefined ? "—" : String(o[k].value));

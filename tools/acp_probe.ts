@@ -11,22 +11,15 @@
 //
 //   bun run acp:probe
 
-import { homedir } from "node:os";
-import { join } from "node:path";
-import { existsSync } from "node:fs";
-import { requireProgram } from "../desktop/exe_path.ts";
+import { ompLaunch } from "../desktop/omp_bin.ts";
+import { engineOmpBin } from "../desktop/omp_engine.ts";
+import { resolvedRepo } from "../desktop/repo_root.ts";
 import { inWorkspace, lucidStart } from "../desktop/start_folder.ts"; // P-SEC.STARTFOLDER1 (ADR-0858)
-
-function ompBin(): string {
-  for (const c of [join(homedir(), ".bun", "bin", "omp.exe"), join(homedir(), ".bun", "bin", "omp")]) {
-    if (existsSync(c)) return c;
-  }
-  return requireProgram("omp"); // P-SEC.SPAWNPATH1 (ADR-0833): spawned with cwd = here, so never the bare name
-}
+import { sessionArgs, TERMINAL_SESSION } from "../harness/launcher/omp_start.ts";
 
 const TIMEOUT_MS = 8000;
 
-const proc = Bun.spawn([ompBin(), ...inWorkspace(["acp"], process.cwd())], { ...lucidStart(), stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+const proc = Bun.spawn([...ompLaunch(engineOmpBin()), ...inWorkspace(["acp", ...sessionArgs({ ...TERMINAL_SESSION, repo: resolvedRepo().root, workspace: process.cwd() })], process.cwd())], { ...lucidStart(), stdin: "pipe", stdout: "pipe", stderr: "pipe" });
 
 const request = {
   jsonrpc: "2.0",

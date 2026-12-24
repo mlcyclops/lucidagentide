@@ -55,6 +55,6 @@ require("node:fs").writeFileSync(${JSON.stringify(out)}, JSON.stringify([process
 process.exit(await runHerd([], process.env, ${JSON.stringify(join(import.meta.dir, "..", ".."))}, { dir: ${JSON.stringify(herd)} }));`;
     const r = Bun.spawnSync([process.execPath, ...bunFlags(), "-e", start], { cwd: ws, env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, HOME: root, USERPROFILE: root, LUCID_DATA_ROOT: join(root, "data"), MINE: "mine" }, stdout: "pipe", stderr: "pipe" });
     expect(r.stderr.toString()).toBe("");
-    expect(JSON.parse(readFileSync(out, "utf8"))).toEqual([ws, ...CASED.map(() => null), null, "mine", "theirs"]);
+    expect(JSON.parse(readFileSync(out, "utf8"))).toEqual([ws, ...CASED.map((n) => (n === "OMP_PROFILE" ? "default" : null)), null, "mine", "theirs"]); // LUCID names the profile
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

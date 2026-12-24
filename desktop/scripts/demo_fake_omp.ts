@@ -19,7 +19,7 @@ export function buildFakeOmp(root: string, repo: string): string {
   // P-ACCT.2 (ADR-0831): `omp auth-broker login <id>` gets a fake broker the demo can land or fail, instead of the
   // ACP agent (which would sit on stdin as a broker that never prints a sign-in page).
   const broker = pathToFileURL(join(repo, "harness", "mcp", "testing", "fake_auth_broker.ts")).href;
-  const body = `if (process.argv.includes("--version")) { console.log("fake-omp 0.0.0"); process.exit(0); }\nif (process.argv.includes("auth-broker")) await import(${JSON.stringify(broker)});\nelse await import(${JSON.stringify(agent)});\n`;
+  const body = `if (process.argv.includes("--version")) { console.log("omp/19.6.0 (fake-omp)"); process.exit(0); }\nif (process.argv.includes("auth-broker")) await import(${JSON.stringify(broker)});\nelse await import(${JSON.stringify(agent)});\n`;
   if (process.platform === "win32") {
     const bin = join(root, "node_modules", ".bin");
     const dist = join(root, "node_modules", "@oh-my-pi", "pi-coding-agent", "dist");

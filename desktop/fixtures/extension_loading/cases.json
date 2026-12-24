@@ -1,0 +1,96 @@
+{
+  "about": "Which of LUCID's omp extensions protect a session, how one can fail to load, and which ways of starting omp the rule holds for. Read by desktop/extension_loading.test.ts.",
+  "protects": [
+    "security_extension.ts",
+    "mcp_result_gate.ts",
+    "vault_redact_extension.ts",
+    "commit_gate_extension.ts",
+    "checkin_extension.ts"
+  ],
+  "convenience": [
+    "usage_capture_extension.ts",
+    "knowledge_extension.ts",
+    "asksage_extension.ts"
+  ],
+  "failures": {
+    "missing": null,
+    "fails to load": "throw new Error('load failure');\nexport default () => {};\n",
+    "fails to register": "export default () => { throw new Error('registration failure'); };\n"
+  },
+  "starts": {
+    "chat": [
+      "security_extension.ts",
+      "mcp_result_gate.ts",
+      "vault_redact_extension.ts",
+      "commit_gate_extension.ts",
+      "checkin_extension.ts"
+    ],
+    "agent lane": [
+      "security_extension.ts",
+      "mcp_result_gate.ts"
+    ],
+    "side completion": [
+      "security_extension.ts"
+    ],
+    "built agent": [
+      "security_extension.ts"
+    ],
+    "lucid acp": [
+      "security_extension.ts",
+      "mcp_result_gate.ts"
+    ],
+    "lucid tui": [
+      "security_extension.ts",
+      "mcp_result_gate.ts"
+    ],
+    "lucid rpc": [
+      "security_extension.ts",
+      "mcp_result_gate.ts"
+    ]
+  },
+  "program files of the user": {
+    "about": "Program code omp would load beside LUCID's own. {home} is the temp HOME, {project} the folder the session works in. None of it runs inside LUCID. `named` is what the note to the user must contain for it.",
+    "extension": {
+      "file": "{home}/.omp/agent/extensions/mine_ext.ts",
+      "named": "mine_ext"
+    },
+    "extension of the project": {
+      "file": "{project}/.omp/extensions/their_ext.ts",
+      "named": "their_ext"
+    },
+    "hook": {
+      "file": "{home}/.omp/agent/hooks/pre/mine_hook.ts",
+      "named": "mine_hook"
+    },
+    "hook of the project": {
+      "file": "{project}/.omp/hooks/pre/their_hook.ts",
+      "named": "their_hook"
+    },
+    "tool": {
+      "file": "{home}/.omp/agent/tools/mine_tool.ts",
+      "named": "mine_tool"
+    },
+    "tool of the project": {
+      "file": "{project}/.omp/tools/their_tool/index.ts",
+      "named": "their_tool"
+    },
+    "file named in config.yml": {
+      "file": "{home}/elsewhere/configured.ts",
+      "named": "configured.ts"
+    },
+    "npm plugin": {
+      "file": "{home}/.omp/plugins/node_modules/np-plugin/entry.ts",
+      "named": "np-plugin"
+    },
+    "hook of a marketplace plugin": {
+      "file": "{home}/.omp/plugins/cache/mk/mp-plugin/1.0.0/hooks/pre/mp_hook.ts",
+      "named": "mp-plugin"
+    }
+  },
+  "program files under commands": [
+    "index.ts",
+    "index.js",
+    "index.mjs",
+    "index.cjs"
+  ]
+}

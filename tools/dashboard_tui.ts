@@ -25,6 +25,7 @@ import {
   activeRuns,
 } from "../harness/dashboards/views.ts";
 import { C, table } from "./_tui.ts";
+import { OBS_DB_PATH } from "./memory_data.ts";
 
 const BANNER = `${C.magenta}${C.bold}
    ┌─────────────────────────────────────────────────────────────┐
@@ -72,7 +73,7 @@ async function buildDemoDb(): Promise<{ db: Db; cleanup: () => void; demo: true 
 
 async function main() {
   // explicit arg > the live project DB (populated by the omp gate) > demo workload
-  const liveDb = join(import.meta.dir, "..", "agent_obs.duckdb");
+  const liveDb = OBS_DB_PATH;
   const arg = process.argv[2];
   const source = arg && existsSync(arg) ? arg : existsSync(liveDb) ? liveDb : undefined;
 
