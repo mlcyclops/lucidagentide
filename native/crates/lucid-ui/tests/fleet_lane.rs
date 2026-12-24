@@ -13,7 +13,8 @@ use egui::{OutputCommand, Vec2};
 use egui_kittest::kittest::Queryable;
 use egui_kittest::{Harness, SnapshotOptions};
 use lucid_ui::areas::{
-    Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, Method, Requests, fleet,
+    Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, EngineStream, Method, Requests,
+    StreamCall, StreamSink, fleet,
 };
 use lucid_ui_kit::audit::audit_harness;
 use lucid_ui_kit::theme::{self, Palette};
@@ -57,6 +58,8 @@ struct FakeEngine {
     deferred: Deferred,
     /// Spawns so far: the n-th new lane is `lane-p` then `lane-p2`, `lane-p3`.
     spawns: Mutex<usize>,
+    /// The open lane watches, by lane.
+    watches: Mutex<Vec<(String, StreamSink)>>,
 }
 
 /// Held replies (not `Debug` themselves).
@@ -70,6 +73,17 @@ impl std::fmt::Debug for Deferred {
 }
 
 impl Engine for FakeEngine {
+    fn stream(&self, call: StreamCall) -> EngineStream {
+        let (stream, sink) = EngineStream::new();
+        if let StreamCall::Lines { path, body } = call {
+            assert_eq!(path, "/api/fleet/watch", "the only stream a card opens");
+            let body: serde_json::Value = serde_json::from_str(&body).expect("json body");
+            let lane = body["laneId"].as_str().expect("a lane").to_owned();
+            self.watches.lock().expect("lock").push((lane, sink));
+        }
+        stream
+    }
+
     fn call(&self, call: EngineCall, reply: EngineReply) {
         self.asked.lock().expect("lock").push(call.path.clone());
         if call.method == Method::Post {
@@ -194,6 +208,11 @@ fn stepped(theme_id: &str, size: Vec2, engine: FakeEngine, dt: f32) -> Harness<'
         .build_ui_state(
             |ui, s: &mut State| {
                 let requests = Requests::default();
+                if !lucid_ui_kit::look::enabled(ui.ctx()) {
+                    lucid_ui_kit::look::enable(ui.ctx());
+                    ui.ctx().request_repaint();
+                    return;
+                }
                 if !s.applied {
                     theme::apply(ui.ctx(), s.palette);
                     s.applied = true;
@@ -313,6 +332,104 @@ fn lane_follows_at_most_two_busy_lanes_per_poll() {
     assert!((6..=8).contains(&busy), "{busy}");
     assert_eq!(reads(&h, "lane-e"), 1);
     assert_eq!(reads(&h, "lane-d"), 1);
+}
+
+/// Sends `lines` down the watch of `lane`.
+fn say(h: &mut Harness<'_, State>, lane: &str, lines: &[&str]) {
+    let watches = h.state().engine.watches.lock().expect("lock");
+    let (_, sink) = watches
+        .iter()
+        .rfind(|(id, _)| id == lane)
+        .expect("a watch of the lane");
+    for l in lines {
+        sink.line((*l).to_owned());
+    }
+    drop(watches);
+    h.step();
+    h.step();
+}
+
+#[test]
+fn lane_shows_the_running_turn_as_it_streams_and_settles_it_from_the_record() {
+    let mut h = harness("lucid-dark", WIDE);
+    let held: Vec<String> = {
+        let w = h.state().engine.watches.lock().expect("lock");
+        w.iter().map(|(id, _)| id.clone()).collect()
+    };
+    assert_eq!(held, ["lane-a", "lane-b"], "two busy lanes, one watch each");
+    say(
+        &mut h,
+        "lane-a",
+        &[
+            r#"{"type":"thinking","text":"The schema first."}"#,
+            r#"{"type":"tool","id":"t1","name":"read","detail":"src/schema.ts","status":"open"}"#,
+            r#"{"type":"token","text":"Now the "}"#,
+        ],
+    );
+    h.get_by_label("The schema first.");
+    h.get_by_label("Now the ");
+    say(
+        &mut h,
+        "lane-a",
+        &[
+            r#"{"type":"tool","id":"t1","name":"read","detail":"src/schema.ts","status":"done","elapsedMs":1200}"#,
+            r#"{"type":"token","text":"handler."}"#,
+        ],
+    );
+    h.get_by_label("Now the handler.");
+    // Until then the polls leave the record alone: it holds this turn's prompt and calls already.
+    let before = reads(&h, "lane-a");
+    for _ in 0..40 {
+        h.step();
+    }
+    assert_eq!(reads(&h, "lane-a"), before, "nothing shows twice");
+    // The turn ends: the record is read, and what streamed makes room for it.
+    say(&mut h, "lane-a", &[r#"{"type":"done"}"#]);
+    h.run();
+    assert!(reads(&h, "lane-a") > before);
+    assert!(h.query_by_label("Now the handler.").is_none());
+}
+
+/// A turn while it runs: what it thinks, the call it made and the one it waits on, and the text so far.
+fn live_evidence(theme_id: &str, tag: &str) {
+    let size = if tag == "wide" { WIDE } else { NARROW };
+    let name = format!("FLEET-711-after-{theme_id}-{tag}");
+    let mut h = harness(theme_id, size);
+    say(
+        &mut h,
+        "lane-b",
+        &[
+            r#"{"type":"thinking","text":"The schema first, then the page that reads it."}"#,
+            r#"{"type":"tool","id":"t1","name":"read","detail":"src/schema.ts","status":"done","elapsedMs":1200}"#,
+            r#"{"type":"tool","id":"t2","name":"bash","detail":"bun test settings","status":"open"}"#,
+            r#"{"type":"token","text":"The overlay reads its **theme** from `settings.ts` now"}"#,
+        ],
+    );
+    h.get_by_label_contains("The overlay reads its");
+    let out = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../docs/parity/evidence");
+    h.snapshot_options(&name, &SnapshotOptions::new().output_path(out));
+    let report = audit_harness(&h);
+    assert!(report.is_clean(), "{name}: {report:?}");
+}
+
+#[test]
+fn lane_live_turn_lucid_dark_wide() {
+    live_evidence("lucid-dark", "wide");
+}
+
+#[test]
+fn lane_live_turn_lucid_dark_narrow() {
+    live_evidence("lucid-dark", "narrow");
+}
+
+#[test]
+fn lane_live_turn_lucid_light_wide() {
+    live_evidence("lucid-light", "wide");
+}
+
+#[test]
+fn lane_live_turn_lucid_light_narrow() {
+    live_evidence("lucid-light", "narrow");
 }
 
 #[test]

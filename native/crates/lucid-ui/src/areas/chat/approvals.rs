@@ -6,17 +6,22 @@
 //! above the composer (`#egressDock`); the rest sit in the turn. An ask still open when the turn
 //! ends is denied. The engine decides what each option means; the card only reads its kind.
 
+use std::sync::{Arc, Mutex, PoisonError};
+
+use egui::scroll_area::ScrollBarVisibility;
 use egui::{Align, Color32, Id, Layout, Role, Ui, vec2};
-use lucid_ui_kit::look::{Look, Part, look};
+use lucid_ui_kit::look::{Look, Part as LookPart, look};
 use lucid_ui_kit::paint::{mix, paint_icon};
-use lucid_ui_kit::parts::keyed;
 use lucid_ui_kit::parts::thread::boxed;
+use lucid_ui_kit::parts::{keyed, settling};
 use lucid_ui_kit::type_scale::{self, TypeStyle};
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone, tooltip};
 use serde_json::Value as Json;
 
 use super::events::PermOption;
 use super::views::common::{PartSize, glyph, named, padded, part_button, text_width};
+use crate::areas::plain_sight::{self, Part};
+use crate::areas::{AreaCtx, EngineCall, EngineError};
 
 /// Where Radar's check opens (app.ts `perm-radar`).
 pub const RADAR_URL: &str = "https://radar.cloudflare.com/scan";
@@ -68,6 +73,12 @@ pub struct PermCard {
     pub kind: AskKind,
     /// The result line once answered: label and allowed.
     pub result: Option<(String, bool)>,
+    /// The answer on its way to the engine.
+    waiting: Option<Verdict>,
+    /// The last answer did not reach the engine.
+    failed: bool,
+    /// The turn ended while an answer was on its way.
+    ended: bool,
 }
 
 impl PermCard {
@@ -86,8 +97,39 @@ pub struct Answer {
     pub id: String,
     /// Chosen option; `None` denies.
     pub option_id: Option<String>,
-    /// The toast a docked card confirms with.
+    /// The toast of a docked card that left without an answer of the user.
     pub toast: Option<ToastOpts>,
+}
+
+/// What the engine said to an [`Answer`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Receipt {
+    /// It took it.
+    Taken,
+    /// The agent no longer waits for it.
+    Late,
+    /// It refused it or never got it, and why.
+    Failed(String),
+}
+
+/// Reads the reply of `POST /api/chat/permission`.
+fn receipt(reply: Result<String, EngineError>) -> Receipt {
+    let body = match reply {
+        Ok(body) => body,
+        Err(EngineError::Failed(why)) => return Receipt::Failed(why),
+        Err(e) => return Receipt::Failed(e.to_string()),
+    };
+    let v: Json = serde_json::from_str(&body).unwrap_or_default();
+    match (v["ok"].as_bool(), v["data"]["resolved"].as_bool()) {
+        (Some(true), Some(true)) => Receipt::Taken,
+        (Some(true), Some(false)) => Receipt::Late,
+        _ => Receipt::Failed(
+            v["error"]
+                .as_str()
+                .unwrap_or("the engine did not confirm it")
+                .to_owned(),
+        ),
+    }
 }
 
 impl Answer {
@@ -102,22 +144,28 @@ impl Answer {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Verdict {
     Allowed,
+    /// This and every later ask of its kind (`danger`).
+    AllowedAll,
     Denied,
     /// Still open when the turn ended.
     TurnEnded,
 }
 
-/// app.ts `isAllowOpt`: `/allow|approve|grant|accept|yes/i` over `kind optionId`.
+/// Whether an option lets the agent go on. The kind the engine sent decides: `reject`, `reject_once` and
+/// `reject_always` refuse, every other kind allows. An option without a kind is read by the words of its id
+/// after the colon (`exec:deny`).
 ///
-/// PORTING: the Allowed / Denied label and toast are this TS heuristic only; the engine acts on
-/// the option id it gets back. app.ts docked cards test `kind === "reject"` instead, which labels
-/// `reject_always` as allowed; the port uses this one test for docked and inline cards alike.
+/// It names the answer and picks the button's look; the engine acts on the option id it gets back.
 #[must_use]
 pub fn is_allow_opt(kind: Option<&str>, option_id: &str) -> bool {
-    let s = format!("{} {option_id}", kind.unwrap_or_default()).to_lowercase();
-    ["allow", "approve", "grant", "accept", "yes"]
-        .iter()
-        .any(|w| s.contains(w))
+    if let Some(kind) = kind.filter(|k| !k.is_empty()) {
+        return !kind.to_lowercase().starts_with("reject");
+    }
+    let id = option_id.to_lowercase();
+    let answer = id.rsplit(':').next().unwrap_or_default();
+    !answer
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|w| ["reject", "deny", "block", "no", "never", "cancel"].contains(&w))
 }
 
 /// Every permission ask this conversation saw.
@@ -126,6 +174,56 @@ pub struct Approvals {
     cards: Vec<PermCard>,
     /// Ids already answered, so a replayed event does not reopen a docked card that left.
     answered: std::collections::HashSet<String>,
+    /// The TLDR of each command card that asked for one.
+    explained: std::collections::HashMap<String, Explained>,
+    /// Card ids whose TLDR was pressed and not yet sent.
+    wanted: Vec<String>,
+    replies: Replies,
+    receipts: Receipts,
+}
+
+/// What the engine said to the answers, by card id.
+type Receipts = Arc<Mutex<Vec<(String, Receipt)>>>;
+
+/// `/api/explain` replies, by card id.
+type Replies = Arc<Mutex<Vec<(String, Option<String>)>>>;
+
+/// A command card's TLDR (app.ts `.perm-tldr-out`).
+#[derive(Debug)]
+enum Explained {
+    Asking,
+    Said {
+        text: String,
+        model: Option<String>,
+        hidden: bool,
+    },
+    Failed(String),
+}
+
+/// What an `/api/explain` reply says. Only a clear yes with words reads as an explanation.
+fn explanation(body: Option<&str>) -> Explained {
+    let v: Json = body
+        .and_then(|b| serde_json::from_str(b).ok())
+        .unwrap_or_default();
+    let d = &v["data"];
+    let said = d["text"].as_str().filter(|t| !t.is_empty());
+    match said {
+        Some(text) if d["ok"].as_bool() == Some(true) => Explained::Said {
+            text: text.to_owned(),
+            model: d["model"]
+                .as_str()
+                .filter(|m| !m.is_empty())
+                .map(str::to_owned),
+            hidden: false,
+        },
+        _ => Explained::Failed(
+            d["error"]
+                .as_str()
+                .or_else(|| v["error"].as_str())
+                .unwrap_or("Could not explain - the model was unreachable.")
+                .to_owned(),
+        ),
+    }
 }
 
 impl Approvals {
@@ -171,39 +269,94 @@ impl Approvals {
             options,
             kind,
             result: None,
+            waiting: None,
+            failed: false,
+            ended: false,
         });
     }
 
-    /// app.ts `pick`: answers `id` with `oid` (`None` denies). `None` when the ask is unknown,
-    /// already answered, or `oid` is not one of its options.
+    /// app.ts `pick`: answers `id` with `oid` (`None` denies). `None` when the ask is unknown, already
+    /// answered, or `oid` is not one of its options. The card stays until the engine
+    /// said whether it took the answer.
     pub fn pick(&mut self, id: &str, oid: Option<&str>) -> Option<Answer> {
         let card = self
             .cards
-            .iter()
-            .find(|c| c.id == id && c.result.is_none())?;
-        let ok = match oid {
-            None => false,
+            .iter_mut()
+            .find(|c| c.id == id && c.result.is_none() && c.waiting.is_none())?;
+        let verdict = match oid {
+            None => Verdict::Denied,
             Some(oid) => {
                 let opt = card.options.iter().find(|o| o.option_id == oid)?;
-                is_allow_opt(opt.kind.as_deref(), &opt.option_id)
+                match (is_allow_opt(opt.kind.as_deref(), oid), opt.kind.as_deref()) {
+                    (true, Some("danger")) => Verdict::AllowedAll,
+                    (true, _) => Verdict::Allowed,
+                    (false, _) => Verdict::Denied,
+                }
             }
         };
-        self.choose(
-            id,
-            oid,
-            if ok {
-                Verdict::Allowed
-            } else {
-                Verdict::Denied
-            },
-        )
+        card.waiting = Some(verdict);
+        card.failed = false;
+        Some(Answer {
+            id: id.to_owned(),
+            option_id: oid.map(str::to_owned),
+            toast: None,
+        })
+    }
+
+    /// Sends an answer the user picked (`POST /api/chat/permission`).
+    pub(super) fn send(&self, ctx: &AreaCtx<'_>, a: Answer) {
+        let receipts = Arc::clone(&self.receipts);
+        ctx.engine().call(
+            EngineCall::post("/api/chat/permission", a.body()),
+            Box::new(move |r| {
+                let mut receipts = receipts.lock().unwrap_or_else(PoisonError::into_inner);
+                receipts.push((a.id, receipt(r)));
+            }),
+        );
+    }
+
+    /// Lands what the engine said to the answers; returns the toasts.
+    pub(super) fn land(&mut self) -> Vec<ToastOpts> {
+        let got =
+            std::mem::take(&mut *self.receipts.lock().unwrap_or_else(PoisonError::into_inner));
+        got.into_iter()
+            .filter_map(|(id, r)| self.on_receipt(&id, r))
+            .collect()
+    }
+
+    fn on_receipt(&mut self, id: &str, receipt: Receipt) -> Option<ToastOpts> {
+        let i = self.cards.iter().position(|c| c.id == id)?;
+        let card = &mut self.cards[i];
+        let verdict = card.waiting.take()?;
+        match receipt {
+            Receipt::Taken => self.choose(id, None, verdict)?.toast,
+            Receipt::Failed(_) if card.ended => {
+                self.choose(id, None, Verdict::TurnEnded)?;
+                None
+            }
+            Receipt::Failed(why) => {
+                card.failed = true;
+                let desc = format!("{why}. The agent still waits: answer again.");
+                Some(ToastOpts::new("Your answer was not taken", desc).tone(ToastTone::Warn))
+            }
+            Receipt::Late => {
+                self.answered.insert(id.to_owned());
+                if self.cards[i].docked() {
+                    self.cards.remove(i);
+                } else {
+                    self.cards[i].result = Some(("No longer needed".to_owned(), false));
+                }
+                let desc = "The agent no longer waited for it, so it changed nothing.";
+                Some(ToastOpts::new("Your answer came too late", desc).tone(ToastTone::Warn))
+            }
+        }
     }
 
     /// app.ts `choose`: records the result; a docked card leaves with a toast.
     fn choose(&mut self, id: &str, oid: Option<&str>, verdict: Verdict) -> Option<Answer> {
-        let ok = verdict == Verdict::Allowed;
+        let ok = matches!(verdict, Verdict::Allowed | Verdict::AllowedAll);
         let label = match verdict {
-            Verdict::Allowed => "Allowed",
+            Verdict::Allowed | Verdict::AllowedAll => "Allowed",
             Verdict::Denied => "Denied",
             Verdict::TurnEnded => "Denied (turn ended)",
         };
@@ -214,7 +367,10 @@ impl Approvals {
         self.answered.insert(id.to_owned());
         let toast = if self.cards[i].docked() {
             let card = self.cards.remove(i);
+            let all = verdict == Verdict::AllowedAll;
             let desc = match (&card.kind, ok) {
+                (AskKind::Command { .. }, true) if all => "Every command now runs without asking.",
+                (_, true) if all => "Every site can now be visited without asking.",
                 (AskKind::Command { .. }, true) => "The agent can run the command.",
                 (AskKind::Command { .. }, false) => "The agent won't run that command.",
                 (AskKind::LocalFile { .. }, true) => "The agent can open the file.",
@@ -223,7 +379,11 @@ impl Approvals {
                 (_, false) => "The agent won't reach that site.",
             };
             let t = ToastOpts::new(if ok { "Allowed" } else { "Blocked" }, desc).timeout(2200.0);
-            Some(if ok { t } else { t.tone(ToastTone::Warn) })
+            Some(if ok && !all {
+                t
+            } else {
+                t.tone(ToastTone::Warn)
+            })
         } else {
             self.cards[i].result = Some((label.to_owned(), ok));
             None
@@ -235,12 +395,16 @@ impl Approvals {
         })
     }
 
-    /// app.ts `finalize` at turn end: every open ask of `turn` reads "Denied (turn ended)".
+    /// app.ts `finalize` at turn end: every open ask of `turn` reads "Denied (turn ended)". One whose answer
+    /// is on its way waits for what the engine says to it.
     pub fn finalize(&mut self, turn: usize) -> Vec<Answer> {
+        for c in self.cards.iter_mut().filter(|c| c.turn == turn) {
+            c.ended = true;
+        }
         let open: Vec<String> = self
             .cards
             .iter()
-            .filter(|c| c.turn == turn && c.result.is_none())
+            .filter(|c| c.turn == turn && c.result.is_none() && c.waiting.is_none())
             .map(|c| c.id.clone())
             .collect();
         open.iter()
@@ -251,7 +415,8 @@ impl Approvals {
     /// Removes `turn`'s unanswered cards, without answering them: a reconnect replays the asks
     /// that still wait.
     pub fn drop_open(&mut self, turn: usize) {
-        self.cards.retain(|c| c.turn != turn || c.result.is_some());
+        self.cards
+            .retain(|c| c.turn != turn || c.result.is_some() || c.waiting.is_some());
     }
 
     /// Any docked card is open.
@@ -264,7 +429,14 @@ impl Approvals {
     pub fn inline_ui(&self, ui: &mut Ui, turn: usize) -> Option<(String, String)> {
         let mut out = None;
         let l = look(ui.ctx());
-        for c in self.cards.iter().filter(|c| c.turn == turn && !c.docked()) {
+        let mine = || self.cards.iter().filter(|c| c.turn == turn && !c.docked());
+        let open: Vec<&str> = mine()
+            .filter(|c| c.result.is_none())
+            .map(|c| c.id.as_str())
+            .collect();
+        let settling =
+            !open.is_empty() && settling(ui.ctx(), Id::unique(("lucid-asks", turn)), open);
+        for c in mine() {
             ui.add_space(8.0);
             let want = ask_width(ui, l, c);
             boxed(ui, &l.ask, Some(l.accent), |ui| {
@@ -300,7 +472,7 @@ impl Approvals {
                                 l.ask.text.weight(600.0).line_label(ui, label, ink);
                             });
                         }
-                        None => out = out.take().or_else(|| option_row(ui, c)),
+                        None => out = out.take().or_else(|| option_row(ui, c, settling)),
                     }
                     ui.add_space(11.0);
                 });
@@ -309,11 +481,50 @@ impl Approvals {
         out
     }
 
+    /// Sends the TLDRs asked for and lands the replies. A failed one can be asked again.
+    pub(super) fn explain(&mut self, ctx: &AreaCtx<'_>) {
+        for (id, body) in
+            std::mem::take(&mut *self.replies.lock().unwrap_or_else(PoisonError::into_inner))
+        {
+            if self.explained.contains_key(&id) {
+                self.explained.insert(id, explanation(body.as_deref()));
+            }
+        }
+        for id in std::mem::take(&mut self.wanted) {
+            let Some(AskKind::Command { cmd, .. }) =
+                self.cards.iter().find(|c| c.id == id).map(|c| &c.kind)
+            else {
+                continue;
+            };
+            let body = serde_json::json!({ "command": cmd }).to_string();
+            let replies = Arc::clone(&self.replies);
+            self.explained.insert(id.clone(), Explained::Asking);
+            ctx.engine().call(
+                EngineCall::post("/api/explain", body),
+                Box::new(move |r| {
+                    replies
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .push((id, r.ok()));
+                }),
+            );
+        }
+    }
+
+    /// TLDR pressed on `id`: asks once, then shows and hides what was said.
+    fn tldr(&mut self, id: &str) {
+        match self.explained.get_mut(id) {
+            Some(Explained::Said { hidden, .. }) => *hidden = !*hidden,
+            Some(Explained::Asking) => {}
+            Some(Explained::Failed(_)) | None => self.wanted.push(id.to_owned()),
+        }
+    }
+
     /// Draws the dock above the composer. Copy and Radar act here; a pressed option comes back.
     /// It is at most `room` high: more asks than that scroll, and a card gives its long texts only what
     /// its answers leave, so that the first card's Block needs no scrolling.
     pub fn dock_ui(
-        &self,
+        &mut self,
         ui: &mut Ui,
         room: f32,
         on_radar: &mut dyn FnMut(&str),
@@ -332,14 +543,19 @@ impl Approvals {
     }
 
     fn cards_ui(
-        &self,
+        &mut self,
         ui: &mut Ui,
         room: f32,
         on_radar: &mut dyn FnMut(&str),
     ) -> Option<(String, String)> {
         let mut out = None;
+        let mut pressed = None;
         let l = look(ui.ctx());
-        for c in self.cards.iter().filter(|c| c.docked()) {
+        let docked = || self.cards.iter().filter(|c| c.docked());
+        // Every card below one that leaves moves up, not only the next.
+        let ids: Vec<&str> = docked().take(DRAWN).map(|c| c.id.as_str()).collect();
+        let settling = settling(ui.ctx(), Id::unique("lucid-asks-dock"), ids);
+        for c in docked().take(DRAWN) {
             let danger = matches!(c.kind, AskKind::Command { danger: true, .. });
             let edge = if danger {
                 l.red
@@ -351,12 +567,10 @@ impl Approvals {
             // What the card needs besides its long texts, from the last frame.
             let rest_id = Id::unique(("lucid-ask-rest", &c.id));
             let rest = ui.data(|d| d.get_temp::<f32>(rest_id));
-            let texts = match &c.kind {
-                AskKind::Command {
-                    program, reason, ..
-                } if program.is_some() || reason.is_some() => 2.0,
-                _ => 1.0,
-            };
+            let explained = self.explained.get(&c.id);
+            let has_why = matches!(&c.kind, AskKind::Command { program, reason, .. } if program.is_some() || reason.is_some());
+            let has_tldr = matches!(explained, Some(Explained::Said { hidden: false, .. }));
+            let texts = 1.0 + f32::from(u8::from(has_why)) + f32::from(u8::from(has_tldr));
             let text_h = rest.map_or(TEXT_MAX, |r| {
                 ((room - r) / texts).clamp(WHY.line_px(), TEXT_MAX)
             });
@@ -376,7 +590,17 @@ impl Approvals {
                             HEAD.line_label(ui, head, ink);
                         });
                         ui.add_space(5.0);
-                        text_drawn += target_ui(ui, c, target, copy_tip, text_h);
+                        let tldr = matches!(c.kind, AskKind::Command { .. })
+                            .then(|| matches!(explained, Some(Explained::Asking)));
+                        let (h, asked) = target_ui(ui, c, (target, text_h), copy_tip, tldr);
+                        text_drawn += h;
+                        if asked {
+                            pressed = Some(c.id.clone());
+                        }
+                        if let Some(e) = explained {
+                            ui.add_space(6.0);
+                            text_drawn += explained_ui(ui, &c.id, e, text_h);
+                        }
                         ui.add_space(7.0);
                         match &c.kind {
                             AskKind::Website { url } => {
@@ -397,22 +621,14 @@ impl Approvals {
                             AskKind::Command {
                                 program, reason, ..
                             } if program.is_some() || reason.is_some() => {
-                                let why = match program {
-                                    Some(p) => {
-                                        format!(
-                                            "{p} \u{b7} {}",
-                                            reason.as_deref().unwrap_or_default()
-                                        )
-                                    }
-                                    None => reason.clone().unwrap_or_default(),
-                                };
+                                let why = why_text(program.as_deref(), reason.as_deref());
                                 text_drawn +=
                                     full_text(ui, (&c.id, "why"), WHY, &why, (l.txt_3, text_h));
                                 ui.add_space(8.0);
                             }
                             _ => {}
                         }
-                        if let Some(p) = option_row(ui, c) {
+                        if let Some(p) = option_row(ui, c, settling) {
                             out = Some(p);
                         }
                         ui.add_space(11.0);
@@ -425,14 +641,37 @@ impl Approvals {
                 ui.ctx().request_repaint();
             }
         }
+        let more = docked().count().saturating_sub(DRAWN);
+        if more > 0 {
+            ui.add_space(6.0);
+            WHY.label(ui, &format!("{more} more questions wait."), l.txt_2);
+        }
+        if let Some(id) = pressed {
+            self.tldr(&id);
+            ui.ctx().request_repaint();
+        }
         out
     }
 }
 
+/// Why a command is asked about: its program and the reason.
+fn why_text(program: Option<&str>, reason: Option<&str>) -> String {
+    let reason = reason.unwrap_or_default();
+    match program {
+        Some(p) => format!("{p} \u{b7} {reason}"),
+        None => reason.to_owned(),
+    }
+}
+
+/// Cards the dock draws at once; the rest move up as these are answered.
+const DRAWN: usize = 12;
 /// The dock never gets smaller than this, however low the window.
 const DOCK_MIN: f32 = 96.0;
 /// A long command, address or reason scrolls from here on.
 const TEXT_MAX: f32 = 120.0;
+
+/// Room for the TLDR button.
+const TLDR_W: f32 = 52.0;
 
 /// `.perm-exec-why`, `.perm-eg-head` and `.perm-url`: a card's text is mono throughout.
 const WHY: TypeStyle = type_scale::LABEL.line(1.45).mono();
@@ -440,7 +679,7 @@ const HEAD: TypeStyle = type_scale::ROW.weight(600.0).mono();
 const TARGET: TypeStyle = type_scale::SMALL.line(1.45).spacing(0.07).mono();
 
 /// `part`, with the card's mono in its label.
-fn mono(part: &Part) -> Part {
+fn mono(part: &LookPart) -> LookPart {
     let mut part = part.clone();
     part.text = part.text.mono();
     part
@@ -468,7 +707,14 @@ fn dock_width(ui: &Ui, l: &Look, c: &PermCard) -> f32 {
     options
         .chain([
             text_width(ui, HEAD, head) + 20.0,
-            text_width(ui, TARGET, target) + copy + l.ask_target.margin().sum().x,
+            text_width(ui, TARGET, target)
+                + copy
+                + if matches!(c.kind, AskKind::Command { .. }) {
+                    6.0 + TLDR_W
+                } else {
+                    0.0
+                }
+                + l.ask_target.margin().sum().x,
             why,
         ])
         .fold(260.0, f32::max)
@@ -527,50 +773,117 @@ fn dock_head<'a>(
     }
 }
 
-/// `.perm-egress-target`: the address or the command in full, with Copy at its right.
-/// Returns the height its text took.
-fn target_ui(ui: &mut Ui, c: &PermCard, target: &str, copy_tip: &str, max_h: f32) -> f32 {
+/// `.perm-tldr-out`: the explanation under the command, or why there is none. Returns the height the
+/// explanation took.
+fn explained_ui(ui: &mut Ui, id: &str, e: &Explained, max_h: f32) -> f32 {
+    let l = look(ui.ctx());
+    match e {
+        Explained::Asking => {
+            WHY.label(ui, "Explaining\u{2026}", l.txt_3);
+        }
+        Explained::Said { hidden: true, .. } => {}
+        Explained::Said { text, model, .. } => {
+            let h = full_text(ui, (&id.to_owned(), "tldr"), WHY, text, (l.txt, max_h));
+            if let Some(model) = model {
+                WHY.label(ui, &format!("explained by {model}"), l.txt_4);
+            }
+            return h;
+        }
+        Explained::Failed(why) => {
+            ui.horizontal(|ui| {
+                glyph(ui, "info", 12.0, l.amber);
+                ui.add_space(7.0);
+                ui.vertical(|ui| WHY.label(ui, why, l.txt_2));
+            });
+        }
+    }
+    0.0
+}
+
+/// `.perm-egress-target`: the address or the command in full, with Copy at its right and, beside a
+/// command's Copy, TLDR (`tldr` says whether one is being fetched). Returns the height its text took and
+/// whether TLDR was pressed.
+fn target_ui(
+    ui: &mut Ui,
+    c: &PermCard,
+    (target, max_h): (&str, f32),
+    copy_tip: &str,
+    tldr: Option<bool>,
+) -> (f32, bool) {
     const ICON: f32 = 12.0;
     let l = look(ui.ctx());
     let copy = &l.ask_copy;
     let m = copy.margin();
     let size = vec2(ICON, ICON) + m.sum();
     let mut text_h = 0.0;
+    let mut pressed = false;
+    let mut tools = |ui: &mut Ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
+        named(&r, Role::Button, "Copy");
+        let face = if r.has_focus() {
+            &copy.focus
+        } else if r.hovered() {
+            &copy.hover
+        } else {
+            &copy.rest
+        };
+        face.paint(ui.painter(), rect);
+        let at = egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(ICON));
+        paint_icon(ui.painter(), at, "copy", face.text);
+        let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
+        if tooltip(r, copy_tip).clicked() {
+            ui.ctx().copy_text(target.to_owned());
+        }
+        if let Some(asking) = tldr {
+            ui.add_enabled_ui(!asking, |ui| {
+                let tip = "Explain this command in plain terms (uses a cheap model)";
+                let r = part_button(ui, &mono(&l.button), None, "TLDR", PartSize::Fit);
+                pressed = tooltip(r, tip).clicked();
+            });
+        }
+    };
+    let tools_w = if tldr.is_some() {
+        size.x + 6.0 + TLDR_W
+    } else {
+        size.x
+    };
     boxed(ui, &l.ask_target, None, |ui| {
         let all = ui.available_width();
         ui.set_min_width(all);
+        let beside = all - tools_w - l.ask_target.gap;
+        // In a narrow column the buttons stand below: the text keeps the width.
+        if beside < BESIDE_MIN {
+            ui.vertical(|ui| {
+                text_h = full_text(ui, (&c.id, "target"), TARGET, target, (l.txt_2, max_h));
+                ui.add_space(6.0);
+                ui.horizontal(&mut tools);
+            });
+            return;
+        }
         ui.horizontal_top(|ui| {
             // The scroll area is given room to be measured in: a zero height would hide the command.
-            let text = vec2(all - size.x - l.ask_target.gap, max_h);
+            let text = vec2(beside, max_h);
             ui.allocate_ui_with_layout(text, Layout::top_down(Align::Min), |ui| {
                 ui.set_min_width(text.x);
                 let color = (l.txt_2, max_h);
                 text_h = full_text(ui, (&c.id, "target"), TARGET, target, color);
             });
             ui.add_space(l.ask_target.gap);
-            let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
-            named(&r, Role::Button, "Copy");
-            let face = if r.has_focus() {
-                &copy.focus
-            } else if r.hovered() {
-                &copy.hover
-            } else {
-                &copy.rest
-            };
-            face.paint(ui.painter(), rect);
-            let at = egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(ICON));
-            paint_icon(ui.painter(), at, "copy", face.text);
-            let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
-            if tooltip(r, copy_tip).clicked() {
-                ui.ctx().copy_text(target.to_owned());
-            }
+            ui.horizontal_top(&mut tools);
         });
     });
-    text_h
+    (text_h, pressed)
 }
 
-/// What the user judges, wrapped in full (app.ts `.perm-detail`); text over `max_h` scrolls. Returns the
-/// height it took.
+/// Less room than this beside the buttons, and a command gets the whole width.
+const BESIDE_MIN: f32 = 140.0;
+/// Room for the scroll bar beside a text that is cut.
+const BAR: f32 = 10.0;
+
+/// What the user judges, wrapped in full (app.ts `.perm-detail`), with what draws nothing named
+/// ([`plain_sight`]). Text over `max_h` scrolls: its bar is always in view, and a line under it says how much
+/// more there is. Returns the height the text took.
 fn full_text(
     ui: &mut Ui,
     salt: (&String, &str),
@@ -578,17 +891,77 @@ fn full_text(
     text: &str,
     (color, max_h): (Color32, f32),
 ) -> f32 {
-    egui::ScrollArea::vertical()
-        .id_salt(salt)
-        .max_height(max_h)
-        // Short text takes its own height, not the 64 px scroll minimum.
-        .min_scrolled_height(0.0)
-        .show(ui, |ui| style.label(ui, text, color))
-        .inner_rect
-        .height()
+    let l = look(ui.ctx());
+    let mut job = egui::text::LayoutJob::default();
+    for (part, words) in plain_sight::parts(text) {
+        let ink = match part {
+            Part::Text => color,
+            Part::Note => l.amber,
+        };
+        job.append(&words, 0.0, style.format(ui.ctx(), ink));
+    }
+    job.wrap.max_width = ui.available_width();
+    let mut galley = ui.painter().layout_job(job.clone());
+    let cut = galley.size().y > max_h + 0.5;
+    if cut {
+        job.wrap.max_width = (ui.available_width() - BAR).max(0.0);
+        galley = ui.painter().layout_job(job);
+    }
+    let out = ui
+        .scope(|ui| {
+            let mut area = egui::ScrollArea::vertical()
+                .id_salt(salt)
+                .max_height(max_h)
+                // Its own height, however little room is left: short text takes no 64 px, and text never
+                // collapses to nothing.
+                .min_scrolled_height(galley.size().y.min(max_h));
+            if cut {
+                let bar = &mut ui.spacing_mut().scroll;
+                bar.floating_allocated_width = BAR;
+                bar.dormant_background_opacity = 0.4;
+                bar.dormant_handle_opacity = 0.8;
+                area = area.scroll_bar_visibility(ScrollBarVisibility::AlwaysVisible);
+            }
+            area.show(ui, |ui| ui.add(egui::Label::new(galley)))
+        })
+        .inner;
+    let height = out.inner_rect.height();
+    if cut {
+        let below = out.content_size.y - out.state.clamped_offset().y - height;
+        let said = match (below / style.line_px()).round() {
+            n if n < 1.0 => "End of the text".to_owned(),
+            1.0 => "1 more line below".to_owned(),
+            n => format!("{n:.0} more lines below"),
+        };
+        MORE.label(ui, &said, l.amber);
+    }
+    height
 }
 
-fn option_row(ui: &mut Ui, c: &PermCard) -> Option<(String, String)> {
+/// How much more there is under a text that is cut.
+const MORE: TypeStyle = type_scale::LABEL.weight(600.0).mono();
+
+/// A card's answers. They take no press while the card is `settling` or an answer is on its way.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "takes the answer of `settling` as it is"
+)]
+fn option_row(ui: &mut Ui, c: &PermCard, settling: bool) -> Option<(String, String)> {
+    let l = look(ui.ctx());
+    if c.failed {
+        WHY.label(ui, "Your answer was not taken. Answer again.", l.red_txt);
+        ui.add_space(6.0);
+    }
+    let on = !settling && c.waiting.is_none();
+    let out = ui.add_enabled_ui(on, |ui| options_ui(ui, c)).inner;
+    if c.waiting.is_some() {
+        ui.add_space(6.0);
+        WHY.label(ui, "Sending your answer\u{2026}", l.txt_2);
+    }
+    out
+}
+
+fn options_ui(ui: &mut Ui, c: &PermCard) -> Option<(String, String)> {
     let mut out = None;
     let l = look(ui.ctx());
     let mut options = |ui: &mut Ui, size: PartSize| {
@@ -596,9 +969,9 @@ fn option_row(ui: &mut Ui, c: &PermCard) -> Option<(String, String)> {
             let allow = is_allow_opt(o.kind.as_deref(), &o.option_id);
             // `eg-allow` for once, `eg-danger` for good, `eg-block` for no.
             let part = match (size, allow) {
+                _ if o.kind.as_deref() == Some("danger") => &l.ask_always,
                 (PartSize::Fit, true) => &l.button_primary,
                 (PartSize::Fit, false) => &l.button_refuse,
-                (PartSize::Full, _) if o.kind.as_deref() == Some("danger") => &l.ask_always,
                 (PartSize::Full, false) => &l.ask_block,
                 (PartSize::Full, true) => &l.ask_allow,
             };
@@ -643,24 +1016,29 @@ mod tests {
         }
     }
 
+    /// Answers and lets the engine take it; returns the body sent and the toast.
+    fn answer(a: &mut Approvals, id: &str, oid: &str) -> (String, Option<ToastOpts>) {
+        let body = a.pick(id, Some(oid)).expect("an option").body();
+        (body, a.on_receipt(id, Receipt::Taken))
+    }
+
     #[test]
     fn inline_pick_and_finalize() {
         let mut a = Approvals::default();
-        a.add(
-            r#"{"id":"p1","tool":"edit"}"#,
-            1,
+        let options = || {
             vec![
-                opt("y", "Allow", "allow_once"),
-                opt("n", "Deny", "reject_once"),
-            ],
-        );
-        a.add(r#"{"id":"p1","tool":"edit"}"#, 1, Vec::new());
-        a.add(r#"{"id":"p2","tool":"bash"}"#, 1, Vec::new());
+                opt("grant:allow", "Grant until revoked", "allow"),
+                opt("grant:deny", "Deny", "reject"),
+            ]
+        };
+        a.add(r#"{"id":"p1","tool":"sandbox_grant_dir"}"#, 1, options());
+        a.add(r#"{"id":"p1","tool":"sandbox_grant_dir"}"#, 1, Vec::new());
+        a.add(r#"{"id":"p2","tool":"sandbox_grant_dir"}"#, 1, Vec::new());
         assert_eq!(a.cards().len(), 2, "replay ignored");
-        let ans = a.pick("p1", Some("n")).expect("answer");
-        assert_eq!(ans.body(), r#"{"id":"p1","optionId":"n"}"#);
+        let (body, _) = answer(&mut a, "p1", "grant:deny");
+        assert_eq!(body, r#"{"id":"p1","optionId":"grant:deny"}"#);
         assert_eq!(a.cards()[0].result, Some(("Denied".into(), false)));
-        assert!(a.pick("p1", Some("y")).is_none(), "answered once");
+        assert!(a.pick("p1", Some("grant:allow")).is_none(), "answered once");
         let fin = a.finalize(1);
         assert_eq!(fin.len(), 1);
         assert_eq!(fin[0].body(), r#"{"id":"p2","optionId":null}"#);
@@ -671,56 +1049,61 @@ mod tests {
     }
 
     #[test]
-    fn docked_answers_toast_and_leave() {
+    fn an_answer_on_its_way_survives_a_rejoin() {
         let mut a = Approvals::default();
-        a.add(
-            r#"{"id":"e","tool":"fetch","egress":true,"url":"https://x.dev"}"#,
-            1,
-            vec![
-                opt("ok", "Allow this site", "allow"),
-                opt("no", "Block", "reject"),
-            ],
-        );
-        a.add(
-            r#"{"id":"c","tool":"bash","exec":true,"detail":"rm -rf x","danger":true}"#,
-            1,
-            vec![opt("ok", "Run once", "allow")],
-        );
-        assert!(a.has_dock());
-        let t = a
-            .pick("e", Some("no"))
-            .and_then(|x| x.toast)
-            .expect("toast");
-        assert_eq!(
-            (t.title.as_str(), t.desc.as_str()),
-            ("Blocked", "The agent won't reach that site.")
-        );
-        assert_eq!(t.tone, ToastTone::Warn);
-        let t = a
-            .pick("c", Some("ok"))
-            .and_then(|x| x.toast)
-            .expect("toast");
-        assert_eq!(
-            (t.title.as_str(), t.desc.as_str()),
-            ("Allowed", "The agent can run the command.")
-        );
-        assert!(!a.has_dock(), "dock removed when empty");
+        let ev = r#"{"id":"e","tool":"fetch","egress":true,"url":"https://x.dev"}"#;
+        let options = || vec![opt("egress:deny", "Block", "reject")];
+        a.add(ev, 1, options());
+        assert!(a.pick("e", Some("egress:deny")).is_some());
+        a.drop_open(1);
+        a.add(ev, 1, options());
+        assert_eq!(a.cards().len(), 1);
+        let t = a.on_receipt("e", Receipt::Taken).expect("toast");
+        assert_eq!((t.title.as_str(), t.tone), ("Blocked", ToastTone::Warn));
+        a.add(ev, 1, options());
+        assert!(!a.has_dock(), "answered id not reopened");
+        a.add(r#"{"id":"","tool":"fetch","egress":true}"#, 1, options());
+        assert!(!a.has_dock(), "empty id skipped");
     }
 
     #[test]
-    fn reject_always_is_denied_and_replays_stay_closed() {
-        let mut a = Approvals::default();
-        let ev = r#"{"id":"e","tool":"fetch","egress":true,"url":"https://x.dev"}"#;
-        let opts = || vec![opt("never", "Never", "reject_always")];
-        a.add(r#"{"id":"","tool":"fetch","egress":true}"#, 1, opts());
-        assert!(!a.has_dock(), "empty id skipped");
-        a.add(ev, 1, opts());
-        let t = a
-            .pick("e", Some("never"))
-            .and_then(|x| x.toast)
-            .expect("toast");
-        assert_eq!(t.title, "Blocked");
-        a.add(ev, 1, opts());
-        assert!(!a.has_dock(), "answered id not reopened");
+    fn the_kind_of_an_option_decides() {
+        for (kind, id, allows) in [
+            (Some("allow"), "exec:allow-once", true),
+            (Some("danger"), "exec:danger", true),
+            (Some("danger"), "egress:danger", true),
+            (Some("reject"), "exec:deny", false),
+            (Some("reject"), "grant:deny", false),
+            (Some("reject_always"), "allow", false),
+            (Some("allow_once"), "no", true),
+            // Without a kind the words of the id decide.
+            (None, "grant:deny", false),
+            (None, "grant:allow", true),
+            (None, "egress:allow-once", true),
+            (None, "exec:danger", true),
+            (Some(""), "deny", false),
+        ] {
+            assert_eq!(is_allow_opt(kind, id), allows, "{kind:?} {id}");
+        }
+    }
+
+    #[test]
+    fn only_a_clear_yes_is_a_receipt() {
+        let of = |b: &str| receipt(Ok(b.to_owned()));
+        assert_eq!(
+            of(r#"{"ok":true,"data":{"resolved":true}}"#),
+            Receipt::Taken
+        );
+        assert_eq!(
+            of(r#"{"ok":true,"data":{"resolved":false}}"#),
+            Receipt::Late
+        );
+        for body in ["", "{}", r#"{"ok":true}"#, r#"{"data":{"resolved":true}}"#] {
+            assert!(matches!(of(body), Receipt::Failed(_)), "{body}");
+        }
+        assert_eq!(
+            of(r#"{"ok":false,"error":"no"}"#),
+            Receipt::Failed("no".into())
+        );
     }
 }

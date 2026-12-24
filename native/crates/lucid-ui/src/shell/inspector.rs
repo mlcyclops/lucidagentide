@@ -17,7 +17,7 @@ use super::sidebar::{Drag, resizer};
 use super::titlebar::{Look, QUIET, icon_button};
 use super::{Shell, signals, slot};
 use crate::areas::{AreaCtx, AreaId};
-use crate::old_window::{self, Offered, Place};
+use crate::old_window::{Place, button_to};
 
 /// `.inspector.rail .metrics-rail`: `padding: 8px 6px 8px 13px`, tiles at least 48 wide, at most
 /// 168 in all.
@@ -196,26 +196,25 @@ impl Shell {
                 .auto_shrink(false)
                 .show(ui, |ui| {
                     lucid_ui_kit::clip::report_clip(ui);
-                    let tab = self.frame.inspector.tab();
-                    if old_window::offered(ui.ctx()) == Offered::Yes {
-                        let (title, at) = match tab {
-                            Tab::Security => ("Security", "security"),
-                            Tab::Memory => ("Memory & context", "memory"),
-                        };
-                        if ui.button(format!("Open {title}")).clicked() {
-                            self.open_old(ui.ctx(), Place::new(title, at));
-                        }
-                        ui.add_space(8.0);
-                    }
-                    let what = match tab {
+                    match self.frame.inspector.tab() {
                         Tab::Security => {
-                            "The Security panel is not in this version yet. The gate itself works: it scans and blocks in the engine."
+                            let ctx = AreaCtx::new(p, &self.requests, self.engine.as_ref())
+                                .with_prefs(self.prefs.as_ref());
+                            self.mounts.security.ui(ui, &ctx, &mut self.frame.security);
                         }
                         Tab::Memory => {
-                            "The Memory panel is not in this version yet. The narrow rail shows its figures."
+                            let ctx = AreaCtx::new(p, &self.requests, self.engine.as_ref());
+                            let place = Place::new("Memory & context", "memory");
+                            if button_to(ui, &ctx, "Open Memory & context", place) {
+                                return;
+                            }
+                            let what = "The Memory panel is not in this version yet. The narrow rail shows its figures.";
+                            ui.add(
+                                Label::new(RichText::new(what).size(12.5).color(color(p, "txt-3")))
+                                    .wrap(),
+                            );
                         }
-                    };
-                    ui.add(Label::new(RichText::new(what).size(12.5).color(color(p, "txt-3"))).wrap());
+                    }
                     ui.add_space(16.0);
                 });
         });

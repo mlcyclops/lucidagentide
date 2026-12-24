@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::path::PathBuf;
 
-use crate::old_window::{self, Offered};
+use crate::old_window;
 use egui::{Rect, RichText, Ui};
 use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::widgets::ToastOpts;
@@ -26,6 +26,7 @@ use self::jobs::recovery::{Outcome, RunId, RunOpts};
 
 pub mod ask_lucid;
 pub mod chat;
+pub(crate) mod context_meter;
 pub mod creator;
 pub mod design;
 pub mod fleet;
@@ -34,8 +35,11 @@ pub mod jobs;
 pub mod kgw;
 pub mod knowledge_flat;
 pub mod mascot;
+pub(crate) mod omp_lists;
 pub mod onboarding;
 pub mod orbit;
+pub(crate) mod palette;
+pub(crate) mod plain_sight;
 pub mod preview;
 pub mod providers;
 pub mod remote;
@@ -294,6 +298,10 @@ pub struct FloatingDialog {
     /// Draws a backdrop, and nothing behind it takes input (`.modal-ov`).
     pub modal: bool,
 }
+
+/// A button of area `id` outside the rail was pressed: opens it, or closes it when it shows.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct PressArea(pub(crate) AreaId);
 
 /// Something that happened to the window, sent to every area ([`Area::on_event`]).
 ///
@@ -751,7 +759,13 @@ impl<'a> AreaCtx<'a> {
 
     /// Whether what is not ported opens in the old window.
     pub fn old_window(&self) -> bool {
-        self.requests.old_window.get()
+        self.requests.has_old_window()
+    }
+
+    /// Whether this build has the area `id` in the old window.
+    pub(crate) fn in_old_window(&self, id: AreaId) -> bool {
+        let without = self.requests.old_window.get();
+        without.is_some_and(|w| !w.contains(&id))
     }
 
     /// The active palette, for token colors (`palette().color("accent")`).
@@ -987,13 +1001,24 @@ pub struct Requests {
     /// The startup recovery is restoring the previous session.
     restoring: Cell<bool>,
     /// What is not ported opens in the old window ([`crate::old_window`]).
-    old_window: Cell<bool>,
+    /// `Some`: with the areas this build does not have.
+    old_window: Cell<Option<&'static [AreaId]>>,
 }
 
 impl Requests {
-    /// Says whether the app offers the old window.
-    pub(crate) fn set_old_window(&self, offered: Offered) {
-        self.old_window.set(offered == Offered::Yes);
+    /// Whether what is not ported opens in the old window.
+    pub(crate) fn has_old_window(&self) -> bool {
+        self.old_window.get().is_some()
+    }
+
+    /// Raises `event` for every area at the start of the next frame.
+    pub(crate) fn raise(&self, event: ShellEvent) {
+        self.events.borrow_mut().push(event);
+    }
+
+    /// Says whether the app offers the old window, and which areas this build does not have.
+    pub(crate) fn set_old_window(&self, without: Option<&'static [AreaId]>) {
+        self.old_window.set(without);
     }
 
     /// Takes every queued toast, oldest first.

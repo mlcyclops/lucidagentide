@@ -68,24 +68,9 @@ impl OldWindows {
     }
 }
 
-/// Whether the app offers the old window.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Offered {
-    Yes,
-    No,
-}
-
-/// Whether the app offers it in the window behind `ctx`.
-pub(crate) fn offered(ctx: &Context) -> Offered {
-    match OldWindows::of(ctx) {
-        Some(_) => Offered::Yes,
-        None => Offered::No,
-    }
-}
-
-/// The areas Search leaves out.
-pub(crate) fn without(ctx: &Context) -> &'static [AreaId] {
-    OldWindows::of(ctx).map_or(&[], |o| o.without)
+/// Which areas this build does not have, or `None` while the app does not offer the old window.
+pub(crate) fn offered(ctx: &Context) -> Option<&'static [AreaId]> {
+    OldWindows::of(ctx).map(|o| o.without)
 }
 
 /// A place of the old window (`desktop/renderer/companion.ts`) and what the bar above it says.

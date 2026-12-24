@@ -8,14 +8,15 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use egui::{
-    Align, Button, Color32, ComboBox, Id, Label, Layout, Modal, RichText, ScrollArea, TextEdit, Ui,
-    vec2,
-};
-use lucid_ui_kit::theme::Palette;
-use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, icon_button, tooltip};
+use egui::{Id, Rect, Role, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, pos2, vec2};
+use lucid_ui_kit::look::look;
+use lucid_ui_kit::paint::{alpha, mix, paint_icon};
+use lucid_ui_kit::parts::{Button, ButtonKind, TextInput};
+use lucid_ui_kit::type_scale::{SMALL, TINY, TypeStyle};
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone, tooltip};
 use serde_json::{Value as Json, json};
 
+use super::super::skin::{IconBtn, at, line, line_in, select, sheet, text_area};
 use crate::areas::{AreaCtx, EngineCall};
 
 /// A cadence (`Cadence`).
@@ -228,8 +229,12 @@ enum Loaded {
     List(Vec<Automation>),
 }
 
-/// The disabled "Run now" button's width, so every row's actions line up.
-const RUN_W: f32 = 72.0;
+/// `.goal-lbl`, `.goal-modal-sub` and `.goal-modal-h`.
+const LABEL: TypeStyle = TypeStyle::new(13.0).weight(600.0);
+const SUB: TypeStyle = TypeStyle::new(13.0).line(1.5);
+const TITLE: TypeStyle = TypeStyle::new(16.5).weight(650.0);
+/// The browser's own height of a select in `.prov-key`.
+const SELECT_H: f32 = 35.6;
 
 #[derive(Debug, Default)]
 struct Inbox {
@@ -263,22 +268,21 @@ fn lock(m: &Mutex<Inbox>) -> std::sync::MutexGuard<'_, Inbox> {
 }
 
 impl Automations {
-    /// The header's "Automations" button.
-    pub(in crate::areas::fleet) fn button(&mut self, ui: &mut Ui) {
-        let b = ui.add(Button::new("Automations").min_size(vec2(0.0, 24.0)));
-        let b = tooltip(
-            b,
-            "Scheduled automations|Saved /goal specs and agent runs on a cadence, only while the app is open. Each starts disabled.",
-        );
-        if b.clicked() {
+    /// Its row in the Fleet's More menu; the panel gives the focus back to `opener`. True when picked.
+    pub(in crate::areas::fleet) fn menu_item(&mut self, ui: &mut Ui, opener: Id) -> bool {
+        let r = crate::areas::fleet::dock::menu_row(ui, "clock", "Automations", false);
+        let tip = "Scheduled automations|Saved /goal specs and agent runs on a cadence, only while the app is open. Each starts disabled.";
+        let picked = tooltip(r, tip).clicked();
+        if picked {
             self.open = true;
-            self.opener = Some(b.id);
+            self.opener = Some(opener);
             self.focus_in = true;
             self.list = Loaded::Loading;
             let mut i = lock(&self.inbox);
             i.list = None;
             i.reload = true;
         }
+        picked
     }
 
     fn reload(&self, ctx: &AreaCtx<'_>, repaint: egui::Context) {
@@ -330,7 +334,7 @@ impl Automations {
 
     /// Draws the panel when open: a modal Esc or a press outside closes, focus returning to the
     /// button.
-    pub(in crate::areas::fleet) fn show(&mut self, ui: &Ui, p: &Palette, ctx: &AreaCtx<'_>) {
+    pub(in crate::areas::fleet) fn show(&mut self, ui: &Ui, ctx: &AreaCtx<'_>) {
         // A create's answer toasts even when the panel closed meanwhile, as in the TS.
         let saved = std::mem::take(&mut lock(&self.inbox).saved);
         for ok in saved {
@@ -369,41 +373,34 @@ impl Automations {
         if reload {
             self.reload(ctx, egui_ctx.clone());
         }
-        let col = |t: &str| p.color(t).unwrap_or(Color32::GRAY);
-        let width = (ui.ctx().content_rect().width() * 0.8).min(620.0);
-        let resp = Modal::new(Id::unique("fleet-automations")).show(&egui_ctx, |ui| {
-            ui.set_min_width(width);
-            ui.set_max_width(width);
-            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-            let mut close = false;
-            ui.horizontal(|ui| {
-                ui.add(Label::new(RichText::new("Run now or on a schedule?").strong().size(14.0)).selectable(false));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    close = button(ui, "Close").on_hover_text("Close (Esc)").clicked();
-                });
-            });
-            ui.add(
-                Label::new(
-                    RichText::new("Save a goal as an automation that runs on a cadence while the app is open.")
-                        .size(11.5)
-                        .color(col("txt-3")),
-                )
-                .truncate(),
-            );
+        let l = look(ui.ctx());
+        let mut close = false;
+        let id = Id::unique("fleet-automations");
+        let name = "Automations";
+        let asked = sheet(ui, id, name, &l.goal_card, (560.0, 0.88), |ui| {
+            let size = vec2(ui.available_width(), 30.0);
+            let (row, _) = ui.allocate_exact_size(size, Sense::hover());
+            line_in(ui, row, TITLE, "Run now or on a schedule?", l.txt);
+            let btn = IconBtn {
+                part: &l.sheet_close,
+                icon: ("close", 16.0),
+                name: "Close",
+                tip: "Close (Esc)",
+                ink: None,
+            };
+            let spot = row.with_min_x(row.right() - 30.0);
+            close = at(ui, spot, "close", |ui| btn.show(ui)).clicked();
+            ui.add_space(4.0);
+            let sub = "Save a goal as an automation that runs on a cadence while the app is open.";
+            SUB.label(ui, sub, l.txt_2);
+            ui.add_space(10.0);
             self.form(ui, ctx, &egui_ctx);
-            ui.separator();
-            ui.add(Label::new(RichText::new("Scheduled automations").strong()).selectable(false));
-            // The list scrolls, so every row stays reachable however many there are.
-            let cap = (ui.ctx().content_rect().height() * 0.45).max(120.0);
-            // Both bounds: egui's default minimum (64) would otherwise cut a short list.
-            egui::ScrollArea::vertical()
-                .min_scrolled_height(cap)
-                .max_height(cap)
-                .auto_shrink([false, true])
-                .show(ui, |ui| self.rows(ui, p, ctx, &egui_ctx));
-            close
+            ui.add_space(16.0);
+            heading(ui, "clock", "Scheduled automations");
+            ui.add_space(5.0);
+            self.rows(ui, ctx, &egui_ctx);
         });
-        if resp.inner || resp.should_close() {
+        if close || asked {
             self.open = false;
             self.refocus = true;
             egui_ctx.request_repaint();
@@ -411,48 +408,53 @@ impl Automations {
     }
 
     fn form(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, egui_ctx: &egui::Context) {
-        // A long goal scrolls inside its box, so Save stays in the window.
-        let goal = ScrollArea::vertical()
-            .id_salt("fleet-auto-goal")
-            .max_height(GOAL_H)
-            .show(ui, |ui| {
-                // A text area, as `#goalGoal`: pasted line breaks reach the engine.
-                ui.add(
-                    TextEdit::multiline(&mut self.form.goal)
-                        .desired_rows(2)
-                        .hint_text("Goal for the loop to pursue")
-                        .desired_width(ui.available_width()),
-                )
-            })
-            .inner;
-        ui.ctx()
-            .accesskit_node_builder(goal.id, |n| n.set_label("Goal"));
+        let l = look(ui.ctx());
+        // A long goal scrolls inside its box, so Save stays in the window; pasted line breaks reach
+        // the engine.
+        let hint = "Goal for the loop to pursue";
+        let goal = text_area(ui, &mut self.form.goal, "Goal", hint, (3, GOAL_H));
         if std::mem::take(&mut self.focus_in) {
             goal.request_focus();
         }
+        ui.add_space(12.0);
+        heading(ui, "clock", "Schedule");
+        ui.add_space(6.0);
         ui.horizontal(|ui| {
-            let kind = ComboBox::from_id_salt("fleet-auto-kind")
-                .selected_text(if self.form.sched == Sched::Daily { "Daily at\u{2026}" } else { "Every\u{2026}" })
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.form.sched, Sched::Every, "Every\u{2026}");
-                    ui.selectable_value(&mut self.form.sched, Sched::Daily, "Daily at\u{2026}");
-                });
-            ui.ctx().accesskit_node_builder(kind.response.id, |n| n.set_label("Schedule"));
-            if self.form.sched == Sched::Daily {
-                let t = ui.add(TextEdit::singleline(&mut self.form.hhmm).desired_width(60.0));
-                ui.ctx().accesskit_node_builder(t.id, |n| n.set_label("Time (HH:MM)"));
+            ui.spacing_mut().item_spacing.x = 6.0;
+            let label = |ui: &Ui, id: Id, name: &str| {
+                ui.ctx().accesskit_node_builder(id, |n| n.set_label(name));
+            };
+            let shown = if self.form.sched == Sched::Daily {
+                "Daily at\u{2026}"
             } else {
-                let t = ui.add(TextEdit::singleline(&mut self.form.every).desired_width(50.0));
-                ui.ctx().accesskit_node_builder(t.id, |n| n.set_label("Every how many"));
-                let unit = ComboBox::from_id_salt("fleet-auto-unit")
-                    .selected_text(if self.form.unit == Unit::Hours { "hours" } else { "minutes" })
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut self.form.unit, Unit::Minutes, "minutes");
-                        ui.selectable_value(&mut self.form.unit, Unit::Hours, "hours");
-                    });
-                ui.ctx().accesskit_node_builder(unit.response.id, |n| n.set_label("Unit"));
+                "Every\u{2026}"
+            };
+            let part = &l.input;
+            let kind = select(ui, "fleet-auto-kind", part, (120.0, SELECT_H), shown, |ui| {
+                ui.selectable_value(&mut self.form.sched, Sched::Every, "Every\u{2026}");
+                ui.selectable_value(&mut self.form.sched, Sched::Daily, "Daily at\u{2026}");
+            });
+            label(ui, kind.response.id, "Schedule");
+            if self.form.sched == Sched::Daily {
+                ui.add(TextInput::new(&mut self.form.hhmm, "Time (HH:MM)").width(76.0));
+            } else {
+                ui.add(TextInput::new(&mut self.form.every, "Every how many").width(64.0));
+                let shown = if self.form.unit == Unit::Hours {
+                    "hours"
+                } else {
+                    "minutes"
+                };
+                let unit = select(ui, "fleet-auto-unit", part, (120.0, SELECT_H), shown, |ui| {
+                    ui.selectable_value(&mut self.form.unit, Unit::Minutes, "minutes");
+                    ui.selectable_value(&mut self.form.unit, Unit::Hours, "hours");
+                });
+                label(ui, unit.response.id, "Unit");
             }
-            if button(ui, "Save automation").clicked() {
+            let save = Button::new("Save automation")
+                .icon("check")
+                .kind(ButtonKind::Ok);
+            ui.add_space((ui.available_width() - save.measure(ui)).max(0.0));
+            if ui.add(save).clicked() {
                 let goal = self.form.goal.trim();
                 if goal.is_empty() {
                     ctx.toast(
@@ -469,10 +471,10 @@ impl Automations {
         });
     }
 
-    fn rows(&self, ui: &mut Ui, p: &Palette, ctx: &AreaCtx<'_>, egui_ctx: &egui::Context) {
-        let col = |t: &str| p.color(t).unwrap_or(Color32::GRAY);
+    fn rows(&self, ui: &mut Ui, ctx: &AreaCtx<'_>, egui_ctx: &egui::Context) {
+        let l = look(ui.ctx());
         let quiet = |ui: &mut Ui, t: &str| {
-            ui.add(Label::new(RichText::new(t).size(12.0).color(col("txt-3"))).truncate());
+            line(ui, SMALL, t, l.txt_4, t);
         };
         let list = match &self.list {
             Loaded::Loading => return quiet(ui, "Loading automations\u{2026}"),
@@ -491,83 +493,145 @@ impl Automations {
             }
             Loaded::List(l) => l,
         };
-        for a in list {
-            ui.push_id(&a.id, |ui| {
-                ui.horizontal(|ui| {
-                    let (word, tone) = if a.enabled {
-                        ("On", "green")
-                    } else {
-                        ("Off", "txt-3")
-                    };
-                    let t = ui.add(
-                        Button::new(RichText::new(word).color(col(tone)))
-                            .selected(a.enabled)
-                            .min_size(vec2(40.0, 24.0)),
-                    );
-                    let verb = if a.enabled { "Disable" } else { "Enable" };
-                    ui.ctx().accesskit_node_builder(t.id, |n| n.set_label(verb));
-                    if t.on_hover_text(verb).clicked() {
-                        let body = json!({ "id": a.id, "enabled": !a.enabled });
-                        self.post(ctx, egui_ctx.clone(), "/api/automations/enable", &body);
-                    }
-                    let w = (ui.available_width() - RUN_W - 28.0 - 3.0 * 8.0).max(40.0);
-                    ui.vertical(|ui| {
-                        ui.set_width(w);
-                        ui.spacing_mut().item_spacing.y = 2.0;
-                        // PORT-QUIRK: the TS cuts the goal at 80 chars (`slice(0, 80)`); kept,
-                        // with an ellipsis so the cut reads as one (Invariant 11).
-                        let mut goal: String = a.goal.chars().take(80).collect();
-                        if a.goal.chars().nth(80).is_some() {
-                            goal.push('\u{2026}');
-                        }
-                        // Deliberate: the TS row has no kind mark; an agent run's goal reads
-                        // "Run agent: ..." already, so the prefix only names the kind (FLEET-940).
-                        let goal = if a.agent {
-                            format!("Agent run \u{b7} {goal}")
-                        } else {
-                            goal
-                        };
-                        ui.add(Label::new(RichText::new(goal).color(col("txt"))).truncate());
-                        let mut meta = list_label(&a.cadence);
-                        match &a.last_result {
-                            Some(r) => {
-                                meta.push_str(" \u{b7} last: ");
-                                meta.extend(r.chars().take(60));
-                                // Deliberate: the TS `slice(0, 60)` cuts mid-word silently; an
-                                // ellipsis says there is more (the tip has it all).
-                                if r.chars().nth(60).is_some() {
-                                    meta.push('\u{2026}');
-                                }
-                            }
-                            None => meta.push_str(" \u{b7} not run yet"),
-                        }
-                        // Deliberate: the TS has no tip here; this one carries the engine's
-                        // cadence words and the whole last result (a gate's "suspended: ...").
-                        let tip = format!(
-                            "{}{}",
-                            cadence_label(&a.cadence),
-                            a.last_result
-                                .as_deref()
-                                .map(|r| format!("\nlast: {r}"))
-                                .unwrap_or_default()
-                        );
-                        ui.add(
-                            Label::new(RichText::new(meta).size(11.0).color(col("txt-3")))
-                                .truncate()
-                                .show_tooltip_when_elided(false),
-                        )
-                        .on_hover_text(tip);
-                    });
-                    ui.add_enabled(false, Button::new("Run now").min_size(vec2(RUN_W, 24.0)))
-                        .on_disabled_hover_text("Run now arrives with the goal loop port");
-                    if icon_button(ui, "\u{d7}", "Delete").clicked() {
-                        let body = json!({ "id": a.id });
-                        self.post(ctx, egui_ctx.clone(), "/api/automations/delete", &body);
-                    }
-                });
-            });
+        for (i, a) in list.iter().enumerate() {
+            if i > 0 {
+                // The CSS has 5; the kit audit wants 6 between the buttons of two rows and gets it.
+                ui.add_space(5.0);
+            }
+            ui.push_id(&a.id, |ui| self.row(ui, a, ctx, egui_ctx));
         }
     }
+
+    /// `.goal-auto`: the switch, what it does and when, Delete.
+    fn row(&self, ui: &mut Ui, a: &Automation, ctx: &AreaCtx<'_>, egui_ctx: &egui::Context) {
+        const GOAL: TypeStyle = SMALL;
+        const META: TypeStyle = TINY.mono();
+        let l = look(ui.ctx());
+        let part = &l.automation;
+        let text_h = GOAL.line_px() + 2.0 + META.line_px();
+        let size = vec2(ui.available_width(), part.outer_height(text_h));
+        let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+        let face = if a.enabled {
+            &part.selected
+        } else {
+            &part.rest
+        };
+        face.paint(ui.painter(), rect);
+        let room = rect - part.margin();
+        let room = room.shrink2(vec2(1.0, 0.0));
+        let spot =
+            Rect::from_center_size(pos2(room.left() + 15.0, room.center().y), vec2(30.0, 17.0));
+        if switch(ui, spot, a.enabled).clicked() {
+            let body = json!({ "id": a.id, "enabled": !a.enabled });
+            self.post(ctx, egui_ctx.clone(), "/api/automations/enable", &body);
+        }
+        let spot = Rect::from_center_size(
+            pos2(room.right() - 13.0, room.center().y),
+            Vec2::splat(26.0),
+        );
+        let btn = IconBtn {
+            part: &l.automation_delete,
+            icon: ("trash", 12.0),
+            name: "Delete",
+            tip: "Delete",
+            ink: None,
+        };
+        if at(ui, spot, "delete", |ui| btn.show(ui)).clicked() {
+            let body = json!({ "id": a.id });
+            self.post(ctx, egui_ctx.clone(), "/api/automations/delete", &body);
+        }
+        // PORT-QUIRK: the TS cuts the goal at 80 chars (`slice(0, 80)`); kept, with an ellipsis so
+        // the cut reads as one (Invariant 11).
+        let mut goal: String = a.goal.chars().take(80).collect();
+        if a.goal.chars().nth(80).is_some() {
+            goal.push('\u{2026}');
+        }
+        // Deliberate: the TS row has no kind mark; an agent run's goal reads "Run agent: ..."
+        // already, so the prefix only names the kind (FLEET-940).
+        let goal = if a.agent {
+            format!("Agent run \u{b7} {goal}")
+        } else {
+            goal
+        };
+        let words = Rect::from_min_max(
+            pos2(room.left() + 39.0, room.center().y - text_h / 2.0),
+            pos2(spot.left() - 9.0, room.center().y + text_h / 2.0),
+        );
+        let first = words.with_max_y(words.top() + GOAL.line_px());
+        line_in(ui, first, GOAL, &goal, l.txt).on_hover_text(&a.goal);
+        let mut meta = list_label(&a.cadence);
+        match &a.last_result {
+            Some(r) => {
+                meta.push_str(" \u{b7} last: ");
+                meta.extend(r.chars().take(60));
+                // Deliberate: the TS `slice(0, 60)` cuts mid-word silently; an ellipsis says there
+                // is more (the tip has it all).
+                if r.chars().nth(60).is_some() {
+                    meta.push('\u{2026}');
+                }
+            }
+            None => meta.push_str(" \u{b7} not run yet"),
+        }
+        // Deliberate: the TS has no tip here; this one carries the engine's cadence words and the
+        // whole last result (a gate's "suspended: ...").
+        let last = a.last_result.as_deref();
+        let last = last.map(|r| format!("\nlast: {r}")).unwrap_or_default();
+        let tip = format!("{}{last}", cadence_label(&a.cadence));
+        let second = words.with_min_y(words.bottom() - META.line_px());
+        let glyph = Rect::from_center_size(
+            pos2(second.left() + 5.0, second.center().y),
+            Vec2::splat(10.0),
+        );
+        paint_icon(ui.painter(), glyph, "refresh", l.txt_4);
+        let second = second.with_min_x(second.left() + 15.0);
+        line_in(ui, second, META, &meta, l.txt_4).on_hover_text(tip);
+    }
+}
+
+/// `.goal-lbl` with its glyph.
+fn heading(ui: &mut Ui, icon: &str, text: &str) {
+    let l = look(ui.ctx());
+    let size = vec2(ui.available_width(), LABEL.line_px());
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let glyph = Rect::from_center_size(pos2(rect.left() + 6.0, rect.center().y), Vec2::splat(12.0));
+    paint_icon(ui.painter(), glyph, icon, l.accent_2);
+    line_in(
+        ui,
+        rect.with_min_x(rect.left() + 17.0),
+        LABEL,
+        text,
+        l.txt_2,
+    );
+}
+
+/// `.ga-toggle`: whether the automation runs.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "one flag, named where it is passed"
+)]
+fn switch(ui: &mut Ui, rect: Rect, on: bool) -> egui::Response {
+    let l = look(ui.ctx());
+    let r = ui.interact(rect, ui.scope_id().with("switch"), Sense::click());
+    let name = if on { "Disable" } else { "Enable" };
+    r.widget_info(|| WidgetInfo::selected(Role::Button, true, on, name));
+    let (fill, edge, knob) = if on {
+        (alpha(l.green, 0.30), mix(l.green, 0.50, l.line), l.green)
+    } else {
+        (l.bg_3, l.line, l.txt_4)
+    };
+    let p = ui.painter();
+    p.rect(rect, 9.0, fill, Stroke::new(1.0, edge), StrokeKind::Inside);
+    let x = if on {
+        rect.right() - 8.5
+    } else {
+        rect.left() + 8.5
+    };
+    p.circle_filled(pos2(x, rect.center().y), 6.5, knob);
+    if r.has_focus() {
+        let ring = Stroke::new(2.0, l.accent_2);
+        p.rect_stroke(rect.expand(2.0), 11.0, ring, StrokeKind::Outside);
+    }
+    tooltip(r.on_hover_cursor(egui::CursorIcon::PointingHand), name)
 }
 
 #[cfg(test)]

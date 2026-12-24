@@ -5,9 +5,9 @@
 //! full view, the drawer and the dialog (`docs/parity/visual/places.md`).
 
 use egui::{
-    Align, Align2, Area as EguiArea, Color32, CursorIcon, FontId, Frame, Id, Key, Layout, Margin,
-    Modal, Modifiers, Order, Panel, Rect, RichText, Sense, Stroke, Ui, UiBuilder, UiKind,
-    ViewportCommand, pos2, vec2,
+    Align, Align2, Area as EguiArea, Color32, CursorIcon, FontId, Frame, Id, Key, Layout, Modal,
+    Modifiers, Order, Panel, Rect, RichText, Sense, Stroke, Ui, UiBuilder, UiKind, ViewportCommand,
+    pos2, vec2,
 };
 use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::widgets::button;
@@ -271,7 +271,7 @@ impl Shell {
         // Esc or a press outside belongs to a float or dialog drawn above the overlay.
         let on_top =
             self.floating.is_some() || self.prompt.is_some() || self.frame.search.is_open();
-        if resp.inner || (resp.should_close() && !on_top) {
+        if resp.inner || (!on_top && resp.should_close()) {
             self.nav = self.nav.back();
             ui.ctx().request_repaint();
         }
@@ -306,7 +306,7 @@ impl Shell {
                 let sh = paint::alpha(p, "sh-rgb", 0.5);
                 paint::shadow(painter, rect, 12, (18, 48, 0.0), sh);
                 painter.rect_filled(rect, 12, color(p, "bg-1"));
-                paint::border(painter, rect, 12, color(p, "line-strong"));
+                paint::border(painter, rect, 12, color(p, "line"));
                 // Before the content, so its controls win the press.
                 let grip = rect.with_max_y(rect.top() + DOCK_HEAD_H);
                 let r = ui
@@ -317,10 +317,11 @@ impl Shell {
                 } else if r.drag_stopped() {
                     next = Some(places::snap_dock(rect, window, rail::WIDTH));
                 }
-                let body = Frame::new().inner_margin(Margin::symmetric(12, 10));
+                // The area draws its own head and padding, up to the border (`.share-dock-head`).
                 let inner = UiBuilder::new().max_rect(rect.shrink(1.0));
                 ui.scope_builder(inner, |ui| {
-                    body.show(ui, |ui| self.draw_area(ui, p, id));
+                    ui.set_clip_rect(rect.shrink(1.0).intersect(ui.clip_rect()));
+                    self.draw_area(ui, p, id);
                 });
                 if let Some(r) = resize(ui, layer, rect) {
                     next = Some(places::clamp_dock(r, window));

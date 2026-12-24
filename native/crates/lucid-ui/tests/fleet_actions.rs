@@ -69,6 +69,11 @@ impl FakeEngine {
 }
 
 impl Engine for FakeEngine {
+    /// A lane watch that stays silent; the live turn has its own tests in `fleet_lane.rs`.
+    fn stream(&self, _: lucid_ui::areas::StreamCall) -> lucid_ui::areas::EngineStream {
+        lucid_ui::areas::EngineStream::new().0
+    }
+
     fn call(&self, call: EngineCall, reply: EngineReply) {
         let body = match (call.method, call.path.as_str()) {
             (Method::Get, "/api/fleet/status") if self.count_poll() => unreachable!(),
@@ -180,6 +185,11 @@ fn harness_with(
     let mut h = Harness::builder().with_size(size).build_ui_state(
         |ui, s: &mut State| {
             let requests = Requests::default();
+            if !lucid_ui_kit::look::enabled(ui.ctx()) {
+                lucid_ui_kit::look::enable(ui.ctx());
+                ui.ctx().request_repaint();
+                return;
+            }
             if !s.applied {
                 theme::apply(ui.ctx(), s.palette);
                 s.applied = true;
@@ -197,6 +207,12 @@ fn harness_with(
     );
     h.run();
     h
+}
+
+/// Runs until a request or a dialog that just came up takes input.
+fn settle(h: &mut Harness<'static, State>) {
+    h.run_steps(4);
+    h.run();
 }
 
 fn posts(h: &Harness<'_, State>) -> Vec<(String, Json)> {
@@ -228,7 +244,7 @@ fn evidence(row: &str, theme_id: &str, tag: &str, screen: Screen) {
     };
     if let Some(l) = label {
         h.get_all_by_label(l).next().expect(l).click();
-        h.run();
+        settle(&mut h);
     }
     let out = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../docs/parity/evidence");
     h.snapshot_options(&name, &SnapshotOptions::new().output_path(out));
@@ -365,7 +381,9 @@ fn actions_allow_session_deny_post_answers() {
     ] {
         let mut h = harness("lucid-dark", WIDE, one_lane("needs-approval", &json!([])));
         h.get_by_label(button).click();
-        h.run();
+        // Read before the next poll brings the engine's own state back.
+        h.step();
+        h.step();
         assert_eq!(posts(&h), [("/api/fleet/answer".to_owned(), want)]);
         assert!(
             h.query_by_label(button).is_none(),
@@ -378,7 +396,7 @@ fn actions_allow_session_deny_post_answers() {
 fn actions_auto_goes_through_the_risk_modal() {
     let mut h = harness("lucid-dark", WIDE, one_lane("awaiting-input", &json!([])));
     h.get_by_label("Full auto-mode").click();
-    h.run();
+    settle(&mut h);
     h.get_by_label("Enable full auto-mode?");
     assert_eq!(
         posts(&h),
@@ -393,12 +411,13 @@ fn actions_auto_goes_through_the_risk_modal() {
     );
     assert_eq!(posts(&h), Vec::<(String, Json)>::new());
     h.get_by_label("Full auto-mode").click();
-    h.run();
+    settle(&mut h);
     h.get_by_label("Apply to all agents, including new ones")
         .click();
     h.run();
     h.get_by_label("Accept risk and enable").click();
-    h.run();
+    h.step();
+    h.step();
     assert_eq!(
         posts(&h),
         [(
@@ -436,6 +455,8 @@ fn actions_send_on_idle_stages_on_busy() {
     let p = posts(&h);
     assert_eq!(p[0].0, "/api/fleet/queue");
     assert_eq!(p[0].1["text"], "later");
+    // The poll that answers the send may still move the bar.
+    h.run_steps(2);
     h.get_by_label("\u{d7} Cancel").click();
     h.run();
     assert_eq!(

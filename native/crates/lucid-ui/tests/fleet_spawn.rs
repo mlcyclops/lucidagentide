@@ -113,6 +113,7 @@ impl FakeEngine {
             (Method::Get, "/api/vault/list") => VAULT_LIST.to_owned(),
             (Method::Post, "/api/vault/put") => self.put.to_owned(),
             (Method::Get, "/api/config") => self.config.to_owned(),
+            (Method::Get, "/api/config?fresh=1") => CONFIG.to_owned(),
             (Method::Get, "/api/asksage") => self.asksage.to_owned(),
             (Method::Get, "/api/managed") => self.managed.to_owned(),
             (Method::Get, "/api/local-providers") => self.locals.to_owned(),
@@ -180,6 +181,11 @@ fn harness_with(
     let mut h = Harness::builder().with_size(size).build_ui_state(
         |ui, s: &mut State| {
             let requests = Requests::default();
+            if !lucid_ui_kit::look::enabled(ui.ctx()) {
+                lucid_ui_kit::look::enable(ui.ctx());
+                ui.ctx().request_repaint();
+                return;
+            }
             if !s.applied {
                 theme::apply(ui.ctx(), s.palette);
                 s.applied = true;
@@ -620,6 +626,34 @@ fn spawn_waits_for_models_and_never_ticks_remember_after_typing() {
     assert_eq!(spawn_bodies(&h)[0]["model"], "anthropic/claude-opus-5-5");
 }
 
+/// `docs/parity/lean-start.md`: the form does not wait for omp.
+#[test]
+fn spawn_is_ready_before_omp_has_given_its_models() {
+    // Nothing known yet, and one model from an earlier run.
+    for (config, first) in [
+        (r#"{"ok":true,"data":[],"asOf":0}"#, Value::Null),
+        (
+            r#"{"ok":true,"asOf":1,"data":[{"id":"model","currentValue":"a/old","options":[{"value":"a/old","name":"Old"}]}]}"#,
+            "a/old".into(),
+        ),
+    ] {
+        for wait in [false, true] {
+            let mut h = harness_with("lucid-dark", WIDE, WORKSPACE, Some(OK.into()), |e| {
+                e.config = config;
+                e.hold = vec!["/api/config?fresh=1"];
+            });
+            if wait {
+                release(&mut h);
+            }
+            click_spawn(&mut h);
+            let model = spawn_bodies(&h)[0]["model"].clone();
+            // omp's own list takes the place of the old one.
+            let own: Value = "anthropic/claude-opus-5-5".into();
+            assert_eq!(model, if wait { own } else { first.clone() });
+        }
+    }
+}
+
 #[test]
 fn spawn_enter_uses_the_url_typed_in_the_same_frame() {
     let mut h = harness("lucid-dark", WIDE, WORKSPACE, Some(OK.into()));
@@ -653,7 +687,7 @@ fn spawn_enter_uses_the_url_typed_in_the_same_frame() {
     }
     h.run();
     let asked = h.state().engine.asked.lock().expect("lock").clone();
-    // Stricter than the original: the token typed for github.com stays with that host.
+    // The token typed for github.com stays with that host.
     assert!(!asked.iter().any(|(p, _)| p == "/api/vault/put"));
     let body = &spawn_bodies(&h)[0];
     assert_eq!(body["repoUrl"], "https://gitlab.com/team/app.git");

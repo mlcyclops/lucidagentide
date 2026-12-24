@@ -7,7 +7,7 @@ use egui::Ui;
 use lucid_ui_kit::parts::{IconButton, IconButtonKind};
 
 use super::{ChatArea, timeline};
-use crate::areas::{AreaCtx, AreaId};
+use crate::areas::{AreaCtx, AreaId, PressArea, ShellEvent};
 use crate::old_window::{self, Place};
 
 /// A tool button; true when pressed.
@@ -50,7 +50,7 @@ impl ChatArea {
                 "LUCID Fleet - hub and agents|Your agents around the Main hub.",
             ) {
                 // ponytail: the Orbit map once it is ported; the Fleet panel holds the same agents.
-                ctx.open(AreaId::Fleet);
+                ctx.raise(ShellEvent::of(PressArea(AreaId::Fleet)));
             }
             let t = timeline::toggle_button(ui);
             if t.clicked() {

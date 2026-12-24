@@ -16,6 +16,7 @@ mod input;
 mod menu;
 mod row;
 mod segmented;
+mod settle;
 mod surface;
 pub mod thread;
 pub(crate) mod toast;
@@ -29,7 +30,10 @@ pub use input::{SearchInput, TextInput};
 pub use menu::{context_menu, menu_item, menu_surface, tip};
 pub use row::{ListRow, RowKind};
 pub use segmented::{Tab, segmented, tab_strip};
-pub use surface::{NoteTone, card, card_dashed, dashed, empty_state, note, section, surface};
+pub use settle::{SETTLE_SECS, settling};
+pub use surface::{
+    NoteTone, card, card_dashed, dashed, empty_state, note, section, section_sub, surface,
+};
 
 use egui::{Color32, Context, Painter, Rect, Response, Ui, UiBuilder};
 

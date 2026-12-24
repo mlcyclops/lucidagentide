@@ -11,10 +11,12 @@ mod frame;
 mod inspector;
 mod mounts;
 mod nav;
+mod omp_needed;
 mod paint;
 mod places;
 mod rail;
 mod search;
+mod security;
 mod sidebar;
 pub(crate) mod signals;
 mod statusbar;
@@ -27,8 +29,8 @@ pub use titlebar::bare_titlebar;
 
 use egui::accesskit::Role;
 use egui::{
-    Area as EguiArea, CentralPanel, Frame, Id, Key, KeyboardShortcut, Modal, Modifiers, Order,
-    Panel, Rect, Ui, UiBuilder, vec2,
+    Area as EguiArea, CentralPanel, Frame, Id, Key, KeyboardShortcut, LayerId, Modal, Modifiers,
+    Order, Panel, Rect, Ui, UiBuilder, vec2,
 };
 use lucid_ui_kit::theme::{self, Palette, Scheme, ThemeDef};
 use lucid_ui_kit::widgets::{ToastOpts, ToastStack, ToastTone};
@@ -38,11 +40,12 @@ use self::paint::color;
 use self::places::{Form, form};
 use crate::areas::ask_lucid::screen::{self, Surface};
 use crate::areas::jobs::about::UpdateState;
+use crate::areas::providers::ModelsRefreshed;
 use crate::areas::{
-    self, Area, AreaCtx, AreaId, Engine, FileDialogs, MemPrefs, NoDialogs, Relaunch,
+    self, Area, AreaCtx, AreaId, Engine, FileDialogs, MemPrefs, NoDialogs, PressArea, Relaunch,
     RelaunchOutcome, RelaunchTicket, Requests, ShellEvent, UiPrefs,
 };
-use crate::old_window::{self, Offered, OldPage, Place};
+use crate::old_window::{self, OldPage, Place};
 
 /// The window title, `BUILD.displayName` of the Lucid Agent flavor (`desktop/build_flavor.ts`).
 pub const WINDOW_TITLE: &str = "Lucid Agent";
@@ -176,7 +179,10 @@ pub struct Shell {
     opener: Option<Id>,
     relaunch: Option<(Relaunch, Vec<RelaunchTicket>)>,
     mounts: mounts::Mounts,
+    omp_needed: omp_needed::OmpNeeded,
     frame: frame::Frame,
+    /// What global search lists.
+    sources: crate::areas::palette::Sources,
     docks: windows::Docks,
     /// Width of the title bar's right group last frame.
     bar_end_w: f32,
@@ -186,6 +192,9 @@ pub struct Shell {
     model_chip: Option<Rect>,
     /// The old window, while a place that is not ported is open.
     old: Option<OldPage>,
+    /// The layer that had the keyboard focus last frame: egui drops the focus on Escape before
+    /// anything is drawn.
+    focus_layer: Option<LayerId>,
 }
 
 /// Takes the Escape presses out of this frame's input.
@@ -223,12 +232,15 @@ impl Shell {
             opener: None,
             relaunch: None,
             mounts: mounts::Mounts::default(),
+            omp_needed: omp_needed::OmpNeeded::default(),
             frame: frame::Frame::default(),
+            sources: crate::areas::palette::Sources::default(),
             docks: windows::Docks::default(),
             bar_end_w: 260.0,
             zoom_shown: false,
             model_chip: None,
             old: None,
+            focus_layer: None,
         }
     }
 
@@ -337,14 +349,13 @@ impl Shell {
     }
 
     /// Opens the old window for an area that is not ported. `false`: the area opens here.
-    fn instead(&mut self, ctx: &egui::Context, id: AreaId) -> bool {
-        match old_window::of_area(id).filter(|_| old_window::offered(ctx) == Offered::Yes) {
-            Some(place) => {
-                self.open_old(ctx, place);
-                true
-            }
-            None => false,
+    fn instead(&self, id: AreaId) -> bool {
+        let place = old_window::of_area(id).filter(|_| self.requests.has_old_window());
+        let opens = place.is_some();
+        if let Some(place) = place {
+            self.requests.raise(ShellEvent::of(place));
         }
+        opens
     }
 
     /// Shows `place` in the old window, over everything under the title bar.
@@ -367,20 +378,22 @@ impl Shell {
 
     /// Shows `id` in its place, or closes it when it already shows: a press on its button.
     fn open_area(&mut self, ctx: &egui::Context, id: AreaId) {
-        if self.instead(ctx, id) {
+        if self.instead(id) {
             return;
         }
         match id {
             // Ask Lucid docks or floats over whatever is open; it never replaces it.
             AreaId::AskLucid => self.floating = (self.floating != Some(id)).then_some(id),
             _ if form(id) == Form::Sidebar => self.toggle_sidebar(),
+            // The pill is not the dock: a press brings the dock back (`fleet_button_action`).
+            _ if form(id) == Form::Dock && signals::is_dock_pill(ctx) => self.show_area(id),
             _ => self.nav = self.nav.press(id),
         }
     }
 
     /// Shows `id` in its place.
-    fn show_area(&mut self, ctx: &egui::Context, id: AreaId) {
-        if self.instead(ctx, id) {
+    fn show_area(&mut self, id: AreaId) {
+        if self.instead(id) {
             return;
         }
         match id {
@@ -388,7 +401,13 @@ impl Shell {
             _ if form(id) == Form::Sidebar => {
                 self.frame.show_sidebar(true, self.prefs.as_ref());
             }
-            _ => self.nav = self.nav.open(id),
+            _ => {
+                if form(id) == Form::Dock {
+                    AreaCtx::new(self.palette(), &self.requests, self.engine.as_ref())
+                        .raise(ShellEvent::of(areas::fleet::ShowDock));
+                }
+                self.nav = self.nav.open(id);
+            }
         }
     }
 
@@ -457,6 +476,7 @@ impl Shell {
             .response
             .rect;
         let whole = window;
+        let mut escapes = self.escape_in_front(ui);
         self.reserve_ask_lucid(ui, palette, &mut window);
         let mut avoid = Vec::new();
         let mut surfaces = Vec::new();
@@ -473,11 +493,16 @@ impl Shell {
             || crate::areas::vault::intake::request_open(ui.ctx());
         self.main_rect = (!covered).then_some(rect);
 
+        // `liveDockEscapes`: Escape in the page is not the dock's.
+        if self.focus_layer.is_some_and(|l| l == LayerId::background()) {
+            escapes.extend(ui.input_mut(take_escape));
+        }
         // In front first, as Ask Lucid reads them.
         if let Some(dock) = self.dock_ui(ui, palette, window) {
             avoid.push(dock);
             surfaces.insert(0, surface(AreaId::Fleet.title(), "", dock));
         }
+        ui.input_mut(|i| i.events.append(&mut escapes));
         // A secret request is drawn with the bar, so here after Settings, but it stands above it:
         // Escape is its own (`secret_intake.ts`).
         let held = (bar_on_top.is_some() && crate::areas::vault::intake::request_open(ui.ctx()))
@@ -489,28 +514,24 @@ impl Shell {
             ui.input_mut(|i| i.events.extend(held));
         }
         if let Some(over) = bar_on_top {
-            let bar = EguiArea::new(Id::unique("lucid-titlebar-top"))
-                .order(Order::Foreground)
-                .fixed_pos(whole.min)
-                .show(ui.ctx(), |ui| {
-                    let bar = vec2(whole.width(), titlebar::HEIGHT);
-                    ui.set_min_size(bar);
-                    let bar = Rect::from_min_size(whole.min, bar);
-                    ui.scope_builder(UiBuilder::new().max_rect(bar), |ui| {
-                        self.titlebar(ui, palette);
-                    });
-                    // The scrim of a `.modal` covers the bar too; Settings' starts under it.
-                    if form(over) == Form::Dialog && over != AreaId::Settings {
-                        let scrim = windows::modal_scrim(palette);
-                        ui.painter().rect_filled(bar, 0, scrim);
-                    }
-                });
-            ui.ctx().move_to_top(bar.response.layer_id);
+            self.titlebar_over(ui, palette, whole, over);
         }
         avoid.extend(self.float_ui(ui, palette, whole));
         self.mounts_ui(ui, palette, &avoid, now_ms);
         self.search(ui, palette);
+        if bar_on_top.is_none() && ui.memory(|m| m.top_modal_layer().is_some()) {
+            titlebar::window_grip(ui, titlebar);
+        }
         self.frame_end(ui, palette, focused);
+        // Not `read_response`: that takes the focus from a widget another layer was pressed over.
+        self.focus_layer = ui.memory(egui::Memory::focused).and_then(|id| {
+            ui.ctx().viewport(|v| {
+                let w = v.this_pass.widgets.get(id);
+                w.or_else(|| v.prev_pass.widgets.get(id))
+                    .map(|w| w.layer_id)
+            })
+        });
+        self.omp_needed.frame(ui, self.engine.as_ref());
         screen::publish(
             ui.ctx(),
             screen::Layout {
@@ -545,6 +566,44 @@ impl Shell {
             surfaces.extend(regions(self.nav.main(), &r, titlebar));
             r.main
         }
+    }
+
+    /// One Escape closes one thing: what is in front is drawn last, so the key waits for it.
+    fn escape_in_front(&self, ui: &mut Ui) -> Vec<egui::Event> {
+        let in_float = self
+            .focus_layer
+            .is_some_and(|l| l.id == Id::unique("lucid-float"));
+        let front = self.nav.overlay().is_some()
+            || self.prompt.is_some()
+            || self.frame.search.is_open()
+            || self.mounts.about.is_open()
+            || in_float;
+        if front {
+            ui.input_mut(take_escape)
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// The title bar over the dialog or drawer `over`, so it stays in reach.
+    fn titlebar_over(&mut self, ui: &mut Ui, palette: &'static Palette, whole: Rect, over: AreaId) {
+        let bar = EguiArea::new(Id::unique("lucid-titlebar-top"))
+            .order(Order::Foreground)
+            .fixed_pos(whole.min)
+            .show(ui.ctx(), |ui| {
+                let bar = vec2(whole.width(), titlebar::HEIGHT);
+                ui.set_min_size(bar);
+                let bar = Rect::from_min_size(whole.min, bar);
+                ui.scope_builder(UiBuilder::new().max_rect(bar), |ui| {
+                    self.titlebar(ui, palette);
+                });
+                // The scrim of a `.modal` covers the bar too; Settings' starts under it.
+                if form(over) == Form::Dialog && over != AreaId::Settings {
+                    let scrim = windows::modal_scrim(palette);
+                    ui.painter().rect_filled(bar, 0, scrim);
+                }
+            });
+        ui.ctx().move_to_top(bar.response.layer_id);
     }
 
     /// Everything between the title bar and the bottom edge: the status bar, the rail, the
@@ -597,6 +656,9 @@ impl Shell {
         };
         let area = &mut areas[slot(center)];
         let ground = Frame::new().fill(color(palette, "bg-0"));
+        if center == AreaId::Chat {
+            areas::onboarding::cui::banner(ui, palette);
+        }
         let window_w = ui.ctx().content_rect().width();
         // The panel only knows its height of the last frame; what may grow in it needs the room there is.
         let room = ui.available_height() - 28.0;
@@ -674,7 +736,7 @@ impl Shell {
             self.toggle_sidebar();
         }
         if let Some(id) = self.requests.take_open() {
-            self.show_area(ui.ctx(), id);
+            self.show_area(id);
         }
         // Right-edge surfaces are mutually exclusive (`closeIde` in app.ts).
         if self.nav != self.last_nav {
@@ -736,11 +798,14 @@ impl Shell {
     }
 
     /// Before any area draws: dialog results, last frame's events, and floats areas ask for.
-    fn frame_start(&mut self, ctx: &egui::Context, palette: &'static Palette, time: f64) {
+    fn frame_start(&mut self, egui: &egui::Context, palette: &'static Palette, time: f64) {
         for (t, r) in self.dialogs.poll() {
             self.requests.deliver_dialog(t, r);
         }
         let events = self.requests.take_events();
+        for PressArea(id) in events.iter().filter_map(ShellEvent::get) {
+            self.open_area(egui, *id);
+        }
         // Opening the Editor closes Settings and the knowledge graph (`setIdeExclusivity`).
         if events
             .iter()
@@ -753,11 +818,17 @@ impl Shell {
             self.last_nav = self.nav;
         }
         if let Some(place) = events.iter().rev().find_map(|e| e.get::<Place>()) {
-            self.open_old(ctx, place.clone());
+            self.open_old(egui, place.clone());
         }
         let ctx = AreaCtx::new(palette, &self.requests, self.engine.as_ref())
             .with_prefs(self.prefs.as_ref())
             .with_time(time);
+        for e in &events {
+            self.frame.on_event(e);
+        }
+        if events.iter().any(|e| e.get::<ModelsRefreshed>().is_some()) {
+            self.frame.reload_model(&ctx);
+        }
         for a in &mut self.areas {
             for e in &events {
                 a.on_event(e, &ctx);
@@ -792,10 +863,8 @@ impl Shell {
             // The Editor drawer is egui too: an embedded web view would cover it.
             self.main_rect = None;
             if self.prompt.is_some() {
-                ui.ctx().move_to_top(egui::LayerId::new(
-                    Order::Foreground,
-                    Id::unique("lucid-prompt"),
-                ));
+                ui.ctx()
+                    .move_to_top(LayerId::new(Order::Foreground, Id::unique("lucid-prompt")));
             }
         }
         drawn
