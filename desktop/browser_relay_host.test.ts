@@ -125,10 +125,12 @@ describe("command building", () => {
   });
 
   test("the gated launcher command is LUCID's bun plus lucid_acp.ts, both absolute and present", () => {
-    const launcher = "/opt/lucid/repo/harness/launcher/lucid_acp.ts";
+    const launcher = "/opt/lucid/repo/harness/launcher/lucid_acp.ts"; // the command is saved, so it names the config in LUCID's code (ADR-0858)
     const present = new Set(["/opt/lucid/runtimes/bun", launcher]);
     const cmd = (over: Partial<Parameters<typeof lucidLauncherCommand>[0]>) => lucidLauncherCommand({ platform: "linux", bunBin: "/opt/lucid/runtimes/bun", launcher, exists: (p) => present.has(p), ...over });
-    expect(cmd({})).toEqual(["/opt/lucid/runtimes/bun", launcher]);
+    // ADR-0838: Chrome's host starts the launcher in the panel's project folder, so Bun reads neither its bunfig nor its .env.
+    expect(cmd({})).toEqual(["/opt/lucid/runtimes/bun", "--config=/opt/lucid/repo/harness/omp/empty_bunfig.toml", "--no-env-file", launcher]);
+    expect(lucidLauncherCommand({ platform: "win32", bunBin: "C:\\L\\bun.exe", launcher: "C:\\L\\harness\\launcher\\lucid_acp.ts", exists: () => true })).toEqual(["C:\\L\\bun.exe", "--config=C:\\L\\harness\\omp\\empty_bunfig.toml", "--no-env-file", "C:\\L\\harness\\launcher\\lucid_acp.ts"]);
     expect(cmd({ bunBin: undefined })).toBeNull();
     expect(cmd({ bunBin: "bun" })).toBeNull(); // PATH lookup is exactly what the launcher must not depend on
     expect(cmd({ exists: (p) => p !== launcher })).toBeNull();

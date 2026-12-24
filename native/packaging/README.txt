@@ -18,7 +18,7 @@ Install
            Without OpenGL 2 (virtual machine, remote desktop) the app draws in software, which it brings along.
 
 Disk space
-  The folder takes about 580 MB. At its first agent of its own the app copies the engine into its data folder, about
+  The folder takes 550 to 620 MB, by system. At its first agent of its own the app copies the engine into its data folder, about
   450 MB more, so that agents go on while the app is replaced. install.sh --remove deletes that copy too.
 
 Beside an installed Lucid Agent
