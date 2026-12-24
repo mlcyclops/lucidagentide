@@ -30150,3 +30150,17 @@ Three shipped binaries start with an agent-writable working folder:
 **Proof.** `make demo-P-ATTACH.2`: unit tests (a Word file with a byte-order mark, zero-width spaces and an emoji joiner stages cleaned with its count; right-to-left text with embedding marks stages; a clean file carries no count; tag characters still block with the plain message; the chip tip), and `desktop/scripts/demo_p_attach_2.mjs` with real input against the real scanner, wide and narrow in Lucid Dark and wide in Lucid Light, failing against the old build.
 
 **Consequences.** Documents with invisible formatting attach instead of failing. The model sees text without zero-width or direction marks, which carry no meaning for it. A homoglyph or private-use finding rated high still blocks, now named in the message.
+## ADR-0840: P-POLICY.1, a multi-line command is rated like any other compound command, and host lists apply in every posture (2026-12-23)
+
+**Status.** Accepted.
+
+**Context.** `classifyCommand` (`desktop/exec_policy.ts`) rates a command with shell control operators as compound: risky, tier T3, no standing-allow key. A line break separates commands as well. `desktop/egress_policy.ts` decides egress from the curated whitelist, the allow-all posture, the user's always-ask hosts and the managed `deniedHosts`.
+
+**Decision.**
+1. A line break (LF or CR) is a compound operator. A multi-line command is rated like any other compound command; leading and trailing line breaks are trimmed first, so one command on its own line is unchanged.
+2. `egressDecide` (pure, store-injected) holds the egress decision and `egressDecisionDetailed` loads the stores and calls it. Order: a curated whitelist entry allows first, as before; in the allow-all posture a host on the clamped always-ask list (user pins plus managed `deniedHosts`, via `clampEgress`) prompts; then the allow-all verdict; then the host store. The `via` values are unchanged.
+3. Every caller goes through `egressDecisionDetailed` or `egressDecision` (`acp_backend.ts`, `dev.ts`, `harness/runs/egress_proxy.ts`); `demo_p_netwl_5.ts` now calls `egressDecide` instead of repeating the order.
+
+**Proof.** `bun test desktop/exec_policy.test.ts desktop/egress_policy.test.ts desktop/network_whitelist.test.ts`, `make demo-P-EXEC.1`, `make demo-P-NETWL.5`.
+
+**Consequences.** A multi-line command is rated like any other compound command. Host lists apply in every posture.
