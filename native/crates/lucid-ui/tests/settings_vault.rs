@@ -94,6 +94,26 @@ fn personalization_opens_by_itself_until_a_passphrase_is_set() {
     assert!(!h.state().area.is_open("personal"), "the read failed");
 }
 
+/// Opened and put away before the status is read, the card stays closed.
+#[test]
+fn a_card_the_user_closed_does_not_open_by_itself() {
+    let e = FakeEngine::default()
+        .get("/api/personal", &fixture("workspace/personal_off.json"))
+        .holding(Method::Get, "/api/personal");
+    let mut h = harness(lucid_dark(), WIDE, e, |a| a.show_category("workspace"));
+    h.run();
+    for _ in 0..2 {
+        h.get_by_role_and_label(Role::Button, "Personalization")
+            .click();
+        h.run();
+    }
+    assert!(!h.state().area.is_open("personal"));
+    h.state().engine.release();
+    h.run();
+    h.run();
+    assert!(!h.state().area.is_open("personal"));
+}
+
 #[test]
 fn personalization_open_by_itself_stills() {
     let mut stills = SnapshotResults::new();

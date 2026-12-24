@@ -85,6 +85,9 @@ impl Others {
         }
         // `!!(await bridge.setThirdPartyAck(..))?.acknowledged`: no answer reads as locked.
         self.acked = Some(now.unwrap_or(false));
+        if now != Some(true) {
+            self.hub.forget_typed();
+        }
         self.typed.clear();
     }
 }

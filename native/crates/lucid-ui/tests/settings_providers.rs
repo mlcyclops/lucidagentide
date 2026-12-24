@@ -11,7 +11,7 @@
 #[path = "settings_support.rs"]
 mod support;
 
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use lucid_ui::areas::AreaId;
 use lucid_ui_kit::theme::{Palette, lucid_dark, lucid_light};
 use support::{FakeEngine, NARROW, WIDE, evidence, fixture, harness, panel, show_card};
@@ -610,4 +610,91 @@ fn press(h: &mut H, label: &str) {
     h.run();
     h.get_by_label(label).click();
     h.run();
+}
+
+/// While a Save is under way its field cannot be saved again, and the choice stays in the field.
+#[test]
+fn a_second_press_on_save_sends_nothing() {
+    use egui::accesskit::Role;
+    use lucid_ui::areas::Method;
+    const MODE: &str = "AZURE_OPENAI_AUTH_MODE";
+    let e = full()
+        .post("/api/auth/key", r#"{"ok":true,"data":{}}"#)
+        .holding(Method::Post, "/api/auth/key")
+        .holding(Method::Get, "/api/auth");
+    let mut h = harness(lucid_dark(), WIDE, e, |a| {
+        show_card(a, "models", "providers");
+    });
+    h.run();
+    h.state().engine.release();
+    h.run();
+    press(&mut h, "Azure \u{b7} OpenAI");
+    h.get_by_role_and_label(Role::ComboBox, MODE).scroll_to_me();
+    h.run();
+    h.get_by_role_and_label(Role::ComboBox, MODE).click();
+    h.run();
+    h.get_by_label("Microsoft Entra ID: Azure CLI (az login)")
+        .click();
+    h.run();
+    let save = |h: &H| -> usize {
+        let y = h
+            .get_by_role_and_label(Role::ComboBox, MODE)
+            .rect()
+            .center()
+            .y;
+        h.query_all_by_role_and_label(Role::Button, "Save")
+            .position(|b| (b.rect().center().y - y).abs() < 12.0)
+            .expect("the Save of the sign-in mode")
+    };
+    let click = |h: &mut H| {
+        let at = save(h);
+        h.query_all_by_role_and_label(Role::Button, "Save")
+            .nth(at)
+            .expect("Save")
+            .click();
+        h.run();
+    };
+    click(&mut h);
+    click(&mut h);
+    let sent = |h: &H| -> Vec<Option<String>> {
+        let calls = h.state().engine.calls_to("/api/auth/key");
+        calls.into_iter().map(|c| c.body).collect()
+    };
+    let want = serde_json::json!({ "env": MODE, "key": "azure-cli" }).to_string();
+    assert_eq!(sent(&h), [Some(want.clone())]);
+    // Saved, but the status that tells so is not back yet.
+    h.state().engine.release();
+    h.run();
+    click(&mut h);
+    assert_eq!(sent(&h), [Some(want.clone())]);
+    // With it, the field can be saved again, and still holds the choice.
+    h.state().engine.release();
+    h.run();
+    click(&mut h);
+    assert_eq!(sent(&h), [Some(want.clone()), Some(want)]);
+}
+
+/// The fields of the third-party providers are empty when they are shown again.
+#[test]
+fn hiding_more_providers_empties_their_fields() {
+    let e = full().post("/api/thirdparty-ack", &fixture("providers/ack-locked.json"));
+    let mut h = card_of("others", "DeepSeek", e);
+    paste(&mut h, "DEEPSEEK_API_KEY", "typed");
+    h.run();
+    let value = |h: &H| {
+        h.query_all_by_role_and_label(egui::accesskit::Role::PasswordInput, "DEEPSEEK_API_KEY")
+            .last()
+            .and_then(|n| n.accesskit_node().value())
+            .unwrap_or_default()
+    };
+    assert_ne!(value(&h), "");
+    press(&mut h, "Re-lock");
+    h.run();
+    h.state_mut().engine = std::mem::take(&mut h.state_mut().engine)
+        .post("/api/thirdparty-ack", &fixture("providers/ack-open.json"));
+    type_into(&mut h, "Type ACKNOWLEDGE to reveal", "ACKNOWLEDGE");
+    h.run();
+    press(&mut h, "Reveal");
+    h.run();
+    assert_eq!(value(&h), "");
 }

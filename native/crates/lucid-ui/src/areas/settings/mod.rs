@@ -379,6 +379,8 @@ impl SettingsArea {
                         self.layout = l;
                     }
                     if header.clicked() {
+                        // From here on the user decides, not `starts_open`.
+                        self.greeted.insert(s.sec);
                         self.toggle(s.sec);
                     }
                     if jump == Some(s.sec) {
@@ -437,7 +439,7 @@ fn search_box(ui: &mut Ui, query: &mut String) -> egui::Response {
         &part.rest
     };
     // A press beside the text also goes to the field.
-    let around = ui.interact(rect, resp.id.with("box"), Sense::click());
+    let around = ui.interact(rect, resp.id.with("box"), Sense::CLICK);
     if around.clicked() {
         resp.request_focus();
     }

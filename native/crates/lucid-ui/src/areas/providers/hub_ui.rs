@@ -221,6 +221,9 @@ pub struct HubUi {
     confirm_sign_out: bool,
     /// Typed values of the open cards' key and extra fields, by env; dropped once posted.
     field_text: BTreeMap<String, String>,
+    /// The fields whose Save or Clear is under way, by env, and whether its reply has landed. The next auth
+    /// status takes the landed ones out: until then the field may still show what was saved before.
+    saving: BTreeMap<String, bool>,
     /// Sign-in attempt number. Bumped by every new sign-in and when the card closes, so a late
     /// reply of an older attempt (or of another provider's card) is dropped.
     attempt: u64,
@@ -305,6 +308,7 @@ impl HubUi {
             poll: None,
             confirm_sign_out: false,
             field_text: BTreeMap::new(),
+            saving: BTreeMap::new(),
             attempt: 0,
             ack_seq: 0,
             last_pass: None,
@@ -473,7 +477,8 @@ impl HubUi {
         );
     }
 
-    fn save_key(&self, ctx: &AreaCtx<'_>, env: &str, key: &str, cleared: Cleared) {
+    fn save_key(&mut self, ctx: &AreaCtx<'_>, env: &str, key: &str, cleared: Cleared) {
+        self.saving.insert(env.to_owned(), false);
         let push = self.sink();
         let env_owned = env.to_owned();
         let body = json!({ "env": env, "key": key }).to_string();
@@ -670,6 +675,9 @@ impl HubUi {
                 // A newer acknowledgment call is in flight; its answer wins.
                 continue;
             }
+            if matches!(m, Msg::Auth(..)) {
+                self.saving.retain(|_, landed| !*landed);
+            }
             match m {
                 Msg::Auth(Ok(a), _) => {
                     if self.asksage_stale && !a.gateway.is_empty() {
@@ -858,6 +866,7 @@ impl HubUi {
                 }
                 Msg::Saved { env, ok, cleared } => {
                     refresh = true;
+                    self.saving.insert(env.clone(), true);
                     match (ok, cleared) {
                         (Ok(()), Cleared::No) => ctx.toast(
                             ToastOpts::new(
@@ -1147,6 +1156,7 @@ impl HubUi {
         self.field_text.clear();
         self.acct_edit.clear();
         self.ack_text.clear();
+        self.flow_text.clear();
     }
 
     /// Draws the hub.
@@ -1395,8 +1405,19 @@ impl HubUi {
                 }
             }
             Action::Relock => self.set_ack(ctx, Ack::Off),
+            Action::Save(env) | Action::Clear(env) if self.saving.contains_key(&env) => {}
             Action::Save(env) => {
-                let typed = self.field_text.remove(&env).unwrap_or_default();
+                // A choice stays in its field; a key leaves it.
+                let choice = matches!(&self.auth, Load::Ready(auth) if auth
+                    .all()
+                    .flat_map(|p| &p.fields)
+                    .any(|f| f.env == env && !f.secret));
+                let typed = if choice {
+                    self.field_text.get(&env).cloned()
+                } else {
+                    self.field_text.remove(&env)
+                };
+                let typed = typed.unwrap_or_default();
                 let key = typed.trim().to_owned();
                 if key.is_empty() {
                     ctx.toast(
@@ -1738,6 +1759,7 @@ impl HubUi {
             } else {
                 format!("Paste {}\u{2026}", pa.env)
             };
+            let busy = self.saving.contains_key(&pa.env);
             let draft = self.field_text.entry(pa.env.clone()).or_default();
             let set = Set::from(pa.key_set);
             bare_row(
@@ -1747,10 +1769,13 @@ impl HubUi {
                     let field = TextInput::new(draft, &pa.env).hint(&hint);
                     ui.add(field.secret().width(w))
                 },
-                |ui| save_clear(ui, &pa.env, set, act),
+                |ui| {
+                    ui.add_enabled_ui(!busy, |ui| save_clear(ui, &pa.env, set, act));
+                },
             );
         }
         for f in &pa.fields {
+            let busy = self.saving.contains_key(&f.env);
             let text = self
                 .field_text
                 .entry(f.env.clone())
@@ -1776,7 +1801,9 @@ impl HubUi {
                     }
                     r
                 },
-                |ui| save_clear(ui, &f.env, Set::from(f.set), act),
+                |ui| {
+                    ui.add_enabled_ui(!busy, |ui| save_clear(ui, &f.env, Set::from(f.set), act));
+                },
             );
         }
     }
