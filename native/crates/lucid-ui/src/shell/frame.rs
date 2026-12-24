@@ -75,7 +75,7 @@ pub(super) struct Frame {
     pub(super) search: CommandPalette,
     model: Fetch,
     memory: Fetch,
-    security: Fetch,
+    pub(super) security: Fetch,
     /// Read off the replies when they land, not every frame: the model's id and its name on the
     /// chip, and what waits in the Security panel (`#railBadge`).
     chip: (String, String),

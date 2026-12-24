@@ -15,6 +15,7 @@ mod paint;
 mod places;
 mod rail;
 mod search;
+mod security;
 mod sidebar;
 pub(crate) mod signals;
 mod statusbar;

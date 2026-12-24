@@ -206,6 +206,27 @@ fn badge(ui: &Ui, p: &Palette, rect: Rect, text: &str, urgent: bool) {
     paint::put(painter, x, pill.center().y, text);
 }
 
+/// The badge's own tip (`#railBadge` `data-tip`), over its corner of the button.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "a plain on/off that every caller has as a bool"
+)]
+fn awaiting_tip(ui: &Ui, at: Rect, n: usize, blocked: bool) {
+    let title = format!("{n} item{} awaiting review", if n == 1 { "" } else { "s" });
+    let what = if blocked {
+        "Includes quarantined (blocked) content."
+    } else {
+        "Suspicious content flagged for review."
+    };
+    let corner = Rect::from_min_size(at.right_top() + vec2(-19.0, 3.0), vec2(16.0, 16.0));
+    let r = ui.interact(corner, ui.scope_id().with("awaiting"), Sense::hover());
+    r.widget_info(|| WidgetInfo::labeled(Role::Label, true, &title));
+    tooltip(
+        r,
+        &format!("{title}|{what} Open the Security panel to act."),
+    );
+}
+
 impl Shell {
     pub(super) fn rail(&mut self, ui: &mut Ui, p: &'static Palette) {
         let rail = ui.max_rect();
@@ -252,6 +273,7 @@ impl Shell {
                             Awaiting::Nothing => {}
                             Awaiting::Unknown => badge(ui, p, at, "?", false),
                             Awaiting::Items { n, blocked } => {
+                                awaiting_tip(ui, at, n, blocked);
                                 let n = if n > 99 { "99+".into() } else { n.to_string() };
                                 badge(ui, p, at, &n, blocked);
                             }

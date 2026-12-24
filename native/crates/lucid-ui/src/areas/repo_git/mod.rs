@@ -13,7 +13,7 @@ mod chip;
 mod glyph;
 mod repo;
 mod search;
-mod sessions;
+pub(crate) mod sessions;
 mod setup;
 mod switch;
 mod transfer;
