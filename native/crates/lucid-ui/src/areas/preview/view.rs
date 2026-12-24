@@ -8,6 +8,7 @@ use egui::{
     ScrollArea, TextEdit, TextureHandle, Ui, Visuals, vec2,
 };
 use lucid_ui_kit::markdown;
+use lucid_ui_kit::widgets::field_id;
 
 use crate::preview_zoom::ZoomMode;
 
@@ -49,6 +50,7 @@ pub(super) fn path_row(ui: &mut Ui, path: &mut String) -> bool {
             let open = ui.button("Open").clicked();
             let field = ui.add(
                 TextEdit::singleline(path)
+                    .id(field_id(ui, "Open a local file"))
                     .desired_width(ui.available_width())
                     .hint_text("Open a local file\u{2026} (path or file://)"),
             );

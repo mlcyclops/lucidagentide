@@ -250,6 +250,7 @@ impl CommandPalette {
                     ui.add_space(10.0);
                     let field = ui.add(
                         TextEdit::singleline(&mut self.query)
+                            .id(super::field_id(ui, "Command palette search"))
                             .hint_text(
                                 egui::RichText::new(
                                     "Search views, settings, sessions, agents, commands\u{2026}",

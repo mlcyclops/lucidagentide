@@ -20,8 +20,8 @@ use crate::areas::jobs::recovery::{
     EngineRestart, Outcome, RecoveryRequest, RecoverySupervisor, RunId, Turn,
 };
 use crate::areas::{
-    AreaCtx, AreaId, EngineCall, RecoveryEvent, RecoveryMsg, Relaunch, RelaunchOutcome,
-    RelaunchTicket, ShellEvent,
+    AreaCtx, EngineCall, RecoveryEvent, RecoveryMsg, Relaunch, RelaunchOutcome, RelaunchTicket,
+    ShellEvent,
 };
 
 /// `window.setTimeout(decide, 1200)` in `maybeWhatsNew`.
@@ -64,6 +64,8 @@ pub(super) struct Mounts {
     reveal: Option<Reveal>,
     /// The engine restart a run waits for.
     restart: Option<(RunId, RelaunchTicket)>,
+    /// Settings answered; the shell takes it once.
+    pub(super) settings_landed: bool,
     /// A run was in flight at the end of the last frame.
     was_active: bool,
     /// Wall clock ms at egui time zero, so the run's clock follows the frame clock.
@@ -87,6 +89,7 @@ impl Default for Mounts {
     fn default() -> Self {
         Self {
             bell: AttentionBell::new(),
+            settings_landed: false,
             about: AboutPanel::new(env!("CARGO_PKG_VERSION")),
             card: UpdateCard::new(),
             recovery: RecoverySupervisor::new(),
@@ -101,6 +104,11 @@ impl Default for Mounts {
 }
 
 impl Mounts {
+    /// The first settings read is back, or failed: what covers the window at the start can show.
+    pub(super) fn knows_first(&self) -> bool {
+        matches!(self.boot, Boot::Due { .. } | Boot::Done)
+    }
+
     /// Offers "Show report file" on incident reports, revealing them with `reveal`.
     pub(super) fn set_reveal(&mut self, reveal: Reveal) {
         self.recovery = RecoverySupervisor::desktop();
@@ -159,6 +167,7 @@ impl Mounts {
                 .engine_restart_result(run, Some(restart_answer(&outcome)));
         }
         out.append(&mut self.recovery.tick(ctx, now, Turn::Current));
+        super::signals::set_restoring(ui.ctx(), self.recovery.is_restoring());
         let mut events: Vec<_> = started
             .map(|holds_banner| RecoveryEvent::Started { holds_banner })
             .into_iter()
@@ -222,8 +231,12 @@ impl Mounts {
     }
 
     /// The What's new popup after an upgrade (`maybeWhatsNew`): asks the engine once, waits, and
-    /// decides when neither a dialog nor the tour (`on_screen`) is up.
-    pub(super) fn whats_new(&mut self, ui: &Ui, ctx: &AreaCtx<'_>, on_screen: Option<AreaId>) {
+    /// decides when neither a dialog nor the tour is up and nobody types (`busy`).
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "one fact about the window that only the shell has"
+    )]
+    pub(super) fn whats_new(&mut self, ui: &Ui, ctx: &AreaCtx<'_>, busy: bool) {
         let time = ui.input(|i| i.time);
         match &mut self.boot {
             Boot::Idle if ctx.engine().is_running() => {
@@ -265,6 +278,7 @@ impl Mounts {
                     self.boot = Boot::Done;
                     return;
                 }
+                self.settings_landed = true;
                 let recorded = settings["whatsNewSeen"].as_str();
                 self.boot = Boot::Due {
                     version: version.to_owned(),
@@ -293,7 +307,7 @@ impl Mounts {
                 input.seen = seen.as_deref();
                 input.first_run = *first_run;
                 input.onboarding_active =
-                    on_screen.is_some() || ui.memory(egui::Memory::top_modal_layer).is_some();
+                    busy || ui.memory(egui::Memory::top_modal_layer).is_some();
                 if self.about.launch_whats_new(ctx, &input) == WhatsNewDecision::Wait {
                     *at = time + WHATS_NEW_RETRY;
                     ui.ctx()

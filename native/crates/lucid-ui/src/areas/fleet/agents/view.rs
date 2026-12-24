@@ -17,7 +17,7 @@ use lucid_ui_kit::look::look;
 use lucid_ui_kit::paint::{BoxShadow, Gradient, alpha, box_shadows, fill_rect, mix, paint_icon};
 use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::type_scale::TypeStyle;
-use lucid_ui_kit::widgets::tooltip;
+use lucid_ui_kit::widgets::{field_id, tooltip};
 
 use super::super::super::AreaCtx;
 use super::super::activate::folder::FolderOutcome;
@@ -905,6 +905,7 @@ fn add_intro(ui: &mut Ui, p: &Palette, recents: &[(String, String)], add: &mut A
     ui.label(small("Or type a folder path", c(p, "txt-3")));
     let resp = ui.add(
         TextEdit::singleline(&mut add.typed)
+            .id(field_id(ui, "Folder path"))
             .hint_text("/path/to/folder")
             .desired_width(f32::INFINITY),
     );

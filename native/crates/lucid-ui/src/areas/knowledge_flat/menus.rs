@@ -13,7 +13,7 @@ use lucid_api::personal::{
     ImportState as JobState, PersonalImportEstimate, PersonalImportJob, PersonalImportStart,
     PersonalScope, PersonalStatus,
 };
-use lucid_ui_kit::widgets::{Popover, ToastOpts, ToastTone, button, one_line_label};
+use lucid_ui_kit::widgets::{Popover, ToastOpts, ToastTone, button, field_id, one_line_label};
 use serde_json::{Value, json};
 
 use super::{data, post, send};
@@ -261,6 +261,7 @@ impl Menus {
             one_line_label(ui, &format!("Knowledge graphs ({})", list.kgs.len()));
             let filter = ui.add(
                 TextEdit::singleline(&mut self.filter)
+                    .id(field_id(ui, "Filter graphs"))
                     .desired_width(f32::INFINITY)
                     .hint_text("Filter graphs\u{2026}"),
             );
@@ -644,6 +645,7 @@ impl Menus {
             ui.label("Curated, role-specific knowledge graphs. Packs are delivered by the LUCID add-on; \"Get pack\" opens the product page.");
             let search = ui.add(
                 TextEdit::singleline(&mut self.packs_query)
+                    .id(field_id(ui, "Search role packs"))
                     .desired_width(f32::INFINITY)
                     .hint_text("Search role packs\u{2026}"),
             );

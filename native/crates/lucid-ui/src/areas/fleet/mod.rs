@@ -31,16 +31,20 @@ mod view;
 mod wire;
 
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use egui::Ui;
 
+use super::seen::Seen;
 use super::{Area, AreaCtx, AreaId, EngineCall, ShellEvent};
 use model::boards::{BoardsView, EVERYTHING, find_board};
 use wire::FleetStatus;
 
 /// `POLL_MS`: the status poll.
 const POLL: Duration = Duration::from_millis(2500);
+/// After this long (s) without the dock being drawn the lockdown rules are read again. Longer than
+/// the slowest beat of a window behind another one, which draws it every four polls.
+const RULES_OLD_S: f64 = 60.0;
 /// `BOARDS_MS`: boards change rarely, so they are read less often.
 const BOARDS_EVERY: Duration = Duration::from_secs(10);
 
@@ -92,8 +96,11 @@ struct Fleet {
     lanes: lane::Lanes,
     /// Spin-up walkers over starting lanes.
     spinups: activate::spinup::Spinups,
-    /// When the area was last drawn, to tell a return from another area.
+    /// When the area was last drawn, and in which pass, to tell a return from another area.
     drawn_at: Option<f64>,
+    drawn_in: u64,
+    /// The same by the computer's clock: frame time stands still while it sleeps.
+    drawn_wall: Option<SystemTime>,
 }
 
 #[derive(Debug, Default)]
@@ -112,9 +119,16 @@ fn lock(m: &Mutex<Inbox>) -> std::sync::MutexGuard<'_, Inbox> {
 impl FleetArea {
     /// Asks each route whose interval has passed. Replies land in the inbox; the lock is never
     /// held across `call`, since an engine may answer synchronously.
-    fn poll(&mut self, now: f64, ctx: &AreaCtx<'_>) {
-        let due =
-            |at: Option<f64>, every: Duration| at.is_none_or(|t| now - t >= every.as_secs_f64());
+    fn poll(&mut self, ui: &Ui, ctx: &AreaCtx<'_>) {
+        let now = ui.input(|i| i.time);
+        // This window starts the staged prompts of its agents, so while one waits it reads on as in front.
+        let staged = self
+            .fleet
+            .last
+            .iter()
+            .any(|s| s.lanes.iter().any(|l| !l.acts.queued.is_empty()));
+        let seen = if staged { Seen::Front } else { Seen::of(ui) };
+        let due = |at: Option<f64>, every: Duration| seen.due(ui, at, every.as_secs_f64());
         let (status_busy, boards_busy) = {
             let i = lock(&self.inbox);
             (i.status_pending, i.boards_pending)
@@ -195,6 +209,12 @@ impl Area for FleetArea {
         if matches!(event, ShellEvent::FirstRoleChosen) {
             self.agents.adopt_first_run_default();
         }
+        if matches!(
+            event,
+            ShellEvent::WorkspaceOpened(_) | ShellEvent::SessionOpened { .. }
+        ) {
+            self.agents.main_moved();
+        }
         if event.get::<ShowDock>().is_some() {
             dock::show(&mut self.fleet);
         }
@@ -211,9 +231,8 @@ impl Area for FleetArea {
             .drawn_at
             .is_some_and(|t| now - t <= 2.0 * POLL.as_secs_f64());
         if self.agents.is_shown() && !panel_polls {
-            self.poll(now, ctx);
+            self.poll(ui, ctx);
             self.land();
-            ui.ctx().request_repaint_after(POLL);
         }
         if self.fleet.offline {
             self.agents.lanes_loaded = agents::LanesLoaded::Yes;
@@ -233,20 +252,25 @@ impl Area for FleetArea {
         let now = ui.input(|i| i.time);
         // Back from another area: nothing polled meanwhile, so the last cards may be stale.
         // Electron builds the dock fresh and shows no cards until a poll answers; do the same.
-        // A shown area repaints at least every POLL, so a longer gap means it was hidden.
-        if self
-            .fleet
-            .drawn_at
-            .is_some_and(|t| now - t > 2.0 * POLL.as_secs_f64())
-        {
+        // Only when passes went by without it: a window that drew nothing at all for a while (covered,
+        // or the computer asleep) keeps its cards, and the prompt being typed in one.
+        let pass = ui.ctx().cumulative_pass_nr();
+        let away = pass > std::mem::replace(&mut self.fleet.drawn_in, pass) + 1;
+        let wall = SystemTime::now();
+        let since = self.fleet.drawn_at.map_or(0.0, |t| now - t);
+        let slept = policy::long_since(self.fleet.drawn_wall.replace(wall), wall, RULES_OLD_S);
+        if away && since > 2.0 * POLL.as_secs_f64() {
             self.fleet.last = None;
             self.fleet.offline = false;
             self.fleet.status_at = None;
             // Lockdown may have changed there.
             self.fleet.policy.reset();
+        } else if since > RULES_OLD_S || slept {
+            // Nor is it known what changed while nothing was drawn at all.
+            self.fleet.policy.reset();
         }
         self.fleet.drawn_at = Some(now);
-        self.poll(now, ctx);
+        self.poll(ui, ctx);
         self.land();
         if self.fleet.spawn.opening() {
             self.fleet.policy.reset();
@@ -262,7 +286,6 @@ impl Area for FleetArea {
             }
             self.fleet.spinups.sync(&st.lanes, now * 1000.0);
         }
-        ui.ctx().request_repaint_after(POLL);
         if self.fleet.builder.is_open() {
             self.fleet.builder.ui(ui, ctx);
             return;

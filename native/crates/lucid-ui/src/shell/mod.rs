@@ -176,6 +176,10 @@ pub struct Shell {
     last_nav: Nav,
     /// What had the focus when the overlay opened; it gets it back.
     opener: Option<Id>,
+    /// Typed before the message box could take it, oldest first.
+    ahead: Vec<egui::Event>,
+    /// When the user last typed.
+    typed_at: Option<f64>,
     relaunch: Option<(Relaunch, Vec<RelaunchTicket>)>,
     mounts: mounts::Mounts,
     omp_needed: omp_needed::OmpNeeded,
@@ -192,6 +196,38 @@ pub struct Shell {
     /// The layer that had the keyboard focus last frame: egui drops the focus on Escape before
     /// anything is drawn.
     focus_layer: Option<LayerId>,
+}
+
+/// How long after a key the user still counts as typing.
+const TYPING_S: f64 = 3.0;
+
+/// Text, a paste, or a key without Ctrl, Alt or Cmd that is not for the window.
+fn is_typing(e: &egui::Event) -> bool {
+    match e {
+        egui::Event::Text(_) | egui::Event::Paste(_) | egui::Event::Ime(_) => true,
+        egui::Event::Key { key, modifiers, .. } => {
+            let combined = modifiers.ctrl || modifiers.alt || modifiers.command;
+            !combined && !matches!(key, egui::Key::Escape | egui::Key::Tab)
+        }
+        _ => false,
+    }
+}
+
+/// Enter, with or without Shift, down or up.
+fn is_enter(e: &egui::Event) -> bool {
+    matches!(
+        e,
+        egui::Event::Key {
+            key: egui::Key::Enter,
+            ..
+        }
+    )
+}
+
+/// A text field other than the message box has the focus.
+fn other_field(ui: &Ui) -> bool {
+    ui.ctx().text_edit_focused()
+        && ui.memory(egui::Memory::focused) != Some(areas::chat::message_box())
 }
 
 /// Takes the Escape presses out of this frame's input.
@@ -238,6 +274,8 @@ impl Shell {
             prompt: None,
             last_nav: Nav::default(),
             opener: None,
+            ahead: Vec::new(),
+            typed_at: None,
             relaunch: None,
             mounts: mounts::Mounts::default(),
             omp_needed: omp_needed::OmpNeeded::default(),
@@ -402,6 +440,82 @@ impl Shell {
         }
     }
 
+    /// Hands over what was typed before the window showed ([`Shell::typed`]): the message box gets
+    /// it once the window knows what it shows first. An Enter among it sends nothing, since nobody
+    /// had a message box to look at.
+    pub fn type_ahead(&mut self, typed: Vec<egui::Event>) {
+        self.ahead
+            .extend(typed.into_iter().filter(|e| !is_enter(e)));
+    }
+
+    /// The typing in this frame's input: text, pastes, and keys without Ctrl, Alt or Cmd.
+    pub fn typed(ui: &Ui) -> Vec<egui::Event> {
+        ui.input(|i| i.events.iter().filter(|e| is_typing(e)).cloned().collect())
+    }
+
+    /// Text typed while no control has the focus goes to the message box: at the start nobody has
+    /// clicked into it yet, and a dialog that closed leaves nothing focused.
+    fn typing(&mut self, ui: &Ui) {
+        let typed = ui.input(|i| {
+            i.events.iter().any(|e| {
+                matches!(e, egui::Event::Text(t) | egui::Event::Paste(t) if !t.is_empty())
+                    || matches!(e, egui::Event::Ime(egui::ImeEvent::Commit(_)))
+            })
+        });
+        if typed {
+            self.typed_at = Some(ui.input(|i| i.time));
+        }
+        // A field that has the focus keeps its keys.
+        let elsewhere = other_field(ui);
+        // All of it, so that Backspace takes away what it was typed after. Enter never waits: it
+        // stays with what is on the screen.
+        let kept = |e: &mut egui::Event| is_typing(e) && !is_enter(e);
+        if self.mounts.about.is_open() {
+            // What's new opened by itself and has no text field: the box gets the typing once it closes.
+            if !elsewhere {
+                ui.input_mut(|i| self.ahead.extend(i.events.extract_if(.., kept)));
+            }
+            return;
+        }
+        if !typed && self.ahead.is_empty() {
+            return;
+        }
+        let covered = self.nav.overlay().is_some()
+            || self.floating.is_some()
+            || self.prompt.is_some()
+            || self.frame.search.is_open()
+            || form(self.nav.main()) == Form::Full
+            || (form(self.nav.main()) == Form::Center && self.nav.main() != AreaId::Chat)
+            || ui.memory(egui::Memory::top_modal_layer).is_some();
+        if covered || elsewhere {
+            return;
+        }
+        let field = areas::chat::message_box();
+        if self.ahead.is_empty() {
+            if ui.memory(egui::Memory::focused).is_none() {
+                ui.memory_mut(|m| m.request_focus(field));
+            }
+            return;
+        }
+        // A click into the box shows that the user sees it.
+        let seen = ui.memory(egui::Memory::focused) == Some(field);
+        if !self.mounts.knows_first() && !seen {
+            // A first-start question or a sign-in may still come up over the box. What is typed
+            // now comes after what waits.
+            ui.input_mut(|i| self.ahead.extend(i.events.extract_if(.., kept)));
+            return;
+        }
+        let mut events = std::mem::take(&mut self.ahead);
+        ui.memory_mut(|m| m.request_focus(field));
+        ui.input_mut(|i| {
+            // The text arrives in this frame: an Enter of the same frame was not typed under it.
+            i.events.retain(|e| !is_enter(e));
+            events.append(&mut i.events);
+            i.events = events;
+        });
+        ui.ctx().request_repaint();
+    }
+
     /// Draws one frame of the window into the root `ui`.
     pub fn ui(&mut self, ui: &mut Ui) {
         let palette = self.palette();
@@ -419,15 +533,8 @@ impl Shell {
         let now_ms = self.mounts.now_ms(time);
         self.frame_start(ui.ctx(), palette, time);
         self.shortcuts(ui);
-        {
-            let ctx = AreaCtx::new(palette, &self.requests, self.engine.as_ref())
-                .with_prefs(self.prefs.as_ref())
-                .with_time(time);
-            self.frame.poll(ui, &ctx);
-            for area in &mut self.areas {
-                area.background(&ctx);
-            }
-        }
+        self.typing(ui);
+        self.background(ui, palette, time);
 
         // Under a dialog the bar is drawn last instead: the window has no other frame to move,
         // minimize or close it by.
@@ -513,6 +620,24 @@ impl Shell {
                 skip: self.toasts.layer_ids().collect(),
             },
         );
+    }
+
+    /// What runs whichever area shows: the reads of the chips, and each area's own.
+    fn background(&mut self, ui: &Ui, palette: &'static Palette, time: f64) {
+        let ctx = AreaCtx::new(palette, &self.requests, self.engine.as_ref())
+            .with_prefs(self.prefs.as_ref())
+            .with_time(time);
+        if std::mem::take(&mut self.mounts.settings_landed) {
+            self.frame.settings_ready(time);
+        }
+        self.frame.poll(ui, &ctx);
+        for area in &mut self.areas {
+            area.background(&ctx);
+        }
+        // Also with another area in front: a turn that starts or ends there changes what is read how often.
+        if let Some(runs) = self.requests.turn() {
+            signals::set_turn(ui.ctx(), runs);
+        }
     }
 
     /// One Escape closes one thing: what is in front is drawn last, so the key waits for it.
@@ -668,7 +793,14 @@ impl Shell {
         let ctx = AreaCtx::new(palette, &self.requests, self.engine.as_ref())
             .with_prefs(self.prefs.as_ref());
         let tour = (self.nav.main() == AreaId::Onboarding).then_some(AreaId::Onboarding);
-        self.mounts.whats_new(ui, &ctx, self.prompt.or(tour));
+        // Nor while the user types, in the message box or in a field of an area: the popup would
+        // take the keys.
+        let typing = self
+            .typed_at
+            .is_some_and(|at| ui.input(|i| i.time) - at < TYPING_S)
+            || other_field(ui);
+        self.mounts
+            .whats_new(ui, &ctx, typing || self.prompt.or(tour).is_some());
         self.mounts.overlays(ui, &ctx, avoid);
         self.mounts.drive_recovery(ui, &ctx, now_ms);
     }

@@ -9,7 +9,7 @@ use egui::{
     Align, Align2, Button, Color32, CornerRadius, FontId, Frame, Id, Key, Label, Layout, Margin,
     Modal, Response, RichText, ScrollArea, Sense, Stroke, TextEdit, Ui, WidgetInfo, vec2,
 };
-use lucid_ui_kit::widgets::{icon_button, one_line_label, tooltip};
+use lucid_ui_kit::widgets::{field_id, icon_button, one_line_label, tooltip};
 
 use super::super::catalog::{
     self, AddonAction, CardAction, DrawerTab, FreePlugin, FreeStatus, PluginSection, PosterTone,
@@ -142,6 +142,7 @@ fn head(ui: &mut Ui, d: &mut PluginsDrawer, acts: &mut Vec<Act>) {
             let w = (ui.available_width() - GAP).clamp(120.0, 280.0);
             let r = ui.add(
                 TextEdit::singleline(&mut d.query)
+                    .id(field_id(ui, "Search plugins"))
                     .hint_text("Search plugins")
                     .desired_width(w),
             );

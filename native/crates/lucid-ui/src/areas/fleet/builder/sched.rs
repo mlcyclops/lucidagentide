@@ -6,7 +6,7 @@
 
 use egui::{Button, Color32, Frame, Label, Margin, RichText, TextEdit, Ui, vec2};
 use lucid_ui_kit::theme::Palette;
-use lucid_ui_kit::widgets::{one_line_label, text_field, tooltip};
+use lucid_ui_kit::widgets::{field_id, one_line_label, text_field, tooltip};
 use serde_json::{Value, json};
 
 use super::super::super::EngineCall;
@@ -134,6 +134,7 @@ impl Form {
         ui.label("Instructions or goal");
         let r = ui.add(
             TextEdit::multiline(&mut self.prompt)
+                .id(field_id(ui, "Instructions or goal"))
                 .hint_text("What should it do, and what counts as done?")
                 .char_limit(PROMPT_MAX)
                 .desired_rows(4)

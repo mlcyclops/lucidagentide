@@ -248,6 +248,7 @@ impl Area for IdeArea {
                         egui::ScrollArea::both().show(ui, |ui| {
                             let out = ui.add(
                                 egui::TextEdit::multiline(&mut p.text)
+                                    .id(lucid_ui_kit::widgets::field_id(ui, "detached copy"))
                                     .code_editor()
                                     .desired_width(f32::INFINITY),
                             );

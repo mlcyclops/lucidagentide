@@ -336,6 +336,7 @@ pub(super) fn text_area(
                 .show(ui, |ui| {
                     ui.add(
                         egui::TextEdit::multiline(text)
+                            .id(lucid_ui_kit::widgets::field_id(ui, name))
                             .frame(egui::Frame::NONE)
                             .font(egui::FontId::proportional(part.text.size))
                             .text_color(l.txt)

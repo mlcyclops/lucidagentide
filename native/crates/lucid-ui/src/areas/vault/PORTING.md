@@ -138,7 +138,7 @@ Filled in per PR below as each screen lands.
 
 ### PR 4: Agent secret request dialog
 
-- The pending list is polled every 3 s even while no dialog is open. The Rust UI has no event stream,
+- The pending list is polled every 3 s while a turn runs or a dialog is open, and every 15 s else. The Rust UI has no event stream,
   so the poll stands in for `secret-request` events and stream reattach (APPA-360, SETTINGS-157). A
   failed poll reads as an empty list, as the bridge's `secretPending` does, so an open dialog closes
   with "Secret request ended".

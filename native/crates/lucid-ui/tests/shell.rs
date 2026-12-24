@@ -5,6 +5,7 @@
 //! of the same frame, plus navigation driven through the rail.
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use egui::accesskit::Role;
@@ -289,6 +290,23 @@ impl Engine for Busy {
                 r#"{"ok":true,"data":{"cwd":"/w","repo":{"root":"/w","name":"a-repository-with-a-long-name","branch":"feature/long-branch","head":"abc1234","worktree":false,"remotes":1,"push":{"remote":"origin","branch":"main","host":"github.com","provider":"github","owner":"someone","repo":"a-repository-with-a-long-name","webUrl":"https://github.com/someone/a"}},"source":"folder","others":[]}}"#
             }
             "/api/security" => r#"{"ok":true,"data":{"live":{"quarantined":[{}]},"approvals":[]}}"#,
+            "/api/settings" => r#"{"ok":true,"data":{"whatsNewSeen":"1.0.0","role":"developer"}}"#,
+            "/api/build-info" => r#"{"ok":true,"data":{"version":"1.0.0"}}"#,
+            "/api/auth" => r#"{"ok":true,"data":{}}"#,
+            "/api/workspace" => {
+                r#"{"ok":true,"data":{"current":"/w","name":"w","isGit":true,"recent":[]}}"#
+            }
+            "/api/session/busy" => r#"{"ok":true,"data":{"sessionId":"s1","busy":false}}"#,
+            "/api/sessions" => {
+                r#"{"ok":true,"data":{"sessions":[],"groups":[],"hiddenSpokes":0,"archived":0}}"#
+            }
+            "/api/asksage" => r#"{"ok":true,"data":{"configured":false,"only":false}}"#,
+            "/api/managed" => r#"{"ok":true,"data":{"managed":false,"asksageOnly":false}}"#,
+            "/api/secret/pending" => r#"{"ok":true,"data":{"requests":[]}}"#,
+            "/api/recovery/state" => r#"{"ok":true,"data":{"previous":null,"incidents":[]}}"#,
+            p if p.starts_with("/api/net-status") => {
+                r#"{"ok":true,"data":{"state":"online","target":"p","stable":true,"samples":6,"loss":0}}"#
+            }
             _ => "",
         };
         self.0.borrow_mut().push(call.path);
@@ -368,28 +386,98 @@ fn tab_walks_the_title_bar_from_left_to_right() {
     assert_eq!(got, want[..got.len()]);
 }
 
+/// What the window asks the engine in `seconds`, by path without its query.
+fn asked(
+    h: &mut Harness<'_, Shell>,
+    engine: &Busy,
+    (focused, minimized): (bool, bool),
+    seconds: usize,
+) -> BTreeMap<String, usize> {
+    engine.0.borrow_mut().clear();
+    for _ in 0..seconds * 4 {
+        let root = h.input().viewport_id;
+        let v = h.input_mut().viewports.entry(root).or_default();
+        (v.focused, v.minimized) = (Some(focused), Some(minimized));
+        h.step();
+    }
+    let mut n = BTreeMap::new();
+    for p in engine.0.borrow().iter() {
+        *n.entry(p.split('?').next().unwrap_or_default().to_owned())
+            .or_default() += 1;
+    }
+    n
+}
+
+const FRONT: (bool, bool) = (true, false);
+const BEHIND: (bool, bool) = (false, false);
+const MINIMIZED: (bool, bool) = (true, true);
+
 #[test]
-fn a_window_that_is_not_in_front_reads_less_often() {
+fn a_window_at_rest_asks_only_for_what_can_have_changed() {
     let (mut h, engine) = busy(vec2(1222.0, 796.0));
-    let mut reads = |focused: bool, minimized: bool, seconds: usize| {
-        engine.0.borrow_mut().clear();
-        for _ in 0..seconds * 4 {
-            let root = h.input().viewport_id;
-            let v = h.input_mut().viewports.entry(root).or_default();
-            (v.focused, v.minimized) = (Some(focused), Some(minimized));
-            h.step();
+    asked(&mut h, &engine, FRONT, 30);
+    let expect = |got: &BTreeMap<String, usize>, want: &[(&str, usize)], what: &str| {
+        for (path, n) in got {
+            let most = want.iter().find(|w| w.0 == path).map_or(0, |w| w.1);
+            assert!(*n <= most, "{what}: {path} {n} times, {got:?}");
         }
-        engine
-            .0
-            .borrow()
-            .iter()
-            .filter(|p| *p == "/api/security")
-            .count()
     };
-    assert!((14..=16).contains(&reads(true, false, 60)), "in front");
-    assert!((3..=4).contains(&reads(false, false, 60)), "behind");
-    assert!((3..=4).contains(&reads(true, true, 60)), "minimized");
-    assert_eq!(reads(true, false, 1), 1, "at once when it comes back");
+    let front = asked(&mut h, &engine, FRONT, 60);
+    expect(
+        &front,
+        &[
+            ("/api/attention", 20),
+            ("/api/net-status", 3),
+            ("/api/sessions", 4),
+            ("/api/repo/context", 4),
+            ("/api/memory", 2),
+            ("/api/security", 2),
+            ("/api/secret/pending", 4),
+        ],
+        "in front",
+    );
+    // Not older than in the original either.
+    assert!(front["/api/attention"] >= 19, "{front:?}");
+    assert!(front["/api/sessions"] >= 3, "{front:?}");
+    let behind = asked(&mut h, &engine, BEHIND, 60);
+    assert!(behind.values().sum::<usize>() <= 10, "behind: {behind:?}");
+    let hidden = asked(&mut h, &engine, MINIMIZED, 60);
+    expect(&hidden, &[("/api/net-status", 1)], "minimized");
+    let back = asked(&mut h, &engine, FRONT, 1);
+    for path in [
+        "/api/attention",
+        "/api/config",
+        "/api/memory",
+        "/api/security",
+        "/api/sessions",
+        "/api/repo/context",
+        "/api/net-status",
+    ] {
+        assert_eq!(
+            back.get(path),
+            Some(&1),
+            "{path} at once when it comes back"
+        );
+    }
+}
+
+#[test]
+fn the_agents_beside_the_chat_do_not_ask_all_the_time_either() {
+    let (mut h, engine) = busy(vec2(1222.0, 796.0));
+    press(&mut h, "Show Agents");
+    asked(&mut h, &engine, FRONT, 30);
+    let n = asked(&mut h, &engine, FRONT, 60);
+    assert!(n["/api/workspace"] <= 4, "{n:?}");
+    assert!(n["/api/session/busy"] <= 4, "{n:?}");
+}
+
+#[test]
+fn an_open_dashboard_is_read_as_often_as_in_the_original() {
+    let (mut h, engine) = busy(vec2(1222.0, 796.0));
+    press(&mut h, "Security");
+    let n = asked(&mut h, &engine, FRONT, 60);
+    assert!((14..=16).contains(&n["/api/security"]), "{n:?}");
+    assert!((14..=16).contains(&n["/api/memory"]), "{n:?}");
 }
 
 #[test]

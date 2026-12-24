@@ -20,12 +20,12 @@ use serde_json::{Value, json};
 
 use super::{ANSWER_WITHIN, Inbox, Repeat, keep_all, place, send, take, wake_at};
 use crate::areas::omp_lists::FRESH_CONFIG;
-use crate::areas::providers::ProvidersChanged;
 use crate::areas::providers::auth::AuthStatus;
 use crate::areas::providers::hub::configured_provider_count;
 use crate::areas::providers::picker::ModelConfig;
 use crate::areas::providers::picker_families::{is_gov_model, top_model};
 use crate::areas::providers::role_icons::{Motion, Role as UserRole, paint_role};
+use crate::areas::providers::{ModelsRefreshed, ProvidersChanged};
 use crate::areas::settings::security::gov_onboarding::{
     CIV_ASKSAGE_BASE, GovAnswer, GovOnboardingInput, GovOnboardingStep, GovSetupDialog,
     GovSetupOutcome, GovSetupPlan, decide_gov_onboarding, gov_setup_toast, plan_gov_setup,
@@ -471,6 +471,8 @@ impl FirstRun {
                         ToastOpts::new("Couldn't switch to a gov model", why)
                             .tone(ToastTone::Danger),
                     );
+                } else {
+                    ctx.raise(ShellEvent::of(ModelsRefreshed));
                 }
                 return;
             }

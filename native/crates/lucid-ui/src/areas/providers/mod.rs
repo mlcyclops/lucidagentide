@@ -29,7 +29,7 @@ pub mod role_icons;
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct ShowModels;
 
-/// The engine answered a model re-read: whoever shows a model reads the config again.
+/// The engine answered a model re-read, or runs another model: whoever shows a model reads the config again.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct ModelsRefreshed;
 
