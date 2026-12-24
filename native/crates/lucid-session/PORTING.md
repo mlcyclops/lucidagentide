@@ -266,4 +266,39 @@ What holds:
 - An emoji cut between two pieces is held back until it is whole.
 - `TurnEvent::QuestionGone` is new: a question ended without an answer, and the window has to close it. The table leaves it out, and compares the parts of a question with the one text of the original.
 
-Left out: opening the session, the model rule, the text put before the prompt, notes sent into a running turn, the watchdog and resuming, `progress` events, goal loops, the website and folder questions, cards for subagents, preview, images of tools, the agent builder and new slash commands, line counts, ownership, and what is kept after a turn. A call of the `task` tool is reported as an ordinary tool call.
+In `turn_life` below: opening the session, notes sent into a running turn, the watchdog and resuming. Left out: the model rule, the text put before the prompt, `progress` events, goal loops, the website and folder questions, cards for subagents, preview, images of tools, the agent builder and new slash commands, line counts, ownership, and what is kept after a turn. A call of the `task` tool is reported as an ordinary tool call.
+
+## turn_life (desktop/acp_backend.ts f44679ab67a1b8704c15d43aae2d8a67b910d8e9: what is around `session/prompt`; turns_log.ts, chat_gate.ts, health_watch.ts, turn_recovery.ts; the operator notes of interject_store.ts; the last-session file of engine_recovery.ts)
+
+Rust: `src/turn_life/`: `mod.rs` the chat, its omp and its session; `run.rs` one turn and the watch over it; `window.rs` who looks on; `open_turn.rs` the running turn on disk; `turns_log.rs`, `notes.rs`, `last_session.rs`, `event.rs`. Nothing calls it yet. omp is started by `lucid_models::omp_start` only: `App::launch` gives the `Ready`.
+
+| TS | Rust |
+| --- | --- |
+| `backend.prompt`, and `POST /api/chat` into a running turn | `Chat::send(Ask) -> Sent`: a turn began, or its text is a note for the one that runs, or it was not taken |
+| `turnStatus`, `attachTurn` | `Chat::status`, `Chat::attach`; a `Window` is read with `next` |
+| `cancel`, `resolvePermission` | `Chat::stop`, `Chat::answer` |
+| `loadSession` and `resumeSession`, `newSession`, `recoverMaster` | `Chat::load`, `Chat::new_session`, `Chat::recover` |
+| `healthTick` every 30 seconds | the turn's own silence clock (`Limits::slow`), so nothing ticks while no turn runs |
+| `addInterject`, `drainInterjects`, `carryPendingNotes` | `Chat::note`, `Chat::notes` |
+| `recordTurns`, `recentTurns` | done at the end of a turn, `Chat::recent_turns` |
+| preamble, model rule, latency, learning, incidents | the `App` trait: `prepare`, `ended`, `recovered` |
+
+Tests: `tests/turn_life.rs` against the scripted omp; `tests/ts_turn_life.rs` and `src/turn_life/tests.rs` have the TypeScript cases; `tests/turn_life_real.rs` ends omp, the engine or the window at a random moment of a turn with a real omp and an offline model (ignored without `LUCID_TEST_OMP`).
+
+`bun diff/turn_life.ts record <cli.js>...` records 50 turns of real omps, half of them of each supported version; without arguments it plays the recording to the original and keeps the events. `fifty_recorded_turns_tell_a_window_what_the_original_tells_it` plays it to the Rust code. In every tenth turn the person presses Stop, and in others the window goes and comes back.
+
+What holds:
+
+- A window gets the whole state first, then each event once. It reads from its own mailbox, so one that hangs holds up nothing. One that is 4096 events behind is let go and attaches again.
+- A turn does not end with its window, and a window sends nothing to omp.
+- A turn whose omp died ends and says so. Nothing is sent again by itself. The next prompt starts omp, opens the same session and tells the agent what was cut off: the request, the end of the answer, and the last twenty calls with "finished", "failed" or "result unknown". The quotes are fenced as untrusted data.
+- An omp that dies while it opens the session gets one successor; then the chat goes on in a new session and says so.
+- LUCID interrupts a turn by itself only when nothing moved for seven minutes, no tool runs, no question is open and no summary is being written. The turn then goes on in a new omp, twice at most. The note for the agent has the end of its answer, and its calls. The answer goes on in a new paragraph.
+- Stop wins against every new start. No prompt leaves after it, also when omp was still starting.
+- The replay of `session/load` comes before its reply, while no turn runs, and reaches no window.
+- No omp starts beside one whose end is not confirmed, nor beside the omp of an engine that crashed: that one gets two seconds to end by itself and is then ended, when its process number and the time it began are the ones the engine wrote down. Another session is closed before one is opened.
+- While a turn runs it is in one file, for this user only: a call before omp may start it, a text before a window gets it. After a crash the next engine shows the turn under its old ids as far as it came, writes it to the log once, and tells the agent with the next prompt. A torn line in this file or in the log spoils only itself.
+- A text sent into a running turn that eight waiting notes leave no room for comes back as `Sent::NotAdded`. A note in a prompt that died before any answer waits for the next one.
+- A record in the log has `turnId` in addition.
+
+Left out: `progress` events and estimates (`lucid_features::turn_progress` needs this crate), process evidence for a quiet call, the notes between sessions that share a checkout, write claims, the reports on disk (`App::recovered` has what they need).

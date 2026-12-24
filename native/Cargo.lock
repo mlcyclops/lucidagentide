@@ -2479,6 +2479,7 @@ dependencies = [
  "lucid-policy",
  "lucid-vault",
  "regex",
+ "rustix 1.1.6",
  "serde_json",
  "url",
 ]
@@ -2527,6 +2528,7 @@ dependencies = [
  "lucid-base",
  "lucid-models",
  "serde_json",
+ "sha2",
 ]
 
 [[package]]

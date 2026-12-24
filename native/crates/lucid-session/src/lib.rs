@@ -16,6 +16,7 @@ pub mod subagent_activity;
 pub mod tool_code;
 pub mod tool_failure;
 pub mod tool_input;
+pub mod turn_life;
 pub mod turn_pending;
 pub mod turn_recovery;
 pub mod util;

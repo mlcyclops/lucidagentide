@@ -390,6 +390,8 @@ struct State {
     stopped: bool,
     /// The stdin writer's queue.
     writer: Option<Sender<Vec<u8>>>,
+    /// Wakes the readers of the child's pipes once it goes.
+    alive: Option<pipe::Alive>,
     /// The agent runs under a holder instead of as this process's child.
     held: Option<Arc<dyn HeldIo>>,
     /// `held` closed: it says nothing more, and a reconnect follows.
@@ -429,6 +431,7 @@ impl State {
         }
         self.dead = Some(reason.to_owned());
         self.writer = None;
+        self.alive = None;
         self.reconnecting = None;
         Some(Ended {
             reason: reason.to_owned(),

@@ -317,7 +317,7 @@ fn iso_from_ms(ms: i64) -> String {
     )
 }
 
-fn now_iso() -> String {
+pub(crate) fn now_iso() -> String {
     let ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         // Saturate: ms since epoch never exceeds i64 in practice.

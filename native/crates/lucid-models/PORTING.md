@@ -480,7 +480,7 @@ Rust: `src/acp/` (`mod.rs` client and dispatch, `process.rs` child, `held.rs` ho
 
 TS tests: all 9 of `acp.test.ts` and the 2 "a held connection the holder drops" cases of `lane_holder.test.ts`. The other suites modules.md lists for this module are elsewhere: `acp_client_caps.test.ts` (section acp_client_caps) and `acp_backend_recovery.test.ts`, which drives `acp_backend.ts` (not ported) except one Windows-only `stop()` tree case that needs a Windows host.
 
-Threads, not an event loop: handlers run on the reading thread in wire order and must not wait for a reply from the same client. Per child: a reader for stdout and one for stderr, a writer, and an exit watcher. On unix the pipe ends are non-blocking (polled, 1 to 20 ms), so every thread ends with the client even when a process the agent started keeps a pipe open; on Windows a reader or writer blocked on such a pipe lives until it closes.
+Threads, not an event loop: handlers run on the reading thread in wire order and must not wait for a reply from the same client. Per child: a reader for stdout and one for stderr, a writer, and an exit watcher. On unix the pipe ends are non-blocking, and a reader sleeps until something comes or the client ends, so every thread ends with the client even when a process the agent started keeps a pipe open, and none looks while nothing happens. The exit watcher sleeps in `waitid` there; on Windows it looks every 50 ms, and a reader or writer blocked on such a pipe lives until it closes.
 
 What TS does in one synchronous step is one step here too:
 

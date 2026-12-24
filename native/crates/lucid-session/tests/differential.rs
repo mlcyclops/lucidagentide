@@ -6,9 +6,9 @@ mod common;
 use common::TempDir;
 use lucid_session::*;
 use serde_json::{Map, Value, json};
-use std::cell::RefCell;
+
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 fn fixture() -> Map<String, Value> {
     let raw = std::fs::read_to_string(concat!(
@@ -741,20 +741,20 @@ fn diff_live_turn() {
             sc["req"].as_str(),
         );
         let mut logs: Map<String, Value> = Map::new();
-        let mut cells: HashMap<String, Rc<RefCell<Vec<Value>>>> = HashMap::new();
+        let mut cells: HashMap<String, Arc<Mutex<Vec<Value>>>> = HashMap::new();
         let mut atts: HashMap<String, turn_recovery::Attachment> = HashMap::new();
         let mut probes = vec![];
         for o in sc["ops"].as_array().unwrap() {
             match s(&o["op"]) {
                 "attach" => {
                     let name = s(&o["name"]).to_string();
-                    let cell: Rc<RefCell<Vec<Value>>> = Rc::default();
-                    cells.insert(name.clone(), Rc::clone(&cell));
+                    let cell: Arc<Mutex<Vec<Value>>> = Arc::default();
+                    cells.insert(name.clone(), Arc::clone(&cell));
                     let throw_on = os(&o["throwOn"]);
                     let a = t.attach(Box::new(move |e| {
                         let j = event_json(e);
                         let ty = j["type"].as_str().unwrap_or("").to_string();
-                        cell.borrow_mut().push(j);
+                        cell.lock().expect("log").push(j);
                         match &throw_on {
                             Some(w) if *w == ty || (w == "snapshot" && ty == "turn-snapshot") => {
                                 Err(())
@@ -801,7 +801,7 @@ fn diff_live_turn() {
         }
         probes.push(json!({"subscribers": t.subscriber_count(), "running": t.running()}));
         for (k, c) in cells {
-            logs.insert(k, Value::Array(c.borrow().clone()));
+            logs.insert(k, Value::Array(c.lock().expect("log").clone()));
         }
         json!({"logs": logs, "probes": probes})
     });

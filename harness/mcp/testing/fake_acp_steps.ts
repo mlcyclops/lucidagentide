@@ -39,6 +39,8 @@ export interface StepScript {
   /** The chat process follows the steps too, by the end of its prompt. */
   chat?: boolean;
   agent?: { initialize?: "hang" | "exit"; new?: "hang" | "no_id" | "as_id" | "error"; refuse?: string[]; settle_model?: "hang" };
+  /** What session/load sends before its answer; "error" refuses it. Unset: it answers {}. */
+  load?: Step[] | "error";
   /** Steps by the user's part of the prompt (what follows the first blank line). */
   prompts: Record<string, Step[]>;
 }
@@ -135,6 +137,11 @@ export function stepsAgent(): (msg: Message) => Promise<void> {
       case "session/set_config_option":
         if (agent.settle_model === "hang") return;
         if (agent.refuse?.includes(String(msg.params?.value))) { put(line({ id: msg.id, error: { code: -32603, message: "Unknown ACP model" } })); return; }
+        ok({});
+        return;
+      case "session/load":
+        if (script.load === "error") { put(line({ id: msg.id, error: { code: -32603, message: "no such session" } })); return; }
+        for (const s of script.load ?? []) await step(s, sid);
         ok({});
         return;
       case "session/cancel": {
