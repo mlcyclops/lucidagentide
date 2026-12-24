@@ -164,6 +164,15 @@ describe("flat Group Policy values", () => {
     }
     expect(parseRegistryPolicy(REG(["ExecRequireIsolation    REG_QWORD    0x0", "CollabAllowServe    REG_EXPAND_SZ    1"]))).toEqual({ security: { exec: { requireIsolation: false } }, collab: { allowServe: true } });
   });
+  test("a collab setting of the wrong type is named, also in a Json value under a flat value (ADR-0847)", () => {
+    const registry = (...values: string[]) => loadPolicy({ machinePath: join(root, "none.json"), variablePath: null, registry: { text: REG(values) } });
+    const relays = "CollabAllowedRelays    REG_SZ    relay.corp.example";
+    const wrong = registry(`Json    REG_SZ    {"collab":{"allowServe":"false"}}`, relays);
+    expect(wrong.config?.collab).toEqual({ allowServe: false, allowedRelays: ["relay.corp.example"] });
+    expect(wrong.collabProblem).toContain("allowServe");
+    expect(registry("CollabAllowServe    REG_SZ    off", relays).collabProblem).toContain("allowServe");
+    expect(registry(`Json    REG_SZ    {"collab":{"allowServe":false}}`, relays).collabProblem).toBeUndefined();
+  });
   test("numbers written as text still read as on and off", () => {
     expect(parseRegistryPolicy(REG(["ExecLock    REG_SZ    1", "LoopLock    REG_SZ    0"]))).toEqual({ security: { exec: { lock: true }, loop: { lock: false } } });
   });

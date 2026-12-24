@@ -10,7 +10,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { __resetManagedCache, __setWindowsFoldersForTest, managedConfig, managedPolicyNow, parseRegistryPolicy, policyQueryScript, readRegistryPolicy, STRICTEST_POLICY, type GroupPolicyText } from "./managed_config.ts";
+import { __resetManagedCache, __setWindowsFoldersForTest, managedConfig, parseRegistryPolicy, policyQueryScript, readRegistryPolicy, STRICTEST_POLICY, type GroupPolicyText } from "./managed_config.ts";
 import { powershellExe, system32Exe } from "./exe_path.ts";
 
 const KEY = "HKLM\\Software\\Policies\\LucidAgentIDE";
@@ -201,12 +201,6 @@ describe.skipIf(process.platform === "win32")("with stand-in programs", () => {
   test("no answer from either: the strictest policy", () => {
     expect(live("exit 1", "exit 3").config).toEqual(STRICTEST_POLICY);
     expect(live(null, null)).toMatchObject({ config: STRICTEST_POLICY, damaged: KEY });
-  });
-  test("a collab setting of the wrong type in the Json value is still named under a flat value over it", () => {
-    live(print(`${VALUES}    Json    REG_SZ    {"collab":{"allowServe":"false"}}\n    CollabAllowedRelays    REG_SZ    relay.corp.example\n`), null);
-    const now = managedPolicyNow();
-    expect(now.config?.collab).toEqual({ allowServe: false, allowedRelays: ["relay.corp.example"] });
-    expect(now.collabProblem).toContain("allowServe");
   });
   test("the Windows FIPS mode is read with the same reg.exe", () => {
     const dir = join(root, "fips");

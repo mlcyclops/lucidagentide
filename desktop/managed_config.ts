@@ -497,11 +497,12 @@ export interface LoadedPolicy {
   reason?: string;
   /** The LUCID_MANAGED_CONFIG file that is not used because an administrator's source exists. */
   ignoredVariablePath: string | null;
+  /** A `collab` setting of the wrong type in a source in force, as a reason naming it. `config` holds its strictest value. */
+  collabProblem?: string;
 }
 
-/** The effective policy, the sources that require FIPS (requireFipsFrom), and the `collab` setting of the wrong type in
- *  a source in force, as a reason naming it (null while `damaged`). */
-interface EvaluatedPolicy extends LoadedPolicy { fipsBy: string[]; collabProblem: string | null }
+/** The effective policy, and the sources that require FIPS (requireFipsFrom). */
+interface EvaluatedPolicy extends LoadedPolicy { fipsBy: string[] }
 
 /** Precedence: the machine file and Group Policy win over the variable's file, which is never merged with them; the
  *  machine file wins over Group Policy per leaf (ADR-0068). */
@@ -527,9 +528,9 @@ function evaluatePolicy(s: PolicySources): EvaluatedPolicy {
   if (file instanceof Unusable || group instanceof Unusable) {
     const damaged = file instanceof Unusable ? filePath : json ? `${GPO_KEY}\\Json` : GPO_KEY;
     const { reason } = file instanceof Unusable ? file : group as Unusable;
-    return { config: STRICTEST_POLICY, path: damaged, damaged, reason, ignoredVariablePath, fipsBy, collabProblem: null };
+    return { config: STRICTEST_POLICY, path: damaged, damaged, reason, ignoredVariablePath, fipsBy };
   }
-  const collabProblem = (file && collabProblems.get(file)) || (group && collabProblems.get(group)) || null;
+  const collabProblem = (file && collabProblems.get(file)) ?? (group && collabProblems.get(group)) ?? undefined;
   const config = mergeManaged(group, file);
   if (config?.security?.egress) config.security = { ...config.security, egress: closeEgress(config.security.egress) };
   if (config?.models) config.models = closeModels(config.models);
@@ -538,7 +539,7 @@ function evaluatePolicy(s: PolicySources): EvaluatedPolicy {
 
 /** The effective policy of the given sources (the shared cases in fixtures/policy_cases/policy_file.json). */
 export function loadPolicy(sources: PolicySources): LoadedPolicy {
-  const { fipsBy: _, collabProblem: __, ...loaded } = evaluatePolicy(sources);
+  const { fipsBy: _, ...loaded } = evaluatePolicy(sources);
   return loaded;
 }
 
@@ -559,7 +560,7 @@ let registryNow: { at: number; registry: GroupPolicyText } | undefined;
 /** The administrator's policy as its sources say at this call, for a check that runs while LUCID stays open: the policy
  *  files are read on every call and the Windows registry at most every REGISTRY_NOW_MS. The sources count as they do
  *  for managedConfig, and nothing here is kept for its callers. */
-export function managedPolicyNow(): Pick<EvaluatedPolicy, "config" | "damaged" | "collabProblem"> {
+export function managedPolicyNow(): LoadedPolicy {
   const at = Date.now();
   if (!registryNow || at < registryNow.at || at - registryNow.at >= REGISTRY_NOW_MS) registryNow = { at, registry: registryText() };
   return evaluateThisMachine(registryNow.registry);
