@@ -325,6 +325,7 @@ export class ACPClient {
   private die(reason: string, code: number | null): void {
     if (this.dead) return;
     this.dead = reason;
+    this.starts?.end();
     const waiting = [...this.pending.values()];
     this.pending.clear();
     for (const p of waiting) p.cleanup();
@@ -392,7 +393,7 @@ export class ACPClient {
       if (method === "session/new" || method === "session/fork") return this.openSession(null, method, params, opts);
       // omp answers for a session it already has without starting its extensions again.
       if ((method === "session/load" || method === "session/resume") && !this.starts.isOpen(id)) return this.openSession(id, method, params, opts);
-      if (method === "session/prompt" && !this.starts.isOpen(id)) return Promise.reject(new Error(protectionRefusal([GUARD])));
+      if (method === "session/prompt" && !this.starts.isOpen(id)) return Promise.reject(new Error("LUCID's agent does not have this session open, so nothing was sent. Open the session again or start a new one."));
       if (method === "session/close") {
         const was = this.starts.isOpen(id);
         this.starts.close(id);
@@ -407,17 +408,23 @@ export class ACPClient {
   /** Open a session and wait until its extensions have reported. Without that there is no session and omp is ended. */
   private async openSession(known: string | null, method: string, params: any, opts: RequestOpts): Promise<any> {
     const until = Date.now() + SESSION_START_MS;
-    const sent = this.send<{ sessionId?: unknown; id?: unknown } | null>(method, params, opts);
+    // The request may take the whole limit: what ends the wait then is the refusal below, which has the name.
+    const sent = this.send<{ sessionId?: unknown; id?: unknown } | null>(method, params, opts.timeoutMs ? { ...opts, timeoutMs: Math.max(opts.timeoutMs, SESSION_START_MS + 5000) } : opts);
     // A loaded session reports before its history is replayed, which may take longer than the limit.
     const reported = known !== null ? this.starts!.confirm(known, until) : sent.then((r) => {
       const id = r?.sessionId ?? r?.id;
       return typeof id === "string" ? this.starts!.confirm(id, until) : null; // no session: the caller says so
     });
-    const refused = await Promise.race([reported, sent.then(() => reported)]).catch((e: unknown) => {
-      const own = this.dead ? null : refusalIn(e instanceof Error ? e.message : ""); // the guard inside omp said it first
-      if (own === null) throw e;
-      return own;
-    });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<string>((resolve) => { if (known === null) timer = setTimeout(() => resolve(protectionRefusal([GUARD])), SESSION_START_MS); });
+    let refused: string | null;
+    try {
+      refused = await Promise.race([reported, sent.then(() => reported), late]).catch((e: unknown) => {
+        const own = this.dead ? null : refusalIn(e instanceof Error ? e.message : ""); // the guard inside omp said it first
+        if (own === null) throw e;
+        return own;
+      });
+    } finally { clearTimeout(timer); }
     if (refused === null) return sent;
     const why = this.dead ?? refused;
     if (!this.dead) console.error(`[acp] ${refused}`);

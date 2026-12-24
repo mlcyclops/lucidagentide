@@ -37,7 +37,7 @@
 
 import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join, win32 as win32Path } from "node:path";
+import { dirname, isAbsolute, join, relative, win32 as win32Path } from "node:path";
 import type { ProfileCaps } from "./profiles.ts";
 import { isFullyQualified, programPath, system32Exe, type IsExec } from "../../desktop/exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
 // P-MXC.1 (ADR-0441): the MXC backend lives in its own file and imports only TYPES (plus proxyChildEnv)
@@ -189,7 +189,7 @@ export interface SandboxCtx {
    *  on an isolating backend; the passthrough discloses and ignores it. */
   proxy?: SandboxProxy;
   /** LUCID's own folders (installFolders below): the contained child can read all of them and write none, except
-   *  where the workspace lies inside one. bwrap and Seatbelt; the Windows backends have `grantRx`. */
+   *  a workspace that is one or lies inside one. bwrap and Seatbelt; the Windows backends have `grantRx`. */
   installRoots?: readonly string[];
   /** P-SANDBOX.9 (ADR-0386): extra dirs the contained child must READ+EXECUTE (the app's own repo tree,
    *  the bun runtime the omp shim launches). Only the AppContainer backend consumes these: an
@@ -532,6 +532,8 @@ export function pathCovered(p: string, mounted: readonly string[]): boolean {
   });
 }
 
+const realOr = (p: string): string => { try { return realpathSync(p); } catch { return p; } };
+
 /** The folders LUCID runs from, for `SandboxCtx.installRoots`: `copy`, a lane runtime copy, whole; `repoRoot`, the bundled runtimes when `bunBin` is in the
  *  folder beside it, and the real place of a linked node_modules, which a linked checkout or a test copy has. */
 export function installFolders(repoRoot: string, bunBin: string | undefined, copy?: string): string[] {
@@ -544,6 +546,36 @@ export function installFolders(repoRoot: string, bunBin: string | undefined, cop
   }
   return roots;
 }
+
+/** Where `root` can be reached through the mount of `folder`, or null: a linked home or workspace has a path of its own
+ *  to it. `folder` itself is not an answer. */
+function pathThrough(folder: string, root: string): string | null {
+  const rel = relative(realOr(folder), realOr(root));
+  return !rel || rel.split(/[\\/]/)[0] === ".." || isAbsolute(rel) ? null : join(folder, rel);
+}
+
+/** The folders between `folder` and `path`, the outer one first. */
+function between(folder: string, path: string): string[] {
+  const parts = relative(folder, path).split(/[\\/]/).slice(0, -1);
+  return parts.map((_, i) => join(folder, ...parts.slice(0, i + 1)));
+}
+
+interface OwnFolders { roots: string[]; above: string[] }
+/** The paths of LUCID's own folders that stay read-only, in two steps: after the home folder, which may hold them, and
+ *  again after the workspace, for one that lies inside it. A workspace inside one of them, or the same, stays writable.
+ *  `above`: the folders on the way there, which stay writable and keep their place and name. */
+function readOnlyRoots(ctx: SandboxCtx, home: string): { afterHome: OwnFolders; afterWorkspace: OwnFolders } {
+  const roots = ctx.installRoots ?? [];
+  const through = (folder: string): string[] => [...new Set(roots.map((r) => pathThrough(folder, r)).filter((p) => p !== null))];
+  const above = (folder: string): string[] => [...new Set(through(folder).flatMap((p) => between(folder, p)))];
+  // A name that is a link inside the home folder is seen there already, and leads to the real folder.
+  const named = roots.filter((r) => realOr(r) === r || !pathCovered(r, [home]));
+  return {
+    afterHome: { roots: [...new Set([...named, ...roots.map(realOr), ...through(home)])], above: above(home) },
+    afterWorkspace: { roots: through(ctx.workspace), above: above(ctx.workspace) },
+  };
+}
+const bwrapOwn = (o: OwnFolders): string[] => [...o.above.flatMap((p) => ["--bind", p, p]), ...o.roots.flatMap((p) => ["--ro-bind", p, p])];
 
 /** Extra `--ro-bind-try` pairs for absolute paths the stock mount plan cannot see. One bind per
  *  install root. A path already under a mounted prefix is skipped. `--ro-bind-try` so a stale path
@@ -577,6 +609,7 @@ export class BwrapBackend implements SandboxBackend {
   wrap(argv: string[], caps: ProfileCaps, ctx: SandboxCtx): SandboxPlan {
     const home = ctx.home ?? homedir();
     const mounted = ["/usr", "/lib", "/lib64", "/bin", "/sbin", "/etc", home, ctx.workspace];
+    const own = readOnlyRoots(ctx, home);
     // The literal argv plus argv[0]'s real path, so a symlink whose target sits outside the install
     // root is still mounted. A missing host path is not an error: the literal bind still applies.
     const hostPaths = [...argv];
@@ -600,10 +633,10 @@ export class BwrapBackend implements SandboxBackend {
       ...bwrapHostBinds(hostPaths, mounted),
       // omp session state / config / credentials; fs containment is omp --isolate's job (ADR-0028).
       "--bind-try", home, home,
-      // LUCID's own folders after the home folder, which may hold them, and before the workspace, which may be one.
-      // Not -try: without them there is no session.
-      ...(ctx.installRoots ?? []).flatMap((r) => ["--ro-bind", r, r]),
+      // LUCID's own folders (readOnlyRoots). Not -try: without them there is no session.
+      ...bwrapOwn(own.afterHome),
       "--bind", ctx.workspace, ctx.workspace,
+      ...bwrapOwn(own.afterWorkspace),
     ];
     const env: Record<string, string> = {};
     // P-SANDBOX.2 (ADR-0166): three network states for the wrap —
@@ -652,10 +685,12 @@ export function seatbeltProfile(caps: ProfileCaps, ctx: SandboxCtx): string {
     // network-off, or network-capable but unmediated (fail-closed): cut network AND DNS.
     lines.push("(deny network*)", '(deny mach-lookup (global-name "com.apple.mDNSResponder"))');
   }
-  // The later rule wins: a workspace inside one of LUCID's own folders stays writable, as in the bwrap plan.
-  const roots = ctx.installRoots ?? [];
-  for (const r of roots) lines.push(`(deny file-write* (subpath ${JSON.stringify(r)}))`);
-  if (roots.length > 0) lines.push(`(allow file-write* (subpath ${JSON.stringify(ctx.workspace)}))`);
+  // The later rule wins, as the later mount does in the bwrap plan. Seatbelt sees real paths only.
+  const deny = (p: string): string => `(deny file-write* (subpath ${JSON.stringify(p)}))`;
+  const own = readOnlyRoots(ctx, ctx.home ?? homedir());
+  const keep = (p: string): string => `(deny file-write-unlink (literal ${JSON.stringify(p)}))`;
+  const rules = (o: OwnFolders): Set<string> => new Set([...o.above.map((p) => keep(realOr(p))), ...o.roots.map((p) => deny(realOr(p)))]);
+  if (own.afterHome.roots.length > 0) lines.push(...rules(own.afterHome), `(allow file-write* (subpath ${JSON.stringify(realOr(ctx.workspace))}))`, ...rules(own.afterWorkspace));
   return lines.join("\n");
 }
 

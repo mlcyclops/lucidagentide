@@ -33,6 +33,7 @@ export class SessionStart {
   #reported = new Map<string, string[]>();
   #open = new Set<string>();
   #wake = new Set<() => void>();
+  #ended = false;
 
   constructor(readonly needed: readonly string[]) {}
 
@@ -72,20 +73,27 @@ export class SessionStart {
   adopt(session: string): void { this.#open.add(session); }
   close(session: string): void { this.#open.delete(session); this.#reported.delete(session); }
 
-  /** Wait for the line of `session`. Null: every part reported. Otherwise the text for the user. */
-  async confirm(session: string, until: number): Promise<string | null> {
+  /** omp ended: nothing more to wait for. */
+  end(): void {
+    this.#ended = true;
+    for (const wake of [...this.#wake]) wake();
+  }
+
+  /** Wait for the line of `session`; null for the one session of an omp that has no other. Resolves to null when every
+   *  part reported, else to the text for the user. */
+  async confirm(session: string | null, until: number): Promise<string | null> {
     for (;;) {
-      const id = [session, movedTo(session)].find((s) => s !== null && this.#reported.has(s));
+      const id = session === null ? this.#reported.keys().next().value : [session, movedTo(session)].find((s) => s !== null && this.#reported.has(s));
       if (id) {
         const parts = this.#reported.get(id)!;
         this.#reported.delete(id);
         const missing = this.needed.filter((n) => !parts.includes(n));
         if (missing.length > 0) return protectionRefusal(missing);
-        this.#open.add(session);
+        this.#open.add(session ?? id);
         return null;
       }
       const left = until - Date.now();
-      if (left <= 0) return protectionRefusal([GUARD]);
+      if (left <= 0 || this.#ended) return protectionRefusal([GUARD]);
       // Classic executor: the VS Code extension typechecks this file under a pre-ES2024 lib.
       await new Promise<void>((resolve) => {
         const wake = (): void => { clearTimeout(timer); this.#wake.delete(wake); resolve(); };

@@ -48,6 +48,22 @@ describe("SessionStart", () => {
     });
   }
 
+  test("an omp with one session: its line is enough, whatever the id", async () => {
+    const s = make();
+    s.read(line(s, { session: "any" }));
+    expect(await s.confirm(null, soon())).toBeNull();
+    expect(s.isOpen("any")).toBe(true);
+    expect(await make().confirm(null, soon())).toContain("session_guard_extension");
+  });
+
+  test("nobody waits for an omp that has ended", async () => {
+    const s = make();
+    const began = Date.now(), waiting = s.confirm("s1", began + 10_000);
+    s.end();
+    expect(await waiting).toContain("session_guard_extension");
+    expect(Date.now() - began).toBeLessThan(5_000);
+  });
+
   test("the line is taken out of the text whole, however the pieces are cut", async () => {
     for (let cut = 1; cut < 60; cut++) {
       const s = make();
@@ -90,13 +106,13 @@ describe("ACPClient", () => {
     const err: string[] = [];
     c.onStderr = (t) => { err.push(t); };
     c.start();
-    await expect(ask(c, "session/prompt", "s1")).rejects.toThrow("LUCID did not start this session");
+    await expect(ask(c, "session/prompt", "s1")).rejects.toThrow("does not have this session open");
     expect((await ask(c, "session/new")).sessionId).toBe("s1");
     expect((await ask(c, "session/prompt", "s1")).saw).toBe("session/prompt");
     expect((await ask(c, "session/load", "old")).saw).toBe("session/load");
     expect((await ask(c, "session/prompt", "old")).saw).toBe("session/prompt");
     await ask(c, "session/close", "old");
-    await expect(ask(c, "session/prompt", "old")).rejects.toThrow("LUCID did not start this session");
+    await expect(ask(c, "session/prompt", "old")).rejects.toThrow("does not have this session open");
     expect(err.join("")).not.toContain("started");
     await c.stop();
   });
@@ -123,6 +139,15 @@ describe("ACPClient", () => {
     expect((await ask(c, "session/new")).sessionId).toBe("s1");
     await c.stop();
   });
+
+  test("no report, and no answer at all, within the limit: the text names the start check", async () => {
+    const answers = [agent(""), agent("continue;")].map(async (c) => {
+      c.start();
+      const said = await c.request("session/new", {}, { timeoutMs: 30_000 }).then(() => "opened", (e: Error) => e.message); // side by side
+      expect({ said, ended: c.isDead }).toEqual({ said: protectionRefusal(["session_guard_extension"]), ended: true });
+    });
+    await Promise.all(answers);
+  }, 45_000);
 
   test("the second session needs a report of its own", async () => {
     const c = agent("if (sessions === 1) say(id, PARTS); else say(id, [])");
