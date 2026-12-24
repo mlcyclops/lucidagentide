@@ -22,7 +22,7 @@ pub use crate::cred_vault::is_valid_ref;
 use crate::cred_vault::{CredError, mint_ref};
 use crate::engine_vault::{
     EngineVault, Unopenable, VaultCustody, VaultDelta, VaultEntries, VaultEntry, VaultEntryMeta,
-    VaultError, VaultMetaPatch, VaultState, VaultWritten,
+    VaultError, VaultMetaPatch, VaultState, VaultWritten, is_saved_host,
 };
 use crate::fips_crypto::{CryptoError, CryptoInfo, FipsCrypto};
 use crate::js;
@@ -100,6 +100,8 @@ pub struct VaultPut<'a> {
     pub workspace: Option<&'a str>,
     /// The environment variable it is for.
     pub env_name: Option<&'a str>,
+    /// Of a git token: the host, and port, it is for. One that is no host counts as not given.
+    pub host: Option<&'a str>,
     /// Hard expiry, epoch ms.
     pub expires_at: Option<f64>,
     /// Rotate every N days.
@@ -117,6 +119,7 @@ impl<'a> VaultPut<'a> {
             label: None,
             workspace: None,
             env_name: None,
+            host: None,
             expires_at: None,
             rotation_interval_days: None,
         }
@@ -219,6 +222,8 @@ pub struct StoreStatus {
     pub entries: usize,
     /// As [`crate::engine_vault::VaultStatus::set_aside_files`]: tell the user.
     pub set_aside_files: Vec<String>,
+    /// The folder they are in.
+    pub vault_dir: PathBuf,
 }
 
 /// A credential as the UI lists it (`CredView`).
@@ -415,12 +420,21 @@ impl VaultStore {
         if input.env_name.is_some_and(|n| !is_env_name(n)) {
             return Err(refused("invalid environment variable name"));
         }
+        // A `key:` ref is the variable's slot. One that came in otherwise, say with a restore, stays usable.
+        if reference
+            .strip_prefix("key:")
+            .is_some_and(|n| !is_env_name(n))
+            && !self.vault.read().entries.contains_key(reference)
+        {
+            return Err(refused("invalid environment variable name"));
+        }
         let text = |t: Option<&str>| t.filter(|t| !t.is_empty()).map(str::to_owned);
         let patch = VaultMetaPatch {
             kind: Some(input.kind),
             label: text(input.label.map(crate::js_trim)),
             workspace: text(input.workspace),
             env_name: text(input.env_name),
+            host: text(input.host.filter(|h| is_saved_host(h))),
             expires_at: finite(input.expires_at),
             rotation_interval_days: finite(input.rotation_interval_days),
             ..VaultMetaPatch::default()
@@ -452,6 +466,31 @@ impl VaultStore {
         meta: BTreeMap<String, VaultMetaPatch>,
         source: VaultSource,
     ) -> Result<Stored<Vec<VaultEntryMeta>>, VaultError> {
+        self.put_many_as(set, meta, source, Unopenable::SetAside)
+    }
+
+    /// [`VaultStore::put_many`] into the vault as it is: one that does not open refuses.
+    ///
+    /// # Errors
+    /// As [`VaultStore::put_many`].
+    pub fn put_many_readable(
+        &self,
+        set: BTreeMap<String, Secret>,
+        meta: BTreeMap<String, VaultMetaPatch>,
+        source: VaultSource,
+    ) -> Result<Vec<VaultEntryMeta>, VaultError> {
+        Ok(self
+            .put_many_as(set, meta, source, Unopenable::Refuse)?
+            .value)
+    }
+
+    fn put_many_as(
+        &self,
+        set: BTreeMap<String, Secret>,
+        meta: BTreeMap<String, VaultMetaPatch>,
+        source: VaultSource,
+        unopenable: Unopenable,
+    ) -> Result<Stored<Vec<VaultEntryMeta>>, VaultError> {
         for (reference, value) in &set {
             if !is_vault_ref(reference) {
                 return Err(refused("invalid vault ref"));
@@ -459,7 +498,7 @@ impl VaultStore {
             check_value(value.expose())?;
         }
         let refs: Vec<String> = set.keys().cloned().collect();
-        let written = self.vault.update(VaultDelta {
+        let written = self.vault.locked(unopenable, |_| VaultDelta {
             set,
             del: Vec::new(),
             meta,
@@ -502,6 +541,8 @@ impl VaultStore {
                 return VaultDelta::default();
             }
             let meta = VaultMetaPatch {
+                // The new token is for the same host.
+                host: current.get(reference).and_then(|p| p.meta.host.clone()),
                 rotated_at: Some(js::now_ms()),
                 expires_at: finite(expires_at),
                 ..VaultMetaPatch::default()
@@ -558,13 +599,32 @@ impl VaultStore {
         &self,
         entries: &[ImportEntry],
     ) -> Result<Stored<ImportCounts>, VaultError> {
+        self.import_as(entries, Unopenable::SetAside)
+    }
+
+    /// [`VaultStore::import_entries`] into the vault as it is: one that does not open refuses.
+    ///
+    /// # Errors
+    /// As [`VaultStore::import_entries`].
+    pub fn import_entries_readable(
+        &self,
+        entries: &[ImportEntry],
+    ) -> Result<ImportCounts, VaultError> {
+        Ok(self.import_as(entries, Unopenable::Refuse)?.value)
+    }
+
+    fn import_as(
+        &self,
+        entries: &[ImportEntry],
+        unopenable: Unopenable,
+    ) -> Result<Stored<ImportCounts>, VaultError> {
         if entries.iter().any(|e| {
             !is_vault_ref(&e.reference) || e.value.expose().is_empty() || e.meta.kind.is_none()
         }) {
             return Err(refused("malformed vault entry in the import"));
         }
         let mut counts = ImportCounts::default();
-        let written = self.vault.mutate(|current| {
+        let written = self.vault.locked(unopenable, |current| {
             let mut delta = VaultDelta {
                 source: Some(VaultSource::Restore),
                 ..VaultDelta::default()
@@ -600,6 +660,7 @@ impl VaultStore {
             crypto: self.vault.crypto().info(),
             entries: self.vault.read().entries.len(),
             set_aside_files: status.set_aside_files,
+            vault_dir: status.vault_dir,
         }
     }
 

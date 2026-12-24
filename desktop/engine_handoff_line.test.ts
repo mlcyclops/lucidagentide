@@ -56,7 +56,7 @@ process.exit(0);`;
   p.stdin.on("error", () => {});
   feed(p.stdin);
   let out = "";
-  for await (const c of p.stdout) out += c;
+  for await (const c of p.stdout.setEncoding("utf8")) out += c; // a character may lie across two chunks
   return JSON.parse(out) as Record<string, unknown>;
 }
 
