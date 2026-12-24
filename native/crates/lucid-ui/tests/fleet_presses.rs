@@ -158,6 +158,7 @@ struct State {
     area: Box<dyn Area>,
     engine: Fake,
     prefs: MemPrefs,
+    toasts: Vec<String>,
 }
 
 type H = Harness<'static, State>;
@@ -167,6 +168,7 @@ fn fleet_at(f: &Fake, size: Vec2, scale: f32) -> H {
         area: fleet::area_at(|| 1_766_300_430_000.0),
         engine: f.clone(),
         prefs: MemPrefs::default(),
+        toasts: Vec::new(),
     };
     let mut h = Harness::builder()
         .with_size(size)
@@ -184,6 +186,9 @@ fn fleet_at(f: &Fake, size: Vec2, scale: f32) -> H {
                 let ctx =
                     AreaCtx::new(theme::lucid_dark(), &requests, &s.engine).with_prefs(&s.prefs);
                 s.area.ui(ui, &ctx);
+                let toasts = requests.take_toasts().into_iter();
+                s.toasts
+                    .extend(toasts.map(|t| format!("{} {}", t.title, t.desc)));
             },
             state,
         );
@@ -561,6 +566,152 @@ fn presses_that_go_on_at_one_x_close_one_agent() {
         if f.posts("/api/fleet/remove").len() == 1 {
             click_at(&mut h, x, 2);
             assert_eq!(f.posts("/api/fleet/stop").len(), stops + 1, "{gap}");
+        }
+    }
+}
+
+fn models(names: &[&str]) -> Value {
+    let options: Vec<Value> = names
+        .iter()
+        .map(|n| json!({"value": format!("openai/{n}"), "name": n.to_uppercase()}))
+        .collect();
+    json!([{"id": "model", "currentValue": "openai/m1", "options": options}])
+}
+
+/// Lockdown off, one provider connected and these models.
+fn with_models(f: &Fake, names: &[&str]) {
+    f.set("/api/config", &models(names));
+    f.set("/api/asksage", &json!({"configured": false, "only": false}));
+    f.set(
+        "/api/managed",
+        &json!({"managed": false, "asksageOnly": false}),
+    );
+    f.set("/api/local-providers", &json!({"providers": []}));
+    f.set(
+        "/api/auth",
+        &json!({"gateway": [], "others": [], "majors": []}),
+    );
+    f.set("/api/workspace", &json!({"current": "/w/x"}));
+    f.set("/api/vault/list", &json!({"status": {"state": "ok"}}));
+}
+
+#[test]
+fn a_card_offers_every_model_and_says_a_refused_change() {
+    let mut a = lane("a", "alpha", "done");
+    a["model"] = json!("openai/m1");
+    let f = fake(&[a]);
+    with_models(&f, &["m1", "m2", "m3"]);
+    f.set(
+        "/api/fleet/model",
+        &json!({"ok": false, "reason": "a turn runs"}),
+    );
+    let mut h = fleet(&f);
+    h.get_by_label("Agent model").click();
+    h.run_steps(4);
+    for name in ["M1", "M2", "M3"] {
+        assert!(has(&h, name), "{name}");
+    }
+    h.get_by_label("M3").click();
+    h.run_steps(4);
+    assert_eq!(
+        f.posts("/api/fleet/model"),
+        [json!({"laneId": "a", "model": "openai/m3"})]
+    );
+    assert!(says(&h, "The model was not changed: a turn runs."));
+}
+
+#[test]
+fn a_draft_stays_while_the_engine_brings_its_agents_back() {
+    let both = [lane("a", "alpha", "done"), lane("b", "beta", "done")];
+    let f = fake(&both[..1]);
+    let mut h = fleet(&f);
+    type_in(&mut h, "half written");
+    f.set(
+        "/api/fleet/status",
+        &json!({"lanes": [both[1]], "restoring": true, "resources": {"cpuPct": 10, "memPct": 10,
+            "pressurePct": 90, "sustainMs": 30000, "cpuHotMs": 0, "memHotMs": 0}}),
+    );
+    h.run_steps(200);
+    assert_eq!(field(&h), "", "only the other one is here");
+    f.lanes(&both[..1]);
+    h.run_steps(200);
+    assert_eq!(field(&h), "half written");
+}
+
+#[test]
+fn an_agent_that_was_not_removed_stays_and_says_so() {
+    let f = fake(&[lane("a", "alpha", "stopped")]);
+    let gone = Err(EngineError::Failed("timed out".into()));
+    f.answer("/api/fleet/remove", gone);
+    let mut h = fleet(&f);
+    h.get_by_label("Dismiss").click();
+    h.run_steps(4);
+    assert!(says(&h, "alpha"));
+    assert!(says(&h, "This agent was not removed"));
+}
+
+#[test]
+fn a_spawn_refused_after_its_form_closed_is_told() {
+    let f = fake(&[lane("a", "alpha", "done")]);
+    with_models(&f, &["m1"]);
+    f.set(
+        "/api/fleet/spawn",
+        &json!({"ok": false, "reason": "no such folder"}),
+    );
+    f.hold("/api/fleet/spawn");
+    let mut h = fleet(&f);
+    h.get_by_label("+ Agent").click();
+    h.run_steps(8);
+    h.get_by_label("Spawn").click();
+    h.run_steps(4);
+    h.get_by_label("Close the new-agent form").click();
+    h.run_steps(4);
+    assert_eq!(h.state().toasts, [""; 0]);
+    f.release("/api/fleet/spawn");
+    h.run_steps(4);
+    assert_eq!(
+        h.state().toasts,
+        ["The agent was not started no such folder"]
+    );
+}
+
+#[test]
+fn escape_leaves_the_prompt_field_before_it_minimizes() {
+    let f = fake(&[lane("a", "alpha", "done")]);
+    let mut h = fleet(&f);
+    type_in(&mut h, "x");
+    h.key_press(Key::Escape);
+    h.run_steps(4);
+    assert!(has(&h, BOX), "the panel stays");
+    assert!(!h.get_by_label(BOX).is_focused());
+    h.key_press(Key::Escape);
+    h.run_steps(4);
+    assert!(!has(&h, BOX), "minimized");
+}
+
+#[test]
+fn a_screen_reader_hears_whose_buttons_they_are() {
+    let f = fake(&[
+        asking("a", "alpha", "Run: a"),
+        asking("b", "beta", "Run: b"),
+    ]);
+    let mut h = fleet(&f);
+    for name in ["Agent alpha", "Agent beta"] {
+        let card = h.get_by_role_and_label(egui::accesskit::Role::Group, name);
+        assert_eq!(card.query_all_by_label("Allow").count(), 1, "{name}");
+    }
+    // Every Tab stop has a name.
+    for _ in 0..40 {
+        h.key_press(Key::Tab);
+        h.run_steps(2);
+        #[expect(
+            clippy::redundant_closure_for_method_calls,
+            reason = "the method itself is not general enough over the node's lifetime"
+        )]
+        let on = h.query_all_by(|n| n.is_focused()).next();
+        if let Some(n) = on {
+            let n = n.accesskit_node();
+            assert!(n.label().or_else(|| n.value()).is_some(), "{n:?}");
         }
     }
 }

@@ -1010,6 +1010,18 @@ Source: `desktop/native_dialog.ts` @ `d19c2619`. Tests: `tests/ts_native_dialog.
 
 The win32 and darwin dialog flows are tested with a scripted runner.
 
+## omp_helper
+
+No TypeScript original. Its endpoint names, folder rule and requests are omp's (`src/daemon` and
+`crates/natives/src/ipc/endpoint.rs` of oh-my-pi, read at 19.6.0 and 19.8.12). `tests/fixtures/omp_endpoint.json` holds
+examples for the names; `desktop/omp_helper_endpoint.test.ts` gives the same ones to omp's own code.
+
+- The helper tells how many users a unit has and not who they are: one whose last other user leaves during the close, or
+  that somebody takes between the last look and the stop, is stopped too, and omp starts it again for its next user.
+- A unit without a user when the close begins is left to omp's own times.
+- Windows: the helper is not asked (`folders` gives none) until the agents have an orderly end there. A container's
+  helper (`~/.omp/run/daemon-contained`) belongs on that list then.
+
 ## Test layout
 
 - The differential test is tests/differential/main.rs, not tests/differential.rs.

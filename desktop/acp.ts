@@ -428,10 +428,18 @@ export class ACPClient {
     const until = Date.now() + SESSION_START_MS;
     // The request may take the whole limit: what ends the wait then is the refusal below, which has the name.
     const sent = this.send<{ sessionId?: unknown; id?: unknown } | null>(method, params, opts.timeoutMs ? { ...opts, timeoutMs: Math.max(opts.timeoutMs, SESSION_START_MS + 5000) } : opts);
+    // The wait for the report ends with this request: one that fails or is cancelled leaves no wait and no session.
+    const dropped = new AbortController();
+    let failed = false;
+    sent.catch(() => {
+      failed = true;
+      dropped.abort();
+      if (known !== null) this.starts?.close(known);
+    });
     // A loaded session reports before its history is replayed, which may take longer than the limit.
-    const reported = known !== null ? this.starts!.confirm(known, until) : sent.then((r) => {
+    const reported = known !== null ? this.starts!.confirm(known, until, dropped.signal).then((r) => (failed ? sent.then(() => r) : r)) : sent.then((r) => {
       const id = r?.sessionId ?? r?.id;
-      return typeof id === "string" ? this.starts!.confirm(id, until) : null; // no session: the caller says so
+      return typeof id === "string" ? this.starts!.confirm(id, until, dropped.signal) : null; // no session: the caller says so
     });
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<string>((resolve) => { if (known === null) timer = setTimeout(() => resolve(protectionRefusal([GUARD], "silent")), SESSION_START_MS); });
@@ -442,7 +450,7 @@ export class ACPClient {
         if (own === null) throw e;
         return own;
       });
-    } finally { clearTimeout(timer); }
+    } finally { clearTimeout(timer); dropped.abort(); }
     if (refused === null) return sent;
     const why = this.dead ?? refused;
     if (!this.dead) console.error(`[acp] ${refused}`);

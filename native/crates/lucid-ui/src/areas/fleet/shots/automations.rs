@@ -8,6 +8,7 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
+use crate::areas::settings::form::clicked_once;
 use egui::{Id, Rect, Role, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, pos2, vec2};
 use lucid_ui_kit::look::look;
 use lucid_ui_kit::paint::{alpha, mix, paint_icon};
@@ -536,7 +537,7 @@ impl Automations {
             tip: "Delete",
             ink: None,
         };
-        if at(ui, spot, "delete", |ui| btn.show(ui)).clicked() {
+        if clicked_once(&at(ui, spot, "delete", |ui| btn.show(ui))) {
             let body = json!({ "id": a.id });
             self.post(ctx, egui_ctx.clone(), "/api/automations/delete", &body);
         }

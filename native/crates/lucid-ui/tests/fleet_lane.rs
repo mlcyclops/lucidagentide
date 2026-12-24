@@ -955,3 +955,55 @@ fn lane_queue_hold_outlives_a_status_asked_before_the_remove_went_out() {
     h.run_steps(1);
     assert!(h.query_by_label("Remove staged prompt 2").is_none());
 }
+
+/// The strip is held until a status asked after the remove lands, and that can be between the two
+/// clicks of a double click: the row that moved up is still not pressed.
+#[test]
+fn a_status_between_two_clicks_lets_no_second_prompt_go() {
+    for mouse in [true, false] {
+        // Every frame is due for a status read.
+        let mut h = stepped("lucid-dark", WIDE, FakeEngine::default(), 3.0);
+        h.run_steps(6);
+        h.ctx
+            .options_mut(|o| o.input_options.max_double_click_delay = 60.0);
+        let button = h.get_by_label("Remove staged prompt 1");
+        let at = button.rect().center();
+        if mouse {
+            h.hover_at(at);
+        } else {
+            button.focus();
+        }
+        h.run_steps(2);
+        let mut now = h.ctx.input(|i| i.time);
+        // A frame `dt` seconds after the last one, whatever the harness's own step is.
+        let mut frame = |h: &mut Harness<'static, State>, dt: f64| {
+            now += dt;
+            h.input_mut().time = Some(now);
+            h.step();
+        };
+        for again in [false, true] {
+            if mouse {
+                h.drag_at(at);
+                frame(&mut h, 1.0 / 60.0);
+                h.drop_at(at);
+            } else if again {
+                // The key is still down: its repeat.
+                h.event(egui::Event::Key {
+                    key: egui::Key::Enter,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: true,
+                    modifiers: egui::Modifiers::default(),
+                });
+            } else {
+                h.key_down(egui::Key::Enter);
+            }
+            frame(&mut h, 1.0 / 60.0);
+            // The remove goes out and the next status, which lifts the hold, lands.
+            for _ in 0..4 {
+                frame(&mut h, 3.0);
+            }
+        }
+        assert_eq!(removes(&h), 1, "mouse {mouse}");
+    }
+}

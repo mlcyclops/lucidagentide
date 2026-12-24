@@ -15,11 +15,12 @@ use lucid_ui_kit::type_scale::{NOTE, SMALL, TypeStyle};
 use lucid_ui_kit::widgets::tooltip;
 
 use super::Fleet;
-use super::actions::{self, Actions, Tool};
+use super::actions::{self, Actions, Tool, model_width};
 use super::dock;
 use super::headroom::{Meter, Tone, lanes_chip, meters};
 use super::model::boards::{BoardLayout, LiveAgent, agents_on, board_layout_of, find_board};
 use super::skin::{self, at, flow, lane_look, line_in, tag, tag_width, text_width};
+use super::spawn::ModelOption;
 use super::wire::{FleetStatus, Lane};
 
 /// `.fleet-cwd-chip.spoke-repo-tag { max-width }`.
@@ -269,19 +270,26 @@ fn body(ui: &mut Ui, p: &Palette, f: &mut Fleet, live: &[LiveAgent]) {
         dock,
         spinups,
         policy,
+        card_models,
         ..
     } = f;
     let Some(st) = last.as_ref() else { return };
-    // `getModelOptions`: a card offers no model that lockdown forbids or that is unavailable.
-    let mut models: Vec<String> = st
-        .lanes
-        .iter()
-        .map(|l| l.acts.model.as_str())
-        .filter(|m| !m.is_empty() && policy.allows(m))
-        .map(str::to_owned)
-        .collect();
-    models.sort();
-    models.dedup();
+    // `getModelOptions`: a card offers no model that lockdown forbids or that is unavailable. Until the
+    // engine's list is here, the models already running stand in for it.
+    let mut running = Vec::new();
+    let models = card_models.offered().unwrap_or_else(|| {
+        let ids: std::collections::BTreeSet<&str> = st
+            .lanes
+            .iter()
+            .map(|l| l.acts.model.as_str())
+            .filter(|m| !m.is_empty() && policy.allows(m))
+            .collect();
+        running.extend(ids.into_iter().map(|m| ModelOption {
+            value: m.to_owned(),
+            label: m.to_owned(),
+        }));
+        &running
+    });
     #[expect(
         clippy::as_conversions,
         clippy::cast_precision_loss,
@@ -320,7 +328,18 @@ fn body(ui: &mut Ui, p: &Palette, f: &mut Fleet, live: &[LiveAgent]) {
     let lay = board_layout_of(view.0, view.1);
     let mut paint =
         |ui: &mut Ui, lane: &Lane, place: dock::Place, extra: &mut dock::HeadExtras<'_>| {
-            let r = ui.scope(|ui| card(ui, p, lane, place, extra, acts, lanes, (&models, now)));
+            // The card's buttons have the same names as its neighbors': the group says whose they are.
+            let who = if lane.name.is_empty() {
+                &lane.id
+            } else {
+                &lane.name
+            };
+            let group = egui::UiBuilder::new()
+                .accessibility_role(egui::accesskit::Role::Group)
+                .accessibility_label(format!("Agent {who}"));
+            let r = ui.scope_builder(group, |ui| {
+                card(ui, p, lane, place, extra, acts, lanes, (models, now))
+            });
             // A starting lane's spin-up walker walks along the top of its composer, never on it.
             if let Some(y) = ui.data(|d| d.get_temp::<f32>(compose_top(&lane.id))) {
                 let over = r.response.rect.with_max_y(y);
@@ -336,7 +355,7 @@ fn compose_top(lane: &str) -> egui::Id {
     egui::Id::unique(("fleet-compose-top", lane))
 }
 
-type CardCtx<'a> = (&'a [String], (f64, f64));
+type CardCtx<'a> = (&'a [ModelOption], (f64, f64));
 
 /// One lane card at its place, padded so its compose bar sits `target` below its top; `extra` draws the dock's own controls of the head. With `fit` (a dock preset sized the
 /// card) the transcript pane takes what is left of `h`, by the rest of the card's height
@@ -581,7 +600,7 @@ fn card_head(
     if ring.is_some() {
         items.push((HeadItem::Ring, 15.0));
     }
-    items.push((HeadItem::Act(Tool::Model), actions::model_width(ui, lane)));
+    items.push((HeadItem::Act(Tool::Model), model_width(ui, lane, ctx.0)));
     items.extend(
         [
             HeadItem::Boards,

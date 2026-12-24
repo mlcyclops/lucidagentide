@@ -7,6 +7,7 @@
 //! picker and the read-aloud flags. Every setting is the engine's (`/api/voice-settings`); the card
 //! adopts each reply, so what it shows is what the engine stored.
 
+use crate::areas::settings::form::clicked_once;
 use egui::{Align, Layout, Role, Sense, Ui, WidgetInfo, vec2};
 use lucid_ui_kit::look::look;
 use lucid_ui_kit::paint::hairline;
@@ -21,12 +22,11 @@ use serde_json::{Map, Value, json};
 use super::super::fetch::{Call, Fetch, Load, arr, b, not_done, refusal, s};
 use super::super::form::{
     bare_row, check_row, field_width, icon_btn, marks, note, note_icon, prov, prov_head, prov_hint,
-    trail_width, voice_row,
+    said_as, trail_width, voice_row,
 };
 use super::embeddings::Secret;
 use super::{Card, CardReq};
 use crate::areas::providers::hub_ui::KEY_NOT_CLEARED;
-use crate::areas::settings::form::clicked_once;
 use crate::areas::{AreaCtx, EngineCall};
 
 /// `KEY_NOT_SAVED` in app.ts.
@@ -583,13 +583,15 @@ impl Voice {
         self.installed_models(ui, ctx, &st);
     }
 
-    /// The status, polled every 500 ms while the long start request runs, so the bar shows live
+    /// The status, polled every 500 ms while the long start request runs or the engine says an
+    /// install is under way (started before Settings was opened again), so the bar shows live
     /// download progress. Best-effort: nothing is drawn until it lands (`card.innerHTML = ""`).
     fn whisper_status(&mut self, ui: &Ui, ctx: &AreaCtx<'_>) -> Option<Value> {
-        // Poll while the long start request runs, so the bar shows live download progress.
         let now = ui.input(|i| i.time);
-        if self.wstart.busy() {
-            if now - self.last_wpoll >= 0.5 {
+        let installing = data(self.whisper.state()).is_some_and(|d| b(&d["install"], "active"));
+        if self.wstart.busy() || installing {
+            // One read at a time: a slow one still lands.
+            if now - self.last_wpoll >= 0.5 && !self.whisper.pending() {
                 self.last_wpoll = now;
                 self.whisper.reload(ctx);
             }
@@ -705,7 +707,8 @@ impl Voice {
                             icon_btn(ui, "close", "Remove", ButtonKind::Danger)
                         });
                         let tip = format!("Delete {mb} MB of model weights from disk");
-                        if clicked_once(&tooltip(r.inner, &tip)) {
+                        let r = said_as(r.inner, format!("Remove {}", s(t, "label")));
+                        if clicked_once(&tooltip(r, &tip)) {
                             tier.clone_into(&mut self.wremove_tier);
                             let body = json!({ "tier": tier }).to_string();
                             self.wremove

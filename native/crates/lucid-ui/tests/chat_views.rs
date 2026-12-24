@@ -744,6 +744,7 @@ fn shell(engine: RouteEngine, theme: &str, size: Vec2) -> Harness<'static, Shell
     shell.set_theme(theme);
     let mut h = Harness::builder()
         .with_size(size)
+        .with_max_steps(8)
         .build_ui_state(|ui, shell: &mut Shell| shell.ui(ui), shell);
     h.run();
     h

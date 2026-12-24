@@ -162,6 +162,16 @@ pub(in crate::areas) enum Prepared {
     Done,
     /// Not sent; the text goes back into the field.
     Keep,
+    /// The command did its work; this text after it goes back into the field.
+    Rest(String),
+}
+
+/// A prompt that stays in the field until the engine answered: its skills, or the saved commands.
+#[derive(Debug)]
+struct Waiting {
+    text: String,
+    /// Its own skills are among those asked for.
+    asked: bool,
 }
 
 /// The "/" state of one prompt bar.
@@ -184,11 +194,48 @@ pub(super) struct Slash {
     refused: Option<String>,
     /// The skill the engine holds, by its chip label.
     active: Option<String>,
+    waiting: Option<Waiting>,
+    /// The skills the engine has not answered yet, by chip label.
+    asking: Vec<String>,
+    /// The prompt whose own skills are all on: it is on its way out.
+    turned_on: Option<String>,
 }
 
 impl Slash {
     pub(super) fn active_skill(&self) -> Option<&str> {
         self.active.as_deref()
+    }
+
+    /// Whether the prompt that waited in the field can go now. One the user changed waits no more.
+    pub(super) fn ready(&mut self, text: &str, ctx: &AreaCtx<'_>) -> bool {
+        self.waiting.take_if(|w| w.text != text);
+        if self.waiting.is_none() {
+            return false;
+        }
+        self.drain(ctx);
+        if !self.asking.is_empty() || matches!(self.user, List::Asked) {
+            return false;
+        }
+        let Some(w) = self.waiting.take() else {
+            return false;
+        };
+        self.turned_on = w.asked.then_some(w.text);
+        true
+    }
+
+    /// The prompt in the field waits no more: it goes with the next press.
+    pub(super) fn stop_waiting(&mut self) {
+        self.waiting = None;
+    }
+
+    /// Leaves `text` in the field until the engine answered.
+    fn wait(&mut self, text: &str) -> Prepared {
+        let asked = self.waiting.as_ref().is_some_and(|w| w.asked);
+        self.waiting = Some(Waiting {
+            text: text.to_owned(),
+            asked,
+        });
+        Prepared::Keep
     }
 
     fn load(&mut self, engine: &dyn Engine) {
@@ -241,6 +288,14 @@ impl Slash {
             std::mem::take(&mut *self.inbox.lock().unwrap_or_else(PoisonError::into_inner));
         for r in replies {
             self.version += 1;
+            if let Reply::Activated { name, ok, .. } = &r {
+                if let Some(at) = self.asking.iter().position(|n| n == name) {
+                    self.asking.remove(at);
+                }
+                if !ok {
+                    self.waiting = None;
+                }
+            }
             match r {
                 Reply::Omp(v) => self.omp.land(v),
                 Reply::User(v) => self.user.land(v),
@@ -288,13 +343,14 @@ impl Slash {
     }
 
     fn activate(
-        &self,
+        &mut self,
         engine: &dyn Engine,
         command: String,
         name: String,
         source: &'static str,
         prompt: &str,
     ) {
+        self.asking.push(name.clone());
         let body = json!({ "name": name, "prompt": prompt }).to_string();
         let inbox = Arc::clone(&self.inbox);
         engine.call(
@@ -328,7 +384,7 @@ impl Slash {
         );
     }
 
-    fn activate_command(&self, engine: &dyn Engine, c: &UserCommand) {
+    fn activate_command(&mut self, engine: &dyn Engine, c: &UserCommand) {
         self.activate(
             engine,
             format!("cmd:{}", c.name),
@@ -341,6 +397,11 @@ impl Slash {
     /// Runs the commands of a prompt about to be sent (app.ts `send()`).
     pub(super) fn prepare(&mut self, text: &str, atts: usize, ctx: &AreaCtx<'_>) -> Prepared {
         self.close();
+        let on = self.turned_on.take();
+        self.drain(ctx);
+        if !self.asking.is_empty() {
+            return self.wait(text);
+        }
         if !text.contains('/') {
             return Prepared::Send(text.to_owned());
         }
@@ -377,7 +438,6 @@ impl Slash {
         if !named {
             return Prepared::Send(text.to_owned());
         }
-        self.drain(ctx);
         if !matches!(self.user, List::Ready(_)) {
             if matches!(self.user, List::Failed) && self.refused.as_deref() == Some(text) {
                 return Prepared::Send(text.to_owned());
@@ -387,38 +447,40 @@ impl Slash {
             self.drain(ctx);
         }
         if !matches!(self.user, List::Ready(_)) {
-            let (title, desc) = if matches!(self.user, List::Failed) {
-                self.refused = Some(text.to_owned());
-                (
+            if !matches!(self.user, List::Failed) {
+                return self.wait(text);
+            }
+            self.refused = Some(text.to_owned());
+            ctx.toast(
+                ToastOpts::new(
                     "Your commands could not be loaded",
                     "Nothing was sent. Send again to send the text as typed.",
                 )
-            } else {
-                (
-                    "Your commands are still loading",
-                    "Nothing was sent. Send again in a moment.",
-                )
-            };
-            ctx.toast(ToastOpts::new(title, desc).tone(ToastTone::Warn));
+                .tone(ToastTone::Warn),
+            );
             return Prepared::Keep;
         }
-        let user = self.user.get();
-        let leading = user.iter().find_map(|c| {
+        let leading = self.user.get().iter().find_map(|c| {
             let args = leading_args(text, &c.name)?;
-            Some((c, args))
+            Some((c.clone(), args))
         });
         if let Some((c, args)) = leading {
             if c.mode == "skill" {
-                self.activate_command(ctx.engine(), c);
-                return Prepared::Done;
+                self.activate_command(ctx.engine(), &c);
+                return if args.is_empty() {
+                    Prepared::Done
+                } else {
+                    Prepared::Rest(args.to_owned())
+                };
             }
             return Prepared::Send(expand_body(&c.body, args));
         }
-        let inline = expand_inline(text, user);
-        for name in &inline.skills {
-            if let Some(c) = user.iter().find(|c| &c.name == name) {
-                self.activate_command(ctx.engine(), c);
-            }
+        let inline = expand_inline(text, self.user.get());
+        if !inline.skills.is_empty()
+            && on.as_deref() != Some(text)
+            && !self.turn_on(&inline.skills, text, ctx)
+        {
+            return Prepared::Keep;
         }
         if !inline.text.is_empty() {
             Prepared::Send(inline.text)
@@ -427,6 +489,23 @@ impl Slash {
         } else {
             Prepared::Send(text.to_owned())
         }
+    }
+
+    /// Turns on the `skills` of the prompt `text`; true once the engine has them all. The prompt waits in the
+    /// field until then, and a refusal leaves it there.
+    fn turn_on(&mut self, skills: &[String], text: &str, ctx: &AreaCtx<'_>) -> bool {
+        let own = |c: &&UserCommand| skills.contains(&c.name);
+        let own: Vec<UserCommand> = self.user.get().iter().filter(own).cloned().collect();
+        for c in &own {
+            self.activate_command(ctx.engine(), c);
+        }
+        self.waiting = Some(Waiting {
+            text: text.to_owned(),
+            asked: true,
+        });
+        // An engine that answers at once.
+        self.drain(ctx);
+        self.asking.is_empty() && self.waiting.take().is_some()
     }
 
     fn close(&mut self) {

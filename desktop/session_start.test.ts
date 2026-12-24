@@ -51,6 +51,19 @@ describe("SessionStart", () => {
     });
   }
 
+  test("a wait that ended with its request takes no line: the next wait for the session gets it", async () => {
+    const s = make();
+    const request = new AbortController();
+    const first = s.confirm("s1", Date.now() + 5_000, request.signal);
+    request.abort();
+    expect(await first).toContain("session_guard_extension");
+    const second = s.confirm("s1", Date.now() + 300);
+    s.read(line(s));
+    expect(await second).toBeNull();
+    expect(s.isOpen("s1")).toBe(true);
+    expect(await s.confirm("s2", Date.now() + 5_000, request.signal)).toContain("session_guard_extension"); // ended before it began
+  });
+
   test("an omp with one session: its line is enough, whatever the id", async () => {
     const s = make();
     s.read(line(s, { session: "any" }));
@@ -126,18 +139,24 @@ describe("SessionStart", () => {
 });
 
 describe("ACPClient", () => {
-  /** A stand-in agent: `report` is what it writes to stderr before it answers session/new or session/load. */
+  /** A stand-in agent: `report` is what it writes to stderr before it answers session/new or session/load. It takes its
+   *  lines from stdin's events, as omp does. */
   const agent = (report: string): ACPClient => new ACPClient(process.execPath, ["-e", `
     const start = process.env.${START_ENV};
     const say = (session, parts, value = start) => process.stderr.write("\\n${STARTED}" + JSON.stringify({ start: value, session, parts }) + "\\n");
     const PARTS = ["security_extension"];
-    let sessions = 0;
-    for await (const l of console) {
-      const m = JSON.parse(l);
-      const id = m.params?.sessionId ?? "s" + ++sessions;
-      if (/new|load/.test(m.method)) { ${report} }
-      console.log(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: { sessionId: id, saw: m.method } }));
-    }`, "--trusted-extension", "/r/security_extension.ts"], process.cwd());
+    let sessions = 0, rest = "";
+    process.stdin.on("data", (d) => {
+      const lines = (rest + d).split("\\n");
+      rest = lines.pop();
+      for (const l of lines) {
+        if (!l.trim()) continue;
+        const m = JSON.parse(l);
+        const id = m.params?.sessionId ?? "s" + ++sessions;
+        if (/new|load/.test(m.method)) { ${report} }
+        console.log(JSON.stringify({ jsonrpc: "2.0", id: m.id, result: { sessionId: id, saw: m.method } }));
+      }
+    });`, "--trusted-extension", "/r/security_extension.ts"], process.cwd());
   const ask = (c: ACPClient, method: string, sessionId?: string) => c.request<{ sessionId: string; saw: string }>(method, { sessionId, prompt: [] }, { timeoutMs: 10_000 });
 
   test("a session gets its prompt after its report; one that is not open gets none", async () => {
@@ -179,6 +198,17 @@ describe("ACPClient", () => {
     await c.stop();
   });
 
+  test("a load that fails takes its wait with it: the same load again gets its own report and opens", async () => {
+    const c = agent('if (m.method === "session/load" && !globalThis.failed) { globalThis.failed = true; console.log(JSON.stringify({ jsonrpc: "2.0", id: m.id, error: { code: -32002, message: "Session not found" } })); continue; } say(id, PARTS)');
+    c.start();
+    await expect(ask(c, "session/load", "old")).rejects.toThrow("Session not found");
+    expect(c.hasStarted("old")).toBe(false);
+    expect((await ask(c, "session/load", "old")).saw).toBe("session/load");
+    expect((await ask(c, "session/prompt", "old")).saw).toBe("session/prompt");
+    expect(c.isDead).toBe(false);
+    await c.stop();
+  }, 45_000);
+
   test("no report, and no answer at all, within the limit: the text names the start check", async () => {
     const answers = [agent(""), agent("continue;")].map(async (c) => {
       c.start();
@@ -192,7 +222,10 @@ describe("ACPClient", () => {
     const c = agent("if (sessions === 1) say(id, PARTS); else say(id, [])");
     c.start();
     await ask(c, "session/new");
-    await expect(ask(c, "session/new")).rejects.toThrow("(security_extension)");
+    // No `expect(...).rejects` for this one: bun waits for such a promise inside the call, and this line runs inside
+    // the callback that delivered the first answer, so on Windows the second answer is not read while it waits.
+    const second = await ask(c, "session/new").then(() => "opened", (e: Error) => e.message);
+    expect(second).toContain("(security_extension)");
     await expect(ask(c, "session/prompt", "s1")).rejects.toThrow("(security_extension)"); // the agent has ended
   });
 });

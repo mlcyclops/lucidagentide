@@ -14,6 +14,7 @@ import { mkdirSync, mkdtempSync, openSync, realpathSync, rmSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { startFakeModel } from "../harness/omp/gate_probe/fake_model.ts";
+import { gitExe } from "../harness/runs/sandbox_exec.ts";
 
 const repo = resolve(import.meta.dir, "..");
 const port = Number(process.argv.slice(2).find((a) => /^\d+$/.test(a)) ?? 7941);
@@ -23,7 +24,7 @@ const workspace = join(root, "workspace", "sample");
 for (const d of [join(home, ".omp", "agent"), join(root, "data"), workspace]) mkdirSync(d, { recursive: true });
 writeFileSync(join(workspace, "README.md"), "# sample\n");
 for (const args of [["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-q", "-m", "sample"]]) {
-  Bun.spawnSync(["git", "-c", "user.name=Fleet", "-c", "user.email=fleet@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd: workspace });
+  Bun.spawnSync([gitExe(), "-c", "user.name=Fleet", "-c", "user.email=fleet@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd: workspace });
 }
 
 const model = startFakeModel(workspace);
@@ -66,7 +67,7 @@ try {
   });
   code = await test.exited;
   const headers = { "x-lucid-token": token, "content-type": "application/json" };
-  const status = await fetch(`http://127.0.0.1:${port}/api/fleet/status`, { headers }).then((r) => r.json());
+  const status = await fetch(`http://127.0.0.1:${port}/api/fleet/status`, { headers }).then((r) => r.json() as Promise<{ data?: { lanes?: { id: string }[] } } | null>);
   for (const lane of status?.data?.lanes ?? []) {
     await fetch(`http://127.0.0.1:${port}/api/fleet/stop`, { method: "POST", headers, body: JSON.stringify({ laneId: lane.id }) });
   }

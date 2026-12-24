@@ -81,9 +81,11 @@ export class SessionStart {
   }
 
   /** Wait for the line of `session`; null for the one session of an omp that has no other. Resolves to null when every
-   *  part reported, else to the text for the user. */
-  async confirm(session: string | null, until: number): Promise<string | null> {
+   *  part reported, else to the text for the user. A wait belongs to the request that opens the session: once
+   *  `dropped` is aborted it takes no line and opens nothing, and what it resolves to counts for nothing. */
+  async confirm(session: string | null, until: number, dropped?: AbortSignal): Promise<string | null> {
     for (;;) {
+      if (dropped?.aborted) return protectionRefusal([GUARD], "silent");
       const id = session === null ? this.#reported.keys().next().value : [session, movedTo(session)].find((s) => s !== null && this.#reported.has(s));
       if (id) {
         const parts = this.#reported.get(id)!;
@@ -97,9 +99,10 @@ export class SessionStart {
       if (left <= 0 || this.#ended) return protectionRefusal([GUARD], "silent");
       // Classic executor: the VS Code extension typechecks this file under a pre-ES2024 lib.
       await new Promise<void>((resolve) => {
-        const wake = (): void => { clearTimeout(timer); this.#wake.delete(wake); resolve(); };
+        const wake = (): void => { clearTimeout(timer); this.#wake.delete(wake); dropped?.removeEventListener("abort", wake); resolve(); };
         const timer = setTimeout(wake, left);
         this.#wake.add(wake);
+        dropped?.addEventListener("abort", wake);
       });
     }
   }

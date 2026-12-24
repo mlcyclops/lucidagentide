@@ -4,6 +4,8 @@
 //! The Scheduled jobs area (`desktop/renderer/jobs_view.ts` plus its `app.ts` wiring) driven through
 //! the UI against a fake engine that replies from the fixtures in `native/fixtures/lucid-ui/jobs`.
 
+mod double_press;
+
 use std::sync::{Arc, Mutex, PoisonError};
 
 use egui::Vec2;
@@ -687,4 +689,14 @@ fn fleet_689_backdrop_click_closes_the_sheet() {
         h.query_by_label("Close").is_none(),
         "a press off the card closes"
     );
+}
+
+#[test]
+fn a_second_press_takes_no_second_job() {
+    let mut h = harness(FULL, "lucid-dark", WIDE);
+    open_sheet(&mut h);
+    double_press::one_each(&mut h, "Delete", |h| {
+        let calls = h.state().calls();
+        calls.iter().filter(|c| c.1 == "/api/jobs/delete").count()
+    });
 }
