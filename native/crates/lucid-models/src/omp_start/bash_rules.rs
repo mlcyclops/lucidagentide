@@ -27,7 +27,6 @@ const LISTS: [&str; 3] = ["patterns", "values", "items"];
 pub(super) fn of(
     base: &Base,
     workspace: &Path,
-    env: &[(String, String)],
     folder: &StartFolder,
 ) -> Result<String, LaunchError> {
     let agent = base.environment.agent_dir()?;
@@ -47,7 +46,8 @@ pub(super) fn of(
             .args(program::bun_flags(folder))
             .args(["-e", READ])
             .args(&files);
-        quiet(&mut command, folder, env.iter().map(|(k, v)| (k, v)));
+        // Text in, text out: nothing here needs a key.
+        quiet(&mut command, folder.path(), base.environment.basics());
         let read = Tool::start(&mut command, READING)
             .and_then(Tool::finish)
             .filter(|done| done.success)

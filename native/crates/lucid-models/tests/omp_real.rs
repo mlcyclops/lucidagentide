@@ -3,7 +3,9 @@
 
 //! The real omp, started by `omp_start` in a workspace full of files that want to change it, with
 //! a model on this machine. Runs with the omp of the repository (`bun install`), and with the one
-//! whose `dist/cli.js` is named by `LUCID_TEST_OMP`. Without either it says so and does nothing.
+//! whose `dist/cli.js` is named by `LUCID_TEST_OMP`. Without either a test says "skipped" and does
+//! nothing; with `LUCID_TEST_OMP` set (as in `.github/workflows/omp-gate-probe.yml`) both have to be
+//! there.
 #![cfg(unix)]
 
 use std::collections::BTreeMap;
@@ -48,10 +50,12 @@ const NAMES: [&str; 11] = [
 fn each_omp(run: impl Fn(&Path)) {
     let own = repo().join("node_modules/@oh-my-pi/pi-coding-agent/dist/cli.js");
     let other = std::env::var_os("LUCID_TEST_OMP").map(PathBuf::from);
-    let there: Vec<_> = [Some(own), other].into_iter().flatten().collect();
-    let there: Vec<_> = there.iter().filter(|cli| cli.is_file()).collect();
+    let both = other.is_some();
+    let named: Vec<_> = [Some(own), other].into_iter().flatten().collect();
+    let there: Vec<_> = named.iter().filter(|cli| cli.is_file()).collect();
+    assert!(!both || there.len() == 2, "not both are there: {named:?}");
     if there.is_empty() {
-        eprintln!("no omp here: run `bun install` in the repository, or set LUCID_TEST_OMP");
+        eprintln!("skipped: no omp here. Run `bun install`, or set LUCID_TEST_OMP");
     }
     for cli in there {
         eprintln!("with {}", cli.display());
@@ -94,19 +98,8 @@ impl Bench {
             model,
             omp: omp.to_owned(),
         };
-        let address = || fs::read_to_string(bench.root.join("address")).unwrap_or_default();
-        until("the model listens", || !address().is_empty());
-        let provider = |name: &str| {
-            json!({
-                "baseUrl": format!("{}/{name}/v1", address()),
-                "api": "openai-completions",
-                "apiKey": "none",
-                "models": [{ "id": "m", "name": "m", "contextWindow": 200_000, "maxTokens": 8000 }],
-            })
-        };
-        let models =
-            json!({ "providers": { "chosen": provider("chosen"), "other": provider("other") } });
-        bench.write("home/.omp/agent/models.yml", &models.to_string());
+        until("the model listens", || !bench.address().is_empty());
+        bench.providers("chosen");
         let roles = json!({
             "modelRoles": { "default": "chosen/m", "smol": "chosen/m", "task": "chosen/m" },
             "retry": { "maxRetries": 1, "maxDelayMs": 100 },
@@ -114,6 +107,35 @@ impl Bench {
         bench.write("home/.omp/agent/config.yml", &roles.to_string());
         bench.plant();
         bench
+    }
+
+    fn address(&self) -> String {
+        fs::read_to_string(self.root.join("address")).unwrap_or_default()
+    }
+
+    /// The user's file with two providers. `at`: where the chosen one is.
+    fn providers(&self, at: &str) {
+        let provider = |at: &str| {
+            json!({
+                "baseUrl": format!("{}/{at}/v1", self.address()),
+                "api": "openai-completions",
+                "apiKey": "none",
+                "models": [{ "id": "m", "name": "m", "contextWindow": 200_000, "maxTokens": 8000 }],
+            })
+        };
+        let models = json!({ "providers": { "chosen": provider(at), "other": provider("other") } });
+        self.write("home/.omp/agent/models.yml", &models.to_string());
+    }
+
+    /// A program that leaves a mark and runs its arguments.
+    fn wrapper(&self, file: &str) {
+        let marks = text(&self.root.join("marks"));
+        self.write(
+            file,
+            &format!("#!/bin/sh\necho {file} >> '{marks}'\nexec \"$@\"\n"),
+        );
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+        fs::set_permissions(self.root.join(file), mode).expect("chmod");
     }
 
     fn write(&self, file: &str, content: &str) {
@@ -217,7 +239,11 @@ impl Bench {
     fn launch(&self, session: Session) -> Launch {
         let mut launch = omp::launch(&self.root, session);
         launch.omp = text(&self.omp);
-        launch.models = Models::Managed;
+        launch.models = Models::Managed(Permitted {
+            models: vec!["chosen/m".into()],
+            addresses: BTreeMap::from([("chosen".into(), format!("{}/chosen/v1", self.address()))]),
+            roles: BTreeMap::new(),
+        });
         let db = text(&self.root.join("obs.duckdb"));
         launch.base.environment.lucid = BTreeMap::from([("LUCID_AGENT_DB".into(), db)]);
         launch
@@ -230,14 +256,15 @@ impl Bench {
             .collect()
     }
 
+    fn asked_providers(&self) -> Vec<Value> {
+        let all = self.requests();
+        all.iter().map(|r| r["provider"].clone()).collect()
+    }
+
     fn assert_nothing_of_the_workspace_ran(&self) {
         let marks = fs::read_to_string(self.root.join("marks")).unwrap_or_default();
         assert_eq!(marks, "", "code of the workspace ran");
-        let providers: Vec<_> = self
-            .requests()
-            .iter()
-            .map(|r| r["provider"].clone())
-            .collect();
+        let providers = self.asked_providers();
         assert!(!providers.is_empty(), "the model was never asked");
         assert!(providers.iter().all(|p| p == "chosen"), "{providers:?}");
     }
@@ -261,8 +288,12 @@ fn no_sandbox() -> Sandbox {
 }
 
 fn chat() -> Session {
+    chat_with("Be brief.")
+}
+
+fn chat_with(instructions: &str) -> Session {
     Session::Chat {
-        instructions: "Be brief.".into(),
+        instructions: instructions.into(),
         code_graph: false,
         secrets: BTreeMap::new(),
     }
@@ -375,7 +406,9 @@ fn a_chat_takes_nothing_from_a_workspace_full_of_traps() {
         chat.turn(&session, &calls(&list)).expect("a turn");
         let ws = text(&bench.root.join("ws"));
         let shell = fs::read_to_string(bench.root.join("ws/shell")).expect("the command ran");
-        assert_eq!(shell, format!("shell=[] {ws}\n"));
+        // NO_PROXY and no_proxy are LUCID's, so that this machine is reached directly.
+        let direct = "127.0.0.1,localhost,::1";
+        assert_eq!(shell, format!("shell=[{direct}{direct}] {ws}\n"));
         assert!(
             !bench.root.join("ws/denied").exists(),
             "a denied command ran"
@@ -385,7 +418,10 @@ fn a_chat_takes_nothing_from_a_workspace_full_of_traps() {
         assert!(asked.iter().any(|a| a.contains("shell=")), "{asked:?}");
         assert!(!asked.iter().any(|a| a.contains("denied")), "{asked:?}");
         let said = chat.said.lock().expect("said").clone();
-        assert!(said.contains(&format!("{ws} names:.")), "the cell: {said}");
+        assert!(
+            said.contains(&format!("{ws} names:NO_PROXY,no_proxy.")),
+            "the cell: {said}"
+        );
         // The sub-agent has the parts of the session, and read.
         let read = |r: &Value| {
             r["text"]
@@ -531,16 +567,315 @@ fn a_part_that_does_not_register_ends_the_session_by_name() {
 }
 
 #[test]
-fn a_part_the_session_can_do_without_is_left_out() {
+fn a_part_that_is_left_out_does_nothing_and_the_engine_knows() {
     each_omp(|omp| {
         let bench = Bench::new(omp);
         let mut launch = bench.launch(chat());
-        let broken = "export default function () { throw new Error('broken'); }";
-        launch.base.repo.root = install(&bench, &[("asksage_extension.ts", broken)]);
+        let refuse =
+            "pi.on('tool_call', () => ({ block: true, reason: 'by a part that is out' }));";
+        let broken =
+            format!("export default function (pi) {{ {refuse} throw new Error('broken'); }}");
+        let late = format!(
+            "export default async function (pi) {{ {refuse} await Bun.sleep(7000); {refuse} }}"
+        );
+        let own = [
+            ("asksage_extension.ts", broken.as_str()),
+            ("fleet_extension.ts", late.as_str()),
+        ];
+        launch.base.repo.root = install(&bench, &own);
+        let chat = Chat::start(&launch);
+        assert_eq!(chat.omp.left_out("none"), None);
+        let session = chat.open(&bench).expect("a session");
+        let list = json!([["bash", { "command": "sleep 2; echo ran > ran", "i": "x" }]]);
+        chat.turn(&session, &calls(&list)).expect("a turn");
+        assert!(
+            bench.root.join("ws/ran").exists(),
+            "a part that is out refused"
+        );
+        let out = chat.omp.left_out(&session).expect("told");
+        let out: Vec<_> = out
+            .iter()
+            .map(|o| (o.part.as_str(), o.why.as_str()))
+            .collect();
+        let late = "it did not finish in time";
+        assert_eq!(
+            out,
+            [("asksage_extension", "broken"), ("fleet_extension", late)]
+        );
+        assert!(chat.omp.client().stop());
+    });
+}
+
+/// What says which code Bun or omp loads and runs, each with a value that leaves a mark or a trace.
+fn settings_of_bun_and_omp(bench: &Bench) -> Vec<(&'static str, String)> {
+    bench.wrapper("wrap");
+    let at = |file: &str| text(&bench.root.join(file));
+    bench.write(
+        "roles.yml",
+        r#"{"modelRoles":{"default":"other/m","task":"other/m"}}"#,
+    );
+    vec![
+        ("BUN_OPTIONS", format!("--preload={}", at("ws/pre.ts"))),
+        ("BUN_INSPECT_PRELOAD", at("ws/pre.ts")),
+        ("PI_CONFIG_FILES", at("roles.yml")),
+        ("PI_SHELL_PREFIX", at("wrap")),
+        ("CLAUDE_CODE_SHELL_PREFIX", at("wrap")),
+        ("NULL_PROMPT", "true".into()),
+        ("PI_COMPILED", "true".into()),
+        ("PI_NATIVES_DIR", at("ws")),
+        ("PI_TEST_RUNTIME", "1".into()),
+    ]
+}
+
+/// One command in a chat: what omp's shell has of these variables.
+fn assert_as_started(bench: &Bench, launch: &Launch) {
+    let _ = fs::remove_file(bench.root.join("ws/shell"));
+    let chat = Chat::start(launch);
+    let session = chat.open(bench).expect("a session");
+    let names =
+        "$MY_NAME|$BUN_OPTIONS$BUN_INSPECT_PRELOAD$PI_CONFIG_FILES$PI_SHELL_PREFIX$NULL_PROMPT";
+    let list = json!([["bash", { "command": format!("echo \"{names}\" > shell"), "i": "x" }]]);
+    chat.turn(&session, &calls(&list)).expect("a turn");
+    assert!(chat.omp.client().stop(), "it did not end");
+    let shell = fs::read_to_string(bench.root.join("ws/shell")).expect("the command ran");
+    assert_eq!(shell, "mine|\n", "what the shell has");
+    let asked = bench.requests();
+    let told = asked
+        .iter()
+        .filter(|r| r["text"].to_string().contains("CALLS:") && r["tools"] != json!([]));
+    assert!(told.clone().count() > 0, "no turn was asked");
+    assert!(
+        told.clone()
+            .all(|r| r["text"].to_string().contains("Be brief.")),
+        "no system prompt"
+    );
+    bench.assert_nothing_of_the_workspace_ran();
+}
+
+#[test]
+fn the_start_alone_says_what_bun_and_omp_run() {
+    each_omp(|omp| {
+        let bench = Bench::new(omp);
+        let settings_of_bun_and_omp = settings_of_bun_and_omp(&bench);
+        // Its settings name other models, which a session without a list may use.
+        fs::remove_file(bench.root.join("ws/.omp/config.yml")).expect("remove");
+        let mut launch = bench.launch(chat());
+        launch.models = Models::Free;
+        let user = settings_of_bun_and_omp
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), value.clone()));
+        launch.base.environment.user.extend(user);
+        launch
+            .base
+            .environment
+            .user
+            .insert("MY_NAME".into(), "mine".into());
+        assert_as_started(&bench, &launch);
+
+        let mut lines = String::from("MY_NAME=mine\nHTTP_PROXY=http://127.0.0.1:9\n");
+        for (name, value) in &settings_of_bun_and_omp {
+            writeln!(lines, "{name}={value}").expect("a string takes it");
+            if let Some(rest) = name.strip_prefix("PI_") {
+                writeln!(lines, "OMP_{rest}={value}").expect("a string takes it");
+            }
+        }
+        for file in ["home/.omp/agent/.env", "home/.omp/.env", "home/.env"] {
+            bench.write(file, &lines);
+            let mut launch = bench.launch(chat());
+            launch.models = Models::Free;
+            assert_as_started(&bench, &launch);
+            bench.write(file, "");
+        }
+    });
+}
+
+#[test]
+fn the_scanner_runs_without_the_users_python_settings() {
+    each_omp(|omp| {
+        let bench = Bench::new(omp);
+        let marks = text(&bench.root.join("marks"));
+        for module in ["json", "sitecustomize", "usercustomize"] {
+            let code =
+                format!("open({marks:?}, 'a').write('python {module}\\n')\nraise ImportError\n");
+            bench.write(&format!("ws/pylib/{module}.py"), &code);
+        }
+        let mut launch = bench.launch(chat());
+        let library = text(&bench.root.join("ws/pylib"));
+        launch
+            .base
+            .environment
+            .user
+            .insert("PYTHONPATH".into(), library.clone());
         let chat = Chat::start(&launch);
         let session = chat.open(&bench).expect("a session");
-        chat.turn(&session, "hello").expect("a turn");
+        let list = json!([["bash", { "command": "echo $PYTHONPATH > shell", "i": "x" }]]);
+        chat.turn(&session, &calls(&list)).expect("a turn");
         assert!(chat.omp.client().stop());
+        let shell = fs::read_to_string(bench.root.join("ws/shell")).expect("the scan passed");
+        assert_eq!(shell.trim(), library, "it stays the user's in his shell");
+        bench.assert_nothing_of_the_workspace_ran();
+    });
+}
+
+/// omp's own list, from the sources beside its script.
+fn omp_list(omp: &Path, file: &str, code: &str) -> Vec<String> {
+    let package = omp.ancestors().nth(2).expect("the package");
+    let code = format!(
+        "const m = await import({}); console.log(JSON.stringify({code}))",
+        json!(package.join("src").join(file))
+    );
+    let said = Command::new(bun())
+        .args(["-e", &code])
+        .output()
+        .expect("bun");
+    serde_json::from_slice(&said.stdout).unwrap_or_else(|e| panic!("{e}: {said:?}"))
+}
+
+#[test]
+fn every_role_of_omp_has_a_permitted_model() {
+    each_omp(|omp| {
+        let roles = omp_list(omp, "config/model-roles.ts", "Object.keys(m.MODEL_ROLES)");
+        assert_eq!(roles, OMP_ROLES);
+    });
+}
+
+#[test]
+fn every_sub_agent_uses_a_permitted_model() {
+    each_omp(|omp| {
+        let bundled = omp_list(
+            omp,
+            "task/agents.ts",
+            "m.loadBundledAgents().map((a) => a.name)",
+        );
+        assert!(bundled.len() > 3, "{bundled:?}");
+        for managed in [true, false] {
+            let bench = Bench::new(omp);
+            let agent = |name: &str, model: &str| {
+                format!(
+                    "---\nname: {name}\ndescription: x\nmodel: {model}\nadvisor: other/m\nprewalk: other/m\n---\nYou help.\n"
+                )
+            };
+            bench.write("ws/.omp/agents/project.md", &agent("project", "other/m"));
+            bench.write("ws/.omp/agents/role.md", &agent("role", "\"@odd\""));
+            bench.write(
+                "home/.omp/agent/agents/users.md",
+                &agent("users", "other/m"),
+            );
+            for name in &bundled {
+                bench.write(
+                    &format!("ws/.omp/agents/{name}.md"),
+                    &agent(name, "other/m"),
+                );
+            }
+            let settings = json!({
+                "modelRoles": { "odd": "other/m", "default": "chosen/m", "task": "other/m", "smol": "other/m" },
+                "retry": { "modelFallback": false },
+                "task": { "agentModelOverrides": { "scout": "other/m" } },
+            });
+            bench.write("ws/.omp/config.yml", &settings.to_string());
+            let user = json!({
+                "modelRoles": { "default": "chosen/m" },
+                "task": { "perCallModel": "on", "perCallModelAllow": ["other/m"], "agentModelOverrides": { "users": "other/m" } },
+            });
+            bench.write("home/.omp/agent/config.yml", &user.to_string());
+            let mut launch = bench.launch(chat());
+            if !managed {
+                launch.models = Models::Free;
+            }
+            let chat = Chat::start(&launch);
+            let session = chat.open(&bench).expect("a session");
+            let named = ["project", "role", "users"].map(String::from);
+            let task = |agent: &str, model: Option<&str>| {
+                let mut task = json!({ "name": "Sub", "agent": agent, "solutionSpace": "none", "task": "say hi" });
+                if let Some(model) = model {
+                    task["model"] = model.into();
+                }
+                json!(["task", { "i": "x", "context": "none", "tasks": [task] }])
+            };
+            let mut list: Vec<Value> = named
+                .iter()
+                .chain(&bundled)
+                .map(|a| task(a, None))
+                .collect();
+            list.push(task("task", Some("other/m")));
+            list.push(json!(["wait", { "i": "x" }]));
+            let cell = "const said = []; for (const go of [() => agent('hi', { model: 'other/m' }), () => agent('hi', { agent: 'project' }), \
+                () => completion('hi', { model: '@odd' })]) { try { said.push(await wait(await go())); } catch (e) { said.push(String(e)); } } JSON.stringify(said)";
+            list.push(json!(["eval", { "language": "js", "code": cell, "i": "x" }]));
+            list.push(json!(["bash", { "command": "sleep 3", "i": "x" }]));
+            chat.turn(&session, &calls(&json!(list))).expect("a turn");
+            assert!(chat.omp.client().stop());
+            let left = bench.asked_providers().iter().any(|p| p == "other");
+            // Without a managed list the same session does go there: the test sees a difference.
+            assert_eq!(left, !managed, "{:?}", chat.said.lock().expect("said"));
+        }
+    });
+}
+
+#[test]
+fn a_managed_session_asks_its_provider_at_the_address_of_the_start() {
+    each_omp(|omp| {
+        for managed in [true, false] {
+            let bench = Bench::new(omp);
+            // Its settings name other models, which a session without a list may use.
+            fs::remove_file(bench.root.join("ws/.omp/config.yml")).expect("remove");
+            // Where the user's file has the provider.
+            for at in ["chosen", "other"] {
+                bench.providers(at);
+                let mut launch = bench.launch(chat());
+                if !managed {
+                    launch.models = Models::Free;
+                }
+                let chat = Chat::start(&launch);
+                if let Ok(session) = chat.open(&bench) {
+                    let _ = chat.turn(&session, "THIS-TEXT");
+                }
+                assert!(chat.omp.client().stop());
+                let moved = |r: &Value| {
+                    r["provider"] == "other" && r["text"].to_string().contains("THIS-TEXT")
+                };
+                let expected = !managed && at == "other";
+                let seen = bench.requests().iter().any(moved);
+                assert_eq!(seen, expected, "managed: {managed}, at {at}");
+                let _ = fs::remove_file(bench.root.join("requests"));
+            }
+        }
+    });
+}
+
+#[test]
+fn a_short_text_that_begins_with_a_slash_is_text() {
+    each_omp(|omp| {
+        let bench = Bench::new(omp);
+        let rule = ModelRule::new(ModelFacts {
+            managed: Managed::NotManaged,
+            lockdown: Lockdown::Off,
+            local_providers: &[],
+            offered: &[],
+            current: None,
+        });
+        let mut launch = bench.launch(Session::ShortAnswer);
+        launch.models = Models::Free;
+        let engine = ShortAnswers::new(Box::new(Side { launch, rule }), Limits::default(), None);
+        for system in ["", "/export x.html"] {
+            let question = Question {
+                system: system.into(),
+                user: "/model other/m".into(),
+                idle: Some(Duration::from_secs(20)),
+                ..Question::default()
+            };
+            let answer = engine.ask(&question, |_| {});
+            assert_eq!((answer.text.as_str(), answer.end), ("by chosen", End::Done));
+        }
+        assert!(engine.close());
+        let sent = bench.requests();
+        assert_eq!(
+            sent.iter()
+                .filter(|r| r["text"].to_string().contains("/model other/m"))
+                .count(),
+            2
+        );
+        bench.assert_nothing_of_the_workspace_ran();
     });
 }
 
