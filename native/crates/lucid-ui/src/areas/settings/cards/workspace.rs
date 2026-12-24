@@ -15,6 +15,7 @@
 use std::borrow::Cow;
 use std::path::PathBuf;
 
+use crate::areas::settings::form::clicked_once;
 use egui::{
     Color32, CornerRadius, CursorIcon, Rect, Role, ScrollArea, Sense, Stroke, StrokeKind, Ui, Vec2,
     WidgetInfo, pos2, vec2,
@@ -331,9 +332,9 @@ impl Card for Workspace {
         }
     }
 
-    /// Kept over a reopen while a switch or a dialog is under way.
+    /// Kept over a reopen while a switch, a token write or a dialog is under way.
     fn reopen(&mut self) -> bool {
-        self.call.busy() || self.dialog.is_some()
+        self.call.busy() || self.vault_call.busy() || self.dialog.is_some()
     }
 
     /// Reads the folder while the card is still closed, for the header's name.
@@ -588,7 +589,7 @@ fn recent_chip(ui: &mut Ui, kind: Folder, name: &str, path: &str) -> Option<Pres
         return Some(Press::Open);
     }
     let away = tooltip(away.on_hover_cursor(hand), "Remove from recents");
-    away.clicked().then_some(Press::Forget)
+    clicked_once(&away).then_some(Press::Forget)
 }
 
 impl Workspace {

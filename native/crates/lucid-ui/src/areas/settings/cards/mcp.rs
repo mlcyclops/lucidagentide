@@ -15,8 +15,8 @@ use serde_json::{Value, json};
 
 use super::super::fetch::{Call, Fetch, arr, b, not_done, ready, refusal, s};
 use super::super::form::{
-    RowPress, field_row, field_width, fill_btn, note, on_badge, pick, prov, prov_head, prov_new,
-    toggle_remove, trail_width,
+    RowPress, after_last_row, field_row, field_width, fill_btn, note, on_badge, pick, prov,
+    prov_head, prov_new, toggle_remove, trail_width,
 };
 use super::{Card, CardReq};
 use crate::areas::{AreaCtx, EngineCall};
@@ -197,7 +197,7 @@ impl Mcp {
                 |ui| ui.add(field.width(w)),
                 |ui| {
                     ui.add_enabled_ui(!busy, |ui| {
-                        fill_btn(ui, "check", "Connect", ButtonKind::Ok).clicked()
+                        after_last_row(fill_btn(ui, "check", "Connect", ButtonKind::Ok)).clicked()
                     })
                     .inner
                 },

@@ -14,6 +14,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::areas::settings::form::clicked_once;
 use egui::{
     Align, Color32, CornerRadius, Frame, Label, Layout, Margin, RichText, Sense, Stroke,
     StrokeKind, Ui, vec2,
@@ -570,7 +571,9 @@ impl SecurityPanel {
                                  section. The call STAYS blocked - this only clears it from the \
                                  active queue. The audit record is kept.",
                             );
-                            if self.button(ui, dismiss) && !id.is_empty() {
+                            if clicked_once(&ui.add_enabled(!self.busy(), dismiss))
+                                && !id.is_empty()
+                            {
                                 *pressed = Some(Pressed {
                                     act: Act::Dismiss(id.clone()),
                                 });
