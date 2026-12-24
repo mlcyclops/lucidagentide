@@ -1,0 +1,178 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+// tools/engine_tests.ts: the first-party TypeScript tests (the scope of `make test-harness`), several test files
+// side by side, for the pull request gate of staging (.github/workflows/engine-tests.yml).
+//
+// One `bun test` over the whole tree takes about 9.5 minutes on the CI host, nearly all of it waiting: the files run
+// one after another in one process. Here the files are cut into small batches and each batch is its own `bun test`
+// process with its own temp folder and, on Linux, its own network namespace with only loopback up: no test reaches
+// the network, and two batches never meet on a port.
+//
+// The scope is defined by EXCLUSION (Makefile TEST_IGNORES, ADR-0303), never by a positional pattern: every tracked
+// or new test file outside the ignored trees is run, each handed to bun as an exact `./path`, and the report of each
+// batch has to name exactly the files it was given.
+//
+// A skipped test is only accepted with a reason: tools/engine_tests_left_out.json names each one. A skip that no
+// entry names fails the run, so a test cannot fall silent unseen. At the end: how many ran, how many were left
+// out and why, the ten slowest files.
+//
+// Usage: bun tools/engine_tests.ts [--jobs N] [--host-network]
+//   --jobs N         N batches side by side (default: the CPUs, at most 4)
+//   --host-network   where no network namespace can be made (not Linux, or `unshare -rn` refused): run anyway, one
+//                    batch at a time, on the host's own network. Without it such a host is an error: tests that
+//                    start an engine take fixed loopback ports and would meet whatever else runs there.
+
+import { appendFileSync, mkdirSync, mkdtempSync, openSync, closeSync, readFileSync, rmSync } from "node:fs";
+import { availableParallelism, tmpdir } from "node:os";
+import { join } from "node:path";
+import { parseArgs } from "node:util";
+import { gitExe } from "../harness/runs/sandbox_exec.ts";
+
+const REPO = join(import.meta.dir, "..");
+/** The trees whose tests are not this gate's to run. Kept equal to the Makefile's TEST_IGNORES by a test. */
+export const IGNORES = ["desktop/release/**", "vendor/**", "lucidaddon_audit/**"];
+/** What `bun test` takes for a test file. */
+const TEST_FILE = /(?:\.test|_test|\.spec|_spec)\.(?:js|jsx|ts|tsx|mjs|cjs|mts|cts)$/;
+const BATCH = 12;
+/** Loaded CI hosts starve real-I/O tests past bun's 5 s default, as on the Windows gate (ci.yml). */
+const TEST_TIMEOUT_MS = 30_000;
+const BATCH_TIMEOUT_MS = 8 * 60_000;
+
+export interface Case { file: string; name: string; state: "passed" | "failed" | "skipped" }
+export interface LeftOut { file: string; match?: string; reason: string }
+
+const unescapeXml = (s: string): string =>
+  s.replace(/&(quot|apos|lt|gt|amp|#(\d+));/g, (_, n: string, code?: string) => (code ? String.fromCharCode(Number(code)) : ({ quot: '"', apos: "'", lt: "<", gt: ">", amp: "&" })[n]!));
+
+/** A bun junit report: seconds per test file, and every test with how it ended. */
+export function parseJunit(xml: string): { seconds: Map<string, number>; cases: Case[] } {
+  const seconds = new Map<string, number>();
+  for (const m of xml.matchAll(/<testsuite name="([^"]*)" file="([^"]*)"[^>]*? time="([^"]*)"/g)) {
+    if (m[1] === m[2]) seconds.set(unescapeXml(m[1]!), Number(m[3]));
+  }
+  const cases: Case[] = [];
+  for (const chunk of xml.split("<testcase ").slice(1)) {
+    const head = /^name="([^"]*)" classname="([^"]*)"[^>]*? file="([^"]*)"/.exec(chunk);
+    if (!head) throw new Error(`unreadable testcase in the junit report: ${chunk.slice(0, 120)}`);
+    const name = [head[2]!, head[1]!].filter(Boolean).map(unescapeXml).join(" > ");
+    cases.push({ file: unescapeXml(head[3]!), name, state: chunk.includes("<failure") || chunk.includes("<error") ? "failed" : chunk.includes("<skipped") ? "skipped" : "passed" });
+  }
+  return { seconds, cases };
+}
+
+/** The reason a skipped test is left out, or null when no entry names it. */
+export function reasonFor(c: Case, rules: LeftOut[]): string | null {
+  return rules.find((r) => r.file === c.file && (r.match === undefined || c.name.includes(r.match)))?.reason ?? null;
+}
+
+/** Every test file of the gate: tracked or new, not ignored by git, outside IGNORES. */
+export function testFiles(repo = REPO): string[] {
+  const out = Bun.spawnSync([gitExe(), "-C", repo, "ls-files", "--cached", "--others", "--exclude-standard", "-z"]);
+  if (out.exitCode !== 0) throw new Error(`git ls-files failed: ${out.stderr.toString()}`);
+  const ignored = IGNORES.map((p) => p.replace(/\*\*$/, ""));
+  return out.stdout.toString().split("\0").filter((f) => TEST_FILE.test(f) && !f.split("/").includes("node_modules") && !ignored.some((p) => f.startsWith(p))).sort();
+}
+
+/** A namespace with no network but loopback, where the host allows one (Linux, unprivileged user namespaces).
+ *  `unshare -rn` makes the caller root of the new namespace, which it has to be to bring loopback up; the tests
+ *  then run one user namespace further in, as the caller's own user again, so that file modes bind them and no
+ *  test takes itself for root. */
+function offlinePrefix(): string[] {
+  if (process.platform !== "linux") return [];
+  const script = 'ip link set lo up && u=$1 g=$2 && shift 2 && exec unshare -U --map-user="$u" --map-group="$g" -- "$@"';
+  const prefix = ["unshare", "-rn", "sh", "-c", script, "sh", String(process.getuid!()), String(process.getgid!())];
+  try { return Bun.spawnSync([...prefix, "true"], { stdout: "ignore", stderr: "ignore" }).exitCode === 0 ? prefix : []; }
+  catch { return []; }
+}
+
+interface BatchResult { index: number; files: string[]; exit: number | null; log: string; seconds: Map<string, number>; cases: Case[]; problems: string[] }
+
+async function runBatch(index: number, files: string[], work: string, prefix: string[]): Promise<BatchResult> {
+  const dir = join(work, `batch-${index}`);
+  mkdirSync(join(dir, "tmp"), { recursive: true });
+  const xml = join(dir, "junit.xml"), logPath = join(dir, "log.txt");
+  const log = openSync(logPath, "w");
+  const child = Bun.spawn(
+    [...prefix, process.execPath, "test", "--timeout", String(TEST_TIMEOUT_MS), "--reporter=junit", `--reporter-outfile=${xml}`, ...files.map((f) => `./${f}`)],
+    { cwd: REPO, env: { ...process.env, CI: "true", TMPDIR: join(dir, "tmp") }, stdin: "ignore", stdout: log, stderr: log, timeout: BATCH_TIMEOUT_MS, killSignal: "SIGKILL" },
+  );
+  const exit = await child.exited;
+  closeSync(log);
+  const problems: string[] = [];
+  let seconds = new Map<string, number>(), cases: Case[] = [];
+  try { ({ seconds, cases } = parseJunit(readFileSync(xml, "utf8"))); }
+  catch (e) { problems.push(`no readable report: ${e instanceof Error ? e.message : String(e)}`); }
+  if (child.signalCode) problems.push(`ended by ${child.signalCode}${child.killed ? ` (over ${BATCH_TIMEOUT_MS / 60_000} minutes)` : ""}`);
+  const ran = new Set(seconds.keys());
+  for (const f of files) if (!ran.has(f)) problems.push(`not run: ${f}`);
+  for (const f of ran) if (!files.includes(f)) problems.push(`run but not asked for: ${f}`);
+  if (exit !== 0 && !problems.length && !cases.some((c) => c.state === "failed")) problems.push(`bun test exited ${exit} with no failed test (an error outside a test; see the log above)`);
+  return { index, files, exit, log: readFileSync(logPath, "utf8"), seconds, cases, problems };
+}
+
+async function main(): Promise<number> {
+  const { values } = parseArgs({ options: { jobs: { type: "string" }, "host-network": { type: "boolean" } } });
+  const jobs = Math.max(1, Number(values.jobs) || Math.min(4, availableParallelism()));
+  const rules = JSON.parse(readFileSync(join(import.meta.dir, "engine_tests_left_out.json"), "utf8")) as LeftOut[];
+  const files = testFiles();
+  const prefix = values["host-network"] ? [] : offlinePrefix();
+  if (!prefix.length && !values["host-network"]) {
+    console.error("engine tests: no network namespace can be made here (needs Linux with `unshare -rn`, `unshare --map-user` and `ip`). Nothing was run. --host-network runs the tests on the host's own network, one batch at a time.");
+    return 2;
+  }
+  // Without a namespace of their own, batches would share the host's loopback ports: then one at a time.
+  const side = prefix.length ? jobs : 1;
+  const network = prefix.length ? "none (a network namespace per batch, loopback only)" : "THE HOST'S (--host-network)";
+  console.log(`engine tests: ${files.length} test files, ${side} batches of ${BATCH} side by side, network: ${network}`);
+
+  const work = mkdtempSync(join(tmpdir(), "engine-tests-"));
+  const started = performance.now();
+  const queue: string[][] = [];
+  for (let i = 0; i < files.length; i += BATCH) queue.push(files.slice(i, i + BATCH));
+  const results: BatchResult[] = [];
+  let next = 0;
+  await Promise.all(Array.from({ length: side }, async () => {
+    for (let i = next++; i < queue.length; i = next++) {
+      const r = await runBatch(i, queue[i]!, work, prefix);
+      results.push(r);
+      const bad = r.problems.length || r.cases.some((c) => c.state === "failed");
+      console.log(`${process.env.GITHUB_ACTIONS ? "::group::" : "--- "}batch ${i + 1}/${queue.length}${bad ? " FAILED" : ""}: ${r.files[0]} .. ${r.files[r.files.length - 1]}`);
+      console.log(r.log.trimEnd());
+      if (process.env.GITHUB_ACTIONS) console.log("::endgroup::");
+    }
+  }));
+  const wall = (performance.now() - started) / 1000;
+  rmSync(work, { recursive: true, force: true });
+
+  const cases = results.flatMap((r) => r.cases);
+  const failed = cases.filter((c) => c.state === "failed");
+  const skipped = cases.filter((c) => c.state === "skipped").map((c) => ({ c, reason: reasonFor(c, rules) }));
+  const unnamed = skipped.filter((s) => s.reason === null);
+  const problems = results.flatMap((r) => r.problems.map((p) => `batch ${r.index + 1}: ${p}`));
+  const passed = cases.length - failed.length - skipped.length;
+  const slowest = results.flatMap((r) => [...r.seconds]).sort((a, b) => b[1] - a[1]).slice(0, 10);
+  const ranFiles = results.reduce((n, r) => n + r.seconds.size, 0);
+
+  const lines: string[] = [
+    `engine tests: ${ranFiles} of ${files.length} files; ${cases.length} tests: ${passed + failed.length} ran (${passed} passed, ${failed.length} failed), ${skipped.length} left out; ${Math.floor(wall / 60)}m${String(Math.round(wall % 60)).padStart(2, "0")}s, ${side} side by side, network: ${network}`,
+    "",
+    `left out (${skipped.length}), by reason:`,
+  ];
+  const byReason = new Map<string, Case[]>();
+  for (const s of skipped) byReason.set(s.reason ?? "NO REASON NAMED", [...(byReason.get(s.reason ?? "NO REASON NAMED") ?? []), s.c]);
+  for (const [reason, list] of byReason) {
+    lines.push(`  ${reason} (${list.length})`);
+    for (const c of list) lines.push(`    ${c.file}: ${c.name}`);
+  }
+  lines.push("", "ten slowest files:");
+  for (const [f, s] of slowest) lines.push(`  ${s.toFixed(1).padStart(6)}s  ${f}`);
+  if (failed.length) lines.push("", `failed (${failed.length}):`, ...failed.map((c) => `  ${c.file}: ${c.name}`));
+  if (unnamed.length) lines.push("", `${unnamed.length} skipped with NO REASON NAMED (listed above): add an entry with the reason to tools/engine_tests_left_out.json, or make the test run`);
+  if (problems.length) lines.push("", `problems (${problems.length}):`, ...problems.map((p) => `  ${p}`));
+  console.log(`\n${lines.join("\n")}`);
+  if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Engine tests\n\n\`\`\`text\n${lines.join("\n")}\n\`\`\`\n`);
+  return failed.length || unnamed.length || problems.length ? 1 : 0;
+}
+
+if (import.meta.main) process.exit(await main());

@@ -1,0 +1,37 @@
+[
+  { "file": "desktop/acp_backend_recovery.test.ts", "match": "a tool process the agent started does not outlive stop()", "reason": "Windows only (job objects, ACLs, DPAPI, CNG, Task Scheduler, cmd.exe): for a Windows host (the Windows gate of ci.yml)" },
+  { "file": "desktop/engine_vault.test.ts", "match": "DPAPI", "reason": "Windows only (job objects, ACLs, DPAPI, CNG, Task Scheduler, cmd.exe): for a Windows host (the Windows gate of ci.yml)" },
+  { "file": "desktop/exe_path.test.ts", "match": "on this Windows host", "reason": "Windows only (job objects, ACLs, DPAPI, CNG, Task Scheduler, cmd.exe): for a Windows host (the Windows gate of ci.yml)" },
+  { "file": "desktop/managed_config.test.ts", "match": "live: a user LUCID_MANAGED_CONFIG", "reason": "Windows only (job objects, ACLs, DPAPI, CNG, Task Scheduler, cmd.exe): for a Windows host (the Windows gate of ci.yml)" },
+  { "file": "desktop/controller/remote_approval.test.ts", "match": "an 8.3 short name", "reason": "Windows only (job objects, ACLs, DPAPI, CNG, Task Scheduler, cmd.exe): for a Windows host (the Windows gate of ci.yml)" },
+  { "file": "desktop/crash_dumps_installer.test.ts", "match": "Windows host", "reason": "Windows only (job objects, ACLs, DPAPI, CNG, Task Scheduler, cmd.exe): for a Windows host (the Windows gate of ci.yml)" },
+  { "file": "desktop/os_schedule.win32.test.ts", "reason": "Windows only (job objects, ACLs, DPAPI, CNG, Task Scheduler, cmd.exe): for a Windows host (the Windows gate of ci.yml)" },
+  { "file": "desktop/sandbox_grants.test.ts", "match": "applyGrantAce refuses a junction", "reason": "Windows only (job objects, ACLs, DPAPI, CNG, Task Scheduler, cmd.exe): for a Windows host (the Windows gate of ci.yml)" },
+  { "file": "desktop/lane_runtime.test.ts", "match": "on Windows every folder of the copy", "reason": "Windows only (job objects, ACLs, DPAPI, CNG, Task Scheduler, cmd.exe): for a Windows host (the Windows gate of ci.yml)" },
+  { "file": "desktop/secret_fallback.test.ts", "match": "SECRET-FALLBACK-EXPLICIT-ACE", "reason": "Windows only (job objects, ACLs, DPAPI, CNG, Task Scheduler, cmd.exe): for a Windows host (the Windows gate of ci.yml)" },
+  { "file": "desktop/spawn_plant.test.ts", "match": "a program planted in the spawn's working folder never runs", "reason": "Windows only (job objects, ACLs, DPAPI, CNG, Task Scheduler, cmd.exe): for a Windows host (the Windows gate of ci.yml)" },
+  { "file": "harness/crypto/fips_crypto.test.ts", "match": "on Windows under Bun", "reason": "Windows only (job objects, ACLs, DPAPI, CNG, Task Scheduler, cmd.exe): for a Windows host (the Windows gate of ci.yml)" },
+  { "file": "harness/crypto/fips_crypto.test.ts", "match": "the provider under test is the native module", "reason": "Windows only (job objects, ACLs, DPAPI, CNG, Task Scheduler, cmd.exe): for a Windows host (the Windows gate of ci.yml)" },
+  { "file": "harness/omp/azure_entra.test.ts", "match": "a real .cmd under a folder named", "reason": "Windows only (job objects, ACLs, DPAPI, CNG, Task Scheduler, cmd.exe): for a Windows host (the Windows gate of ci.yml)" },
+
+  { "file": "desktop/lean_start.test.ts", "match": "omp > ", "reason": "not left out: the last test of lean_start.test.ts runs them in a process of their own (LEAN_ALONE=1) and fails when one fails" },
+  { "file": "desktop/lean_start.test.ts", "match": "races with real processes", "reason": "not left out: the last test of lean_start.test.ts runs them in a process of their own (LEAN_ALONE=1) and fails when one fails" },
+
+  { "file": "desktop/lane_holder.test.ts", "match": "CI builds the holder before the tests", "reason": "a guard that only runs when the Rust program is missing; the job builds it" },
+  { "file": "harness/security/scanner_beside.test.ts", "match": "CI builds the Rust scanner before the tests", "reason": "a guard that only runs when the Rust program is missing; the job builds it" },
+  { "file": "harness/launcher/neovim_plugin.test.ts", "reason": "one of two tests that stand in for each other: with nvim installed the helpers run, without it the notice does" },
+
+  { "file": "desktop/engine_public_port.test.ts", "match": "(waits for the shared spawn change)", "reason": "switched off in the source until the change its name waits for has landed" },
+  { "file": "desktop/settings_path.test.ts", "match": "(waits for the shared hand-over)", "reason": "switched off in the source until the change its name waits for has landed" },
+
+  { "file": "desktop/scripts/parity_capture/cli.test.ts", "match": "[skipped: needs ", "reason": "capture harness: a program the test names is not on the runner (Xvfb, xdotool, at-spi, ffmpeg, ffprobe, fc-match, /usr/bin/chromium), or video mode, which is off (LUCID_PARITY_VIDEO_TESTS=1)" },
+  { "file": "desktop/scripts/parity_capture/driver.test.ts", "match": "[skipped: needs ", "reason": "capture harness: a program the test names is not on the runner (Xvfb, xdotool, at-spi, ffmpeg, ffprobe, fc-match, /usr/bin/chromium), or video mode, which is off (LUCID_PARITY_VIDEO_TESTS=1)" },
+  { "file": "desktop/scripts/parity_capture/post.test.ts", "reason": "capture harness: a program the test names is not on the runner (Xvfb, xdotool, at-spi, ffmpeg, ffprobe, fc-match, /usr/bin/chromium), or video mode, which is off (LUCID_PARITY_VIDEO_TESTS=1)" },
+  { "file": "desktop/renderer/update_card.test.ts", "reason": "needs a Chrome or Chromium to load the card in; the runner has none" },
+
+  { "file": "desktop/vault_destinations.test.ts", "match": "identical to the installed add-on's azureSecretName", "reason": "needs something that is downloaded or installed apart from the checkout (an add-on, the Whistle voice assets, an embedding model, a live agent); the job has no network" },
+  { "file": "harness/knowledge/transformers_embedder.test.ts", "match": "real embeddings", "reason": "needs something that is downloaded or installed apart from the checkout (an add-on, the Whistle voice assets, an embedding model, a live agent); the job has no network" },
+  { "file": "harness/mcp/agent_firewall.integration.test.ts", "match": "live: ", "reason": "needs something that is downloaded or installed apart from the checkout (an add-on, the Whistle voice assets, an embedding model, a live agent); the job has no network" },
+  { "file": "harness/voice/whistle.test.ts", "reason": "needs something that is downloaded or installed apart from the checkout (an add-on, the Whistle voice assets, an embedding model, a live agent); the job has no network" },
+  { "file": "harness/voice/whistle_client.test.ts", "reason": "needs something that is downloaded or installed apart from the checkout (an add-on, the Whistle voice assets, an embedding model, a live agent); the job has no network" }
+]

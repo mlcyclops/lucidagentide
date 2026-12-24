@@ -1,0 +1,62 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+import { expect, test } from "bun:test";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { IGNORES, parseJunit, reasonFor, testFiles, type LeftOut } from "./engine_tests.ts";
+
+const REPO = join(import.meta.dir, "..");
+
+const REPORT = `<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="4" failures="1" skipped="1" time="2.5">
+  <testsuite name="desktop/a.test.ts" file="desktop/a.test.ts" tests="3" assertions="2" failures="1" skipped="1" time="2.25" hostname="h">
+    <testsuite name="the copy&apos;s &lt;name&gt;" file="desktop/a.test.ts" line="3" tests="2" assertions="2" failures="1" skipped="0" time="0.1" hostname="h">
+      <testcase name="lands &amp; stays" classname="the copy&apos;s &lt;name&gt;" time="0.01" file="desktop/a.test.ts" line="4" assertions="1" />
+      <testcase name="says &quot;no&quot;" classname="the copy&apos;s &lt;name&gt;" time="0.02" file="desktop/a.test.ts" line="8" assertions="1">
+        <failure type="AssertionError" message="a &lt;skipped /&gt; in the text is no skip">AssertionError</failure>
+      </testcase>
+    </testsuite>
+    <testcase name="only on Windows" classname="" time="0" file="desktop/a.test.ts" line="20" assertions="0">
+      <skipped />
+    </testcase>
+  </testsuite>
+  <testsuite name="harness/b.test.ts" file="harness/b.test.ts" tests="1" assertions="1" failures="0" skipped="0" time="0.25" hostname="h">
+    <testcase name="one" classname="" time="0.2" file="harness/b.test.ts" line="2" assertions="1" />
+  </testsuite>
+</testsuites>`;
+
+test("a junit report gives the seconds of each file, not of its describe blocks, and how every test ended", () => {
+  const { seconds, cases } = parseJunit(REPORT);
+  expect([...seconds]).toEqual([["desktop/a.test.ts", 2.25], ["harness/b.test.ts", 0.25]]);
+  expect(cases).toEqual([
+    { file: "desktop/a.test.ts", name: "the copy's <name> > lands & stays", state: "passed" },
+    { file: "desktop/a.test.ts", name: "the copy's <name> > says \"no\"", state: "failed" },
+    { file: "desktop/a.test.ts", name: "only on Windows", state: "skipped" },
+    { file: "harness/b.test.ts", name: "one", state: "passed" },
+  ]);
+});
+
+test("a skip is accepted only by an entry for its file, and its test when the entry names one", () => {
+  const rules: LeftOut[] = [{ file: "desktop/a.test.ts", match: "on Windows", reason: "Windows only" }, { file: "harness/b.test.ts", reason: "whole file" }];
+  const skip = (file: string, name: string) => reasonFor({ file, name, state: "skipped" }, rules);
+  expect(skip("desktop/a.test.ts", "only on Windows")).toBe("Windows only");
+  expect(skip("desktop/a.test.ts", "a new test somebody switched off")).toBeNull();
+  expect(skip("desktop/other.test.ts", "only on Windows")).toBeNull();
+  expect(skip("harness/b.test.ts", "anything")).toBe("whole file");
+});
+
+test("the gate leaves out the trees the Makefile leaves out, and nothing else", () => {
+  const line = /^TEST_IGNORES := (.*)$/m.exec(readFileSync(join(REPO, "Makefile"), "utf8"))![1]!;
+  expect([...line.matchAll(/--path-ignore-patterns='([^']+)'/g)].map((m) => m[1]!)).toEqual(IGNORES);
+  const files = testFiles();
+  expect(files).toContain("tools/engine_tests.test.ts");
+  expect(files).toContain("desktop/write_claims.test.ts");
+  expect(files.filter((f) => /^(vendor|desktop\/release|lucidaddon_audit)\//.test(f) || f.includes("node_modules/"))).toEqual([]);
+});
+
+test("every entry of the left-out list names a test file that exists and gives a reason", () => {
+  const rules = JSON.parse(readFileSync(join(import.meta.dir, "engine_tests_left_out.json"), "utf8")) as LeftOut[];
+  expect(rules.length).toBeGreaterThan(0);
+  for (const r of rules) expect({ ...r, exists: existsSync(join(REPO, r.file)), reasoned: r.reason.trim().length > 10 }).toMatchObject({ exists: true, reasoned: true });
+});
