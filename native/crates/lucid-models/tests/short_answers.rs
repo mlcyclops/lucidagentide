@@ -613,7 +613,7 @@ fn an_omp_that_cannot_run_or_a_host_that_refuses_starts_nothing() {
     });
     let answer = gone.ask(&question("Q"), |_| {});
     assert!(
-        matches!(&answer.end, End::NotStarted(e) if e.contains("failed to start")),
+        matches!(&answer.end, End::NotStarted(e) if e.contains("no-bun")),
         "{answer:?}"
     );
     let refuses = bench.engine(Limits::default(), |host| {
@@ -645,6 +645,8 @@ fn every_required_file_that_is_missing_refuses_the_start() {
         "acp_config.yml",
         "start_preload.ts",
         "dotenv_read.ts",
+        "env_names.json",
+        "stderr_notice.ts",
         "omp_bun",
         "empty_bunfig.toml",
         "empty_tsconfig.json",
@@ -703,7 +705,7 @@ fn the_names_to_hide_are_sorted_and_named_once() {
 }
 
 #[test]
-fn find_omp_takes_the_first_program_that_runs() {
+fn find_omp_takes_the_first_one_a_start_can_use_and_runs_none() {
     let bench = Bench::new(&json!({}), &json!({}));
     let omp = text(&bench.omp());
     let mut base = bench.launch().base;
@@ -716,19 +718,15 @@ fn find_omp_takes_the_first_program_that_runs() {
     assert_eq!(found.refused, [""; 0]);
     let found = found.resolution;
     assert_eq!((found.bin, found.proof), (omp.clone(), OmpProof::Proven));
-    let probed = fs::read_to_string(bench.root.join("probed")).expect("probed");
-    let own = text(&bench.root.join("own/omp-start-"));
-    assert!(probed.starts_with(&own), "{probed}");
+    assert!(!bench.root.join("probed").exists(), "it ran");
     assert_eq!(bench.start_folders(), 0);
     let absent = text(&bench.root.join("no-omp"));
     let next = find(&absent);
     assert_eq!(next.resolution.rejected[0], absent);
-    fs::remove_file(bench.root.join("probed")).expect("remove");
     package(&bench.root, "19.7.0");
     let untested = find(&omp);
     assert_eq!(untested.resolution.rejected[0], omp);
     assert!(untested.refused[0].contains("omp 19.7.0, and LUCID was tested with"));
-    assert!(!bench.root.join("probed").exists(), "it ran");
 }
 
 #[test]

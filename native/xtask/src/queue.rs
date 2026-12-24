@@ -90,7 +90,32 @@ fn read(path: &Path) -> Result<Job, String> {
     })
 }
 
-/// Every job noted down in `queue`, in a fixed order.
+/// The slowest test programs, slowest first (`package`, name): started first, none of them is the one
+/// the others end up waiting for. A name that no longer exists is skipped.
+const SLOWEST: [(&str, &str); 6] = [
+    ("lucid-relay-client", "differential"),
+    ("lucid-ui", "ide_view"),
+    ("lucid-ui", "fleet_dock"),
+    ("lucid-ui", "repo_git_switch"),
+    ("lucid-ui", "settings_mount_states"),
+    ("lucid-ui", "knowledge_flat"),
+];
+
+/// Where `job` stands in [`SLOWEST`]; all others come after.
+fn rank(job: &Job) -> usize {
+    let file = Path::new(&job.program)
+        .file_name()
+        .and_then(OsStr::to_str)
+        .unwrap_or_default();
+    // `name-<hash>`.
+    let name = file.rsplit_once('-').map_or(file, |(name, _)| name);
+    SLOWEST
+        .iter()
+        .position(|&slow| slow == (job.package.as_str(), name))
+        .unwrap_or(SLOWEST.len())
+}
+
+/// Every job noted down in `queue`, in a fixed order: [`SLOWEST`] first, then by file name.
 fn jobs_in(queue: &Path) -> Result<Vec<Job>, String> {
     let mut paths = std::fs::read_dir(queue)
         .and_then(|d| {
@@ -100,7 +125,12 @@ fn jobs_in(queue: &Path) -> Result<Vec<Job>, String> {
         .map_err(|e| format!("{}: {e}", queue.display()))?;
     paths.retain(|p| p.extension().is_some_and(|x| x == "json"));
     paths.sort();
-    paths.iter().map(|p| read(p)).collect()
+    let mut jobs = paths
+        .iter()
+        .map(|p| read(p))
+        .collect::<Result<Vec<_>, _>>()?;
+    jobs.sort_by_key(rank);
+    Ok(jobs)
 }
 
 /// Runs one job with standard output and error in one file, so that they stay in order.
@@ -267,6 +297,39 @@ mod tests {
             assert!(out.contains("test result: ok"), "{out}");
         }
         std::fs::remove_dir_all(&logs).expect("removes");
+    }
+
+    /// From `native/.cargo/config.toml`: a lavapipe with a thread per CPU of the host loses devices.
+    #[test]
+    fn test_programs_run_with_a_bounded_software_rasterizer() {
+        assert!(std::env::var_os("LP_NUM_THREADS").is_some());
+    }
+
+    #[test]
+    fn the_slowest_programs_are_started_first() {
+        let named = |package: &str, program: &str| {
+            let mut j = job(package, "");
+            j.program = program.to_owned();
+            j
+        };
+        let mut jobs = [
+            named("lucid-ui", "/t/agents-1f"),
+            named("lucid-ui", "/t/ide_view-2e"),
+            // Another package's program of the same name is not the slow one.
+            named("lucid-base", "/t/differential-3d"),
+            named("lucid-relay-client", "/t/differential-4c"),
+        ];
+        jobs.sort_by_key(rank);
+        let order: Vec<&str> = jobs.iter().map(|j| j.program.as_str()).collect();
+        assert_eq!(
+            order,
+            [
+                "/t/differential-4c",
+                "/t/ide_view-2e",
+                "/t/agents-1f",
+                "/t/differential-3d"
+            ]
+        );
     }
 
     #[test]

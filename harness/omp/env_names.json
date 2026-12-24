@@ -1,0 +1,34 @@
+{
+  "out": [
+    "BUN_OPTIONS",
+    "CLAUDE_CODE_SHELL_PREFIX",
+    "NULL_PROMPT",
+    "PI_COMPILED",
+    "PI_CONFIG_FILES",
+    "PI_NATIVES_DIR",
+    "PI_NATIVE_LIBRARY_PATH",
+    "PI_SHELL_PREFIX",
+    "PI_TEST_RUNTIME"
+  ],
+  "outStart": ["BUN_INSPECT", "LUCID_"],
+  "absolute": ["BUN_RUNTIME_TRANSPILER_CACHE_PATH", "NODE_PATH"],
+  "address": ["AZURE_OPENAI_RESOURCE_NAME", "OLLAMA_HOST", "PI_AUTH_BROKER_URL", "STENCIL_CLOUD_URL", "STENCIL_SPOTLIGHT_URL"],
+  "addressEnd": ["_BASE_URL", "_BASE_URLS"],
+  "managedStart": ["OTEL_"],
+  "shell": ["NODE_TLS_REJECT_UNAUTHORIZED"],
+  "shellStart": ["DYLD_", "LD_"],
+  "user": [
+    "ALL_PROXY",
+    "HTTPS_PROXY",
+    "HTTP_PROXY",
+    "NODE_EXTRA_CA_CERTS",
+    "NO_PROXY",
+    "SSL_CERT_DIR",
+    "SSL_CERT_FILE",
+    "all_proxy",
+    "http_proxy",
+    "https_proxy",
+    "no_proxy"
+  ],
+  "userStart": ["OTEL_", "PI_PROXY", "PUPPETEER_PROXY"]
+}
