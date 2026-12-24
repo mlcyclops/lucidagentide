@@ -156,22 +156,34 @@ export async function gitEverCommitted(workspace: string, file: string): Promise
   return r.out.trim().length > 0;
 }
 
-/** Is `file` ignored? Git's own answer inside a repository (`check-ignore`); outside one, whether the
- *  workspace `.gitignore` names it (exactly, rooted, or by a `.env*` / `.env.*` pattern). */
-export async function isIgnored(workspace: string, file: string): Promise<boolean> {
-  if (await insideGit(workspace)) {
-    const r = await git(workspace, ["check-ignore", "-q", "--", file]);
-    if (r.code === 0 || r.code === 1) return r.code === 0; // 128 = git failed or was not run: read the file below
-  }
+/** Does the workspace `.gitignore` name `file` (exactly, rooted, or by a `.env*` / `.env.*` pattern)? */
+async function namedInGitignore(workspace: string, file: string): Promise<boolean> {
   const gi = join(workspace, ".gitignore");
   if (!existsSync(gi)) return false;
   const patterns = new Set([file, `/${file}`, ".env*", "/.env*", ...(file === ".env" ? [] : [".env.*", "/.env.*"])]);
   return ((await readRepoFile(gi)) ?? "").split(/\r?\n/).some((l) => patterns.has(l.trim()));
 }
 
-/** Append `/<file>` to the workspace's `.gitignore` (created when absent). False when already ignored. */
+/** Is `file` ignored? Inside a repository git's own answer (`check-ignore`), or `{ why }` when git gave none (it
+ *  failed, was stopped, or host git does not read this repository). Outside one, whether `.gitignore` names it. */
+async function ignoreAnswer(workspace: string, file: string): Promise<boolean | { why: string }> {
+  if (!(await insideGit(workspace))) return namedInGitignore(workspace, file);
+  const r = await git(workspace, ["check-ignore", "-q", "--", file]);
+  if (r.refused === null && (r.code === 0 || r.code === 1)) return r.code === 0;
+  return { why: r.refusedKey ? `its git settings name ${r.refusedKey}` : (r.err.trim().split(/\r?\n/).pop() || "git did not run").slice(0, 120) };
+}
+
+/** Is `file` ignored? Inside a repository only when git itself says so (`check-ignore`); outside one, when the
+ *  workspace `.gitignore` names it. */
+export async function isIgnored(workspace: string, file: string): Promise<boolean> {
+  return (await ignoreAnswer(workspace, file)) === true;
+}
+
+/** Append `/<file>` to the workspace's `.gitignore` (created when absent). False when already ignored, or when git
+ *  gave no answer and the file names it already. */
 export async function ensureGitignored(workspace: string, file: string): Promise<boolean> {
-  if (await isIgnored(workspace, file)) return false;
+  const answer = await ignoreAnswer(workspace, file);
+  if (answer === true || (answer !== false && await namedInGitignore(workspace, file))) return false;
   const gi = join(workspace, ".gitignore");
   const prev = existsSync(gi) ? await readRepoFile(gi) : "";
   if (prev === null) throw new Error(".gitignore is not a file LUCID can read");
@@ -510,19 +522,21 @@ const quoteEnv = (v: string): string =>
 
 /** Write the workspace's own `ws:` secrets into `<workspace>/<file>` for `minutes` (1..240): existing
  *  `NAME=` lines are filled in place, missing names appended. Refused in a synced folder and unless the
- *  file is git-ignored. Journaled before the write; re-blanked when the timer fires, on request, at
+ *  file is git-ignored: in a repository that is git's own answer, and without one nothing is written.
+ *  Journaled before the write; re-blanked when the timer fires, on request, at
  *  graceful shutdown (unmaterializeAll) or at the next engine start (reblankMaterializedJournal). */
 export async function materializeEnvFile(workspace: string, file: string = DEFAULT_ENV_FILE, minutes = 15): Promise<{ path: string; names: string[]; until: number }> {
   const ws = realWorkspace(workspace);
   const path = envFileOf(ws, file);
   // v2.5.1 upgrade review VAULT-ENV-SCAN-SYNC-GIT: the async ignore probe runs before the file is read,
   // so the text rewritten below is never older than it (no await between the read and the write).
-  const ignored = await isIgnored(ws, file);
+  const ignored = await ignoreAnswer(ws, file);
   const current = readEnvFileSafe(ws, path);
   if (isSyncedPath(ws) || isSyncedPath(current !== null ? realpathSync(path) : ws)) {
     throw new Error(`${file} was not written: this folder is synced by a cloud client, which would upload the plaintext file and keep versions of it even after it is blanked again`);
   }
-  if (!ignored) throw new Error(`${file} is not git-ignored; add it to .gitignore first`);
+  if (ignored === false) throw new Error(`${file} is not git-ignored; add it to .gitignore first`);
+  if (ignored !== true) throw new Error(`${file} was not written: git did not say whether it ignores the file (${ignored.why})`);
   const env = workspaceSecretEnv(ws);
   const names = Object.keys(env).sort();
   if (!names.length) throw new Error("this workspace has no workspace-scoped secrets to write");

@@ -91,9 +91,9 @@ describe("Agent folder move", () => {
 });
 
 describe("vault .env scan", () => {
-  test.skipIf(!tools)("a file whose history git cannot tell about counts as the repository's", async () => {
+  test.skipIf(!tools)("a file whose history git cannot tell about counts as the repository's, and as not ignored", async () => {
     const s = await scanEnvFile(repo(true));
-    expect([s.isGit, s.ignored, s.committed, s.tracked]).toEqual([true, true, null, true]);
+    expect([s.isGit, s.ignored, s.committed, s.tracked]).toEqual([true, false, null, true]);
   });
   test.skipIf(!tools)("so does one beside a .git that git cannot open", async () => {
     const d = join(root, `broken-${++n}`);
@@ -101,7 +101,7 @@ describe("vault .env scan", () => {
     writeFileSync(join(d, ".env"), "OPENAI_API_KEY=value\n");
     writeFileSync(join(d, ".gitignore"), ".env\n");
     const s = await scanEnvFile(d);
-    expect([s.isGit, s.ignored, s.committed, s.tracked]).toEqual([true, true, null, true]);
+    expect([s.isGit, s.ignored, s.committed, s.tracked]).toEqual([true, false, null, true]);
   });
 });
 
