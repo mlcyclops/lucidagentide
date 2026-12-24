@@ -1984,7 +1984,7 @@ mod tests {
         #[test]
         fn a_helper_started_while_the_engine_stops_is_reported() {
             // Longer than one look at a full process table takes, which leaves out what ends meanwhile.
-            let script = "trap 'sleep 61 >/dev/null 2>&1 & exit 0' TERM; while :; do sleep 1; done";
+            let script = "trap 'sleep 61 >/dev/null 2>&1 & exit 0' TERM; i=0; while [ $((i+=1)) -le 90 ]; do sleep 1; done";
             let mut s = engine(script, 1);
             let r = s.stop(QUIT_BUDGET);
             settle(s, &r);
@@ -1992,7 +1992,9 @@ mod tests {
 
         #[test]
         fn a_helper_whose_parent_had_exited_is_reported() {
-            let script = "sh -c 'sleep 62 >/dev/null 2>&1 &'; while :; do read x < /dev/zero; done";
+            // Busy without a child, which would be a second helper. It ends by itself if nobody stops it.
+            let script =
+                "sh -c 'sleep 62 >/dev/null 2>&1 &'; exec bash -c 'read -t 90 x < /dev/zero'";
             let mut s = engine(script, 1);
             let r = s.stop(QUIT_BUDGET);
             settle(s, &r);
