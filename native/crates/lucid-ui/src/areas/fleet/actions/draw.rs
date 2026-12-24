@@ -435,13 +435,10 @@ pub(crate) fn card_body(
     let id = lane.id.clone();
     // Each band's buttons carry the band and, for an approval, the request in their ids, so a
     // band that replaces another never inherits its focus; a changed band also drops the focus.
-    let ask = lane
-        .approval
-        .as_ref()
-        .map(|x| (x.summary.as_str(), x.kind.as_str()));
+    let ask = lane.approval.as_ref();
     let run = a.run_of(&id);
-    if run.request.as_ref().map(|(s, k)| (s.as_str(), k.as_str())) != ask {
-        run.request = ask.map(|(s, k)| (s.to_owned(), k.to_owned()));
+    if run.request.as_ref() != ask {
+        run.request = ask.cloned();
         run.ask_whole = false;
     }
     let streaming = run.streaming;
@@ -667,11 +664,15 @@ fn approval(ui: &mut Ui, a: &mut Actions, lane: &Lane) {
             Some(&mut run.ask_whole),
         )
     });
-    match pressed {
-        Some(0) => a.push(Act::Answer(lane.id.clone(), true, false)),
-        Some(1) => a.push(Act::Answer(lane.id.clone(), true, true)),
-        Some(_) => a.push(Act::Answer(lane.id.clone(), false, false)),
-        None => {}
+    if let Some(button) = pressed {
+        // The request whose words are painted above, whatever a later status says.
+        let ask = lane.approval.as_ref().map_or("", |x| x.id.as_str());
+        a.push(Act::Answer(
+            lane.id.clone(),
+            ask.to_owned(),
+            button != 2,
+            button == 1,
+        ));
     }
 }
 

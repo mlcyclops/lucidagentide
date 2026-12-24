@@ -503,6 +503,15 @@ mod tests {
     }
 
     #[test]
+    fn another_folder_drops_the_running_turns_figure() {
+        let mut f = Frame::default();
+        f.on_event(&ShellEvent::of(LiveUsage::new(420_000.0, 1_000_000.0)));
+        assert!(f.context_is_live());
+        f.on_event(&ShellEvent::WorkspaceOpened("/tmp/other".into()));
+        assert!(!f.context_is_live(), "it was the old folder's session");
+    }
+
+    #[test]
     fn another_folder_starts_the_context_figure_over() {
         let mut f = Frame {
             live: Some(LiveUsage::new(800_000.0, 1_000_000.0)),

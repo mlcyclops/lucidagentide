@@ -691,6 +691,7 @@ Harness files that the other desktop modules import (the allowlist; none reaches
 These import `electron` or use the DOM in code; `plan.md` gives each to a unit:
 
 - `attention_notifier.ts`: plan.md OS integration
+- `collab/ask_press.ts`: plan.md One press, one answer
 - `main.ts`: plan.md Engine supervision and OS integration (split by handler)
 - `navigation_policy.ts`: plan.md Web content (`lucid-webview`, ADR-R002 item 4)
 - `preload.ts`: plan.md OS integration

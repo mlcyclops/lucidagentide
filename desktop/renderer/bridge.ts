@@ -335,6 +335,10 @@ export type LaneStatus = "starting" | "working" | "needs-approval" | "awaiting-i
 /** Approval scope: "once" answers only the pending ask; "session" also allows every same-kind ask for
  *  the rest of the lane's session (mirrors desktop/fleet_lanes.ts). */
 export type ApprovalScope = "once" | "session";
+/** A lane's open request; `id` names it in the answer (mirrors desktop/fleet_lanes.ts). */
+export interface PendingApproval { id: string; summary: string; kind: string }
+/** `changed`: the answer named another request than the open one, `pendingApproval`; nothing was answered. */
+export interface LaneAnswerView { ok: boolean; changed?: true; pendingApproval?: PendingApproval }
 export interface LaneView {
   id: string; name: string; cwd: string; model: string; status: LaneStatus;
   createdAt: number; lastActivityAt: number; turns: number;
@@ -348,7 +352,7 @@ export interface LaneView {
   /** P-SWITCH.3 (ADR-0410): the master session this spoke was born under, kept for life. The orbit shows
    *  a spoke under its own hub only; null (no master session at spawn) rides whichever hub is current. */
   hubSessionId: string | null;
-  pendingApproval?: { summary: string; kind: string };
+  pendingApproval?: PendingApproval;
   /** Full auto-mode: every ask is approved automatically (the security gate still scans every call). */
   autoApprove: boolean;
   /** Ask kinds the user allowed for the rest of this lane's session ("allow for session"). */
@@ -410,7 +414,7 @@ export type LaneEvent =
   | { type: "progress"; progress: ProgressView }
   /** P-WAIT.1: a write in the lane's turn waits for a file another worker is editing. */
   | { type: "waiting"; wait: WaitView }
-  | { type: "permission"; summary: string; kind: string }
+  | { type: "permission"; id: string; summary: string; kind: string }
   | { type: "auto-approved"; summary: string; mode: "auto" | "session" }
   /** P-FLEET.L7: this lane's OWN measured context fill, window, and cost. */
   | { type: "usage"; used: number; size: number; cost: number }
@@ -1360,7 +1364,8 @@ export interface LucidBridge {
   fleetRetry(laneId: string, onEvent: (e: LaneEvent) => void): Promise<void>;
   /** P-FLEET.L4: revive an error/stopped lane in place - same id, transcript memory carried. */
   fleetRespawn(laneId: string): Promise<{ ok: boolean; lane?: LaneView; reason?: string } | null>;
-  fleetAnswer(laneId: string, allow: boolean, scope?: ApprovalScope): Promise<{ ok: boolean } | null>;
+  /** Answer the request `askId` names, never another one. */
+  fleetAnswer(laneId: string, askId: string, allow: boolean, scope?: ApprovalScope): Promise<LaneAnswerView | null>;
   /** P-IDE-SPOKES.1 (ADR-0506): the remote-spokes hub plugin's spokes, scopes and actions, through the engine.
    *  Recall and parked actions come back scanned; recalled text is shown as text and enters a prompt only as the
    *  delimited `context`. Every action is re-gated by the hub certificate's scopes engine-side. */
@@ -2505,7 +2510,7 @@ export const bridge: LucidBridge = {
     return streamNdjson("/api/fleet/retry", { laneId }, sink);
   },
   fleetRespawn: (laneId) => post("/api/fleet/respawn", { laneId }),
-  fleetAnswer: (laneId, allow, scope) => post("/api/fleet/answer", { laneId, allow, ...(scope ? { scope } : {}) }),
+  fleetAnswer: (laneId, askId, allow, scope) => post("/api/fleet/answer", { laneId, askId, allow, ...(scope ? { scope } : {}) }),
   remoteSpokes: () => getData("/api/remote-spokes"), // P-IDE-SPOKES.1 (ADR-0506)
   remoteSpokeRecall: (node, task, since) => post("/api/remote-spokes/recall", { node, ...(task ? { task } : {}), ...(since !== undefined ? { since } : {}) }),
   remoteSpokeStatus: (node) => getData(`/api/remote-spokes/status?node=${encodeURIComponent(node)}`),

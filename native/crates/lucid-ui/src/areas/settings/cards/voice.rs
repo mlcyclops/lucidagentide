@@ -14,6 +14,7 @@ use lucid_ui_kit::paint::hairline;
 use lucid_ui_kit::parts::form::{self, Span, group_label, note_rich};
 use lucid_ui_kit::parts::{
     Button, ButtonKind, IconButton, IconButtonKind, NoteTone, TextInput, Tone, badge, badge_icon,
+    keyed,
 };
 use lucid_ui_kit::type_scale::{CAPTION, NOTE, ROW, SMALL};
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone, tooltip};
@@ -698,29 +699,32 @@ impl Voice {
                     .unwrap_or(0.0)
                     .round();
                 let row = vec2(ui.available_width(), 26.0);
-                ui.allocate_ui_with_layout(row, Layout::right_to_left(Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    if running && active == tier {
-                        badge_icon(ui, "check", "in use", Tone::Green);
-                    } else {
-                        let r = ui.add_enabled_ui(!self.wremove.busy(), |ui| {
-                            icon_btn(ui, "close", "Remove", ButtonKind::Danger)
-                        });
-                        let tip = format!("Delete {mb} MB of model weights from disk");
-                        let r = said_as(r.inner, format!("Remove {}", s(t, "label")));
-                        if clicked_once(&tooltip(r, &tip)) {
-                            tier.clone_into(&mut self.wremove_tier);
-                            let body = json!({ "tier": tier }).to_string();
-                            self.wremove
-                                .send(ctx, EngineCall::post("/api/whisper/remove", body));
+                // A finished download adds a row: a press stays with its model.
+                keyed(ui, ("whisper", &tier), |ui| {
+                    ui.allocate_ui_with_layout(row, Layout::right_to_left(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        if running && active == tier {
+                            badge_icon(ui, "check", "in use", Tone::Green);
+                        } else {
+                            let r = ui.add_enabled_ui(!self.wremove.busy(), |ui| {
+                                icon_btn(ui, "close", "Remove", ButtonKind::Danger)
+                            });
+                            let tip = format!("Delete {mb} MB of model weights from disk");
+                            let r = said_as(r.inner, format!("Remove {}", s(t, "label")));
+                            if clicked_once(&tooltip(r, &tip)) {
+                                tier.clone_into(&mut self.wremove_tier);
+                                let body = json!({ "tier": tier }).to_string();
+                                self.wremove
+                                    .send(ctx, EngineCall::post("/api/whisper/remove", body));
+                            }
                         }
-                    }
-                    if !b(t, "offered") {
-                        badge(ui, "not offered", Tone::Amber);
-                    }
-                    badge(ui, &format!("{mb} MB"), Tone::Cyan);
-                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                        SMALL.line_label(ui, s(t, "label"), l.txt_2);
+                        if !b(t, "offered") {
+                            badge(ui, "not offered", Tone::Amber);
+                        }
+                        badge(ui, &format!("{mb} MB"), Tone::Cyan);
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                            SMALL.line_label(ui, s(t, "label"), l.txt_2);
+                        });
                     });
                 });
             }

@@ -15,7 +15,8 @@ use egui_kittest::kittest::Queryable;
 use egui_kittest::{Harness, SnapshotOptions};
 use lucid_ui::areas::skills_plugins::{self, SkillsArea};
 use lucid_ui::areas::{
-    Area, AreaCtx, AreaId, Engine, EngineCall, EngineError, EngineReply, Method, Requests,
+    Area, AreaCtx, AreaId, Engine, EngineCall, EngineError, EngineReply, MemPrefs, Method,
+    Requests, UiPrefs,
 };
 use lucid_ui::shell::{MIN_SIZE, Shell};
 use lucid_ui_kit::audit::{MIN_GAP, audit_boxes, collect_boxes};
@@ -160,6 +161,7 @@ struct Rig {
     hidden: bool,
     requests: Requests,
     engine: FakeEngine,
+    prefs: MemPrefs,
     toasts: Vec<ToastOpts>,
 }
 
@@ -170,6 +172,7 @@ fn rig(engine: FakeEngine, theme_id: &str, size: Vec2) -> Harness<'static, Rig> 
         hidden: false,
         requests: Requests::default(),
         engine,
+        prefs: MemPrefs::default(),
         toasts: Vec::new(),
     };
     // Bundled descriptions hold glyphs (`→`) egui's default fonts lack; the kit loads no app font
@@ -183,7 +186,7 @@ fn rig(engine: FakeEngine, theme_id: &str, size: Vec2) -> Harness<'static, Rig> 
                 if r.hidden {
                     return;
                 }
-                let ctx = AreaCtx::new(palette, &r.requests, &r.engine);
+                let ctx = AreaCtx::new(palette, &r.requests, &r.engine).with_prefs(&r.prefs);
                 egui::CentralPanel::default().show(ui, |ui| r.area.ui(ui, &ctx));
                 r.toasts.extend(r.requests.take_toasts());
             },
@@ -320,6 +323,22 @@ fn a_built_in_switch_is_refused_so_the_other_disabled_skills_survive() {
         "LUCID cannot read which built-in skills are turned off, so changing one here could turn the others back on. Nothing was changed."
     );
     assert_eq!(t.tone, ToastTone::Warn);
+}
+
+#[test]
+fn a_switch_is_kept_where_the_slash_list_reads_it() {
+    let mut h = rig(FakeEngine::standard(), "lucid-dark", TALL);
+    h.run();
+    let kept = |h: &Harness<'_, Rig>| h.state().prefs.get("lucid.skill-enabled");
+    h.get_by_label("On: code-review").click();
+    h.run();
+    assert_eq!(
+        kept(&h).as_deref(),
+        Some(r#"{"bundled:code-review":false}"#)
+    );
+    h.get_by_label("Off: code-review").click();
+    h.run();
+    assert_eq!(kept(&h).as_deref(), Some("{}"), "only OFF is stored");
 }
 
 #[test]

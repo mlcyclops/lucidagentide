@@ -10,12 +10,16 @@ mod support;
 
 mod double_press;
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use egui::Vec2;
 use egui_kittest::kittest::Queryable;
 use egui_kittest::{Harness, SnapshotOptions};
-use lucid_ui::areas::{Engine, EngineCall, EngineReply, Method};
+use lucid_ui::areas::{
+    Engine, EngineCall, EngineError, EngineReply, EngineStream, Method, StreamCall,
+};
 use lucid_ui::shell::{MIN_SIZE, Shell};
 use lucid_ui_kit::audit::audit_harness;
 use serde_json::{Value, json};
@@ -467,6 +471,213 @@ fn approve_needs_the_engine_to_say_approved() {
     assert!(shown(&h, "Released \u{b7} audited"));
 }
 
+/// An engine whose live blocks change while the panel is open.
+#[derive(Debug, Clone)]
+struct Feed(Rc<RefCell<(Value, Vec<EngineCall>)>>);
+
+impl Engine for Feed {
+    fn call(&self, call: EngineCall, reply: EngineReply) {
+        let body = (call.path == "/api/security").then(|| self.0.borrow().0.to_string());
+        self.0.borrow_mut().1.push(call);
+        if let Some(body) = body {
+            reply(Ok(body));
+        }
+    }
+
+    fn is_running(&self) -> bool {
+        true
+    }
+}
+
+impl Feed {
+    fn count(&self, path: &str) -> usize {
+        self.0.borrow().1.iter().filter(|c| c.path == path).count()
+    }
+}
+
+/// The panel with two blocks, some frames before its next read, which brings a new one if `fresh`; and where the
+/// first block's Approve is.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "one flag, named where it is passed"
+)]
+fn before_a_read(fresh: bool) -> (Harness<'static, Shell>, Feed, egui::Pos2) {
+    let open = || {
+        let feed = Feed(Rc::new(RefCell::new((two_blocks(), Vec::new()))));
+        let mut h = Harness::builder()
+            .with_size(WIDE)
+            .with_step_dt(0.03)
+            .build_ui_state(
+                |ui, shell: &mut Shell| shell.ui(ui),
+                Shell::new(Box::new(feed.clone())),
+            );
+        h.run_steps(20);
+        h.get_by_label("Security").click();
+        h.run_steps(20);
+        (h, feed)
+    };
+    let (mut h, feed) = open();
+    let reads = feed.count("/api/security");
+    let frames = (1..2000).find(|_| {
+        h.step();
+        feed.count("/api/security") > reads
+    });
+    let (mut h, feed) = open();
+    h.run_steps(frames.expect("the panel reads again") - 3);
+    if fresh {
+        feed.0.borrow_mut().0 = live(
+            &[
+                block("new", "fetch"),
+                block("b1", "bash"),
+                block("b2", "fetch"),
+            ],
+            &[],
+            &[],
+        );
+    }
+    let first = h.get_all_by_label("Approve & retry").next();
+    let at = first.expect("a block").rect().center();
+    (h, feed, at)
+}
+
+#[expect(clippy::fn_params_excessive_bools, reason = "a press or a release")]
+fn button(h: &mut Harness<'static, Shell>, pos: egui::Pos2, down: bool) {
+    h.event(egui::Event::PointerMoved(pos));
+    h.event(egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed: down,
+        modifiers: egui::Modifiers::NONE,
+    });
+}
+
+#[test]
+fn a_press_never_releases_the_block_that_came_under_it() {
+    // A press at the place of the first button, held for `held` frames; which blocks were released by then.
+    let press = |h: &mut Harness<'static, Shell>, feed: &Feed, at, held| {
+        button(h, at, true);
+        h.run_steps(held);
+        button(h, at, false);
+        h.run_steps(4);
+        let calls = &feed.0.borrow().1;
+        let sent = calls.iter().filter(|c| c.path == "/api/security/approve");
+        let ids: Vec<Value> = sent
+            .map(|c| serde_json::from_str(c.body.as_deref().unwrap_or("null")).unwrap_or_default())
+            .collect();
+        json!(ids)
+    };
+    let b1 = json!([{ "id": "b1" }]);
+
+    let (mut h, feed, at) = before_a_read(false);
+    assert_eq!(press(&mut h, &feed, at, 6), b1, "a usual press");
+
+    let (mut h, feed, at) = before_a_read(true);
+    let sent = press(&mut h, &feed, at, 6);
+    assert_eq!(h.query_all_by_label("Approve & retry").count(), 3);
+    assert_eq!(sent, b1, "a block came while the button was down");
+
+    let (mut h, feed, at) = before_a_read(true);
+    h.run_steps(6);
+    assert_eq!(h.query_all_by_label("Approve & retry").count(), 3);
+    assert_eq!(
+        press(&mut h, &feed, at, 1),
+        json!([]),
+        "a block that just came"
+    );
+    h.run_steps(20);
+    let new = json!([{ "id": "new" }]);
+    assert_eq!(press(&mut h, &feed, at, 1), new, "once it was seen");
+}
+
+/// Ends every turn at once and keeps the answer to Approve until the test gives it.
+#[derive(Clone, Default)]
+struct Turns(Rc<RefCell<(Vec<String>, Vec<EngineReply>)>>);
+
+impl std::fmt::Debug for Turns {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Turns")
+    }
+}
+
+impl Engine for Turns {
+    fn call(&self, call: EngineCall, reply: EngineReply) {
+        if let Some(body) = lockdown_off::answer(&call.path) {
+            return reply(Ok(body.to_owned()));
+        }
+        match call.path.as_str() {
+            "/api/security" => reply(Ok(two_blocks().to_string())),
+            "/api/security/approve" => self.0.borrow_mut().1.push(reply),
+            _ => reply(Err(EngineError::Failed("refused".into()))),
+        }
+    }
+
+    fn is_running(&self) -> bool {
+        true
+    }
+
+    fn stream(&self, call: StreamCall) -> EngineStream {
+        let (stream, sink) = EngineStream::new();
+        if let StreamCall::Send(p) = call {
+            self.0.borrow_mut().0.push(p.text);
+            sink.push(lucid_api::ChatEvent::from_value(
+                json!({ "type": "done", "text": "ok" }),
+            ));
+        }
+        sink.finish(Ok(()));
+        stream
+    }
+}
+
+/// The prompts sent when Approve is answered late; with `second`, another prompt ran before the answer.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "one flag, named where it is passed"
+)]
+fn sent_around_a_late_release(second: bool) -> Vec<String> {
+    let engine = Turns::default();
+    let mut h = Harness::builder()
+        .with_size(WIDE)
+        .with_step_dt(0.03)
+        .build_ui_state(
+            |ui, shell: &mut Shell| shell.ui(ui),
+            Shell::new(Box::new(engine.clone())),
+        );
+    h.run_steps(20);
+    let say = |h: &mut Harness<'static, Shell>, text: &str| {
+        let field = egui::accesskit::Role::MultilineTextInput;
+        h.get_by_role(field).focus();
+        h.run_steps(3);
+        h.get_by_role(field).type_text(text);
+        h.run_steps(3);
+        h.key_press(egui::Key::Enter);
+        h.run_steps(8);
+    };
+    say(&mut h, "first");
+    h.get_by_label("Security").click();
+    h.run_steps(40);
+    press(&mut h, "Approve & retry");
+    if second {
+        say(&mut h, "second");
+    }
+    let reply = engine.0.borrow_mut().1.remove(0);
+    let mut done = block("b1", "bash");
+    done["status"] = json!("approved");
+    reply(Ok(json!({ "ok": true, "data": done }).to_string()));
+    h.run_steps(10);
+    assert!(shown(&h, "Released \u{b7} audited"), "the release landed");
+    engine.0.borrow().0.clone()
+}
+
+#[test]
+fn a_late_release_sends_the_stopped_prompt_only_when_no_other_ran_since() {
+    assert_eq!(sent_around_a_late_release(false), ["first", "first"]);
+    assert_eq!(
+        sent_around_a_late_release(true),
+        ["first", "second"],
+        "the newer prompt is not sent again"
+    );
+}
+
 #[test]
 fn released_and_dismissed_blocks_stay_listed() {
     let body = live(&[], &[block("a", "bash")], &[block("d", "fetch")]);
@@ -592,6 +803,10 @@ fn a_second_press_dismisses_no_second_block() {
         &json!({ "ok": true, "data": done }).to_string(),
     );
     let (mut h, engine) = harness("lucid-dark", WIDE, engine);
+    // Buttons that were just scrolled take no press for a moment: scroll first, then wait.
+    let first = h.query_all_by_label("Dismiss").next().expect("a block");
+    first.scroll_to_me();
+    h.run_steps(8);
     double_press::one_each(&mut h, "Dismiss", |_| {
         body_of(&engine, "/api/security/dismiss").len()
     });

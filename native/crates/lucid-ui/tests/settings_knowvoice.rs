@@ -499,6 +499,33 @@ fn removing_a_whisper_model_posts_its_tier() {
     );
 }
 
+#[test]
+fn a_model_keeps_its_remove_when_the_one_above_it_goes() {
+    let removes = |status: &str| {
+        let e = FakeEngine::default()
+            .get("/api/auth", &kv("auth-status.json"))
+            .get("/api/voice-settings", &kv("voice-settings.json"))
+            .get("/api/voices", &kv("voices.json"))
+            .get("/api/whisper/status", status)
+            .get("/api/voice/endpoints", &kv("voice-endpoints.json"));
+        let h = open(lucid_dark(), WIDE, e, "voice", "voice");
+        let ids: Vec<_> = h
+            .get_all(saying("Remove"))
+            .map(|n| n.accesskit_node().id())
+            .collect();
+        ids
+    };
+    let both = kv("whisper-status.json");
+    let tiny = r#""label":"Tiny (75 MB)","runnable":true,"installed":true"#;
+    assert!(both.contains(tiny));
+    let gone = r#""label":"Tiny (75 MB)","runnable":true,"installed":false"#;
+    let medium_only = both.replacen(tiny, gone, 1);
+    let all = removes(&both);
+    assert_eq!(all.len(), 2);
+    // A press that began on a button is taken by the button with its id on release.
+    assert_eq!(removes(&medium_only), all[1..], "each model keeps its own");
+}
+
 fn dots_engine() -> FakeEngine {
     FakeEngine::default()
         .get("/api/auth", &kv("auth-status.json"))

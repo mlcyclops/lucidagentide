@@ -392,6 +392,7 @@ const state = {
   asksageTokens: null as { used: number; remaining: number | null; limit: number } | null,
   asksageDatasetList: [] as string[], // ADR-0219: the account's full dataset list for the titlebar Datasets picker
   sessionMode: "cui" as "cui" | "search", // ADR-0219: this chat session's CUI (no web search) vs Search mode
+  sessionModeId: "" as string, // the session that mode was read for; "" until the engine named one
   dodAck: false as boolean, // ADR-0219: the DoD/STIG Notice & Consent banner has been acknowledged this launch
   chinaAck: false as boolean, // P-IDE.1c: user acknowledged the China-origin data-sovereignty warning (Settings unlock)
   thirdPartyAck: false as boolean, // user acknowledged the third-party / non-U.S. "More providers" warning
@@ -3277,11 +3278,11 @@ async function renderChatTurn(text: string, connect: (onEvent: (e: ChatEvent) =>
     }
     else if (e.type === "permission" && opts.laneId) {
       // P-FLEET.L19: a LANE's ask carries {summary, kind} and is answered through fleetAnswer, not the
-      // master's respondPermission; it has no id or options, so the master card cannot render it. The
+      // master's respondPermission; it has no options, so the master card cannot render it. The
       // persistent spoke ask dock above the composer owns it (with the once / session / deny choice).
-      const ask = e as unknown as { summary?: string; kind?: string };
+      const ask = e as unknown as { id?: string; summary?: string; kind?: string };
       setPhase("Needs approval"); paintHud();
-      noteSpokeAsk(opts.laneId, { summary: String(ask.summary ?? "a privileged action"), kind: String(ask.kind ?? "action") });
+      noteSpokeAsk(opts.laneId, { id: String(ask.id ?? ""), summary: String(ask.summary ?? "a privileged action"), kind: String(ask.kind ?? "action") });
     }
     else if (e.type === "permission") {
       // P-VIZ.APPROVE1 (ADR-0655): Visualize took the tapped ask; a replay of one already answered leaves it again.
@@ -4269,7 +4270,7 @@ function onLaneWatchEvent(e: LaneEvent): void {
   // P-FLEET.L19: an ask surfaces in the spoke ask dock whoever started the turn (this composer, the
   // lane's grid card, or its queue). The dock dedupes, so the prompt stream reporting it too is harmless.
   if (e.type === "permission") {
-    if (isLaneTarget(state.composerTarget)) noteSpokeAsk(state.composerTarget.laneId, { summary: e.summary, kind: e.kind });
+    if (isLaneTarget(state.composerTarget)) noteSpokeAsk(state.composerTarget.laneId, { id: e.id, summary: e.summary, kind: e.kind });
     return;
   }
   // The lane's own status is the authority on whether a turn is running, whoever started it. It also
@@ -15345,6 +15346,7 @@ function showDodBanner(): void {
 async function loadSessionMode(): Promise<void> {
   const r = await bridge.sessionMode().catch(() => null);
   state.sessionMode = r?.mode === "search" ? "search" : "cui";
+  state.sessionModeId = r?.id ?? ""; // the session this mode was read for: a change names it
   renderSessionMode();
 }
 /** Sync the titlebar CUI/Search toggle + the violet CUI banner. Both appear ONLY under AskSage lockdown. */
@@ -15364,7 +15366,7 @@ async function applySessionMode(mode: "cui" | "search"): Promise<void> {
   if (mode === "search") { confirmSwitchToSearch(); return; }
   state.sessionMode = "cui";
   renderSessionMode();
-  await bridge.setSessionMode("cui").catch(() => null);
+  await bridge.setSessionMode("cui", state.sessionModeId || undefined).catch(() => null);
 }
 /** The spillage warning before enabling Search on a session that may hold CUI. */
 function confirmSwitchToSearch(): void {
@@ -15376,6 +15378,7 @@ function confirmSwitchToSearch(): void {
   </div>`);
   document.body.append(scrim, box);
   const close = () => { scrim.remove(); box.remove(); };
+  const asked = state.sessionModeId; // the question is about this session
   box.addEventListener("click", async (e) => {
     const t = e.target as HTMLElement;
     if (t.closest("[data-yes]")) {
@@ -15385,9 +15388,10 @@ function confirmSwitchToSearch(): void {
     }
     if (t.closest("[data-no]")) {
       close();
+      if (asked !== state.sessionModeId) return; // another session is open now: it was not asked about
       state.sessionMode = "search";
       renderSessionMode();
-      await bridge.setSessionMode("search").catch(() => null);
+      await bridge.setSessionMode("search", asked || undefined).catch(() => null);
       showToast({ tone: "ok", title: "Search enabled for this session", desc: "Web search is on for this chat. Do NOT select CUI datasets here.", timeout: 4200 });
     }
   });
@@ -20246,7 +20250,7 @@ function wire(): void {
     // routes as Visualize's pop-out (a lane by fleetAnswer, Main by its chat card or the engine route)
     asks: {
       fleetStatus: () => bridge.fleetStatus(),
-      fleetAnswer: (laneId, allow, scope) => bridge.fleetAnswer(laneId, allow, scope),
+      fleetAnswer: bridge.fleetAnswer,
       respondMain: (id, oid) => { const pick = chatAsks.get(id); if (pick) pick(oid); else void bridge.respondPermission(id, oid); },
       explainCommand: (command) => bridge.explainCommand(command),
       mainPending: () => [...openMainPerms.values()],

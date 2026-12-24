@@ -18,13 +18,16 @@ use serde_json::{Value as Json, json};
 
 use super::Fleet;
 use super::model::lane_view_model::{LaneActivity, LaneImage, lane_stages, staged_chip};
-use super::wire::{Lane, data};
+use super::wire::{Approval, Lane, data};
 use crate::areas::{AreaCtx, AreaId, EngineCall};
 
 pub(crate) use draw::{
     HeadTag, Tool, ask_button, ask_width, card_body, checkin_card, head_tags, model_width,
     more_items, risk_modal, tool,
 };
+
+/// `ASK_CHANGED`: an answer named a request that is no longer the open one, so nothing was answered.
+const ASK_CHANGED: &str = "The request has changed. The new one is shown.";
 
 /// `LANE_STATUS_ASK`: the Check in card's canned status interject.
 const LANE_STATUS_ASK: &str = "Please give a brief status update: what is finished, what you are doing now, what remains. Then continue.";
@@ -139,14 +142,16 @@ pub(crate) struct Run {
     bars: String,
     /// ui time of the last drain (`drainAt`).
     drain_at: f64,
-    /// The request the card showed last frame: its words and its kind.
-    request: Option<(String, String)>,
+    /// The request the card showed last frame.
+    request: Option<Approval>,
     /// The whole text of the request is open under its buttons.
     ask_whole: bool,
     /// An answer is on its way to the engine.
     answering: bool,
     /// ui time the engine took the last answer.
     answered_at: Option<f64>,
+    /// The id the last answer named; empty when the engine sends none.
+    answered: String,
 }
 
 /// The Stop command button (`data-lane-stopcall`).
@@ -173,7 +178,8 @@ struct CardView {
 /// What a control asked for this frame.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Act {
-    Answer(String, bool, bool),
+    /// The lane, the id of the request shown, allow, for the session.
+    Answer(String, String, bool, bool),
     AutoOff(String),
     AutoAsk(String),
     AutoAccept(String, bool),
@@ -191,8 +197,9 @@ pub(crate) enum Act {
 /// A reply that landed.
 #[derive(Debug)]
 enum Landed {
-    /// The engine answered an [`Act::Answer`]; an error is why it did not.
-    Answered(String, Result<(), String>),
+    /// The engine answered an [`Act::Answer`]: the open request when the answer named another one; an error is
+    /// why it did not answer.
+    Answered(String, Result<Option<Approval>, String>),
     /// Full auto-mode on was asked for: the lane, "all agents", and why it was refused.
     AutoOn(String, bool, Result<(), String>),
     /// Full auto-mode off was refused, and why.
@@ -237,6 +244,15 @@ fn refused_prompt(r: &Result<String, String>) -> bool {
             .find(|e| e["type"] != "ping")
             .is_none_or(|e| e["type"] == "error")
     }) || r.is_err()
+}
+
+/// The request that is open instead, when a `/api/fleet/answer` reply says that the one named is not.
+fn changed_ask(body: &str) -> Option<Approval> {
+    let d = data(body)?;
+    let changed = d.get("changed").and_then(Json::as_bool) == Some(true);
+    d.get("pendingApproval")
+        .filter(|_| changed)
+        .map(super::wire::approval)
 }
 
 /// `Ok` when a `/api/fleet/auto` reply says yes, else why not.
@@ -377,23 +393,40 @@ impl Actions {
         }
     }
 
+    /// Answers the request `ask` names, which is the one the card painted.
+    fn answer(
+        &mut self,
+        id: String,
+        ask: String,
+        mut body: Json,
+        f: &mut Fleet,
+        ctx: &AreaCtx<'_>,
+    ) {
+        if let Some(lane) = lane_mut(f, &id) {
+            lane.approval = None;
+            set_status(lane, "working");
+        }
+        if !ask.is_empty() {
+            body["askId"] = json!(ask);
+        }
+        let run = self.run_of(&id);
+        run.answering = true;
+        run.answered = ask;
+        self.post(ctx, "/api/fleet/answer", &body, move |reply| {
+            Some(Landed::Answered(id, reply.map(|b| changed_ask(&b))))
+        });
+    }
+
     /// Approvals, auto-mode, stop and the recovery writes.
     fn lane_act(&mut self, act: Act, f: &mut Fleet, ctx: &AreaCtx<'_>) {
         let none = |_reply| None;
         match act {
-            Act::Answer(id, allow, session) => {
-                self.run_of(&id).answering = true;
-                if let Some(lane) = lane_mut(f, &id) {
-                    lane.approval = None;
-                    set_status(lane, "working");
-                }
+            Act::Answer(id, ask, allow, session) => {
                 let mut body = json!({ "laneId": id, "allow": allow });
                 if session {
                     body["scope"] = json!("session");
                 }
-                self.post(ctx, "/api/fleet/answer", &body, move |reply| {
-                    Some(Landed::Answered(id, reply.map(drop)))
-                });
+                self.answer(id, ask, body, f, ctx);
             }
             Act::AutoOff(id) => {
                 if let Some(lane) = lane_mut(f, &id) {
@@ -613,17 +646,23 @@ impl Actions {
         for lane in &mut polled.lanes {
             let run = self.runs.get(&lane.id);
             // A status asked before the engine took the answer still lists the answered request.
-            let answered =
-                run.is_some_and(|r| r.answering || r.answered_at.is_some_and(|t| asked <= t));
+            let listed = lane.approval.as_ref().map_or("", |x| x.id.as_str());
+            let answered = run.is_some_and(|r| {
+                r.answered == listed && (r.answering || r.answered_at.is_some_and(|t| asked <= t))
+            });
+            let shown = local.and_then(|s| s.lanes.iter().find(|l| l.id == lane.id));
             if answered && lane.status == "needs-approval" {
-                lane.approval = None;
-                set_status(lane, "working");
+                // The refusal may have brought the open request already.
+                lane.approval = shown.and_then(|l| l.approval.clone());
+                let status = if lane.approval.is_some() {
+                    "needs-approval"
+                } else {
+                    "working"
+                };
+                set_status(lane, status);
             }
             let drained = run.is_some_and(|r| asked <= r.drain_at);
-            if let Some(l) = local
-                .and_then(|s| s.lanes.iter().find(|l| l.id == lane.id))
-                .filter(|_| drained)
-            {
+            if let Some(l) = shown.filter(|_| drained) {
                 lane.acts.queued.clone_from(&l.acts.queued);
                 lane.card.queued.clone_from(&l.card.queued);
                 lane.status.clone_from(&l.status);
@@ -681,10 +720,20 @@ impl Actions {
                 let run = self.run_of(&id);
                 run.answering = false;
                 run.answered_at = Some(now);
-                if let Err(e) = r {
-                    run.note = Some(format!(
-                        "Your answer may not have reached the agent: {e}. If it still waits, it asks again here."
-                    ));
+                match r {
+                    Ok(None) => {}
+                    Ok(Some(open)) => {
+                        run.note = Some(ASK_CHANGED.to_owned());
+                        if let Some(lane) = lane_mut(f, &id) {
+                            lane.approval = Some(open);
+                            set_status(lane, "needs-approval");
+                        }
+                    }
+                    Err(e) => {
+                        run.note = Some(format!(
+                            "Your answer may not have reached the agent: {e}. If it still waits, it asks again here."
+                        ));
+                    }
                 }
             }
             Landed::AutoOn(id, all, Ok(())) => {

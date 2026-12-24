@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use egui::Vec2;
 use egui::accesskit::Role;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, SnapshotOptions};
 use lucid_ui::areas::jobs::JobsArea;
 use lucid_ui::areas::{
@@ -406,6 +406,45 @@ fn fleet_697_delete_posts_id() {
         "/api/jobs/delete".into(),
         Some(r#"{"id":"job-1a2b"}"#.into())
     )));
+}
+
+#[test]
+fn a_job_keeps_its_buttons_when_the_one_above_it_goes() {
+    /// The full list without its first job.
+    static REST: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        let mut rest: serde_json::Value =
+            serde_json::from_str(reply!("api_jobs.ok")).expect("json");
+        rest["data"]["jobs"].as_array_mut().expect("jobs").remove(0);
+        rest.to_string()
+    });
+    let deletes = |mode| {
+        let mut h = harness(mode, "lucid-dark", WIDE);
+        open_sheet(&mut h);
+        let ids: Vec<_> = h
+            .get_all_by_label("Delete")
+            .map(|n| n.accesskit_node().id())
+            .collect();
+        ids
+    };
+    let Mode::Reply {
+        targets,
+        run,
+        update,
+        ..
+    } = FULL
+    else {
+        unreachable!()
+    };
+    let rest = Mode::Reply {
+        list: REST.as_str(),
+        targets,
+        run,
+        update,
+    };
+    let all = deletes(FULL);
+    assert_eq!(all.len(), 3);
+    // A press that began on a button is taken by the button with its id on release.
+    assert_eq!(deletes(rest), all[1..], "each job keeps its own");
 }
 
 #[test]
