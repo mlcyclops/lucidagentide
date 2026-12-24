@@ -220,6 +220,17 @@ mod tests {
         assert_eq!(h.state().answered, ["a"]);
     }
 
+    /// An open question costs nothing at rest.
+    #[test]
+    fn a_settled_card_lets_the_window_rest() {
+        let mut h = deck();
+        h.run_steps(5);
+        assert!(!h.ctx.has_requested_repaint());
+        let out = h.output().viewport_output.values();
+        let next = out.map(|v| v.repaint_delay).min();
+        assert_eq!(next, Some(std::time::Duration::MAX));
+    }
+
     #[test]
     fn the_time_counts_from_the_first_paint() {
         let mut h = deck();
