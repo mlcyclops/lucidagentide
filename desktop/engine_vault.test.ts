@@ -12,8 +12,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
-  _setVaultBackendForTest, dpapi, openSealed, readVault, sealSecrets, SECRETS_FILE, updateVault, vaultStatus, withFileLock,
-  type MasterMiss, type OsKeyStore,
+  _setVaultBackendForTest, dpapi, keyringAnswered, openSealed, readKeyringInBackground, readVault, sealSecrets, SECRETS_FILE, updateVault, vaultDerivedKey, vaultStatus, withFileLock,
+  type MasterMiss, type MasterRead, type OsKeyStore,
 } from "./engine_vault.ts";
 
 const dirs: string[] = [];
@@ -287,5 +287,48 @@ describe("real OS backend", () => {
     expect(readVault(dir).secrets).toEqual(MAP);
     expect(vaultStatus(dir)).toEqual({ custody: "dpapi", state: "ok" });
     for (const f of readdirSync(dir)) expect(readFileSync(join(dir, f), "utf8")).not.toContain("ROUNDTRIP");
+  });
+});
+
+describe("a keyring that is slow to answer", () => {
+  const SLOW: MasterMiss = { missing: "unreadable", slow: true, detail: "The keyring has not answered yet" };
+
+  test("the vault reads as unreadable, and a write says why it was not done", () => {
+    const dir = scratch();
+    const store = fakeStore(null, SLOW);
+    useStore(store);
+    expect(vaultStatus(dir)).toMatchObject({ state: "unreadable", detail: SLOW.detail });
+    expect(() => put(dir, MAP)).toThrow(/has not answered yet/);
+    expect(vaultDerivedKey(dir, "x")).toBeNull();
+    expect(store.creates).toBe(0);
+    expect(existsSync(join(dir, SECRETS_FILE))).toBe(false);
+  });
+
+  test("in the background: silent, given up on, asked again, and found", async () => {
+    const dir = scratch();
+    const key = randomBytes(32);
+    const first = fakeStore(key);
+    useStore(first);
+    put(dir, MAP);
+    const answers: PromiseWithResolvers<MasterRead>[] = [];
+    let held = 0;
+    _setVaultBackendForTest(() => ({ ...first, read: () => { held++; return Buffer.from(key); }, readLater: () => { const a = Promise.withResolvers<MasterRead>(); answers.push(a); return a.promise; } }));
+    const found: string[] = [];
+    readKeyringInBackground((d) => found.push(d));
+    expect(readVault(dir)).toMatchObject({ exists: true, secrets: {}, problem: "The keyring has not answered yet" });
+    expect(() => put(dir, {}, ["mcp:docs"])).toThrow(/has not answered yet/);
+    expect(await keyringAnswered(dir, 20)).toBe(false);
+    expect(answers).toHaveLength(1);
+    answers[0]!.resolve(SLOW);
+    await Bun.sleep(0);
+    const again = keyringAnswered(dir, 5000);
+    expect(answers).toHaveLength(2);
+    answers[1]!.resolve(Buffer.from(key));
+    expect(await again).toBe(true);
+    expect(found).toEqual([dir]);
+    expect(held).toBe(0);
+    expect(readVault(dir).secrets).toEqual(MAP);
+    put(dir, {}, ["mcp:docs"]);
+    expect(readVault(dir).secrets).toEqual({ "key:OPENAI_API_KEY": MAP["key:OPENAI_API_KEY"] });
   });
 });
