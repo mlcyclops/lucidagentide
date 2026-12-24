@@ -17,7 +17,9 @@ build.
 | everything else | `resources/` | `Contents/Resources/` |
 
 `repo/` is the engine, `runtimes/bun` and `runtimes/python-<os>-<arch>` run it, `parts.json` lists what a start needs.
-The app (`crates/lucid-app/src/packaged.rs`) checks that list at each start and refuses with the name of a missing part.
+The app (`crates/lucid-app/src/packaged.rs`) looks at each start whether every file of that list is there with its size,
+and refuses with the name of the part and "Install LUCID again". The hashes are compared at the first start of an installed
+version, and again when the engine did not start.
 It uses its own Bun, omp and Python, never one of the user's; the build tries that on the finished package.
 `lucid-app --check-install` prints what a start would use.
 
@@ -25,14 +27,26 @@ omp comes from the registry with the hash in `bun.lock`, and only in a version t
 (`harness/omp/gate_probe/passed.json`). To raise it: change the pin, then
 `bun run harness/omp/gate_probe/run.ts --record`.
 
+A workspace may hold files that configure Bun. The build starts the finished package's engine on such a workspace
+(`tools/package_workspace_check.ts`), lets omp answer a chat there, and stops when one of the files was read.
+
+## Licences
+
+`LICENSE.txt` is LUCID's. `licenses/` has the notices of what others made, gathered by the build
+(`native/xtask/src/licenses.rs`) from what is in the package: the parts of `parts.json` by its field `license`, the crates of
+each program from `cargo metadata`, the npm packages from `node_modules` and from what the bundles took in, and the fonts. A
+package that only names its licence gets the text in `native/packaging/licenses/text`. Anything without a notice stops the
+build, and so does a new version of Bun or Python until its licence file is there.
+
 ## Decided
 
 - **Bun runs the engine, there is no compiled `lucid-engine`.** That was made because Bun 1.3 could not read a `.ts` or
   `.js` in a protected folder (ADR-0260). Bun 1.4.4 can: tried on a GitHub Windows runner in `C:\Program Files` with
   writing denied, where 1.3.14 still fails with EPERM. It saves a second Bun in the package.
-- **On Windows the engine is one file**, `desktop/dev.js`. On Linux and macOS it runs from its sources, which there is
-  faster and takes less memory. On Windows the file costs about 110 MB of memory and saves about a second; taking its
-  line out of `parts.json` goes back to the sources.
+- **The engine runs from its sources on every system.** As one file it answered about a second earlier on Windows, but took
+  110 MB more memory for as long as it runs, and 44 MB on disk beside the sources, which agents need anyway.
+- **The Windows sandbox helper has no Bun of its own.** `bin/lucid-appcontainer.exe` is a small program that starts
+  `tools/appcontainer/lucid_appcontainer.ts` on the Bun of the package.
 - **An instance of its own**, with identity port 5329 and the data folder `LucidAgentIDE-5329`, so that it runs beside the
   released app. `~/.omp` is shared, as between any two instances. `LUCID_PORT=5319` takes the released app's folder.
   This ends when the Rust app becomes the released one, which needs an import of the old data folder.

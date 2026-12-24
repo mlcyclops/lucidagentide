@@ -433,7 +433,8 @@ impl Build {
         if self.resources.join(&to).is_dir() {
             walk(&self.resources.join(&to), "", &|_| false, &mut files)?;
         }
-        for f in files.iter().filter(|f| glob("**/*.node", f)) {
+        let loaded = ["**/*.node", "**/*.so", "**/*.dylib", "**/*.dll"];
+        for f in files.iter().filter(|f| loaded.iter().any(|p| glob(p, f))) {
             self.needs.insert(format!("{to}/{f}"), name.clone());
         }
         Ok(())
