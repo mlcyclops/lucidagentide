@@ -510,7 +510,8 @@ mod windows {
         #[test]
         fn a_file_of_windows_passes_and_one_in_the_users_temp_folder_does_not() {
             let system = Path::new(r"C:\Windows\System32\kernel32.dll");
-            assert_eq!(found(system), None);
+            let why = found(system);
+            assert!(why.is_none(), "kernel32.dll does not pass: {why:?}");
             let name = format!("lucid-machine-file-{}.json", std::process::id());
             let own = std::env::temp_dir().join(name);
             std::fs::write(&own, "{}").expect("write");

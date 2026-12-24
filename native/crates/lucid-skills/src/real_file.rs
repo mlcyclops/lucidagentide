@@ -68,7 +68,7 @@ mod tests {
         let (path, next) = (dir.join("f"), dir.join("next"));
         std::fs::write(&path, "same").expect("file");
         let done = AtomicBool::new(false);
-        let mut refused = 0;
+        let mut refused = Vec::new();
         std::thread::scope(|s| {
             s.spawn(|| {
                 while !done.load(Ordering::Relaxed) {
@@ -77,10 +77,13 @@ mod tests {
                     let _ = std::fs::rename(&next, &path);
                 }
             });
-            refused = (0..50_000).filter(|_| super::open(&path).is_err()).count();
+            refused = (0..50_000)
+                .filter_map(|_| super::open(&path).err())
+                .collect();
             done.store(true, Ordering::Relaxed);
         });
         let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(refused, 0);
+        let first = refused.first();
+        assert!(first.is_none(), "{} of 50000: {first:?}", refused.len());
     }
 }
