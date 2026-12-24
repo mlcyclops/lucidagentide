@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::path::PathBuf;
 
+use crate::old_window;
 use egui::{Rect, RichText, Ui};
 use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::widgets::ToastOpts;
@@ -756,6 +757,17 @@ impl<'a> AreaCtx<'a> {
         self.requests.relaunch_results.borrow_mut().remove(&ticket)
     }
 
+    /// Whether what is not ported opens in the old window.
+    pub fn old_window(&self) -> bool {
+        self.requests.has_old_window()
+    }
+
+    /// Whether this build has the area `id` in the old window.
+    pub(crate) fn in_old_window(&self, id: AreaId) -> bool {
+        let without = self.requests.old_window.get();
+        without.is_some_and(|w| !w.contains(&id))
+    }
+
     /// The active palette, for token colors (`palette().color("accent")`).
     pub fn palette(&self) -> &'static Palette {
         self.palette
@@ -988,9 +1000,27 @@ pub struct Requests {
     recovery: RefCell<Vec<RecoveryMsg>>,
     /// The startup recovery is restoring the previous session.
     restoring: Cell<bool>,
+    /// What is not ported opens in the old window ([`crate::old_window`]).
+    /// `Some`: with the areas this build does not have.
+    old_window: Cell<Option<&'static [AreaId]>>,
 }
 
 impl Requests {
+    /// Whether what is not ported opens in the old window.
+    pub(crate) fn has_old_window(&self) -> bool {
+        self.old_window.get().is_some()
+    }
+
+    /// Raises `event` for every area at the start of the next frame.
+    pub(crate) fn raise(&self, event: ShellEvent) {
+        self.events.borrow_mut().push(event);
+    }
+
+    /// Says whether the app offers the old window, and which areas this build does not have.
+    pub(crate) fn set_old_window(&self, without: Option<&'static [AreaId]>) {
+        self.old_window.set(without);
+    }
+
     /// Takes every queued toast, oldest first.
     pub fn take_toasts(&self) -> Vec<ToastOpts> {
         self.toasts.take()
@@ -1444,9 +1474,13 @@ impl Area for NotPorted {
         self.id
     }
 
-    fn ui(&mut self, ui: &mut Ui, _ctx: &AreaCtx<'_>) {
+    fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         ui.heading(self.id.title());
-        not_ported_note(ui, self.id.title());
+        let open = format!("Open {}", self.id.title());
+        let place = old_window::of_area(self.id);
+        if place.is_none_or(|p| !old_window::button_to(ui, ctx, &open, p)) {
+            not_ported_note(ui, self.id.title());
+        }
     }
 }
 

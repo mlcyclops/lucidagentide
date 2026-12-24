@@ -10,6 +10,7 @@
 // native-only is window controls + crisp text zoom, exposed by the Electron
 // preload as `window.lucid`; in a plain browser those fall back to CSS zoom.
 
+import { companion, frameAddress, type Companion } from "./companion.ts";
 import type { AgentSpec } from "../../harness/agent/spec.ts"; // P-AGENT.2b: Agent Builder spec type
 import type { SpecFileSummary } from "../../harness/agent/file_store.ts"; // P-AGENT.2b: spec list summary
 import type { UserCommand } from "../../harness/commands/spec.ts"; // P-CMD.1: user-authored slash commands
@@ -414,6 +415,7 @@ export type LaneEvent =
   /** P-FLEET.L7: this lane's OWN measured context fill, window, and cost. */
   | { type: "usage"; used: number; size: number; cost: number }
   /** P-HEALTH.1: the harness probed or recovered this lane by itself. */
+  | { type: "permission-resolved"; id: string } // only beside the Rust app (LUCID_COMPANION): answered, in whichever window
   | { type: "health"; action: "probe" | "recover"; reason: string; /** P-HEALTH.3: the run did not continue on its own, so the user has to act. Only then does the chat keep a note. */ needsUser?: boolean }
   | { type: "status"; status: LaneStatus }
   | { type: "done" }
@@ -1410,6 +1412,8 @@ export interface LucidBridge {
    *  the engine itself did not answer (which the indicator reports as "Connecting to the LUCID engine"). */
   netStatus(model: string): Promise<NetView | null>;
   commands(): Promise<OmpCommand[]>;
+  /** The engine's own on/off choices for native skills. Only beside the Rust app (LUCID_COMPANION). */
+  nativeSkillOverrides(): Promise<Record<string, boolean>>;
   skills(): Promise<SkillView[] | null>;
   // P-SKILL.4 (ADR-0097): the directory's per-skill management menu (all confined, all additive).
   skillInspect(name: string): Promise<SkillInspectView | null>;
@@ -1968,6 +1972,8 @@ interface NativeShell {
   onKgDeviceUnlocked?(cb: (r: KgDeviceReply & { label?: string | null }) => void): void;
   // P-ATTN.1 (ADR-0781): a "Needs you" OS notification was clicked (main already focused the window).
   onAttentionOpen?(cb: (laneId: string) => void): void;
+  /** Only in the Rust app's web view: this window is the second one beside it (companion.ts). */
+  companion?: Companion;
 }
 declare global { interface Window { lucid?: NativeShell } }
 const shell: NativeShell | undefined = typeof window !== "undefined" ? window.lucid : undefined;
@@ -2532,6 +2538,11 @@ export const bridge: LucidBridge = {
   // Bounded above the engine's own 4s probe timeout, so a dead engine reads as null, never a hang.
   netStatus: (model) => getTimed(`/api/net-status?model=${encodeURIComponent(model)}`, 8_000) as Promise<NetView | null>,
   commands: async () => (await getData("/api/commands")) ?? [],
+  nativeSkillOverrides: async () => {
+    const r = await (await fetch("/api/skills/overrides", { cache: "no-store", headers: authHeaders() })).json() as { data?: Record<string, boolean> };
+    if (!r.data) throw new Error("The engine did not give its skill choices.");
+    return r.data;
+  },
   skills: () => getData("/api/skills"),
   userCommands: async () => (await getData("/api/usercommand")) ?? [], // P-CMD.1
   userCommandCreate: (command) => post("/api/usercommand", { command }), // P-CMD.1 (server validates + scans fail-closed)
@@ -2575,7 +2586,7 @@ export const bridge: LucidBridge = {
     const d: unknown = await getData(`/api/kgw/assets${kind ? `?kind=${encodeURIComponent(kind)}` : ""}`);
     return d && typeof d === "object" && "assets" in d && Array.isArray(d.assets) ? (d.assets as KgwAsset[]) : [];
   },
-  kgwAssetUrl: (id) => `/api/kgw/asset?id=${encodeURIComponent(id)}${TOKEN ? `&t=${encodeURIComponent(TOKEN)}` : ""}`,
+  kgwAssetUrl: (id) => frameAddress(`/api/kgw/asset?id=${encodeURIComponent(id)}`, TOKEN),
   kgwAssetRemove: (id) => postReply<{ removed: boolean }>("/api/kgw/asset/remove", { id }),
   kgwMusic: async (input) => assetOf(await postReply<{ asset: KgwAsset }>("/api/kgw/music", input)), // KG7
   kgwChatFile: (file, name) => postBytesReply<{ path: string }>("/api/kgw/chat-file", file, { "x-lucid-filename": encodeURIComponent(name) }), // KG8
@@ -2635,7 +2646,7 @@ export const bridge: LucidBridge = {
       return { ok: false, error: typeof j.error === "string" ? j.error : `the engine answered ${res.status}` };
     } catch { return { ok: false, error: "the LUCID engine could not be reached" }; }
   },
-  worldExportUrl: (id) => `/api/worlds/export?id=${encodeURIComponent(id)}${TOKEN ? `&t=${encodeURIComponent(TOKEN)}` : ""}`,
+  worldExportUrl: (id) => frameAddress(`/api/worlds/export?id=${encodeURIComponent(id)}`, TOKEN),
   worldUninstall: async (id) => ((await post("/api/worlds/uninstall", { id })) as { ok?: unknown } | null)?.ok === true,
   worldUpdateNotices: async () => announcedOf(await getData("/api/worlds/update-notices")),
   setWorldUpdateNotices: async (keys) => announcedOf(await post("/api/worlds/update-notices", { announced: keys })),
@@ -2914,7 +2925,10 @@ export const bridge: LucidBridge = {
   // its current value does not renavigate in Chromium, so without it a re-open (or a re-edit of the same
   // file) kept showing the previously served document forever, no matter what was on disk. The server
   // ignores `v`; the response is already no-store, the nonce only defeats the same-URL no-op.
-  previewServeUrl: (path) => `/api/preview/serve?path=${encodeURIComponent(path)}${TOKEN ? `&t=${encodeURIComponent(TOKEN)}` : ""}&v=${Date.now().toString(36)}`,
+  previewServeUrl: (path) => {
+    const address = `/api/preview/serve?path=${encodeURIComponent(path)}`, stamp = `&v=${Date.now().toString(36)}`;
+    return companion() ? frameAddress(address + stamp, TOKEN) : frameAddress(address, TOKEN) + stamp;
+  },
   previewImage: (dataUrl) => post("/api/preview/image", { dataUrl }) as Promise<{ path: string } | null>, // P-IMG.1 (ADR-0208)
   cachePreviewShot: async (png) => { await post("/api/preview/shot-cache", { png }); }, // P-PREVIEW.3a-shot
   previewInspectNext: () => getData("/api/preview/inspect/next"), // P-PREVIEW.6b

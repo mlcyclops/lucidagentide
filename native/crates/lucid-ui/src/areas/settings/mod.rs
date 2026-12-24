@@ -373,7 +373,7 @@ impl SettingsArea {
                         None if s.sec == "settingsLayout" => {
                             picked = cards::settings_layout(ui, layout);
                         }
-                        None => cards::not_ported(ui),
+                        None => cards::not_ported(ui, ctx, s.title, s.sec),
                     });
                     if let Some(l) = picked {
                         self.layout = l;

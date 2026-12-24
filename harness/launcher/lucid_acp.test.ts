@@ -118,6 +118,9 @@ test("resolveOmp prefers an existing LUCID_OMP_BIN and never uses a bogus one", 
     writeFileSync(fakeOmp, "#!/bin/sh\n");
     // an existing explicit binary wins over every fallback
     expect(resolveOmp({ LUCID_OMP_BIN: fakeOmp }, dir)).toBe(fakeOmp);
+    // the packaged Rust app names its own omp: that one or none
+    expect(resolveOmp({ LUCID_OMP_ONLY: fakeOmp, LUCID_OMP_BIN: "/other/omp" }, dir)).toBe(fakeOmp);
+    expect(resolveOmp({ LUCID_OMP_ONLY: join(dir, "gone"), LUCID_OMP_BIN: fakeOmp }, dir)).toBeNull();
     // a NON-existent LUCID_OMP_BIN is never returned blindly — it falls through to repo/bun/PATH
     // (resolves to a real omp by absolute path or to null, machine-dependent, but never the bogus path and
     // never the bare name a working folder could supply: P-SEC.SPAWNPATH1, ADR-0833)

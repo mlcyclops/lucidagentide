@@ -1010,6 +1010,9 @@ button{font-family:inherit}
 
 /* ───────────────────────── app frame ───────────────────────── */
 #app{display:grid;grid-template-rows:auto 1fr auto;height:100vh}
+/* Beside the Rust app (companion.ts), whose own title bar is right above this window. */
+.beside #app{grid-template-rows:1fr auto}
+.beside .titlebar{display:none}
 
 .titlebar{
   -webkit-app-region:drag; height:40px; display:flex; align-items:center; gap:12px;

@@ -22,6 +22,7 @@ use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 use super::catalog::{self, AddonAction, CardAction, DrawerTab, FreePlugin, PremiumPlugin, Source};
 use super::json::{self, Value, quote};
 use crate::areas::{AreaCtx, EngineCall, EngineError};
+use crate::old_window::{self, Place};
 use installed::InstalledPlugin;
 
 /// Title of the toast a store press shows (no store seam in the Rust app).
@@ -403,13 +404,17 @@ impl PluginsDrawer {
         match addon(id).filter(|_| via != Via::Card) {
             Some(a) => {
                 if a.page {
-                    ctx.toast(tabs_toast(&name));
+                    old_window::open_or(ctx, Place::new(&name, format!("plugin/{id}")), || {
+                        tabs_toast(&name)
+                    });
                 }
                 if self.shows(opened) {
                     self.sheet = Some(Sheet::AddonRunning(a.id));
                 }
             }
-            None => ctx.toast(tabs_toast(&name)),
+            None => old_window::open_or(ctx, Place::new(&name, format!("plugin/{id}")), || {
+                tabs_toast(&name)
+            }),
         }
     }
 
@@ -469,7 +474,9 @@ impl PluginsDrawer {
             Act::Tab(t) => self.tab = t,
             Act::Search => {}
             Act::External(url) => Self::external(ctx, &url),
-            Act::Store => ctx.toast(store_toast()),
+            Act::Store => {
+                old_window::open_or(ctx, Place::new("Plugin store", "plugins"), store_toast);
+            }
             Act::CloseSheet => self.sheet = None,
             Act::ToggleWorlds => self.worlds_open = !self.worlds_open,
             Act::License(id) => {
@@ -517,7 +524,9 @@ impl PluginsDrawer {
             | CardAction::Buy { .. }
             | CardAction::Redeem
             | CardAction::Install
-            | CardAction::Update { .. } => ctx.toast(store_toast()),
+            | CardAction::Update { .. } => {
+                old_window::open_or(ctx, Place::new("Plugin store", "plugins"), store_toast);
+            }
             CardAction::Open => self.start(ctx, p.id, p.name, Via::Card),
             CardAction::OpenWorld => ctx.toast(
                 ToastOpts::new(

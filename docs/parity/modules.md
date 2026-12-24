@@ -23,7 +23,7 @@ Generated from `staging/rust-integration` @ 83896e85 by a static import scan of 
 | `lucid-media` | 29 | 7243 | lucid-base, lucid-policy | whisper/whistle install and runtime, creator pipeline, voice flags |
 | `lucid-session` | 17 | 1489 | lucid-base, lucid-policy, lucid-models, lucid-workspace, lucid-skills | session ownership/steps/transfer, turns log/recovery, chat gate/stream, tool input/failure, ailoc logs |
 | `lucid-relay-client` | 42 | 8832 | lucid-base, lucid-policy, lucid-skills | collab relay client, signaling, WebRTC session, controller store/routes, remote spokes |
-| `lucid-features` | 51 | 10961 | lucid-base, lucid-attach, lucid-policy, lucid-vault, lucid-models, lucid-jobs, lucid-workspace, lucid-skills, lucid-session, lucid-relay-client | app glue that ties several crates together (ask_lucid, attention, agent run, fleet lanes, *_routes): port last |
+| `lucid-features` | 52 | 11024 | lucid-base, lucid-attach, lucid-policy, lucid-vault, lucid-models, lucid-jobs, lucid-workspace, lucid-skills, lucid-session, lucid-relay-client | app glue that ties several crates together (ask_lucid, attention, agent run, fleet lanes, *_routes): port last |
 
 The crate graph is acyclic. To get there, modules that import upward (for example `fleet_lanes.ts`, `sessions.ts`, `vault_env.ts`, every `*_routes.ts` that wires stores together) moved into `lucid-features`, which is ported last.
 
@@ -395,6 +395,7 @@ Plan: `lucid-relay-client` shares wire types with `lucid-relay` by extracting th
 
 | Module | Lines | Level | Tests | Imports (desktop) | Imported by |
 |---|---|---|---|---|---|
+| `frame_tickets.ts` | 63 | 0 | 5 in frame_tickets.test.ts | - | dev |
 | `aos.ts` | 521 | 0 | 24 in aos.test.ts | - | fleet_goal, fleet_lanes |
 | `arcade_games.ts` | 19 | 0 | 1 in arcade_games.test.ts | - | dev |
 | `ask_lucid_actions.ts` | 308 | 0 | 38 in ask_lucid_actions.test.ts | - | agent_talk_service, ask_lucid, ask_lucid_service, scripts/demo_p_asklucid_2, scripts/demo_p_asklucid_6 |
@@ -461,6 +462,7 @@ and is not a port target. What is already merged in Rust stays. The routes the k
   Studio, guides), for example `kgw_*`, `creator_*` (not `creator_monitor.ts` or `creator_preamble.ts`),
   `harness/creator/`, `trainer_session.ts`, `harness/trainer/`, `arcade_games.ts`, `intel_news.ts`,
   `trivia_seed.ts` and `guides_manifest.ts`. A source another view also uses is still ported.
+- What only the old window needs when the Rust app opens it: `frame_tickets.ts` and `renderer/companion.ts`.
 
 ## Harness folders
 

@@ -16,6 +16,7 @@ use crate::areas::providers::picker::PickerScreen;
 use crate::areas::settings::fetch::{Fetch, Load};
 use crate::areas::settings::nav::{SETTINGS_SECTIONS, settings_category};
 use crate::areas::{AreaCtx, AreaId};
+use crate::old_window::{MORE, Place, of_area};
 
 /// Show this screen of the providers area.
 #[derive(Debug, PartialEq, Eq)]
@@ -46,6 +47,8 @@ pub(crate) enum Compose {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Act {
     Open(AreaId),
+    /// Not ported: a place of the old window.
+    Old(Place),
     Setting(&'static str),
     Security,
     Memory,
@@ -171,6 +174,27 @@ fn commands() -> [Entry; 15] {
     ]
 }
 
+/// What opens in the old window: the held places this build has, then those without an area here.
+fn old_places(ctx: &AreaCtx<'_>) -> Vec<Entry> {
+    if !ctx.old_window() {
+        return Vec::new();
+    }
+    let held = HELD
+        .iter()
+        .filter(|a| ctx.in_old_window(**a))
+        .filter_map(|a| {
+            let mut e = entry(a.title(), a.icon(), "view", Act::Old(of_area(*a)?));
+            e.keywords = a.module().replace('_', "/");
+            Some(e)
+        });
+    let more = MORE.iter().map(|&(title, at, words)| {
+        let mut e = entry(title, "window", "view", Act::Old(Place::new(title, at)));
+        words.clone_into(&mut e.keywords);
+        e
+    });
+    held.chain(more).collect()
+}
+
 /// Places with no screen yet, or on hold until the owner decides (Creator, design, the 3D
 /// views): not listed.
 const HELD: &[AreaId] = &[
@@ -218,8 +242,8 @@ fn places() -> impl Iterator<Item = Entry> {
     .chain(rest.map(place))
 }
 
-/// Every entry: `models` as [`PickerScreen::choices`], `slash` as `GET /api/commands` answered.
-fn entries(models: Vec<(String, String, bool)>, slash: &[Value]) -> Vec<Entry> {
+/// Every entry: `old` as [`old_places`], `models` as [`PickerScreen::choices`], `slash` as `GET /api/commands` answered.
+fn entries(old: Vec<Entry>, models: Vec<(String, String, bool)>, slash: &[Value]) -> Vec<Entry> {
     let models = models.into_iter().map(|(value, name, current)| {
         let hint = if current { "current" } else { "" };
         entry(format!("Model: {name}"), "spark", hint, Act::Model(value))
@@ -264,6 +288,7 @@ fn entries(models: Vec<(String, String, bool)>, slash: &[Value]) -> Vec<Entry> {
         e
     });
     places()
+        .chain(old)
         .chain(commands())
         .chain(models)
         .chain(slash)
@@ -317,7 +342,11 @@ impl Sources {
                 }
                 _ => None,
             };
-            self.list = entries(self.models.choices(), slash.map_or(&[], Vec::as_slice));
+            self.list = entries(
+                old_places(ctx),
+                self.models.choices(),
+                slash.map_or(&[], Vec::as_slice),
+            );
         }
         &self.list
     }
@@ -335,7 +364,7 @@ mod tests {
 
     #[test]
     fn every_area_and_settings_card_is_found_by_its_name() {
-        let all = entries(Vec::new(), &[]);
+        let all = entries(Vec::new(), Vec::new(), &[]);
         for a in AreaId::ALL
             .into_iter()
             .filter(|a| a.on_rail() && !HELD.contains(a))
@@ -345,5 +374,28 @@ mod tests {
         }
         let vault = rank_palette(&all, "credential vault");
         assert_eq!(vault[0].act, Act::Setting("vault"));
+    }
+
+    #[test]
+    fn what_is_not_ported_is_listed_only_with_the_old_window_and_only_what_this_build_has() {
+        use crate::areas::{NoEngine, Requests};
+
+        let requests = Requests::default();
+        let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &requests, &NoEngine);
+        assert!(old_places(&ctx).is_empty());
+        requests.set_old_window(Some(&[AreaId::Creator, AreaId::Design]));
+        let all = entries(old_places(&ctx), Vec::new(), &[]);
+        for (title, at) in [
+            ("Knowledge World", "world"),
+            ("Meetings", "meetings"),
+            ("Plugin store", "plugins"),
+        ] {
+            assert_eq!(
+                rank_palette(&all, title)[0].act,
+                Act::Old(Place::new(title, at))
+            );
+        }
+        let creator = |e: &Entry| matches!(&e.act, Act::Old(p) if p.at == "creator");
+        assert!(!all.iter().any(creator));
     }
 }

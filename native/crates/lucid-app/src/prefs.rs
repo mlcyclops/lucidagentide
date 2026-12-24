@@ -53,6 +53,13 @@ fn strings(obj: &Map<String, Value>) -> BTreeMap<String, String> {
         .collect()
 }
 
+/// What the file in `user_data` has under `key`, before there is a window.
+pub(crate) fn read(user_data: &Path, key: &str) -> Option<String> {
+    let text = fs::read_to_string(user_data.join(FILE_NAME)).ok()?;
+    let all: Value = serde_json::from_str(&text).ok()?;
+    all[key].as_str().map(str::to_owned)
+}
+
 impl FilePrefs {
     /// Loads `path`. A missing file starts empty; an unreadable one starts empty in memory and
     /// stays untouched on disk until a write can read it.

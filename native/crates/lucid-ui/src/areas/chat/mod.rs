@@ -91,6 +91,8 @@ enum Incoming {
     Page(u64, Option<String>),
     /// `/api/chat/status` after that page.
     OpenStatus(u64, Option<String>),
+    /// `/api/session/busy` after the old window closed.
+    Back(Option<String>),
     /// A `/api/subagents` poll answered.
     Runs(Vec<RunView>),
     /// A Steer (`/api/interject`) was refused; the text, its old stack slot and the engine's reason.
@@ -114,6 +116,7 @@ impl Incoming {
                 | Self::SteerRefused(..)
                 | Self::RecoveryChecked(_)
                 | Self::Page(..)
+                | Self::Back(_)
                 | Self::Asker(_)
         )
     }
@@ -505,6 +508,7 @@ impl ChatArea {
                 Incoming::RecoveryChecked(idle) => self.on_recovery_checked(idle, now),
                 Incoming::Page(ask, body) => self.on_page(ask, body, ctx),
                 Incoming::OpenStatus(ask, body) => self.on_open_status(ask, body, ctx, now),
+                Incoming::Back(body) => self.on_back(body, ctx),
                 Incoming::Interject(r) => self.on_interject(r, ctx),
                 Incoming::Asker(name) => self.transcript.set_asker(&name),
                 Incoming::Runs(runs) => self.transcript.set_runs(&runs),
@@ -575,6 +579,23 @@ impl ChatArea {
         }
     }
 
+    /// The live turn asks: a card.
+    fn on_ask(&mut self, raw: &str, options: &[events::PermOption], live: Option<usize>) {
+        if let Some(i) = live {
+            self.approvals.add(raw, i, options.to_vec());
+        }
+    }
+
+    /// An ask was answered in another window that shows this turn: its card goes (app.ts
+    /// `permission-resolved`).
+    fn on_resolved(&mut self, id: &str, now: f64) {
+        if self.approvals.resolved(id)
+            && let Some(v) = self.live_view()
+        {
+            v.hud.set_phase("", now);
+        }
+    }
+
     fn on_event(&mut self, e: &ChatEvent, ctx: &AreaCtx<'_>, now: f64) {
         let live = self.transcript.live_index();
         if let Some(id) = e.turn_id() {
@@ -608,11 +629,8 @@ impl ChatArea {
                 self.refused_send(ctx, now);
                 return;
             }
-            ChatEvent::Permission { options, raw, .. } => {
-                if let Some(i) = live {
-                    self.approvals.add(raw, i, options.clone());
-                }
-            }
+            ChatEvent::Permission { options, raw, .. } => self.on_ask(raw, options, live),
+            ChatEvent::PermissionResolved { id } => self.on_resolved(id, now),
             ChatEvent::Health { .. } => {
                 if let Some(n) = turn_end::health_note(e) {
                     self.add_note(n);

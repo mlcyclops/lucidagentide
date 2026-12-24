@@ -28,6 +28,7 @@ import { mountComposerRunner, type RunnerHandle } from "./mascot_runner.ts"; // 
 import { miniLucidCardHtml, miniMount, noteVisit, parseMascotSize, parsePresence, readLedger, readMascotHidden, readMascotSize, readPresence, shouldVisit, writeMascotHidden, writeMascotSize, writePresence, type MiniMount } from "./mini_lucid.ts"; // P-MINI.1 (ADR-0580): visits and the preference; P-MINI.3 (ADR-0596): size and the right-click turn-off
 import { mountAgentArcade, type AgentArcadeHandle } from "./mascot_game.ts";
 import { ARCADE_GAMES, type ArcadeGameId } from "../arcade_games.ts";
+import { companion, openPlace, turnToShow, typedWork, unsentPrompts } from "./companion.ts"; // ADR-R010: this window beside the Rust app
 import { nextGap, readinessChecklist, resolveAgentTierModel, restoreModel, type AgentModelTier, type AgentPrior, type ReadyItem } from "./agent_flow.ts"; // P-AVATAR.4: the enter flow
 import { approvalPrompt, matchApprovalUtterance, pickOption, type ApprovalOption } from "./voice_approval.ts"; // P-AVATAR.5: approve tool calls by voice
 import { mountBootCinematic } from "./boot_cinematic.ts"; // P-AVATAR.6: the hero opening over the config warm
@@ -207,7 +208,7 @@ import { renderSandboxSection } from "./sandbox_panel.ts"; // P-SANDBOX.5 (ADR-0
 import { installVaultEnvPanel, offerVaultEnvImport, VAULT_ENV_SEC, vaultEnvBodyHtml } from "./vault_env_panel.ts"; // P-VAULT-ENV.1 (ADR-0477)
 import { parseSettingsCat, parseSettingsLayout, resolveSettingsTarget, searchSettings, sectionsOf, SETTINGS_CAT_KEY, SETTINGS_CATEGORIES, SETTINGS_LAYOUT_KEY, SETTINGS_SECTIONS, settingsCategory, type SettingsCatId, type SettingsLayout, type SettingsSecId, type SettingsSectionDef } from "./settings_nav.ts"; // P-SETUX.1 (ADR-0615)
 import { catalogEntryIsOfficial, configuredFor, MCP_CATEGORY_LABEL, MCP_COMMUNITY_CATALOG, MCP_OAUTH_HINT, normalizeOrgCatalog, type McpCatalogEntry } from "./mcp_catalog.ts"; // P-SETUX.1 (ADR-0616): Quick connect
-import { bumpSkillUsage, bundledSkillsByUsage, installedSkills, isSkillEnabled, setSkillEnabled, syncNativeSkillOverrides, taskProforma } from "./skills.ts"; // ADR-0460: flavor-gated built-ins
+import { bumpSkillUsage, bundledSkillsByUsage, installedSkills, isSkillEnabled, setSkillEnabled, adoptNativeSkillOverrides, syncNativeSkillOverrides, taskProforma } from "./skills.ts"; // ADR-0460: flavor-gated built-ins
 import { renderSkillInspect, renderSkillsDirectory, renderStudioCandidate, skillsDirSig, type SkillDirRow } from "./skills_dir.ts"; // P-SKILL.4 (ADR-0097) / P-SKILL.5 (ADR-0101)
 import { skillKey, type SkillRoot, trustEnableable } from "../skills_gov.ts"; // P-SKILL.4 (ADR-0097)
 import { CHECKER_TOKENS_PER_ITER, MAKER_TOKENS_PER_ITER, estimateGoalCost, estimateGoalTokens, formatTokens, formatUSD } from "../loop_estimate.ts";
@@ -2822,6 +2823,7 @@ async function renderChatTurn(text: string, connect: (onEvent: (e: ChatEvent) =>
   activeTurnView?.detach();
   const owns = () => owner === turnViewEpoch;
   let turnId = opts.turnId;
+  if (turnId && !opts.laneId) shownTurn = turnId;
   let terminal = false, stopped = false, settled = false, connecting = false;
   let adopted = !!opts.turnId;
   // The stream re-joined a running turn (adopted on open, or re-attached after a drop). Only then may a
@@ -3166,6 +3168,7 @@ async function renderChatTurn(text: string, connect: (onEvent: (e: ChatEvent) =>
       sawSnapshot = true;
       const snapshot = e.snapshot;
       turnId = snapshot.turnId;
+      if (!opts.laneId) shownTurn = turnId;
       if (adopted) {
         const prior = priorTurnContext(opts.context ?? [], snapshot.prompt);
         node.remove();
@@ -3281,6 +3284,15 @@ async function renderChatTurn(text: string, connect: (onEvent: (e: ChatEvent) =>
       const ask = e as unknown as { summary?: string; kind?: string };
       setPhase("Needs approval"); paintHud();
       noteSpokeAsk(opts.laneId, { summary: String(ask.summary ?? "a privileged action"), kind: String(ask.kind ?? "action") });
+    }
+    else if (e.type === "permission-resolved") { // beside the Rust app: the other window answered it
+      if (answeredPermissions.has(e.id)) return;
+      answeredPermissions.add(e.id);
+      permCards.get(e.id)?.el.remove(); permCards.delete(e.id);
+      if (voiceApproval?.id === e.id) voiceApproval = null;
+      chatAsks.delete(e.id); openMainPerms.delete(e.id);
+      vizBus.emit("main", "chat", e);
+      setPhase(""); paintHud();
     }
     else if (e.type === "permission") {
       // P-VIZ.APPROVE1 (ADR-0655): Visualize took the tapped ask; a replay of one already answered leaves it again.
@@ -3801,6 +3813,8 @@ let parkedMasterThread: { role: string; text: string }[] | null = null;
  *  finished reply never showed and the agent read as asleep. Consumed by recoverMasterTurn, which reloads
  *  the thread from the session. */
 let masterThreadStale = false;
+/** ADR-R010: the last turn of Main this window has shown; undefined until the window beside the Rust app has looked once. */
+let shownTurn: string | null | undefined;
 /** The assistant node the WATCH is filling in, when the lane is streaming a turn this composer did not ask
  *  for. Null whenever we own the turn - `send()` renders that one. P-SCROLL.1: the bubble is a run of
  *  SEGMENTS in arrival order (reasoning, text, a tool chip, more text), so text that follows a tool call
@@ -13646,14 +13660,20 @@ function renderCodeSide(id: string | null): void {
   </div>`;
   syncKgSideOpen();
 }
+/** Open the file at `abs` in the Monaco IDE panel. False when the engine cannot read it. */
+async function openFileInIde(abs: string): Promise<boolean> {
+  const r = await bridge.editorRead(abs).catch(() => null);
+  if (!r?.ok || typeof r.content !== "string") return false;
+  await openIde({ path: abs, code: r.content, sha256: r.sha256, mtime: r.mtime });
+  return true;
+}
 /** Open a code-graph file (relative to the workspace root) in the Monaco IDE panel. */
 async function openCodeFile(id: string): Promise<void> {
   const rel = (id || "").split("#")[0]!; // a symbol id is `file#symbol` - open the file
   if (!rel) return;
   if (!codeGraphRoot) { showToast({ tone: "warn", title: "Can't open", desc: "The workspace root is unknown - re-run the code graph.", timeout: 2600 }); return; }
   const abs = `${codeGraphRoot.replace(/[\\/]+$/, "")}/${rel}`;
-  const r = await bridge.editorRead(abs).catch(() => null);
-  if (r?.ok && typeof r.content === "string") { await openIde({ path: abs, code: r.content, sha256: r.sha256, mtime: r.mtime }); return; }
+  if (await openFileInIde(abs)) return;
   showToast({ tone: "warn", title: "Couldn't open the file", desc: `${rel} wasn't readable on disk (it may have moved since the last ingest - try Update).`, timeout: 3400 });
 }
 // Inline unlock for the Knowledge graph - enter the passphrase here instead of going to Settings.
@@ -15552,6 +15572,7 @@ function openRagPersonaDropdown(anchor: HTMLElement): void {
 // guidance delivered in the user turn) and PROJECT (omp-discovered, invoked via /skill:<name>). The picker
 // opens from the composer "+" menu (Skills) and the command palette; the left rail holds the directory.
 async function loadSkills(): Promise<void> {
+  if (companion()) adoptNativeSkillOverrides(await bridge.nativeSkillOverrides()); // a failed read stops here: nothing is sent back
   await syncNativeSkillOverrides(saveNativeSkillOverrides);
   state.skills = (await bridge.skills()) ?? [];
   updateSkillButton();
@@ -19094,6 +19115,11 @@ function openPluginTab(pluginId: string, name: string, url: string): void {
 // P-KGPACK.5 (ADR-0205): the Role KG Packs storefront (public SKU surface). A scrim
 // modal with live search; "Get pack" opens the product page; "Import a pack you own" routes a .lkgpack
 // through the P-KGPACK.4 gate (importPackFlow). The packs themselves live in the private add-on repo.
+/** The tab of a plugin that already runs. */
+async function openRunningPlugin(id: string): Promise<void> {
+  const p = (await bridge.pluginsList().catch(() => null))?.plugins.find((x) => x.id === id);
+  if (p?.url) openPluginTab(p.id, p.name, p.url); else openPluginsDrawer("installed");
+}
 function openKgPacks(): void {
   if ($("#kgpackModal")) return; // already open - don't stack
   const ov = el(`<div id="kgpackModal" class="mkt-scrim">${kgPacksHtml(KG_PACKS, "")}</div>`);
@@ -23101,7 +23127,9 @@ initZoom();
 initResize();
 seedThread();
 void recoverMasterTurn();
-void startupRecovery(); // P-RECOVER.1 (ADR-0385): resume the previous session after an unclean exit, report either way
+const beside = companion(); // ADR-R010: the second window beside the Rust app, which has done its own start
+document.documentElement.classList.toggle("beside", !!beside);
+if (!beside) void startupRecovery(); // P-RECOVER.1 (ADR-0385): resume the previous session after an unclean exit, report either way
 mountSecretIntake(); // P-SECRET-INTAKE.1 (ADR-0476): re-open a secret request still waiting after a reload
 // Sessions panel: remember your choice across launches; default OPEN so a past
 // conversation is one click away (it used to start collapsed → expand-then-click felt like
@@ -23248,7 +23276,7 @@ void bridge.getSettings().then((s) => { // your saved name → the "You" label o
       window.matchMedia("(prefers-reduced-motion: reduce)").matches,
     );
   }
-  runOnboarding(); // ADR-0088/0089 + P-GOVCUI.1: role pick → email → gov/CUI setup → first-run tour, in sequence
+  if (!beside) runOnboarding(); // ADR-0088/0089 + P-GOVCUI.1: role pick → email → gov/CUI setup → first-run tour, in sequence
 });
 refresh();
 void bridge.chatBackground().then((c) => { if (c) { state.chatBg = c; applyChatBg(c); } }); // P-APPEAR.1: paint the saved chat background
@@ -23283,3 +23311,44 @@ adaptivePoll(4000, () => { if (refreshNeeded() || refreshBeat++ % 8 === 0) void 
 adaptivePoll(1000, renderStatus);
 adaptivePoll(15000, () => void renderSessions());
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { refresh(); renderStatus(); void renderSessions(); } });
+// ADR-R010: beside the Rust app this window opens at one place, and a turn the other window starts shows here too.
+if (beside) {
+  const pause = (ms: number): Promise<void> => { const p = Promise.withResolvers<void>(); window.setTimeout(p.resolve, ms); return p.promise; };
+  const go = async (place: string): Promise<void> => {
+    const open = await openPlace(place, (sel) => document.querySelector<HTMLElement>(sel), pause, {
+      file: (path) => void openFileInIde(path),
+      kgpacks: openKgPacks,
+      orbit: openFleetOrbit,
+      plugin: (id) => void openRunningPlugin(id),
+      resources: () => void openResourcePanelLive(),
+      settings: openSettingsTo,
+      tour: () => startTour(state.userRole ?? "developer"),
+    });
+    if (!open) showToast({ tone: "warn", title: "This page is not in this build", desc: place.startsWith("creator") || place === "design" ? "Creator Studio comes with the Creator build of LUCID." : "Close this window to go back.", timeout: 8000 });
+  };
+  void go(beside.openAt);
+  beside.on("open", (place) => {
+    closeDockedViews();
+    for (const sel of ["[data-kgw-close]", "[data-viz-close]"]) $<HTMLElement>(sel)?.click();
+    void go(place);
+  });
+  beside.on("leave", () => {
+    const file = $("#ideDot"), lost = file && !file.hidden ? "The open file has changes that are not saved."
+      : dictatingBar() ? "A dictation is running." : typedWork($$("input, textarea") as (HTMLInputElement | HTMLTextAreaElement)[]);
+    return {
+      lost, draft: ($("#input") as HTMLTextAreaElement | null)?.value ?? "",
+      pictures: state.attachments.map(({ dataUrl, name }) => ({ dataUrl, name })), files: composerTray?.ids() ?? [],
+      staged: unsentPrompts(state.queuedItems, (q) => queuedFiles.get(q) ?? [], (q) => pushingItems.has(q)),
+    };
+  });
+  adaptivePoll(2000, () => {
+    if (state.streaming || activeTurnView || isLaneTarget(state.composerTarget)) return;
+    void bridge.chatStatus().then((s) => {
+      if (state.streaming || activeTurnView) return;
+      const what = turnToShow(s, shownTurn);
+      if (what !== "follow") shownTurn = s?.turnId ?? null; // also when showing it fails: it is not asked for every two seconds
+      if (what === "follow") void recoverMasterTurn();
+      else if (what === "show") void settleMasterAfterReturn(s, turnViewEpoch); // the engine keeps a turn that has ended until the next one
+    }).catch(() => { /* the net monitor speaks for a silent engine */ });
+  });
+}

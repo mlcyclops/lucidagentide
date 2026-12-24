@@ -1,0 +1,59 @@
+{
+  "//": "What a package of the Rust app holds beside the program itself; the only list. `cargo xtask package` reads it. The app's own files are those desktop/package.json ships in `repo`, less `drop`. A TypeScript file of the old window goes in only when `run` imports it; `bundle` packs the rest into one file. From node_modules come the packages that `run` imports, less `drop`. Everything else is in `parts`. {os} and {arch} are Node's names, {exe} is .exe on Windows.",
+  "run": [
+    "desktop/dev.ts",
+    "harness/launcher/lucid_acp.ts",
+    "harness/omp/*.ts",
+    "tools/kb_cli.ts",
+    "tools/git-broker/git_shim.ts",
+    "node_modules/@oh-my-pi/pi-coding-agent/dist/cli.js"
+  ],
+  "drop": {
+    "tests and developer scripts": [
+      "**/*.test.ts", "desktop/.mascot-qa/**", "desktop/build/**", "desktop/scripts/**", "harness/fixtures/**", "harness/scripts/**",
+      "harness/testing/**", "harness/omp/gate_probe/**", "scanner-sidecar/tests/**", "scanner-sidecar/fixtures/**", "scanner-sidecar/*rust.py",
+      "scanner-sidecar/demo*", "tools/remote-pwa/**", "tools/visual_compare/**", "tools/creator-backend/**", "tools/relay/**", "bin/**"
+    ],
+    "films of the add-on store (their still pictures stay), and bundles built for another package": [
+      "desktop/renderer/assets/**/*.mp4", "desktop/renderer/*.bundle.js", "desktop/node_modules/**"
+    ],
+    "documents and type files of packages": [
+      "node_modules/**/*.d.mts", "node_modules/**/*.d.cts", "node_modules/**/README*", "node_modules/**/docs/**/*.md",
+      "node_modules/@oh-my-pi/pi-coding-agent/examples/**", "node_modules/@oh-my-pi/pi-coding-agent/scripts/**"
+    ]
+  },
+  "parts": [
+    { "name": "Bun, runs the engine and omp", "from": "desktop/runtimes/bun-{os}-{arch}{exe}", "to": "runtimes/bun{exe}" },
+    {
+      "name": "Python, runs the scanner", "from": "desktop/runtimes/python-{os}-{arch}", "to": "runtimes/python-{os}-{arch}",
+      "needs": { "win32": "python.exe", "*": "bin/python3" }, "strip": "bin/python3",
+      "drop": [
+        "bin/2to3*", "bin/idle*", "bin/pip*", "bin/pydoc*", "bin/*-config", "bin/python", "bin/python3.*", "include/**", "share/**", "Scripts/**", "libs/**", "tcl/**",
+        "lib/libpython*", "lib/libtcl*", "lib/tcl*/**", "lib/tk*/**", "lib/itcl*/**", "lib/thread*/**", "lib/pkgconfig/**",
+        "**/__pycache__/**", "**/site-packages/**", "**/ensurepip/**", "**/idlelib/**", "**/tkinter/**", "**/turtledemo/**", "**/lib2to3/**",
+        "**/pydoc_data/**", "**/_tkinter*", "**/config-3*/**", "**/*.pdb", "DLLs/tcl*", "DLLs/tk*", "DLLs/_test*"
+      ]
+    },
+    { "name": "omp's native part", "from": "node_modules/@oh-my-pi/pi-natives-{os}-{arch}", "to": "repo/node_modules/@oh-my-pi/pi-natives-{os}-{arch}", "needs": { "*": "package.json" } },
+    { "name": "DuckDB", "from": "node_modules/@duckdb/node-bindings-{os}-{arch}", "to": "repo/node_modules/@duckdb/node-bindings-{os}-{arch}", "needs": { "*": "duckdb.node" } },
+    { "name": "old window, for what is not ported", "bundle": "desktop/renderer/app.ts", "to": "repo/desktop/renderer/app.bundle.js" },
+    { "name": "old window, for what is not ported", "bundle": "desktop/renderer/design_worker.ts", "to": "repo/desktop/renderer/design_worker.bundle.js" },
+    { "name": "its code editor (Monaco)", "from": "desktop/node_modules/monaco-editor/min", "to": "repo/desktop/node_modules/monaco-editor/min", "needs": { "*": "vs/loader.js" }, "drop": ["**/nls.messages.*.js"] },
+    { "name": "web pages (loads WebKitGTK 4.1 of the system)", "cargo": "native", "lib": "lucid-webview", "cfg": "lucid_webkitgtk", "to": "liblucid_webview.so", "os": "linux" },
+    { "name": "small Rust programs", "cargo": "native/lucid-holder", "bin": "lucid-holder", "to": "repo/bin/lucid-holder{exe}" },
+    { "name": "small Rust programs", "cargo": "native/lucid-scanner", "bin": "lucid-scanner", "to": "repo/native/lucid-scanner/target/release/lucid-scanner{exe}" },
+    { "name": "small Rust programs", "cargo": "native/lucid-holder", "bin": "lucid-nc", "to": "repo/bin/netcat/nc.exe", "os": "win32" },
+    { "name": "front door", "cargo": "native/crates/lucid-engine", "bin": "lucid-engine-rs", "to": "repo/bin/lucid-engine-rs{exe}" },
+    { "name": "Secure Enclave helper", "script": ["run", "desktop/build/compile-sep.ts"], "from": "bin/lucid-sep", "to": "repo/bin/lucid-sep", "os": "darwin" },
+    { "name": "engine as one file: Windows opens thousands of small files slowly", "bundle": "desktop/dev.ts", "for": "bun", "to": "repo/desktop/dev.js", "os": "win32" },
+    { "name": "AppContainer helper", "script": ["run", "--cwd", "desktop", "compile-appcontainer"], "from": "bin/lucid-appcontainer.exe", "to": "repo/bin/lucid-appcontainer.exe", "os": "win32" },
+    { "name": "MXC sandbox", "script": ["run", "desktop/build/fetch-mxc.ts"], "from": "desktop/mxc/{os}-{arch}", "to": "mxc/{os}-{arch}", "needs": { "*": "wxc-exec.exe" }, "os": "win32" }
+  ],
+  "needs": {
+    "repo/desktop/dev.ts": "the engine",
+    "repo/harness/omp/security_extension.ts": "the security gate",
+    "repo/scanner-sidecar/server.py": "the scanner",
+    "repo/node_modules/@oh-my-pi/pi-coding-agent/dist/cli.js": "omp",
+    "repo/node_modules/.bin/omp{exe}": "omp's start file"
+  }
+}

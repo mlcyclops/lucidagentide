@@ -125,6 +125,7 @@ import { DeviceCodeScanner, deviceUrlAllowed, isShowCodeLogin, vaultProviderFor 
 import { mxcBootTaskInstalled, mxcHost, resetMxcProbeCache, runMxcHostPrepElevated } from "./mxc_runtime.ts"; // P-MXC.1 (ADR-0441): the MXC executor posture + host prep
 import { GUIDE_FILES } from "./guides_manifest.ts";
 import { ARCADE_GAMES } from "./arcade_games.ts";
+import { FrameTickets } from "./frame_tickets.ts"; // ADR-R010: the old window beside the Rust app
 import { approveBlock, dismissAllBlocks, dismissBlock, liveBlocks } from "./security_log.ts";
 import { ackArtifact, ackFindings, ackView } from "./security_ack.ts"; // P-SECACK.1 (ADR-0170)
 import { deleteSteps, readTurnSteps, syncStepTurns } from "./session_steps.ts"; // P-RESUME.1 (ADR-0171)
@@ -1887,6 +1888,8 @@ const TOKEN = HANDOFF?.mainToken || process.env.LUCID_MAIN_TOKEN || randomBytes(
 const HAS_MAIN = !!(HANDOFF || process.env.LUCID_MAIN_TOKEN);
 // P-WAKE.1: set only by `lucid job wake` on the engine it spawns (job_cli.ts wakeSpawnEnv). Read once and dropped from
 // the env, so no lane or child inherits it; only then does /api/engine/shutdown accept the wake.
+/** ADR-R010: set only by the Rust app, which can show the old window beside its own. */
+const frameTickets = process.env.LUCID_COMPANION === "1" ? new FrameTickets() : null;
 const WAKE_SPAWNED = process.env.LUCID_ENGINE_WAKE_SPAWNED === "1";
 delete process.env.LUCID_ENGINE_WAKE_SPAWNED;
 delete process.env.LUCID_MAIN_TOKEN;
@@ -3203,11 +3206,15 @@ return Bun.serve({
       // LH-03 (ADR-0544 as amended): a request that authenticated as a held lane (above) opens CHANNEL_AUTH_ROUTES,
       // and only where every speaker it names is that lane (a beat's session is the omp session the lane runs).
       const channelAuthorized = channel !== null && channelAdmits(channel, url, (laneId) => fleet.owners().find((o) => o.id === laneId)?.sessionId ?? null);
-      const authorized = apiAuthorized({ path: p, headerToken, queryToken: url.searchParams.get("t"), uiToken: TOKEN, agentToken: AGENT_TOKEN, queryRoutes: QUERY_TOKEN_ROUTES, agentRoutes: AGENT_ROUTES, controllerRoutes: CONTROLLER_ROUTES, controllerAuthorized: ctrlPairing !== null, channelAuthorized, channelRoutes: CHANNEL_AUTH_ROUTES });
+      const authorized = apiAuthorized({ path: p, headerToken, queryToken: frameTickets && await frameTickets.admits(url) ? TOKEN : url.searchParams.get("t"), uiToken: TOKEN, agentToken: AGENT_TOKEN, queryRoutes: QUERY_TOKEN_ROUTES, agentRoutes: AGENT_ROUTES, controllerRoutes: CONTROLLER_ROUTES, controllerAuthorized: ctrlPairing !== null, channelAuthorized, channelRoutes: CHANNEL_AUTH_ROUTES });
       if (!authorized) return new Response("forbidden", { status: 403 });
       if (isUiHeartbeat(p, tokenValid(headerToken, TOKEN), req.headers.get(CLI_CLIENT_HEADER))) uiSeenAt = Date.now();
     }
     try {
+      if (frameTickets && p === "/api/frame-ticket" && req.method === "POST") {
+        const b = await readBody<{ ticket?: unknown; address?: unknown }>(req);
+        return json({ ok: frameTickets.register(b.ticket, b.address) });
+      }
       if (p.startsWith("/api/controller/")) return await handleController(req, p, ctrlPairing, controllerDeps);
       if (p === "/api/remote-spokes" || p.startsWith("/api/remote-spokes/")) {
         srv.timeout(req, 0); // a recall pages the journal over the relay, and a decision may wait on a presence gesture
@@ -6586,6 +6593,7 @@ return Bun.serve({
         if (changed) backend.restart(); // next master/util spawn reloads native discovery
         return json({ ok: true, data: { changed } });
       }
+      if (frameTickets && p === "/api/skills/overrides") return json({ ok: true, data: builtinSkillOverrides() });
       if (p === "/api/skills") return json({ ok: true, data: await listSkills() });
       // P-SKILL.1 (ADR-0045): gated drop-import. Each dropped .md is scanned fail-closed; clean ones
       // are written under .omp/skills/<slug>/SKILL.md, flagged ones are held for Security-panel review.

@@ -153,6 +153,8 @@ export function assets(repo: string = repoRoot()): LaunchAssets {
  *  there is none: never the bare `omp`, which Windows looks up in the working folder first (P-SEC.SPAWNPATH1,
  *  ADR-0833), and the launcher's working folder is usually the project the agent writes to. */
 export function resolveOmp(env: Env = process.env, repo: string = repoRoot()): string | null {
+  const only = env.LUCID_OMP_ONLY?.trim(); // the packaged Rust app: its own omp and no other
+  if (only) return existsSync(only) ? only : null;
   const candidates = [
     env.LUCID_OMP_BIN,
     join(repo, "node_modules", ".bin", `omp${EXE}`),

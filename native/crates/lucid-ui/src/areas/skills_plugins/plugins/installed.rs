@@ -26,6 +26,7 @@ use super::super::restore::{
     RestoreFacts,
 };
 use crate::areas::{AreaCtx, EngineCall, EngineError};
+use crate::old_window::{self, Place};
 
 /// Gap between controls; the kit's box audit wants at least 6.
 const GAP: f32 = 8.0;
@@ -288,8 +289,8 @@ impl InstalledTab {
             Msg::Started(id, name, r) => match r {
                 Ok(Some(v)) if v.get("ok").and_then(Value::as_bool) == Some(true) => {
                     self.set_note(&id, None);
-                    // ponytail: no ADR-R002 web view seam; the plugin runs but cannot show in a tab.
-                    ctx.toast(super::tabs_toast(&name));
+                    let place = Place::new(&name, format!("plugin/{id}"));
+                    old_window::open_or(ctx, place, || super::tabs_toast(&name));
                 }
                 other => {
                     let err = match other {

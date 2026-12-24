@@ -415,6 +415,22 @@ impl Approvals {
             .collect()
     }
 
+    /// The engine says that `id` was answered (`permission-resolved`). An ask that was not answered here was
+    /// answered in another window on the same turn: its card goes and a replay does not bring it back. Returns
+    /// whether a card went. One answered here stays as it reads.
+    pub fn resolved(&mut self, id: &str) -> bool {
+        let open = |c: &PermCard| c.id == id && c.result.is_none() && c.waiting.is_none();
+        let before = self.cards.len();
+        self.cards.retain(|c| !open(c));
+        self.answered.insert(id.to_owned());
+        let went = self.cards.len() < before;
+        if went {
+            self.explained.remove(id);
+            self.wanted.retain(|w| w != id);
+        }
+        went
+    }
+
     /// Removes `turn`'s unanswered cards, without answering them: a reconnect replays the asks
     /// that still wait.
     pub fn drop_open(&mut self, turn: usize) {
@@ -1086,6 +1102,29 @@ mod tests {
         assert!(!a.has_dock(), "answered id not reopened");
         a.add(r#"{"id":"","tool":"fetch","egress":true}"#, 1, options());
         assert!(!a.has_dock(), "empty id skipped");
+    }
+
+    #[test]
+    fn an_ask_answered_in_another_window_leaves_and_one_answered_here_stays() {
+        let mut a = Approvals::default();
+        let options = || vec![opt("exec:allow-once", "Allow once", "allow_once")];
+        let ask =
+            |id: &str| format!(r#"{{"id":"{id}","tool":"bash","exec":true,"detail":"sudo true"}}"#);
+        a.add(&ask("there"), 1, options());
+        a.add(&ask("here"), 1, options());
+        assert!(a.pick("here", Some("exec:allow-once")).is_some());
+        assert!(a.resolved("there"), "its card goes");
+        assert!(!a.resolved("here"), "the answer given here keeps its card");
+        let ids: Vec<_> = a.cards().iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, ["here"]);
+        assert!(a.pick("there", None).is_none(), "nothing left to press");
+        a.add(&ask("there"), 1, options());
+        assert_eq!(a.cards().len(), 1, "a replay does not bring it back");
+        assert!(
+            a.finalize(1).is_empty(),
+            "nothing is denied at the end of the turn"
+        );
+        assert!(!a.resolved("unknown"), "an ask this window never saw");
     }
 
     #[test]

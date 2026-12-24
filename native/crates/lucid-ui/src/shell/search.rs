@@ -53,6 +53,7 @@ impl Shell {
             }
             Act::Minimize => ui.ctx().send_viewport_cmd(ViewportCommand::Minimized(true)),
             Act::Maximize => titlebar::toggle_maximized(ui),
+            Act::Old(place) => self.requests.raise(ShellEvent::of(place)),
             Act::Close => ui.ctx().send_viewport_cmd(ViewportCommand::Close),
             Act::Docs => {
                 // Our own constant; a refusal opens nothing.

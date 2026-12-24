@@ -208,6 +208,24 @@ impl Composer {
         self.images = staged;
     }
 
+    /// Checks pictures that come with a prompt from elsewhere as a pasted one is checked, `held` being
+    /// those the prompt has already. What does not pass is left out.
+    pub fn check_images(
+        &mut self,
+        held: &[Attachment],
+        list: &[(String, Option<String>)],
+    ) -> Vec<Attachment> {
+        let mut all = held.to_vec();
+        for (url, name) in list {
+            self.img_seq += 1;
+            let id = format!("att_{}", self.img_seq);
+            if let Ok(a) = accept_attachment(&all, url, &id, name.as_deref()) {
+                all.push(a);
+            }
+        }
+        all.split_off(held.len())
+    }
+
     /// Settles held files from an engine reply.
     #[must_use]
     pub fn settler(&self) -> Settler {

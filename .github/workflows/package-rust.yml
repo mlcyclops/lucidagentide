@@ -1,0 +1,87 @@
+name: Package the Rust app
+
+# Builds the Rust app to install, for three systems, and keeps the files for two weeks. By hand only:
+#   git push origin HEAD:refs/heads/package/<name>
+# and delete the branch after. (workflow_dispatch would need this file on the default branch.)
+#
+# Linux is built on GitHub's Ubuntu 22.04: the program then runs on every system with glibc
+# 2.35 or newer, and our own runners have no WebKitGTK. macOS is built on our ARM runner; there is no Intel build.
+
+on:
+  push:
+    branches: ["package/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: package-rust-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  package:
+    name: ${{ matrix.system }}
+    runs-on: ${{ matrix.runs-on }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: linux, runs-on: ubuntu-22.04 }
+          - { system: macos, runs-on: [self-hosted, macOS, ARM64] }
+          - { system: windows, runs-on: windows-latest }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # As in rust-app.yml: the Mac runners share one user, so each has a cargo folder of its own.
+      - name: own CARGO_HOME (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: echo "CARGO_HOME=$(dirname "$(dirname "$RUNNER_WORKSPACE")")/cargo-home" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: "1.100"
+      - name: Bun, the version the package holds
+        shell: bash
+        run: echo "BUN_PIN=$(sed -n 's/^const BUN_VERSION = "\([0-9.]*\)";.*/\1/p' desktop/build/fetch-runtimes.ts)" >> "$GITHUB_ENV"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_PIN }}
+      - name: WebKitGTK, and a screen to start the app on (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libxkbcommon-x11-0 xvfb
+      # Checks on the way that the package takes only the omp of the lock file that the gate probe has passed, that the
+      # built app uses its own Bun, omp and Python, and that it refuses without one of them.
+      - name: Build the package
+        shell: bash
+        working-directory: native
+        run: |
+          set -o pipefail
+          cargo xtask package ${{ matrix.system }} | tee package.log
+          { echo "### ${{ matrix.system }}"; sed -n '/^| part/,$p' package.log; } >> "$GITHUB_STEP_SUMMARY"
+      - name: OpenGL in software, only to start the app on this runner (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          MESA: "26.3.2"
+          MESA_SHA256: c84f03ab5732298821e9d72c9d459f5301a1f1a98ce9a195f0e5fabfc8056d08
+        run: |
+          curl -fsSL --retry 3 -o mesa.7z "https://github.com/pal1000/mesa-dist-win/releases/download/$MESA/mesa3d-$MESA-release-msvc.7z"
+          echo "$MESA_SHA256  mesa.7z" | sha256sum -c -
+          7z x mesa.7z -omesa x64/opengl32.dll x64/libgallium_wgl.dll x64/dxil.dll
+          echo "SOFTWARE_GL=$PWD/mesa/x64" >> "$GITHUB_ENV"
+      - name: Start it, and wait for its engine
+        shell: bash
+        run: tools/package_start.sh native/target/package
+      - uses: actions/upload-artifact@v7
+        with:
+          name: lucid-agent-rust-${{ matrix.system }}
+          path: native/target/package/LucidAgent-rust-*
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error

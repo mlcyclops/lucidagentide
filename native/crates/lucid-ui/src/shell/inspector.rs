@@ -17,6 +17,7 @@ use super::sidebar::{Drag, resizer};
 use super::titlebar::{Look, QUIET, icon_button};
 use super::{Shell, signals, slot};
 use crate::areas::{AreaCtx, AreaId};
+use crate::old_window::{Place, button_to};
 
 /// `.inspector.rail .metrics-rail`: `padding: 8px 6px 8px 13px`, tiles at least 48 wide, at most
 /// 168 in all.
@@ -202,6 +203,11 @@ impl Shell {
                             self.mounts.security.ui(ui, &ctx, &mut self.frame.security);
                         }
                         Tab::Memory => {
+                            let ctx = AreaCtx::new(p, &self.requests, self.engine.as_ref());
+                            let place = Place::new("Memory & context", "memory");
+                            if button_to(ui, &ctx, "Open Memory & context", place) {
+                                return;
+                            }
                             let what = "The Memory panel is not in this version yet. The narrow rail shows its figures.";
                             ui.add(
                                 Label::new(RichText::new(what).size(12.5).color(color(p, "txt-3")))

@@ -5,16 +5,19 @@
 //! full view, the drawer and the dialog (`docs/parity/visual/places.md`).
 
 use egui::{
-    Align2, Area as EguiArea, Color32, CursorIcon, FontId, Frame, Id, Key, Modal, Modifiers, Order,
-    Panel, Rect, Sense, Stroke, Ui, UiBuilder, UiKind, pos2, vec2,
+    Align, Align2, Area as EguiArea, Color32, CursorIcon, FontId, Frame, Id, Key, Layout, Modal,
+    Modifiers, Order, Panel, Rect, RichText, Sense, Stroke, Ui, UiBuilder, UiKind, ViewportCommand,
+    pos2, vec2,
 };
 use lucid_ui_kit::theme::Palette;
+use lucid_ui_kit::widgets::button;
 
 use super::paint::{self, color};
 use super::places::{self, Form, form};
 use super::titlebar::{self, Look, QUIET, icon_button};
 use super::{Shell, rail, signals, slot, statusbar};
-use crate::areas::{AreaCtx, AreaId};
+use crate::areas::{AreaCtx, AreaId, ShellEvent};
+use crate::old_window::{self, Wish};
 
 /// `.set-head`: `padding: 13px 16px` around a 30 px button, and the line below.
 const HEAD_H: f32 = 48.0;
@@ -24,6 +27,8 @@ const CLOSE: Look = Look {
     radius: 8,
     ..QUIET
 };
+/// The bar over the old window.
+const OLD_BAR_H: f32 = 34.0;
 /// The part of a dock that moves it: `.share-dock-head`.
 const DOCK_HEAD_H: f32 = 42.0;
 /// `.share-dock-rz`.
@@ -123,6 +128,62 @@ impl Shell {
             ui.reset_style();
             self.draw_area(ui, p, id);
         });
+        body
+    }
+
+    /// The old window under a bar with its title and the way back. Returns the page's rect.
+    pub(super) fn old_page(&mut self, ui: &mut Ui, p: &'static Palette) -> Rect {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let (bar, body) = old_window::split(ui, OLD_BAR_H);
+        let now = ui.input(|i| i.time);
+        let Some(old) = &mut self.old else {
+            return body;
+        };
+        let painter = ui.painter();
+        painter.hline(
+            bar.x_range(),
+            bar.bottom() - 0.5,
+            Stroke::new(1.0, color(p, "line-soft")),
+        );
+        // A word, no tooltip: whatever is drawn over the page hides it.
+        let inner = UiBuilder::new()
+            .max_rect(bar.shrink2(vec2(8.0, 3.0)))
+            .layout(Layout::left_to_right(Align::Center));
+        let back = ui
+            .scope_builder(inner, |ui| {
+                let back = button(ui, "Back to LUCID").clicked();
+                ui.add_space(10.0);
+                ui.label(&old.place.title);
+                if let Some(text) = old.notice(now) {
+                    ui.add_space(10.0);
+                    ui.add(egui::Label::new(RichText::new(text).weak()).truncate());
+                }
+                back
+            })
+            .inner;
+        let on_top =
+            self.floating.is_some() || self.prompt.is_some() || self.frame.search.is_open();
+        let esc = !on_top && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+        if back || esc {
+            old.leave(now);
+        }
+        let ctx =
+            AreaCtx::new(p, &self.requests, self.engine.as_ref()).with_prefs(self.prefs.as_ref());
+        for wish in old.ui(ui, &ctx, body) {
+            match wish {
+                // Once: the conversation looks at the session again, for what ran in the old window.
+                Wish::Closed => {
+                    if self.old.take().is_some() {
+                        self.requests.raise(ShellEvent::of(old_window::Returned));
+                    }
+                }
+                Wish::Minimize => ui.ctx().send_viewport_cmd(ViewportCommand::Minimized(true)),
+                Wish::Maximize => titlebar::toggle_maximized(ui),
+            }
+        }
+        if self.old.is_none() {
+            ui.request_repaint();
+        }
         body
     }
 
