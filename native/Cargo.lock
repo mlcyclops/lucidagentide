@@ -2971,10 +2971,13 @@ dependencies = [
  "lucid-ui",
  "lucid-ui-kit",
  "lucid-updater",
+ "png",
  "rfd",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "x11rb",
+ "zbus",
 ]
 
 [[package]]

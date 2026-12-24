@@ -28,5 +28,16 @@ rfd.workspace = true
 egui_kittest.workspace = true
 lucid-ui-kit = { workspace = true, features = ["kittest"] }
 
+# The core smoke test's own desktop (tests/core_smoke): all three are in the app's tree already.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+png.workspace = true
+x11rb = { version = "0.13", features = ["xtest"] }
+zbus = "5"
+
+[[test]]
+name = "core_smoke"
+path = "tests/core_smoke/main.rs"
+harness = false
+
 [lints]
 workspace = true
