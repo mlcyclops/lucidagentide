@@ -50,6 +50,11 @@ struct FakeEngine {
 }
 
 impl Engine for FakeEngine {
+    /// A lane watch that stays silent; the live turn has its own tests in `fleet_lane.rs`.
+    fn stream(&self, _: lucid_ui::areas::StreamCall) -> lucid_ui::areas::EngineStream {
+        lucid_ui::areas::EngineStream::new().0
+    }
+
     fn call(&self, call: EngineCall, reply: EngineReply) {
         self.asked
             .lock()
@@ -149,6 +154,11 @@ fn harness_on(
     };
     let mut h = Harness::builder().with_size(size).build_ui_state(
         |ui, s: &mut State| {
+            if !lucid_ui_kit::look::enabled(ui.ctx()) {
+                lucid_ui_kit::look::enable(ui.ctx());
+                ui.ctx().request_repaint();
+                return;
+            }
             if !s.applied {
                 theme::apply(ui.ctx(), s.palette);
                 s.applied = true;
@@ -202,6 +212,8 @@ fn gets(h: &Harness<'_, State>, path: &str) -> usize {
 }
 
 fn open_panel(h: &mut Harness<'_, State>) {
+    h.get_by_label("More").click();
+    h.run();
     h.get_by_label("Automations").click();
     h.run();
 }
@@ -394,6 +406,11 @@ impl std::fmt::Debug for Held {
 }
 
 impl Engine for Held {
+    /// A lane watch that stays silent; the live turn has its own tests in `fleet_lane.rs`.
+    fn stream(&self, _: lucid_ui::areas::StreamCall) -> lucid_ui::areas::EngineStream {
+        lucid_ui::areas::EngineStream::new().0
+    }
+
     fn call(&self, call: EngineCall, reply: EngineReply) {
         self.0.lock().expect("lock").push((call, reply));
     }
@@ -413,6 +430,8 @@ fn save_reply_toasts_after_the_panel_closed() {
         let ctx = AreaCtx::new(palette, &requests, &engine);
         area.ui(ui, &ctx);
     });
+    h.run();
+    h.get_by_label("More").click();
     h.run();
     h.get_by_label("Automations").click();
     h.run();
@@ -468,7 +487,7 @@ fn empty_failed_and_esc_close() {
     h.run();
     assert!(h.query_by_label("Scheduled automations").is_none());
     assert!(
-        h.get_by_label("Automations").is_focused(),
+        h.get_by_label("More").is_focused(),
         "focus returns to the opener"
     );
 

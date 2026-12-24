@@ -8,8 +8,8 @@
 
 use egui::{Align, Layout, Sense, Ui, vec2};
 use lucid_ui_kit::look::look;
-use lucid_ui_kit::parts::keyed;
 use lucid_ui_kit::parts::thread::boxed;
+use lucid_ui_kit::parts::{Button, keyed};
 use lucid_ui_kit::type_scale::{CAPTION, TINY, TypeStyle};
 use lucid_ui_kit::widgets::tooltip;
 
@@ -41,7 +41,54 @@ pub enum QueueAct {
     Steer(usize),
 }
 
-/// Draws the stack; nothing when `items` is empty. `running`: a turn streams now.
+/// The hold-or-push chooser's buttons (`openQueueChooser`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ChooserAct {
+    /// Stage it for the next turn.
+    Hold,
+    /// Interject it into the running turn.
+    Push,
+    /// Put the text back in the composer.
+    Cancel,
+}
+
+/// `#queueChooser`: the prompt sent while a turn runs, and which way it should go.
+pub fn chooser_ui(ui: &mut Ui, text: &str) -> Option<ChooserAct> {
+    let mut act = None;
+    let l = look(ui.ctx());
+    boxed(ui, &l.queued, None, |ui| {
+        let row = vec2(ui.available_width(), 24.0);
+        ui.allocate_ui_with_layout(row, Layout::right_to_left(Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = GAP;
+            if close_button(ui, "Cancel: put the text back in the composer") {
+                act = Some(ChooserAct::Cancel);
+            }
+            let push = Button::new("Push mid-turn")
+                .tip("Interject now - the agent reads it at its next tool boundary");
+            if ui.add(push).clicked() {
+                act = Some(ChooserAct::Push);
+            }
+            let hold = Button::new("Queue for next turn")
+                .tip("Runs automatically when the current turn ends");
+            if ui.add(hold).clicked() {
+                act = Some(ChooserAct::Hold);
+            }
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                let shown = if text.is_empty() {
+                    "(attachments only)"
+                } else {
+                    text
+                };
+                tooltip(TEXT.line_label(ui, shown, l.txt_2), shown);
+            });
+        });
+    });
+    act
+}
+
+/// Draws the stack; nothing when `items` is empty. `running`: a turn streams now. `from_before`: the ones
+/// queued before the session changed.
 #[expect(
     clippy::fn_params_excessive_bools,
     clippy::too_many_lines,
@@ -52,6 +99,7 @@ pub fn stack_ui(
     items: &[QueueEntry],
     running: bool,
     stop_holds: bool,
+    from_before: &[QueueEntry],
 ) -> Option<QueueAct> {
     let mut act = None;
     if items.is_empty() {
@@ -63,7 +111,12 @@ pub fn stack_ui(
         let hold = q.mode == QueueMode::Hold;
         let badge = if hold { "next turn" } else { "mid-turn" };
         let n = q.atts.len();
-        let images = (n > 0).then(|| format!("{n} image{}", plural(n)));
+        let files = q.files.len();
+        let images = [(n, "image"), (files, "file")]
+            .into_iter()
+            .filter(|(c, _)| *c > 0)
+            .map(|(c, what)| format!("{c} {what}{}", plural(c)))
+            .reduce(|a, b| format!("{a}, {b}"));
         let mut buttons = Vec::new();
         if hold {
             buttons.push((
@@ -142,7 +195,11 @@ pub fn stack_ui(
             .inner
         });
         // The text is the menu target: a sense over the whole pill would sit above its buttons.
+        let moved = from_before.iter().any(|b| std::sync::Arc::ptr_eq(b, q));
         let tip = match (q.mode, stop_holds) {
+            (QueueMode::Hold, _) if moved => {
+                "Held because the session changed - it waits until you press Send now|Right-click or long-press to copy it"
+            }
             (QueueMode::Hold, true) => {
                 "Held because you pressed Stop - it waits until you send|Right-click or long-press to copy it"
             }
@@ -163,7 +220,9 @@ pub fn stack_ui(
                 act = Some(QueueAct::CopyAndRemove(i));
                 ui.close();
             }
-            if can_steer(hold, running, q.atts.len()) && ui.button("Steer running turn").clicked() {
+            if can_steer(hold, running, q.atts.len() + q.files.len())
+                && ui.button("Steer running turn").clicked()
+            {
                 act = Some(QueueAct::Steer(i));
                 ui.close();
             }

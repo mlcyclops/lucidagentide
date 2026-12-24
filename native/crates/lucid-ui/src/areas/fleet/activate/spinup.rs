@@ -37,10 +37,8 @@ const BUBBLE_MIN: f64 = 160.0;
 const EDGE: f64 = 6.0;
 /// `COMPOSER_H`: walker height over a composer; width follows the art's 40 x 48 box.
 const WALKER_H: f32 = 44.0;
-/// Px between the walker's feet and the card's bottom edge. The TS walks on the composer's top
-/// edge with the transcript above; this card keeps its composer under the head and its empty
-/// body below, so he walks along the card's floor instead.
-const FLOOR_PAD: f32 = 8.0;
+/// Px between the walker's feet and the top of the composer he walks on.
+const FLOOR_PAD: f32 = 1.0;
 
 /// `clampName`: trimmed, whitespace runs folded, never empty, at most [`NAME_MAX`] UTF-16 units.
 pub fn clamp_name(name: &str) -> String {
@@ -509,6 +507,7 @@ mod tests {
             name: String::new(),
             cwd: "/p/ada".into(),
             repo_key: String::new(),
+            repo_hue: 0,
             chip: String::new(),
             status: status.into(),
             shown: status.into(),

@@ -750,6 +750,8 @@ struct W {
     requests: Requests,
     engine: FakeEngine,
     sandbox: SandboxPanel,
+    status: serde_json::Value,
+    read_again: bool,
     net: NetMonitor,
     gov: GovSetupDialog,
     gov_out: Option<GovSetupOutcome>,
@@ -781,6 +783,10 @@ fn harness(surface: Surface, palette: &'static Palette, size: Vec2) -> Harness<'
         requests: Requests::default(),
         engine: engine(),
         sandbox: SandboxPanel::default(),
+        status: serde_json::from_str::<serde_json::Value>(&fixture("secpanels/security.json"))
+            .expect("fixture")["data"]["sandbox"]
+            .take(),
+        read_again: false,
         net: NetMonitor::new(0.0),
         gov: GovSetupDialog::default(),
         gov_out: None,
@@ -800,7 +806,9 @@ fn harness(surface: Surface, palette: &'static Palette, size: Vec2) -> Harness<'
                 ui.set_max_width(ui.available_width().min(720.0));
                 match w.surface {
                     Surface::Sandbox => {
-                        egui::ScrollArea::vertical().show(ui, |ui| w.sandbox.ui(ui, &ctx));
+                        egui::ScrollArea::vertical().show(ui, |ui| {
+                            w.read_again |= w.sandbox.show(ui, &ctx, Some(&w.status), false);
+                        });
                     }
                     Surface::Net => {
                         w.net.poll(
@@ -871,11 +879,7 @@ fn turn_off_posts_the_mode_and_toasts_the_reply() {
         toasts.first().map(|t| t.title.as_str()),
         Some("Sandbox off")
     );
-    assert_eq!(
-        h.state().engine.calls_to("/api/security").len(),
-        2,
-        "re-read after the action"
-    );
+    assert!(h.state().read_again, "the caller is told to read again");
 }
 
 #[test]
