@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
 
+use lucid_base::processes::pid_alive;
 use lucid_models::engine_discovery::*;
 
 /// A private temp folder, removed on drop.
@@ -217,7 +218,7 @@ fn ts_engine_discovery_a_stale_file_goes_only_when_its_process_is_gone() {
 
 #[test]
 fn ts_engine_discovery_pid_alive_this_process_is_alive_a_pid_no_process_holds_is_not() {
-    assert!(pid_alive(std::process::id()));
+    assert!(pid_alive(std::process::id().into()));
     // Above Linux's pid_max, 2^22.
     #[cfg(unix)]
     assert!(!pid_alive((1 << 22) + 7));
