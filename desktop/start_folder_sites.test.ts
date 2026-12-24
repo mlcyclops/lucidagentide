@@ -59,7 +59,7 @@ const PINNED: [string, RegExp, RegExp][] = [
   ["desktop/main.ts", /spawn\(engineSpec\.cmd/, /startEnv\(/], // the engine
   ["harness/launcher/herd_cli.ts", /spawn\(plan\.cmd/, /bunFlags\(/],
   ["harness/launcher/lucid_acp.ts", /o\.spawnFn\(d\.plan\.cmd/, /start\.cwd/], // `lucid acp` and `lucid tui`
-  ["harness/launcher/lucid_acp.ts", /argv = \[\.\.\.ompLaunch\(o\.omp/, /inWorkspace\(/],
+  ["harness/launcher/lucid_acp.ts", /argv = \[\.\.\.ompSessionLaunch\(o\.omp/, /inWorkspace\(/],
   ["harness/mcp/acp_client.ts", /cwd: this\.conn\.cwd \?\? [^,\n]+,[^\n]*\n\s+env:/, /startFolder\(/],
   ["harness/launcher/lucid_acp.ts", /nodeSpawn\(bunBin/, /bunFlags\(\), "--preload", [^\]]*"dotenv_read\.ts"/], // `lucid kb` loads omp's packages in the user's folder
 ];

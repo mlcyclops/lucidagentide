@@ -187,6 +187,9 @@ fn prompt(text: &str) -> GuestFrame {
     }
 }
 
+/// The lane, the request named, allow, the scope.
+type Answer = (String, String, bool, Option<AnswerScope>);
+
 #[derive(Default)]
 struct Calls {
     prompts: RefCell<Vec<(GuestPrompt, String)>>,
@@ -195,7 +198,7 @@ struct Calls {
     workspaces: RefCell<Vec<String>>,
     fleet_prompts: RefCell<Vec<(String, String)>>,
     stops: RefCell<Vec<String>>,
-    answers: RefCell<Vec<(String, bool, Option<AnswerScope>)>>,
+    answers: RefCell<Vec<Answer>>,
     notes: RefCell<Vec<(String, String)>>,
     changes: RefCell<Vec<(ParticipantChange, String, Access)>>,
     posture: Cell<Option<Posture>>,
@@ -236,11 +239,15 @@ impl HostHooks for Calls {
     fn guest_fleet_answer(
         &self,
         lane: &str,
+        ask: &str,
         allow: bool,
         scope: Option<AnswerScope>,
         _: &Participant,
-    ) {
-        self.answers.borrow_mut().push((lane.into(), allow, scope));
+    ) -> Option<String> {
+        self.answers
+            .borrow_mut()
+            .push((lane.into(), ask.into(), allow, scope));
+        (ask == "gone").then(|| "changed".to_owned())
     }
     fn guest_interject(&self, target: &str, text: &str, _: &Participant) {
         self.notes.borrow_mut().push((target.into(), text.into()));
@@ -869,9 +876,10 @@ fn set_options_broadcasts_state_and_sends_options_to_edit_guests() {
 
 // --- fleet_remote.test.ts (host half) ---
 
-fn fleet_answer(lane: &str, allow: bool, scope: Option<AnswerScope>) -> GuestFrame {
+fn fleet_answer(lane: &str, ask: &str, allow: bool, scope: Option<AnswerScope>) -> GuestFrame {
     GuestFrame::FleetAnswer {
         lane_id: lane.into(),
+        ask_id: Some(ask.into()),
         allow,
         scope,
     }
@@ -899,7 +907,10 @@ fn routes_an_edit_guests_fleet_frames() {
     let (_host, mock, calls) = editor();
     mock.guest(3, fleet_prompt("l1", "build it"));
     mock.guest(3, fleet_stop("l1"));
-    mock.guest(3, fleet_answer("l1", true, Some(AnswerScope::Session)));
+    mock.guest(
+        3,
+        fleet_answer("l1", "ask-1", true, Some(AnswerScope::Session)),
+    );
     mock.guest(3, interject("master", "check in please"));
     assert_eq!(
         *calls.fleet_prompts.borrow(),
@@ -908,7 +919,12 @@ fn routes_an_edit_guests_fleet_frames() {
     assert_eq!(*calls.stops.borrow(), ["l1"]);
     assert_eq!(
         *calls.answers.borrow(),
-        [("l1".to_owned(), true, Some(AnswerScope::Session))]
+        [(
+            "l1".to_owned(),
+            "ask-1".to_owned(),
+            true,
+            Some(AnswerScope::Session)
+        )]
     );
     assert_eq!(
         *calls.notes.borrow(),
@@ -924,7 +940,10 @@ fn refuses_a_view_guests_fleet_frames() {
     mock.clear();
     mock.guest(6, fleet_prompt("l1", "build it"));
     mock.guest(6, fleet_stop("l1"));
-    mock.guest(6, fleet_answer("l1", true, Some(AnswerScope::Session)));
+    mock.guest(
+        6,
+        fleet_answer("l1", "ask-1", true, Some(AnswerScope::Session)),
+    );
     mock.guest(6, interject("master", "steer"));
     assert!(calls.fleet_prompts.borrow().is_empty() && calls.stops.borrow().is_empty());
     assert!(calls.answers.borrow().is_empty() && calls.notes.borrow().is_empty());
@@ -932,16 +951,31 @@ fn refuses_a_view_guests_fleet_frames() {
 }
 
 #[test]
+fn tells_the_guest_and_only_that_guest_why_its_answer_was_refused() {
+    let (_host, mock, _) = editor();
+    mock.hello(6, "other");
+    mock.clear();
+    mock.guest(3, fleet_answer("l1", "ask-1", true, None));
+    assert!(mock.errors_to(3).is_empty());
+    mock.guest(3, fleet_answer("l1", "gone", true, None));
+    assert_eq!(mock.errors_to(3), ["changed"]);
+    assert!(mock.errors_to(6).is_empty());
+}
+
+#[test]
 fn junk_scope_and_allow_collapse_and_empty_targets_never_land() {
     let (_host, mock, calls) = editor();
     let junk = Frame::from_json(
-        &json!({ "t": "fleet-answer", "laneId": "l1", "allow": "yes", "scope": "forever" }),
+        &json!({ "t": "fleet-answer", "laneId": "l1", "askId": ["ask-1"], "allow": "yes", "scope": "forever" }),
     );
     let Some(Frame::Guest(junk)) = junk else {
         unreachable!()
     };
     mock.guest(3, junk);
-    assert_eq!(*calls.answers.borrow(), [("l1".to_owned(), false, None)]);
+    assert_eq!(
+        *calls.answers.borrow(),
+        [("l1".to_owned(), String::new(), false, None)]
+    );
     mock.guest(3, fleet_prompt("", "x"));
     mock.guest(3, fleet_prompt("l1", "   "));
     mock.guest(3, fleet_stop(""));
@@ -1050,7 +1084,7 @@ fn everything_a_guest_sends_is_bounded_in_size() {
     mock.guest(3, fleet_prompt(&long, "x"));
     mock.guest(3, fleet_stop(&long));
     mock.guest(3, interject(&long, "x"));
-    mock.guest(3, fleet_answer(&long, true, None));
+    mock.guest(3, fleet_answer(&long, "ask-1", true, None));
     mock.guest(3, watch(&long));
     assert!(calls.fleet_prompts.borrow().is_empty() && calls.stops.borrow().is_empty());
     assert!(calls.answers.borrow().is_empty() && mock.of("lane-sync").is_empty());

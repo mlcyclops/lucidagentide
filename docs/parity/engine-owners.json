@@ -60,6 +60,7 @@
       "step": 1,
       "owner": "typescript",
       "routes": [
+        "ANY /api/left-out",
         "POST /api/skill/activated",
         "ANY /api/skills",
         "POST /api/skills",
@@ -83,7 +84,8 @@
         { "file": "omp:lucid-skill-scans.jsonl", "by": ["desktop/skills_scan_log.ts"] },
         { "file": "settings:lucid-skill-enabled.json", "by": ["desktop/shopping_skills.ts"] },
         { "file": "settings:lucid-shopping-*.json", "by": ["desktop/shopping_skills.ts"] },
-        { "file": "workspace:.omp/commands/*.json", "by": ["harness/commands/file_store.ts"] }
+        { "file": "workspace:.omp/commands/*.json", "by": ["harness/commands/file_store.ts"] },
+        { "file": "data:lucid-left-out.json", "by": ["harness/launcher/left_out.ts"] }
       ]
     },
     {
@@ -561,6 +563,7 @@
         "ANY /api/model/chosen",
         "ANY /api/model/last",
         "ANY /api/modes",
+        "POST /api/agent/open-work",
         "POST /api/needed",
         "ANY /api/net-status",
         "POST /api/newSession",

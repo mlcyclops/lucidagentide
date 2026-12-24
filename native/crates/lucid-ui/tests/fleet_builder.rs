@@ -5,6 +5,8 @@
 //! shapes (`native/fixtures/lucid-ui/fleet/builder/`): snapshot evidence and a box audit in Lucid
 //! Dark and Lucid Light, wide and narrow, plus the writes each control sends.
 
+mod double_press;
+
 use std::sync::{Arc, Mutex};
 
 use egui::Vec2;
@@ -145,6 +147,11 @@ fn harness(theme_id: &str, size: Vec2, agents: Agents) -> (Harness<'static, Stat
         .build_ui_state(
             |ui, s: &mut State| {
                 let requests = Requests::default();
+                if !lucid_ui_kit::look::enabled(ui.ctx()) {
+                    lucid_ui_kit::look::enable(ui.ctx());
+                    ui.ctx().request_repaint();
+                    return;
+                }
                 if !s.applied {
                     theme::apply(ui.ctx(), s.palette);
                     s.applied = true;
@@ -160,6 +167,8 @@ fn harness(theme_id: &str, size: Vec2, agents: Agents) -> (Harness<'static, Stat
             },
             state,
         );
+    h.run();
+    h.get_by_label("More").click();
     h.run();
     h.get_by_label("Agent Builder").click();
     h.run();
@@ -397,7 +406,7 @@ fn escape_in_a_dropdown_or_text_field_closes_only_that() {
     h.key_press(egui::Key::Escape);
     h.run();
     assert!(
-        h.get_by_label("Agent Builder").is_focused(),
+        h.get_by_label("More").is_focused(),
         "focus returns to the opener"
     );
 }
@@ -530,7 +539,7 @@ fn once_is_not_offered_without_the_local_zone() {
 }
 
 #[test]
-fn enter_twice_on_delete_deletes_one_schedule() {
+fn a_held_enter_on_delete_deletes_one_schedule() {
     let (mut h, calls) = harness("lucid-dark", WIDE, Agents::Up);
     show(&mut h, Screen::Schedule);
     h.query_all_by_label("Delete")
@@ -538,10 +547,11 @@ fn enter_twice_on_delete_deletes_one_schedule() {
         .expect("a Delete")
         .focus();
     h.run();
-    h.key_press(egui::Key::Enter);
+    h.key_down(egui::Key::Enter);
     h.run();
-    h.key_press(egui::Key::Enter);
+    double_press::enter_repeat(&h);
     h.run();
+    h.key_up(egui::Key::Enter);
     assert_eq!(
         count(&calls, "/api/jobs/delete"),
         1,
@@ -591,4 +601,45 @@ fn a_schedule_waits_for_its_own_save_not_an_earlier_one() {
     assert_eq!(count(&calls, "/api/automations"), 0);
     release(&mut h);
     assert_eq!(count(&calls, "/api/automations"), 1);
+}
+
+#[test]
+fn a_second_press_takes_no_second_schedule() {
+    let (mut h, calls) = harness("lucid-dark", WIDE, Agents::Up);
+    show(&mut h, Screen::Schedule);
+    double_press::one_each(&mut h, "Delete", |_| count(&calls, "/api/jobs/delete"));
+}
+
+/// The allow-list closes up when a tool leaves it, and the next tool's button takes the focus's place.
+#[test]
+fn a_second_enter_takes_no_second_tool() {
+    let (mut h, _) = harness("lucid-dark", WIDE, Agents::Up);
+    show(&mut h, Screen::Canvas);
+    h.get_by_label("Tools").click();
+    h.run();
+    let tools = |h: &Harness<'static, State>| {
+        h.query_all_by_label_contains("the agent will be BLOCKED")
+            .count()
+    };
+    // Two more that no step uses, so their rows are alike and the second takes the first one's ids.
+    for name in ["lsp", "eval"] {
+        // The list stays open after a pick.
+        if h.query_by_label(name).is_none() {
+            h.get_by_label("Add a tool to the allow-list").click();
+            h.run_steps(4);
+        }
+        h.get_by_label(name).click_accesskit();
+        h.run_steps(4);
+    }
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    let all = tools(&h);
+    assert!(all >= 4, "{all}");
+    h.query_all_by_label_contains("the agent will be BLOCKED")
+        .nth(all - 2)
+        .expect("a tool")
+        .focus();
+    h.run_steps(3);
+    double_press::enter_held(&mut h);
+    assert_eq!(tools(&h), all - 1, "Enter held");
 }

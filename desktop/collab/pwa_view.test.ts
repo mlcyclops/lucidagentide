@@ -216,7 +216,8 @@ describe("pwa_view: fleet lane cards + process rows", () => {
   it("renders approval buttons ONLY with a pendingApproval", () => {
     const idle = renderLaneCard(LANE);
     expect(idle).not.toContain("data-fleet-answer");
-    const pending = renderLaneCard({ ...LANE, status: "needs-approval", pendingApproval: { summary: "run tests", kind: "exec" } });
+    const pending = renderLaneCard({ ...LANE, status: "needs-approval", pendingApproval: { id: "ask-1", summary: "run tests", kind: "exec" } });
+    expect(pending).toContain('data-ask="ask-1"'); // the buttons answer the request this card shows
     expect(pending).toContain('data-fleet-answer="once"');
     expect(pending).toContain('data-fleet-answer="session"');
     expect(pending).toContain('data-fleet-answer="deny"');

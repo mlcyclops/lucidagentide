@@ -8,6 +8,7 @@
 //! with a clean box audit.
 
 mod chat_fake;
+mod lockdown_off;
 
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
@@ -89,6 +90,9 @@ impl RouteEngine {
 
 impl Engine for RouteEngine {
     fn call(&self, call: EngineCall, reply: EngineReply) {
+        if let Some(body) = lockdown_off::answer(&call.path) {
+            return reply(Ok(body.to_owned()));
+        }
         let path = call.path.clone();
         // The composer's attachment policy fetch is not what these tests count; it answers
         // enabled, as shipped, so the evidence shows the "+".
@@ -177,6 +181,17 @@ fn type_enter<S>(h: &mut Harness<'static, S>, text: &str) {
     h.run();
 }
 
+/// Enter while a turn runs, then "Queue for next turn" on the chooser.
+fn queue<S>(h: &mut Harness<'static, S>, text: &str) {
+    type_enter(h, text);
+    choose_queue(h);
+}
+
+fn choose_queue<S>(h: &mut Harness<'static, S>) {
+    h.get_by_label("Queue for next turn").click();
+    h.run();
+}
+
 fn staged(h: &Harness<'static, Direct>) -> Vec<String> {
     h.state()
         .area
@@ -207,18 +222,22 @@ fn toast_titles(h: &Harness<'static, Direct>) -> Vec<String> {
 fn staging_update_and_remove() {
     let mut h = direct(RouteEngine::new(None), 0.25);
     type_enter(&mut h, "first");
-    type_enter(&mut h, "second");
-    type_enter(&mut h, "third");
+    queue(&mut h, "second");
+    queue(&mut h, "third");
     assert_eq!(staged(&h), ["second", "third"]);
     assert_eq!(field(&h), "");
     assert_eq!(h.get_all_by_label("next turn").count(), 2);
     assert!(h.query_by_label("second").is_some(), "pill text shown");
 
-    type_enter(&mut h, "third");
+    queue(&mut h, "third");
     assert_eq!(staged(&h), ["second", "third"], "duplicate refused");
     let toasts = h.state().requests.take_toasts();
     assert_eq!(toasts[0].title, "Not staged");
     assert_eq!(toasts[0].desc, "already staged (same as the last item).");
+    h.get_by_label("Cancel: put the text back in the composer")
+        .click();
+    h.run();
+    assert_eq!(field(&h), "third");
     // Clear the refused text so Update has no draft to protect.
     for _ in 0..5 {
         h.key_press(Key::Backspace);
@@ -243,6 +262,7 @@ fn staging_update_and_remove() {
     h.run();
     h.key_press(Key::Enter);
     h.run();
+    choose_queue(&mut h);
     assert_eq!(staged(&h), ["second", "third"]);
 
     h.get_all_by_label("Remove staged prompt")
@@ -259,7 +279,7 @@ fn turn_end_sends_the_first_staged_prompt() {
     let engine = RouteEngine::new(None);
     let mut h = direct(engine.clone(), 0.25);
     type_enter(&mut h, "first");
-    type_enter(&mut h, "next");
+    queue(&mut h, "next");
     let chat = engine.take_held().pop().expect("chat reply");
     chat(Ok("{\"type\":\"done\",\"text\":\"ok\"}\n".to_owned()));
     h.run();
@@ -277,7 +297,7 @@ fn omp_stays_while_prompts_are_staged() {
     type_enter(&mut h, "first");
     h.run_steps(20);
     assert_eq!(needed(), 0, "nothing is staged");
-    type_enter(&mut h, "next");
+    queue(&mut h, "next");
     h.run_steps(20);
     assert_eq!(needed(), 1);
     h.run_steps(300);
@@ -290,7 +310,7 @@ fn stop_guard_stop_holds_and_send_now() {
     let engine = RouteEngine::new(None);
     let mut h = direct(engine.clone(), 0.01);
     type_enter(&mut h, "first");
-    type_enter(&mut h, "later");
+    queue(&mut h, "later");
     // A press within 600 ms of Stop appearing counts as Send: nothing is cancelled.
     h.get_by_label("Stop").click();
     h.run();
@@ -342,7 +362,7 @@ fn context_menu_copy_and_steer() {
         );
     let mut h = direct(engine.clone(), 0.25);
     type_enter(&mut h, "first");
-    type_enter(&mut h, "note one");
+    queue(&mut h, "note one");
 
     h.get_by_label("note one").click_secondary();
     h.run();
@@ -365,7 +385,7 @@ fn context_menu_copy_and_steer() {
     assert_eq!(staged(&h), Vec::<String>::new());
 
     // A refused steer keeps the text staged and says the engine's reason.
-    type_enter(&mut h, "note two");
+    queue(&mut h, "note two");
     h.get_by_label("note two").click_secondary();
     h.run();
     h.get_by_label("Steer running turn").click();
@@ -397,7 +417,7 @@ fn a_lost_connection_keeps_the_queue() {
     let engine = RouteEngine::new(None);
     let mut h = direct(engine.clone(), 0.25);
     type_enter(&mut h, "first");
-    type_enter(&mut h, "next");
+    queue(&mut h, "next");
     let chat = engine.take_held().pop().expect("chat reply");
     chat(Err(EngineError::Failed("reset".to_owned())));
     h.run_steps(8);
@@ -410,7 +430,7 @@ fn a_refused_steer_after_stop_keeps_the_text() {
     let engine = RouteEngine::new(None);
     let mut h = direct(engine.clone(), 0.01);
     type_enter(&mut h, "first");
-    type_enter(&mut h, "note");
+    queue(&mut h, "note");
     // No route: the interject reply is held and refused only after Stop.
     h.get_by_label("note").click_secondary();
     h.run();
@@ -433,8 +453,8 @@ fn direct_send_clears_the_update_slot() {
     let engine = RouteEngine::new(None);
     let mut h = direct(engine.clone(), 0.25);
     type_enter(&mut h, "first");
-    type_enter(&mut h, "A");
-    type_enter(&mut h, "B");
+    queue(&mut h, "A");
+    queue(&mut h, "B");
     h.get_all_by_label("Update").next().expect("Update").click();
     h.run();
     assert_eq!(field(&h), "A");
@@ -447,7 +467,7 @@ fn direct_send_clears_the_update_slot() {
     h.key_press(Key::Enter);
     h.run();
     assert_eq!(engine.body(1)["text"], "A");
-    type_enter(&mut h, "C");
+    queue(&mut h, "C");
     assert_eq!(staged(&h), ["B", "C"]);
 }
 
@@ -724,6 +744,7 @@ fn shell(engine: RouteEngine, theme: &str, size: Vec2) -> Harness<'static, Shell
     shell.set_theme(theme);
     let mut h = Harness::builder()
         .with_size(size)
+        .with_max_steps(8)
         .build_ui_state(|ui, shell: &mut Shell| shell.ui(ui), shell);
     h.run();
     h
@@ -740,12 +761,14 @@ fn save(h: &mut Harness<'static, Shell>, name: &str) {
 fn stack_evidence(theme: &str, size: Vec2, tag: &str) {
     let mut h = shell(RouteEngine::new(None), theme, size);
     type_enter(&mut h, "Refactor the parser");
-    type_enter(
+    queue(
         &mut h,
         "Then add a regression test for the dropped last line and run the whole chat suite",
     );
-    type_enter(&mut h, "Summarize what changed");
+    queue(&mut h, "Summarize what changed");
     save(&mut h, &format!("CHAT-112-after-{tag}"));
+    type_enter(&mut h, "Also check the Windows paths");
+    save(&mut h, &format!("APPA-486-after-{tag}"));
 }
 
 /// A settled tool-using turn with its badge and judgment window open.
@@ -796,4 +819,31 @@ fn turn_lucid_light_wide() {
 #[test]
 fn turn_lucid_light_narrow() {
     turn_evidence("lucid-light", NARROW, "lucid-light-narrow");
+}
+
+/// APPA-486, APPA-489, APPA-491: a send mid-turn asks first; Cancel and Push mid-turn.
+#[test]
+fn chooser_cancels_or_pushes() {
+    let engine =
+        RouteEngine::new(None).route("/api/interject", "{\"ok\":true,\"data\":{\"pending\":1}}");
+    let mut h = direct(engine.clone(), 0.25);
+    type_enter(&mut h, "first");
+    type_enter(&mut h, "also this");
+    assert_eq!(staged(&h), Vec::<String>::new(), "nothing staged unasked");
+    assert_eq!(field(&h), "");
+    h.get_by_label("Cancel: put the text back in the composer")
+        .click();
+    h.run();
+    assert_eq!(field(&h), "also this");
+    assert!(h.query_by_label("Queue for next turn").is_none());
+
+    h.get_by_role(Role::MultilineTextInput).focus();
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    h.get_by_label("Push mid-turn").click();
+    h.run();
+    assert_eq!(engine.paths(), ["/api/chat", "/api/interject"]);
+    assert_eq!(engine.body(1)["text"], "also this");
+    assert!(h.query_by_label("Pushed mid-turn: also this").is_some());
 }

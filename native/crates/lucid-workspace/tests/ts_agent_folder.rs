@@ -1667,7 +1667,13 @@ fn char_agent_folder_a_socket_in_the_folder_refuses_the_copy() {
     let r = s(t.path());
     let from = join(&r, "a");
     fs::create_dir(&from).unwrap();
-    let _socket = std::os::unix::net::UnixListener::bind(join(&from, "s")).unwrap();
+    // The folder stays in the user's own temporary folder: LUCID copies no folder the system owns, and the short
+    // folder lies under /tmp (/private/tmp on macOS). Only the path the socket is bound by is short, through a link.
+    let short = lucid_base::short_folder::ShortFolder::new().unwrap();
+    let link = short.path().join("a");
+    std::os::unix::fs::symlink(&from, &link).unwrap();
+    let _socket = std::os::unix::net::UnixListener::bind(link.join("s")).unwrap();
+    assert!(exists(&join(&from, "s")));
     let error = run(&from, &join(&r, "b"), FolderMode::Copy, &Fake::default()).unwrap_err();
     assert!(error.contains("device, socket or pipe"), "{error}");
     assert!(!exists(&join(&r, "b")));

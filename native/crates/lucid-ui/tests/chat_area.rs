@@ -6,6 +6,7 @@
 //! notice. Snapshot evidence in both themes, wide and narrow, with a clean box audit.
 
 mod chat_fake;
+mod lockdown_off;
 
 use std::fmt;
 use std::sync::{Arc, Mutex};
@@ -63,6 +64,9 @@ impl FakeEngine {
 
 impl Engine for FakeEngine {
     fn call(&self, call: EngineCall, reply: EngineReply) {
+        if let Some(body) = lockdown_off::answer(&call.path) {
+            return reply(Ok(body.to_owned()));
+        }
         // The composer asks for the attachment policy on its first frame; these tests count only
         // the chat routes (tests/chat_attach.rs covers the policy). It answers enabled, as shipped.
         if call.path == "/api/attachments/policy" {
@@ -73,6 +77,7 @@ impl Engine for FakeEngine {
         if [
             "/api/attention?names=app",
             "/api/build-info",
+            "/api/left-out",
             "/api/settings",
             "/api/auth",
             "/api/config",
@@ -84,6 +89,8 @@ impl Engine for FakeEngine {
             // The vault area asks for a waiting secret request on every screen.
             "/api/secret/pending",
             "/api/recovery/state",
+            "/api/asksage",
+            "/api/managed",
         ]
         .contains(&call.path.as_str())
             || call.path.starts_with("/api/net-status")
@@ -228,6 +235,8 @@ fn enter_while_running_stages_the_prompt() {
     h.get_by_role(Role::MultilineTextInput).type_text("more");
     h.run();
     h.key_press(Key::Enter);
+    h.run();
+    h.get_by_label("Queue for next turn").click();
     h.run();
     let value = h.get_by_role(Role::MultilineTextInput).value();
     assert_eq!(value.as_deref(), Some(""));

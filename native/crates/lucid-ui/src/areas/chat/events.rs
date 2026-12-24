@@ -229,6 +229,8 @@ pub enum ChatEvent {
         /// It died of a usage limit after output.
         usage_limit: bool,
     },
+    /// `note`: one line the transcript keeps as a note chip.
+    Note(String),
     /// `health`: the harness probed or recovered the session by itself.
     Health {
         /// `probe` or `recover`.
@@ -242,6 +244,8 @@ pub enum ChatEvent {
     Error(String),
     /// Any other type, by name.
     Unknown(String),
+    /// `slash-command-created`: the command object the agent made, as JSON.
+    SlashCommandCreated(String),
 }
 
 /// Why a line is not a chat event.
@@ -333,6 +337,9 @@ impl ChatEvent {
             "progress" => Self::Progress(raw()),
             "waiting" => Self::Waiting(raw()),
             "judgment" => Self::Judgment(raw()),
+            "slash-command-created" => {
+                Self::SlashCommandCreated(v.get("command").map(Json::to_string).unwrap_or_default())
+            }
             "tool-image" => Self::ToolImage {
                 images: v
                     .get("images")
@@ -437,6 +444,7 @@ impl ChatEvent {
                 reason: s(v, "reason"),
                 needs_user: flag(v, "needsUser"),
             },
+            "note" => Self::Note(s(v, "text")),
             "error" => Self::Error(s(v, "message")),
             other => Self::Unknown(other.to_owned()),
         })

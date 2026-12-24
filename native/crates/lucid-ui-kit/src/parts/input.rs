@@ -56,6 +56,7 @@ pub(crate) fn frame_field(ui: &Ui, slot: ShapeIdx, rect: Rect, resp: &Response, 
 #[must_use = "add it with `ui.add(..)`"]
 pub struct TextInput<'a> {
     field: Field<'a>,
+    part: Option<&'a Part>,
 }
 
 impl<'a> TextInput<'a> {
@@ -63,7 +64,15 @@ impl<'a> TextInput<'a> {
     pub fn new(value: &'a mut String, name: &'a str) -> Self {
         Self {
             field: Field::new(value, name),
+            part: None,
         }
+    }
+
+    /// Draws it as `part` instead, in that part's text size.
+    pub fn part(mut self, part: &'a Part) -> Self {
+        self.field.text = part.text;
+        self.part = Some(part);
+        self
     }
 
     /// Text shown while it is empty. Never the label.
@@ -93,7 +102,7 @@ impl<'a> TextInput<'a> {
 
 impl Widget for TextInput<'_> {
     fn ui(self, ui: &mut Ui) -> Response {
-        let part = &look(ui.ctx()).input;
+        let part = self.part.unwrap_or(&look(ui.ctx()).input);
         self.field.show_boxed(ui, part, 0.0)
     }
 }
