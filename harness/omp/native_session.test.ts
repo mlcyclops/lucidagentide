@@ -5,6 +5,9 @@
 // (managed_models.ts) and the user's own dotenv files (dotenv_read.ts). The real omp: native/crates/lucid-models/tests/omp_real.rs.
 
 import { afterEach, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { parseEnv } from "node:util";
 import { keepToPermitted, readRule, refusal, registeredAt } from "./managed_models.ts";
 import { loadParts } from "./native_session.ts";
@@ -55,6 +58,14 @@ test("a model is refused unless it is permitted and at an address of LUCID's or 
   const local = { provider: "local", id: "m", baseUrl: "http://127.0.0.1:1/v1" };
   expect(refusal(r, local)).toBeNull();
   expect(refusal(r, { ...local, baseUrl: "http://127.0.0.1:1/v10" })).toContain("the address");
+  for (const [path, fits] of [["", true], ["//", true], ["/", true], ["/sub/x", true], ["/../v2", false], ["/../../other/v1", false], ["/%2e%2e/v2", false], ["/./../v2", false], ["/..\\v2", false],
+    ["/..%2fv2", false], ["/%252e%252e/v2", false], ["/\t../v2", false], ["?x=/", false], ["/a?x=1", false], ["#/", false], ["/a#b", false], ["@h.example/", false]] as const) {
+    expect([path, refusal(r, { ...local, baseUrl: `http://127.0.0.1:1/v1${path}` }) === null]).toEqual([path, fits]);
+  }
+  expect(refusal(r, { ...local, baseUrl: "http://127.0.0.1:1/v1", remoteCompaction: { endpoint: "http://127.0.0.1:1/v1/../v2" } })).toContain("the address");
+  // As the host wrote it, also when a parser would write it another way.
+  const asWritten = readRule(rule(["local/m"], { local: "HTTP://LocalHost:80/v1" }))!;
+  expect(refusal(asWritten, { ...local, baseUrl: "HTTP://LocalHost:80/v1/" })).toBeNull();
   expect(refusal(r, { provider: "mine", id: "a/b", baseUrl: "https://mine.example" })).toContain("the address");
   for (const none of ["", "{}", rule([]), rule(["m"]), '{"models":["a/b"]}']) expect(readRule(none)).toBeNull();
 });
@@ -85,9 +96,9 @@ test("omp's registry offers and serves permitted models only, also what a part o
   expect(await registry.getApiKeyWithCredentialForProvider("other")).toBeUndefined();
 });
 
-/** What omp's packages read from a file with this text, in a process with these variables. */
-function read(text: string, env: Record<string, string> = {}): Record<string, string> {
-  const code = `const { dotenvFor } = await import(${JSON.stringify(`${import.meta.dir}/dotenv_read.ts`)}); process.stdout.write(dotenvFor(await Bun.stdin.text()));`;
+/** What omp's packages read from ~/.env with this text, or from one of omp's two files, in a process with these variables. */
+function read(text: string, env: Record<string, string> = {}, omps = false): Record<string, string> {
+  const code = `const { dotenvFor } = await import(${JSON.stringify(`${import.meta.dir}/dotenv_read.ts`)}); process.stdout.write(dotenvFor(await Bun.stdin.text(), ${omps}));`;
   const p = Bun.spawnSync([process.execPath, "--no-env-file", "-e", code], { stdin: Buffer.from(text), env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, ...env } });
   if (!p.success) throw new Error(p.stderr.toString());
   return parseEnv(p.stdout.toString()) as Record<string, string>;
@@ -104,4 +115,44 @@ test("the user's own files give every variable but those that say what Bun or om
   expect(read("BUN_OPTIONS=y\nA=a'b\"c`d\nB=z\n")).toEqual({ B: "z" });
   expect(read(own, { LUCID_PERMITTED_MODELS: "{}" }).OPENAI_BASE_URL).toBeUndefined();
   expect(read(own, { LUCID_ENV_ONLY: "MY_NAME,EMPTY" })).toEqual({ MY_NAME: "a b # c", EMPTY: "" });
+});
+
+const USERS = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy", "PI_PROXY", "OMP_PROXY", "PI_PROXY_ANTHROPIC", "PUPPETEER_PROXY", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR"];
+const OTEL = ["OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT"];
+const SHELL = ["NODE_TLS_REJECT_UNAUTHORIZED", "LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH"];
+const lines = (names: string[]): string => names.map((n) => `${n}=/x\n`).join("");
+
+test("which of the user's files a name counts from", () => {
+  const text = lines(["MINE", ...USERS, ...OTEL, ...SHELL]);
+  const from = (env: Record<string, string>, omps: boolean): string[] => Object.keys(read(text, env, omps)).sort();
+  expect(from({}, false)).toEqual(["MINE", ...USERS, ...OTEL].sort());
+  expect(from({}, true)).toEqual(["MINE"]);
+  expect(from({ LUCID_PERMITTED_MODELS: "{}" }, false)).toEqual(["MINE", ...USERS].sort());
+  expect(from({ LUCID_PERMITTED_MODELS: "{}" }, true)).toEqual(["MINE"]);
+  expect(from({ LUCID_ENV_ONLY: ["MINE", "HTTP_PROXY", "LD_PRELOAD"].join() }, false)).toEqual(["HTTP_PROXY", "MINE"]);
+});
+
+test("a name that is left out is told once, with its file and without its value", () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "native-session-")));
+  try {
+    mkdirSync(join(home, ".omp", "agent"), { recursive: true });
+    const files = [join(home, ".env"), join(home, ".omp", ".env"), join(home, ".omp", "agent", ".env")];
+    for (const file of files) writeFileSync(file, "MINE=1\nHTTPS_PROXY=http://secret.example\nHTTP_PROXY=http://secret.example\nLD_PRELOAD=/x\nLUCID_X=1\n");
+    // Two copies of omp's package read the files.
+    const pkg = JSON.stringify(Bun.resolveSync("@oh-my-pi/pi-utils", import.meta.dir));
+    const code = `await import(${pkg}); await import(${pkg} + "?again"); console.log([process.env.MINE, process.env.HTTPS_PROXY, process.env.HTTP_PROXY, process.env.LD_PRELOAD].join());`;
+    const run = (env: Record<string, string>): { out: string; told: unknown[]; err: string } => {
+      const p = Bun.spawnSync([process.execPath, "--no-env-file", "--preload", join(import.meta.dir, "dotenv_read.ts"), "-e", code], { cwd: home, env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, HOME: home, USERPROFILE: home, ...env } });
+      const err = p.stderr.toString(), start = "[LUCID] env ";
+      return { out: p.stdout.toString().trim(), told: err.split("\n").filter((l) => l.startsWith(start)).map((l) => JSON.parse(l.slice(start.length))), err };
+    };
+    // HTTP_PROXY has a value of its own, so the files do not matter for it.
+    const seen = run({ HTTP_PROXY: "http://mine.example" });
+    expect(seen.out).toBe("1,http://secret.example,http://mine.example,");
+    expect(seen.told).toEqual([{ file: files[0], names: ["LD_PRELOAD"] }, { file: files[1], names: ["HTTPS_PROXY", "LD_PRELOAD"] }, { file: files[2], names: ["HTTPS_PROXY", "LD_PRELOAD"] }]);
+    expect(seen.err).not.toContain("secret.example");
+    // What omp starts of itself says nothing, nor is a name told that the user did not ask for.
+    expect(run({ LUCID_OMP_BUN: "x" }).told).toEqual([]);
+    expect(run({ LUCID_ENV_ONLY: "MINE,HTTPS_PROXY" }).told).toEqual([{ file: files[1], names: ["HTTPS_PROXY"] }, { file: files[2], names: ["HTTPS_PROXY"] }]);
+  } finally { rmSync(home, { recursive: true, force: true }); }
 });

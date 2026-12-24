@@ -405,6 +405,12 @@ impl Omp {
     pub fn left_out(&self, session: &str) -> Option<Vec<LeftOut>> {
         self.parts.left_out(session)
     }
+
+    /// The names in the user's own `.env` files that omp does not get and that have no other value,
+    /// by file, for the host to tell the user once. omp has said so when it answers `initialize`.
+    pub fn names_left_out(&self) -> BTreeMap<String, BTreeSet<String>> {
+        self.parts.names_left_out()
+    }
 }
 
 impl Base {

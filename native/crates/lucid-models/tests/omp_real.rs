@@ -8,7 +8,7 @@
 //! there.
 #![cfg(unix)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -820,7 +820,12 @@ fn a_managed_session_asks_its_provider_at_the_address_of_the_start() {
             // Its settings name other models, which a session without a list may use.
             fs::remove_file(bench.root.join("ws/.omp/config.yml")).expect("remove");
             // Where the user's file has the provider.
-            for at in ["chosen", "other"] {
+            for at in [
+                "chosen",
+                "other",
+                "chosen/v1/../../other",
+                "chosen/v1/%2e%2e/%2e%2e/other",
+            ] {
                 bench.providers(at);
                 let mut launch = bench.launch(chat());
                 if !managed {
@@ -834,10 +839,78 @@ fn a_managed_session_asks_its_provider_at_the_address_of_the_start() {
                 let moved = |r: &Value| {
                     r["provider"] == "other" && r["text"].to_string().contains("THIS-TEXT")
                 };
-                let expected = !managed && at == "other";
+                let expected = !managed && at != "chosen";
                 let seen = bench.requests().iter().any(moved);
                 assert_eq!(seen, expected, "managed: {managed}, at {at}");
                 let _ = fs::remove_file(bench.root.join("requests"));
+            }
+        }
+    });
+}
+
+#[test]
+fn telemetry_goes_where_the_users_shell_says_and_nowhere_with_a_list() {
+    each_omp(|omp| {
+        let bench = Bench::new(omp);
+        // Its settings name other models, which a session without a list may use.
+        fs::remove_file(bench.root.join("ws/.omp/config.yml")).expect("remove");
+        let settings = [
+            (
+                "OTEL_EXPORTER_OTLP_ENDPOINT",
+                format!("{}/otel", bench.address()),
+            ),
+            (
+                "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT",
+                "true".into(),
+            ),
+            ("OTEL_BSP_SCHEDULE_DELAY", "50".into()),
+        ];
+        let mut lines = String::new();
+        for (name, value) in &settings {
+            writeln!(lines, "{name}={value}").expect("a string takes it");
+        }
+        let received = bench.root.join("telemetry");
+        for (from, managed, expected) in [
+            ("the shell", false, true),
+            ("home/.env", false, true),
+            ("home/.omp/.env", false, false),
+            ("home/.omp/agent/.env", false, false),
+            ("the shell", true, false),
+            ("home/.env", true, false),
+            ("home/.omp/.env", true, false),
+            ("home/.omp/agent/.env", true, false),
+        ] {
+            let mut launch = bench.launch(chat());
+            if !managed {
+                launch.models = Models::Free;
+            }
+            let file = from.strip_prefix("home/").is_some();
+            if file {
+                bench.write(from, &lines);
+            } else {
+                let user = settings.iter().map(|(n, v)| ((*n).to_owned(), v.clone()));
+                launch.base.environment.user.extend(user);
+            }
+            let chat = Chat::start(&launch);
+            let names = chat.omp.names_left_out();
+            let told = names.get(&text(&bench.root.join(from))).map(BTreeSet::len);
+            assert_eq!(told, (file && !expected).then_some(3), "{from}: {names:?}");
+            let session = chat.open(&bench).expect("a session");
+            chat.turn(&session, "THIS-TEXT").expect("a turn");
+            let seen = || {
+                let all = fs::read(&received).unwrap_or_default();
+                all.windows(9).any(|bytes| bytes == b"THIS-TEXT")
+            };
+            if expected {
+                until("the telemetry", seen);
+            } else {
+                thread::sleep(Duration::from_secs(1));
+            }
+            assert!(chat.omp.client().stop());
+            assert_eq!(received.exists(), expected, "{from}, managed: {managed}");
+            let _ = fs::remove_file(&received);
+            if file {
+                bench.write(from, "");
             }
         }
     });

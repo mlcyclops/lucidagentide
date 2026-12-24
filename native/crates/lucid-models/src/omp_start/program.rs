@@ -36,18 +36,20 @@ const SCRIPTS: [&str; 2] = [
 
 /// What `start_preload.ts` uses, seen from `harness/omp`.
 #[cfg(not(windows))]
-const BESIDE_PRELOAD: [&str; 5] = [
+const BESIDE_PRELOAD: [&str; 6] = [
     "dotenv_read.ts",
     "env_names.json",
+    "stderr_notice.ts",
     "omp_bun",
     "empty_bunfig.toml",
     "empty_tsconfig.json",
 ];
 /// What `start_preload.ts` uses, seen from `harness/omp`.
 #[cfg(windows)]
-const BESIDE_PRELOAD: [&str; 6] = [
+const BESIDE_PRELOAD: [&str; 7] = [
     "dotenv_read.ts",
     "env_names.json",
+    "stderr_notice.ts",
     "../../desktop/omp_bin.ts",
     "../../desktop/start_folder.ts",
     "../../desktop/exe_path.ts",
