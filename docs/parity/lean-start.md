@@ -26,9 +26,7 @@ Code: `desktop/lean_start.ts`, the part of `desktop/acp_backend.ts` that starts 
 
 The last check and letting go of the process are one step, so nothing can begin in between. The next start waits until the old process has ended.
 
-**Going on.** The new omp opens the same session before anybody else can use it, then mode, model and thinking are set if they differ. What was allowed for one turn ends with the turn, as always. If the session cannot be opened, the prompt fails with the reason, nothing is sent, and the next prompt tries again. If omp no longer has the session, an incident is recorded and the prompt goes to a new one.
-
-The security extension is loaded at every start by the same code as before. If it is missing, omp does not start.
+**Going on.** The new omp opens the same session before anybody else can use it, then mode, model and thinking are set if they differ. If the session cannot be opened, the prompt fails with the reason, nothing is sent, and the next prompt tries again. If omp no longer has the session, an incident is recorded and the prompt goes to a new one.
 
 Side completions (Ask Lucid, summaries) have an omp of their own. It stops after the same time. Fleet lanes and scheduled agents have their own processes and are not touched.
 

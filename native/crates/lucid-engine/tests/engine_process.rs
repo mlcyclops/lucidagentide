@@ -54,6 +54,17 @@ console.log("some other line");
 console.log("a later line");
 "#;
 
+/// Held for writing while a port is tried, and for reading while a program is started. macOS marks a new socket as not to
+/// be inherited only in a second step. A program started in between keeps the socket for as long as it runs, and its port
+/// is taken for everybody else.
+static STARTS: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
+/// The one way in which these tests start a program.
+fn start(command: &mut Command) -> Child {
+    let _no_port_is_tried = STARTS.read().expect("lock poisoned");
+    command.spawn().expect("starts")
+}
+
 /// A free port below the range from which the system takes ports for outgoing connections: one from that range could be
 /// gone again before the program under test has it.
 fn free_port() -> u16 {
@@ -63,8 +74,8 @@ fn free_port() -> u16 {
             .wrapping_mul(61)
             .wrapping_add(NEXT.fetch_add(1, Ordering::Relaxed));
         let port = 20_000 + u16::try_from(n % 12_000).expect("small");
-        // Bound and never listening. A process that another test starts at this moment holds a copy for an instant, and a
-        // client could connect to a copy that listens.
+        let _no_program_starts = STARTS.write().expect("lock poisoned");
+        // Bound and never listening, so that nobody connects to it.
         let socket = TcpSocket::new_v4().expect("a socket");
         #[cfg(unix)]
         socket.set_reuseaddr(true).expect("the program sets it too");
@@ -125,7 +136,7 @@ impl Program {
         ] {
             child.env_remove(name);
         }
-        let child = child
+        child
             .args(["--port", &addr.port().to_string(), "--engine-folder"])
             .arg(folder)
             .arg("--")
@@ -134,11 +145,9 @@ impl Program {
             .envs(env.iter().copied())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .expect("starts");
+            .kill_on_drop(true);
         Self {
-            child,
+            child: start(&mut child),
             addr,
             out: Text::default(),
             log: Text::default(),
@@ -159,7 +168,18 @@ impl Program {
     }
 
     async fn ask(&self, target: &str) -> (u16, Value) {
-        let mut client = connect_when_up(self.addr).await;
+        // One that has given up says why, and nobody waits for it.
+        let gave_up = async {
+            loop {
+                let log = String::from_utf8_lossy(&self.log.lock().await).into_owned();
+                assert!(!log.contains("cannot start: "), "{log}");
+                tokio::time::sleep(AGAIN).await;
+            }
+        };
+        let mut client = tokio::select! {
+            client = connect_when_up(self.addr) => client,
+            () = gave_up => unreachable!("it goes on or fails"),
+        };
         let (code, _, body) = client
             .ask(format!(
                 "POST {target} HTTP/1.1\r\nHost: {}\r\nx-lucid-token: SECRET-header\r\nContent-Type: application/json\r\nContent-Length: 13\r\n\r\n\"SECRET-body\"",
@@ -408,15 +428,15 @@ async fn it_may_open_as_many_files_as_its_connections_need() {
     })
     .await;
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, free_port()));
-    let mut child = Command::new("sh")
+    let mut child = Command::new("sh");
+    child
         .args(["-c", r#"ulimit -S -n 64 && exec "$@""#, "sh"])
         .arg(env!("CARGO_BIN_EXE_lucid-engine-rs"))
         .args(["--port", &addr.port().to_string()])
         .args(["--attach", &engine.addr.port().to_string()])
         .env_remove("LUCID_MAIN_PID")
-        .kill_on_drop(true)
-        .spawn()
-        .expect("starts");
+        .kill_on_drop(true);
+    let mut child = start(&mut child);
     let mut open = Vec::new();
     while open.len() < 50 {
         let mut client = connect_when_up(addr).await;
@@ -479,11 +499,11 @@ async fn a_note_without_an_engine_holds_up_nothing() {
 #[tokio::test]
 async fn it_ends_with_the_program_that_started_it() {
     let data = Folder::new();
-    let mut parent = Command::new("bun")
+    let mut parent = Command::new("bun");
+    parent
         .args(["-e", "setInterval(() => {}, 1000)"])
-        .kill_on_drop(true)
-        .spawn()
-        .expect("bun is on PATH");
+        .kill_on_drop(true);
+    let mut parent = start(&mut parent);
     let pid = parent.id().expect("runs").to_string();
     let env = [
         ("LUCID_MAIN_PID", pid.as_str()),
@@ -534,13 +554,13 @@ async fn an_engine_of_somebody_else_is_used_only_when_told_to() {
     })
     .await;
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, free_port()));
-    let mut child = Command::new(env!("CARGO_BIN_EXE_lucid-engine-rs"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_lucid-engine-rs"));
+    child
         .args(["--port", &addr.port().to_string()])
         .args(["--attach", &engine.addr.port().to_string()])
         .env_remove("LUCID_MAIN_PID")
-        .kill_on_drop(true)
-        .spawn()
-        .expect("starts");
+        .kill_on_drop(true);
+    let mut child = start(&mut child);
     let request = format!("GET / HTTP/1.1\r\nHost: {addr}\r\n\r\n");
     let (code, _, _) = connect_when_up(addr).await.ask(request).await;
     assert_eq!(code, 200, "it was told to");
@@ -554,11 +574,9 @@ async fn a_taken_port_and_wrong_arguments_stop_the_start() {
         .expect("binds");
     let port = taken.local_addr().expect("bound").port().to_string();
     let run = async |args: &[&str]| {
-        let out = Command::new(env!("CARGO_BIN_EXE_lucid-engine-rs"))
-            .args(args)
-            .output()
-            .await
-            .expect("runs");
+        let mut program = Command::new(env!("CARGO_BIN_EXE_lucid-engine-rs"));
+        program.args(args).stderr(Stdio::piped());
+        let out = start(&mut program).wait_with_output().await.expect("runs");
         let error = String::from_utf8_lossy(&out.stderr).into_owned();
         (out.status.code(), error)
     };
