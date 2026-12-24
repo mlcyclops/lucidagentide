@@ -161,7 +161,8 @@ mod tests {
         let mut h = deck();
         click(&mut h);
         button(&mut h, true);
-        h.run_steps(30);
+        // Past the pause, and still short enough for egui to call it a click.
+        h.run_steps(40);
         button(&mut h, false);
         h.run_steps(3);
         assert_eq!(h.state().answered, ["a"]);
