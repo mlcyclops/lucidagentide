@@ -9,9 +9,11 @@
 //! lock whose body is empty (its owner died between create and write) is judged by its file time. A lock
 //! that cannot be had is an error, never a reason to go on without it.
 //!
-//! `start` is the holder's start mark ([`start_mark`]): a live process whose mark differs only got the pid
-//! later and owns nothing. No clock is compared for that. Where the mark of the live process cannot be read,
-//! the live pid owns the lock. A lock without a `start` is its live pid's until it is three times as old as
+//! `start` is the holder's start mark ([`start_mark`]): a live process whose mark is another one only got
+//! the pid later and owns nothing. No clock is compared for that. A lock is taken from a live pid only when
+//! the two marks show two processes. Where the mark of the live process cannot be read, or is no further
+//! from the lock's than its form can tell, the live pid owns the lock. A lock without a `start`, or with one
+//! that is no mark of the form read now, is its live pid's until it is three times as old as
 //! [`LockOptions::stale`]: long enough for the slowest write, and a pid used again does not hold it for
 //! ever. A process that ended and that its parent has not waited for is gone.
 //!
@@ -411,8 +413,16 @@ mod tests {
             ("Wed Dec 23 21:40:01 2026", "Wed Dec 23 21:40:02 2026", true),
             ("Wed Dec 23 21:40:02 2026", "Wed Dec 23 21:40:01 2026", true),
             ("Thu Dec 31 23:59:59 2026", "Fri Jan  1 00:00:00 2027", true),
-            ("Wed Dec 23 21:40:01 2026", "Wed Dec 23 21:40:03 2026", false),
-            ("Wed Dec 23 21:40:01 2026", "Thu Dec 24 21:40:01 2026", false),
+            (
+                "Wed Dec 23 21:40:01 2026",
+                "Wed Dec 23 21:40:03 2026",
+                false,
+            ),
+            (
+                "Wed Dec 23 21:40:01 2026",
+                "Thu Dec 24 21:40:01 2026",
+                false,
+            ),
             // 100 ns ticks: a millisecond.
             ("134000000000000000", "134000000000010000", true),
             ("134000000000010000", "134000000000000000", true),

@@ -304,16 +304,29 @@ impl fmt::Debug for VaultEntryMeta {
 }
 
 /// An entry with its secret.
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq)]
 #[expect(clippy::exhaustive_structs, reason = "mirrors the TS interface")]
 pub struct VaultEntry {
     /// Everything but the secret.
     pub meta: VaultEntryMeta,
     /// The secret.
     pub value: Secret,
-    /// The fields of the stored entry that this build does not know, by name: another build wrote them. A write keeps
-    /// them as they are while the value stays and drops them with a new value. Nothing else reads them.
+    /// What another build wrote into the stored entry and this one cannot read, by name: the fields it does not know,
+    /// and a `kind`, `source` or `scope` whose stored value it does not know (`meta` then has the default). A write
+    /// keeps them as they are while the value stays and drops them with a new value; one that sets such a field
+    /// drops its stored value. Nothing else reads them.
     pub other: BTreeMap<String, Value>,
+}
+
+impl fmt::Debug for VaultEntry {
+    /// The names in `other`, not what they hold.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("VaultEntry")
+            .field("meta", &self.meta)
+            .field("value", &self.value)
+            .field("other", &self.other.keys())
+            .finish()
+    }
 }
 
 /// The fields of a stored entry that this build knows ([`EntryOut`]).
@@ -334,11 +347,23 @@ const ENTRY_FIELDS: [&str; 14] = [
     "last4",
 ];
 
-/// What a stored entry holds beside [`ENTRY_FIELDS`].
+/// What a stored entry holds that this build cannot read: the fields beside [`ENTRY_FIELDS`], and a `kind`, a
+/// `source` or a `scope` with a value it does not know.
 fn unknown_fields(entry: &Map<String, Value>) -> BTreeMap<String, Value> {
+    let known = |name: &str, value: &Value| match name {
+        "kind" => value.as_str().and_then(VaultKind::from_name).is_some(),
+        "source" => value.as_str().and_then(VaultSource::from_name).is_some(),
+        // `{}` or `{"workspace": <text>}`.
+        "scope" => value.as_object().is_some_and(|scope| {
+            scope
+                .iter()
+                .all(|(key, v)| key == "workspace" && v.is_string())
+        }),
+        name => ENTRY_FIELDS.contains(&name),
+    };
     entry
         .iter()
-        .filter(|(name, _)| !ENTRY_FIELDS.contains(&name.as_str()))
+        .filter(|(name, value)| !known(name, value))
         .map(|(name, value)| (name.clone(), value.clone()))
         .collect()
 }
@@ -560,19 +585,38 @@ struct ScopeOut<'a> {
     workspace: &'a str,
 }
 
+/// A field as it was stored, or as this build writes it.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum AsStored<'a, T> {
+    Stored(&'a Value),
+    Ours(T),
+}
+
+/// The fields of an entry that this build does not know, without the stored values of those it does.
+struct Unknown<'a>(&'a BTreeMap<String, Value>);
+
+impl Serialize for Unknown<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let unknown = |(name, _): &(&String, &Value)| !ENTRY_FIELDS.contains(&name.as_str());
+        serializer.collect_map(self.0.iter().filter(unknown))
+    }
+}
+
 /// An entry as JSON: the TS fields in the TS order, absent ones left out, then the fields this build does not know.
+/// A `kind`, `source` or `scope` in `other` is written in place of the entry's own.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct EntryOut<'a> {
     r#ref: &'a str,
     label: &'a str,
-    kind: &'static str,
-    source: &'static str,
+    kind: AsStored<'a, &'static str>,
+    source: AsStored<'a, &'static str>,
     added_at: Value,
     updated_at: Value,
     value: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    scope: Option<ScopeOut<'a>>,
+    scope: Option<AsStored<'a, ScopeOut<'a>>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     env_name: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -586,31 +630,44 @@ pub(crate) struct EntryOut<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     last4: Option<&'a str>,
     #[serde(flatten)]
-    other: &'a BTreeMap<String, Value>,
+    other: Unknown<'a>,
 }
 
 impl<'a> From<&'a VaultEntry> for EntryOut<'a> {
     fn from(e: &'a VaultEntry) -> Self {
+        EntryOut::new(e, true)
+    }
+}
+
+impl<'a> EntryOut<'a> {
+    /// The entry as this build reads it: its own `kind`, `source` and `scope`, for a backup that this build can
+    /// restore.
+    pub(crate) fn as_read(e: &'a VaultEntry) -> Self {
+        EntryOut::new(e, false)
+    }
+
+    fn new(e: &'a VaultEntry, as_stored: bool) -> Self {
         let m = &e.meta;
+        let stored = |name: &str| e.other.get(name).filter(|_| as_stored);
         EntryOut {
             r#ref: &m.reference,
             label: &m.label,
-            kind: m.kind.as_str(),
-            source: m.source.as_str(),
+            kind: stored("kind").map_or(AsStored::Ours(m.kind.as_str()), AsStored::Stored),
+            source: stored("source").map_or(AsStored::Ours(m.source.as_str()), AsStored::Stored),
             added_at: js::number_value(m.added_at),
             updated_at: js::number_value(m.updated_at),
             value: e.value.expose(),
-            scope: m
-                .workspace
-                .as_deref()
-                .map(|workspace| ScopeOut { workspace }),
+            scope: stored("scope").map(AsStored::Stored).or_else(|| {
+                let workspace = m.workspace.as_deref()?;
+                Some(AsStored::Ours(ScopeOut { workspace }))
+            }),
             env_name: m.env_name.as_deref(),
             host: m.host.as_deref(),
             rotated_at: m.rotated_at.map(js::number_value),
             expires_at: m.expires_at.map(js::number_value),
             rotation_interval_days: m.rotation_interval_days.map(js::number_value),
             last4: m.last4.as_deref(),
-            other: &e.other,
+            other: Unknown(&e.other),
         }
     }
 }
@@ -1455,6 +1512,7 @@ fn apply(
             patch.host = Some(String::new());
         }
         let updated_at = patch.updated_at;
+        let named = (patch.kind, patch.source, patch.workspace.clone());
         let base = previous.map_or_else(
             || VaultMetaPatch {
                 source: Some(source),
@@ -1467,11 +1525,23 @@ fn apply(
             updated_at: Some(previous.map_or(now, |p| p.meta.updated_at)),
             ..patch.over(base)
         };
-        // What this build does not know of an entry belongs to its value, as the host does.
-        let other = previous
+        // What this build cannot read of an entry belongs to its value, as the host does. A stored field that this
+        // write sets anew goes.
+        let mut other = previous
             .filter(|p| p.value == value)
             .map(|p| p.other.clone())
             .unwrap_or_default();
+        if let Some(p) = previous {
+            let workspace = named.2.map(|w| Some(w).filter(|w| !w.is_empty()));
+            let set = [
+                ("kind", named.0.is_some_and(|kind| kind != p.meta.kind)),
+                ("source", named.1.is_some_and(|s| s != p.meta.source)),
+                ("scope", workspace.is_some_and(|w| w != p.meta.workspace)),
+            ];
+            for (name, _) in set.iter().filter(|(_, set)| *set) {
+                other.remove(*name);
+            }
+        }
         let mut entry = canonical(
             &reference,
             &value,
@@ -1835,5 +1905,42 @@ mod tests {
         faults.decrypt.store(false, SeqCst);
         assert_eq!(vault.read().entries["a"].value.expose(), "one");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_stored_value_this_build_does_not_know_is_written_where_the_field_stands() {
+        let stored = r#"{"ref":"a","label":"a","kind":"certificate","source":"synced","addedAt":1,"updatedAt":1,"scope":{"team":7},"zeta":true}"#;
+        let Value::Object(mut fields) = serde_json::from_str(stored).expect("json") else {
+            panic!("an object");
+        };
+        fields.shift_remove("value");
+        let entry = canonical(
+            "a",
+            &Secret::from("v"),
+            VaultMetaPatch::from_json(&fields, VaultSource::MigratedSettings),
+            1.0,
+            VaultSource::MigratedSettings,
+            unknown_fields(&fields),
+        );
+        assert_eq!(entry.meta.kind, VaultKind::Other);
+        assert_eq!(entry.meta.source, VaultSource::MigratedSettings);
+        assert_eq!(entry.meta.workspace, None);
+        let written = serde_json::to_string(&EntryOut::from(&entry)).expect("json");
+        assert_eq!(
+            written,
+            r#"{"ref":"a","label":"a","kind":"certificate","source":"synced","addedAt":1,"updatedAt":1,"value":"v","scope":{"team":7},"zeta":true}"#
+        );
+        // What it holds is not printed.
+        let shown = format!("{entry:?}");
+        assert!(
+            shown.contains("zeta") && !shown.contains("certificate"),
+            "{shown}"
+        );
+        // A value this build knows is no part of `other`.
+        let known = r#"{"kind":"token","source":"typed","scope":{"workspace":"w"}}"#;
+        let Value::Object(fields) = serde_json::from_str(known).expect("json") else {
+            panic!("an object");
+        };
+        assert!(unknown_fields(&fields).is_empty());
     }
 }

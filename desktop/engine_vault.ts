@@ -134,15 +134,24 @@ const finite = (n: unknown): number | undefined => (typeof n === "number" && Num
 
 /** The fields of a stored entry that this build knows. */
 const ENTRY_FIELDS: ReadonlySet<string> = new Set(["ref", "label", "kind", "source", "scope", "envName", "addedAt", "updatedAt", "rotatedAt", "expiresAt", "rotationIntervalDays", "last4", "value"]);
-/** The fields of a stored entry that this build does not know, by name. Another build wrote them (the Rust app
- *  keeps the `host` of a git token there). A write keeps them as they are while the value stays and drops them
- *  with a new value; metaOf never shows them. */
+/** Does this build know the stored value of one of its own fields? Only `kind`, `source` and `scope` are asked. */
+function knownValue(k: string, v: unknown): boolean {
+  if (k === "kind") return VAULT_KINDS.some((x) => x === v);
+  if (k === "source") return VAULT_SOURCES.some((x) => x === v);
+  if (k !== "scope") return true;
+  return !!v && typeof v === "object" && !Array.isArray(v) && Object.entries(v).every(([name, w]) => name === "workspace" && typeof w === "string");
+}
+/** What a stored entry holds that this build cannot read, by name: the fields it does not know (the Rust app
+ *  keeps the `host` of a git token there), and a `kind`, `source` or `scope` whose stored value it does not know.
+ *  Another build wrote them. A write keeps them as they are while the value stays and drops them with a new
+ *  value, and one that sets such a field drops its stored value; metaOf never shows them. */
 function unknownFields(e: object): Record<string, unknown> {
-  return Object.fromEntries(Object.entries(e).filter(([k, v]) => !ENTRY_FIELDS.has(k) && k !== "__proto__" && v !== undefined).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+  return Object.fromEntries(Object.entries(e).filter(([k, v]) => (!ENTRY_FIELDS.has(k) || !knownValue(k, v)) && k !== "__proto__" && v !== undefined).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
 }
 
 /** Build one entry in canonical field order (so a sealed record and its read-back compare byte-for-byte). `other`
- *  (unknownFields) goes after the fields this build knows. */
+ *  (unknownFields) goes after the fields this build knows; a `kind`, `source` or `scope` in it stands where that
+ *  field stands. */
 function canonEntry(ref: string, value: string, m: Partial<VaultEntryMeta>, fallbackAt: number, fallbackSource: VaultSource, other: Record<string, unknown> = {}): VaultEntry {
   const inferred = inferMeta(ref);
   const kind = VAULT_KINDS.find((k) => k === m.kind) ?? inferred.kind;
@@ -158,6 +167,7 @@ function canonEntry(ref: string, value: string, m: Partial<VaultEntryMeta>, fall
   };
   const ws = m.scope && typeof m.scope === "object" && typeof m.scope.workspace === "string" && m.scope.workspace ? m.scope.workspace : undefined;
   if (ws) e.scope = { workspace: ws };
+  else if ("scope" in other) Object.assign(e, { scope: other.scope });
   const envName = m.envName === undefined ? inferred.envName : m.envName;
   if (isEnvName(envName)) e.envName = envName;
   const rotatedAt = finite(m.rotatedAt); if (rotatedAt !== undefined) e.rotatedAt = rotatedAt;
@@ -166,10 +176,19 @@ function canonEntry(ref: string, value: string, m: Partial<VaultEntryMeta>, fall
   const last4 = vaultLast4(value, kind); if (last4) e.last4 = last4;
   return Object.assign(e, other);
 }
-/** The metadata of an entry: the value dropped, and the fields this build does not know. */
+/** An entry as this build reads it: its own `kind`, `source` and `scope` where the stored value is one it does
+ *  not know. */
+export function asRead(e: VaultEntry): VaultEntry {
+  const out = { ...e };
+  if (!knownValue("kind", e.kind)) out.kind = inferMeta(e.ref).kind;
+  if (!knownValue("source", e.source)) out.source = "migrated-settings";
+  if (!knownValue("scope", e.scope)) delete out.scope;
+  return out;
+}
+/** The metadata of an entry: the value dropped, and what this build cannot read. */
 export function metaOf(e: VaultEntry): VaultEntryMeta {
-  const { value: _value, ...meta } = e;
-  for (const k of Object.keys(unknownFields(e))) delete (meta as Record<string, unknown>)[k];
+  const { value: _value, ...meta } = asRead(e);
+  for (const k of Object.keys(unknownFields(e))) if (!ENTRY_FIELDS.has(k)) delete (meta as Record<string, unknown>)[k];
   return meta;
 }
 
@@ -797,8 +816,12 @@ export function mutateVault(vaultDir: string, plan: (current: VaultEntries) => V
       // An explicit `undefined` in a patch means "not given", never "clear the stored field".
       const patch: VaultMetaPatch = Object.fromEntries(Object.entries(delta.meta?.[ref] ?? {}).filter(([, v]) => v !== undefined));
       const base: Partial<VaultEntryMeta> = prev ? metaOf(prev) : { source: delta.source ?? "typed", addedAt: now };
-      // What this build does not know of an entry belongs to its value: it stays while the value does.
+      // What this build cannot read of an entry belongs to its value: it stays while the value does. A stored
+      // field that this write sets anew goes.
       const other = prev && prev.value === value ? unknownFields(prev) : {};
+      if (patch.kind !== undefined && patch.kind !== base.kind) delete other.kind;
+      if (patch.source !== undefined && patch.source !== base.source) delete other.source;
+      if (patch.scope !== undefined && (patch.scope?.workspace || undefined) !== base.scope?.workspace) delete other.scope;
       const merged = canonEntry(ref, value, { ...base, ...patch, updatedAt: prev?.updatedAt ?? now }, now, delta.source ?? "typed", other);
       const same = prev !== undefined && JSON.stringify(merged) === JSON.stringify(prev);
       next[ref] = same ? prev : canonEntry(ref, value, { ...base, ...patch, updatedAt: patch.updatedAt ?? now }, now, delta.source ?? "typed", other);

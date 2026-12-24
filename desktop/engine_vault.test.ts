@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
-  _setVaultBackendForTest, dpapi, keyringAnswered, metaOf, mutateVault, openSealed, openVault, readKeyringInBackground, readVault, sealEntries, sealSecrets, SECRETS_FILE, updateVault, vaultDerivedKey, vaultStatus, withFileLock,
+  _setVaultBackendForTest, asRead, dpapi, keyringAnswered, metaOf, mutateVault, openSealed, openVault, readKeyringInBackground, readVault, sealEntries, sealSecrets, SECRETS_FILE, updateVault, vaultDerivedKey, vaultStatus, withFileLock,
   type MasterMiss, type MasterRead, type OsKeyStore,
 } from "./engine_vault.ts";
 
@@ -258,6 +258,38 @@ describe("what another build wrote", () => {
     // A write that changes nothing writes nothing.
     const before = readFileSync(join(dir, SECRETS_FILE), "utf8");
     updateVault(dir, { set: { git_pat_a: "value-of-git_pat_a-0001" }, del: [] });
+    expect(readFileSync(join(dir, SECRETS_FILE), "utf8")).toBe(before);
+  });
+
+  test("a kind, source or scope with a value this build does not know stays as stored until a write sets it", () => {
+    const dir = scratch();
+    const key = randomBytes(32);
+    useStore(fakeStore(key));
+    mkdirSync(dir, { recursive: true });
+    const foreign = { kind: "certificate", source: "synced", scope: { type: "team", id: 7 } };
+    const entry = (ref: string): Record<string, unknown> => ({ ref, label: ref, ...foreign, addedAt: 1, updatedAt: 1, value: `value-of-${ref}-0001`, last4: "0001" });
+    const written = { a: entry("a"), b: entry("b"), c: entry("c"), d: entry("d") };
+    writeFileSync(join(dir, SECRETS_FILE), JSON.stringify(sealEntries(key, written as never)));
+
+    // Another entry changes; `b` gets another kind, `d` the kind it shows here, `c` a new value.
+    updateVault(dir, {
+      set: { other: "another-secret-0002", b: "value-of-b-0001", c: "a-new-value-0003", d: "value-of-d-0001" }, del: [],
+      meta: { b: { kind: "token" }, d: { kind: "other" } },
+    });
+    const now = stored(dir, key);
+    expect(now.a).toEqual(written.a);
+    expect(Object.keys(now.a!)).toEqual(["ref", "label", "kind", "source", "addedAt", "updatedAt", "value", "scope", "last4"]);
+    expect(now.d).toEqual(written.d);
+    expect(now.b).toMatchObject({ kind: "token", source: "synced", scope: foreign.scope });
+    expect(now.c).toMatchObject({ kind: "other", source: "migrated-settings" });
+    expect(now.c).not.toHaveProperty("scope");
+    // What the UI and a backup get is what this build reads.
+    const read = readVault(dir).entries.a!;
+    expect(metaOf(read)).toEqual({ ref: "a", label: "a", kind: "other", source: "migrated-settings", addedAt: 1, updatedAt: 1, last4: "0001" });
+    expect(asRead(read)).toEqual({ ...metaOf(read), value: "value-of-a-0001" });
+    // A write that changes nothing writes nothing.
+    const before = readFileSync(join(dir, SECRETS_FILE), "utf8");
+    updateVault(dir, { set: { a: "value-of-a-0001" }, del: [] });
     expect(readFileSync(join(dir, SECRETS_FILE), "utf8")).toBe(before);
   });
 

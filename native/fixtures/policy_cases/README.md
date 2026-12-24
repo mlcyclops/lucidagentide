@@ -63,8 +63,9 @@ decoded, makes the source unusable.
   denies it. An entry names its program without a path, in lower case and without a Windows suffix; every suffix at the
   end goes, so `build.exe.cmd` names `build`, as the command `build.exe` does.
 - `commands`: the fields of `commands.json`. On Windows a name of one or two letters between two `%` counts as a
-  variable of cmd when the line holds a quote: cmd replaces it when it is set, and what it puts there can end the quote.
-  Without a quote such a name is the text of a format (`+%Y%m%d`).
+  variable of cmd where what cmd puts there can end a quote: outside the quotes of a line that has some, and in a
+  quoted text that holds one of `| & < > ( )`. Elsewhere such a name is the text of a format (`+%Y%m%d`,
+  `"+%Y-%m-%d"`).
 
 ## git_folder_changes.json
 
