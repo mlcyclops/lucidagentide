@@ -47,6 +47,7 @@
     { "name": "Secure Enclave helper", "script": ["run", "desktop/build/compile-sep.ts"], "from": "bin/lucid-sep", "to": "repo/bin/lucid-sep", "os": "darwin" },
     { "name": "engine as one file: Windows opens thousands of small files slowly", "bundle": "desktop/dev.ts", "for": "bun", "to": "repo/desktop/dev.js", "os": "win32" },
     { "name": "AppContainer helper", "script": ["run", "--cwd", "desktop", "compile-appcontainer"], "from": "bin/lucid-appcontainer.exe", "to": "repo/bin/lucid-appcontainer.exe", "os": "win32" },
+    { "name": "OpenGL in software (Mesa), loaded only on a Windows without OpenGL 2", "script": ["run", "native/packaging/windows/fetch_software_gl.ts", "bin/software-gl"], "from": "bin/software-gl", "to": "software-gl", "needs": { "*": "opengl32.dll" }, "os": "win32" },
     { "name": "MXC sandbox", "script": ["run", "desktop/build/fetch-mxc.ts"], "from": "desktop/mxc/{os}-{arch}", "to": "mxc/{os}-{arch}", "needs": { "*": "wxc-exec.exe" }, "os": "win32" }
   ],
   "needs": {

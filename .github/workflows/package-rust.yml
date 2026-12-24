@@ -64,17 +64,6 @@ jobs:
           set -o pipefail
           cargo xtask package ${{ matrix.system }} | tee package.log
           { echo "### ${{ matrix.system }}"; sed -n '/^| part/,$p' package.log; } >> "$GITHUB_STEP_SUMMARY"
-      - name: OpenGL in software, only to start the app on this runner (Windows)
-        if: runner.os == 'Windows'
-        shell: bash
-        env:
-          MESA: "26.3.2"
-          MESA_SHA256: c84f03ab5732298821e9d72c9d459f5301a1f1a98ce9a195f0e5fabfc8056d08
-        run: |
-          curl -fsSL --retry 3 -o mesa.7z "https://github.com/pal1000/mesa-dist-win/releases/download/$MESA/mesa3d-$MESA-release-msvc.7z"
-          echo "$MESA_SHA256  mesa.7z" | sha256sum -c -
-          7z x mesa.7z -omesa x64/opengl32.dll x64/libgallium_wgl.dll x64/dxil.dll
-          echo "SOFTWARE_GL=$PWD/mesa/x64" >> "$GITHUB_ENV"
       - name: Start it, and wait for its engine
         shell: bash
         run: tools/package_start.sh native/target/package

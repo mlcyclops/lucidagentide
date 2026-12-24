@@ -39,6 +39,9 @@ omp comes from the registry with the hash in `bun.lock`, and only in a version t
 - **`lucid://` stays with the released app**: no package registers it.
 - **WebKitGTK is not linked into the Linux app.** The web view is `resources/liblucid_webview.so`, loaded with the first
   page. Without WebKitGTK 4.1 the app works, and a page says what to install. No screen opens a page yet.
+- **The app draws with OpenGL (glow) on all systems.** A Windows without OpenGL 2 (virtual machine, remote desktop, no
+  graphics driver) gets Mesa's OpenGL in software from `resources/software-gl`: the window fails to open, the app starts
+  once more with `--software-drawing`, and only then are those files loaded (`crates/lucid-app/src/software_gl.rs`).
 
 ## Measured
 
@@ -51,6 +54,18 @@ Engine alone, from start to the first answer, new home folder:
 | compiled `lucid-engine` | 0.97 to 1.12 s, 186 MB | not measured |
 
 Linux memory is PSS after 6 s, on a workstation. Windows is the working set after 5 s, on a GitHub runner.
+
+Drawing on Windows without a graphics card, the whole app at rest, on a GitHub runner (4 processors), 5 runs each:
+
+| | glow with Mesa (llvmpipe) | wgpu on DirectX 12 (WARP) |
+|---|---|---|
+| first window | 65 to 77 ms | 21 to 90 ms |
+| private memory | 77 to 78 MB | 144 to 147 MB |
+| working set | 97 to 98 MB | 93 to 96 MB |
+| processor at rest, of one core | 12 to 17 % | 164 to 182 % |
+
+Both draw about four pictures per second at rest; one costs WARP about ten times as much. Without vertical sync or with a
+shorter queue it was the same. There was no Windows with a graphics card to measure on.
 
 ## What an update function needs
 

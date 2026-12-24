@@ -20,6 +20,7 @@ mod frameless;
 mod packaged;
 mod prefs;
 mod screens;
+mod software_gl;
 
 use std::mem;
 use std::ops::ControlFlow;
@@ -426,6 +427,19 @@ fn main() -> eframe::Result {
     }
     let ctx_cell: Arc<OnceLock<egui::Context>> = Arc::default();
     let launch = Launch::from_env();
+    let package = launch.as_ref().ok().and_then(|l| l.package.as_ref());
+    let software_gl = package.and_then(|p| software_gl::file(&p.resources));
+    #[cfg(windows)]
+    if let Some(file) = &software_gl
+        && software_gl::asked(&std::env::args_os().collect::<Vec<_>>())
+        && let Err(e) = software_gl::load(file)
+    {
+        // Without it the window fails to open, and that error ends the app.
+        #[expect(clippy::print_stderr, reason = "no window to show it in")]
+        {
+            eprintln!("{}: {e}", file.display());
+        }
+    }
     let instance = match &launch {
         Ok(l) => match single_instance(l, &ctx_cell) {
             ControlFlow::Break(()) => return Ok(()),
@@ -483,6 +497,14 @@ fn main() -> eframe::Result {
         let _ = ctx_cell.set(ui.ctx().clone());
         app.frame(ui);
     });
+    let second = std::env::current_exe().ok().and_then(|exe| {
+        let args = std::env::args_os().skip(1);
+        software_gl::second_start(&r, software_gl.as_deref(), &exe, args)
+    });
+    let r = if second.is_some() { Ok(()) } else { r };
+    if let Some(cmd) = second {
+        *lock(&relaunch) = Some(cmd);
+    }
     after_window(instance, end, &relaunch);
     r
 }

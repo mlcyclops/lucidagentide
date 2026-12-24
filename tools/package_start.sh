@@ -30,24 +30,26 @@ Linux)
 *)
     home=$(cygpath -w "$HOME")
     export USERPROFILE="$home" APPDATA="$home\\AppData\\Roaming" LOCALAPPDATA="$home\\AppData\\Local"
-    # A machine without a graphics driver, as a CI runner is: Mesa's files, beside this copy of the program only.
-    if [ -n "${SOFTWARE_GL:-}" ]; then cp "$SOFTWARE_GL"/*.dll "$place/lucid-agent-rust/"; fi
-    export GALLIUM_DRIVER=llvmpipe
     export PATH="/usr/bin:/c/Windows/System32:/c/Windows" ;;
 esac
 
 "${start[@]}" >"$work/app.log" 2>&1 &
 pid=$!
+# Without OpenGL, as on a CI runner, the Windows app ends and starts again to draw in software.
+running() {
+    kill -0 "$pid" 2>/dev/null && return
+    case $(uname -s) in Darwin | Linux) false ;; *) tasklist.exe //NH //FI "IMAGENAME eq lucid-app.exe" | grep -q lucid-app ;; esac
+}
 answer=
 for _ in $(seq 1 300); do
     answer=$(curl -s -m 2 http://127.0.0.1:5329/api/health || true)
     # The front door answers before the engine behind it is up, with "ok":false.
     case $answer in *'"ok":true'*) break ;; esac
-    kill -0 "$pid" 2>/dev/null || break
+    running || break
     sleep 0.2
 done
 echo "engine: ${answer:-no answer}"
-kill -0 "$pid" 2>/dev/null || echo "the app has ended: $(wait "$pid" && echo 0 || echo $?)"
+running || echo "the app has ended: $(wait "$pid" && echo 0 || echo $?)"
 # A path as a pattern that means only itself: "(Rust)" is a group otherwise.
 literal() { printf %s "$1" | sed 's/[][().*^$?+{}|\\]/\\&/g'; }
 ours() {
@@ -57,11 +59,11 @@ ours() {
     esac
 }
 sleep 3
-alive=$(kill -0 "$pid" 2>/dev/null && echo yes || echo no)
+alive=$(running && echo yes || echo no)
 # The app itself, not xvfb-run around it. Ending it hard is the worse case: the engine has to notice by itself.
 case $(uname -s) in
 Darwin | Linux) pkill -f "$(literal "$app")" || true ;;
-*) for p in $(ours); do taskkill.exe //PID "$p" //F >/dev/null 2>&1 || true; break; done ;;
+*) taskkill.exe //IM lucid-app.exe //F >/dev/null 2>&1 || true ;;
 esac
 for _ in $(seq 1 100); do
     left=$(ours)
