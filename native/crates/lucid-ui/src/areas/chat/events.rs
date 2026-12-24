@@ -229,6 +229,8 @@ pub enum ChatEvent {
         /// It died of a usage limit after output.
         usage_limit: bool,
     },
+    /// `note`: one line the transcript keeps as a note chip.
+    Note(String),
     /// `health`: the harness probed or recovered the session by itself.
     Health {
         /// `probe` or `recover`.
@@ -442,6 +444,7 @@ impl ChatEvent {
                 reason: s(v, "reason"),
                 needs_user: flag(v, "needsUser"),
             },
+            "note" => Self::Note(s(v, "text")),
             "error" => Self::Error(s(v, "message")),
             other => Self::Unknown(other.to_owned()),
         })

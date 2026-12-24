@@ -563,6 +563,7 @@
         "ANY /api/model/chosen",
         "ANY /api/model/last",
         "ANY /api/modes",
+        "POST /api/agent/open-work",
         "POST /api/needed",
         "ANY /api/net-status",
         "POST /api/newSession",
