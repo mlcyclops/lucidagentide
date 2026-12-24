@@ -13,7 +13,7 @@ use egui::{Align, Color32, Id, Layout, Role, Ui, vec2};
 use lucid_ui_kit::look::{Look, Part as LookPart, look};
 use lucid_ui_kit::paint::{mix, paint_icon};
 use lucid_ui_kit::parts::thread::boxed;
-use lucid_ui_kit::parts::{keyed, settling};
+use lucid_ui_kit::parts::{Settling, keyed, settling};
 use lucid_ui_kit::type_scale::{self, TypeStyle};
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone, tooltip};
 use serde_json::Value as Json;
@@ -141,31 +141,26 @@ impl Answer {
 }
 
 /// How an ask was answered.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Verdict {
     Allowed,
     /// This and every later ask of its kind (`danger`).
     AllowedAll,
     Denied,
+    /// The engine did not say what the option does: its own words.
+    Named(String),
     /// Still open when the turn ended.
     TurnEnded,
 }
 
-/// Whether an option lets the agent go on. The kind the engine sent decides: `reject`, `reject_once` and
-/// `reject_always` refuse, every other kind allows. An option without a kind is read by the words of its id
-/// after the colon (`exec:deny`).
+/// Whether an option lets the agent go on, by the kind the engine sent: `reject`, `reject_once` and
+/// `reject_always` refuse, every other kind allows. `None` without a kind: nothing is guessed.
 ///
 /// It names the answer and picks the button's look; the engine acts on the option id it gets back.
 #[must_use]
-pub fn is_allow_opt(kind: Option<&str>, option_id: &str) -> bool {
-    if let Some(kind) = kind.filter(|k| !k.is_empty()) {
-        return !kind.to_lowercase().starts_with("reject");
-    }
-    let id = option_id.to_lowercase();
-    let answer = id.rsplit(':').next().unwrap_or_default();
-    !answer
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .any(|w| ["reject", "deny", "block", "no", "never", "cancel"].contains(&w))
+pub fn is_allow_opt(kind: Option<&str>) -> Option<bool> {
+    let kind = kind.filter(|k| !k.is_empty())?;
+    Some(!kind.to_lowercase().starts_with("reject"))
 }
 
 /// Every permission ask this conversation saw.
@@ -287,10 +282,11 @@ impl Approvals {
             None => Verdict::Denied,
             Some(oid) => {
                 let opt = card.options.iter().find(|o| o.option_id == oid)?;
-                match (is_allow_opt(opt.kind.as_deref(), oid), opt.kind.as_deref()) {
-                    (true, Some("danger")) => Verdict::AllowedAll,
-                    (true, _) => Verdict::Allowed,
-                    (false, _) => Verdict::Denied,
+                match (is_allow_opt(opt.kind.as_deref()), opt.kind.as_deref()) {
+                    (Some(true), Some("danger")) => Verdict::AllowedAll,
+                    (Some(true), _) => Verdict::Allowed,
+                    (Some(false), _) => Verdict::Denied,
+                    (None, _) => Verdict::Named(opt.name.clone()),
                 }
             }
         };
@@ -329,9 +325,9 @@ impl Approvals {
         let card = &mut self.cards[i];
         let verdict = card.waiting.take()?;
         match receipt {
-            Receipt::Taken => self.choose(id, None, verdict)?.toast,
+            Receipt::Taken => self.choose(id, None, &verdict)?.toast,
             Receipt::Failed(_) if card.ended => {
-                self.choose(id, None, Verdict::TurnEnded)?;
+                self.choose(id, None, &Verdict::TurnEnded)?;
                 None
             }
             Receipt::Failed(why) => {
@@ -353,11 +349,12 @@ impl Approvals {
     }
 
     /// app.ts `choose`: records the result; a docked card leaves with a toast.
-    fn choose(&mut self, id: &str, oid: Option<&str>, verdict: Verdict) -> Option<Answer> {
+    fn choose(&mut self, id: &str, oid: Option<&str>, verdict: &Verdict) -> Option<Answer> {
         let ok = matches!(verdict, Verdict::Allowed | Verdict::AllowedAll);
         let label = match verdict {
             Verdict::Allowed | Verdict::AllowedAll => "Allowed",
             Verdict::Denied => "Denied",
+            Verdict::Named(name) => name,
             Verdict::TurnEnded => "Denied (turn ended)",
         };
         let i = self
@@ -367,8 +364,9 @@ impl Approvals {
         self.answered.insert(id.to_owned());
         let toast = if self.cards[i].docked() {
             let card = self.cards.remove(i);
-            let all = verdict == Verdict::AllowedAll;
+            let all = *verdict == Verdict::AllowedAll;
             let desc = match (&card.kind, ok) {
+                _ if matches!(verdict, Verdict::Named(_)) => "The agent has your answer.",
                 (AskKind::Command { .. }, true) if all => "Every command now runs without asking.",
                 (_, true) if all => "Every site can now be visited without asking.",
                 (AskKind::Command { .. }, true) => "The agent can run the command.",
@@ -378,7 +376,12 @@ impl Approvals {
                 (_, true) => "The agent can reach the site.",
                 (_, false) => "The agent won't reach that site.",
             };
-            let t = ToastOpts::new(if ok { "Allowed" } else { "Blocked" }, desc).timeout(2200.0);
+            let title = match verdict {
+                Verdict::Named(name) => name,
+                _ if ok => "Allowed",
+                _ => "Blocked",
+            };
+            let t = ToastOpts::new(title, desc).timeout(2200.0);
             Some(if ok && !all {
                 t
             } else {
@@ -408,7 +411,7 @@ impl Approvals {
             .map(|c| c.id.clone())
             .collect();
         open.iter()
-            .filter_map(|id| self.choose(id, None, Verdict::TurnEnded))
+            .filter_map(|id| self.choose(id, None, &Verdict::TurnEnded))
             .collect()
     }
 
@@ -434,8 +437,6 @@ impl Approvals {
             .filter(|c| c.result.is_none())
             .map(|c| c.id.as_str())
             .collect();
-        let settling =
-            !open.is_empty() && settling(ui.ctx(), Id::unique(("lucid-asks", turn)), open);
         for c in mine() {
             ui.add_space(8.0);
             let want = ask_width(ui, l, c);
@@ -459,20 +460,20 @@ impl Approvals {
                     };
                     full_text(ui, (&c.id, "body"), l.ask.text, &body, (l.txt_2, TEXT_MAX));
                     ui.add_space(9.0);
-                    match &c.result {
-                        Some((label, ok)) => {
-                            let (icon, ink) = if *ok {
-                                ("check", l.green)
-                            } else {
-                                ("close", l.txt_3)
-                            };
-                            ui.horizontal(|ui| {
-                                glyph(ui, icon, 13.0, ink);
-                                ui.add_space(7.0);
-                                l.ask.text.weight(600.0).line_label(ui, label, ink);
-                            });
-                        }
-                        None => out = out.take().or_else(|| option_row(ui, c, settling)),
+                    if let Some((label, ok)) = &c.result {
+                        let (icon, ink) = if *ok {
+                            ("check", l.green)
+                        } else {
+                            ("close", l.txt_3)
+                        };
+                        ui.horizontal(|ui| {
+                            glyph(ui, icon, 13.0, ink);
+                            ui.add_space(7.0);
+                            l.ask.text.weight(600.0).line_label(ui, label, ink);
+                        });
+                    } else {
+                        let rule = settling(ui.ctx(), Id::unique(("lucid-ask", &c.id)), &open);
+                        out = out.take().or_else(|| option_row(ui, c, rule));
                     }
                     ui.add_space(11.0);
                 });
@@ -554,7 +555,6 @@ impl Approvals {
         let docked = || self.cards.iter().filter(|c| c.docked());
         // Every card below one that leaves moves up, not only the next.
         let ids: Vec<&str> = docked().take(DRAWN).map(|c| c.id.as_str()).collect();
-        let settling = settling(ui.ctx(), Id::unique("lucid-asks-dock"), ids);
         for c in docked().take(DRAWN) {
             let danger = matches!(c.kind, AskKind::Command { danger: true, .. });
             let edge = if danger {
@@ -564,12 +564,14 @@ impl Approvals {
             };
             let want = dock_width(ui, l, c);
             let top = ui.cursor().top();
-            // What the card needs besides its long texts, from the last frame.
-            let rest_id = Id::unique(("lucid-ask-rest", &c.id));
-            let rest = ui.data(|d| d.get_temp::<f32>(rest_id));
             let explained = self.explained.get(&c.id);
             let has_why = matches!(&c.kind, AskKind::Command { program, reason, .. } if program.is_some() || reason.is_some());
             let has_tldr = matches!(explained, Some(Explained::Said { hidden: false, .. }));
+            // What the card needs besides its long texts, measured once for each make of the card.
+            let make = make_of(c, explained, want.min(ui.available_width()));
+            let rest_id = Id::unique(("lucid-ask-rest", &c.id));
+            let measured = ui.data(|d| d.get_temp::<(Id, f32)>(rest_id));
+            let rest = measured.map(|(_, r)| r);
             let texts = 1.0 + f32::from(u8::from(has_why)) + f32::from(u8::from(has_tldr));
             let text_h = rest.map_or(TEXT_MAX, |r| {
                 ((room - r) / texts).clamp(WHY.line_px(), TEXT_MAX)
@@ -628,16 +630,15 @@ impl Approvals {
                             }
                             _ => {}
                         }
-                        if let Some(p) = option_row(ui, c, settling) {
-                            out = Some(p);
-                        }
+                        let rule = settling(ui.ctx(), Id::unique(("lucid-ask", &c.id)), &ids);
+                        out = option_row(ui, c, rule).or(out.take());
                         ui.add_space(11.0);
                     });
                 });
             });
-            let now = ui.min_rect().bottom() - top - text_drawn;
-            if rest.is_none_or(|r| (r - now).abs() > 0.5) {
-                ui.data_mut(|d| d.insert_temp(rest_id, now));
+            if measured.is_none_or(|(m, _)| m != make) {
+                let rest = ui.min_rect().bottom() - top - text_drawn;
+                ui.data_mut(|d| d.insert_temp(rest_id, (make, rest)));
                 ui.ctx().request_repaint();
             }
         }
@@ -652,6 +653,18 @@ impl Approvals {
         }
         out
     }
+}
+
+/// What decides how high a card is besides its long texts. Their own height is not in it, so what they are given
+/// never asks for another measure.
+fn make_of(c: &PermCard, explained: Option<&Explained>, width: f32) -> Id {
+    let hidden = matches!(explained, Some(Explained::Said { hidden: true, .. }));
+    let said = (explained.map(std::mem::discriminant), hidden);
+    Id::unique((
+        width.round().to_bits(),
+        (c.failed, c.waiting.is_some()),
+        said,
+    ))
 }
 
 /// Why a command is asked about: its program and the reason.
@@ -872,6 +885,10 @@ fn target_ui(
             ui.add_space(l.ask_target.gap);
             ui.horizontal_top(&mut tools);
         });
+        // The row is as high as the higher of the two.
+        text_h = text_h
+            .max(size.y)
+            .max(tldr.map_or(0.0, |_| l.button.height()));
     });
     (text_h, pressed)
 }
@@ -883,7 +900,7 @@ const BAR: f32 = 10.0;
 
 /// What the user judges, wrapped in full (app.ts `.perm-detail`), with what draws nothing named
 /// ([`plain_sight`]). Text over `max_h` scrolls: its bar is always in view, and a line under it says how much
-/// more there is. Returns the height the text took.
+/// more there is. Returns the height it all took.
 fn full_text(
     ui: &mut Ui,
     salt: (&String, &str),
@@ -907,6 +924,11 @@ fn full_text(
         job.wrap.max_width = (ui.available_width() - BAR).max(0.0);
         galley = ui.painter().layout_job(job);
     }
+    let max_h = if cut {
+        (max_h - MORE.line_px()).max(style.line_px())
+    } else {
+        max_h
+    };
     let out = ui
         .scope(|ui| {
             let mut area = egui::ScrollArea::vertical()
@@ -934,7 +956,8 @@ fn full_text(
             1.0 => "1 more line below".to_owned(),
             n => format!("{n:.0} more lines below"),
         };
-        MORE.label(ui, &said, l.amber);
+        let line = MORE.label(ui, &said, l.amber);
+        return line.rect.bottom() - out.inner_rect.top();
     }
     height
 }
@@ -942,19 +965,17 @@ fn full_text(
 /// How much more there is under a text that is cut.
 const MORE: TypeStyle = type_scale::LABEL.weight(600.0).mono();
 
-/// A card's answers. They take no press while the card is `settling` or an answer is on its way.
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "takes the answer of `settling` as it is"
-)]
-fn option_row(ui: &mut Ui, c: &PermCard, settling: bool) -> Option<(String, String)> {
+/// A card's answers, under their `rule`. They take no press either while an answer is on its way.
+fn option_row(ui: &mut Ui, c: &PermCard, rule: Settling) -> Option<(String, String)> {
     let l = look(ui.ctx());
     if c.failed {
         WHY.label(ui, "Your answer was not taken. Answer again.", l.red_txt);
         ui.add_space(6.0);
     }
-    let on = !settling && c.waiting.is_none();
-    let out = ui.add_enabled_ui(on, |ui| options_ui(ui, c)).inner;
+    let out = rule.answers(ui, |ui| {
+        ui.add_enabled_ui(c.waiting.is_none(), |ui| options_ui(ui, c))
+            .inner
+    });
     if c.waiting.is_some() {
         ui.add_space(6.0);
         WHY.label(ui, "Sending your answer\u{2026}", l.txt_2);
@@ -967,7 +988,7 @@ fn options_ui(ui: &mut Ui, c: &PermCard) -> Option<(String, String)> {
     let l = look(ui.ctx());
     let mut options = |ui: &mut Ui, size: PartSize| {
         for o in &c.options {
-            let allow = is_allow_opt(o.kind.as_deref(), &o.option_id);
+            let allow = is_allow_opt(o.kind.as_deref()) == Some(true);
             // `eg-allow` for once, `eg-danger` for good, `eg-block` for no.
             let part = match (size, allow) {
                 _ if o.kind.as_deref() == Some("danger") => &l.ask_always,
@@ -1069,22 +1090,41 @@ mod tests {
 
     #[test]
     fn the_kind_of_an_option_decides() {
-        for (kind, id, allows) in [
-            (Some("allow"), "exec:allow-once", true),
-            (Some("danger"), "exec:danger", true),
-            (Some("danger"), "egress:danger", true),
-            (Some("reject"), "exec:deny", false),
-            (Some("reject"), "grant:deny", false),
-            (Some("reject_always"), "allow", false),
-            (Some("allow_once"), "no", true),
-            // Without a kind the words of the id decide.
-            (None, "grant:deny", false),
-            (None, "grant:allow", true),
-            (None, "egress:allow-once", true),
-            (None, "exec:danger", true),
-            (Some(""), "deny", false),
+        for (kind, allows) in [
+            (Some("allow"), Some(true)),
+            (Some("allow_once"), Some(true)),
+            (Some("danger"), Some(true)),
+            (Some("reject"), Some(false)),
+            (Some("reject_always"), Some(false)),
+            (Some(""), None),
+            (None, None),
         ] {
-            assert_eq!(is_allow_opt(kind, id), allows, "{kind:?} {id}");
+            assert_eq!(is_allow_opt(kind), allows, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn an_answer_without_a_kind_is_named_by_its_own_words() {
+        let mut a = Approvals::default();
+        for (n, id) in ["do-not-allow", "disallow", "allow"]
+            .into_iter()
+            .enumerate()
+        {
+            let docked =
+                format!(r#"{{"id":"d{n}","tool":"fetch","egress":true,"url":"https://x.dev"}}"#);
+            a.add(&docked, 1, vec![opt(id, "Not this one", "")]);
+            let (_, toast) = answer(&mut a, &format!("d{n}"), id);
+            assert_eq!(toast.expect("toast").title, "Not this one", "{id}");
+            a.add(
+                &format!(r#"{{"id":"i{n}","tool":"edit"}}"#),
+                1,
+                vec![opt(id, "Not this one", "")],
+            );
+            answer(&mut a, &format!("i{n}"), id);
+            assert_eq!(
+                a.cards().last().and_then(|c| c.result.clone()),
+                Some(("Not this one".into(), false))
+            );
         }
     }
 

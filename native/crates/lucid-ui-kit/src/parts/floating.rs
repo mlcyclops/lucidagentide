@@ -12,6 +12,7 @@ use egui::{
     Shape, Ui, Vec2, WidgetInfo, pos2, vec2,
 };
 
+use super::settle::Settling;
 use super::{Button, IconButton, surface};
 use crate::look::{Look, Part, look};
 use crate::paint::{Fill, fill_rect, paint_icon};
@@ -62,7 +63,7 @@ pub struct Dialog<'a> {
     id: Id,
     name: &'a str,
     width: f32,
-    settling: bool,
+    settling: Option<Settling>,
 }
 
 impl<'a> Dialog<'a> {
@@ -72,18 +73,14 @@ impl<'a> Dialog<'a> {
             id,
             name,
             width: 440.0,
-            settling: false,
+            settling: None,
         }
     }
 
-    /// Whether it still takes no input ([`settling`](super::settling)): its content is disabled, only its
-    /// controls look it, and nothing asks it to close.
-    #[expect(
-        clippy::fn_params_excessive_bools,
-        reason = "takes the answer of `settling` as it is"
-    )]
-    pub fn settling(mut self, yes: bool) -> Self {
-        self.settling = yes;
+    /// Its [`Settling`]: while that holds, its content is disabled, only its controls look it, and nothing asks
+    /// it to close. After its content moved it takes no press.
+    pub fn settling(mut self, rule: Settling) -> Self {
+        self.settling = Some(rule);
         self
     }
 
@@ -105,6 +102,14 @@ impl<'a> Dialog<'a> {
         }
         let l = look(ctx);
         let part = &l.dialog;
+        let held = self.settling.is_some_and(Settling::held);
+        let add = |ui: &mut Ui| {
+            let out = ui.scope(add);
+            if let Some(rule) = self.settling {
+                rule.painted(ui, out.response.rect);
+            }
+            out.inner
+        };
         let window = ctx.content_rect();
         let width = self.width.min(window.width() * 0.9);
         let area = Modal::default_area(self.id)
@@ -115,7 +120,7 @@ impl<'a> Dialog<'a> {
             .frame(Frame::NONE)
             .backdrop_color(Scrim::Dialog.color(l))
             .show(ctx, |ui| {
-                if self.settling {
+                if held {
                     ui.visuals_mut().disabled_alpha = 1.0;
                     ui.disable();
                 }
@@ -134,7 +139,7 @@ impl<'a> Dialog<'a> {
                 .inner
             });
         // Asked either way: it also takes the Escape key.
-        if out.should_close() && !self.settling {
+        if out.should_close() && !held {
             *open = false;
         }
         Some(out.inner)
