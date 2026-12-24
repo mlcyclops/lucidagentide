@@ -74,7 +74,11 @@ export interface VaultStatus { custody: VaultCustody; state: VaultState; detail?
 export interface MasterMiss { missing: "absent" | "unavailable" | "unreadable"; detail?: string; slow?: boolean }
 export type MasterRead = Buffer | MasterMiss;
 /** One OS key store bound to one vault directory. Injectable (`_setVaultBackendForTest`). */
-export interface OsKeyStore { readonly kind: VaultBackendKind; read(): MasterRead; readLater?(): Promise<MasterRead>; create(key: Buffer): boolean }
+export interface OsKeyStore {
+  readonly kind: VaultBackendKind; read(): MasterRead; readLater?(): Promise<MasterRead>; create(key: Buffer): boolean;
+  /** `create` without holding the event loop, for a store whose answer can take as long as a person takes. */
+  createLater?(key: Buffer): Promise<boolean>;
+}
 export type OsKeyStoreFactory = (vaultDir: string) => OsKeyStore | null;
 
 /** The vault directory for a settings file: `LUCID_ENGINE_VAULT_DIR`, else beside the settings file, so the
@@ -372,26 +376,33 @@ function readNow(steps: KeySteps): MasterRead {
     s = steps.next({ status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "", ...(error ? { error } : {}) });
   }
 }
+/** One call of a tool without holding the event loop. `input` goes to its stdin. */
+async function toolLater({ bin, args }: ToolCall, limitMs: number, input?: string): Promise<ToolResult> {
+  const done = Promise.withResolvers<ToolResult>();
+  const child = spawn(bin, args, { stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"] });
+  let stdout = "", stderr = "";
+  child.stdout!.setEncoding("utf8").on("data", (t: string) => { stdout += t; });
+  child.stderr!.setEncoding("utf8").on("data", (t: string) => { stderr += t; });
+  child.on("error", (e) => done.resolve({ status: null, stdout, stderr, error: errCode(e) ?? e.message }));
+  child.on("close", (status) => done.resolve({ status, stdout, stderr }));
+  if (input !== undefined) { child.stdin!.on("error", () => { /* the tool ended first: `close` says how */ }); child.stdin!.end(input); }
+  const timer = setTimeout(() => { child.kill("SIGKILL"); done.resolve({ status: null, stdout, stderr, slow: true }); }, limitMs);
+  timer.unref();
+  const r = await done.promise;
+  clearTimeout(timer);
+  return r;
+}
 /** The same steps without holding the event loop. The user may have to type a password first, hence the longer limit. */
 async function readLater(steps: KeySteps): Promise<MasterRead> {
   for (let s = steps.next(); ; ) {
     if (s.done) return s.value;
-    const { bin, args } = s.value;
-    const done = Promise.withResolvers<ToolResult>();
-    const child = spawn(bin, args, { stdio: ["ignore", "pipe", "pipe"] });
-    let stdout = "", stderr = "";
-    child.stdout.setEncoding("utf8").on("data", (t: string) => { stdout += t; });
-    child.stderr.setEncoding("utf8").on("data", (t: string) => { stderr += t; });
-    child.on("error", (e) => done.resolve({ status: null, stdout, stderr, error: errCode(e) ?? e.message }));
-    child.on("close", (status) => done.resolve({ status, stdout, stderr }));
-    const timer = setTimeout(() => { child.kill("SIGKILL"); done.resolve({ status: null, stdout, stderr, slow: true }); }, BACKGROUND_LIMIT_MS);
-    timer.unref();
-    const r = await done.promise;
-    clearTimeout(timer);
+    const r = await toolLater(s.value, BACKGROUND_LIMIT_MS);
     if (r.slow) return slowMiss(NOT_ANSWERED);
     s = steps.next(r);
   }
 }
+/** Whether a tool stored the key. */
+const stored = (r: ToolResult): boolean => !r.error && !r.slow && r.status === 0;
 
 function keychainStore(dir: string): OsKeyStore | null {
   if (!existsSync(SECURITY_BIN)) return null;
@@ -403,6 +414,7 @@ function keychainStore(dir: string): OsKeyStore | null {
     if (r.status !== 0) return { missing: "unreadable", detail: `security exited ${r.status}: ${r.stderr.trim().slice(0, 120)}` };
     return decodeKey(r.stdout);
   }
+  const add = (key: Buffer): string => `add-generic-password -s "${KEYCHAIN_SERVICE}" -a "${account}" -l "${KEYCHAIN_SERVICE}" -w "${key.toString("base64")}"\n`;
   return {
     kind: "keychain",
     read: () => readNow(steps()),
@@ -412,10 +424,10 @@ function keychainStore(dir: string): OsKeyStore | null {
       // One command, then EOF ends the session: `security -i` has no `quit` command, and the old trailing
       // `quit` line made it exit 1 after a successful add, so no Mac ever got a master key (found by
       // vault-backends.yml on a real Keychain, v2.5.1 beta review).
-      const line = `add-generic-password -s "${KEYCHAIN_SERVICE}" -a "${account}" -l "${KEYCHAIN_SERVICE}" -w "${key.toString("base64")}"\n`;
-      const r = spawnSync(SECURITY_BIN, ["-i"], { input: line, encoding: "utf8", timeout: SPAWN_TIMEOUT_MS });
+      const r = spawnSync(SECURITY_BIN, ["-i"], { input: add(key), encoding: "utf8", timeout: SPAWN_TIMEOUT_MS });
       return !r.error && r.status === 0;
     },
+    createLater: async (key) => stored(await toolLater({ bin: SECURITY_BIN, args: ["-i"] }, SPAWN_TIMEOUT_MS, add(key))),
   };
 }
 
@@ -440,14 +452,16 @@ function libsecretStore(dir: string): OsKeyStore {
     }
     return { missing: "unavailable", detail: `secret-tool exited ${r.status}${stderr ? `: ${stderr.slice(0, 120)}` : ""}` };
   }
+  const store = ["store", "--label=LUCID engine vault", "service", LIBSECRET_SERVICE, "account", account];
   return {
     kind: "libsecret",
     read: () => readNow(steps()),
     readLater: () => readLater(steps()),
     create(key) {
-      const r = spawnSync("secret-tool", ["store", "--label=LUCID engine vault", "service", LIBSECRET_SERVICE, "account", account], { input: key.toString("base64"), encoding: "utf8", timeout: SPAWN_TIMEOUT_MS });
+      const r = spawnSync("secret-tool", store, { input: key.toString("base64"), encoding: "utf8", timeout: SPAWN_TIMEOUT_MS });
       return !r.error && r.status === 0;
     },
+    createLater: async (key) => stored(await toolLater({ bin: "secret-tool", args: store }, SPAWN_TIMEOUT_MS, key.toString("base64"))),
   };
 }
 
@@ -470,12 +484,17 @@ const reread = new Map<string, string>();
 /** How long a miss is trusted before the backend is asked again (spawning `security` per load is not free). */
 const MISS_TTL_MS: Record<MasterMiss["missing"], number> = { absent: 5_000, unavailable: 30_000, unreadable: 30_000 };
 const NO_FILE = "none";
+/** A master key that could not be stored in this run of the engine, by vault directory, and why. A read does not ask
+ *  again; a save does, because the user wants it. */
+const refused = new Map<string, string>();
+/** The master keys being stored in the background, by vault directory. */
+const minting = new Set<string>();
 
 /** Test-only: replace the OS backend (a factory returning null = no backend); null restores the real one.
  *  Clears every cache so the next call sees the new backend. */
 export function _setVaultBackendForTest(f: OsKeyStoreFactory | null): void {
   factory = f ?? defaultFactory;
-  stores.clear(); masters.clear(); reads.clear(); failures.clear(); reread.clear();
+  stores.clear(); masters.clear(); reads.clear(); failures.clear(); reread.clear(); refused.clear(); minting.clear();
   asking.clear(); onKey = null;
 }
 
@@ -565,6 +584,11 @@ function readLockFile(path: string): { raw: string; mtimeMs: number } {
  *  live process is waited for, up to `timeoutMs`, then this throws (it never proceeds without the lock).
  *  Release unlinks the file only while it still carries OUR token. */
 export function withFileLock<T>(path: string, fn: () => T, opts: { timeoutMs?: number; staleMs?: number } = {}): T {
+  const release = takeFileLock(path, opts);
+  try { return fn(); } finally { release(); }
+}
+/** Take the lock of withFileLock and return its release, for a holder that awaits. */
+function takeFileLock(path: string, opts: { timeoutMs?: number; staleMs?: number } = {}): () => void {
   const timeoutMs = opts.timeoutMs ?? LOCK_WAIT_MS;
   const staleMs = opts.staleMs ?? LOCK_STALE_MS;
   const token = randomBytes(12).toString("hex");
@@ -579,9 +603,7 @@ export function withFileLock<T>(path: string, fn: () => T, opts: { timeoutMs?: n
     }
     if (fd !== null) {
       try { writeFileSync(fd, JSON.stringify({ pid: process.pid, token, ts: Date.now() })); } finally { closeSync(fd); }
-      try { return fn(); } finally {
-        try { if (readLockFile(path).raw.includes(token)) unlinkSync(path); } catch { /* already gone */ }
-      }
+      return () => { try { if (readLockFile(path).raw.includes(token)) unlinkSync(path); } catch { /* already gone */ } };
     }
     let holder = "a lock being released";
     try {
@@ -615,6 +637,30 @@ export function withFileLock<T>(path: string, fn: () => T, opts: { timeoutMs?: n
   }
 }
 
+const NOT_STORED = (store: OsKeyStore): string => `${store.kind} refused to store a new master key`;
+
+/** Store a new master key without holding the engine up, under the rules of ensureMasterKey and mutateVault: both locks
+ *  are held until the store has answered, and no key is made over sealed data. One attempt: a store that refuses, or
+ *  does not answer within SPAWN_TIMEOUT_MS, is remembered in `refused`. A lock another engine holds means that engine
+ *  is at it; its key is found by the next read. */
+function mintLater(dir: string, store: OsKeyStore): void {
+  const held: (() => void)[] = [];
+  const release = (): void => { for (const free of held.splice(0).reverse()) free(); };
+  try {
+    for (const lock of [SECRETS_LOCK, MASTER_LOCK]) held.push(takeFileLock(join(dir, lock), { timeoutMs: 0 }));
+    const now = store.read();
+    if (Buffer.isBuffer(now) || now.missing !== "absent" || sealedFilesIn(dir).length) { release(); return; }
+  } catch { release(); return; }
+  const key = randomBytes(32);
+  minting.add(dir);
+  void store.createLater!(key).catch(() => false).then((created) => {
+    key.fill(0);
+    release();
+    if (!minting.delete(dir)) return; // another backend was set meanwhile
+    if (created) masters.delete(dir); else refused.set(dir, NOT_STORED(store));
+  });
+}
+
 /** Read the master key, creating it when (and only when) no record exists. Creation runs under the
  *  `master.lock` owner-token lock and re-reads afterwards, so two engines racing at first start agree on
  *  one key. A record that exists but cannot be read is reported, never replaced. `mayCreate: false` reads
@@ -629,7 +675,8 @@ export function ensureMasterKey(store: OsKeyStore, dir: string, opts: { mayCreat
     const key = randomBytes(32);
     const created = store.create(key);
     key.fill(0);
-    if (!created) return { missing: "unavailable", detail: `${store.kind} refused to store a new master key` };
+    if (!created) { refused.set(dir, NOT_STORED(store)); return { missing: "unavailable", detail: NOT_STORED(store) }; }
+    refused.delete(dir);
     const stored = store.read(); // the stored record, not the local copy, is the truth both racers agree on
     return Buffer.isBuffer(stored) || stored.missing !== "absent" ? stored : { missing: "unavailable", detail: `${store.kind} stored the master key but cannot read it back` };
   });
@@ -742,7 +789,7 @@ export function mutateVault(vaultDir: string, plan: (current: VaultEntries) => V
   const dir = resolve(vaultDir);
   const store = storeFor(dir);
   if (!store) throw new Error(`no OS vault backend on ${process.platform}`);
-  if (silent(dir, store)) throw new Error(`${NOT_ANSWERED}, so nothing was saved. Try again in a moment.`);
+  if (silent(dir, store) || minting.has(dir)) throw new Error(`${NOT_ANSWERED}, so nothing was saved. Try again in a moment.`);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   return withFileLock(join(dir, SECRETS_LOCK), () => {
     // Security review VAULT-MASTER-RECREATE: a key is minted only for a directory holding no sealed data.
@@ -832,14 +879,22 @@ export function vaultStatus(vaultDir: string): VaultStatus {
 /** P-WAKE.1 (ADR-0483): a 32-byte key for one engine-internal `purpose`, derived from this vault's master key
  *  (HMAC-SHA-256 as the PRF, through the FIPS module). Never stored and never listed, so it adds no vault entry
  *  the user sees. The master key is minted on first use only under the same rule as mutateVault (no sealed data
- *  on disk). Null when the backend or the master key is unavailable. */
+ *  on disk). Null when the backend or the master key is unavailable.
+ *
+ *  This is a read: it never waits for a store that has to make the key. Where the store can answer later (the engine,
+ *  readKeyringInBackground), the key is made in the background and this returns null until it is there; a store that
+ *  did not take the key is not asked again by a read. */
 export function vaultDerivedKey(vaultDir: string, purpose: string): Buffer | null {
   if (typeof Bun === "undefined") return null;
   const dir = resolve(vaultDir);
   const store = storeFor(dir);
-  if (!store || silent(dir, store)) return null;
+  if (!store || silent(dir, store) || minting.has(dir)) return null;
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const master = withFileLock(join(dir, SECRETS_LOCK), () => ensureMasterKey(store, dir, { mayCreate: sealedFilesIn(dir).length === 0 }));
-  if (!Buffer.isBuffer(master)) return null;
+  const later = !!onKey && !!store.createLater;
+  const master = withFileLock(join(dir, SECRETS_LOCK), () => ensureMasterKey(store, dir, { mayCreate: !later && !refused.has(dir) && sealedFilesIn(dir).length === 0 }));
+  if (!Buffer.isBuffer(master)) {
+    if (later && master.missing === "absent" && !refused.has(dir)) mintLater(dir, store);
+    return null;
+  }
   return hmacSha256(master, Buffer.from(`lucid-engine-vault-derived-key-v1:${purpose}`, "utf8"));
 }
