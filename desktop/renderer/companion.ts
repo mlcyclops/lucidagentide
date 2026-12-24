@@ -60,6 +60,15 @@ export function typedWork(fields: Iterable<HTMLInputElement | HTMLTextAreaElemen
   return "";
 }
 
+/** What this window does about the engine's turn: "follow" one that runs, "show" one that has ended and was never on
+ *  screen here (the other window started it, and it was over before this window asked), or nothing. `shown` is the
+ *  last turn this window has shown; undefined until it has looked once, because what ended before is in the session. */
+export function turnToShow(status: { turnId: string; running: boolean } | null, shown: string | null | undefined): "follow" | "show" | null {
+  if (!status) return null;
+  if (status.running) return "follow";
+  return shown !== undefined && status.turnId !== shown ? "show" : null;
+}
+
 /** Open `place`: `name` or `name/rest` with an opener of `direct`, else press its controls, each once it is there and
  *  not hidden by the build (Creator Studio shows late). */
 export async function openPlace(place: string, find: (sel: string) => HTMLElement | null, pause: (ms: number) => Promise<void>, direct: Readonly<Record<string, (rest: string) => void>> = {}): Promise<boolean> {
