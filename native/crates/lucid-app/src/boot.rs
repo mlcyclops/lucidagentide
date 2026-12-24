@@ -141,9 +141,9 @@ pub(crate) struct Launch {
     pub(crate) flavor: &'static FlavorInfo,
     /// `LUCID_BUILD_CAPABILITIES` of a dev run.
     pub(crate) capabilities: Vec<String>,
-    /// The bun that runs `desktop/dev.ts` (the fallback path when none was found).
+    /// The bun that runs `desktop/dev.ts` and server plugins (the fallback path when none was found).
     pub(crate) bun: PathBuf,
-    /// This process's executable (`LUCID_HOST_EXE`, `LUCID_ELECTRON_EXE`).
+    /// This process's executable (`LUCID_HOST_EXE`).
     pub(crate) host_exe: PathBuf,
     /// Whether what is not ported opens in the old window.
     pub(crate) old_window: bool,
@@ -654,6 +654,7 @@ impl EngineRun {
             engine_nonce: &nonce,
             main_pid: self_pid,
             host_exe: &l.host_exe,
+            plugin_exe: &l.bun,
             platform: p,
         };
         let mut plan = launch::plan(l.engine_spawn(), &l.repo, &inputs);
