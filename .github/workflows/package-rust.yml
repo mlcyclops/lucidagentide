@@ -67,6 +67,9 @@ jobs:
       - name: Start it, and wait for its engine
         shell: bash
         run: tools/package_start.sh native/target/package
+      - name: The same with the old window switched on
+        shell: bash
+        run: LUCID_OLD_WINDOW=1 tools/package_start.sh native/target/package
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: lucid-agent-rust-${{ matrix.system }}

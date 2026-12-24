@@ -70,7 +70,7 @@ jobs:
         run: |
           code=0
           bun measure.ts rust --bin "$PWD/target/release/lucid-old-pages${{ runner.os == 'Windows' && '.exe' || '' }}" \
-            --pages "$PLACES" --seconds 10 --cycles 10 --settle 3 --rest 10 --minutes 5 --log --out old-pages.json || code=$?
+            --pages "$PLACES" --seconds 10 --cycles 2 --settle 3 --rest 10 --watch 90 --minutes 5 --log --out old-pages.json || code=$?
           bun table.ts old-pages.json | tee -a "$GITHUB_STEP_SUMMARY"
           echo '--- raw'; cat old-pages.json
           exit "$code"
