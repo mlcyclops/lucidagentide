@@ -509,6 +509,16 @@ test("bwrapExecRoot of a packaged path is the install prefix, not all of /opt", 
   expect(bwrapExecRoot("/")).toBeNull();
 });
 
+test("a held lane's runtime copy outside home is bound whole, so its bun is seen beside its omp", () => {
+  const copy = "/srv/lucid/lane-runtime/2.8.2-0123456789";
+  const omp = `${copy}/repo/node_modules/@oh-my-pi/pi-coding-agent/dist/cli.js`;
+  const plan = new BwrapBackend(hasBwrap).wrap([omp, "acp", "-e", `${copy}/repo/harness/omp/security_extension.ts`], caps("trusted-local"), CTX);
+  expect(plan.args.join(" ")).toContain(`--ro-bind-try ${copy} ${copy}`);
+  expect(plan.args.filter((x) => x.startsWith("/srv"))).toEqual([copy, copy, omp, `${copy}/repo/harness/omp/security_extension.ts`]);
+  expect(bwrapExecRoot("/srv/resources/data/lane-runtime/k/runtimes/bun")).toBe("/srv/resources/data/lane-runtime/k");
+  expect(bwrapExecRoot("/srv/lane-runtime/omp")).toBe("/srv/lane-runtime"); // a file, not a copy
+});
+
 test("a path already under home or /usr needs no extra bind", () => {
   expect(pathCovered("/home/u/.bun/bin/omp", ["/home/u", "/usr"])).toBe(true);
   expect(bwrapHostBinds(["/home/u/.bun/bin/omp", "/usr/bin/bun"], ["/home/u", "/usr"])).toEqual([]);

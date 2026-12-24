@@ -507,10 +507,13 @@ export interface SandboxBackend {
  *  `/usr` `/lib` `/bin` `/etc`, `$HOME`, and the workspace, so `execvp` of the bundled omp reports
  *  "No such file or directory" for a file that exists on the host. Bind the install root (the parent
  *  of `resources`) so the shim, its node_modules target, and `resources/runtimes/bun` are all visible.
- *  Otherwise bind the path's directory. `/` is never a bind. */
+ *  A held lane's runtime copy, `<data root>/lane-runtime/<key>` (desktop/lane_runtime.ts), is bound whole for the same
+ *  reason. Otherwise bind the path's directory. `/` is never a bind. */
 export function bwrapExecRoot(absPath: string): string | null {
   const n = absPath.replace(/\\/g, "/").replace(/\/+$/, "");
   if (!n.startsWith("/")) return null;
+  const copy = /^\/.*\/lane-runtime\/[^/]+(?=\/)/.exec(n);
+  if (copy) return copy[0];
   const marker = "/resources/";
   const i = n.indexOf(marker);
   if (i > 0) return n.slice(0, i);
