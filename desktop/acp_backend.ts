@@ -273,6 +273,16 @@ const IMG2THREEJS_EXT = repoAsset("harness", "omp", "img2threejs_extension.ts");
 // LUCID_STREAM_BEAT_URL is absent.
 const STREAM_BEAT_EXT = repoAsset("harness", "omp", "stream_beat_extension.ts");
 const STREAM_BEAT_ARGS: readonly string[] = existsSync(STREAM_BEAT_EXT) ? ["-e", STREAM_BEAT_EXT] : [];
+// docs/parity/lean-start.md: omp says itself what it still has open. MASTER ONLY; self-skips unless the engine stops omp
+// when idle (LUCID_OPEN_WORK_URL and LUCID_OPEN_WORK_SPAWN, set for that spawn alone).
+const OPEN_WORK_EXT = repoAsset("harness", "omp", "open_work_extension.ts");
+const OPEN_WORK_ARGS: readonly string[] = existsSync(OPEN_WORK_EXT) ? ["-e", OPEN_WORK_EXT] : [];
+/** How often omp says what it has open, at most; the engine waits three of these for its word. */
+const OPEN_WORK_REPORT_MS = 2_000;
+/** What the agent is told once after its process was replaced under a session that goes on. */
+export function restartLine(why: string): string {
+  return `[LUCID] The agent process was restarted${why ? ` ${why}` : ""}. What it held in memory is gone: shell variables, functions and activated environments, variables of eval cells, background jobs. MCP servers were connected again. Set up again what you need before you rely on it.`;
+}
 // P-USAGE.1 (ADR-0790): forwards each provider response's rate-limit headers (only those) to the status-bar usage
 // meter. Master AND lanes. Fail-soft, self-skips when LUCID_USAGE_REPORT_URL is absent.
 const USAGE_CAPTURE_EXT = repoAsset("harness", "omp", "usage_capture_extension.ts");
@@ -825,6 +835,10 @@ export type ChatEvent =
   // status ask, or canceled and resumed a wedged one in place. Kept in parity with the renderer's
   // chat_events.ts union (the two are mirrored at this one boundary, like every other variant here).
   | { type: "health"; action: "probe" | "recover"; reason: string; /** P-HEALTH.3: the run did not continue on its own, so the user has to act. Only then does the chat keep a note. */ needsUser?: boolean }
+  // docs/parity/lean-start.md: one line the transcript keeps as a small note (the agent process was replaced, or the
+  // conversation could not be opened again). The Rust app shows it (lucid-ui, ChatEvent::Note); the Electron renderer
+  // has no case for it.
+  | { type: "note"; text: string }
   | { type: "done"; text?: string; model?: string; usageLimit?: boolean }; // text = the authoritative full assistant reply (reconciles lossy streaming); model/usageLimit = P-ACCT.2 (ADR-0831), the model the turn ran on and whether it died of a usage limit after output
 
 // The agent often writes/edits with a RELATIVE path (relative to the workspace it runs in). Preview +
@@ -916,15 +930,33 @@ class Backend {
   private catalogStale = false;
   /** When omp gave the lists; null once it has given them in this run and nothing changed since. */
   private listsAt: number | null = 0;
+  /** Where omp is told to say what it has open, and the name of the omp that runs now. */
+  private openWorkUrl: (() => string) | null = null;
+  private openWorkSpawn = "";
+  private openWorkMs = OPEN_WORK_REPORT_MS;
+  /** What each session of the running omp said last, and when. */
+  private readonly openWork = new Map<string, { at: number; open: string[] }>();
+  private openWorkHeard: (() => void) | null = null;
+  /** The process and session the last prompt went to: a later prompt in the same session on another process tells the
+   *  agent that what the old one held is gone. */
+  private promptedIn: { acp: ACPClient; session: string } | null = null;
+  private restartWhy = "";
+  /** The conversation could not be opened again; the next prompt's stream says so once. */
+  private lostNote = "";
+  /** restart() let go of a session that had a prompt, and nobody has chosen a session since. */
+  private leftByRestart = false;
 
   /** Run omp only while it is needed. Called once, before the first request. */
-  startLean(o: { idleMs: number; neededElsewhere: () => string | null; sessionFile: (id: string) => string | undefined }): void {
+  startLean(o: { idleMs: number; neededElsewhere: () => string | null; sessionFile: (id: string) => string | undefined; openWorkUrl: () => string }): void {
     this.neededElsewhere = o.neededElsewhere;
+    this.openWorkUrl = o.openWorkUrl;
+    this.openWorkMs = Math.max(50, Math.min(OPEN_WORK_REPORT_MS, Math.floor(o.idleMs / 2))); // a short idle time is asked about as quickly
     this.idle = new IdleStop({
       idleMs: o.idleMs,
       runs: () => !!this.acp && !this.acp.isDead,
       busy: () => this.whyAwake(),
-      look: () => ompWork(this.acp!, (this.sessionId && o.sessionFile(this.sessionId)) || null, o.idleMs),
+      look: async () => (await ompWork(this.acp!, (this.sessionId && o.sessionFile(this.sessionId)) || null, o.idleMs)) ?? (await this.ompSaysOpen()),
+      stays: (why) => console.log(`[lean] omp stays: ${why}`),
       stop: () => this.fallAsleep(),
     });
     this.utilIdle = new IdleStop({
@@ -950,6 +982,38 @@ class Backend {
   /** Not to be stopped yet; one that sleeps is left asleep. */
   keepAwake(): void { this.idle?.used(); }
 
+  /** open_work_extension.ts in the omp that runs now says what `session` has open. Never a sign of use. */
+  noteOpenWork(r: { spawn: string; session: string; open: string[] }): boolean {
+    if (!this.idle || !r.spawn || r.spawn !== this.openWorkSpawn || !r.session) return false;
+    this.openWork.set(r.session, { at: performance.now(), open: r.open });
+    if (r.session === this.sessionId) this.openWorkHeard?.();
+    return true;
+  }
+
+  /** omp's own word. Null only if the chat's session said after this question that it has nothing open, and no other
+   *  session of this omp said otherwise in that time. No answer, an older omp, an error: omp stays. */
+  private async ompSaysOpen(): Promise<string | null> {
+    const asked = performance.now();
+    const id = this.sessionId;
+    const wait = 3 * this.openWorkMs;
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const timer = setTimeout(resolve, wait);
+    this.openWorkHeard = resolve;
+    await promise;
+    clearTimeout(timer);
+    this.openWorkHeard = null;
+    const mine = id && id === this.sessionId ? this.openWork.get(id) : undefined;
+    if (!mine || mine.at < asked) return "omp did not say that nothing is open";
+    for (const said of this.openWork.values()) if (said.at >= asked - wait && said.open.length > 0) return said.open[0]!;
+    return null;
+  }
+
+  /** The line for the agent, when the process that got the last prompt of this session is not the one that runs. */
+  private restartedLine(): string {
+    const was = this.promptedIn;
+    return was && was.session === this.sessionId && was.acp !== this.acp ? restartLine(this.restartWhy) : "";
+  }
+
   /** What speaks against stopping omp now, or null. */
   private whyAwake(): string | null {
     if (this.switchBlocker() || this.listener) return "a turn runs";
@@ -969,6 +1033,7 @@ class Backend {
     this.starting = null;
     this.retired = old; // start() waits for its end
     void old.stop();
+    this.restartWhy = "after an idle time";
     console.log("[lean] omp was idle and is stopped until it is needed");
   }
 
@@ -1004,6 +1069,7 @@ class Backend {
       this.asleep = null;
       this.sessionId = null;
       this.memoryRecallDelivered = false;
+      this.lostNote = "The earlier conversation could not be opened again after an idle time. This message starts a new chat session; the agent does not know what was said before.";
       this.recordRecovery("session-unrecoverable", "not-recovered",
         "LUCID tried to reopen the chat session after an idle time and the agent no longer has it. The next message starts a new chat session.",
         [{ at, what: "The agent process was started again after an idle time." }, { at: Date.now(), what: `The agent could not open the session (${errText(e)}).` }]);
@@ -1444,13 +1510,16 @@ class Backend {
         // user sees the refusal in chat and `this.starting` is cleared for a retry after a repair.
         if (!GATE) throw new Error(gateRefusal());
         // P-BOOTPERF.1 (ADR-pending): probe omp off the event loop; the engine keeps serving meanwhile.
-        const ompArgv = [await ompBinAsync(), "acp", "-e", GATE, ...mcpGateArgs, "-e", ASKSAGE, "-e", AZURE_ENTRA, ...previewArgs, ...codegraphArgs, ...knowledgeArgs, ...artifactToolArgs, ...agentBuilderArgs, ...slashCmdArgs, ...fleetArgs, ...sandboxGrantArgs, ...interjectArgs, ...ownArgs, ...browserArgs, ...secretArgs, ...designArgs, ...driftArgs, ...openfilmArgs, ...img2threejsArgs, ...toolMetaArgs, ...judgmentArgs, ...STREAM_BEAT_ARGS, ...USAGE_CAPTURE_ARGS, ...redactArgs, ...(await ompConfigArgs()), "--append-system-prompt", appendedPolicy];
+        const ompArgv = [await ompBinAsync(), "acp", "-e", GATE, ...mcpGateArgs, "-e", ASKSAGE, "-e", AZURE_ENTRA, ...previewArgs, ...codegraphArgs, ...knowledgeArgs, ...artifactToolArgs, ...agentBuilderArgs, ...slashCmdArgs, ...fleetArgs, ...sandboxGrantArgs, ...interjectArgs, ...ownArgs, ...browserArgs, ...secretArgs, ...designArgs, ...driftArgs, ...openfilmArgs, ...img2threejsArgs, ...toolMetaArgs, ...judgmentArgs, ...STREAM_BEAT_ARGS, ...OPEN_WORK_ARGS, ...USAGE_CAPTURE_ARGS, ...redactArgs, ...(await ompConfigArgs()), "--append-system-prompt", appendedPolicy];
         // P-VAULT-ENV.1 (ADR-0477): this workspace's scoped secrets, under everything the plan sets. The
         // request_secret URL + master-only token and the names the redaction hook hides ride this spawn only.
         // P-INTERJECT.1: the master session drains operator notes addressed to "master".
         const wsCwd = currentWorkspace();
         const wsSecrets = workspaceSecretEnv(wsCwd);
-        const sessionEnv = { ...interjectChildEnv("master"), ...masterSecretRequestEnv(), ...vaultRedactEnv(wsSecrets) };
+        this.openWork.clear();
+        this.openWorkSpawn = this.openWorkUrl ? crypto.randomUUID() : "";
+        const openWorkEnv: Record<string, string> = this.openWorkSpawn ? { LUCID_OPEN_WORK_URL: this.openWorkUrl!(), LUCID_OPEN_WORK_SPAWN: this.openWorkSpawn, LUCID_OPEN_WORK_MS: String(this.openWorkMs) } : {};
+        const sessionEnv = { ...interjectChildEnv("master"), ...masterSecretRequestEnv(), ...vaultRedactEnv(wsSecrets), ...openWorkEnv };
         const spawnPlan = await this.resolveSandboxPlan(ompArgv, { ...wsSecrets, ...sessionEnv });
         // P-SANDBOX.16 (ADR-0397): a git the host never put on PATH (MinGit, scoop, GitHub Desktop's copy)
         // goes first on the agent's PATH - unless the plan already set PATH (the contained agent's git broker
@@ -2281,6 +2350,7 @@ class Backend {
     // switchBlocker(), so this never widens a plain switch into a work-canceling path (#390).
     await this.stopGoalForSwitch();
     this.clearTurnRecovery();
+    this.leftByRestart = false;
     const { asleep, restarts } = this;
     this.asleep = null; // omp need not open the session that is left
     try { await this.start(); }
@@ -2298,6 +2368,7 @@ class Backend {
   async newSession(): Promise<void> {
     await this.stopGoalForSwitch(); // #460 case 1: same contract as loadSession above
     this.clearTurnRecovery();
+    this.leftByRestart = false;
     const { asleep, restarts } = this;
     this.asleep = null;
     try { await this.start(); }
@@ -2315,6 +2386,7 @@ class Backend {
     if (!options?.preserveTurn) this.clearTurnRecovery();
     // Detach before stopping so the exit handler knows this death was deliberate (no "[recover]" line).
     const old = this.acp;
+    if (!options?.preserveTurn && this.sessionId && this.promptedIn?.session === this.sessionId) this.leftByRestart = true;
     this.acp = null;
     if (old) { this.retired = old; try { void old.stop(); } catch { /* ignore */ } }
     try { this.utilAcp?.stop(); } catch { /* ignore */ } // P-KG-INGEST.4: respawn the util omp too (fresh env/keys)
@@ -2468,9 +2540,19 @@ class Backend {
       // earlier turn, or while it was idle) open this prompt, right before the user's text.
       let carried = "";
       if (this.carriedNotes) { try { carried = this.carriedNotes(); } catch { carried = ""; } }
-      if (carried) content[0] = { type: "text" as const, text: `${head}${carried}\n\n${text}` };
       if (this.unsent?.stopped) return; // Stop came while omp was starting
       this.unsent = null;
+      // The process was replaced under this session (idle stop, crash, recovery): told once, in front of the prompt
+      // that is really sent, and shown in the transcript.
+      const restarted = this.restartedLine();
+      if (restarted) { carried = carried ? `${restarted}\n\n${carried}` : restarted; onEvent({ type: "note", text: restarted.replace(/^\[LUCID\] /, "") }); }
+      if (this.leftByRestart && this.promptedIn && this.promptedIn.session !== this.sessionId) this.lostNote ||= "The agent process was restarted after a change of settings or of the folder. This message starts a new chat session; the agent does not know what was said before.";
+      this.leftByRestart = false;
+      if (this.lostNote) { onEvent({ type: "note", text: this.lostNote }); this.lostNote = ""; }
+      if (carried) content[0] = { type: "text" as const, text: `${head}${carried}\n\n${text}` };
+      const promptedBefore = this.promptedIn;
+      this.promptedIn = { acp: this.acp!, session: this.sessionId! };
+      this.restartWhy = "";
       progressTimer = setInterval(this.progressTick, PROGRESS_TICK_MS);
       progressTimer.unref?.();
       arm(); // start the slow-notice clock now (covers silence BEFORE the first token)
@@ -2490,6 +2572,8 @@ class Backend {
           break;
         } catch (err) {
           const rec = this.recoverMark.take();
+          // Nothing came back: the prompt may not have been sent, so the next one says it again.
+          if (!rec && !sawOutput && restarted) this.promptedIn = promptedBefore;
           if (!rec) throw err; // a user Stop, or a genuine transport failure - the existing error path owns it
           await this.recovering?.catch(() => { /* a failed reload shows up as a null sessionId below */ });
           if (this.recoveryTurn !== turn) return;
@@ -2505,10 +2589,13 @@ class Backend {
           this.listener = sink;
           this.turnSink = sink;
           this.askActive = true;
-          content = [{ type: "text" as const, text: buildResumeNote({
+          const again = this.restartedLine();
+          content = [{ type: "text" as const, text: (again ? `${again}\n\n` : "") + buildResumeNote({
             request: text, progress: turn.text, pending: rec.pending,
             stalledMs: rec.silentMs, attempt: resumes, max: RESUME_MAX_PER_RUN,
           }) }];
+          if (again) onEvent({ type: "note", text: again.replace(/^\[LUCID\] /, "") });
+          if (this.acp && this.sessionId) this.promptedIn = { acp: this.acp, session: this.sessionId };
           arm(); // the resumed run gets a fresh silence clock
         }
       }

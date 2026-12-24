@@ -1939,6 +1939,7 @@ const QUERY_TOKEN_ROUTES: ReadonlySet<string> = new Set([
   "/api/checkout/write",     // P-WAIT.1: the checkout gate hook claims a write's file (waits only on the same file)
   "/api/tool/meta",          // P-EVAL.4 (ADR-0318): the tool_meta extension reports real tool names
   "/api/agent/beat",         // P-HEALTH.3: the stream_beat extension says a tool call is still being written
+  "/api/agent/open-work",    // docs/parity/lean-start.md: the open_work extension says what omp still has open
   "/api/usage/limits/report", // P-USAGE.1 (ADR-0790): the usage_capture extension forwards rate-limit headers
   "/api/judgment/trace",     // P-JEV.2 (ADR-0377): the judgment extension reports each typed judgment
   "/api/kg/recall", "/api/kg/retain", // P-KG.3: the memory_recall / memory_retain tools
@@ -2405,6 +2406,7 @@ if (HANDOFF?.ompIdleMs) backend.startLean({
   idleMs: HANDOFF.ompIdleMs,
   neededElsewhere: () => pendingGuestPrompt ? "a guest's prompt waits" : collabManager.status().allowEdit ? "a guest may drive" : null,
   sessionFile: sessionPathById,
+  openWorkUrl: () => `http://127.0.0.1:${ENGINE_PORT}/api/agent/open-work?t=${AGENT_TOKEN}`,
 });
 // P-PWA-FOCUS.1: the lane-to-guest tap. ONE persistent observer, registered here at module scope right
 // after the lane manager exists (this file is evaluated once per engine process, and this statement sits
@@ -4724,6 +4726,14 @@ return Bun.serve({
         const b = await readBody<{ session?: unknown }>(req);
         const session = typeof b.session === "string" ? b.session.trim() : "";
         const noted = backend.noteStreaming(session) || fleet.noteStreaming(session);
+        return json({ ok: true, data: { noted } });
+      }
+      // docs/parity/lean-start.md: open_work_extension posts { spawn, session, open } from the chat's omp. The idle stop
+      // waits for an empty `open` from the omp that runs now; anything else keeps omp. It never counts as use.
+      if (p === "/api/agent/open-work" && req.method === "POST") {
+        const b = await readBody<{ spawn?: unknown; session?: unknown; open?: unknown }>(req);
+        const noted = typeof b.spawn === "string" && typeof b.session === "string" && Array.isArray(b.open)
+          && backend.noteOpenWork({ spawn: b.spawn, session: b.session, open: b.open.filter((x): x is string => typeof x === "string").map((x) => x.slice(0, 200)) });
         return json({ ok: true, data: { noted } });
       }
       // ── P-BROWSER.1 (wave 2): the agent-controlled VISIBLE browser window ──────────────────────────

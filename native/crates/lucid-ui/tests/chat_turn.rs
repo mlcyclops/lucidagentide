@@ -413,6 +413,36 @@ fn website_radar_opens_through_open_external() {
 }
 
 #[test]
+fn a_note_of_the_engine_is_kept_in_the_transcript() {
+    const BODY: &str = concat!(
+        r#"{"type":"turn-snapshot","snapshot":{"turnId":"t1","running":true,"sessionId":"s","pending":[],"text":"","prompt":"p"}}"#,
+        "\n",
+        r#"{"type":"note","text":"The agent process was restarted after an idle time."}"#,
+        "\n",
+        r#"{"type":"note","text":""}"#,
+        "\n",
+        r#"{"type":"token","text":"went on"}"#,
+        "\n",
+        r#"{"type":"done"}"#,
+        "\n"
+    );
+    let engine = Script::default().on("/api/chat", Reply::Body(BODY));
+    let mut h = direct(engine);
+    send(&mut h, "hi");
+    assert!(has(
+        &h,
+        "The agent process was restarted after an idle time."
+    ));
+    assert_eq!(h.query_all_by_label("Dismiss this note").count(), 1);
+    h.get_by_label("Dismiss this note").click();
+    h.run();
+    assert!(!has(
+        &h,
+        "The agent process was restarted after an idle time."
+    ));
+}
+
+#[test]
 fn no_response_card_and_health_note_with_dismiss() {
     // APPA-289, APPA-307, APPA-386
     const BODY: &str = concat!(

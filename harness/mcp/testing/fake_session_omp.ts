@@ -5,12 +5,18 @@
 // test can stop the process and see what a new one finds. Everything it does goes to $LEAN_LOG, one JSON object a line.
 //
 // Words in a prompt: "[tool 300]" runs a tool for 300 ms, "[child]" leaves a program running, "[late 300]" writes to the
-// session 300 ms after the turn, "[open]" ends the turn with a tool call that has no result, "[die]" ends the process.
+// session 300 ms after the turn, "[open]" ends the turn with a tool call that has no result, "[die]" ends the process,
+// "[job 300]" leaves a background job that is no process for 300 ms, "[export]" sets a variable that lives in this
+// process and "[echo]" answers with it.
+//
+// It says what it has open through LUCID's own part in omp (harness/omp/open_work_extension.ts), fed with the jobs and
+// turns of this stand-in. FAKE_SILENT=1: an omp that cannot say.
 
 import { spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import openWorkExtension from "../../omp/open_work_extension.ts";
 
 const log = (event: string, more: object = {}): void => appendFileSync(process.env.LEAN_LOG!, `${JSON.stringify({ pid: process.pid, event, ...more })}\n`);
 if (process.argv.includes("--version")) { console.log("fake-omp 0.0.0"); process.exit(0); }
@@ -23,6 +29,19 @@ interface Message { id?: number; method?: string; params?: { sessionId?: string;
 const folder = join(homedir(), ".omp", "agent", "sessions", "ws");
 const fileOf = (id: string): string => join(folder, `0_${id}.jsonl`);
 const open = new Map<string, Session>();
+const jobs = new Set<number>();
+let turns = 0;
+let current = "";
+let exported = "";
+const heard: ((event: unknown, ctx: unknown) => void)[] = [];
+openWorkExtension({ on: (_event: string, handler: (event: unknown, ctx: unknown) => void) => heard.push(handler) });
+const ctx = {
+  ...(process.env.FAKE_SILENT === "1" ? {} : { getAsyncJobSnapshot: () => ({ running: [...jobs].map((id) => ({ id, type: "bash" })), recent: [], delivery: { queued: 0, delivering: false, pendingJobIds: [] } }) }),
+  isIdle: () => turns === 0,
+  hasPendingMessages: () => false,
+  sessionManager: { getSessionId: () => current },
+};
+const opened = (id: string): void => { current = id; heard[0]?.({}, ctx); };
 const send = (message: object): void => { process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`); };
 const save = (id: string, entry: object): void => appendFileSync(fileOf(id), `${JSON.stringify(entry)}\n`);
 const say = (id: string, role: string, content: object[]): void => save(id, { type: "message", message: { role, content } });
@@ -53,12 +72,14 @@ async function answer(method: string, p: NonNullable<Message["params"]>): Promis
     mkdirSync(folder, { recursive: true });
     save(fresh, { type: "session", id: fresh });
     open.set(fresh, read(fresh));
+    opened(fresh);
     return { sessionId: fresh, ...view(open.get(fresh)!) };
   }
   if (method === "session/resume" || method === "session/load") {
     if (process.env.FAKE_RESUME === "refuse") throw new Error("the disk is busy");
     if (!existsSync(fileOf(id))) throw new Error(`ACP session not found: ${id}`);
     open.set(id, read(id));
+    opened(id);
     return view(open.get(id)!);
   }
   const s = open.get(id);
@@ -75,7 +96,20 @@ async function answer(method: string, p: NonNullable<Message["params"]>): Promis
   if (method !== "session/prompt") throw new Error(`unknown method ${method}`);
   const text = p.prompt?.[0]?.text ?? "";
   if (text.includes("[die]")) process.exit(1);
+  turns++;
+  try { return await turn(id, s, text); } finally { turns--; }
+}
+
+async function turn(id: string, s: Session, text: string): Promise<object> {
   s.users.push(text);
+  if (text.includes("[export]")) exported = "kept";
+  const job = Number(/\[job (\d+)\]/.exec(text)?.[1] ?? 0);
+  if (job) {
+    const n = jobs.size + 1;
+    jobs.add(n);
+    log("job");
+    setTimeout(() => { jobs.delete(n); log("job ended"); }, job);
+  }
   say(id, "user", [{ type: "text", text }]);
   if (text.includes("[child]")) {
     const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore", windowsHide: true });
@@ -89,7 +123,7 @@ async function answer(method: string, p: NonNullable<Message["params"]>): Promis
     log("tool ended", { text });
     say(id, "toolResult", [{ type: "text", text: "ok" }]);
   }
-  const reply = `${s.model} ${s.thinking} ${s.mode}: ${s.users.length} prompts`;
+  const reply = text.includes("[echo]") ? `X=${exported}` : `${s.model} ${s.thinking} ${s.mode}: ${s.users.length} prompts`;
   if (text.includes("[open]")) say(id, "assistant", [{ type: "toolCall", id: "t2", name: "bash" }]);
   else say(id, "assistant", [{ type: "text", text: reply }]);
   const late = Number(/\[late (\d+)\]/.exec(text)?.[1] ?? 0);

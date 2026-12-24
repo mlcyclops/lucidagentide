@@ -9,7 +9,7 @@
 // entry shapes observed in omp 16.x subtask transcripts. All fs injected.
 
 import { describe, expect, test } from "bun:test";
-import { listSubagentRuns, parseSubagentTranscript, subagentArtifactsDir, type SubagentIo } from "./subagent_activity.ts";
+import { listSubagentRuns, parseSubagentTranscript, subagentArtifactsDir, subagentPulse, type SubagentIo } from "./subagent_activity.ts";
 
 const line = (o: unknown) => JSON.stringify(o);
 const msg = (role: string, content: unknown[]) => line({ type: "message", id: "x", message: { role, content } });
@@ -110,6 +110,11 @@ describe("listSubagentRuns", () => {
     expect(runs[0]!.done).toBe(true);
     expect(runs[1]!.done).toBe(false);
     expect(runs[0]!.tools).toBe(2);
+  });
+  test("the pulse counts a run without a result, and never omp's own record of changed files", () => {
+    expect(subagentPulse("C:/s/2026_parent.jsonl", 0, io)).toEqual({ lastWriteAt: 1234, live: 1 });
+    const edited: SubagentIo = { ...io, list: () => ["changes.jsonl"] };
+    expect(subagentPulse("C:/s/2026_parent.jsonl", 0, edited)).toEqual({ lastWriteAt: 0, live: 0 });
   });
   test("no artifacts dir → [] (a session that never delegated is not an error)", () => {
     expect(listSubagentRuns("C:/s/other.jsonl", io)).toEqual([]);
