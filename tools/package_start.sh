@@ -33,6 +33,31 @@ Linux)
     export PATH="/usr/bin:/c/Windows/System32:/c/Windows" ;;
 esac
 
+# What an app can leave in the system for after it is gone: started with the session, by a time, for a link, by a
+# browser. Listed before the start and after the end; the app has to leave them as they were.
+places() {
+    case $(uname -s) in
+    Linux)
+        for d in .config/systemd/user .config/autostart .local/share/applications .config/google-chrome/NativeMessagingHosts .config/chromium/NativeMessagingHosts; do
+            echo "$d: $(find "$HOME/$d" \( -type f -o -type l \) 2>/dev/null | sort | tr '\n' ' ')"
+        done
+        echo "mimeapps.list: $(cat "$HOME/.config/mimeapps.list" 2>/dev/null | tr '\n' ' ')" ;;
+    Darwin)
+        for d in "Library/LaunchAgents" "Library/Application Support/Google/Chrome/NativeMessagingHosts" "Library/Application Support/Chromium/NativeMessagingHosts"; do
+            echo "$d: $(find "$HOME/$d" -type f 2>/dev/null | sort | tr '\n' ' ')"
+        done
+        echo "launchd: $(launchctl list 2>/dev/null | grep -ci lucid || true)"
+        echo "login items: $(osascript -e 'tell application "System Events" to get the name of every login item' 2>/dev/null || echo 'not readable here')"
+        echo "lucid:// handler: $(/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -dump 2>/dev/null | grep -c 'lucid:' || true)" ;;
+    *)
+        for k in 'HKCU\Software\Microsoft\Windows\CurrentVersion\Run' 'HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce' 'HKCU\Software\Classes\lucid' 'HKCU\Software\Google\Chrome\NativeMessagingHosts' 'HKCU\Software\Chromium\NativeMessagingHosts' 'HKCU\Software\Microsoft\Edge\NativeMessagingHosts'; do
+            echo "$k: $(reg.exe query "$k" //s 2>/dev/null | tr -d '\r' | grep -v '^$' | tr '\n' ' ')"
+        done
+        echo "tasks: $(schtasks.exe //Query //FO CSV //NH 2>/dev/null | tr -d '\r' | grep -i lucid | tr '\n' ' ')" ;;
+    esac
+}
+places >"$work/places.before"
+
 "${start[@]}" >"$work/app.log" 2>&1 &
 pid=$!
 # A path as a pattern that means only itself: "(Rust)" is a group otherwise.
@@ -71,9 +96,15 @@ for _ in $(seq 1 100); do
     [ -n "$left" ] || break
     sleep 0.2
 done
+places >"$work/places.after"
+echo "what stays in the system after the app, before its start:"
+sed 's/^/  /' "$work/places.before"
+same=yes
+diff "$work/places.before" "$work/places.after" || same=no
 cat "$work/app.log"
 find "$work/home" -name engine.log -exec tail -n 20 {} +
 chmod -R u+w "$work" && rm -rf "$work" || true
 [[ $answer == *'"ok":true'* ]] || { echo "::error::the engine did not answer"; exit 1; }
 [ "$alive" = yes ] || { echo "::error::the app ended by itself"; exit 1; }
+[ "$same" = yes ] || { echo "::error::the app changed what stays in the system (the lines above)"; exit 1; }
 [ -z "$left" ] || { echo "::error::left running: $left"; exit 1; }
