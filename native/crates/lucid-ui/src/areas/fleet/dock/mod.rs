@@ -29,7 +29,10 @@ use crate::areas::{AreaCtx, EngineCall};
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 
 pub(super) use persist::{remember, restore};
-pub(super) use ui::{body, header_controls, overlays, pill, settle, tabs};
+pub(super) use ui::{
+    HeadButton, HeadExtras, HeadPart, Place, body, group_width, head_button, head_button_width,
+    head_buttons, menu_row, overlays, pill, settle, tabs,
+};
 
 /// `BOARDS_MAX`.
 const BOARDS_MAX: usize = 24;
@@ -199,6 +202,11 @@ pub(super) fn reveal(f: &mut Fleet, lane: &str, now: f64) {
 /// A status read answered with these lanes: the next prune check may use them.
 pub(super) fn status_landed(f: &mut Fleet, lanes: &[super::wire::Lane]) {
     f.dock.landed = Some(lanes.iter().map(|l| l.id.clone()).collect());
+}
+
+/// Brings a minimized dock back.
+pub(super) fn show(f: &mut Fleet) {
+    f.dock.minimized = false;
 }
 
 /// Whether the dock is minimized to its pill.
