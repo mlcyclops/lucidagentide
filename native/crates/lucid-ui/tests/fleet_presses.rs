@@ -435,6 +435,49 @@ fn an_allow_the_engine_takes_as_too_early_leaves_the_request_to_answer() {
 }
 
 #[test]
+fn enter_held_over_a_changed_request_answers_once() {
+    // The engine gives the next request, or the same one back.
+    for next in ["r2", "r1"] {
+        let f = fake(&[asking_as("a", "r1", "Run: ls")]);
+        f.set("/api/fleet/answer", &changed(next, "Run: git push --force"));
+        let mut h = fleet(&f);
+        h.run_steps(60);
+        h.get_by_label("Allow").focus();
+        h.run_steps(2);
+        h.key_down(Key::Enter);
+        h.run_steps(4);
+        assert_eq!(f.posts("/api/fleet/answer").len(), 1, "{next}: the press");
+        assert!(says(&h, CHANGED), "{next}");
+        f.lanes(&[asking_as("a", next, "Run: git push --force")]);
+        // The key stays down and repeats, as a keyboard does, for two seconds. The focus is asked back
+        // each time: a repeat alone presses a button that has it.
+        for _ in 0..60 {
+            h.get_by_label("Allow").focus();
+            h.event(Event::Key {
+                key: Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: true,
+                modifiers: Modifiers::NONE,
+            });
+            h.run_steps(2);
+        }
+        assert_eq!(f.posts("/api/fleet/answer").len(), 1, "{next}: held");
+        assert!(has(&h, "Run: git push --force"), "{next}: still asked");
+        // Let go, and a new press answers the request shown.
+        h.key_up(Key::Enter);
+        h.run_steps(4);
+        h.get_by_label("Allow").focus();
+        h.run_steps(2);
+        h.key_press(Key::Enter);
+        h.run_steps(2);
+        let posts = f.posts("/api/fleet/answer");
+        let named: Vec<_> = posts.iter().map(|p| p["askId"].clone()).collect();
+        assert_eq!(named, ["r1", next], "a new press");
+    }
+}
+
+#[test]
 fn the_next_request_with_the_same_words_is_a_new_one() {
     let f = fake(&[asking_as("a", "r1", "Run: ls")]);
     let mut h = fleet(&f);
