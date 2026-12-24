@@ -86,8 +86,8 @@ const NAMES_A_PROGRAM: [&str; 3] = ["git-read-64", "git-value-01", "git-value-03
 /// (`src/exec_policy/windows/shells.rs`), so this engine rates the program.
 const THE_SAME_IN_EVERY_SHELL: [&str; 1] = ["more-h-04-windows"];
 
-/// No standing allow, and any program may start: the rating of a line that the shells of Windows may read in different
-/// ways.
+/// T3 without a key, and `unknown` among its programs: the rating of a line that the shells of Windows may read in
+/// different ways.
 fn is_unread(r: &ExecClass) -> bool {
     r.tier == RiskTier::T3 && r.key.is_none() && r.programs.iter().any(|p| p == UNKNOWN_PROGRAM)
 }

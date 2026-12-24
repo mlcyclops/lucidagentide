@@ -35,7 +35,7 @@ fn all(shell: Shell, tier: RiskTier, commands: &[&str]) {
 
 // ---- Windows ------------------------------------------------------------------------------------
 
-/// T3, no key, and any program may start.
+/// T3 without a key, and covered by every list.
 #[track_caller]
 fn unread(commands: &[&str]) {
     let any = under(&["terraform"], None);

@@ -689,7 +689,7 @@ fn stricter(a: ExecClass, b: ExecClass) -> ExecClass {
     }
 }
 
-/// A line that the shells of Windows may read in different ways: any program may start.
+/// The rating of a line that the shells of Windows may read in different ways.
 fn unread_on_windows(programs: Vec<String>) -> ExecClass {
     let why = "a word or a sign that the shells of Windows read in different ways";
     risky(RiskTier::T3, None, why, with_unknown(programs))

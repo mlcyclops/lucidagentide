@@ -470,8 +470,9 @@ fn a_plain_line_gives_a_program_the_same_words_in_every_shell_and_starts_nothing
                 marked.push(line);
             }
         }
-        // The lines beside the plain ones do start something else, so the check above can fail.
-        if marked.len() < 10 {
+        // The lines beside the plain ones do start something else, so the check above can fail. `OTHERWISE` alone has
+        // more than five of them for each shell.
+        if marked.len() < 5 {
             wrong.push(format!("{name}: `mark` ran only for {marked:?}"));
         }
     }
