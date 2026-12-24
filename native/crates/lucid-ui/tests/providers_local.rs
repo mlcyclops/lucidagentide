@@ -1013,6 +1013,20 @@ fn providers_local_replace_key_refuses_a_foreign_vault_ref() {
     );
 }
 
+/// The key is stored, but the provider that should use it is not saved.
+#[test]
+fn providers_local_key_without_its_provider_is_told() {
+    let engine = one_provider(&json!({"name": "Rejected"}));
+    let mut h = harness("lucid-dark", WIDE, Box::new(engine.clone()));
+    h.get_by_label("Key").click();
+    h.run();
+    type_into(&mut h, PH_REKEY, "tok-1");
+    h.get_by_label("Save key").click();
+    let titles: Vec<String> = toasts(&mut h).into_iter().map(|t| t.title).collect();
+    assert_eq!(engine.posts("/api/vault/put").len(), 1);
+    assert_eq!(titles, ["Couldn't save the provider"]);
+}
+
 #[test]
 fn providers_local_unknown_zone_is_not_internal() {
     for zone in [json!("dmz"), Value::Null] {

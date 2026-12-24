@@ -443,6 +443,11 @@ impl AskSage {
             }
             self.cfg.reload(ctx);
         }
+        self.land_rag(ctx);
+    }
+
+    /// The replies to a dataset or persona pick.
+    fn land_rag(&mut self, ctx: &AreaCtx<'_>) {
         if let Some(r) = self.ds_call.poll() {
             if std::mem::take(&mut self.ds_again) {
                 self.send_datasets(ctx);

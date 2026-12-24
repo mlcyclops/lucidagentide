@@ -698,3 +698,49 @@ fn hiding_more_providers_empties_their_fields() {
     h.run();
     assert_eq!(value(&h), "");
 }
+
+/// The box of a sign-in under way is empty when Settings is opened again.
+#[test]
+fn the_sign_in_box_starts_empty_after_reopening() {
+    use egui::accesskit::Role;
+    let e = full().post("/api/auth/oauth", r#"{"ok":true,"data":{"started":true}}"#);
+    let mut h = card_of("providers", "xAI \u{b7} Grok", e);
+    h.get_by_label("Connect via OAuth").scroll_to_me();
+    h.run();
+    h.get_by_label("Connect via OAuth").click();
+    for _ in 0..6 {
+        h.step();
+    }
+    let value = |h: &H| -> Option<String> {
+        h.query_all_by_role(Role::PasswordInput)
+            .find(|n| {
+                let name = n.accesskit_node().label().unwrap_or_default();
+                name.starts_with("Paste")
+            })
+            .map(|n| n.accesskit_node().value().unwrap_or_default())
+    };
+    assert_eq!(value(&h).as_deref(), Some(""));
+    let at = |n: &egui_kittest::Node<'_>| {
+        let name = n.accesskit_node().label().unwrap_or_default();
+        name.starts_with("Paste")
+    };
+    h.query_all_by_role(Role::PasswordInput)
+        .find(|n| at(n))
+        .expect("the box")
+        .focus();
+    h.step();
+    h.query_all_by_role(Role::PasswordInput)
+        .find(|n| at(n))
+        .expect("the box")
+        .type_text("typed");
+    for _ in 0..3 {
+        h.step();
+    }
+    assert_ne!(value(&h).as_deref(), Some(""));
+    close(&mut h);
+    h.state_mut().closed = false;
+    for _ in 0..6 {
+        h.step();
+    }
+    assert_eq!(value(&h).unwrap_or_default(), "");
+}

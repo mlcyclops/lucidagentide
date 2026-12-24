@@ -121,6 +121,10 @@ enum Bind {
 }
 
 /// The Local Providers card's state across frames.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is one thing the card remembers"
+)]
 #[derive(Debug)]
 pub struct LocalScreen {
     list: Load,

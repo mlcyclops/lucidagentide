@@ -361,7 +361,7 @@ fn picks_the_engine_did_not_take_are_told() {
     let last = h
         .query_all_by_label_contains("#")
         .filter_map(|n| n.accesskit_node().label())
-        .last()
+        .next_back()
         .expect("a persona");
     h.query_all_by_label(&last)
         .last()
@@ -617,7 +617,7 @@ fn discover_keeps_what_was_changed_meanwhile() {
     };
     let found =
         r#"{"ok":true,"data":{"reachable":true,"status":200,"models":[{"id":"m2","name":"m2"}]}}"#;
-    let mut e = all()
+    let mut engine = all()
         .get("/api/local-providers", &list(true))
         .post("/api/local-providers/discover", found)
         .post("/api/local-providers/enable", r#"{"ok":true}"#)
@@ -625,8 +625,8 @@ fn discover_keeps_what_was_changed_meanwhile() {
             "/api/local-providers",
             r#"{"ok":true,"data":{"saved":true}}"#,
         );
-    e.hold(Method::Post, "/api/local-providers/discover");
-    let mut h = open("models", "localProviders", e);
+    engine.hold(Method::Post, "/api/local-providers/discover");
+    let mut h = open("models", "localProviders", engine);
     click(&mut h, "Discover");
     h.state_mut().engine =
         std::mem::take(&mut h.state_mut().engine).get("/api/local-providers", &list(false));
@@ -634,8 +634,8 @@ fn discover_keeps_what_was_changed_meanwhile() {
     click(&mut h, "DGX enclave host, CUI-authorized");
     h.state().engine.release();
     steps(&mut h, 6);
-    let last = posts(&h, "/api/local-providers").pop().expect("a save");
-    let p = &last["provider"];
+    let saved = posts(&h, "/api/local-providers").pop().expect("a save");
+    let p = &saved["provider"];
     assert_eq!(p["models"][0]["id"], "m2");
     assert_eq!(
         (&p["enabled"], &p["enclave"]),
