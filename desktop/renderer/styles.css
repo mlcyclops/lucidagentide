@@ -10002,6 +10002,8 @@ html[data-pchip-motion="still"] .pchip,html[data-pchip-motion="still"] .pchip .p
 .viz-ask-btn:disabled{opacity:.55;cursor:default}
 .viz-ask-btn.ok{color:var(--green-txt);border-color:rgb(var(--green-rgb) / .6)}
 .viz-ask-btn.no{color:var(--red-txt);border-color:rgb(var(--red-rgb) / .6)}
+.viz-ask-why{margin:0;font-size:11.5px;line-height:1.4;color:var(--txt-2);overflow-wrap:anywhere}
+.viz-ask-why[hidden]{display:none}
 .viz-ask-note{margin:0;font-size:11.5px;line-height:1.4;color:var(--amber-txt)}
 .viz-ask-note[hidden]{display:none}
 .viz-demo-tag{flex:none;padding:1px 6px;border-radius:999px;font-size:9.5px;font-weight:800;letter-spacing:.12em;white-space:nowrap;

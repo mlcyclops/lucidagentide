@@ -112,6 +112,7 @@ export function mountApprovals(d: ApprovalsDeps): ApprovalsView {
         <button type="button" class="viz-panel-btn" data-viz-ask-close aria-label="Close (the ask stays open)">${icon("close", 12)}</button>
       </div>
       <p class="viz-ask-sum" data-viz-ask-sum></p>
+      <p class="viz-ask-why" data-viz-ask-why hidden></p>
       <div class="viz-ask-acts">
         <button type="button" class="viz-ask-btn ok" data-viz-ask-act="once">${icon("check", 12)}<span>Approve</span></button>
         <button type="button" class="viz-ask-btn" data-viz-ask-act="auto">${icon("bolt", 12)}<span>Auto</span></button>
@@ -243,6 +244,9 @@ export function mountApprovals(d: ApprovalsDeps): ApprovalsView {
     q("[data-viz-ask-sub]").textContent = `${nameOf(m, a.node)}${via} \u00b7 ${TYPE_LABEL[a.type]}${a.danger ? ", high risk" : ""} \u00b7 ${age(Date.now() - a.createdAt)}${own > 1 ? ` \u00b7 1 of ${own}` : ""}`;
     q("[data-viz-ask-demo]").hidden = !demo;
     q("[data-viz-ask-sum]").textContent = a.summary;
+    const why = q("[data-viz-ask-why]");
+    why.textContent = a.reason ?? "";
+    why.hidden = !a.reason;
     const auto = q<HTMLButtonElement>("[data-viz-ask-act=auto]");
     // Main: Auto is the ask's standing "always allow" when it offers one, else hidden. A lane: per-lane auto-mode.
     auto.hidden = !!a.options && !autoOpt;

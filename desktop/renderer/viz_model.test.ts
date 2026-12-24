@@ -463,6 +463,16 @@ describe("P-VIZ.APPROVE1 approvals", () => {
     ev(laneId, { type: "permission", summary, kind }, origin);
   const parked = (id: string, pa?: { summary: string; kind: string }) => ({ ...lane(id, "needs-approval"), ...(pa ? { pendingApproval: pa } : {}) });
 
+  test("Main's website ask keeps the sentence it is asked with", () => {
+    const s = createVizState(T0);
+    const options = [{ optionId: "egress:allow-once", name: "Allow once", kind: "allow" }, { optionId: "egress:allow-site", name: "Always allow this site", kind: "allow" }, { optionId: "egress:deny", name: "Block", kind: "reject" }];
+    applyEvent(s, mainAsk("perm_7", { tool: "fetch", detail: "https://git.corp.example/", url: "https://git.corp.example/", egress: true, reason: "git.corp.example is at 10.1.2.3 on your local network", options }), T0);
+    applyEvent(s, mainAsk("perm_8", { tool: "fetch", detail: "https://example.com/", url: "https://example.com/", egress: true, options }), T0);
+    const [local, plain] = pendingApprovals(s);
+    expect(local).toMatchObject({ summary: "https://git.corp.example/", reason: "git.corp.example is at 10.1.2.3 on your local network", type: "egress" });
+    expect(plain!.reason).toBeUndefined();
+  });
+
   test("Main's ask joins once by its engine id with its options, and leaves when its chat card is answered", () => {
     const s = createVizState(T0);
     applyEvent(s, mainAsk("perm_1"), T0);

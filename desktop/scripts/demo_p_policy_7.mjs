@@ -11,6 +11,8 @@
 //   1. the card shows the address and the sentence "<name> is at 10.1.2.3 on your local network"; the sentence and the
 //      buttons are on top, the text stays inside, and the card passes the spacing audit (auditBoxes, ADR-0633);
 //   2. "Allow once" lets the page open and stores nothing.
+//   3. Visualize: the badge on Main opens the ask; it shows the address and the same sentence, Auto is the card's
+//      "Always allow this site", the buttons are on top, the spacing audit passes, and Approve lets the page open.
 // Then once: "Allow this site" keeps `localAddress` on the whitelist entry, and the next open shows no card.
 //
 // Run (build the renderer first): cd desktop && bun run build-renderer && cd .. && node desktop/scripts/demo_p_policy_7.mjs
@@ -45,6 +47,10 @@ const SCRIPT = {
   ],
 };
 
+// The same page after a short wait: time to open Visualize, which covers the prompt bar, before the agent asks.
+const LATER = "read the team handbook later";
+const SCRIPT_LATER = { ...SCRIPT, id: "local-site-later", title: "Open a page on the local network after a wait", prompt: LATER, keywords: [LATER], default: false, steps: [SCRIPT.steps[0], { type: "pause", ms: 3000 }, ...SCRIPT.steps.slice(1)] };
+
 const assert = (ok, message) => { if (!ok) throw new Error(message); };
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(read, what, ms = 20_000) {
@@ -58,6 +64,7 @@ async function until(read, what, ms = 20_000) {
 async function bootEngine() {
   const scripts = mkdtempSync(join(tmpdir(), "lucid-demo-policy7-scripts-"));
   writeFileSync(join(scripts, "local_site.json"), JSON.stringify(SCRIPT));
+  writeFileSync(join(scripts, "local_site_later.json"), JSON.stringify(SCRIPT_LATER));
   const child = spawn("bun", [join(HERE, "fleet_demo", "start_qa_fleet.mjs"), String(PORT)], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, QA_SCRIPT_DIR: scripts } });
   let log = "";
   for (const s of [child.stdout, child.stderr]) s.on("data", (d) => { log += d; });
@@ -99,9 +106,9 @@ export async function verifyPolicy7(page, omp) {
     await page.waitForSelector("#input", { visible: true, timeout: 30_000 });
     await passGates();
   };
-  const send = async () => {
+  const send = async (text = "open the team handbook") => {
     await click("#input", "the prompt bar");
-    await page.keyboard.type("open the team handbook");
+    await page.keyboard.type(text);
     await page.keyboard.press("Enter");
   };
   const turnEnds = (what) => until(() => page.evaluate(() => !document.querySelector("#thread .cursor") && !document.querySelector('.perm[data-streaming="1"]')), `${what}: the turn did not end`, 30_000);
@@ -152,6 +159,47 @@ export async function verifyPolicy7(page, omp) {
       await page.evaluate(() => document.getElementById("demoPolicy7Card")?.removeAttribute("id"));
       console.log(`  ok ${id}`);
     }
+    // Visualize (open before the agent asks: it hears Main's asks while it is open) shows the same question.
+    const ASK = "#vizView [data-viz-ask]";
+    await load();
+    await send(LATER);
+    await page.evaluate(() => { document.querySelector("#fleetDock [data-dock-min]")?.click(); document.getElementById("ctViz")?.click(); });
+    await page.waitForSelector("#vizView [data-viz-stage]", { visible: true, timeout: 8000 });
+    await click('#vizView [data-viz-view="2d"]', `${size.name}: the 2D switch`); // headless Chromium may have no WebGL for the 3D view
+    await until(() => page.evaluate(() => !!document.querySelector('#vizView [data-viz-ask-badge="main"]')?.getClientRects().length), `${size.name}: no badge on Main`, 30_000)
+      .catch(async (e) => { await shot(`${size.name}-no-badge`); throw e; });
+    await page.evaluate(() => document.querySelectorAll(".toast").forEach((t) => t.remove()));
+    await click('#vizView [data-viz-ask-badge="main"]', `${size.name}: the badge on Main`);
+    await until(() => page.evaluate((s) => !!document.querySelector(s)?.getClientRects().length, ASK), `${size.name}: Visualize did not open the ask`);
+    await pause(300);
+    const viz = await page.$eval(ASK, (e) => {
+      const r = e.getBoundingClientRect();
+      const why = e.querySelector("[data-viz-ask-why]");
+      const w = why?.getBoundingClientRect();
+      const top = (x) => { const q = x.getBoundingClientRect(); return x.contains(document.elementFromPoint(q.left + q.width / 2, q.top + q.height / 2)); };
+      return {
+        sum: e.querySelector("[data-viz-ask-sum]")?.textContent ?? "",
+        why: why && !why.hidden ? why.textContent : null,
+        whyOnTop: !!w && w.height > 0 && top(why),
+        buttons: [...e.querySelectorAll("[data-viz-ask-act]")].every((b) => !b.hidden && top(b)),
+        auto: e.querySelector("[data-viz-ask-act=auto]")?.getAttribute("aria-label") ?? "",
+        inside: [...e.querySelectorAll("p, span, b, button")].every((x) => [...x.getClientRects()].every((q) => q.width === 0 || (q.left >= r.left - 1 && q.right <= r.right + 1))),
+        onScreen: r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight,
+      };
+    });
+    await shot(`${size.name}-visualize`);
+    assert(viz.sum === PAGE, `${size.name}: Visualize shows ${viz.sum}`);
+    assert(viz.why === QUESTION, `${size.name}: Visualize's sentence is ${JSON.stringify(viz.why)}`);
+    assert(viz.whyOnTop && viz.buttons, `${size.name}: Visualize's sentence or a button is covered`);
+    assert(viz.auto === "Auto: Always allow this site", `${size.name}: Visualize's Auto is ${JSON.stringify(viz.auto)}`);
+    assert(viz.inside && viz.onScreen, `${size.name}: Visualize's ask leaves its card or the window`);
+    const vizSpacing = await page.evaluate(auditBoxes, ASK, MIN_GAP);
+    assert(!vizSpacing.length, `${size.name}: Visualize spacing: ${vizSpacing.slice(0, 4).join("; ")}`);
+    await click(`${ASK} [data-viz-ask-act="once"]`, `${size.name}: Visualize's Approve`);
+    await turnEnds(`${size.name}-visualize`);
+    assert(!JSON.parse(readFileSync(whitelist, "utf8")).entries.some((e) => e.localAddress), `${size.name}: Visualize's Approve stored the answer`);
+    await page.evaluate(() => document.getElementById("ctViz")?.click());
+    console.log(`  ok ${size.name} Visualize`);
   }
 
   // "Allow this site" is kept on the entry; the next open of the page asks nothing.
@@ -181,9 +229,9 @@ if (process.argv[1]?.endsWith("demo_p_policy_7.mjs")) {
   try {
     engine = await bootEngine();
     const js = await (await fetch(URL_ + "app.js")).text();
-    assert(js.includes("wlProblems"), "the served /app.js is not this build: run build-renderer");
+    assert(js.includes("wlProblems") && js.includes("data-viz-ask-why"), "the served /app.js is not this build: run build-renderer");
     console.log("  ok served bytes");
-    browser = await puppeteer.launch({ executablePath: exe, headless: true, userDataDir: profile, args: ["--no-first-run"] });
+    browser = await puppeteer.launch({ executablePath: exe, headless: true, userDataDir: profile, args: ["--no-first-run", "--enable-unsafe-swiftshader", "--use-angle=swiftshader"] }); // Visualize draws with WebGL
     const page = await browser.newPage();
     await page.goto(URL_, { waitUntil: "domcontentloaded" });
     await verifyPolicy7(page, engine.omp);
