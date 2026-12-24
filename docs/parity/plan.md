@@ -126,6 +126,7 @@ system comes first. What `lucid-design` and `lucid-ui` already hold of them stay
 | Creator | `renderer/creator_*`, `pdfjs_*` | 4,200 | kept (ADR-R010) | |
 | Knowledge World | `renderer/kgw_*` (73 modules), `world_*`, `scenes/` | 45,200 | kept (ADR-R010) | |
 | Agent Worlds and Visualize | `renderer/viz_*` (37 modules), `scene_*`, `games/` | 25,000 | kept (ADR-R010) | |
+| Old window beside the Rust app | `renderer/companion.ts` | 50 | kept (ADR-R010) | |
 
 ### Wave U4: shipping (after U2)
 

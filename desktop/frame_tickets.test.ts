@@ -37,7 +37,7 @@ describe("frame tickets", () => {
     expect(t.register(K, "/api/kgw/asset?id=1")).toBe(true);
     expect(t.register(K, "/api/kgw/asset?id=2")).toBe(false);
     for (const bad of ["", "k", K.toUpperCase(), `${K}0`, 7, null]) expect(t.register(bad, "/api/kgw/asset?id=1")).toBe(false);
-    for (const bad of ["", "http://example.com/api/", "/app.js", "/api/" + "x".repeat(9000), 7]) expect(t.register("f".repeat(32), bad)).toBe(false);
+    for (const bad of ["", "http://example.com/api/", "/app.js", "/api/vault/list", "/api/preview/serve/../../vault/list", "/api/" + "x".repeat(9000), 7]) expect(t.register("f".repeat(32), bad)).toBe(false);
   });
 
   test("the oldest ticket goes when there are too many", async () => {

@@ -1908,8 +1908,6 @@ const usageMeter = new UsageMeterStore();
 // so each inherits a ready URL with `?t=<TOKEN>` and these paths additionally accept the query token.
 // Everything else stays header-only. Hoisted to module scope (was a 17-clause `||` chain rebuilt on every
 // request) so adding a self-report route is a one-line edit and costs no per-request allocation.
-/** The routes a ticket opens: the ones the window itself loads by address (renderer/companion.ts frameAddress). */
-const FRAME_TICKET_ROUTES: ReadonlySet<string> = new Set(["/api/preview/serve", "/api/viz/artifact/frame", "/api/kgw/asset", "/api/worlds/export"]);
 const QUERY_TOKEN_ROUTES: ReadonlySet<string> = new Set([
   "/api/preview/serve", "/api/preview/shot", "/api/preview/open", "/api/preview/inspect", "/api/preview/act",
   "/api/kb/retrieve",        // ADR-0220: the knowledge_search tool grounds on the local compiled KB
@@ -3175,7 +3173,7 @@ return Bun.serve({
       // LH-03 (ADR-0544 as amended): a request that authenticated as a held lane (above) opens CHANNEL_AUTH_ROUTES,
       // and only where every speaker it names is that lane (a beat's session is the omp session the lane runs).
       const channelAuthorized = channel !== null && channelAdmits(channel, url, (laneId) => fleet.owners().find((o) => o.id === laneId)?.sessionId ?? null);
-      const authorized = apiAuthorized({ path: p, headerToken, queryToken: frameTickets && FRAME_TICKET_ROUTES.has(p) && await frameTickets.admits(url) ? TOKEN : url.searchParams.get("t"), uiToken: TOKEN, agentToken: AGENT_TOKEN, queryRoutes: QUERY_TOKEN_ROUTES, agentRoutes: AGENT_ROUTES, controllerRoutes: CONTROLLER_ROUTES, controllerAuthorized: ctrlPairing !== null, channelAuthorized, channelRoutes: CHANNEL_AUTH_ROUTES });
+      const authorized = apiAuthorized({ path: p, headerToken, queryToken: frameTickets && await frameTickets.admits(url) ? TOKEN : url.searchParams.get("t"), uiToken: TOKEN, agentToken: AGENT_TOKEN, queryRoutes: QUERY_TOKEN_ROUTES, agentRoutes: AGENT_ROUTES, controllerRoutes: CONTROLLER_ROUTES, controllerAuthorized: ctrlPairing !== null, channelAuthorized, channelRoutes: CHANNEL_AUTH_ROUTES });
       if (!authorized) return new Response("forbidden", { status: 403 });
       if (isUiHeartbeat(p, tokenValid(headerToken, TOKEN), req.headers.get(CLI_CLIENT_HEADER))) uiSeenAt = Date.now();
     }

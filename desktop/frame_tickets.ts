@@ -9,6 +9,8 @@
 //
 // Only an engine the Rust app started takes tickets (LUCID_COMPANION=1); in any other the class is never made.
 
+/** What a frame, an image or a download link of the window opens. */
+const OPENED = new Set(["/api/preview/serve", "/api/viz/artifact/frame", "/api/kgw/asset", "/api/worlds/export"]);
 const MAX_TICKETS = 256;
 const TICKET = /^[0-9a-f]{32}$/;
 
@@ -26,7 +28,9 @@ export class FrameTickets {
   register(ticket: unknown, address: unknown): boolean {
     if (typeof ticket !== "string" || !TICKET.test(ticket) || this.tickets.has(ticket)) return false;
     if (typeof address !== "string" || !address.startsWith("/api/") || address.length > 8192) return false;
-    this.tickets.set(ticket, asRequested(address));
+    const requested = asRequested(address);
+    if (!OPENED.has(requested.split("?")[0]!)) return false;
+    this.tickets.set(ticket, requested);
     if (this.tickets.size > MAX_TICKETS) this.tickets.delete(this.tickets.keys().next().value!);
     for (const wake of this.waiting.get(ticket) ?? []) wake();
     return true;
@@ -35,7 +39,7 @@ export class FrameTickets {
   /** Whether a request for `url` carries the ticket of exactly this address. */
   async admits(url: URL): Promise<boolean> {
     const at = /^(.*)&k=([0-9a-f]{32})$/.exec(url.pathname + url.search);
-    if (!at) return false;
+    if (!at || !OPENED.has(url.pathname)) return false; // no other request waits for a ticket
     const [, address, ticket] = at as unknown as [string, string, string];
     if (!this.tickets.has(ticket)) await this.arrival(ticket);
     return this.tickets.get(ticket) === address;

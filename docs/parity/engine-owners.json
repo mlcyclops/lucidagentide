@@ -62,6 +62,7 @@
       "routes": [
         "POST /api/skill/activated",
         "ANY /api/skills",
+        "ANY /api/skills/overrides",
         "POST /api/skills",
         "POST /api/skills/import",
         "POST /api/skills/inspect",
@@ -530,6 +531,7 @@
         "POST /api/fleet/watch",
         "ANY /api/fs/list",
         "POST /api/fs/pickfolder",
+        "POST /api/frame-ticket",
         "POST /api/git/exec",
         "POST /api/goal",
         "POST /api/goal/cancel",
