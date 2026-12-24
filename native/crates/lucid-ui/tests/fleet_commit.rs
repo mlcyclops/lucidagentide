@@ -50,6 +50,11 @@ struct FakeEngine {
 }
 
 impl Engine for FakeEngine {
+    /// A lane watch that stays silent; the live turn has its own tests in `fleet_lane.rs`.
+    fn stream(&self, _: lucid_ui::areas::StreamCall) -> lucid_ui::areas::EngineStream {
+        lucid_ui::areas::EngineStream::new().0
+    }
+
     fn call(&self, call: EngineCall, reply: EngineReply) {
         let path = call.path.split('?').next().unwrap_or_default().to_owned();
         let m = if call.method == Method::Get {
@@ -149,6 +154,11 @@ fn reviewing(theme_id: &str, size: Vec2, status: Option<&'static str>) -> Harnes
         .build_ui_state(
             |ui, s: &mut State| {
                 let requests = Requests::default();
+                if !lucid_ui_kit::look::enabled(ui.ctx()) {
+                    lucid_ui_kit::look::enable(ui.ctx());
+                    ui.ctx().request_repaint();
+                    return;
+                }
                 if !s.applied {
                     theme::apply(ui.ctx(), s.palette);
                     s.applied = true;
@@ -383,7 +393,7 @@ fn commit_esc_closes_only_the_panel_and_hands_focus_back() {
 #[test]
 fn commit_click_outside_closes_only_the_panel() {
     let mut h = opened(Some(STAGED));
-    h.get_by_label("Review changes").click();
+    h.get_by_label("Notes").click();
     h.run();
     assert!(!is_open(&h));
     assert!(has(&h, "Review changes"));

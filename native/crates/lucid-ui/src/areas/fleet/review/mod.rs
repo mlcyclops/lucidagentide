@@ -16,8 +16,8 @@ use std::collections::hash_map::RandomState;
 use std::hash::BuildHasher as _;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use egui::{Id, Response, Role, Ui, WidgetInfo};
-use lucid_ui_kit::widgets::{ToastOpts, ToastTone, tooltip};
+use egui::{Id, Response, Ui};
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 use std::fmt::Write as _;
 
 use serde_json::Value as Json;
@@ -26,36 +26,26 @@ use super::super::{AreaCtx, EngineCall};
 use model::{Anchor, Loaded, ReviewView, data, row_json};
 use store::{Lanes, Note};
 
-/// Width the card head keeps for the Changes button.
-pub(super) const CHANGES_W: f32 = 28.0;
 /// The egui temp-data key a Changes press leaves for [`Review::ui`].
 const OPEN_REQ: &str = "fleet-review-open";
 
 /// The card's Changes button (`data-fleet-changes`). A press asks the area to open the review of
 /// `lane_id`; the button gets focus back when the dialog closes.
 pub(super) fn changes_button(ui: &mut Ui, lane_id: &str, name: &str) -> Response {
-    let resp = ui.add(
-        egui::Button::new("\u{b1}")
-            .frame(false)
-            .min_size(egui::vec2(CHANGES_W - 4.0, 22.0)),
-    );
-    let enabled = resp.enabled();
-    resp.widget_info(|| {
-        WidgetInfo::labeled(
-            Role::Button,
-            enabled,
-            "Review and commit this agent's changes",
-        )
-    });
+    let resp = super::skin::IconBtn {
+        part: &lucid_ui_kit::look::look(ui.ctx()).lane_button,
+        icon: ("git", 12.0),
+        name: "Review and commit this agent's changes",
+        tip: "Changes|Opens what this agent changed: send it line notes as one prompt, or commit its staged files",
+        ink: None,
+    }
+    .show(ui);
     if resp.clicked() {
         let req = (lane_id.to_owned(), name.to_owned(), resp.id);
         ui.ctx()
             .data_mut(|d| d.insert_temp(Id::unique(OPEN_REQ), req));
     }
-    tooltip(
-        resp,
-        "Changes|Opens what this agent changed: send it line notes as one prompt, or commit its staged files",
-    )
+    resp
 }
 
 /// A row selection inside one hunk, with the row the drag began on.

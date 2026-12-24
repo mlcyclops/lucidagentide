@@ -4,14 +4,16 @@
 //! Drawing of the Jobs sheet (`jobsSheetHtml`, `jobRowHtml`, `externalWakeHtml`,
 //! `jobFormHtml`). Every label is one ellipsized line with its full text on hover.
 
-use egui::{
-    Button, Checkbox, Color32, ComboBox, DragValue, Frame, Id, Label, Margin, Modal, RichText,
-    ScrollArea, Stroke, TextEdit, Ui, vec2,
-};
-use lucid_ui_kit::theme::Palette;
-use lucid_ui_kit::widgets::{icon_button, text_field};
+use egui::{Id, Rect, Sense, Ui, Vec2, pos2, vec2};
+use lucid_ui_kit::look::look;
+use lucid_ui_kit::paint::paint_icon;
+use lucid_ui_kit::parts::{Button, ButtonKind, TextInput, Tone as Hue, pill, surface};
+use lucid_ui_kit::type_scale::{CAPTION, NOTE, SMALL, TypeStyle};
 
 use super::super::super::AreaCtx;
+use super::super::skin::{
+    IconBtn, at, line, line_in, plain_check, select, sheet as frame, text_area, text_width,
+};
 use super::cron::{DOW, FixedZone};
 use super::model::{
     Cadence, Job, Tone, cadence_to_cron, external_wake, jobs_sub_text, next_three, os_task_line,
@@ -32,109 +34,123 @@ fn zone_tag(z: FixedZone) -> String {
 const EMPTY: &str = "No jobs yet. Add one below; it starts disarmed.";
 const AUTO_LABEL: &str = "Full auto-mode for the run (the gate still scans every call; without it, an ask parks the run until you answer)";
 
-fn c(p: &Palette, token: &str) -> Color32 {
-    p.color(token).unwrap_or(Color32::GRAY)
-}
-
-/// One line, cut with an ellipsis, full text on hover.
-fn line(ui: &mut Ui, text: RichText) {
-    ui.add(Label::new(text).truncate().show_tooltip_when_elided(true));
-}
+/// `.job-meta`, `.job-target`, `.job-prompt`, `.job-run` and the form's words.
+const META: TypeStyle = TypeStyle::new(11.5);
+const RUN: TypeStyle = CAPTION.mono();
+const NEXT: TypeStyle = META.mono();
+const PROMPT: TypeStyle = SMALL.line(1.5);
+const OPTION: TypeStyle = SMALL.line(1.6);
+/// `.job-f { grid-template-columns: 72px 1fr; gap: 8px }`.
+const LABEL_W: f32 = 80.0;
+/// The browser's own height of a select in `.prov-key`.
+const SELECT_H: f32 = 35.6;
 
 /// Gives a control with no visible text its accessible name.
 fn named(ui: &Ui, r: &egui::Response, name: &str) {
     ui.ctx().accesskit_node_builder(r.id, |n| n.set_label(name));
 }
 
-fn mini(ui: &mut Ui, text: &str) -> egui::Response {
-    ui.add(Button::new(text).min_size(vec2(0.0, 24.0)))
-}
-
 /// Draws the sheet; `true` when it should close (Esc, a click outside, or Close).
 pub(super) fn sheet(ui: &mut Ui, ctx: &AreaCtx<'_>, s: &mut JobsSheet) -> bool {
-    let p = ctx.palette();
-    let screen = ui.ctx().content_rect();
-    let w = (screen.width() - 48.0).min(760.0);
-    let h = screen.height() * 0.86;
+    let part = &look(ui.ctx()).jobs_card;
+    let id = Id::unique("fleet-jobs-sheet");
     let mut close = false;
-    let modal = Modal::new(Id::unique("fleet-jobs-sheet")).show(ui.ctx(), |ui| {
-        ui.set_width(w);
-        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-        let ctx_close = head(ui, p, s);
-        close |= ctx_close;
-        ui.separator();
-        ScrollArea::vertical()
-            .max_height(h - 80.0)
-            .min_scrolled_height(h - 80.0)
-            .auto_shrink([false, true])
-            .show(ui, |ui| body(ui, ctx, p, s));
+    let out = frame(ui, id, "Jobs", part, (760.0, 0.86), |ui| {
+        close = head(ui, s);
+        ui.add_space(12.0);
+        body(ui, ctx, s);
     });
-    close || modal.should_close()
+    close || out
 }
 
-fn head(ui: &mut Ui, p: &Palette, s: &mut JobsSheet) -> bool {
-    let mut close = false;
-    ui.horizontal(|ui| {
-        ui.add(Label::new(RichText::new("Scheduled jobs").strong().size(15.0)).selectable(false));
-        let sub = s
-            .data
-            .as_ref()
-            .map_or_else(|| jobs_sub_text(&[]), |d| jobs_sub_text(&d.jobs));
-        let room = ui.available_width() - 36.0;
-        ui.allocate_ui(vec2(room, 20.0), |ui| {
-            ui.set_width(room);
-            line(ui, RichText::new(sub).size(11.5).color(c(p, "txt-3")));
-        });
-        let resp = icon_button(ui, "\u{d7}", "Close");
-        if std::mem::take(&mut s.focus_in) {
-            resp.request_focus();
-        }
-        close = resp.clicked();
-    });
-    close
+/// `.jobs-head`: the title, what the sheet does over up to two lines, Close.
+fn head(ui: &mut Ui, s: &mut JobsSheet) -> bool {
+    const TITLE: TypeStyle = TypeStyle::new(15.0).weight(650.0);
+    const SUB: TypeStyle = SMALL.line(1.4);
+    let l = look(ui.ctx());
+    let sub = s
+        .data
+        .as_ref()
+        .map_or_else(|| jobs_sub_text(&[]), |d| jobs_sub_text(&d.jobs));
+    let full = ui.available_width();
+    let title_w = 23.0 + text_width(ui, TITLE, "Scheduled jobs");
+    let left = title_w + 10.0;
+    let g = SUB.wrapped(ui.ctx(), &sub, l.txt_3, (full - left - 40.0).max(60.0));
+    let size = vec2(full, g.size().y.max(30.0));
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let title = Rect::from_min_size(rect.min, vec2(title_w, TITLE.line_px()));
+    let glyph =
+        Rect::from_center_size(pos2(rect.left() + 8.0, title.center().y), Vec2::splat(16.0));
+    paint_icon(ui.painter(), glyph, "calendar", l.txt);
+    let words = title.with_min_x(rect.left() + 23.0);
+    line_in(ui, words, TITLE, "Scheduled jobs", l.txt);
+    let at_sub = Rect::from_min_size(rect.min + vec2(left, 0.0), g.size());
+    let r = ui.interact(at_sub, id_of(ui, "sub"), Sense::hover());
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &sub));
+    ui.painter().galley(at_sub.min, g, l.txt_3);
+    let btn = IconBtn {
+        part: &l.sheet_close,
+        icon: ("close", 16.0),
+        name: "Close",
+        tip: "Close",
+        ink: None,
+    };
+    let spot = Rect::from_min_size(rect.right_top() - vec2(30.0, 0.0), Vec2::splat(30.0));
+    let resp = at(ui, spot, "close", |ui| btn.show(ui));
+    if std::mem::take(&mut s.focus_in) {
+        resp.request_focus();
+    }
+    resp.clicked()
 }
 
-fn body(ui: &mut Ui, ctx: &AreaCtx<'_>, p: &Palette, s: &mut JobsSheet) {
+fn id_of(ui: &Ui, key: &str) -> Id {
+    ui.scope_id().with(key)
+}
+
+fn body(ui: &mut Ui, ctx: &AreaCtx<'_>, s: &mut JobsSheet) {
+    let l = look(ui.ctx());
     match s.load {
         Load::Idle | Load::Loading => {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                line(
-                    ui,
-                    RichText::new("Loading scheduled jobs\u{2026}").color(c(p, "txt-3")),
-                );
-            });
+            line(ui, SMALL, "Loading scheduled jobs\u{2026}", l.txt_3, "");
             return;
         }
         Load::Failed => {
-            line(
-                ui,
-                RichText::new("Scheduled jobs: the engine did not answer.").color(c(p, "red")),
-            );
-            if mini(ui, "Try again").clicked() {
+            let text = "Scheduled jobs: the engine did not answer.";
+            line(ui, SMALL, text, l.red_txt, text);
+            ui.add_space(8.0);
+            if ui.add(Button::new("Try again").icon("refresh")).clicked() {
                 s.refresh(ctx);
             }
             return;
         }
         Load::Ready => {}
     }
-    wake(ui, ctx, p, s);
+    wake(ui, ctx, s);
     let now = (s.clock)();
-    line(
-        ui,
-        RichText::new(format!("Times shown in {}.", zone_tag(s.zone)))
-            .size(11.0)
-            .color(c(p, "txt-4")),
-    );
     // Rows read the list in place; a press is applied after the loop.
     let mut act = None;
     if let Some(d) = &s.data {
         if d.jobs.is_empty() {
-            line(ui, RichText::new(EMPTY).color(c(p, "txt-3")));
+            // `.cfg-empty`.
+            let (rect, _) = ui.allocate_exact_size(
+                vec2(ui.available_width(), SMALL.line_px() + 28.0),
+                Sense::hover(),
+            );
+            let w = text_width(ui, SMALL, EMPTY).min(rect.width());
+            let words = Rect::from_center_size(rect.center(), vec2(w + 1.0, SMALL.line_px()));
+            line_in(ui, words, SMALL, EMPTY, l.txt_4);
+        } else {
+            // Not in the original, which shows this computer's own time.
+            let zone = format!("Times shown in {}.", zone_tag(s.zone));
+            line(ui, CAPTION, &zone, l.txt_4, "");
+            ui.add_space(6.0);
         }
-        for j in &d.jobs {
+        for (i, j) in d.jobs.iter().enumerate() {
+            if i > 0 {
+                ui.add_space(8.0);
+            }
             ui.push_id(("job", &j.id), |ui| {
-                if let Some(a) = row(ui, p, s, j, now, &d.running) {
+                if let Some(a) = row(ui, s, j, now, &d.running) {
                     act = Some(a);
                 }
             });
@@ -152,41 +168,53 @@ fn body(ui: &mut Ui, ctx: &AreaCtx<'_>, p: &Palette, s: &mut JobsSheet) {
         Some(Act::Delete(id)) => s.delete(ctx, &id),
         None => {}
     }
-    ui.separator();
+    ui.add_space(14.0);
     // Each opened form gets its own ids, so egui's per-id undo never carries one job's text into another.
     let form_id = ("job-form", s.form_gen);
-    ui.push_id(form_id, |ui| form(ui, ctx, p, s, now));
+    ui.push_id(form_id, |ui| {
+        surface(ui, &l.job_form, &l.job_form.rest, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing = Vec2::ZERO;
+            form(ui, ctx, s, now);
+        });
+    });
 }
 
-fn wake(ui: &mut Ui, ctx: &AreaCtx<'_>, p: &Palette, s: &JobsSheet) {
+/// `.jobs-wake`: run armed jobs while LUCID is closed, and what that means here.
+fn wake(ui: &mut Ui, ctx: &AreaCtx<'_>, s: &JobsSheet) {
     let Some(w) = s.data.as_ref().and_then(|d| d.external_wake.clone()) else {
         return;
     };
+    let l = look(ui.ctx());
     let (mut checked, disabled, note) = external_wake(&w);
-    let resp = ui.add_enabled(
-        !disabled,
-        Checkbox::new(&mut checked, "Run armed jobs while LUCID is closed"),
-    );
+    let text = "Run armed jobs while LUCID is closed";
+    ui.add_space(5.0);
+    let resp = ui
+        .add_enabled_ui(!disabled, |ui| {
+            plain_check(ui, &mut checked, text, text, (SMALL, l.txt_2))
+        })
+        .inner;
+    ui.add_space(5.0);
     if resp.changed() {
         s.toggle_wake(ctx, &w);
     }
-    let tone = if w.on { c(p, "txt-3") } else { c(p, "txt-4") };
-    line(ui, RichText::new(note).size(11.5).color(tone));
+    marked(
+        ui,
+        if w.on { "clock" } else { "info" },
+        META,
+        &note,
+        l.txt_2,
+    );
+    ui.add_space(14.0);
 }
 
-fn pill(ui: &mut Ui, p: &Palette, text: &str, tone: Tone) {
-    let col = match tone {
-        Tone::Plain => c(p, "accent-2"),
-        Tone::Bad => c(p, "red"),
-        Tone::Muted => c(p, "txt-4"),
-    };
-    Frame::new()
-        .stroke(Stroke::new(1.0, col.gamma_multiply(0.6)))
-        .corner_radius(8)
-        .inner_margin(Margin::symmetric(6, 1))
-        .show(ui, |ui| {
-            ui.add(Label::new(RichText::new(text).size(10.5).color(col)).selectable(false));
-        });
+/// `.job-target`: a small glyph and one line.
+fn marked(ui: &mut Ui, icon: &str, style: TypeStyle, text: &str, ink: egui::Color32) {
+    let size = vec2(ui.available_width(), style.line_px());
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let glyph = Rect::from_center_size(pos2(rect.left() + 5.5, rect.center().y), Vec2::splat(11.0));
+    paint_icon(ui.painter(), glyph, icon, look(ui.ctx()).txt_4);
+    line_in(ui, rect.with_min_x(rect.left() + 17.0), style, text, ink).on_hover_text(text);
 }
 
 /// A press in a job row.
@@ -199,143 +227,142 @@ enum Act {
 }
 
 /// One job row; returns the press made in it, if any.
-fn row(
-    ui: &mut Ui,
-    p: &Palette,
-    s: &JobsSheet,
-    j: &Job,
-    now: i64,
-    running: &[String],
-) -> Option<Act> {
+fn row(ui: &mut Ui, s: &JobsSheet, j: &Job, now: i64, running: &[String]) -> Option<Act> {
+    let l = look(ui.ctx());
     let mut act = None;
-    Frame::new()
-        .fill(c(p, "bg-2"))
-        .stroke(Stroke::new(1.0, c(p, "line")))
-        .corner_radius(8)
-        .inner_margin(Margin::same(10))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
-            ui.horizontal(|ui| {
-                let (text, tone) = outcome_pill(j, running);
-                let name_w = (ui.available_width() * 0.35).min(220.0);
-                ui.allocate_ui(vec2(name_w, 20.0), |ui| {
-                    ui.set_max_width(name_w);
-                    line(ui, RichText::new(&j.name).strong().color(c(p, "txt")));
-                });
-                pill(ui, p, &text, tone);
-                line(
-                    ui,
-                    RichText::new(row_meta(j, now, &s.zone))
-                        .size(11.5)
-                        .color(c(p, "txt-3")),
-                );
-            });
-            line(
-                ui,
-                RichText::new(row_target(j)).size(11.5).color(c(p, "txt-3")),
-            );
-            if let Some((text, on)) = os_task_line(j) {
-                let col = if on { c(p, "txt-3") } else { c(p, "amber") };
-                line(ui, RichText::new(text).size(11.5).color(col));
+    surface(ui, &l.job_row, &l.job_row.rest, |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing = vec2(8.0, 5.0);
+        let (text, tone) = outcome_pill(j, running);
+        let hue = match tone {
+            Tone::Plain => Hue::Neutral,
+            Tone::Bad => Hue::Red,
+            Tone::Muted => Hue::Amber,
+        };
+        let part = &l.pill_neutral;
+        let (head, _) =
+            ui.allocate_exact_size(vec2(ui.available_width(), part.height()), Sense::hover());
+        let name = NOTE.weight(700.0);
+        let w = text_width(ui, name, &j.name).min(head.width() * 0.5);
+        let spot = head.with_max_x(head.left() + w + 1.0);
+        line_in(ui, spot, name, &j.name, l.txt).on_hover_text(&j.name);
+        let left = spot.right() + 8.0;
+        let w = text_width(ui, part.text, &text) + part.margin().sum().x + 2.0;
+        let spot = Rect::from_min_size(pos2(left, head.top()), vec2(w, head.height()));
+        at(ui, spot, "state", |ui| pill(ui, &text, hue));
+        let meta = row_meta(j, now, &s.zone);
+        let spot = head.with_min_x(spot.right() + 8.0);
+        line_in(ui, spot, META, &meta, l.txt_3).on_hover_text(&meta);
+        marked(ui, "folder", META, &row_target(j), l.txt_2);
+        if let Some((text, on)) = os_task_line(j) {
+            marked(ui, if on { "clock" } else { "info" }, META, &text, l.txt_2);
+        }
+        let prompt = if j.prompt.chars().count() > 180 {
+            format!("{}\u{2026}", j.prompt.chars().take(180).collect::<String>())
+        } else {
+            j.prompt.clone()
+        };
+        PROMPT.label(ui, &prompt, l.txt_2);
+        let live = j.armed && j.suspended.is_none();
+        let open = s.hist_open.contains(&j.id);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::splat(6.0);
+            let small = |text| Button::new(text).icon_size(11.0);
+            let arm = if live {
+                small("Disarm").icon("close")
+            } else {
+                small("Arm").icon("check").kind(ButtonKind::Ok)
+            };
+            if ui.add(arm).clicked() {
+                act = Some(Act::Arm(Box::new(j.clone())));
             }
-            // Invariant 11: the prompt is one line here; the TS shows up to 180 characters.
-            line(ui, RichText::new(&j.prompt).size(12.0).color(c(p, "txt-2")));
-            let live = j.armed && j.suspended.is_none();
-            let open = s.hist_open.contains(&j.id);
-            ui.horizontal(|ui| {
-                if mini(ui, if live { "Disarm" } else { "Arm" }).clicked() {
-                    act = Some(Act::Arm(Box::new(j.clone())));
-                }
-                if ui
-                    .add_enabled(
-                        !running.contains(&j.id),
-                        Button::new("Run now").min_size(vec2(0.0, 24.0)),
-                    )
-                    .clicked()
-                {
-                    act = Some(Act::Run(j.id.clone()));
-                }
-                let edit = mini(ui, "Edit");
-                if edit.clicked() {
-                    act = Some(Act::Edit(j.id.clone(), edit.id));
-                }
-                if ui
-                    .add(Button::selectable(open, "History").min_size(vec2(0.0, 24.0)))
-                    .clicked()
-                {
-                    act = Some(Act::History(j.id.clone()));
-                }
-                if ui
-                    .add(
-                        Button::new(RichText::new("Delete").color(c(p, "red")))
-                            .min_size(vec2(0.0, 24.0)),
-                    )
-                    .clicked()
-                {
-                    act = Some(Act::Delete(j.id.clone()));
-                }
-            });
-            if open {
-                if j.history.is_empty() {
-                    line(
-                        ui,
-                        RichText::new("No runs yet.")
-                            .size(11.5)
-                            .color(c(p, "txt-4")),
-                    );
-                }
-                for r in j.history.iter().take(5) {
-                    line(
-                        ui,
-                        RichText::new(run_line(r, &s.zone))
-                            .size(11.5)
-                            .color(c(p, "txt-3")),
-                    );
-                }
+            let run = small("Run now").icon("bolt");
+            if ui.add_enabled(!running.contains(&j.id), run).clicked() {
+                act = Some(Act::Run(j.id.clone()));
+            }
+            let edit = ui.add(small("Edit").icon("pen"));
+            if edit.clicked() {
+                act = Some(Act::Edit(j.id.clone(), edit.id));
+            }
+            let hist = ui.add(small("History").icon("clock"));
+            ui.ctx()
+                .accesskit_node_builder(hist.id, |n| n.set_expanded(open));
+            if hist.clicked() {
+                act = Some(Act::History(j.id.clone()));
+            }
+            let del = small("Delete").icon("trash").kind(ButtonKind::Danger);
+            if ui.add(del).clicked() {
+                act = Some(Act::Delete(j.id.clone()));
             }
         });
+        if open {
+            history(ui, s, j);
+        }
+    });
     act
 }
 
-/// A labelled form row: a fixed label column, then the control.
-fn field(ui: &mut Ui, p: &Palette, label: &str, add: impl FnOnce(&mut Ui)) {
-    ui.horizontal(|ui| {
-        ui.add_sized(
-            vec2(70.0, 20.0),
-            Label::new(RichText::new(label).color(c(p, "txt-3"))).selectable(false),
-        );
-        add(ui);
-    });
+/// `.job-hist`: the last five runs under a dashed line.
+fn history(ui: &mut Ui, s: &JobsSheet, j: &Job) {
+    let l = look(ui.ctx());
+    let (rule, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+    let y = rule.center().y;
+    let ends = [pos2(rule.left(), y), pos2(rule.right(), y)];
+    let line_soft = egui::Stroke::new(1.0, l.line_soft);
+    ui.painter()
+        .extend(egui::Shape::dashed_line(&ends, line_soft, 3.0, 3.0));
+    ui.spacing_mut().item_spacing.y = 2.0;
+    if j.history.is_empty() {
+        line(ui, RUN, "No runs yet.", l.txt_3, "");
+    }
+    for r in j.history.iter().take(5) {
+        let text = run_line(r, &s.zone);
+        line(ui, RUN, &text, l.txt_3, &text);
+    }
 }
 
-fn form(ui: &mut Ui, ctx: &AreaCtx<'_>, p: &Palette, s: &mut JobsSheet, now: i64) {
+/// `.job-f`: a label column, then the control; 8 px to the next row.
+fn field(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui)) {
+    let l = look(ui.ctx());
+    let all = ui.available_rect_before_wrap();
+    if !label.is_empty() {
+        let words = Rect::from_min_size(all.min + vec2(0.0, 7.0), vec2(72.0, SMALL.line_px()));
+        line_in(ui, words, SMALL, label, l.txt_3);
+    }
+    let room = all.with_min_x(all.left() + LABEL_W);
+    ui.scope_builder(egui::UiBuilder::new().max_rect(room), |ui| {
+        ui.spacing_mut().item_spacing = Vec2::ZERO;
+        ui.vertical(add);
+    });
+    ui.add_space(8.0);
+}
+
+fn form(ui: &mut Ui, ctx: &AreaCtx<'_>, s: &mut JobsSheet, now: i64) {
+    const HEAD: TypeStyle = NOTE.weight(650.0);
+    let l = look(ui.ctx());
     let editing = s
         .editing
         .as_ref()
         .and_then(|id| s.data.as_ref()?.jobs.iter().find(|j| &j.id == id).cloned());
-    ui.horizontal(|ui| {
-        let head = if editing.is_some() {
-            "Edit job"
-        } else {
-            "New job"
-        };
-        ui.add(Label::new(RichText::new(head).strong()).selectable(false));
-        if editing.is_some() {
-            line(
-                ui,
-                RichText::new(
-                    "Changes apply from the next run; a run in progress finishes as it started.",
-                )
-                .size(11.0)
-                .color(c(p, "txt-4")),
-            );
-        }
-    });
-    let wide = ui.available_width() - 90.0;
-    field(ui, p, "Name", |ui| {
-        ui.spacing_mut().text_edit_width = wide;
-        let r = text_field(ui, &mut s.form.name, "Name");
+    let (icon, head) = if editing.is_some() {
+        ("pen", "Edit job")
+    } else {
+        ("plus", "New job")
+    };
+    let size = vec2(ui.available_width(), HEAD.line_px());
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let glyph = Rect::from_center_size(pos2(rect.left() + 6.5, rect.center().y), Vec2::splat(13.0));
+    paint_icon(ui.painter(), glyph, icon, l.txt);
+    let words = rect.with_min_x(rect.left() + 19.0);
+    line_in(ui, words, HEAD, head, l.txt);
+    if editing.is_some() {
+        let sub = "Changes apply from the next run; a run in progress finishes as it started.";
+        let words = words.with_min_x(words.left() + text_width(ui, HEAD, head) + 6.0);
+        line_in(ui, words, META, sub, l.txt_2).on_hover_text(sub);
+    }
+    ui.add_space(8.0);
+    field(ui, "Name", |ui| {
+        let r = ui.add(TextInput::new(&mut s.form.name, "Name").hint("Nightly ticket triage"));
         if std::mem::take(&mut s.focus_name) {
             r.request_focus();
             r.scroll_to_me(Some(egui::Align::Center));
@@ -343,89 +370,40 @@ fn form(ui: &mut Ui, ctx: &AreaCtx<'_>, p: &Palette, s: &mut JobsSheet, now: i64
         // The engine cuts names at 80 UTF-16 units; cutting by whole chars here keeps an
         // emoji from being split into a lone surrogate.
         super::model::cap_name(&mut s.form.name);
-        r.on_hover_text("Nightly ticket triage");
     });
-    field(ui, p, "Agent", |ui| {
-        agent_pick(ui, s, editing.as_ref(), wide);
+    field(ui, "Agent", |ui| {
+        let w = ui.available_width();
+        agent_pick(ui, s, editing.as_ref(), w);
     });
-    field(ui, p, "Prompt", |ui| {
-        let r = ui.add(
-            TextEdit::multiline(&mut s.form.prompt)
-                .desired_rows(3)
-                .desired_width(wide)
-                .hint_text("What the agent should do when the job fires"),
-        );
-        ui.ctx()
-            .accesskit_node_builder(r.id, |n| n.set_label("Prompt"));
+    field(ui, "Prompt", |ui| {
+        let hint = "What the agent should do when the job fires";
+        text_area(ui, &mut s.form.prompt, "Prompt", hint, (3, f32::INFINITY));
     });
-    when(ui, p, s, now);
-    options(ui, p, s, editing.as_ref());
+    when(ui, s, now);
+    options(ui, s, editing.as_ref());
     ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 10.0;
         let save = if editing.is_some() {
             "Save changes"
         } else {
             "Save job"
         };
-        if ui
-            .add(Button::new(RichText::new(save).color(c(p, "green"))).min_size(vec2(0.0, 24.0)))
-            .clicked()
-        {
+        let save = Button::new(save).icon("check").kind(ButtonKind::Ok);
+        if ui.add(save).clicked() {
             s.save(ctx);
         }
-        if editing.is_some() && mini(ui, "Cancel").clicked() {
+        if editing.is_some() && ui.add(Button::new("Cancel").icon("close")).clicked() {
             s.end_edit();
         }
         if !s.err.is_empty() {
-            line(
-                ui,
-                RichText::new(s.err.clone()).size(11.5).color(c(p, "red")),
-            );
+            line(ui, SMALL, &s.err, l.red_txt, &s.err);
         }
     });
 }
 
 /// The cadence builder and its next-three readout.
-fn when(ui: &mut Ui, p: &Palette, s: &mut JobsSheet, now: i64) {
-    field(ui, p, "When", |ui| {
-        let kinds = [
-            (Cadence::Daily, "Every day at"),
-            (Cadence::Weekly, "Weekly at"),
-            (Cadence::Cron, "Cron expression"),
-        ];
-        let shown = kinds
-            .iter()
-            .find(|k| k.0 == s.form.kind)
-            .map_or("", |k| k.1);
-        let r = ComboBox::from_id_salt("job-kind")
-            .selected_text(shown)
-            .show_ui(ui, |ui| {
-                for (k, label) in kinds {
-                    ui.selectable_value(&mut s.form.kind, k, label);
-                }
-            });
-        named(ui, &r.response, "When");
-        if s.form.kind == Cadence::Cron {
-            ui.spacing_mut().text_edit_width = 160.0;
-            text_field(ui, &mut s.form.cron, "Cron expression").on_hover_text("0 2 * * 1-5");
-        } else {
-            ui.spacing_mut().text_edit_width = 56.0;
-            text_field(ui, &mut s.form.at, "Time (hh:mm)");
-        }
-    });
-    if s.form.kind == Cadence::Weekly {
-        field(ui, p, "", |ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            for (i, d) in (0u8..).zip(DOW) {
-                let mut on = s.form.days.contains(&i);
-                if ui.checkbox(&mut on, d).changed() {
-                    s.form.days.retain(|&x| x != i);
-                    if on {
-                        s.form.days.push(i);
-                    }
-                }
-            }
-        });
-    }
+fn when(ui: &mut Ui, s: &mut JobsSheet, now: i64) {
+    let l = look(ui.ctx());
     let next = match cadence_to_cron(s.form.kind, &s.form.at, &s.form.days, &s.form.cron) {
         Some(cron) => {
             let three = next_three(&cron, now, &s.zone);
@@ -441,38 +419,82 @@ fn when(ui: &mut Ui, p: &Palette, s: &mut JobsSheet, now: i64) {
         }
         None => "Pick a time (and at least one day).".to_owned(),
     };
-    field(ui, p, "", |ui| {
-        line(ui, RichText::new(next).size(11.5).color(c(p, "txt-3")));
+    field(ui, "When", |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::splat(6.0);
+            let kinds = [
+                (Cadence::Daily, "Every day at"),
+                (Cadence::Weekly, "Weekly at"),
+                (Cadence::Cron, "Cron expression"),
+            ];
+            let shown = kinds
+                .iter()
+                .find(|k| k.0 == s.form.kind)
+                .map_or("", |k| k.1);
+            let r = select(ui, "job-kind", &l.input, (126.0, SELECT_H), shown, |ui| {
+                for (k, label) in kinds {
+                    ui.selectable_value(&mut s.form.kind, k, label);
+                }
+            });
+            named(ui, &r.response, "When");
+            if s.form.kind == Cadence::Cron {
+                ui.add(
+                    TextInput::new(&mut s.form.cron, "Cron expression")
+                        .hint("0 2 * * 1-5")
+                        .mono()
+                        .width(200.0),
+                );
+            } else {
+                ui.add(TextInput::new(&mut s.form.at, "Time (hh:mm)").width(110.0));
+            }
+            if s.form.kind == Cadence::Weekly {
+                ui.add_space(2.0);
+                for (i, d) in (0u8..).zip(DOW) {
+                    let mut on = s.form.days.contains(&i);
+                    if plain_check(ui, &mut on, d, d, (META, l.txt_2)).changed() {
+                        s.form.days.retain(|&x| x != i);
+                        if on {
+                            s.form.days.push(i);
+                        }
+                    }
+                }
+            }
+        });
+        ui.add_space(8.0);
+        line(ui, NEXT, &next, l.txt_3, &next);
     });
 }
 
 /// Auto-mode, the cap, the missed-fire policy and the arm box.
-fn options(ui: &mut Ui, p: &Palette, s: &mut JobsSheet, editing: Option<&Job>) {
-    field(ui, p, "Options", |ui| {
-        let r = ui.add(Checkbox::without_text(&mut s.form.auto_approve));
-        named(ui, &r, "Full auto-mode for the run");
-        r.on_hover_text(AUTO_LABEL);
-        line(ui, RichText::new(AUTO_LABEL).size(11.5));
-    });
-    field(ui, p, "", |ui| {
-        ui.label("Cap");
-        let r = ui.add(
-            DragValue::new(&mut s.form.max_minutes)
-                .range(1.0..=720.0)
-                .fixed_decimals(0)
-                .speed(1.0),
-        );
-        named(ui, &r, "Cap in minutes");
-        ui.label("min");
-        ui.label("If missed");
-        let shown = if s.form.missed == "skip" {
-            "skip"
-        } else {
-            "run once within 2 h"
-        };
-        let r = ComboBox::from_id_salt("job-missed")
-            .selected_text(shown)
-            .show_ui(ui, |ui| {
+fn options(ui: &mut Ui, s: &mut JobsSheet, editing: Option<&Job>) {
+    let l = look(ui.ctx());
+    field(ui, "Options", |ui| {
+        ui.add_space(5.0);
+        let name = "Full auto-mode for the run";
+        let words = (OPTION, l.txt_2);
+        plain_check(ui, &mut s.form.auto_approve, name, AUTO_LABEL, words);
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            word(ui, "Cap");
+            let mut text = format!("{:.0}", s.form.max_minutes);
+            let r = ui.add(TextInput::new(&mut text, "Cap in minutes").width(70.0));
+            if r.changed() {
+                let digits: String = text.chars().filter(char::is_ascii_digit).collect();
+                s.form.max_minutes = digits.parse::<f64>().unwrap_or(1.0).clamp(1.0, 720.0);
+            }
+            word(ui, "min");
+        });
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            word(ui, "If missed");
+            let shown = if s.form.missed == "skip" {
+                "skip"
+            } else {
+                "run once within 2 h"
+            };
+            let r = select(ui, "job-missed", &l.input, (161.0, SELECT_H), shown, |ui| {
                 ui.selectable_value(
                     &mut s.form.missed,
                     "run-once".to_owned(),
@@ -480,16 +502,30 @@ fn options(ui: &mut Ui, p: &Palette, s: &mut JobsSheet, editing: Option<&Job>) {
                 );
                 ui.selectable_value(&mut s.form.missed, "skip".to_owned(), "skip");
             });
-        named(ui, &r.response, "If missed");
-        ui.checkbox(
-            &mut s.form.armed,
-            if editing.is_some() {
-                "Armed"
-            } else {
-                "Arm now"
-            },
-        );
+            named(ui, &r.response, "If missed");
+        });
+        ui.add_space(13.0);
+        let arm = if editing.is_some() {
+            "Armed"
+        } else {
+            "Arm now"
+        };
+        plain_check(ui, &mut s.form.armed, arm, arm, words);
     });
+}
+
+/// A word beside a control of the options.
+fn word(ui: &mut Ui, text: &str) {
+    let l = look(ui.ctx());
+    let w = text_width(ui, SMALL, text);
+    let (rect, _) = ui.allocate_exact_size(vec2(w, SMALL.line_px()), Sense::hover());
+    line_in(
+        ui,
+        rect.with_max_x(rect.right() + 1.0),
+        SMALL,
+        text,
+        l.txt_2,
+    );
 }
 
 fn agent_pick(ui: &mut Ui, s: &mut JobsSheet, editing: Option<&Job>, w: f32) {
@@ -536,14 +572,11 @@ fn agent_pick(ui: &mut Ui, s: &mut JobsSheet, editing: Option<&Job>, w: f32) {
             },
             |o| o.1.clone(),
         );
-    let r = ComboBox::from_id_salt("job-target")
-        .width(w)
-        .truncate()
-        .selected_text(shown)
-        .show_ui(ui, |ui| {
-            for (id, label) in opts {
-                ui.selectable_value(&mut s.form.target_lane_id, id, label);
-            }
-        });
+    let part = &look(ui.ctx()).input;
+    let r = select(ui, "job-target", part, (w, SELECT_H), &shown, |ui| {
+        for (id, label) in opts {
+            ui.selectable_value(&mut s.form.target_lane_id, id, label);
+        }
+    });
     named(ui, &r.response, "Agent");
 }

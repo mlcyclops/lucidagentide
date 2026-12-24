@@ -45,7 +45,8 @@ impl Scrim {
         }
     }
 
-    fn color(self, l: &Look) -> Color32 {
+    /// Its flat color, for a dialog that lays itself out.
+    pub fn color(self, l: &Look) -> Color32 {
         match self.part(l).rest.fills.first() {
             Some(Fill::Solid(c)) => *c,
             _ => Color32::TRANSPARENT,
