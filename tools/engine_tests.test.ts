@@ -38,12 +38,15 @@ test("a junit report gives the seconds of each file, not of its describe blocks,
 });
 
 test("a skip is accepted only by an entry for its file, and its test when the entry names one", () => {
-  const rules: LeftOut[] = [{ file: "desktop/a.test.ts", match: "on Windows", reason: "Windows only" }, { file: "harness/b.test.ts", reason: "whole file" }];
+  const rules: LeftOut[] = [{ file: "desktop/a.test.ts", match: "on Windows", reason: "Windows only" }, { file: "harness/b.test.ts", match: ["needs the assets", "real speech"], reason: "assets" }];
   const skip = (file: string, name: string) => reasonFor({ file, name, state: "skipped" }, rules);
   expect(skip("desktop/a.test.ts", "only on Windows")).toBe("Windows only");
   expect(skip("desktop/a.test.ts", "a new test somebody switched off")).toBeNull();
   expect(skip("desktop/other.test.ts", "only on Windows")).toBeNull();
-  expect(skip("harness/b.test.ts", "anything")).toBe("whole file");
+  expect(skip("harness/b.test.ts", "real speech: the fixture")).toBe("assets");
+  // An entry covers the tests it names, never the rest of its file.
+  expect(skip("harness/b.test.ts", "a test that needs nothing and was skipped by mistake")).toBeNull();
+  expect(reasonFor({ file: "harness/b.test.ts", name: "anything", state: "skipped" }, [{ file: "harness/b.test.ts", match: "", reason: "x" }, { file: "harness/b.test.ts", match: [], reason: "x" }])).toBeNull();
 });
 
 test("the gate leaves out the trees the Makefile leaves out, and nothing else", () => {
@@ -55,8 +58,13 @@ test("the gate leaves out the trees the Makefile leaves out, and nothing else", 
   expect(files.filter((f) => /^(vendor|desktop\/release|lucidaddon_audit)\//.test(f) || f.includes("node_modules/"))).toEqual([]);
 });
 
-test("every entry of the left-out list names a test file that exists and gives a reason", () => {
+test("every entry of the left-out list names a test file that exists, the tests it covers, and a reason", () => {
   const rules = JSON.parse(readFileSync(join(import.meta.dir, "engine_tests_left_out.json"), "utf8")) as LeftOut[];
   expect(rules.length).toBeGreaterThan(0);
-  for (const r of rules) expect({ ...r, exists: existsSync(join(REPO, r.file)), reasoned: r.reason.trim().length > 10 }).toMatchObject({ exists: true, reasoned: true });
+  for (const r of rules) {
+    expect({ ...r, exists: existsSync(join(REPO, r.file)), reasoned: r.reason.trim().length > 10 }).toMatchObject({ exists: true, reasoned: true });
+    // No entry for a whole file: each names its tests by a part of their name.
+    const matches = r.match === undefined ? [] : [r.match].flat();
+    expect({ file: r.file, named: matches.length > 0 && matches.every((m) => typeof m === "string" && m.trim().length >= 5) }).toEqual({ file: r.file, named: true });
+  }
 });

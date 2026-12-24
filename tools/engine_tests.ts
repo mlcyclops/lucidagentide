@@ -41,7 +41,9 @@ const TEST_TIMEOUT_MS = 30_000;
 const BATCH_TIMEOUT_MS = 8 * 60_000;
 
 export interface Case { file: string; name: string; state: "passed" | "failed" | "skipped" }
-export interface LeftOut { file: string; match?: string; reason: string }
+/** One reason for skipped tests of one file. `match`: a part of the test's full name ("describe > test"), or
+ *  several. An entry never covers a whole file: a skip its `match` does not name fails the run. */
+export interface LeftOut { file: string; match: string | string[]; reason: string }
 
 const unescapeXml = (s: string): string =>
   s.replace(/&(quot|apos|lt|gt|amp|#(\d+));/g, (_, n: string, code?: string) => (code ? String.fromCharCode(Number(code)) : ({ quot: '"', apos: "'", lt: "<", gt: ">", amp: "&" })[n]!));
@@ -64,7 +66,7 @@ export function parseJunit(xml: string): { seconds: Map<string, number>; cases: 
 
 /** The reason a skipped test is left out, or null when no entry names it. */
 export function reasonFor(c: Case, rules: LeftOut[]): string | null {
-  return rules.find((r) => r.file === c.file && (r.match === undefined || c.name.includes(r.match)))?.reason ?? null;
+  return rules.find((r) => r.file === c.file && [r.match].flat().some((m) => m !== "" && c.name.includes(m)))?.reason ?? null;
 }
 
 /** Every test file of the gate: tracked or new, not ignored by git, outside IGNORES. */
