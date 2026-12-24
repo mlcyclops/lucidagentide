@@ -10,6 +10,7 @@
 import { whisperCapability, type MachineSpecs, type WhisperTier } from "./whisper_capability.ts";
 import { DEFAULT_WHISPER_TIER, isOfferedTier, offeredRecommendation, planWhisperInstall, WHISPER_MODELS, whisperModelFileNames, whisperServeUrl, whisperServerArgs, type WhisperModel } from "./whisper_install.ts";
 import type { DownloadResult, ResolvedBin } from "./whisper_manager.ts";
+import { OpenAiCompatibleSttBackend, WhisperCppSttBackend, sttTransportFailed, type TranscribeOptions } from "../harness/voice/transcription.ts";
 
 export interface WhisperProc {
   pid: number;
@@ -30,9 +31,11 @@ export interface WhisperRuntimeDeps {
   /** Point the STT engine at the managed server (set sttUrl + sttProvider=whisper). */
   setSttUrl: (url: string) => void;
   sleep: (ms: number) => Promise<void>;
-  /** P-STT.5: best-effort kill of whatever LISTENs on a port (an orphan from a previous run). Optional:
-   *  when absent or unsuccessful, startWhisper adopts the survivor instead of double-spawning. */
-  reapPort?: (port: number) => Promise<void>;
+  /** P-STT.5, P-RECOVER.5 (ADR-0848): stop a listener on the port only when it is the managed
+   *  whisper-server. Resolves to the listeners left running because they are not (pid null when the
+   *  listing failed or named none); if the port still answers, startWhisper reports it as in use, naming
+   *  them. Optional: when absent, startWhisper adopts a survivor instead of double-spawning. */
+  reapPort?: (port: number) => Promise<Array<{ pid: number | null; name: string }> | void>;
   /** P-STT.6: delete a model file from `modelDir` (basename only). true = gone. Optional: without it,
    *  removeWhisperModel reports removal as unavailable rather than pretending. */
   removeModel?: (fileName: string) => boolean;
@@ -83,6 +86,11 @@ let running: { port: number; tier: WhisperTier | null } = { port: DEFAULT_PORT, 
 // P-STT.5: true when we ADOPTED a server we did not spawn (an unkillable squatter on the port). Its pid is
 // unknown, so stop falls back to reapPort; its model tier is unknowable, so status never claims one.
 let adopted = false;
+// The port of the latest start request, and whether a server of LUCID's own has answered on it in this
+// run: one this module spawned, or a listener the port reaper identified as the managed whisper-server.
+// Dictation uses the managed address (loopback on that port) only while this holds (managedSttHold).
+let managedPort = DEFAULT_PORT;
+let ownAnswered = false;
 
 const BIN_HINT = "No whisper.cpp binary found. Set LUCID_WHISPER_BIN to a whisper-server, or the packaged app bundles one.";
 
@@ -172,16 +180,25 @@ export async function startWhisper(deps: WhisperRuntimeDeps, opts: { tier?: Whis
   }
   if (proc) await stopWhisper();
   const port = opts.port ?? DEFAULT_PORT;
+  managedPort = port;
+  ownAnswered = false;
   // P-STT.5: a server may ALREADY hold the port - an orphan from a previous app run (nothing killed the
   // child on quit) or a user's own instance. whisper.cpp binds with SO_REUSEPORT, so a duplicate spawn
   // "works" and the kernel silently splits requests across TWO model loads (seen live: two whisper-server
   // pids both LISTENing on 9111). Reclaim the port first so the requested tier actually serves; if the
   // squatter survives (no reaper / no permission), adopt it rather than double-spawn.
   if (await deps.health(port)) {
-    await deps.reapPort?.(port);
+    const leftRunning = await deps.reapPort?.(port);
     await deps.sleep(300);
+    if (leftRunning?.length && await deps.health(port)) {
+      const who = leftRunning.map((l) => (l.pid === null ? l.name : `${l.name} (pid ${l.pid})`)).join(", ");
+      const reason = `Port ${port} is in use by ${who}, which could not be identified as LUCID's whisper-server, so it was left running. End that program and start voice again.`;
+      setInstall({ active: false, phase: "error", reason });
+      return { ok: false, reason };
+    }
     if (await deps.health(port)) {
       adopted = true;
+      ownAnswered = leftRunning !== undefined; // the reaper ran and named every listener as the managed binary
       running = { port, tier: null }; // the squatter's loaded model is unknowable - never claim a tier
       deps.setSttUrl(whisperServeUrl(port));
       setInstall({ active: false, fraction: 1, phase: "done", reason: undefined });
@@ -209,7 +226,7 @@ export async function startWhisper(deps: WhisperRuntimeDeps, opts: { tier?: Whis
       setInstall({ active: false, phase: "error", reason: failure });
       return { ok: false, reason: failure };
     }
-    if (await deps.health(port)) { deps.setSttUrl(whisperServeUrl(port)); setInstall({ active: false, fraction: 1, phase: "done", reason: undefined }); return { ok: true, tier: plan.tier }; }
+    if (await deps.health(port)) { ownAnswered = true; deps.setSttUrl(whisperServeUrl(port)); setInstall({ active: false, fraction: 1, phase: "done", reason: undefined }); return { ok: true, tier: plan.tier }; }
     await deps.sleep(500);
   }
   await stopWhisper();
@@ -232,11 +249,36 @@ export function shouldAutostartWhisper(status: WhisperStatusView, voice: { sttPr
   if (!status.capable || !status.binAvailable || status.running || status.install.active) return false;
   if (voice.sttUrl) {
     try {
-      const host = new URL(voice.sttUrl).hostname;
-      if (host !== "127.0.0.1" && host !== "localhost" && host !== "::1" && host !== "[::1]") return false;
+      if (!isLoopbackHost(new URL(voice.sttUrl).hostname)) return false;
     } catch { /* unparseable url: treat as unset and manage locally */ }
   }
   return true;
+}
+
+function isLoopbackHost(host: string): boolean {
+  return host === "127.0.0.1" || host === "localhost" || host === "::1" || host === "[::1]";
+}
+
+/** The managed address is loopback on the managed port. It is used for dictation only while a server of
+ *  LUCID's own has answered on it in this run and is still held (spawned and not exited, or identified by
+ *  the port reaper). Otherwise this returns the text the user reads: the reason the last start reported,
+ *  or that on-device voice is not running. Any other address (the user's own server) returns null. */
+export function managedSttHold(sttUrl: string): string | null {
+  let url: URL;
+  try { url = new URL(sttUrl); } catch { return null; }
+  if (!isLoopbackHost(url.hostname) || Number(url.port) !== managedPort) return null;
+  if (ownAnswered && (adopted || (proc !== null && !proc.failure?.()))) return null;
+  return (installState.phase === "error" && installState.reason) || "On-device voice is not running. Start it in Settings, Voice, then dictate again.";
+}
+
+/** One clip to the offline Whisper address: whisper.cpp's /inference first, then the OpenAI-compatible
+ *  route only on a transport failure. A held managed address gets its note and no request at all. */
+export async function whisperTranscribe(sttUrl: string, audio: Uint8Array, topts: TranscribeOptions, openAi: { apiKey?: string; model: string }): Promise<{ text: string; note: string }> {
+  const held = managedSttHold(sttUrl);
+  if (held) return { text: "", note: held };
+  let r = await new WhisperCppSttBackend({ baseUrl: sttUrl }).transcribe(audio, topts);
+  if (sttTransportFailed(r)) r = await new OpenAiCompatibleSttBackend({ baseUrl: sttUrl, apiKey: openAi.apiKey, model: openAi.model }).transcribe(audio, topts);
+  return { text: r.text, note: r.note ?? "" };
 }
 
 /** Stop the managed server (no-op if not running). An ADOPTED server has no pid handle, so stopping it
@@ -244,6 +286,7 @@ export function shouldAutostartWhisper(status: WhisperStatusView, voice: { sttPr
 export async function stopWhisper(deps?: WhisperRuntimeDeps): Promise<WhisperActionResult> {
   if (proc) { try { proc.kill(); } catch { /* already gone */ } proc = null; }
   if (adopted) { try { await deps?.reapPort?.(running.port); } catch { /* best-effort */ } adopted = false; }
+  ownAnswered = false;
   running = { port: running.port, tier: null };
   return { ok: true };
 }

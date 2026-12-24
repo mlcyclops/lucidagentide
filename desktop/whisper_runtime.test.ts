@@ -6,7 +6,7 @@
 // or network.
 
 import { afterEach, describe, expect, it } from "bun:test";
-import { installWhisper, removeWhisperModel, shouldAutostartWhisper, startWhisper, stopWhisper, whisperStatus, whisperInstallState, type WhisperRuntimeDeps } from "./whisper_runtime.ts";
+import { installWhisper, managedSttHold, removeWhisperModel, shouldAutostartWhisper, startWhisper, stopWhisper, whisperStatus, whisperInstallState, whisperTranscribe, type WhisperRuntimeDeps } from "./whisper_runtime.ts";
 import type { MachineSpecs } from "./whisper_capability.ts";
 
 const MAC8: MachineSpecs = { arch: "arm64", platform: "darwin", totalRamGB: 8, cpuCores: 10, accel: "metal" };
@@ -151,6 +151,66 @@ describe("startWhisper", () => {
     expect(r.ok).toBe(true);
     expect(events).toEqual(["reap:9123", "spawn"]); // reap first, then OUR server
     expect(whisperStatus(d).activeTier).toBe("base"); // the requested tier actually serves
+  });
+
+  it("a listener the reaper leaves running fails the start: no spawn, no adoption", async () => {
+    let spawned = false;
+    let sttUrl = "";
+    const d = deps({ listModels: () => ["ggml-base.en.bin"], reapPort: async () => [{ pid: 4242, name: "python3" }], spawn: () => { spawned = true; return { pid: 4, kill: () => {} }; }, setSttUrl: (u) => { sttUrl = u; } });
+    const r = await startWhisper(d, { tier: "base", port: 9123 });
+    expect(r.ok).toBe(false);
+    expect(r.reason).toMatch(/Port 9123 is in use by python3 \(pid 4242\)/);
+    expect(spawned).toBe(false);
+    expect(sttUrl).toBe("");
+  });
+
+  it("a saved managed address gets no dictation after a refused start, and gets it once LUCID's server answers", async () => {
+    const seen: Array<{ path: string; auth: string | null }> = [];
+    const standIn = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (req) => { seen.push({ path: new URL(req.url).pathname, auth: req.headers.get("authorization") }); return new Response("no", { status: 404 }); } });
+    try {
+      const port = standIn.port!;
+      const saved = `http://127.0.0.1:${port}`; // what an earlier run left in the voice settings
+      const clip = new Uint8Array([1, 2, 3]);
+      const openAi = { apiKey: "sk-test", model: "whisper-1" };
+      const refused = deps({ listModels: () => ["ggml-base.en.bin"], reapPort: async () => [{ pid: 4242, name: "python3" }] });
+      const r = await startWhisper(refused, { tier: "base", port });
+      expect(r.ok).toBe(false);
+      for (const key of [openAi, { model: "whisper-1" }]) {
+        const t = await whisperTranscribe(saved, clip, {}, key);
+        expect(t.text).toBe("");
+        expect(t.note).toBe(r.reason!);
+      }
+      expect(seen).toEqual([]);
+      // Another loopback port is the user's own server and is still asked.
+      expect(managedSttHold(`http://127.0.0.1:${port + 1}`)).toBeNull();
+
+      let spawned = false;
+      const own = deps({ listModels: () => ["ggml-base.en.bin"], spawn: () => { spawned = true; return { pid: 6, kill: () => {} }; }, health: async () => spawned });
+      expect((await startWhisper(own, { tier: "base", port })).ok).toBe(true);
+      await whisperTranscribe(saved, clip, {}, openAi);
+      expect(seen.map((s) => s.path)).toContain("/inference");
+
+      await stopWhisper();
+      const before = seen.length;
+      expect((await whisperTranscribe(saved, clip, {}, openAi)).note).toMatch(/not running/);
+      expect(seen.length).toBe(before);
+    } finally {
+      await standIn.stop(true);
+    }
+  });
+
+  it("a listener reported left running that no longer answers: the start goes ahead", async () => {
+    let answering = true;
+    let spawned = false;
+    const d = deps({
+      listModels: () => ["ggml-base.en.bin"],
+      reapPort: async () => { answering = false; return [{ pid: null, name: "an unidentified program" }]; },
+      spawn: () => { spawned = true; return { pid: 5, kill: () => {} }; },
+      health: async () => answering || spawned,
+    });
+    const r = await startWhisper(d, { tier: "base", port: 9123 });
+    expect(r.ok).toBe(true);
+    expect(spawned).toBe(true);
   });
 
   it("adopts an unkillable squatter instead of double-spawning (no reaper available)", async () => {

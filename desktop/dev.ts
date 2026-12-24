@@ -106,11 +106,11 @@ import { digestSpokenReply } from "../harness/voice/spoken_digest.ts"; // P-VOIC
 import { parseVoiceEndpointConfig } from "../harness/voice/voice_endpoint.ts"; // P-VOICE.7: portable endpoint contract
 import { activateVoiceEndpoint, importVoiceEndpoint, removeVoiceEndpoint, type VoiceSettings } from "./settings_store.ts";
 import { enclaveHostSet, httpHost, lockdownEgressExempt, lockdownVoiceVerdict, type VoiceKind } from "./lockdown_route.ts"; // CUI lockdown: cloud voice refused, loopback/enclave engines allowed
-import { OpenAiCompatibleSttBackend, WhisperCppSttBackend, WhistleSttBackend, sttTransportFailed } from "../harness/voice/transcription.ts";
+import { WhistleSttBackend } from "../harness/voice/transcription.ts";
 import { WhistleClient, type WhistleTranscriber } from "../harness/voice/whistle_client.ts"; // CREATOR-WHISTLE (ADR-0432): the one in-process STT worker
 import { WHISTLE_ASSETS, WHISTLE_MODEL_SHA256, resolveWhistleDir, verifyWhistleAsset } from "./whistle_assets.ts"; // CREATOR-WHISTLE: pinned assets
 import { stageWhistleAssets } from "./whistle_stage.ts"; // CREATOR-WHISTLE: dev-run staging of the pinned assets
-import { installWhisper, removeWhisperModel, shouldAutostartWhisper, startWhisper, stopWhisper, whisperStatus as whisperRuntimeStatus, type WhisperRuntimeDeps } from "./whisper_runtime.ts"; // P-STT.2b: managed offline Whisper
+import { installWhisper, removeWhisperModel, shouldAutostartWhisper, startWhisper, stopWhisper, whisperStatus as whisperRuntimeStatus, whisperTranscribe, type WhisperRuntimeDeps } from "./whisper_runtime.ts"; // P-STT.2b: managed offline Whisper
 import { downloadWhisperModel, resolveWhisperBin, spawnWhisperServer } from "./whisper_manager.ts";
 import { stageWhisperBinary } from "./whisper_binary_stage.ts"; // P-STT.7: dev-run pinned-binary staging
 import { whisperServeUrl, type WhisperTier } from "./whisper_install.ts";
@@ -282,9 +282,7 @@ async function transcribeClip(audio: Uint8Array, mimeType?: string, language?: s
     const wr = await new WhistleSttBackend(whistleTranscriber(w.client)).transcribe(audio, topts);
     return { text: wr.text, note: wr.note };
   }
-  let r = await new WhisperCppSttBackend({ baseUrl: v.sttUrl }).transcribe(audio, topts);
-  if (sttTransportFailed(r)) r = await new OpenAiCompatibleSttBackend({ baseUrl: v.sttUrl, apiKey: process.env.OPENAI_API_KEY, model: process.env.LUCID_STT_MODEL || "whisper-1" }).transcribe(audio, topts);
-  return { text: r.text, note: r.note ?? "" };
+  return whisperTranscribe(v.sttUrl, audio, topts, { apiKey: process.env.OPENAI_API_KEY, model: process.env.LUCID_STT_MODEL || "whisper-1" });
 }
 
 /** CUI lockdown voice gate, run before ANY speech dispatch. Lock off: "". Lock on: cloud engines (ElevenLabs
@@ -451,12 +449,13 @@ async function ensureWhisperBinary(): Promise<string | null> {
 }
 function whisperDeps(): WhisperRuntimeDeps {
   const dir = whisperModelDir();
+  const resolveBin = () => resolveWhisperBin({ env: process.env, exists: existsSync, which: (n) => Bun.which(n), resourcesPath: process.env.LUCID_RESOURCES || engineDesktopDir(import.meta.dir, process.execPath, existsSync), stagedDir: join(dir, "bin"), platform: process.platform });
   try { mkdirSync(dir, { recursive: true }); } catch { /* best-effort */ }
   return {
     specs: () => ({ arch: process.arch, platform: process.platform, totalRamGB: totalmem() / 1e9, cpuCores: cpus().length, accel: process.platform === "darwin" ? "metal" : "cpu" }),
     modelDir: dir,
     listModels: () => { try { return readdirSync(dir); } catch { return []; } },
-    resolveBin: () => resolveWhisperBin({ env: process.env, exists: existsSync, which: (n) => Bun.which(n), resourcesPath: process.env.LUCID_RESOURCES || engineDesktopDir(import.meta.dir, process.execPath, existsSync), stagedDir: join(dir, "bin"), platform: process.platform }),
+    resolveBin,
     download: (model, dest, onProgress) => downloadWhisperModel(model, dest, {
       fetch: globalThis.fetch,
       writeStream: async (path, body, onBytes) => { const w = Bun.file(path).writer(); const rd = body.getReader(); let tot = 0; for (;;) { const { done, value } = await rd.read(); if (done) break; if (value) { w.write(value); tot += value.length; onBytes(value.length); } } await w.end(); return tot; },
@@ -476,25 +475,42 @@ function whisperDeps(): WhisperRuntimeDeps {
     // P-STT.6 (ADR-0267): deletion + on-disk size for the installed-models list in the Voice card.
     removeModel: (f) => { try { rmSync(join(dir, f)); return true; } catch { return false; } },
     modelSizeMB: (f) => { try { return statSync(join(dir, f)).size / (1024 * 1024); } catch { return null; } },
-    // P-STT.5: kill whatever LISTENs on the managed port (an orphan whisper-server from a previous run).
-    // whisper.cpp binds SO_REUSEPORT, so a duplicate would otherwise co-bind and silently split requests
-    // across two model loads. Best-effort: the caller re-probes health and adopts any survivor.
+    // P-STT.5, P-RECOVER.5 (ADR-0848): stop a listener on the managed port only when its real image path
+    // is the managed whisper-server (whisperListenerAction). whisper.cpp binds SO_REUSEPORT, so a duplicate
+    // would otherwise co-bind and split requests across two model loads. Returns the listeners left
+    // running because they are not the managed binary; the caller reports them if the port still answers.
+    // A binary under a mount that changes per launch (Linux AppImage) is not the same file and is left.
     reapPort: async (port) => {
+      const real = (p: string | null): string | null => { try { return p ? realpathSync(p) : null; } catch { return null; } };
+      const unknown = [{ pid: null, name: "a program that the process list did not name" }];
+      const pids = new Set<number>();
       try {
         if (process.platform === "win32") {
-          const out = Bun.spawnSync([system32Exe("NETSTAT.EXE"), "-ano", "-p", "TCP"]).stdout.toString();
-          for (const line of out.split("\n")) {
-            const m = /TCP\s+\S+:(\d+)\s+\S+\s+LISTENING\s+(\d+)/i.exec(line);
-            if (m && Number(m[1]) === port) Bun.spawnSync([system32Exe("taskkill.exe"), "/PID", m[2]!, "/F"]);
-          }
+          for (const p of netstatListeners(Bun.spawnSync([system32Exe("NETSTAT.EXE"), "-ano", "-p", "TCP"]).stdout.toString(), port)) pids.add(p);
         } else {
           const out = Bun.spawnSync(["lsof", "-ti", `tcp:${port}`, "-sTCP:LISTEN"]).stdout.toString();
-          for (const line of out.split("\n")) {
-            const pid = Number(line.trim());
-            if (pid > 0 && pid !== process.pid) { try { process.kill(pid, "SIGTERM"); } catch { /* gone */ } }
-          }
+          for (const line of out.split("\n")) { const pid = Number(line.trim()); if (pid > 0) pids.add(pid); }
         }
-      } catch { /* best-effort; the caller re-probes health */ }
+        pids.delete(process.pid);
+        // Health answered, so something listens: an empty listing identifies nothing.
+        if (!pids.size) return unknown;
+        const managed = real(resolveBin()?.path ?? null);
+        const rows = (await listProcesses(process.platform)).filter((r) => pids.has(r.pid));
+        const stop: ProcRow[] = [];
+        for (const r of rows) {
+          // The listener's own image: win32 ExecutablePath; Linux /proc/<pid>/exe (realpath follows it);
+          // macOS the first text file lsof lists (the main executable; argv[0] is not evidence).
+          const image = process.platform === "win32" ? r.exe
+            : process.platform === "linux" ? `/proc/${r.pid}/exe`
+            : lsofTextImage(Bun.spawnSync(["lsof", "-a", "-p", String(r.pid), "-d", "txt", "-Fn"]).stdout.toString());
+          if (whisperListenerAction(real(image), managed, process.platform) === "stop") stop.push(r);
+        }
+        await stopProcesses(stop);
+        const stopped = new Set(stop.map((r) => r.pid));
+        return [...pids].filter((p) => !stopped.has(p)).map((p) => ({ pid: p, name: rows.find((r) => r.pid === p)?.name || "an unnamed program" }));
+      } catch {
+        return unknown; // a failed listing identifies nothing
+      }
     },
   };
 }
@@ -515,7 +531,8 @@ import { intelNews } from "./intel_news.ts"; // P-TRIV.3 (ADR-0176): the executi
 import { seedTrivia } from "./trivia_seed.ts"; // P-TRIV.4 (ADR-0191): AI re-seed the Trivia Wire (scanned, tool-free)
 import { detectElectronApp, electronLaunchPlan } from "./preview_electron.ts"; // P-PREVIEW.7 (ADR-0179)
 import { listSubagentRuns, readSubagentResult, subagentPulse } from "./subagent_activity.ts"; // P-TASK.5 (ADR-0180): live delegation-card activity; P-LIVENESS.1 pulse read; P-WORLDS.TALK1 run reports
-import { listProcesses } from "./leftover_reaper.ts"; // P-LIVENESS.1 (ADR-0418): one process-table look per pulse sample
+import { listProcesses, stopProcesses, type ProcRow } from "./leftover_reaper.ts"; // P-LIVENESS.1 (ADR-0418): one process-table look per pulse sample
+import { lsofTextImage, netstatListeners, whisperListenerAction } from "./whisper_reap.ts"; // P-RECOVER.5 (ADR-0848)
 import { PULSE_SAMPLE_MS } from "./call_pulse.ts"; // P-LIVENESS.1
 import { emitSecurityEvent } from "./audit_export.ts"; // P-PREVIEW.7: audit the user-initiated external launch
 import { spawn as spawnChild } from "node:child_process";

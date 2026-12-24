@@ -6,7 +6,7 @@
 // it reuses the leftover reaper's enumeration, creation-order tree walk and verified kill, so the rules that
 // keep the reaper from touching a stranger's process are the same rules here.
 
-import { listProcesses, stopProcesses, strictDescendants, type ProcRow } from "./leftover_reaper.ts";
+import { listProcesses, startedAfterListing, stopProcesses, strictDescendants, type ProcRow } from "./leftover_reaper.ts";
 import { callProcesses, type WorkerProcs } from "./call_pulse.ts";
 
 /** The agent core is the spawn CHAIN that boots the agent: the child, and any process started within this
@@ -35,11 +35,14 @@ export function workerProcesses(rows: readonly ProcRow[], rootPid: number, platf
 export async function stopCallProcesses(rootPid: number, callStartedAt: number, platform: string = process.platform): Promise<{ stopped: string[]; failed: string[] }> {
   let rows: ProcRow[];
   try { rows = await listProcesses(platform); } catch { return { stopped: [], failed: [] }; }
+  const listedAt = Date.now();
   const work = workerProcesses(rows, rootPid, platform);
-  const targets = work ? callProcesses(work, callStartedAt) : [];
+  const all = work ? callProcesses(work, callStartedAt) : [];
+  // A process created after the listing (the clock moved) is not proven ours: never signalled, reported.
+  const targets = all.filter((t) => !startedAfterListing(t, listedAt));
   const fate = await stopProcesses(targets, { platform });
   return {
     stopped: targets.filter((t) => fate.get(t.pid) === "stopped").map((t) => t.name),
-    failed: targets.filter((t) => fate.get(t.pid) !== "stopped").map((t) => t.name),
+    failed: all.filter((t) => fate.get(t.pid) !== "stopped").map((t) => t.name),
   };
 }
