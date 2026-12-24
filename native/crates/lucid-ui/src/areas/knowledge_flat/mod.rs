@@ -14,6 +14,7 @@ use std::collections::{HashMap, HashSet};
 use egui::{RichText, ScrollArea, TextEdit, Ui, UiBuilder, vec2};
 use lucid_api::knowledge::{CodeGraphView, KbGraphView, KgListView, encode_uri_component};
 use lucid_api::personal::{PersonalGraphData, PersonalStatus};
+use lucid_ui_kit::parts::keyed;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, one_line_label};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -747,15 +748,16 @@ impl Knowledge {
                 any = true;
                 ui.separator();
                 ui.label(text.statement.as_str());
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    one_line_label(
-                        ui,
-                        &format!("{} \u{b7} conf {:.0}%", text.trust, text.confidence * 100.0),
-                    );
-                    if button(ui, "forget").clicked() {
-                        forget = Some(f.id.clone());
-                    }
+                // The graph is read again while the panel is open: a press stays with its fact.
+                keyed(ui, ("fact", &f.id), |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        let conf = text.confidence * 100.0;
+                        one_line_label(ui, &format!("{} \u{b7} conf {conf:.0}%", text.trust));
+                        if button(ui, "forget").clicked() {
+                            forget = Some(f.id.clone());
+                        }
+                    });
                 });
             }
             if personal && !any {
@@ -786,13 +788,15 @@ impl Knowledge {
                 } else {
                     ("from", &e.from)
                 };
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    // The button first, so a long name truncates instead of pushing it out.
-                    if personal && clicked_once(&button(ui, "Remove")) {
-                        unrelate = Some(e.clone());
-                    }
-                    one_line_label(ui, &format!("{way} {} ({})", name_of(other), e.relation));
+                keyed(ui, ("edge", &e.from, &e.to, &e.relation), |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        // The button first, so a long name truncates instead of pushing it out.
+                        if personal && clicked_once(&button(ui, "Remove")) {
+                            unrelate = Some(e.clone());
+                        }
+                        one_line_label(ui, &format!("{way} {} ({})", name_of(other), e.relation));
+                    });
                 });
             }
         });

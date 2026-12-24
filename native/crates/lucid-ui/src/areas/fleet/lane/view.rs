@@ -14,7 +14,7 @@ use lucid_ui_kit::look::{Look, look};
 use lucid_ui_kit::markdown::{self, prose};
 use lucid_ui_kit::paint::{alpha, hairline, mix, paint_icon};
 use lucid_ui_kit::parts::thread::{chevron, turned};
-use lucid_ui_kit::parts::{Chosen, context_menu, menu_item, paint_part};
+use lucid_ui_kit::parts::{Chosen, context_menu, keyed, menu_item, paint_part};
 use lucid_ui_kit::type_scale::{CAPTION, MICRO, TINY, TypeStyle};
 use lucid_ui_kit::widgets::linediff::DiffKind;
 use lucid_ui_kit::widgets::scroll_jump::{
@@ -593,10 +593,15 @@ pub(in super::super) fn queue_strip(ui: &mut Ui, lanes: &mut Lanes, lane: &Lane)
             ui.disable();
         }
         ui.spacing_mut().item_spacing.y = 4.0;
+        // The engine takes the first prompt when a turn ends, and the rest move up: a press stays with
+        // the prompt it began on.
+        let mut twins = std::collections::HashMap::new();
         for (i, s) in shown.iter().enumerate() {
-            let got = ui
-                .push_id(i, |ui| staged(ui, card, (i, shown.len()), s, running))
-                .inner;
+            let nth = twins.entry(&s.text).or_insert(0_usize);
+            *nth += 1;
+            let got = keyed(ui, ("staged", &s.text, *nth), |ui| {
+                staged(ui, card, (i, shown.len()), s, running)
+            });
             act = act.or(got);
         }
     });

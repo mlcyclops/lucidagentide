@@ -760,6 +760,59 @@ fn lane_queue_takes_no_second_press_until_the_next_status() {
     assert_eq!(removes(&h), 2, "a press after the next status goes through");
 }
 
+#[test]
+fn lane_queue_press_stays_with_the_prompt_it_began_on() {
+    let open = || {
+        let mut h = stepped("lucid-dark", WIDE, FakeEngine::default(), 0.03);
+        h.run();
+        h
+    };
+    let polls = |h: &Harness<'_, State>| {
+        let asked = h.state().engine.asked.lock().expect("lock");
+        asked.iter().filter(|p| *p == "/api/fleet/status").count()
+    };
+    // How many frames until the next status, so that the press is short and lies around it.
+    let mut h = open();
+    let before = polls(&h);
+    let frames = (1..4000).find(|_| {
+        h.step();
+        polls(&h) > before
+    });
+    let frames = frames.expect("a status read");
+    assert!(frames > 3);
+    let mut h = open();
+    for _ in 0..frames - 3 {
+        h.step();
+    }
+    let at = h.get_by_label("Remove staged prompt 1").rect().center();
+    let button = |h: &mut Harness<'_, State>, pressed| {
+        h.event(egui::Event::PointerMoved(at));
+        h.event(egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+    };
+    button(&mut h, true);
+    h.step();
+    // The turn ended and the engine took the first prompt: the second one is under the pointer now.
+    let first = r#"{"text":"Write the docs for the users route","images":0},"#;
+    assert!(STATUS.contains(first));
+    h.state_mut().engine.status = Some(STATUS.replacen(first, "", 1));
+    for _ in 0..6 {
+        h.step();
+    }
+    assert!(h.query_by_label("Remove staged prompt 2").is_none());
+    let now = h.get_by_label("Remove staged prompt 1").rect().center();
+    assert_eq!(now, at, "the second prompt moved up");
+    button(&mut h, false);
+    for _ in 0..3 {
+        h.step();
+    }
+    assert_eq!(removes(&h), 0, "{:?}", posts(&h));
+}
+
 /// The fixture status with one more lane (a pushed one) in `state`.
 fn status_with(id: &str, state: &str, turns: u32) -> String {
     STATUS.replacen(

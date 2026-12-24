@@ -16,7 +16,7 @@ mod support;
 
 use egui::Vec2;
 use egui::accesskit::Role;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, SnapshotOptions};
 use lucid_ui::areas::settings::security::Tone;
 use lucid_ui::areas::settings::security::budget_gate::{
@@ -880,6 +880,24 @@ fn turn_off_posts_the_mode_and_toasts_the_reply() {
         Some("Sandbox off")
     );
     assert!(h.state().read_again, "the caller is told to read again");
+}
+
+#[test]
+fn a_grant_keeps_its_revoke_when_the_one_above_it_goes() {
+    let mut h = harness(Surface::Sandbox, lucid_dark(), WIDE);
+    open_sandbox(&mut h);
+    let revokes = |h: &Harness<'static, W>| {
+        h.get_all_by_role_and_label(Role::Button, "Revoke")
+            .map(|n| n.accesskit_node().id())
+            .collect::<Vec<_>>()
+    };
+    let all = revokes(&h);
+    assert_eq!(all.len(), 3);
+    let grants = h.state_mut().status["grants"].as_array_mut();
+    grants.expect("grants").remove(0);
+    h.run();
+    // A press that began on a button is taken by the button with its id on release.
+    assert_eq!(revokes(&h), all[1..], "each folder keeps its own");
 }
 
 #[test]

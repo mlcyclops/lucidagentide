@@ -215,6 +215,34 @@ fn node_panel_removes_a_relationship() {
     assert!(!has(&h, "(stores with)"));
 }
 
+#[test]
+fn a_fact_and_a_relationship_keep_their_buttons_when_the_one_above_goes() {
+    let ids = |graph: String, label: &str| {
+        let e = FakeEngine { graph, ..engine() };
+        let mut h = open(&e, "lucid-dark", WIDE);
+        click(&mut h, "Rust");
+        let ids: Vec<_> = h
+            .get_all_by_label(label)
+            .map(|n| n.accesskit_node().id())
+            .collect();
+        ids
+    };
+    let stores = r#"{"from":"a","to":"b","relation":"stores with"}"#;
+    let runs = r#"{"from":"a","to":"c","relation":"runs on"}"#;
+    assert!(GRAPH.contains(stores));
+    let two = GRAPH.replacen(stores, &format!("{stores},{runs}"), 1);
+    let first_fact = GRAPH.lines().find(|l| l.contains(r#""id":"f1""#));
+    let one = GRAPH
+        .replacen(stores, runs, 1)
+        .replacen(first_fact.expect("f1"), "", 1);
+    // A press that began on a button is taken by the button with its id on release.
+    for label in ["Remove", "forget"] {
+        let all = ids(two.clone(), label);
+        assert_eq!(all.len(), 2, "{label}");
+        assert_eq!(ids(one.clone(), label), all[1..], "{label}");
+    }
+}
+
 fn relate_mode(h: &mut Harness<'_, Shell>) {
     click(h, "Graph views and tools");
     h.get_by_label_contains("Relate nodes").click();
