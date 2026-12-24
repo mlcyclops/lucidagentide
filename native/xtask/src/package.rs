@@ -338,7 +338,6 @@ impl Build {
     }
 
     /// One entry of `parts`.
-    #[expect(clippy::print_stdout, reason = "a CLI reports on the terminal")]
     fn part(&mut self, part: &Value) -> Result<()> {
         let target = self.target;
         let text = |k: &str| part[k].as_str().map(|s| target.fill(s));
@@ -348,10 +347,6 @@ impl Build {
         let name = text("name").ok_or("parts.json: a part without a name")?;
         let to = text("to").ok_or_else(|| format!("parts.json: {name} has no `to`"))?;
         let from = if let (Some(dir), Some(bin)) = (text("cargo"), text("bin")) {
-            if let Some(why) = text("optional").filter(|_| !self.repo.join(&dir).is_dir()) {
-                println!("left out: {name} ({why})");
-                return Ok(());
-            }
             self.cargo(&dir, &bin)?
         } else if let (Some(package), Some(cfg)) = (text("lib"), text("cfg")) {
             self.library(&package, &cfg)?
@@ -637,12 +632,11 @@ impl Build {
         copy(&packaging.join("README.txt"), &front.join("README.txt"))?;
         match self.target.os {
             "darwin" => {
-                // The icons are made from the drawing; macOS makes its own kind from the largest.
                 self.script(&["run", "desktop/build/make-icons.ts"])?;
-                run(Command::new("sips")
-                    .args(["-s", "format", "icns", "desktop/build/icon.png", "--out"])
-                    .arg(self.resources.join("icon.icns"))
-                    .current_dir(&self.repo))?;
+                let png = fs::read(self.repo.join("desktop/build/icon.png"))
+                    .map_err(|e| format!("icon.png: {e}"))?;
+                fs::write(self.resources.join("icon.icns"), icns(&png)?)
+                    .map_err(|e| format!("icon.icns: {e}"))?;
                 let plist = fs::read_to_string(packaging.join("macos/Info.plist"))
                     .map_err(|e| format!("Info.plist: {e}"))?;
                 fs::write(
@@ -734,6 +728,24 @@ fn size_table(sizes: &BTreeMap<String, u64>) -> String {
         mb(sizes.values().sum())
     );
     out
+}
+
+/// A PNG of 1024 pixels as a macOS icon file, which is that picture behind two headers.
+fn icns(png: &[u8]) -> Result<Vec<u8>> {
+    let size = |n: usize| {
+        u32::try_from(n)
+            .map(u32::to_be_bytes)
+            .map_err(|_| "the icon is too large".to_owned())
+    };
+    let picture = png.len() + 8;
+    Ok([
+        b"icns",
+        &size(picture + 8)?[..],
+        b"ic10",
+        &size(picture)?,
+        png,
+    ]
+    .concat())
 }
 
 /// Takes the debug symbols out. Linux only: the other systems keep them in files of their own.
@@ -913,6 +925,12 @@ mod tests {
     }
 
     #[test]
+    fn an_icon_file_counts_its_headers() {
+        let file = icns(b"PNG").expect("small");
+        assert_eq!(file, b"icns\0\0\0\x13ic10\0\0\0\x0bPNG");
+    }
+
+    #[test]
     fn a_program_to_run_that_is_gone_stops_the_build() {
         let files = ["harness/omp/a.ts", "harness/omp/b.ts"].map(str::to_owned);
         assert_eq!(
@@ -940,10 +958,7 @@ mod tests {
             assert!(part["to"].is_string(), "{name}");
             let source = ["from", "bin", "lib", "bundle"];
             assert!(source.iter().any(|k| part[k].is_string()), "{name}");
-            if let Some(dir) = part["cargo"]
-                .as_str()
-                .filter(|_| part["optional"].is_null())
-            {
+            if let Some(dir) = part["cargo"].as_str() {
                 assert!(
                     native.join("..").join(dir).join("Cargo.toml").is_file(),
                     "{name}"
