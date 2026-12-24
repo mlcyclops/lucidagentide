@@ -44,8 +44,9 @@ use lucid_shell::engine::launch::{
 };
 use lucid_shell::engine::launch_keys::{Nonce, Token};
 use lucid_shell::engine::supervisor::{
-    EngineTarget, LoopbackNet, QUIT_BUDGET, Recorded, RestartReason, SERVER_WAIT, START_BUDGET,
-    ServerWait, StdSpawner, Supervisor, append_log, pick_free_loopback_port, port_accepting,
+    EngineTarget, LatestOutput, LoopbackNet, QUIT_BUDGET, Recorded, RestartReason, SERVER_WAIT,
+    START_BUDGET, ServerWait, StdSpawner, Supervisor, append_log, pick_free_loopback_port,
+    port_accepting,
 };
 use lucid_shell::os::run_ledger::{
     PreviousRun, RunLedger, assess_previous_run, read_ledger_text, run_ledger_path, write_ledger,
@@ -536,6 +537,7 @@ pub(crate) struct EngineRun {
     notice: Option<String>,
     port: u16,
     log: PathBuf,
+    output: LatestOutput,
     product: &'static str,
 }
 
@@ -554,7 +556,11 @@ impl EngineRun {
         let p = platform();
         let started = Instant::now();
         l.check_front_door()?;
-        std::fs::create_dir_all(&l.user_data)?;
+        std::fs::create_dir_all(&l.user_data).map_err(|e| {
+            let folder = l.user_data.display();
+            let why = format!("the data folder {folder} cannot be made ({e}). Make sure that your user may write there and that the disk is not full.");
+            io::Error::new(e.kind(), why)
+        })?;
         let self_pid = std::process::id();
         let mut procs = SystemProcesses::new(p);
         let ledger_path = run_ledger_path(&l.user_data);
@@ -609,9 +615,11 @@ impl EngineRun {
             plan = front_door::put_in_front(door.clone(), plan, port, &token, &vault_token);
         }
         drop((token, vault_token));
+        let output = LatestOutput::default();
         let mut sup = Supervisor::new(
             StdSpawner {
                 log: Some(log.clone()),
+                output: output.clone(),
             },
             LoopbackNet,
             procs,
@@ -645,6 +653,7 @@ impl EngineRun {
             notice,
             port,
             log,
+            output,
             product: l.flavor.product_name,
         };
         Ok((run, client))
@@ -678,6 +687,11 @@ impl EngineRun {
         }
         self.book.save(self.sup.recorded());
         self.book.write();
+    }
+
+    /// The engine's output, to be read while this run is busy.
+    pub(crate) fn output(&self) -> LatestOutput {
+        self.output.clone()
     }
 
     /// What the user should be told, once.
@@ -1017,12 +1031,16 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let mut l = isolated(&root);
         l.front_door = None;
+        // As when the app was started by a program that has a line for its own engine.
+        l.inherited
+            .push(("LUCID_ENGINE_HANDOFF".to_owned(), "stdin".to_owned()));
         let (run, _client) = EngineRun::start(&l, &Arc::default()).expect("start");
         let run = Mutex::new(run);
         let ready = EngineRun::wait_ready(&run, &AtomicBool::new(false));
         assert_eq!(ready, Ok(()), "engine did not come up");
         assert!(!lock(&run).is_between_engines());
-        assert!(!l.user_data.join("lucid-front-door.json").exists());
+        let note = format!("lucid-front-door-{}.json", l.port);
+        assert!(!l.user_data.join(note).exists());
         assert!(lock(&run).end(QUIT_BUDGET), "the stop was verified");
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -1173,6 +1191,20 @@ mod tests {
         };
         l.identity_port = f64::from(l.port);
         l
+    }
+
+    #[test]
+    fn a_data_folder_that_cannot_be_made_is_named() {
+        let root = std::env::temp_dir().join(format!("lucid-app-folder-{}", std::process::id()));
+        let mut l = no_engine(&root);
+        std::fs::create_dir_all(&root).expect("a folder");
+        std::fs::write(root.join("file"), "").expect("written");
+        l.user_data = root.join("file").join("data");
+        let why = EngineRun::start(&l, &Arc::default()).expect_err("no folder");
+        let why = why.to_string();
+        let named = format!("the data folder {} cannot be made", l.user_data.display());
+        assert!(why.starts_with(&named), "{why}");
+        std::fs::remove_dir_all(&root).expect("it is ours");
     }
 
     /// A process that does nothing for a minute, stopped on drop. It is not a child of the test,

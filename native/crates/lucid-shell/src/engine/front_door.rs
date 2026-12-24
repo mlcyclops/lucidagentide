@@ -105,6 +105,13 @@ pub fn refusal(tail: &str) -> Option<&str> {
     tail[at..].lines().next()
 }
 
+/// What it waits for before it starts the engine, from the end of its output. `None` once it goes on.
+pub fn waiting(tail: &str) -> Option<&str> {
+    let last = &tail[tail.rfind(LOG_MARK)? + LOG_MARK.len()..];
+    let (line, _) = last.split_once('\n')?;
+    line.strip_prefix("waiting: ")
+}
+
 /// Whether the engine behind it has ended and the next one is not up yet, from the end of its output. An engine that is
 /// down prints nothing, so the line about it stays there.
 pub fn engine_is_down(tail: &str) -> bool {
@@ -187,5 +194,10 @@ mod tests {
             Some("it ended with 1")
         );
         assert_eq!(refusal("a\n"), None);
+        let waits = "a\n[front-door] waiting: another LUCID\nb";
+        assert_eq!(waiting(waits), Some("another LUCID"));
+        assert_eq!(waiting("[front-door] waiting: anoth"), None, "half a line");
+        assert_eq!(waiting(&format!("{waits}{}", mark(&["starts"]))), None);
+        assert_eq!(waiting("waiting: a\n"), None);
     }
 }
