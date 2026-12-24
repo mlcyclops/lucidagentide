@@ -18,6 +18,7 @@ import { GUARD } from "../harness/omp/loaded_marks.ts";
 import { protectionRefusal, refusalIn } from "../harness/omp/protection_refusal.ts"; // pure: this file is also bundled into the VS Code extension
 import { system32Exe } from "./exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
 import { SESSION_START_MS, SessionStart } from "./session_start.ts";
+import { headLength, inWorkspace, lucidStart, startEnv } from "./start_folder.ts"; // P-SEC.STARTFOLDER1 (ADR-0858)
 
 // P-BROWSER.4 (ADR-0415): the `windowsHide` a spawn uses when its caller does not pass one. This module is
 // also bundled into the Node-hosted VS Code extension, so it must not import console_host.ts (bun:ffi):
@@ -160,10 +161,14 @@ export class ACPClient {
   // console when there is one (console_host.ts), so omp sees a console and spawns ITS children, the visible
   // browser above all, without SW_HIDE. Passing `true` keeps the child console-less (CREATE_NO_WINDOW), the
   // AppContainer helper's contract.
+  // `cwd` is the folder the agent works in. omp itself starts in LUCID's start folder and gets `cwd` by `--cwd`
+  // (P-SEC.STARTFOLDER1, ADR-0858). `spawnOpts.startInCwd`: the program is the compiled `lucid` launcher, which
+  // takes the project from its own working folder and starts omp the same way.
   // `spawnOpts.starts`: made by the caller when `args` are not omp's own (a container's request file has them).
-  constructor(private cmd: string, private args: string[], private cwd: string, private env: Record<string, string> = {}, private spawnOpts: { windowsHide?: boolean; starts?: SessionStart | null } = {}) {
+  constructor(private cmd: string, private args: string[], private cwd: string, private env: Record<string, string> = {}, private spawnOpts: { windowsHide?: boolean; startInCwd?: boolean; starts?: SessionStart | null } = {}) {
     this.starts = spawnOpts.starts ?? SessionStart.of(args);
     if (this.starts) this.env = { ...env, ...this.starts.env };
+    if (!spawnOpts.startInCwd && args[headLength(args)] === "acp") this.args = inWorkspace(args, cwd);
   }
 
   /** For an omp that LUCID gives extensions: which of its sessions have reported them (session_start.ts). */
@@ -182,13 +187,19 @@ export class ACPClient {
     this.onStderr(s);
   }
 
+  /** The folder and environment this client's process starts with. */
+  private launch(): { cwd: string; env: Record<string, string | undefined> } {
+    const { cwd, env } = this.spawnOpts.startInCwd ? { cwd: this.cwd, env: startEnv() } : lucidStart();
+    return { cwd, env: startEnv({ ...env, ...this.env }) };
+  }
+
   /** Newest stderr bytes from THIS child (bounded). A non-zero exit quotes the last line so the UI
    *  error names the actual failure instead of a bare exit code. */
   private errTail = "";
 
   start(): void {
     const windowsHide = this.spawnOpts.windowsHide ?? defaultWindowsHide();
-    this.proc = spawn(this.cmd, this.args, { cwd: this.cwd, stdio: ["pipe", "pipe", "pipe"], windowsHide, env: { ...process.env, ...this.env } });
+    this.proc = spawn(this.cmd, this.args, { ...this.launch(), stdio: ["pipe", "pipe", "pipe"], windowsHide });
     acpLog(`\n[acp spawn ${new Date().toISOString()} cmd=${this.cmd} cwd=${this.cwd}]\n`);
     this.proc.stdout!.on("data", (d) => this.onData(String(d)));
     this.proc.stderr!.on("data", (d) => this.takeStderr(String(d)));
@@ -218,7 +229,8 @@ export class ACPClient {
    *  command, arguments, cwd and the full child environment) and returns the attached connection. */
   async startHeld(launch: (cmd: string, args: string[], cwd: string, env: Record<string, string | undefined>) => Promise<HeldIO>): Promise<void> {
     acpLog(`\n[acp held spawn ${new Date().toISOString()} cmd=${this.cmd} cwd=${this.cwd}]\n`);
-    this.attachHeld(await launch(this.cmd, this.args, this.cwd, { ...process.env, ...this.env }));
+    const { cwd, env } = this.launch();
+    this.attachHeld(await launch(this.cmd, this.args, cwd, env));
   }
 
   /** P-HOLDER.1: speak to an agent a holder already runs (a new one, or one a previous engine started). The

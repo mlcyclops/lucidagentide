@@ -46,7 +46,7 @@ import { recordLatency } from "./latency_log.ts"; // P-EVAL.2 (ADR-0187): per-tu
 import { beginStepTurn, endStepTurn, noteStepEvent } from "./session_steps.ts"; // P-RESUME.1 (ADR-0171)
 import { isLearnableAssistantText } from "./thinking_governance.ts";
 import { recordBlock } from "./security_log.ts";
-import { bunProbeVerdict, OMP_PROBE_TIMEOUT_MS, type OmpResolution, resolveOmpBin, resolveOmpBinAsync } from "./omp_bin.ts"; // one probed omp resolver, shared with dev.ts + agent_run.ts
+import { bunProbeVerdict, OMP_PROBE_TIMEOUT_MS, ompEntryOf, ompHeadLength, ompLaunch, type OmpResolution, resolveOmpBin, resolveOmpBinAsync } from "./omp_bin.ts"; // one probed omp resolver, shared with dev.ts + agent_run.ts
 import { chatSession, LANE_SESSION, sessionArgs, SIDE_SESSION } from "../harness/launcher/omp_start.ts"; // P-GATE.2 (ADR-0853)
 import { extensionLeftOut, refusalIn } from "../harness/omp/protection_refusal.ts";
 import { repoAsset, resolvedRepo } from "./repo_root.ts"; // P-GATE-PATH.1 (ADR-0356): one probed repo root, never import.meta.dir
@@ -69,6 +69,7 @@ import { mxcHost, mxcOffer, releaseMxcRequest } from "./mxc_runtime.ts"; // P-MX
 import { ensureEgressProxy } from "../harness/runs/egress_proxy.ts"; // P-SANDBOX.2 (ADR-0166)
 import { egressAuditSink } from "./egress_audit.ts"; // P-SANDBOX.3 (ADR-0167)
 import { cachedProbeVerdict, folderGrantRefusal, sandboxStatus, setSandboxState } from "./sandbox_status.ts"; // P-SANDBOX.5 (ADR-0169)
+import { inWorkspace, lucidStart, startFolder } from "./start_folder.ts"; // P-SEC.STARTFOLDER1 (ADR-0858)
 import { observeToolCall } from "./repo_probe.ts"; // P-REPO.1 (ADR-0406): which repo a session works on
 import { dataRootRefusal, userTurnedSandboxOff } from "./sandbox_control.ts"; // P-SANDBOX.12 (ADR-0390)
 import { approveFolder, managedPolicyFolderPlan, verifiedMxcFolders, type GrantMode } from "./sandbox_grants.ts"; // P-SANDBOX.8: user-approved directory grants
@@ -289,7 +290,7 @@ function appContainerRuntimeProbe(key: string, wrap: () => SandboxPlan, keepFail
     let plan: SandboxPlan | undefined;
     try {
       plan = wrap();
-      const child = Bun.spawn([plan.cmd, ...plan.args], { env: { ...process.env, ...plan.env }, stdin: "ignore", stdout: "pipe", stderr: "pipe", windowsHide: true });
+      const child = Bun.spawn([plan.cmd, ...plan.args], { ...lucidStart({ ...process.env, ...plan.env }), stdin: "ignore", stdout: "pipe", stderr: "pipe", windowsHide: true });
       let timedOut = false;
       const timer = setTimeout(() => { timedOut = true; child.kill(); }, 60_000);
       const [stdout, stderr, exitCode] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
@@ -406,7 +407,7 @@ interface AgentRuntimeRoots {
 /** The sandbox context for `ompBin` in `workspace` under the resolved backend: grants and environment for an
  *  AppContainer runtime (helper or MXC), just the workspace and proxy for the others. */
 function agentSandboxCtx(res: Extract<BackendResolution, { ok: true }>, ompBin: string, workspace: string, proxy: SandboxProxy | undefined, roots: AgentRuntimeRoots): SandboxCtx & { userFolders?: string[] } {
-  if (res.backend.name !== "appcontainer" && res.backend.name !== "mxc") return { workspace, proxy, installRoots: installFolders(roots.repoRoot, roots.bunBin, roots.copy) };
+  if (res.backend.name !== "appcontainer" && res.backend.name !== "mxc") return { workspace, proxy, startFolder: startFolder(), installRoots: installFolders(roots.repoRoot, roots.bunBin, roots.copy) };
   // P-SANDBOX.9 (ADR-0386): an AppContainer child reads NOTHING it was not granted, so the contained
   // omp also needs the repo tree, the bun runtime its shim execs, and rw on ~/.omp (+ a temp dir in it).
   // P-SANDBOX.11 (ADR-0389): a shellPath pinned in omp's config must be reachable inside the container.
@@ -438,19 +439,19 @@ function agentSandboxCtx(res: Extract<BackendResolution, { ok: true }>, ompBin: 
   const pathKey = Object.keys(roots.env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
   const env: Record<string, string> = { ...carriedAgentEnv(roots.env), [pathKey]: roots.env[pathKey] ?? "", ...prependPathOverlay(roots.env, join(roots.repoRoot, "tools", "git-broker")), OMP_DAEMON_DIR: join(homedir(), ".omp", "run", "daemon-contained") };
   try { mkdirSync(g.tmpDir, { recursive: true }); } catch { /* the helper's grant then fails closed, loudly */ }
-  return { workspace, proxy, grantRx, grantRw, tmpDir: g.tmpDir, env, userFolders: user ? [...user.grantRw, ...user.grantRx] : [] };
+  return { workspace, proxy, startFolder: startFolder(), grantRx, grantRw, tmpDir: g.tmpDir, env, userFolders: user ? [...user.grantRw, ...user.grantRx] : [] };
 }
 
 /** P-SANDBOX.10 (ADR-0387) + P-SANDBOX.21 (ADR-0826): did the real runtime start through `plan`'s wrap? The
- *  probe runs `<omp> --version` through the same wrap; and on Windows the real spawn must also fit in a command
- *  line, which the short probe does not show. */
-async function containedRuntimeVerdict(backend: Extract<BackendResolution, { ok: true }>["backend"], plan: { cmd: string; args: string[] }, ompBin: string, profileCaps: ProfileCaps, ctx: SandboxCtx & { userFolders?: string[] }): Promise<ReturnType<typeof runtimeProbeVerdict>> {
+ *  probe runs `<omp> --version` through the same wrap (`ompHead`: the argv that starts omp, ADR-0838); and on
+ *  Windows the real spawn must also fit in a command line, which the short probe does not show. */
+async function containedRuntimeVerdict(backend: Extract<BackendResolution, { ok: true }>["backend"], plan: { cmd: string; args: string[] }, ompHead: string[], profileCaps: ProfileCaps, ctx: SandboxCtx & { userFolders?: string[] }): Promise<ReturnType<typeof runtimeProbeVerdict>> {
   if (process.platform === "win32") {
     const fits = windowsCommandLineVerdict([plan.cmd, ...plan.args]);
     if (!fits.ok) return fits;
   }
   if (ctx.env) ctx = { ...ctx, env: Object.fromEntries(Object.entries(ctx.env).filter(([k]) => k !== START_ENV)) }; // new at each start: not part of the answer
-  return appContainerRuntimeProbe(JSON.stringify([plan.cmd, backend.name, ompBin, profileCaps, ctx]), () => backend.wrap([ompBin, "--version"], profileCaps, ctx), !ctx.userFolders?.length);
+  return appContainerRuntimeProbe(JSON.stringify([plan.cmd, backend.name, ompHead, profileCaps, ctx]), () => backend.wrap([...ompHead, "--version"], profileCaps, ctx), !ctx.userFolders?.length);
 }
 
 /** P-SANDBOX.21 (ADR-0826): a fleet lane's omp spawn, contained the way the main session's is. `copy` is the lane
@@ -475,13 +476,14 @@ export async function containLaneSpawn(laneId: string, spawn: HeldSpawn, cwd: st
   const roots: AgentRuntimeRoots = copy
     ? { copy, repoRoot: join(copy, "repo"), bunBin: join(copy, "runtimes", process.platform === "win32" ? "bun.exe" : "bun"), env: spawn.env }
     : { repoRoot: resolvedRepo().root, bunBin: process.env.LUCID_BUN_BIN, env: spawn.env };
-  const ctx = agentSandboxCtx(res, spawn.cmd, cwd, proxy, roots);
-  const d = wrapForProfile({ argv: [spawn.cmd, ...spawn.args], caps: profileCaps, ctx, resolution: res });
+  const argv = [spawn.cmd, ...spawn.args];
+  const ctx = agentSandboxCtx(res, ompEntryOf(argv), cwd, proxy, roots);
+  const d = wrapForProfile({ argv, caps: profileCaps, ctx, resolution: res });
   if (d.action === "refuse") throw new Error(`agent "${laneId}" was not started: ${d.reason}`);
   const runtime = res.backend.name;
   const request = runtime === "mxc" ? mxcRequestFileOf(d.plan.args) : null;
   if (runtime === "appcontainer" || runtime === "mxc") {
-    const verdict = await containedRuntimeVerdict(res.backend, d.plan, spawn.cmd, profileCaps, ctx);
+    const verdict = await containedRuntimeVerdict(res.backend, d.plan, argv.slice(0, ompHeadLength(argv)), profileCaps, ctx);
     if (!verdict.ok) {
       releaseMxcRequest(request);
       if (ctx.userFolders?.length) throw new Error(`agent "${laneId}" was not started: ${folderGrantRefusal(ctx.userFolders, verdict.reason, process.platform, new Date().toISOString()).execBlocked}`);
@@ -496,10 +498,11 @@ export async function containLaneSpawn(laneId: string, spawn: HeldSpawn, cwd: st
 
 function ompBin(): string {
   if (ompBinCache) return ompBinCache;
+  startFolder(); // throws its own reason (ADR-0858); inside the probe it would read as "no omp"
   // P-OMP-BOOT.2 (ADR-0358): a timeout is "slow machine", not "missing binary". See omp_bin.ts.
   const probe = (candidate: string): boolean | "timeout" => {
     try {
-      return bunProbeVerdict(Bun.spawnSync([candidate, "--version"], { stdout: "ignore", stderr: "ignore", timeout: OMP_PROBE_TIMEOUT_MS }));
+      return bunProbeVerdict(Bun.spawnSync([candidate, "--version"], { ...lucidStart(), stdout: "ignore", stderr: "ignore", timeout: OMP_PROBE_TIMEOUT_MS }));
     } catch { return false; }
   };
   return adoptOmpResolution(resolveOmpBin({ envBin: process.env.LUCID_OMP_BIN, home: homedir(), exeSuffix: process.platform === "win32" ? ".exe" : "", join }, probe));
@@ -515,10 +518,11 @@ function adoptOmpResolution(r: OmpResolution): string {
  *  antivirus-scanned Windows launch (OMP_PROBE_TIMEOUT_MS per candidate) the renderer's workspace bar,
  *  turn-status and net-status probes all hung behind it; the status probe then timed out into the
  *  composer's Reconnect button. start() awaits this first, so the sync ompBin() callers after it hit the
- *  cache. One resolution per engine, shared by concurrent callers. Never rejects. */
+ *  cache. One resolution per engine, shared by concurrent callers. Rejects only when the start folder cannot be made. */
 let ompBinPending: Promise<string> | null = null;
-function ompBinAsync(): Promise<string> {
-  if (ompBinCache) return Promise.resolve(ompBinCache);
+async function ompBinAsync(): Promise<string> {
+  if (ompBinCache) return ompBinCache;
+  startFolder(); // as in ompBin()
   ompBinPending ??= resolveOmpBinAsync(
     { envBin: process.env.LUCID_OMP_BIN, home: homedir(), exeSuffix: process.platform === "win32" ? ".exe" : "", join },
     ompProbeAsync,
@@ -529,7 +533,7 @@ function ompBinAsync(): Promise<string> {
  *  non-zero, "timeout" did not answer in OMP_PROBE_TIMEOUT_MS (slow machine, not a missing binary). */
 async function ompProbeAsync(candidate: string): Promise<boolean | "timeout"> {
   try {
-    const child = Bun.spawn([candidate, "--version"], { stdin: "ignore", stdout: "ignore", stderr: "ignore", windowsHide: true });
+    const child = Bun.spawn([candidate, "--version"], { ...lucidStart(), stdin: "ignore", stdout: "ignore", stderr: "ignore", windowsHide: true });
     let timedOut = false;
     const timer = setTimeout(() => { timedOut = true; child.kill(); }, OMP_PROBE_TIMEOUT_MS);
     try { await child.exited; } finally { clearTimeout(timer); }
@@ -544,7 +548,8 @@ async function ompProbeAsync(candidate: string): Promise<boolean | "timeout"> {
 export async function fleetLaneArgv(workspace: string = currentWorkspace()): Promise<{ cmd: string; args: string[] }> {
   await savedKeysReady();
   const session = sessionArgs({ ...LANE_SESSION, repo: resolvedRepo().root, configs: await ompConfigs(workspace) });
-  return { cmd: ompBin(), args: ["acp", ...session, "--append-system-prompt", `${DELEGATION_POLICY}\n\n${BUILD_POLICY}`] };
+  const [cmd, ...head] = ompLaunch(ompBin());
+  return { cmd: cmd!, args: [...head, "acp", ...session, "--append-system-prompt", `${DELEGATION_POLICY}\n\n${BUILD_POLICY}`] };
 }
 
 /** P-INTERJECT.1: the per-child env overlay that routes mid-turn operator notes to ONE omp child.
@@ -1216,7 +1221,7 @@ class Backend {
     const proxy = res.backend.isolates && profileCaps.canNetwork ? await agentEgressProxy() : undefined;
     let ctx: SandboxCtx & { userFolders?: string[] };
     try {
-      ctx = agentSandboxCtx(res, argv[0]!, currentWorkspace(), proxy, { repoRoot: resolvedRepo().root, bunBin: process.env.LUCID_BUN_BIN, env: { ...process.env, ...childEnv } });
+      ctx = agentSandboxCtx(res, ompEntryOf(argv), currentWorkspace(), proxy, { repoRoot: resolvedRepo().root, bunBin: process.env.LUCID_BUN_BIN, env: { ...process.env, ...childEnv } });
     } catch (e) {
       // ADR-0827: the panel shows why the agent cannot start (the data root refusal), not the previous posture.
       this.sandboxExecBlock = (e as Error).message;
@@ -1235,7 +1240,7 @@ class Backend {
     // the disclosed passthrough (or blocks exec under managed require-isolation), with the reason logged. P-SANDBOX.21
     // (ADR-0826 amendment 3): fleet lanes follow the posture recorded here (containLaneSpawn, lanePosture).
     if (res.backend.name === "appcontainer" || res.backend.name === "mxc") {
-      const verdict = await containedRuntimeVerdict(res.backend, d.plan, argv[0]!, profileCaps, ctx);
+      const verdict = await containedRuntimeVerdict(res.backend, d.plan, argv.slice(0, ompHeadLength(argv)), profileCaps, ctx);
       if (!verdict.ok) {
         releaseMxcRequest(mxcRequestFileOf(d.plan.args)); // ADR-0826 amendment 2: this plan is not spawned
         if (ctx.userFolders?.length) {
@@ -1308,7 +1313,7 @@ class Backend {
         // P-GATE.2 (ADR-0853): a protecting extension that is not on disk stops the spawn (sessionArgs throws). start()
         // rejects, so the user sees the refusal in chat and `this.starting` is cleared for a retry after a repair.
         // P-BOOTPERF.1 (ADR-pending): probe omp off the event loop; the engine keeps serving meanwhile.
-        const ompArgv = [await ompBinAsync(), "acp", ...sessionArgs({ ...chat, repo: resolvedRepo().root, configs: await ompConfigs() }), "--append-system-prompt", appendedPolicy];
+        const ompArgv = [...ompLaunch(await ompBinAsync()), "acp", ...sessionArgs({ ...chat, repo: resolvedRepo().root, configs: await ompConfigs() }), "--append-system-prompt", appendedPolicy];
         // P-VAULT-ENV.1 (ADR-0477): this workspace's scoped secrets, under everything the plan sets. The
         // request_secret URL + master-only token and the names the redaction hook hides ride this spawn only.
         // P-INTERJECT.1: the master session drains operator notes addressed to "master".
@@ -1316,7 +1321,7 @@ class Backend {
         const wsSecrets = workspaceSecretEnv(wsCwd);
         const starts = SessionStart.of(ompArgv);
         const sessionEnv = { ...interjectChildEnv("master"), ...masterSecretRequestEnv(), ...vaultRedactEnv(wsSecrets), ...starts?.env };
-        const spawnPlan = await this.resolveSandboxPlan(ompArgv, { ...wsSecrets, ...sessionEnv });
+        const spawnPlan = await this.resolveSandboxPlan([ompArgv[0]!, ...inWorkspace(ompArgv.slice(1), wsCwd)], { ...wsSecrets, ...sessionEnv });
         // P-SANDBOX.16 (ADR-0397): a git the host never put on PATH (MinGit, scoop, GitHub Desktop's copy)
         // goes first on the agent's PATH - unless the plan already set PATH (the contained agent's git broker
         // shim, P-SANDBOX.17).
@@ -3375,7 +3380,8 @@ class Backend {
           // Security review residual: the util child inherits the engine env (global provider keys, credential
           // env) and runs real tools, so it gets the same fail-closed redaction hook as master and lanes, last.
           const args = sessionArgs({ ...SIDE_SESSION, repo: resolvedRepo().root, configs: await ompConfigs() }); // throws when a protecting file is missing
-          const acp = spawned = new ACPClient(ompBin(), ["acp", ...args], currentWorkspace(), vaultRedactEnv({}));
+          const [utilCmd, ...utilHead] = ompLaunch(ompBin());
+          const acp = spawned = new ACPClient(utilCmd!, [...utilHead, "acp", ...args], currentWorkspace(), vaultRedactEnv({}));
           // A util completion is TEXT-ONLY: collect assistant text into the active sink, ignore everything
           // else (no tool calls, no permissions, no gate-block surfacing — that's the chat connection's job).
           acp.onNotify = (method: string, params: any) => {

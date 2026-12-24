@@ -549,7 +549,7 @@ Harness files that the other desktop modules import (the allowlist; none reaches
 | `harness/launcher/hub_palette.ts` | @oh-my-pi |
 | `harness/launcher/hub_tui.ts` | @oh-my-pi |
 | `harness/launcher/job_cli.ts` | @oh-my-pi |
-| `harness/launcher/lucid_acp.ts` | harness/omp/protection_refusal.ts |
+| `harness/launcher/lucid_acp.ts` | @oh-my-pi |
 | `harness/launcher/omp_start.ts` | harness/omp/protection_refusal.ts |
 | `harness/mcp/agent_firewall.ts` | harness/prompt/assembler.ts |
 | `harness/mcp/testing/fake_acp_agent.ts` | harness/omp/engine_channel.ts |
@@ -578,6 +578,7 @@ Harness files that the other desktop modules import (the allowlist; none reaches
 | `harness/omp/commit_gate_extension.ts` | harness/omp/commit_gate_extension.ts |
 | `harness/omp/convenience_extensions.ts` | harness/omp/convenience_extensions.ts |
 | `harness/omp/design_extension.ts` | harness/omp/design_extension.ts |
+| `harness/omp/dotenv_read.ts` | harness/omp/dotenv_read.ts |
 | `harness/omp/drift_extension.ts` | harness/omp/drift_extension.ts |
 | `harness/omp/engine_channel.ts` | harness/omp/engine_channel.ts |
 | `harness/omp/engine_endpoint.ts` | harness/omp/engine_endpoint.ts |
@@ -606,6 +607,7 @@ Harness files that the other desktop modules import (the allowlist; none reaches
 | `harness/omp/session_guard_extension.ts` | harness/omp/session_guard_extension.ts |
 | `harness/omp/shared_scanner.ts` | harness/omp/shared_scanner.ts |
 | `harness/omp/slash_command_extension.ts` | harness/omp/slash_command_extension.ts |
+| `harness/omp/start_preload.ts` | harness/omp/start_preload.ts |
 | `harness/omp/stderr_notice.ts` | harness/omp/stderr_notice.ts |
 | `harness/omp/stream_beat_extension.ts` | harness/omp/stream_beat_extension.ts |
 | `harness/omp/token_speed_extension.ts` | harness/omp/token_speed_extension.ts |

@@ -1556,7 +1556,7 @@ export class FleetLaneManager {
     if (pool) {
       // P-HOLDER.1: the same command, cwd and environment, owned by a holder instead of this process.
       await lane.client.startHeld(async (cmd, args, cwd, env) => {
-        const h = await pool.launch(lane.id, cmd, args, cwd, env, contain ? (spawn, copy) => contain(lane.id, spawn, lane.cwd, copy) : undefined);
+        const h = await pool.launch(lane.id, cmd, args, cwd, env, contain ? (spawn, copy) => contain(lane.id, spawn, lane.cwd, copy) : undefined, lane.cwd);
         if (lane.status === "stopped") {
           await h.link.kill();
           throw new Error("Agent stopped during launch.");

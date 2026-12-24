@@ -15,6 +15,7 @@
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { absoluteProgram } from "../../desktop/exe_path.ts";
+import { startEnv, startFolder } from "../../desktop/start_folder.ts"; // P-SEC.STARTFOLDER1 (ADR-0858)
 
 /** The remote-connection spec the client spawns (a subset of RemoteAgentEntry). */
 export interface RemoteAgentConn {
@@ -189,8 +190,8 @@ export class AcpAgentClient implements RemoteAgent {
   #start(command: string): void {
     if (this.#proc) return;
     const proc = spawn(command, this.conn.args, {
-      cwd: this.conn.cwd ?? process.cwd(),
-      env: { ...process.env, ...(this.conn.env ?? {}) },
+      cwd: this.conn.cwd ?? startFolder(), // the session still gets the project as its folder
+      env: { ...startEnv(), ...(this.conn.env ?? {}) },
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
     });

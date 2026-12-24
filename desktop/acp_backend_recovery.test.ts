@@ -96,7 +96,7 @@ if (process.env.FAKE_LOAD_FAIL === "1") {
         setTimeout(() => { model = m.params.value; say({ id: m.id, result: options() }); }, Number(process.env.FAKE_MODEL_SWITCH_MS));
         continue;
       }
-      if (m.method === "session/new") { model = "acme/own"; say({ id: m.id, result: { sessionId: "models-1", ...options() } }); continue; }
+      if (m.method === "session/new") { model = "acme/own"; say({ id: m.id, result: { sessionId: "models-1", ...options() } }); reportStarted("models-1"); continue; }
       if (m.method === "session/prompt") {
         say({ method: "session/update", params: { sessionId: "models-1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "by " + model } } } });
         say({ id: m.id, result: { stopReason: "end_turn" } });

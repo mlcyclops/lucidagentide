@@ -179,6 +179,9 @@ export function loopbackExempted(): boolean {
 export interface SandboxCtx {
   /** The workspace the agent works in — bound read-write inside the sandbox. */
   workspace: string;
+  /** P-SEC.STARTFOLDER1 (ADR-0858): the folder the contained program starts in (desktop/start_folder.ts), readable and
+   *  not writable inside the sandbox. Absent: it starts in the workspace. */
+  startFolder?: string;
   /** $HOME override (tests); defaults to os.homedir(). */
   home?: string;
   /** P-SANDBOX.2 (ADR-0166): the running loopback egress proxy for `canNetwork:true` profiles. When
@@ -455,7 +458,12 @@ export function appContainerRuntimeGrants(i: { repoRoot: string; home: string; b
   };
   const rx = [i.repoRoot];
   if (i.bunBin && w.isAbsolute(i.bunBin)) rx.push(w.dirname(i.bunBin));
-  if (i.ompBin && w.isAbsolute(i.ompBin) && !under(i.ompBin, i.repoRoot)) rx.push(w.dirname(w.dirname(i.ompBin)));
+  // omp's install root: a launcher (`<root>\bin\omp.exe`) two levels up; a script Bun runs directly (ADR-0838,
+  // `...\node_modules\@oh-my-pi\pi-coding-agent\dist\cli.js`) by the node_modules folder that holds its dependencies.
+  if (i.ompBin && w.isAbsolute(i.ompBin) && !under(i.ompBin, i.repoRoot)) {
+    const nm = i.ompBin.toLowerCase().indexOf("\\node_modules\\");
+    rx.push(nm > 0 && /\.(c|m)?js$/i.test(i.ompBin) ? i.ompBin.slice(0, nm + "\\node_modules".length) : w.dirname(w.dirname(i.ompBin)));
+  }
   // P-SANDBOX.11 (ADR-0389): the shell the user pinned in omp's config, by its install root.
   if (i.shellPath && w.isAbsolute(i.shellPath)) rx.push(shellInstallRoot(i.shellPath));
   // P-SANDBOX.16 (ADR-0397): the discovered git install (discoverGitRoot), so the agent can exec it.
@@ -645,6 +653,7 @@ export class BwrapBackend implements SandboxBackend {
       ...bwrapOwn(own.afterHome),
       "--bind", ctx.workspace, ctx.workspace,
       ...bwrapOwn(own.afterWorkspace),
+      ...(ctx.startFolder ? ["--ro-bind", ctx.startFolder, ctx.startFolder, "--chdir", ctx.startFolder] : []),
     ];
     const env: Record<string, string> = {};
     // P-SANDBOX.2 (ADR-0166): three network states for the wrap —
@@ -700,6 +709,7 @@ export function seatbeltProfile(caps: ProfileCaps, ctx: SandboxCtx): string {
   const keep = (p: string): string => `(deny file-write-unlink (literal ${JSON.stringify(p)}))`;
   const rules = (o: OwnFolders): Set<string> => new Set([...o.above.map((p) => keep(realOr(p))), ...o.roots.map((p) => deny(realOr(p)))]);
   if (own.afterHome.roots.length > 0) lines.push(...rules(own.afterHome), `(allow file-write* (subpath ${JSON.stringify(realOr(ctx.workspace))}))`, ...rules(own.afterWorkspace));
+  if (ctx.startFolder) lines.push(`(deny file-write* (subpath ${JSON.stringify(ctx.startFolder)}))`);
   return lines.join("\n");
 }
 
@@ -736,6 +746,7 @@ export class SeatbeltBackend implements SandboxBackend {
  *  P-SANDBOX.7 follow-up (ADR-0172 phasing). Until it ships, `available()` is false ⇒ disclosed passthrough. */
 export function appContainerArgs(caps: ProfileCaps, ctx: SandboxCtx): string[] {
   const args = ["--workspace", ctx.workspace]; // bound read-write inside the container (fs stays omp --isolate's job)
+  if (ctx.startFolder) args.push("--start-folder", ctx.startFolder, "--grant-rx", ctx.startFolder);
   if (ctx.home) args.push("--home", ctx.home);
   for (const d of ctx.grantRx ?? []) args.push("--grant-rx", d);
   for (const d of ctx.grantRw ?? []) args.push("--grant-rw", d);
