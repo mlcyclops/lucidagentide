@@ -5,10 +5,10 @@
 
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import {
   addSums, appProcesses, fold, graphicsOf, loadRefusal, type OldFile, oldSide, parseDrmFdinfo, parsePssKb,
-  parseTicks, renderTable, roleOf, shipRule, spread,
+  appEnv, limits, parseTicks, readFlags, renderTable, roleOf, rustSide, shipRule, spread,
 } from "./lean_measure.ts";
 
 test("PSS is the Pss line, not the Pss_Anon or SwapPss next to it", () => {
@@ -132,4 +132,66 @@ test("of the release's file rules the last one that matches decides", () => {
   const dropped = ["node_modules/.bin/tsc", "node_modules/x/y.d.ts", "desktop/node_modules/a.ts", "scanner-sidecar/.venv/a", "native/a.rs"];
   expect(kept.filter((f) => !ships(f))).toEqual([]);
   expect(dropped.filter((f) => ships(f))).toEqual([]);
+});
+
+test("the command line: a package is not built, and one side alone needs a file for its numbers", () => {
+  const pkg = readFlags(["--released", "/r/opt/LucidAgentIDE", "--app", "pkg/lucid-app"]);
+  expect(pkg.app).toBe(resolve("pkg/lucid-app"));
+  expect(pkg.build).toBe(false);
+  // The release is measured beside the package, but is not the package's payload.
+  expect(pkg.released).toBe("/r/opt/LucidAgentIDE");
+  expect(pkg.payload).toBeUndefined();
+
+  const plain = readFlags(["--released", "/r"]);
+  expect([plain.payload, plain.build, plain.only, plain.runs, plain.rest, plain.idle]).toEqual(["/r", true, undefined, 3, 105, 60]);
+  expect(readFlags(["--payload", "/p", "--released", "/r", "--no-build"])).toMatchObject({ payload: "/p", build: false });
+
+  expect(readFlags(["--only", "rust", "--app", "/pkg/lucid-app", "--json", "out.json"])).toMatchObject({ only: "rust", json: "out.json" });
+  expect(readFlags(["--only", "electron", "--released", "/r", "--json", "o.json"]).build).toBe(false);
+  expect(() => readFlags(["--only", "both", "--json", "o.json"])).toThrow("electron or rust");
+  expect(() => readFlags(["--only", "electron", "--json", "o.json"])).toThrow("--released");
+  expect(() => readFlags(["--only", "rust"])).toThrow("--json");
+  expect(() => readFlags(["--app", "/pkg/lucid-app", "--payload", "/p"])).toThrow("--payload does not apply");
+  expect(() => readFlags(["--runs", "0"])).toThrow("positive");
+});
+
+test("a package is started with nothing named for it, also beside a release that has a Python and a bun", () => {
+  const everything = () => true;
+  const side = rustSide("/pkg/lucid-app", true, "/r", everything);
+  expect(side).toEqual({ exe: "/pkg/lucid-app", bunDir: null, env: {} });
+  const env = appEnv(side, "/h", "/h/rt", "/tool/bun/bin");
+  expect(Object.keys(env).sort()).toEqual(["HOME", "LANG", "PATH", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR", "XDG_STATE_HOME"]);
+  expect(env.PATH).toBe("/usr/local/bin:/usr/bin:/bin");
+
+  // The layout of the script gets what it does not find by itself, and a bun first on PATH.
+  const layout = rustSide("/w/layout/lucid-app", false, "/r", everything);
+  expect(layout.env).toEqual({
+    LUCID_OMP_BIN: "/w/layout/resources/repo/node_modules/.bin/omp",
+    SCANNER_PYTHON: `/r/resources/runtimes/python-linux-${process.arch}/bin/python3`,
+  });
+  expect(appEnv(layout, "/h", "/h/rt", "/tool/bun/bin").PATH).toBe("/r/resources/runtimes:/usr/local/bin:/usr/bin:/bin");
+  const bare = rustSide("/w/layout/lucid-app", false, undefined, everything);
+  expect(Object.keys(bare.env)).toEqual(["LUCID_OMP_BIN"]);
+  expect(appEnv(bare, "/h", "/h/rt", "/tool/bun/bin").PATH).toBe("/tool/bun/bin:/usr/local/bin:/usr/bin:/bin");
+});
+
+test("the closing sentences say what was measured: a package's folder, or the script's layout", () => {
+  const pkg = limits({ packageDir: "/pkg", payload: false, sized: false, appMb: 40, parity: "p" }).join("\n");
+  expect(pkg).toContain("the package in /pkg, started as it is");
+  expect(pkg).toContain("that of this folder");
+  expect(pkg).not.toContain("layout");
+  expect(pkg).not.toContain("No Rust package");
+  const layout = limits({ payload: true, sized: true, appMb: 40, parity: "p" }).join("\n");
+  expect(layout).toContain("No Rust package was measured");
+  expect(layout).toContain("a packaged layout made by this script with the release's runtimes");
+  expect(layout).toContain("that of this layout");
+  expect(limits({ payload: false, sized: false, appMb: 40, parity: "p" }).join("\n")).toContain("cannot be compared");
+});
+
+test("the rows after one chat turn stand beside the rows at rest", () => {
+  const side = fold("s", [{ graphics: "software", values: { processes: 3, turnPssMB: 690.4, turnProcesses: 5, unpackedMB: 562 } }]);
+  const table = renderTable(oldSide({ label: "o", source: "s", date: "d", host: "h", graphics: "software", values: {} }), side);
+  expect(table).toContain("| processes at rest, count | - | 3 |");
+  expect(table).toContain("| after one chat turn and 60 s of rest: PSS total, MB | - | 690 |");
+  expect(table).toContain("| after one chat turn and 60 s of rest: processes, count | - | 5 |");
 });

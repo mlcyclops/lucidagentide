@@ -7,9 +7,19 @@
 //   bun tools/lean_measure.ts --payload <released>/opt/LucidAgentIDE      Rust, old numbers from the JSON
 //   bun tools/lean_measure.ts --released <released>/opt/LucidAgentIDE     also measures the released app now
 //
+// A package of the Rust app against the released app (<released> is the unpacked deb, <package> the unpacked
+// archive of package-rust.yml; nothing is built and the package is only read):
+//
+//   bun tools/lean_measure.ts --released <released>/opt/LucidAgentIDE --app <package>/lucid-app
+//
 //   --payload <dir>   unpacked released app; the Rust app gets its runtimes and whisper-server
 //   --whisper-model <file>  the model whisper-server loads (downloaded once into ~/.cache/lucid-lean)
 //   --released <dir>  unpacked released app to measure as the old side (also the payload, unless given)
+//   --app <file>      lucid-app of a package, started as it is: no build, no layout of this script, and
+//                     nothing named for it (no LUCID_OMP_BIN, no SCANNER_PYTHON, no bun on PATH). Its size
+//                     on disk is that of the folder it lies in. Not together with --payload.
+//   --only <side>     electron or rust: measures that side alone and writes the raw numbers to --json,
+//                     no table. For the two sides at different times or on different hosts.
 //   --runs 3          runs per side; the middle one counts
 //   --rest 105        seconds after start before memory is read
 //   --idle 60         seconds of idle CPU after that
@@ -20,6 +30,12 @@
 // Each launch runs in its own user, network and process namespace with its own HOME, XDG folders, headless
 // compositor (sway) and a stand-in model on loopback. Nothing on the host is reachable from inside, every
 // process of the app is found (also the ones that detach), and leaving the namespace ends all of them.
+//
+// A run of a side is two launches from an empty profile. The first sends one chat, takes the times, rests
+// 60 s and reads memory and processes: the rows "after one chat turn". The second sends nothing and reads
+// at rest. The two sides do not run the same things at rest (the released app starts omp, whisper-server
+// and the scanner by itself, a package starts omp with the first chat), so compare memory in the rows
+// after the chat turn.
 
 import { constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, hostname, loadavg } from "node:os";
@@ -30,6 +46,8 @@ import { startFakeModel } from "../harness/omp/gate_probe/fake_model.ts";
 import { checkInventory } from "./parity_inventory_check.ts";
 
 export const MAX_LOAD = 48;
+/** Seconds between the answer of the chat and the reading after it. */
+export const AFTER_TURN_S = 60;
 const MARK = "LEAN_RESULT ";
 const repo = resolve(import.meta.dir, "..");
 
@@ -140,6 +158,9 @@ const ROWS: [key: string, title: string, unit: string][] = [
   ["readyMs", "start to engine ready", "ms"],
   ["answerMs", "start to first answer of a chat", "ms"],
   ["sendAnswerMs", "of that: send to first answer", "ms"],
+  ["processes", "processes at rest", "count"],
+  ["turnPssMB", `after one chat turn and ${AFTER_TURN_S} s of rest: PSS total`, "MB"],
+  ["turnProcesses", `after one chat turn and ${AFTER_TURN_S} s of rest: processes`, "count"],
   ["unpackedMB", "on disk, unpacked", "MB"],
   ["dataMB", "data folder after start", "MB"],
   ["writtenMB", "bytes written since start", "MB"],
@@ -205,8 +226,8 @@ interface Spec {
   dir: string;
   rest: number;
   idle: number;
-  /** Folder of the bundled bun, put first on PATH when there is one. */
-  bunDir: string;
+  /** Folder put first on PATH: the bundled bun's, "" for this bun's, null for none (a package finds its own). */
+  bunDir: string | null;
   /** What Electron names at launch and the app under test does not find by itself yet. */
   env: Record<string, string>;
   /** Put where the app looks for it, so whisper-server can start without a network. */
@@ -217,7 +238,29 @@ interface Result {
   graphics: string;
   values: Values;
   /** Every process of the app at the memory reading. */
-  processes?: { role: string; pssMB: number; command: string }[];
+  processes?: Process[];
+  /** Every process of the app at the reading after the chat turn. */
+  afterTurn?: Process[];
+  /** The host's 1-minute load before the run. */
+  load?: number;
+}
+
+interface Process { role: string; pssMB: number; command: string }
+
+/** What the app is started with. Nothing of the caller's environment: no LUCID_*, no session bus, no display
+ *  of the owner. PATH is fixed (the caller's may hold shims that need the caller's HOME). */
+export function appEnv(spec: Pick<Spec, "bunDir" | "env">, home: string, rt: string, ownBun = dirname(process.execPath)): Record<string, string> {
+  return {
+    PATH: [...(spec.bunDir === null ? [] : [spec.bunDir || ownBun]), "/usr/local/bin", "/usr/bin", "/bin"].join(":"),
+    HOME: home,
+    XDG_CONFIG_HOME: join(home, ".config"),
+    XDG_DATA_HOME: join(home, ".local", "share"),
+    XDG_CACHE_HOME: join(home, ".cache"),
+    XDG_STATE_HOME: join(home, ".local", "state"),
+    XDG_RUNTIME_DIR: rt,
+    LANG: "C.UTF-8",
+    ...spec.env,
+  };
 }
 
 /** A file of /proc, or nothing when its process has left. */
@@ -283,19 +326,7 @@ async function inner(spec: Spec): Promise<Result> {
   }
   const seeded = duMb(home);
 
-  // Nothing of the caller's environment: no LUCID_*, no session bus, no display of the owner. PATH is fixed
-  // (the caller's may hold shims that need the caller's HOME), with the bundled bun or this one first.
-  const env: Record<string, string> = {
-    PATH: `${spec.bunDir || dirname(process.execPath)}:/usr/local/bin:/usr/bin:/bin`,
-    HOME: home,
-    XDG_CONFIG_HOME: join(home, ".config"),
-    XDG_DATA_HOME: join(home, ".local", "share"),
-    XDG_CACHE_HOME: join(home, ".cache"),
-    XDG_STATE_HOME: join(home, ".local", "state"),
-    XDG_RUNTIME_DIR: rt,
-    LANG: "C.UTF-8",
-    ...spec.env,
-  };
+  const env = appEnv(spec, home, rt);
   writeFileSync(join(spec.dir, "sway.conf"), "xwayland disable\noutput HEADLESS-1 mode 1920x1200\nfor_window [app_id=\".*\"] floating enable\n");
   const sway = Bun.spawn(["sway", "-c", join(spec.dir, "sway.conf")], {
     env: { ...env, WLR_BACKENDS: "headless", WLR_LIBINPUT_NO_DEVICES: "1", WLR_RENDERER: "gles2", WLR_RENDER_DRM_DEVICE: `/dev/dri/${list("/dev/dri").filter((n) => n.startsWith("renderD")).sort()[0] ?? ""}` },
@@ -347,6 +378,22 @@ async function inner(spec: Spec): Promise<Result> {
 
   const graphics = () => graphicsOf(tree().flatMap((p) => list(`/proc/${p.pid}/fdinfo`).map((fd) => parseDrmFdinfo(read(`/proc/${p.pid}/fdinfo/${fd}`))).filter((c) => c !== null)));
 
+  /** Memory and writes of every process of the app, now. */
+  const reading = () => {
+    const pss: Values = {};
+    const found: Process[] = [];
+    let written = 0;
+    for (const p of tree()) {
+      const role = roleOf(p.argv);
+      written += Number(/^write_bytes: (\d+)$/m.exec(read(`/proc/${p.pid}/io`))?.[1] ?? 0);
+      const kb = parsePssKb(read(`/proc/${p.pid}/smaps_rollup`));
+      if (kb === null) continue;
+      pss[`pss:${role}`] = (pss[`pss:${role}`] ?? 0) + kb / 1024;
+      found.push({ role, pssMB: Math.round(kb / 102.4) / 10, command: p.argv.join(" ").slice(0, 200) });
+    }
+    return { pss, found, written };
+  };
+
   if (spec.phase === "start") {
     const sent = performance.now();
     const reply = await fetch(`${engine.base}/api/chat`, {
@@ -363,23 +410,22 @@ async function inner(spec: Spec): Promise<Result> {
     if (!seen.includes("FINISHED")) throw new Error(`the chat gave no answer (HTTP ${reply.status}): ${seen.slice(-600)}`);
     values.answerMs = performance.now() - started;
     values.sendAnswerMs = performance.now() - sent;
-    return { graphics: graphics(), values };
+    // The same launch rests and is read: here both sides have run a chat and have their agent up.
+    await Bun.sleep(AFTER_TURN_S * 1000);
+    alive();
+    const turn = reading();
+    values.turnPssMB = Object.values(turn.pss).reduce((n, v) => n + v, 0);
+    values.turnProcesses = turn.found.length;
+    return { graphics: graphics(), values, afterTurn: turn.found };
   }
 
   await Bun.sleep(Math.max(0, spec.rest * 1000 - (performance.now() - started)));
   alive();
   values.dataMB = duMb(home) - seeded;
   const ticks = () => new Map(tree().map((p) => [p.pid, { role: roleOf(p.argv), ticks: parseTicks(read(`/proc/${p.pid}/stat`) || ") ") || 0 }]));
-  let written = 0;
-  const found: NonNullable<Result["processes"]> = [];
-  for (const p of tree()) {
-    const role = roleOf(p.argv);
-    written += Number(/^write_bytes: (\d+)$/m.exec(read(`/proc/${p.pid}/io`))?.[1] ?? 0);
-    const pss = parsePssKb(read(`/proc/${p.pid}/smaps_rollup`));
-    if (pss === null) continue;
-    values[`pss:${role}`] = (values[`pss:${role}`] ?? 0) + pss / 1024;
-    found.push({ role, pssMB: Math.round(pss / 102.4) / 10, command: p.argv.join(" ").slice(0, 200) });
-  }
+  const { pss, found, written } = reading();
+  Object.assign(values, pss);
+  values.processes = found.length;
   values.writtenMB = written / 1024 / 1024;
 
   const hz = Number(Bun.spawnSync(["getconf", "CLK_TCK"]).stdout.toString()) || 100;
@@ -412,7 +458,7 @@ async function launch(spec: Spec): Promise<Result> {
     ["unshare", "--user", "--map-current-user", "--keep-caps", "--net", "--pid", "--fork", "--mount-proc", "--kill-child", process.execPath, import.meta.path, "--inner", JSON.stringify(spec)],
     { stdout: "pipe", stderr: "inherit" },
   );
-  const limit = setTimeout(() => child.kill("SIGKILL"), (spec.rest + spec.idle + 420) * 1000);
+  const limit = setTimeout(() => child.kill("SIGKILL"), (spec.rest + spec.idle + AFTER_TURN_S + 420) * 1000);
   const out = await new Response(child.stdout).text();
   await child.exited;
   clearTimeout(limit);
@@ -475,12 +521,31 @@ async function whisperModel(): Promise<string> {
   return path;
 }
 
-async function main(): Promise<void> {
-  const { values: flags } = parseArgs({
+export interface Flags {
+  inner?: string;
+  released?: string;
+  payload?: string;
+  app?: string;
+  only?: "electron" | "rust";
+  whisperModel?: string;
+  runs: number;
+  rest: number;
+  idle: number;
+  build: boolean;
+  json?: string;
+  keep: boolean;
+}
+
+/** The command line. Paths come back absolute; what cannot be measured is refused before anything starts. */
+export function readFlags(argv: string[]): Flags {
+  const { values: f } = parseArgs({
+    args: argv,
     options: {
       inner: { type: "string" },
       payload: { type: "string" },
       released: { type: "string" },
+      app: { type: "string" },
+      only: { type: "string" },
       "whisper-model": { type: "string" },
       runs: { type: "string", default: "3" },
       rest: { type: "string", default: "105" },
@@ -490,6 +555,67 @@ async function main(): Promise<void> {
       keep: { type: "boolean" },
     },
   });
+  const abs = (p: string | undefined) => (p === undefined ? undefined : resolve(p));
+  const only = f.only;
+  if (only !== undefined && only !== "electron" && only !== "rust") throw new Error(`--only takes electron or rust, not ${only}`);
+  if (only === "electron" && !f.released) throw new Error("--only electron needs --released");
+  if (only && !f.json) throw new Error("--only prints no table: name the file for the raw numbers with --json");
+  if (f.app && f.payload) throw new Error("--app starts a package as it is, with its own runtimes: --payload does not apply");
+  const [runs, rest, idle] = [Number(f.runs), Number(f.rest), Number(f.idle)];
+  if (!(runs >= 1 && rest >= 0 && idle > 0)) throw new Error("--runs, --rest and --idle take positive numbers");
+  const released = abs(f.released);
+  return {
+    inner: f.inner,
+    released,
+    // A package never gets the release's runtimes, also not when the release is measured beside it.
+    payload: f.app ? undefined : (abs(f.payload) ?? released),
+    app: abs(f.app),
+    only,
+    whisperModel: abs(f["whisper-model"]),
+    runs,
+    rest,
+    idle,
+    build: !f["no-build"] && !f.app && only !== "electron",
+    json: f.json,
+    keep: !!f.keep,
+  };
+}
+
+/** How the Rust side is started. A package is started as it is; the layout of this script gets what Electron
+ *  names at launch and the app under test does not find by itself yet. */
+export function rustSide(exe: string, packaged: boolean, payload: string | undefined, exists: (path: string) => boolean = existsSync): Pick<Spec, "exe" | "bunDir" | "env"> {
+  if (packaged) return { exe, bunDir: null, env: {} };
+  const env: Record<string, string> = { LUCID_OMP_BIN: join(dirname(exe), "resources", "repo", "node_modules", ".bin", "omp") };
+  const python = payload ? join(payload, "resources", "runtimes", `python-linux-${process.arch}`, "bin", "python3") : "";
+  if (python && exists(python)) env.SCANNER_PYTHON = python;
+  return { exe, bunDir: payload && exists(join(payload, "resources", "runtimes", "bun")) ? join(payload, "resources", "runtimes") : "", env };
+}
+
+/** The closing sentences: what the Rust side was and what it cannot do yet. */
+export function limits(o: { packageDir?: string; payload: boolean; sized: boolean; appMb: number; parity: string }): string[] {
+  const side = o.packageDir
+    ? [
+        `- The Rust side is the package in ${o.packageDir}, started as it is: its own runtimes, and nothing named for it by this script.`,
+        `- Its size on disk is that of this folder (du); lucid-app itself is ${fmt(o.appMb)} MB of it. The parity table is this checkout's, not the package's.`,
+      ]
+    : [
+        `- No Rust package was measured. It ran from a packaged layout made by this script${o.payload ? " with the release's runtimes and whisper-server" : " without the release's runtimes and whisper-server"}. Measure a package with --app.`,
+        `- It does not set up its runtimes there: the script names ${o.payload ? "the release's omp and Python" : "the checkout's omp"} for the engine, as Electron does for its own.`,
+        o.sized ? `- Its size on disk is that of this layout; lucid-app itself is ${fmt(o.appMb)} MB of it.` : `- Without the release's runtimes (--payload) its size on disk cannot be compared; lucid-app itself is ${fmt(o.appMb)} MB.`,
+      ];
+  return [
+    "What the Rust app cannot do yet, so the two sides are not equal:",
+    `- Parity table (docs/parity/inventory.md) at this commit: ${o.parity}`,
+    "- The engine is still the TypeScript engine.",
+    ...side,
+    `- At rest the sides do not run the same things: read the processes in --json. The rows after one chat turn are read ${AFTER_TURN_S} s after the answer, in the launch that sent the chat.`,
+    "- The chat is sent to the engine directly, not typed into the window, and answered by a stand-in model on loopback.",
+    "- The launches have no network: nothing is fetched at start. The speech model was put in place before each launch.",
+  ];
+}
+
+async function main(): Promise<void> {
+  const flags = readFlags(Bun.argv.slice(2));
   if (flags.inner) {
     const result = await inner(JSON.parse(flags.inner) as Spec);
     console.log(MARK + JSON.stringify(result));
@@ -497,15 +623,11 @@ async function main(): Promise<void> {
   }
   if (process.platform !== "linux") throw new Error("lean_measure reads /proc and runs on Linux only");
   for (const tool of ["unshare", "ip", "sway", "swaymsg", "du"]) if (!Bun.which(tool)) throw new Error(`${tool} is not on PATH`);
-  const released = flags.released ? resolve(flags.released) : undefined;
-  const payload = flags.payload ? resolve(flags.payload) : released;
-  const runs = Number(flags.runs);
-  const rest = Number(flags.rest);
-  const idle = Number(flags.idle);
-  if (!(runs >= 1 && rest >= 0 && idle > 0)) throw new Error("--runs, --rest and --idle take positive numbers");
+  const { released, payload, runs, rest, idle } = flags;
+  const measuresRust = flags.only !== "electron";
 
   const native = join(repo, "native");
-  if (!flags["no-build"]) {
+  if (flags.build) {
     console.error("building lucid-app (release) and the engine");
     sh(["cargo", "build", "--release", "--locked", "-p", "lucid-app"], native);
     sh([process.execPath, "run", "compile-lucid"], join(repo, "desktop"));
@@ -513,9 +635,8 @@ async function main(): Promise<void> {
     // The holder's script looks for its binary in the crate's own target folder.
     sh([process.execPath, "run", "build-holder"], join(repo, "desktop"), { ...process.env, CARGO_TARGET_DIR: undefined });
   }
-  const target = JSON.parse(sh(["cargo", "metadata", "--no-deps", "--format-version", "1"], native)).target_directory as string;
-  const app = join(target, "release", "lucid-app");
-  if (!existsSync(app)) throw new Error(`no release build at ${app}`);
+  const app = !measuresRust ? "" : (flags.app ?? join(JSON.parse(sh(["cargo", "metadata", "--no-deps", "--format-version", "1"], native)).target_directory as string, "release", "lucid-app"));
+  if (measuresRust && !existsSync(app)) throw new Error(flags.app ? `no lucid-app at ${app}` : `no release build at ${app}`);
 
   // On a real disk, not a tmpfs: bytes written are counted there.
   const base = join(homedir(), ".cache", "lucid-lean");
@@ -523,16 +644,12 @@ async function main(): Promise<void> {
   const work = mkdtempSync(join(base, "run-"));
   // The layout goes when the script ends, however it ends; a failed launch's folder stays for its logs.
   if (!flags.keep) process.on("exit", () => rmSync(join(work, "layout"), { recursive: true, force: true }));
-  const model = flags["whisper-model"] ? resolve(flags["whisper-model"]) : await whisperModel();
-  const exe = rustLayout(join(work, "layout"), app, payload);
-  const bunDir = payload && existsSync(join(payload, "resources", "runtimes", "bun")) ? join(payload, "resources", "runtimes") : "";
+  const model = flags.whisperModel ?? (await whisperModel());
+  const layout = measuresRust && !flags.app;
 
-  const rustEnv: Record<string, string> = { LUCID_OMP_BIN: join(dirname(exe), "resources", "repo", "node_modules", ".bin", "omp") };
-  const python = payload ? join(payload, "resources", "runtimes", `python-linux-${process.arch}`, "bin", "python3") : "";
-  if (python && existsSync(python)) rustEnv.SCANNER_PYTHON = python;
   const sides = [
-    ...(released ? [{ kind: "electron" as const, exe: join(released, "lucidagentide-desktop"), bunDir: "", env: {} }] : []),
-    { kind: "rust" as const, exe, bunDir, env: rustEnv },
+    ...(released && flags.only !== "rust" ? [{ kind: "electron" as const, exe: join(released, "lucidagentide-desktop"), bunDir: "", env: {} }] : []),
+    ...(measuresRust ? [{ kind: "rust" as const, ...rustSide(layout ? rustLayout(join(work, "layout"), app, payload) : app, !layout, payload) }] : []),
   ];
   const results = new Map<string, Result[]>();
   // Sides take turns, so a change of the host's load hits both.
@@ -540,51 +657,53 @@ async function main(): Promise<void> {
     for (const side of sides) {
       const got: Result[] = [];
       for (const phase of ["start", "rest"] as const) {
-        console.error(`run ${run}/${runs}: ${side.kind}, ${phase} (load ${loadavg()[0]!.toFixed(1)})`);
+        const load = loadavg()[0]!;
+        console.error(`run ${run}/${runs}: ${side.kind}, ${phase} (load ${load.toFixed(1)})`);
         const dir = join(work, `${side.kind}-${run}-${phase}`);
-        got.push(await launch({ ...side, phase, dir, rest, idle, whisperModel: model }));
+        got.push({ ...(await launch({ ...side, phase, dir, rest, idle, whisperModel: model })), load });
         if (!flags.keep) rmSync(dir, { recursive: true, force: true });
       }
       const [start, resting] = got as [Result, Result];
       // The window and ready times of the first launch count; both launches start from an empty profile.
       const values = addSums({ ...resting.values, ...start.values });
-      (results.get(side.kind) ?? results.set(side.kind, []).get(side.kind)!).push({ graphics: resting.graphics, values, processes: resting.processes });
-      console.error(`  ${side.kind}: ${resting.graphics}, PSS ${values["pss:total"]?.toFixed(0)} MB`);
+      (results.get(side.kind) ?? results.set(side.kind, []).get(side.kind)!).push({ graphics: resting.graphics, values, processes: resting.processes, afterTurn: start.afterTurn, load: start.load });
+      console.error(`  ${side.kind}: ${resting.graphics}, PSS ${values["pss:total"]?.toFixed(0)} MB at rest, ${values.turnPssMB?.toFixed(0)} MB after a chat turn`);
     }
   }
 
-  // No Rust package exists: its size is that of the layout this script built, with the release's runtimes.
+  const commit = sh(["git", "rev-parse", "--short=10", "HEAD"], repo) + (sh(["git", "status", "--porcelain", "--untracked-files=no"], repo) ? " with local changes" : "");
+  if (flags.only) {
+    writeFileSync(flags.json!, JSON.stringify({ commit, host: hostname(), app: flags.app, released, runs: Object.fromEntries(results) }, null, 2) + "\n");
+    if (!flags.keep) rmSync(work, { recursive: true, force: true });
+    return;
+  }
+
+  // A package's size is its folder's. Without one it is that of the layout this script built, with the
+  // release's runtimes, which the layout only links to.
   const appMb = duMb(app);
+  const packageDir = flags.app ? dirname(app) : undefined;
   const parts = payload ? ["runtimes", "whisper", "whistle", "addons"].map((p) => join(payload, "resources", p)).filter((p) => existsSync(p)) : [];
-  const layoutMb = duMb(join(work, "layout")) + (parts.length ? duMb(...parts) : 0);
   const oldFile = JSON.parse(readFileSync(join(import.meta.dir, "lean_measure_old.json"), "utf8")) as OldFile;
   const version = released ? (JSON.parse(readFileSync(join(released, "resources", "repo", "desktop", "package.json"), "utf8")) as { version: string }).version : "";
   const older = released ? fold(`v${version} released app, measured now`, results.get("electron")!) : oldSide(oldFile);
   if (released) older.values.unpackedMB = spread([duMb(released)]);
-  const newer = fold("Rust app", results.get("rust")!);
+  const newer = fold(packageDir ? "Rust app, package" : "Rust app", results.get("rust")!);
   // Without the runtimes the layout is not what a user would install, so no size is put beside the release's.
-  if (parts.length) newer.values.unpackedMB = spread([layoutMb]);
+  if (packageDir) newer.values.unpackedMB = spread([duMb(packageDir)]);
+  else if (parts.length) newer.values.unpackedMB = spread([duMb(join(work, "layout")) + duMb(...parts)]);
 
-  const commit = sh(["git", "rev-parse", "--short=10", "HEAD"], repo) + (sh(["git", "status", "--porcelain", "--untracked-files=no"], repo) ? " with local changes" : "");
   const parity = checkInventory(readFileSync(join(repo, "docs", "parity", "inventory.md"), "utf8"), repo).totals;
   const report = [
-    `Commit ${commit}, ${new Date().toISOString().slice(0, 10)}, host ${hostname()}, ${runs} run(s) per side, memory read ${rest} s after start, idle CPU over the next ${idle} s.`,
+    `${packageDir ? "Tool at commit" : "Commit"} ${commit}, ${new Date().toISOString().slice(0, 10)}, host ${hostname()}, ${runs} run(s) per side, memory read ${rest} s after start, idle CPU over the next ${idle} s.`,
     `Graphics: old ${older.graphics}; new ${newer.graphics}.${released ? "" : ` Old numbers: ${oldFile.source} (${oldFile.date}, ${oldFile.host}).`}`,
     "Middle of the runs, the spread in brackets. MB is 1024 * 1024 bytes.",
     "",
     renderTable(older, newer),
     "",
-    "What the Rust app cannot do yet, so the two sides are not equal:",
-    `- Parity table (docs/parity/inventory.md) at this commit: ${parity}`,
-    "- The engine is still the TypeScript engine. Only the Electron window is replaced.",
-    `- No Rust package or installer exists. It ran from a packaged layout made by this script${payload ? " with the release's runtimes and whisper-server" : " without the release's runtimes and whisper-server"}.`,
-    `- It does not set up its runtimes yet: the script names ${payload ? "the release's omp and Python" : "the checkout's omp"} for the engine, as Electron does for its own.`,
-    parts.length ? `- Its size on disk is that of this layout; lucid-app itself is ${fmt(appMb)} MB of it.` : `- Without the release's runtimes (--payload) its size on disk cannot be compared; lucid-app itself is ${fmt(appMb)} MB.`,
-    "- The chat is sent to the engine directly, not typed into the window, and answered by a stand-in model on loopback.",
-    "- The launches have no network: nothing is fetched at start. The speech model was put in place before each launch.",
+    ...limits({ packageDir, payload: !!payload, sized: parts.length > 0, appMb, parity }),
   ].join("\n");
   console.log(report);
-  if (flags.json) writeFileSync(flags.json, JSON.stringify({ commit, host: hostname(), older, newer, runs: Object.fromEntries(results) }, null, 2) + "\n");
+  if (flags.json) writeFileSync(flags.json, JSON.stringify({ commit, host: hostname(), app: flags.app, released, older, newer, runs: Object.fromEntries(results) }, null, 2) + "\n");
   if (!flags.keep) rmSync(work, { recursive: true, force: true });
 }
 
