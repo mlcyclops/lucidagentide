@@ -385,8 +385,6 @@ pub fn icacls_user_only(out: &str, path: &str, who: &WindowsUser) -> bool {
 unsafe extern "C" {
     /// getuid(2): takes nothing and cannot fail.
     safe fn getuid() -> u32;
-    /// kill(2): takes two integers and touches no memory.
-    safe fn kill(pid: i32, sig: i32) -> i32;
 }
 
 /// Default restrict: POSIX 0700, or on Windows inheritance removed plus one full-control ACE for the user's
@@ -938,61 +936,6 @@ fn marker_pid(dir: &Path) -> Option<i64> {
     parse_int(&String::from_utf8_lossy(&bytes))
 }
 
-/// Node `process.kill(pid, 0)`: alive, or not ours to signal.
-pub(crate) fn pid_alive(pid: i64) -> bool {
-    let Ok(pid) = i32::try_from(pid) else {
-        return false;
-    };
-    #[cfg(unix)]
-    {
-        kill(pid, 0) == 0 || io::Error::last_os_error().kind() == io::ErrorKind::PermissionDenied
-    }
-    #[cfg(windows)]
-    {
-        windows_process::alive(pid)
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        let _ = pid;
-        true
-    }
-}
-
-#[cfg(windows)]
-mod windows_process {
-    //! What libuv does for `kill(pid, 0)` on Windows.
-
-    use std::ffi::c_void;
-
-    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
-    const ERROR_ACCESS_DENIED: i32 = 5;
-    const STILL_ACTIVE: u32 = 259;
-
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
-        fn GetExitCodeProcess(process: *mut c_void, code: *mut u32) -> i32;
-        fn CloseHandle(handle: *mut c_void) -> i32;
-    }
-
-    pub(super) fn alive(pid: i32) -> bool {
-        let Ok(pid) = u32::try_from(pid) else {
-            return false;
-        };
-        // SAFETY: OpenProcess takes plain integers and returns a handle or null.
-        let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
-        if handle.is_null() {
-            return std::io::Error::last_os_error().raw_os_error() == Some(ERROR_ACCESS_DENIED);
-        }
-        let mut code = 0;
-        // SAFETY: `handle` is open and `code` is a live u32.
-        let asked = unsafe { GetExitCodeProcess(handle, &raw mut code) };
-        // SAFETY: `handle` came from OpenProcess and is closed exactly once.
-        unsafe { CloseHandle(handle) };
-        asked != 0 && code == STILL_ACTIVE
-    }
-}
-
 /// Is the directory entry ours? Another user's directory is never entered: in a shared, sticky temp folder
 /// its owner could swap it for a link into our files after the type check.
 fn owned_by_us(meta: &fs::Metadata) -> bool {
@@ -1059,7 +1002,7 @@ fn sweep_one(dir: &Path, opts: &SweepOptions<'_>) -> io::Result<Swept> {
     let keep = if pid == Some(i64::from(std::process::id())) {
         !opts.include_own
     } else {
-        pid.is_some_and(|p| p > 0 && pid_alive(p))
+        pid.is_some_and(|p| p > 0 && lucid_base::processes::pid_alive(p))
     };
     if keep {
         return Ok(Swept::Kept);
