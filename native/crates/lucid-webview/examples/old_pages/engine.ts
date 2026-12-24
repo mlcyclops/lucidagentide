@@ -46,12 +46,11 @@ export async function startEngine(root: string, port: number, extraEnv: Record<s
     copyFileSync(process.execPath, bun);
     writeFileSync(omp, `#!${bun}\n${agent}`);
   }
-  // The engine asks git with a limit of 5 seconds. On a Mac `git` is a shim that looks for its real program first, which
-  // takes longer in a home it has not seen, so it is asked once here.
+  // On a Mac without a person the Keychain cannot take the engine's key, and the engine waits 15 seconds for it at
+  // every start of a page (`/api/jobs`). A set-aside file in the vault's folder says that this vault has no key to make.
   if (process.platform === "darwin") {
-    const asked = Date.now();
-    const git = Bun.spawnSync(["git", "--version"], { env: cleanEnv(home) as Record<string, string>, stdout: "pipe", stderr: "pipe" });
-    console.log(`     first git: ${Date.now() - asked} ms, ${String(git.stdout).trim()} ${String(git.stderr).trim()}`);
+    mkdirSync(join(home, ".omp", "lucid-engine-vault"), { recursive: true });
+    writeFileSync(join(home, ".omp", "lucid-engine-vault", "secrets.v1.json.unreadable-trial"), "");
   }
   const log = openSync(join(root, "engine.log"), "w");
   const child = Bun.spawn([process.execPath, join(REPO, "desktop", "dev.ts")], {
