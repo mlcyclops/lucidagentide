@@ -394,7 +394,8 @@ pub(crate) fn until(what: &str, mut so: impl FnMut() -> bool) {
     let start = std::time::Instant::now();
     while !so() {
         assert!(
-            start.elapsed() < Duration::from_secs(20),
+            // Only ends a hang: processes restarted on a loaded machine need more than twenty seconds.
+            start.elapsed() < Duration::from_secs(60),
             "it never happened: {what}"
         );
         std::thread::sleep(Duration::from_millis(2));

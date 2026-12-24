@@ -463,12 +463,15 @@ fn a_new_secret_never_leaves_the_vault_and_goes_when_the_change_is_refused() {
     let servers = &message["changes"][0]["to"];
     let written = json!({"mcpServers": servers, "accounts": {"p": [{"id": "x"}]}}).to_string();
     held.answers.send(Delivery::NoAnswer).expect("sent");
-    for _ in 0..49 {
+    for n in 0..49 {
         held.next();
+        // Before the last answer: the ten seconds pass at once on the test's clock.
+        if n == 48 {
+            scratch.put(&written);
+        }
         held.answers.send(Delivery::NoAnswer).expect("sent");
     }
-    // The answer the user gets does not wait for that look, and the file is written before it.
-    scratch.put(&written);
+    // The answer the user gets does not wait for that look.
     let _ = saving.wait();
     until("two of the secrets are gone", || vault.names().len() == 2);
     assert_eq!(

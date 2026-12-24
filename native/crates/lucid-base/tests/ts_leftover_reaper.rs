@@ -32,6 +32,7 @@ fn row(pid: u32, parent: u32, name: &str, exe: Option<&str>, started_at: Option<
         name: name.into(),
         exe: exe.map(Into::into),
         command: None,
+        argv0: None,
         started_at,
         start_ticks: None,
         holder: false,
@@ -57,6 +58,7 @@ fn record(exe: &str) -> EngineRecord {
     EngineRecord {
         pid: 100,
         started_at: T0,
+        start_ticks: None,
         exe: exe.into(),
     }
 }
@@ -247,6 +249,50 @@ fn ts_leftover_reaper_posix_matches_the_recorded_command_on_a_token_boundary_and
     assert_eq!(pids(&ours), [100, 101]);
     let other = linux(&[posix(100, 1, &format!("{POSIX_EXE}-old"), 0.0)]);
     assert_eq!(other.engine_verdict, EngineVerdict::PidReused);
+}
+
+/// The printed command has `?` or `M-` for what is not ASCII; the first argument has it as it was given.
+#[test]
+fn char_leftover_reaper_the_first_argument_names_an_engine_whose_path_is_not_ascii() {
+    let exe = "/home/jos\u{e9}/lucid agent/lucid-engine";
+    let engine = |argv0: &str| ProcRow {
+        argv0: Some(argv0.into()),
+        ..posix(100, 1, "/home/jos??/lucid agent/lucid-engine --port 1", 0.0)
+    };
+    let plan = |argv0, platform| {
+        let rows = [engine(argv0)];
+        plan_leftovers(&rows, Some(&record(exe)), SELF, platform, None, LISTED)
+    };
+    for platform in ["linux", "darwin"] {
+        assert_eq!(pids(&plan(exe, platform)), [100], "{platform}");
+        let other = plan("/home/jos\u{e8}/lucid agent/lucid-engine", platform);
+        assert_eq!(other.engine_verdict, EngineVerdict::PidReused);
+    }
+    // The arguments can hold tokens, and a program may write all of them into the first one.
+    assert!(!format!("{:?}", engine(exe)).contains("agent"));
+}
+
+/// Clock ticks since boot decide where the record and the listing have them; else the start times do.
+#[test]
+fn char_leftover_reaper_a_moved_clock_does_not_hide_the_recorded_engine() {
+    let verdict = |then, now, after| {
+        let rec = EngineRecord {
+            start_ticks: then,
+            ..record(POSIX_EXE)
+        };
+        let engine = ProcRow {
+            start_ticks: now,
+            ..posix(100, 1, POSIX_EXE, after)
+        };
+        plan_leftovers(&[engine], Some(&rec), SELF, "linux", None, LISTED).engine_verdict
+    };
+    let (ours, other) = (EngineVerdict::AliveOurs, EngineVerdict::PidReused);
+    assert_eq!(verdict(Some(7), Some(7), 60_000.0), ours);
+    assert_eq!(verdict(Some(7), Some(8), 0.0), other);
+    for (then, now) in [(None, Some(7)), (Some(7), None), (None, None)] {
+        assert_eq!(verdict(then, now, 0.0), ours);
+        assert_eq!(verdict(then, now, 60_000.0), other);
+    }
 }
 
 const PLATFORMS: [&str; 2] = ["win32", "linux"];
@@ -1003,12 +1049,12 @@ mod real {
 
         /// The row once the child has exec'd into `sleep`.
         fn row(&self) -> ProcRow {
-            let mut ops = SystemProcesses::new(PLATFORM);
+            let mut ops = SystemProcesses::new();
             let deadline = Instant::now() + Duration::from_secs(10);
             loop {
                 let rows = ops
                     .list(NonZeroU32::new(self.pid), QUERY_LIMIT)
-                    .expect("ps");
+                    .expect("listed");
                 let sleeps = |r: &ProcRow| {
                     let command = r.command.as_deref();
                     command.is_some_and(|c| c.starts_with("sleep "))
@@ -1030,7 +1076,7 @@ mod real {
         /// It still runs; ends it.
         fn still_runs(self, row: &ProcRow) {
             assert_eq!(self.ended(Duration::from_millis(300)), None);
-            SystemProcesses::new(PLATFORM).signal(row, Signal::Kill);
+            SystemProcesses::new().signal(row, Signal::Kill);
             assert_eq!(self.ended(Duration::from_secs(5)), Some(9));
         }
     }
@@ -1069,7 +1115,7 @@ mod real {
         let child = Sleeper::start(IGNORES_TERM);
         let row = child.row();
         let mut ops = Later {
-            real: SystemProcesses::new(PLATFORM),
+            real: SystemProcesses::new(),
             pid: child.pid,
             listings: 0,
             edit: later,
@@ -1103,7 +1149,7 @@ mod real {
         let row = child.row();
         let mut older = row.clone();
         older.started_at = row.started_at.map(|s| s - HOUR);
-        let mut ops = SystemProcesses::new(PLATFORM);
+        let mut ops = SystemProcesses::new();
         let grace = Some(Duration::from_millis(300));
         let fate = stop_processes(&mut ops, &[older], PLATFORM, grace, END);
         assert_eq!(fate, [(child.pid, StopFate::StopFailed)]);
@@ -1117,13 +1163,14 @@ mod real {
         let now = now.as_secs_f64() * 1000.0;
         assert!((now - started).abs() < 30_000.0, "{started} is not {now}");
 
-        let mut ops = SystemProcesses::new(PLATFORM);
-        let rows = ops.list(None, QUERY_LIMIT).expect("ps");
+        let mut ops = SystemProcesses::new();
+        let rows = ops.list(None, QUERY_LIMIT).expect("listed");
         // A self pid that owns nothing here: the children under test are this process's own.
         let planned = |started_at| {
             let rec = EngineRecord {
                 pid: u64::from(child.pid),
                 started_at,
+                start_ticks: None,
                 exe: "sleep".into(),
             };
             plan_leftovers(&rows, Some(&rec), u32::MAX, PLATFORM, None, now)
@@ -1158,7 +1205,7 @@ mod real {
         let mut other = row.clone();
         other.start_ticks = row.start_ticks.map(|t| t + 1);
         other.started_at = row.started_at.map(|s| s - 2000.0);
-        SystemProcesses::new(PLATFORM).signal(&other, Signal::Kill);
+        SystemProcesses::new().signal(&other, Signal::Kill);
         child.still_runs(&row);
     }
 
@@ -1171,12 +1218,12 @@ mod real {
         // By a program of its own: a file that this one has open for writing cannot be run.
         let copy = Command::new("cp").arg("/bin/sleep").arg(&file).status();
         assert!(copy.expect("cp").success());
-        let mut ops = SystemProcesses::new(PLATFORM);
+        let mut ops = SystemProcesses::new();
         let mut holder = |command: &mut Command, starts: &str| {
             let mut child = command.spawn().expect("spawn");
             let from = Instant::now();
             let found = loop {
-                let rows = ops.list(None, QUERY_LIMIT).expect("ps");
+                let rows = ops.list(None, QUERY_LIMIT).expect("listed");
                 let row = rows.into_iter().find(|r| r.pid == child.id());
                 let named = |c: String| c.starts_with(starts);
                 if let Some(r) = row
@@ -1220,9 +1267,9 @@ mod real {
             assert!(from.elapsed() < Duration::from_secs(10), "never ended");
             std::thread::sleep(Duration::from_millis(20));
         }
-        let mut ops = SystemProcesses::new(PLATFORM);
+        let mut ops = SystemProcesses::new();
         let mut runs = |pid| {
-            let rows = ops.list(None, QUERY_LIMIT).expect("ps");
+            let rows = ops.list(None, QUERY_LIMIT).expect("listed");
             rows.iter().any(|r| r.pid == pid)
         };
         assert!(runs(child.id()), "its other thread runs");

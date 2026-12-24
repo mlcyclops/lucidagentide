@@ -1329,8 +1329,10 @@ function putEnv(name: string, value: string | undefined): void {
   if (value !== undefined) exported[name] = process.env[name] = value;
   else { delete exported[name]; delete process.env[name]; }
 }
-/** applyEnv() again, and take out what it put there that is no longer stored. A name setKey() set stays with its key. */
-export function reloadEnv(): void {
+/** applyEnv() again, and take out what it put there that is no longer stored. A name setKey() set stays with its key.
+ *  `allow` is given where this can run before applyEnv(). */
+export function reloadEnv(allow = envAllow): void {
+  envAllow = allow;
   const next = envFor(load(), (k) => envAllow(k) || k in exported);
   for (const k of Object.keys(exported)) if (!(k in next) && process.env[k] === exported[k]) putEnv(k, undefined);
   for (const [k, v] of Object.entries(next)) putEnv(k, v);

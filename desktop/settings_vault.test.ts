@@ -12,8 +12,9 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { _setVaultBackendForTest, keyringAnswered, openSealed, readKeyringInBackground, readVault, sealSecrets, SECRETS_FILE, type OsKeyStore } from "./engine_vault.ts";
+import { mayHoldGlobalEnv } from "./env_name_policy.ts";
 import {
-  _setSettingsIoForTest, addKeyAccount, applyEnv, collabP2PConfig, configureSettingsPath, keyVaultStatus, listMcpServers, load, mcpServersForAcp, providerAccounts, save,
+  _setSettingsIoForTest, addKeyAccount, applyEnv, collabP2PConfig, configureSettingsPath, keyVaultStatus, listMcpServers, load, mcpServersForAcp, providerAccounts, reloadEnv, save,
   setCollabP2P, setDeveloperMode, setKey, upsertMcpServer, type GuiSettings,
 } from "./settings_store.ts";
 
@@ -330,6 +331,25 @@ describe("settings loaded while the keyring is silent", () => {
       } finally { configureSettingsPath(null); }
     });
   }
+
+  test("a key under a reserved name stays out of the environment, also when the keyring answers first", async () => {
+    const { vault } = scratch();
+    const store = useFakeStore();
+    const s = load();
+    s.keys = { NODE_OPTIONS: SECRET.key };
+    save(s);
+    const before = process.env.NODE_OPTIONS;
+    _setVaultBackendForTest(() => ({ ...store, readLater: async () => store.read() }));
+    try {
+      readKeyringInBackground(() => reloadEnv(mayHoldGlobalEnv));
+      load();
+      expect(await keyringAnswered(vault, 1000)).toBe(true);
+      applyEnv(mayHoldGlobalEnv);
+      expect(process.env.NODE_OPTIONS).toBe(before);
+    } finally {
+      if (before === undefined) delete process.env.NODE_OPTIONS; else process.env.NODE_OPTIONS = before;
+    }
+  });
 
   test("saving a key meanwhile gives the reason", () => {
     const { file } = scratch();
