@@ -7,7 +7,7 @@
 //! [`owners`] says which engine answers a request and [`owner_switch`] moves a group from one to the other, [`proxy`]
 //! passes requests on, and [`engine`] starts the TypeScript engine and starts it again when it ends. [`link`] is the way
 //! to it, [`proof`] how it proves itself, [`internal`] what this program asks it to do, and [`start_line`] what each
-//! program is told at its start. [`old_engine`] keeps two engines off one data folder, and
+//! program is told at its start. [`old_engine`] keeps two engines off one data folder and port, and
 //! [`parent`] ends this program with the one that started it.
 //!
 //! What it keeps to:

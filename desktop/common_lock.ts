@@ -60,7 +60,7 @@ function openLockFile(Sqlite: OpenDb, path: string): Db {
 }
 
 /** The low byte of SQLite's error, or 0. */
-export const sqliteCode = (e: unknown): number => {
+const sqliteCode = (e: unknown): number => {
   const { errcode, errno } = e as { errcode?: number; errno?: number };
   return (errcode ?? errno ?? 0) & 0xff;
 };
@@ -129,6 +129,17 @@ export async function groupLock(folder: string, group: string, waitMs: number): 
     }
     await pause();
   }
+}
+
+/** Whether another process still holds the lock after `waitMs`. Takes it for a moment. */
+export async function isHeld(folder: string, group: string, waitMs: number): Promise<boolean> {
+  let lock: FileLock | null;
+  try { lock = await groupLock(folder, group, waitMs); } catch (e) {
+    if (sqliteCode(e) === 26) return false; // SQLITE_NOTADB: a file with content. SQLite reads it only when nobody holds it.
+    throw e;
+  }
+  lock?.release();
+  return !lock;
 }
 
 /** Become the one app of `dataDir`, or hand `argv` to the one that is running. `onSecond` gets the arguments of later

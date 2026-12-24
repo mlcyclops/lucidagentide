@@ -29,6 +29,9 @@ const LONG_WAIT: Duration = Duration::from_secs(60);
 /// How often the lock files of the held groups are looked after.
 const SHUT_EVERY: Duration = Duration::from_secs(5);
 
+/// Another program that only looks whether a lock is free holds it for no longer.
+const MOMENT: Duration = Duration::from_millis(250);
+
 /// Starts with new owners before the last ones count again.
 const TRIES: u8 = 2;
 
@@ -188,7 +191,7 @@ impl OwnerSwitch {
                 continue;
             }
             let place = self.folder.display();
-            let lock = group_lock(&self.folder, group.name(), Duration::ZERO)
+            let lock = group_lock(&self.folder, group.name(), MOMENT)
                 .map_err(|e| {
                     let name = group.name();
                     format!("the lock of the group {name} in {place} cannot be used: {e}")
@@ -199,11 +202,45 @@ impl OwnerSwitch {
                 })?;
             taken.insert(group.name().to_owned(), lock);
         }
+        // Its own has ended. The engine of another LUCID keeps to its groups until its end, so nothing goes to this program
+        // meanwhile. That engine takes its lock first and looks for the groups then, so one of the two sees the other.
+        if !taken.is_empty()
+            && let Some(port) = engine_that_runs(&self.folder)?
+        {
+            let place = self.folder.display();
+            return Err(format!(
+                "another LUCID on port {port} uses the data folder {place}; quit it first"
+            ));
+        }
         self.serving.send_replace(table.clone());
         self.held.retain(|name, _| mine(name));
         self.held.append(&mut taken);
         Ok(table)
     }
+}
+
+/// The port of a TypeScript engine that holds its lock in `folder` (`takeGroups`, `desktop/engine_owners.ts`).
+fn engine_that_runs(folder: &Path) -> Result<Option<u16>, String> {
+    let locks = folder.join("locks");
+    let unread = |e| format!("the folder {} cannot be read: {e}", locks.display());
+    for file in std::fs::read_dir(&locks).map_err(unread)? {
+        let name = file.map_err(unread)?.file_name();
+        let group = name.to_str().and_then(|n| n.strip_suffix(".lock"));
+        let port = group.and_then(|g| g.strip_prefix("engine-")?.parse().ok());
+        let (Some(group), Some(port)) = (group, port) else {
+            continue;
+        };
+        let lock = group_lock(folder, group, MOMENT).map_err(|e| {
+            format!(
+                "the lock {group} in {} cannot be used: {e}",
+                locks.display()
+            )
+        })?;
+        if lock.is_none() {
+            return Ok(Some(port));
+        }
+    }
+    Ok(None)
 }
 
 #[cfg(test)]
@@ -288,6 +325,15 @@ mod tests {
         assert!(why.contains("still holds the group b"), "{why}");
         assert!(!free(&folder, "a"), "kept");
         assert_eq!((owner("/a"), owner("/b")), (Owner::Rust, Owner::Typescript));
+
+        drop(other);
+        // The engine of another LUCID runs: the same.
+        let other = group_lock(&folder, "engine-5320", Duration::ZERO)
+            .expect("a lock")
+            .expect("free");
+        let why = switch.settle().expect_err("somebody else is there");
+        assert!(why.contains("another LUCID on port 5320"), "{why}");
+        assert!(free(&folder, "b") && !free(&folder, "a"), "as before");
 
         drop(other);
         switch.settle().expect("free now");

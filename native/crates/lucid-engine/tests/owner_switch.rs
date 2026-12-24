@@ -47,7 +47,7 @@ setInterval(() => { if (!parentAlive(watch.pid, (pid) => process.kill(pid, 0))) 
 try {
   if (line.owners.skills === "rust" && existsSync(data + "/refuse")) throw new Error("not with these owners");
   owners.takeOwners(line.owners, owners.readOwnerTable(desktop + "/.."));
-  await owners.lockGroups(data, 0);
+  await owners.takeGroups(data, line.publicPort, 0);
 } catch (e) { console.error(e.message); process.exit(1); }
 let session = "s1";
 const calls = {
@@ -69,7 +69,7 @@ const calls = {
 };
 Bun.serve({ unix: line.engineSocket, idleTimeout: 0, async fetch(req) {
   const path = new URL(req.url).pathname;
-  if (path === "/api/health") return Response.json({ ok: true, nonce: process.env.LUCID_ENGINE_NONCE, holds: owners.lockedGroups(), proof: engineProof(line.engineSecret, req.headers.get("x-lucid-challenge")) });
+  if (path === "/api/health") return Response.json({ ok: true, nonce: process.env.LUCID_ENGINE_NONCE, owns: owners.takenGroups(), proof: engineProof(line.engineSecret, req.headers.get("x-lucid-challenge")) });
   const internal = await handleInternal(req, path, calls);
   if (internal) return internal;
   const refused = owners.refusedRequest(req.method, path);
@@ -173,7 +173,7 @@ async fn no_write_is_lost_or_done_twice_while_the_owner_changes_there_and_back()
             std::fs::write(&file, owners).expect("written");
             input.write_all(b"owners\n").await.expect("it reads");
             reaches(code).await;
-            assert!(!free(&data.0, "skills"), "{round}: exactly one holds it");
+            assert_eq!(free(&data.0, "skills"), code == 200, "{round}");
             // The other groups stay where they are.
             let other = format!("GET /api/usage HTTP/1.1\r\nHost: {addr}\r\n\r\n");
             let mut client = connect_when_up(addr).await;
@@ -362,6 +362,40 @@ async fn an_engine_that_refuses_the_question_is_busy_and_one_that_hangs_is_ended
     }
 }
 
+/// With nothing switched a second LUCID on the folder runs beside the first. While both run nothing moves, and the first
+/// goes on as before. Once a group has moved, no engine that would own it starts.
+#[tokio::test]
+async fn two_on_one_folder_share_it_until_a_group_moves() {
+    let data = Folder::new();
+    let first = Running::start(&data, "{}").await;
+    first.up().await;
+    let second = Running::start(&data, "{}").await;
+    second.up().await;
+    let starts = data.0.join("starts");
+    assert_eq!(lines(&starts).len(), 2);
+    first.wish(r#"{ "skills": "rust" }"#);
+    // Both tries fail before an engine is started.
+    soon("the way back", async {
+        while lines(&starts).len() < 3 {
+            tokio::time::sleep(AGAIN).await;
+        }
+    })
+    .await;
+    first.owned_by(Owner::Typescript).await;
+    second.up().await;
+    second.stop().await;
+
+    first.wish(r#"{ "skills": "rust" }"#);
+    first.owned_by(Owner::Rust).await;
+    let second = Running::start(&data, "{}").await;
+    let mut state = second.engine.clone();
+    let down = state.wait_for(|s| matches!(s, EngineState::Down(r) if r.contains("next try")));
+    drop(soon("a reason", down).await.expect("supervised"));
+    first.stop().await;
+    second.up().await;
+    second.stop().await;
+}
+
 /// As the app starts the program: it gives up when the engine does not come up, but not because of the owners.
 #[tokio::test]
 async fn owners_that_never_worked_give_way_to_the_table_and_the_user_is_told() {
@@ -450,7 +484,7 @@ impl Running {
             args: args.into_iter().map(Into::into).collect(),
             folder: data.0.clone(),
         };
-        let sockets = SocketFolder::new(&data.0).expect("a name");
+        let sockets = SocketFolder::new(&data.0, port).expect("a name");
         let old = DataFolder::new(&data.0, port, "nonce");
         let (stop, stopped) = oneshot::channel::<()>();
         let supervisor = tokio::spawn(supervise(

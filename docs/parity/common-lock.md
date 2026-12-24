@@ -1,8 +1,11 @@
 # One lock for the Electron app and the Rust app
 
-Status: the group locks are in use, the app lock is not. `lucid-engine-rs` holds the group lock `front-door` in the data
-folder for its run, so a data folder has one front door, and both engines hold the locks of their groups while they run side
-by side ([README.md](README.md), "Engine owners"). Code: `desktop/common_lock.ts` (Bun, Node, Electron) and
+Status: the group locks are in use, the app lock is not. `lucid-engine-rs` holds the group lock `front-door-<port>` in the data
+folder for its run, so a data folder has one front door on a port and LUCIDs on other ports run beside it. It takes two more
+when they are free, and the engine does without what they stand for when another LUCID has them: `lane-holders` in the data
+folder (its agents then end with the engine) and `whisper-<port>` under `~/.omp` (its dictation server then gets another
+port). While both engines run side by side, `lucid-engine-rs` also holds the lock of each group it owns, and the TypeScript
+engine behind it holds `engine-<port>` ([README.md](README.md), "Engine owners"). Code: `desktop/common_lock.ts` (Bun, Node, Electron) and
 `native/crates/lucid-base/src/common_lock.rs` (Rust). Tests: `native/crates/lucid-base/tests/common_lock.rs` runs both
 sides against each other as real processes; `desktop/common_lock.test.ts` runs the TypeScript side alone.
 
@@ -13,7 +16,7 @@ and they get two kinds of lock.
 |---|---|---|
 | Question | Is an app already open on this data folder? | May this process write this group of files? |
 | File | `<data folder>/lucid-app.lock` | `<folder of the files>/locks/<group>.lock` |
-| Held by | the app (Electron main or Rust), for the run | the engine that owns the group, for the run; under `~/.omp` whoever writes, for that write |
+| Held by | the app (Electron main or Rust), for the run | the Rust engine that owns the group, for the run (a TypeScript engine holds `engine-<port>` instead, see [README.md](README.md)); under `~/.omp` whoever writes, for that write |
 | Second one | hands over its arguments and quits | gets nothing and does not write |
 
 A table decides which engine owns a group. The lock does not replace the table; it catches the case where two processes
@@ -211,11 +214,11 @@ None of this is in the code yet, because it depends on which old versions have t
    rules under "Old versions" come with it. No Rust app from before this step is released. If one has been by then, step 3
    takes its old lock too (`lucid-instance.sock`, on Windows `lucid-instance.lock`).
 3. Electron takes the new lock, then its old one. From here on both apps know each other, if step 2 is complete.
-4. Both engines take the locks of the groups they own for their whole run. Done, in the data folder
+4. The Rust engine takes the locks of the groups it owns for its whole run, and the TypeScript engine one lock for its port.
+   Neither starts to own a group while the other's lock is held. Done, in the data folder
    (`desktop/engine_owners.ts`, `native/crates/lucid-engine/src/owner_switch.rs`), and only in an engine that the Rust
    program in front has started.
-5. A refused group lock means no writes to that group. Done, and stricter: an engine that does not get all of them does not
-   start. Still to do before a group with files under `~/.omp` moves: the lock around each write there, for instances with
+5. A refused group lock means no writes to that group. Done, and stricter: the TypeScript engine does not start while somebody holds one of its groups. Still to do before a group with files under `~/.omp` moves: the lock around each write there, for instances with
    other data folders.
 6. When no supported version is without the new lock, the old locks go.
 

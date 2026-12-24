@@ -162,13 +162,18 @@ field; an engine started by the Electron app owns everything and does nothing of
 hand that part over yet, so it refuses an owners file that gives `settings` away. The same holds for `center`, without which
 the engine does not start.
 
-An engine that is given no owners first looks into `locks/` in the data folder. When a `lucid-engine-rs` runs on the folder
-(it holds `front-door` for its whole run) or another engine holds a group of the table, it does not start and says what to
-do. Nothing else in that folder stops it, and without the folder it starts as ever.
+**The locks** ([common-lock.md](common-lock.md)) lie in `locks/` in the data folder. A TypeScript engine with a start line that
+names owners holds `engine-<port>` for its whole run, and then makes sure that nobody holds one of its groups.
+`lucid-engine-rs` holds the lock of each group it owns. Before a group goes to it, it makes sure that no `engine-<port>` is
+held. So two LUCIDs on different ports share a folder as long as all groups are TypeScript, and no group moves while both run:
+the user is told which port the other one has.
 
-An engine that proves itself to `lucid-engine-rs` ([engine-start-line.md](engine-start-line.md), "The proof") also names the
-groups whose locks it holds. `lucid-engine-rs` uses it only when these are all of its groups. One that does not say it is
-from another release, and the log says so.
+An engine that is given no owners first looks into that folder. When a `lucid-engine-rs` runs on it (it holds
+`front-door-<port>` for its whole run), or an engine behind one, or somebody holds a group of the table, it does not start and
+says what to do. Nothing else in the folder stops it, and without the folder it starts as ever.
+
+An engine that proves itself to `lucid-engine-rs` ([engine-start-line.md](engine-start-line.md), "The proof") also names its
+groups. One that does not is from another release: it is not used, and the log says so.
 
 **Lent routes.** A group in Rust may still need a single answer from the TypeScript engine. `lent` lists those requests. The
 TypeScript engine answers one only when it comes over the private socket with the token of the internal calls

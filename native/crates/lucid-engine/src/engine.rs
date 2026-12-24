@@ -23,7 +23,7 @@ use crate::health::{self, Asked};
 use crate::internal::InternalCalls;
 use crate::link::{Place, SocketFolder};
 use crate::log::{self, log, tell};
-use crate::old_engine::OldEngine;
+use crate::old_engine::{InTheWay, OldEngine};
 use crate::owner_switch::{NextStart, OwnerSwitch};
 use crate::owners::{Group, Owner, OwnerTable};
 use crate::proof::Secret;
@@ -278,7 +278,8 @@ pub async fn supervise(
         let free = waited.is_ok();
         let started = waited.and_then(|()| owners.settle()).map(|table| {
             let (socket, secret) = (sockets.next()?, Secret::new()?);
-            let child = start(&command, &what, &socket, &secret, &table)?;
+            let apart = old.not_shared();
+            let child = start(&command, &what, &socket, &secret, &table, apart)?;
             let who = Identity {
                 public_port: what.public_port,
                 nonce: what.nonce.as_str().into(),
@@ -352,18 +353,30 @@ async fn wait_for_old(
     state: &watch::Sender<EngineState>,
 ) -> Result<(), String> {
     let began = Instant::now();
-    let mut told = false;
-    while let Some(why) = old.in_the_way().await {
-        if began.elapsed() >= OLD_ENGINE_WAIT {
-            return Err(format!(
-                "it was not started, because {why} after {} s; end that engine or restart the computer",
+    let mut told = String::new();
+    while let Some(way) = old.in_the_way().await {
+        let given_up = match &way {
+            InTheWay::Unusable(why) => Some(why.clone()),
+            InTheWay::OtherLucid(why) if began.elapsed() >= OLD_ENGINE_WAIT => {
+                Some(format!("{why}; close it, and then try again"))
+            }
+            InTheWay::OldEngine(why) if began.elapsed() >= OLD_ENGINE_WAIT => Some(format!(
+                "{why} after {} s; end that engine or restart the computer",
                 OLD_ENGINE_WAIT.as_secs()
-            ));
+            )),
+            _ => None,
+        };
+        if let Some(why) = given_up {
+            return Err(format!("it was not started, because {why}"));
         }
-        if !told {
-            told = true;
+        let why = match way {
+            InTheWay::OtherLucid(why) => format!("{why}; close it to go on here"),
+            InTheWay::OldEngine(why) | InTheWay::Unusable(why) => why,
+        };
+        if told != why {
             log(format_args!("waiting: {why}"));
             state.send_replace(EngineState::Down(format!("it waits, because {why}")));
+            told = why;
         }
         sleep(Duration::from_millis(100)).await;
     }
@@ -376,6 +389,7 @@ fn start(
     socket: &Path,
     secret: &Secret,
     owners: &OwnerTable,
+    not_shared: Vec<(&'static str, String)>,
 ) -> io::Result<Child> {
     let mut engine = Command::new(&command.program);
     engine
@@ -384,6 +398,7 @@ fn start(
         // The engine ends when this process does.
         .env("LUCID_MAIN_PID", std::process::id().to_string())
         .env("LUCID_PARENT_WATCH_MS", PARENT_WATCH_MS)
+        .envs(not_shared)
         .stdout(Stdio::piped())
         .kill_on_drop(true);
     #[cfg(windows)]
@@ -429,8 +444,8 @@ async fn run(
         return ended("it ended at once".to_owned(), false);
     };
     let proven = async {
-        let holds = prove(socket, pid, who).await?;
-        same_release(table, &holds)
+        let owns = prove(socket, pid, who).await?;
+        same_release(table, &owns)
     };
     tokio::pin!(proven);
     let keep_shut = owners.keep_shut();
@@ -528,14 +543,14 @@ fn runs(child: &mut Child) -> bool {
     matches!(child.try_wait(), Ok(None))
 }
 
-/// Waits until the engine that runs as process `pid` answers on `socket` as `who`, and gives the groups it says it holds.
+/// Waits until the engine that runs as process `pid` answers on `socket` as `who`, and gives the groups it says it has taken.
 async fn prove(socket: &Path, pid: u32, who: &Identity) -> Result<Vec<String>, String> {
     let place = Place::Socket(socket.into());
     loop {
-        let (asked, holds) =
+        let (asked, owns) =
             health::ask_groups(&place, Some(pid), who, Duration::from_secs(5)).await;
         match asked {
-            Asked::Answered(HealthVerdict::Ours) => return Ok(holds),
+            Asked::Answered(HealthVerdict::Ours) => return Ok(owns),
             Asked::Another
             | Asked::Answered(
                 HealthVerdict::ForeignMissingNonce | HealthVerdict::ForeignWrongNonce,
@@ -547,18 +562,18 @@ async fn prove(socket: &Path, pid: u32, who: &Identity) -> Result<Vec<String>, S
     }
 }
 
-/// An engine takes the locks of its groups before it listens, and says which when it proves itself. One that does not say
-/// it is not told of owners by its start line.
-fn same_release(table: &OwnerTable, holds: &[String]) -> Result<(), String> {
+/// An engine takes its groups before it listens, and names them when it proves itself. One that does not is not told of
+/// owners by its start line.
+fn same_release(table: &OwnerTable, owns: &[String]) -> Result<(), String> {
     let mut its = table.groups().filter(|g| g.owner() == Owner::Typescript);
-    if its.all(|g| holds.iter().any(|name| name == Group::name(g))) {
+    if its.all(|g| owns.iter().any(|name| name == Group::name(g))) {
         Ok(())
     } else {
         Err(OTHER_RELEASE.to_owned())
     }
 }
 
-const OTHER_RELEASE: &str = "it does not say that it holds the locks of its groups; lucid-engine-rs and the TypeScript engine are \
+const OTHER_RELEASE: &str = "it does not name its groups; lucid-engine-rs and the TypeScript engine are \
      from different releases, install LUCID again";
 
 /// Requests in this time are refused and not kept.
@@ -611,10 +626,11 @@ mod tests {
     struct Old(usize);
 
     impl OldEngine for Old {
-        fn in_the_way(&mut self) -> impl Future<Output = Option<String>> + Send {
+        fn in_the_way(&mut self) -> impl Future<Output = Option<InTheWay>> + Send {
             let left = self.0.checked_sub(1);
             self.0 = left.unwrap_or(0);
-            std::future::ready(left.map(|_| "an old one still uses the folder".to_owned()))
+            let why = "an old one still uses the folder";
+            std::future::ready(left.map(|_| InTheWay::OldEngine(why.to_owned())))
         }
 
         fn started(&mut self, _socket: &Path) -> io::Result<()> {
@@ -638,7 +654,7 @@ mod tests {
             told: Told::default(),
             internal_token: None,
         };
-        let sockets = SocketFolder::new(&std::env::temp_dir().join("x".repeat(100)));
+        let sockets = SocketFolder::new(&std::env::temp_dir().join("x".repeat(100)), 1);
         let sockets = sockets.expect("a name");
         let (state, mut seen) = watch::channel(EngineState::Down(String::new()));
         let (_, wanted) = watch::channel(OwnerTable::embedded());

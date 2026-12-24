@@ -15,7 +15,7 @@ import { delimiter, dirname, join } from "node:path";
 import { groupLock } from "./common_lock.ts";
 import { readDiscovery } from "./engine_discovery.ts";
 import { CHALLENGE_HEADER, type EngineHandoff, engineProof, HANDOFF_ENV, handoffLine } from "./engine_handoff.ts";
-import { _resetOwnersForTest, lockedGroups, lockGroups, mustOwn, noGroupHeld, NotOwner, OwnersError, owns, parseTable, readOwnerTable, refusedRequest, takeOwners } from "./engine_owners.ts";
+import { _resetOwnersForTest, mustOwn, noGroupHeld, NotOwner, OwnersError, owns, parseTable, readOwnerTable, refusedRequest, takeGroups, takenGroups, takeOwners } from "./engine_owners.ts";
 import { INCIDENT_KEEP, recordIncident } from "./incident_store.ts";
 import { AGENT_RESTART, BLOCK_RECORD, BUSY, CREDENTIALS_RELOAD, CURRENT_SESSION, INTERNAL_HEADER, REPO_CLONE } from "./internal_routes.ts";
 import { buildFakeOmp, isolatedHome } from "./scripts/demo_fake_omp.ts";
@@ -76,36 +76,44 @@ describe("the part an engine is given", () => {
     expect(owns("skills")).toBe(true); // nothing of a refused part counts
   });
 
-  test("the locks of its groups are held, those of the others are free, and a taken one is an error that keeps none", async () => {
-    const data = folder();
+  test("an engine holds its own lock, shares its groups with one on another port and is stopped by a group in Rust", async () => {
+    const data = folder(), PORT_A = 5319, PORT_B = 5320;
     const free = async (g: string): Promise<boolean> => { const l = await groupLock(data, g, 0); l?.release(); return l !== null; };
     takeOwners(without("skills"), TABLE_TEXT);
     const other = (await groupLock(data, "usage", 0))!;
-    await expect(lockGroups(data, 50)).rejects.toThrow('still holds the group "usage"');
-    expect(lockedGroups()).toBeNull();
-    expect(await free("bundled")).toBe(true);
+    await expect(takeGroups(data, PORT_A, 50)).rejects.toThrow('still holds the group "usage"');
+    expect(takenGroups()).toBeNull();
+    expect(await free(`engine-${PORT_A}`)).toBe(true);
     other.release();
-    // The locks last as long as the process that takes them: one of its own, so that the folder can be deleted.
-    const holder = Bun.spawn([process.execPath, "-e", `const o = await import(${JSON.stringify(join(import.meta.dir, "engine_owners.ts"))});
+    // The lock lasts as long as the process that takes it: one of its own, so that the folder can be deleted.
+    const hold = async (port: number): Promise<() => Promise<void>> => {
+      const holder = Bun.spawn([process.execPath, "-e", `const o = await import(${JSON.stringify(join(import.meta.dir, "engine_owners.ts"))});
 o.takeOwners(${JSON.stringify(without("skills"))}, o.readOwnerTable(${JSON.stringify(REPO)}));
-await o.lockGroups(${JSON.stringify(data)}, 1000);
-console.log("held");
+await o.takeGroups(${JSON.stringify(data)}, ${port}, 1000);
+console.log("held", o.takenGroups().length);
 setInterval(() => {}, 1000);`], { stdout: "pipe", stderr: "inherit" });
-    cleanup.push(async () => { holder.kill("SIGKILL"); await holder.exited; });
-    expect(new TextDecoder().decode((await holder.stdout.getReader().read()).value)).toContain("held");
-    expect(await Promise.all(["usage", "center", "skills"].map(free))).toEqual([false, false, true]);
-    await expect(noGroupHeld(data, 0, table)).rejects.toThrow("holds the group");
+      const end = async (): Promise<void> => { holder.kill("SIGKILL"); await holder.exited; };
+      cleanup.push(end);
+      expect(new TextDecoder().decode((await holder.stdout.getReader().read()).value)).toContain(`held ${ALL.length - 1}`);
+      return end;
+    };
+    const skills = (await groupLock(data, "skills", 0))!; // not one of theirs
+    const endA = await hold(PORT_A), endB = await hold(PORT_B);
+    skills.release();
+    expect(await Promise.all([`engine-${PORT_A}`, `engine-${PORT_B}`, "usage"].map(free))).toEqual([false, false, true]);
+    await expect(takeGroups(data, PORT_A, 0)).rejects.toThrow(`on port ${PORT_A} still runs`);
+    await expect(noGroupHeld(data, 0, table)).rejects.toThrow("another LUCID runs on");
     if (process.platform !== "win32") {
       // The holder looks after the rights of the file.
-      const file = join(data, "locks", "usage.lock");
+      const file = join(data, "locks", `engine-${PORT_A}.lock`);
       chmodSync(file, 0o600);
-      await until("the file to be shut", () => (statSync(file).mode & 0o777) === 0);
-      expect(await free("usage")).toBe(false);
+      await until("the rights to be gone", () => (statSync(file).mode & 0o777) === 0);
+      expect(await free(`engine-${PORT_A}`)).toBe(false);
     }
-    holder.kill("SIGKILL");
-    await holder.exited;
+    await endA();
+    await expect(noGroupHeld(data, 0, table)).rejects.toThrow("another LUCID runs on");
+    await endB();
     await noGroupHeld(data, 1_000, table);
-    expect(await free("usage")).toBe(true);
   }, 30_000);
 
   test("an engine that shares nothing leaves no trace in the folder", async () => {
@@ -126,8 +134,12 @@ setInterval(() => {}, 1000);`], { stdout: "pipe", stderr: "inherit" });
     const others = [await groupLock(data, "whisper-9111", 0), await groupLock(data, "lane-holders", 0)];
     expect(others).not.toContain(null);
     await noGroupHeld(data, 0, table);
-    // Both names the program in front uses for its lock.
-    for (const name of ["front-door", "front-door-5319"]) {
+    // Something that is no lock of a group stops an engine behind the program in front as little.
+    const taken = Bun.spawnSync([process.execPath, "-e", `const o = await import(${JSON.stringify(join(import.meta.dir, "engine_owners.ts"))});
+o.takeOwners(${JSON.stringify(without())}, o.readOwnerTable(${JSON.stringify(REPO)}));
+await o.takeGroups(${JSON.stringify(data)}, 5321, 0);`]);
+    expect([taken.exitCode, taken.stderr.toString()]).toEqual([0, ""]);
+    for (const name of ["front-door-5319", "engine-5319"]) {
       const lock = (await groupLock(data, name, 0))!;
       await expect(noGroupHeld(data, 0, table)).rejects.toThrow(/another LUCID runs on .* Quit every LUCID/);
       lock.release();
@@ -399,10 +411,10 @@ describe("the real engine", () => {
     expect(existsSync(join(h.data, `engine-discovery-${PORT}.json`))).toBe(false);
   }, 120_000);
 
-  test("a second one on the same data folder does not start while the first runs, and does right after it is killed", async () => {
+  test("a second one on the same data folder and port does not start while the first runs, and does right after it is killed", async () => {
     const h = newHome();
     const first = await boot(h, { owners: without("skills") });
-    expect(await refuses(h, { owners: without("skills") })).toContain("still holds the group");
+    expect(await refuses(h, { owners: without("skills") })).toContain(`on port ${PORT} still runs`);
     first.proc.kill("SIGKILL");
     await first.proc.exited;
     await boot(h, { owners: without("skills") });
@@ -416,11 +428,11 @@ describe("the real engine", () => {
     expect(changed(before, snapshot(...places(h)))).toEqual([]);
     other.release();
     // The lock of the program in front is enough.
-    const door = (await groupLock(h.data, "front-door", 0))!;
+    const door = (await groupLock(h.data, "front-door-5319", 0))!;
     expect(await refuses(h, { internalToken: undefined })).toContain("another LUCID runs on");
     door.release();
     await boot(h, { internalToken: undefined });
-    expect(readdirSync(join(h.data, "locks")).sort()).toEqual(["front-door.lock", "skills.lock"]);
+    expect(readdirSync(join(h.data, "locks")).sort()).toEqual(["front-door-5319.lock", "skills.lock"]);
   }, 120_000);
 
   test("a render ends with its engine, however that ends, and the next engine closes its job", async () => {
@@ -459,14 +471,14 @@ else await Bun.spawn([process.execPath, import.meta.path, "write", out], { stdou
     }
   }, 180_000);
 
-  test("it tells the program in front which groups it holds, and nobody else", async () => {
+  test("it names its groups to the program in front and to nobody else", async () => {
     const h = newHome();
     const engineSecret = token(), challenge = randomBytes(32).toString("hex");
     const e = await boot(h, { owners: without("skills"), engineSecret });
     const proven = (await ask(e, "GET", "/api/health", { [CHALLENGE_HEADER]: challenge })).json;
     expect(proven.proof).toBe(engineProof(engineSecret, challenge));
-    expect(proven.holds.sort()).toEqual(ALL.filter((g) => g !== "skills").sort());
-    expect((await ask(e, "GET", "/api/health", {})).json).not.toHaveProperty("holds");
+    expect(proven.owns.sort()).toEqual(ALL.filter((g) => g !== "skills").sort());
+    expect((await ask(e, "GET", "/api/health", {})).json).not.toHaveProperty("owns");
   }, 120_000);
 
   test("without owners in the line it is as before: every group answers and no lock is taken", async () => {

@@ -122,7 +122,7 @@ export function readOwnerTable(root: string): string {
   }
 }
 
-let part: { table: Table; lost: Map<string, EngineName>; held: Set<string>; locked?: true } | null = null;
+let part: { table: Table; lost: Map<string, EngineName>; held: Set<string>; taken?: true } | null = null;
 
 /** Take the part this run was given: `owners` names one engine for every group of the table and nothing else. Throws
  *  OwnersError, and then the engine must not start. */
@@ -146,8 +146,8 @@ export function takeOwners(owners: Readonly<Record<string, string>>, tableText: 
 /** Whether the Rust engine runs beside this one, so that a group of files can go to it. */
 export function sharesGroups(): boolean { return part !== null; }
 
-/** The groups whose locks this engine holds, for the program that started it. Null in an engine that takes none. */
-export function lockedGroups(): string[] | null { return part?.locked ? [...part.held] : null; }
+/** The groups this engine has taken, for the program that started it. Null in an engine that takes none. */
+export function takenGroups(): string[] | null { return part?.taken ? [...part.held] : null; }
 
 /** Whether this engine owns the group: may write its files and run its timers. A name the table does not have is owned
  *  by nobody. */
@@ -175,34 +175,41 @@ export function notOwnerReply(e: NotOwner): Response {
 
 /** What the user can do about a lock. */
 const FREE_IT = "Quit every LUCID that uses this folder and start again";
-/** How often the holder looks after the access rights of its lock files. */
+/** How often the holder looks after the access rights of its lock file. */
 const SHUT_EVERY_MS = 5_000;
 
-/** Take the lock of every group this engine owns, for its whole run (docs/parity/common-lock.md). `folder` is the data
- *  folder, the same for both engines of one app. Throws OwnersError when one is still held after `waitMs`. */
-export async function lockGroups(folder: string, waitMs: number): Promise<void> {
+/** Take the lock of this engine, `engine-<port>`, for its whole run (docs/parity/common-lock.md), and make sure that no other
+ *  program holds one of its groups. The Rust side takes the lock of a group first and then looks for the locks of engines, so
+ *  one of the two always sees the other. Engines on other ports share their groups, as they always did. `folder` is the
+ *  data folder. Throws OwnersError when a lock is still held after `waitMs`. */
+export async function takeGroups(folder: string, port: number, waitMs: number): Promise<void> {
   if (!part) return;
-  const { groupLock, shutLockFile } = await import("./common_lock.ts");
-  const { held } = part;
-  const taken: FileLock[] = [];
+  const { groupLock, isHeld, shutLockFile } = await import("./common_lock.ts");
+  const own = `engine-${port}`;
   const end = performance.now() + waitMs;
+  const left = (): number => Math.max(0, end - performance.now());
+  let lock: FileLock | null = null;
   try {
-    for (const group of held) {
-      const lock = await groupLock(folder, group, Math.max(0, end - performance.now()));
-      if (!lock) throw new OwnersError(`another engine still holds the group "${group}" in ${folder}. ${FREE_IT}.`);
-      taken.push(lock);
+    lock = await groupLock(folder, own, waitMs);
+    if (!lock) throw new OwnersError(`another engine of LUCID on port ${port} still runs on ${folder}. ${FREE_IT}`);
+    for (const group of part.held) {
+      // Without a file nobody has ever locked it.
+      if (!isFile(join(folder, "locks", `${group}.lock`))) continue;
+      if (await isHeld(folder, group, left())) throw new OwnersError(`another LUCID still holds the group "${group}" in ${folder}. ${FREE_IT}`);
     }
   } catch (e) {
-    for (const lock of taken) lock.release();
-    throw e instanceof OwnersError ? e : new OwnersError(`the locks of its groups in ${folder} cannot be used: ${e instanceof Error ? e.message : String(e)}. ${FREE_IT}; if that does not help, delete the folder "locks" in it before you start.`);
+    lock?.release();
+    throw e instanceof OwnersError ? e : new OwnersError(`the locks in ${join(folder, "locks")} cannot be used: ${e instanceof Error ? e.message : String(e)}. ${FREE_IT}; if that does not help, delete that folder before you start`);
   }
-  part.locked = true;
-  if (process.platform !== "win32") setInterval(() => { for (const group of held) shutLockFile(folder, group); }, SHUT_EVERY_MS).unref();
+  part.taken = true;
+  if (process.platform !== "win32") setInterval(() => shutLockFile(folder, own), SHUT_EVERY_MS).unref();
 }
 
-/** The lock of the program in front of an engine, one for the data folder or one for each port. It holds it for its whole
- *  run. */
-const FRONT_DOOR = /^front-door(-\d+)?$/;
+const isFile = (path: string): boolean => { try { return statSync(path).isFile(); } catch { return false; } };
+
+/** The locks of a program in front of an engine and of the engine behind it, for the port of their app. Each holds its own
+ *  for its whole run. */
+const RUNS = /^(front-door|engine)-\d+$/;
 
 /** For an engine that was given no part and so owns every group: throws OwnersError when another engine still holds one of
  *  them after `waitMs`. Takes nothing, and does nothing where no engine has ever locked a group. Whatever else lies in the
@@ -215,21 +222,18 @@ export async function noGroupHeld(folder: string, waitMs: number, table: () => s
     if (code === "ENOENT" || code === "ENOTDIR") return;
     throw new OwnersError(`${locks} could not be read (${code ?? "error"}). Make sure that your user may read it`);
   }
-  const isFile = (f: string): boolean => { try { return statSync(join(locks, f)).isFile(); } catch { return false; } };
-  const there = files.flatMap((f) => { const name = /^([a-z0-9-]{1,64})\.lock$/.exec(f)?.[1]; return name && isFile(f) ? [name] : []; });
+  const there = files.flatMap((f) => { const name = /^([a-z0-9-]{1,64})\.lock$/.exec(f)?.[1]; return name && isFile(join(locks, f)) ? [name] : []; });
   if (!there.length) return;
   const known = new Set(parseTable(table()).table?.groups.map((g) => g.name));
-  const { groupLock, sqliteCode } = await import("./common_lock.ts");
+  const { isHeld } = await import("./common_lock.ts");
   const end = performance.now() + waitMs;
-  // The front door first: while one runs, its groups are not even tried.
-  for (const group of [...there.filter((g) => FRONT_DOOR.test(g)), ...there.filter((g) => known.has(g))]) {
-    let lock: FileLock | null;
-    try { lock = await groupLock(folder, group, Math.max(0, end - performance.now())); } catch (e) {
-      if (sqliteCode(e) === 26) continue; // SQLITE_NOTADB: it has content and nobody holds it, or it could not have been read
+  // While such a program runs, the groups are not even tried.
+  for (const group of [...there.filter((g) => RUNS.test(g)), ...there.filter((g) => known.has(g))]) {
+    let held: boolean;
+    try { held = await isHeld(folder, group, Math.max(0, end - performance.now())); } catch (e) {
       throw new OwnersError(`nobody can tell whether another LUCID engine uses ${folder}, because ${join(locks, `${group}.lock`)} cannot be used: ${e instanceof Error ? e.message : String(e)}. ${FREE_IT}; if that does not help, delete that file before you start`);
     }
-    if (!lock) throw new OwnersError(`another LUCID runs on ${folder}${FRONT_DOOR.test(group) ? "" : ` and holds the group "${group}"`}. ${FREE_IT}`);
-    lock.release();
+    if (held) throw new OwnersError(`another LUCID runs on ${folder}${RUNS.test(group) ? "" : ` and holds the group "${group}"`}. ${FREE_IT}`);
   }
 }
 

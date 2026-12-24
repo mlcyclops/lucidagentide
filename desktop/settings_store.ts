@@ -22,7 +22,7 @@ import { randomUUID } from "node:crypto";
 import { homedir, hostname } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { errCode, RETRYABLE, withRetry, writeAtomic as writeFileAtomic } from "./atomic_file.ts";
-import { engineVaultDir, readVault, updateVault, vaultStatus, type VaultDelta, type VaultSource, type VaultStatus } from "./engine_vault.ts"; // P-VAULT-KEYS.1 (ADR-0472), P-VAULT-V2.1 (ADR-0474)
+import { engineVaultDir, keyringAnswered, readVault, updateVault, vaultStatus, type VaultDelta, type VaultSource, type VaultStatus } from "./engine_vault.ts"; // P-VAULT-KEYS.1 (ADR-0472), P-VAULT-V2.1 (ADR-0474)
 import { HANDOFF_ENV } from "./engine_handoff.ts";
 import { emailDomainAllowed, managedConfig, skipAllowed } from "./managed_config.ts";
 import { DEFAULT_JUDGMENT_PROVIDER, parseJudgmentProvider, type JudgmentProvider } from "./judgment_policy.ts"; // P-JEV.1 (ADR-0374) + P-JEV.5
@@ -1020,7 +1020,7 @@ function noteUnreadableVault(file: string, problem: string): void {
   const note = `${file}|${problem}`;
   if (note === unreadableNoted) return;
   unreadableNoted = note;
-  console.error(`[settings] saved keys in the OS vault could not be decrypted (${problem}); they are left untouched. Re-entering a key starts a fresh vault.`);
+  console.error(`[settings] saved keys in the OS vault could not be read (${problem}); they are left untouched.`);
 }
 
 // ── One owner for the file (docs/parity/settings-path.md) ─────────────────────────────────────────────
@@ -1087,6 +1087,16 @@ export async function withSettingsSaved(handler: () => Promise<Response>, mayCha
  *  one is not. */
 export async function settingsSaved(): Promise<void> { await sender?.saved(); }
 
+/** Wait for a keyring that is slow to answer, before something starts that needs the saved keys. Throws, in words for the
+ *  user, when it has not answered in time. */
+export async function savedKeysReady(limitMs = 30_000): Promise<void> {
+  const dir = keyVaultDir();
+  if (!readVault(dir).problem) return;
+  if (!(await keyringAnswered(dir, limitMs))) throw new Error("The keyring has not answered yet, so LUCID cannot read your saved keys. Unlock it if it asks, then try again.");
+}
+/** The objects load() returned while the vault could not be read: a secret one of them lacks was not taken out. */
+const blind = new WeakSet<GuiSettings>();
+
 /** What each object load() returned was made from, so a save knows what its caller changed. */
 const loaded = new WeakMap<GuiSettings, { raw: GuiSettings; secrets: Record<string, string> }>();
 /** As it would be in the file: no secrets, no undefined. */
@@ -1130,7 +1140,7 @@ function saveAsOwner(file: string, s: GuiSettings): void {
   const seen = loaded.get(s);
   if (!seen) throw notLoaded();
   const vault = readVault(engineVaultDir(file));
-  if (keyVaultStatus().state !== "unavailable") nameSecrets(s, seen.raw, seen.secrets, vault.secrets);
+  if (keyVaultStatus().state !== "unavailable") nameSecrets(s, seen.raw, seen.secrets, blind.has(s) ? {} : vault.secrets);
   const before = asWritten(seen.raw), now = asWritten(load());
   if (sameJson(now, before)) persist(file, s);
   else {
@@ -1184,7 +1194,7 @@ function loadShared(file: string): GuiSettings {
   const raw = view(file);
   const s = structuredClone(raw);
   const vault = readVault(engineVaultDir(file));
-  if (vault.problem) noteUnreadableVault(file, vault.problem); else hydrateSecrets(s, vault.secrets);
+  if (vault.problem) { noteUnreadableVault(file, vault.problem); blind.add(s); } else hydrateSecrets(s, vault.secrets);
   loaded.set(s, { raw, secrets: secretsOf(s) });
   return s;
 }
@@ -1193,7 +1203,7 @@ function saveAsSender(file: string, s: GuiSettings, to: SettingsSender): void {
   const seen = loaded.get(s);
   if (!seen) throw notLoaded();
   const dir = engineVaultDir(file);
-  nameSecrets(s, seen.raw, seen.secrets, readVault(dir).secrets);
+  nameSecrets(s, seen.raw, seen.secrets, blind.has(s) ? {} : readVault(dir).secrets);
   const after = asWritten(s);
   // Secrets first and into the vault, never into a message: a save that cannot seal them changes nothing. A new one has
   // a name of its own, so the entry in the file keeps its old secret until the owner has written the new entry.
@@ -1239,6 +1249,7 @@ export function load(): GuiSettings {
   if (vault.problem) {
     // Fail closed: serve the file as it is, never strip or rewrite anything secret-related.
     noteUnreadableVault(file, vault.problem);
+    blind.add(s);
     baselines.set(s, secretsOf(s)); // only what the caller changes from here is a delta
     if (raw) loaded.set(s, { raw, secrets: secretsOf(s) });
     return s;

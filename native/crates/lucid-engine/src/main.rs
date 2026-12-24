@@ -203,7 +203,7 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 told,
                 internal_token: Some(random_hex::<32>()?),
             };
-            let sockets = SocketFolder::new(&folder)?;
+            let sockets = SocketFolder::new(&folder, port)?;
             supervise(command, first, what, sockets, old, switch, state, stop).await?;
         }
     }

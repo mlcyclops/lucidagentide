@@ -97,7 +97,7 @@ pub(crate) async fn ask(place: &Place, pid: Option<u32>, who: &Identity, wait: D
     ask_groups(place, pid, who, wait).await.0
 }
 
-/// [`ask`], and the groups whose locks the engine says it holds.
+/// [`ask`], and the groups the engine says it has taken.
 pub(crate) async fn ask_groups(
     place: &Place,
     pid: Option<u32>,
@@ -128,9 +128,9 @@ async fn ask_on(stream: Stream, who: &Identity) -> (Asked, Vec<String>) {
         _ = connection => answer.await,
     };
     let (verdict, mut body) = answer.unwrap_or((HealthVerdict::NotReady, serde_json::Value::Null));
-    let holds = body.get_mut("holds").map(serde_json::Value::take);
-    let holds = holds.and_then(|holds| serde_json::from_value(holds).ok());
-    (Asked::Answered(verdict), holds.unwrap_or_default())
+    let owns = body.get_mut("owns").map(serde_json::Value::take);
+    let owns = owns.and_then(|owns| serde_json::from_value(owns).ok());
+    (Asked::Answered(verdict), owns.unwrap_or_default())
 }
 
 #[cfg(all(test, unix))]
