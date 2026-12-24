@@ -187,10 +187,11 @@ fn old_places(ctx: &AreaCtx<'_>) -> Vec<Entry> {
             e.keywords = a.module().replace('_', "/");
             Some(e)
         });
-    let more = MORE.iter().map(|&(title, at, words)| {
-        let mut e = entry(title, "window", "view", Act::Old(Place::new(title, at)));
+    let more = MORE.iter().filter_map(|&(title, at, words)| {
+        let place = Some(Place::new(title, at)).filter(Place::opens)?;
+        let mut e = entry(title, "window", "view", Act::Old(place));
         words.clone_into(&mut e.keywords);
-        e
+        Some(e)
     });
     held.chain(more).collect()
 }
@@ -388,12 +389,16 @@ mod tests {
         for (title, at) in [
             ("Knowledge World", "world"),
             ("Meetings", "meetings"),
-            ("Plugin store", "plugins"),
+            ("Trainer", "trainer"),
         ] {
             assert_eq!(
                 rank_palette(&all, title)[0].act,
                 Act::Old(Place::new(title, at))
             );
+        }
+        for closed in ["plugins", "share", "tour", "settings/miniLucid"] {
+            let there = |e: &Entry| matches!(&e.act, Act::Old(p) if p.at == closed);
+            assert!(!all.iter().any(there), "{closed} stays closed");
         }
         let creator = |e: &Entry| matches!(&e.act, Act::Old(p) if p.at == "creator");
         assert!(!all.iter().any(creator));

@@ -42,6 +42,8 @@ enum Press {
     Inspect(Tab),
     /// Not ported: this place of the old window, or a note when that is off.
     Old(&'static str),
+    /// This place of the old window, or the area that holds it here when that is off.
+    OldOr(&'static str, AreaId),
 }
 
 #[derive(Debug)]
@@ -94,7 +96,8 @@ const ITEMS: &[Item] = &[
     item(
         "spark",
         "Agent Builder|Design an AI agent on a visual workflow canvas - LUCID builds the gated code for you",
-        Press::Old("agentBuilder"),
+        // ponytail: without the old window Fleet, whose head has the builder.
+        Press::OldOr("agentBuilder", AreaId::Fleet),
     ),
     item(
         "bulb",
@@ -304,7 +307,8 @@ impl Shell {
             }
             Press::Open(id) => self.open_area(ui.ctx(), id),
             Press::Inspect(tab) => self.inspect(tab),
-            Press::Old(at) => {
+            Press::OldOr(_, id) if !self.requests.has_old_window() => self.open_area(ui.ctx(), id),
+            Press::Old(at) | Press::OldOr(at, _) => {
                 let place = Place::new(name_of(i.tip), at);
                 let ctx = AreaCtx::new(p, &self.requests, self.engine.as_ref());
                 old_window::open_or(&ctx, place, || old_window::missing(name_of(i.tip)));

@@ -16,7 +16,10 @@ use super::super::fetch::{Call, Fetch, Load, b, ready, refusal, s};
 use super::super::form::{lead, marks, note};
 use super::{Card, CardReq};
 use crate::areas::{AreaCtx, EngineCall};
-use crate::old_window::SETTING;
+use crate::old_window::{DEFAULT_ON, SETTING, is_on, why_not};
+
+/// Before the reason the old window cannot start on this machine.
+const NO_EFFECT: &str = "This switch has no effect on this machine: ";
 
 /// Creates this card.
 pub(in crate::areas::settings) fn create() -> Box<dyn Card> {
@@ -91,12 +94,22 @@ impl Card for Developer {
             ui,
             "Turning this on respawns the agent so the diagnostics take effect immediately, then adds a **Logs** panel to the left rail. Open it and expand **AskSage tool calls** to watch each request live.",
         );
-        let mut old = ctx.prefs().get(SETTING).as_deref() == Some("1");
-        let about = marks(
-            "Worlds, games, Creator Studio, meetings, reports and other pages this app does not have yet open in the window of the earlier app, inside this one. Off by default. It holds from the **next start** of LUCID.",
+        let mut old = is_on(None, ctx.prefs().get(SETTING).as_deref());
+        let mut about = marks(
+            "Worlds, games, Creator Studio, meetings, reports and other pages this app does not have yet open in the window of the earlier app, inside this one. ",
         );
+        about.push(Span::T(if DEFAULT_ON {
+            "On by default. "
+        } else {
+            "Off by default. "
+        }));
+        about.extend(marks("It holds from the **next start** of LUCID."));
         lead(ui);
         let r = toggle(ui, &mut old, "Open missing pages in the old window", &about);
+        if let Some(why) = why_not(ui.ctx()) {
+            let said = [Span::T(NO_EFFECT), Span::T(&why)];
+            note_rich(ui, NoteTone::Plain, "info", &said);
+        }
         if r.changed()
             && let Err(why) = ctx.prefs().set(SETTING, if old { "1" } else { "0" })
         {

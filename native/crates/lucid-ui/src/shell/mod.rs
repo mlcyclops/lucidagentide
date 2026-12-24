@@ -192,6 +192,11 @@ pub struct Shell {
     model_chip: Option<Rect>,
     /// The old window, while a place that is not ported is open.
     old: Option<OldPage>,
+    /// What had the keyboard in the last two frames without the old window, older first: an entry is used in one
+    /// frame and the page opens in the next.
+    focus_trail: [Option<egui::Id>; 2],
+    /// What gets the keyboard back in the frame after the old window closed.
+    refocus: Option<egui::Id>,
     /// The layer that had the keyboard focus last frame: egui drops the focus on Escape before
     /// anything is drawn.
     focus_layer: Option<LayerId>,
@@ -251,6 +256,8 @@ impl Shell {
             zoom_shown: false,
             model_chip: None,
             old: None,
+            focus_trail: [None; 2],
+            refocus: None,
             focus_layer: None,
         }
     }
@@ -454,6 +461,12 @@ impl Shell {
         let mut window = ui.max_rect();
         // Before a dialog that opens in this frame takes it.
         let focused = ui.memory(egui::Memory::focused);
+        if self.old.is_none() {
+            if let Some(id) = self.refocus.take() {
+                ui.memory_mut(|m| m.request_focus(id));
+            }
+            self.focus_trail = [self.focus_trail[1], focused];
+        }
         let time = ui.input(|i| i.time);
         let now_ms = self.mounts.now_ms(time);
         self.frame_start(ui.ctx(), palette, time);

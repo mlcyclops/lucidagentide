@@ -15,6 +15,7 @@ use super::transcript::{Notice, NoticeKind, Transcript};
 
 use super::{ChatArea, Hud, Incoming, TurnView, push};
 use crate::areas::{AreaCtx, EngineCall, ShellEvent};
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 
 /// Messages a resume loads (`RESUME_TAIL`).
 const TAIL: u32 = 400;
@@ -222,6 +223,9 @@ impl ChatArea {
         );
     }
 
+    /// How often the session question is asked again when the engine did not answer.
+    pub(super) const BACK_TRIES: u8 = 2;
+
     /// The old window has closed. What ran there is in the session, and a turn it started may still
     /// run: the session Main is on is asked for.
     pub(super) fn on_return(&self, ctx: &AreaCtx<'_>) {
@@ -234,14 +238,32 @@ impl ChatArea {
     /// its running turn is adopted. A turn this window follows already stays as it is. The prompts
     /// that came along were staged for that session, so they start by themselves when its turn ends.
     pub(super) fn on_back(&mut self, body: Option<String>, ctx: &AreaCtx<'_>) {
+        // Without an engine the window says so itself.
+        let silent = body.is_none() && ctx.engine().is_running();
         let came = std::mem::take(&mut self.came_along);
         let id = body
             .and_then(|b| serde_json::from_str::<Json>(&b).ok())
             .and_then(|v| v["data"]["sessionId"].as_str().map(str::to_owned));
         if let Some(id) = id {
+            self.back_tries = 0;
             self.on_session_event(&ShellEvent::SessionOpened { id }, ctx);
             self.from_before
                 .retain(|b| !came.iter().any(|c| std::sync::Arc::ptr_eq(b, c)));
+        } else if silent && self.back_tries < Self::BACK_TRIES {
+            // ponytail: asked again at once; a pause between the tries needs a timer here.
+            self.back_tries += 1;
+            // The answer that comes still finds what came along.
+            self.came_along = came;
+            self.on_return(ctx);
+        } else if silent {
+            self.back_tries = 0;
+            ctx.toast(
+                ToastOpts::new(
+                    "The engine did not answer",
+                    "This conversation is as it was before the old window. Open the session from the list to see what ran there.",
+                )
+                .tone(ToastTone::Info),
+            );
         }
     }
 

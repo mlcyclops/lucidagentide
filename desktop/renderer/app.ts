@@ -28,7 +28,7 @@ import { mountComposerRunner, type RunnerHandle } from "./mascot_runner.ts"; // 
 import { miniLucidCardHtml, miniMount, noteVisit, parseMascotSize, parsePresence, readLedger, readMascotHidden, readMascotSize, readPresence, shouldVisit, writeMascotHidden, writeMascotSize, writePresence, type MiniMount } from "./mini_lucid.ts"; // P-MINI.1 (ADR-0580): visits and the preference; P-MINI.3 (ADR-0596): size and the right-click turn-off
 import { mountAgentArcade, type AgentArcadeHandle } from "./mascot_game.ts";
 import { ARCADE_GAMES, type ArcadeGameId } from "../arcade_games.ts";
-import { companion, openPlace, turnToShow, typedWork, unsentPrompts } from "./companion.ts"; // ADR-R010: this window beside the Rust app
+import { companion, lostWork, openPlace, turnToShow, typedWork, unsentPrompts } from "./companion.ts"; // ADR-R010: this window beside the Rust app
 import { nextGap, readinessChecklist, resolveAgentTierModel, restoreModel, type AgentModelTier, type AgentPrior, type ReadyItem } from "./agent_flow.ts"; // P-AVATAR.4: the enter flow
 import { approvalPrompt, matchApprovalUtterance, pickOption, type ApprovalOption } from "./voice_approval.ts"; // P-AVATAR.5: approve tool calls by voice
 import { mountBootCinematic } from "./boot_cinematic.ts"; // P-AVATAR.6: the hero opening over the config warm
@@ -255,7 +255,7 @@ import { CAD_OUTPUTS, SAMPLE_CADQUERY, cadRunBlock, creatorCadHtml, type Creator
 // CREATOR-DRIFT: the CutWire Drift pane (collaborative edit over Drift's own localhost agent protocol).
 import { DRIFT_ASK_PROMPTS, creatorDriftHtml, driftConnectBlock, driftExportBlock, driftExportTarget, driftInspectFromPayload, newestUndoableIsAgent, type CreatorDriftView, type DriftActivityView, type DriftStatusView } from "./creator_drift_view.ts";
 import { creatorMarkupHtml, mountMarkupPane } from "./creator_markup_view.ts";
-import { creatorDesignHtml, mountDesignPane } from "./design_pane.ts"; // Design suite: Image / Vector / Motion on one doc
+import { creatorDesignHtml, designHasEdits, mountDesignPane } from "./design_pane.ts"; // Design suite: Image / Vector / Motion on one doc
 import { sanitizedSvgDataUrl } from "./svg_sanitize.ts";
 import { creatorImagesHtml, type ArtifactView, type CreatorImagesView, type MixInputView } from "./creator_images.ts";
 import {
@@ -23349,8 +23349,8 @@ if (beside) {
     void go(place);
   });
   beside.on("leave", () => {
-    const file = $("#ideDot"), lost = file && !file.hidden ? "The open file has changes that are not saved."
-      : dictatingBar() ? "A dictation is running." : typedWork($$("input, textarea") as (HTMLInputElement | HTMLTextAreaElement)[]);
+    const file = $("#ideDot"), lost = lostWork({ file: !!file && !file.hidden, dictating: !!dictatingBar(), markup: !!$(".cmk-dirty"), design: designHasEdits() },
+      () => typedWork($$("input, textarea") as (HTMLInputElement | HTMLTextAreaElement)[]));
     return {
       lost, draft: ($("#input") as HTMLTextAreaElement | null)?.value ?? "",
       pictures: state.attachments.map(({ dataUrl, name }) => ({ dataUrl, name })), files: composerTray?.ids() ?? [],

@@ -179,8 +179,7 @@ impl Launch {
     /// The user-facing reason the engine cannot be started at all.
     pub(crate) fn from_env() -> Result<Self, String> {
         let p = platform();
-        let mut inherited: Vec<(String, String)> = std::env::vars().collect();
-        scrub_inherited_env(&mut inherited, p);
+        let (old_window_said, inherited) = own_env(std::env::vars().collect(), p);
         let keys = EnvKeys::for_platform(p);
         let get = |k: &str| env_value(&inherited, keys, k);
         let host_exe =
@@ -229,11 +228,8 @@ impl Launch {
             Some(p) => p.bun.clone(),
             None => resolve_bun(&home).unwrap_or_else(|| bun_fallback(&home, p)),
         };
-        let old_window = match get(OLD_WINDOW).as_deref() {
-            Some("1") => true,
-            Some("0") => false,
-            _ => prefs::read(&user_data, old_window::SETTING).as_deref() == Some("1"),
-        };
+        let setting = prefs::read(&user_data, old_window::SETTING);
+        let old_window = old_window::is_on(old_window_said.as_deref(), setting.as_deref());
         let direct = get(front_door::DIRECT).as_deref() == Some("1");
         let programs = package
             .as_ref()
@@ -361,6 +357,15 @@ fn env_value(vars: &[(String, String)], keys: EnvKeys, key: &str) -> Option<Stri
     vars.iter()
         .find(|(k, _)| keys.same(k, key))
         .map(|(_, v)| v.clone())
+}
+
+/// This start's environment: what `LUCID_OLD_WINDOW` says, and the rest without the names a LUCID this app was started
+/// inside handed down (`scrub_inherited_env`). The switch is read first: it is this start's own, and its `0` has to win
+/// there too.
+fn own_env(mut env: Vec<(String, String)>, p: &str) -> (Option<String>, Vec<(String, String)>) {
+    let said = env_value(&env, EnvKeys::for_platform(p), OLD_WINDOW);
+    scrub_inherited_env(&mut env, p);
+    (said, env)
 }
 
 fn epoch_ms() -> f64 {
@@ -1009,6 +1014,39 @@ mod tests {
     use lucid_base::short_folder::ShortFolder;
 
     use super::*;
+
+    /// Whether the old window is on: the variable, the setting, and the LUCID the app was started inside.
+    fn old_window_on(variable: Option<&str>, setting: Option<&str>, inside: Option<&str>) -> bool {
+        let mut env = vec![("PATH".to_owned(), "/bin".to_owned())];
+        env.extend(variable.map(|v| (OLD_WINDOW.to_owned(), v.to_owned())));
+        if let Some(pid) = inside {
+            env.push(("LUCID_MAIN_PID".to_owned(), pid.to_owned()));
+            env.push(("LUCID_TOKEN".to_owned(), "of the other".to_owned()));
+        }
+        let (said, rest) = own_env(env, "linux");
+        assert_eq!(
+            rest.iter().any(|(k, _)| k.starts_with("LUCID_")),
+            inside.is_none() && variable.is_some(),
+            "what a LUCID handed down is dropped"
+        );
+        old_window::is_on(said.as_deref(), setting)
+    }
+
+    #[test]
+    fn the_old_window_follows_the_variable_then_the_setting_then_the_default() {
+        let default = old_window::DEFAULT_ON;
+        for inside in [None, Some("41")] {
+            let on = |variable, setting| old_window_on(variable, setting, inside);
+            for setting in [None, Some("1"), Some("0")] {
+                assert!(on(Some("1"), setting), "{setting:?} {inside:?}");
+                assert!(!on(Some("0"), setting), "{setting:?} {inside:?}");
+            }
+            assert!(on(None, Some("1")));
+            assert!(!on(None, Some("0")));
+            assert_eq!(on(None, None), default);
+            assert_eq!(on(Some("yes"), None), default, "only 1 and 0 say something");
+        }
+    }
 
     #[test]
     fn launch_settings_are_found_as_the_platform_names_them() {

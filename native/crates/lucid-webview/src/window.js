@@ -14,8 +14,9 @@
   const heard = {
     answer: ([id, value]) => { waiting.get(id)?.(value); waiting.delete(id); },
     open: (place) => tells.open(place),
+    // The page only says what would be lost: the user may still stay, so nothing ends here.
+    leave: () => post({ leave: tells.leave() }),
     // On macOS the requests of a closed view stay for seconds and hold up the next one, so they end first.
-    leave: () => { const said = tells.leave(); post({ leave: said }); if (!said.lost) window.stop(); },
     end: () => window.stop(),
   };
   /*TRIAL*/
@@ -41,11 +42,15 @@
 
   const hex = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
   const register = window.fetch.bind(window);
+  // F6 hands the keyboard to the app's bar above the page, whatever in the page has it.
+  document.addEventListener("keydown", (e) => { if (e.key === "F6" && !e.ctrlKey && !e.altKey && !e.metaKey) { e.preventDefault(); post({ window: "bar" }); } }, true);
   const win = Object.freeze({ minimize: () => post({ window: "minimize" }), toggleMaximize: () => post({ window: "maximize" }), close: () => post({ window: "close" }) });
   Object.defineProperty(window, "lucid", { value: Object.freeze({
     isElectron: true,
     token: () => token,
     setZoom: (factor) => post({ zoom: Number(factor) }),
+    // The page's "Relaunch" and "Restart now" buttons: the app asks about unsaved work, then starts again.
+    relaunch: () => { post({ window: "relaunch" }); return Promise.resolve(); },
     ...Object.fromEntries(calls.map((name) => [name, (arg) => ask(name, arg)])),
     win,
     companion: Object.freeze({

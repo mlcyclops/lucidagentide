@@ -17,12 +17,30 @@ use lucid_webview::window::answer;
 use serde_json::{Map, Value, json};
 
 use crate::areas::chat::parts::send_to_chat::SendToChat;
-use crate::areas::{AreaCtx, AreaId, ShellEvent};
+use crate::areas::{AreaCtx, AreaId, Relaunch, ShellEvent};
 
-/// The preference that turns the old window on; it holds from the next start.
+/// The preference that turns the old window on or off; it holds from the next start.
 pub const SETTING: &str = "lucid.old-window";
-/// How long the window has to say what would be lost, before it closes without an answer.
+/// Whether the old window is on while neither `LUCID_OLD_WINDOW` nor the setting says. The start and the Developer card
+/// both read it here.
+pub const DEFAULT_ON: bool = false;
+/// How long the page has to say what would be lost, before the user is asked instead.
 const LAST_WORDS: f64 = 0.7;
+/// How long the page's requests get to end before its view does.
+const END: f64 = 0.2;
+
+/// Whether the old window is on: `LUCID_OLD_WINDOW` first (`1` or `0`), then the setting, then [`DEFAULT_ON`].
+#[must_use]
+pub fn is_on(variable: Option<&str>, setting: Option<&str>) -> bool {
+    let said = |v: Option<&str>| match v.map(str::trim) {
+        Some("1") => Some(true),
+        Some("0") => Some(false),
+        _ => None,
+    };
+    said(variable)
+        .or_else(|| said(setting))
+        .unwrap_or(DEFAULT_ON)
+}
 
 /// How long the bar says that a file was saved.
 const NOTICE: f64 = 8.0;
@@ -57,6 +75,10 @@ fn id() -> Id {
     Id::unique("lucid-old-windows")
 }
 
+/// Why the old window cannot start on this machine.
+#[derive(Clone)]
+struct Cannot(Arc<str>);
+
 impl OldWindows {
     /// Offers the old window in the window behind `ctx`.
     pub fn install(self, ctx: &Context) {
@@ -68,10 +90,29 @@ impl OldWindows {
     }
 }
 
+/// The old window is switched on and cannot start here: nothing offers it for the rest of this run, every entry says
+/// what it says without it, and the Developer card says `why`.
+pub fn cannot_start(ctx: &Context, why: &str) {
+    ctx.data_mut(|d| {
+        d.remove::<OldWindows>(id());
+        d.insert_temp(id(), Cannot(why.into()));
+    });
+}
+
+/// Why the old window cannot start here, when it is switched on and cannot.
+pub(crate) fn why_not(ctx: &Context) -> Option<Arc<str>> {
+    ctx.data(|d| d.get_temp::<Cannot>(id())).map(|c| c.0)
+}
+
 /// Which areas this build does not have, or `None` while the app does not offer the old window.
 pub(crate) fn offered(ctx: &Context) -> Option<&'static [AreaId]> {
     OldWindows::of(ctx).map(|o| o.without)
 }
+
+/// Places that stay closed while the old window is on, so their entries say what they say without it. A sign-in
+/// started in the store or in "Sign in and share" comes back through a `lucid://` link, and nothing hands that link
+/// to the page. The tour and the mascot's card would show and set the old app, not this one.
+const CLOSED: &[&str] = &["plugins", "share", "tour", "settings/miniLucid"];
 
 /// A place of the old window (`desktop/renderer/companion.ts`) and what the bar above it says.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,6 +136,11 @@ impl Place {
     pub fn setting(title: &str, sec: &str) -> Self {
         Self::new(format!("Settings: {title}"), format!("settings/{sec}"))
     }
+
+    /// Whether the old window shows this place.
+    pub(crate) fn opens(&self) -> bool {
+        !CLOSED.contains(&self.at.as_str())
+    }
 }
 
 /// Where the area opens that is not ported.
@@ -109,7 +155,7 @@ pub fn of_area(area: AreaId) -> Option<Place> {
         AreaId::Mascot => "settings/miniLucid",
         _ => return None,
     };
-    Some(Place::new(area.title(), at))
+    Some(Place::new(area.title(), at)).filter(Place::opens)
 }
 
 /// Entries of the old rail and menus that have no area here: title, place, and words Search finds them by.
@@ -133,9 +179,9 @@ pub const MORE: &[(&str, &str, &str)] = &[
     ("System resources", "resources", "gpu/cpu/memory"),
 ];
 
-/// Opens `place`, or shows the toast `say` when the old window is off.
+/// Opens `place`, or shows the toast `say` when the old window is off or the place stays closed.
 pub fn open_or(ctx: &AreaCtx<'_>, place: Place, say: impl FnOnce() -> ToastOpts) {
-    if ctx.old_window() {
+    if ctx.old_window() && place.opens() {
         ctx.raise(ShellEvent::of(place));
     } else {
         ctx.toast(say());
@@ -151,9 +197,9 @@ pub fn missing(what: &str) -> ToastOpts {
     .tone(ToastTone::Info)
 }
 
-/// A button to `place`; nothing while the old window is off.
+/// A button to `place`; nothing while the old window is off or the place stays closed.
 pub fn button_to(ui: &mut Ui, ctx: &AreaCtx<'_>, label: &str, place: Place) -> bool {
-    let shown = ctx.old_window();
+    let shown = ctx.old_window() && place.opens();
     if shown && ui.button(label).clicked() {
         ctx.raise(ShellEvent::of(place));
     }
@@ -174,6 +220,12 @@ enum Leaving {
     No,
     /// The page was asked what would be lost; it has until then.
     Asked {
+        until: f64,
+    },
+    /// It did not answer in time. The user decides, and an answer that still comes counts.
+    Silent,
+    /// It closes then, whatever the page says.
+    Ending {
         until: f64,
     },
     /// It named something; the user decides.
@@ -249,6 +301,10 @@ type Answers = Arc<Mutex<Vec<(u64, Value)>>>;
 
 /// The open old window.
 #[derive(Debug)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "four facts about one page that do not depend on each other"
+)]
 pub(crate) struct OldPage {
     view: View,
     pub(crate) place: Place,
@@ -258,6 +314,12 @@ pub(crate) struct OldPage {
     answers: Answers,
     /// What the bar says beside the title, and until when. A toast would lie over the page, and hide it.
     notice: Option<(String, f64)>,
+    /// The question has just come up: the keyboard goes to Stay.
+    to_stay: bool,
+    /// The page gave the keyboard back (F6): it goes to the bar.
+    to_bar: bool,
+    /// The page asked for a restart of LUCID: the app restarts once the page has closed.
+    relaunch: bool,
 }
 
 impl OldPage {
@@ -275,6 +337,9 @@ impl OldPage {
             leaving: Leaving::No,
             answers: Answers::default(),
             notice: None,
+            to_stay: false,
+            to_bar: false,
+            relaunch: false,
         })
     }
 
@@ -292,11 +357,31 @@ impl OldPage {
         self.leaving = Leaving::No;
     }
 
-    /// Asks the page what would be lost, and closes it when nothing would.
+    /// Whether the page handed the keyboard to the bar since the last call.
+    pub(crate) fn takes_bar(&mut self) -> bool {
+        std::mem::take(&mut self.to_bar)
+    }
+
+    /// Whether the user is being asked about closing.
+    pub(crate) fn asks(&self) -> bool {
+        matches!(self.leaving, Leaving::Silent | Leaving::Lose { .. })
+    }
+
+    /// The answer Stay: the page shows again.
+    pub(crate) fn stay(&mut self) {
+        self.leaving = Leaving::No;
+        self.relaunch = false;
+    }
+
+    /// Asks the page what would be lost, and closes it when nothing would. While the user is asked already, the
+    /// question stays.
     pub(crate) fn leave(&mut self, now: f64) {
         self.view.blur();
+        if self.asks() || matches!(self.leaving, Leaving::Ending { .. }) {
+            return;
+        }
         if self.failed.is_some() || !self.loaded {
-            self.leaving = Leaving::Asked { until: now };
+            self.leaving = Leaving::Ending { until: now };
             return;
         }
         self.view
@@ -304,6 +389,13 @@ impl OldPage {
         self.leaving = Leaving::Asked {
             until: now + LAST_WORDS,
         };
+    }
+
+    /// Ends the page's requests, then its view.
+    fn end(&mut self, now: f64) {
+        self.view
+            .tell(Map::from_iter([("end".to_owned(), true.into())]));
+        self.leaving = Leaving::Ending { until: now + END };
     }
 
     /// Reads what the page said and draws it into `rect`, under a question when leaving would lose something.
@@ -317,6 +409,15 @@ impl OldPage {
         for event in self.view.events() {
             match event {
                 Event::Loaded => self.loaded = true,
+                // A view that never started will not start for the next entry either.
+                Event::Failed(why) if !self.loaded => {
+                    cannot_start(ui.ctx(), &why);
+                    ctx.toast(
+                        ToastOpts::new("Pages of the earlier app cannot be shown here", why)
+                            .tone(ToastTone::Info),
+                    );
+                    wishes.push(Wish::Closed);
+                }
                 Event::Failed(why) => self.failed = Some(why),
                 Event::Closed => wishes.push(Wish::Closed),
                 Event::Message(m) => wishes.extend(self.message(ui, ctx, &host, m, now)),
@@ -326,13 +427,22 @@ impl OldPage {
         for (call, value) in std::mem::take(&mut *lock(&self.answers)) {
             self.view.tell(answer(call, &value));
         }
-        if let Leaving::Asked { until } = self.leaving {
-            if until <= now {
+        match self.leaving {
+            Leaving::Asked { until } if until <= now => {
+                self.leaving = Leaving::Silent;
+                self.to_stay = true;
+            }
+            Leaving::Ending { until } if until <= now => {
                 wishes.push(Wish::Closed);
-            } else {
+                if self.relaunch {
+                    let _ticket = ctx.relaunch(Relaunch::App);
+                }
+            }
+            Leaving::Asked { until } | Leaving::Ending { until } => {
                 let left = Duration::from_secs_f64((until - now).clamp(0.0, LAST_WORDS));
                 ui.request_repaint_after(left);
             }
+            _ => {}
         }
         // A press outside the page takes the keyboard back; the page gets it with a press into it.
         if ui.input(|i| i.pointer.any_pressed()) {
@@ -340,8 +450,11 @@ impl OldPage {
         }
         if let Some(why) = &self.failed {
             ui.scope_builder(egui::UiBuilder::new().max_rect(rect.shrink(24.0)), |ui| {
-                ui.heading("This page could not be shown");
+                ui.heading("This page stopped working");
                 ui.label(why);
+                ui.label(
+                    "Back to LUCID returns to the conversation. Open the page again from there.",
+                );
             });
             return wishes;
         }
@@ -372,6 +485,19 @@ impl OldPage {
         now: f64,
     ) -> Option<Wish> {
         match m.kind.as_str() {
+            // F6 in the page: the keyboard goes to the bar, where Enter leads back.
+            "window" if m.fields.get("window").and_then(Value::as_str) == Some("bar") => {
+                self.view.blur();
+                self.to_bar = true;
+                ui.request_repaint();
+                None
+            }
+            // The page's buttons that restart LUCID: this app is the one that restarts, after the page had its say.
+            "window" if m.fields.get("window").and_then(Value::as_str) == Some("relaunch") => {
+                self.relaunch = true;
+                self.leave(now);
+                None
+            }
             "window" => match m.fields.get("window")?.as_str()? {
                 "minimize" => Some(Wish::Minimize),
                 "maximize" => Some(Wish::Maximize),
@@ -410,14 +536,16 @@ impl OldPage {
                 ui.request_repaint_after(Duration::from_secs_f64(NOTICE));
                 None
             }
-            "leave" if matches!(self.leaving, Leaving::Asked { .. }) => {
+            "leave" if matches!(self.leaving, Leaving::Asked { .. } | Leaving::Silent) => {
                 let said = m.fields.remove("leave").unwrap_or_default();
                 let what = said["lost"].as_str().unwrap_or_default().trim().to_owned();
                 let kept = Kept::of(&said);
                 if what.is_empty() {
                     keep(ctx, kept);
-                    return Some(Wish::Closed);
+                    self.end(now);
+                    return None;
                 }
+                self.to_stay = !self.asks();
                 self.leaving = Leaving::Lose { what, kept };
                 None
             }
@@ -425,29 +553,35 @@ impl OldPage {
         }
     }
 
-    /// The question before something is lost. The page is hidden while it is asked.
-    /// Whether it is asked.
+    /// The question before something is lost, or about a page that does not answer. The page is hidden while it is
+    /// asked. Whether it is asked.
     fn question(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, rect: Rect, now: f64) -> bool {
-        let Leaving::Lose { what, kept } = &self.leaving else {
-            return false;
+        let (text, close, kept) = match &self.leaving {
+            Leaving::Lose { what, kept } => (
+                format!("{what} Closing now loses it."),
+                "Close anyway",
+                kept.clone(),
+            ),
+            Leaving::Silent => (SILENT.to_owned(), "Close", Kept::default()),
+            _ => return false,
         };
-        let (what, kept) = (what.clone(), kept.clone());
         let title = format!("Close {}?", self.place.title);
         ui.scope_builder(egui::UiBuilder::new().max_rect(rect.shrink(24.0)), |ui| {
             ui.heading(title);
-            ui.label(format!("{what} Closing now loses it."));
+            ui.label(text);
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if ui.button("Close anyway").clicked() {
+                if ui.button(close).clicked() {
                     keep(ctx, kept);
-                    // Its requests end before the view does.
-                    self.view
-                        .tell(Map::from_iter([("end".to_owned(), true.into())]));
-                    self.leaving = Leaving::Asked { until: now + 0.2 };
+                    self.end(now);
                     ui.request_repaint();
                 }
-                if ui.button("Stay").clicked() {
-                    self.leaving = Leaving::No;
+                let stay = ui.button("Stay");
+                if std::mem::take(&mut self.to_stay) {
+                    stay.request_focus();
+                }
+                if stay.clicked() {
+                    self.stay();
                     ui.request_repaint();
                 }
             });
@@ -455,6 +589,9 @@ impl OldPage {
         true
     }
 }
+
+/// What the user is asked when the page did not say in time what would be lost.
+const SILENT: &str = "The page is not answering. Close it and lose what you typed there?";
 
 /// What the page had not sent goes on in the conversation here.
 fn keep(ctx: &AreaCtx<'_>, kept: Kept) {
@@ -479,4 +616,42 @@ pub(crate) fn split(ui: &mut Ui, high: f32) -> (Rect, Rect) {
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::areas::{NoEngine, Requests};
+
+    #[test]
+    fn a_place_that_stays_closed_says_what_it_said_without_the_old_window() {
+        let requests = Requests::default();
+        requests.set_old_window(Some(&[]));
+        let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &requests, &NoEngine);
+        for at in CLOSED {
+            open_or(&ctx, Place::new("There", *at), || missing("It"));
+        }
+        assert_eq!(requests.take_toasts().len(), CLOSED.len());
+        assert!(requests.take_events().is_empty(), "none of them opens");
+        open_or(&ctx, Place::new("Trainer", "trainer"), || missing("It"));
+        assert_eq!(requests.take_events().len(), 1);
+        assert_eq!(requests.take_toasts().len(), 0);
+        // Sign-in cannot come back to the store or to sharing; the tour and the mascot are those of the old app.
+        assert_eq!(CLOSED, ["plugins", "share", "tour", "settings/miniLucid"]);
+        assert_eq!(of_area(AreaId::Onboarding), None);
+        assert_eq!(of_area(AreaId::Mascot), None);
+        assert!(of_area(AreaId::Kgw).is_some());
+    }
+
+    #[test]
+    fn the_variable_decides_before_the_setting_and_the_setting_before_the_default() {
+        for setting in [None, Some("1"), Some("0")] {
+            assert!(is_on(Some("1"), setting));
+            assert!(!is_on(Some("0"), setting));
+        }
+        assert!(is_on(None, Some("1")));
+        assert!(!is_on(None, Some("0")));
+        assert_eq!(is_on(None, None), DEFAULT_ON);
+        assert_eq!(is_on(Some(""), Some("on")), DEFAULT_ON);
+    }
 }

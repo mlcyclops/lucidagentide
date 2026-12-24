@@ -131,6 +131,12 @@ impl Shell {
         body
     }
 
+    /// What the bar says while a turn of Main waits for the user: its question is under the page.
+    pub(super) const MAIN_WAITS: &str =
+        "Main waits for your answer. Back to LUCID shows its question.";
+    /// The keys of the old window, said in the bar while it has nothing else to say.
+    pub(super) const OLD_KEYS: &str = "F6 brings the keyboard to this bar, Escape leads back";
+
     /// The old window under a bar with its title and the way back. Returns the page's rect.
     pub(super) fn old_page(&mut self, ui: &mut Ui, p: &'static Palette) -> Rect {
         ui.spacing_mut().item_spacing.y = 0.0;
@@ -149,22 +155,37 @@ impl Shell {
         let inner = UiBuilder::new()
             .max_rect(bar.shrink2(vec2(8.0, 3.0)))
             .layout(Layout::left_to_right(Align::Center));
+        let waits = self.requests.main_asks();
         let back = ui
             .scope_builder(inner, |ui| {
-                let back = button(ui, "Back to LUCID").clicked();
+                let back = button(ui, "Back to LUCID");
+                // F6 in the page hands the keyboard here; Enter then leads back.
+                if old.takes_bar() {
+                    back.request_focus();
+                }
                 ui.add_space(10.0);
                 ui.label(&old.place.title);
-                if let Some(text) = old.notice(now) {
+                let mut say = |text: &str| {
                     ui.add_space(10.0);
                     ui.add(egui::Label::new(RichText::new(text).weak()).truncate());
+                };
+                if waits {
+                    say(Self::MAIN_WAITS);
+                } else if let Some(text) = old.notice(now) {
+                    say(text);
+                } else {
+                    say(Self::OLD_KEYS);
                 }
-                back
+                back.clicked()
             })
             .inner;
         let on_top =
             self.floating.is_some() || self.prompt.is_some() || self.frame.search.is_open();
         let esc = !on_top && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
-        if back || esc {
+        if esc && old.asks() {
+            // At the question Escape means Stay.
+            old.stay();
+        } else if back || esc {
             old.leave(now);
         }
         let ctx =
@@ -175,6 +196,8 @@ impl Shell {
                 Wish::Closed => {
                     if self.old.take().is_some() {
                         self.requests.raise(ShellEvent::of(old_window::Returned));
+                        // In the next frame: this one still draws the page's place.
+                        self.refocus = self.focus_trail[0].take();
                     }
                 }
                 Wish::Minimize => ui.ctx().send_viewport_cmd(ViewportCommand::Minimized(true)),

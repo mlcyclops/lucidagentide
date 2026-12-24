@@ -22,6 +22,7 @@ pub mod message;
 pub mod nav;
 pub mod policy;
 pub mod sandbox;
+pub mod start;
 pub mod views;
 pub mod window;
 #[cfg(any(test, target_os = "linux"))]

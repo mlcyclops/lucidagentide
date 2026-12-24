@@ -118,6 +118,8 @@ const st = {
 let store = new TileStore(DESIGN_LIMITS.defaultTileBudgetBytes);
 const viewport = new DesignViewport(() => store);
 const history = new History<DesignDoc>(DEFAULT_HISTORY_BYTES);
+/** Whether the open document was edited: it lives in this window only, so closing the window loses it. */
+export const designHasEdits = (): boolean => history.canUndo();
 const worker = new DesignWorkerClient();
 let root: HTMLElement | null = null;
 let drawQueued = false;
