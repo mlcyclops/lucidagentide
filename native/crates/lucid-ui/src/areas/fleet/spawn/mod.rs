@@ -118,6 +118,11 @@ enum Focus {
     AddFrom(Option<Id>),
 }
 
+/// How long an open form waits before it asks again for a model list that was empty.
+const MODELS_AGAIN_S: f64 = 1.5;
+/// How often it asks at most.
+const MODELS_TRIES: u32 = 10;
+
 /// Every model of `/api/config` and the master's model; `Err` when the read failed.
 type Catalog = Result<(Vec<ModelOption>, String), ()>;
 
@@ -177,6 +182,8 @@ pub(crate) struct SpawnForm {
     models: Models,
     /// The unfiltered list, once `/api/config` answered.
     catalog: Option<Catalog>,
+    /// When the list was last asked for, and how often: an engine that just started has none yet.
+    models_asked: (f64, u32),
     /// The [`PolicyReads::changes`] that `models` was filtered with.
     policy_seen: u64,
     /// `rememberedSpokeModel()`; held for this run only.
@@ -349,7 +356,11 @@ impl SpawnForm {
     /// grid refreshes at once (`await refresh()`).
     pub(crate) fn pump(&mut self, now: f64, ctx: &AreaCtx<'_>, policy: &PolicyReads) -> bool {
         if std::mem::take(&mut self.load) {
+            self.models_asked = (now, 1);
             self.send_loads(ctx);
+        } else if self.wants_models() && now - self.models_asked.0 >= MODELS_AGAIN_S {
+            self.models_asked = (now, self.models_asked.1 + 1);
+            self.ask_models(ctx);
         }
         self.picker.pump(ctx);
         self.pump_browse(ctx);
@@ -524,10 +535,18 @@ impl SpawnForm {
         r
     }
 
-    /// Reads the folder, the model list and the vault state for a newly opened form.
-    fn send_loads(&mut self, ctx: &AreaCtx<'_>) {
-        self.picker.load(ctx);
-        self.ws_wanted += 1;
+    /// The open form got a list without models, and may still get another.
+    fn wants_models(&self) -> bool {
+        self.open
+            && self.models_asked.1 < MODELS_TRIES
+            && match &self.catalog {
+                None => false,
+                Some(Ok((models, _))) => models.is_empty(),
+                Some(Err(())) => true,
+            }
+    }
+
+    fn ask_models(&self, ctx: &AreaCtx<'_>) {
         let inbox = Arc::clone(&self.inbox);
         ctx.engine().call(
             EngineCall::get("/api/config"),
@@ -535,6 +554,13 @@ impl SpawnForm {
                 lock(&inbox).config = Some(r.ok().and_then(|b| parse_models(&b)).ok_or(()));
             }),
         );
+    }
+
+    /// Reads the folder, the model list and the vault state for a newly opened form.
+    fn send_loads(&mut self, ctx: &AreaCtx<'_>) {
+        self.picker.load(ctx);
+        self.ws_wanted += 1;
+        self.ask_models(ctx);
         let inbox = Arc::clone(&self.inbox);
         ctx.engine().call(
             EngineCall::get("/api/vault/list"),
@@ -621,8 +647,9 @@ impl SpawnForm {
         lucid_ui_kit::parts::set_face(ui, slot, out.response.rect, &l.lane.rest);
         let ctx = ui.ctx();
         self.focused = ctx.memory(egui::Memory::focused).filter(|id| {
-            ctx.read_response(*id)
-                .is_some_and(|r| out.response.rect.contains_rect(r.rect))
+            // Not `read_response`: that takes the focus from a field the pointer was not pressed on.
+            let at = ctx.viewport(|v| v.this_pass.widgets.get(*id).map(|w| w.rect));
+            at.is_some_and(|r| out.response.rect.contains_rect(r))
         });
     }
 
@@ -905,6 +932,10 @@ impl SpawnForm {
     /// The Model select: the offered list once `/api/config` answered.
     fn model_combo(&mut self, ui: &mut Ui) {
         let l = look(ui.ctx());
+        if self.wants_models() {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_secs_f64(MODELS_AGAIN_S));
+        }
         let shown = match &self.models {
             Models::Loading => "Loading models...".to_owned(),
             Models::Failed => "Engine default (the model list did not load)".to_owned(),

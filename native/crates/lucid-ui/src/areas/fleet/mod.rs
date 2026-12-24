@@ -35,6 +35,7 @@ use std::time::Duration;
 
 use egui::Ui;
 
+use super::seen::Seen;
 use super::{Area, AreaCtx, AreaId, EngineCall, ShellEvent};
 use model::boards::{BoardsView, EVERYTHING, find_board};
 use wire::FleetStatus;
@@ -113,9 +114,16 @@ fn lock(m: &Mutex<Inbox>) -> std::sync::MutexGuard<'_, Inbox> {
 impl FleetArea {
     /// Asks each route whose interval has passed. Replies land in the inbox; the lock is never
     /// held across `call`, since an engine may answer synchronously.
-    fn poll(&mut self, now: f64, ctx: &AreaCtx<'_>) {
-        let due =
-            |at: Option<f64>, every: Duration| at.is_none_or(|t| now - t >= every.as_secs_f64());
+    fn poll(&mut self, ui: &Ui, ctx: &AreaCtx<'_>) {
+        let now = ui.input(|i| i.time);
+        // This window starts the staged prompts of its agents, so while one waits it reads on as in front.
+        let staged = self
+            .fleet
+            .last
+            .iter()
+            .any(|s| s.lanes.iter().any(|l| !l.acts.queued.is_empty()));
+        let seen = if staged { Seen::Front } else { Seen::of(ui) };
+        let due = |at: Option<f64>, every: Duration| seen.due(ui, at, every.as_secs_f64());
         let (status_busy, boards_busy) = {
             let i = lock(&self.inbox);
             (i.status_pending, i.boards_pending)
@@ -209,9 +217,8 @@ impl Area for FleetArea {
             .drawn_at
             .is_some_and(|t| now - t <= 2.0 * POLL.as_secs_f64());
         if self.agents.is_shown() && !panel_polls {
-            self.poll(now, ctx);
+            self.poll(ui, ctx);
             self.land();
-            ui.ctx().request_repaint_after(POLL);
         }
         if self.fleet.offline {
             self.agents.lanes_loaded = agents::LanesLoaded::Yes;
@@ -248,7 +255,7 @@ impl Area for FleetArea {
             self.fleet.policy.reset();
         }
         self.fleet.drawn_at = Some(now);
-        self.poll(now, ctx);
+        self.poll(ui, ctx);
         self.land();
         if self.fleet.spawn.opening() {
             self.fleet.policy.reset();
@@ -264,7 +271,6 @@ impl Area for FleetArea {
             }
             self.fleet.spinups.sync(&st.lanes, now * 1000.0);
         }
-        ui.ctx().request_repaint_after(POLL);
         if self.fleet.builder.is_open() {
             self.fleet.builder.ui(ui, ctx);
             return;

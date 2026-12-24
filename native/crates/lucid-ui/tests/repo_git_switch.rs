@@ -737,7 +737,7 @@ fn security_216_a_prompt_that_never_left_does_not_cancel_the_restore() {
     h.input_mut().dropped_files.push(Arc::new(Dropped(shot)));
     settle(&mut h);
     type_and_enter(&mut h, "hello");
-    assert!(has(&h, "the engine is not running"), "the send was refused");
+    assert!(has(&h, "The engine is not ready yet"), "the message waits");
     lock(&fake.0).down = false;
     settle(&mut h);
     assert_eq!(fake.calls(RESUME).len(), 1);
@@ -745,6 +745,7 @@ fn security_216_a_prompt_that_never_left_does_not_cancel_the_restore() {
     assert!(has(&h, "Answer of c"), "the restore succeeded");
     assert_eq!(composer(&h), "hello", "the prompt is back in the composer");
     assert!(h.query_by_label("Remove image").is_some(), "and its image");
+    assert!(has(&h, "Your message is back in the box"));
 }
 
 #[test]

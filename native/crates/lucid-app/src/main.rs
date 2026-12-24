@@ -175,6 +175,8 @@ struct App {
     wire: Option<Wire>,
     /// Set when the launch itself failed (no engine to retry).
     failed: Option<String>,
+    /// Typed before there was an engine to make the shell over.
+    typed: Vec<egui::Event>,
     product: &'static str,
     last_check: Instant,
     relaunch: RelaunchCell,
@@ -204,6 +206,7 @@ impl App {
             match came {
                 Ok(Ok(w)) => {
                     self.shell = (self.make_shell)(Box::new(w.engine.clone()));
+                    self.shell.type_ahead(mem::take(&mut self.typed));
                     self.wire = Some(w);
                 }
                 Ok(Err(why)) => self.failed = Some(why),
@@ -218,6 +221,13 @@ impl App {
         }
         match self.phase() {
             Phase::Starting => {
+                // Nothing typed under the splash is lost: the message box gets it.
+                let typed = Shell::typed(ui);
+                if self.wire.is_some() {
+                    self.shell.type_ahead(typed);
+                } else {
+                    self.typed.extend(typed);
+                }
                 bare_titlebar(ui, self.shell.theme_id());
                 let product = self.product;
                 egui::CentralPanel::default().show(ui, |ui| screens::splash(ui, product));
@@ -425,6 +435,7 @@ fn main() -> eframe::Result {
         make_shell: Box::new(make_shell),
         wire: None,
         failed,
+        typed: Vec::new(),
         product,
         last_check: Instant::now(),
         relaunch: Arc::clone(&relaunch),

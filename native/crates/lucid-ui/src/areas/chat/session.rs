@@ -67,6 +67,7 @@ impl ChatArea {
             }
             ShellEvent::SessionOpened { id } => {
                 self.opened.switching = false;
+                self.unstage_waiting(ctx);
                 let live = self.transcript.is_running() && self.opened.id.as_ref() == Some(id);
                 if !live {
                     self.open_session(id, ctx);

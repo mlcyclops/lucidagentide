@@ -169,6 +169,10 @@ impl Composer {
         self.paused = false;
     }
 
+    pub(in super::super) fn is_paused(&self) -> bool {
+        self.paused
+    }
+
     /// The file tray (queued prompts take and restore its files).
     pub fn tray_mut(&mut self) -> &mut Tray {
         &mut self.tray

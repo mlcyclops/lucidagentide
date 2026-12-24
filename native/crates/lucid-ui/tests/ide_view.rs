@@ -79,6 +79,8 @@ fn chat(theme: &str, size: Vec2, prefs: Shared) -> App {
     shell.set_theme(theme);
     let mut h = Harness::builder()
         .with_size(size)
+        // Several timers of the window may fall due one after the other.
+        .with_max_steps(16)
         .build_ui_state(|ui, shell: &mut Shell| shell.ui(ui), shell);
     h.run();
     // A blinking caret keeps asking for frames; the theme turns blinking back on.

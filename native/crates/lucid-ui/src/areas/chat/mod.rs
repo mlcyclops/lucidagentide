@@ -158,6 +158,11 @@ impl TurnView {
     }
 }
 
+/// The egui id of the message box.
+pub(crate) fn message_box() -> egui::Id {
+    egui::Id::unique(ComposerOpts::default().id_salt)
+}
+
 /// The conversation area.
 #[derive(Debug)]
 #[expect(
@@ -215,6 +220,8 @@ pub struct ChatArea {
     stop_holds: bool,
     /// A turn ran at the last composer draw.
     was_running: bool,
+    /// A prompt was sent before the engine was up: the first staged one goes when it is.
+    sends_when_up: bool,
     /// The height of what the last frame drew under the docked approvals.
     under_dock: f32,
     /// When the button last turned from Send to Stop, ms on the egui clock.
@@ -276,6 +283,7 @@ impl Default for ChatArea {
             focus_composer: false,
             stop_holds: false,
             was_running: false,
+            sends_when_up: false,
             under_dock: 120.0,
             stop_shown_at: 0.0,
             pressed_at: None,
@@ -628,6 +636,7 @@ impl ChatArea {
                 let mut t = ToastOpts::new("Tool call quarantined", format!("{reason}."));
                 t.meta = Some(meta);
                 ctx.toast(t);
+                ctx.raise(ShellEvent::of(crate::areas::context_meter::GateBlocked));
             }
             ChatEvent::Slow { waited_ms, pending } if !self.slow_toasted => {
                 // stall_notice.ts: the once-per-turn toast; Stop is the way out.
@@ -1297,7 +1306,19 @@ impl Area for ChatArea {
         if !running && self.was_running && self.turn_done {
             self.release_held(ctx, now);
         }
+        if self.sends_when_up
+            && !running
+            && ctx.engine().is_running()
+            && self.composer.draft_atts() == 0
+            // The previous session may come back first ([`Self::unstage_waiting`]).
+            && !crate::shell::signals::restoring(ui.ctx())
+            && !self.composer.is_paused()
+        {
+            self.sends_when_up = false;
+            self.send_next(ctx, now);
+        }
         self.was_running = self.transcript.is_running();
+        crate::shell::signals::set_turn(ui.ctx(), self.was_running);
         if let Some(act) = stack_ui(ui, &self.staged, running, self.stop_holds) {
             self.queue_act(act, ui, ctx);
         }
@@ -1316,6 +1337,15 @@ impl Area for ChatArea {
         }
         self.each_part(|p, chat| p.composer_ui(chat, ui, ctx));
         match self.composer.ui_with(ui, running, ctx) {
+            Some(ComposerAction::Send(text)) if !ctx.engine().is_running() => {
+                // Held above the box, and sent once when the engine is there.
+                self.stage(text, ctx);
+                self.sends_when_up = true;
+                ctx.toast(ToastOpts::new(
+                    "The engine is not ready yet",
+                    "Your message waits above the box and goes out as soon as it is.",
+                ));
+            }
             Some(ComposerAction::Send(text)) => {
                 // Sent, not re-staged: an Update's old slot no longer applies.
                 self.restage_before = None;
@@ -1374,6 +1404,29 @@ impl ChatArea {
         if self.stop_holds || self.composer.has_draft() {
             return;
         }
+        self.send_next(ctx, now);
+    }
+
+    /// Another conversation opened while a message waited for the engine: it was not written for that
+    /// one, so it goes back into the box.
+    fn unstage_waiting(&mut self, ctx: &AreaCtx<'_>) {
+        if !std::mem::take(&mut self.sends_when_up) || self.composer.has_draft() {
+            return;
+        }
+        if let Some((q, rest)) = next_hold(&self.staged) {
+            self.staged = rest;
+            self.composer.set_text(q.text.clone());
+            self.composer.put_back_images(q.atts.clone());
+            self.composer.tray_mut().restore(&q.files);
+            ctx.toast(ToastOpts::new(
+                "Your message is back in the box",
+                "Another session opened before it could go out. Send it when you are ready.",
+            ));
+        }
+    }
+
+    /// Sends the first "next turn" item.
+    fn send_next(&mut self, ctx: &AreaCtx<'_>, now: f64) {
         if let Some((next, rest)) = next_hold(&self.staged) {
             self.staged = rest;
             self.send_item(&next, ctx, now);

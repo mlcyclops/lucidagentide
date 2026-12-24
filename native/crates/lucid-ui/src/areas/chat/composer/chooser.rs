@@ -103,7 +103,7 @@ impl ChatArea {
     }
 
     /// Stages `text` with the bar's images and files as a "next turn" item.
-    fn stage(&mut self, text: String, ctx: &AreaCtx<'_>) {
+    pub(in super::super) fn stage(&mut self, text: String, ctx: &AreaCtx<'_>) {
         let atts = self.composer.images().to_vec();
         let files = self.composer.tray_mut().take();
         let opts = AddOpts {

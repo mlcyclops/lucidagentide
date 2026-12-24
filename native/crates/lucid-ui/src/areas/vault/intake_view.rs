@@ -11,6 +11,8 @@ use serde_json::Value;
 
 /// How often an open dialog checks its request is still pending (`POLL_MS`), in seconds.
 pub const POLL_SECS: f64 = 3.0;
+/// The same while no turn runs and no request is open.
+pub const REST_SECS: f64 = 15.0;
 
 /// Shown when a request ended without the user (deadline, Stop).
 pub const ENDED_TITLE: &str = "Secret request ended";

@@ -41,6 +41,7 @@ pub mod preview;
 pub mod providers;
 pub mod remote;
 pub mod repo_git;
+pub(crate) mod seen;
 pub mod settings;
 pub mod shell;
 pub mod skills_plugins;

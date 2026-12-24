@@ -116,6 +116,8 @@ fn harness(engine: Box<dyn Engine>, theme: &str, size: Vec2) -> Harness<'static,
     shell.set_theme(theme);
     let mut h = Harness::builder()
         .with_size(size)
+        // Several timers of the window may fall due one after the other.
+        .with_max_steps(16)
         .build_ui_state(|ui, shell: &mut Shell| shell.ui(ui), shell);
     h.run();
     h
@@ -180,11 +182,14 @@ fn send_is_disabled_until_the_composer_has_text() {
 }
 
 #[test]
-fn no_engine_shows_an_honest_error() {
+fn without_an_engine_the_message_waits_and_says_so() {
     let mut h = harness(Box::new(NoEngine), "lucid-dark", WIDE);
     send(&mut h, "hello");
-    let msg = format!("Could not reach the engine: {}.", EngineError::NotStarted);
-    assert!(h.query_by_label(&msg).is_some(), "notice {msg:?} shown");
+    assert!(h.query_by_label("next turn").is_some(), "it waits");
+    assert!(
+        h.query_by_label_contains("The engine is not ready yet")
+            .is_some()
+    );
 }
 
 #[test]

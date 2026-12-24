@@ -34,6 +34,10 @@ impl LiveUsage {
     }
 }
 
+/// The gate withheld something in the running turn: the counts of the Security panel are read now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct GateBlocked;
+
 /// Hands a turn's `usage` sample to the status bar.
 pub(crate) fn share_usage(event: &ChatEvent, ctx: &AreaCtx<'_>) {
     if let ChatEvent::Usage { used, size, .. } = event {

@@ -632,6 +632,27 @@ fn spawn_waits_for_models_and_never_ticks_remember_after_typing() {
     assert_eq!(spawn_bodies(&h)[0]["model"], "anthropic/claude-opus-5-5");
 }
 
+/// An engine that just started lists no models yet: the open form gets them once they are there.
+#[test]
+fn a_form_opened_before_the_models_are_known_offers_the_chosen_one_when_they_are() {
+    let mut h = harness_with("lucid-dark", WIDE, WORKSPACE, Some(OK.into()), |e| {
+        e.config = r#"{"ok":true,"data":[]}"#;
+    });
+    h.run_steps(4);
+    h.state_mut().engine.config = CONFIG;
+    h.run_steps(16);
+    type_url(&mut h, URL);
+    click_spawn(&mut h);
+    assert_eq!(spawn_bodies(&h)[0]["model"], "anthropic/claude-opus-5-5");
+    let asks = |h: &Harness<'_, State>| {
+        let asked = h.state().engine.asked.lock().expect("lock");
+        asked.iter().filter(|(p, _)| p == "/api/config").count()
+    };
+    let n = asks(&h);
+    h.run_steps(40);
+    assert_eq!(asks(&h), n, "not asked again once the models are there");
+}
+
 #[test]
 fn spawn_enter_uses_the_url_typed_in_the_same_frame() {
     let mut h = harness("lucid-dark", WIDE, WORKSPACE, Some(OK.into()));

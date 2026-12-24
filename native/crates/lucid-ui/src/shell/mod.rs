@@ -175,6 +175,10 @@ pub struct Shell {
     last_nav: Nav,
     /// What had the focus when the overlay opened; it gets it back.
     opener: Option<Id>,
+    /// Typed before the message box could take it, oldest first.
+    ahead: Vec<egui::Event>,
+    /// When the user last typed.
+    typed_at: Option<f64>,
     relaunch: Option<(Relaunch, Vec<RelaunchTicket>)>,
     mounts: mounts::Mounts,
     frame: frame::Frame,
@@ -187,6 +191,21 @@ pub struct Shell {
     zoom_shown: bool,
     /// Where the model chip is, for what hangs from it.
     model_chip: Option<Rect>,
+}
+
+/// How long after a key the user still counts as typing.
+const TYPING_S: f64 = 3.0;
+
+/// Text, a paste, or a key without Ctrl, Alt or Cmd that is not for the window.
+fn is_typing(e: &egui::Event) -> bool {
+    match e {
+        egui::Event::Text(_) | egui::Event::Paste(_) | egui::Event::Ime(_) => true,
+        egui::Event::Key { key, modifiers, .. } => {
+            !(modifiers.ctrl || modifiers.alt || modifiers.command)
+                && !matches!(key, egui::Key::Escape | egui::Key::Tab)
+        }
+        _ => false,
+    }
 }
 
 /// Takes the Escape presses out of this frame's input.
@@ -222,6 +241,8 @@ impl Shell {
             prompt: None,
             last_nav: Nav::default(),
             opener: None,
+            ahead: Vec::new(),
+            typed_at: None,
             relaunch: None,
             mounts: mounts::Mounts::default(),
             frame: frame::Frame::default(),
@@ -376,6 +397,83 @@ impl Shell {
         }
     }
 
+    /// Hands over what was typed before there was a window to type in ([`Shell::typed`]): the
+    /// message box gets it as soon as it can take keys.
+    pub fn type_ahead(&mut self, typed: Vec<egui::Event>) {
+        self.ahead.extend(typed);
+    }
+
+    /// The typing in this frame's input: text, pastes, and keys without Ctrl, Alt or Cmd.
+    pub fn typed(ui: &Ui) -> Vec<egui::Event> {
+        ui.input(|i| i.events.iter().filter(|e| is_typing(e)).cloned().collect())
+    }
+
+    /// Text typed while no control has the focus goes to the message box: at the start nobody has
+    /// clicked into it yet, and a dialog that closed leaves nothing focused.
+    fn typing(&mut self, ui: &Ui) {
+        let typed = ui.input(|i| {
+            i.events.iter().any(|e| {
+                matches!(e, egui::Event::Text(t) | egui::Event::Paste(t) if !t.is_empty())
+                    || matches!(e, egui::Event::Ime(egui::ImeEvent::Commit(_)))
+            })
+        });
+        if typed {
+            self.typed_at = Some(ui.input(|i| i.time));
+        }
+        if typed && self.mounts.about.is_open() {
+            // What's new opened by itself and has no text field: the box gets the text once it closes.
+            let text =
+                |e: &mut egui::Event| matches!(e, egui::Event::Text(_) | egui::Event::Paste(_));
+            ui.input_mut(|i| self.ahead.extend(i.events.extract_if(.., text)));
+            return;
+        }
+        if !typed && self.ahead.is_empty() {
+            return;
+        }
+        let covered = self.nav.overlay().is_some()
+            || self.floating.is_some()
+            || self.prompt.is_some()
+            || self.frame.search.is_open()
+            || form(self.nav.main()) == Form::Full
+            || (form(self.nav.main()) == Form::Center && self.nav.main() != AreaId::Chat)
+            || ui.memory(egui::Memory::top_modal_layer).is_some();
+        if covered {
+            return;
+        }
+        let field = areas::chat::message_box();
+        if self.ahead.is_empty() {
+            if ui.memory(egui::Memory::focused).is_none() {
+                ui.memory_mut(|m| m.request_focus(field));
+            }
+            return;
+        }
+        // Up to the next Enter: the box takes one per frame.
+        let enter = |e: &egui::Event| {
+            matches!(e, egui::Event::Key { key: egui::Key::Enter, pressed: true, modifiers, .. }
+                if !modifiers.shift)
+        };
+        let n = match self.ahead.iter().position(enter) {
+            // On its own, so that it finds the text before it in the box.
+            Some(0) => 1,
+            Some(n) => n,
+            None => self.ahead.len(),
+        };
+        let mut events: Vec<_> = self.ahead.drain(..n).collect();
+        ui.memory_mut(|m| m.request_focus(field));
+        ui.input_mut(|i| {
+            // What is typed now comes after it.
+            if self.ahead.is_empty() {
+                events.append(&mut i.events);
+            } else {
+                let now = i.events.extract_if(.., |e| is_typing(e));
+                self.ahead.extend(now);
+                events.append(&mut i.events);
+            }
+            i.events = events;
+        });
+        ui.ctx().request_repaint();
+    }
+
     /// Draws one frame of the window into the root `ui`.
     pub fn ui(&mut self, ui: &mut Ui) {
         let palette = self.palette();
@@ -393,10 +491,14 @@ impl Shell {
         let now_ms = self.mounts.now_ms(time);
         self.frame_start(palette, time);
         self.shortcuts(ui);
+        self.typing(ui);
         {
             let ctx = AreaCtx::new(palette, &self.requests, self.engine.as_ref())
                 .with_prefs(self.prefs.as_ref())
                 .with_time(time);
+            if std::mem::take(&mut self.mounts.settings_landed) {
+                self.frame.settings_ready(time);
+            }
             self.frame.poll(ui, &ctx);
             for area in &mut self.areas {
                 area.background(&ctx);
@@ -605,7 +707,12 @@ impl Shell {
         let ctx = AreaCtx::new(palette, &self.requests, self.engine.as_ref())
             .with_prefs(self.prefs.as_ref());
         let tour = (self.nav.main() == AreaId::Onboarding).then_some(AreaId::Onboarding);
-        self.mounts.whats_new(ui, &ctx, self.prompt.or(tour));
+        // Nor while the user types: the popup would take the keys.
+        let typing = self
+            .typed_at
+            .is_some_and(|at| ui.input(|i| i.time) - at < TYPING_S);
+        self.mounts
+            .whats_new(ui, &ctx, typing || self.prompt.or(tour).is_some());
         self.mounts.overlays(ui, &ctx, avoid);
         self.mounts.drive_recovery(ui, &ctx, now_ms);
     }

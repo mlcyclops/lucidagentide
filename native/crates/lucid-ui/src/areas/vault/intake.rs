@@ -7,11 +7,11 @@
 //!
 //! The value goes from the masked field to `/api/secret/submit` and nowhere else: the buffer is
 //! wiped when the request is sent and when the dialog closes. Requests come from the engine's
-//! pending list only (fetched on the first frame and every [`POLL_SECS`]), one dialog at a time.
+//! pending list only (fetched on the first frame, every [`POLL_SECS`] while a turn runs or the dialog is
+//! open, and every [`REST_SECS`] else), one dialog at a time.
 
 use std::fmt;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use egui::{
     Color32, ComboBox, Context, Frame, Id, Key, Label, Margin, Modal, RichText, Role, Sense, Shape,
@@ -23,14 +23,16 @@ use lucid_ui_kit::widgets::{
 };
 use serde_json::{Map, Value, json};
 
+use super::super::seen::Seen;
 use super::super::{AreaCtx, Engine, EngineCall, EngineError};
 use super::intake_view::{
     ANSWER_NOT_SAVED, AZURE_AUTHS, AZURE_CLOUDS, ENDED_DESC, ENDED_TITLE, ENTERPRISE_NOTE,
-    FALLBACK_UNPREPARED, FILE_HOW, MANAGER_ANSWERS, MANAGER_QUESTION, POLL_SECS, RequestView,
-    StoredView, TITLE, UNREACHABLE, asks_text, editor_label, error_text, fallback_how,
+    FALLBACK_UNPREPARED, FILE_HOW, MANAGER_ANSWERS, MANAGER_QUESTION, POLL_SECS, REST_SECS,
+    RequestView, StoredView, TITLE, UNREACHABLE, asks_text, editor_label, error_text, fallback_how,
     fallback_refused, help_line, pending_from, replace_text, stored_from, stored_text,
     unconfirmed_text, wait_text, where_text,
 };
+use crate::shell::signals::turn_runs;
 
 const MAC: bool = cfg!(target_os = "macos");
 /// What `editorLabel` reads from the user agent: only "windows" matters.
@@ -328,26 +330,24 @@ impl RequestDialog {
         self.land(&ectx, ctx);
         let now = ui.input(|i| i.time);
         if !self.polling {
-            match self.last_poll {
-                Some(t) if now - t < POLL_SECS => {
-                    ectx.request_repaint_after(Duration::from_secs_f64(POLL_SECS - (now - t)));
-                }
-                _ => {
-                    self.polling = true;
-                    self.last_poll = Some(now);
-                    let closes = self.closes;
-                    self.send(
-                        &ectx,
-                        ctx.engine(),
-                        EngineCall::get("/api/secret/pending"),
-                        move |r| {
-                            Some(Landed::Pending(
-                                closes,
-                                data_of(r).map(|d| pending_from(&d)).unwrap_or_default(),
-                            ))
-                        },
-                    );
-                }
+            // An agent asks while its turn runs; at rest this only finds what another window left open.
+            let rest = self.open.is_none() && turn_runs(&ectx) == Some(false);
+            let every = if rest { REST_SECS } else { POLL_SECS };
+            if Seen::of(ui).due(ui, self.last_poll, every) {
+                self.polling = true;
+                self.last_poll = Some(now);
+                let closes = self.closes;
+                self.send(
+                    &ectx,
+                    ctx.engine(),
+                    EngineCall::get("/api/secret/pending"),
+                    move |r| {
+                        Some(Landed::Pending(
+                            closes,
+                            data_of(r).map(|d| pending_from(&d)).unwrap_or_default(),
+                        ))
+                    },
+                );
             }
         }
         if self.open.is_none()

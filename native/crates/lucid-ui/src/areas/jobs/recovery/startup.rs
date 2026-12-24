@@ -173,6 +173,15 @@ fn read_state(d: &Json) -> Option<State> {
 }
 
 impl RecoverySupervisor {
+    /// The session of the last run may still take the thread. A state that cannot be read does not
+    /// hold anything up.
+    pub(crate) fn is_restoring(&self) -> bool {
+        matches!(
+            self.startup,
+            Startup::Idle | Startup::State { .. } | Startup::Turn { .. } | Startup::Resume { .. }
+        )
+    }
+
     /// Runs the startup recovery as far as the answers in hand allow.
     pub(super) fn advance_startup(&mut self, ctx: &AreaCtx<'_>, now: i64) {
         loop {

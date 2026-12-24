@@ -35,6 +35,7 @@ use self::sessions::{Listing, model_names, reply_data};
 use self::setup::SetupOffer;
 use self::switch::Switcher;
 use self::transfer::Transfer;
+use super::seen::Seen;
 use super::{Area, AreaCtx, AreaId, EngineCall, FloatingDialog, ShellEvent};
 
 /// The list cache, under the renderer's `localStorage` key (`swr_cache.ts`).
@@ -103,7 +104,7 @@ pub struct RepoGitArea {
     transfer: Transfer,
     auto_archive: AutoArchive,
     names: HashMap<String, String>,
-    focused: bool,
+    seen: Seen,
     /// A fixed "now" in epoch milliseconds, for tests and stills.
     now_ms: Option<f64>,
 }
@@ -127,7 +128,7 @@ impl Default for RepoGitArea {
             transfer: Transfer::default(),
             auto_archive: AutoArchive::default(),
             names: HashMap::new(),
-            focused: true,
+            seen: Seen::Front,
             now_ms: None,
         }
     }
@@ -161,7 +162,12 @@ impl RepoGitArea {
             .and_then(|data| Listing::parse(&data));
     }
 
-    fn load(&mut self, ctx: &AreaCtx<'_>) {
+    /// Asks for the list, and with `main` for the session Main holds.
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "whether a second read goes along"
+    )]
+    fn load(&mut self, ctx: &AreaCtx<'_>, main: bool) {
         if std::mem::replace(&mut lock(&self.inbox).listing, true) {
             return;
         }
@@ -183,15 +189,17 @@ impl RepoGitArea {
                 i.list = Some(data);
             }),
         );
-        let inbox = Arc::clone(&self.inbox);
-        ctx.engine().call(
-            EngineCall::get("/api/session/busy"),
-            Box::new(move |r| {
-                if let Some(data) = r.ok().as_deref().and_then(reply_data) {
-                    lock(&inbox).main = Some(data);
-                }
-            }),
-        );
+        if main {
+            let inbox = Arc::clone(&self.inbox);
+            ctx.engine().call(
+                EngineCall::get("/api/session/busy"),
+                Box::new(move |r| {
+                    if let Some(data) = r.ok().as_deref().and_then(reply_data) {
+                        lock(&inbox).main = Some(data);
+                    }
+                }),
+            );
+        }
         if self.names.is_empty() {
             let inbox = Arc::clone(&self.inbox);
             ctx.engine().call(
@@ -242,23 +250,21 @@ impl RepoGitArea {
 
     /// Loads when due and schedules the next frame that could be.
     fn poll(&mut self, ui: &Ui, ctx: &AreaCtx<'_>) {
-        let (now, focused) = ui.input(|i| (i.time, i.focused));
-        if focused && !self.focused {
+        let seen = Seen::of(ui);
+        if seen == Seen::Front && std::mem::replace(&mut self.seen, seen) != Seen::Front {
             self.polled_at = None;
         }
-        self.focused = focused;
+        self.seen = seen;
         // While the engine starts, keep the skeleton (or the cache) instead of an error.
-        let wait = if ctx.engine().is_running() {
-            if self.polled_at.is_none_or(|at| now - at >= POLL_S) {
-                self.polled_at = Some(now);
-                self.load(ctx);
-            }
-            POLL_S - (now - self.polled_at.unwrap_or(now))
-        } else {
-            WAIT_S
-        };
-        ui.ctx()
-            .request_repaint_after(Duration::from_secs_f64(wait.max(0.0)));
+        if !ctx.engine().is_running() {
+            ui.ctx()
+                .request_repaint_after(Duration::from_secs_f64(WAIT_S));
+        } else if seen.due(ui, self.polled_at, POLL_S) {
+            // Which session Main holds changes with what `on_event` hears of, not by itself.
+            let main = self.polled_at.is_none() || self.main_session.is_none();
+            self.polled_at = Some(ui.input(|i| i.time));
+            self.load(ctx, main);
+        }
     }
 
     /// The Agents toggle: remembered, and both lists are asked again.
@@ -483,9 +489,11 @@ impl Area for RepoGitArea {
         }
         match event {
             ShellEvent::SessionSwitching => self.switcher.on_switching(ctx),
-            ShellEvent::SessionOpened { .. }
-            | ShellEvent::SessionReset
-            | ShellEvent::SessionKept => self.switcher.on_switch_over(),
+            ShellEvent::SessionOpened { .. } | ShellEvent::SessionReset => {
+                self.switcher.on_switch_over();
+                self.refresh();
+            }
+            ShellEvent::SessionKept => self.switcher.on_switch_over(),
             ShellEvent::WorkspaceOpened(_) => {
                 self.refresh();
                 self.repo.switched();
