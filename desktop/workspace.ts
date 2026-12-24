@@ -109,10 +109,10 @@ export function hostTokenForUrl(url: string, env: Record<string, string | undefi
   const at = tokenHost(url);
   const named = (...vars: string[]): boolean => vars.some((v) => { const h = namedHost(env[v]); return !!h && h === at; });
   const general = generalTokenHost(url) ? ["LUCID_GIT_PAT"] : [];
-  // GITHUB_SERVER_URL naming a company server sends GitHub CI tokens to that server instead of github.com.
+  // GITHUB_SERVER_URL naming a server sends GitHub CI tokens to that server only, whatever GH_HOST says.
   const ghServer = namedHost(env.GITHUB_SERVER_URL);
-  const ghCi = ghServer ? at === ghServer : at === "github.com";
-  if (ghCi || named("GH_HOST")) return pick("GITHUB_TOKEN", "GH_TOKEN", "LUCID_GITHUB_TOKEN", ...general);
+  const ghCi = ghServer ? at === ghServer : at === "github.com" || named("GH_HOST");
+  if (ghCi) return pick("GITHUB_TOKEN", "GH_TOKEN", "LUCID_GITHUB_TOKEN", ...general);
   if (at === "gitlab.com" || named("CI_SERVER_URL")) return pick("GITLAB_TOKEN", "LUCID_GITLAB_TOKEN", ...general);
   // Azure DevOps PATs ride the same HTTP Basic header (any username, PAT as the password). SYSTEM_ACCESSTOKEN
   // is what a Pipelines run exports; AZURE_DEVOPS_EXT_PAT is what `az devops` reads.

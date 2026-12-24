@@ -103,6 +103,28 @@ describe("GitHub CI tokens", () => {
     expect(hostTokenForUrl("https://github.com/acme/widget", env)).toBeNull();
     expect(hostTokenForUrl("https://github.com/acme/widget", { GITHUB_TOKEN: "ci", GITHUB_SERVER_URL: "https://github.com" })).toBe("ci");
   });
+  test("go to the server GITHUB_SERVER_URL names only, whatever GH_HOST says", () => {
+    const server = "https://git.corp.example/acme/widget";
+    const other = "https://github.example.org/acme/widget";
+    const pub = "https://github.com/acme/widget";
+    for (const ghHost of ["github.com", "github.example.org", "git.corp.example"]) {
+      for (const name of ["GITHUB_TOKEN", "GH_TOKEN"]) {
+        const env = { [name]: "ci", GITHUB_SERVER_URL: "https://git.corp.example", GH_HOST: ghHost };
+        expect(hostTokenForUrl(server, env)).toBe("ci");
+        expect(hostTokenForUrl(pub, env)).toBeNull();
+        expect(hostTokenForUrl(other, env)).toBeNull();
+      }
+    }
+    // GH_HOST alone names the host; github.com is the host when neither variable names one.
+    expect(hostTokenForUrl(other, { GITHUB_TOKEN: "ci", GH_HOST: "github.example.org" })).toBe("ci");
+    expect(hostTokenForUrl(pub, { GITHUB_TOKEN: "ci", GH_HOST: "github.example.org" })).toBe("ci");
+    expect(hostTokenForUrl(pub, { GITHUB_TOKEN: "ci", GITHUB_SERVER_URL: "https://github.com", GH_HOST: "github.example.org" })).toBe("ci");
+    expect(hostTokenForUrl(other, { GITHUB_TOKEN: "ci", GITHUB_SERVER_URL: "https://github.com", GH_HOST: "github.example.org" })).toBeNull();
+    // The other providers' variables set beside them keep their own tokens apart.
+    const mixed = { GITHUB_TOKEN: "ci", GITLAB_TOKEN: "gl", GITHUB_SERVER_URL: "https://git.corp.example", CI_SERVER_URL: "https://github.example.org", GH_HOST: "github.example.org" };
+    expect(hostTokenForUrl(server, mixed)).toBe("ci");
+    expect(hostTokenForUrl(other, mixed)).toBe("gl");
+  });
 });
 
 describe("a rejected token", () => {
