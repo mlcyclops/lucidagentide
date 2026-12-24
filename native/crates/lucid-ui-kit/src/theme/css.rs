@@ -110,3 +110,41 @@ pub(super) fn parse(css: &str) -> Result<ParsedCss, ParseError> {
         shape: shared(css, "/* @shape")?,
     })
 }
+
+/// `(selectors, declarations)` of every top-level rule, at-rules skipped whole; whitespace in values is
+/// collapsed. The twin of `topRules` in `gen_tokens.ts`.
+pub(super) fn rules(css: &str) -> Vec<(Vec<String>, Decls)> {
+    let css = strip_comments(css);
+    let mut out = Vec::new();
+    let mut at = 0;
+    while let Some(open) = css[at..].find('{').map(|i| i + at) {
+        let head = css[at..open].trim();
+        let mut depth = 1_usize;
+        let mut end = open + 1;
+        for (i, b) in css.bytes().enumerate().skip(open + 1) {
+            match b {
+                b'{' => depth += 1,
+                b'}' => depth -= 1,
+                _ => {}
+            }
+            end = i + 1;
+            if depth == 0 {
+                break;
+            }
+        }
+        if !head.starts_with('@') {
+            let decls = css[open + 1..end - 1]
+                .split(';')
+                .filter_map(|d| d.split_once(':'))
+                .map(|(n, v)| {
+                    let v = v.split_whitespace().collect::<Vec<_>>().join(" ");
+                    (n.trim().to_owned(), v)
+                })
+                .collect();
+            let selectors = head.split(',').map(|s| s.trim().to_owned()).collect();
+            out.push((selectors, decls));
+        }
+        at = end;
+    }
+    out
+}

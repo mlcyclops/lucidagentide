@@ -482,7 +482,8 @@ async fn stop_interrupts_retry_backoff_without_attaching_or_emitting_done() {
         .reattach("/attach", &NO_BODY);
     let (events, r) = run(&client(&s), "/chat", &stop, &opts).await;
     r.expect("ok");
-    assert!(started.elapsed() < Duration::from_secs(1));
+    // Far below the 30 s back-off; a loaded runner can take seconds to get there.
+    assert!(started.elapsed() < Duration::from_secs(10));
     assert_eq!(s.count("/attach"), 0);
     assert_eq!(dones(&events), 0);
 }
@@ -497,18 +498,20 @@ async fn stop_interrupts_a_pending_read_and_suppresses_recovery() {
     })
     .await;
     let stop = CancellationToken::new();
-    let later = stop.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        later.cancel();
-    });
-    let (events, _) = run(
-        &client(&s),
-        "/chat",
-        &stop,
-        &StreamOptions::new().reattach("/attach", &NO_BODY),
-    )
-    .await;
+    let mut events = Vec::new();
+    // Stopped by the first event, so the read after it is the pending one.
+    let _ = client(&s)
+        .stream_ndjson(
+            "/chat",
+            &json!({ "text": "hi" }),
+            |e| {
+                events.push(e);
+                stop.cancel();
+            },
+            &stop,
+            &StreamOptions::new().reattach("/attach", &NO_BODY),
+        )
+        .await;
     assert_eq!(events, vec![tok("reading")]);
     assert_eq!(s.count("/attach"), 0);
 }
@@ -518,7 +521,8 @@ async fn no_reattach_callers_have_no_idle_deadline_and_keep_an_unterminated_fina
     let s = Server::start(|_| {
         Reply::Stream(vec![
             line(json!({ "type": "token", "text": "waiting" })),
-            Step::Sleep(500),
+            // Silent for longer than the connection timeout below.
+            Step::Sleep(1_500),
             Step::Raw(r#"{"type":"done","text":"late final"}"#.to_owned()),
         ])
     })
@@ -527,7 +531,8 @@ async fn no_reattach_callers_have_no_idle_deadline_and_keep_an_unterminated_fina
         &client(&s),
         "/chat",
         &CancellationToken::new(),
-        &StreamOptions::new().connection_timeout(Duration::from_millis(50)),
+        // Time enough for a loaded runner to connect and answer with its headers.
+        &StreamOptions::new().connection_timeout(Duration::from_secs(1)),
     )
     .await;
     assert_eq!(

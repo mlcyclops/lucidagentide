@@ -62,20 +62,73 @@ Source: `desktop/renderer/styles.css` lines 36-969 (palette blocks, `@derived`, 
 
 ### Does not port
 
-- `color-mix()`, shadow lists (`--shadow*`, `--emboss`, `--ring`), gradients, easings and
-  durations have no `Color32`: `Palette::color` returns `None` for them. `spacing` returns
-  `None` for non-px values (`ms`, `cubic-bezier`).
-- styles.css declares no spacing or type-scale custom properties (body size is a literal
-  `15px` in the `body` rule, and `--font` / `--mono` are font stacks). `apply` therefore
-  leaves egui's spacing and text styles alone and maps only colors and the `--r-*` radii.
-- `::selection` is `color-mix(in srgb, var(--accent) 34%, transparent)`; `apply` uses
-  `accent.gamma_multiply(0.34)`, the same premultiplied result.
-- Font loading for `--font` (Inter) and `--mono` is out of scope for this slice.
+- `Palette::color` returns `None` for `color-mix()`, shadow lists and gradients, and `spacing` for non-px values.
+  Read those through `look` (next section).
+- Easings: fades use the CSS durations with egui's own easing.
 
 ### Taken from tl187-dgx-loader
 
 Nothing. This slice generates its tables from the CSS, so the loader's `theme_tokens.rs`
 was not needed.
+
+## The look (`src/look.rs`, `src/paint.rs`, `src/type_scale.rs`, `src/fonts.rs`, `src/parts/`)
+
+`gen_tokens.ts` also copies the component rules listed in its `RULE_SELECTORS` into `tokens.rs`, verbatim.
+`look.rs` evaluates them once per theme, in cascade order, into typed fields: `look(ctx).bg_1`,
+`look(ctx).shadow_lg`, `look(ctx).button.hover`. `generated_rules_match_styles_css` fails when a rule changes in
+styles.css until the script is rerun. To add a component, add its selector there and a line in the `look!` table.
+
+`look::enable(ctx)` turns the look on for a whole app: fonts, egui text sizes, spacing, scrollbars, and the kit's
+drawing for the older widgets. Until something calls it, those widgets draw as before.
+
+| CSS | Kit |
+| --- | --- |
+| `.btn-mini`, `.ok`, `.danger`, `.warn`, `.armed` | `parts::Button` with `ButtonKind::{Default, Ok, Danger, Warn, Armed}` |
+| `.perm-btn`, `.perm-btn.ok`, `.perm-btn.no` | `ButtonKind::{Large, Primary, Refuse}` |
+| `.coach-btn`, `.share-hosted-cta`, `.btn-link` | `ButtonKind::{Outline, Hero, Link}` |
+| `.fb-x`, `.btn-mini.btn-icon`, `.side-new` | `parts::IconButton` with `IconButtonKind::{Ghost, Boxed, Small}` |
+| `.rail-btn` and its `.badge` | `IconButtonKind::Rail`, `.selected(..)`, `.count(n)` |
+| `.win-ctrls button`, `.close` | `IconButtonKind::{Window, WindowClose}` |
+| `.send-btn`, `.send-btn.stop` | `IconButtonKind::{Send, Stop}` |
+| `.titlebar .tb-chip`, `.model-badge` | `parts::PillButton`, `.live()` |
+| `.chip`, `.kv` | `parts::stat_chip`, `parts::fact` |
+| `.pill`, `.abadge`, `.acc-head .count` | `parts::pill`, `parts::badge`, `parts::count_badge` |
+| `.seg`, `.insp-tabs` | `parts::segmented`, `parts::tab_strip` |
+| `.prov-key`, `.cfg-search` | `parts::TextInput`, `parts::SearchInput` |
+| `.cfg-opt`, `.sess`, `.pal-item`, `.fb-item` | `parts::ListRow` with `RowKind::{Option, Session, Palette, File}` |
+| `.prov`, `.acc` | `parts::card`, `parts::section` |
+| `.set-note`, `.empty` | `parts::note`, `parts::empty_state` |
+| `.ctx-menu`, `.ctx-it` | `parts::context_menu`, `parts::menu_surface`, `parts::menu_item` |
+| `#tip` | `parts::tip`, or `widgets::tooltip` |
+| `.popover` | `widgets::Popover` |
+| `.toast` | `widgets::ToastStack` |
+| `.share-dock`, `#settings[data-layout=panel]`, `.modal` | `parts::Dock`, `parts::Drawer`, `parts::Dialog` |
+| `.set-head`, `.modal-icon` and title, `.modal-actions` | `parts::panel_header`, `dialog_header`, `dialog_actions` |
+| `.modal-ov`, `.set-scrim`, `#scrim` | `parts::Scrim::{Dialog, Panel, Palette}` |
+| `.titlebar`, `.rail`, `.sidebar`, `.statusbar`, `body` | the faces `look(ctx).titlebar` and so on, `.rest.paint(..)` |
+| `.msg`, `.tinline`, `.reasoning`, `.toolwin` | `parts::thread::{message, tool_chip, Fold}` |
+| any other box | `look(ctx).<part>` and `parts::surface`, or `paint::{fill_rect, box_shadows}` |
+| `font-size` and friends | the named styles in `type_scale` |
+| `icon(name, size)` | `paint::paint_icon` |
+
+### Deliberate differences
+
+- No backdrop blur. CSS blurs the page behind a scrim by 3 to 5px and behind a toast by 14px. egui cannot read
+  back what it painted, so a scrim only dims with the CSS color and the page behind it stays sharp. A toast's
+  93% ground is drawn opaque, mixed with the page color.
+- The keyboard focus ring always shows. In CSS a part whose own `box-shadow` comes later in the file loses it;
+  the Send button shows no focus at all there.
+- Every disabled control is dimmed to .5. CSS dims a disabled `.btn-mini` only in some places, to .45, .5 or .55.
+- The mono font is always Cascadia Mono. The old app used whatever the machine had of the `--mono` stack.
+- `segmented` is as wide as its labels need. CSS stretches `.seg` where its parent is a plain block.
+- `ButtonKind::Link` is 13px. `.btn-link` inherits the size of the text around it.
+- Letters sit a little closer than in Chromium on Linux, which rounds each advance to a whole pixel at 1x.
+- Under the look, egui's stock labels are 13px, the app's row size. The CSS `body` size, 15px, is `type_scale::BODY`.
+
+### Does not port
+
+- `transform: scale(..)` on hover and press, except on icons. `saturate(..)`.
+- Endless animations: the `.chip.alert` pulse, `sendReady`, `relayGlow`, the toast art's orbit and shine.
 
 ## Audit (`src/audit.rs`, feature `kittest`)
 
@@ -106,6 +159,8 @@ There are no other `md_*.ts` files and no `svg_sanitize` test file.
   tables, strikethrough and task lists. Soft breaks become line breaks (marked `breaks: true`).
   `show(ui, &doc)` draws headings, paragraphs, emphasis, strike, code spans, fenced code (monospace
   frame, horizontal scroll), lists, quotes, tables, links and rules.
+- `prose(ui, &doc)` draws the same document as an answer in the conversation: `.md` sizes and margins, a 72ch
+  measure, one text label per paragraph (links are their own nodes), and loose lists (`Block::List { loose, .. }`).
 - Golden fixtures: `native/fixtures/lucid-ui-kit/markdown/gen.ts` imports `md_table_fit.ts`, lifts
   `extractMath` and `emojify` out of markdown.ts source (with a `tex()` that records instead of
   calling KaTeX), and runs DOMPurify in jsdom 26 against both configs. It writes `golden.json` and
@@ -248,7 +303,6 @@ Every `*.test.ts` case has a Rust test with a matching name in the module's `tes
 
 ### Does not port
 
-- SVG drawing: `icons.rs` keeps the glyph markup and `icon()` builds the same `<svg>` string, but egui cannot paint it without `egui_extras`' `svg` feature (resvg). `icon_button` takes a text glyph. Adding the feature means a Cargo feature change, which is not in this slice's contract.
 - The toast tone art (animated check, orbit, pulsing shield), the CSS transitions, and toast actions (`ToastAction` buttons) are not ported. `ToastOpts` has title, desc, meta, timeout and tone. A dismissed toast stops drawing immediately (after `CLOSE_MS` it is removed), with no fade in place. Escape on a focused toast, and `setToastHold`, are not ported.
 - egui areas cannot be scaled. The front toast draws in full; a tucked toast paints only its scaled, clipped card outline, which is what shows behind the front card in the original.
 - Tooltip placement (`initTooltips`: above, else below, rail targets to the right, 8 px clamp) and its dismiss-on-click rule are egui's own `on_hover_ui` placement. `data-tip-icon` is not drawn.

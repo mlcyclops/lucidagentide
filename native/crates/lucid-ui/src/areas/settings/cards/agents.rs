@@ -5,18 +5,22 @@
 //! ADR-0149): hermes / openclaw / ACP connections reached through the Lucid agent-firewall, with
 //! Disable/Enable and Remove, and the "Add a remote agent" form.
 
-use egui::{ComboBox, Label, RichText, Ui, vec2};
-use lucid_ui_kit::widgets::{ToastOpts, button, text_field};
+use egui::Ui;
+use lucid_ui_kit::look::look;
+use lucid_ui_kit::parts::{ButtonKind, TextInput, Tone, badge, empty_state, keyed};
+use lucid_ui_kit::type_scale::CODE_SMALL;
+use lucid_ui_kit::widgets::ToastOpts;
 use serde_json::{Value, json};
 
-use super::super::fetch::{Call, Fetch, arr, b, ready, s};
-use super::mcp::{GAP, Tone, badge, boxed, field_width, head, hint, name_node, note, on_badge};
+use super::super::fetch::{Call, Fetch, arr, b, not_done, ready, refusal, s};
+use super::super::form::{
+    RowPress, bare_row, field_width, icon_btn, note_icon, on_badge, pick, prov, prov_head,
+    prov_new, toggle_remove,
+};
 use super::{Card, CardReq};
 use crate::areas::{AreaCtx, EngineCall};
 
 const KINDS: [&str; 3] = ["hermes", "openclaw", "acp"];
-const PICK_W: f32 = 110.0;
-const PERM_W: f32 = 160.0;
 
 /// Creates this card.
 pub(in crate::areas::settings) fn create() -> Box<dyn Card> {
@@ -48,28 +52,30 @@ struct Agents {
 
 impl Card for Agents {
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, _req: &mut CardReq) {
-        ui.spacing_mut().item_spacing = vec2(GAP, GAP);
         self.landed(ctx);
         let mut act = None;
         if let Some(v) = ready(ui, self.list.poll(ctx)) {
             let agents = arr(v, "data");
             if agents.is_empty() {
-                ui.label(
+                empty_state(
+                    ui,
                     "No remote agents yet. Add a hermes/openclaw connection below - it's proxied through the Lucid security firewall.",
                 );
             }
             for a in agents {
-                if let Some(x) = agent_row(ui, ctx, a, &self.act) {
+                if let Some(x) = keyed(ui, ("agent", s(a, "id")), |ui| agent_row(ui, a, &self.act))
+                {
                     act = Some(x);
                 }
             }
         }
-        if self.form(ui, ctx) {
+        if self.form(ui) {
             self.add(ctx);
         }
-        note(
+        note_icon(
             ui,
-            "Remote agents (hermes/openclaw) are reached through the Lucid agent-firewall: every prompt is scanned before it leaves and every reply is scanned + returned as UNTRUSTED_CONTENT; the remote's permission asks default to deny. Prefer --token-file (absolute path) so no secret is stored here. See docs/AGENT-FIREWALL.md.",
+            "shield",
+            "Remote agents (hermes/openclaw) are reached through the **Lucid agent-firewall**: every prompt is scanned before it leaves and every reply is scanned + returned as `UNTRUSTED_CONTENT`; the remote's permission asks default to **deny**. Prefer `--token-file` (absolute path) so no secret is stored here. See `docs/AGENT-FIREWALL.md`.",
         );
         match act {
             Some((id, Some(on))) => {
@@ -90,9 +96,18 @@ impl Card for Agents {
 }
 
 impl Agents {
-    /// Acts on a landed reply; like the original, the toast does not depend on the reply.
+    /// Acts on a landed reply. What was typed stays when the engine did not take it.
     fn landed(&mut self, ctx: &AreaCtx<'_>) {
-        if self.act.poll().is_none() {
+        let Some(r) = self.act.poll() else { return };
+        let pend = self.pend.take();
+        if let Some(why) = refusal(&r) {
+            self.list.reload(ctx);
+            let title = match pend {
+                Some(Pend::Add(_)) => "Remote agent not added",
+                Some(Pend::Remove) => "Connection not removed",
+                Some(Pend::Toggle) | None => "Connection not changed",
+            };
+            not_done(ctx, title, why);
             return;
         }
         // `fillSec` re-renders the card, so the form resets after every action.
@@ -102,7 +117,7 @@ impl Agents {
         self.kind = KINDS[0];
         self.allow = false;
         self.list.reload(ctx);
-        match self.pend.take() {
+        match pend {
             Some(Pend::Add(name)) => {
                 let who = if name.is_empty() { "Agent" } else { &name };
                 let mut t = ToastOpts::new(
@@ -124,61 +139,58 @@ impl Agents {
         }
     }
 
-    fn form(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) -> bool {
+    fn form(&mut self, ui: &mut Ui) -> bool {
+        const PICK_W: f32 = 110.0;
+        const PERM_W: f32 = 160.0;
         let busy = self.act.busy();
-        let mut go = false;
-        boxed(ui, ctx, "line-soft", |ui| {
-            ui.label(RichText::new("+ Add a remote agent").strong());
+        prov_new(ui, "Add a remote agent", |ui| {
             // The original's fields carry placeholders, not labels; one shared width.
             let w = field_width(ui, PICK_W);
-            ui.spacing_mut().text_edit_width = w;
-            ui.horizontal(|ui| {
-                let r = text_field(ui, &mut self.name, "Agent name");
-                hint(ui, &r, &self.name, "Name (e.g. Hermes prod)");
-                let r = ComboBox::from_id_salt("agentKind")
-                    .width(PICK_W - 16.0)
-                    .selected_text(self.kind)
-                    .show_ui(ui, |ui| {
-                        for k in KINDS {
-                            ui.selectable_value(&mut self.kind, k, k);
-                        }
-                    });
-                name_node(ui, &r.response, "Agent kind");
-            });
-            let r = text_field(ui, &mut self.command, "Command");
-            hint(
+            let field =
+                TextInput::new(&mut self.name, "Agent name").hint("Name (e.g. Hermes prod)");
+            let kinds = KINDS.map(|k| (k, k));
+            let kind = self.kind;
+            let (_, (_, picked)) = bare_row(
                 ui,
-                &r,
-                &self.command,
-                "Command (e.g. hermes, openclaw, uvx)",
+                w,
+                |ui| ui.add(field.width(w)),
+                |ui| pick(ui, "Agent kind", kind, PICK_W, &kinds),
             );
-            let r = text_field(ui, &mut self.args, "Args");
-            hint(
+            if let Some(kind) = picked {
+                self.kind = kind;
+            }
+            let field = TextInput::new(&mut self.command, "Command")
+                .hint("Command (e.g. hermes, openclaw, uvx)");
+            ui.add(field.width(w));
+            let field = TextInput::new(&mut self.args, "Args")
+                .hint("Args (e.g. acp --url wss://host:18789 --token-file /abs/path)");
+            ui.add(field.width(w));
+            let policies = [
+                ("deny", "permissions: deny"),
+                ("allow", "permissions: allow"),
+            ];
+            let now = if self.allow { "allow" } else { "deny" };
+            let mut picked = None;
+            let (_, go) = bare_row(
                 ui,
-                &r,
-                &self.args,
-                "Args (e.g. acp --url wss://host:18789 --token-file /abs/path)",
-            );
-            ui.horizontal(|ui| {
-                let r = ComboBox::from_id_salt("agentPerm")
-                    .width(PERM_W - 16.0)
-                    .selected_text(if self.allow {
-                        "permissions: allow"
-                    } else {
-                        "permissions: deny"
+                PERM_W,
+                |ui| {
+                    let (r, p) = pick(ui, "Permissions", now, PERM_W, &policies);
+                    picked = p;
+                    r
+                },
+                |ui| {
+                    ui.add_enabled_ui(!busy, |ui| {
+                        icon_btn(ui, "check", "Connect", ButtonKind::Ok).clicked()
                     })
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut self.allow, false, "permissions: deny");
-                        ui.selectable_value(&mut self.allow, true, "permissions: allow");
-                    });
-                name_node(ui, &r.response, "Permissions");
-                go = ui
-                    .add_enabled_ui(!busy, |ui| button(ui, "Connect"))
                     .inner
-                    .clicked();
-            });
-        });
-        go
+                },
+            );
+            if let Some(policy) = picked {
+                self.allow = policy == "allow";
+            }
+            go
+        })
     }
 
     fn add(&mut self, ctx: &AreaCtx<'_>) {
@@ -208,45 +220,23 @@ impl Agents {
 }
 
 /// One saved connection; returns `(id, Some(enable))` for Disable/Enable, `(id, None)` for Remove.
-fn agent_row(
-    ui: &mut Ui,
-    ctx: &AreaCtx<'_>,
-    a: &Value,
-    call: &Call,
-) -> Option<(String, Option<bool>)> {
-    let on = b(a, "enabled");
-    let id = s(a, "id");
-    let mut act = None;
-    boxed(ui, ctx, "line", |ui| {
-        head(
-            ui,
-            |ui| {
-                badge(
-                    ui,
-                    ctx,
-                    &format!("perm: {}", s(a, "permissionPolicy")),
-                    Tone::Set,
-                );
-                on_badge(ui, ctx, a);
-            },
-            |ui| {
-                ui.add(Label::new(RichText::new(s(a, "name")).strong()).truncate());
-                badge(ui, ctx, s(a, "kind"), Tone::Set);
-            },
-        );
+fn agent_row(ui: &mut Ui, a: &Value, call: &Call) -> Option<(String, Option<bool>)> {
+    prov(ui, |ui| {
+        let tags = [(s(a, "kind"), Tone::Cyan)];
+        prov_head(ui, None, s(a, "name"), &tags, |ui| {
+            let policy = format!("perm: {}", s(a, "permissionPolicy"));
+            badge(ui, &policy, Tone::Cyan);
+            on_badge(ui, a);
+        });
         let args: Vec<&str> = arr(a, "args").iter().filter_map(Value::as_str).collect();
         let line = format!("{} {}", s(a, "command"), args.join(" "));
-        ui.add(Label::new(RichText::new(line).code()).truncate());
-        ui.add_enabled_ui(!call.busy(), |ui| {
-            ui.horizontal(|ui| {
-                if button(ui, if on { "Disable" } else { "Enable" }).clicked() {
-                    act = Some((id.to_owned(), Some(!on)));
-                }
-                if button(ui, "Remove").clicked() {
-                    act = Some((id.to_owned(), None));
-                }
-            });
-        });
-    });
-    act
+        let ink = look(ui.ctx()).txt_2;
+        CODE_SMALL.line_label(ui, &line, ink);
+        let press = ui.add_enabled_ui(!call.busy(), |ui| toggle_remove(ui, a));
+        let on = match press.inner? {
+            RowPress::Toggle => Some(!b(a, "enabled")),
+            RowPress::Remove => None,
+        };
+        Some((s(a, "id").to_owned(), on))
+    })
 }

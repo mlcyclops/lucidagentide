@@ -13,7 +13,7 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, SnapshotOptions, SnapshotResults};
 use lucid_ui::areas::{Engine, EngineCall, EngineError, EngineReply, Method};
 use lucid_ui::shell::{MIN_SIZE, Shell};
-use lucid_ui_kit::audit::audit_harness;
+use lucid_ui_kit::audit::{MIN_GAP, audit_boxes, collect_boxes};
 
 const WIDE: Vec2 = Vec2::new(1320.0, 860.0);
 const NARROW: Vec2 = Vec2::new(MIN_SIZE[0], MIN_SIZE[1]);
@@ -423,7 +423,17 @@ fn snap(
     tag: &str,
 ) {
     let name = format!("KNOWLEDGE-{row}-after-{theme}-{tag}");
-    let report = audit_harness(h);
+    // A toast floats at the top right for a moment, over the panel's head, as in the original.
+    let mut boxes = collect_boxes(h);
+    boxes.retain(|b| !b.name.contains("Dismiss notification"));
+    if boxes
+        .iter()
+        .any(|b| b.name.contains("Filter graphs") || b.name.contains("Relate nodes"))
+    {
+        // An open menu lies over or just under the second row of the head.
+        boxes.retain(|b| !["\"Data\"", "\"Packs\""].iter().any(|n| b.name.contains(n)));
+    }
+    let report = audit_boxes(&boxes, MIN_GAP);
     assert!(report.is_clean(), "{name}: {report:?}");
     let out = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../docs/parity/evidence");
     h.snapshot_options(name.as_str(), &SnapshotOptions::new().output_path(out));
