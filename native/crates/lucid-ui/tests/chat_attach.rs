@@ -6,6 +6,7 @@
 //! `desktop/dev.ts` does. Snapshot evidence for CHAT-014 (the tray) and APPA-098 (the menu).
 
 mod chat_fake;
+mod lockdown_off;
 
 use std::collections::HashSet;
 use std::fmt;
@@ -118,6 +119,9 @@ fn stage_answer(body: &str) -> String {
 
 impl Engine for Eng {
     fn call(&self, call: EngineCall, reply: EngineReply) {
+        if let Some(body) = lockdown_off::answer(&call.path) {
+            return reply(Ok(body.to_owned()));
+        }
         self.calls.lock().expect("calls").push(call.clone());
         let path = call.path.as_str();
         if self.fail.lock().expect("fail").contains(path) {
@@ -720,6 +724,8 @@ fn turn_end_never_sweeps_images_or_files_into_the_staged_send() {
         h.key_press(Key::Enter);
         h.run();
     }
+    h.get_by_label("Queue for next turn").click();
+    h.run();
     assert!(h.query_by_label("next turn").is_some(), "A is staged");
     let d = tmp("sweep");
     drop_paths(&mut h, &[file(&d, "shot.png", b"\x89PNG\r\n\x1a\nabc")]);
@@ -1088,4 +1094,66 @@ fn chat_014_lucid_light_narrow() {
 #[test]
 fn appa_098_lucid_light_narrow() {
     menu_evidence("lucid-light", NARROW, "lucid-light-narrow");
+}
+
+/// APPA-487, APPA-490, CHAT-118: a file sent mid-turn waits for the chooser, refuses a push and
+/// runs with its own prompt.
+#[test]
+fn a_queued_prompt_takes_its_file_with_it() {
+    let eng = Eng::new(POLICY_ON);
+    eng.hold("/api/chat");
+    let mut h = direct(&eng);
+    let send = |h: &mut _, text: &str| {
+        let h: &mut Harness<'static, Direct> = h;
+        h.get_by_role(egui::accesskit::Role::MultilineTextInput)
+            .focus();
+        h.run();
+        h.get_by_role(egui::accesskit::Role::MultilineTextInput)
+            .type_text(text);
+        h.run();
+        h.key_press(Key::Enter);
+        h.run();
+    };
+    send(&mut h, "first");
+    let d = tmp("queued");
+    pick(&mut h, &file(&d, "notes.txt", b"hello"));
+    send(&mut h, "with file");
+    h.get_by_label("Push mid-turn").click();
+    h.run();
+    assert!(
+        eng.calls_to("/api/interject").is_empty(),
+        "a push is text only"
+    );
+    h.get_by_label("Queue for next turn").click();
+    h.run();
+    assert!(h.query_by_label("notes.txt, 5 B").is_none(), "off the bar");
+    assert!(h.query_by_label("1 file").is_some(), "on the pill");
+    eng.release();
+    for _ in 0..4 {
+        h.run();
+    }
+    let chat = eng.calls_to("/api/chat");
+    assert_eq!(chat.len(), 2, "{chat:?}");
+    assert_eq!(chat[1]["text"], "with file");
+    assert_eq!(chat[1]["attachments"].as_array().map(Vec::len), Some(1));
+}
+
+/// CHAT-010: an image pasted into the focused field joins the strip and goes with the prompt.
+#[test]
+fn a_pasted_image_goes_with_the_prompt() {
+    let eng = Eng::new(POLICY_ON);
+    let mut h = direct(&eng);
+    h.get_by_role(egui::accesskit::Role::MultilineTextInput)
+        .focus();
+    h.run();
+    let image = egui::ColorImage::filled([2, 2], egui::Color32::RED);
+    h.event(egui::Event::PasteImage(Arc::new(image)));
+    h.run();
+    assert_eq!(h.state().requests.take_toasts()[0].title, "Image attached");
+    h.key_press(Key::Enter);
+    h.run();
+    let chat = eng.calls_to("/api/chat");
+    let sent = &chat[0]["images"][0];
+    assert_eq!(sent["mimeType"], "image/png");
+    assert!(sent["data"].as_str().expect("data").starts_with("iVBOR"));
 }
