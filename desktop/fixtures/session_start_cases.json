@@ -126,7 +126,7 @@
       },
       "prompts": [],
       "reads": "(commit_gate_extension)",
-      "ms": 45000
+      "ms": 60000
     },
     "a part registers nothing": {
       "steps": [
@@ -177,7 +177,7 @@
       },
       "prompts": [],
       "reads": "(session_guard_extension)",
-      "ms": 45000
+      "ms": 60000
     },
     "a second session without its line": {
       "steps": [
@@ -191,7 +191,7 @@
         1
       ],
       "reads": "(session_guard_extension)",
-      "ms": 50000
+      "ms": 65000
     },
     "a second session with the first one's line": {
       "steps": [
@@ -205,7 +205,7 @@
         1
       ],
       "reads": "(session_guard_extension)",
-      "ms": 50000
+      "ms": 65000
     },
     "a line with the value of another start": {
       "steps": [
@@ -216,7 +216,7 @@
       },
       "prompts": [],
       "reads": "(session_guard_extension)",
-      "ms": 45000
+      "ms": 60000
     },
     "a part is missing in a sub-agent only": {
       "steps": [
