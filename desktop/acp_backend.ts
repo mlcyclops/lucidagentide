@@ -108,7 +108,7 @@ import { slashCommandCreateDraft } from "../harness/commands/handoff.ts"; // P-C
 import type { UserCommand } from "../harness/commands/spec.ts";
 import type { SecretRequestView } from "./secret_intake_view.ts"; // P-SECRET-INTAKE.1 (ADR-0476)
 import { gateDenyReason } from "./gate_audit.ts";
-import { type ElicitationAnswer, type ExecChoice, type ExecClass, askToolName, classifyExecAsk, deniedProgram, elicitationAnswer, elicitationOptions, execStore, execVerdict, recordExec } from "./exec_policy.ts";
+import { type ElicitationAnswer, type ExecChoice, type ExecClass, askToolName, classifyExecAsk, deniedProgram, elicitationAnswer, elicitationOptions, execStore, execVerdict, recordExec, turnScope } from "./exec_policy.ts";
 import { toolFailureCommand, toolFailureDetail, toolFailureReason } from "./tool_failure.ts";
 import { writeShoppingSkillsOverlay } from "./shopping_skills.ts";
 
@@ -933,8 +933,8 @@ class Backend {
   private static readonly AUTO_TICK_MS = 30_000;
   private askActive = false;            // true only during a chat turn (never the util `complete()`)
   // P-EXEC.1 (ADR-0066): the in-memory allow-turn scope — risky programs the user OK'd for the rest of
-  // THIS interactive turn only. NEVER persisted; cleared at every turn boundary. `execTurnAll` is the
-  // compound-command equivalent (no single program to key on).
+  // THIS interactive turn only (as turnScope names them: a program, or one command that has no program key).
+  // NEVER persisted; cleared at every turn boundary. `execTurnAll` is the compound-command equivalent.
   private execTurnPrograms = new Set<string>();
   private execTurnAll = false;
   // P-GOAL.13 (ADR-0067): the active unattended-loop dial (per-command-type Speed↔Risk ceiling) + the
@@ -1535,7 +1535,7 @@ class Backend {
                 emitSecurityEvent({ category: "loop", type: "loop_block", decision: "block", severity: cls.alwaysPrompt ? "critical" : "high", tool: cls.key ?? "shell", tier: cls.tier, reason: cls.reason, sessionId: this.sessionId ?? undefined });
                 return { outcome: { outcome: "cancelled" } }; // blocked by the dial
               }
-              const turnAllowed = interactive && (this.execTurnAll || (!!cls.key && this.execTurnPrograms.has(cls.key)));
+              const turnAllowed = interactive && (this.execTurnAll || this.execTurnPrograms.has(turnScope(cls, exec.shown) ?? ""));
               const verdict = execVerdict(execStore(), cls, { unattended: !interactive, turnAllowed });
               // P-GATE-DIAG.1: record WHY this exec call gets its outcome (esp. a no-prompt block).
               this.recordGateDiag({ kind: "exec", tool: cls.key ?? toolName, tier: cls.tier, askActive: this.askActive, listener: !!this.listener, goalActive: this.goalActive, autoRunning: this.autoRunning, interactive, verdict, decision: verdict === "allow" ? "allow" : (verdict === "prompt" && interactive) ? "prompt" : "block(no-ui)" });
@@ -1961,7 +1961,7 @@ class Backend {
         const denied = !optionId || choice === "deny";
         emitSecurityEvent({ category: "exec", type: "exec_decision", decision: denied ? "block" : "allow", severity: cls.alwaysPrompt ? "critical" : "medium", tool: cls.key ?? "shell", tier: cls.tier, reason: `${denied ? gateDenyReason(optionId) : choice} · ${cls.reason}`, sessionId: this.sessionId ?? undefined });
         if (denied) { settle(block()); return; }
-        if (choice === "allow-turn") { if (cls.key) this.execTurnPrograms.add(cls.key); else this.execTurnAll = true; } // in-memory only
+        if (choice === "allow-turn") { const scope = turnScope(cls, command); if (scope) this.execTurnPrograms.add(scope); else this.execTurnAll = true; } // in-memory only
         else { try { recordExec(cls, choice); } catch { /* best-effort persistence */ } }
         settle(approve());
       });

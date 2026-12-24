@@ -53,6 +53,8 @@ export interface ExecClass {
   /** The programs the managed denylist is checked against, whether or not `key` can be pinned: the one the first
    *  command starts, or each word that may be it. */
   programs: string[];
+  /** True when the text holds more than one command or redirects one, so no single program stands for it. */
+  compound?: true;
 }
 
 // ── the classifier (the over-tested keystone, like the scanner) ──────────────────────────────────────
@@ -866,11 +868,11 @@ export function classifyCommand(cmd: string, shell: "posix" | "windows" = proces
 
   // 2. Compound / write-capable (pipes, chaining, substitution, redirection) → risky, un-pinnable (T3). The reader says
   //    so, or an operator stands outside the quoted text.
-  if (line.compound || COMPOUND.test(windows ? raw : withoutQuoted(raw, line))) return risky("T3", null, "compound or redirecting command", programs);
+  if (line.compound || COMPOUND.test(windows ? raw : withoutQuoted(raw, line))) return { ...risky("T3", null, "compound or redirecting command", programs), compound: true };
   if (windows && line.posix) return risky("T3", null, "a comment or an escape that this shell reads differently", programs);
 
   // 3. The program must be named plainly, and every word must be one a shell passes on as written.
-  if (isLookup(words)) return { risk: "safe", tier: "T0", key: "command", alwaysPrompt: false, reason: "looks up a program", programs };
+  if (line.cmds[0] && isLookup(line.cmds[0])) return { risk: "safe", tier: "T0", key: "command", alwaysPrompt: false, reason: "looks up a program", programs };
   if (r.at < 0) return risky("T3", null, r.after < 0 ? "no resolvable program" : "runs its command through a wrapper with options", programs);
   if (!r.plain) return risky("T3", null, "sets a variable for the command, or names its program by path", programs);
   const word = words[r.at]!;
@@ -948,9 +950,11 @@ function programsOf(words: readonly Word[], r: Resolved): string[] {
 /** Can `word` be the name of a program? Not a number (the 10 of `nice -n 10`), nor one with an operator in it. */
 const isName = (word: string): boolean => !/^\d*$|[;|&<>()]/.test(word);
 
-/** `command -v NAME` and `command -V NAME` only say where a program is. */
-const isLookup = (words: readonly Word[]): boolean =>
-  words.length > 2 && words[0]!.text === "command" && /^-[vV]$/.test(words[1]!.text)
+/** `command -v NAME` and `command -V NAME` only say where a program is. With a redirect the command is rated like any
+ *  other that has it. */
+const isLookup = ({ words, into, from, here, doc }: Cmd): boolean =>
+  words.length > 2 && !into.length && !from.length && !here.length && !doc
+  && words[0]!.text === "command" && /^-[vV]$/.test(words[1]!.text)
   && words.slice(1).every((w, i) => w.level === 0 && (i === 0 || /^\w[\w.+-]*$/.test(w.text)));
 
 /** `raw` with its closed quoted texts and escaped characters taken out. Only for a line that is not compound. */
@@ -1097,6 +1101,11 @@ export function execVerdict(
   return gate;
 }
 
+/** What "allow for the rest of this turn" covers for an ask: its program, or the command itself when no program
+ *  stands for it. Null: a compound command, which covers the turn. */
+export const turnScope = (cls: ExecClass, command: string): string | null =>
+  cls.key ? `program ${cls.key}` : cls.compound ? null : `command ${command}`;
+
 /** P-EXEC.1 (ADR-0066): the exec tools omp is told to PROMPT for, by name. A `command` string in the call's
  *  rawInput is the stronger signal (execCommand). */
 export const EXEC_TOOLS = /\b(bash|eval|shell|execute|terminal)\b/;
@@ -1165,7 +1174,7 @@ export function classifyExecAsk(toolCall: unknown, toolName: string): { cls: Exe
     if (code !== null) {
       const a = classifyCommand(command), b = classifyEval(code);
       const cls = TIER_ORDER[a.tier] > TIER_ORDER[b.tier] ? a : b;
-      return { cls: { ...cls, key: null, programs: [...new Set([...a.programs, ...b.programs])] }, shown: `${command}\n${code}` };
+      return { cls: { ...cls, key: null, compound: true, programs: [...new Set([...a.programs, ...b.programs])] }, shown: `${command}\n${code}` };
     }
   }
   const shown = command ?? execCommand(toolCall, toolName) ?? (EXEC_TOOLS.test(toolName) ? toolName : null);

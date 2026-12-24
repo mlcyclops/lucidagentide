@@ -26,6 +26,9 @@ const ASKS = {
   "code with no command": { kind: "execute", title: "eval", rawInput: { code: "1 + 1" } },
 };
 
+// One turn with several asks. "Allow for the rest of this turn" is the answer to the first; the others are denied.
+const TURN = ["./tool --version", "make build", "./tool --version", "./tool --help"];
+
 // Prints one line: for each ask, the program and the outcome the gate recorded, and whether a person was asked.
 const DRIVER = `
 const { backend } = await import(${url("desktop", "acp_backend.ts")});
@@ -39,13 +42,19 @@ for (const [name, toolCall] of Object.entries(asks)) {
   const gate = backend.gateDiagnostics().filter((d) => d.kind === "exec").at(-1);
   out[name] = { program: gate?.tool, decision: gate?.decision, asked };
 }
+const turn = JSON.parse(process.env.TEST_TURN);
+const shown = [];
+await backend.prompt(turn.map((command) => "[ask " + JSON.stringify({ kind: "execute", title: command, rawInput: { command } }) + "]").join("\\n"), (e) => {
+  if (e.type === "permission") { backend.resolvePermission(e.id, shown.length ? null : "exec:allow-turn"); shown.push(e.detail); }
+});
+out.turn = shown;
 console.log("RESULT " + JSON.stringify(out));
 backend.restart();
 process.exit(0);
 `;
 
 let root = "";
-let result: Record<string, { program: string; decision: string; asked: boolean }> = {};
+let result: Record<string, { program: string; decision: string; asked: boolean }> & { turn?: string[] } = {};
 const onWindows = process.platform === "win32"; // the fake agent is a script with a shebang line
 
 beforeAll(async () => {
@@ -63,7 +72,7 @@ beforeAll(async () => {
   const child = Bun.spawn([process.execPath, join(root, "driver.ts")], {
     cwd: ws, stdout: "pipe", stderr: "pipe",
     env: {
-      PATH: process.env.PATH ?? "", HOME: home, TMPDIR: root, FAKE_ACP_MODE: "clean", LUCID_OMP_BIN: omp, TEST_ASKS: JSON.stringify(ASKS),
+      PATH: process.env.PATH ?? "", HOME: home, TMPDIR: root, FAKE_ACP_MODE: "clean", LUCID_OMP_BIN: omp, TEST_ASKS: JSON.stringify(ASKS), TEST_TURN: JSON.stringify(TURN),
       LUCID_GUI_SETTINGS_FILE: join(home, ".omp", "lucid-gui.json"), LUCID_MANAGED_CONFIG: join(root, "managed.json"),
     },
   });
@@ -85,3 +94,6 @@ const expected: Record<keyof typeof ASKS, { program: string; decision: string; a
 for (const [name, want] of Object.entries(expected)) {
   test.skipIf(onWindows)(name, () => { expect(result[name]).toEqual(want); });
 }
+test.skipIf(onWindows)("allowing one command without a program key for the turn covers that command only", () => {
+  expect(result.turn).toEqual(["./tool --version", "make build", "./tool --help"]);
+});
