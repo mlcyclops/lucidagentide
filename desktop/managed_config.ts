@@ -328,6 +328,26 @@ export function managedConfig(): { config: ManagedConfig | null; path: string | 
   return (cached = { config, path: file.path ?? reg.path });
 }
 
+/** How long one registry answer serves managedPolicyNow (reg.exe is a process start; the files are read every time). */
+const REGISTRY_NOW_MS = 2_000;
+let registryNow: { at: number; reg: { config: ManagedConfig | null; path: string | null; damaged?: string } } | undefined;
+
+/** The administrator's policy as its sources say at this call, for a check that runs while LUCID stays open:
+ *  the policy files are read on every call and the Windows registry at most every REGISTRY_NOW_MS. `config` is
+ *  merged as managedConfig merges it; `damaged` names a source that is present but cannot be used, as
+ *  managedPolicyDamaged does. Nothing here is kept for managedConfig's callers. */
+export function managedPolicyNow(): { config: ManagedConfig | null; damaged: string | null } {
+  const at = Date.now();
+  if (!registryNow || at < registryNow.at || at - registryNow.at >= REGISTRY_NOW_MS) registryNow = { at, reg: registryConfig() };
+  const reg = registryNow.reg;
+  let damaged: string | null = null;
+  for (const p of candidatePaths()) {
+    if (!existsSync(p)) continue;
+    if (!trustworthy(p) || !policyFileAt(p)) { damaged = p; break; }
+  }
+  return { config: mergeManaged(reg.config, fileConfig().config), damaged: damaged ?? reg.damaged ?? null };
+}
+
 /** One policy file parsed on its own (no trust or precedence rule: see managedRequireFipsBy). */
 function policyFileAt(path: string): ManagedConfig | null {
   try {
@@ -372,7 +392,7 @@ export function managedRequireFipsBy(): string[] {
 }
 
 /** Test-only: drop the cache so a freshly-written policy file is re-read. */
-export function __resetManagedCache(): void { cached = undefined; cachedRegistry = undefined; cachedFipsBy = undefined; }
+export function __resetManagedCache(): void { cached = undefined; cachedRegistry = undefined; cachedFipsBy = undefined; registryNow = undefined; }
 
 /** Does `email` satisfy the managed allowed-domains policy? (true when no policy / no email check.) */
 export function emailDomainAllowed(email: string): boolean {

@@ -520,7 +520,7 @@ import { PULSE_SAMPLE_MS } from "./call_pulse.ts"; // P-LIVENESS.1
 import { emitSecurityEvent } from "./audit_export.ts"; // P-PREVIEW.7: audit the user-initiated external launch
 import { spawn as spawnChild } from "node:child_process";
 import { installRegistrySkill, type RegistrySkillArtifact } from "./skills_registry.ts"
-import { asServedNow, CollabManager, hostingAuthz, hostingRelayAuthz, isHostedRelay, tokenTransportOk, isRelayWsUrl, RelayRefusedError, type RelayTarget } from "./collab/manager.ts"; // P-COLLAB.3 (ADR-0192): the live-share host lifecycle
+import { CollabManager, hostingAuthz, hostingRelayAuthzNow, isHostedRelay, tokenTransportOk, isRelayWsUrl, RelayRefusedError, type RelayTarget } from "./collab/manager.ts"; // P-COLLAB.3 (ADR-0192): the live-share host lifecycle
 import { CollabSocket } from "./collab/relay_client.ts";
 import { RelayTokenCache } from "./collab/relay_token_cache.ts"; // P-REMOTE.2c: renderer-pushed relay auth token
 import { CollabGuest } from "./collab/guest.ts"; // P-COLLAB.10 (ADR-0196): watch a shared session read-only
@@ -531,7 +531,7 @@ import { laneEventToChatEvent } from "./collab/lane_event_adapter.ts"; // P-PWA-
 import { MAX_FAVS, offeredModels } from "./renderer/model_favorites.ts"; // P-REMOTE.11b (ADR-0238): favorites-filtered guest picker (pure, DOM-free)
 import { accessCounts, buildShareAwareness, type ShareCounts } from "./collab/share_awareness.ts"; // P-PREVIEW-PWA.3 (ADR-0240): agent share-awareness preamble
 import { recordCollabShareStarted, recordCollabShareStopped, recordCollabGuestJoined, recordCollabGuestLeft, recordCollabAudit } from "./collab/collab_audit.ts"; // P-COLLAB.18 (ADR-0204)
-import { authorizeRelayConnect } from "./managed_config.ts";
+import { authorizeRelayConnect, managedPolicyNow } from "./managed_config.ts";
 import { collabRelayConfig, setCollabRelay, collabP2PConfig, setCollabP2P } from "./settings_store.ts";
 import { asksageOnly, sessionMode, setSessionMode } from "./settings_store.ts"; // ADR-0219: per-session CUI/Search mode; ADR-0217: the AskSage lockdown flag
 import { embeddingsConfig, setEmbeddingsConfig } from "./settings_store.ts"; // ADR-0221: BYO-embeddings config
@@ -894,11 +894,6 @@ function buildCollabOptions(): CollabOptions {
 // for non-gated relays; a gated relay refuses, never a silent unauthenticated session).
 const relayTokenCache = new RelayTokenCache();
 
-/** P-COLLAB.22 (ADR-0847): the relay as it stands at the moment of a hosting check: this device's own
- *  relay only while it serves it. Used by the engine share and the page's direct share alike. */
-function servedNow(relay: RelayTarget): RelayTarget {
-  return asServedNow(relay, servingRelayBase());
-}
 /** P-COLLAB.22: why the relay check last ended the engine share; shown by status until the next start. */
 let collabShareEnded: string | null = null;
 
@@ -909,7 +904,7 @@ function relayForHosting(authz: { ok: boolean; reason?: string; relay?: RelayTar
 
 const collabManager = new CollabManager({
   resolveRelay: () => effectiveRelay(),
-  authorizeRelay: (relay) => hostingRelayAuthz(servedNow(relay), managedConfig().config, managedPolicyDamaged()), // P-COLLAB.22 (ADR-0847)
+  authorizeRelay: (relay) => hostingRelayAuthzNow(relay, servingRelayBase()), // P-COLLAB.22 (ADR-0847): the policy as it is at each check
   onRelayEnded: (reason, share) => {
     collabShareEnded = reason;
     pendingGuestPrompt = null; guestAbortRequested = false; pendingGuestModel = null; pendingGuestWorkspace = null; // as /api/collab/stop
@@ -8325,7 +8320,8 @@ return Bun.serve({
         const b = await readBody<{ wsBase?: unknown }>(req);
         const wsBase = String(b.wsBase ?? "").trim();
         if (!wsBase) return json({ ok: false, error: "no relay endpoint" });
-        const authz = hostingAuthz(wsBase, servingRelayBase(), managedConfig().config, managedPolicyDamaged());
+        const now = managedPolicyNow();
+        const authz = hostingAuthz(wsBase, servingRelayBase(), now.config, now.damaged);
         return json({ ok: authz.ok, ...(authz.ok ? {} : { error: authz.reason }) });
       }
       // P-COLLAB.18 (ADR-0204): the RENDERER hosts a direct-P2P share itself (RTCPeerConnection is renderer-only)

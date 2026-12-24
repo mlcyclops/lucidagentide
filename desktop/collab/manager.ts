@@ -19,7 +19,7 @@ import { generateRoomId, mintRoomLinks } from "./link.ts"; // P-COLLAB.19 (ADR-0
 import { generateRoomKey, generateWriteToken, importRoomKey } from "./crypto.ts";
 import type { ChatEvent } from "../renderer/chat_events.ts";
 import type { CollabOptions, CollabParticipant, CollabTranscriptTurn, PromptAudio, SttSource } from "./frames.ts";
-import { authorizeRelayBind, authorizeRelayConnect, type ManagedConfig, type RelayAuthz } from "../managed_config.ts";
+import { authorizeRelayBind, authorizeRelayConnect, managedPolicyNow, type ManagedConfig, type RelayAuthz } from "../managed_config.ts";
 
 /** An authorized relay endpoint: `wsBase` is the origin (no path); `httpBase` its http(s) form for links.
  *  `pwaBase` (P-REMOTE.2b): when set (the hosted rendezvous), the browser invite points at the phone PWA
@@ -94,6 +94,13 @@ export function hostingRelayAuthz(relay: RelayTarget, mc: ManagedConfig | null, 
   try { u = new URL(relay.wsBase); } catch { return { ok: false, reason: "malformed relay endpoint" }; }
   const port = u.port ? Number(u.port) : (u.protocol === "wss:" ? 443 : 80);
   return authorizeRelayBind(u.hostname.replace(/^\[|\]$/g, ""), port, mc);
+}
+
+/** The hosting check for `relay` against the administrator's policy sources as they are at this call (the
+ *  policy file is read again each time), with `serving` as in `hostingAuthz`. */
+export function hostingRelayAuthzNow(relay: RelayTarget, serving: string | null): RelayAuthz {
+  const now = managedPolicyNow();
+  return hostingRelayAuthz(asServedNow(relay, serving), now.config, now.damaged);
 }
 
 /** A managed-policy refusal from `start`; its message is the policy reason, safe to show the user. */

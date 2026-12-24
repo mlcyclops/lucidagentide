@@ -79,6 +79,15 @@ try {
   const start2 = await call("/api/collab/start", {});
   check(start2.ok && start2.data?.active === true && String(start2.data?.viewLink ?? "").includes("relay.corp.example"), "/api/collab/start accepts it and mints the links", start2.error);
   check((await call("/api/collab/authorize-host", { wsBase: "wss://relay.corp.example" })).ok, "a direct share's reconnect check passes");
+
+  console.log("\n[2b] the policy file changes while the engine runs");
+  writeFileSync(policy, JSON.stringify({ orgName: "Acme", collab: { allowedRelays: ["relay2.corp.example:443"] } }));
+  const changed = await call("/api/collab/authorize-host", { wsBase: "wss://relay.corp.example" });
+  check(!changed.ok && changed.error === "relay relay.corp.example is not in the approved relay list (Acme)", "the next check of a relay taken off the list is refused, with no restart", changed.error);
+  const start2b = await call("/api/collab/start", {});
+  check(!start2b.ok && /approved relay list/.test(start2b.error ?? ""), "/api/collab/start follows the changed file too", start2b.error);
+  writeFileSync(policy, JSON.stringify({ orgName: "Acme", collab: { allowedRelays: ["relay.corp.example:443"] } }));
+  check((await call("/api/collab/authorize-host", { wsBase: "wss://relay.corp.example" })).ok, "with the relay back on the list the check passes again");
   await call("/api/collab/stop", {});
 
   console.log("\n[3] this device's own relay on loopback (not in allowedRelays)");
