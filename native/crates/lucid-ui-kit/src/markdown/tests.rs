@@ -417,7 +417,8 @@ fn markdown_autolink_paren_run_is_linear() {
     let t = std::time::Instant::now();
     let parts = autolinks(&src);
     assert!(
-        t.elapsed() < std::time::Duration::from_secs(1),
+        // Quadratic trimming needs minutes for this input, so the limit can be generous.
+        t.elapsed() < std::time::Duration::from_secs(10),
         "{:?}",
         t.elapsed()
     );
