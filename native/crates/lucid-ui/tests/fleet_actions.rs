@@ -211,6 +211,12 @@ fn harness_with(
     h
 }
 
+/// Runs until a request or a dialog that just came up takes input.
+fn settle(h: &mut Harness<'static, State>) {
+    h.run_steps(4);
+    h.run();
+}
+
 fn posts(h: &Harness<'_, State>) -> Vec<(String, Json)> {
     // The dock prunes its boards to the live agents on its own; these tests read the card writes.
     let all = h.state().engine.posts.lock().expect("lock").clone();
@@ -240,7 +246,7 @@ fn evidence(row: &str, theme_id: &str, tag: &str, screen: Screen) {
     };
     if let Some(l) = label {
         h.get_all_by_label(l).next().expect(l).click();
-        h.run();
+        settle(&mut h);
     }
     let out = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../docs/parity/evidence");
     h.snapshot_options(&name, &SnapshotOptions::new().output_path(out));
@@ -392,7 +398,7 @@ fn actions_allow_session_deny_post_answers() {
 fn actions_auto_goes_through_the_risk_modal() {
     let mut h = harness("lucid-dark", WIDE, one_lane("awaiting-input", &json!([])));
     h.get_by_label("Full auto-mode").click();
-    h.run();
+    settle(&mut h);
     h.get_by_label("Enable full auto-mode?");
     assert_eq!(
         posts(&h),
@@ -407,7 +413,7 @@ fn actions_auto_goes_through_the_risk_modal() {
     );
     assert_eq!(posts(&h), Vec::<(String, Json)>::new());
     h.get_by_label("Full auto-mode").click();
-    h.run();
+    settle(&mut h);
     h.get_by_label("Apply to all agents, including new ones")
         .click();
     h.run();

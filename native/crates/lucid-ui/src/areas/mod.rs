@@ -37,6 +37,7 @@ pub mod mascot;
 pub mod onboarding;
 pub mod orbit;
 pub(crate) mod palette;
+pub(crate) mod plain_sight;
 pub mod preview;
 pub mod providers;
 pub mod remote;

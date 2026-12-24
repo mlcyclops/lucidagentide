@@ -369,7 +369,7 @@ impl AskSage {
             self.account_changed = true;
         }
         // `app.ts:20651`: the provider list is re-read so an enclave box ticked a moment ago counts.
-        // A failed read counts as no providers: stricter than the original.
+        // A failed read counts as no providers.
         if let Some(r) = self.lp_call.poll() {
             let providers = r
                 .ok()

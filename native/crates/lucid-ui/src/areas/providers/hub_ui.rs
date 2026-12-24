@@ -1717,7 +1717,7 @@ impl HubUi {
                 reason = "epoch ms"
             )]
             let now = now_ms() as f64;
-            quota_body(ui, ctx, &pa.id, has, self.budgets.as_ref(), now);
+            quota_body(ui, &pa.id, has, self.budgets.as_ref(), now);
             self.oauth_ui(ui, ctx, pa, act);
         }
         self.fields_ui(ui, pa, act);
