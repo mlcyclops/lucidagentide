@@ -1690,13 +1690,13 @@ fn the_rule_of_the_chat_stands_between_omp_and_every_tool() {
 
 #[test]
 fn a_question_that_comes_while_the_clocks_sleep_is_refused_when_its_time_is_over() {
-    let answer = Duration::from_millis(600);
+    let answer = Duration::from_secs(2);
     let limits = Limits {
         answer,
         ..Limits::default()
     };
-    // The clocks looked at the start of the turn and look again 600 ms later.
-    let steps = json!({ "Q": [{ "pause": 300 }, command("c1", "make")] });
+    // The clocks looked at the start of the turn and look again after 2 s.
+    let steps = json!({ "Q": [{ "pause": 1000 }, command("c1", "make")] });
     let bench = Bench::new(&steps, limits, Rule::default());
     let mut waited = Duration::ZERO;
     bench.run("Q", |event| {
@@ -1707,5 +1707,5 @@ fn a_question_that_comes_while_the_clocks_sleep_is_refused_when_its_time_is_over
         }
     });
     assert_eq!(bench.how(), [(false, Decided::NoAnswer)]);
-    assert!(waited < answer * 2, "{waited:?}");
+    assert!(waited < Duration::from_millis(2700), "{waited:?}");
 }
