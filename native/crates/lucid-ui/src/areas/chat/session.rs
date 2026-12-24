@@ -66,6 +66,8 @@ impl ChatArea {
                 self.leave_view(ctx);
                 self.opened.id = None;
                 self.hold_staged();
+                // The choice was about the turn of the session before.
+                self.cancel_chooser();
             }
             ShellEvent::SessionOpened { id } => {
                 self.opened.switching = false;
@@ -76,6 +78,7 @@ impl ChatArea {
                 }
                 if !same {
                     self.hold_staged();
+                    self.cancel_chooser();
                 }
             }
             // Another folder: its conversation starts empty, and no page of the old one lands.

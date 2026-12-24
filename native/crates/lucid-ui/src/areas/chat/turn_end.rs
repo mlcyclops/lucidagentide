@@ -211,7 +211,7 @@ pub(super) struct Remedies {
     answers: Answers,
     /// When each was asked, egui seconds, indexed by [`Remedy`].
     asked: [Option<f64>; 2],
-    /// Stop command worked: its button goes.
+    /// Stop command worked: its button goes until the next progress view.
     pub(super) stopped: bool,
 }
 

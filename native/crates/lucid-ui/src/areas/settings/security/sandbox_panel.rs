@@ -9,7 +9,7 @@
 
 use crate::areas::settings::form::clicked_once;
 use egui::{Color32, RichText, Role, Sense, Ui, WidgetInfo};
-use lucid_ui_kit::parts::{Button, ButtonKind, Tone as ChipTone, pill, section_sub};
+use lucid_ui_kit::parts::{Button, ButtonKind, Tone as ChipTone, keyed, pill, section_sub};
 use lucid_ui_kit::type_scale::TypeStyle;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 use serde_json::{Value, json};
@@ -816,45 +816,48 @@ pub fn draw_section(
                         .truncate(),
                     )
                     .on_hover_text(*head);
+                    // The grants are read again while the panel is open: a press stays with its folder.
                     for i in items {
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 8.0;
-                            for (t, s) in &i.pills {
-                                pill(ui, s, chip(*t));
-                            }
-                            // Revoke pinned right; the path ellipsizes between it and the pills.
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if let Some((tip, path)) = &i.revoke {
-                                        let b = Button::new("Revoke").icon("close").tip(tip);
-                                        if clicked_once(&ui.add_enabled(idle, b)) {
-                                            clicked = Some(SbxAction::Revoke(path.clone()));
+                        keyed(ui, ("grant", head, &i.title), |ui| {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 8.0;
+                                for (t, s) in &i.pills {
+                                    pill(ui, s, chip(*t));
+                                }
+                                // Revoke pinned right; the path ellipsizes between it and the pills.
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if let Some((tip, path)) = &i.revoke {
+                                            let b = Button::new("Revoke").icon("close").tip(tip);
+                                            if clicked_once(&ui.add_enabled(idle, b)) {
+                                                clicked = Some(SbxAction::Revoke(path.clone()));
+                                            }
                                         }
-                                    }
-                                    ui.with_layout(
-                                        egui::Layout::left_to_right(egui::Align::Center),
-                                        |ui| {
-                                            let t = RichText::new(i.title.as_str())
-                                                .monospace()
-                                                .size(12.0);
-                                            ui.add(egui::Label::new(t).truncate());
-                                        },
-                                    );
-                                },
-                            );
+                                        ui.with_layout(
+                                            egui::Layout::left_to_right(egui::Align::Center),
+                                            |ui| {
+                                                let t = RichText::new(i.title.as_str())
+                                                    .monospace()
+                                                    .size(12.0);
+                                                ui.add(egui::Label::new(t).truncate());
+                                            },
+                                        );
+                                    },
+                                );
+                            });
+                            // The unconfirmed row's sentence says what to do, so it wraps.
+                            let wraps = i.pills.first().is_some_and(|(t, _)| *t == Tone::Bad)
+                                && i.revoke.is_some();
+                            if wraps {
+                                para(ui, &i.note, 11.0, ink("txt-3"));
+                            } else {
+                                let t = RichText::new(i.note.as_str())
+                                    .size(11.0)
+                                    .color(ink("txt-3"));
+                                ui.add(egui::Label::new(t).truncate());
+                            }
                         });
-                        // The unconfirmed row's sentence says what to do, so it wraps.
-                        let wraps = i.pills.first().is_some_and(|(t, _)| *t == Tone::Bad)
-                            && i.revoke.is_some();
-                        if wraps {
-                            para(ui, &i.note, 11.0, ink("txt-3"));
-                        } else {
-                            let t = RichText::new(i.note.as_str())
-                                .size(11.0)
-                                .color(ink("txt-3"));
-                            ui.add(egui::Label::new(t).truncate());
-                        }
                     }
                 }
             }

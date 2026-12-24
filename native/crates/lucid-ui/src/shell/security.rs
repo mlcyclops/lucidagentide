@@ -30,7 +30,7 @@ use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 use serde_json::{Value, json};
 
 use super::paint::color;
-use crate::areas::chat::parts::retry_released::BlockReleased;
+use crate::areas::chat::parts::retry_released::{BlockReleased, ReleaseAsked};
 use crate::areas::repo_git::sessions::rel_time;
 use crate::areas::settings::fetch::{Call, Fetch, Load};
 use crate::areas::settings::security::sandbox_panel::SandboxPanel;
@@ -233,6 +233,9 @@ impl SecurityPanel {
             Act::Dismiss(id) => EngineCall::post(DISMISS, json!({ "id": id }).to_string()),
             Act::DismissAll => EngineCall::post(DISMISS_ALL, "{}"),
         };
+        if matches!(act, Act::Approve(_)) {
+            ctx.raise(ShellEvent::of(ReleaseAsked));
+        }
         self.acting = Some(act);
         self.act.send(ctx, call);
         ui.ctx().request_repaint();

@@ -8,6 +8,7 @@ use egui::{
     Align, Button, Checkbox, Color32, ComboBox, DragValue, Frame, Layout, Modal, RichText, Role,
     ScrollArea, Sense, TextEdit, Ui, Vec2, WidgetInfo, vec2,
 };
+use lucid_ui_kit::parts::keyed;
 use lucid_ui_kit::widgets::{icon_button, one_line_label, text_field};
 
 use super::cron::DOW;
@@ -258,7 +259,10 @@ fn sheet(
                     hist_open: sh.hist_open.contains(&j.id),
                     focus_edit: sh.focus_edit.as_deref() == Some(j.id.as_str()),
                 };
-                row(ui, ctx, j, &view::job_row(j, now, running, tz), st, out);
+                // The list is read again while the sheet is open: a press stays with its job.
+                keyed(ui, ("job", &j.id), |ui| {
+                    row(ui, ctx, j, &view::job_row(j, now, running, tz), st, out);
+                });
             }
             sh.focus_edit = None;
             ui.add_space(8.0);

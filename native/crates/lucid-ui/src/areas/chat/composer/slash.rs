@@ -32,7 +32,8 @@ use super::commands::{
     leading_args, slash_token,
 };
 use crate::areas::skills_plugins::bundled::{BundledSkill, Flavor, installed_skills};
-use crate::areas::skills_plugins::dir::SkillView;
+use crate::areas::skills_plugins::dir::{Overrides, SkillView};
+use crate::areas::skills_plugins::gov::{SkillRoot, skill_key};
 use crate::areas::{AreaCtx, Engine, EngineCall};
 
 /// The popup's head line.
@@ -545,8 +546,8 @@ impl Slash {
 
     /// Rebuilds the rows. A list that lands late keeps the marked row marked, so Enter never runs
     /// another one.
-    fn set_rows(&mut self, prefix: &str, usage: &Value) {
-        let rows = self.filter(prefix, usage);
+    fn set_rows(&mut self, prefix: &str, usage: &Value, off: &Overrides) {
+        let rows = self.filter(prefix, usage, off);
         if self.rows_for.as_ref().is_some_and(|(p, _)| p == prefix)
             && let Some(on) = self.rows.get(self.selected)
             && let Some(at) = rows
@@ -559,7 +560,11 @@ impl Slash {
     }
 
     /// Rows for `prefix` (`filterSlash`): prefix matches first, then loose ones, each by use.
-    fn filter(&self, prefix: &str, usage: &Value) -> Vec<Item> {
+    fn filter(&self, prefix: &str, usage: &Value, off: &Overrides) -> Vec<Item> {
+        // A skill the user switched off is not offered (`isSkillEnabled`).
+        let on = |root, name: &str, enableable: bool| {
+            off.is_enabled(&skill_key(root, name), enableable.into())
+        };
         let used = |k: &str| usage.get(k).and_then(Value::as_u64).unwrap_or(0);
         let mut all = vec![
             Item::complete(
@@ -577,7 +582,9 @@ impl Slash {
             ),
         ];
         // Creator-only skills are left out (the standard flavor).
-        all.extend(installed_skills(Flavor::Agent).map(|s| Item {
+        let bundled =
+            installed_skills(Flavor::Agent).filter(|s| on(SkillRoot::Bundled, s.command, true));
+        all.extend(bundled.map(|s| Item {
             label: s.name.to_owned(),
             hint: s.description.to_owned(),
             kind: Kind::Bundled,
@@ -585,14 +592,19 @@ impl Slash {
             uses: used(s.command),
         }));
         // A flagged project skill is never offered.
-        all.extend(self.skills.get().iter().filter(|s| s.enableable).map(|s| {
-            let hint = if s.description.is_empty() {
-                s.root.label().to_owned()
-            } else {
-                s.description.clone()
-            };
-            Item::complete(s.invocation.clone(), hint, Kind::Project, 0)
-        }));
+        let found = self.skills.get().iter();
+        all.extend(
+            found
+                .filter(|s| on(s.root, &s.name, s.enableable))
+                .map(|s| {
+                    let hint = if s.description.is_empty() {
+                        s.root.label().to_owned()
+                    } else {
+                        s.description.clone()
+                    };
+                    Item::complete(s.invocation.clone(), hint, Kind::Project, 0)
+                }),
+        );
         all.extend(self.user.get().iter().map(|c| {
             let hint = match (c.description.is_empty(), c.mode == "skill") {
                 (false, _) => c.description.clone(),
@@ -696,7 +708,8 @@ impl Slash {
                 .get(USAGE_KEY)
                 .and_then(|s| serde_json::from_str(&s).ok())
                 .unwrap_or_default();
-            self.set_rows(prefix, &usage);
+            let off = Overrides::stored(ctx.prefs()).unwrap_or_default();
+            self.set_rows(prefix, &usage, &off);
             self.rows_for = Some((prefix.to_owned(), self.version));
         }
         let failed = matches!(self.omp, List::Failed)
