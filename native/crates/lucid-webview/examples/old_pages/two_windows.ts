@@ -22,6 +22,9 @@ writeFileSync(join(scripts, "turn.json"), JSON.stringify({
   steps: [{ type: "say", text: "Before the question. " }, { type: "ask", command: "sudo true", output: "ran", deny: [{ type: "say", text: "It was denied. " }], ms: 200 }, { type: "pause", ms: 1500 }, { type: "say", text: "After the question." }],
 }));
 
+// A turn without a question: over long before the old window asks the next time whether one runs.
+writeFileSync(join(scripts, "short.json"), JSON.stringify({ id: "short", title: "short", prompt: "quick", keywords: ["quick"], steps: [{ type: "say", text: "Done at once." }] }));
+
 let failures = 0;
 const check = (what: string, ok: boolean, more: unknown = ""): void => { if (!ok) failures++; console.log(`${ok ? "ok  " : "FAIL"} ${what}`, more); };
 const until = async <T>(f: () => Promise<T>, ms = 15_000): Promise<T | null> => { for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(100)) { const v = await f().catch(() => null); if (v) return v; } return null; };
@@ -100,6 +103,15 @@ try {
   await post("/api/chat/permission", { id: ask2!.id, optionId: allow(ask2!) });
   check("answered in the Rust window, the old window takes its card away", !!(await until(() => app.eval<boolean>(`${CARDS} === 0`), 3000)));
   await within(two.ended, 20_000, "turn two");
+
+  // 3b. A turn of the Rust window that is over before the old window asks again shows there too, once.
+  const quick = stream("/api/chat", { text: "quick five", requestId: crypto.randomUUID() });
+  const began = Date.now();
+  await within(quick.ended, 20_000, "the short turn");
+  const took = Date.now() - began;
+  check("a turn that was over before the old window asked shows there", !!(await until(() => app.eval<boolean>(`(${THREAD}).includes("quick five") && (${THREAD}).includes("Done at once.")`), 8000)), { took, thread: await app.eval(THREAD) });
+  await Bun.sleep(4500); // two more questions
+  check("and it shows once", (await app.eval<number>(`(${THREAD}).split("quick five").length - 1`)) === 1 && (await app.eval<number>(`(${THREAD}).split("go two").length - 1`)) === 1, await app.eval(THREAD));
 
   // 4. The old window sends; the Rust window can follow.
   await until(() => app.eval<boolean>(`!document.getElementById("send")?.disabled || true`));
