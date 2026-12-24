@@ -22,5 +22,9 @@ gtk = "0.19"
 png.workspace = true
 webkit2gtk = { version = "3", features = ["v2_38"] }
 
+# Loads the web view library of a package with the first page (src/library.rs).
+[target.'cfg(all(target_os = "linux", not(lucid_webkitgtk)))'.dependencies]
+libloading = "0.8"
+
 [lints]
 workspace = true

@@ -221,7 +221,7 @@ impl Launch {
     }
 
     /// The `ensureRuntimes` env (RUNTIME SEAM: no provisioning, only what already exists).
-    fn runtime_env(&self) -> Vec<(String, String)> {
+    pub(crate) fn runtime_env(&self) -> Vec<(String, String)> {
         let p = platform();
         let inherited_path = env_value(&self.inherited, EnvKeys::for_platform(p), "PATH");
         if let Some(package) = &self.package {

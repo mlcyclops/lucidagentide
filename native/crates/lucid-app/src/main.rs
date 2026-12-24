@@ -306,6 +306,24 @@ fn wire(launch: &Launch, ctx: &Arc<OnceLock<egui::Context>>) -> Result<Wire, Str
     })
 }
 
+/// `--check-install`: says which programs a start would use, or why it would not start. Opens nothing.
+#[expect(clippy::print_stdout, reason = "its answer goes to stdout")]
+fn check_install() -> eframe::Result {
+    match Launch::from_env() {
+        Ok(launch) => {
+            println!("engine={}", launch.bun.display());
+            for (name, value) in launch.runtime_env() {
+                println!("{name}={value}");
+            }
+            Ok(())
+        }
+        Err(why) => {
+            println!("{why}");
+            std::process::exit(1)
+        }
+    }
+}
+
 fn main() -> eframe::Result {
     if std::env::args().nth(1).as_deref() == Some("--version") {
         #[expect(clippy::print_stdout, reason = "--version prints to stdout")]
@@ -313,6 +331,9 @@ fn main() -> eframe::Result {
             println!("{}", env!("CARGO_PKG_VERSION"));
         }
         return Ok(());
+    }
+    if std::env::args().nth(1).as_deref() == Some("--check-install") {
+        return check_install();
     }
     lucid_webview::host::prepare();
     let ctx_cell: Arc<OnceLock<egui::Context>> = Arc::default();

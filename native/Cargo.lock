@@ -3192,6 +3192,7 @@ name = "lucid-webview"
 version = "0.1.0"
 dependencies = [
  "gtk",
+ "libloading",
  "lucid-base",
  "png",
  "raw-window-handle",

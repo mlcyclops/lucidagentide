@@ -31,7 +31,9 @@ pub(crate) struct Package {
 /// The user-facing reason when a part is missing, naming it.
 pub(crate) fn find(exe: &Path, platform: &str) -> Result<Option<Package>, String> {
     // The menu entry or a link may lead here through a symlink.
-    let exe = exe.canonicalize().map_or_else(|_| exe.to_owned(), plain);
+    let exe = exe
+        .canonicalize()
+        .map_or_else(|_| exe.to_owned(), |p| plain(&p));
     let Some(dir) = exe.parent() else {
         return Ok(None);
     };
@@ -96,11 +98,11 @@ fn join(root: &Path, path: &str) -> PathBuf {
 }
 
 /// Without the `\\?\` that Windows puts before a canonical path and that Bun does not take.
-fn plain(path: PathBuf) -> PathBuf {
+fn plain(path: &Path) -> PathBuf {
     path.to_str()
         .and_then(|p| p.strip_prefix(r"\\?\"))
         .filter(|p| p.as_bytes().get(1) == Some(&b':'))
-        .map_or_else(|| path.clone(), PathBuf::from)
+        .map_or_else(|| path.to_owned(), PathBuf::from)
 }
 
 impl Package {
@@ -204,6 +206,17 @@ mod tests {
         let dirs: Vec<_> = std::env::split_paths(get("PATH")).collect();
         let runtimes = p.resources.join("runtimes");
         assert_eq!(dirs, [runtimes, PathBuf::from("inherited")]);
+    }
+
+    #[test]
+    fn a_drive_path_loses_only_the_prefix_windows_gave_it() {
+        for (path, want) in [
+            (r"\\?\C:\a b\x.exe", r"C:\a b\x.exe"),
+            (r"\\?\UNC\host\share\x", r"\\?\UNC\host\share\x"),
+            ("/opt/x", "/opt/x"),
+        ] {
+            assert_eq!(plain(Path::new(path)), Path::new(want));
+        }
     }
 
     #[cfg(unix)]

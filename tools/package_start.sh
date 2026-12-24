@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Copyright (c) 2026 TechLead 187 LLC
+# SPDX-License-Identifier: BUSL-1.1
+#
+# tools/package_start.sh <folder of cargo xtask package>: starts the built app from a folder with a blank and an umlaut
+# in its name, with an empty home and a PATH that holds none of the programs it brings, waits for its engine, and
+# checks that closing it leaves none of its processes.
+set -euo pipefail
+work=$(mktemp -d)
+place="$work/Meine Prögramme"
+mkdir -p "$place" "$work/home"
+case $(uname -s) in
+Darwin) app="$place/Lucid Agent (Rust).app/Contents/MacOS/lucid-app"; ditto -x -k "$1"/LucidAgent-rust-macos-*.zip "$place" ;;
+Linux) app="$place/lucid-agent-rust/lucid-app"; tar -xzf "$1"/LucidAgent-rust-linux-*.tar.gz -C "$place" ;;
+*) app="$place/lucid-agent-rust/lucid-app.exe"; (cd "$1" && /c/Windows/System32/tar.exe -xf LucidAgent-rust-windows-*.zip -C "$(cygpath -w "$place")") ;;
+esac
+
+export HOME="$work/home" LUCID_JOB_OS_TASKS=0
+start=("$app")
+case $(uname -s) in
+Darwin) export PATH=/usr/bin:/bin:/usr/sbin:/sbin ;;
+Linux)
+    chmod -R a-w "$place"
+    if [ -z "${DISPLAY:-}" ]; then start=(xvfb-run -a "$app"); fi
+    export PATH=/usr/bin:/bin LIBGL_ALWAYS_SOFTWARE=1 ;;
+*)
+    home=$(cygpath -w "$HOME")
+    export USERPROFILE="$home" APPDATA="$home\\AppData\\Roaming" LOCALAPPDATA="$home\\AppData\\Local"
+    export PATH="/c/Windows/System32:/c/Windows:/usr/bin" ;;
+esac
+
+"${start[@]}" >"$work/app.log" 2>&1 &
+pid=$!
+answer=
+for _ in $(seq 1 300); do
+    answer=$(curl -s -m 2 http://127.0.0.1:5329/api/health || true)
+    [ -z "$answer" ] || break
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 0.2
+done
+echo "engine: ${answer:-no answer}"
+ours() {
+    case $(uname -s) in
+    Darwin | Linux) pgrep -f "$place" || true ;;
+    *) powershell.exe -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { \$_.ExecutablePath -like '*lucid-agent-rust*' } | ForEach-Object { \$_.ProcessId }" | tr -d '\r' ;;
+    esac
+}
+sleep 3
+alive=$(kill -0 "$pid" 2>/dev/null && echo yes || echo no)
+# The app itself, not xvfb-run around it. Ending it hard is the worse case: the engine has to notice by itself.
+case $(uname -s) in
+Darwin | Linux) pkill -f "$app" || true ;;
+*) for p in $(ours); do taskkill.exe //PID "$p" //F >/dev/null 2>&1 || true; break; done ;;
+esac
+for _ in $(seq 1 100); do
+    left=$(ours)
+    [ -n "$left" ] || break
+    sleep 0.2
+done
+cat "$work/app.log"
+find "$work/home" -name engine.log -exec tail -n 20 {} +
+chmod -R u+w "$work" && rm -rf "$work" || true
+[ -n "$answer" ] || { echo "::error::the engine did not answer"; exit 1; }
+[ "$alive" = yes ] || { echo "::error::the app ended by itself"; exit 1; }
+[ -z "$left" ] || { echo "::error::left running: $left"; exit 1; }

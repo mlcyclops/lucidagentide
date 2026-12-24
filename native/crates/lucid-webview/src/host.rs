@@ -30,20 +30,32 @@ pub struct Scale {
 /// Call first in `main`, before any thread or window: a view cannot be placed in a Wayland window, so
 /// where `XWayland` is there the whole app uses it.
 pub fn prepare() {
-    #[cfg(all(target_os = "linux", web_host))]
-    if std::env::var_os("DISPLAY").is_some() {
-        // SAFETY: the caller has started no thread yet, so nothing reads the environment meanwhile.
-        unsafe {
-            std::env::remove_var("WAYLAND_DISPLAY");
-            std::env::remove_var("WAYLAND_SOCKET");
+    #[cfg(target_os = "linux")]
+    let pages = cfg!(web_host) || on_demand();
+    #[cfg(target_os = "linux")]
+    if pages && std::env::var_os("DISPLAY").is_some() {
+        for name in ["WAYLAND_DISPLAY", "WAYLAND_SOCKET"] {
+            // SAFETY: the caller has started no thread yet, so nothing reads the environment meanwhile.
+            unsafe { std::env::remove_var(name) };
         }
     }
+}
+
+/// Whether a library beside the app brings the web view ([`crate::library`]).
+#[cfg(target_os = "linux")]
+fn on_demand() -> bool {
+    #[cfg(web_host)]
+    return false;
+    #[cfg(not(web_host))]
+    crate::library::exists()
 }
 
 /// The native views of one window.
 pub struct Host {
     #[cfg(web_host)]
     inner: native::Native,
+    #[cfg(all(target_os = "linux", not(web_host)))]
+    inner: crate::library::Host,
 }
 
 impl std::fmt::Debug for Host {
@@ -80,7 +92,33 @@ impl Host {
     }
 }
 
-#[cfg(not(web_host))]
+/// Without `web_host` a Linux app may have the web view as a library that loads with the first page.
+#[cfg(all(target_os = "linux", not(web_host)))]
+impl Host {
+    /// A host for `views`, or `None` in an app without the library. Starts nothing.
+    #[must_use]
+    pub fn new(views: Views, wake: Wake) -> Option<Self> {
+        crate::library::Host::new(views, wake).map(|inner| Self { inner })
+    }
+
+    /// Does what the panels asked for. Call it once a frame with the window.
+    pub fn run<W: HasWindowHandle>(&mut self, window: &W) {
+        self.inner.run(window);
+    }
+
+    /// Moves the views to where `place` has them this frame. One without a place is hidden, and all
+    /// are closed when no panel was drawn.
+    pub fn place(&mut self, place: impl Fn(ViewId) -> Option<Bounds>, scale: Scale) {
+        self.inner.place(place, scale);
+    }
+
+    /// Whether GTK, which has no loop of its own in this process, needs the app's frames.
+    pub fn needs_frames(&self) -> bool {
+        self.inner.needs_frames()
+    }
+}
+
+#[cfg(not(any(web_host, target_os = "linux")))]
 impl Host {
     /// A host for `views`, or `None` in a build that has no system web view, as this one.
     #[must_use]
@@ -479,8 +517,7 @@ mod native {
                 .iter()
                 .take(w.try_into().unwrap_or(0))
             {
-                let [_, r, g, b] = u32::from_ne_bytes(*px).to_be_bytes();
-                rgb.extend_from_slice(&[r, g, b]);
+                rgb.extend_from_slice(&u32::from_ne_bytes(*px).to_be_bytes()[1..]);
             }
         }
         let mut out = Vec::new();
