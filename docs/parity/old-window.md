@@ -21,16 +21,16 @@ mouse or by Search in a packaged Linux build and looked at.
 | --- | --- | --- |
 | Search: Knowledge World | `world` | yes |
 | Search and message box: Visualize | `viz` | yes |
-| Search: Fleet Orbit | `orbit` | SEEN |
+| Search: Fleet Orbit | `orbit` | yes |
 | Search: Tour | `tour` | yes |
-| Search: Mascot | `settings/miniLucid` | SEEN |
+| Search: Mascot | `settings/miniLucid` | yes |
 | Search: Creator Studio, Design editor | `creator`, `design` | Creator build only; Search leaves them out in the Agent build |
 | Rail and Search: Meetings | `meetings` | yes |
 | Rail and Search: Trainer | `trainer` | yes |
 | Rail and Search: Engineering Reports | `reports` | yes |
 | Rail and Search: Agent Builder | `agentBuilder` | yes |
 | Search: Games and guides | `games` | yes |
-| Search: Plugin store; buy, sign in or install in the store | `plugins` | SEEN |
+| Search: Plugin store; buy, sign in or install in the store | `plugins` | yes |
 | Open on a plugin that runs in a tab | `plugin/<id>` | no |
 | Search: Share session (live); "Sign in and share" at a relay that asks for an account | `share` | yes |
 | Search: Role KG Packs | `kgpacks` | yes |
@@ -79,6 +79,12 @@ page ends its requests before it goes; a page that does not answer within 0.7 se
 
 While the old window is open the app's own notices wait, because anything drawn over a web view hides it. A saved file is
 named in the bar.
+
+## Memory and processes
+
+The packaged Linux app holds 61 MB before the first opening, 602 with a World open and 144 after closing it. After 50
+more openings of Engineering Reports by mouse it held 150 MB, and no WebKit process was left. About 80 MB of that are
+WebKit's and GTK's libraries, which stay loaded.
 
 ## Keyboard
 
