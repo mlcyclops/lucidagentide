@@ -9,8 +9,11 @@ publish.workspace = true
 [dependencies]
 url = "2"
 regex = "1"
+ring = "0.17"
 encoding_rs = "0.8"
+base64 = "0.22"
 getrandom.workspace = true
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 lucid-base.workspace = true
 lucid-policy.workspace = true
 lucid-session.workspace = true

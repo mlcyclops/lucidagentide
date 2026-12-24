@@ -1,8 +1,9 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! The folders of the skill registry, walked one level at a time: below the root no level is a link. On
-//! Unix every step is taken from the open folder above it.
+//! The folders a skill store writes, walked one level at a time: neither the root nor a level below it is a
+//! link. On Unix every step is taken from the open folder above it, and new folders and files are the user's
+//! only.
 
 use std::ffi::OsStr;
 use std::fs::File;
@@ -34,8 +35,7 @@ mod unix {
     use std::io::Write as _;
     use std::os::fd::OwnedFd;
 
-    use rustix::fs::{AtFlags, CWD, FileType, Mode, OFlags, fchmod, mkdirat, openat};
-    use rustix::fs::{renameat, statat, unlinkat};
+    use rustix::fs::{AtFlags, CWD, Mode, OFlags, mkdirat, openat, renameat, unlinkat};
     use rustix::io::Errno;
 
     use super::{File, Missing, OsStr, Path, io, real_file, temp_name};
@@ -48,9 +48,10 @@ mod unix {
     pub(crate) struct Folder(OwnedFd);
 
     impl Folder {
-        /// The root, which the user may have linked elsewhere.
+        /// The root, a real folder.
         pub(crate) fn root(path: &Path) -> io::Result<Self> {
-            Ok(Self(openat(CWD, path, FOLDER, Mode::empty())?))
+            let flags = FOLDER | OFlags::NOFOLLOW;
+            Ok(Self(openat(CWD, path, flags, Mode::empty())?))
         }
 
         /// The folder `rel` below this one.
@@ -58,7 +59,7 @@ mod unix {
             let mut at = self.0.try_clone()?;
             for level in rel {
                 if missing == Missing::Create {
-                    match mkdirat(&at, level, Mode::RWXU | Mode::RWXG | Mode::RWXO) {
+                    match mkdirat(&at, level, Mode::RWXU) {
                         Ok(()) | Err(Errno::EXIST) => {}
                         Err(e) => return Err(e.into()),
                     }
@@ -73,22 +74,13 @@ mod unix {
             real_file::open_at(&self.0, Path::new(name))
         }
 
-        /// Writes `name` through a temp file and a rename. A replaced file keeps its permissions.
+        /// Writes `name` through a temp file and a rename.
         pub(crate) fn replace(&self, name: &OsStr, data: &[u8]) -> io::Result<()> {
-            let all = Mode::RWXU | Mode::RWXG | Mode::RWXO;
-            let kept = statat(&self.0, name, AtFlags::SYMLINK_NOFOLLOW)
-                .ok()
-                .filter(|s| FileType::from_raw_mode(s.st_mode) == FileType::RegularFile)
-                .map(|s| Mode::from_raw_mode(s.st_mode) & all);
             let tmp = temp_name()?;
-            // A new file gets what a plain write gives it: 0666 less the umask.
-            let plain = Mode::RUSR | Mode::WUSR | Mode::RGRP | Mode::WGRP | Mode::ROTH | Mode::WOTH;
             let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC;
-            let file = openat(&self.0, &tmp, flags, kept.unwrap_or(plain))?;
-            let written = kept
-                .map_or(Ok(()), |mode| fchmod(&file, mode))
-                .map_err(io::Error::from)
-                .and_then(|()| File::from(file).write_all(data))
+            let file = openat(&self.0, &tmp, flags, Mode::RUSR | Mode::WUSR)?;
+            let written = File::from(file)
+                .write_all(data)
                 .and_then(|()| Ok(renameat(&self.0, &tmp, &self.0, name)?));
             if written.is_err() {
                 let _ = unlinkat(&self.0, &tmp, AtFlags::empty()); // already renamed or gone
@@ -104,9 +96,9 @@ pub(crate) struct Folder(std::path::PathBuf);
 
 #[cfg(not(unix))]
 impl Folder {
-    /// The root, which the user may have linked elsewhere.
+    /// The root, a real folder.
     pub(crate) fn root(path: &Path) -> io::Result<Self> {
-        if path.is_dir() {
+        if path.symlink_metadata()?.is_dir() {
             Ok(Self(path.to_path_buf()))
         } else {
             Err(io::Error::from(io::ErrorKind::NotADirectory))

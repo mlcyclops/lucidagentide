@@ -8,35 +8,44 @@
 //! Fail-safe: a missing or panicking publisher yields a failed or no-op receipt. Publishing never makes
 //! a skill trusted or installed: trust is established by the reader (signature, scan, install). An
 //! unsigned artifact is stored but the signature-gated reader will not install it.
+//!
+//! A registry holds only real folders and regular files. A version is built beside the published one and
+//! swapped in, under the common `skills` lock, so a refused publish leaves the earlier one as it was.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fmt;
 use std::fs;
 use std::io;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::{MAIN_SEPARATOR, Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use lucid_base::path_guard::path_within;
+use icu_normalizer::ComposingNormalizerBorrowed;
+use lucid_base::atomic_file::with_retry;
 use lucid_policy::json::Value;
-use lucid_session::util::{cmp_utf16, home_dir, len_utf16, slice_utf16};
+use lucid_session::util::{cmp_utf16, home_dir, js_num, len_utf16, slice_utf16};
+use regex::Regex;
 use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 
 use crate::kgw_assets::device_name;
 use crate::registry_dir::{Folder, Missing};
-use crate::{js, real_file};
+use crate::{js, lock, real_file};
 
 const MANIFEST: &str = "artifact.json";
 const SKILL: &str = "SKILL.md";
-/// The largest `SKILL.md` or resource read back.
-const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
-/// The largest `artifact.json` read back.
-const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
-/// The most resource bytes read back for one artifact.
-const MAX_RESOURCES_BYTES: u64 = 64 * 1024 * 1024;
+/// The largest `SKILL.md` or `artifact.json`, written or read.
+pub(crate) const MAX_TEXT_BYTES: usize = 2 * 1024 * 1024;
+/// The largest resource.
+const MAX_RESOURCE_BYTES: usize = 32 * 1024 * 1024;
+/// The most resource bytes of one artifact.
+const MAX_RESOURCES_BYTES: usize = 128 * 1024 * 1024;
+/// How long a publish waits for another engine's write.
+pub(crate) const LOCK_WAIT: Duration = Duration::from_secs(10);
+/// First parts of a resource path that would take the place of a registry file, in [`path_key`] form.
+const RESERVED: [&str; 3] = ["skill.md", "artifact.json", ".lucid-registry.json"];
 
 /// Publishes and loads take turns, as in the single-threaded TS: a load sees one publish whole.
 static REGISTRY: Mutex<()> = Mutex::new(());
@@ -94,6 +103,8 @@ pub struct SkillArtifact {
     pub signature: Option<String>,
     /// Which key signed.
     pub key_id: Option<String>,
+    /// The same key over [`manifest_signing_text`]: `SKILL.md` and every resource.
+    pub manifest_signature: Option<String>,
     /// Scripts, references and assets.
     pub resources: Vec<SkillResource>,
 }
@@ -111,7 +122,7 @@ impl fmt::Debug for SkillArtifact {
     }
 }
 
-/// An artifact from a codified skill: the content digest and, with a signer, its signature.
+/// An artifact from a codified skill: the content digest and, with a signer, its two signatures.
 #[must_use]
 pub fn build_skill_artifact(
     name: &str,
@@ -125,6 +136,8 @@ pub fn build_skill_artifact(
         Some(s) => (Some(s.signature), Some(s.key_id)),
         None => (None, None),
     };
+    let manifest_signature =
+        sign.map(|s| s(&manifest_signing_text(name, version, content, &resources)).signature);
     SkillArtifact {
         name: name.to_owned(),
         version: version.to_owned(),
@@ -132,9 +145,165 @@ pub fn build_skill_artifact(
         digest,
         signature,
         key_id,
+        manifest_signature,
         resources,
     }
 }
+
+/// One resource in the signed list and in `artifact.json`: its path under `res`, size in UTF-8 bytes and
+/// SHA-256.
+#[derive(Debug, Serialize)]
+struct FileEntry<'a> {
+    path: &'a str,
+    size: usize,
+    sha256: String,
+}
+
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
+    js::hex(&Sha256::digest(bytes))
+}
+
+/// Sorted by path in UTF-16 code unit order.
+fn file_entries(resources: &[SkillResource]) -> Vec<FileEntry<'_>> {
+    let mut entries: Vec<FileEntry<'_>> = resources
+        .iter()
+        .map(|r| FileEntry {
+            path: &r.path,
+            size: r.content.len(),
+            sha256: sha256_hex(r.content.as_bytes()),
+        })
+        .collect();
+    entries.sort_by(|a, b| cmp_utf16(a.path, b.path));
+    entries
+}
+
+/// The exact text the manifest signature signs: JSON with this key order and no spaces, so no path can
+/// stand for two entries. Ed25519 signs these bytes, ECDSA P-256 their SHA-256.
+#[must_use]
+pub fn manifest_signing_text(
+    name: &str,
+    version: &str,
+    content: &str,
+    resources: &[SkillResource],
+) -> String {
+    #[derive(Serialize)]
+    struct Skill {
+        size: usize,
+        sha256: String,
+    }
+    #[derive(Serialize)]
+    struct Text<'a> {
+        format: &'a str,
+        name: &'a str,
+        version: &'a str,
+        skill: Skill,
+        resources: Vec<FileEntry<'a>>,
+    }
+    serde_json::to_string(&Text {
+        format: "lucid-skill-manifest-v1",
+        name,
+        version,
+        skill: Skill {
+            size: content.len(),
+            sha256: sha256_hex(content.as_bytes()),
+        },
+        resources: file_entries(resources),
+    })
+    .unwrap_or_default() // strings and numbers only: it cannot fail
+}
+
+/// The form two paths share when one file system may store them as one file: compatibility forms, case,
+/// final sigma and sharp s.
+fn path_key(path: &str) -> String {
+    ComposingNormalizerBorrowed::new_nfkc()
+        .normalize(path)
+        .to_lowercase()
+        .replace('\u{3c2}', "\u{3c3}")
+        .replace('\u{df}', "ss")
+}
+
+static DEVICE: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    Regex::new(r"^(con|prn|aux|nul|com[0-9]|lpt[0-9]|conin\$|conout\$)(\..*)?$").ok()
+});
+static HIDDEN: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"[\\:\x00-\x1f\x7f\x{fffd}\p{Cf}]").ok());
+
+/// Whether `path` is well-formed text of plain relative segments: no empty, `.` or `..` part, backslash,
+/// colon, control or format character, device name, or part over 200 bytes or ending in a dot or space,
+/// and a first part that names no registry file.
+#[must_use]
+pub fn safe_resource_path(path: &str) -> bool {
+    // A pattern that did not compile refuses everything.
+    let is = |re: &LazyLock<Option<Regex>>, s: &str| re.as_ref().is_none_or(|re| re.is_match(s));
+    if path.is_empty() || len_utf16(path) > 400 || is(&HIDDEN, path) {
+        return false;
+    }
+    let first = path.split('/').next().unwrap_or("");
+    !RESERVED.contains(&path_key(first).as_str())
+        && path.split('/').all(|part| {
+            !matches!(part, "" | "." | "..")
+                && !part.ends_with(['.', ' '])
+                && !is(&DEVICE, &path_key(part))
+                && part.len() <= 200
+        })
+}
+
+/// Why these resource paths cannot be written as one tree: two that may be one file, or one that is also the
+/// folder of another.
+#[must_use]
+pub fn resource_tree_problem(paths: &[&str]) -> Option<String> {
+    let mut keys = HashSet::new();
+    for path in paths {
+        if !keys.insert(path_key(path)) {
+            return Some(format!(
+                "two resources may share one file: \"{}\"",
+                slice_utf16(path, 80)
+            ));
+        }
+    }
+    keys.iter().find_map(|key| {
+        key.match_indices('/')
+            .filter_map(|(at, _)| key.get(..at))
+            .find(|folder| keys.contains(*folder))
+            .map(|folder| {
+                format!(
+                    "a resource is also the folder of another: \"{}\"",
+                    slice_utf16(folder, 80)
+                )
+            })
+    })
+}
+
+/// The organization's policy file, as publishing asks it.
+#[derive(Debug, Clone, Copy)]
+#[expect(clippy::exhaustive_enums, reason = "usable or not")]
+pub enum PolicyFile<'a> {
+    /// It is there and cannot be used.
+    Damaged,
+    /// Its `skillRegistry` key; `None` with no key or no file.
+    SkillRegistry(Option<&'a Value>),
+}
+
+/// Why the organization's policy refuses publishing. Anything but an absent `enabled` or `true` refuses.
+#[must_use]
+pub fn publish_refusal(policy: PolicyFile<'_>) -> Option<&'static str> {
+    let PolicyFile::SkillRegistry(skill_registry) = policy else {
+        return Some("your organization's policy file cannot be read, so publishing is off");
+    };
+    match skill_registry {
+        None => None,
+        Some(registry) if !registry.is_object() => {
+            Some("your organization's skill registry policy cannot be read, so publishing is off")
+        }
+        Some(registry) => match registry.get("enabled") {
+            None | Some(Value::Bool(true)) => None,
+            Some(_) => Some("publishing is turned off by your organization's policy"),
+        },
+    }
+}
+
+/// Asks the organization's policy at the moment of a publish: why it is refused, if it is.
+pub type PublishPolicy = Arc<dyn Fn() -> Option<String> + Send + Sync>;
 
 /// How one publish went.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -214,7 +383,7 @@ fn receipt(a: &SkillArtifact, publisher: &str, result: Result<String, String>) -
 }
 
 /// `^[a-z0-9]+(?:-[a-z0-9]+)*$`.
-fn valid_name(slug: &str) -> bool {
+pub(crate) fn valid_name(slug: &str) -> bool {
     slug.split('-')
         .all(|w| !w.is_empty() && w.bytes().all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9')))
 }
@@ -229,7 +398,7 @@ fn valid_version(version: &str) -> bool {
 
 /// Windows keeps every part of `path` as it is written: no character it refuses or reads as a drive or
 /// a stream, no dot or space at the end that it drops, no device name, none over 255 UTF-16 units.
-fn windows_keeps(path: &str) -> bool {
+pub(crate) fn windows_keeps(path: &str) -> bool {
     path.split(['/', '\\'])
         .filter(|part| !matches!(*part, "" | "." | ".."))
         .all(|part| {
@@ -242,42 +411,6 @@ fn windows_keeps(path: &str) -> bool {
         })
 }
 
-/// `root` made absolute and normal, as text: what [`inside`] builds on.
-fn absolute(root: &Path) -> Option<String> {
-    let root = std::path::absolute(root)
-        .ok()?
-        .into_os_string()
-        .into_string()
-        .ok()?;
-    path_within(&root, &root)
-}
-
-/// `rel` under `dir`, only when it stays strictly inside.
-fn inside(dir: &str, rel: &str) -> Option<String> {
-    path_within(dir, &format!("{dir}{MAIN_SEPARATOR}{rel}")).filter(|p| p != dir)
-}
-
-/// The files of a resource list, by their path below the version's folder.
-type Files<'a> = Vec<(PathBuf, &'a SkillResource)>;
-
-/// What [`load_from_local_registry`] would read is within its bounds.
-fn loads_back(content: &str, files: &Files<'_>, manifest: &[u8]) -> bool {
-    let len = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
-    // Every listing of a path reads what was written to it last.
-    let sizes: HashMap<&Path, u64> = files
-        .iter()
-        .map(|(at, r)| (at.as_path(), len(r.content.len())))
-        .collect();
-    len(content.len()) <= MAX_FILE_BYTES
-        && len(manifest.len()) <= MAX_MANIFEST_BYTES
-        && sizes.values().all(|&n| n <= MAX_FILE_BYTES)
-        && files
-            .iter()
-            .filter_map(|(at, _)| sizes.get(at.as_path()))
-            .fold(0, |total: u64, &n| total.saturating_add(n))
-            <= MAX_RESOURCES_BYTES
-}
-
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Manifest<'a> {
@@ -285,12 +418,15 @@ struct Manifest<'a> {
     version: &'a str,
     digest: &'a str,
     signature: &'a str,
+    #[serde(rename = "manifestSignature")]
+    second_signature: &'a str,
     key_id: &'a str,
-    resources: &'a [&'a str],
+    resources: Vec<&'a str>,
+    files: Vec<FileEntry<'a>>,
     published_at: String,
 }
 
-fn now_iso() -> String {
+pub(crate) fn now_iso() -> String {
     let ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis());
@@ -310,81 +446,181 @@ struct Counters {
     last_error: Option<String>,
 }
 
+/// Why `a` cannot be published whole, checked before anything is written.
+fn refusal(a: &SkillArtifact) -> Option<String> {
+    if !valid_name(&a.name) || !valid_version(&a.version) {
+        return Some("invalid skill name or version".into());
+    }
+    if let Some(bad) = a.resources.iter().find(|r| !safe_resource_path(&r.path)) {
+        return Some(format!(
+            "resource path \"{}\" must be a plain relative path under res",
+            slice_utf16(&bad.path, 80)
+        ));
+    }
+    let paths: Vec<&str> = a.resources.iter().map(|r| r.path.as_str()).collect();
+    if let Some(problem) = resource_tree_problem(&paths) {
+        return Some(problem);
+    }
+    let mut names = [a.name.as_str(), a.version.as_str()]
+        .into_iter()
+        .chain(paths);
+    if cfg!(windows) && !names.all(windows_keeps) {
+        return Some("a name or resource path that Windows cannot keep".into());
+    }
+    if a.content.len() > MAX_TEXT_BYTES {
+        return Some("SKILL.md is over the 2 MiB limit".into());
+    }
+    if let Some(big) = a
+        .resources
+        .iter()
+        .find(|r| r.content.len() > MAX_RESOURCE_BYTES)
+    {
+        return Some(format!(
+            "resource \"{}\" is over the 32 MiB limit",
+            slice_utf16(&big.path, 80)
+        ));
+    }
+    let total = a.resources.iter().map(|r| r.content.len()).sum::<usize>();
+    (total > MAX_RESOURCES_BYTES)
+        .then(|| "the extra files are over the 128 MiB limit together".into())
+}
+
+fn linked() -> io::Error {
+    io::Error::other("the registry folder holds a link or a file where a folder belongs")
+}
+
+/// Six random bytes, hex: the tag of a folder being built or replaced.
+pub(crate) fn tag() -> io::Result<String> {
+    let mut random = [0; 6];
+    getrandom::fill(&mut random).map_err(io::Error::other)?;
+    Ok(js::hex(&random))
+}
+
+/// Puts the folder `fresh` in the place of `dir`, which goes to `aside` when it is there. A failure leaves
+/// `dir` as it was. Whether something was moved aside.
+pub(crate) fn swap_in(fresh: &Path, dir: &Path, aside: &Path) -> io::Result<bool> {
+    let had = dir.symlink_metadata().is_ok();
+    if had {
+        with_retry(|| fs::rename(dir, aside))?;
+    }
+    if let Err(e) = with_retry(|| fs::rename(fresh, dir)) {
+        if had {
+            let _ = with_retry(|| fs::rename(aside, dir)); // reported by the error below
+        }
+        return Err(e);
+    }
+    Ok(had)
+}
+
 /// The default publisher: `<root>/<name>/<version>/{SKILL.md, artifact.json, res/…}`.
-#[derive(Debug)]
 pub struct LocalRegistryPublisher {
     root: PathBuf,
+    policy: PublishPolicy,
     counters: Mutex<Counters>,
 }
 
+impl fmt::Debug for LocalRegistryPublisher {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LocalRegistryPublisher")
+            .field("root", &self.root)
+            .finish_non_exhaustive()
+    }
+}
+
 impl LocalRegistryPublisher {
-    /// A publisher writing under `root`.
+    /// A publisher writing under `root`, with no organization policy. [`Self::with_policy`] adds one.
     #[must_use]
     pub fn new(root: PathBuf) -> Self {
         Self {
             root,
+            policy: Arc::new(|| None),
             counters: Mutex::default(),
         }
+    }
+
+    /// Asks `policy` before every publish.
+    #[must_use]
+    pub fn with_policy(mut self, policy: PublishPolicy) -> Self {
+        self.policy = policy;
+        self
     }
 
     fn counters(&self) -> std::sync::MutexGuard<'_, Counters> {
         self.counters.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Writes the files, the manifest last, into real folders of the registry `root`. `dir` is the
-    /// version's folder. Nothing is written for a skill that would not load back.
-    fn write(a: &SkillArtifact, root: &str, dir: &str) -> io::Result<()> {
-        let mut names = [a.name.as_str(), a.version.as_str()]
-            .into_iter()
-            .chain(a.resources.iter().map(|r| r.path.as_str()));
-        if cfg!(windows) && !names.all(windows_keeps) {
-            return Err(io::Error::other(
-                "a name or resource path that Windows cannot keep",
-            ));
-        }
-        let res = format!("{dir}{MAIN_SEPARATOR}res");
-        // A path leading out of `res` is left out.
-        let files: Files<'_> = a
-            .resources
-            .iter()
-            .filter(|r| !r.path.is_empty())
-            .filter_map(|r| {
-                let dest = inside(&res, &r.path)?;
-                Some((Path::new(&dest).strip_prefix(dir).ok()?.to_path_buf(), r))
-            })
-            .collect();
-        let paths: Vec<&str> = files.iter().map(|(_, r)| r.path.as_str()).collect();
-        let manifest = Manifest {
+    /// Builds the version's folder beside the published one and swaps it in. Gives that folder.
+    fn write(a: &SkillArtifact, root: &Path) -> io::Result<PathBuf> {
+        let manifest = serde_json::to_vec_pretty(&Manifest {
             name: &a.name,
             version: &a.version,
             digest: &a.digest,
             signature: a.signature.as_deref().unwrap_or(""),
+            second_signature: a.manifest_signature.as_deref().unwrap_or(""),
             key_id: a.key_id.as_deref().unwrap_or(""),
-            resources: &paths,
+            resources: a.resources.iter().map(|r| r.path.as_str()).collect(),
+            files: file_entries(&a.resources),
             published_at: now_iso(),
-        };
-        let json = serde_json::to_vec_pretty(&manifest)?;
-        if !loads_back(&a.content, &files, &json) {
+        })?;
+        if manifest.len() > MAX_TEXT_BYTES {
             return Err(io::Error::other(
-                "the skill is over the registry's size limits",
+                "the list of extra files is over the 2 MiB manifest limit",
             ));
         }
-        fs::create_dir_all(root)?;
-        let below = Path::new(dir)
-            .strip_prefix(root)
-            .map_err(io::Error::other)?;
-        let version = Folder::root(Path::new(root))?.walk(below, Missing::Create)?;
-        version.replace(OsStr::new(SKILL), a.content.as_bytes())?;
-        for (at, r) in &files {
-            let (Some(folder), Some(name)) = (at.parent(), at.file_name()) else {
-                return Err(io::Error::from(io::ErrorKind::InvalidInput));
-            };
-            version
-                .walk(folder, Missing::Create)?
-                .replace(name, r.content.as_bytes())?;
+        create_private_dirs(root)?;
+        // The lock lies beside the registry folder: inside it, `locks` would be a skill name.
+        let beside = root.parent().unwrap_or(root);
+        let _lock = lock::writer(beside, "skills", LOCK_WAIT)?;
+        let skill = Folder::root(root)
+            .and_then(|r| r.walk(Path::new(&a.name), Missing::Create))
+            .map_err(|_| linked())?;
+        let dir = root.join(&a.name).join(&a.version);
+        for level in [&dir, &dir.join("res")] {
+            if level.symlink_metadata().is_ok_and(|m| !m.is_dir()) {
+                return Err(linked());
+            }
         }
-        version.replace(OsStr::new(MANIFEST), &json)
+        let tag = tag()?;
+        let fresh_name = format!(".{}.{tag}.new", a.version);
+        let fresh = dir.with_file_name(&fresh_name);
+        let old = dir.with_file_name(format!(".{}.{tag}.old", a.version));
+        let written = skill
+            .walk(Path::new(&fresh_name), Missing::Create)
+            .and_then(|version| {
+                for r in &a.resources {
+                    let at = Path::new("res").join(&r.path);
+                    let (Some(folder), Some(name)) = (at.parent(), at.file_name()) else {
+                        return Err(io::Error::from(io::ErrorKind::InvalidInput));
+                    };
+                    version
+                        .walk(folder, Missing::Create)?
+                        .replace(name, r.content.as_bytes())?;
+                }
+                version.replace(OsStr::new(SKILL), a.content.as_bytes())?;
+                version.replace(OsStr::new(MANIFEST), &manifest)
+            })
+            .and_then(|()| swap_in(&fresh, &dir, &old));
+        match written {
+            Ok(had) => {
+                if had {
+                    let _ = fs::remove_dir_all(&old); // a leftover hidden folder is never loaded
+                }
+                Ok(dir)
+            }
+            Err(e) => {
+                let _ = fs::remove_dir_all(&fresh); // may not have been made
+                Err(e)
+            }
+        }
     }
+}
+
+fn create_private_dirs(path: &Path) -> io::Result<()> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(path)
 }
 
 impl RegistryPublisher for LocalRegistryPublisher {
@@ -397,39 +633,30 @@ impl RegistryPublisher for LocalRegistryPublisher {
     }
 
     fn publish(&self, a: &SkillArtifact) -> PublishReceipt {
-        let refuse = |why: &str| {
-            self.counters().failed += 1;
-            receipt(a, self.name(), Err(why.to_owned()))
-        };
-        if !valid_name(&a.name) || !valid_version(&a.version) {
-            return refuse("invalid skill name or version");
-        }
-        let below = format!("{}{MAIN_SEPARATOR}{}", a.name, a.version);
-        let target = absolute(&self.root).and_then(|root| {
-            let dir = inside(&root, &below)?;
-            Some((root, dir))
-        });
-        let Some((root, dir)) = target else {
-            return refuse("unsafe publish path");
-        };
-        let written = {
+        let written = if let Some(why) = (self.policy)().or_else(|| refusal(a)) {
+            Err(why)
+        } else {
             let _one = REGISTRY.lock().unwrap_or_else(PoisonError::into_inner);
-            Self::write(a, &root, &dir)
+            std::path::absolute(&self.root)
+                .and_then(|root| Self::write(a, &root))
+                .map_err(|e| slice_utf16(&e.to_string(), 200).to_owned())
         };
         let mut counters = self.counters();
-        match written {
-            Ok(()) => {
+        match &written {
+            Ok(_) => {
                 counters.published += 1;
                 counters.last_error = None;
-                receipt(a, self.name(), Ok(dir))
             }
-            Err(e) => {
-                let why = slice_utf16(&e.to_string(), 200).to_owned();
+            Err(why) => {
                 counters.failed += 1;
                 counters.last_error = Some(why.clone());
-                receipt(a, self.name(), Err(why))
             }
         }
+        receipt(
+            a,
+            self.name(),
+            written.map(|dir| dir.to_string_lossy().into_owned()),
+        )
     }
 
     fn status(&self) -> PublisherStatus {
@@ -455,8 +682,10 @@ pub struct RegistrySkillArtifact {
     pub version: String,
     /// The signed `SKILL.md` body.
     pub content: String,
-    /// Base64 Ed25519 over the content, "" when unsigned.
+    /// Base64 over the content, "" when unsigned.
     pub signature: String,
+    /// Base64 over [`manifest_signing_text`], "" when absent.
+    pub manifest_signature: String,
     /// Which key signed, "" when unknown.
     pub key_id: String,
     /// Provenance.
@@ -476,86 +705,132 @@ impl fmt::Debug for RegistrySkillArtifact {
     }
 }
 
-/// A regular file of an open registry folder, decoded lossily as Node's `readFileSync(.., "utf8")`.
-fn read_text(folder: &Folder, name: &OsStr, max: u64) -> io::Result<String> {
-    let bytes = real_file::read_capped(folder.open(name)?, max)?;
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+/// The bytes of a regular file of an open registry folder.
+fn read_file(folder: &Folder, name: &OsStr, max: usize) -> Option<Vec<u8>> {
+    let max = u64::try_from(max).unwrap_or(u64::MAX);
+    real_file::read_capped(folder.open(name).ok()?, max).ok()
 }
 
-/// The lexically latest entry of `dir`.
-fn latest(dir: &str) -> Option<String> {
-    fs::read_dir(dir)
+/// The latest version folder of `skill` that has a manifest.
+fn latest(skill: &Path) -> Option<String> {
+    fs::read_dir(skill)
         .ok()?
         .filter_map(Result::ok)
-        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|v| valid_version(v))
+        .filter(|v| {
+            let manifest = skill.join(v).join(MANIFEST);
+            manifest.symlink_metadata().is_ok_and(|m| m.is_file())
+        })
         .max_by(|a, b| cmp_utf16(a, b))
 }
 
-/// A published artifact of the local registry. No `version` means the lexically latest. `None` when it
-/// is not there, any file it lists cannot be read from a real folder of the registry, or it is over the
-/// size bounds: never a part of one.
+/// The files `manifest` lists under `res`: each a regular file whose size and SHA-256 match its entry, or
+/// none of them.
+fn load_resources(
+    folder: &Folder,
+    manifest: &Value,
+    listed: &[&str],
+) -> Option<Vec<SkillResource>> {
+    let entries: HashMap<&str, &Value> = manifest
+        .get("files")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|e| Some((e.get("path")?.as_str()?, e)))
+        .collect();
+    let mut total = 0;
+    let mut resources = Vec::with_capacity(listed.len());
+    for &path in listed {
+        let entry = entries.get(path)?;
+        let size = entry.get("size")?.as_f64()?;
+        let sha256 = entry.get("sha256")?.as_str()?;
+        let at = Path::new("res").join(path);
+        let parent = folder.walk(at.parent()?, Missing::Refuse).ok()?;
+        let bytes = read_file(&parent, at.file_name()?, MAX_RESOURCE_BYTES)?;
+        total += bytes.len();
+        let as_listed = js_num(size) == bytes.len().to_string() && sha256_hex(&bytes) == sha256;
+        if !as_listed || total > MAX_RESOURCES_BYTES {
+            return None;
+        }
+        resources.push(SkillResource {
+            path: path.to_owned(),
+            content: String::from_utf8(bytes).ok()?, // extra files are UTF-8 text
+        });
+    }
+    Some(resources)
+}
+
+/// A published artifact of the local registry. No `version` means the latest one with a manifest. `None`
+/// when it is not there, a field of its manifest has the wrong type, or any file it lists is missing, not a
+/// regular file below real folders, changed or over the size limits: never a part of one.
 #[must_use]
 pub fn load_from_local_registry(
     name: &str,
     version: Option<&str>,
     root: &Path,
 ) -> Option<RegistrySkillArtifact> {
-    let root = absolute(root)?;
-    let skill_dir = inside(&root, name)?;
-    let _one = REGISTRY.lock().unwrap_or_else(PoisonError::into_inner);
-    let version = match version {
-        Some(v) => v.to_owned(),
-        None => latest(&skill_dir)?,
-    };
-    if version.is_empty() {
+    if !valid_name(name) {
         return None;
     }
-    let dir = inside(&skill_dir, &version)?;
-    let below = Path::new(&dir).strip_prefix(&root).ok()?;
-    let folder = Folder::root(Path::new(&root))
+    let root = std::path::absolute(root).ok()?;
+    let _one = REGISTRY.lock().unwrap_or_else(PoisonError::into_inner);
+    let skill = Folder::root(&root)
         .ok()?
-        .walk(below, Missing::Refuse)
+        .walk(Path::new(name), Missing::Refuse)
         .ok()?;
-    let file = |name: &str, max| read_text(&folder, OsStr::new(name), max).ok();
-    let content = file(SKILL, MAX_FILE_BYTES)?;
-    let manifest = Value::parse(&file(MANIFEST, MAX_MANIFEST_BYTES)?).ok()?;
-    let text = |k| {
-        manifest
-            .get(k)
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned()
+    let version = match version {
+        Some(v) => v.to_owned(),
+        None => latest(&root.join(name))?,
     };
-    let res = format!("{dir}{MAIN_SEPARATOR}res");
-    let mut resources = Vec::new();
-    let mut total: u64 = 0;
-    let listed = match manifest.get("resources") {
-        Some(Value::Array(a)) => a.as_slice(),
-        _ => &[],
-    };
-    for rel in listed.iter().filter_map(Value::as_str) {
-        if cfg!(windows) && !windows_keeps(rel) {
-            return None;
-        }
-        let src = inside(&res, rel)?;
-        let src = Path::new(&src).strip_prefix(&dir).ok()?;
-        let at = folder.walk(src.parent()?, Missing::Refuse).ok()?;
-        let content = read_text(&at, src.file_name()?, MAX_FILE_BYTES).ok()?;
-        total = total.saturating_add(u64::try_from(content.len()).unwrap_or(u64::MAX));
-        if total > MAX_RESOURCES_BYTES {
-            return None;
-        }
-        resources.push(SkillResource {
-            path: rel.to_owned(),
-            content,
-        });
+    if !valid_version(&version) {
+        return None;
     }
+    let folder = skill.walk(Path::new(&version), Missing::Refuse).ok()?;
+    let content = read_file(&folder, OsStr::new(SKILL), MAX_TEXT_BYTES)?;
+    let manifest = read_file(&folder, OsStr::new(MANIFEST), MAX_TEXT_BYTES)?;
+    let manifest = Value::parse(&String::from_utf8_lossy(&manifest)).ok()?;
+    if !matches!(manifest, Value::Object(_) | Value::Array(_)) {
+        return None;
+    }
+    // A field with the wrong type means no artifact; `null` counts as absent.
+    let text = |key| match manifest.get(key) {
+        None | Some(Value::Null) => Some(String::new()),
+        Some(Value::String(s)) => Some(s.clone()),
+        Some(_) => None,
+    };
+    let list = |key| match manifest.get(key) {
+        None | Some(Value::Null) => Some(None),
+        Some(Value::Array(a)) => Some(Some(a.as_slice())),
+        Some(_) => None,
+    };
+    let (signature, key_id) = (text("signature")?, text("keyId")?);
+    let manifest_signature = text("manifestSignature")?;
+    let listed: Vec<&str> = list("resources")?
+        .unwrap_or_default()
+        .iter()
+        .map(Value::as_str)
+        .collect::<Option<_>>()?;
+    if !listed.iter().all(|p| safe_resource_path(p)) || resource_tree_problem(&listed).is_some() {
+        return None;
+    }
+    let resources = if list("files")?.is_none() && manifest_signature.is_empty() {
+        // Published without the list of files: none is read, and the installer leaves the named ones out.
+        let named = |path: &str| SkillResource {
+            path: path.to_owned(),
+            content: String::new(),
+        };
+        listed.into_iter().map(named).collect()
+    } else {
+        load_resources(&folder, &manifest, &listed)?
+    };
     Some(RegistrySkillArtifact {
         name: name.to_owned(),
         registry_ref: format!("local:{name}:{version}"),
-        content,
-        signature: text("signature"),
-        key_id: text("keyId"),
+        content: String::from_utf8_lossy(&content).into_owned(),
+        signature,
+        manifest_signature,
+        key_id,
         version,
         resources,
     })
@@ -570,9 +845,15 @@ fn panic_words(panic: &(dyn std::any::Any + Send)) -> &str {
 }
 
 /// Fans one artifact out to publishers.
-#[derive(Default)]
 pub struct PublishDispatcher {
     publishers: Vec<Arc<dyn RegistryPublisher>>,
+    policy: PublishPolicy,
+}
+
+impl Default for PublishDispatcher {
+    fn default() -> Self {
+        Self::new(Vec::new())
+    }
 }
 
 impl fmt::Debug for PublishDispatcher {
@@ -587,7 +868,17 @@ impl PublishDispatcher {
     /// A dispatcher over `publishers`.
     #[must_use]
     pub fn new(publishers: Vec<Arc<dyn RegistryPublisher>>) -> Self {
-        Self { publishers }
+        Self {
+            publishers,
+            policy: Arc::new(|| None),
+        }
+    }
+
+    /// Asks `policy` before every publish: a refusal reaches no publisher, remote ones included.
+    #[must_use]
+    pub fn with_policy(mut self, policy: PublishPolicy) -> Self {
+        self.policy = policy;
+        self
     }
 
     /// Replaces the publishers.
@@ -623,6 +914,13 @@ impl PublishDispatcher {
                 receipt(a, p.name(), Err(why))
             })
         };
+        if let Some(why) = (self.policy)() {
+            let refused = |name: &str| receipt(a, name, Err(why.clone()));
+            return match targets {
+                Some(targets) => targets.iter().map(|t| refused(t)).collect(),
+                None => self.publishers.iter().map(|p| refused(p.name())).collect(),
+            };
+        }
         let Some(targets) = targets else {
             return self.publishers.iter().map(run).collect();
         };
@@ -689,14 +987,15 @@ pub struct SkillRegistryConfig {
     pub remotes: Vec<RemoteTarget>,
 }
 
-/// The active publishers: the local one unless publishing is disabled, and each declared remote that
-/// has a registered publisher.
+/// The active publishers: the local one and each declared remote that has a registered publisher; none when
+/// publishing is off.
 #[must_use]
 pub fn publishers_for(
     config: Option<&SkillRegistryConfig>,
     remotes: &RemotePublishers,
+    policy: &PublishPolicy,
 ) -> Vec<Arc<dyn RegistryPublisher>> {
-    if config.is_some_and(|c| c.enabled == Some(false)) {
+    if config.is_some_and(|c| c.enabled == Some(false)) || policy().is_some() {
         return Vec::new();
     }
     let root = config
@@ -704,8 +1003,9 @@ pub fn publishers_for(
         .filter(|r| !r.is_empty())
         .map(PathBuf::from)
         .or_else(default_local_root);
-    let local =
-        root.map(|r| -> Arc<dyn RegistryPublisher> { Arc::new(LocalRegistryPublisher::new(r)) });
+    let local = root.map(|r| -> Arc<dyn RegistryPublisher> {
+        Arc::new(LocalRegistryPublisher::new(r).with_policy(Arc::clone(policy)))
+    });
     let declared = config.map_or(&[][..], |c| c.remotes.as_slice());
     local
         .into_iter()

@@ -3,7 +3,7 @@
 
 use lucid_skills::skill_publish::{
     LocalRegistryPublisher, RegistryPublisher, SkillResource, SkillSignature, build_skill_artifact,
-    load_from_local_registry,
+    load_from_local_registry, safe_resource_path,
 };
 use serde_json::{Value, json};
 
@@ -16,6 +16,22 @@ fn timeless(text: &str) -> String {
     let (head, rest) = text.split_once("\"publishedAt\": \"").expect("publishedAt");
     let (_, tail) = rest.split_once('"').expect("end of the time");
     format!("{head}\"publishedAt\": \"T\"{tail}")
+}
+
+/// Whether the original published this case.
+fn valid(want: &Value) -> bool {
+    want["receipt"]["ok"] == true
+}
+
+/// The manifest without the two fields only this port writes: the second signature and the list of files.
+fn as_the_original(manifest: &str) -> String {
+    let (head, rest) = manifest
+        .split_once("  \"manifestSignature\": ")
+        .expect("manifestSignature");
+    let (_, rest) = rest.split_once('\n').expect("its line");
+    let (middle, rest) = rest.split_once("  \"files\": ").expect("files");
+    let (_, tail) = rest.split_once("  \"publishedAt\": ").expect("publishedAt");
+    format!("{head}{middle}  \"publishedAt\": {tail}")
 }
 
 pub(crate) fn run(m: &Value) {
@@ -51,7 +67,7 @@ pub(crate) fn run(m: &Value) {
         let location = receipt.location.take();
         let manifest = location.map(|dir| {
             let path = std::path::Path::new(&dir).join("artifact.json");
-            timeless(&std::fs::read_to_string(path).expect("manifest"))
+            as_the_original(&timeless(&std::fs::read_to_string(path).expect("manifest")))
         });
         let loaded = receipt
             .ok
@@ -68,14 +84,18 @@ pub(crate) fn run(m: &Value) {
             });
         let got = json!({ "digest": artifact.digest, "receipt": receipt, "manifest": manifest, "loaded": loaded });
         let mut want = c["out"].clone();
-        // Stricter than the original on Windows, which has no `"` in a name: nothing is written for
-        // such a skill, where the original stops at that file.
-        if cfg!(windows) && artifact.resources.iter().any(|r| r.path.contains('"')) {
-            want["receipt"]["ok"] = json!(false);
-            want["receipt"]["reason"] = json!("a name or resource path that Windows cannot keep");
-            want["manifest"] = Value::Null;
-            want["loaded"] = Value::Null;
+        // Stricter than the original: a resource path that is not a plain path under `res` refuses the
+        // whole publish, and on Windows so does a name it cannot keep. Nothing is written.
+        let plain = artifact
+            .resources
+            .iter()
+            .all(|r| safe_resource_path(&r.path));
+        let kept = !cfg!(windows) || !artifact.resources.iter().any(|r| r.path.contains('"'));
+        if valid(&want) && !(plain && kept) {
+            assert_eq!(got["receipt"]["ok"], false, "publish[{i}] {input}");
+            assert_eq!(got["manifest"], Value::Null, "publish[{i}]");
             assert!(!root.join(&artifact.name).exists(), "publish[{i}] wrote");
+            want = got.clone();
         }
         assert_eq!(got, want, "publish[{i}] {input}");
         let _ = std::fs::remove_dir_all(&root);
