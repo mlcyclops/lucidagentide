@@ -357,6 +357,147 @@ fn a_second_press_does_not_answer_the_next_request() {
     }
 }
 
+fn asking_as(id: &str, ask: &str, what: &str) -> Value {
+    let mut l = asking(id, "alpha", what);
+    l["pendingApproval"]["id"] = json!(ask);
+    l
+}
+
+/// What an engine with request ids says to an answer that named another request than the open one.
+fn changed(ask: &str, what: &str) -> Value {
+    json!({"ok": false, "changed": true, "pendingApproval": {"id": ask, "summary": what, "kind": "bash"}})
+}
+
+const CHANGED: &str = "The request has changed. The new one is shown.";
+
+#[test]
+fn an_answer_names_the_request_on_the_card() {
+    for (button, want) in [
+        (
+            "Allow",
+            json!({"laneId": "a", "askId": "r1", "allow": true}),
+        ),
+        (
+            "Session",
+            json!({"laneId": "a", "askId": "r1", "allow": true, "scope": "session"}),
+        ),
+        (
+            "\u{d7} Deny",
+            json!({"laneId": "a", "askId": "r1", "allow": false}),
+        ),
+    ] {
+        let f = fake(&[asking_as("a", "r1", "Run: ls")]);
+        let mut h = fleet(&f);
+        let at = h.get_by_label(button).rect().center();
+        click_at(&mut h, at, 2);
+        assert_eq!(f.posts("/api/fleet/answer"), [want]);
+    }
+}
+
+#[test]
+fn a_refused_answer_shows_the_new_request_and_says_so() {
+    let f = fake(&[asking_as("a", "r1", "Run: ls")]);
+    f.set("/api/fleet/answer", &changed("r2", "Run: git push --force"));
+    let mut h = fleet(&f);
+    // A status asked before the answer lists the first request; it lands after the refusal.
+    f.hold("/api/fleet/status");
+    h.run_steps(200);
+    let allow = first(&h, "Allow");
+    click_at(&mut h, allow, 2);
+    assert!(has(&h, "Run: git push --force"), "the refusal brings it");
+    assert!(says(&h, CHANGED));
+    f.lanes(&[asking_as("a", "r2", "Run: git push --force")]);
+    f.release("/api/fleet/status");
+    h.run_steps(8);
+    assert!(has(&h, "Run: git push --force") && !has(&h, "Run: ls"));
+    // A press meant for the first one answers nothing; one of its own names the new request.
+    let allow = first(&h, "Allow");
+    click_at(&mut h, allow, 2);
+    assert_eq!(f.posts("/api/fleet/answer").len(), 1);
+    f.set("/api/fleet/answer", &json!({"ok": true}));
+    h.run_steps(60);
+    click_at(&mut h, allow, 2);
+    let posts = f.posts("/api/fleet/answer");
+    let named: Vec<_> = posts.iter().map(|p| p["askId"].clone()).collect();
+    assert_eq!(named, ["r1", "r2"]);
+}
+
+#[test]
+fn an_allow_the_engine_takes_as_too_early_leaves_the_request_to_answer() {
+    let f = fake(&[asking_as("a", "r1", "Run: ls")]);
+    f.set("/api/fleet/answer", &changed("r1", "Run: ls"));
+    let mut h = fleet(&f);
+    h.run_steps(60);
+    let allow = first(&h, "Allow");
+    click_at(&mut h, allow, 4);
+    assert!(has(&h, "Run: ls") && says(&h, CHANGED));
+    f.set("/api/fleet/answer", &json!({"ok": true}));
+    h.run_steps(60);
+    click_at(&mut h, allow, 2);
+    let posts = f.posts("/api/fleet/answer");
+    let named: Vec<_> = posts.iter().map(|p| p["askId"].clone()).collect();
+    assert_eq!(named, ["r1", "r1"]);
+}
+
+#[test]
+fn enter_held_over_a_changed_request_answers_once() {
+    // The engine gives the next request, or the same one back.
+    for next in ["r2", "r1"] {
+        let f = fake(&[asking_as("a", "r1", "Run: ls")]);
+        f.set("/api/fleet/answer", &changed(next, "Run: git push --force"));
+        let mut h = fleet(&f);
+        h.run_steps(60);
+        h.get_by_label("Allow").focus();
+        h.run_steps(2);
+        h.key_down(Key::Enter);
+        h.run_steps(4);
+        assert_eq!(f.posts("/api/fleet/answer").len(), 1, "{next}: the press");
+        assert!(says(&h, CHANGED), "{next}");
+        f.lanes(&[asking_as("a", next, "Run: git push --force")]);
+        // The key stays down and repeats, as a keyboard does, for two seconds. The focus is asked back
+        // each time: a repeat alone presses a button that has it.
+        for _ in 0..60 {
+            h.get_by_label("Allow").focus();
+            h.event(Event::Key {
+                key: Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: true,
+                modifiers: Modifiers::NONE,
+            });
+            h.run_steps(2);
+        }
+        assert_eq!(f.posts("/api/fleet/answer").len(), 1, "{next}: held");
+        assert!(has(&h, "Run: git push --force"), "{next}: still asked");
+        // Let go, and a new press answers the request shown.
+        h.key_up(Key::Enter);
+        h.run_steps(4);
+        h.get_by_label("Allow").focus();
+        h.run_steps(2);
+        h.key_press(Key::Enter);
+        h.run_steps(2);
+        let posts = f.posts("/api/fleet/answer");
+        let named: Vec<_> = posts.iter().map(|p| p["askId"].clone()).collect();
+        assert_eq!(named, ["r1", next], "a new press");
+    }
+}
+
+#[test]
+fn the_next_request_with_the_same_words_is_a_new_one() {
+    let f = fake(&[asking_as("a", "r1", "Run: ls")]);
+    let mut h = fleet(&f);
+    h.get_by_label("Allow").focus();
+    h.run_steps(2);
+    f.lanes(&[asking_as("a", "r2", "Run: ls")]);
+    h.run_steps(200);
+    h.key_press(Key::Enter);
+    h.run_steps(2);
+    assert_eq!(f.posts("/api/fleet/answer"), Vec::<Value>::new());
+    let allow = first(&h, "Allow");
+    click_at(&mut h, allow, 2);
+    assert_eq!(f.posts("/api/fleet/answer")[0]["askId"], "r2");
+}
+
 #[test]
 fn full_auto_stays_on_when_the_engine_does_not_turn_it_off() {
     let mut a = lane("a", "alpha", "done");

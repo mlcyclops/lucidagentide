@@ -2404,3 +2404,10 @@ demo-P-ULTRA.1: ## P-ULTRA.1 (ADR-0808): omp 19.4.10 and the Google AI Ultra pla
 demo-P-PARITY-CAPTURE: ## P-PARITY-CAPTURE (ADR-R001 parity gate): the capture harness (desktop/scripts/parity_capture, manifest docs/parity/captures/manifest.json) in stills mode, its default (no video is recorded or encoded): it is interrupted once by SIGTERM and must leave its engine and Chromium ports free, then walks two entries on the electron backend (isolated QA engine on port 7881, managed headless Chromium; one entry's target is below the fold and must be scrolled into view, and it takes an extra still) and the zenity stand-in on the native backend (private Xvfb, AT-SPI), and asserts that every annotated still exists, is 1440x944 and is not blank, that the index says mode stills, and that no clip was written. Linux only; needs node, bun, chromium, ffmpeg (image filters), ImageMagick, Xvfb, xdotool and ~/.agents/skills/frame-stepped-capture (virtual clock)
 	$(BUN) test $(TEST_IGNORES) desktop/scripts/parity_capture
 	node desktop/scripts/demo_p_parity_capture.mjs
+
+.PHONY: demo-P-FLEET.ASK1
+demo-P-FLEET.ASK1: ## P-FLEET.ASK1 (ADR-0862): an answer to a Fleet request names the request, an allow counts 500 ms after it opened, and every window sends the id it painted. Needs `bun run build-holder` (Rust). Real-UI proof (every window, wide and narrow, both themes, spacing audited, own engine): CHROME_PATH=<a Chromium> after `cd desktop && bun run build-renderer`
+	cd desktop && $(BUN) run build-holder
+	$(BUN) test $(TEST_IGNORES) desktop/fleet_answer.test.ts desktop/fleet_lanes.test.ts desktop/lane_holder.test.ts desktop/controller/remote_approval.test.ts desktop/collab/fleet_remote.test.ts desktop/collab/ask_press.test.ts desktop/collab/pwa_view.test.ts desktop/collab/lane_event_adapter.test.ts desktop/renderer/viz_model.test.ts desktop/renderer/kgw_asks.test.ts harness/launcher/hub_tui.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_fleet_ask_1.mjs
+	@if [ -n "$$CHROME_PATH" ]; then $(BUN) desktop/scripts/demo_p_fleet_ask_1.mjs; else echo "demo-P-FLEET.ASK1: set CHROME_PATH to a Chromium to run the real-UI proof"; fi

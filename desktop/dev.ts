@@ -138,7 +138,7 @@ import { FleetLaneManager, parseStageId, TRANSCRIPT_MAX_TURNS, type LaneTurnReco
 import { HolderPool } from "./lane_holder.ts"; // P-HOLDER.1 (ADR-0534): lanes outlive the engine
 import { stopForUpdate, updateCheck } from "./update_lanes.ts"; // P-HOLDER.2 (ADR-0574): the lanes an update meets
 import { answerChannel, CHANNEL_ROUTES, channelAdmits } from "./lane_channel.ts"; // LH-03 (ADR-0544): a held lane's channel
-import { displayStatus } from "./collab/fleet_status.ts"; // P-STUCK-SHOW.3 (ADR-0521): phone guests see likely-stuck spokes too
+import { ASK_CHANGED, displayStatus } from "./collab/fleet_status.ts"; // P-STUCK-SHOW.3 (ADR-0521): phone guests see likely-stuck spokes too
 import { sessionLive, withLiveState, type SessionLiveSpoke } from "./session_owner.ts"; // P-SWITCH.2 (ADR-0404): one session, one owner
 import { addInterject, addPeerNote, awaitPeerReply, carryPendingNotes, drainInterjects, drainPeerNotes, pendingInterjectCount } from "./interject_store.ts"; // P-INTERJECT.1 + P-PWA-FLEET.1: mid-turn operator notes; P-OWN.1: peer notes
 import { CheckoutRegistry, gitDirtyPaths, type CheckoutSession } from "./checkout_registry.ts"; // P-OWN.1: who is writing in which checkout
@@ -1024,7 +1024,7 @@ const collabManager = new CollabManager({
       .catch(() => { /* non-fatal: the lane records its own error state */ });
   },
   onGuestFleetStop: (laneId) => { fleet.stop(laneId); },
-  onGuestFleetAnswer: (laneId, allow, scope) => { fleet.answer(laneId, allow, scope); },
+  onGuestFleetAnswer: (laneId, askId, allow, scope) => (fleet.answer(laneId, askId, allow, scope).changed ? ASK_CHANGED : undefined),
   // Target is "master" or a laneId; the store trims/caps the note (8 per target, 4000 chars). Delivery
   // to the omp child lands OUTSIDE untrusted-content delimiters, marked operator-origin (AGENTS.md #5).
   onGuestInterject: (target, text) => { addInterject(String(target).slice(0, 64), String(text)); },
@@ -1076,7 +1076,7 @@ setInterval(() => {
       const lanes = (await fleet.status()).lanes.map((l) => ({
         id: l.id, name: l.name, status: l.status as string, cwd: basename(l.cwd), turns: l.turns,
         lastActivityAt: l.lastActivityAt,
-        ...(l.pendingApproval ? { pendingApproval: { summary: l.pendingApproval.summary, kind: l.pendingApproval.kind } } : {}),
+        ...(l.pendingApproval ? { pendingApproval: l.pendingApproval } : {}),
         ...(displayStatus(l) === "likely-stuck" ? { stuck: true as const } : {}), // P-STUCK-SHOW.3 (ADR-0521)
       }));
       const body = JSON.stringify(lanes);
@@ -7947,12 +7947,13 @@ return Bun.serve({
         const b = await readBody<{ laneId?: unknown }>(req);
         return json({ ok: true, data: await fleet.respawn(String(b.laneId ?? "")) });
       }
+      // `askId` is the `pendingApproval.id` the caller showed: only that request is answered.
       // P-FLEET.L6: answer carries an optional approval SCOPE - "session" remembers the pending ask's
       // kind for the lane's lifetime (only on an allow; the manager ignores scope on a deny, fail-closed).
       if (p === "/api/fleet/answer" && req.method === "POST") {
-        const b = await readBody<{ laneId?: unknown; allow?: unknown; scope?: unknown }>(req);
+        const b = await readBody<{ laneId?: unknown; askId?: unknown; allow?: unknown; scope?: unknown }>(req);
         if (b.scope !== undefined && b.scope !== "once" && b.scope !== "session") return json({ ok: false, error: `invalid scope "${String(b.scope)}"` });
-        return json({ ok: true, data: fleet.answer(String(b.laneId ?? ""), b.allow === true, b.scope as "once" | "session" | undefined) });
+        return json({ ok: true, data: fleet.answer(String(b.laneId ?? ""), typeof b.askId === "string" ? b.askId : "", b.allow === true, b.scope as "once" | "session" | undefined) });
       }
       // P-FLEET.L6: full auto-mode. laneId targets ONE lane; omitted applies to ALL lanes and persists
       // fleetAutoApprove as the default for new lanes. Turning auto ON anywhere is refused until the user

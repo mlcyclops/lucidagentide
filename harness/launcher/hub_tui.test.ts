@@ -7,6 +7,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { tmpdir } from "node:os";
+import { ASK_CHANGED } from "../../desktop/collab/fleet_status.ts";
 import { join } from "node:path";
 import { agentTableLines, clickTarget, deckLines, deckStrip, deckStripEntries, fmtElapsed, HubComponent, kgPages, modelCatalog, fitBlock, fitHint, paneRects, railLine, railRows, spaceTableLines, type HubData, type HubGeometry, type HubHostLanes, type HubSpace } from "./hub_tui.ts";
 import { Spaces } from "./hub_spaces.ts";
@@ -494,4 +495,73 @@ describe("fitHint (#811)", () => {
       if (cols === 80) expect(left).not.toContain("⌃k palette");
     });
   }
+});
+
+describe("answering an agent's request", () => {
+  test("y sends the id of the request on screen; a changed one is said, and the new one is what the next key answers", async () => {
+    const posts: unknown[] = [];
+    let open = { id: "ask-1", summary: "run make", kind: "execute" };
+    const server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(req) {
+      const path = new URL(req.url).pathname;
+      if (path === "/api/fleet/answer") {
+        const body = await req.json() as { askId?: string };
+        posts.push(body);
+        open = { id: "ask-2", summary: "run make install", kind: "execute" };
+        return Response.json({ ok: true, data: body.askId === open.id ? { ok: true } : { ok: false, changed: true, pendingApproval: open } });
+      }
+      return Response.json({ ok: true, data: path === "/api/fleet/status" ? { lanes: [{ id: "lane_1", name: "scout", status: "needs-approval", pendingApproval: open }] } : {} });
+    } });
+    try {
+      const spaces = new Spaces();
+      spaces.rebind(undefined, "agent", { id: "lane_1", name: "scout" });
+      const engine = { v: 1 as const, pid: 1, port: server.port!, nonce: "n", token: "t", version: "9.9", flavor: "agent", startedAt: "2026-11-11T00:00:00.000Z" };
+      let painted = Promise.withResolvers<void>();
+      const frame = () => Bun.stripANSI(hub.render(200).join("\n"));
+      const ui = { requestRender() { painted.resolve(); painted = Promise.withResolvers<void>(); }, terminal: { rows: 30 } };
+      const hub = new HubComponent(ui, engine, { spaces, prioritiesPath: join(tmpdir(), "hub-answer-none.json") });
+      const until = async (text: string) => { while (!frame().includes(text)) await painted.promise; };
+      await hub.refresh();
+      expect(frame()).toContain("run make");
+      hub.handleInput("y");
+      await until(ASK_CHANGED);
+      expect(frame()).toContain("run make install");
+      hub.handleInput("d");
+      await until("denied the tool call");
+      expect(posts).toEqual([{ laneId: "lane_1", askId: "ask-1", allow: true, scope: "once" }, { laneId: "lane_1", askId: "ask-2", allow: false }]);
+    } finally { await server.stop(true); }
+  });
+
+  test("the hub names the request that is on screen, also while a newer status waits for the next paint", async () => {
+    const posts: { askId?: string }[] = [];
+    let open = { id: "ask-1", summary: "run make", kind: "execute" };
+    let gate: Promise<void> | null = null;
+    const held = Promise.withResolvers<void>();
+    const server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(req) {
+      const path = new URL(req.url).pathname;
+      if (path === "/api/fleet/answer") { posts.push(await req.json() as { askId?: string }); return Response.json({ ok: true, data: { ok: true } }); }
+      if (path === "/api/fleet/transcript" && gate) { held.resolve(); await gate; }
+      return Response.json({ ok: true, data: path === "/api/fleet/status" ? { lanes: [{ id: "lane_1", name: "scout", status: "needs-approval", pendingApproval: open }] } : {} });
+    } });
+    try {
+      const spaces = new Spaces();
+      spaces.rebind(undefined, "agent", { id: "lane_1", name: "scout" });
+      const engine = { v: 1 as const, pid: 1, port: server.port!, nonce: "n", token: "t", version: "9.9", flavor: "agent", startedAt: "2026-11-11T00:00:00.000Z" };
+      let screen = "";
+      const ui = { requestRender() { screen = Bun.stripANSI(hub.render(200).join("\n")); }, terminal: { rows: 30 } };
+      const hub = new HubComponent(ui, engine, { spaces, prioritiesPath: join(tmpdir(), "hub-painted-none.json") });
+      await hub.refresh();
+      open = { id: "ask-2", summary: "run make install", kind: "execute" };
+      const transcript = Promise.withResolvers<void>();
+      gate = transcript.promise;
+      const refresh = hub.refresh();
+      await held.promise;
+      expect(screen).not.toContain("run make install");
+      hub.handleInput("y");
+      while (!posts.length) await Bun.sleep(5);
+      gate = null;
+      transcript.resolve();
+      await refresh;
+      expect(posts[0]!.askId).toBe("ask-1");
+    } finally { await server.stop(true); }
+  });
 });

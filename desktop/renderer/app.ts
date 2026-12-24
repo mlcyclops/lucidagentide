@@ -3276,11 +3276,11 @@ async function renderChatTurn(text: string, connect: (onEvent: (e: ChatEvent) =>
     }
     else if (e.type === "permission" && opts.laneId) {
       // P-FLEET.L19: a LANE's ask carries {summary, kind} and is answered through fleetAnswer, not the
-      // master's respondPermission; it has no id or options, so the master card cannot render it. The
+      // master's respondPermission; it has no options, so the master card cannot render it. The
       // persistent spoke ask dock above the composer owns it (with the once / session / deny choice).
-      const ask = e as unknown as { summary?: string; kind?: string };
+      const ask = e as unknown as { id?: string; summary?: string; kind?: string };
       setPhase("Needs approval"); paintHud();
-      noteSpokeAsk(opts.laneId, { summary: String(ask.summary ?? "a privileged action"), kind: String(ask.kind ?? "action") });
+      noteSpokeAsk(opts.laneId, { id: String(ask.id ?? ""), summary: String(ask.summary ?? "a privileged action"), kind: String(ask.kind ?? "action") });
     }
     else if (e.type === "permission") {
       // P-VIZ.APPROVE1 (ADR-0655): Visualize took the tapped ask; a replay of one already answered leaves it again.
@@ -4267,7 +4267,7 @@ function onLaneWatchEvent(e: LaneEvent): void {
   // P-FLEET.L19: an ask surfaces in the spoke ask dock whoever started the turn (this composer, the
   // lane's grid card, or its queue). The dock dedupes, so the prompt stream reporting it too is harmless.
   if (e.type === "permission") {
-    if (isLaneTarget(state.composerTarget)) noteSpokeAsk(state.composerTarget.laneId, { summary: e.summary, kind: e.kind });
+    if (isLaneTarget(state.composerTarget)) noteSpokeAsk(state.composerTarget.laneId, { id: e.id, summary: e.summary, kind: e.kind });
     return;
   }
   // The lane's own status is the authority on whether a turn is running, whoever started it. It also
@@ -20236,7 +20236,7 @@ function wire(): void {
     // routes as Visualize's pop-out (a lane by fleetAnswer, Main by its chat card or the engine route)
     asks: {
       fleetStatus: () => bridge.fleetStatus(),
-      fleetAnswer: (laneId, allow, scope) => bridge.fleetAnswer(laneId, allow, scope),
+      fleetAnswer: bridge.fleetAnswer,
       respondMain: (id, oid) => { const pick = chatAsks.get(id); if (pick) pick(oid); else void bridge.respondPermission(id, oid); },
       explainCommand: (command) => bridge.explainCommand(command),
       mainPending: () => [...openMainPerms.values()],
