@@ -68,3 +68,39 @@ fn a_stage_killed_in_the_middle_is_made_again_in_full() {
     assert!(killed_midway > 0, "no round was killed in the middle");
     fs::remove_dir_all(&t).unwrap();
 }
+
+/// A pipe where the lock belongs: opening it would wait for a reader that never comes.
+#[cfg(unix)]
+#[test]
+fn a_stage_whose_lock_is_a_pipe_ends_with_an_error() {
+    let t: PathBuf = std::env::temp_dir().join(format!("lucid-stage-pipe-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&t);
+    let (from, root) = (t.join("resources"), t.join("root"));
+    fs::create_dir_all(from.join("repo")).unwrap();
+    fs::write(from.join("repo").join("f"), b"f").unwrap();
+    fs::create_dir_all(&root).unwrap();
+    assert!(Command::new("mkfifo").arg(root.join(".stage.lock")).status().unwrap().success());
+    let mut child = Command::new(HOLDER)
+        .arg("stage")
+        .arg("--from")
+        .arg(&from)
+        .arg("--to")
+        .arg(root.join("k"))
+        .args(["--dir", "repo"])
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let started = Instant::now();
+    let ended = loop {
+        match child.try_wait().unwrap() {
+            Some(status) => break Some(status),
+            None if started.elapsed().as_secs() >= 20 => break None,
+            None => std::thread::sleep(std::time::Duration::from_millis(20)),
+        }
+    };
+    let _ = child.kill();
+    let _ = child.wait();
+    assert!(ended.is_some_and(|s| !s.success()), "still waiting, or it made a copy: {ended:?}");
+    assert_eq!(names(&root), [".stage.lock"]);
+    fs::remove_dir_all(&t).unwrap();
+}

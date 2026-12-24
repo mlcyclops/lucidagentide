@@ -484,6 +484,11 @@ impl SpawnForm {
                 lock(&inbox).vault = Some(state.as_deref() == Some("ok"));
             }),
         );
+        // The engine starts the agents' runtime copy now; the form neither waits for it nor shows how it ends.
+        ctx.engine().call(
+            EngineCall::post("/api/fleet/runtime/prepare", "{}"),
+            Box::new(|_| {}),
+        );
     }
 
     /// The list that came is from before omp's start: asks for omp's own, which takes its place.

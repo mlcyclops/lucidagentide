@@ -555,6 +555,12 @@ export class HolderPool {
     return this.#installLaunches + (this.runtime?.copying ? 1 : 0);
   }
 
+  /** The "New agent" form opened: a lean runtime's copy is started now, so the first lane does not wait for all of
+   *  it. Nobody waits for it; a copy that fails is logged and tried again by the first lane. */
+  prepareRuntime(): void {
+    void this.runtime?.prepare(!this.#installCommitted);
+  }
+
   async #start(laneId: string, holderId: string, token: string, channel: string, bin: string, cwd: string, plan: { cmd: string; args: string[]; env: Record<string, string | undefined> }, runtime: string | null): Promise<LaunchedHolder> {
     const child = spawn(bin, ["run", "--dir", this.dir, "--id", holderId, "--cwd", cwd, "--orphan-ms", String(HELD_IDLE_KEEP_MS), "--", plan.cmd, ...plan.args], {
       cwd, detached: true, windowsHide: true, stdio: ["pipe", "pipe", "pipe"], env: { ...plan.env, [CHANNEL_ENV]: channel, [ENDPOINT_ENV]: this.endpointFile },

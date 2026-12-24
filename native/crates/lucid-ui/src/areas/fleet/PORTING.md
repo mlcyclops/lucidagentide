@@ -227,6 +227,8 @@ Each row is `done (test)` or `left: reason`. A row marked done with a `left:` ta
 
 22 rows, 15 done, 7 left.
 
+Opening the form also posts `/api/fleet/runtime/prepare` (`send_loads`, #1177): the engine starts the agents' runtime copy then. The form does not wait for the answer and shows nothing of it (`spawn_form_starts_the_runtime_copy_when_it_opens_and_shows_nothing_of_it`). Not in the TypeScript form.
+
 - FLEET-002: left: Ask Lucid actions live in the Ask Lucid area
 - FLEET-023: done (`spawn_esc_closes_and_x_closes`, `spawn_success_closes_the_form_and_refreshes`)
 - FLEET-105: done (`spawn_prefills_folder_and_model_from_the_engine`); left: OS Browse dialog (shell)

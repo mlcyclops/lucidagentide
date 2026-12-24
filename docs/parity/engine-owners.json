@@ -521,6 +521,7 @@
         "POST /api/fleet/retry",
         "GET /api/fleet/review",
         "POST /api/fleet/review/send",
+        "POST /api/fleet/runtime/prepare",
         "POST /api/fleet/spawn",
         "ANY /api/fleet/status",
         "POST /api/fleet/stop",

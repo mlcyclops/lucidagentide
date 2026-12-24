@@ -29,12 +29,12 @@
 // omp settings overlay naming the copy's interpreter (`python.interpreter`), and a held lane's PI_CONFIG_FILES lists
 // it. The bundled Python needs no packages for omp's runner, so no venv is built.
 //
-// LUCID_LANE_RUNTIME=lean (only the Rust app sets it): nothing is copied until the first held lane needs it, and the
-// install's own holder makes the copy (native/lucid-holder stage.rs): only what a lane runs, each file a clone or a
-// hard link where the file system can, once however many ask, and whole or not at all.
+// LUCID_LANE_RUNTIME=lean (only the Rust app sets it): nothing is copied until the first held lane needs it (or the
+// "New agent" form opens), and the install's own holder makes the copy (native/lucid-holder stage.rs): only what a
+// lane runs, each file a clone where the file system can, else a copy, once however many ask, and whole or not at all.
 
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { copyFile, mkdir, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, delimiter, dirname, join, sep } from "node:path";
 import { resolvedRepo } from "./repo_root.ts";
@@ -56,6 +56,20 @@ const RENAME_RETRIES = 8;
 const RENAME_BACKOFF_MS = 100;
 /** How many files are copied at once. */
 const COPY_PARALLEL = 16;
+/** How long the holder's `stage` may take before it is stopped and the copy counts as failed. */
+const STAGE_LIMIT_MS = 5 * 60_000;
+
+/** True when `path` is a folder itself, not a link to one. */
+function isFolder(path: string): boolean {
+  try { return lstatSync(path).isDirectory(); } catch { return false; }
+}
+/** A finished copy: a folder of its own that holds the marker. */
+function whole(dir: string): boolean {
+  return isFolder(dir) && existsSync(join(dir, COMPLETE));
+}
+function sha256File(path: string): string | null {
+  try { return createHash("sha256").update(readFileSync(path)).digest("hex"); } catch { return null; }
+}
 
 export interface LaneRuntimeOptions {
   /** The install's `resources` folder (holds `repo/` and `runtimes/`). */
@@ -67,6 +81,8 @@ export interface LaneRuntimeOptions {
   log?: (line: string) => void;
   /** The Rust app's copy (see the file comment). */
   lean?: boolean;
+  /** How long the lean copy may take (default five minutes). */
+  stageLimitMs?: number;
 }
 
 /** The install's `resources` folder when this engine runs from a packaged install (`<resources>/repo` is its repo
@@ -85,6 +101,9 @@ export class LaneRuntime {
   readonly #arch: string;
   readonly #log: (line: string) => void;
   readonly lean: boolean;
+  readonly #stageLimitMs: number;
+  /** The install's holder as this engine found it; a copy's holder is used only when it is the same file. */
+  readonly #holderSum: string | null;
   #ready: Promise<string | null> | null = null;
   #copying = false;
 
@@ -95,7 +114,9 @@ export class LaneRuntime {
     this.#arch = o.arch ?? process.arch;
     this.#log = o.log ?? ((l) => console.log(l));
     this.lean = o.lean ?? false;
+    this.#stageLimitMs = o.stageLimitMs ?? STAGE_LIMIT_MS;
     this.key = this.#computeKey();
+    this.#holderSum = sha256File(join(this.resources, "repo", "bin", `lucid-holder${this.#exe}`));
   }
 
   /** The runtime for this engine, or null when it does not run from a packaged install, has no data root, or
@@ -159,21 +180,27 @@ export class LaneRuntime {
 
   /** The copy's folder once it is complete (made now when missing; one copy at a time), or null when it could not
    *  be made (the lane then runs from the install folder, as before, and says so in the log). `mayStart` false (an
-   *  update is installing): a lean copy that is neither there nor under way is not started. */
+   *  update is installing): a lean copy that is neither there nor under way is not started. A lean runtime looks
+   *  again at every call: its copy is made late, and may be gone again. */
   prepare(mayStart = true): Promise<string | null> {
-    if (!this.#ready && this.lean && !mayStart && !existsSync(join(this.dir, COMPLETE))) return Promise.resolve(null);
-    if (!this.#ready) this.#ready = (this.lean ? this.#stage() : this.#make()).catch((e) => {
-      this.#log(`[fleet] lane runtime copy failed, held lanes run from the install folder: ${e instanceof Error ? e.message : String(e)}`);
-      this.#ready = null; // tried again by the next lane
-      return null;
-    });
+    if (!this.#ready && this.lean && !mayStart && !whole(this.dir)) return Promise.resolve(null);
+    if (!this.#ready) {
+      const made = (this.lean ? this.#stage() : this.#make()).catch((e) => {
+        this.#log(`[fleet] lane runtime copy failed, held lanes run from the install folder: ${e instanceof Error ? e.message : String(e)}`);
+        return null;
+      }).then((dir) => {
+        if (this.lean || dir === null) this.#ready = null; // a failed copy is tried again by the next lane
+        return dir;
+      });
+      this.#ready = made;
+    }
     return this.#ready;
   }
 
   /** The lean copy, made by the install's holder: it takes what the plan names and leaves out what no lane runs. */
   async #stage(): Promise<string> {
     const dest = this.dir;
-    if (existsSync(join(dest, COMPLETE))) return dest;
+    if (whole(dest)) return dest;
     this.#copying = true; // set before the first wait, so a commit made now counts this copy
     try {
       await mkdir(this.root, { recursive: true });
@@ -182,7 +209,10 @@ export class LaneRuntime {
       const python = this.#pythonRels().find((rel) => existsSync(join(this.resources, rel)));
       const args = ["stage", "--from", this.resources, "--to", dest, ...dirs.flatMap((d) => ["--dir", d]), ...files.flatMap((f) => ["--file", f]), ...(python ? ["--python", python] : [])];
       const p = Bun.spawn([join(this.resources, "repo", "bin", `lucid-holder${this.#exe}`), ...args], { stdin: "ignore", stdout: "pipe", stderr: "pipe", windowsHide: true });
-      const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+      let late = false;
+      const limit = setTimeout(() => { late = true; p.kill(9); }, this.#stageLimitMs);
+      const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]).finally(() => clearTimeout(limit));
+      if (late) throw new Error(`lucid-holder stage did not end within ${Math.round(this.#stageLimitMs / 1000)} s and was stopped`);
       if (code !== 0) throw new Error(err.trim().slice(-500) || `lucid-holder stage exit ${code}`);
       this.#log(`[fleet] lane runtime ${this.key}: ${out.trim()}`);
       return dest;
@@ -193,7 +223,7 @@ export class LaneRuntime {
 
   async #make(): Promise<string> {
     const dest = this.dir;
-    if (existsSync(join(dest, COMPLETE))) return dest;
+    if (whole(dest)) return dest;
     await mkdir(this.root, { recursive: true });
     const partial = `${dest}.partial-${process.pid}`;
     await rm(partial, { recursive: true, force: true });
@@ -303,10 +333,11 @@ export class LaneRuntime {
     return this.#platform === "win32" ? p.toLowerCase().startsWith(prefix.toLowerCase()) : p.startsWith(prefix);
   }
 
-  /** The holder binary in the copy `dir`, or null when it has none. */
+  /** The holder binary in the copy `dir`, or null when it has none or it is not the install's holder byte for
+   *  byte (as this engine found the install's when it started). */
   holderIn(dir: string): string | null {
     const p = join(dir, "repo", "bin", `lucid-holder${this.#exe}`);
-    return existsSync(p) ? p : null;
+    return this.#holderSum !== null && sha256File(p) === this.#holderSum ? p : null;
   }
 
   /** Delete every copy that is not the current one and that no held lane uses (`inUse`: the keys held lanes'
@@ -327,7 +358,8 @@ export class LaneRuntime {
       const path = join(this.root, n);
       try {
         if (this.lean) {
-          rmSync(join(path, COMPLETE), { force: true }); // an interrupted removal leaves no copy that looks whole
+          // An interrupted removal leaves no copy that looks whole. Only a folder of its own has a marker to take.
+          if (isFolder(path)) rmSync(join(path, COMPLETE), { force: true });
           void rm(path, { recursive: true, force: true }).catch((e) => kept(e, n));
         } else rmSync(path, { recursive: true, force: true });
         removed.push(n);

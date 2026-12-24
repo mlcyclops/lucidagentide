@@ -3,9 +3,7 @@
 
 use super::*;
 
-const COPY_ONLY: Ways = Ways { clone: false, link: false };
-#[cfg(unix)]
-const LINK: Ways = Ways { clone: false, link: true };
+const COPY_ONLY: Ways = Ways { clone: false };
 
 /// A folder of this test's own, removed when it ends.
 struct Temp(PathBuf);
@@ -179,19 +177,27 @@ fn the_copy_carries_what_a_lane_runs_and_nothing_else() {
 
 #[cfg(unix)]
 #[test]
-fn a_linked_file_outlives_an_update_of_the_install() {
-    let t = Temp::new("link");
+fn no_file_of_the_copy_is_a_file_of_the_install() {
+    use std::io::Write;
+    let t = Temp::new("own");
     let from = install(&t);
     let to = t.0.join("lane-runtime").join("k");
-    let r = stage_with(&plan(&from, &to), LINK, &|| {}).unwrap();
-    assert_eq!((r.cloned, r.copied, r.written, r.linked), (0, 0, 0, r.files));
+    let r = stage_with(&plan(&from, &to), WAYS, &|| {}).unwrap();
+    // Links are only made between identical large files inside the copy.
+    assert_eq!(r.cloned + r.copied + r.linked, r.files);
+    assert!(r.linked <= 2, "{} links", r.linked);
+    for rel in ["repo/package.json", "repo/bin/lucid-holder", "runtimes/bun", "runtimes/python-x/bin/python"] {
+        assert_ne!(inode(&at(&to, rel)), inode(&at(&from, rel)), "{rel}");
+    }
     let held = at(&to, "repo/package.json");
-    assert_eq!(inode(&held), inode(&at(&from, "repo/package.json")));
-    // An update writes beside and renames, or removes: the copy keeps what the lane started from.
+    File::options().append(true).open(&held).unwrap().write_all(b"written in the copy").unwrap();
+    assert_eq!(fs::read(at(&from, "repo/package.json")).unwrap(), b"{}");
+    // An update writes in place, writes beside and renames, or removes: the copy keeps what the lane started from.
+    fs::write(at(&from, "runtimes/bun"), b"the next bun").unwrap();
     put(&from, "repo/package.new", b"new");
     fs::rename(at(&from, "repo/package.new"), at(&from, "repo/package.json")).unwrap();
     fs::remove_dir_all(&from).unwrap();
-    assert_eq!(fs::read(&held).unwrap(), b"{}");
+    assert_eq!(fs::read(&held).unwrap(), b"{}written in the copy");
     assert_eq!(fs::read(at(&to, "runtimes/bun")).unwrap(), b"bun");
 }
 
@@ -204,7 +210,7 @@ fn a_link_in_the_install_becomes_the_file_it_names() {
     fs::create_dir_all(at(&from, "repo/node_modules/.bin")).unwrap();
     std::os::unix::fs::symlink("../pkg/dist/cli.js", at(&from, "repo/node_modules/.bin/omp")).unwrap();
     std::os::unix::fs::symlink("../nowhere", at(&from, "repo/node_modules/.bin/broken")).unwrap();
-    for (ways, name) in [(LINK, "linked"), (COPY_ONLY, "copied")] {
+    for (ways, name) in [(WAYS, "shared"), (COPY_ONLY, "copied")] {
         let to = t.0.join("lane-runtime").join(name);
         stage_with(&plan(&from, &to), ways, &|| {}).unwrap();
         let omp = at(&to, "repo/node_modules/.bin/omp");
@@ -255,6 +261,44 @@ fn a_finished_copy_is_not_made_again() {
     put(&from, "repo/added.ts", b"later");
     assert_eq!(stage_with(&plan(&from, &to), WAYS, &|| {}).unwrap(), Report::default());
     assert!(!at(&to, "repo/added.ts").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn only_a_folder_of_its_own_counts_as_a_finished_copy() {
+    let t = Temp::new("notacopy");
+    let from = install(&t);
+    let root = t.0.join("lane-runtime");
+    // Elsewhere: a folder that carries the marker, and what stands under a copy's name instead of a copy.
+    put(&t.0, "elsewhere/.complete", b"{}");
+    put(&t.0, "elsewhere/repo/bin/lucid-holder", b"not the holder");
+    fs::create_dir_all(&root).unwrap();
+    std::os::unix::fs::symlink(t.0.join("elsewhere"), root.join("linked")).unwrap();
+    std::os::unix::fs::symlink(t.0.join("nowhere"), root.join("dangling")).unwrap();
+    put(&root, "file", b"a file");
+    for name in ["linked", "dangling", "file"] {
+        let to = root.join(name);
+        let r = stage_with(&plan(&from, &to), WAYS, &|| {}).unwrap();
+        assert!(r.made, "{name}");
+        assert!(fs::symlink_metadata(&to).unwrap().is_dir(), "{name}");
+        assert_eq!(fs::read(at(&to, "repo/bin/lucid-holder")).unwrap(), b"holder", "{name}");
+    }
+    assert_eq!(fs::read(at(&t.0, "elsewhere/repo/bin/lucid-holder")).unwrap(), b"not the holder");
+    assert!(at(&t.0, "elsewhere/.complete").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_lock_that_is_a_link_is_refused() {
+    let t = Temp::new("locklink");
+    let from = install(&t);
+    let root = t.0.join("lane-runtime");
+    put(&t.0, "elsewhere/file", b"kept");
+    fs::create_dir_all(&root).unwrap();
+    std::os::unix::fs::symlink(t.0.join("elsewhere").join("file"), root.join(LOCK)).unwrap();
+    let e = stage_with(&plan(&from, &root.join("k")), WAYS, &|| {}).unwrap_err();
+    assert!(e.to_string().contains("is not a regular file"), "{e}");
+    assert_eq!(names(&root), [LOCK]);
 }
 
 #[test]

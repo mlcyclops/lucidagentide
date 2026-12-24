@@ -116,6 +116,7 @@ impl Fake {
             CHOICES => self.local.to_string(),
             GITHUB | REFRESH => self.github.clone(),
             "/api/fleet/spawn" => self.spawn?.to_owned(),
+            "/api/fleet/runtime/prepare" => ok(json!({})),
             other => panic!("unexpected call {other}"),
         })
     }

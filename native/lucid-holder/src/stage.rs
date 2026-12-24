@@ -9,10 +9,9 @@
 //! ```
 //!
 //! `--to` holds the planned folders and files of `--from` without the parts no lane runs (see [`skipped`]). A file is
-//! cloned (reflink) where the file system can, else hard linked, else copied; Windows always copies, because an
-//! installer may rewrite an installed file in place and the installed file's access list would come with a link. The
-//! copy is made in `<dir>.partial-<pid>` and renamed when complete, under a lock in `<dir>`'s parent, so two callers
-//! make one copy and a caller that dies releases the lock and leaves nothing that is ever used.
+//! cloned (reflink) where the file system can, else copied: no file of the copy is a file of the install. The copy is
+//! made in `<dir>.partial-<pid>` and renamed when complete, under a lock in `<dir>`'s parent, so two callers make one
+//! copy and a caller that dies releases the lock and leaves nothing that is ever used.
 
 use std::ffi::OsString;
 use std::fs::{self, File};
@@ -42,17 +41,13 @@ struct Plan {
     python: Option<PathBuf>,
 }
 
-/// Which ways of not writing a file's bytes are tried. Production tries both (no hard link on Windows).
+/// Whether a clone is tried before a copy. Production tries it.
 #[derive(Clone, Copy)]
 struct Ways {
     clone: bool,
-    link: bool,
 }
 
-const WAYS: Ways = Ways {
-    clone: true,
-    link: cfg!(unix),
-};
+const WAYS: Ways = Ways { clone: true };
 
 #[derive(Debug, Default, PartialEq)]
 struct Report {
@@ -133,7 +128,7 @@ fn walk(from: &Path, to: &Path, rel: &Path, out: &mut Vec<Entry>) -> io::Result<
 }
 
 fn entry(path: PathBuf, dst: PathBuf, meta: &fs::Metadata) -> io::Result<Entry> {
-    // A hard link of a symlink would be the symlink itself, so the file is named directly.
+    // A link is resolved here, so the file itself is cloned or copied.
     let src = if fs::symlink_metadata(&path)?.is_symlink() {
         fs::canonicalize(&path)?
     } else {
@@ -184,7 +179,6 @@ fn reflink(_: &Path, _: &Path) -> io::Result<()> {
 /// Puts files into the copy and counts how.
 struct Placer {
     clone: AtomicBool,
-    link: AtomicBool,
     cloned: AtomicU64,
     linked: AtomicU64,
     copied: AtomicU64,
@@ -196,7 +190,6 @@ impl Placer {
         let zero = AtomicU64::default;
         Self {
             clone: ways.clone.into(),
-            link: ways.link.into(),
             cloned: zero(),
             linked: zero(),
             copied: zero(),
@@ -204,9 +197,8 @@ impl Placer {
         }
     }
 
-    /// True when `e` went in without writing its bytes. A way that has not worked once when it first fails is not
-    /// tried again in this copy: the reason (another file system, one that cannot, files of another account) is the
-    /// same for the whole install.
+    /// True when `e` went in as a clone. When the first clone fails none is tried again in this copy: the reason
+    /// (another file system, one that cannot) is the same for the whole install.
     fn shared(&self, e: &Entry) -> bool {
         if self.clone.load(Ordering::Relaxed) {
             if reflink(&e.src, &e.dst).is_ok() {
@@ -215,15 +207,6 @@ impl Placer {
             }
             if self.cloned.load(Ordering::Relaxed) == 0 {
                 self.clone.store(false, Ordering::Relaxed);
-            }
-        }
-        if self.link.load(Ordering::Relaxed) {
-            if fs::hard_link(&e.src, &e.dst).is_ok() {
-                self.linked.fetch_add(1, Ordering::Relaxed);
-                return true;
-            }
-            if self.linked.load(Ordering::Relaxed) == 0 {
-                self.link.store(false, Ordering::Relaxed);
             }
         }
         false
@@ -399,9 +382,15 @@ fn stage_with(plan: &Plan, ways: Ways, before_verify: &dyn Fn()) -> io::Result<R
         .and_then(|n| n.to_str())
         .ok_or_else(|| io::Error::other("--to has no name"))?;
     fs::create_dir_all(root)?;
-    let lock = File::options().write(true).create(true).truncate(false).open(root.join(LOCK))?;
+    let lock_at = root.join(LOCK);
+    // Opening a pipe would wait for its other end.
+    if fs::symlink_metadata(&lock_at).is_ok_and(|m| !m.is_file()) {
+        return Err(io::Error::other(format!("{} is not a regular file", lock_at.display())));
+    }
+    let lock = File::options().write(true).create(true).truncate(false).open(lock_at)?;
     lock.lock()?; // released when this process ends, however it ends
-    if plan.to.join(COMPLETE).exists() {
+    let there = fs::symlink_metadata(&plan.to).ok();
+    if there.as_ref().is_some_and(fs::Metadata::is_dir) && plan.to.join(COMPLETE).is_file() {
         return Ok(Report::default());
     }
     // Under the lock no other stage of this name runs, so an unfinished copy of it is a dead one's.
@@ -414,9 +403,12 @@ fn stage_with(plan: &Plan, ways: Ways, before_verify: &dyn Fn()) -> io::Result<R
     let partial = root.join(format!("{unfinished}{}", std::process::id()));
     fs::create_dir(&partial)?;
     let made = fill(plan, &partial, ways, before_verify).and_then(|report| {
-        if plan.to.exists() {
+        match there {
             // Without the marker it is what an interrupted removal left.
-            fs::remove_dir_all(&plan.to)?;
+            Some(m) if m.is_dir() => fs::remove_dir_all(&plan.to)?,
+            // A link or a file under the copy's name is not a copy.
+            Some(_) => fs::remove_file(&plan.to).or_else(|_| fs::remove_dir(&plan.to))?,
+            None => {}
         }
         publish(&partial, &plan.to)?;
         Ok(report)
