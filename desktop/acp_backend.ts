@@ -873,6 +873,8 @@ class Backend {
   private listener: ((e: ChatEvent) => void) | null = null;
   /** ADR-0849: names the last spawn left out, asked about at the next turn (a spawn may run with no listener). */
   private envNamesToAsk: Extract<ChatEvent, { type: "vault-env-names" }> | null = null;
+  /** ADR-0849: the vault names (vaultRedactEnv) the running omp was spawned with; newSession compares. */
+  private spawnVaultNames = "";
   // P-INTERJECT.1: when the current chat turn armed its listener (null when idle) - the /api/processes
   // "Master chat turn" entry. Meaningful only while `listener` is non-null.
   private turnStartedAtMs: number | null = null;
@@ -1325,7 +1327,9 @@ class Backend {
         const waitingGlobal = [...globalEnvStates()].filter(([, s]) => s.state === "ask");
         const names = [...ws.pending, ...waitingGlobal.map(([n]) => n)];
         this.envNamesToAsk = names.length ? { type: "vault-env-names", workspace: ws.workspace, names, refs: [...ws.pendingRefs, ...waitingGlobal.map(([, s]) => s.ref)] } : null;
-        const sessionEnv = { ...interjectChildEnv("master"), ...masterSecretRequestEnv(), ...vaultRedactEnv(wsSecrets) };
+        const redactEnv = vaultRedactEnv(wsSecrets);
+        this.spawnVaultNames = redactEnv.LUCID_VAULT_REDACT_NAMES;
+        const sessionEnv = { ...interjectChildEnv("master"), ...masterSecretRequestEnv(), ...redactEnv };
         const spawnPlan = await this.resolveSandboxPlan(ompArgv, { ...wsSecrets, ...sessionEnv });
         // P-SANDBOX.16 (ADR-0397): a git the host never put on PATH (MinGit, scoop, GitHub Desktop's copy)
         // goes first on the agent's PATH - unless the plan already set PATH (the contained agent's git broker
@@ -2117,6 +2121,9 @@ class Backend {
   async newSession(): Promise<void> {
     await this.stopGoalForSwitch(); // #460 case 1: same contract as loadSession above
     this.clearTurnRecovery();
+    // ADR-0849: omp keeps the environment of its spawn. When the vault secrets a session gets are not the
+    // ones this omp started with (an answered name, a saved or removed secret), the new session starts in a new omp.
+    if (this.acp && vaultRedactEnv(workspaceSecrets(currentWorkspace()).env).LUCID_VAULT_REDACT_NAMES !== this.spawnVaultNames) this.restart();
     await this.start();
     if (this.sessionId) await this.acp!.request("session/close", { sessionId: this.sessionId }).catch(() => {});
     this.sessionId = null;
