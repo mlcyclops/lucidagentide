@@ -640,7 +640,7 @@ impl Voice {
                 ui.set_min_height(row.y);
                 if running {
                     let stop = ui.add_enabled_ui(!self.wstop.busy(), |ui| {
-                        icon_btn(ui, "close", "Stop", ButtonKind::Default).clicked()
+                        clicked_once(&icon_btn(ui, "close", "Stop", ButtonKind::Default))
                     });
                     if stop.inner {
                         self.wstop.send(ctx, EngineCall::post("/api/whisper/stop", "{}"));
@@ -649,7 +649,7 @@ impl Voice {
                     let busy = self.wstart.busy();
                     let label = if busy { "Working\u{2026}" } else { "Install & start" };
                     let start = ui.add_enabled_ui(b(st, "binAvailable") && !busy, |ui| {
-                        icon_btn(ui, "expand", label, ButtonKind::Ok).clicked()
+                        clicked_once(&icon_btn(ui, "expand", label, ButtonKind::Ok))
                     });
                     if start.inner {
                         ctx.toast(

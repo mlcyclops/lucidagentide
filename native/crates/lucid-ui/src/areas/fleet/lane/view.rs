@@ -33,6 +33,7 @@ use super::transcript::{
     transcript_copy_text, turn_reply_text,
 };
 use super::{Card, Lanes, idle_label, push};
+use crate::areas::settings::form::clicked_once;
 
 /// `.fleet-out { max-height }`, on a card no layout sized.
 const OUT_H: f32 = 180.0;
@@ -835,7 +836,7 @@ pub(in super::super) fn attach_strip(ui: &mut Ui, lanes: &mut Lanes, lane: &Lane
                     tip: "Remove this image",
                     ink: None,
                 };
-                if btn.show(ui).clicked() {
+                if clicked_once(&btn.show(ui)) {
                     drop = Some(i);
                 }
             }

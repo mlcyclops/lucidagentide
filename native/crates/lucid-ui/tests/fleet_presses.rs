@@ -1,0 +1,475 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! Fleet cards under quick presses and late or refused answers: what a second press hits, where a prompt
+//! goes that the engine did not take, and what a request and the full auto-mode dialog show.
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, Vec2};
+use egui_kittest::Harness;
+use egui_kittest::kittest::{NodeT, Queryable};
+use lucid_ui::areas::{
+    Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, EngineStream, MemPrefs, Method,
+    Requests, StreamCall, fleet,
+};
+use lucid_ui_kit::theme;
+use serde_json::{Value, json};
+
+const WIDE: Vec2 = Vec2::new(1320.0, 860.0);
+const BOX: &str = "Prompt this agent";
+const SEND: &str = "Send to this agent";
+const STOP: &str = "Stop the agent.";
+const BOLT: &str = "Full auto-mode";
+const BOLT_ON: &str = "Full auto-mode is ON";
+const RISK: &str = "Enable full auto-mode?";
+const ACCEPT: &str = "Accept risk and enable";
+
+type Reply = Result<String, EngineError>;
+
+#[derive(Default)]
+struct World {
+    answers: BTreeMap<String, Reply>,
+    hold: Vec<String>,
+    held: Vec<(String, Reply, EngineReply)>,
+    posts: Vec<(String, Value)>,
+}
+
+/// Answers from a table; a held path answers later, with what the table said when it was asked.
+#[derive(Default, Clone)]
+struct Fake(Arc<Mutex<World>>);
+
+impl std::fmt::Debug for Fake {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Fake")
+    }
+}
+
+impl Fake {
+    fn world(&self) -> MutexGuard<'_, World> {
+        self.0.lock().expect("lock")
+    }
+
+    fn set(&self, path: &str, data: &Value) {
+        let body = json!({ "ok": true, "data": data }).to_string();
+        self.answer(path, Ok(body));
+    }
+
+    fn answer(&self, path: &str, reply: Reply) {
+        self.world().answers.insert(path.to_owned(), reply);
+    }
+
+    fn lanes(&self, lanes: &[Value]) {
+        self.set(
+            "/api/fleet/status",
+            &json!({"lanes": lanes, "resources": {"cpuPct": 10, "memPct": 10, "pressurePct": 90,
+                "sustainMs": 30000, "cpuHotMs": 0, "memHotMs": 0}}),
+        );
+    }
+
+    fn hold(&self, path: &str) {
+        self.world().hold.push(path.to_owned());
+    }
+
+    /// Answers the held calls of `path`; later ones answer at once.
+    fn release(&self, path: &str) {
+        self.world().hold.retain(|p| p != path);
+        let held = std::mem::take(&mut self.world().held);
+        let (now, later) = held.into_iter().partition(|h| h.0 == path);
+        self.world().held = later;
+        for (_, was, reply) in now {
+            reply(was);
+        }
+    }
+
+    fn posts(&self, path: &str) -> Vec<Value> {
+        let world = self.world();
+        let of = world.posts.iter().filter(|(p, _)| p == path);
+        of.map(|(_, body)| body.clone()).collect()
+    }
+}
+
+impl Engine for Fake {
+    fn call(&self, c: EngineCall, reply: EngineReply) {
+        let path = c.path.split('?').next().unwrap_or_default().to_owned();
+        let mut world = self.world();
+        if c.method == Method::Post {
+            let body = c.body.and_then(|b| serde_json::from_str(&b).ok());
+            world.posts.push((path.clone(), body.unwrap_or_default()));
+        }
+        let answer = match world.answers.get(&path) {
+            Some(a) => a.clone(),
+            None if c.method == Method::Post => Ok(r#"{"ok":true,"data":{"ok":true}}"#.into()),
+            None => Err(EngineError::Failed("no route".into())),
+        };
+        if world.hold.contains(&path) {
+            world.held.push((path, answer, reply));
+            return;
+        }
+        drop(world);
+        reply(answer);
+    }
+
+    fn is_running(&self) -> bool {
+        true
+    }
+
+    fn stream(&self, _: StreamCall) -> EngineStream {
+        EngineStream::new().0
+    }
+}
+
+fn lane(id: &str, name: &str, status: &str) -> Value {
+    json!({"id": id, "name": name, "cwd": format!("/w/{name}"), "model": "m1", "status": status,
+        "lastActivityAt": 1_766_300_400_000_i64, "turns": 1, "canRetry": true, "respawns": 0,
+        "autoApprove": false, "queued": [], "openCalls": 0})
+}
+
+fn asking(id: &str, name: &str, what: &str) -> Value {
+    let mut l = lane(id, name, "needs-approval");
+    l["pendingApproval"] = json!({"summary": what, "kind": "bash"});
+    l
+}
+
+fn fake(lanes: &[Value]) -> Fake {
+    let f = Fake::default();
+    f.lanes(lanes);
+    f.set(
+        "/api/fleet/boards",
+        &json!({"v": 1, "next": 1, "boards": [], "everything": {"layout": "side"}}),
+    );
+    f.set("/api/fleet/transcript", &json!({"turns": []}));
+    f.answer("/api/fleet/prompt", Ok("{\"type\":\"done\"}\n".into()));
+    f
+}
+
+struct State {
+    area: Box<dyn Area>,
+    engine: Fake,
+    prefs: MemPrefs,
+}
+
+type H = Harness<'static, State>;
+
+fn fleet_at(f: &Fake, size: Vec2, scale: f32) -> H {
+    let state = State {
+        area: fleet::area_at(|| 1_766_300_430_000.0),
+        engine: f.clone(),
+        prefs: MemPrefs::default(),
+    };
+    let mut h = Harness::builder()
+        .with_size(size)
+        .with_pixels_per_point(scale)
+        .with_step_dt(1.0 / 60.0)
+        .build_ui_state(
+            |ui, s: &mut State| {
+                if !lucid_ui_kit::look::enabled(ui.ctx()) {
+                    lucid_ui_kit::look::enable(ui.ctx());
+                    theme::apply(ui.ctx(), theme::lucid_dark());
+                    ui.ctx().request_repaint();
+                    return;
+                }
+                let requests = Requests::default();
+                let ctx =
+                    AreaCtx::new(theme::lucid_dark(), &requests, &s.engine).with_prefs(&s.prefs);
+                s.area.ui(ui, &ctx);
+            },
+            state,
+        );
+    h.run_steps(8);
+    h
+}
+
+fn fleet(f: &Fake) -> H {
+    fleet_at(f, WIDE, 1.0)
+}
+
+/// One press and release at `pos`, then `rest` more frames.
+fn click_at(h: &mut H, pos: Pos2, rest: usize) {
+    h.hover_at(pos);
+    h.step();
+    for pressed in [true, false] {
+        h.event(Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        h.step();
+    }
+    h.run_steps(rest);
+}
+
+fn first(h: &H, label: &str) -> Pos2 {
+    let found = h.query_all_by_label_contains(label).next();
+    found.expect(label).rect().center()
+}
+
+fn has(h: &H, label: &str) -> bool {
+    h.query_all_by_label(label).next().is_some()
+}
+
+fn says(h: &H, words: &str) -> bool {
+    h.query_all_by_label_contains(words).next().is_some()
+}
+
+fn type_in(h: &mut H, text: &str) {
+    h.get_by_label(BOX).focus();
+    h.run_steps(2);
+    h.get_by_label(BOX).type_text(text);
+    h.run_steps(2);
+}
+
+fn field(h: &H) -> String {
+    h.get_by_label(BOX).value().unwrap_or_default()
+}
+
+#[test]
+fn a_second_press_on_send_does_not_cancel() {
+    for gap in [1, 6, 14, 25] {
+        let f = fake(&[lane("a", "alpha", "done")]);
+        f.hold("/api/fleet/prompt");
+        let mut h = fleet(&f);
+        type_in(&mut h, "one");
+        let send = h.get_by_label(SEND).rect().center();
+        click_at(&mut h, send, gap);
+        click_at(&mut h, send, 2);
+        assert_eq!(f.posts("/api/fleet/prompt").len(), 1);
+        assert_eq!(f.posts("/api/fleet/cancel").len(), 0, "{gap} frames later");
+        // Once it has been in view, it cancels.
+        h.run_steps(60);
+        h.get_by_label("\u{d7} Cancel").click();
+        h.run_steps(2);
+        assert_eq!(f.posts("/api/fleet/cancel").len(), 1);
+    }
+}
+
+#[test]
+fn quick_presses_on_the_x_stop_one_agent() {
+    let f = fake(&[
+        lane("a", "alpha", "working"),
+        lane("b", "beta", "working"),
+        lane("c", "gamma", "working"),
+    ]);
+    let mut h = fleet(&f);
+    let x = first(&h, STOP);
+    f.hold("/api/fleet/status");
+    for _ in 0..5 {
+        click_at(&mut h, x, 1);
+    }
+    assert_eq!(f.posts("/api/fleet/stop"), [json!({"laneId": "a"})]);
+    assert_eq!(f.posts("/api/fleet/remove"), Vec::<Value>::new());
+    // A press of its own dismisses the stopped card.
+    h.run_steps(60);
+    click_at(&mut h, x, 2);
+    assert_eq!(f.posts("/api/fleet/remove"), [json!({"laneId": "a"})]);
+}
+
+#[test]
+fn a_prompt_the_engine_did_not_take_returns_to_the_box() {
+    let busy = "{\"type\":\"ping\"}\n{\"type\":\"error\",\"message\":\"agent is busy\"}\n";
+    for (reply, why) in [
+        (Err(EngineError::Failed("timed out".into())), "timed out"),
+        (Ok(busy.to_owned()), "agent is busy"),
+        (Ok(String::new()), "did not take the prompt"),
+    ] {
+        let f = fake(&[lane("a", "alpha", "awaiting-input")]);
+        f.answer("/api/fleet/prompt", reply);
+        f.hold("/api/fleet/prompt");
+        let mut h = fleet(&f);
+        type_in(&mut h, "a long careful prompt");
+        h.key_press(Key::Enter);
+        h.run_steps(4);
+        assert_eq!(field(&h), "", "sent");
+        type_in(&mut h, "and then");
+        f.release("/api/fleet/prompt");
+        h.run_steps(4);
+        assert_eq!(field(&h), "a long careful prompt\nand then");
+        assert!(says(&h, why), "{why}");
+    }
+    // A turn that began and then failed took its prompt.
+    let f = fake(&[lane("a", "alpha", "awaiting-input")]);
+    let late = "{\"type\":\"token\",\"text\":\"x\"}\n{\"type\":\"error\",\"message\":\"no\"}\n";
+    f.answer("/api/fleet/prompt", Ok(late.into()));
+    let mut h = fleet(&f);
+    type_in(&mut h, "go");
+    h.key_press(Key::Enter);
+    h.run_steps(4);
+    assert_eq!(field(&h), "");
+}
+
+#[test]
+fn an_answered_request_stays_gone_when_an_older_status_lands() {
+    let f = fake(&[asking("a", "alpha", "Run: ls")]);
+    let mut h = fleet(&f);
+    f.hold("/api/fleet/status");
+    f.hold("/api/fleet/answer");
+    h.run_steps(200);
+    let allow = first(&h, "Allow");
+    click_at(&mut h, allow, 2);
+    f.release("/api/fleet/status");
+    h.run_steps(4);
+    assert!(!has(&h, "Run: ls"), "asked before the answer");
+    // Asked again while the answer is still on its way.
+    h.run_steps(200);
+    assert!(!has(&h, "Run: ls"), "asked before the answer landed");
+    f.lanes(&[asking("a", "alpha", "Run: cargo test")]);
+    f.release("/api/fleet/answer");
+    h.run_steps(8);
+    assert!(has(&h, "Run: cargo test"), "the next one shows");
+    assert_eq!(f.posts("/api/fleet/answer").len(), 1);
+}
+
+#[test]
+fn a_second_press_does_not_answer_the_next_request() {
+    for gap in [1, 6, 14, 25] {
+        let f = fake(&[asking("a", "alpha", "Run: ls")]);
+        let mut h = fleet(&f);
+        let allow = first(&h, "Allow");
+        f.lanes(&[asking("a", "alpha", "Run: cargo test")]);
+        click_at(&mut h, allow, gap.max(3));
+        assert!(has(&h, "Run: cargo test"));
+        let allow = first(&h, "Allow");
+        click_at(&mut h, allow, 2);
+        assert_eq!(f.posts("/api/fleet/answer").len(), 1, "{gap} frames later");
+        h.run_steps(60);
+        click_at(&mut h, allow, 2);
+        assert_eq!(f.posts("/api/fleet/answer").len(), 2, "in view long enough");
+    }
+}
+
+#[test]
+fn full_auto_stays_on_when_the_engine_does_not_turn_it_off() {
+    let mut a = lane("a", "alpha", "done");
+    a["autoApprove"] = json!(true);
+    let f = fake(&[a]);
+    let mut h = fleet(&f);
+    f.hold("/api/fleet/status");
+    let refused = json!({"ok": false, "reason": "unknown agent"});
+    f.set("/api/fleet/auto", &refused);
+    h.get_by_label(BOLT_ON).click();
+    h.run_steps(4);
+    assert!(has(&h, BOLT_ON));
+    assert!(says(&h, "still on: unknown agent"));
+
+    let failed = Err(EngineError::Failed("timed out".into()));
+    f.answer("/api/fleet/auto", failed);
+    h.get_by_label(BOLT_ON).click();
+    h.run_steps(4);
+    assert!(has(&h, BOLT_ON));
+    assert!(says(&h, "still on:"));
+}
+
+#[test]
+fn the_full_auto_dialog_names_its_agent_and_says_a_refusal() {
+    let f = fake(&[lane("a", "alpha", "done"), lane("b", "beta", "done")]);
+    let mut h = fleet(&f);
+    let bolt = first(&h, BOLT);
+    click_at(&mut h, bolt, 6);
+    assert!(has(&h, "Agent: alpha"));
+    f.set(
+        "/api/fleet/auto",
+        &json!({"ok": false, "reason": "turned off by policy"}),
+    );
+    h.get_by_label(ACCEPT).click();
+    h.run_steps(4);
+    assert!(has(&h, RISK), "it stays open");
+    assert!(says(&h, "turned off by policy"));
+    assert!(!has(&h, BOLT_ON));
+
+    f.set("/api/fleet/auto", &json!({"ok": true}));
+    h.get_by_label(ACCEPT).click();
+    h.run_steps(4);
+    assert!(!has(&h, RISK));
+    assert!(has(&h, BOLT_ON));
+}
+
+#[test]
+fn the_full_auto_dialog_closes_when_its_agent_is_gone() {
+    let f = fake(&[lane("a", "alpha", "done"), lane("b", "beta", "done")]);
+    let mut h = fleet(&f);
+    let bolt = first(&h, BOLT);
+    click_at(&mut h, bolt, 6);
+    assert!(has(&h, RISK));
+    f.lanes(&[lane("b", "beta", "done")]);
+    h.run_steps(200);
+    assert!(!has(&h, RISK));
+}
+
+#[test]
+fn the_full_auto_dialog_keeps_its_buttons_in_view() {
+    // The smallest window, at 100% and at 150% zoom, with and without a refusal under the box.
+    for scale in [1.0, 1.5] {
+        let size = Vec2::new(870.0, 556.0) / scale;
+        let f = fake(&[lane("a", "alpha", "done")]);
+        f.set(
+            "/api/fleet/auto",
+            &json!({"ok": false, "reason": "turned off by policy"}),
+        );
+        let mut h = fleet_at(&f, size, scale);
+        h.get_by_label(BOLT).scroll_to_me();
+        h.run_steps(4);
+        h.get_by_label(BOLT).click();
+        h.run_steps(6);
+        for round in 0..2 {
+            // The dialog reaches at most 86% of the height, around the middle.
+            let margin = size.y * 0.07;
+            let seen = Rect::from_min_size(Pos2::ZERO, size).shrink2(Vec2::new(0.0, margin));
+            for label in ["Cancel", ACCEPT] {
+                let r = h.get_by_label(label).rect();
+                assert!(seen.contains_rect(r), "{label} {r:?} at {scale}, {round}");
+            }
+            let accept = h.get_by_label(ACCEPT).rect().center();
+            click_at(&mut h, accept, 6);
+            assert!(says(&h, "turned off by policy"), "the button is reached");
+        }
+    }
+}
+
+#[test]
+fn a_long_request_is_read_in_full_with_the_keyboard() {
+    let long = format!("Run: {}; echo the end", "cargo test && ".repeat(200));
+    let f = fake(&[asking("a", "alpha", &long)]);
+    let mut h = fleet_at(&f, Vec2::new(870.0, 556.0), 1.0);
+    let focused = |h: &H| {
+        #[expect(
+            clippy::redundant_closure_for_method_calls,
+            reason = "the method itself is not general enough over the node's lifetime"
+        )]
+        let node = h.query_all_by(|n| n.is_focused()).next();
+        node.and_then(|n| n.accesskit_node().label())
+            .unwrap_or_default()
+    };
+    let mut before = Vec::new();
+    while focused(&h) != long {
+        assert!(before.len() < 60, "never reached: {before:?}");
+        h.key_press(Key::Tab);
+        h.run_steps(2);
+        before.push(focused(&h));
+    }
+    assert!(!before.iter().any(|l| l == "Allow"), "it comes first");
+    h.key_press(Key::Enter);
+    h.run_steps(4);
+    let reader = "The whole request";
+    assert_eq!(focused(&h), reader);
+    let text = h.get_by_label(reader).value().unwrap_or_default();
+    assert!(text.starts_with(&long), "{text}");
+    // The arrows move through it, and it cannot be changed.
+    let top = h.get_by_label(reader).rect().top();
+    for _ in 0..40 {
+        h.key_press(Key::ArrowDown);
+        h.run_steps(2);
+    }
+    assert!(h.get_by_label(reader).rect().top() < top, "it scrolls");
+    h.get_by_label(reader).type_text("x");
+    h.run_steps(2);
+    assert_eq!(h.get_by_label(reader).value().unwrap_or_default(), text);
+    assert_eq!(f.posts("/api/fleet/answer"), Vec::<Value>::new());
+
+    // A short one is a plain line.
+    let f = fake(&[asking("a", "alpha", "Run: ls")]);
+    let h = fleet(&f);
+    let short = h.get_by_label("Run: ls");
+    assert_eq!(short.accesskit_node().role(), egui::accesskit::Role::Label);
+}
