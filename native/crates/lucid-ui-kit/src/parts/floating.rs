@@ -62,6 +62,7 @@ pub struct Dialog<'a> {
     id: Id,
     name: &'a str,
     width: f32,
+    settling: bool,
 }
 
 impl<'a> Dialog<'a> {
@@ -71,7 +72,15 @@ impl<'a> Dialog<'a> {
             id,
             name,
             width: 440.0,
+            settling: false,
         }
+    }
+
+    /// Whether it still takes no input ([`settling`](super::settling)): its content is disabled, only its
+    /// controls look it, and nothing asks it to close.
+    pub fn settling(mut self, yes: bool) -> Self {
+        self.settling = yes;
+        self
     }
 
     /// Its width; it never passes 90% of the window.
@@ -102,6 +111,10 @@ impl<'a> Dialog<'a> {
             .frame(Frame::NONE)
             .backdrop_color(Scrim::Dialog.color(l))
             .show(ctx, |ui| {
+                if self.settling {
+                    ui.visuals_mut().disabled_alpha = 1.0;
+                    ui.disable();
+                }
                 surface(ui, part, &part.rest, |ui| {
                     ui.set_width(width - part.margin().sum().x);
                     // A centered area offers only the room below its middle; ask for the full
@@ -116,7 +129,8 @@ impl<'a> Dialog<'a> {
                 })
                 .inner
             });
-        if out.should_close() {
+        // Asked either way: it also takes the Escape key.
+        if out.should_close() && !self.settling {
             *open = false;
         }
         Some(out.inner)
