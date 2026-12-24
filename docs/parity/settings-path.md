@@ -161,6 +161,7 @@ It compares each change with the file and writes in one step, with nothing else 
 | The new value | 200 `done` | finished |
 | The old value | writes, then 200 `done` after the file is on disk | finished |
 | Something else, in any of the changes | 409 `changed`, writes nothing | shows the current value and reports that it was changed elsewhere |
+| A change to an entry, and the setting is there but is no map (a list, a text, `null`) | 409 `changed`, writes nothing | the same |
 | The message has expired | 410 `expired`, writes nothing | as no answer; the owner has not written |
 | The message is no message, or carries a secret | 400 `invalid` | reports it |
 | The file cannot be read or written | 500 `failed`, nothing is written | tries again |
