@@ -251,6 +251,19 @@ describe("answers", () => {
     expect(r.calls.fleet[1]).toEqual(["a1", "e2", false, "once"]);
   });
 
+  test("an answer that gets the same request back leaves its card ready for the next answer", async () => {
+    const r = rig([lane("a1", "A", { id: "e1", summary: "make", kind: "execute" })]);
+    r.core.start();
+    await flush();
+    const id = r.core.probe().asks[0]!.id;
+    r.answers.fleet = { ok: false, changed: true, pendingApproval: { id: "e1", summary: "make", kind: "execute" } };
+    expect(await r.core.answer(id, "once")).toBe(false);
+    expect(r.core.probe().asks[0]).toMatchObject({ id, error: ASK_CHANGED, busy: false });
+    r.answers.fleet = { ok: true };
+    expect(await r.core.answer(id, "once")).toBe(true);
+    expect(r.calls.fleet).toEqual([["a1", "e1", true, "once"], ["a1", "e1", true, "once"]]);
+  });
+
   test("buttons are disabled while an answer is in flight (a second answer is refused)", async () => {
     const r = rig([lane("a1", "A", { summary: "make", kind: "execute" })]);
     r.core.start();

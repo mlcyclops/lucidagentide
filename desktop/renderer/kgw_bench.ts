@@ -25,6 +25,7 @@ import type { ImportVendor } from "../../harness/personal/import_adapters.ts";
 import { pickFiles } from "./attach_ui.ts";
 import { bridge, type KbIngestJobView, type KgListItemView, type LaneEvent, type LaneStatus, type PendingApproval } from "./bridge.ts";
 import { ASK_CHANGED } from "../collab/fleet_status.ts";
+import { askPress } from "../collab/ask_press.ts";
 import { esc } from "./format.ts";
 import { icon } from "./icons.ts";
 import { CHAT_EXPORT_GUIDES, CHAT_EXPORT_ORDER, WAIT_NOTE, pendingReminder, type ChatExportGuide } from "./kgw_exports.ts";
@@ -637,6 +638,7 @@ export function createBench(deps: KgwBenchDeps): KgwBench {
     const r = await bridge.fleetAnswer(laneId, askId, true, "once").catch(() => null);
     if (!r?.changed || !r.pendingApproval || !alive(g) || lane?.id !== laneId) return;
     approval = r.pendingApproval;
+    askPress.changed();
     showApprove(ASK_CHANGED);
   }
 
@@ -902,7 +904,7 @@ export function createBench(deps: KgwBenchDeps): KgwBench {
         return;
       case "fleet-ask": {
         const id = lane?.id;
-        if (actionId === "allow" && id) { void allowAsk(id); return; }
+        if (actionId === "allow" && id) { if (!askPress.clickHeld()) void allowAsk(id); return; }
         if (actionId === "cancel") fleetFallback("You stopped the agent.");
         return;
       }
