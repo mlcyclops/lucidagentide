@@ -423,7 +423,7 @@ test("P-SEC.SPAWNPATH1: the AppContainer helper named by its bare name is spawne
   expect(code).toBe(0);
   expect(spy.calls[0]!.cmd).toBe(helper); // never "lucid-appcontainer", which Windows looks up in the working folder first
   const { cwd, args } = spy.calls[0]!;
-  expect(args[args.indexOf("--workspace") + 1]).toBe("/work/dir");
+  expect(args[args.indexOf("--workspace") + 1]).toBe(resolve("/work/dir"));
   expect(args[args.indexOf("--start-folder") + 1]).toBe(cwd);
   expectStart({ cwd, args: ompArgs(args.slice(args.indexOf("--") + 2)) }, "/work/dir");
   // Not on PATH: no AppContainer backend at all (the disclosed passthrough), never the bare name.
