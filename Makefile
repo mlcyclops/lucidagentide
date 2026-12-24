@@ -557,6 +557,11 @@ demo-P-PERF.5: ## P-PERF.5 (ADR-0132): switch hygiene - optimistic model switch,
 demo-P-NETWL.5: ## P-NETWL.5 (ADR-0108): egress posture — allow-all + web-search toggles; whitelist enforces only when allow-all is off; still prompts for public IPs / foreign TLDs; managed clamp
 	$(BUN) run desktop/scripts/demo_p_netwl_5.ts
 
+.PHONY: demo-P-POLICY.4
+demo-P-POLICY.4: ## P-POLICY.4 (ADR-0843): one reading of network targets, host lists and store files; the proxy forwards only what was decided. Real-UI proof of the unreadable-list line in Settings (boots its own QA engine and headless Chromium, build the renderer first): node desktop/scripts/demo_p_policy_4.mjs
+	$(BUN) test desktop/network_cases.test.ts desktop/network_store.test.ts harness/runs/egress_proxy_requests.test.ts
+	node --check desktop/scripts/demo_p_policy_4.mjs
+
 .PHONY: demo-P-AGENT.1
 demo-P-AGENT.1: ## P-AGENT.1 (ADR-0133): Agent Spec — a valid v1 DAG round-trips through DuckDB (migration 0010); a cyclic/invalid spec is refused fail-closed and never persisted
 	$(BUN) run harness/scripts/demo_p_agent_1.ts
