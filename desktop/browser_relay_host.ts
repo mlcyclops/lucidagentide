@@ -465,9 +465,13 @@ async function currentAllowedIds(d: RelayHostDeps): Promise<string[]> {
  *  already installed whose launcher no longer runs the gated launcher (omp rewrites it on the first launch of a
  *  new omp version, and a LUCID update moves its bun). Idempotent: a ready host is left alone, so a restart
  *  rewrites nothing and runs no child process. It never loads the extension into Chrome (that can restart the
- *  user's browser); the admin's Chrome policy loads it, or the user does it once. */
-export async function autoRegisterRelayHost(d: RelayHostDeps, policy: BrowserRelayPolicy): Promise<{ ran: boolean; reason: string; result?: RelayInstallResult }> {
+ *  user's browser); the admin's Chrome policy loads it, or the user does it once.
+ *  `beside`: this install runs beside an installed LUCID and is removed by deleting its folder (the packaged Rust app,
+ *  LUCID_JOB_TASK_OWNER). The host is one per user: at its start such an install registers none and repairs none,
+ *  so the host never names files that are gone tomorrow. */
+export async function autoRegisterRelayHost(d: RelayHostDeps, policy: BrowserRelayPolicy, beside = false): Promise<{ ran: boolean; reason: string; result?: RelayInstallResult }> {
   if (policy.mode === "off") return { ran: false, reason: "policy is off" };
+  if (beside) return { ran: false, reason: "left to the installed LUCID" };
   if (!SUPPORTED.includes(d.platform)) return { ran: false, reason: `not available on ${d.platform}` };
   const status = await relayHostStatus(d, policy);
   if (status.state === "ready") return { ran: false, reason: "already registered" };

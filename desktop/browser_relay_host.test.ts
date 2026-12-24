@@ -355,6 +355,17 @@ describe("the managed policy gate", () => {
 });
 
 describe("auto registration", () => {
+  test("an install beside the installed LUCID registers no host at its start and repairs none", async () => {
+    const f = fake();
+    expect(await autoRegisterRelayHost(f.deps, AUTO, true)).toEqual({ ran: false, reason: "left to the installed LUCID" });
+    await installRelayHost(f.deps, USER);
+    await f.deps.run([f.omp, "browser-relay", "install", "--dir", defaultExtensionDir(f.deps)]); // the host now needs a repair
+    const [runs, writes] = [f.runs.length, f.writes.length];
+    for (const policy of [USER, AUTO]) expect((await autoRegisterRelayHost(f.deps, policy, true)).ran).toBe(false);
+    expect([f.runs.length, f.writes.length]).toEqual([runs, writes]);
+    expect((await autoRegisterRelayHost(f.deps, USER)).ran).toBe(true); // the installed LUCID still repairs it
+  });
+
   test("registers once, then is idempotent: no child process and no write the second time", async () => {
     const f = fake();
     const first = await autoRegisterRelayHost(f.deps, AUTO);

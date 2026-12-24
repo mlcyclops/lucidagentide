@@ -8777,7 +8777,7 @@ void startJobs().catch((e) => { console.error(`[jobs] the scheduler did not star
 function relayHostDeps(): RelayHostDeps {
   return realRelayHostDeps({ home: homedir(), ompBin, hostCommand: lucidHostCommand });
 }
-void autoRegisterRelayHost(relayHostDeps(), managedBrowserRelay())
+void autoRegisterRelayHost(relayHostDeps(), managedBrowserRelay(), !!JOB_TASK_OWNER)
   .then((r) => { if (r.ran) console.log(`[browser-relay] ${r.result?.ok ? "registered" : "not registered"}: ${r.reason}`); })
   .catch((e) => console.warn("[browser-relay] auto registration failed:", e));
 // P-PLUGINS.8 (ADR-0546): the plugins the user left running come back, once, now that the engine serves. Detached:

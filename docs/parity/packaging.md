@@ -55,6 +55,8 @@ build, and so does a new version of Bun or Python until its licence file is ther
   agent, Task Scheduler) belongs to the install that registered it: the packaged app names itself to the engine
   (`LUCID_JOB_TASK_OWNER`), changes at its start only tasks that carry its name, and registers none, because it is removed
   by deleting its folder. A job armed in it runs while it is open.
+- **The browser relay host stays with the installed LUCID** in the same way: there is one per user, and the packaged app
+  registers none and repairs none at its start.
 - **WebKitGTK is not linked into the Linux app.** The web view is `resources/liblucid_webview.so`, loaded with the first
   page. Without WebKitGTK 4.1 the app works, and a page says what to install. No screen opens a page yet.
 
