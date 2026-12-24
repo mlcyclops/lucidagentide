@@ -460,7 +460,8 @@ test("retry re-sends the LAST prompt after a crash, without the user asking twic
 }, TIMEOUT);
 
 test("a pre-respawn approval dies as a DENY, and the revived lane RE-ASKS - never auto-grants", async () => {
-  live = manager({ mode: "permission" });
+  let now = Date.now();
+  live = manager({ mode: "permission", now: () => now });
   const r = await live.spawn({ cwd: import.meta.dir });
   const id = r.lane!.id;
   const first: LaneEvent[] = [];
@@ -482,6 +483,7 @@ test("a pre-respawn approval dies as a DENY, and the revived lane RE-ASKS - neve
   let pending2 = false;
   for (let i = 0; i < 40 && !pending2; i++) { await Bun.sleep(100); pending2 = !!(await live.status()).lanes[0]!.pendingApproval; }
   expect(pending2).toBe(true);                                  // re-asked, not remembered as granted
+  now += 600; // open long enough for an allow to count
   expect(live.answer(id, (await live.status()).lanes[0]!.pendingApproval!.id, true).ok).toBe(true);
   await turn2;
   const reply = second.flatMap((e) => (e.type === "token" ? [e.text] : [])).join("");
@@ -795,7 +797,8 @@ test("a spoke keeps the hub it was born under after the master starts a new sess
 const RISKY = `[ask {"kind":"execute","title":"bun test","rawInput":{"command":"bun test"}}]`;
 
 test("scope 'session' remembers the ask's KIND - the next identical ask is granted without a human", async () => {
-  live = manager({ mode: "permission" });
+  let now = Date.now();
+  live = manager({ mode: "permission", now: () => now });
   const r = await live.spawn({ cwd: import.meta.dir });
   const id = r.lane!.id;
   const first: LaneEvent[] = [];
@@ -805,6 +808,7 @@ test("scope 'session' remembers the ask's KIND - the next identical ask is grant
   for (let i = 0; i < 40 && !pending; i++) { await Bun.sleep(100); pending = (await live.status()).lanes[0]!.pendingApproval; }
   expect(pending).toBeDefined();
   expect(pending!.kind).toBe("execute"); // the fake's toolCall kind, threaded into the view
+  now += 600; // open long enough for an allow to count
   expect(live.answer(id, (await live.status()).lanes[0]!.pendingApproval!.id, true, "session").ok).toBe(true);
   await turn;
   // Turn 2: the SAME kind of ask is granted silently - no permission event, an auto-approved one instead.
@@ -862,13 +866,15 @@ test("full auto-mode answers a catastrophic command too: no ask reaches the huma
 }, TIMEOUT);
 
 test("turning auto ON answers an open catastrophic ask; a session grant still stops at the #612 floor", async () => {
-  live = manager({ mode: "permission" });
+  let now = Date.now();
+  live = manager({ mode: "permission", now: () => now });
   const r = await live.spawn({ cwd: import.meta.dir });
   const id = r.lane!.id;
   // A session grant for the `execute` kind (given on an ordinary command) does not carry a catastrophic one.
   const granted = live.prompt(id, RISKY, () => {});
   let pending: { summary: string; kind: string } | undefined;
   for (let i = 0; i < 40 && !pending; i++) { await Bun.sleep(100); pending = (await live.status()).lanes[0]!.pendingApproval; }
+  now += 600; // open long enough for an allow to count
   expect(live.answer(id, (await live.status()).lanes[0]!.pendingApproval!.id, true, "session").ok).toBe(true);
   await granted;
   const events: LaneEvent[] = [];

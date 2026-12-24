@@ -185,6 +185,7 @@ describe.skipIf(!BIN)("P-HOLDER.1: lanes under lucid-holder", () => {
     expect(asked).toBe(true); // asked again, of the engine that is here now
     const open = (await c.status()).lanes.find((l) => l.id === id)!.pendingApproval!;
     expect(c.answer(id, leftOpen!, true).ok).toBe(false); // engine B's id for the same request
+    await Bun.sleep(600); // an allow counts 500 ms after the request opened and after a `changed` refusal
     expect(c.answer(id, open.id, true).ok).toBe(true);
     await until(() => c.laneRunning(id) === false, "the turn to settle after the answer");
     expect(lastReply(c, id)).toContain(`"optionId":"allow"`);

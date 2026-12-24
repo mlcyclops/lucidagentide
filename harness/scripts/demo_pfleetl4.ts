@@ -112,6 +112,7 @@ console.log("4) an open ask dies as a DENY; the revived lane RE-ASKS - never aut
   let pending2: { id: string } | undefined;
   for (let i = 0; i < 50 && !pending2; i++) { await sleep(100); pending2 = (await f.status()).lanes[0]!.pendingApproval; }
   if (!pending2) fail("the revived lane must RE-ASK for the same gated action");
+  await sleep(600); // an allow counts once the request has been open for 500 ms
   f.answer(id, pending2!.id, true);
   await turn2;
   if (!tokens(events).includes('"selected"')) fail("the fresh explicit allow must reach the agent");

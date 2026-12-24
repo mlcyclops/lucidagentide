@@ -66,6 +66,9 @@ export type LaneStatus = "starting" | "working" | "needs-approval" | "awaiting-i
 /** P-FLEET.L6: how far an ALLOW reaches. "once" answers only the pending ask; "session" also remembers
  *  the ask's kind for the lane's lifetime. A deny never records anything, whatever the scope says. */
 export type ApprovalScope = "once" | "session";
+/** An allow counts from this long after the request opened, and after an answer on its lane was refused as `changed`:
+ *  the second press of a double click lands on what was just painted. */
+const ASK_SETTLE_MS = 500;
 /** A lane's open request as the status shows it. `id` is new for every request, also for the same text and after a
  *  respawn or a reattach; an answer sends it back (`FleetLaneManager.answer`). */
 export interface PendingApproval { id: string; summary: string; kind: string }
@@ -423,7 +426,9 @@ interface Lane {
   sinks: Set<(e: LaneEvent) => void>;
   /** The unanswered permission ask, if any. Resolving it answers the remote. `ask` is set on a remote lane:
    *  the bounded view and digest a remote decision must name (P-CTRL-REMOTE.1). */
-  pending: PendingApproval & { resolve: (allow: boolean) => void; ask?: RemoteAsk; /** P-FLEET.AUTO2: the org's managed policy denies it, so turning auto on never answers it. */ managedDeny?: true } | null;
+  pending: PendingApproval & { resolve: (allow: boolean) => void; ask?: RemoteAsk; /** P-FLEET.AUTO2: the org's managed policy denies it, so turning auto on never answers it. */ managedDeny?: true; openedAt: number } | null;
+  /** When an answer on this lane was last refused because it named another request. */
+  refusedAt?: number;
   /** P-CTRL-REMOTE.1 (ADR-0531): set from the pairing's human-chosen policy; null for every other lane. */
   remote: RemoteLanePolicy | null;
   /** P-FLEET.L6: approve every ask without a human (per-lane; initialized from the manager default). */
@@ -1075,17 +1080,20 @@ export class FleetLaneManager {
 
   /** Answer ONE request of the lane, named by the id its status carries. No pending ask is a quiet no-op (a late
    *  click, not an error); an answer without the open request's id, allow or deny, changes nothing and gets the open
-   *  request back. P-FLEET.L6: scope "session" ALSO remembers that request's kind for the lane's lifetime - but only
+   *  request back. An allow that comes within ASK_SETTLE_MS gets the same reply; a deny counts at once. P-FLEET.L6: scope "session" ALSO remembers that request's kind for the lane's lifetime - but only
    *  on an allow. A deny records NOTHING regardless of scope (fail-closed: refusals never build allowlists). */
   answer(laneId: string, askId: string, allow: boolean, scope?: ApprovalScope): AnswerResult {
     const lane = this.#lanes.get(laneId);
     if (!lane?.pending) return { ok: false };
-    if (lane.pending.id !== askId) return { ok: false, changed: true, pendingApproval: openRequest(lane.pending) };
+    const changed: AnswerResult = { ok: false, changed: true, pendingApproval: openRequest(lane.pending) };
+    const now = this.#deps.now();
+    if (lane.pending.id !== askId) { lane.refusedAt = now; return changed; }
     // P-CTRL-REMOTE.1 (ADR-0531): a remote lane's parked ask is released only by a decision the engine verified
     // (`answerAsk`, after `verifyRemoteDecision` and its audit line). This path carries no certificate, no
     // presence evidence and no audit, and it is reachable with the UI token and by a collab edit guest, so an
     // allow through it would step around all three. A deny stays: refusing is always safe.
     if (allow && lane.pending.ask) return { ok: false };
+    if (allow && now - Math.max(lane.pending.openedAt, lane.refusedAt ?? 0) < ASK_SETTLE_MS) return changed;
     if (allow && scope === "session") lane.sessionAllow.add(lane.pending.kind); // BEFORE resolve - resolve nulls pending
     return this.#settle(lane, askId, allow);
   }
@@ -2014,7 +2022,7 @@ export class FleetLaneManager {
     };
     const timer = setTimeout(() => resolve(false), remote?.timeoutMs ?? APPROVAL_TIMEOUT_MS);
     const id = remote?.ask.id ?? randomUUID();
-    lane.pending = { id, summary, kind, resolve, ...(remote ? { ask: remote.ask } : {}), ...(managedDeny ? { managedDeny: true as const } : {}) };
+    lane.pending = { id, summary, kind, resolve, ...(remote ? { ask: remote.ask } : {}), ...(managedDeny ? { managedDeny: true as const } : {}), openedAt: this.#deps.now() };
     this.#setStatus(lane, "needs-approval");
     this.#emit(lane, { type: "permission", id, summary, kind });
     return gate.promise;

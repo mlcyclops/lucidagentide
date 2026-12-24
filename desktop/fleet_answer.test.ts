@@ -16,22 +16,25 @@ const ask = (kind: string, title: string): string => `[ask ${JSON.stringify({ ki
 
 let fleet: FleetLaneManager;
 let id = "";
+/** The engine's clock, moved by hand. */
+let clock = 0;
 
 beforeEach(async () => {
   process.env.FAKE_ACP_MODE = "permission";
-  fleet = new FleetLaneManager({ argv: () => ({ cmd: "bun", args: [FAKE] }), masterModel: () => "m", sample: async () => healthy });
+  fleet = new FleetLaneManager({ argv: () => ({ cmd: "bun", args: [FAKE] }), masterModel: () => "m", sample: async () => healthy, now: () => clock });
   id = (await fleet.spawn({ cwd: import.meta.dir })).lane!.id;
 });
 afterEach(() => { fleet.stopAll(); delete process.env.FAKE_ACP_MODE; });
 
 const lane = async () => (await fleet.status()).lanes[0]!;
 
-/** Sends a prompt whose agent asks once, and waits until the request is open. */
-async function park(prompt: string): Promise<{ open: PendingApproval; events: LaneEvent[]; reply: () => Promise<string> }> {
+/** Sends a prompt whose agent asks once, and waits until the request is open and has been for `seen` ms. */
+async function park(prompt: string, seen = 600): Promise<{ open: PendingApproval; events: LaneEvent[]; reply: () => Promise<string> }> {
   const events: LaneEvent[] = [];
   const asked = Promise.withResolvers<void>();
   const turn = fleet.prompt(id, prompt, (e) => { events.push(e); if (e.type === "permission") asked.resolve(); });
   await asked.promise;
+  clock += seen;
   return { open: (await lane()).pendingApproval!, events, reply: async () => { await turn; return events.flatMap((e) => (e.type === "token" ? [e.text] : [])).join(""); } };
 }
 
@@ -62,6 +65,7 @@ test("an answer to the first request that arrives late, twice or without an id d
   expect(now.pendingApproval).toEqual(two.open); // still open, and nothing was remembered
   expect(now.status).toBe("needs-approval");
   expect(now.sessionAllow).toEqual([]);
+  clock += 600;
   expect(fleet.answer(id, two.open.id, true, "session")).toEqual({ ok: true });
   expect((await lane()).sessionAllow).toEqual(["edit"]); // the kind of the request that was named
   expect(await two.reply()).toContain('"selected"');
@@ -87,4 +91,23 @@ test("turning full auto on settles the open request; its id then answers no late
   const two = await park(ask("execute", "bun test"));
   expect(fleet.answer(id, one.open.id, true)).toMatchObject({ ok: false, changed: true });
   expect((await lane()).pendingApproval).toEqual(two.open);
+}, TIMEOUT);
+
+test("an allow counts 500 ms after the request opened and 500 ms after a `changed` refusal; a deny at once", async () => {
+  const one = await park(ask("execute", "bun test"), 150);
+  const refused = { ok: false, changed: true as const, pendingApproval: one.open };
+  expect(fleet.answer(id, one.open.id, true)).toEqual(refused); // open for 150 ms
+  expect(fleet.answer(id, one.open.id, true, "session")).toEqual(refused);
+  expect((await lane()).sessionAllow).toEqual([]);
+  clock += 600;
+  expect(fleet.answer(id, "stale", true)).toEqual(refused);
+  clock += 150;
+  expect(fleet.answer(id, one.open.id, true)).toEqual(refused); // 150 ms after the refusal
+  expect(fleet.answer(id, one.open.id, true, "session")).toEqual(refused);
+  clock += 450; // 600 ms after it
+  expect(fleet.answer(id, one.open.id, true)).toEqual({ ok: true });
+  expect(await one.reply()).toContain('"selected"');
+  const two = await park(ask("execute", "bun test"), 0);
+  expect(fleet.answer(id, two.open.id, false)).toEqual({ ok: true });
+  expect(await two.reply()).toContain("cancelled");
 }, TIMEOUT);

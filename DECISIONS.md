@@ -30179,6 +30179,11 @@ Invariants 1 and 4 bind this decision. omp is TypeScript on Bun, the harness run
 5. **3D scenes.** Knowledge World, Agent Worlds and Visualize are ported to wgpu paint callbacks in the egui window. They are the last wave, and a spike picks the scene layer (raw wgpu or a scene crate) before it starts.
 6. **Terminal panes.** None are needed today. If a terminal pane is added, it is `alacritty_terminal` 0.26 behind an egui widget (`egui_term` 0.1.0 has had no release since 2025-04 and is not used).
 7. **Workspace.** One Cargo workspace at `native/Cargo.toml`, members `native/crates/*` and `native/xtask`, edition 2024, one committed `Cargo.lock`, shared `[workspace.lints]` and `clippy.toml`. `native/lucid-relay` and `native/lucid-holder` are excluded from it and keep their own lock files, profiles and workflows. This amends ADR-0533 item 1 (one crate per folder directly under `native/`) for the app workspace only.
+1. Each open request has an id, a random UUID, new for each request. The status (`pendingApproval.id`) and the `permission` event carry the same one. A remote lane uses the id its request already has.
+2. `POST /api/fleet/answer` takes `{ laneId, askId, allow, scope? }`. An answer counts only when it names the open request, for an allow, a deny and "for this session". Otherwise nothing is answered or remembered, and the reply is `{ ok: false, changed: true, pendingApproval }` with the open request.
+3. Every window sends the id that was painted with the text. On `changed` it shows the open request and "The request has changed. The new one is shown."
+4. Turning full auto on allows the request that is open at that moment, unless managed policy denies it.
+5. An allow through `/api/fleet/answer` counts from 500 ms after the request opened and 500 ms after an answer to that lane was refused with `changed`; earlier it gets the same `changed` reply. A deny counts at once.
 
    | Crate | Holds | Replaces |
    | --- | --- | --- |
@@ -30471,3 +30476,4 @@ A row that only opens a kept page from a surface that stays (a button, a menu en
 **Consequences.** The app ships two user interface stacks and keeps the TypeScript engine for these pages. The route groups `knowledge` and `center` in `engine-owners.json` hold routes of kept pages beside routes to port, so the former need a group of their own before either group changes owner.
 
 Relates to ADR-R001, ADR-R002, ADR-R004 and ADR-R005.
+**Consequences.** A script that posts to `/api/fleet/answer` has to send `askId`. A phone page that was open during the update has to be loaded again, once the new page is published, before it can answer.
