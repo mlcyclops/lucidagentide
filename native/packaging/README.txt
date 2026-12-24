@@ -19,6 +19,8 @@ Install
            More info, then Run anyway. Without that button, your organization has turned it off. If
            Windows says that Smart App Control blocked the app, this preview cannot run there until it is signed.
            Without OpenGL 2 (virtual machine, remote desktop) the app draws in software, which it brings along.
+           Preparing the sandbox (the step Windows asks your consent for) keeps one copy of its helper and one
+           start task per PC, shared with an installed Lucid Agent: done here, it replaces those of the other.
 
 Not in this preview
   The `lucid` launcher for terminals and the editor extensions, the browser relay for Chrome, and jobs that run
