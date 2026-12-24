@@ -27,6 +27,9 @@ use crate::areas::AreaId;
 use crate::areas::plain_sight::plain;
 use crate::areas::settings::form::clicked_once;
 
+/// Presses on an X this near to each other, with less than this rest (s) between them, close one agent.
+const X_SPOT: f32 = 8.0;
+const X_REST: f64 = 3.0;
 /// How long (s) a card "Next that needs you" brought up stays outlined.
 const FLASH: f64 = 1.6;
 /// `.fleet-approve-txt`, `.fleet-recover-txt`, `.fleet-ck-line`.
@@ -236,7 +239,10 @@ pub(crate) fn tool(ui: &mut Ui, a: &mut Actions, lane: &Lane, tool: Tool, models
                 "Stop the agent. The card stays so you can read it, and Respawn revives it in place. Click again once stopped to dismiss it."
             };
             // One press stops, the next dismisses, and then the next card stands here.
-            if clicked_once(&btn(ui, "close", tip, gone.then_some(l.red))) {
+            let rule = settling(ui.ctx(), Id::unique(("fleet-x", &lane.id)), ());
+            ui.visuals_mut().disabled_alpha = 1.0;
+            let x = rule.answers(ui, |ui| btn(ui, "close", tip, gone.then_some(l.red)));
+            if clicked_once(&x) && a.closes(ui, &lane.id) {
                 a.push(Act::Stop(lane.id.clone()));
             }
         }
@@ -247,6 +253,37 @@ impl Actions {
     /// Whether only the head of this card shows.
     pub(crate) fn collapsed(&self, id: &str) -> bool {
         self.runs.get(id).is_some_and(|r| r.view.collapsed)
+    }
+
+    /// Whether a press on the X of the card `id` counts. Presses that go on at one place close one agent: when
+    /// its card leaves, the X of the next card comes up under the pointer.
+    fn closes(&mut self, ui: &Ui, id: &str) -> bool {
+        let at = ui.input(|i| {
+            i.pointer
+                .interact_pos()
+                .filter(|_| i.pointer.any_released())
+        });
+        let Some(at) = at else { return true };
+        let same = self.closing.as_ref().is_none_or(|c| c.0 == id);
+        if same {
+            self.closing = Some((id.to_owned(), at, ui.input(|i| i.time)));
+        }
+        same
+    }
+
+    /// Forgets the last pressed X once the pointer left its place or rested.
+    pub(super) fn end_closing(&mut self, egui: &egui::Context) {
+        let (at, now, pressed) =
+            egui.input(|i| (i.pointer.latest_pos(), i.time, i.pointer.any_pressed()));
+        self.closing.take_if(|(_, spot, since)| {
+            if at.is_none_or(|at| (at - *spot).length() > X_SPOT) || now - *since > X_REST {
+                return true;
+            }
+            if pressed {
+                *since = now;
+            }
+            false
+        });
     }
 
     /// Whether "Next that needs you" just brought this card up.
@@ -608,26 +645,28 @@ fn approval(ui: &mut Ui, a: &mut Actions, lane: &Lane) {
     };
     let run = a.run_of(&lane.id);
     // A press meant for the request before this one answers nothing.
-    let wait = settling(ui.ctx(), Id::unique(("fleet-ask", &lane.id)), &run.request);
+    let rule = settling(ui.ctx(), Id::unique(("fleet-ask", &lane.id)), &run.request);
     ui.visuals_mut().disabled_alpha = 1.0;
-    let pressed = ui.add_enabled_ui(!wait, |ui| asking(
-        ui,
-        &l.lane_ask,
-        alpha(l.red, 0.4),
-        (&summary, &tip),
-        &[
-            button("Allow", "check", ButtonKind::Ok, "Allow", ""),
-            button(
-                "Session",
-                "check",
-                ButtonKind::Ok,
-                "Session",
-                "Approve this ask and every same-kind ask for the rest of this agent's session",
-            ),
-            button("Deny", "close", ButtonKind::Danger, "\u{d7} Deny", ""),
-        ],
-        Some(&mut run.ask_whole),
-    )).inner;
+    let pressed = rule.answers(ui, |ui| {
+        asking(
+            ui,
+            &l.lane_ask,
+            alpha(l.red, 0.4),
+            (&summary, &tip),
+            &[
+                button("Allow", "check", ButtonKind::Ok, "Allow", ""),
+                button(
+                    "Session",
+                    "check",
+                    ButtonKind::Ok,
+                    "Session",
+                    "Approve this ask and every same-kind ask for the rest of this agent's session",
+                ),
+                button("Deny", "close", ButtonKind::Danger, "\u{d7} Deny", ""),
+            ],
+            Some(&mut run.ask_whole),
+        )
+    });
     if let Some(button) = pressed {
         // The request whose words are painted above, whatever a later status says.
         let ask = lane.approval.as_ref().map_or("", |x| x.id.as_str());
@@ -662,7 +701,7 @@ fn compose(ui: &mut Ui, a: &mut Actions, lanes: &mut Lanes, lane: &Lane) {
         });
         let busy = run.streaming || lane.status == "working";
         // Cancel comes up where Send stood: its second press must not cancel what the first one sent.
-        let wait = settling(ui.ctx(), Id::unique(("fleet-cancel", &id)), busy);
+        let rule = settling(ui.ctx(), Id::unique(("fleet-cancel", &id)), busy);
         let in_flight = run.staging;
         let gap = l.lane_compose.gap;
         let cancel_w = if busy {
@@ -728,10 +767,9 @@ fn compose(ui: &mut Ui, a: &mut Actions, lanes: &mut Lanes, lane: &Lane) {
             );
             at(ui, spot, "cancel", |ui| {
                 let kind = ButtonKind::Danger;
-                if wait {
-                    ui.disable();
-                }
-                if mini(ui, "Cancel", CANCEL, kind, "\u{d7} Cancel").clicked() {
+                let cancel =
+                    rule.answers(ui, |ui| mini(ui, "Cancel", CANCEL, kind, "\u{d7} Cancel"));
+                if cancel.clicked() {
                     a.push(Act::Cancel(id.clone()));
                 }
             });
@@ -862,9 +900,10 @@ pub(crate) fn risk_modal(ctx: &egui::Context, a: &mut Actions, lanes: Option<&[L
     let mut open = true;
     let title = "Enable full auto-mode?";
     let id = Id::unique("fleet-auto-risk");
-    let wait = settling(ctx, id, &risk.lane);
+    let rule = settling(ctx, id, &risk.lane);
+    let wait = rule.held();
     Dialog::new(id, title)
-        .settling(wait)
+        .settling(rule)
         .show(ctx, &mut open, |ui| {
             let l = look(ui.ctx());
             ui.spacing_mut().item_spacing = Vec2::ZERO;

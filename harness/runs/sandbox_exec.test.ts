@@ -657,6 +657,11 @@ test("appContainerRuntimeGrants: an omp outside the repo is granted by its insta
   expect(d.grantRx).toEqual(["C:\\R"]);
 });
 
+test("appContainerRuntimeGrants: omp's script run on Bun directly (ADR-0838) is granted by the node_modules that holds it", () => {
+  const g = appContainerRuntimeGrants({ repoRoot: "C:\\r", home: "C:\\Users\\u", bunBin: null, ompBin: "C:\\Users\\u\\.bun\\install\\global\\node_modules\\@oh-my-pi\\pi-coding-agent\\dist\\cli.js" });
+  expect(g.grantRx).toEqual(["C:\\r", "C:\\Users\\u\\.bun\\install\\global\\node_modules"]);
+});
+
 test("the AppContainer probe is a stdio round trip: exit 0 WITHOUT the echoed marker does not pass", () => {
   const argv = appContainerProbeArgv("lucid-appcontainer", "C:\\tmp");
   expect(argv.slice(0, 4)).toEqual(["lucid-appcontainer", "--workspace", "C:\\tmp", "--deny-network"]);

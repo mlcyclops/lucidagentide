@@ -8,6 +8,7 @@
 //! with a clean box audit.
 
 mod chat_fake;
+mod lockdown_off;
 
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
@@ -89,6 +90,9 @@ impl RouteEngine {
 
 impl Engine for RouteEngine {
     fn call(&self, call: EngineCall, reply: EngineReply) {
+        if let Some(body) = lockdown_off::answer(&call.path) {
+            return reply(Ok(body.to_owned()));
+        }
         let path = call.path.clone();
         // The composer's attachment policy fetch is not what these tests count; it answers
         // enabled, as shipped, so the evidence shows the "+".

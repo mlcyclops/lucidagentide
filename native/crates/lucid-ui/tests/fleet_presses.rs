@@ -490,6 +490,8 @@ fn the_full_auto_dialog_names_its_agent_and_says_a_refusal() {
     assert!(!has(&h, BOLT_ON));
 
     f.set("/api/fleet/auto", &json!({"ok": true}));
+    // The refusal moved the buttons.
+    h.run_steps(40);
     h.get_by_label(ACCEPT).click();
     h.run_steps(4);
     assert!(!has(&h, RISK));
@@ -583,4 +585,80 @@ fn a_long_request_is_read_in_full_with_the_keyboard() {
     let h = fleet(&f);
     let short = h.get_by_label("Run: ls");
     assert_eq!(short.accesskit_node().role(), egui::accesskit::Role::Label);
+}
+
+/// When the agents on the grid change, the cards move: an Allow under the pointer that belongs to another agent
+/// takes no press at first.
+#[test]
+fn an_allow_that_moved_takes_no_press_at_first() {
+    let four = || -> Vec<Value> {
+        (0..4)
+            .map(|i| asking(&format!("l{i}"), &format!("agent{i}"), &format!("Run: {i}")))
+            .collect()
+    };
+    let gone = four().split_off(1);
+    let mut joined = four();
+    joined.insert(0, lane("new", "newcomer", "working"));
+    for after in [gone, joined] {
+        let f = fake(&four());
+        let mut h = fleet(&f);
+        let places =
+            |h: &H| -> Vec<Rect> { h.query_all_by_label("Allow").map(|n| n.rect()).collect() };
+        let before = places(&h);
+        f.lanes(&after);
+        f.wake();
+        for _ in 0..400 {
+            if places(&h) != before {
+                break;
+            }
+            h.step();
+        }
+        let now = places(&h);
+        let other = before.iter().enumerate().find(|(i, b)| {
+            now.iter()
+                .enumerate()
+                .any(|(j, a)| (now.len() < before.len() || *i != j) && a.contains(b.center()))
+        });
+        let at = other
+            .expect("another agent's Allow stands there")
+            .1
+            .center();
+        click_at(&mut h, at, 2);
+        assert_eq!(f.posts("/api/fleet/answer"), [Value::Null; 0]);
+        h.run_steps(60);
+        click_at(&mut h, at, 2);
+        assert_eq!(f.posts("/api/fleet/answer").len(), 1);
+    }
+}
+
+/// However slow the presses at one place are, they close one agent.
+#[test]
+fn presses_that_go_on_at_one_x_close_one_agent() {
+    for gap in [1, 10, 21, 36, 60, 90] {
+        let lanes = ["a", "b", "c"].map(|id| lane(id, id, "working"));
+        let f = fake(&lanes);
+        let mut h = fleet(&f);
+        let x = first(&h, STOP);
+        f.hold("/api/fleet/status");
+        for _ in 0..5 {
+            click_at(&mut h, x, gap);
+        }
+        let ids: Vec<Value> = ["/api/fleet/stop", "/api/fleet/remove"]
+            .iter()
+            .flat_map(|p| f.posts(p))
+            .map(|b| b["laneId"].clone())
+            .collect();
+        assert!(
+            !ids.is_empty() && ids.iter().all(|id| id == "a"),
+            "{gap}: {ids:?}"
+        );
+        // The pointer went elsewhere and came back.
+        h.hover_at(x + Vec2::new(60.0, 60.0));
+        h.run_steps(60);
+        let stops = f.posts("/api/fleet/stop").len();
+        if f.posts("/api/fleet/remove").len() == 1 {
+            click_at(&mut h, x, 2);
+            assert_eq!(f.posts("/api/fleet/stop").len(), stops + 1, "{gap}");
+        }
+    }
 }

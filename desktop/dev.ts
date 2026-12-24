@@ -111,7 +111,7 @@ import { WhistleClient, type WhistleTranscriber } from "../harness/voice/whistle
 import { WHISTLE_ASSETS, WHISTLE_MODEL_SHA256, resolveWhistleDir, verifyWhistleAsset } from "./whistle_assets.ts"; // CREATOR-WHISTLE: pinned assets
 import { stageWhistleAssets } from "./whistle_stage.ts"; // CREATOR-WHISTLE: dev-run staging of the pinned assets
 import { installWhisper, removeWhisperModel, shouldAutostartWhisper, startWhisper, stopWhisper, whisperOwned, whisperStatus as whisperRuntimeStatus, type WhisperRuntimeDeps } from "./whisper_runtime.ts"; // P-STT.2b: managed offline Whisper
-import { downloadWhisperModel, resolveWhisperBin, spawnWhisperServer } from "./whisper_manager.ts";
+import { downloadWhisperModel, leftWhisperServers, resolveWhisperBin, spawnWhisperServer } from "./whisper_manager.ts";
 import { stageWhisperBinary } from "./whisper_binary_stage.ts"; // P-STT.7: dev-run pinned-binary staging
 import { whisperServeUrl, type WhisperTier } from "./whisper_install.ts";
 import { devSnapshot, securitySnapshot, type SecuritySnapshot } from "../tools/web/data.ts";
@@ -206,7 +206,8 @@ import { engineDesktopDir } from "./engine_launch.ts"; // P-WINBOOT.2 (ADR-0260)
 import { ensureHiddenConsole, ompWindowsHide } from "./console_host.ts"; // P-BROWSER.4 (ADR-0415): a hidden console the omp children share
 import { setDefaultWindowsHide } from "./acp.ts";
 import { HeadedBrowserRevealer } from "./headed_browser_reveal.ts"; // P-BROWSER.5 (ADR-0456): show the headed browser omp's broker spawns hidden
-import { bunProbeVerdict, isOmpSpawnFailure, OMP_PROBE_TIMEOUT_MS, ompUnavailableReport, resolveOmpBin } from "./omp_bin.ts"; // the omp binary, PROVEN runnable (fixes the v2.0.0 OAuth EPERM)
+import { lucidStart, startEnv, startFolder, StartFolderError } from "./start_folder.ts"; // P-SEC.STARTFOLDER1 (ADR-0858)
+import { bunFlags, bunProbeVerdict, isOmpSpawnFailure, OMP_PROBE_TIMEOUT_MS, ompLaunch, ompUnavailableReport, resolveOmpBin } from "./omp_bin.ts"; // the omp binary, PROVEN runnable (fixes the v2.0.0 OAuth EPERM)
 import { listLocalProviders, upsertLocalProvider, removeLocalProvider, setLocalProviderEnabled, vaultHoldsRef } from "./settings_store.ts";
 import { keyVaultStatus, onSettingsChanged, reloadEnv, savedKeysReady, settingsRoute, settingsSaved, takeSettingsToken, undoSettings, withSettingsSaved } from "./settings_store.ts";
 import { SETTINGS_CHANGE_ROUTE, SettingsNotSaved } from "./settings_path.ts";
@@ -499,9 +500,10 @@ function whisperDeps(): WhisperRuntimeDeps {
             if (m && Number(m[1]) === port) Bun.spawnSync([system32Exe("taskkill.exe"), "/PID", m[2]!, "/F"]);
           }
         } else {
-          const out = Bun.spawnSync(["lsof", "-ti", `tcp:${port}`, "-sTCP:LISTEN"]).stdout.toString();
-          for (const line of out.split("\n")) {
-            const pid = Number(line.trim());
+          // Many Linux systems have no lsof.
+          const pids = process.platform === "linux" && !Bun.which("lsof") ? leftWhisperServers()
+            : Bun.spawnSync(["lsof", "-ti", `tcp:${port}`, "-sTCP:LISTEN"]).stdout.toString().split("\n").map((line) => Number(line.trim()));
+          for (const pid of pids) {
             if (pid > 0 && pid !== process.pid) { try { process.kill(pid, "SIGTERM"); } catch { /* gone */ } }
           }
         }
@@ -839,6 +841,8 @@ const whisperOnDemand = HANDOFF?.whisperIdleMs ? new WhisperOnDemand({
 // First launch downloads the default tiny model (~78MB); fire-and-forget so the HTTP server never waits.
 void (async () => {
   try {
+    // One that a crashed engine left would be used by the first clip and never stopped.
+    if (whisperOnDemand) for (const pid of leftWhisperServers()) { try { process.kill(pid, "SIGTERM"); } catch { /* gone */ } }
     const d = whisperDeps();
     const v = voiceSettings();
     if (!shouldAutostartWhisper(whisperRuntimeStatus(d), v)) return;
@@ -1546,7 +1550,7 @@ async function visionJobView(jobId: string): Promise<VisionJobReply> {
 /** HyperFrames and OpenFilm run as a fixed argument vector with an explicit env (never the engine's). No shell. */
 const creatorChildSpawn: CreatorChildSpawn = async (argv, opts) => {
   // P-SEC.SPAWNPATH1 (ADR-0833): cwd is the project folder, so argv[0] is resolved to an absolute path first.
-  const proc = Bun.spawn([absoluteProgram(argv[0]!), ...argv.slice(1)], { cwd: opts.cwd, env: opts.env, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
+  const proc = Bun.spawn([absoluteProgram(argv[0]!), ...(/^bun(\.exe)?$/i.test(basename(argv[0]!)) ? bunFlags() : []), ...argv.slice(1)], { cwd: opts.cwd, env: opts.env, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
   const timer = setTimeout(() => { try { proc.kill(); } catch { /* already exited */ } }, opts.timeoutMs);
   try {
     const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
@@ -1816,13 +1820,14 @@ let ompFailures = 0; // requests already refused for that one reason, so the log
 let ompBinCache: string | null = null;
 function ompBin(): string {
   if (ompBinCache) return ompBinCache;
+  startFolder(); // throws its own reason (ADR-0858); inside the probe it would read as "no omp"
   const probe = (candidate: string): boolean | "timeout" => {
     try {
       // A real capability probe. `--version` touches no auth, no network and no session state, so it is
       // safe to run at resolve time. P-OMP-BOOT.2 (ADR-0358): the budget is now OMP_PROBE_TIMEOUT_MS and
       // a timeout is reported as its own verdict, because 6 s condemned a perfectly good bundled omp on
       // a cold, antivirus-scanned launch (10 of 21 boots in the reported reproduction).
-      return bunProbeVerdict(Bun.spawnSync([candidate, "--version"], { stdout: "ignore", stderr: "ignore", timeout: OMP_PROBE_TIMEOUT_MS }));
+      return bunProbeVerdict(Bun.spawnSync([candidate, "--version"], { ...lucidStart(), stdout: "ignore", stderr: "ignore", timeout: OMP_PROBE_TIMEOUT_MS }));
     } catch { return false; } // EPERM / ENOENT / EACCES all mean "cannot run this one"
   };
   const r = resolveOmpBin(
@@ -2479,7 +2484,7 @@ process.on("SIGTERM", () => { try { fleet.stopAll(); } catch { /* dying */ } pro
 // respawns omp exactly like an /api/mcp edit. The SIGINT/SIGTERM handlers above exit through "exit".
 const plugins = new PluginRuntime({
   nodeExe: () => resolvePluginNode(DESKTOP_DIR),
-  agentBin: () => ompBin(),
+  agentBin: () => { try { return ompBin(); } catch { return ""; } }, // a plugin runs without omp too
   onMcpChange: () => backend.restart(),
 });
 process.on("exit", () => { try { plugins.stopAllSync(); } catch { /* dying anyway */ } });
@@ -3002,14 +3007,14 @@ function startOauthBroker(oauthId: string, promptAnswer?: string): Promise<{ sta
   const beforeCred = credentialSnapshot(vaultId);
   clearOauthFailure(vaultId); // a fresh attempt owns the failure slot - stale reasons never linger
   let proc: ReturnType<typeof Bun.spawn>;
-  try { proc = Bun.spawn([ompBin(), "auth-broker", "login", oauthId], { stdout: "pipe", stderr: "pipe", stdin: "pipe" }); }
+  try { proc = Bun.spawn([...ompLaunch(ompBin()), "auth-broker", "login", oauthId], { ...lucidStart(), stdout: "pipe", stderr: "pipe", stdin: "pipe" }); }
   // stdin: "pipe" (NOT "ignore") — the broker reads stdin as a fallback for pasting the auth code.
   // "ignore" closes stdin immediately → broker sees EOF → shuts down its callback server
   // before the browser redirect arrives. "pipe" keeps it open; for device-flow providers (xAI)
   // we also WRITE the user-pasted code to it via sendOauthCode().
   // js/stack-trace-exposure: log the real spawn error server-side; hand the client a generic message
   // so an internal exception/stack never reaches the renderer (this object is returned via json()).
-  catch (e) { console.error(`[oauth] broker spawn failed for ${oauthId}:`, e); return Promise.resolve({ started: false, url: "", output: "could not start login" }); }
+  catch (e) { console.error(`[oauth] broker spawn failed for ${oauthId}:`, e); return Promise.resolve({ started: false, url: "", output: e instanceof StartFolderError ? e.message : "could not start login" }); }
   oauthBrokers.set(oauthId, proc);
   // Answer the broker's leading prompt (Copilot's enterprise-domain question) so the device URL can appear.
   // A risk-gated login (issue #722) gets its `yes` only once omp prints the `Type "yes"` prompt: written at
@@ -6363,7 +6368,8 @@ return Bun.serve({
         // soft-disables and can time out on a cold/reinstalled box, leaving the row "connected". Deleting the
         // credential row is what actually clears the login (the token lives in that row's `data`), so the
         // Settings status reflects it regardless of whether the omp spawn succeeded.
-        Bun.spawnSync([ompBin(), "auth-broker", "logout", id], { timeout: 4000 });
+        try { Bun.spawnSync([...ompLaunch(ompBin()), "auth-broker", "logout", id], { ...lucidStart(), timeout: 4000 }); }
+        catch (e) { console.warn(`[auth] omp logout did not run: ${e instanceof Error ? e.message : String(e)}`); }
         disconnectCredential(id);
         setOauthMemory(forgetOauth(oauthMemory(), [id])); // P-AUTH.RELOGIN1: a deliberate sign-out never prompts a re-login
         return json({ ok: true, data: providerAuth() });
@@ -8571,11 +8577,12 @@ return Bun.serve({
       // UI poll, which buried the single fact that mattered. Log the named cause once, then only count,
       // and tell the CLIENT the real reason so the UI can say it too (it is a boot/config fault, not a
       // leak: it names paths the user already owns, and never a credential).
-      if (ompUnrunnable && isOmpSpawnFailure(err)) {
+      const cannot = err instanceof StartFolderError ? err.message : isOmpSpawnFailure(err) ? ompUnrunnable : null;
+      if (cannot) {
         ompFailures++;
-        if (ompFailures === 1) console.error(`[dev] ${p}: the omp agent cannot be started\n${ompUnrunnable}`);
+        if (ompFailures === 1) console.error(`[dev] ${p}: the omp agent cannot be started\n${cannot}`);
         else if (ompFailures % 100 === 0) console.error(`[dev] the omp agent still cannot be started (${ompFailures} requests affected)`);
-        return json({ ok: false, error: "the omp agent cannot be started", detail: ompUnrunnable });
+        return json({ ok: false, error: "the omp agent cannot be started", detail: cannot });
       }
       if (err instanceof SettingsNotSaved) return json({ ok: false, error: err.message }); // written for the user
       console.error(`[dev] ${p}:`, err);
