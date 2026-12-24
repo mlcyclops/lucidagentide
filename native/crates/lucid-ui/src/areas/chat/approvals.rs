@@ -6,9 +6,10 @@
 //! above the composer (`#egressDock`); the rest sit in the turn. An ask still open when the turn
 //! ends is denied. The engine decides what each option means; the card only reads its kind.
 
-use egui::{Align, Color32, Layout, Role, Ui, vec2};
+use egui::{Align, Color32, Id, Layout, Role, Ui, vec2};
 use lucid_ui_kit::look::{Look, Part, look};
 use lucid_ui_kit::paint::{mix, paint_icon};
+use lucid_ui_kit::parts::keyed;
 use lucid_ui_kit::parts::thread::boxed;
 use lucid_ui_kit::type_scale::{self, TypeStyle};
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone, tooltip};
@@ -284,7 +285,7 @@ impl Approvals {
                     } else {
                         format!("{} \u{b7} {}", c.tool, c.detail)
                     };
-                    full_text(ui, (&c.id, "body"), l.ask.text, &body, l.txt_2);
+                    full_text(ui, (&c.id, "body"), l.ask.text, &body, (l.txt_2, TEXT_MAX));
                     ui.add_space(9.0);
                     match &c.result {
                         Some((label, ok)) => {
@@ -309,7 +310,33 @@ impl Approvals {
     }
 
     /// Draws the dock above the composer. Copy and Radar act here; a pressed option comes back.
-    pub fn dock_ui(&self, ui: &mut Ui, on_radar: &mut dyn FnMut(&str)) -> Option<(String, String)> {
+    /// It is at most `room` high: more asks than that scroll, and a card gives its long texts only what
+    /// its answers leave, so that the first card's Block needs no scrolling.
+    pub fn dock_ui(
+        &self,
+        ui: &mut Ui,
+        room: f32,
+        on_radar: &mut dyn FnMut(&str),
+    ) -> Option<(String, String)> {
+        let room = room.max(DOCK_MIN);
+        egui::ScrollArea::vertical()
+            .id_salt("lucid-approvals")
+            .auto_shrink([false, true])
+            .max_height(room)
+            .min_scrolled_height(0.0)
+            .show(ui, |ui| {
+                lucid_ui_kit::clip::report_clip(ui);
+                self.cards_ui(ui, room, on_radar)
+            })
+            .inner
+    }
+
+    fn cards_ui(
+        &self,
+        ui: &mut Ui,
+        room: f32,
+        on_radar: &mut dyn FnMut(&str),
+    ) -> Option<(String, String)> {
         let mut out = None;
         let l = look(ui.ctx());
         for c in self.cards.iter().filter(|c| c.docked()) {
@@ -320,60 +347,92 @@ impl Approvals {
                 mix(l.amber, 0.55, l.line)
             };
             let want = dock_width(ui, l, c);
-            boxed(ui, &l.ask_dock, Some(edge), |ui| {
-                ui.set_max_width(want.min(ui.available_width()));
-                let (icon, tint, head, target, copy_tip) = dock_head(l, &c.kind);
-                padded(ui, vec2(12.0, 0.0), |ui| {
-                    ui.add_space(9.0);
-                    ui.horizontal(|ui| {
-                        glyph(ui, icon, 13.0, tint);
+            let top = ui.cursor().top();
+            // What the card needs besides its long texts, from the last frame.
+            let rest_id = Id::unique(("lucid-ask-rest", &c.id));
+            let rest = ui.data(|d| d.get_temp::<f32>(rest_id));
+            let texts = match &c.kind {
+                AskKind::Command {
+                    program, reason, ..
+                } if program.is_some() || reason.is_some() => 2.0,
+                _ => 1.0,
+            };
+            let text_h = rest.map_or(TEXT_MAX, |r| {
+                ((room - r) / texts).clamp(WHY.line_px(), TEXT_MAX)
+            });
+            let mut text_drawn = 0.0;
+            // Ids follow the ask, not the position: when a card leaves, the next card's button must not inherit
+            // its focus and take a second Enter.
+            keyed(ui, ("ask", &c.id), |ui| {
+                boxed(ui, &l.ask_dock, Some(edge), |ui| {
+                    ui.set_max_width(want.min(ui.available_width()));
+                    let (icon, tint, head, target, copy_tip) = dock_head(l, &c.kind);
+                    padded(ui, vec2(12.0, 0.0), |ui| {
+                        ui.add_space(9.0);
+                        ui.horizontal(|ui| {
+                            glyph(ui, icon, 13.0, tint);
+                            ui.add_space(7.0);
+                            let ink = if danger { l.red } else { l.txt_2 };
+                            HEAD.line_label(ui, head, ink);
+                        });
+                        ui.add_space(5.0);
+                        text_drawn += target_ui(ui, c, target, copy_tip, text_h);
                         ui.add_space(7.0);
-                        let ink = if danger { l.red } else { l.txt_2 };
-                        HEAD.line_label(ui, head, ink);
-                    });
-                    ui.add_space(5.0);
-                    target_ui(ui, c, target, copy_tip);
-                    ui.add_space(7.0);
-                    match &c.kind {
-                        AskKind::Website { url } => {
-                            let label = "Check it on Cloudflare Radar";
-                            let icon = Some(("search", 12.0));
-                            if part_button(ui, &mono(&l.ask_radar), icon, label, PartSize::Fit)
-                                .clicked()
-                            {
-                                ui.ctx().copy_text(url.clone());
-                                on_radar(url);
-                            }
-                            ui.add_space(9.0);
-                        }
-                        AskKind::LocalFile { .. } => {
-                            WHY.label(ui, "A local page can still load remote resources (images, scripts, trackers) once your browser opens it.", l.txt_3);
-                            ui.add_space(8.0);
-                        }
-                        AskKind::Command {
-                            program, reason, ..
-                        } if program.is_some() || reason.is_some() => {
-                            let why = match program {
-                                Some(p) => {
-                                    format!("{p} \u{b7} {}", reason.as_deref().unwrap_or_default())
+                        match &c.kind {
+                            AskKind::Website { url } => {
+                                let label = "Check it on Cloudflare Radar";
+                                let icon = Some(("search", 12.0));
+                                if part_button(ui, &mono(&l.ask_radar), icon, label, PartSize::Fit)
+                                    .clicked()
+                                {
+                                    ui.ctx().copy_text(url.clone());
+                                    on_radar(url);
                                 }
-                                None => reason.clone().unwrap_or_default(),
-                            };
-                            full_text(ui, (&c.id, "why"), WHY, &why, l.txt_3);
-                            ui.add_space(8.0);
+                                ui.add_space(9.0);
+                            }
+                            AskKind::LocalFile { .. } => {
+                                WHY.label(ui, "A local page can still load remote resources (images, scripts, trackers) once your browser opens it.", l.txt_3);
+                                ui.add_space(8.0);
+                            }
+                            AskKind::Command {
+                                program, reason, ..
+                            } if program.is_some() || reason.is_some() => {
+                                let why = match program {
+                                    Some(p) => {
+                                        format!(
+                                            "{p} \u{b7} {}",
+                                            reason.as_deref().unwrap_or_default()
+                                        )
+                                    }
+                                    None => reason.clone().unwrap_or_default(),
+                                };
+                                text_drawn +=
+                                    full_text(ui, (&c.id, "why"), WHY, &why, (l.txt_3, text_h));
+                                ui.add_space(8.0);
+                            }
+                            _ => {}
                         }
-                        _ => {}
-                    }
-                    if let Some(p) = option_row(ui, c) {
-                        out = Some(p);
-                    }
-                    ui.add_space(11.0);
+                        if let Some(p) = option_row(ui, c) {
+                            out = Some(p);
+                        }
+                        ui.add_space(11.0);
+                    });
                 });
             });
+            let now = ui.min_rect().bottom() - top - text_drawn;
+            if rest.is_none_or(|r| (r - now).abs() > 0.5) {
+                ui.data_mut(|d| d.insert_temp(rest_id, now));
+                ui.ctx().request_repaint();
+            }
         }
         out
     }
 }
+
+/// The dock never gets smaller than this, however low the window.
+const DOCK_MIN: f32 = 96.0;
+/// A long command, address or reason scrolls from here on.
+const TEXT_MAX: f32 = 120.0;
 
 /// `.perm-exec-why`, `.perm-eg-head` and `.perm-url`: a card's text is mono throughout.
 const WHY: TypeStyle = type_scale::LABEL.line(1.45).mono();
@@ -469,21 +528,24 @@ fn dock_head<'a>(
 }
 
 /// `.perm-egress-target`: the address or the command in full, with Copy at its right.
-fn target_ui(ui: &mut Ui, c: &PermCard, target: &str, copy_tip: &str) {
+/// Returns the height its text took.
+fn target_ui(ui: &mut Ui, c: &PermCard, target: &str, copy_tip: &str, max_h: f32) -> f32 {
     const ICON: f32 = 12.0;
     let l = look(ui.ctx());
     let copy = &l.ask_copy;
     let m = copy.margin();
     let size = vec2(ICON, ICON) + m.sum();
+    let mut text_h = 0.0;
     boxed(ui, &l.ask_target, None, |ui| {
         let all = ui.available_width();
         ui.set_min_width(all);
         ui.horizontal_top(|ui| {
             // The scroll area is given room to be measured in: a zero height would hide the command.
-            let text = vec2(all - size.x - l.ask_target.gap, 120.0);
+            let text = vec2(all - size.x - l.ask_target.gap, max_h);
             ui.allocate_ui_with_layout(text, Layout::top_down(Align::Min), |ui| {
                 ui.set_min_width(text.x);
-                full_text(ui, (&c.id, "target"), TARGET, target, l.txt_2);
+                let color = (l.txt_2, max_h);
+                text_h = full_text(ui, (&c.id, "target"), TARGET, target, color);
             });
             ui.add_space(l.ask_target.gap);
             let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
@@ -504,16 +566,26 @@ fn target_ui(ui: &mut Ui, c: &PermCard, target: &str, copy_tip: &str) {
             }
         });
     });
+    text_h
 }
 
-/// What the user judges, wrapped in full (app.ts `.perm-detail`); very long text scrolls.
-fn full_text(ui: &mut Ui, salt: (&String, &str), style: TypeStyle, text: &str, color: Color32) {
+/// What the user judges, wrapped in full (app.ts `.perm-detail`); text over `max_h` scrolls. Returns the
+/// height it took.
+fn full_text(
+    ui: &mut Ui,
+    salt: (&String, &str),
+    style: TypeStyle,
+    text: &str,
+    (color, max_h): (Color32, f32),
+) -> f32 {
     egui::ScrollArea::vertical()
         .id_salt(salt)
-        .max_height(120.0)
+        .max_height(max_h)
         // Short text takes its own height, not the 64 px scroll minimum.
         .min_scrolled_height(0.0)
-        .show(ui, |ui| style.label(ui, text, color));
+        .show(ui, |ui| style.label(ui, text, color))
+        .inner_rect
+        .height()
 }
 
 fn option_row(ui: &mut Ui, c: &PermCard) -> Option<(String, String)> {
@@ -530,10 +602,12 @@ fn option_row(ui: &mut Ui, c: &PermCard) -> Option<(String, String)> {
                 (PartSize::Full, false) => &l.ask_block,
                 (PartSize::Full, true) => &l.ask_allow,
             };
-            // Ids follow the ask, not the position: when a card leaves, the next card's button
-            // must not inherit its focus and take a second Enter.
-            ui.push_id((&c.id, &o.option_id), |ui| {
-                if part_button(ui, &mono(part), None, &o.name, size).clicked() {
+            keyed(ui, (&c.id, &o.option_id), |ui| {
+                let r = part_button(ui, &mono(part), None, &o.name, size);
+                if r.gained_focus() {
+                    r.scroll_to_me(None);
+                }
+                if r.clicked() {
                     out = Some((c.id.clone(), o.option_id.clone()));
                 }
             });

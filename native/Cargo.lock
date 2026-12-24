@@ -1878,6 +1878,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6dbf3de79e51f3d586ab4cb9d5c3e2c14aa28ed23d180cf89b4df0454a69cc87"
 
 [[package]]
+name = "httpdate"
+version = "1.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "62d75c6c4b2ce8385bdbe2bd2355b3df6a50f75d42b18d460d05c6e094c025b3"
+
+[[package]]
 name = "hyper"
 version = "1.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1889,6 +1895,7 @@ dependencies = [
  "http",
  "http-body",
  "httparse",
+ "httpdate",
  "itoa",
  "pin-project-lite",
  "smallvec",
@@ -2452,6 +2459,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "lucid-engine"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "hmac",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "libc",
+ "lucid-base",
+ "lucid-shell",
+ "rustix 1.1.6",
+ "serde",
+ "serde_json",
+ "sha2",
+ "socket2",
+ "thiserror 2.0.21",
+ "tokio",
+ "url",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "lucid-features"
 version = "0.1.0"
 dependencies = [
@@ -2515,11 +2545,13 @@ name = "lucid-policy"
 version = "0.1.0"
 dependencies = [
  "idna",
+ "lucid-attach",
  "lucid-base",
  "regex",
  "serde",
  "serde_json",
  "url",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2552,6 +2584,17 @@ name = "lucid-session"
 version = "0.1.0"
 dependencies = [
  "serde_json",
+]
+
+[[package]]
+name = "lucid-settings"
+version = "0.1.0"
+dependencies = [
+ "lucid-base",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "uuid",
 ]
 
 [[package]]
@@ -4419,6 +4462,7 @@ dependencies = [
  "libc",
  "mio",
  "pin-project-lite",
+ "signal-hook-registry",
  "socket2",
  "tokio-macros",
  "windows-link 0.101.0",

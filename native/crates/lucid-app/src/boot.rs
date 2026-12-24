@@ -6,8 +6,11 @@
 //! per-launch token and nonce, the spawn, the nonce-checked health wait, restart and the stop at
 //! the end of the run.
 //!
-//! The UI token goes to the engine env and to the [`lucid_api::Client`] and nowhere else: it is
-//! dropped as soon as both hold it, and neither prints it.
+//! The engine runs behind the front door ([`front_door`]), which the supervisor starts, watches and stops in its
+//! place; `LUCID_ENGINE_DIRECT=1` starts the engine itself.
+//!
+//! The UI token goes to the program that is started, on the line for its standard input (without the front door in its
+//! env), and to the [`lucid_api::Client`] and nowhere else. Neither prints it.
 //!
 //! Seams left to their owners (named so they can be found):
 //! - RUNTIME SEAM: omp and scanner provisioning (`ensureRuntimes`): only the bun lookup and a
@@ -34,6 +37,7 @@ use lucid_base::leftover_reaper::{
     plan_leftovers, recorded_alive, stop_processes,
 };
 use lucid_base::run_ledger::EngineRecord;
+use lucid_shell::engine::front_door;
 use lucid_shell::engine::launch::{
     self, EngineEnvInputs, EnvKeys, FlavorInfo, Install, bun_fallback, flavor_info, identity_port,
     port_explicit, resolve_build_flavor, resolve_engine_spawn, runtime_path, scrub_inherited_env,
@@ -41,8 +45,9 @@ use lucid_shell::engine::launch::{
 };
 use lucid_shell::engine::launch_keys::{Nonce, Token};
 use lucid_shell::engine::supervisor::{
-    EngineTarget, LoopbackNet, QUIT_BUDGET, Recorded, RestartReason, SERVER_WAIT, START_BUDGET,
-    ServerWait, StdSpawner, Supervisor, append_log, pick_free_loopback_port, port_accepting,
+    EngineTarget, LatestOutput, LoopbackNet, QUIT_BUDGET, Recorded, RestartReason, SERVER_WAIT,
+    START_BUDGET, ServerWait, StdSpawner, Supervisor, append_log, pick_free_loopback_port,
+    port_accepting,
 };
 use lucid_shell::os::run_ledger::{
     PreviousRun, RunLedger, assess_previous_run, read_ledger_text, run_ledger_path, write_ledger,
@@ -133,6 +138,9 @@ pub(crate) struct Launch {
     pub(crate) bun: PathBuf,
     /// This process's executable (`LUCID_HOST_EXE`, `LUCID_ELECTRON_EXE`).
     pub(crate) host_exe: PathBuf,
+    /// The front door's program: beside the packaged engine, in a dev run beside this one. `None` starts the engine
+    /// without it.
+    pub(crate) front_door: Option<PathBuf>,
 }
 
 impl std::fmt::Debug for Launch {
@@ -204,6 +212,9 @@ impl Launch {
             .map(str::to_owned)
             .collect();
         let bun = resolve_bun(&home).unwrap_or_else(|| bun_fallback(&home, p));
+        let direct = get(front_door::DIRECT).as_deref() == Some("1");
+        let programs = resources.as_ref().map_or(exe_dir, |_| repo.join("bin"));
+        let front_door = (!direct).then(|| programs.join(front_door::exe_name(p)));
         Ok(Self {
             repo,
             user_data,
@@ -217,6 +228,7 @@ impl Launch {
             capabilities,
             bun,
             host_exe,
+            front_door,
         })
     }
 
@@ -261,6 +273,23 @@ impl Launch {
         }
     }
 
+    /// Whether the front door is there, when it is to be used.
+    fn check_front_door(&self) -> io::Result<()> {
+        let Some(door) = self.front_door.as_ref().filter(|d| !d.is_file()) else {
+            return Ok(());
+        };
+        let fix = if self.resources.is_some() {
+            "Install the app again"
+        } else {
+            "Build it with `cargo build -p lucid-engine`"
+        };
+        let (door, direct) = (door.display(), front_door::DIRECT);
+        Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("{door} is missing. {fix}, or set {direct}=1 to run without it."),
+        ))
+    }
+
     /// engine.log under userData.
     pub(crate) fn log_path(&self) -> PathBuf {
         self.user_data.join("engine.log")
@@ -283,9 +312,10 @@ fn epoch_ms() -> f64 {
         .floor()
 }
 
-/// The last non-blank line of the engine's output (`bestEngineLine`, roughly).
+/// The last non-blank line of the engine's output (`bestEngineLine`, roughly), the front door's own left out.
 fn last_line(tail: &str) -> Option<&str> {
-    tail.lines().map(str::trim).rfind(|l| !l.is_empty())
+    let of_engine = |l: &&str| !l.is_empty() && !l.contains(front_door::LOG_MARK);
+    tail.lines().map(str::trim).rfind(of_engine)
 }
 
 /// The run ledger of this run, and whether its file is ours to write.
@@ -501,6 +531,7 @@ pub(crate) struct EngineRun {
     notice: Option<String>,
     port: u16,
     log: PathBuf,
+    output: LatestOutput,
     product: &'static str,
 }
 
@@ -518,7 +549,12 @@ impl EngineRun {
     ) -> io::Result<(Self, lucid_api::Client)> {
         let p = platform();
         let started = Instant::now();
-        std::fs::create_dir_all(&l.user_data)?;
+        l.check_front_door()?;
+        std::fs::create_dir_all(&l.user_data).map_err(|e| {
+            let folder = l.user_data.display();
+            let why = format!("the data folder {folder} cannot be made ({e}). Make sure that your user may write there and that the disk is not full.");
+            io::Error::new(e.kind(), why)
+        })?;
         let self_pid = std::process::id();
         let mut procs = SystemProcesses::new(p);
         let ledger_path = run_ledger_path(&l.user_data);
@@ -565,11 +601,16 @@ impl EngineRun {
             platform: p,
         };
         let spawn = resolve_engine_spawn(l.install(), &l.repo, &l.bun, Path::exists, p);
-        let plan = launch::plan(spawn, &l.repo, &inputs);
-        drop(token);
+        let mut plan = launch::plan(spawn, &l.repo, &inputs);
+        if let Some(door) = &l.front_door {
+            plan = front_door::put_in_front(door.clone(), plan, port, &token, &vault_token);
+        }
+        drop((token, vault_token));
+        let output = LatestOutput::default();
         let mut sup = Supervisor::new(
             StdSpawner {
                 log: Some(log.clone()),
+                output: output.clone(),
             },
             LoopbackNet,
             procs,
@@ -603,6 +644,7 @@ impl EngineRun {
             notice,
             port,
             log,
+            output,
             product: l.flavor.product_name,
         };
         Ok((run, client))
@@ -638,6 +680,11 @@ impl EngineRun {
         self.book.write();
     }
 
+    /// The engine's output, to be read while this run is busy.
+    pub(crate) fn output(&self) -> LatestOutput {
+        self.output.clone()
+    }
+
     /// What the user should be told, once.
     pub(crate) fn take_notice(&mut self) -> Option<String> {
         self.notice.take()
@@ -654,14 +701,26 @@ impl EngineRun {
     /// The user-facing reason our engine did not answer.
     fn down_why(&mut self) -> String {
         let port = self.port;
+        let mut tail = self.sup.tail();
+        // Its last lines can arrive a moment after its end.
+        for _ in 0..20 {
+            if self.sup.exit().is_none() || front_door::refusal(&tail).is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+            tail = self.sup.tail();
+        }
         let how = match self.sup.exit() {
             Some(e) => match e.code {
+                Some(front_door::EXIT_PORT_BUSY) => return self.foreign_why(),
+                _ if let Some(why) = front_door::refusal(&tail) => {
+                    format!("The engine could not be started: {why}.")
+                }
                 Some(c) => format!("The engine exited with code {c}."),
                 None => "The engine could not be started, or was killed.".to_owned(),
             },
             None => "The engine did not answer its health check in time.".to_owned(),
         };
-        let tail = self.sup.tail();
         let last = last_line(&tail)
             .map(|l| format!("\nLast engine output: {l}"))
             .unwrap_or_default();
@@ -739,6 +798,11 @@ impl EngineRun {
         self.sup.exit().is_some()
     }
 
+    /// The engine behind the front door has ended, and the next one is not up yet.
+    pub(crate) fn is_between_engines(&self) -> bool {
+        front_door::engine_is_down(&self.sup.tail())
+    }
+
     /// `endRun`: stop the engine in at most `budget`; the run is marked clean only when the stop is
     /// verified. What is left is in engine.log, and in the ledger for the next start to tell about.
     pub(crate) fn end(&mut self, budget: Duration) -> bool {
@@ -801,8 +865,8 @@ pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 /// One slice of the health wait.
 const WAIT_SLICE: Duration = Duration::from_millis(500);
 
-/// How often the engine's helpers are written down. A listing is a program start; on Windows that is
-/// PowerShell, and there the engine's job already knows its members.
+/// How often the engine's helpers are written down. A listing is a program start except on Windows, and there the
+/// engine's job already knows its members.
 pub(crate) const OBSERVE_EVERY: Duration = Duration::from_secs(if cfg!(windows) { 60 } else { 10 });
 
 /// How long the window waits between engine liveness checks once up.
@@ -828,6 +892,17 @@ mod tests {
     fn last_line_skips_blank_tail_lines() {
         assert_eq!(last_line("a\n  b  \n\n \n"), Some("b"));
         assert_eq!(last_line("\n\n"), None);
+        assert_eq!(last_line("a\n[front-door] b\n"), Some("a"));
+    }
+
+    /// `lucid-engine-rs` in the target folder of this test program.
+    fn built_front_door() -> PathBuf {
+        let exe = std::env::current_exe().expect("exe");
+        let name = front_door::exe_name(platform());
+        exe.ancestors()
+            .map(|d| d.join(name))
+            .find(|p| p.is_file())
+            .expect("cargo build -p lucid-engine")
     }
 
     /// An isolated launch, as `desktop/scripts/fleet_demo/start_qa_fleet.mjs` isolates its engine:
@@ -875,6 +950,7 @@ mod tests {
             capabilities: Vec::new(),
             bun: resolve_bun(&real_home).expect("bun on PATH or in ~/.bun/bin"),
             host_exe: std::env::current_exe().expect("exe"),
+            front_door: Some(built_front_door()),
         }
     }
 
@@ -935,6 +1011,28 @@ mod tests {
         assert!(!port_accepting(l.port), "port {} still answers", l.port);
         let ledger = read_ledger_text(&run_ledger_path(&l.user_data)).expect("ledger");
         assert!(ledger.contains("\"clean\": true"), "{ledger}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The way back for one release: the real engine without the front door.
+    #[test]
+    #[ignore = "boots the real engine: needs bun and both bun installs"]
+    fn real_engine_starts_without_the_front_door_too() {
+        let root = std::env::temp_dir().join(format!("lucid-app-direct-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mut l = isolated(&root);
+        l.front_door = None;
+        // As when the app was started by a program that has a line for its own engine.
+        l.inherited
+            .push(("LUCID_ENGINE_HANDOFF".to_owned(), "stdin".to_owned()));
+        let (run, _client) = EngineRun::start(&l, &Arc::default()).expect("start");
+        let run = Mutex::new(run);
+        let ready = EngineRun::wait_ready(&run, &AtomicBool::new(false));
+        assert_eq!(ready, Ok(()), "engine did not come up");
+        assert!(!lock(&run).is_between_engines());
+        let note = format!("lucid-front-door-{}.json", l.port);
+        assert!(!l.user_data.join(note).exists());
+        assert!(lock(&run).end(QUIT_BUDGET), "the stop was verified");
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1080,9 +1178,24 @@ mod tests {
             capabilities: Vec::new(),
             bun: root.join("no-such-bun"),
             host_exe: root.join("lucid-app"),
+            front_door: None,
         };
         l.identity_port = f64::from(l.port);
         l
+    }
+
+    #[test]
+    fn a_data_folder_that_cannot_be_made_is_named() {
+        let root = std::env::temp_dir().join(format!("lucid-app-folder-{}", std::process::id()));
+        let mut l = no_engine(&root);
+        std::fs::create_dir_all(&root).expect("a folder");
+        std::fs::write(root.join("file"), "").expect("written");
+        l.user_data = root.join("file").join("data");
+        let why = EngineRun::start(&l, &Arc::default()).expect_err("no folder");
+        let why = why.to_string();
+        let named = format!("the data folder {} cannot be made", l.user_data.display());
+        assert!(why.starts_with(&named), "{why}");
+        std::fs::remove_dir_all(&root).expect("it is ours");
     }
 
     /// A process that does nothing for a minute, stopped on drop. It is not a child of the test,
@@ -1527,6 +1640,52 @@ mod tests {
             Some(theirs)
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The two ways in which the front door gives up, in the words the window shows.
+    #[cfg(unix)]
+    #[test]
+    fn why_the_front_door_gave_up_is_what_the_user_reads() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let root = std::env::temp_dir().join(format!("lucid-app-says-{}", std::process::id()));
+        for (script, says) in [
+            (
+                "echo 'a reason of its own' >&2; echo '[front-door] cannot start: it ended with exit status: 3' >&2; exit 1",
+                "The engine could not be started: it ended with exit status: 3.\nLast engine output: a reason of its own\n",
+            ),
+            (
+                "echo '[front-door] cannot start: Address in use' >&2; exit 48",
+                "Another program on this computer is already listening on port ",
+            ),
+        ] {
+            let mut l = no_engine(&root);
+            std::fs::create_dir_all(&l.repo).expect("repo");
+            let door = root.join("door");
+            std::fs::write(&door, format!("#!/bin/sh\n{script}\n")).expect("written");
+            let run = std::fs::Permissions::from_mode(0o755);
+            std::fs::set_permissions(&door, run).expect("mode");
+            l.front_door = Some(door);
+            let (run, _client) = EngineRun::start(&l, &Arc::default()).expect("start");
+            let run = Mutex::new(run);
+            let why = EngineRun::wait_ready(&run, &AtomicBool::new(false)).expect_err("must fail");
+            assert!(why.starts_with(says), "{why}");
+            assert!(lock(&run).end(QUIT_BUDGET), "nothing is left");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_missing_front_door_is_named_and_so_is_the_way_around_it() {
+        let root = std::env::temp_dir().join(format!("lucid-app-no-door-{}", std::process::id()));
+        let mut l = no_engine(&root);
+        let door = root.join("no-such-door");
+        l.front_door = Some(door.clone());
+        let why = EngineRun::start(&l, &Arc::default()).expect_err("must fail");
+        let why = why.to_string();
+        assert!(why.contains(&door.display().to_string()), "{why}");
+        assert!(why.contains("LUCID_ENGINE_DIRECT=1"), "{why}");
+        assert!(!l.user_data.exists(), "nothing was begun");
     }
 
     #[test]

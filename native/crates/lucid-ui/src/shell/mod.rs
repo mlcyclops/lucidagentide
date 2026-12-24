@@ -185,6 +185,21 @@ pub struct Shell {
     model_chip: Option<Rect>,
 }
 
+/// Takes the Escape presses out of this frame's input.
+fn take_escape(i: &mut egui::InputState) -> Vec<egui::Event> {
+    let is = |e: &mut egui::Event| {
+        matches!(
+            e,
+            egui::Event::Key {
+                key: Key::Escape,
+                pressed: true,
+                ..
+            }
+        )
+    };
+    i.events.extract_if(.., is).collect()
+}
+
 impl Shell {
     /// A shell on the default theme, showing the conversation, calling `engine`.
     pub fn new(engine: Box<dyn Engine>) -> Self {
@@ -419,7 +434,8 @@ impl Shell {
             || self.floating.is_some()
             || self.prompt.is_some()
             || self.frame.search.is_open()
-            || self.mounts.about.is_open();
+            || self.mounts.about.is_open()
+            || crate::areas::vault::intake::request_open(ui.ctx());
         self.main_rect = (!covered).then_some(rect);
 
         // In front first, as Ask Lucid reads them.
@@ -427,8 +443,15 @@ impl Shell {
             avoid.push(dock);
             surfaces.insert(0, surface(AreaId::Fleet.title(), "", dock));
         }
+        // A secret request is drawn with the bar, so here after Settings, but it stands above it:
+        // Escape is its own (`secret_intake.ts`).
+        let held = (bar_on_top.is_some() && crate::areas::vault::intake::request_open(ui.ctx()))
+            .then(|| ui.input_mut(take_escape));
         if let Some((id, rect)) = self.overlay_ui(ui, palette, window) {
             surfaces.insert(0, surface("Dialog", id.title(), rect));
+        }
+        if let Some(held) = held {
+            ui.input_mut(|i| i.events.extend(held));
         }
         if let Some(over) = bar_on_top {
             let bar = EguiArea::new(Id::unique("lucid-titlebar-top"))
@@ -513,6 +536,8 @@ impl Shell {
         let area = &mut areas[slot(center)];
         let ground = Frame::new().fill(color(palette, "bg-0"));
         let window_w = ui.ctx().content_rect().width();
+        // The panel only knows its height of the last frame; what may grow in it needs the room there is.
+        let room = ui.available_height() - 28.0;
         let composer = (center == AreaId::Chat).then(|| {
             // `.composer-wrap`: `padding: 10px 26px 18px`.
             Panel::bottom("lucid-composer")
@@ -529,7 +554,8 @@ impl Shell {
                     let all = ui.available_rect_before_wrap();
                     let w = all.width().min(1080.0).min(window_w * 0.94);
                     let left = (all.center().x - w / 2.0).round();
-                    let column = Rect::from_x_y_ranges(left..=left + w, all.y_range());
+                    let column =
+                        Rect::from_x_y_ranges(left..=left + w, all.top()..=all.top() + room);
                     ui.scope_builder(UiBuilder::new().max_rect(column), |ui| {
                         ui.spacing_mut().item_spacing.y = 8.0;
                         area.composer_ui(ui, &ctx);

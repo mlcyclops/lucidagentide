@@ -129,6 +129,43 @@ fn fleet_floats_over_the_chat_and_outlives_a_side_panel() {
     }
 }
 
+/// Minimized, by its button or by one press of Esc, Fleet takes no more room than its pill in the status bar:
+/// the chat and the whole message box can be pressed again.
+#[test]
+fn a_minimized_fleet_covers_only_its_pill() {
+    for size in [WIDE, NARROW] {
+        for esc in [false, true] {
+            let mut h = harness("lucid-dark", size);
+            let nav = h.state().nav().open(AreaId::Fleet);
+            h.state_mut().set_nav(nav);
+            h.run_steps(4);
+            // The harness leaves 8 px around the window.
+            let bar = h.ctx.content_rect().shrink(8.0);
+            // Inside the dock, over the right end of the message box.
+            let covered = bar.right_bottom() - egui::vec2(60.0, 120.0);
+            let layer = |h: &Harness<'_, Shell>| h.ctx.layer_id_at(covered).map(|l| l.order);
+            assert_eq!(layer(&h), Some(egui::Order::Middle), "the dock is there");
+            if esc {
+                h.key_press(egui::Key::Escape);
+            } else {
+                h.get_by_label("Minimize (Esc, agents keep running)")
+                    .click();
+            }
+            h.run_steps(4);
+            assert_ne!(layer(&h), Some(egui::Order::Middle), "nothing covers it");
+            let pill = h.get_by_label("Restore the fleet panel").rect();
+            assert!(
+                pill.top() >= bar.bottom() - 30.0,
+                "in the status bar: {pill:?}"
+            );
+            assert!(bar.contains_rect(pill) && pill.width() < 200.0, "{pill:?}");
+            h.get_by_label("Restore the fleet panel").click();
+            h.run_steps(4);
+            assert_eq!(layer(&h), Some(egui::Order::Middle), "it comes back");
+        }
+    }
+}
+
 /// Security and Memory open the inspector on their tab; the rail entry folds it again.
 #[test]
 fn the_inspector_opens_on_the_tab_of_its_rail_entry() {

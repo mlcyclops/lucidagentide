@@ -11,13 +11,12 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use egui::{
-    Align, Checkbox, Color32, ComboBox, CornerRadius, FontId, Frame, Key, Layout, Margin, Response,
-    RichText, Role, ScrollArea, Stroke, Ui, WidgetInfo, vec2,
-};
-use lucid_ui_kit::widgets::{
-    ToastOpts, ToastTone, button, icon_button, one_line_label, secret_field, text_field, tooltip,
-};
+use egui::{Color32, Key, RichText, ScrollArea, Ui, vec2};
+use lucid_ui_kit::look::look;
+use lucid_ui_kit::parts::form::{Chip, Span, check, note_rich, select, skeleton};
+use lucid_ui_kit::parts::{Button, ButtonKind, NoteTone, TextInput, Tone as KitTone, keyed, tag};
+use lucid_ui_kit::type_scale::CAPTION;
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone, tooltip};
 use serde_json::{Value, json};
 
 use super::hub_ui::Typed;
@@ -29,6 +28,11 @@ use super::local_model::{
 };
 use super::local_presets::{
     CHIPS_LABEL, LOCAL_MODEL_PRESETS, LocalModelDef, preset_chip_label, preset_chip_tip,
+};
+use crate::areas::settings::form::clicked_once;
+use crate::areas::settings::form::{
+    ROW_GAP, bare_row, field_width, fold_form, icon_btn, name_lines, name_lines_height, note_lead,
+    pick, plain_row, rule, saved_row, select_width, split_row, trail_width,
 };
 use crate::areas::{AreaCtx, EngineCall, EngineError};
 
@@ -84,16 +88,15 @@ enum Msg {
     WindowSaved(bool),
     Tested(String, Reply),
     FormDiscovered(String, Reply),
-    RowDiscovered(LocalProviderDef, Reply),
+    RowDiscovered(String, Reply),
     RowSaved(LocalProviderDef, Vec<String>, Vec<String>, Reply),
     KeyStored(KeyFor, Reply),
     Saved(LocalProviderDef, Reply),
     Enclave(String, bool, Reply),
-    Rebound(String),
+    Rebound(String, Reply),
+    Enabled(String, bool, Result<(), String>),
     EndpointAdded(String, Reply),
-    Refresh,
-    /// A reply app.ts ignores (the enable toggle).
-    Ignored,
+    Removed(Result<(), String>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -118,6 +121,10 @@ enum Bind {
 }
 
 /// The Local Providers card's state across frames.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is one thing the card remembers"
+)]
 #[derive(Debug)]
 pub struct LocalScreen {
     list: Load,
@@ -133,6 +140,10 @@ pub struct LocalScreen {
     /// An endpoint the engine asked to confirm again, with its reasons.
     reconfirm: Option<(String, String)>,
     busy: Option<String>,
+    /// The provider of the form is being saved; it is added once.
+    adding: bool,
+    /// A provider is being removed; Remove is off until the list without it is here.
+    removing: bool,
     focus_url: bool,
     pending_preset: Option<String>,
     inbox: Inbox,
@@ -245,6 +256,8 @@ impl LocalScreen {
             confirms: Vec::new(),
             reconfirm: None,
             busy: None,
+            adding: false,
+            removing: false,
             focus_url: false,
             pending_preset: None,
             inbox: Arc::default(),
@@ -402,6 +415,12 @@ impl LocalScreen {
         let msgs = std::mem::take(&mut *self.inbox.lock().unwrap_or_else(PoisonError::into_inner));
         let mut refresh = false;
         for m in msgs {
+            if matches!(m, Msg::List(..)) {
+                self.removing = false;
+            }
+            if matches!(m, Msg::Saved(..) | Msg::KeyStored(KeyFor::Add(_), Err(_))) {
+                self.adding = false;
+            }
             match m {
                 Msg::List(Ok(d), _) => {
                     let list = d
@@ -478,7 +497,7 @@ impl LocalScreen {
                     }
                 },
                 Msg::FormDiscovered(u, r) => self.form_discovered(ctx, &u, r),
-                Msg::RowDiscovered(def, r) => self.row_discovered(ctx, &def, r),
+                Msg::RowDiscovered(id, r) => self.row_discovered(ctx, &id, r),
                 Msg::RowSaved(def, added, removed, r) => match r {
                     Ok(d) if flag(&d, "saved") => {
                         refresh = true;
@@ -527,7 +546,7 @@ impl LocalScreen {
                 }),
                 Msg::KeyStored(KeyFor::Row(def, Bind::Yes), Ok(_)) => {
                     let name = def.name.clone();
-                    self.upsert(ctx, &def, move |_| Msg::Rebound(name));
+                    self.upsert(ctx, &def, move |r| Msg::Rebound(name, r));
                 }
                 Msg::KeyStored(KeyFor::Row(def, Bind::No), Ok(_)) => {
                     refresh = true;
@@ -536,12 +555,30 @@ impl LocalScreen {
                         format!("{} - restart to apply.", def.name),
                     ));
                 }
-                Msg::Rebound(name) => {
+                Msg::Rebound(name, r) => {
                     refresh = true;
-                    ctx.toast(ToastOpts::new(
-                        "Key stored in the vault",
-                        format!("{name} - restart to apply."),
-                    ));
+                    ctx.toast(match r {
+                        Ok(d) if flag(&d, "saved") => ToastOpts::new(
+                            "Key stored in the vault",
+                            format!("{name} - restart to apply."),
+                        ),
+                        r => danger(
+                            "Couldn't save the provider",
+                            format!(
+                                "The key is in the vault, but {name} does not use it yet. {}",
+                                r.err().unwrap_or_else(|| "Try again.".to_owned())
+                            ),
+                        ),
+                    });
+                }
+                Msg::Enabled(id, on, r) => {
+                    if let Err(why) = r {
+                        if let Some(p) = self.provider_mut(&id) {
+                            p.enabled = !on;
+                        }
+                        ctx.toast(danger("Provider not changed", why));
+                        refresh = true;
+                    }
                 }
                 Msg::Saved(def, r) => match r {
                     Ok(d) if flag(&d, "saved") => {
@@ -586,8 +623,12 @@ impl LocalScreen {
                     self.busy = None;
                     refresh |= self.endpoint_added(ctx, id, r);
                 }
-                Msg::Refresh => refresh = true,
-                Msg::Ignored => {}
+                Msg::Removed(r) => {
+                    refresh = true;
+                    if let Err(why) = r {
+                        ctx.toast(danger("Provider not removed", why));
+                    }
+                }
             }
         }
         refresh
@@ -667,7 +708,7 @@ impl LocalScreen {
         ));
     }
 
-    fn row_discovered(&self, ctx: &AreaCtx<'_>, def: &LocalProviderDef, r: Reply) {
+    fn row_discovered(&self, ctx: &AreaCtx<'_>, id: &str, r: Reply) {
         let d = match r {
             Ok(d) if flag(&d, "reachable") => d,
             r => {
@@ -686,6 +727,10 @@ impl LocalScreen {
             ));
             return;
         }
+        // The provider as it is now: the user may have changed or removed it while the endpoint was asked.
+        let Some(def) = self.provider(id) else {
+            return;
+        };
         let Some((next, added, removed)) = provider_with_discovered(def, &models_of(&d), now_ms())
         else {
             ctx.toast(warn(
@@ -798,7 +843,7 @@ impl LocalScreen {
                     ctx,
                     "/api/local-providers/enable",
                     &json!({ "id": id, "enabled": on }),
-                    |_| Msg::Ignored,
+                    move |r| Msg::Enabled(id, on, r.map(|_| ())),
                 );
             }
             Action::Enclave(id, on) => {
@@ -826,7 +871,7 @@ impl LocalScreen {
                 });
             }
             Action::Discover(id) => {
-                let Some(def) = self.provider(&id).cloned() else {
+                let Some(def) = self.provider(&id) else {
                     return;
                 };
                 ctx.toast(
@@ -837,7 +882,7 @@ impl LocalScreen {
                     ctx,
                     "/api/local-providers/discover",
                     &json!({ "id": id }),
-                    move |r| Msg::RowDiscovered(def, r),
+                    move |r| Msg::RowDiscovered(id, r),
                 );
             }
             Action::ToggleKey(id) => {
@@ -882,12 +927,16 @@ impl LocalScreen {
                 next.vault_ref = Some(vault_ref.clone());
                 self.store_key(ctx, &def, &vault_ref, &key, KeyFor::Row(next, bind));
             }
-            Action::Remove(id) => self.post(
-                ctx,
-                "/api/local-providers/delete",
-                &json!({ "id": id }),
-                |_| Msg::Refresh,
-            ),
+            Action::Remove(_) if self.removing => {}
+            Action::Remove(id) => {
+                self.removing = true;
+                self.post(
+                    ctx,
+                    "/api/local-providers/delete",
+                    &json!({ "id": id }),
+                    |r| Msg::Removed(r.map(|_| ())),
+                );
+            }
             Action::Window(setting) => self.post(
                 ctx,
                 "/api/result-window",
@@ -912,6 +961,7 @@ impl LocalScreen {
                     Msg::FormDiscovered(u, r)
                 });
             }
+            Action::Add if self.adding => {}
             Action::Add => self.add_from_form(ctx),
             Action::EndpointAdd(id) => {
                 let needs = self.endpoints.as_ref().is_some_and(|l| {
@@ -957,6 +1007,7 @@ impl LocalScreen {
             return;
         };
         if !draft.needs_key {
+            self.adding = true;
             self.upsert(ctx, &def, {
                 let d = def.clone();
                 move |r| Msg::Saved(d, r)
@@ -972,6 +1023,7 @@ impl LocalScreen {
             ));
             return;
         }
+        self.adding = true;
         let vault_ref = own_vault_ref(&def.id);
         def.vault_ref = Some(vault_ref.clone());
         self.store_key(ctx, &def, &vault_ref, &key, KeyFor::Add(def.clone()));
@@ -995,42 +1047,9 @@ impl LocalScreen {
     /// The card without title or scroll area, for a host that draws both (the Settings "Local
     /// Providers" card).
     pub(crate) fn card_body(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
-        if self.list == Load::Idle {
-            self.load(ctx);
-        }
-        self.background(ctx);
-        if ui.input(|i| i.key_pressed(Key::Escape)) {
-            self.rekey = None;
-            self.rekey_text.0.clear();
-            self.confirms.clear();
-            self.reset_add();
-        }
+        self.tick(ui, ctx);
         let mut act = None;
-        match &self.list {
-            Load::Idle | Load::Loading => {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    one_line_label(ui, "Loading local providers");
-                });
-            }
-            Load::NotRunning => {
-                one_line_label(
-                    ui,
-                    "The engine is not running, so local providers cannot load.",
-                );
-                if button(ui, "Retry").clicked() {
-                    act = Some(Action::Retry);
-                }
-            }
-            Load::Failed(why) => {
-                let red = ctx.palette().color("red").unwrap_or(Color32::GRAY);
-                ui.label(RichText::new(format!("Couldn't load local providers: {why}")).color(red));
-                if button(ui, "Retry").clicked() {
-                    act = Some(Action::Retry);
-                }
-            }
-            Load::Ready(_) => self.body(ui, ctx, &mut act),
-        }
+        self.content(ui, &mut act);
         if let Some(a) = act {
             self.act(ctx, a);
         }
@@ -1041,100 +1060,175 @@ impl LocalScreen {
         self.list = Load::Idle;
     }
 
-    fn body(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, act: &mut Option<Action>) {
-        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+    /// The first load, landed replies and Escape.
+    fn tick(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        if self.list == Load::Idle {
+            self.load(ctx);
+        }
+        self.background(ctx);
+        if ui.input(|i| i.key_pressed(Key::Escape)) {
+            self.rekey = None;
+            self.rekey_text.0.clear();
+            self.confirms.clear();
+            self.reset_add();
+        }
+    }
+
+    fn content(&mut self, ui: &mut Ui, act: &mut Option<Action>) {
+        ui.spacing_mut().item_spacing.y = ROW_GAP;
+        let why = match &self.list {
+            Load::Idle | Load::Loading => {
+                skeleton(ui, "Loading local providers");
+                return;
+            }
+            Load::NotRunning => {
+                "The engine is not running, so local providers cannot load.".to_owned()
+            }
+            Load::Failed(why) => format!("Couldn't load local providers: {why}"),
+            Load::Ready(_) => {
+                self.body(ui, act);
+                return;
+            }
+        };
+        note_rich(ui, NoteTone::Warn, "info", &[Span::T(&why)]);
+        if icon_btn(ui, "refresh", "Retry", ButtonKind::Default).clicked() {
+            *act = Some(Action::Retry);
+        }
+    }
+
+    fn body(&mut self, ui: &mut Ui, act: &mut Option<Action>) {
         let Load::Ready(list) = &self.list else {
             return;
         };
         let list = list.clone();
-        note(ui, ctx, INTRO);
+        note_lead(ui);
+        note(ui, INTRO);
         if list.is_empty() {
-            note(ui, ctx, EMPTY);
+            note(ui, EMPTY);
         }
-        for pr in &list {
-            self.provider_row(ui, ctx, pr, act);
+        if !list.is_empty() {
+            rows(ui, |ui| {
+                for pr in &list {
+                    keyed(ui, &pr.id, |ui| self.provider_row(ui, pr, act));
+                }
+            });
         }
         if let Some(l) = self.endpoints.as_ref().filter(|l| !l.is_empty()) {
-            note(ui, ctx, MAILBOX_NOTE);
-            for (c, r) in l.rows() {
-                self.endpoint_row(ui, ctx, c, r, act);
-            }
+            note(ui, MAILBOX_NOTE);
+            rows(ui, |ui| {
+                for (c, r) in l.rows() {
+                    keyed(ui, &c.id, |ui| self.endpoint_row(ui, c, r, act));
+                }
+            });
             let skipped = l.skipped_text();
             if !skipped.is_empty() {
-                note(ui, ctx, &skipped);
+                note(ui, &skipped);
             }
         }
         if let Some(w) = &self.window {
-            window_control(ui, ctx, w, act);
+            window_control(ui, w, act);
         }
         if list.iter().any(|p| p.enabled) {
-            one_line_label(
+            let quiet = look(ui.ctx()).txt_2;
+            CAPTION.label(
                 ui,
                 "New or changed providers apply after a restart: quit and reopen LUCID.",
+                quiet,
             );
         }
-        ui.add_space(8.0);
-        self.add_form(ui, ctx, act);
+        self.add_form(ui, act);
     }
 
-    fn provider_row(
-        &mut self,
-        ui: &mut Ui,
-        ctx: &AreaCtx<'_>,
-        pr: &LocalProviderDef,
-        act: &mut Option<Action>,
-    ) {
-        let p = ctx.palette();
-        let col = |t: &str| p.color(t).unwrap_or(Color32::GRAY);
+    fn provider_row(&mut self, ui: &mut Ui, pr: &LocalProviderDef, act: &mut Option<Action>) {
         let authed = pr.auth_kind != AuthKind::None;
         let (label, tone) = provider_status(pr, &self.vault);
-        row_frame(ui, ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if icon_button(ui, "x", "Remove this provider").clicked() {
+        let tone = if tone == Tone::Warn {
+            KitTone::Amber
+        } else {
+            KitTone::Green
+        };
+        // The box and the buttons stand in the middle of all the lines (`.lp-row`).
+        let height = if pr.external {
+            name_lines_height(1).max(27.0)
+        } else {
+            name_lines_height(1) + ENCLAVE_H
+        };
+        saved_row(ui, |ui| {
+            let mut flipped = None;
+            let mut enclave = None;
+            split_row(
+                ui,
+                height,
+                |ui| {
+                    let gone = Button::new("Remove this provider").icon("close");
+                    let gone = gone.kind(ButtonKind::Danger).glyph(vec2(8.0, 4.0));
+                    if clicked_once(&ui.add_enabled(!self.removing, gone)) {
                         *act = Some(Action::Remove(pr.id.clone()));
                     }
-                    if authed && tooltip(button(ui, "Key"), "Add / update the key in the vault").clicked() {
+                    let small = |ui: &mut Ui, label: &str, tip: &str| {
+                        tooltip(ui.add(Button::new(label)), tip).clicked()
+                    };
+                    if authed && small(ui, "Key", "Add / update the key in the vault") {
                         *act = Some(Action::ToggleKey(pr.id.clone()));
                     }
-                    if tooltip(button(ui, "Discover"), "Ask this endpoint what it serves and refresh the model list (uses the key from the vault)").clicked() {
+                    let tip = "Ask this endpoint what it serves and refresh the model list (uses the key from the vault)";
+                    if small(ui, "Discover", tip) {
                         *act = Some(Action::Discover(pr.id.clone()));
                     }
-                    if tooltip(button(ui, "Test"), TEST_TIP).clicked() {
+                    if small(ui, "Test", TEST_TIP) {
                         *act = Some(Action::Test(pr.base_url.clone()));
                     }
-                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                        let mut on = pr.enabled;
-                        if named_check(ui, &mut on, "Enable / disable").changed() {
-                            *act = Some(Action::Enable(pr.id.clone(), on));
+                },
+                |ui| {
+                    let mut on = pr.enabled;
+                    let r = check(ui, &mut on, "Enable / disable", "");
+                    if tooltip(r, "Enable / disable").changed() {
+                        flipped = Some(on);
+                    }
+                    ui.add_space(LP_BOX_GAP);
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        ui.add_space((ui.available_height() - height).max(0.0) / 2.0);
+                        let line = vec2(ui.available_width(), name_lines_height(1));
+                        ui.allocate_ui_with_layout(
+                            line,
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                let sub = provider_subline(pr);
+                                name_lines(ui, &pr.name, (label, tone, label), &[&sub]);
+                            },
+                        );
+                        if pr.external {
+                            return;
                         }
-                        ui.vertical(|ui| {
-                            name_and_pill(ui, ctx, &pr.name, label, if tone == Tone::Warn { col("amber") } else { col("green-txt") }, label);
-                            sub(ui, ctx, &provider_subline(pr));
-                            if !pr.external {
-                                let mut on = pr.enclave == Some(true);
-                                ui.horizontal(|ui| {
-                                    if named_check(ui, &mut on, ENCLAVE_LABEL).changed() {
-                                        *act = Some(Action::Enclave(pr.id.clone(), on));
-                                    }
-                                    tooltip(one_line_label(ui, ENCLAVE_LABEL), &format!("{ENCLAVE_LABEL}|{ENCLAVE_TIP}"));
-                                });
-                            }
-                        });
+                        ui.add_space(ENCLAVE_H - 18.0);
+                        let mut on = pr.enclave == Some(true);
+                        let r = check(ui, &mut on, ENCLAVE_LABEL, ENCLAVE_LABEL);
+                        if tooltip(r, &format!("{ENCLAVE_LABEL}|{ENCLAVE_TIP}")).changed() {
+                            enclave = Some(on);
+                        }
                     });
-                });
-            });
+                },
+            );
+            if let Some(on) = flipped {
+                *act = Some(Action::Enable(pr.id.clone(), on));
+            }
+            if let Some(on) = enclave {
+                *act = Some(Action::Enclave(pr.id.clone(), on));
+            }
             if authed && self.rekey.as_deref() == Some(pr.id.as_str()) {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().text_edit_width = (ui.available_width() - 110.0).max(120.0);
-                    {
-                        let r = secret_field(ui, &mut self.rekey_text.0, PH_REKEY);
-                        placeholder(ui, ctx, &r, PH_REKEY, &self.rekey_text.0);
-                    }
-                    if button(ui, "Save key").clicked() {
-                        *act = Some(Action::SaveKey(pr.id.clone()));
-                    }
-                });
+                rule(ui);
+                let w = field_width(ui, trail_width(ui, &[&[("check", "Save key")]]));
+                let field = TextInput::new(&mut self.rekey_text.0, PH_REKEY).hint(PH_REKEY);
+                let (_, save) = bare_row(
+                    ui,
+                    w,
+                    |ui| ui.add(field.secret().width(w)),
+                    |ui| icon_btn(ui, "check", "Save key", ButtonKind::Ok).clicked(),
+                );
+                if save {
+                    *act = Some(Action::SaveKey(pr.id.clone()));
+                }
             }
         });
     }
@@ -1142,288 +1236,184 @@ impl LocalScreen {
     fn endpoint_row(
         &self,
         ui: &mut Ui,
-        ctx: &AreaCtx<'_>,
         cfg: &EndpointCfg,
         rv: &EndpointReview,
         act: &mut Option<Action>,
     ) {
-        let pal = ctx.palette();
-        let col = |t: &str| pal.color(t).unwrap_or(Color32::GRAY);
         let busy = self.busy.as_deref() == Some(cfg.id.as_str());
-        row_frame(ui, ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    match rv.action {
-                        EndpointAction::Added => {
-                            let name = rv
-                                .provider_name
-                                .clone()
-                                .unwrap_or_else(|| cfg.label.clone());
-                            pill(ui, "added", col("txt-3"))
-                                .on_hover_text(format!("Saved as {name}"));
-                        }
-                        a => {
-                            let (text, tip) = if a == EndpointAction::Update {
-                                (
-                                    "Update",
-                                    format!(
-                                        "Update {} from this file",
-                                        rv.provider_name.as_deref().unwrap_or(&cfg.label)
-                                    ),
-                                )
-                            } else {
-                                ("Add", "Add this endpoint as a local provider".to_owned())
-                            };
-                            let b = ui.add_enabled(
-                                !busy,
-                                egui::Button::new(text).min_size(vec2(0.0, 28.0)),
-                            );
-                            if tooltip(b, &tip).clicked() {
-                                *act = Some(Action::EndpointAdd(cfg.id.clone()));
-                            }
-                        }
+        saved_row(ui, |ui| {
+            split_row(
+                ui,
+                name_lines_height(1).max(27.0),
+                |ui| {
+                    if rv.action == EndpointAction::Added {
+                        let name = rv.provider_name.as_deref().unwrap_or(&cfg.label);
+                        tag(ui, "added", KitTone::Neutral)
+                            .on_hover_text(format!("Saved as {name}"));
+                        return;
                     }
-                    ui.with_layout(Layout::top_down(Align::Min), |ui| {
-                        let tone = if rv.host_class == HostClass::Public {
-                            col("amber")
-                        } else {
-                            col("txt-2")
-                        };
-                        name_and_pill(ui, ctx, &cfg.label, &rv.host, tone, &rv.host_tip());
-                        sub(ui, ctx, &cfg.subline(&self.vault));
-                    });
-                });
-            });
+                    let (icon, text, tip) = if rv.action == EndpointAction::Update {
+                        let name = rv.provider_name.as_deref().unwrap_or(&cfg.label);
+                        ("refresh", "Update", format!("Update {name} from this file"))
+                    } else {
+                        let tip = "Add this endpoint as a local provider";
+                        ("plus", "Add", tip.to_owned())
+                    };
+                    let b = ui.add_enabled(!busy, Button::new(text).icon(icon));
+                    if tooltip(b, &tip).clicked() {
+                        *act = Some(Action::EndpointAdd(cfg.id.clone()));
+                    }
+                },
+                |ui| {
+                    let tone = if rv.host_class == HostClass::Public {
+                        KitTone::Amber
+                    } else {
+                        KitTone::Neutral
+                    };
+                    let sub = cfg.subline(&self.vault);
+                    let tip = rv.host_tip();
+                    name_lines(ui, &cfg.label, (&rv.host, tone, &tip), &[&sub]);
+                },
+            );
             if rv.action != EndpointAction::Added
                 && !rv.confirm.is_empty()
                 && self.confirms.contains(&cfg.id)
             {
-                note(ui, ctx, &rv.confirm_text());
-                ui.horizontal(|ui| {
-                    if ui.add_enabled(!busy, egui::Button::new("Cancel")).clicked() {
-                        *act = Some(Action::EndpointCancel(cfg.id.clone()));
-                    }
-                    if ui
-                        .add_enabled(!busy, egui::Button::new(rv.confirm_button()))
-                        .clicked()
-                    {
-                        *act = Some(Action::EndpointConfirm(
-                            cfg.id.clone(),
-                            rv.origin.clone(),
-                            rv.vault_ref.clone(),
-                        ));
-                    }
+                rule(ui);
+                let text = rv.confirm_text();
+                note_rich(ui, NoteTone::Plain, "shield", &[Span::T(&text)]);
+                ui.add_enabled_ui(!busy, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        if ui.add(Button::new("Cancel")).clicked() {
+                            *act = Some(Action::EndpointCancel(cfg.id.clone()));
+                        }
+                        let go = rv.confirm_button();
+                        if icon_btn(ui, "check", &go, ButtonKind::Default).clicked() {
+                            *act = Some(Action::EndpointConfirm(
+                                cfg.id.clone(),
+                                rv.origin.clone(),
+                                rv.vault_ref.clone(),
+                            ));
+                        }
+                    });
                 });
             }
         });
     }
 
-    fn add_form(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, act: &mut Option<Action>) {
-        let p = ctx.palette();
-        let col = |t: &str| p.color(t).unwrap_or(Color32::GRAY);
-        let head = format!(
-            "+ Add a local provider {}",
-            if self.add_open { "v" } else { ">" }
-        );
-        let r = ui.add(egui::Button::new(RichText::new(head).color(col("txt"))).frame(false));
-        r.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Add a local provider"));
-        if r.clicked() {
-            *act = Some(Action::ToggleAdd);
-        }
-        if !self.add_open {
-            return;
-        }
-        one_line_label(ui, CHIPS_LABEL);
-        ui.horizontal_wrapped(|ui| {
-            for pr in &LOCAL_MODEL_PRESETS {
-                if tooltip(button(ui, &preset_chip_label(pr)), &preset_chip_tip(pr)).clicked() {
-                    *act = Some(Action::Preset(pr.id));
-                }
-            }
-        });
-        ui.spacing_mut().text_edit_width = ui.available_width() - 14.0;
-        let f = &mut self.form;
-        {
-            let r = text_field(ui, &mut f.name, PH_NAME);
-            placeholder(ui, ctx, &r, PH_NAME, &f.name);
-        }
-        let url = text_field(ui, &mut f.base_url, PH_URL);
-        if std::mem::take(&mut self.focus_url) {
-            url.request_focus();
-        }
-        placeholder(ui, ctx, &url, PH_URL, &f.base_url);
-        {
-            let r = text_field(ui, &mut f.models, PH_MODELS);
-            placeholder(ui, ctx, &r, PH_MODELS, &f.models);
-        }
-        let r = text_field(ui, &mut f.context_window, PH_CTX);
-        placeholder(ui, ctx, &r, PH_CTX, &f.context_window);
-        tooltip(
-            r,
-            "Context window|The most tokens the server holds per request (vLLM max_model_len). Blank keeps the catalog value, else 8192.",
-        );
-        ui.horizontal(|ui| {
-            let cur = AuthKind::parse(&f.auth);
-            ComboBox::from_id_salt("lpAuth")
-                .selected_text(cur.label())
-                .show_ui(ui, |ui| {
-                    for k in AuthKind::FORM {
-                        if ui.selectable_label(cur == k, k.label()).clicked() {
-                            k.as_str().clone_into(&mut f.auth);
-                        }
+    fn add_form(&mut self, ui: &mut Ui, act: &mut Option<Action>) {
+        let mut open = self.add_open;
+        fold_form(ui, "Add a local provider", &mut open, |ui| {
+            let l = look(ui.ctx());
+            CAPTION.line_label(ui, CHIPS_LABEL, l.txt_3);
+            ui.horizontal_wrapped(|ui| {
+                for pr in &LOCAL_MODEL_PRESETS {
+                    let label = preset_chip_label(pr);
+                    let r = ui.add(Chip::new(&l.preset, &label));
+                    if tooltip(r, &preset_chip_tip(pr)).clicked() {
+                        *act = Some(Action::Preset(pr.id));
                     }
-                })
-                .response
-                .widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, cur.label()));
-            ui.spacing_mut().text_edit_width = ui.available_width() - 14.0;
-            {
-                let r = secret_field(ui, &mut self.key.0, PH_KEY);
-                placeholder(ui, ctx, &r, PH_KEY, &self.key.0);
+                }
+            });
+            let full = ui.available_width();
+            let adding = self.adding;
+            let f = &mut self.form;
+            ui.add(
+                TextInput::new(&mut f.name, PH_NAME)
+                    .hint(PH_NAME)
+                    .width(full),
+            );
+            let url = ui.add(
+                TextInput::new(&mut f.base_url, PH_URL)
+                    .hint(PH_URL)
+                    .width(full),
+            );
+            if std::mem::take(&mut self.focus_url) {
+                url.request_focus();
             }
-        });
-        ui.horizontal(|ui| {
-            named_check(ui, &mut f.external, EXTERNAL_LABEL);
-            one_line_label(ui, EXTERNAL_LABEL);
-        });
-        ui.horizontal(|ui| {
-            named_check(ui, &mut f.enclave, ENCLAVE_LABEL);
+            let field = TextInput::new(&mut f.models, PH_MODELS).hint(PH_MODELS);
+            ui.add(field.width(full));
+            let field = TextInput::new(&mut f.context_window, PH_CTX).hint(PH_CTX);
+            tooltip(
+                ui.add(field.width(full)),
+                "Context window|The most tokens the server holds per request (vLLM max_model_len). Blank keeps the catalog value, else 8192.",
+            );
+            ui.horizontal(|ui| {
+                let auths = AuthKind::FORM.map(|k| (k.as_str(), k.label()));
+                // `.lp-auth-sel`: as wide as its longest choice, at most 52%.
+                let auth_w = select_width(ui, AuthKind::FORM.map(AuthKind::label)).min(full * 0.52);
+                let now = AuthKind::parse(&f.auth).as_str();
+                if let Some(k) = pick(ui, "Auth", now, auth_w, &auths).1 {
+                    k.clone_into(&mut f.auth);
+                }
+                let field = TextInput::new(&mut self.key.0, PH_KEY).hint(PH_KEY);
+                ui.add(field.secret().width(full - auth_w - 6.0));
+            });
+            check(ui, &mut f.external, EXTERNAL_LABEL, EXTERNAL_LABEL);
             let text = format!(
                 "{ENCLAVE_LABEL}: allowed under CUI lockdown. Never for an external endpoint."
             );
-            tooltip(
-                one_line_label(ui, &text),
-                &format!("{ENCLAVE_LABEL}|{ENCLAVE_TIP}"),
-            );
+            let r = check(ui, &mut f.enclave, ENCLAVE_LABEL, &text);
+            tooltip(r, &format!("{ENCLAVE_LABEL}|{ENCLAVE_TIP}"));
+            ui.horizontal_wrapped(|ui| {
+                let plain = ButtonKind::Default;
+                let r = icon_btn(ui, "shield", "Test connection", plain);
+                if tooltip(r, TEST_TIP).clicked() {
+                    *act = Some(Action::Test(f.base_url.clone()));
+                }
+                let r = icon_btn(ui, "bolt", "Discover models", plain);
+                let tip = "Ask the endpoint what it serves and fill the model ids from its answer";
+                if tooltip(r, tip).clicked() {
+                    *act = Some(Action::FormDiscover);
+                }
+                ui.add_enabled_ui(!adding, |ui| {
+                    if icon_btn(ui, "check", "Add provider", ButtonKind::Ok).clicked() {
+                        *act = Some(Action::Add);
+                    }
+                });
+            });
         });
-        ui.horizontal(|ui| {
-            if tooltip(button(ui, "Test connection"), TEST_TIP).clicked() {
-                *act = Some(Action::Test(f.base_url.clone()));
-            }
-            if tooltip(
-                button(ui, "Discover models"),
-                "Ask the endpoint what it serves and fill the model ids from its answer",
-            )
-            .clicked()
-            {
-                *act = Some(Action::FormDiscover);
-            }
-            if button(ui, "Add provider").clicked() {
-                *act = Some(Action::Add);
-            }
-        });
+        if open != self.add_open {
+            *act = Some(Action::ToggleAdd);
+        }
     }
 }
 
-fn window_control(ui: &mut Ui, ctx: &AreaCtx<'_>, w: &ResultWindowView, act: &mut Option<Action>) {
+/// The enclave line under a provider's address, with the space above it.
+const ENCLAVE_H: f32 = 20.0;
+/// The empty text and the padding of the row's `.set-toggle`.
+const LP_BOX_GAP: f32 = 10.0;
+
+/// `.lp-list`: boxes 7px apart.
+fn rows(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = 7.0;
+        add(ui);
+    });
+}
+
+fn window_control(ui: &mut Ui, w: &ResultWindowView, act: &mut Option<Action>) {
     let opts = w.options();
     let cur = opts
         .iter()
         .find(|(s, _)| *s == w.setting)
-        .map(|(_, l)| l.clone())
-        .unwrap_or_default();
-    ui.horizontal(|ui| {
-        one_line_label(ui, "Tool output window");
-        ComboBox::from_id_salt("lpResultWindow")
-            .selected_text(cur.clone())
-            .width(240.0)
-            .show_ui(ui, |ui| {
-                for (s, l) in &opts {
-                    if ui.selectable_label(*s == w.setting, l).clicked() && *s != w.setting {
-                        *act = Some(Action::Window(*s));
-                    }
+        .map_or("", |(_, l)| l.as_str());
+    plain_row(ui, "Tool output window", |ui, _| {
+        let width = ui.available_width();
+        let r = select(ui, "lpResultWindow", width, cur, |ui| {
+            for (s, l) in &opts {
+                if ui.selectable_label(*s == w.setting, l).clicked() && *s != w.setting {
+                    *act = Some(Action::Window(*s));
                 }
-            })
-            .response
-            .widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, &cur));
-    });
-    note(ui, ctx, &w.note());
-}
-
-fn note(ui: &mut Ui, ctx: &AreaCtx<'_>, text: &str) {
-    let c = ctx.palette().color("txt-2").unwrap_or(Color32::GRAY);
-    ui.add(egui::Label::new(RichText::new(text).size(12.0).color(c)).wrap());
-    ui.add_space(4.0);
-}
-
-fn sub(ui: &mut Ui, ctx: &AreaCtx<'_>, text: &str) {
-    let c = ctx.palette().color("txt-3").unwrap_or(Color32::GRAY);
-    ui.add(
-        egui::Label::new(RichText::new(text).size(11.5).color(c))
-            .truncate()
-            .show_tooltip_when_elided(true),
-    );
-}
-
-fn row_frame(ui: &mut Ui, ctx: &AreaCtx<'_>, add: impl FnOnce(&mut Ui)) {
-    let p = ctx.palette();
-    Frame::new()
-        .fill(p.color("bg-2").unwrap_or(Color32::GRAY))
-        .stroke(Stroke::new(1.0, p.color("line").unwrap_or(Color32::GRAY)))
-        .corner_radius(CornerRadius::same(9))
-        .inner_margin(Margin::symmetric(10, 6))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            add(ui);
+            }
         });
-    ui.add_space(6.0);
-}
-
-fn pill(ui: &mut Ui, text: &str, color: Color32) -> Response {
-    Frame::new()
-        .stroke(Stroke::new(1.0, color.gamma_multiply(0.6)))
-        .corner_radius(CornerRadius::same(8))
-        .inner_margin(Margin::symmetric(6, 1))
-        .show(ui, |ui| {
-            ui.add(egui::Label::new(RichText::new(text).size(10.5).color(color)).extend())
-        })
-        .inner
-}
-
-/// A one-line name, ellipsized with a tooltip, then a pill with its own tip.
-fn name_and_pill(
-    ui: &mut Ui,
-    ctx: &AreaCtx<'_>,
-    name: &str,
-    pill_text: &str,
-    tone: Color32,
-    tip: &str,
-) {
-    let c = ctx.palette().color("txt").unwrap_or(Color32::GRAY);
-    ui.horizontal(|ui| {
-        let pill_w = ui.fonts_mut(|f| {
-            f.layout_no_wrap(pill_text.to_owned(), FontId::proportional(10.5), tone)
-                .size()
-                .x
-        }) + 24.0;
-        let w = (ui.available_width() - pill_w).max(40.0);
-        ui.allocate_ui(vec2(w, 18.0), |ui| {
-            ui.add(
-                egui::Label::new(RichText::new(name).color(c))
-                    .truncate()
-                    .show_tooltip_when_elided(true),
-            );
-        });
-        pill(ui, pill_text, tone).on_hover_text(tip);
+        ui.ctx()
+            .accesskit_node_builder(r.response.id, |n| n.set_label("Tool output window"));
     });
+    note(ui, &w.note());
 }
 
-/// A checkbox with no visible text whose accessible name is `name`.
-fn named_check(ui: &mut Ui, on: &mut bool, name: &str) -> Response {
-    let r = ui.add(Checkbox::without_text(on));
-    let (en, sel) = (r.enabled(), *on);
-    r.widget_info(|| WidgetInfo::selected(Role::CheckBox, en, sel, name));
-    r
-}
-
-/// Paints `text` over an empty field, clipped to it.
-fn placeholder(ui: &Ui, ctx: &AreaCtx<'_>, r: &Response, text: &str, value: &str) {
-    if value.is_empty() {
-        ui.painter_at(r.rect).text(
-            r.rect.left_center() + vec2(lucid_ui_kit::widgets::field_inset(ui), 0.0),
-            egui::Align2::LEFT_CENTER,
-            text,
-            FontId::proportional(12.5),
-            ctx.palette().color("txt-3").unwrap_or(Color32::GRAY),
-        );
-    }
+fn note(ui: &mut Ui, text: &str) {
+    note_rich(ui, NoteTone::Plain, "info", &[Span::T(text)]);
 }

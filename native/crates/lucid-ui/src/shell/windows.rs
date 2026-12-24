@@ -5,8 +5,8 @@
 //! full view, the drawer and the dialog (`docs/parity/visual/places.md`).
 
 use egui::{
-    Area as EguiArea, Color32, CursorIcon, FontId, Frame, Id, Key, Margin, Modal, Modifiers, Order,
-    Panel, Rect, Sense, Stroke, Ui, UiBuilder, UiKind, pos2, vec2,
+    Align2, Area as EguiArea, Color32, CursorIcon, FontId, Frame, Id, Key, Margin, Modal,
+    Modifiers, Order, Panel, Rect, Sense, Stroke, Ui, UiBuilder, UiKind, pos2, vec2,
 };
 use lucid_ui_kit::theme::Palette;
 
@@ -194,12 +194,12 @@ impl Shell {
                     // Settings draws its own head, with room at the right for the button.
                     let own_head = top == AreaId::Settings;
                     let closed = if own_head {
-                        close(ui, p, rect.right_top() + vec2(-31.0, 28.0), top)
+                        close(ui, p, rect.right_top() + vec2(-32.0, 29.0), top)
                     } else {
                         head(ui, p, top)
                     };
                     let pad = if own_head {
-                        vec2(16.0, 12.0)
+                        egui::Vec2::ZERO
                     } else {
                         vec2(18.0, 12.0)
                     };
@@ -228,6 +228,9 @@ impl Shell {
         let id = self.nav.dock()?;
         if form(self.nav.main()) == Form::Full {
             return None;
+        }
+        if signals::is_dock_pill(ui.ctx()) {
+            return Some(self.dock_pill_ui(ui, p, window, id));
         }
         let rect = places::clamp_dock(
             self.docks
@@ -266,7 +269,8 @@ impl Shell {
                 if let Some(r) = resize(ui, layer, rect) {
                     next = Some(places::clamp_dock(r, window));
                 }
-                // Esc in the dock puts it away; the agents keep running.
+                // The area takes Esc first and minimizes to its pill; this closes a dock whose area
+                // left the key alone. The agents keep running.
                 closed = ui.rect_contains_pointer(rect)
                     && !egui::Popup::is_any_open(ui.ctx())
                     && self.nav.overlay().is_none()
@@ -282,6 +286,19 @@ impl Shell {
             self.nav = self.nav.undock();
         }
         Some(rect)
+    }
+
+    /// The minimized Fleet dock (`#fleetDockPill`): the area draws its pill at the right end of the status
+    /// bar and covers nothing else. Returns where it is.
+    fn dock_pill_ui(&mut self, ui: &Ui, p: &'static Palette, window: Rect, id: AreaId) -> Rect {
+        let at = window.right_bottom() - vec2(14.0, statusbar::HEIGHT / 2.0);
+        EguiArea::new(Id::unique("lucid-dock-pill"))
+            .order(Order::Middle)
+            .pivot(Align2::RIGHT_CENTER)
+            .fixed_pos(at)
+            .show(ui.ctx(), |ui| self.draw_area(ui, p, id))
+            .response
+            .rect
     }
 }
 

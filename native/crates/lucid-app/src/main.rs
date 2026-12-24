@@ -27,6 +27,8 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
+use lucid_shell::engine::front_door;
+use lucid_shell::engine::supervisor::LatestOutput;
 use lucid_shell::os::opener;
 use lucid_shell::os::single_instance::{self, Instance};
 use lucid_ui::areas::{
@@ -66,6 +68,8 @@ struct Wire {
     run: Shared<EngineRun>,
     engine: ApiEngine,
     phase: Shared<Phase>,
+    /// What the engine prints, for the splash.
+    output: LatestOutput,
     ending: Arc<AtomicBool>,
 }
 
@@ -220,7 +224,10 @@ impl App {
             Phase::Starting => {
                 bare_titlebar(ui, self.shell.theme_id());
                 let product = self.product;
-                egui::CentralPanel::default().show(ui, |ui| screens::splash(ui, product));
+                let waits = |tail: &str| front_door::waiting(tail).map(str::to_owned);
+                let waits = self.wire.as_ref().and_then(|w| w.output.read(waits));
+                egui::CentralPanel::default()
+                    .show(ui, |ui| screens::splash(ui, product, waits.as_deref()));
             }
             Phase::Failed(why) => {
                 bare_titlebar(ui, self.shell.theme_id());
@@ -250,8 +257,14 @@ impl App {
                     if self.last_check.elapsed() >= LIVENESS_EVERY {
                         self.last_check = Instant::now();
                         if let Ok(mut run) = w.run.try_lock() {
-                            if run.exited() && w.engine.is_running() {
-                                w.engine.mark_down();
+                            let down = run.exited() || run.is_between_engines();
+                            // A restart from the window marks it itself.
+                            if down == w.engine.is_running() && self.restarting.is_none() {
+                                if down {
+                                    w.engine.mark_down();
+                                } else {
+                                    w.engine.mark_up();
+                                }
                             }
                             if let Some(text) = run.take_notice() {
                                 self.shell.show_notice(LEFT_RUNNING, &text);
@@ -328,6 +341,7 @@ fn wire(launch: &Launch, ctx: &Arc<OnceLock<egui::Context>>, end: &Ending) -> Re
     });
     let (run, client) = EngineRun::start(launch, &end.flag)
         .map_err(|e| format!("The engine could not be started: {e}"))?;
+    let output = run.output();
     let run = Arc::clone(end.run.get_or_init(|| Arc::new(Mutex::new(run))));
     let engine = ApiEngine::new(client, repaint)
         .map_err(|e| format!("The engine connection could not be set up: {e}"))?;
@@ -335,6 +349,7 @@ fn wire(launch: &Launch, ctx: &Arc<OnceLock<egui::Context>>, end: &Ending) -> Re
         run,
         engine,
         phase: Arc::new(Mutex::new(Phase::Starting)),
+        output,
         ending: Arc::clone(&end.flag),
     })
 }

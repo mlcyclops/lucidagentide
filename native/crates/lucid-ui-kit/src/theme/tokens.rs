@@ -4829,6 +4829,892 @@ pub(crate) static RULES: &[(&str, &[(&str, &str)])] = &[
             ("border-color", "var(--line-strong)"),
         ],
     ),
+    (
+        ".set-coll-h",
+        &[
+            ("width", "100%"),
+            ("display", "flex"),
+            ("align-items", "center"),
+            ("justify-content", "space-between"),
+            ("gap", "10px"),
+            ("background", "transparent"),
+            ("border", "0"),
+            ("cursor", "pointer"),
+            ("padding", "10px 12px"),
+            ("color", "inherit"),
+            ("text-align", "left"),
+            ("transition", "background var(--t-fast)"),
+        ],
+    ),
+    (
+        "#settings .set-coll-h",
+        &[("padding", "12px var(--set-pad)"), ("min-height", "44px")],
+    ),
+    (".set-coll-h:hover", &[("background", "var(--bg-2)")]),
+    (".set-coll-h:active", &[("background", "var(--bg-3)")]),
+    (
+        ".set-coll[data-sec=\"personal\"]",
+        &[
+            (
+                "border-color",
+                "color-mix(in srgb,var(--accent) 38%,var(--line))",
+            ),
+            (
+                "box-shadow",
+                "0 0 0 1px var(--accent-dim),0 0 18px -7px color-mix(in srgb,var(--accent) 50%,transparent), var(--emboss)",
+            ),
+        ],
+    ),
+    (
+        ".set-coll[data-sec=\"personal\"].open",
+        &[(
+            "border-color",
+            "color-mix(in srgb,var(--accent) 52%,var(--line))",
+        )],
+    ),
+    (
+        ".set-search",
+        &[
+            ("flex", "1"),
+            ("min-width", "0"),
+            ("max-width", "340px"),
+            ("margin-left", "auto"),
+            ("display", "flex"),
+            ("align-items", "center"),
+            ("gap", "6px"),
+            ("padding", "0 9px"),
+            ("border", "1px solid var(--line)"),
+            ("border-radius", "8px"),
+            ("background", "var(--bg-2)"),
+        ],
+    ),
+    (
+        ".set-search:focus-within",
+        &[
+            ("border-color", "var(--accent-2)"),
+            (
+                "box-shadow",
+                "0 0 0 2px color-mix(in srgb,var(--accent-2) 18%,transparent)",
+            ),
+        ],
+    ),
+    (
+        ".set-nav-it",
+        &[
+            ("-webkit-app-region", "no-drag"),
+            ("display", "flex"),
+            ("align-items", "center"),
+            ("gap", "9px"),
+            ("min-width", "0"),
+            ("padding", "7px 10px"),
+            ("border", "0"),
+            ("border-radius", "8px"),
+            ("background", "transparent"),
+            ("color", "var(--txt-2)"),
+            ("font-size", "12.5px"),
+            ("text-align", "left"),
+            ("cursor", "pointer"),
+            ("transition", "background var(--t-fast),color var(--t-fast)"),
+        ],
+    ),
+    (
+        ".set-nav-it:hover",
+        &[("background", "var(--bg-2)"), ("color", "var(--txt)")],
+    ),
+    (
+        ".set-nav-it:focus-visible",
+        &[
+            ("outline", "2px solid var(--accent-2)"),
+            ("outline-offset", "-2px"),
+        ],
+    ),
+    (
+        ".set-nav-it.on",
+        &[
+            ("background", "var(--accent-dim)"),
+            ("color", "var(--txt)"),
+            ("font-weight", "600"),
+        ],
+    ),
+    (
+        ".set-tile",
+        &[
+            ("-webkit-app-region", "no-drag"),
+            ("display", "flex"),
+            ("flex-direction", "column"),
+            ("gap", "6px"),
+            ("min-width", "0"),
+            ("padding", "11px 12px"),
+            ("text-align", "left"),
+            ("cursor", "pointer"),
+            ("border", "1px solid var(--line-soft)"),
+            ("border-radius", "11px"),
+            ("background", "var(--bg-2)"),
+            ("color", "var(--txt-2)"),
+            ("box-shadow", "var(--emboss)"),
+            ("transition", "border-color var(--t),background var(--t)"),
+        ],
+    ),
+    (
+        ".set-tile:hover",
+        &[
+            ("border-color", "var(--line)"),
+            ("background", "var(--bg-3)"),
+        ],
+    ),
+    (
+        ".set-tile:focus-visible",
+        &[
+            ("outline", "2px solid var(--accent-2)"),
+            ("outline-offset", "1px"),
+        ],
+    ),
+    (
+        ".set-tile-b",
+        &[
+            ("flex", "none"),
+            ("font-size", "10.5px"),
+            ("font-weight", "700"),
+            ("padding", "2px 8px"),
+            ("border-radius", "999px"),
+            ("white-space", "nowrap"),
+            ("background", "var(--bg-3)"),
+            ("color", "var(--txt-3)"),
+        ],
+    ),
+    (
+        ".set-tile-b.t-ok",
+        &[
+            ("background", "var(--green-dim)"),
+            ("color", "var(--green-txt)"),
+        ],
+    ),
+    (
+        ".set-tile-b.t-warn",
+        &[
+            (
+                "background",
+                "color-mix(in srgb,var(--amber) 18%,transparent)",
+            ),
+            ("color", "var(--amber-txt)"),
+        ],
+    ),
+    (
+        ".set-tile-b.t-info",
+        &[
+            ("background", "var(--cyan-dim)"),
+            ("color", "var(--cyan-txt)"),
+        ],
+    ),
+    (".set-tile-b.t-wait", &[("color", "var(--txt-4)")]),
+    (
+        ".set-toggle",
+        &[
+            ("display", "flex"),
+            ("gap", "9px"),
+            ("align-items", "flex-start"),
+            ("margin-top", "10px"),
+            ("padding", "7px 9px"),
+            ("margin-left", "-9px"),
+            ("border-radius", "9px"),
+            ("font-size", "12.5px"),
+            ("color", "var(--txt-2)"),
+            ("line-height", "1.55"),
+            ("cursor", "pointer"),
+            ("user-select", "none"),
+            ("transition", "background var(--t-fast)"),
+        ],
+    ),
+    (".set-toggle:hover", &[("background", "var(--bg-2)")]),
+    (
+        ".set-skel",
+        &[
+            ("height", "34px"),
+            ("border-radius", "8px"),
+            ("margin", "6px 0"),
+            ("position", "relative"),
+            ("overflow", "hidden"),
+            ("background", "var(--bg-2)"),
+        ],
+    ),
+    (
+        ".prov-acc",
+        &[
+            ("border", "1px solid var(--line)"),
+            ("border-radius", "11px"),
+            ("margin-bottom", "10px"),
+            ("background", "var(--bg-2)"),
+            ("overflow", "hidden"),
+            ("transition", "border-color var(--t)"),
+        ],
+    ),
+    (".prov-acc:hover", &[("border-color", "var(--line-strong)")]),
+    (
+        ".role-seg",
+        &[
+            ("-webkit-app-region", "no-drag"),
+            ("display", "inline-flex"),
+            ("align-items", "center"),
+            ("gap", "5px"),
+            ("border", "1px solid var(--line)"),
+            ("background", "var(--bg-2)"),
+            ("color", "var(--txt-3)"),
+            ("font", "inherit"),
+            ("font-size", "11.5px"),
+            ("font-weight", "600"),
+            ("padding", "5px 10px"),
+            ("border-radius", "8px"),
+            ("cursor", "pointer"),
+            (
+                "transition",
+                "color var(--t),background var(--t),border-color var(--t),box-shadow var(--t)",
+            ),
+        ],
+    ),
+    (
+        ".role-seg:hover",
+        &[
+            ("color", "var(--txt)"),
+            ("border-color", "var(--line-strong)"),
+        ],
+    ),
+    (
+        ".role-seg.on",
+        &[
+            ("color", "var(--txt)"),
+            ("background", "var(--bg-4)"),
+            ("border-color", "var(--accent-2)"),
+            ("box-shadow", "inset 0 0 0 1px var(--accent-2)"),
+        ],
+    ),
+    (
+        ".role-seg-hero",
+        &[
+            ("width", "100%"),
+            ("justify-content", "center"),
+            ("gap", "9px"),
+            ("margin", "8px 0 2px"),
+            ("padding", "10px 14px"),
+            ("border-radius", "10px"),
+            ("font-size", "12.5px"),
+            (
+                "border-color",
+                "color-mix(in srgb,var(--hero) 42%,var(--line-strong))",
+            ),
+            (
+                "background",
+                "linear-gradient(180deg,color-mix(in srgb,var(--hero) 9%,var(--bg-2)),var(--bg-2))",
+            ),
+            ("color", "var(--txt)"),
+        ],
+    ),
+    (
+        ".role-seg-hero:hover",
+        &[
+            ("border-color", "var(--hero)"),
+            ("box-shadow", "0 6px 18px -10px rgb(var(--hero-rgb) / .5)"),
+        ],
+    ),
+    (
+        ".role-seg-hero.on",
+        &[
+            ("border-color", "var(--hero)"),
+            ("color", "var(--hero-txt)"),
+            (
+                "box-shadow",
+                "inset 0 0 0 1px var(--hero),0 6px 18px -10px rgb(var(--hero-rgb) / .55)",
+            ),
+        ],
+    ),
+    (
+        ".psc-kg-hero",
+        &[
+            ("margin", "10px 0 2px"),
+            (
+                "border-color",
+                "color-mix(in srgb,var(--accent) 38%,var(--line))",
+            ),
+        ],
+    ),
+    (
+        ".psc-kg-hero:hover",
+        &[
+            ("border-color", "var(--accent)"),
+            (
+                "box-shadow",
+                "0 6px 18px -10px rgb(var(--accent-rgb) / .45)",
+            ),
+        ],
+    ),
+    (
+        ".ws-current",
+        &[
+            ("background", "var(--bg-1)"),
+            ("border", "1px solid var(--line)"),
+            ("border-radius", "10px"),
+            ("padding", "11px 12px"),
+            ("margin-bottom", "9px"),
+        ],
+    ),
+    (
+        ".ws-recent-item",
+        &[
+            ("-webkit-app-region", "no-drag"),
+            ("display", "inline-flex"),
+            ("align-items", "stretch"),
+            ("background", "var(--bg-1)"),
+            ("border", "1px solid var(--line)"),
+            ("border-radius", "8px"),
+            ("overflow", "hidden"),
+            (
+                "transition",
+                "background var(--t),border-color var(--t),color var(--t)",
+            ),
+        ],
+    ),
+    (
+        ".ws-recent-item:hover",
+        &[("border-color", "var(--accent)")],
+    ),
+    (
+        ".mcpq-chip",
+        &[
+            ("-webkit-app-region", "no-drag"),
+            ("padding", "3px 11px"),
+            ("border", "1px solid var(--line)"),
+            ("border-radius", "999px"),
+            ("background", "var(--bg-2)"),
+            ("color", "var(--txt-2)"),
+            ("font-size", "11.5px"),
+            ("white-space", "nowrap"),
+            ("cursor", "pointer"),
+        ],
+    ),
+    (
+        ".mcpq-chip:hover",
+        &[
+            ("color", "var(--txt)"),
+            ("border-color", "var(--line-strong)"),
+        ],
+    ),
+    (
+        ".mcpq-chip.on",
+        &[
+            ("background", "var(--accent-dim)"),
+            (
+                "border-color",
+                "color-mix(in srgb,var(--accent) 45%,var(--line))",
+            ),
+            ("color", "var(--txt)"),
+        ],
+    ),
+    (
+        ".mcpq-tile",
+        &[
+            ("display", "flex"),
+            ("flex-direction", "column"),
+            ("gap", "5px"),
+            ("min-width", "0"),
+            ("padding", "11px 12px"),
+            ("border", "1px solid var(--line-soft)"),
+            ("border-radius", "11px"),
+            ("background", "var(--bg-2)"),
+            ("box-shadow", "var(--emboss)"),
+        ],
+    ),
+    (
+        ".lp-preset-chip",
+        &[
+            ("-webkit-app-region", "no-drag"),
+            ("font", "inherit"),
+            ("font-size", "11.5px"),
+            ("padding", "5px 10px"),
+            ("border-radius", "999px"),
+            ("border", "1px solid var(--line-strong)"),
+            ("background", "var(--bg-3)"),
+            ("color", "var(--txt-2)"),
+            ("cursor", "pointer"),
+            ("white-space", "nowrap"),
+            (
+                "transition",
+                "border-color var(--t),color var(--t),background var(--t)",
+            ),
+        ],
+    ),
+    (
+        ".lp-preset-chip:hover",
+        &[
+            ("border-color", "var(--accent)"),
+            ("color", "var(--txt)"),
+            ("background", "var(--accent-dim)"),
+        ],
+    ),
+    (
+        ".lp-row-wrap",
+        &[
+            ("background", "var(--bg-1)"),
+            ("border", "1px solid var(--line)"),
+            ("border-radius", "var(--r-sm)"),
+            ("overflow", "hidden"),
+        ],
+    ),
+    (
+        ".lp-add",
+        &[
+            ("background", "var(--bg-1)"),
+            ("border", "1px dashed var(--line)"),
+            ("border-radius", "var(--r-sm)"),
+            ("padding", "9px 10px"),
+            ("margin-top", "8px"),
+        ],
+    ),
+    (
+        ".lp-pill",
+        &[
+            ("font-size", "10.5px"),
+            ("font-weight", "600"),
+            ("padding", "1px 7px"),
+            ("border-radius", "999px"),
+            ("border", "1px solid var(--line)"),
+        ],
+    ),
+    (
+        ".lp-pill.ok",
+        &[
+            ("color", "var(--green)"),
+            (
+                "border-color",
+                "color-mix(in srgb,var(--green) 45%,transparent)",
+            ),
+            (
+                "background",
+                "color-mix(in srgb,var(--green) 12%,transparent)",
+            ),
+        ],
+    ),
+    (
+        ".lp-pill.warn",
+        &[
+            ("color", "var(--amber)"),
+            (
+                "border-color",
+                "color-mix(in srgb,var(--amber) 45%,transparent)",
+            ),
+            (
+                "background",
+                "color-mix(in srgb,var(--amber) 12%,transparent)",
+            ),
+        ],
+    ),
+    (
+        ".ds-chip",
+        &[
+            ("display", "inline-flex"),
+            ("align-items", "center"),
+            ("gap", "4px"),
+            ("font-size", "11.5px"),
+            ("color", "var(--txt-2)"),
+            ("background", "var(--bg-3)"),
+            ("border", "1px solid var(--line-soft)"),
+            ("border-radius", "999px"),
+            ("padding", "3px 10px"),
+            ("white-space", "nowrap"),
+            ("cursor", "pointer"),
+            (
+                "transition",
+                "border-color var(--t),color var(--t),background var(--t),transform var(--t-fast),box-shadow var(--t)",
+            ),
+        ],
+    ),
+    (
+        ".ds-chip:hover",
+        &[
+            ("border-color", "var(--cyan)"),
+            ("color", "var(--txt)"),
+            ("background", "var(--bg-4)"),
+        ],
+    ),
+    (
+        ".ds-chip:focus-visible",
+        &[
+            ("outline", "2px solid var(--accent-2)"),
+            ("outline-offset", "2px"),
+        ],
+    ),
+    (
+        ".ds-chip.on",
+        &[
+            ("border-color", "var(--accent)"),
+            ("color", "var(--txt)"),
+            ("background", "var(--accent-dim)"),
+            (
+                "box-shadow",
+                "0 0 0 1px color-mix(in srgb,var(--accent) 35%,transparent),0 1px 6px -2px color-mix(in srgb,var(--accent) 50%,transparent)",
+            ),
+        ],
+    ),
+    (
+        ".ds-pbtn",
+        &[
+            ("display", "inline-flex"),
+            ("align-items", "center"),
+            ("gap", "5px"),
+            ("font-size", "11.5px"),
+            ("color", "var(--txt-2)"),
+            ("background", "var(--bg-3)"),
+            ("border", "1px solid var(--line-soft)"),
+            ("border-radius", "7px"),
+            ("padding", "4px 9px"),
+            ("cursor", "pointer"),
+            ("max-width", "60%"),
+            ("white-space", "nowrap"),
+            ("overflow", "hidden"),
+            ("text-overflow", "ellipsis"),
+            (
+                "transition",
+                "border-color var(--t),color var(--t),background var(--t)",
+            ),
+        ],
+    ),
+    (
+        ".ds-pbtn:hover",
+        &[("border-color", "var(--cyan)"), ("color", "var(--txt)")],
+    ),
+    (
+        ".ds-pbtn.on",
+        &[
+            ("border-color", "var(--accent)"),
+            ("color", "var(--txt)"),
+            ("background", "var(--accent-dim)"),
+        ],
+    ),
+    (
+        ".aq",
+        &[
+            (
+                "background",
+                "var(--emboss-bg,linear-gradient(180deg,var(--bg-2),color-mix(in srgb,var(--bg-2) 90%,var(--shade))))",
+            ),
+            ("border", "1px solid var(--line)"),
+            ("border-radius", "11px"),
+            ("padding", "12px 13px"),
+            ("margin", "10px 0"),
+            ("box-shadow", "var(--emboss)"),
+        ],
+    ),
+    (
+        ".wl-auth",
+        &[
+            ("border", "1px solid var(--line)"),
+            ("border-radius", "8px"),
+            ("padding", "2px 8px"),
+            (
+                "background",
+                "color-mix(in srgb,var(--bg-2) 60%,transparent)",
+            ),
+            ("display", "flex"),
+            ("flex-direction", "column"),
+            ("gap", "8px"),
+        ],
+    ),
+    (
+        ".bg-thumb",
+        &[
+            ("width", "96px"),
+            ("height", "60px"),
+            ("border-radius", "9px"),
+            ("background-size", "cover"),
+            ("background-position", "center"),
+            ("border", "1px solid var(--line)"),
+            ("flex", "none"),
+            ("display", "grid"),
+            ("place-items", "center"),
+            ("color", "var(--txt-4)"),
+            ("font-size", "10px"),
+            ("text-transform", "uppercase"),
+            ("letter-spacing", ".04em"),
+            ("box-shadow", "inset 0 1px 0 rgb(var(--tint-rgb) / .04)"),
+        ],
+    ),
+    (".bg-thumb.empty", &[("background", "var(--bg-2)")]),
+    (
+        ".theme-opt",
+        &[
+            ("-webkit-app-region", "no-drag"),
+            ("display", "grid"),
+            ("grid-template-columns", "auto minmax(0,1fr)"),
+            ("grid-template-areas", "\"sw nm\" \"bl bl\""),
+            ("gap", "4px 9px"),
+            ("align-items", "center"),
+            ("align-content", "start"),
+            ("width", "100%"),
+            ("min-width", "0"),
+            ("text-align", "left"),
+            ("padding", "9px 11px"),
+            ("border", "1px solid var(--line)"),
+            ("border-radius", "9px"),
+            ("background", "var(--bg-2)"),
+            ("color", "var(--txt-2)"),
+            ("font", "inherit"),
+            ("font-size", "12.5px"),
+            ("line-height", "1.55"),
+            ("cursor", "pointer"),
+            ("user-select", "none"),
+            (
+                "transition",
+                "background var(--t-fast),border-color var(--t) var(--ease), box-shadow var(--t) var(--ease),transform var(--t-fast) var(--ease-out)",
+            ),
+        ],
+    ),
+    (
+        ".theme-opt:hover",
+        &[
+            ("background", "var(--bg-3)"),
+            ("border-color", "var(--line-strong)"),
+            ("transform", "translateY(-1px)"),
+            ("box-shadow", "var(--shadow-sm)"),
+        ],
+    ),
+    (
+        ".theme-opt:focus-visible",
+        &[
+            ("outline", "2px solid var(--accent-2)"),
+            ("outline-offset", "2px"),
+        ],
+    ),
+    (
+        ".theme-opt.on",
+        &[
+            ("color", "var(--txt)"),
+            ("background", "var(--accent-dim)"),
+            (
+                "border-color",
+                "color-mix(in srgb,var(--accent) 55%,var(--line))",
+            ),
+            (
+                "box-shadow",
+                "inset 0 0 0 1px color-mix(in srgb,var(--accent-2) 28%,transparent)",
+            ),
+        ],
+    ),
+    (
+        ".season-dd",
+        &[
+            ("border", "1px solid var(--line)"),
+            ("border-radius", "11px"),
+            ("background", "var(--bg-2)"),
+            ("box-shadow", "var(--emboss)"),
+            ("overflow", "hidden"),
+            ("transition", "border-color var(--t),box-shadow var(--t)"),
+        ],
+    ),
+    (
+        ".season-dd.open",
+        &[
+            (
+                "border-color",
+                "color-mix(in srgb,var(--accent) 45%,var(--line))",
+            ),
+            (
+                "box-shadow",
+                "0 0 0 1px var(--accent-dim),0 10px 28px -14px rgb(var(--sh-rgb) / .6)",
+            ),
+        ],
+    ),
+    (
+        ".season-trigger",
+        &[
+            ("-webkit-app-region", "no-drag"),
+            ("width", "100%"),
+            ("display", "grid"),
+            ("grid-template-columns", "auto minmax(0,1fr) auto auto"),
+            ("align-items", "center"),
+            ("gap", "10px"),
+            ("padding", "10px 12px"),
+            ("border", "0"),
+            ("background", "transparent"),
+            ("color", "var(--txt)"),
+            ("font", "inherit"),
+            ("font-size", "12.5px"),
+            ("text-align", "left"),
+            ("cursor", "pointer"),
+            ("transition", "background var(--t-fast)"),
+        ],
+    ),
+    (".season-trigger:hover", &[("background", "var(--bg-3)")]),
+    (
+        ".season-opt",
+        &[
+            ("-webkit-app-region", "no-drag"),
+            ("width", "100%"),
+            ("display", "grid"),
+            (
+                "grid-template-columns",
+                "auto minmax(0,1fr) auto minmax(108px,auto)",
+            ),
+            ("grid-template-areas", "\"sw nm kind when\" \". bl bl bl\""),
+            ("gap", "2px 10px"),
+            ("align-items", "center"),
+            ("padding", "8px 10px"),
+            ("border", "1px solid transparent"),
+            ("border-radius", "8px"),
+            ("background", "transparent"),
+            ("color", "var(--txt-2)"),
+            ("font", "inherit"),
+            ("font-size", "12.5px"),
+            ("text-align", "left"),
+            ("cursor", "pointer"),
+            (
+                "transition",
+                "background var(--t-fast),border-color var(--t)",
+            ),
+        ],
+    ),
+    (
+        ".season-opt:hover",
+        &[
+            ("background", "var(--bg-3)"),
+            ("outline", "none"),
+            ("border-color", "var(--line)"),
+        ],
+    ),
+    (
+        ".season-opt.on",
+        &[
+            ("background", "var(--accent-dim)"),
+            (
+                "border-color",
+                "color-mix(in srgb,var(--accent) 50%,var(--line))",
+            ),
+        ],
+    ),
+    (
+        ".season-kind",
+        &[
+            ("white-space", "nowrap"),
+            ("font-size", "10px"),
+            ("letter-spacing", ".06em"),
+            ("text-transform", "uppercase"),
+            ("color", "var(--txt-3)"),
+            ("border", "1px solid var(--line)"),
+            ("border-radius", "999px"),
+            ("padding", "1px 7px"),
+        ],
+    ),
+    (
+        ".seg.pscope-seg",
+        &[
+            ("display", "flex"),
+            ("gap", "4px"),
+            ("background", "var(--bg-2)"),
+            ("border", "1px solid var(--line)"),
+            ("border-radius", "9px"),
+            ("padding", "3px"),
+            ("box-shadow", "var(--emboss)"),
+        ],
+    ),
+    (
+        ".seg-btn.pscope",
+        &[
+            ("flex", "1"),
+            ("border", "0"),
+            ("background", "transparent"),
+            ("color", "var(--txt-3)"),
+            ("font-size", "12px"),
+            ("font-weight", "600"),
+            ("padding", "6px 8px"),
+            ("border-radius", "7px"),
+            ("cursor", "pointer"),
+            (
+                "transition",
+                "background var(--t),color var(--t),transform var(--t-fast)",
+            ),
+        ],
+    ),
+    (".seg-btn.pscope:hover", &[("color", "var(--txt)")]),
+    (
+        ".seg-btn.pscope.on",
+        &[
+            (
+                "background",
+                "linear-gradient(180deg,var(--bg-4),var(--bg-3))",
+            ),
+            ("color", "var(--txt)"),
+            (
+                "box-shadow",
+                "0 1px 3px rgb(var(--sh-rgb) / .3),inset 0 1px 0 rgb(var(--tint-rgb) / .04)",
+            ),
+        ],
+    ),
+    (
+        ".pscope-note",
+        &[
+            ("display", "flex"),
+            ("gap", "8px"),
+            ("align-items", "flex-start"),
+            ("margin-top", "9px"),
+            ("padding", "9px 11px"),
+            ("border-radius", "9px"),
+            ("font-size", "12px"),
+            ("line-height", "1.55"),
+            ("border", "1px solid var(--line-soft)"),
+            ("background", "var(--bg-2)"),
+        ],
+    ),
+    (
+        ".pscope-note.ok",
+        &[
+            (
+                "border-color",
+                "color-mix(in srgb,var(--green) 32%,var(--line-soft))",
+            ),
+            ("background", "var(--green-dim)"),
+            ("color", "var(--green-txt-2)"),
+        ],
+    ),
+    (
+        ".pscope-note.warn",
+        &[
+            (
+                "border-color",
+                "color-mix(in srgb,var(--amber) 38%,var(--line-soft))",
+            ),
+            ("background", "var(--amber-dim)"),
+            ("color", "var(--amber-txt)"),
+        ],
+    ),
+    (
+        ".pscope-note.danger",
+        &[
+            (
+                "border-color",
+                "color-mix(in srgb,var(--red) 45%,var(--line-soft))",
+            ),
+            ("background", "var(--red-dim)"),
+            ("color", "var(--red-txt)"),
+        ],
+    ),
+    (
+        ".psc",
+        &[
+            ("display", "flex"),
+            ("flex-direction", "column"),
+            ("align-items", "center"),
+            ("justify-content", "center"),
+            ("gap", "0"),
+            ("min-width", "0"),
+            ("min-height", "var(--psc-h)"),
+            (
+                "background",
+                "var(--emboss-bg,linear-gradient(180deg,var(--bg-2),color-mix(in srgb,var(--bg-2) 88%,var(--shade))))",
+            ),
+            ("border", "1px solid var(--line)"),
+            ("border-radius", "7px"),
+            ("padding", "4px 6px"),
+            ("scroll-snap-align", "start"),
+            ("box-shadow", "var(--emboss)"),
+        ],
+    ),
 ];
 
 /// The theme.ts `THEMES` registry, in its curated order.

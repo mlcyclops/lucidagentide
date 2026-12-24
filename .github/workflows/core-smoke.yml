@@ -68,7 +68,10 @@ jobs:
         run: bun install --frozen-lockfile && (cd desktop && bun install --frozen-lockfile)
       - name: build
         working-directory: native
-        run: cargo build --release --locked -p lucid-app --test core_smoke
+        # The app starts the front door that lies beside it.
+        run: |
+          cargo build --release --locked -p lucid-engine --bin lucid-engine-rs
+          cargo build --release --locked -p lucid-app --test core_smoke
       - name: every step
         continue-on-error: true
         working-directory: native

@@ -22,7 +22,8 @@ import { randomUUID } from "node:crypto";
 import { homedir, hostname } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { errCode, RETRYABLE, withRetry, writeAtomic as writeFileAtomic } from "./atomic_file.ts";
-import { engineVaultDir, readVault, updateVault, vaultStatus, type VaultDelta, type VaultSource, type VaultStatus } from "./engine_vault.ts"; // P-VAULT-KEYS.1 (ADR-0472), P-VAULT-V2.1 (ADR-0474)
+import { engineVaultDir, keyringAnswered, readVault, updateVault, vaultStatus, type VaultDelta, type VaultSource, type VaultStatus } from "./engine_vault.ts"; // P-VAULT-KEYS.1 (ADR-0472), P-VAULT-V2.1 (ADR-0474)
+import { HANDOFF_ENV } from "./engine_handoff.ts";
 import { emailDomainAllowed, managedConfig, skipAllowed } from "./managed_config.ts";
 import { DEFAULT_JUDGMENT_PROVIDER, parseJudgmentProvider, type JudgmentProvider } from "./judgment_policy.ts"; // P-JEV.1 (ADR-0374) + P-JEV.5
 import { bannedJudges, noteJudgeOutcome, type JudgeFailureLedger } from "../harness/judgment/judge_bans.ts"; // P-JEV.5 (ADR-0416)
@@ -1019,7 +1020,7 @@ function noteUnreadableVault(file: string, problem: string): void {
   const note = `${file}|${problem}`;
   if (note === unreadableNoted) return;
   unreadableNoted = note;
-  console.error(`[settings] saved keys in the OS vault could not be decrypted (${problem}); they are left untouched. Re-entering a key starts a fresh vault.`);
+  console.error(`[settings] saved keys in the OS vault could not be read (${problem}); they are left untouched.`);
 }
 
 // ── One owner for the file (docs/parity/settings-path.md) ─────────────────────────────────────────────
@@ -1084,6 +1085,16 @@ export async function withSettingsSaved(handler: () => Promise<Response>, mayCha
  *  one is not. */
 export async function settingsSaved(): Promise<void> { await sender?.saved(); }
 
+/** Wait for a keyring that is slow to answer, before something starts that needs the saved keys. Throws, in words for the
+ *  user, when it has not answered in time. */
+export async function savedKeysReady(limitMs = 30_000): Promise<void> {
+  const dir = keyVaultDir();
+  if (!readVault(dir).problem) return;
+  if (!(await keyringAnswered(dir, limitMs))) throw new Error("The keyring has not answered yet, so LUCID cannot read your saved keys. Unlock it if it asks, then try again.");
+}
+/** The objects load() returned while the vault could not be read: a secret one of them lacks was not taken out. */
+const blind = new WeakSet<GuiSettings>();
+
 /** What each object load() returned was made from, so a save knows what its caller changed. */
 const loaded = new WeakMap<GuiSettings, { raw: GuiSettings; secrets: Record<string, string> }>();
 /** As it would be in the file: no secrets, no undefined. */
@@ -1127,7 +1138,7 @@ function saveAsOwner(file: string, s: GuiSettings): void {
   const seen = loaded.get(s);
   if (!seen) throw notLoaded();
   const vault = readVault(engineVaultDir(file));
-  if (keyVaultStatus().state !== "unavailable") nameSecrets(s, seen.raw, seen.secrets, vault.secrets);
+  if (keyVaultStatus().state !== "unavailable") nameSecrets(s, seen.raw, seen.secrets, blind.has(s) ? {} : vault.secrets);
   const before = asWritten(seen.raw), now = asWritten(load());
   if (sameJson(now, before)) persist(file, s);
   else {
@@ -1181,7 +1192,7 @@ function loadShared(file: string): GuiSettings {
   const raw = view(file);
   const s = structuredClone(raw);
   const vault = readVault(engineVaultDir(file));
-  if (vault.problem) noteUnreadableVault(file, vault.problem); else hydrateSecrets(s, vault.secrets);
+  if (vault.problem) { noteUnreadableVault(file, vault.problem); blind.add(s); } else hydrateSecrets(s, vault.secrets);
   loaded.set(s, { raw, secrets: secretsOf(s) });
   return s;
 }
@@ -1190,7 +1201,7 @@ function saveAsSender(file: string, s: GuiSettings, to: SettingsSender): void {
   const seen = loaded.get(s);
   if (!seen) throw notLoaded();
   const dir = engineVaultDir(file);
-  nameSecrets(s, seen.raw, seen.secrets, readVault(dir).secrets);
+  nameSecrets(s, seen.raw, seen.secrets, blind.has(s) ? {} : readVault(dir).secrets);
   const after = asWritten(s);
   // Secrets first and into the vault, never into a message: a save that cannot seal them changes nothing. A new one has
   // a name of its own, so the entry in the file keeps its old secret until the owner has written the new entry.
@@ -1236,6 +1247,7 @@ export function load(): GuiSettings {
   if (vault.problem) {
     // Fail closed: serve the file as it is, never strip or rewrite anything secret-related.
     noteUnreadableVault(file, vault.problem);
+    blind.add(s);
     baselines.set(s, secretsOf(s)); // only what the caller changes from here is a delta
     if (raw) loaded.set(s, { raw, secrets: secretsOf(s) });
     return s;
@@ -1679,7 +1691,7 @@ export function setKey(env: string, key: string): GuiSettings {
   return s;
 }
 
-/** The one place the settings token is read. It moves into the shared hand-over at the start (ADR-0858). */
+/** The token of an engine that is started without a start line. */
 function settingsToken(): string | undefined {
   const token = process.env[SETTINGS_ENV.token];
   delete process.env[SETTINGS_ENV.token];
@@ -1698,6 +1710,16 @@ function sameFile(a: string, b: string): boolean {
   return real(a) === real(b);
 }
 
+let waiting: SettingsPathConfig | null = null;
+/** The token from the engine's start line (engine_handoff.ts). An engine with a line reads the settings and changes
+ *  nothing until this is called; it then takes the part its environment names. */
+export function takeSettingsToken(token: string | undefined): void {
+  if (!waiting) return;
+  const part = waiting;
+  waiting = null;
+  configureSettingsPath({ ...part, token });
+}
+
 // The part this process plays comes from its environment. Its children learn only that the file has an owner: what runs
 // under an engine must not write it, and has no use for the address or the token. An engine started from an agent's
 // shell with a settings file of its own is not concerned.
@@ -1705,9 +1727,11 @@ function sameFile(a: string, b: string): boolean {
   const chosen = process.env[SETTINGS_ENV.role];
   if (chosen) {
     if (chosen !== "owner" && chosen !== "sender") throw new Error(`[settings] ${SETTINGS_ENV.role} is not a role: ${JSON.stringify(chosen)}`);
-    configureSettingsPath({ role: chosen, url: process.env[SETTINGS_ENV.url], host: process.env[SETTINGS_ENV.host], token: settingsToken() });
+    const part: SettingsPathConfig = { role: chosen, url: process.env[SETTINGS_ENV.url], host: process.env[SETTINGS_ENV.host], token: settingsToken() };
+    if (process.env[HANDOFF_ENV]) { waiting = part; configureSettingsPath({ role: "reader" }); } // the line names the token
+    else configureSettingsPath(part);
     for (const k of Object.values(SETTINGS_ENV)) delete process.env[k];
     process.env[SETTINGS_OWNED] = resolve(settingsFile());
   } else if (process.env[SETTINGS_OWNED] && sameFile(process.env[SETTINGS_OWNED], settingsFile())) configureSettingsPath({ role: "reader" });
-  if (role && role !== "owner") sharedFile(settingsFile()); // damaged and without a good copy: this process does not start
+  if (role && (waiting ?? { role }).role !== "owner") sharedFile(settingsFile()); // damaged and without a good copy: this process does not start
 }

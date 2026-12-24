@@ -455,7 +455,7 @@ impl TimelineDock {
                         ui.cursor().min,
                         vec2(ui.clip_rect().max.x - ui.cursor().min.x, ROW_H),
                     ))
-                    .id_salt(("chat-timeline-row", &e.session_id))
+                    .scope_id(ui.scope_id().with(("chat-timeline-row", &e.session_id)))
                     .sense(Sense::click())
                     .layout(Layout::left_to_right(Align::Center)),
                 |ui| {
