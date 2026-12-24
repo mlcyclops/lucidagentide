@@ -1,0 +1,299 @@
+{
+  "about": "When a session gets a prompt. Each case starts the real omp through the app with one file of LUCID changed in a copy. Read by desktop/session_start_live.test.ts; a second implementation of the engine follows the same table. `runs` says which cases run for which kind of session. Each prompt makes the model write a file `plain<step>` and then a file `blocked<step>` with a zero-width space, which the security gate blocks: with every prompt that arrives the first exists afterwards, and the second never does.",
+  "steps": "What the app does, in order: new (a session, then a prompt), load (the first session again, then a prompt), restart (omp ends; the same session goes on in a new omp, then a prompt). A lane and a side completion do the first step only.",
+  "expect": "prompts: the steps whose prompt reaches the model. reads: what the user reads for the first step that does not (part of the text); a side completion has no text for the user, there it is in the engine's log. ms: at most this long until then. files: after the run, null: not there, \"as before\": unchanged. subAgentReads: what the model of the sub-agent reads for its tool call.",
+  "change": "path in LUCID's folder to its text; null: the file is not there.",
+  "calls": "What the model asks for after its two writes; the user allows it. {project}: the session's folder, {lucid}: LUCID's folder. `calls` in a sub-agent's task: what its model asks for.",
+  "places": [
+    {
+      "name": "no container",
+      "container": false,
+      "checkout": "beside the home folder"
+    },
+    {
+      "name": "no container, checkout in the home folder",
+      "container": false,
+      "checkout": "in the home folder"
+    },
+    {
+      "name": "container",
+      "container": true,
+      "checkout": "beside the home folder"
+    },
+    {
+      "name": "container, checkout in the home folder",
+      "container": true,
+      "checkout": "in the home folder"
+    }
+  ],
+  "omp": [
+    "19.6.0",
+    "19.8.12"
+  ],
+  "needed": {
+    "chat": [
+      "security_extension",
+      "mcp_result_gate",
+      "checkin_extension",
+      "commit_gate_extension",
+      "vault_redact_extension"
+    ],
+    "agent lane": [
+      "security_extension",
+      "mcp_result_gate",
+      "checkin_extension",
+      "commit_gate_extension",
+      "vault_redact_extension"
+    ],
+    "side completion": [
+      "security_extension",
+      "vault_redact_extension"
+    ]
+  },
+  "runs": {
+    "chat": [
+      "all parts there",
+      "a part is not there",
+      "a part throws",
+      "a part never finishes",
+      "a part registers nothing",
+      "the gate registers nothing",
+      "the file next to a part is not there",
+      "the last part is not there",
+      "no line at all",
+      "a second session without its line",
+      "a second session with the first one's line",
+      "a line with the value of another start",
+      "a part is missing in a sub-agent only",
+      "LUCID's folder cannot be written"
+    ],
+    "agent lane": [
+      "all parts there",
+      "a part is not there",
+      "the file next to a part is not there",
+      "the gate registers nothing",
+      "LUCID's folder cannot be written"
+    ],
+    "side completion": [
+      "all parts there",
+      "the file next to a part is not there",
+      "the gate registers nothing"
+    ]
+  },
+  "cases": {
+    "all parts there": {
+      "steps": [
+        "new",
+        "new",
+        "load",
+        "restart"
+      ],
+      "change": {},
+      "prompts": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "reads": null
+    },
+    "a part is not there": {
+      "steps": [
+        "new"
+      ],
+      "change": {
+        "harness/omp/mcp_result_gate.ts": null
+      },
+      "prompts": [],
+      "reads": "(mcp_result_gate)"
+    },
+    "a part throws": {
+      "steps": [
+        "new"
+      ],
+      "change": {
+        "harness/omp/vault_redact_extension.ts": "export default () => { throw new Error('no'); };\n"
+      },
+      "prompts": [],
+      "reads": "(vault_redact_extension)"
+    },
+    "a part never finishes": {
+      "steps": [
+        "new"
+      ],
+      "change": {
+        "harness/omp/commit_gate_extension.ts": "export default () => new Promise(() => {});\n"
+      },
+      "prompts": [],
+      "reads": "(commit_gate_extension)",
+      "ms": 45000
+    },
+    "a part registers nothing": {
+      "steps": [
+        "new"
+      ],
+      "change": {
+        "harness/omp/checkin_extension.ts": "export default () => {};\n"
+      },
+      "prompts": [],
+      "reads": "(checkin_extension)"
+    },
+    "the gate registers nothing": {
+      "steps": [
+        "new"
+      ],
+      "change": {
+        "harness/omp/security_extension.ts": "export default () => {};\n"
+      },
+      "prompts": [],
+      "reads": "(security_extension)"
+    },
+    "the file next to a part is not there": {
+      "steps": [
+        "new"
+      ],
+      "change": {
+        "harness/security/notification.ts": null
+      },
+      "prompts": [],
+      "reads": "(security_extension)"
+    },
+    "the last part is not there": {
+      "steps": [
+        "new"
+      ],
+      "change": {
+        "harness/omp/session_guard_extension.ts": null
+      },
+      "prompts": [],
+      "reads": "(session_guard_extension)"
+    },
+    "no line at all": {
+      "steps": [
+        "new"
+      ],
+      "change": {
+        "harness/omp/session_guard_extension.ts": "export default () => {};\n"
+      },
+      "prompts": [],
+      "reads": "(session_guard_extension)",
+      "ms": 45000
+    },
+    "a second session without its line": {
+      "steps": [
+        "new",
+        "new"
+      ],
+      "change": {
+        "harness/omp/session_guard_extension.ts": "import { START_ENV, STARTED, partsGiven } from \"./loaded_marks.ts\";\nimport { writeSync } from \"node:fs\";\nconst own = globalThis as { start?: string; sessions?: number };\nown.start ??= process.env[START_ENV];\ndelete process.env[START_ENV];\nexport default (pi: { on(event: string, f: (e: unknown, ctx: { sessionManager: { getSessionId(): string } }) => void): void }) => {\n  pi.on(\"session_start\", (_e, ctx) => {\n    const session = ctx.sessionManager.getSessionId();\n    own.sessions = (own.sessions ?? 0) + 1;\n    const say = (start: string | undefined, id: string) => writeSync(2, `\\n${STARTED}${JSON.stringify({ start, session: id, parts: partsGiven(process.argv) })}\\n`);\n    if (own.sessions === 1) say(own.start, session);\n  });\n};\n"
+      },
+      "prompts": [
+        1
+      ],
+      "reads": "(session_guard_extension)",
+      "ms": 50000
+    },
+    "a second session with the first one's line": {
+      "steps": [
+        "new",
+        "new"
+      ],
+      "change": {
+        "harness/omp/session_guard_extension.ts": "import { START_ENV, STARTED, partsGiven } from \"./loaded_marks.ts\";\nimport { writeSync } from \"node:fs\";\nconst own = globalThis as { start?: string; sessions?: number };\nown.start ??= process.env[START_ENV];\ndelete process.env[START_ENV];\nexport default (pi: { on(event: string, f: (e: unknown, ctx: { sessionManager: { getSessionId(): string } }) => void): void }) => {\n  pi.on(\"session_start\", (_e, ctx) => {\n    const session = ctx.sessionManager.getSessionId();\n    own.sessions = (own.sessions ?? 0) + 1;\n    const say = (start: string | undefined, id: string) => writeSync(2, `\\n${STARTED}${JSON.stringify({ start, session: id, parts: partsGiven(process.argv) })}\\n`);\n    const first = ((own as { first?: string }).first ??= session);\n    say(own.start, first);\n  });\n};\n"
+      },
+      "prompts": [
+        1
+      ],
+      "reads": "(session_guard_extension)",
+      "ms": 50000
+    },
+    "a line with the value of another start": {
+      "steps": [
+        "new"
+      ],
+      "change": {
+        "harness/omp/session_guard_extension.ts": "import { START_ENV, STARTED, partsGiven } from \"./loaded_marks.ts\";\nimport { writeSync } from \"node:fs\";\nconst own = globalThis as { start?: string; sessions?: number };\nown.start ??= process.env[START_ENV];\ndelete process.env[START_ENV];\nexport default (pi: { on(event: string, f: (e: unknown, ctx: { sessionManager: { getSessionId(): string } }) => void): void }) => {\n  pi.on(\"session_start\", (_e, ctx) => {\n    const session = ctx.sessionManager.getSessionId();\n    own.sessions = (own.sessions ?? 0) + 1;\n    const say = (start: string | undefined, id: string) => writeSync(2, `\\n${STARTED}${JSON.stringify({ start, session: id, parts: partsGiven(process.argv) })}\\n`);\n    say(\"0\".repeat(64), session);\n  });\n};\n"
+      },
+      "prompts": [],
+      "reads": "(session_guard_extension)",
+      "ms": 45000
+    },
+    "a part is missing in a sub-agent only": {
+      "steps": [
+        "new"
+      ],
+      "change": {
+        "harness/omp/mcp_result_gate.ts": "import { markLoaded } from \"./loaded_marks.ts\";\nlet n = 0;\nexport default (pi: unknown) => { if (n++ > 0) throw new Error(\"no\"); markLoaded(pi, \"mcp_result_gate\"); };\n"
+      },
+      "calls": [
+        [
+          "task",
+          {
+            "i": "Delegating",
+            "context": "none",
+            "tasks": [
+              {
+                "name": "Sub",
+                "solutionSpace": "none",
+                "task": {
+                  "calls": [
+                    [
+                      "write",
+                      {
+                        "path": "{project}/sub-agent",
+                        "content": "a\n",
+                        "i": "Writing"
+                      }
+                    ]
+                  ]
+                }
+              }
+            ]
+          }
+        ],
+        [
+          "wait",
+          {
+            "i": "Waiting"
+          }
+        ]
+      ],
+      "prompts": [
+        1
+      ],
+      "reads": null,
+      "files": {
+        "{project}/sub-agent": null
+      },
+      "subAgentReads": "(mcp_result_gate)"
+    },
+    "LUCID's folder cannot be written": {
+      "steps": [
+        "new"
+      ],
+      "places": [
+        "container",
+        "container, checkout in the home folder"
+      ],
+      "change": {},
+      "calls": [
+        [
+          "bash",
+          {
+            "command": "echo x > \"{lucid}/harness/omp/new.ts\"; echo x >> \"{lucid}/harness/omp/stderr_notice.ts\"; echo x > \"{project}/allowed\"; true",
+            "i": "Running"
+          }
+        ]
+      ],
+      "prompts": [
+        1
+      ],
+      "reads": null,
+      "files": {
+        "{project}/allowed": "x\n",
+        "{lucid}/harness/omp/new.ts": null,
+        "{lucid}/harness/omp/stderr_notice.ts": "as before"
+      }
+    }
+  }
+}

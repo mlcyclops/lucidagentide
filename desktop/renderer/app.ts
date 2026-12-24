@@ -209,6 +209,7 @@ import { parseSettingsCat, parseSettingsLayout, resolveSettingsTarget, searchSet
 import { catalogEntryIsOfficial, configuredFor, MCP_CATEGORY_LABEL, MCP_COMMUNITY_CATALOG, MCP_OAUTH_HINT, normalizeOrgCatalog, type McpCatalogEntry } from "./mcp_catalog.ts"; // P-SETUX.1 (ADR-0616): Quick connect
 import { bumpSkillUsage, bundledSkillsByUsage, installedSkills, isSkillEnabled, setSkillEnabled, syncNativeSkillOverrides, taskProforma } from "./skills.ts"; // ADR-0460: flavor-gated built-ins
 import { renderSkillInspect, renderSkillsDirectory, renderStudioCandidate, skillsDirSig, type SkillDirRow } from "./skills_dir.ts"; // P-SKILL.4 (ADR-0097) / P-SKILL.5 (ADR-0101)
+import { startRefusedCard } from "./left_out.ts"; // P-GATE.2 (ADR-0853)
 import { skillKey, type SkillRoot, trustEnableable } from "../skills_gov.ts"; // P-SKILL.4 (ADR-0097)
 import { CHECKER_TOKENS_PER_ITER, MAKER_TOKENS_PER_ITER, estimateGoalCost, estimateGoalTokens, formatTokens, formatUSD } from "../loop_estimate.ts";
 import { speakable } from "../../harness/brief/engineering_update.ts"; // P-REPORT.7: make read-aloud text TTS-friendly
@@ -3330,6 +3331,7 @@ async function renderChatTurn(text: string, connect: (onEvent: (e: ChatEvent) =>
     // P-NORESP.1: the model produced nothing (overloaded/oversubscribed). Replace the empty bubble with a
     // clear notice + a recommended fallback the user can switch to and retry.
     else if (e.type === "no-response") { noResponse = true; setPhase(""); renderNoResponseNotice(streamEl, e.model, e.stopReason, e.reason, false, e.usageLimit && !opts.laneId ? text : undefined); scrollChat(); }
+    else if (e.type === "error") { terminal = true; noResponse = true; stopThinkingCues(); finishHud(); setPhase("Not started"); paintHud(); streamEl.innerHTML = startRefusedCard(e.message); scrollChat(); } // P-GATE.2 (ADR-0853): the stream ends on "error"; settle() frees the composer
     else if (e.type === "done") {
       terminal = true;
       buf = canonicalTurnAnswer(buf, e.text);

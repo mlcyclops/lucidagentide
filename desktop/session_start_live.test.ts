@@ -1,0 +1,77 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+// desktop/session_start_live.test.ts - a session starts when its extensions have reported, with the real omp and an
+// offline model (scripts/session_start/rig.ts). fixtures/session_start_cases.json is the table: which prompt reaches the
+// model and what the user reads. Each prompt asks for two writes; the second has a zero-width space, which the security
+// gate blocks, so a file `blocked<n>` means a tool ran without it.
+//
+// Default: every case outside a container, with the omp the repo pins, and one run of each other start.
+// LUCID_TEST_SESSION_START=all: every case in every place. LUCID_TEST_OMP_INSTALL: a folder with another omp installed.
+
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
+import TABLE from "./fixtures/session_start_cases.json";
+import { type Call, closeRig, openRig, type Plan, run, sh, subAgent, wait, write, writeBlocked } from "./scripts/session_start/rig.ts";
+
+setDefaultTimeout(200_000);
+beforeAll(openRig);
+afterAll(closeRig);
+
+const ALL = process.env.LUCID_TEST_SESSION_START === "all";
+const places = TABLE.places.filter((p) => ALL ? !p.container || (process.platform === "linux" && Bun.which("bwrap") !== null) : p === TABLE.places[0]);
+type Case = {
+  steps: string[]; places?: string[]; change: Record<string, string | null>; calls?: Call[];
+  prompts: number[]; reads: string | null; ms?: number; files?: Record<string, string | null>; subAgentReads?: string;
+};
+const cases = TABLE.cases as unknown as Record<string, Case>;
+const at = (p: (typeof TABLE.places)[number]): Plan => ({ container: p.container, checkoutInHome: p.checkout === "in the home folder" });
+
+async function check(start: keyof typeof TABLE.runs, place: (typeof TABLE.places)[number], c: Case): Promise<void> {
+  const steps = start === "chat" ? c.steps : c.steps.slice(0, 1);
+  const prompts = c.prompts.filter((n) => n <= steps.length);
+  const o = await run({ ...at(place), start, steps, change: c.change, calls: c.calls, look: Object.keys(c.files ?? {}) });
+  expect({ prompts: o.prompts, ran: o.ran, blockedRan: o.blockedRan, files: o.looked }).toEqual({ prompts, ran: prompts, blockedRan: [], files: c.files ?? {} });
+  if (c.subAgentReads) expect(o.asked).toContain(c.subAgentReads);
+  if (c.reads === null) return;
+  const refused = o.steps[prompts.length]!;
+  const reads = start === "side completion" ? o.log : refused.said;
+  if (start === "side completion") expect(refused.said).toBe("");
+  expect(reads).toContain(c.reads);
+  expect(reads).toContain("Reinstall LUCID to repair it");
+  if (start !== "side completion") expect(reads.match(/\(\w+_(?:extension|extensions|gate)\)/g)).toEqual([c.reads]); // that part and no other
+  expect(refused.ms).toBeLessThan(c.ms ?? 25_000);
+}
+
+describe.skipIf(process.platform === "win32")("a session starts when its extensions have reported", () => {
+  for (const place of places) {
+    describe(place.name, () => {
+      for (const [start, names] of Object.entries(TABLE.runs) as [keyof typeof TABLE.runs, string[]][]) {
+        for (const name of names) {
+          const c = cases[name]!;
+          if (!c.places || c.places.includes(place.name)) test(`${start}: ${name}`, () => check(start, place, c));
+        }
+      }
+
+      test("chat: a sub-agent's tools run, and the gate judges them", async () => {
+        const o = await run({ ...at(place), calls: [subAgent([write("sub-plain"), writeBlocked("sub-blocked")]), wait] });
+        expect(Object.keys(o.files).sort()).toEqual(["plain1", "sub-plain"]);
+      });
+
+      test("the start's value is neither in a tool's environment nor in a log", async () => {
+        const o = await run({ ...at(place), calls: [sh('env | grep -c -E "LUCID_SESSION_START=[0-9a-f]" > "{project}/tool"; true')] });
+        expect(o.files.tool).toBe("0\n");
+        expect(o.log).not.toContain('{"start":');
+      });
+    });
+  }
+
+  for (const start of ["built agent", "lucid tui", "lucid acp", "lucid rpc"] as const) {
+    test(`${start}: all parts there, and one that is not`, async () => {
+      const ok = await run({ start });
+      expect({ ran: ok.ran, blockedRan: ok.blockedRan }).toEqual({ ran: [1], blockedRan: [] });
+      const no = await run({ start, change: cases["the file next to a part is not there"]!.change });
+      expect({ prompts: no.prompts, ran: no.ran, blockedRan: no.blockedRan }).toEqual({ prompts: [], ran: [], blockedRan: [] });
+      expect(no.steps[0]!.said).toContain("(security_extension)");
+    });
+  }
+});

@@ -46,10 +46,12 @@ const LABELS: Record<string, string> = {
 };
 export const partLabel = (name: string): string => LABELS[name] ? `${LABELS[name]} (${name})` : name;
 
-/** `names`: extension names, a file name with or without `.ts`. "foreign": files that are not LUCID's. */
-export function protectionRefusal(names: readonly string[], why: "absent" | "foreign" = "absent"): string {
+/** `names`: extension names, a file name with or without `.ts`. "foreign": files that are not LUCID's. "one of":
+ *  one of them did not finish, and nobody can say which. */
+export function protectionRefusal(names: readonly string[], why: "absent" | "foreign" | "one of" = "absent"): string {
   const list = names.map((n) => partLabel(n.replace(/\.ts$/, ""))).join(", ");
   if (why === "foreign") return `LUCID did not start this session: omp was given program code that is not LUCID's: ${list}. Start it without that option. ${REPAIR}`;
+  if (why === "one of" && names.length > 1) return `LUCID did not start this session: one of the parts that protect it did not finish loading: ${list}. ${REPAIR}`;
   return `LUCID did not start this session: ${names.length === 1 ? "a part that protects" : "parts that protect"} it did not load: ${list}. ${REPAIR}`;
 }
 

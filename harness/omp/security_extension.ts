@@ -3,10 +3,8 @@
 
 // harness/omp/security_extension.ts
 //
-// Load this into a real omp session to put the Lucid Agent IDE security gate in
-// front of every tool call:
-//
-//   omp -e harness/omp/security_extension.ts --model <model> "..."
+// The security gate in front of every tool call of an omp session. LUCID starts omp with it through
+// harness/launcher/omp_start.ts; in a terminal, `lucid tui` does the same.
 //
 // It scans every string in each tool_call (bash command, write content, custom
 // tool args, …) through the Python Unicode scanner and BLOCKS the call when the
