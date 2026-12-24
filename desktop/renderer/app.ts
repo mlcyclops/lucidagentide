@@ -28,7 +28,7 @@ import { mountComposerRunner, type RunnerHandle } from "./mascot_runner.ts"; // 
 import { miniLucidCardHtml, miniMount, noteVisit, parseMascotSize, parsePresence, readLedger, readMascotHidden, readMascotSize, readPresence, shouldVisit, writeMascotHidden, writeMascotSize, writePresence, type MiniMount } from "./mini_lucid.ts"; // P-MINI.1 (ADR-0580): visits and the preference; P-MINI.3 (ADR-0596): size and the right-click turn-off
 import { mountAgentArcade, type AgentArcadeHandle } from "./mascot_game.ts";
 import { ARCADE_GAMES, type ArcadeGameId } from "../arcade_games.ts";
-import { companion, openPlace } from "./companion.ts"; // ADR-R010: this window beside the Rust app
+import { companion, openPlace, turnToShow } from "./companion.ts"; // ADR-R010: this window beside the Rust app
 import { nextGap, readinessChecklist, resolveAgentTierModel, restoreModel, type AgentModelTier, type AgentPrior, type ReadyItem } from "./agent_flow.ts"; // P-AVATAR.4: the enter flow
 import { approvalPrompt, matchApprovalUtterance, pickOption, type ApprovalOption } from "./voice_approval.ts"; // P-AVATAR.5: approve tool calls by voice
 import { mountBootCinematic } from "./boot_cinematic.ts"; // P-AVATAR.6: the hero opening over the config warm
@@ -2823,6 +2823,7 @@ async function renderChatTurn(text: string, connect: (onEvent: (e: ChatEvent) =>
   activeTurnView?.detach();
   const owns = () => owner === turnViewEpoch;
   let turnId = opts.turnId;
+  if (turnId && !opts.laneId) shownTurn = turnId;
   let terminal = false, stopped = false, settled = false, connecting = false;
   let adopted = !!opts.turnId;
   // The stream re-joined a running turn (adopted on open, or re-attached after a drop). Only then may a
@@ -3167,6 +3168,7 @@ async function renderChatTurn(text: string, connect: (onEvent: (e: ChatEvent) =>
       sawSnapshot = true;
       const snapshot = e.snapshot;
       turnId = snapshot.turnId;
+      if (!opts.laneId) shownTurn = turnId;
       if (adopted) {
         const prior = priorTurnContext(opts.context ?? [], snapshot.prompt);
         node.remove();
@@ -3811,6 +3813,8 @@ let parkedMasterThread: { role: string; text: string }[] | null = null;
  *  finished reply never showed and the agent read as asleep. Consumed by recoverMasterTurn, which reloads
  *  the thread from the session. */
 let masterThreadStale = false;
+/** ADR-R010: the last turn of Main this window has shown; undefined until the window beside the Rust app has looked once. */
+let shownTurn: string | null | undefined;
 /** The assistant node the WATCH is filling in, when the lane is streaming a turn this composer did not ask
  *  for. Null whenever we own the turn - `send()` renders that one. P-SCROLL.1: the bubble is a run of
  *  SEGMENTS in arrival order (reasoning, text, a tool chip, more text), so text that follows a tool call
@@ -23301,6 +23305,12 @@ if (beside) {
   void openPlace(beside.openAt, (sel) => document.querySelector<HTMLElement>(sel), pause);
   adaptivePoll(2000, () => {
     if (state.streaming || activeTurnView || isLaneTarget(state.composerTarget)) return;
-    void bridge.chatStatus().then((s) => { if (s?.running && !state.streaming && !activeTurnView) void recoverMasterTurn(); }).catch(() => { /* the net monitor speaks for a silent engine */ });
+    void bridge.chatStatus().then((s) => {
+      if (state.streaming || activeTurnView) return;
+      const what = turnToShow(s, shownTurn);
+      if (what !== "follow") shownTurn = s?.turnId ?? null; // also when showing it fails: it is not asked for every two seconds
+      if (what === "follow") void recoverMasterTurn();
+      else if (what === "show") void settleMasterAfterReturn(s, turnViewEpoch); // the engine keeps a turn that has ended until the next one
+    }).catch(() => { /* the net monitor speaks for a silent engine */ });
   });
 }
