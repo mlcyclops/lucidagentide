@@ -81,12 +81,16 @@ const w = wl.loadWhitelist(); console.log("RESULT " + JSON.stringify({ unreadabl
   test("two processes that change the same lists at once lose nothing", async () => {
     const { home, omp } = freshHome();
     const writer = (who: string) => Bun.spawn([process.execPath, "-e", `${modules}
+// A change that could not be saved is reported (false, or the lock's "gave up" error); the writer tries it again, as
+// a person would. Any other error ends the writer.
+const again = (save) => { for (;;) { try { if (save() !== false) return; } catch (e) { if (!String(e).includes("gave up after")) throw e; } } };
 for (let i = 0; i < 200; i++) {
-  eg.recordEgress("https://" + ${JSON.stringify(who)} + "-" + i + ".example.com/", "allow-site");
-  if (typeof wl.updateWhitelist === "function") wl.updateWhitelist((s) => wl.upsertEntry(s, { id: ${JSON.stringify(who)} + "-" + i, kind: "domain", pattern: ${JSON.stringify(who)} + "-" + i + ".example.org", zone: "external", scope: "always" }));
-}`], { cwd: home, env: childEnv(home), stderr: "ignore" });
+  again(() => eg.recordEgress("https://" + ${JSON.stringify(who)} + "-" + i + ".example.com/", "allow-site"));
+  if (typeof wl.updateWhitelist === "function") again(() => wl.updateWhitelist((s) => wl.upsertEntry(s, { id: ${JSON.stringify(who)} + "-" + i, kind: "domain", pattern: ${JSON.stringify(who)} + "-" + i + ".example.org", zone: "external", scope: "always" })));
+}`], { cwd: home, env: childEnv(home), stderr: "pipe" });
     const runs = [writer("a"), writer("b")];
-    await Promise.all(runs.map((p) => p.exited));
+    const ended = await Promise.all(runs.map(async (p) => ({ said: (await new Response(p.stderr).text()).trim().split("\n").slice(0, 6).join(" | "), code: await p.exited })));
+    expect(ended).toEqual([{ said: "", code: 0 }, { said: "", code: 0 }]); // a writer that ends early says why
     const egress = JSON.parse(readFileSync(join(omp, "lucid-egress.json"), "utf8")) as { allowHosts: string[] };
     expect(new Set(egress.allowHosts).size).toBe(400);
     expect("updateWhitelist" in whitelistModule).toBe(true);

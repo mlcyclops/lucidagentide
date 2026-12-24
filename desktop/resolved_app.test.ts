@@ -90,7 +90,9 @@ test.skipIf(!Bun.which("node"))("two Node processes that change the whitelist at
   writeFileSync(join(home, "managed.json"), "{}");
   const src = join(home, "w.ts");
   writeFileSync(src, `import { updateWhitelist, upsertEntry } from ${JSON.stringify(join(import.meta.dir, "network_whitelist.ts"))};
-for (let i = 0; i < 200; i++) updateWhitelist((s) => upsertEntry(s, { id: process.argv[2] + i, kind: "domain", pattern: process.argv[2] + i + ".example.org", zone: "external", scope: "always" }));`);
+// A change that could not be saved is reported by the lock's "gave up" error; the writer tries it again, as a person would.
+const again = (save: () => unknown): void => { for (;;) { try { save(); return; } catch (e) { if (!String(e).includes("gave up after")) throw e; } } };
+for (let i = 0; i < 200; i++) again(() => updateWhitelist((s) => upsertEntry(s, { id: process.argv[2] + i, kind: "domain", pattern: process.argv[2] + i + ".example.org", zone: "external", scope: "always" })));`);
   const built = await Bun.build({ entrypoints: [src], target: "node", outdir: home });
   expect(built.success).toBe(true);
   const env = { ...process.env, HOME: home, USERPROFILE: home, LUCID_MANAGED_CONFIG: join(home, "managed.json") };
