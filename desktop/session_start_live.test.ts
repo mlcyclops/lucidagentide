@@ -57,6 +57,15 @@ describe.skipIf(process.platform === "win32")("a session starts when its extensi
         expect(Object.keys(o.files).sort()).toEqual(["plain1", "sub-plain"]);
       });
 
+      test("chat: omp that was stopped when idle reports again, in the same session, before the waiting prompt goes out", async () => {
+        const again = await run({ ...at(place), steps: ["new", "idle", "idle"] });
+        expect({ prompts: again.prompts, ran: again.ran, blockedRan: again.blockedRan, oneSession: again.asked.split("\n").some((r) => ["STEP-1 ", "STEP-2 ", "STEP-3 "].every((t) => r.includes(t))) }).toEqual({ prompts: [1, 2, 3], ran: [1, 2, 3], blockedRan: [], oneSession: true });
+        const no = await run({ ...at(place), steps: ["new", "idle"], idleChange: cases["a part registers nothing"]!.change });
+        expect({ prompts: no.prompts, ran: no.ran, blockedRan: no.blockedRan }).toEqual({ prompts: [1], ran: [1], blockedRan: [] });
+        expect(no.steps[1]!.said).toContain(cases["a part registers nothing"]!.reads!);
+        expect(no.steps[1]!.said).toContain("Reinstall LUCID to repair it");
+      });
+
       test("the start's value is neither in a tool's environment nor in a log", async () => {
         const o = await run({ ...at(place), calls: [sh('env | grep -c -E "LUCID_SESSION_START=[0-9a-f]" > "{project}/tool"; true')] });
         expect(o.files.tool).toBe("0\n");

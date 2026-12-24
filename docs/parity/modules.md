@@ -554,6 +554,7 @@ Harness files that the other desktop modules import (the allowlist; none reaches
 | `harness/mcp/agent_firewall.ts` | harness/prompt/assembler.ts |
 | `harness/mcp/testing/fake_acp_agent.ts` | harness/omp/engine_channel.ts |
 | `harness/mcp/testing/fake_acp_steps.ts` | harness/omp/loaded_marks.ts |
+| `harness/mcp/testing/fake_session_omp.ts` | harness/omp/loaded_marks.ts |
 | `harness/mcp/testing/fake_started.ts` | harness/omp/loaded_marks.ts |
 | `harness/memory/compaction.ts` | @oh-my-pi |
 | `harness/memory/db.ts` | harness/memory/db.ts |

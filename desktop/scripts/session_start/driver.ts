@@ -5,7 +5,9 @@
 // HOME (session_start/rig.ts starts it):  bun driver.ts '{"start":"chat","steps":["new"],"prompts":["..."],"ws":"/..."}'
 // Prints `RESULT {"steps":[{"said":"...","ms":123}]}`: per step what the user reads and how long it took.
 
-const plan = JSON.parse(process.argv[2]!) as { start: string; steps: string[]; prompts: string[]; ws: string };
+import { rmSync, writeFileSync } from "node:fs";
+
+const plan = JSON.parse(process.argv[2]!) as { start: string; steps: string[]; prompts: string[]; ws: string; idleChange?: Record<string, string | null> };
 const steps: { said: string; ms: number }[] = [];
 /** The parts of a turn that are not a message to the user. */
 const WORK = ["token", "thinking", "tool", "tool-meta", "tool-image", "subagent", "usage", "progress", "slow", "waiting", "permission", "turn-snapshot", "judgment", "done", "status"];
@@ -38,11 +40,20 @@ if (plan.start === "agent lane") {
 } else {
   const { backend } = await import("../../acp_backend.ts");
   let first: string | null = null;
+  // "idle": omp on demand (lean_start.ts) has stopped omp, and the prompt starts it again.
+  const { sessionPathById } = await import("../../../tools/memory_data.ts");
+  if (plan.steps.includes("idle") || process.env.LUCID_TEST_ON_DEMAND === "1") {
+    backend.startLean({ idleMs: 1_500, neededElsewhere: () => null, sessionFile: sessionPathById });
+  }
   for (const [i, what] of plan.steps.entries()) {
     const prompt = plan.prompts[i]!;
     await step(async (say) => {
       if (plan.start === "side completion") { say(await backend.complete("", prompt)); return; }
       if (what === "new" && i > 0) await backend.newSession();
+      if (what === "idle") {
+        for (const end = Date.now() + 60_000; (backend as unknown as { acp: unknown }).acp; await Bun.sleep(100)) if (Date.now() > end) throw new Error("omp was not stopped");
+        for (const [file, text] of Object.entries(plan.idleChange ?? {})) if (text === null) rmSync(file); else writeFileSync(file, text);
+      }
       if (what === "load") await backend.loadSession(first!);
       if (what === "restart") { const id = backend.currentSessionId()!; backend.restart(); await backend.loadSession(id); }
       await backend.prompt(prompt, (e) => {

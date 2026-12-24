@@ -25,6 +25,8 @@ export interface Plan {
   steps?: string[];
   /** Path in LUCID's folder to its text there; null: not there. */
   change?: Record<string, string | null>;
+  /** The same, made when omp was stopped before the step "idle". */
+  idleChange?: Record<string, string | null>;
   container?: boolean;
   checkoutInHome?: boolean;
   /** What the model asks for in each step, after the two writes of `step()`. */
@@ -104,6 +106,7 @@ export async function run(plan: Plan = {}): Promise<Outcome> {
   model.asked.length = 0;
   const env: Record<string, string> = {
     PATH: `${own}:${bin}`, HOME: home, USERPROFILE: home, TMPDIR: dir, TERM: "dumb", LUCID_OMP_BIN: OTHER_OMP ? join(own, "omp") : join(repo, "node_modules", ".bin", "omp"),
+    ...(process.env.LUCID_TEST_ON_DEMAND ? { LUCID_TEST_ON_DEMAND: process.env.LUCID_TEST_ON_DEMAND } : {}),
     LUCID_GUI_SETTINGS_FILE: join(home, ".omp", "lucid-gui.json"), LUCID_DATA_ROOT: join(home, "data"), LUCID_WORKSPACE: ws, SCANNER_PYTHON: Bun.which("python3") ?? "",
   };
   const start = plan.start ?? "chat";
@@ -116,7 +119,7 @@ export async function run(plan: Plan = {}): Promise<Outcome> {
     result = { steps: [{ said: log, ms: Math.round(performance.now() - began) }] };
   } else {
     const p = start === "lucid tui" ? spawn([launcher, "tui", "-p", "--model", "fake/fake-1", prompts[0]!], ws)
-      : spawn([join(repo, "desktop", "scripts", "session_start", "driver.ts"), JSON.stringify({ start, steps, prompts, ws })], repo);
+      : spawn([join(repo, "desktop", "scripts", "session_start", "driver.ts"), JSON.stringify({ start, steps, prompts, ws, idleChange: plan.idleChange })], repo);
     const timer = setTimeout(() => p.kill(9), 170_000);
     const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
     clearTimeout(timer);
