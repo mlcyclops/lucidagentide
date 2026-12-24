@@ -50,7 +50,8 @@ import { createHash, createPublicKey, verify, type KeyObject } from "node:crypto
 import { lstatSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { fenceUntrusted } from "../../harness/prompt/untrusted.ts";
-import { classifyCommand, isDestructiveProgram, type RiskTier } from "../exec_policy.ts";
+import { notPlainlyNamed, plainWords } from "../command_words.ts";
+import { classifyCommand, COMPOUND, isDestructiveProgram, isRatedProgram, type RiskTier } from "../exec_policy.ts";
 
 export type AskAction = "auto" | "remote" | "block";
 export interface AskClass { tier: RiskTier; action: AskAction; reason: string }
@@ -157,10 +158,11 @@ function pathsOf(tc: Record<string, unknown>): string[] {
   return out;
 }
 
+/** The command an ask names. Different ones in one ask are the lines of one, so a human decides. */
 function commandOf(tc: Record<string, unknown>): string | null {
   const ri = tc.rawInput && typeof tc.rawInput === "object" ? (tc.rawInput as Record<string, unknown>) : {};
-  for (const k of ["command", "cmd", "script"]) if (typeof ri[k] === "string" && (ri[k] as string).trim()) return ri[k] as string;
-  return null;
+  const all = ["command", "cmd", "script"].map((k) => ri[k]).filter((v): v is string => typeof v === "string" && v.trim() !== "");
+  return all.length ? [...new Set(all)].join("\n") : null;
 }
 
 const actionFor = (tier: RiskTier): AskAction => (tier === "T0" || tier === "T1" ? "auto" : tier === "T2" ? "remote" : "block");
@@ -173,61 +175,12 @@ const actionFor = (tier: RiskTier): AskAction => (tier === "T0" || tier === "T1"
 // `git -c core.pager=x log`). `commandNeedsHuman` answers that for a command the ladder would let run on its
 // own. It only ever tightens: every answer sends the ask to a human, none allows anything.
 //
-// It is not a shell. It reads the plain subset (words, single and double quotes, globs) and sends everything it
-// would have to interpret to a human: an expansion, a redirect, an escape, a brace, a leading tilde.
+// The words come from the reader the classifier uses (command_words.ts, ADR-0841), in its strictest form: everything
+// a shell would have to interpret goes to a human: an expansion, a redirect, an escape, a brace, a leading tilde.
 
 /** A URL. The workspace check would read one as a relative path, so it is tested first. */
 const URL_RE = /^[a-z][a-z0-9+.-]*:\/\//i;
 
-/** Characters an unquoted word may hold and still be read as written. Globs are allowed: they match under the
- *  directory the word names, which is checked as a path. `^` is literal to a shell (`HEAD^`). */
-const BARE_CHAR = /[A-Za-z0-9_@%+=:,.\/*?[\]^-]/;
-/** What follows `$` inside double quotes when it starts an expansion (`$HOME`, `${x}`, `$(...)`, `$1`, `$?`).
- *  A `$` before anything else there is text (`"end$"`). Outside quotes `$` is never read. */
-const EXPANDS = /[A-Za-z_{(0-9@*#?$!-]/;
-
-/** The command as the words a shell would pass, quotes removed, or null when a word needs interpreting. */
-function plainWords(cmd: string): string[] | null {
-  const out: string[] = [];
-  let word: string | null = null;
-  for (let i = 0; i < cmd.length; i++) {
-    const ch = cmd[i]!;
-    if (/\s/.test(ch)) {
-      if (word !== null) { out.push(word); word = null; }
-      continue;
-    }
-    if (ch === "'") { // literal to the next single quote
-      const end = cmd.indexOf("'", i + 1);
-      if (end < 0) return null;
-      word = (word ?? "") + cmd.slice(i + 1, end);
-      i = end;
-      continue;
-    }
-    if (ch === '"') { // literal except `$`, a backtick, and a backslash before one of $ ` " \
-      let body = "";
-      let j = i + 1;
-      for (; j < cmd.length && cmd[j] !== '"'; j++) {
-        const c = cmd[j]!;
-        const next = cmd[j + 1] ?? "";
-        if (c === "`" || (c === "$" && EXPANDS.test(next)) || (c === "\\" && /[$`"\\\n]/.test(next))) return null;
-        body += c;
-      }
-      if (j >= cmd.length) return null; // unbalanced
-      word = (word ?? "") + body;
-      i = j;
-      continue;
-    }
-    // `~` expands only at the start of a word or after `=` / `:`; elsewhere it is text (`HEAD~1`).
-    const tilde = ch === "~" && word !== null && word !== "" && !/[=:]$/.test(word);
-    if (!tilde && !BARE_CHAR.test(ch)) return null;
-    word = (word ?? "") + ch;
-  }
-  if (word !== null) out.push(word);
-  return out;
-}
-
-/** Programs that are a programming language or take a script that can write files and start programs. */
-const SCRIPT_PROGRAMS = new Set(["awk", "gawk", "mawk", "nawk", "sed", "gsed"]);
 /** git subcommands a remote lane runs on its own: reads, and changes to this repository's own history and
  *  index. Not here, so a human decides: anything that reaches a remote (fetch, remote, ls-remote), writes
  *  configuration (config), or can start a program (bisect run, filter-branch, difftool, grep -O, ...). */
@@ -235,28 +188,16 @@ const GIT_UNATTENDED = new Set([
   "status", "diff", "log", "show", "rev-parse", "ls-files", "describe", "blame", "cat-file", "shortlog", "reflog",
   "branch", "tag", "stash", "add", "commit", "checkout", "switch", "restore", "merge", "cherry-pick", "revert", "reset", "mv",
 ]);
-/** git options that name a program to run. */
-const GIT_RUNS_PROGRAM = /^(--exec|--ext-diff|--textconv|--upload-pack|--receive-pack|--open-files-in-pager|-x$|-O)/;
 
 /** Why a command the ladder rates T0 or T1 still may not run on its own in a remote lane, or null. `base` is the
  *  directory its relative paths resolve against (the workspace, or the call's own `cwd` inside it). */
 export function commandNeedsHuman(cmd: string, workspace: string, base: string = workspace): string | null {
   const words = plainWords(cmd.trim());
   if (words === null) return "uses shell syntax this policy does not read (an expansion, a redirect, an escape)";
-  const argv0 = words[0] ?? "";
-  if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(argv0)) return "sets an environment variable for the command";
-  if (argv0.includes("/")) return "names its program by path";
-  const prog = argv0.replace(/\.exe$/i, "").toLowerCase();
-  if (/^(env|command|nice|time|nohup|stdbuf|setsid)$/.test(prog)) return `runs its command through ${prog}`;
-  if (SCRIPT_PROGRAMS.has(prog)) return `${prog} runs a script that can write files and start programs`;
+  const why = notPlainlyNamed(words, GIT_UNATTENDED);
+  if (why) return why;
+  const prog = (words[0] ?? "").replace(/\.exe$/i, "").toLowerCase();
   const args = words.slice(1);
-  if (prog === "git") {
-    const sub = (args[0] ?? "").toLowerCase();
-    if (!sub || sub.startsWith("-")) return "git with an option before its subcommand";
-    if (!GIT_UNATTENDED.has(sub)) return `git ${sub} can reach a remote, write configuration or start a program`;
-    const runs = args.find((a) => GIT_RUNS_PROGRAM.test(a));
-    if (runs) return `git ${sub} ${runs} names a program to run`;
-  }
   // Every argument is read as a place. A search pattern or a message that happens to look like a path outside
   // the workspace sends the ask to a human; telling text from a place per program would be a second policy.
   for (let i = prog === "git" ? 1 : 0; i < args.length; i++) {
@@ -315,6 +256,8 @@ export function classifyAsk(toolCall: unknown, workspace: string): AskClass {
     const cmd = commandOf(tc);
     if (!cmd) return tiered("T3", "a command with no command text");
     const c = classifyCommand(cmd);
+    const compound = COMPOUND.test(cmd.trim());
+    if (compound && c.tier !== "T4") return { tier: "T3", action: "remote", reason: "compound or redirecting command; a human decides" };
     if (c.tier === "T0" || c.tier === "T1") {
       if (outside.length) return tiered("T2", `${c.reason}; names a path outside the workspace`);
       const cwd = cwdOf(tc);
@@ -325,9 +268,12 @@ export function classifyAsk(toolCall: unknown, workspace: string): AskClass {
     }
     // T3 covers both "known destructive" (rm, chmod, kill, ssh ...) and "unknown program or compound command"
     // (bun test, make, a pipe), which the ladder fail-closes to T3. The first is refused; the second goes to a
-    // human, who sees the whole command.
-    if (c.tier === "T3" && !(c.key && isDestructiveProgram(c.key)))
-      return { tier: "T3", action: "remote", reason: `${c.reason}; a human decides` };
+    // human, who sees the whole command. A program with rules of its own, used in a way they do not cover, is T2 here:
+    // it reaches past what the lane may do on its own. (`find` keeps T3: it can delete.)
+    if (c.tier === "T3" && !c.programs.some(isDestructiveProgram)) {
+      const known = c.programs.length > 0 && c.programs.every(isRatedProgram) && !c.programs.includes("find");
+      return known ? tiered("T2", c.reason) : { tier: "T3", action: "remote", reason: `${c.reason}; a human decides` };
+    }
     return tiered(c.tier, c.reason);
   }
   if (kind === "fetch") return tiered("T2", "network fetch");

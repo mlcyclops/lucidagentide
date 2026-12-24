@@ -287,11 +287,10 @@ async function handle(line: string): Promise<void> {
       process.exit(1); // mid-turn death: session/prompt never gets its response
     }
     // P-CTRL-REMOTE.1: "[ask <toolCall JSON>]" in the prompt asks permission for exactly that tool call, in any
-    // mode, and the reply reports the outcome - so a test chooses the kind, title, rawInput and locations.
-    const scripted = /\[ask (\{.*\})\]/.exec(promptText);
-    const outcome = scripted
-      ? await requestPermission(sessionId, JSON.parse(scripted[1]!))
-      : MODE === "permission" ? await requestPermission(sessionId) : undefined;
+    // mode, and the reply reports the outcome - so a test chooses the kind, title, rawInput and locations. Several
+    // asks, one per line, are asked in order within the one turn; the reply reports the last outcome.
+    let outcome = MODE === "permission" && !/\[ask \{/.test(promptText) ? await requestPermission(sessionId) : undefined;
+    for (const scripted of promptText.matchAll(/\[ask (\{.*\})\]/g)) outcome = await requestPermission(sessionId, JSON.parse(scripted[1]!));
     // P-HOLDER.1: "[then Ns]" waits N seconds AFTER the ask was answered, so a test can let the engine go between
     // the answer and the reply.
     const then = /\[then (\d+)s\]/.exec(promptText);
