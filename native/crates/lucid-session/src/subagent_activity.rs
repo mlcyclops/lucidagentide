@@ -550,7 +550,7 @@ pub fn read_subagent_result(
     clippy::many_single_char_names,
     reason = "compact date arithmetic port; names follow the civil-from-days algorithm"
 )]
-fn date_parse(s: &str) -> Option<f64> {
+pub fn date_parse(s: &str) -> Option<f64> {
     let b = s.as_bytes();
     let mut i = 0usize;
     let num = |i: &mut usize, n: usize| -> Option<i64> {

@@ -53,6 +53,20 @@ switch (mode) {
     print({ key: Buffer.isBuffer(key) ? key.toString("hex") : key, creates });
     break;
   }
+  case "steady": { // <name> <stop file>: counts up until the file is there; every count has to find the one before
+    let n = 0;
+    while (!existsSync(args[1]!)) {
+      mutateVault(dir, (now) => {
+        const held = now[args[0]!]?.value ?? "PLAIN-0";
+        if (held !== `PLAIN-${n}`) { console.log(`lost: ${n} acknowledged`); process.exit(3); }
+        return { set: { [args[0]!]: `PLAIN-${n + 1}` }, del: [] };
+      });
+      n++;
+      Bun.sleepSync(2); // leaves the others a gap to get the lock in
+    }
+    print(n);
+    break;
+  }
   case "die-in-write": // holds secrets.lock, says so, and is killed there
     mutateVault(dir, () => { console.log("held"); process.kill(process.pid, "SIGKILL"); Bun.sleepSync(10_000); return { set: {}, del: [] }; });
     break;
