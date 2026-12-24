@@ -769,6 +769,63 @@ fn a_new_address_gets_a_secret_only_when_one_is_entered_for_it() {
     assert_eq!(credential(&owner), Some(json!("cred-newer")));
 }
 
+#[test]
+fn the_asksage_key_stays_with_the_address_it_was_entered_for() {
+    let scratch = Scratch::new();
+    scratch.put(r#"{"asksageBaseUrl":"https://old/","username":"u"}"#);
+    let vault = MemoryVault::with(&[("key:ASKSAGE_API_KEY", "old"), ("key:OTHER", "other")]);
+    let owner = owner(&scratch, &FakeClock::new(), &vault);
+    let key = |owner: &Owner| {
+        owner.load().expect("loaded").values["keys"]
+            .get("ASKSAGE_API_KEY")
+            .cloned()
+    };
+    let address = |settings: &mut Settings, to: &str| {
+        settings.values.insert("asksageBaseUrl".into(), json!(to));
+    };
+
+    // The same address written another way, and any other change.
+    owner
+        .update(|settings| {
+            address(settings, " https://old ");
+            settings.values.insert("asksageOnly".into(), json!(true));
+        })
+        .expect("saved");
+    assert_eq!(key(&owner), Some(json!("old")));
+
+    // The vault cannot be read: nothing shows that there is a key, so nothing is saved and the vault is left alone.
+    vault.unreadable.store(true, Ordering::SeqCst);
+    let refused = owner.update(|settings| address(settings, "https://new"));
+    assert!(matches!(refused, Err(SaveError::Vault(_))), "{refused:?}");
+    assert_eq!(vault.set_aside.load(Ordering::SeqCst), 0);
+    vault.unreadable.store(false, Ordering::SeqCst);
+    assert_eq!(scratch.json()["asksageBaseUrl"], " https://old ");
+    assert_eq!(key(&owner), Some(json!("old")));
+
+    // A key that comes with the address stays with it.
+    owner
+        .update(|settings| {
+            address(settings, "https://new");
+            settings.values["keys"]["ASKSAGE_API_KEY"] = json!("new");
+        })
+        .expect("saved");
+    assert_eq!(key(&owner), Some(json!("new")));
+
+    // The old key at a new address goes, here to the default one; another key stays.
+    owner
+        .update(|settings| {
+            settings.values.shift_remove("asksageBaseUrl");
+        })
+        .expect("saved");
+    assert_eq!(key(&owner), None);
+    assert_eq!(vault.names(), ["key:OTHER"]);
+    // And no key at all is no reason to refuse.
+    owner
+        .update(|settings| address(settings, "https://newer"))
+        .expect("saved");
+    assert_eq!(scratch.json()["asksageBaseUrl"], "https://newer");
+}
+
 /// Puts a folder where the file is, so that it cannot be written any more.
 fn block(file: std::path::PathBuf) -> Box<dyn FnOnce() + Send> {
     Box::new(move || {

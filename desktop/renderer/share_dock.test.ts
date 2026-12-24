@@ -8,7 +8,7 @@
 import { describe, expect, it } from "bun:test";
 import {
   defaultShape, clampToViewport, snapDecision, loadDockState, saveDockState, participantSummary, isCollapsed,
-  orderBindAddresses, redactShareSnapshot, classifyInviteLink, JOIN_DOCK_KEY,
+  orderBindAddresses, redactShareSnapshot, classifyInviteLink, JOIN_DOCK_KEY, iceUrlsOf, namesNewTurnServer,
   DOCK_MIN_W, DOCK_MIN_H, DOCK_Z, TITLEBAR_H, dockEscapes, restackDocks, type DockLike, type DockStorage, type DockState,
 } from "./share_dock.ts";
 
@@ -23,6 +23,20 @@ function memStorage(seed?: Record<string, string>): DockStorage {
   const m = new Map<string, string>(Object.entries(seed ?? {}));
   return { get: (k) => m.get(k) ?? null, set: (k, v) => { m.set(k, v); } };
 }
+
+describe("the TURN servers of the Share form", () => {
+  it("a saved credential is for the saved TURN servers only", () => {
+    const saved = iceUrlsOf("stun:s.example\n turn:old.example:3478 ,turns:old.example:5349\n\n");
+    expect(saved).toEqual(["stun:s.example", "turn:old.example:3478", "turns:old.example:5349"]);
+    expect(namesNewTurnServer(saved, saved)).toBe(false);
+    expect(namesNewTurnServer(saved, ["turn:old.example:3478"])).toBe(false); // one less
+    expect(namesNewTurnServer(saved, [...saved, "stun:other.example"])).toBe(false); // STUN takes no credential
+    expect(namesNewTurnServer(saved, [...saved, "turn:new.example"])).toBe(true);
+    expect(namesNewTurnServer(saved, ["TURNS:new.example"])).toBe(true);
+    expect(namesNewTurnServer(saved, ["turn:old.example:3479"])).toBe(true); // another port is another server
+    expect(namesNewTurnServer([], ["turn:first.example"])).toBe(true);
+  });
+});
 
 describe("defaultShape / clampToViewport (P-SHARE.1)", () => {
   it("places the dock bottom-right, fully on-screen, at least the minimum size", () => {

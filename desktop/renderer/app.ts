@@ -166,7 +166,7 @@ import { docsUrl, docsLinkHtml } from "./docs_links.ts"; // P-DOCS.2 (ADR-0681):
 // direct connection" toggle runs the share peer-to-peer over WebRTC, with the relay used only to signal + fall back.
 import { startP2PHost, stopP2PHost, p2pHostActive, p2pHostStatus, setP2PHostOptions, teeEvent as p2pTeeEvent, teeUserTurn as p2pTeeUserTurn, startP2PGuest, stopP2PGuest, p2pGuestActive, p2pGuestSendPrompt, p2pLinkEndpoint } from "./collab_p2p.ts";
 import type { CollabOptions } from "../collab/frames.ts"; // P-COLLAB.14 (ADR-0228): edit-guest model+folder pickers
-import { loadDockState, saveDockState, clampToViewport, snapDecision, participantSummary, isCollapsed, orderBindAddresses, redactShareSnapshot, classifyInviteLink, defaultShape, JOIN_DOCK_KEY, type DockShape, type DockState, type DockStorage, type ShareSnapshot } from "./share_dock.ts"; // P-SHARE.1/2/3 + P-COLLAB.20 (ADR-0242) + P-VOICE.4 (ADR-0248): the floating Share / Join / Voice docks
+import { loadDockState, saveDockState, clampToViewport, snapDecision, participantSummary, isCollapsed, orderBindAddresses, redactShareSnapshot, classifyInviteLink, defaultShape, iceUrlsOf, namesNewTurnServer, JOIN_DOCK_KEY, type DockShape, type DockState, type DockStorage, type ShareSnapshot } from "./share_dock.ts"; // P-SHARE.1/2/3 + P-COLLAB.20 (ADR-0242) + P-VOICE.4 (ADR-0248): the floating Share / Join / Voice docks
 import { dockHoldsFocus, showDock } from "./share_dock_dom.ts"; // #806: dock stacking (DOM half)
 import { autoRiskModal, closeFleetGrid, fleetGridState, initFleetGrid, minimizeFleetGrid, mountFleetPill, openFleetGrid, paintLanePreview, pushToNewLane, revealFleetLane } from "./fleet_grid.ts"; // P-FLEET.L1/L2: local engine lanes as a movable fleet grid; P-PUSH.PAR1: Push now spawns a worktree lane
 import { forgetLaneReviewNotes, initLaneReview, openLaneReview, pruneLaneReviewNotes } from "./lane_review_panel.ts"; // P-DIFFNOTE.1 (ADR-0782): Review changes on a lane, line notes sent as one prompt
@@ -5495,8 +5495,8 @@ function promptForGovCuiIfNeeded(onDone?: () => void): void {
 // Settings on the AskSage card so the user SEES where the control lives.
 async function promptGovSetup(onDone?: () => void): Promise<void> {
   if (document.getElementById("govSetup")) { onDone?.(); return; }
-  // Prefill the CIV (government) routing endpoint up front so the field shows it and the gateway points at gov.
-  state.asksage = (await bridge.saveAsksage({ baseUrl: CIV_ASKSAGE_BASE }).catch(() => null)) ?? state.asksage;
+  // The field shows the CIV (government) routing endpoint. Nothing is saved until the user chooses: the key and the
+  // address it is for go to the engine in one save.
   const stepsHtml = ASKSAGE_TOKEN_STEPS.map((s) => `<li>${esc(s)}</li>`).join("");
   const ov = el(`<div id="govSetup" class="modal-ov">
     <div class="modal gov-setup" role="dialog" aria-modal="true" aria-labelledby="govSetupTitle">
@@ -5508,7 +5508,7 @@ async function promptGovSetup(onDone?: () => void): Promise<void> {
       <label class="gov-lbl">AskSage API key</label>
       <div class="modal-field"><input id="govKey" class="prov-key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your AskSage API key" /></div>
       <label class="gov-lbl">Gov (CIV) routing endpoint <span class="gov-lbl-sub">prefilled for you</span></label>
-      <div class="modal-field"><input id="govBase" class="prov-key" spellcheck="false" value="${esc(state.asksage?.base || CIV_ASKSAGE_BASE)}" /></div>
+      <div class="modal-field"><input id="govBase" class="prov-key" spellcheck="false" value="${esc(CIV_ASKSAGE_BASE)}" /></div>
       <div class="set-note">${icon("info", 12)} This lives in <b>Settings \u2192 AskSage gov gateway \u2192 "${esc(LOCKDOWN_LABEL)}"</b>. We'll take you there so you know where it is.</div>
       <div id="govSetupErr" class="modal-err" hidden></div>
       <div class="modal-actions">
@@ -5522,8 +5522,9 @@ async function promptGovSetup(onDone?: () => void): Promise<void> {
   const save = async () => {
     const plan = planGovSetup({ key: ($("#govKey", ov) as HTMLInputElement)?.value ?? "", base: ($("#govBase", ov) as HTMLInputElement)?.value ?? "" });
     if (!plan.enableLockdown) { err.textContent = "Paste your AskSage API key to turn on lockdown, or choose \u201cI'll add it later\u201d."; err.hidden = false; return; }
-    if (plan.key) await bridge.saveKey("ASKSAGE_API_KEY", plan.key).catch(() => null);
-    state.asksage = (await bridge.saveAsksage({ baseUrl: plan.baseUrl, only: true }).catch(() => null)) ?? state.asksage;
+    const saved = await bridge.saveAsksage({ baseUrl: plan.baseUrl, only: true, key: plan.key ?? undefined }).catch(() => null);
+    if (!saved?.configured) { err.textContent = GOV_NOT_SAVED; err.hidden = false; return; }
+    state.asksage = saved;
     await loadConfig(); await loadAsksage(); // surface gov models + reflect lockdown
     // Lockdown must guarantee gateway routing: if we're on a direct model, switch to a gov one.
     const model = state.config.find((c) => c.id === "model");
@@ -5535,7 +5536,9 @@ async function promptGovSetup(onDone?: () => void): Promise<void> {
   const later = async () => {
     // Keep the prefilled CIV endpoint; do NOT enable lockdown without a key (the backend would fail-closed).
     const base = ($("#govBase", ov) as HTMLInputElement)?.value ?? "";
-    state.asksage = (await bridge.saveAsksage({ baseUrl: base.trim() || CIV_ASKSAGE_BASE }).catch(() => null)) ?? state.asksage;
+    const saved = await bridge.saveAsksage({ baseUrl: base.trim() || CIV_ASKSAGE_BASE }).catch(() => null);
+    if (!saved) { err.textContent = GOV_NOT_SAVED; err.hidden = false; return; }
+    state.asksage = saved;
     finish({ title: "Finish CUI setup in Settings", desc: `Add your AskSage API key under AskSage gov gateway, then turn on \u201c${LOCKDOWN_LABEL}\u201d.` });
   };
   $("#govSetupSave", ov)!.addEventListener("click", () => void save());
@@ -6424,6 +6427,7 @@ function secProviders(auth: import("./bridge.ts").AuthStatus | null): string {
 // P-VAULT-KEYS.1 (ADR-0472): one quiet line on where saved keys live. `.set-note` is block prose (icon
 // absolutely positioned, text flows), never a flex row (invariant #11).
 const KEY_NOT_SAVED = "The OS vault could not store it, so nothing was saved. Check that you are signed in to this account's keychain, then try again.";
+const GOV_NOT_SAVED = "Nothing was saved. Check that you are signed in to this account's keychain, then try again.";
 const KEY_VAULT_NAMES: Record<"dpapi" | "keychain" | "libsecret", string> = { dpapi: "Windows DPAPI", keychain: "macOS Keychain", libsecret: "Linux Secret Service" };
 function keyCustodyNote(v: KeyVaultStatus | undefined): string {
   if (!v) return "";
@@ -18093,10 +18097,10 @@ function shareBodyHtml(st: CollabShareStatus | null, p2p?: CollabP2PConfig | nul
     <label class="share-check"><input type="checkbox" id="sharePreferP2P" ${preferDirect ? "checked" : ""} /> <span><b>Prefer a direct connection (WebRTC)</b> - the relay only helps you connect, then session data flows <b>peer-to-peer</b>. Falls back to the relay automatically if a direct link can't be formed.</span></label>
     <details class="share-ice" ${preferDirect ? "open" : ""}>
       <summary>STUN/TURN servers (help connect across networks / NAT)</summary>
-      <textarea id="shareIceUrls" class="share-link-input share-ice-ta" rows="2" placeholder="stun:stun.l.google.com:19302&#10;turn:turn.your-org.internal:3478" spellcheck="false">${esc((p2p?.iceUrls ?? []).join("\n"))}</textarea>
+      <textarea id="shareIceUrls" class="share-link-input share-ice-ta" rows="2" data-saved-ice="${esc((p2p?.iceUrls ?? []).join(","))}" placeholder="stun:stun.l.google.com:19302&#10;turn:turn.your-org.internal:3478" spellcheck="false">${esc((p2p?.iceUrls ?? []).join("\n"))}</textarea>
       <div class="share-serve-fields">
         <input id="shareTurnUser" class="share-link-input" type="text" placeholder="TURN username (optional)" value="${esc(p2p?.turnUsername ?? "")}" spellcheck="false" autocomplete="off" />
-        <input id="shareTurnCred" class="share-link-input" type="password" placeholder="TURN credential (optional)" value="${esc(p2p?.turnCredential ?? "")}" spellcheck="false" autocomplete="off" />
+        <input id="shareTurnCred" class="share-link-input" type="password" placeholder="TURN credential (optional)" value="${esc(p2p?.turnCredential ?? "")}" ${p2p?.turnCredential ? "data-saved-cred" : ""} spellcheck="false" autocomplete="off" />
       </div>
       <p class="share-serve-hint">Leave empty on a LAN or VPN (host candidates suffice). Add a STUN server to cross NATs, or a TURN server (with credentials) as a last-resort relay for the media path.</p>
     </details>`, collapsed)
@@ -18383,6 +18387,19 @@ function reconnectSectionHtml(st: CollabShareStatus | null, collapsed: Record<st
   return dockSec("sec-reconnect", "Reconnect (Google Drive)", false, inner, collapsed);
 }
 
+/** The Share form shows the saved TURN credential, which was entered for the saved TURN servers. Once the list names
+ *  another TURN server the field is emptied, so that server gets a credential only when the user enters one. A
+ *  credential the user typed stays. */
+function dropSavedTurnCred(ov: HTMLElement): void {
+  const urls = $("#shareIceUrls", ov) as HTMLTextAreaElement | null;
+  const cred = $("#shareTurnCred", ov) as HTMLInputElement | null;
+  if (!urls || !cred || cred.dataset.savedCred === undefined) return;
+  if (!namesNewTurnServer(iceUrlsOf(urls.dataset.savedIce ?? ""), iceUrlsOf(urls.value))) return;
+  cred.value = "";
+  delete cred.dataset.savedCred;
+  cred.placeholder = "TURN credential for the new server";
+}
+
 function openSharePanel(): void {
   // The rail glyph is an explicit "show me the Session Share module". If a dock already exists (possibly
   // minimized to a status-bar pill, its #shareModal still in the DOM just hidden), REVEAL it rather than
@@ -18481,6 +18498,11 @@ function openSharePanel(): void {
   wireDockDrag(ov, "[data-dock-drag]", dockState, persist);
   wireDockResize(ov, dockState, persist);
 
+  ov.addEventListener("input", (ev) => {
+    const t = ev.target as HTMLElement;
+    if (t.id === "shareTurnCred") delete t.dataset.savedCred; // the user's own from here on
+    else if (t.id === "shareIceUrls") dropSavedTurnCred(ov);
+  });
   // P-COLLAB.7/.14: the "be the relay" toggle + the bind-address picker (checkbox / select → change events).
   ov.addEventListener("change", async (ev) => {
     const t = ev.target as HTMLElement;
@@ -18647,7 +18669,8 @@ function openSharePanel(): void {
       // P-REMOTE.10b: capture the reconnect PIN BEFORE draw() re-renders (which clears the field).
       const reconnPin = (($("#reconnPin", ov) as HTMLInputElement | null)?.value ?? "").trim() || null;
       // P-COLLAB.17: persist the P2P preference + STUN/TURN config from the form (also used to start now).
-      const iceUrls = (($("#shareIceUrls", ov) as HTMLTextAreaElement | null)?.value ?? "").split(/[\n,]/).map((u) => u.trim()).filter(Boolean);
+      dropSavedTurnCred(ov);
+      const iceUrls = iceUrlsOf(($("#shareIceUrls", ov) as HTMLTextAreaElement | null)?.value ?? "");
       const turnUsername = ($("#shareTurnUser", ov) as HTMLInputElement | null)?.value.trim() ?? "";
       const turnCredential = ($("#shareTurnCred", ov) as HTMLInputElement | null)?.value.trim() ?? "";
       // P-SHARE.4: disable the button + show a live progress readout for the whole handshake. `startFail`
@@ -20636,8 +20659,15 @@ function wire(): void {
     }
     if (t.closest("#asksageSaveBase")) {
       const base = ($("#asksageBase", $("#setBody")!) as HTMLInputElement)?.value.trim() ?? "";
-      await bridge.saveAsksage({ baseUrl: base });
-      showToast({ title: "AskSage base URL saved", desc: base || "Reset to the default gov endpoint.", actions: [{ label: "OK" }], timeout: 2600 });
+      // A key typed into the key field goes along: the key and the address it is for are one save. A key stored
+      // for another address does not go to this one.
+      const key = ($('.prov-key[data-env="ASKSAGE_API_KEY"]', $("#setBody")!) as HTMLInputElement | null)?.value.trim() ?? "";
+      const had = !!state.asksage?.configured;
+      const saved = await bridge.saveAsksage(key ? { baseUrl: base, key } : { baseUrl: base });
+      if (!saved) { showToast({ tone: "danger", title: "AskSage base URL not saved", desc: GOV_NOT_SAVED, actions: [{ label: "OK" }], timeout: 6000 }); return; }
+      // Not a warning: those are held back while the network is down, which a new address often brings about.
+      if (had && !saved.configured) showToast({ title: "AskSage base URL saved, key removed", desc: "The saved key was entered for the old address. Enter the key for this address.", actions: [{ label: "OK" }], timeout: 8000 });
+      else showToast({ title: "AskSage base URL saved", desc: base || "Reset to the default gov endpoint.", actions: [{ label: "OK" }], timeout: 2600 });
       await loadConfig(); await loadAsksage(); void renderSettings();
       return;
     }

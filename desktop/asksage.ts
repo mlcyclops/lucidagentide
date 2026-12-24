@@ -10,13 +10,13 @@
 // reach a prompt, and clean personas are wrapped in UNTRUSTED_CONTENT delimiters
 // (invariant #5). Fail-closed: if we can't scan, we don't inject.
 
-import { ASKSAGE_DEFAULT_LIMIT, load } from "./settings_store.ts";
+import { ASKSAGE_DEFAULT_BASE, ASKSAGE_DEFAULT_LIMIT, load } from "./settings_store.ts";
 import { ScannerClient } from "../harness/security/scanner_client.ts";
 import { DEFAULT_POLICY, scanAndDecide } from "../harness/security/gate.ts";
 import { UNTRUSTED_END, UNTRUSTED_START } from "../harness/prompt/assembler.ts";
 import { neutralizeDelimiters } from "../harness/prompt/untrusted.ts";
 
-const DEFAULT_BASE = "https://api.civ.asksage.ai/server";
+const DEFAULT_BASE = ASKSAGE_DEFAULT_BASE;
 
 export interface AsksageCfg { key: string; base: string; only: boolean; configured: boolean; limit: number; datasets: string[]; queryModel: string; persona: string }
 export function asksageConfig(): AsksageCfg {

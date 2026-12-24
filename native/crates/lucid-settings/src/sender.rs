@@ -429,7 +429,10 @@ impl Sender {
             .into_iter()
             .chain(taken.keys.iter().cloned())
             .collect();
-        if !secrets.is_empty() {
+        if taken.unseen {
+            // A secret that has to go, and that a vault which cannot be read may hold: nothing is saved.
+            shared.view.vault.update(&mut |_| secrets.clone())?;
+        } else if !secrets.is_empty() {
             shared.view.vault.write(&secrets)?;
         }
         let mut state = lock(&shared.state);

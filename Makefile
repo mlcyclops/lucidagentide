@@ -1750,6 +1750,11 @@ demo-P-VIZ.4: ## P-VIZ.4 (ADR-0625..0628): Visualize below the titlebar (header 
 demo-P-VIZ.5: ## P-VIZ.5 (ADR-0629..0631): the node panel beside its node, a self-measuring Visualize header, distinct Fleet layout icons, thin plasma with token particles, higher arcs, a thin professional line with red streaks, spaced subagents, and two alternating salt-and-pepper managers
 	$(BUN) test $(TEST_IGNORES) desktop/renderer/viz_panel_place.test.ts desktop/renderer/viz_plasma_math.test.ts desktop/renderer/viz_model.test.ts desktop/renderer/viz_office_pose.test.ts desktop/renderer/viz_anime_pose.test.ts harness/adr_numbering.test.ts
 
+.PHONY: demo-P-ASKSAGE-KEY.1
+demo-P-ASKSAGE-KEY.1: ## P-ASKSAGE-KEY.1: the AskSage key and the address it is for are one save, in the first-run CUI setup dialog and on the AskSage card in Settings; a new address without a key has none. Real-UI proof (starts its own QA engine and browser): node desktop/scripts/demo_p_asksage_key_1.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/settings_vault.test.ts
+	node --check desktop/scripts/demo_p_asksage_key_1.mjs
+
 .PHONY: demo-P-ASKPLUS.1
 demo-P-ASKPLUS.1: ## P-ASKPLUS.1 (ADR-0632): the Ask Lucid "+" menu opens in front of the panel and above the bar in every dock mode; Esc closes only the menu; Visualize and Orbit give way to a docked Ask Lucid. Real-UI proof: LUCID_DEMO_CDP_URL=ws://... LUCID_DEMO_URL=http://127.0.0.1:<port>/ node desktop/scripts/demo_p_askplus_1.mjs against a QA instance
 	$(BUN) test $(TEST_IGNORES) desktop/renderer/popover_place.test.ts desktop/renderer/attach_ui.test.ts tools/ux_pr_gate.test.ts harness/adr_numbering.test.ts

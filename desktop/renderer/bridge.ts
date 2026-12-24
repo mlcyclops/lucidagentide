@@ -1627,7 +1627,7 @@ export interface LucidBridge {
   reloginRestored(oauthId: string): Promise<boolean | null>;
   // AskSage gov gateway (ADR-0007)
   asksage(): Promise<{ configured: boolean; base: string; only: boolean; limit: number; datasets: string[]; queryModel: string; persona: string } | null>;
-  saveAsksage(opts: { baseUrl?: string; only?: boolean; limit?: number; datasets?: string[]; queryModel?: string; persona?: string }): Promise<{ configured: boolean; base: string; only: boolean; limit: number; datasets: string[]; queryModel: string; persona: string } | null>;
+  saveAsksage(opts: { baseUrl?: string; only?: boolean; limit?: number; datasets?: string[]; queryModel?: string; persona?: string; key?: string }): Promise<{ configured: boolean; base: string; only: boolean; limit: number; datasets: string[]; queryModel: string; persona: string } | null>;
   asksageTokens(): Promise<{ used: number; remaining: number | null; limit: number } | null>;
   asksageDatasets(): Promise<string[] | null>;
   asksagePersonas(): Promise<{ id: string; description: string }[] | null>;

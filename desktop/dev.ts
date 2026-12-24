@@ -6480,24 +6480,26 @@ return Bun.serve({
       // AskSage gov gateway (ADR-0007)
       if (p === "/api/asksage") {
         if (req.method === "POST") {
-          const b = await readBody<{ baseUrl?: unknown; only?: unknown; limit?: unknown; datasets?: unknown; queryModel?: unknown; persona?: unknown }>(req);
+          const b = await readBody<{ baseUrl?: unknown; only?: unknown; limit?: unknown; datasets?: unknown; queryModel?: unknown; persona?: unknown; key?: unknown }>(req);
           const prev = asksageConfig();
           const judgeBefore = resolveJudgmentProvider(judgmentProvider(), asksageOnly() || managedAsksageOnly()).effective; // P-JEV.1
-          setAsksage({
+          // The key comes in the same save as the address it is for. A save that cannot be done changes nothing.
+          try { setAsksage({
+            key: typeof b.key === "string" ? b.key : undefined,
             baseUrl: typeof b.baseUrl === "string" ? b.baseUrl : undefined,
             only: typeof b.only === "boolean" ? b.only : undefined,
             limit: typeof b.limit === "number" ? b.limit : undefined,
             datasets: Array.isArray(b.datasets) ? b.datasets.map(String) : undefined,
             queryModel: typeof b.queryModel === "string" ? b.queryModel : undefined,
             persona: typeof b.persona === "string" ? b.persona : undefined,
-          });
+          }); } catch (e) { return json({ ok: false, error: clientError(e, "the AskSage settings could not be saved - nothing was changed") }); }
           await settingsSaved();
           const next = asksageConfig();
           // The omp child reads datasets/model/persona/base from env at spawn - restart to apply. P-JEV.1: a
           // lockdown flip that changes the judgment pin (auto/typesafe -> llm, or back) restarts too, so a
           // saved TypeSafe key stops receiving judgments the moment the lock goes on, not at the next spawn.
           const judgeAfter = resolveJudgmentProvider(judgmentProvider(), asksageOnly() || managedAsksageOnly()).effective;
-          if ((typeof b.baseUrl === "string" && next.base !== prev.base) || (b.datasets !== undefined && next.datasets.join(",") !== prev.datasets.join(",")) || (b.queryModel !== undefined && next.queryModel !== prev.queryModel) || (b.persona !== undefined && next.persona !== prev.persona) || judgeAfter !== judgeBefore) backend.restart();
+          if (next.key !== prev.key || (typeof b.baseUrl === "string" && next.base !== prev.base) || (b.datasets !== undefined && next.datasets.join(",") !== prev.datasets.join(",")) || (b.queryModel !== undefined && next.queryModel !== prev.queryModel) || (b.persona !== undefined && next.persona !== prev.persona) || judgeAfter !== judgeBefore) backend.restart();
         }
         const c = asksageConfig();
         return json({ ok: true, data: { configured: c.configured, base: c.base, only: c.only, limit: c.limit, datasets: c.datasets, queryModel: c.queryModel, persona: c.persona } });

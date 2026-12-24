@@ -28,6 +28,15 @@ const TOP = TITLEBAR_H + MARGIN;
 
 function num(v: unknown, fallback: number): number { const n = Number(v); return Number.isFinite(n) ? n : fallback; }
 
+/** The STUN/TURN addresses in the text of the Share form: one per line, or separated by commas. */
+export function iceUrlsOf(text: string): string[] { return text.split(/[\n,]/).map((u) => u.trim()).filter(Boolean); }
+/** Whether `typed` names a TURN server (`turn:` or `turns:`) that `saved` does not. A credential that was saved for
+ *  the old servers is not for that one. */
+export function namesNewTurnServer(saved: readonly string[], typed: readonly string[]): boolean {
+  const old = new Set(saved.map((u) => u.trim()));
+  return typed.some((u) => /^turns?:/i.test(u.trim()) && !old.has(u.trim()));
+}
+
 /** The first-open placement: a comfortable size docked at the bottom-right (above the status bar). */
 export function defaultShape(vw: number, vh: number): DockShape {
   const w = Math.min(DOCK_DEF_W, Math.max(DOCK_MIN_W, vw - 2 * MARGIN));

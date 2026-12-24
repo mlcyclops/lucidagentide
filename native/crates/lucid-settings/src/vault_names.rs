@@ -84,6 +84,18 @@ struct Place<'a> {
 const TURN: &str = "collabTurnCredential";
 const TURN_REF: &str = "collabTurnCredentialRef";
 const TURN_URLS: &str = "collabIceUrls";
+const ASKSAGE_URL: &str = "asksageBaseUrl";
+const ASKSAGE_KEY: &str = "ASKSAGE_API_KEY";
+/// Where the AskSage key goes when no address is stored (`ASKSAGE_DEFAULT_BASE` in `desktop/settings_store.ts`).
+const ASKSAGE_DEFAULT_BASE: &str = "https://api.civ.asksage.ai/server";
+
+/// The address the AskSage key of these settings is sent to.
+fn asksage_address(doc: &Object) -> &str {
+    text(doc.get(ASKSAGE_URL))
+        .unwrap_or(ASKSAGE_DEFAULT_BASE)
+        .trim()
+        .trim_end_matches('/')
+}
 
 /// The settings with a secret of their own.
 const WITH_SECRETS: [&str; 5] = ["keys", "accounts", "mcpServers", TURN, TURN_REF];
@@ -254,6 +266,9 @@ pub(crate) struct TakenOut {
     pub entries: Vec<(String, Option<Secret>)>,
     /// Changed `keys`; `None` for a removed one.
     pub keys: Vec<(String, Option<Secret>)>,
+    /// One of `keys` is removed although these settings did not show it: the vault may hold it all the same. The save
+    /// needs a vault that can be read.
+    pub unseen: bool,
 }
 
 /// An entry without an id has a secret that cannot be named.
@@ -332,27 +347,41 @@ pub(crate) fn take_out(now: &Object, file: &Object, shown: &Object) -> Result<Ta
     if no_id {
         return Err(NoId);
     }
-    let keys = take_out_keys(&mut out, file, shown);
+    let (keys, unseen) = take_out_keys(&mut out, file, shown);
     Ok(TakenOut {
         file: out,
         entries,
         keys,
+        unseen,
     })
 }
 
-fn take_out_keys(out: &mut Object, file: &Object, shown: &Object) -> Vec<(String, Option<Secret>)> {
+/// The changed keys, and whether one of them is removed without having been shown.
+fn take_out_keys(
+    out: &mut Object,
+    file: &Object,
+    shown: &Object,
+) -> (Vec<(String, Option<Secret>)>, bool) {
     let empty = Object::new();
     let object = |doc: &Object| match doc.get("keys") {
         Some(Value::Object(keys)) => keys.clone(),
         _ => empty.clone(),
     };
-    let (now, old) = (object(out), object(shown));
-    let changed: Vec<(String, Option<Secret>)> = old
+    let (mut now, old) = (object(out), object(shown));
+    // The AskSage key was entered for the address of that time. With a new address it stays only when it was entered
+    // again, also when the vault could not be read and nothing shows that there is one.
+    let moved = asksage_address(out) != asksage_address(shown)
+        && text(old.get(ASKSAGE_KEY)) == text(now.get(ASKSAGE_KEY));
+    let unseen = moved && text(now.shift_remove(ASKSAGE_KEY).as_ref()).is_none();
+    let mut changed: Vec<(String, Option<Secret>)> = old
         .keys()
         .chain(now.keys().filter(|env| !old.contains_key(*env)))
         .filter(|env| text(old.get(*env)) != text(now.get(*env)))
         .map(|env| (format!("key:{env}"), text(now.get(env)).map(Secret::new)))
         .collect();
+    if unseen {
+        changed.push((format!("key:{ASKSAGE_KEY}"), None));
+    }
     // What the file itself holds stays there, except the keys that changed.
     let before = object(file);
     let kept: Object = before
@@ -374,7 +403,7 @@ fn take_out_keys(out: &mut Object, file: &Object, shown: &Object) -> Vec<(String
             out.shift_remove("keys");
         }
     }
-    changed
+    (changed, unseen)
 }
 
 /// Takes the secrets out that the file itself holds, where the vault could hold them: each with its name there.

@@ -302,7 +302,11 @@ impl Owner {
                 );
                 stored.clone()
             });
-            if known.is_err() {
+            if let Err(e) = known {
+                // A secret that has to go, and that a vault which cannot be read may hold: nothing is saved.
+                if taken.unseen {
+                    return Err(e.into());
+                }
                 // A vault that cannot be read may start afresh with the first new secret; there is nothing to put
                 // back.
                 before = None;

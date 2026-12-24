@@ -3671,7 +3671,7 @@ html[data-pchip-motion="still"] .ta-orbit,html[data-pchip-motion="still"] .ta-sh
 .gov-choice-tx{display:flex;flex-direction:column;gap:3px;min-width:0}
 .gov-choice-tx>b{font-size:15px;font-weight:650}
 .gov-choice-sub{font-size:12.5px;line-height:1.5;color:var(--txt-2)}
-.modal.gov-setup{width:min(560px,94vw);max-width:560px;text-align:left}
+.modal.gov-setup{width:min(560px,94vw);max-width:560px;text-align:left;max-height:calc(100vh - 24px);overflow-y:auto}
 .gov-setup .modal-title,.gov-setup .modal-desc{text-align:left}
 .gov-steps{margin:14px 0;padding:12px 14px;border:1px solid var(--line);border-radius:11px;background:var(--bg-2)}
 .gov-steps-h{display:flex;align-items:center;gap:6px;font-size:12.5px;font-weight:650;color:var(--txt-1);margin-bottom:6px}

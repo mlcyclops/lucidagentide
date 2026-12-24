@@ -39,7 +39,7 @@ import { validateCreatorEndpoint, type CreatorEndpointDef } from "./creator_regi
 import { parseResultWindowSetting, type ResultWindowSetting } from "./result_window.ts"; // P-CTX.2b (ADR-0579)
 import { parsePerCallModelSetting, type PerCallModelSetting } from "./per_call_model.ts"; // P-MODEL.11 (ADR-0602)
 import {
-  applySettings, diffSettings, effectsOf, EXPIRED, openChanges, sameJson, settingAt, SETTINGS_UNCONFIRMED, SettingsSender, settingsOwner, type ChangeResult, type SettingsChange, type SettingsEffect,
+  applySettings, diffSettings, effectsOf, EXPIRED, openChanges, sameJson, settingAt, SETTINGS_UNCONFIRMED, SettingsNotSaved, SettingsSender, settingsOwner, type ChangeResult, type SettingsChange, type SettingsEffect,
 } from "./settings_path.ts";
 
 // LUCID_GUI_SETTINGS_FILE is a supported instance-isolation seam. Creator and Fleet builds point it at
@@ -315,6 +315,8 @@ export interface CreatorRemoteTargetDef {
 }
 
 export const ASKSAGE_DEFAULT_LIMIT = 200_000;
+/** Where the AskSage key goes when no address is stored. */
+export const ASKSAGE_DEFAULT_BASE = "https://api.civ.asksage.ai/server";
 
 /** Base directory for all personalization artifacts. Defaults to `~/.omp`; `LUCID_PERSONAL_DIR`
  *  relocates the whole set (store, CUI store, audit, exports) as one unit for isolated Creator/Fleet
@@ -1337,9 +1339,20 @@ export function reloadEnv(allow = envAllow): void {
   for (const k of Object.keys(exported)) if (!(k in next) && process.env[k] === exported[k]) putEnv(k, undefined);
   for (const [k, v] of Object.entries(next)) putEnv(k, v);
 }
-/** The environment follows at once; in a sender when the owner has confirmed the change (configureSettingsPath). */
-export function setAsksage(opts: { baseUrl?: string; only?: boolean; limit?: number; datasets?: string[]; queryModel?: string; persona?: string }): GuiSettings {
+/** The environment follows at once; in a sender when the owner has confirmed the change (configureSettingsPath).
+ *  `key` is the AskSage key, stored in the same save as the address. The key belongs to the address it was entered
+ *  for: a save that changes the address and brings no key removes the stored one. Throws, and changes nothing, when
+ *  that key cannot be seen because the vault cannot be read. */
+export function setAsksage(opts: { baseUrl?: string; only?: boolean; limit?: number; datasets?: string[]; queryModel?: string; persona?: string; key?: string }): GuiSettings {
   const s = load();
+  // An address from the environment that this module did not put there counts while none is stored.
+  const outside = "ASKSAGE_BASE_URL" in exported ? undefined : process.env.ASKSAGE_BASE_URL;
+  const at = (url: string | undefined): string => (url ?? outside ?? ASKSAGE_DEFAULT_BASE).replace(/\/+$/, "");
+  const moved = opts.baseUrl !== undefined && at(opts.baseUrl.trim() || undefined) !== at(s.asksageBaseUrl);
+  const key = opts.key?.trim();
+  if (moved && !key && blind.has(s)) throw new SettingsNotSaved("The AskSage address was not changed. Your saved keys cannot be read right now, so the key for the old address cannot be removed. Unlock your keychain and try again, or enter the key for the new address in the same step.");
+  if (key) s.keys = { ...s.keys, ASKSAGE_API_KEY: key };
+  else if (moved) delete s.keys?.ASKSAGE_API_KEY;
   if (opts.baseUrl !== undefined) {
     s.asksageBaseUrl = opts.baseUrl || undefined;
     if (!sender) putEnv("ASKSAGE_BASE_URL", opts.baseUrl || undefined);
@@ -1358,7 +1371,9 @@ export function setAsksage(opts: { baseUrl?: string; only?: boolean; limit?: num
     s.asksagePersona = opts.persona || undefined;
     if (!sender) putEnv("ASKSAGE_PERSONA", opts.persona || undefined);
   }
-  save(s); return s;
+  save(s);
+  if (key || moved) putEnv("ASKSAGE_API_KEY", key || undefined);
+  return s;
 }
 export function setUsername(name: string): GuiSettings {
   const s = load(); s.username = name; save(s); return s;

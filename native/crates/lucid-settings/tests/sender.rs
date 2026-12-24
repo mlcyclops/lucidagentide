@@ -757,6 +757,31 @@ fn a_refused_change_leaves_a_vault_alone_that_cannot_be_decrypted_by_then() {
 }
 
 #[test]
+fn a_new_asksage_address_takes_the_key_away_and_needs_a_vault_that_can_be_read() {
+    let scratch = Scratch::new();
+    scratch.put(r#"{"asksageBaseUrl":"https://old"}"#);
+    let vault = MemoryVault::with(&[("key:ASKSAGE_API_KEY", "old")]);
+    let (sender, held) = held(&scratch, &vault, &Lines::default());
+    let moved = || {
+        let mut settings = sender.load().expect("loaded");
+        settings.values["asksageBaseUrl"] = json!("https://new");
+        sender.save(settings)
+    };
+    vault.unreadable.store(true, Ordering::SeqCst);
+    assert!(matches!(moved(), Err(SaveError::Vault(_))));
+    assert_eq!(vault.set_aside.load(Ordering::SeqCst), 0);
+    vault.unreadable.store(false, Ordering::SeqCst);
+    assert_eq!(vault.names(), ["key:ASKSAGE_API_KEY"]);
+
+    let saving = moved().expect("sent");
+    assert!(vault.names().is_empty(), "the key goes before the address");
+    held.next();
+    scratch.put(r#"{"asksageBaseUrl":"https://new"}"#);
+    held.answers.send(answer(200, "done")).expect("sent");
+    assert_eq!(saving.wait(), Ok(()));
+}
+
+#[test]
 fn a_reader_finds_a_key_that_is_replaced_while_it_reads() {
     for first in ["mcp:a", "mcp:a@11111111"] {
         let scratch = Scratch::new();

@@ -15,10 +15,10 @@ import { _setVaultBackendForTest, keyringAnswered, openSealed, readKeyringInBack
 import { mayHoldGlobalEnv } from "./env_name_policy.ts";
 import {
   _setSettingsIoForTest, addKeyAccount, applyEnv, collabP2PConfig, configureSettingsPath, keyVaultStatus, listMcpServers, load, mcpServersForAcp, providerAccounts, reloadEnv, save,
-  setCollabP2P, setDeveloperMode, setKey, upsertMcpServer, type GuiSettings,
+  ASKSAGE_DEFAULT_BASE, setAsksage, setCollabP2P, setDeveloperMode, setKey, upsertMcpServer, type GuiSettings,
 } from "./settings_store.ts";
 
-const ENV_KEYS = ["LUCID_GUI_SETTINGS_FILE", "LUCID_ENGINE_VAULT_DIR", "LUCID_VAULT_TEST_KEY", "LUCID_VAULT_TEST_KEY_2", "LUCID_VAULT_TEST_REGION"] as const;
+const ENV_KEYS = ["LUCID_GUI_SETTINGS_FILE", "LUCID_ENGINE_VAULT_DIR", "LUCID_VAULT_TEST_KEY", "LUCID_VAULT_TEST_KEY_2", "LUCID_VAULT_TEST_REGION", "ASKSAGE_API_KEY", "ASKSAGE_BASE_URL"] as const;
 const ENV_BEFORE = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
 const dirs: string[] = [];
 function scratch(): { file: string; vault: string } {
@@ -213,6 +213,38 @@ describe("a secret and the address it was entered for", () => {
     expect(collabP2PConfig().turnCredential).toBe("cred-newer");
     setCollabP2P({ iceUrls: ["turn:last.example"] }); // the vault can be read: the same rule
     expect(collabP2PConfig().turnCredential).toBeUndefined();
+  });
+
+  test("the AskSage key comes in one save with its address, and a new address without a key has none", () => {
+    const { vault } = scratch();
+    const key = randomBytes(32);
+    const store = useFakeStore(key);
+    const now = (): unknown[] => [load().asksageBaseUrl, load().keys?.ASKSAGE_API_KEY, process.env.ASKSAGE_API_KEY];
+    // An address that comes from outside counts while none is stored.
+    delete process.env.ASKSAGE_API_KEY;
+    process.env.ASKSAGE_BASE_URL = "https://outside.example";
+    setKey("ASKSAGE_API_KEY", "key-outside");
+    setAsksage({ baseUrl: ASKSAGE_DEFAULT_BASE });
+    expect(now()).toEqual([ASKSAGE_DEFAULT_BASE, undefined, undefined]);
+
+    setAsksage({ baseUrl: "https://old.example/", only: true, key: " key-old " }); // one save for both
+    expect(now()).toEqual(["https://old.example/", "key-old", "key-old"]);
+    expect(load().asksageOnly).toBe(true);
+    setAsksage({ baseUrl: "https://old.example" }); // the same address
+    setAsksage({ datasets: ["d"] });
+    expect(now()).toEqual(["https://old.example", "key-old", "key-old"]);
+
+    useFakeStore(randomBytes(32)); // the vault cannot be read now: the key cannot be seen, so nothing is changed
+    expect(() => quiet(() => setAsksage({ baseUrl: "https://new.example" }))).toThrow(/AskSage address was not changed/);
+    expect(process.env.ASKSAGE_BASE_URL).toBe("https://old.example");
+    useFakeStore(key);
+    expect(now()).toEqual(["https://old.example", "key-old", "key-old"]);
+
+    setAsksage({ baseUrl: "https://new.example" });
+    expect(now()).toEqual(["https://new.example", undefined, undefined]);
+    expect(Object.keys(onDisk(vault, store))).toEqual([]);
+    setAsksage({ baseUrl: "", key: "key-default" }); // back to the default address, with the key for it
+    expect(now()).toEqual([undefined, "key-default", "key-default"]);
   });
 });
 
