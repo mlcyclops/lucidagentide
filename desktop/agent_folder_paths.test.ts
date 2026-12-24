@@ -502,6 +502,39 @@ describe.skipIf(WIN)("stored folders are judged by their real path", () => {
   });
 });
 
+describe.skipIf(WIN)("a new name that leads to the old folder (not on Windows: making a link needs a right it does not give by default)", () => {
+  test("recovery of a copy stops, names both folders and keeps the original's worktree records", async () => {
+    const r = tmp();
+    const from = agentAt(r, "app"), wt = join(r, "wt"), to = join(r, "copy");
+    const rec = join(from, ".git", "worktrees", "wt");
+    mkdirSync(rec, { recursive: true });
+    mkdirSync(wt);
+    writeFileSync(join(rec, "gitdir"), `${join(wt, ".git")}\n`);
+    writeFileSync(join(wt, ".git"), `gitdir: ${rec}\n`);
+    symlinkSync(from, to, "dir");
+    const m = memDeps();
+    m.deps.journal.write({ v: 1, from, to, mode: "copy", rewrite: false, phase: "committed", how: "copy", at: 1 });
+    const done = (await recoverFolderChange(m.deps))?.done ?? "";
+    expect(existsSync(join(rec, "gitdir"))).toBe(true);
+    expect(done).toContain("are the same folder");
+    expect(done).toContain(from);
+    expect(done).toContain(to);
+    expect(m.deps.journal.read()).toBeNull();
+  });
+  test("a chat whose folder is a link straight to the moved folder follows the move", async () => {
+    const r = tmp();
+    const from = agentAt(r, "app"), to = join(r, "app2"), link = join(r, "link");
+    symlinkSync(from, link, "dir");
+    const m = memDeps();
+    const seen: (string | null)[] = [];
+    m.deps.sessions = async (map) => { seen.push(map(link)); return { moved: 0, failed: 0 }; };
+    m.deps.ledger = (map) => { seen.push(map(link)); return 0; };
+    const res = await new FolderChanges().run({ from, to, mode: "move", rewrite: false }, m.deps);
+    if (!res.ok) throw new Error(res.error);
+    expect(seen.slice(-2)).toEqual([to, to]);
+  });
+});
+
 describe("syncing the new folders on the way", () => {
   test("every folder up to the first that existed is flushed", async () => {
     const seen: string[] = [];

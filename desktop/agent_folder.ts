@@ -958,7 +958,7 @@ async function commitState<S extends FolderState, J extends JobLike>(from: strin
     const map = (p: string): string | null => {
       if (typed && within(p, typed.from)) return rebase(p, typed.from, typed.to);
       if (within(p, from)) return rebase(p, from, to);
-      const r = real(p);
+      const r = realPath(p);
       return r && within(r, from) ? rebase(r, from, to) : null;
     };
     try { sessionsMoved = (await deps.sessions(map)).moved; } catch { /* best effort, see above */ }
@@ -1009,6 +1009,12 @@ async function applyChange<S extends FolderState, J extends JobLike>(req: Folder
     ...[saved.workspace, ...(saved.recentWorkspaces ?? []), ...(saved.reportRepos ?? []), ...Object.keys(saved.workspaceSetupAsked ?? {})],
     ...deps.jobs.load().map((j) => j.target.cwd),
   ].filter((p): p is string => !!p && isAbsolute(p)).map((p) => [p, real(p)]));
+  // So are the folders of the chats and of the lane ledger: one pass that moves nothing (the map answers null).
+  if (mode === "move") {
+    const see = (p: string): null => { if (isAbsolute(p) && !before.has(p)) before.set(p, real(p)); return null; };
+    try { await deps.sessions(see); } catch { /* best effort, as the move of the chats is */ }
+    try { deps.ledger(see); } catch { /* as above */ }
+  }
   const top = mode === "point" ? null : firstMissing(dirname(to));
   let how: "rename" | "copy" | null = null;
   let undo: (() => Promise<void>) | null = null;
@@ -1223,6 +1229,13 @@ export async function recoverFolderChange<S extends FolderState, J extends JobLi
   }
   // The new folder is not there (a drive that is not connected): the journal stays for the next start.
   if (!quietly(() => isDir(j.to))) return { done: `an interrupted folder change could not be finished: LUCID cannot find ${j.to}. If it is on a drive that is not connected, connect it and restart LUCID.`, mainMoved: false };
+  // One folder under both names (the new name is a link to the old folder): nothing is written or deleted through it.
+  const realFrom = real(j.from), realTo = real(j.to);
+  if (realFrom && realTo && samePathKey(realFrom) === samePathKey(realTo)) {
+    clear();
+    deps.audit({ mode: j.mode, ok: false, reason: `${j.mode}: an interrupted change was not finished at start, both names lead to one folder` });
+    return { done: `an interrupted folder change was not finished: ${j.from} and ${j.to} are the same folder (${realFrom}). The Agent still uses ${j.from}.`, mainMoved: false };
+  }
   if (unsafeFolder(j.to)) { clear(); return { done: `an interrupted folder change was not finished: LUCID does not write into ${j.to}. The Agent still uses ${j.from}.`, mainMoved: false }; }
   const typed = j.typed ? { from: j.typed, to: j.typedTo ?? j.to } : undefined;
   let mainMoved = false;

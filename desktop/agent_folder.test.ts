@@ -478,9 +478,11 @@ describe("LUCID state that follows", () => {
     const { deps, s: f } = fakeDeps();
     const res = await new FolderChanges().run({ from, to, mode: "move", rewrite: false }, deps);
     expect(res.ok).toBe(true);
-    expect(f.maps).toHaveLength(1);
-    expect(fwd(f.maps[0]!(join(from, "pkg"))!)).toBe(fwd(join(to, "pkg")));
-    expect(f.maps[0]!(join(r, "elsewhere"))).toBeNull();
+    // The first pass only reads each chat's folder while the old folder is there; the second moves.
+    expect(f.maps).toHaveLength(2);
+    expect(f.maps[0]!(join(from, "pkg"))).toBeNull();
+    expect(fwd(f.maps[1]!(join(from, "pkg"))!)).toBe(fwd(join(to, "pkg")));
+    expect(f.maps[1]!(join(r, "elsewhere"))).toBeNull();
   });
 });
 
