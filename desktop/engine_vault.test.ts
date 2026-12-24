@@ -357,6 +357,20 @@ describe("a keyring that is slow to answer", () => {
     expect(existsSync(join(dir, SECRETS_FILE))).toBe(false);
   });
 
+  test("in the background: a key that does not open the vault is asked for once more, and then the reason is given", async () => {
+    const dir = scratch();
+    useStore(fakeStore(randomBytes(32)));
+    put(dir, MAP);
+    const other = fakeStore(randomBytes(32));
+    let asked = 0;
+    _setVaultBackendForTest(() => ({ ...other, readLater: async () => { asked++; return other.read(); } }));
+    readKeyringInBackground((d) => { readVault(d); }); // as the engine does with its settings
+    readVault(dir);
+    await Bun.sleep(50);
+    expect(asked).toBe(2);
+    expect(readVault(dir).problem).toMatch(/could not be decrypted/);
+  });
+
   test("in the background: silent, given up on, asked again, and found", async () => {
     const dir = scratch();
     const key = randomBytes(32);

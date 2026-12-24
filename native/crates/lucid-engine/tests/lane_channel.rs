@@ -16,6 +16,8 @@ use tokio::process::{Child, Command};
 const ENGINE: &str = r#"
 const { LaneChannels, answerChannel } = await import(process.env.REPO + "/desktop/lane_channel.ts");
 const lanes = new LaneChannels();
+// Its own end, for a test program that was killed.
+setTimeout(() => process.exit(1), 600_000).unref();
 lanes.register("lane-1", process.env.LUCID_LANE_CHANNEL);
 const server = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) {
   const url = new URL(req.url);

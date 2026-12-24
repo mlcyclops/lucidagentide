@@ -475,6 +475,9 @@ const masters = new Map<string, { at: number; read: MasterRead; fileSig: string 
 const reads = new Map<string, { mtimeMs: number; size: number; kid: string; version: 1 | 2; secrets: Readonly<Record<string, string>>; entries: VaultEntries }>();
 /** A secrets file (by `<mtimeMs>:<size>`) that this master key could not open: not retried until either changes. */
 const failures = new Map<string, { sig: string; kid: string; problem: string }>();
+/** The file and key (`<sig> <kid>`) that did not fit, after which the keyring was asked once more. The answer can come
+ *  in the background, so that the next readVault() has to know that this was the second look. */
+const reread = new Map<string, string>();
 /** How long a miss is trusted before the backend is asked again (spawning `security` per load is not free). */
 const MISS_TTL_MS: Record<MasterMiss["missing"], number> = { absent: 5_000, unavailable: 30_000, unreadable: 30_000 };
 const NO_FILE = "none";
@@ -483,7 +486,7 @@ const NO_FILE = "none";
  *  Clears every cache so the next call sees the new backend. */
 export function _setVaultBackendForTest(f: OsKeyStoreFactory | null): void {
   factory = f ?? defaultFactory;
-  stores.clear(); masters.clear(); reads.clear(); failures.clear();
+  stores.clear(); masters.clear(); reads.clear(); failures.clear(); reread.clear();
   asking.clear(); onKey = null;
 }
 
@@ -691,7 +694,7 @@ export function readVault(vaultDir: string): VaultRead {
     let sealed: unknown = null;
     try { sealed = JSON.parse(readFileSync(fd, "utf8")); } catch { /* openVault names the bad shape */ }
     // A cached key that no longer opens the file (another engine replaced the vault) is re-read once.
-    for (let attempt = 0; ; attempt++) {
+    for (;;) {
       if (!Buffer.isBuffer(master)) {
         return { exists: true, secrets: EMPTY, entries: NO_ENTRIES, problem: master.missing === "absent" ? "the master key for this vault is missing" : master.slow ? NOT_ANSWERED : `the master key could not be read (${master.detail ?? master.missing})` };
       }
@@ -706,7 +709,8 @@ export function readVault(vaultDir: string): VaultRead {
         const fips = fipsRefusal(e);
         if (fips) return { exists: true, secrets: EMPTY, entries: NO_ENTRIES, problem: fips }; // not cached: policy may change
         if (e instanceof VaultFormatTooNewError) return { exists: true, secrets: EMPTY, entries: NO_ENTRIES, problem: e.message };
-        if (attempt === 0) { masters.delete(dir); master = masterForRead(dir, store, sig); continue; }
+        const tried = `${sig} ${kidOf(key)}`;
+        if (reread.get(dir) !== tried) { reread.set(dir, tried); masters.delete(dir); master = masterForRead(dir, store, sig); continue; }
         const problem = `${SECRETS_FILE} could not be decrypted: ${String((e as Error)?.message ?? e).slice(0, 160)}`;
         failures.set(dir, { sig, kid: kidOf(key), problem });
         return { exists: true, secrets: EMPTY, entries: NO_ENTRIES, problem };

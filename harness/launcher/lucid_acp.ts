@@ -18,10 +18,13 @@
 // │  regardless of extension code. See docs/EXT-SECURE-BUILD.md.              │
 // └─────────────────────────────────────────────────────────────────────────┘
 
+import { launchDir } from "./launch_env.ts"; // stays first
 import { spawn as nodeSpawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
+import { setProjectDir } from "@oh-my-pi/pi-utils";
 import { BUILD_POLICY, DELEGATION_POLICY } from "../prompt/assembler.ts";
 import { ScannerClient, ScanUnavailableError } from "../security/scanner_client.ts";
 import { runAgentFirewall } from "../mcp/agent_firewall.ts";
@@ -38,6 +41,10 @@ import { caps } from "../runs/profiles.ts";
 import { managedConfig, managedRequireIsolation } from "../../desktop/managed_config.ts";
 import { resolvedRepo } from "../../desktop/repo_root.ts"; // P-GATE-PATH.1 (ADR-0356): the ONE probed repo root
 import { programPath } from "../../desktop/exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
+import { inWorkspace, lucidStart, startEnv } from "../../desktop/start_folder.ts"; // P-SEC.STARTFOLDER1 (ADR-0858)
+import { bunFlags, flagStartsOf, ompLaunch } from "../../desktop/omp_bin.ts"; // ADR-0838
+
+setProjectDir(launchDir); // the imports are loaded: back to the user's folder
 
 type Env = Record<string, string | undefined>;
 const EXE = process.platform === "win32" ? ".exe" : "";
@@ -153,6 +160,15 @@ export function resolveOmp(env: Env = process.env, repo: string = repoRoot()): s
   ].filter((c): c is string => !!c);
   for (const c of candidates) if (existsSync(c)) return c;
   return programPath("omp", env);
+}
+
+/** The Bun that runs omp (ADR-0838): LUCID_BUN_BIN, else the install's bundled runtime beside the repo (the compiled
+ *  launcher), else the Bun running this launcher; undefined when there is none (omp then starts through its shim). */
+export function launcherBun(env: Env = process.env, repo: string = repoRoot()): string | undefined {
+  if (env.LUCID_BUN_BIN) return env.LUCID_BUN_BIN;
+  const bundled = join(repo, "..", "runtimes", `bun${EXE}`);
+  if (existsSync(bundled)) return bundled;
+  return /^bun(\.exe)?$/i.test(basename(process.execPath)) ? process.execPath : undefined;
 }
 
 const NO_OMP = "omp is not installed (LUCID looked at LUCID_OMP_BIN, the bundled copy, ~/.bun/bin and the folders on PATH). Install it with: bun add -g @oh-my-pi/pi-coding-agent\n";
@@ -324,13 +340,20 @@ async function execGated(o: { omp: string; args: string[]; cwd: string; env: Env
     proxy = (await (o.proxyStart ?? liveProxyStart)()) ?? undefined;
     if (!proxy) o.err(`[${o.label}] mediated egress proxy unavailable — running network-off (fail-closed, ADR-0166).\n`);
   }
-  const d = wrapForProfile({ argv: [o.omp, ...o.args], caps: profileCaps, ctx: { workspace: o.cwd, proxy }, resolution: o.sandbox });
+  // P-SEC.STARTFOLDER1 (ADR-0858): omp starts on LUCID's Bun (ADR-0838) in LUCID's start folder and goes to the project by --cwd.
+  let start: ReturnType<typeof lucidStart>;
+  let argv: string[];
+  try {
+    start = lucidStart(o.env);
+    argv = [...ompLaunch(o.omp, launcherBun(o.env)), ...inWorkspace(o.args, o.cwd)];
+  } catch (e) { o.err(`[${o.label}] ${e instanceof Error ? e.message : String(e)}\n`); return 1; }
+  const d = wrapForProfile({ argv, caps: profileCaps, ctx: { workspace: resolve(o.cwd), proxy, startFolder: start.cwd }, resolution: o.sandbox });
   if (d.action === "refuse") {
     o.err(`[${o.label}] FAIL-CLOSED: ${d.reason}\n[${o.label}] refusing to start — exec must be runtime-isolated under this org's policy (ADR-0157).\n`);
     return Promise.resolve(1);
   }
   if (d.disclosed) o.err(`[${o.label}] ${sandboxDisclosure()}\n`);
-  const child = o.spawnFn(d.plan.cmd, d.plan.args, { cwd: o.cwd, stdio: "inherit", env: { ...o.env, ...d.plan.env } });
+  const child = o.spawnFn(d.plan.cmd, d.plan.args, { cwd: start.cwd, stdio: "inherit", env: { ...start.env, ...d.plan.env } });
   return new Promise<number>((resolve) => {
     child.on("exit", (code: number | null) => resolve(code ?? 0));
     child.on("error", (e: unknown) => { o.err(`[${o.label}] failed to launch omp: ${String(e)}\n`); resolve(127); });
@@ -499,6 +522,7 @@ export async function runRelayHost(o: { scannerProbe?: () => Promise<PreflightRe
   }
   const m = o.modules ?? (await loadRelayHostModules());
   m.declareWorkerHostEntry();
+  flagStartsOf(fileURLToPath(import.meta.url), bunFlags()); // P-SEC.STARTFOLDER1 (ADR-0858): the host starts this file in the panel's folder
   await m.runNativeHost(); // exits the process itself once Chrome disconnects
   return 0;
 }
@@ -554,7 +578,7 @@ export async function main(argv: string[], env: Env = process.env, deps?: { tui?
       return code;
     } catch {
       const bunBin = [join(repoRoot(), "..", "runtimes", `bun${EXE}`), `bun${EXE}`].find((b) => b === `bun${EXE}` || existsSync(b))!;
-      const proc = nodeSpawn(bunBin, [kbCli, ...rest], { stdio: ["ignore", "inherit", "inherit"] });
+      const proc = nodeSpawn(bunBin, [...bunFlags(), "--preload", join(repoRoot(), "harness", "omp", "dotenv_read.ts"), kbCli, ...rest], { env: startEnv(), stdio: ["ignore", "inherit", "inherit"] });
       return await new Promise<number>((res) => proc.on("close", (c) => res(c ?? 1)));
     }
   }
