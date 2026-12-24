@@ -190,6 +190,77 @@ fn send_is_disabled_until_the_composer_has_text() {
     );
 }
 
+const NO_DICTATION: &str = "Dictation is not part of this preview.";
+
+#[test]
+fn the_dictation_button_is_off_and_says_why() {
+    let engine = FakeEngine::default();
+    let mut h = harness(Box::new(engine.clone()), "lucid-dark", WIDE);
+    assert!(
+        h.query_all_by_label("Dictate").next().is_none(),
+        "no button promises dictation"
+    );
+    let mic = h.get_by_label(NO_DICTATION);
+    assert_eq!(mic.accesskit_node().role(), Role::Button);
+    assert!(mic.accesskit_node().is_disabled(), "off");
+    let before = engine.calls.lock().unwrap().len();
+    mic.click();
+    h.run_steps(5);
+    assert_eq!(
+        engine.calls.lock().unwrap().len(),
+        before,
+        "a press calls nothing"
+    );
+    assert!(
+        h.query_all_by_label("Dictation is not in this version yet")
+            .next()
+            .is_none(),
+        "and no toast"
+    );
+    assert!(h.query_all_by_value(NO_DICTATION).next().is_none());
+    h.get_by_label(NO_DICTATION).hover();
+    h.run_steps(60);
+    assert!(
+        h.query_all_by_value(NO_DICTATION).next().is_some(),
+        "the tip shows the sentence"
+    );
+}
+
+#[test]
+fn the_other_tools_stay_on() {
+    let mut h = harness(Box::new(FakeEngine::default()), "lucid-dark", WIDE);
+    let voice = h.get_by_label("Voice - read aloud");
+    assert!(!voice.accesskit_node().is_disabled());
+    voice.click();
+    h.run_steps(5);
+    assert!(
+        h.query_all_by_label("Reading aloud is not in this version yet")
+            .next()
+            .is_some(),
+        "its toast"
+    );
+}
+
+fn mic_off_picture(name: &str, theme: &str) {
+    let h = &mut harness(Box::new(FakeEngine::default()), theme, WIDE);
+    let mic = h.get_by_label(NO_DICTATION);
+    assert!(mic.accesskit_node().is_disabled(), "{name}: off");
+    let report = audit_harness(h);
+    assert!(report.is_clean(), "{name}: {report:?}");
+    let out = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../docs/parity/evidence");
+    h.snapshot_options(name, &SnapshotOptions::new().output_path(out));
+}
+
+#[test]
+fn composer_mic_off_lucid_dark() {
+    mic_off_picture("CHAT-composer-mic-off-lucid-dark", "lucid-dark");
+}
+
+#[test]
+fn composer_mic_off_lucid_light() {
+    mic_off_picture("CHAT-composer-mic-off-lucid-light", "lucid-light");
+}
+
 #[test]
 fn no_engine_shows_an_honest_error() {
     let mut h = harness(Box::new(NoEngine), "lucid-dark", WIDE);
