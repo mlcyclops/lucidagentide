@@ -30,6 +30,7 @@ use super::picker_families::{
     split_local_models, starred_of, toggle_fav, usage_from_sessions,
 };
 use super::relogin::{LOGIN_TIP, LoginState, login_choices, provider_short_name};
+use crate::areas::chat::is_idle;
 use crate::areas::{AreaCtx, AreaId, EngineCall, EngineError, ShellEvent};
 
 /// The footer button.
@@ -304,6 +305,8 @@ enum Msg {
     Thought(Result<Configs, String>, String, String),
     /// The re-read after a key or sign-in, with its number.
     Refreshed(Result<Configs, String>, u64),
+    /// Whether a turn runs, for [`PickerScreen::restart_due`].
+    TurnRuns(bool),
 }
 
 type Inbox = Arc<Mutex<Vec<Msg>>>;
@@ -360,6 +363,8 @@ pub struct PickerScreen {
     /// Number of the last re-read sent, and whether its answer is still out.
     refresh: u64,
     refreshing: bool,
+    /// The agent has to start again to list a new provider's models, once no turn runs.
+    restart_due: bool,
     /// The curated list; `None` after anything it reads changed.
     curated: Option<Vec<ModelOption>>,
     favs: Vec<String>,
@@ -431,20 +436,53 @@ impl PickerScreen {
         self.focus.take()
     }
 
-    /// A key was saved or a sign-in finished: the engine reads the models again, as the Refresh
-    /// button does.
-    pub fn providers_changed(&mut self, ctx: &AreaCtx<'_>) {
+    /// A key was saved or an account added: reads the models again. The engine restarted the agent for it.
+    pub(crate) fn reread(&mut self, ctx: &AreaCtx<'_>) {
+        self.refresh_by(EngineCall::get("/api/config"), ctx);
+        self.read_auth(ctx);
+    }
+
+    /// A provider has its first sign-in: the agent starts again, as the Refresh button does, once no turn
+    /// runs. Until then the list is only read.
+    pub(crate) fn first_sign_in(&mut self, ctx: &AreaCtx<'_>) {
+        self.refreshing = true;
+        self.restart_due = true;
+        self.ask_turn(ctx);
+        self.read_auth(ctx);
+    }
+
+    /// A turn may have ended: a restart that waited for it is due, unless another one runs.
+    pub(crate) fn turn_ended(&self, ctx: &AreaCtx<'_>) {
+        if self.restart_due {
+            self.ask_turn(ctx);
+        }
+    }
+
+    /// Asks whether a turn runs. An answer that cannot be read counts as one.
+    fn ask_turn(&self, ctx: &AreaCtx<'_>) {
+        let inbox = Arc::clone(&self.inbox);
+        ctx.engine().call(
+            EngineCall::get("/api/chat/status"),
+            Box::new(move |r| {
+                let idle = r.is_ok_and(|body| is_idle(&body));
+                let mut inbox = inbox.lock().unwrap_or_else(PoisonError::into_inner);
+                inbox.push(Msg::TurnRuns(!idle));
+            }),
+        );
+    }
+
+    /// Asks for the models with `call`; only the newest answer counts.
+    fn refresh_by(&mut self, call: EngineCall, ctx: &AreaCtx<'_>) {
         self.refresh += 1;
         self.refreshing = true;
         let n = self.refresh;
-        self.call(
-            ctx,
-            EngineCall::post("/api/config/refresh", "{}"),
-            move |r| {
-                let r = r.map(|d| configs(&d)).map_err(|e| e.to_string());
-                Some(Msg::Refreshed(r, n))
-            },
-        );
+        self.call(ctx, call, move |r| {
+            let r = r.map(|d| configs(&d)).map_err(|e| e.to_string());
+            Some(Msg::Refreshed(r, n))
+        });
+    }
+
+    fn read_auth(&self, ctx: &AreaCtx<'_>) {
         self.call(ctx, EngineCall::get("/api/auth"), |r| {
             r.ok().map(|d| Msg::Auth(AuthStatus::from_json(&d)))
         });
@@ -457,7 +495,7 @@ impl PickerScreen {
 
     /// Lands the re-read while the picker is not on screen.
     pub fn background(&mut self, ctx: &AreaCtx<'_>) {
-        if self.refreshing {
+        if self.refreshing || self.restart_due {
             self.drain(ctx);
         }
     }
@@ -660,6 +698,14 @@ impl PickerScreen {
                         ),
                     }
                 }
+                Msg::TurnRuns(false) if self.restart_due => {
+                    self.restart_due = false;
+                    self.refresh_by(EngineCall::post("/api/config/refresh", "{}"), ctx);
+                }
+                // The first answer: the restart waits, the list does not.
+                Msg::TurnRuns(true) if self.restart_due && self.refreshing => {
+                    self.refresh_by(EngineCall::get("/api/config"), ctx);
+                }
                 Msg::Config(Err(EngineError::NotStarted)) => {
                     self.config = Some(Load::Offline(fallback_models()));
                 }
@@ -693,7 +739,11 @@ impl PickerScreen {
                     }
                 }
                 // No page to open, or an answer to an older policy read.
-                Msg::Oauth(Ok(None)) | Msg::Gov(..) | Msg::Managed(..) | Msg::Refreshed(..) => {}
+                Msg::Oauth(Ok(None))
+                | Msg::Gov(..)
+                | Msg::Managed(..)
+                | Msg::Refreshed(..)
+                | Msg::TurnRuns(_) => {}
                 Msg::Oauth(Err(why)) => {
                     ctx.toast(
                         ToastOpts::new("The engine refused that", why).tone(ToastTone::Danger),
@@ -790,6 +840,7 @@ impl PickerScreen {
             }
             Action::Reload => self.load(ctx),
             Action::Refresh => {
+                self.restart_due = false;
                 self.config = Some(Load::Loading);
                 self.call(ctx, EngineCall::post("/api/config/refresh", "{}"), |r| {
                     Some(Msg::Config(r.map(|d| configs(&d))))

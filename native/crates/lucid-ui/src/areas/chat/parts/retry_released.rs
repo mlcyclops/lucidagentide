@@ -41,7 +41,7 @@ impl ChatPart for Part {
         let idle = self.ran_here
             && ctx.engine().is_running()
             && !chat.transcript.is_running()
-            && !chat.opened.switching
+            && !chat.composer.is_paused()
             && !chat.last_prompt.trim().is_empty();
         let drafting = chat.composer.has_draft();
         let desc = match (idle, drafting) {

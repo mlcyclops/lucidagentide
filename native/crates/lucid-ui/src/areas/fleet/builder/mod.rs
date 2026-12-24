@@ -23,6 +23,7 @@ use lucid_ui_kit::widgets::{
 use serde_json::{Value, json};
 
 use super::super::{AreaCtx, AreaId, EngineCall};
+use crate::areas::settings::form::clicked_once;
 use spec::{list, text};
 
 /// Which engine reply landed.
@@ -765,7 +766,7 @@ impl Builder {
                             let s = if uses > 1 { "s" } else { "" };
                             tooltip(ui.label(RichText::new(format!("{uses} step{s}")).small()), &format!("Used by {uses} step{s}|Removing it blocks the call and flags the step"));
                         }
-                        if icon_button(ui, "\u{00d7}", &format!("Remove {t}: the agent will be BLOCKED from calling it")).clicked() {
+                        if clicked_once(&icon_button(ui, "\u{00d7}", &format!("Remove {t}: the agent will be BLOCKED from calling it"))) {
                             let n = spec::remove_tool(sp, t);
                             let desc = if n > 0 { format!("Removed from the allow-list. {n} step{} still reference it. Fix or delete {} (or re-add the tool) before saving.", if n > 1 { "s" } else { "" }, if n > 1 { "them" } else { "it" }) } else { "Removed from the allow-list. This agent can no longer call it.".into() };
                             toast(ctx, if n > 0 { ToastTone::Warn } else { ToastTone::Ok }, &format!("{t} blocked"), desc);
