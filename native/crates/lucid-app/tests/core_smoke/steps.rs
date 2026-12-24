@@ -512,7 +512,8 @@ fn setting(w: &mut World, _: &mut Numbers) -> Res<()> {
     let name = "Rosalind Gardener";
     settings(w, "Workspace & profile", "Profile")?;
     w.fill("Name", name)?;
-    w.press("Save")?;
+    // The Workspace card above has a Save too (the git token's), and is open when step 3 came just before.
+    w.press_after("Save", |n| n.editable() && n.name == "Name")?;
     w.see("Saved", 10)?;
     close_overlays(w)?;
     w.close()?;

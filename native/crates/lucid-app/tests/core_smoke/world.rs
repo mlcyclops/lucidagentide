@@ -416,6 +416,19 @@ impl World {
         self.desk.click(at.center())
     }
 
+    /// Presses the first button `name` that follows the thing `after` picks: the card above may have a
+    /// button of the same name.
+    pub(crate) fn press_after(&self, name: &str, after: impl Fn(&Node) -> bool) -> Res<()> {
+        let at = self.steady(&format!("the button \"{name}\""), |n| {
+            let from = n.iter().position(&after)?;
+            n[from..]
+                .iter()
+                .find(|n| n.is_button() && n.name == name && n.enabled())
+                .cloned()
+        })?;
+        self.desk.click(at.center())
+    }
+
     /// Where the thing `f` picks is once it is in sight and stands still: a list moves after a search,
     /// a card while it opens.
     fn steady(&self, what: &str, f: impl Fn(&[Node]) -> Option<Node>) -> Res<Place> {
