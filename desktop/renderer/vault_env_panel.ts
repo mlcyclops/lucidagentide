@@ -10,7 +10,7 @@
 import { authHeaders } from "./bridge.ts";
 import { esc } from "./format.ts";
 import { showToast } from "./ui.ts";
-import { importSummary, preselected, VAULT_ENV_SEC, vaultEnvScanHtml, type EnvImportResult, type EnvScan } from "./vault_env_view.ts";
+import { importable, importSummary, VAULT_ENV_SEC, vaultEnvScanHtml, type EnvImportResult, type EnvScan } from "./vault_env_view.ts";
 
 export { VAULT_ENV_SEC, vaultEnvBodyHtml } from "./vault_env_view.ts";
 const OFFERED_KEY = "lucid.vaultEnvOffered";
@@ -95,7 +95,7 @@ export async function offerVaultEnvImport(workspace: string, openSettings: () =>
   if (seen.includes(workspace)) return;
   const r = await call<EnvScan>("/api/vault/env/scan", {});
   if (!r.ok || !r.data.exists) return;
-  const n = r.data.rows.filter(preselected).length;
+  const n = r.data.rows.filter(importable).length; // ADR-0849: unusual names count too; they start unticked in the card
   if (!n) return;
   try { localStorage.setItem(OFFERED_KEY, JSON.stringify([...seen, workspace].slice(-200))); } catch { /* best-effort */ }
   showToast({

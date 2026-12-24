@@ -21,7 +21,7 @@ import {
   materializeEnvFile, owningWorkspace, reblankMaterializedJournal, scanEnvFile, unmaterializeAll, unmaterializeEnvFile, workspaceSecretEnv,
 } from "./vault_env_import.ts";
 import { handleVaultRoutes } from "./vault_routes.ts";
-import { onVaultWrite, vaultDelete, vaultGet, vaultList, workspaceRef } from "./vault_store.ts";
+import { onVaultWrite, vaultDelete, vaultGet, vaultList, vaultPut, workspaceRef } from "./vault_store.ts";
 import { setWorkspace } from "./workspace.ts";
 
 const ENV_KEYS = [
@@ -348,8 +348,8 @@ describe("injection", () => {
     const root = scratch(); useFakeStore();
     const a = workspace(root, "alpha", `SHARED_NAME=${V.stripe}\nONLY_A=${V.groq}\n`);
     const b = workspace(root, "beta", `SHARED_NAME=${V.gl}\n`);
-    await quiet(() => importEnvFile(a));
-    await quiet(() => importEnvFile(b));
+    await quiet(() => importEnvFile(a, ".env", { names: ["SHARED_NAME", "ONLY_A"] })); // the rows the user ticked
+    await quiet(() => importEnvFile(b, ".env", { names: ["SHARED_NAME"] }));
     expect(workspaceSecretEnv(a)).toEqual({ SHARED_NAME: V.stripe, ONLY_A: V.groq });
     expect(workspaceSecretEnv(b)).toEqual({ SHARED_NAME: V.gl });
     const sub = join(a, "src"); mkdirSync(sub);
@@ -361,6 +361,17 @@ describe("injection", () => {
     // the engine's own env never holds them
     expect(process.env.SHARED_NAME).toBeUndefined();
     expect(process.env.ONLY_A).toBeUndefined();
+  });
+
+  test("a saved workspace secret under a reserved name stays in the vault and stays out of the session", async () => {
+    const root = scratch(); useFakeStore();
+    const ws = workspace(root, "kept", `ONLY_A=${V.groq}\n`);
+    await quiet(() => importEnvFile(ws, ".env", { names: ["ONLY_A"] })); // the row the user ticked
+    for (const name of ["JAVA_TOOL_OPTIONS", "GOPROXY", "NODE_OPTIONS"]) {
+      vaultPut({ ref: workspaceRef(ws, name), value: V.db, kind: "apikey", source: "typed", scope: { workspace: ws }, envName: name });
+    }
+    expect(workspaceSecretEnv(ws)).toEqual({ ONLY_A: V.groq });
+    for (const name of ["JAVA_TOOL_OPTIONS", "GOPROXY", "NODE_OPTIONS"]) expect(vaultGet(workspaceRef(ws, name))).toBe(V.db);
   });
 
   test("the most specific workspace owns a nested cwd", () => {

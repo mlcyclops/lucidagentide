@@ -23,6 +23,7 @@ import { homedir, hostname } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { errCode, RETRYABLE, withRetry, writeAtomic as writeFileAtomic } from "./atomic_file.ts";
 import { engineVaultDir, readVault, updateVault, vaultStatus, type VaultDelta, type VaultSource, type VaultStatus } from "./engine_vault.ts"; // P-VAULT-KEYS.1 (ADR-0472), P-VAULT-V2.1 (ADR-0474)
+import { workspaceNameState } from "./env_name_reserved.ts"; // ADR-0849: no imports, safe in Electron main's bundle
 import { emailDomainAllowed, managedConfig, skipAllowed } from "./managed_config.ts";
 import { DEFAULT_JUDGMENT_PROVIDER, parseJudgmentProvider, type JudgmentProvider } from "./judgment_policy.ts"; // P-JEV.1 (ADR-0374) + P-JEV.5
 import { bannedJudges, noteJudgeOutcome, type JudgeFailureLedger } from "../harness/judgment/judge_bans.ts"; // P-JEV.5 (ADR-0416)
@@ -1030,17 +1031,30 @@ export function keyVaultDir(): string {
 
 /** Push stored keys + AskSage base URL into process.env so child `omp acp`
  *  (and the AskSage extension) inherit them. `allow` filters the key names: the engine passes
- *  env_name_policy.mayHoldGlobalEnv, so a key under a reserved env name (PATH, NODE_*, *_PROXY,
- *  *_BASE_URL, LUCID_*, ...) that Settings > Providers does not configure itself stays in the vault and
+ *  env_name_policy.mayUseGlobalEnv, so a key under a reserved env name (PATH, NODE_*, *_PROXY,
+ *  *_BASE_URL, LUCID_*, ...) that Settings > Providers does not configure itself, or a name still waiting for the
+ *  user's answer (ADR-0849), stays in the vault and
  *  out of the env every child inherits (security review SECRET-INTAKE-ENVNAME-UNRESTRICTED). Injected,
  *  not imported: this module is also bundled into Electron main, which must not load the provider table. */
 export function applyEnv(allow: (envName: string) => boolean = () => true): void {
   const s = load();
-  for (const [k, v] of Object.entries(s.keys ?? {})) if (v && allow(k)) process.env[k] = v;
+  for (const [k, v] of Object.entries(s.keys ?? {})) if (v && allow(k)) putKeyEnv(k, v);
   if (s.asksageBaseUrl) process.env.ASKSAGE_BASE_URL = s.asksageBaseUrl;
   if (s.asksageDatasets?.length) process.env.ASKSAGE_DATASETS = s.asksageDatasets.join(",");
   if (s.asksageQueryModel) process.env.ASKSAGE_QUERY_MODEL = s.asksageQueryModel;
   if (s.asksagePersona) process.env.ASKSAGE_PERSONA = s.asksagePersona;
+}
+/** Env name -> the value this engine last put into process.env for a stored key. Kept until the engine
+ *  ends, so a name can be told from one the engine itself was started with. */
+const keyEnv = new Map<string, string>();
+/** Put a stored key's value into process.env (every later child inherits it) and remember that. */
+export function putKeyEnv(name: string, value: string): void {
+  process.env[name] = value;
+  keyEnv.set(name, value);
+}
+/** The env names whose process.env value is the one this engine put there (putKeyEnv). */
+export function keyEnvNames(): string[] {
+  return [...keyEnv].filter(([name, value]) => process.env[name] === value).map(([name]) => name);
 }
 export function setAsksage(opts: { baseUrl?: string; only?: boolean; limit?: number; datasets?: string[]; queryModel?: string; persona?: string }): GuiSettings {
   const s = load();
@@ -1407,6 +1421,10 @@ export function setKey(env: string, key: string): GuiSettings {
   const s = load(); s.keys = s.keys ?? {};
   if (key) s.keys[env] = key; else delete s.keys[env];
   save(s); // throws when the vault cannot take the key: then the env slot keeps its old value too
-  if (key) process.env[env] = key; else delete process.env[env];
+  // ADR-0849: a name the user types in LUCID's own Settings is answered for (the vault keeps it with the key).
+  if (key && workspaceNameState(env) === "ask" && vaultStatus(keyVaultDir()).state === "ok") {
+    updateVault(keyVaultDir(), { set: { [`key:${env}`]: key }, del: [], answers: { [`key:${env}`]: "sessions" } });
+  }
+  if (key) putKeyEnv(env, key); else delete process.env[env];
   return s;
 }

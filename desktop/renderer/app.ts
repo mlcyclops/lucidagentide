@@ -56,7 +56,7 @@ import { firstRunEsc, PROV_LATER_KEY } from "./first_run.ts"; // #778 (ADR-0752)
 import { createTriviaGame, isTriviaQuestion, triviaExplainHtml, triviaQuestionHtml, triviaVisible, type TriviaGame, type TriviaQuestion } from "./trivia.ts"; // P-TRIV.1 (ADR-0174)
 import { bankForRole } from "./trivia_roles.ts"; // P-TRIV.2 (ADR-0175): role-aware banks
 import { isIntelNewsItem, newsLineHtml } from "./trivia_news.ts"; // P-TRIV.3 (ADR-0176): the executive INTEL WIRE
-import { hydrateVaultSettings } from "./vault_settings.ts"; // P-VAULT-UI.1 (ADR-0475): Settings > Credential vault
+import { askEnvNames, hydrateVaultSettings } from "./vault_settings.ts"; // P-VAULT-UI.1 (ADR-0475): Settings > Credential vault
 import { BRH_SEC, BRH_SUB, BRH_TITLE, hydrateBrowserRelaySettings } from "./browser_relay_settings.ts"; // Settings > Chrome browser relay
 import { sectionizeAnswer, shouldSectionize, type AnswerSection } from "./answer_sections.ts"; // P-CHAT.A (ADR-0188): settled-turn collapsible sections
 import { interleaveChips, chipsInterleave, toolChip, type ToolMark, type ToolChip } from "./answer_chips.ts"; // P-CHAT.B (ADR-0189) + .B.1: inline tool-event chips (only when they interleave)
@@ -3312,6 +3312,7 @@ async function renderChatTurn(text: string, connect: (onEvent: (e: ChatEvent) =>
     else if (e.type === "agent-builder-open") openAgentBuilderWithSpec(e.spec); // P-AGENT.8.2
     else if (e.type === "slash-command-created") void onSlashCommandCreated(e.command); // P-CMD.1
     else if (e.type === "secret-request") showSecretRequest(e.request); // P-SECRET-INTAKE.1 (ADR-0476)
+    else if (e.type === "vault-env-names") askEnvNames(e.names, e.refs); // ADR-0849
     // `used`/`size`/`cost` are the only figures the provider reports over ACP. While attached to a lane
     // these are that lane's own samples, which is why the ring and the rail both follow the attachment.
     else if (e.type === "usage") { tok = e.used; cost = e.cost; state.liveUsage = { used: e.used, size: e.size, cost: e.cost }; paintHud(); renderStatus(); renderMetricsRail(); }

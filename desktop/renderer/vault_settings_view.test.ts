@@ -69,11 +69,18 @@ describe("section", () => {
 });
 
 describe("labels", () => {
+  test("a workspace secret under a reserved name is marked reserved name", () => {
+    for (const name of ["NODE_OPTIONS", "JAVA_TOOL_OPTIONS", "goproxy"]) {
+      expect(whereUsed(meta({ ref: `ws:0123456789abcdef:${name}`, envName: name, scope: { workspace: "/code/shop-api" } }))).toContain("reserved name");
+    }
+    expect(whereUsed(meta({ ref: "ws:0123456789abcdef:DATABASE_URL", envName: "DATABASE_URL", scope: { workspace: "/code/shop-api" } }))).not.toContain("reserved name");
+  });
+
   test("where used follows the ref conventions", () => {
     expect(whereUsed(meta({ ref: "key:OPENAI_API_KEY" }))).toBe("Provider key \u00b7 OPENAI_API_KEY");
     expect(whereUsed(meta({ ref: "mcp:docs" }))).toBe("MCP server \u00b7 docs");
     expect(whereUsed(meta({ ref: "git_pat" }))).toBe("Git \u00b7 all hosts");
-    expect(whereUsed(meta({ ref: "ws:0123456789abcdef:DB_URL", envName: "DB_URL", scope: { workspace: "C:\\code\\shop-api" } }))).toBe("Workspace shop-api \u00b7 DB_URL");
+    expect(whereUsed(meta({ ref: "ws:0123456789abcdef:DB_URL", envName: "DB_URL", nameAnswer: "sessions", scope: { workspace: "C:\\code\\shop-api" } }))).toBe("Workspace shop-api \u00b7 DB_URL");
     expect(whereUsed(meta({ ref: "figma_pat" }))).toBe("Figma");
     expect(whereUsed(meta({ ref: "secret:prod_jwt" }))).toBe("Stored credential");
     expect(sourceLabel("env-import")).toBe(".env import");

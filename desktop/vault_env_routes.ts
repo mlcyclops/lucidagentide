@@ -14,16 +14,21 @@
 //                                      confirmReplace: the names the user confirmed may replace a saved global key
 //   POST /api/vault/env/materialize    { file?, minutes? }                -> { path, names, until }
 //   POST /api/vault/env/unmaterialize  { file? }                          -> { blanked, names }
+//   POST /api/vault/env/names          { answer: "sessions" | "not-sessions", shown: [{ ref, name }] } -> { names }
+//                                      ADR-0849: the user's one answer for the entries the question showed,
+//                                      each answered only while the ref still holds that name and still waits
 
+import { isNameAnswer } from "./engine_vault.ts";
 import { tokenValid } from "./origin_guard.ts";
 import {
   DEFAULT_ENV_FILE, importEnvFile, materializeEnvFile, scanEnvFile, unmaterializeEnvFile,
 } from "./vault_env_import.ts";
-import type { VaultRouteCtx } from "./vault_routes.ts";
+import { afterWrite, type VaultRouteCtx } from "./vault_routes.ts";
+import { vaultAnswerEnvNames } from "./vault_store.ts";
 import { currentWorkspace } from "./workspace.ts";
 
 export const VAULT_ENV_ROUTES: readonly string[] = [
-  "/api/vault/env/scan", "/api/vault/env/import", "/api/vault/env/materialize", "/api/vault/env/unmaterialize",
+  "/api/vault/env/scan", "/api/vault/env/import", "/api/vault/env/materialize", "/api/vault/env/unmaterialize", "/api/vault/env/names",
 ];
 
 const reply = (status: number, body: unknown): Response =>
@@ -46,6 +51,16 @@ export async function handleVaultEnvRoutes(req: Request, p: string, ctx: VaultRo
       const strings = (v: unknown): string[] | undefined => (Array.isArray(v) ? v.filter((n): n is string => typeof n === "string") : undefined);
       const opts = { names: strings(b.names), confirmReplace: strings(b.confirmReplace), blank: b.blank === true, gitignore: b.gitignore === true };
       return reply(200, { ok: true, data: await importEnvFile(ws, file, opts) });
+    }
+    if (p === "/api/vault/env/names") {
+      if (!isNameAnswer(b.answer)) return reply(400, { ok: false, error: "answer must be sessions or not-sessions" });
+      const shown = (Array.isArray(b.shown) ? b.shown : []).flatMap((s: unknown) =>
+        s && typeof s === "object" && typeof Reflect.get(s, "ref") === "string" && typeof Reflect.get(s, "name") === "string"
+          ? [{ ref: String(Reflect.get(s, "ref")), name: String(Reflect.get(s, "name")) }] : []);
+      if (!shown.length) return reply(400, { ok: false, error: "shown must list the entries the question showed (ref and name)" });
+      const names = vaultAnswerEnvNames(shown, b.answer);
+      for (const { ref } of shown) if (ref.startsWith("key:")) afterWrite(ref); // a global name answered "sessions" goes live now
+      return reply(200, { ok: true, data: { names } });
     }
     if (p === "/api/vault/env/materialize") {
       const minutes = typeof b.minutes === "number" ? b.minutes : undefined;

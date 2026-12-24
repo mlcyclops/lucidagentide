@@ -6,16 +6,16 @@
 // and switches and every provider key, so a hook an agent wrote cannot read a model key out of its environment.
 
 import { providerConfigEnvs } from "./env_name_policy.ts";
+import { KEY_SHAPE } from "./env_name_reserved.ts";
 import { load as loadSettings } from "./settings_store.ts";
 
 /** Prefixes no such program inherits: LUCID's own tokens, ready URLs and switches, and its agent runtime's. */
 const SCRUB_PREFIX = /^(LUCID_|OMP_|PI_|ASKSAGE_)/i;
 /** Process switches the engine runs under that would break a program it starts (an Electron app run as Node). */
 const SCRUB_EXACT: Readonly<Record<string, true>> = { electron_run_as_node: true, electron_no_attach_console: true };
-/** A credential by its shape, also when LUCID does not list that provider: an API key, and (review of #868, N1) any
- *  token, secret, password or access key, so GITHUB_TOKEN, GH_TOKEN, HF_TOKEN, AWS_SECRET_ACCESS_KEY,
- *  AWS_SESSION_TOKEN and the like never reach a repository hook an agent can write. */
-const KEY_SHAPE = /(_API_KEY|_TOKEN|_SECRET|_SECRET_KEY|_PASSWORD|_ACCESS_KEY|_ACCESS_KEY_ID)$/i;
+// KEY_SHAPE: a credential by its shape, also when LUCID does not list that provider: an API key, and (review of
+// #868, N1) any token, secret, password or access key, so GITHUB_TOKEN, GH_TOKEN, HF_TOKEN, AWS_SECRET_ACCESS_KEY,
+// AWS_SESSION_TOKEN and the like never reach a repository hook an agent can write.
 
 /** PURE: `src` minus the LUCID prefixes, the exact switches, anything shaped like a credential and every name in
  *  `providerNames` (any case). `keep` names variables the caller set on purpose and that survive the scrub. */

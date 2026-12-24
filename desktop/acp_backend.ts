@@ -23,7 +23,8 @@ import type { IncidentEvent, IncidentKind, IncidentOutcome } from "./incident_re
 import { ACP_INTERACTIVE_CLIENT_CAPS } from "./acp_client_caps.ts"; // P-FLEET.L14 (ADR-0337): one shared definition
 import { AGENT_BUILDER_POLICY, BUILD_POLICY, DATA_INTEGRATION_POLICY, DELEGATION_POLICY, ENGAGEMENT_POLICY, JEV_POLICY, PREVIEW_POLICY, SLASH_COMMAND_POLICY } from "../harness/prompt/assembler.ts";
 import { currentWorkspace } from "./workspace.ts";
-import { workspaceSecretEnv } from "./vault_env_import.ts"; // P-VAULT-ENV.1 (ADR-0477): the workspace's scoped secrets
+import { workspaceSecrets } from "./vault_env_import.ts"; // P-VAULT-ENV.1 (ADR-0477): the workspace's scoped secrets
+import { globalEnvStates } from "./env_name_policy.ts"; // ADR-0849: global names that wait for the user's answer
 import { vaultRedactEnv } from "./vault_env.ts"; // security review SECRET-INTAKE-AGENT-ENV-READBACK: names the redaction hook hides
 import { masterSecretRequestEnv } from "./secret_routes.ts"; // security review SECRET-INTAKE-REQUESTER-SPOOF: master-only request_secret env
 import { PendingWrites } from "./checkout_owners.ts"; // P-OWN.1: ownership only for writes that completed
@@ -799,6 +800,7 @@ export type ChatEvent =
   | { type: "agent-builder-open"; spec: AgentSpec } // P-AGENT.8.2 (ADR-0134): open the Agent Builder pre-populated
   | { type: "slash-command-created"; command: UserCommand } // P-CMD.1 (ADR-0146): the agent created a user "/" command
   | { type: "secret-request"; request: SecretRequestView } // P-SECRET-INTAKE.1 (ADR-0476): show the secret dialog (names only, never a value)
+  | { type: "vault-env-names"; workspace: string; names: string[]; refs: string[] } // ADR-0849: the session started without these workspace secrets; ask the user once for all of them
   | { type: "usage"; used: number; size: number; cost: number }
   // P-STALL.1 (ADR-0186) / P-STALL.2 (ADR-0263): the provider has emitted NOTHING for waitedMs — the UI
   // shows "still waiting" instead of a frozen pane. Repeats each silent 2-min mark; any real activity
@@ -869,6 +871,10 @@ class Backend {
   private starting: Promise<void> | null = null;
   private sessioning: Promise<void> | null = null; // dedupe concurrent session/new (getConfig races it with a timeout)
   private listener: ((e: ChatEvent) => void) | null = null;
+  /** ADR-0849: names the last spawn left out, asked about at the next turn (a spawn may run with no listener). */
+  private envNamesToAsk: Extract<ChatEvent, { type: "vault-env-names" }> | null = null;
+  /** ADR-0849: the vault names (vaultRedactEnv) the running omp was spawned with; newSession compares. */
+  private spawnVaultNames = "";
   // P-INTERJECT.1: when the current chat turn armed its listener (null when idle) - the /api/processes
   // "Master chat turn" entry. Meaningful only while `listener` is non-null.
   private turnStartedAtMs: number | null = null;
@@ -1314,8 +1320,16 @@ class Backend {
         // request_secret URL + master-only token and the names the redaction hook hides ride this spawn only.
         // P-INTERJECT.1: the master session drains operator notes addressed to "master".
         const wsCwd = currentWorkspace();
-        const wsSecrets = workspaceSecretEnv(wsCwd);
-        const sessionEnv = { ...interjectChildEnv("master"), ...masterSecretRequestEnv(), ...vaultRedactEnv(wsSecrets) };
+        const ws = workspaceSecrets(wsCwd);
+        const wsSecrets = ws.env;
+        // ADR-0849: secrets whose names wait for the user's answer stay out; the user is asked once for all of them.
+        // Global names (`key:`) waiting for an answer are already out of the engine env (dev.ts applyEnv).
+        const waitingGlobal = [...globalEnvStates()].filter(([, s]) => s.state === "ask");
+        const names = [...ws.pending, ...waitingGlobal.map(([n]) => n)];
+        this.envNamesToAsk = names.length ? { type: "vault-env-names", workspace: ws.workspace, names, refs: [...ws.pendingRefs, ...waitingGlobal.map(([, s]) => s.ref)] } : null;
+        const redactEnv = vaultRedactEnv(wsSecrets);
+        this.spawnVaultNames = redactEnv.LUCID_VAULT_REDACT_NAMES;
+        const sessionEnv = { ...interjectChildEnv("master"), ...masterSecretRequestEnv(), ...redactEnv };
         const spawnPlan = await this.resolveSandboxPlan(ompArgv, { ...wsSecrets, ...sessionEnv });
         // P-SANDBOX.16 (ADR-0397): a git the host never put on PATH (MinGit, scoop, GitHub Desktop's copy)
         // goes first on the agent's PATH - unless the plan already set PATH (the contained agent's git broker
@@ -2107,6 +2121,9 @@ class Backend {
   async newSession(): Promise<void> {
     await this.stopGoalForSwitch(); // #460 case 1: same contract as loadSession above
     this.clearTurnRecovery();
+    // ADR-0849: omp keeps the environment of its spawn. When the vault secrets a session gets are not the
+    // ones this omp started with (an answered name, a saved or removed secret), the new session starts in a new omp.
+    if (this.acp && vaultRedactEnv(workspaceSecrets(currentWorkspace()).env).LUCID_VAULT_REDACT_NAMES !== this.spawnVaultNames) this.restart();
     await this.start();
     if (this.sessionId) await this.acp!.request("session/close", { sessionId: this.sessionId }).catch(() => {});
     this.sessionId = null;
@@ -2152,7 +2169,7 @@ class Backend {
    *  assistant reply so the personalization distiller can learn from the turn (P9.2).
    *  P-STALL.2 (ADR-0263): the turn waits as long as the work takes - no time cutoff. Stop ends it, and
    *  a dead omp child rejects the in-flight request (ACPClient drains pending on exit). */
-  async prompt(text: string, onEventRaw: (e: ChatEvent) => void, images?: { data: string; mimeType: string }[], options?: { signal?: AbortSignal; prompt?: string; requestId?: string }): Promise<void> {
+  async prompt(text: string, onEventRaw: (e: ChatEvent) => void, images?: { data: string; mimeType: string }[], options?: { signal?: AbortSignal; prompt?: string; requestId?: string; userTurn?: boolean }): Promise<void> {
     if (this.recoveryTurn?.running || this.listener) throw new Error(TURN_ALREADY_RUNNING);
     const turn = new LiveTurn<ChatEvent>(options?.prompt ?? text, this.sessionId, () => pendingSnapshot(this.openCalls, Date.now()), options?.requestId);
     this.recoveryTurn = turn;
@@ -2227,6 +2244,9 @@ class Backend {
     try {
       await this.ensureSession();
       if (this.recoveryTurn !== turn) return;
+      // ADR-0849: after the spawn (a cold start spawns here), so this turn asks about names that spawn left out.
+      // Only a turn the user watches asks (an automation's turn leaves the question for the next one).
+      if (this.envNamesToAsk && options?.userTurn) { this.emit(this.envNamesToAsk); this.envNamesToAsk = null; }
       turn.sessionId = this.sessionId;
       // ADR-0217 + R-07 (#347): FAIL-CLOSED model policy. Force the model to one permitted by the AskSage
       // lockdown AND the managed allowed/denied lists before sending; when nothing qualifies, REFUSE the turn

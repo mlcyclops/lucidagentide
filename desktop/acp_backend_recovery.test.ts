@@ -471,3 +471,62 @@ describe("ACPClient.stop() ends the whole child tree", () => {
     }
   }, 30_000);
 });
+
+// One in-memory OS key store for the vault tests below: they share this file's settings folder, so its vault.
+let vaultKey: Buffer | null = null;
+const vaultKeyStore = () => ({ kind: "dpapi" as const, read: () => (vaultKey ? Buffer.from(vaultKey) : { missing: "absent" as const }), create: (k: Buffer) => { vaultKey = Buffer.from(k); return true; } });
+
+// ADR-0849: a cold start (the spawn happens inside the first prompt) still asks, in that first turn, about the
+// workspace secrets the spawn left out, and asks once.
+test("the first user turn after a cold start asks once about workspace secrets under unusual names", async () => {
+  const { _setVaultBackendForTest } = await import("./engine_vault.ts");
+  const { vaultDelete, vaultPut, workspaceRef } = await import("./vault_store.ts");
+  const { realpathSync } = await import("node:fs");
+  _setVaultBackendForTest(vaultKeyStore);
+  const ws = realpathSync(WS);
+  const ref = workspaceRef(ws, "ORDERS_DB");
+  try {
+    vaultPut({ ref, value: "postgres://db.example.com/orders", kind: "apikey", source: "typed", scope: { workspace: ws }, envName: "ORDERS_DB" });
+    process.env.FAKE_ACP_MODE = "clean";
+    const asked: unknown[] = [];
+    const sink = (e: { type: string }) => { if (e.type === "vault-env-names") asked.push(e); };
+    await backend.prompt("an automation's turn", sink); // no user watching: the question waits
+    expect(asked).toEqual([]);
+    await backend.prompt("first message", sink, undefined, { userTurn: true });
+    expect(asked).toEqual([{ type: "vault-env-names", workspace: ws, names: ["ORDERS_DB"], refs: [ref] }]);
+    await backend.prompt("second message", sink, undefined, { userTurn: true });
+    expect(asked.length).toBe(1);
+  } finally {
+    vaultDelete(ref);
+    _setVaultBackendForTest(null);
+  }
+}, 30_000);
+
+// ADR-0849: the agent process keeps the environment of its start, so New session starts a new process when
+// the vault secrets a session gets are not the ones the running process started with.
+test("New session starts a new agent process after an answer changed the secrets a session gets, and keeps the process otherwise", async () => {
+  const { _setVaultBackendForTest } = await import("./engine_vault.ts");
+  const { vaultAnswerEnvNames, vaultDelete, vaultPut, workspaceRef } = await import("./vault_store.ts");
+  const { realpathSync } = await import("node:fs");
+  _setVaultBackendForTest(vaultKeyStore);
+  const ws = realpathSync(WS);
+  const ref = workspaceRef(ws, "ORDERS_DB");
+  const sessions = (): Trace[] => trace().filter((t) => t.method === "session/new");
+  const processes = (): number => new Set(sessions().map((t) => t.pid)).size;
+  try {
+    vaultPut({ ref, value: "postgres://db.example.com/orders", kind: "apikey", source: "typed", scope: { workspace: ws }, envName: "ORDERS_DB" });
+    process.env.FAKE_ACP_MODE = "clean";
+    await backend.prompt("first message", () => {});
+    await until(() => sessions().length === 1);
+    await backend.newSession();
+    await until(() => sessions().length === 2);
+    expect(processes()).toBe(1);
+    expect(vaultAnswerEnvNames([{ ref, name: "ORDERS_DB" }], "sessions")).toEqual(["ORDERS_DB"]);
+    await backend.newSession();
+    await until(() => sessions().length === 3);
+    expect(processes()).toBe(2);
+  } finally {
+    vaultDelete(ref);
+    _setVaultBackendForTest(null);
+  }
+}, 30_000);

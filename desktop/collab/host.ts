@@ -202,6 +202,8 @@ export class CollabHost {
    */
   pushEvent(event: ChatEvent, lane?: string): void {
     if (this.#stopped) return;
+    // ADR-0849: the question about saved secret names is for the host alone (it names folders and secrets).
+    if (event.type === "vault-env-names") return;
     // P-PWA-FOCUS.1: a LANE-scoped event is a different conversation, so it never folds into the master
     // transcript or the master's context gauge, and it goes ONLY to guests that asked to watch that lane.
     // No watcher means no send at all: a fleet of idle lanes must not stream tokens at a phone on cellular.

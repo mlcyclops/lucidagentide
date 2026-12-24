@@ -9,6 +9,7 @@
 // value: the engine's /api/vault/list never sends one, and these builders read only the named metadata
 // fields, so a stray field on an entry is never rendered either.
 
+import { workspaceNameState } from "../env_name_reserved.ts";
 import { esc } from "./format.ts";
 import { icon } from "./icons.ts";
 import { tipEsc } from "./tip_text.ts"; // P-TIP.1 (ADR-0599)
@@ -27,6 +28,10 @@ export interface VaultMetaView {
   expiresAt?: number;
   rotationIntervalDays?: number;
   last4?: string;
+  /** ADR-0849: the user's answer for an unusual env name ("sessions" / "not-sessions"). */
+  nameAnswer?: string;
+  /** ADR-0849: the engine says whether this env entry's name may go into an environment now ("in", "out", "ask"). */
+  nameState?: string;
 }
 /** /api/vault/list `status` (custody, crypto module, entry count). */
 export interface VaultStatusView {
@@ -65,9 +70,17 @@ export function whereUsed(m: VaultMetaView): string {
   const r = m.ref;
   if (r.startsWith("ws:")) {
     const env = m.envName ?? r.split(":").slice(2).join(":");
-    return `Workspace ${m.scope?.workspace ? folderName(m.scope.workspace) : "(unknown folder)"} \u00b7 ${env}`;
+    const state = workspaceNameState(env, m.nameAnswer);
+    const note = state === "in" ? ""
+      : state === "ask" ? " (waiting for your answer, not put into sessions)"
+      : workspaceNameState(env) === "out" ? " (reserved name, not put into sessions)" : " (not for sessions)";
+    return `Workspace ${m.scope?.workspace ? folderName(m.scope.workspace) : "(unknown folder)"} \u00b7 ${env}${note}`;
   }
-  if (r.startsWith("key:")) return `Provider key \u00b7 ${r.slice(4)}`;
+  if (r.startsWith("key:")) {
+    const note = m.nameState === "ask" ? " (waiting for your answer, not put into sessions)"
+      : m.nameState !== "out" ? "" : m.nameAnswer === "not-sessions" ? " (not for sessions)" : " (reserved name, not put into sessions)";
+    return `Provider key \u00b7 ${r.slice(4)}${note}`;
+  }
   if (r.startsWith("mcp:")) return `MCP server \u00b7 ${r.slice(4)}`;
   if (r.startsWith("account:")) return `Account \u00b7 ${r.slice(8)}`;
   if (r.startsWith("oauth:")) return `OAuth \u00b7 ${r.split(":")[1] ?? ""}`;
@@ -156,6 +169,31 @@ function backupForms(): string {
       </div></div>`;
 }
 
+/** ADR-0849: one question per workspace holding secrets whose names wait for the user's answer (not
+ *  reserved, not shaped like a credential, never answered), and one for such secrets saved for every
+ *  workspace. Each answer covers exactly the entries its question lists (their refs ride the buttons).
+ *  Empty when none waits. */
+export function envNameQuestionHtml(entries: readonly VaultMetaView[]): string {
+  const groups = new Map<string, Array<{ name: string; ref: string }>>(); // "" = every workspace
+  for (const m of entries) {
+    const ws = m.scope?.workspace;
+    const wsWaits = m.ref.startsWith("ws:") && !!ws && !!m.envName && workspaceNameState(m.envName, m.nameAnswer) === "ask";
+    const globalWaits = m.ref.startsWith("key:") && m.nameState === "ask";
+    if (!wsWaits && !globalWaits) continue;
+    const key = wsWaits ? ws! : "";
+    groups.set(key, [...(groups.get(key) ?? []), { name: wsWaits ? m.envName! : m.ref.slice(4), ref: m.ref }]);
+  }
+  return [...groups].map(([ws, items]) => {
+    items.sort((a, b) => a.name.localeCompare(b.name));
+    const where = ws ? `The ${esc(folderName(ws))} workspace has` : "LUCID has, for every workspace,";
+    const who = ws ? "sessions there start" : "sessions start";
+    return `<div class="prov vault-names" data-envnames-workspace="${esc(ws)}" data-envnames-shown="${esc(JSON.stringify(items))}">
+      <div class="prov-body"><div class="set-note">${icon("info", 12)} ${where} secrets saved under names that are not usual names for a secret: <b>${items.map((i) => esc(i.name)).join(", ")}</b>. Until you answer, ${who} without them.</div>
+      <div class="prov-row"><button class="btn-mini ok" data-envnames-answer="sessions">${icon("check", 12)} Keep using</button>
+        <button class="btn-mini" data-envnames-answer="not-sessions">${icon("close", 12)} Not for sessions</button></div></div></div>`;
+  }).join("");
+}
+
 /** The section body: status, one row per entry (or the empty state, or the load error), backup + restore. */
 export function vaultSectionBody(view: VaultListView | null, error?: string): string {
   if (!view) {
@@ -164,7 +202,7 @@ export function vaultSectionBody(view: VaultListView | null, error?: string): st
   const rows = view.entries.length
     ? view.entries.map(row).join("")
     : `<div class="empty">No secrets in the vault yet. Keys you add under Providers, git tokens and credentials the agent asks for land here.</div>`;
-  return `${statusNote(view.status)}<div class="vault-list">${rows}</div>${backupForms()}`;
+  return `${statusNote(view.status)}${envNameQuestionHtml(view.entries)}<div class="vault-list">${rows}</div>${backupForms()}`;
 }
 
 /** The whole section, in the markup of app.ts setCard(..., collapsible = true): collapsed unless `open`
@@ -193,7 +231,8 @@ export function parseVaultList(data: unknown): VaultListView | null {
     entries.push({
       ref: e.ref, label: str("label") ?? e.ref, kind: str("kind") ?? "other", source: str("source") ?? "typed",
       envName: str("envName"), last4: str("last4"), addedAt: num("addedAt") ?? 0, updatedAt: num("updatedAt") ?? 0,
-      rotatedAt: num("rotatedAt"), expiresAt: num("expiresAt"), rotationIntervalDays: num("rotationIntervalDays"),
+      rotatedAt: num("rotatedAt"), expiresAt: num("expiresAt"), rotationIntervalDays: num("rotationIntervalDays"), nameAnswer: str("nameAnswer"),
+      nameState: str("nameState"),
       ...(ws ? { scope: { workspace: ws } } : {}),
     });
   }

@@ -38,7 +38,8 @@ import { scanTextsForSecrets } from "../harness/agent/secret_guard.ts";
 import { writeAtomic } from "./atomic_file.ts";
 import { emitSecurityEvent, type SecurityDecision } from "./audit_export.ts";
 import { isEnvName, VAULT_KINDS, type VaultKind } from "./engine_vault.ts";
-import { isReservedEnvName, providerKeyEnvs } from "./env_name_policy.ts";
+import { providerKeyEnvs } from "./env_name_policy.ts";
+import { isReservedEnvName, workspaceNameState } from "./env_name_reserved.ts";
 import { startFallback, FallbackRefused, type FallbackOptions, type FallbackSession } from "./secret_fallback.ts";
 import {
   SECRET_MANAGER_LABELS, type SecretIntakeResult, type SecretManagerAnswer, type SecretManagerKind, type SecretManagerOutcome,
@@ -240,6 +241,8 @@ export class SecretIntake {
       meta = this.#deps.put({
         ref, value: clean, kind: p.request.kind, label: p.request.name, source: "agent-request",
         scope: p.workspace ? { workspace: p.workspace } : undefined, envName: p.request.envName ?? undefined,
+        // ADR-0849: the dialog showed an unusual name with its line; saving it is the user's answer.
+        ...(p.workspace && p.request.envName && workspaceNameState(p.request.envName) === "ask" ? { nameAnswer: "sessions" as const } : {}),
       });
     } catch (e) {
       const why = String((e as Error)?.message ?? e).slice(0, 200);
