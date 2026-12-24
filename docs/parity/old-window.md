@@ -31,7 +31,7 @@ mouse or by Search in a packaged Linux build and looked at.
 | Rail and Search: Agent Builder | `agentBuilder` | yes |
 | Search: Games and guides | `games` | yes |
 | Search: Plugin store; buy, sign in or install in the store | `plugins` | yes |
-| Open on a plugin that runs in a tab | `plugin/<id>` | no |
+| Open on a plugin that runs in a tab | `plugin/<id>` | yes, with a small trial plugin |
 | Search: Share session (live); "Sign in and share" at a relay that asks for an account | `share` | yes |
 | Search: Role KG Packs | `kgpacks` | yes |
 | Search: System resources | `resources` | yes |

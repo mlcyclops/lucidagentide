@@ -41,6 +41,8 @@ describe("the window beside the Rust app", () => {
     const shown = (): boolean => true;
     expect(typedWork([field("a", "a"), field(" "), field("search", "", true)], shown)).toBe("");
     expect(typedWork([field("x")], () => false)).toBe("");
+    const preview = { ...field("http://localhost:47100"), matches: (sel: string) => sel.split(", ").includes("#prevPath") } as HTMLInputElement;
+    expect(typedWork([preview], shown)).toBe(""); // the app fills the preview's address itself
     expect(typedWork([field("a", "a"), field("x")], shown)).toContain("not saved");
   });
 

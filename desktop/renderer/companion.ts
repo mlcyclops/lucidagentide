@@ -50,7 +50,7 @@ export function frameAddress(address: string, token: string, c: Companion | null
 }
 
 /** Fields the app shows its own state in, or that hold a search: nothing typed there is work. */
-const NO_WORK = '#input, [type="search"], [type="checkbox"], [type="radio"], [type="range"], [type="hidden"], [role="combobox"], [readonly], [data-palette]';
+const NO_WORK = '#input, #prevPath, [type="search"], [type="checkbox"], [type="radio"], [type="range"], [type="hidden"], [role="combobox"], [readonly], [data-palette]';
 
 /** What the user typed into a form and did not send. `shown`: whether the field is on screen. */
 export function typedWork(fields: Iterable<HTMLInputElement | HTMLTextAreaElement>, shown: (f: HTMLElement) => boolean = (f) => f.offsetParent !== null): string {
