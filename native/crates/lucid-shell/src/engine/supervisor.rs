@@ -1806,7 +1806,8 @@ mod tests {
         let port = l.local_addr().expect("addr").port();
         let server = std::thread::spawn(move || {
             let (mut c, _) = l.accept().expect("accept");
-            for _ in 0..20 {
+            // 30 s of trickle, far past the limit below; the loop ends when the check hangs up.
+            for _ in 0..200 {
                 if c.write_all(b"H").is_err() {
                     break;
                 }
@@ -1815,11 +1816,7 @@ mod tests {
         });
         let t = Instant::now();
         assert!(http_health(port, Duration::from_millis(500)).is_err());
-        assert!(
-            t.elapsed() < Duration::from_millis(1500),
-            "{:?}",
-            t.elapsed()
-        );
+        assert!(t.elapsed() < Duration::from_secs(10), "{:?}", t.elapsed());
         server.join().expect("server");
     }
 

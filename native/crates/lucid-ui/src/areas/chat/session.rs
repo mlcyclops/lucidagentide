@@ -12,7 +12,7 @@ use serde_json::Value as Json;
 
 use super::approvals::Approvals;
 use super::transcript::Transcript;
-use super::turn_end::Reasoning;
+
 use super::{ChatArea, Hud, Incoming, TurnView, push};
 use crate::areas::{AreaCtx, EngineCall, ShellEvent};
 
@@ -223,16 +223,7 @@ impl ChatArea {
         self.turn_id = Some(turn.to_owned());
         let at = self.transcript.resume_live();
         let hud = Hud::new("", usize::try_from(self.seq).unwrap_or_default(), now);
-        self.turns.insert(
-            at,
-            TurnView {
-                hud,
-                reasoning: Reasoning::default(),
-                no_response: None,
-                notes: Vec::new(),
-                end_text: None,
-            },
-        );
+        self.turns.insert(at, TurnView::new(hud));
         self.attach(ctx);
     }
 }

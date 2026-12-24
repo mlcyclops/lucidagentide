@@ -13,6 +13,7 @@
 
 mod boot;
 mod dialogs;
+mod frameless;
 mod prefs;
 mod screens;
 
@@ -34,7 +35,7 @@ use lucid_ui::areas::{
     Engine, MemPrefs, NoEngine, Relaunch, RelaunchOutcome, RelaunchTicket, UiPrefs,
 };
 use lucid_ui::engine::ApiEngine;
-use lucid_ui::shell::{MIN_SIZE, START_SIZE, Shell, WINDOW_TITLE};
+use lucid_ui::shell::{MIN_SIZE, START_SIZE, Shell, WINDOW_TITLE, bare_titlebar};
 use lucid_updater as _;
 
 use boot::{EndOnDrop, EngineRun, LIVENESS_EVERY, Launch, OBSERVE_EVERY, lock};
@@ -197,6 +198,9 @@ impl App {
 
     fn frame(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
+        // Takes effect on the next frame, so the first one is drawn unscaled behind the splash.
+        ctx.set_zoom_factor(self.shell.scale());
+        frameless::resize_edges(&ctx);
         if let Some(came) = self.arriving.as_ref().map(Receiver::try_recv)
             && !matches!(came, Err(TryRecvError::Empty))
         {
@@ -218,6 +222,7 @@ impl App {
         }
         match self.phase() {
             Phase::Starting => {
+                bare_titlebar(ui, self.shell.theme_id());
                 let product = self.product;
                 let waits = |tail: &str| front_door::waiting(tail).map(str::to_owned);
                 let waits = self.wire.as_ref().and_then(|w| w.output.read(waits));
@@ -225,6 +230,7 @@ impl App {
                     .show(ui, |ui| screens::splash(ui, product, waits.as_deref()));
             }
             Phase::Failed(why) => {
+                bare_titlebar(ui, self.shell.theme_id());
                 let offered: &[FailureChoice] = if self.wire.is_some() {
                     &[FailureChoice::Retry, FailureChoice::Quit]
                 } else {
@@ -442,6 +448,8 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(WINDOW_TITLE)
+            // `frame: false` (desktop/main.ts:722): the shell draws the title bar itself.
+            .with_decorations(false)
             .with_inner_size(START_SIZE)
             .with_min_inner_size(MIN_SIZE),
         ..Default::default()

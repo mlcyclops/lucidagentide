@@ -1,0 +1,80 @@
+{
+ "id": "E20",
+ "title": "Import from .env card",
+ "old": {
+  "manifest": "SETTINGS",
+  "entry": "SETTINGS-VAULTENV",
+  "upto": 6
+ },
+ "new": {
+  "steps": [
+   {
+    "click": {
+     "label": "Settings",
+     "role": "Button"
+    }
+   },
+   {
+    "type": {
+     "label": "Search settings"
+    },
+    "text": "Import from .env"
+   },
+   {
+    "key": "Enter"
+   }
+  ]
+ },
+ "elements": [
+  {
+   "name": "dialog",
+   "old": {
+    "css": "#settings"
+   },
+   "new": null
+  },
+  {
+   "name": "title",
+   "old": {
+    "css": ".set-title"
+   },
+   "new": null
+  },
+  {
+   "name": "search",
+   "old": {
+    "css": ".set-search"
+   },
+   "new": {
+    "label": "Search settings"
+   }
+  },
+  {
+   "name": "nav.first",
+   "old": {
+    "css": ".set-nav-it"
+   },
+   "new": {
+    "role": "Button",
+    "label": "Overview"
+   }
+  },
+  {
+   "name": "nav.models",
+   "old": {
+    "css": ".set-nav-it:nth-child(3)"
+   },
+   "new": {
+    "role": "Button",
+    "label": "Models & providers"
+   }
+  },
+  {
+   "name": "heading",
+   "old": {
+    "css": ".set-cat:not([hidden]) .set-cat-h"
+   },
+   "new": null
+  }
+ ]
+}

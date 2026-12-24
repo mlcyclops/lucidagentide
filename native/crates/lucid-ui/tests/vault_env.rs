@@ -129,6 +129,11 @@ fn harness(theme: &str, size: Vec2, engine: &FakeEngine) -> Harness<'static, Wor
     };
     let mut h = Harness::builder().with_size(size).build_ui_state(
         |ui, w: &mut World| {
+            if !lucid_ui_kit::look::enabled(ui.ctx()) {
+                lucid_ui_kit::look::enable(ui.ctx());
+                ui.ctx().request_repaint();
+                return;
+            }
             apply(ui.ctx(), w.palette);
             let actx = AreaCtx::new(w.palette, &w.req, &w.engine);
             if let Some(ws) = w.offer.take() {
