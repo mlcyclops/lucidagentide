@@ -400,6 +400,7 @@ impl ChatArea {
                 StreamItem::Event(e) => {
                     let e = e.into();
                     self.on_event(&e, ctx, now);
+                    Self::tell_left_out(&e, ctx);
                     self.each_part(|p, chat| p.on_turn_event(chat, &e, ctx, now));
                 }
                 StreamItem::End(r) => self.on_end(r, ctx, now),
@@ -578,6 +579,23 @@ impl ChatArea {
         if let Some(v) = last.and_then(|i| self.turns.get_mut(&i)) {
             v.notes.push(text);
         }
+    }
+
+    /// The session goes on, and the window says which part of LUCID it has not.
+    fn tell_left_out(e: &ChatEvent, ctx: &AreaCtx<'_>) {
+        let ChatEvent::ExtensionLeftOut(name) = e else {
+            return;
+        };
+        ctx.toast(
+            ToastOpts::new(
+                "A part of LUCID did not load",
+                format!(
+                    "Not available in this session: {name}. Everything that protects the session is. Reinstall LUCID to repair it."
+                ),
+            )
+            .tone(ToastTone::Warn)
+            .timeout(15_000.0),
+        );
     }
 
     fn on_event(&mut self, e: &ChatEvent, ctx: &AreaCtx<'_>, now: f64) {

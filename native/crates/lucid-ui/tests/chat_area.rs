@@ -446,6 +446,34 @@ fn transcript_links_go_through_open_external() {
     );
 }
 
+#[test]
+fn a_part_that_did_not_load_is_named_in_a_toast() {
+    const LEFT_OUT: &str = "{\"type\":\"extension-left-out\",\"name\":\"the second opinion on answers (judgment_extension)\"}\n{\"type\":\"done\",\"text\":\"ok\"}\n";
+    let state = Direct {
+        area: ChatArea::default(),
+        requests: Requests::default(),
+        engine: FakeEngine::answering(LEFT_OUT),
+    };
+    let mut h = Harness::builder().with_size(WIDE).build_ui_state(
+        |ui, s: &mut Direct| {
+            let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &s.requests, &s.engine);
+            s.area.composer_ui(ui, &ctx);
+            s.area.ui(ui, &ctx);
+        },
+        state,
+    );
+    h.run();
+    send(&mut h, "hi");
+
+    let toasts = h.state().requests.take_toasts();
+    assert_eq!(toasts.len(), 1, "{toasts:?}");
+    assert_eq!(toasts[0].title, "A part of LUCID did not load");
+    assert_eq!(
+        toasts[0].desc,
+        "Not available in this session: the second opinion on answers (judgment_extension). Everything that protects the session is. Reinstall LUCID to repair it."
+    );
+}
+
 fn evidence(name: &str, theme: &str, size: Vec2) {
     let mut h = harness(Box::new(FakeEngine::answering(STREAM)), theme, size);
     send(&mut h, "What is 2 + 2?");
