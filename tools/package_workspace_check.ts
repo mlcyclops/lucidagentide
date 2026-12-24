@@ -78,10 +78,13 @@ try {
 } catch (e) {
   failure = `${e instanceof Error ? e.message : String(e)}\n${out.slice(-1500)}\n${readFileSync(join(root, "engine.err"), "utf8").slice(-1500)}`;
 }
+// On Windows the engine's helpers do not end with it, and a folder one of them still uses cannot be removed.
+if (windows) Bun.spawnSync([join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe"), "/PID", String(engine.pid), "/T", "/F"], { stdout: "ignore", stderr: "ignore" });
 engine.kill();
 await engine.exited;
 model.stop();
-rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
+try { rmSync(root, { recursive: true, force: true, maxRetries: 40, retryDelay: 250 }); }
+catch (e) { console.error(`package: ${root} was not removed: ${e instanceof Error ? e.message : String(e)}`); }
 if (failure) { console.error(`package: ${failure}`); process.exit(1); }
 console.log(`omp answered in a workspace with a bunfig.toml, a .env${windows ? " and a bun.exe" : ""} of its own, and used none of them`);
 process.exit(0);
