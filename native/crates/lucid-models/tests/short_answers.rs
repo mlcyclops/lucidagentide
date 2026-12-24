@@ -646,6 +646,7 @@ fn every_required_file_that_is_missing_refuses_the_start() {
         "start_preload.ts",
         "dotenv_read.ts",
         "env_names.json",
+        "stderr_notice.ts",
         "omp_bun",
         "empty_bunfig.toml",
         "empty_tsconfig.json",
