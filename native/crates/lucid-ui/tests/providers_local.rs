@@ -529,6 +529,10 @@ fn providers_local_key_posts_to_vault_clears_and_esc_closes() {
     h.get_by_label(PH_REKEY).type_text("tok-secret-1");
     h.run();
     h.get_by_label("Save key").click();
+    // The fake answers inside the call and wakes no one, unlike the engine: the list read after the
+    // store is one frame further on.
+    h.run();
+    h.step();
     let t = toasts(&mut h);
     let stored = engine.posts("/api/vault/put");
     assert_eq!(
@@ -1022,6 +1026,8 @@ fn providers_local_key_without_its_provider_is_told() {
     h.run();
     type_into(&mut h, PH_REKEY, "tok-1");
     h.get_by_label("Save key").click();
+    h.run();
+    h.step();
     let titles: Vec<String> = toasts(&mut h).into_iter().map(|t| t.title).collect();
     assert_eq!(engine.posts("/api/vault/put").len(), 1);
     assert_eq!(titles, ["Couldn't save the provider"]);

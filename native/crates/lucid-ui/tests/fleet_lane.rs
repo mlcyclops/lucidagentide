@@ -7,6 +7,8 @@
 
 mod unlocked;
 
+mod double_press;
+
 use std::sync::{Arc, Mutex};
 
 use egui::{OutputCommand, Vec2};
@@ -953,4 +955,10 @@ fn lane_queue_hold_outlives_a_status_asked_before_the_remove_went_out() {
     }
     h.run_steps(1);
     assert!(h.query_by_label("Remove staged prompt 2").is_none());
+}
+
+#[test]
+fn a_second_press_takes_no_second_staged_prompt() {
+    let mut h = harness("lucid-dark", WIDE);
+    double_press::one_each(&mut h, "Remove staged prompt 1", removes);
 }

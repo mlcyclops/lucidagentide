@@ -21,6 +21,7 @@ use egui::{
 };
 use lucid_ui_kit::look::look;
 use lucid_ui_kit::paint::paint_icon;
+use lucid_ui_kit::parts::clicked_once;
 use lucid_ui_kit::parts::form::skeleton;
 use lucid_ui_kit::parts::{ButtonKind, TextInput, Tone, badge, surface};
 use lucid_ui_kit::type_scale::{CAPTION, CODE_SMALL, LABEL, ROW_LARGE};
@@ -588,7 +589,7 @@ fn recent_chip(ui: &mut Ui, kind: Folder, name: &str, path: &str) -> Option<Pres
         return Some(Press::Open);
     }
     let away = tooltip(away.on_hover_cursor(hand), "Remove from recents");
-    away.clicked().then_some(Press::Forget)
+    clicked_once(&away).then_some(Press::Forget)
 }
 
 impl Workspace {

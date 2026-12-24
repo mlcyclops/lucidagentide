@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use egui::{Id, Rect, Role, Sense, Stroke, StrokeKind, Ui, Vec2, WidgetInfo, pos2, vec2};
 use lucid_ui_kit::look::look;
 use lucid_ui_kit::paint::{alpha, mix, paint_icon};
+use lucid_ui_kit::parts::clicked_once;
 use lucid_ui_kit::parts::{Button, ButtonKind, TextInput};
 use lucid_ui_kit::type_scale::{SMALL, TINY, TypeStyle};
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone, tooltip};
@@ -536,7 +537,7 @@ impl Automations {
             tip: "Delete",
             ink: None,
         };
-        if at(ui, spot, "delete", |ui| btn.show(ui)).clicked() {
+        if clicked_once(&at(ui, spot, "delete", |ui| btn.show(ui))) {
             let body = json!({ "id": a.id });
             self.post(ctx, egui_ctx.clone(), "/api/automations/delete", &body);
         }

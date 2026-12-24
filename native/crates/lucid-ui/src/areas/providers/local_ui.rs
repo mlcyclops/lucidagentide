@@ -13,6 +13,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use egui::{Color32, Key, RichText, ScrollArea, Ui, vec2};
 use lucid_ui_kit::look::look;
+use lucid_ui_kit::parts::clicked_once;
 use lucid_ui_kit::parts::form::{Chip, Span, check, note_rich, select, skeleton};
 use lucid_ui_kit::parts::{Button, ButtonKind, NoteTone, TextInput, Tone as KitTone, keyed, tag};
 use lucid_ui_kit::type_scale::CAPTION;
@@ -29,7 +30,6 @@ use super::local_model::{
 use super::local_presets::{
     CHIPS_LABEL, LOCAL_MODEL_PRESETS, LocalModelDef, preset_chip_label, preset_chip_tip,
 };
-use crate::areas::settings::form::clicked_once;
 use crate::areas::settings::form::{
     ROW_GAP, bare_row, field_width, fold_form, icon_btn, name_lines, name_lines_height, note_lead,
     pick, plain_row, rule, saved_row, select_width, split_row, trail_width,
@@ -91,6 +91,8 @@ enum Msg {
     RowDiscovered(String, Reply),
     RowSaved(LocalProviderDef, Vec<String>, Vec<String>, Reply),
     KeyStored(KeyFor, Reply),
+    /// The providers as they are after a key was stored: the one it belongs to is saved with its ref.
+    Bind(LocalProviderDef, Reply),
     Saved(LocalProviderDef, Reply),
     Enclave(String, bool, Reply),
     Rebound(String, Reply),
@@ -214,6 +216,12 @@ fn warn(title: &str, desc: impl Into<String>) -> ToastOpts {
 
 fn danger(title: &str, desc: impl Into<String>) -> ToastOpts {
     ToastOpts::new(title, desc).tone(ToastTone::Danger)
+}
+
+/// A key that is in the vault while its provider was not saved with the reference.
+fn unbound(name: &str, why: &str) -> ToastOpts {
+    let desc = format!("The key is in the vault, but {name} does not use it yet. {why}");
+    danger("Couldn't save the provider", desc)
 }
 
 /// A click to act on after the frame's drawing.
@@ -545,9 +553,10 @@ impl LocalScreen {
                     move |r| Msg::Saved(d, r)
                 }),
                 Msg::KeyStored(KeyFor::Row(def, Bind::Yes), Ok(_)) => {
-                    let name = def.name.clone();
-                    self.upsert(ctx, &def, move |r| Msg::Rebound(name, r));
+                    let list = EngineCall::get("/api/local-providers");
+                    self.call(ctx, list, move |r| Msg::Bind(def, r));
                 }
+                Msg::Bind(stored, r) => refresh |= self.bind_key(ctx, stored, r),
                 Msg::KeyStored(KeyFor::Row(def, Bind::No), Ok(_)) => {
                     refresh = true;
                     ctx.toast(ToastOpts::new(
@@ -562,13 +571,7 @@ impl LocalScreen {
                             "Key stored in the vault",
                             format!("{name} - restart to apply."),
                         ),
-                        r => danger(
-                            "Couldn't save the provider",
-                            format!(
-                                "The key is in the vault, but {name} does not use it yet. {}",
-                                r.err().unwrap_or_else(|| "Try again.".to_owned())
-                            ),
-                        ),
+                        r => unbound(&name, &r.err().unwrap_or_else(|| "Try again.".to_owned())),
                     });
                 }
                 Msg::Enabled(id, on, r) => {
@@ -706,6 +709,33 @@ impl LocalScreen {
             format!("Found {n} model{}", if n == 1 { "" } else { "s" }),
             format!("{extra}. Edit the list if you only want some of them."),
         ));
+    }
+
+    /// Saves the provider of a just stored key as it is now, with only the key's vault ref set: it may
+    /// have been changed or removed while the vault was busy. True when the card should load again.
+    fn bind_key(&self, ctx: &AreaCtx<'_>, stored: LocalProviderDef, r: Reply) -> bool {
+        let name = stored.name;
+        let d = match r {
+            Ok(d) => d,
+            Err(why) => {
+                ctx.toast(unbound(&name, &why));
+                return true;
+            }
+        };
+        let mut all = d.get("providers").and_then(Value::as_array).into_iter();
+        let now = all.find_map(|l| {
+            l.iter()
+                .map(LocalProviderDef::from_json)
+                .find(|p| p.id == stored.id)
+        });
+        let Some(mut def) = now else {
+            let why = format!("{name} was removed meanwhile, so no provider uses it.");
+            ctx.toast(warn("Key stored in the vault", why));
+            return true;
+        };
+        def.vault_ref = stored.vault_ref;
+        self.upsert(ctx, &def, move |r| Msg::Rebound(name, r));
+        false
     }
 
     fn row_discovered(&self, ctx: &AreaCtx<'_>, id: &str, r: Reply) {

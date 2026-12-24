@@ -10,6 +10,7 @@ use egui::{
 };
 use lucid_ui_kit::look::{Part, look};
 use lucid_ui_kit::paint::{alpha, hairline, paint_icon};
+use lucid_ui_kit::parts::clicked_once;
 use lucid_ui_kit::parts::thread::{Open, Run, boxed, chevron, turned};
 use lucid_ui_kit::type_scale::{self, TypeStyle};
 use lucid_ui_kit::widgets::linediff::{DiffKind, PatchLineType, line_diff, patch_line_type};
@@ -369,7 +370,8 @@ pub(in super::super) fn close_button(ui: &mut Ui, tip: &str) -> bool {
     let at = Rect::from_center_size(rect.center(), Vec2::splat(12.0));
     paint_icon(p, at, "close", if hot { l.txt } else { l.txt_4 });
     let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
-    lucid_ui_kit::widgets::tooltip(r, tip).clicked()
+    // It takes its prompt or note out of a list that then closes up.
+    clicked_once(&lucid_ui_kit::widgets::tooltip(r, tip))
 }
 
 /// A button drawn as `part`: an optional glyph and its label, one line.

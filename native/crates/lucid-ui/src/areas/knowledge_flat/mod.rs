@@ -14,6 +14,7 @@ use std::collections::{HashMap, HashSet};
 use egui::{RichText, ScrollArea, TextEdit, Ui, UiBuilder, vec2};
 use lucid_api::knowledge::{CodeGraphView, KbGraphView, KgListView, encode_uri_component};
 use lucid_api::personal::{PersonalGraphData, PersonalStatus};
+use lucid_ui_kit::parts::clicked_once;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, one_line_label};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -788,7 +789,7 @@ impl Knowledge {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
                     // The button first, so a long name truncates instead of pushing it out.
-                    if personal && button(ui, "Remove").clicked() {
+                    if personal && clicked_once(&button(ui, "Remove")) {
                         unrelate = Some(e.clone());
                     }
                     one_line_label(ui, &format!("{way} {} ({})", name_of(other), e.relation));

@@ -7,6 +7,7 @@
 use egui::{Align, Layout, Rect, Response, Role, Sense, Ui, WidgetInfo, pos2, vec2};
 use lucid_ui_kit::look::look;
 use lucid_ui_kit::paint::paint_icon;
+use lucid_ui_kit::parts::clicked_once;
 use lucid_ui_kit::parts::form::{Span, check, field_label, link, note_rich, rich, select};
 use lucid_ui_kit::parts::thread::{chevron, turned};
 use lucid_ui_kit::parts::{
@@ -474,12 +475,6 @@ pub(crate) fn on_badge(ui: &mut Ui, row: &serde_json::Value) {
 pub(crate) enum RowPress {
     Toggle,
     Remove,
-}
-
-/// A press that is not the second or third of a double click. A list closes up when a row leaves, so the
-/// next press at the same place meets the next row.
-pub(crate) fn clicked_once(r: &Response) -> bool {
-    r.clicked() && !r.double_clicked() && !r.triple_clicked()
 }
 
 /// The Disable/Enable and Remove buttons of a saved connection.

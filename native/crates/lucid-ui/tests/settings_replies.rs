@@ -643,6 +643,80 @@ fn discover_keeps_what_was_changed_meanwhile() {
     );
 }
 
+/// Save key binds the provider as it is when the vault answers: what was changed meanwhile stays, also
+/// after Settings was opened again, and a provider that was removed is not brought back.
+#[test]
+fn save_key_keeps_what_was_changed_meanwhile() {
+    let list = |on: bool| {
+        local(1)
+            .replace(r#""authKind":"none""#, r#""authKind":"apikey""#)
+            .replace(r#""enabled":true"#, &format!(r#""enabled":{on}"#))
+            .replace(r#""enclave":false"#, &format!(r#""enclave":{on}"#))
+    };
+    let gone = r#"{"ok":true,"data":{"providers":[]}}"#.to_owned();
+    for (meanwhile, after) in [
+        ("changed", list(false)),
+        ("reopened", list(false)),
+        ("removed", gone),
+    ] {
+        let mut engine = all()
+            .get("/api/local-providers", &list(true))
+            .post("/api/vault/put", r#"{"ok":true,"data":{}}"#)
+            .post("/api/local-providers/enable", r#"{"ok":true}"#)
+            .post("/api/local-providers/delete", r#"{"ok":true}"#)
+            .post(
+                "/api/local-providers",
+                r#"{"ok":true,"data":{"saved":true}}"#,
+            );
+        engine.hold(Method::Post, "/api/vault/put");
+        let mut h = open("models", "localProviders", engine);
+        click(&mut h, "Key");
+        let ph = lucid_ui::areas::providers::local_ui::PH_REKEY;
+        h.get_by_label(ph).focus();
+        steps(&mut h, 2);
+        h.get_by_label(ph).type_text("typed");
+        steps(&mut h, 2);
+        click(&mut h, "Save key");
+        h.state_mut().engine =
+            std::mem::take(&mut h.state_mut().engine).get("/api/local-providers", &after);
+        match meanwhile {
+            "changed" => {
+                click(&mut h, "Enable / disable");
+                click(&mut h, "DGX enclave host, CUI-authorized");
+                h.state().requests.take_toasts();
+            }
+            "removed" => {
+                click(&mut h, "Remove this provider");
+                h.state().requests.take_toasts();
+            }
+            _ => {
+                h.state_mut().closed = true;
+                steps(&mut h, 4);
+                h.state_mut().closed = false;
+                steps(&mut h, 4);
+            }
+        }
+        let before = posts(&h, "/api/local-providers").len();
+        h.state().engine.release();
+        steps(&mut h, 6);
+        let saves = posts(&h, "/api/local-providers").split_off(before);
+        if meanwhile == "removed" {
+            assert_eq!(saves, Vec::<Value>::new(), "{meanwhile}");
+            let told = ("Key stored in the vault".to_owned(), ToastTone::Warn);
+            assert_eq!(said(&h), [told], "{meanwhile}");
+            continue;
+        }
+        assert_eq!(saves.len(), 1, "{meanwhile}: {saves:?}");
+        let p = &saves[0]["provider"];
+        assert_eq!(p["vaultRef"], "lpkey_lp-box-1", "{meanwhile}");
+        assert_eq!(
+            (&p["enabled"], &p["enclave"]),
+            (&json!(false), &json!(false)),
+            "{meanwhile}"
+        );
+    }
+}
+
 /// Two quick presses on "Add provider" add one.
 #[test]
 fn a_provider_is_added_once() {

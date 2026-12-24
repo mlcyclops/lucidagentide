@@ -5,6 +5,7 @@
 //! saveSchedule): the Agent's schedules, then the form that writes one engine scheduled job.
 
 use egui::{Button, Color32, Frame, Label, Margin, RichText, TextEdit, Ui, vec2};
+use lucid_ui_kit::parts::clicked_once;
 use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::widgets::{one_line_label, text_field, tooltip};
 use serde_json::{Value, json};
@@ -252,7 +253,7 @@ fn job_row(ui: &mut Ui, p: &Palette, j: &Job, now: i64, calls: &mut Vec<(Key2, E
                         ));
                     }
                 }
-                if tooltip(ui.button("Delete"), "Delete this schedule").clicked() {
+                if clicked_once(&tooltip(ui.button("Delete"), "Delete this schedule")) {
                     let body = json!({ "id": j.id });
                     calls.push((
                         Key2::JobChange,

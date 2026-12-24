@@ -5,6 +5,8 @@
 //! shapes (`native/fixtures/lucid-ui/fleet/builder/`): snapshot evidence and a box audit in Lucid
 //! Dark and Lucid Light, wide and narrow, plus the writes each control sends.
 
+mod double_press;
+
 use std::sync::{Arc, Mutex};
 
 use egui::Vec2;
@@ -598,4 +600,47 @@ fn a_schedule_waits_for_its_own_save_not_an_earlier_one() {
     assert_eq!(count(&calls, "/api/automations"), 0);
     release(&mut h);
     assert_eq!(count(&calls, "/api/automations"), 1);
+}
+
+#[test]
+fn a_second_press_takes_no_second_schedule() {
+    let (mut h, calls) = harness("lucid-dark", WIDE, Agents::Up);
+    show(&mut h, Screen::Schedule);
+    double_press::one_each(&mut h, "Delete", |_| count(&calls, "/api/jobs/delete"));
+}
+
+/// The allow-list closes up when a tool leaves it.
+#[test]
+fn a_second_press_takes_no_second_tool() {
+    let (mut h, _) = harness("lucid-dark", WIDE, Agents::Up);
+    show(&mut h, Screen::Canvas);
+    h.get_by_label("Tools").click();
+    h.run();
+    let tools = |h: &Harness<'static, State>| {
+        h.query_all_by_label_contains("the agent will be BLOCKED")
+            .count()
+    };
+    let all = tools(&h);
+    assert!(all >= 2, "{all}");
+    let first = |h: &Harness<'static, State>| {
+        let mut all = h.query_all_by_label_contains("the agent will be BLOCKED");
+        all.next().expect("a tool").rect().center()
+    };
+    h.query_all_by_label_contains("the agent will be BLOCKED")
+        .next()
+        .expect("a tool")
+        .scroll_to_me();
+    h.run_steps(4);
+    let at = first(&h);
+    double_press::double_click(&mut h, at);
+    assert_eq!(tools(&h), all - 1, "a double click");
+    h.hover_at(egui::pos2(1.0, 1.0));
+    h.run_steps(3);
+    h.query_all_by_label_contains("the agent will be BLOCKED")
+        .next()
+        .expect("a tool")
+        .focus();
+    h.run_steps(3);
+    double_press::enter_twice(&mut h);
+    assert_eq!(tools(&h), all - 2, "Enter twice");
 }

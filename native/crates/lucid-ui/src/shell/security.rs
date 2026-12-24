@@ -19,6 +19,7 @@ use egui::{
     StrokeKind, Ui, vec2,
 };
 use lucid_ui_kit::paint::{alpha, mix};
+use lucid_ui_kit::parts::clicked_once;
 use lucid_ui_kit::parts::{
     Button, ButtonKind, IconButton, IconButtonKind, Tone, empty_state, pill, section_sub, stat_chip,
 };
@@ -570,7 +571,9 @@ impl SecurityPanel {
                                  section. The call STAYS blocked - this only clears it from the \
                                  active queue. The audit record is kept.",
                             );
-                            if self.button(ui, dismiss) && !id.is_empty() {
+                            if clicked_once(&ui.add_enabled(!self.busy(), dismiss))
+                                && !id.is_empty()
+                            {
                                 *pressed = Some(Pressed {
                                     act: Act::Dismiss(id.clone()),
                                 });

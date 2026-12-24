@@ -21,6 +21,7 @@ use egui::{
     vec2,
 };
 use lucid_ui_kit::look::look;
+use lucid_ui_kit::parts::clicked_once;
 use lucid_ui_kit::parts::{IconButton, IconButtonKind};
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone, one_line_label, tooltip};
 
@@ -319,9 +320,8 @@ impl Composer {
                                 ui.set_max_width(120.0);
                                 tooltip(one_line_label(ui, thumb_tip(a)), thumb_tip(a));
                             });
-                            if lucid_ui_kit::widgets::icon_button(ui, "\u{d7}", REMOVE_IMAGE_LABEL)
-                                .clicked()
-                            {
+                            let x = lucid_ui_kit::widgets::icon_button;
+                            if clicked_once(&x(ui, "\u{d7}", REMOVE_IMAGE_LABEL)) {
                                 remove = Some(a.id.clone());
                             }
                         });

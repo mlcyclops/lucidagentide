@@ -8,6 +8,8 @@
 
 mod unlocked;
 
+mod double_press;
+
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
@@ -1051,4 +1053,26 @@ mod by_repo {
     fn lucid_light_narrow() {
         shot("lucid-light", "narrow");
     }
+}
+
+/// The next group's heading moves up when a group is disbanded.
+#[test]
+fn a_double_click_on_disband_frees_one_group() {
+    let mut h = harness("lucid-dark", WIDE, BOARDS_TWO);
+    make_group(&mut h);
+    h.run();
+    h.get_all_by_label("Group").nth(1).expect("chip").click();
+    h.run();
+    h.get_by_label("New group").click();
+    h.run();
+    h.get_by_label("New group").type_text("ops");
+    h.key_press(Key::Enter);
+    h.run();
+    let groups =
+        |h: &Harness<'static, State>| h.query_all_by_label_contains("Disband group").count();
+    assert_eq!(groups(&h), 2);
+    let first = h.query_all_by_label_contains("Disband group").next();
+    let at = first.expect("a group").rect().center();
+    double_press::double_click(&mut h, at);
+    assert_eq!(groups(&h), 1);
 }

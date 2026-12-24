@@ -10,6 +10,7 @@
 use egui::{Align, Layout, Role, Sense, Ui, WidgetInfo, vec2};
 use lucid_ui_kit::look::look;
 use lucid_ui_kit::paint::hairline;
+use lucid_ui_kit::parts::clicked_once;
 use lucid_ui_kit::parts::form::{self, Span, group_label, note_rich};
 use lucid_ui_kit::parts::{
     Button, ButtonKind, IconButton, IconButtonKind, NoteTone, TextInput, Tone, badge, badge_icon,
@@ -26,7 +27,6 @@ use super::super::form::{
 use super::embeddings::Secret;
 use super::{Card, CardReq};
 use crate::areas::providers::hub_ui::KEY_NOT_CLEARED;
-use crate::areas::settings::form::clicked_once;
 use crate::areas::{AreaCtx, EngineCall};
 
 /// `KEY_NOT_SAVED` in app.ts.

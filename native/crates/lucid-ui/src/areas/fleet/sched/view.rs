@@ -7,6 +7,7 @@
 use egui::{Id, Rect, Sense, Ui, Vec2, pos2, vec2};
 use lucid_ui_kit::look::look;
 use lucid_ui_kit::paint::paint_icon;
+use lucid_ui_kit::parts::clicked_once;
 use lucid_ui_kit::parts::{Button, ButtonKind, TextInput, Tone as Hue, pill, surface};
 use lucid_ui_kit::type_scale::{CAPTION, NOTE, SMALL, TypeStyle};
 
@@ -291,7 +292,7 @@ fn row(ui: &mut Ui, s: &JobsSheet, j: &Job, now: i64, running: &[String]) -> Opt
                 act = Some(Act::History(j.id.clone()));
             }
             let del = small("Delete").icon("trash").kind(ButtonKind::Danger);
-            if ui.add(del).clicked() {
+            if clicked_once(&ui.add(del)) {
                 act = Some(Act::Delete(j.id.clone()));
             }
         });

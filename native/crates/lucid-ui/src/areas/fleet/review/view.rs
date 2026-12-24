@@ -12,6 +12,7 @@ use egui::{
 };
 use lucid_ui_kit::look::look;
 use lucid_ui_kit::paint::{alpha, hairline};
+use lucid_ui_kit::parts::clicked_once;
 use lucid_ui_kit::parts::form::Chip;
 use lucid_ui_kit::parts::{Button, ButtonKind, set_face, surface};
 use lucid_ui_kit::type_scale::{CAPTION, NOTE, SMALL, TypeStyle};
@@ -610,7 +611,7 @@ fn pair(ui: &mut Ui, left: Button<'_>, right: Button<'_>) -> (bool, bool) {
         ui.add_space((ui.available_width() - used).max(0.0));
         let left = ui.add(left).clicked();
         ui.add_space(8.0);
-        (left, ui.add(right).clicked())
+        (left, clicked_once(&ui.add(right)))
     })
     .inner
 }

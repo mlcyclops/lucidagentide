@@ -22,6 +22,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use egui::accesskit::{Live, Role};
 use egui::{Align, Layout, Modal, RichText, ScrollArea, Ui, UiBuilder};
+use lucid_ui_kit::parts::clicked_once;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, one_line_label};
 use serde_json::Value as Json;
 
@@ -707,7 +708,8 @@ impl RecoverySupervisor {
                             ui.ctx().accesskit_node_builder(resp.id, |node| {
                                 node.set_description(about.trim_end());
                             });
-                            if resp.clicked() {
+                            // Every button of a notice ends in the stack closing up.
+                            if clicked_once(&resp) {
                                 pressed.push((n.id.clone(), act, resp.id));
                             }
                         }

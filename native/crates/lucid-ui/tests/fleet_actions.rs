@@ -6,6 +6,8 @@
 //! Light, wide and narrow, for the cards, the risk modal, the Check in card and the More menu;
 //! and the exact bodies each control sends.
 
+mod double_press;
+
 use std::sync::{Arc, Mutex};
 
 use egui::{Key, Vec2};
@@ -121,7 +123,7 @@ impl Engine for FakeEngine {
                         r#"{"ok":true,"data":{"ok":false,"reason":"the lane is held elsewhere"}}"#.to_owned()
                     }
                     "/api/fleet/queue/take" => {
-                        r#"{"ok":true,"data":{"ok":true,"item":{"text":"","images":[{"mimeType":"image/png","data":"iVBORw0KGgo="}]}}}"#.to_owned()
+                        r#"{"ok":true,"data":{"ok":true,"item":{"text":"","images":[{"mimeType":"image/png","data":"iVBORw0KGgo="},{"mimeType":"image/png","data":"iVBORw0KGgo="}]}}}"#.to_owned()
                     }
                     "/api/fleet/prompt" | "/api/fleet/drain" | "/api/fleet/retry" => {
                         "{\"type\":\"done\"}\n".to_owned()
@@ -775,4 +777,26 @@ fn actions_more_menu_and_next() {
     // The card it brings up scrolls into view, which takes a few frames.
     h.run_steps(10);
     assert_eq!(h.get_all_by_label("Check in").count(), 6);
+}
+
+/// Stop turns into Dismiss in place, and Dismiss takes the card out of the grid.
+#[test]
+fn a_second_press_on_stop_is_not_a_dismiss() {
+    let mut h = harness("lucid-dark", WIDE, one_lane("working", &json!([])));
+    let stop = "Stop the agent. The card stays so you can read it, and Respawn revives it in place. Click again once stopped to dismiss it.";
+    double_press::one_each(&mut h, stop, |h| posts(h).len());
+}
+
+/// Two images an Update brought back: the strip closes up when one is taken off.
+#[test]
+fn a_second_press_takes_no_second_pasted_image() {
+    let q = json!([{"text": "", "images": 1}]);
+    let mut h = harness("lucid-dark", WIDE, one_lane("working", &q));
+    h.get_by_label("Update staged prompt 1").click();
+    h.state_mut().engine.status = one_lane("working", &json!([]));
+    h.run_steps(4);
+    double_press::one_each(&mut h, "Remove pasted image 1", |h| {
+        2 - usize::from(h.query_by_label("Remove pasted image 1").is_some())
+            - usize::from(h.query_by_label("Remove pasted image 2").is_some())
+    });
 }

@@ -53,6 +53,17 @@ pub fn keyed<R>(
     ui.scope_builder(UiBuilder::new().scope_id(id), add).inner
 }
 
+/// The press on a button that takes its row out of a list. The list closes up, so nothing may press the
+/// button that moves into its place: the second and third click of a double click are not presses, and
+/// the keyboard focus is let go, so a second Enter meets nothing.
+pub fn clicked_once(r: &Response) -> bool {
+    let pressed = r.clicked() && !r.double_clicked() && !r.triple_clicked();
+    if pressed {
+        r.surrender_focus();
+    }
+    pressed
+}
+
 #[cfg(feature = "kittest")]
 fn forced_id() -> egui::Id {
     egui::Id::unique("lucid-ui-kit-forced-state")

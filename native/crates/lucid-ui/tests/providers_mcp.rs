@@ -7,6 +7,8 @@
 //! the official-domain gate, the connectors list and form, and the empty, error and
 //! engine-down states.
 
+mod double_press;
+
 use std::sync::{Arc, Mutex};
 
 use egui::Vec2;
@@ -695,4 +697,38 @@ fn providers_mcp_enter_does_not_connect_twice() {
         h.run();
     }
     assert_eq!(engine.posts("/api/mcp").len(), 1);
+}
+
+/// The connected servers close up when one is removed.
+#[test]
+fn a_second_press_takes_no_second_connector() {
+    let engine = connected();
+    let mut h = harness("lucid-dark", WIDE, Box::new(engine.clone()));
+    chip(&mut h, "Developer tools");
+    let remove = |h: &Harness<'static, Rig>| {
+        let mut all = h.query_all_by_label_contains("Remove ");
+        all.next().expect("a connector").rect().center()
+    };
+    h.query_all_by_label_contains("Remove ")
+        .next()
+        .expect("a connector")
+        .scroll_to_me();
+    h.run_steps(4);
+    let at = remove(&h);
+    double_press::double_click(&mut h, at);
+    assert_eq!(engine.posts("/api/mcp/remove").len(), 1, "a double click");
+}
+
+#[test]
+fn a_second_enter_removes_no_second_connector() {
+    let engine = connected();
+    let mut h = harness("lucid-dark", WIDE, Box::new(engine.clone()));
+    chip(&mut h, "Developer tools");
+    h.query_all_by_label_contains("Remove ")
+        .next()
+        .expect("a connector")
+        .focus();
+    h.run_steps(3);
+    double_press::enter_twice(&mut h);
+    assert_eq!(engine.posts("/api/mcp/remove").len(), 1, "Enter twice");
 }

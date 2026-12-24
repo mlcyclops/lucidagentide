@@ -15,6 +15,7 @@ use egui::{
 use lucid_api::sessions::Lanes;
 use lucid_ui_kit::look::look;
 use lucid_ui_kit::paint::paint_icon;
+use lucid_ui_kit::parts::clicked_once;
 use lucid_ui_kit::parts::{IconButton, IconButtonKind};
 use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::type_scale::TypeStyle;
@@ -550,7 +551,11 @@ fn action_button(
             line(&[(-4.5, -3.5), (-3.5, 6.0), (3.5, 6.0), (4.5, -3.5)]);
         }
     }
-    let clicked = response.clicked();
+    // Archive and Restore move the row out of its group; Delete only asks first.
+    let clicked = match glyph {
+        RowIcon::Archive | RowIcon::Restore => clicked_once(&response),
+        RowIcon::Trash | RowIcon::Rule => response.clicked(),
+    };
     tooltip(response, tip);
     clicked
 }

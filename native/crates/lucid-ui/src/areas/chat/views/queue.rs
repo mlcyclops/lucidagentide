@@ -8,6 +8,7 @@
 
 use egui::{Align, Layout, Sense, Ui, vec2};
 use lucid_ui_kit::look::look;
+use lucid_ui_kit::parts::clicked_once;
 use lucid_ui_kit::parts::thread::boxed;
 use lucid_ui_kit::parts::{Button, keyed};
 use lucid_ui_kit::type_scale::{CAPTION, TINY, TypeStyle};
@@ -178,7 +179,7 @@ pub fn stack_ui(
                             .inner;
                         for (label, tip, what) in &buttons {
                             let b = part_button(ui, push, None, label, PartSize::Fit);
-                            if tooltip(b, tip).clicked() {
+                            if clicked_once(&tooltip(b, tip)) {
                                 act = Some(*what);
                             }
                         }

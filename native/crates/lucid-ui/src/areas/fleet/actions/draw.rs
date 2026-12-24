@@ -11,6 +11,7 @@ use egui::{
 };
 use lucid_ui_kit::look::{Look, Part, look};
 use lucid_ui_kit::paint::alpha;
+use lucid_ui_kit::parts::clicked_once;
 use lucid_ui_kit::parts::{Button, ButtonKind, Dialog};
 use lucid_ui_kit::type_scale::{CAPTION, NOTE, TITLE, TypeStyle};
 use lucid_ui_kit::widgets::tooltip;
@@ -231,7 +232,8 @@ pub(crate) fn tool(ui: &mut Ui, a: &mut Actions, lane: &Lane, tool: Tool, models
             } else {
                 "Stop the agent. The card stays so you can read it, and Respawn revives it in place. Click again once stopped to dismiss it."
             };
-            if btn(ui, "close", tip, gone.then_some(l.red)).clicked() {
+            // Dismiss takes the card out of the grid, and Stop turns into Dismiss in place.
+            if clicked_once(&btn(ui, "close", tip, gone.then_some(l.red))) {
                 a.push(Act::Stop(lane.id.clone()));
             }
         }

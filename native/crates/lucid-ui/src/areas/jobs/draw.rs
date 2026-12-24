@@ -8,6 +8,7 @@ use egui::{
     Align, Button, Checkbox, Color32, ComboBox, DragValue, Frame, Layout, Modal, RichText, Role,
     ScrollArea, Sense, TextEdit, Ui, Vec2, WidgetInfo, vec2,
 };
+use lucid_ui_kit::parts::clicked_once;
 use lucid_ui_kit::widgets::{icon_button, one_line_label, text_field};
 
 use super::cron::DOW;
@@ -365,7 +366,7 @@ fn row(
                 out.push(Action::History(j.id.clone()));
             }
             let del = Button::new(RichText::new("Delete").color(color(ctx, "red", Color32::RED)));
-            if ui.add(del).clicked() {
+            if clicked_once(&ui.add(del)) {
                 out.push(Action::Delete(j.id.clone()));
             }
         });

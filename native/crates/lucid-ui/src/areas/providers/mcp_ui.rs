@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use egui::{
     Align, Color32, CornerRadius, Frame, Key, Margin, RichText, Role, ScrollArea, Stroke, Ui, vec2,
 };
+use lucid_ui_kit::parts::clicked_once;
 use lucid_ui_kit::parts::keyed;
 use lucid_ui_kit::widgets::{
     ToastOpts, ToastTone, button, one_line_label, secret_field, text_field,
@@ -897,13 +898,11 @@ fn server_row(ui: &mut Ui, ctx: &AreaCtx<'_>, m: &McpServer, act: &mut Option<Ac
                 {
                     *act = Some(Action::Toggle(m.id.clone(), !m.enabled));
                 }
-                if named(
+                if clicked_once(&named(
                     button(ui, "Remove"),
                     Role::Button,
                     &format!("Remove {}", m.name),
-                )
-                .clicked()
-                {
+                )) {
                     *act = Some(Action::Remove(m.id.clone()));
                 }
             });

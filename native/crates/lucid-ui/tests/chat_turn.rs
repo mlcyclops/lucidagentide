@@ -8,6 +8,8 @@
 
 mod chat_fake;
 
+mod double_press;
+
 use std::collections::VecDeque;
 use std::fmt;
 use std::sync::{Arc, Mutex};
@@ -984,4 +986,65 @@ fn a_removed_prompt_does_not_hand_its_focus_to_the_next() {
     h.key_press(Key::Enter);
     h.run();
     assert_eq!(staged(&h), ["second", "third"]);
+}
+
+/// The stack of staged prompts closes up when one leaves: a double click on a pill's button must not
+/// take the pill that moves into its place.
+#[test]
+fn a_double_click_takes_one_staged_prompt() {
+    const RUNS: &str = concat!(r#"{"type":"thinking","text":"Hmm."}"#, "\n");
+    for label in ["Remove staged prompt", "Update"] {
+        let engine = Script::default().on("/api/chat", Reply::Body(RUNS));
+        let mut h = direct(engine);
+        send(&mut h, "go");
+        for text in ["first", "second", "third"] {
+            send(&mut h, text);
+            h.get_by_label("Queue for next turn").click();
+            h.run();
+        }
+        h.state().requests.take_toasts();
+        let at = h.query_all_by_label(label).next().expect(label).rect();
+        double_press::double_click(&mut h, at.center());
+        let staged: Vec<String> = h
+            .state()
+            .area
+            .staged()
+            .iter()
+            .map(|q| q.text.clone())
+            .collect();
+        assert_eq!(staged, ["second", "third"], "{label}");
+        let toasts = h.state().requests.take_toasts().len();
+        assert!(toasts <= 1, "{label}: {toasts} messages");
+    }
+}
+
+/// Two notes: a double click dismisses the one under the pointer and leaves the one that moves up, and
+/// so do two Enters.
+#[test]
+fn a_second_press_on_dismiss_leaves_the_next_note() {
+    const BODY: &str = concat!(
+        r#"{"type":"health","action":"recover","reason":"run 1","needsUser":true}"#,
+        "\n",
+        r#"{"type":"health","action":"recover","reason":"run 2","needsUser":true}"#,
+        "\n",
+        r#"{"type":"done","text":"ok"}"#,
+        "\n"
+    );
+    for mouse in [true, false] {
+        let engine = Script::default().on("/api/chat", Reply::Body(BODY));
+        let mut h = direct(engine);
+        send(&mut h, "hi");
+        let first = h.query_all_by_label("Dismiss this note").next();
+        let first = first.expect("a note");
+        if mouse {
+            let at = first.rect().center();
+            double_press::double_click(&mut h, at);
+        } else {
+            first.focus();
+            h.run_steps(2);
+            double_press::enter_twice(&mut h);
+        }
+        assert!(!has(&h, "The session was restarted: run 1"), "{mouse}");
+        assert!(has(&h, "The session was restarted: run 2"), "{mouse}");
+    }
 }
