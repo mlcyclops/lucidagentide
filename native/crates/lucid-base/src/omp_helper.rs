@@ -76,7 +76,7 @@ struct Watched {
 }
 
 impl OmpHelpers {
-    /// Looks which units have a user. To be called before our agents are ended. Takes [`LOOK`] at most, and nothing
+    /// Looks which units have a user. To be called before our agents are ended. Takes 300 ms at most, and nothing
     /// where no helper runs.
     pub fn look(folders: Vec<PathBuf>) -> Self {
         let until = Instant::now() + LOOK;
@@ -126,8 +126,7 @@ fn work(folder: &Path, settle: &Receiver<Instant>, tell: &Sender<()>) -> io::Res
     let Ok(until) = settle.recv() else {
         return Ok(());
     };
-    // The units without a user at the look before. Only two such looks in a row count: the helper learns of an agent's end
-    // connection by connection, and one stopped in between keeps it for two seconds more.
+    // The units without a user at the look before. Two such looks in a row count: a user between two connections is not gone.
     let mut left = HashSet::new();
     let mut asked = HashSet::new();
     while Instant::now() < until {
