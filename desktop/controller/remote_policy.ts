@@ -47,8 +47,9 @@
 // `<base64url(JSON payload bytes)>.<base64url(ECDSA P-256 / SHA-256 DER signature over those bytes)>`.
 
 import { createHash, createPublicKey, verify, type KeyObject } from "node:crypto";
-import { lstatSync, realpathSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
+import { realpathSync } from "node:fs";
+import { dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
+import { realOf } from "../real_path.ts";
 import { fenceUntrusted } from "../../harness/prompt/untrusted.ts";
 import { classifyCommand, isDestructiveProgram, type RiskTier } from "../exec_policy.ts";
 
@@ -91,26 +92,6 @@ export function canonical(v: unknown): string {
  *  misreports the action cannot get a decision that matches the real one. */
 export const askDigest = (kind: string, title: string, input: string): string =>
   createHash("sha256").update(canonical({ kind, title, input })).digest("hex");
-
-/** The real path `abs` (absolute, no `..` segment) names: its longest existing ancestor realpath'd (symlinks,
- *  junctions and 8.3 short names resolved), the segments that do not exist yet re-appended. Null when that cannot
- *  be determined: a dangling link (writing through it lands wherever it points), a loop, a path through a file,
- *  an unreadable directory. */
-function realOf(abs: string): string | null {
-  const missing: string[] = [];
-  for (let cur = abs; ; ) {
-    try {
-      return join(realpathSync.native(cur), ...missing.reverse());
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "ENOENT") return null;
-      try { lstatSync(cur); return null; } catch { /* truly absent: step up */ }
-      const up = dirname(cur);
-      if (up === cur) return null;
-      missing.push(basename(cur));
-      cur = up;
-    }
-  }
-}
 
 /** `raw` resolved one segment at a time, each `..` taken from the REAL parent of what precedes it (a kernel opening
  *  the un-normalized path: `link/../x` is the link target's sibling, not the workspace's `x`). Null as `realOf`. */

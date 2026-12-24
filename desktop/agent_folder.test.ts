@@ -17,11 +17,13 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import {
   agentFiles, checkFolderChange, FolderChanges, isAgentFile, LINKED_WORKTREE_COPY, pathSpellings, readFolderJournal, rebase, recoverFolderChange,
-  repointState, repointText, rewriteAgentFiles, stageFor, STOPPED_MSG, treeDiff, unsafeFolder, within, writeFolderJournal,
+  repointState, repointText, rewriteAgentFiles, STAGE_MARK, stageFor, STOPPED_MSG, treeDiff, unsafeFolder, within, writeFolderJournal,
   type FolderChangeRequest, type FolderJournal, type FolderLane, type FolderProgress, type FolderRunDeps, type FolderState, type TreeEntry,
 } from "./agent_folder.ts";
 import { __resetSessionIndex, __setSessionIndexStore, archiveRootFor, listSessions, rekeySessions } from "./sessions.ts";
 import { readLaneLedger, relocateLaneLedger } from "./timeline.ts";
+import { lstatSync, symlinkSync } from "node:fs";
+import { dirname, parse } from "node:path";
 
 const WIN = process.platform === "win32";
 const roots: string[] = [];
@@ -368,14 +370,14 @@ describe("agents in the folder", () => {
     const res = await new FolderChanges().run({ from, to: join(r, "moved"), mode: "move", rewrite: true }, deps);
     expect(res).toEqual({ ok: false, error: "Stop the Fleet lane in this folder first (L1), then move it." });
   });
-  test("one change at a time per folder", async () => {
+  test("one change at a time", async () => {
     const r = tmp();
     const from = seedAgent(r);
     const changes = new FolderChanges();
     const gate = Promise.withResolvers<readonly FolderLane[]>();
     const first = changes.run({ from, to: join(r, "a"), mode: "copy", rewrite: true }, fakeDeps({ lanes: () => gate.promise }).deps);
     const second = await changes.run({ from, to: join(r, "b"), mode: "copy", rewrite: true }, fakeDeps().deps);
-    expect(second).toEqual({ ok: false, error: "Another folder change is running on this folder. Wait for it to finish." });
+    expect(second).toEqual({ ok: false, error: "Another folder change is running. Wait for it to finish." });
     gate.resolve([]);
     expect((await first).ok).toBe(true);
   });
@@ -476,9 +478,11 @@ describe("LUCID state that follows", () => {
     const { deps, s: f } = fakeDeps();
     const res = await new FolderChanges().run({ from, to, mode: "move", rewrite: false }, deps);
     expect(res.ok).toBe(true);
-    expect(f.maps).toHaveLength(1);
-    expect(fwd(f.maps[0]!(join(from, "pkg"))!)).toBe(fwd(join(to, "pkg")));
-    expect(f.maps[0]!(join(r, "elsewhere"))).toBeNull();
+    // The first pass only reads each chat's folder while the old folder is there; the second moves.
+    expect(f.maps).toHaveLength(2);
+    expect(f.maps[0]!(join(from, "pkg"))).toBeNull();
+    expect(fwd(f.maps[1]!(join(from, "pkg"))!)).toBe(fwd(join(to, "pkg")));
+    expect(f.maps[1]!(join(r, "elsewhere"))).toBeNull();
   });
 });
 
@@ -544,21 +548,22 @@ describe("chats and the lane ledger follow the folder", () => {
 });
 
 describe("an interrupted change is finished or undone at the next start", () => {
-  test("a copy in progress: its stage folder is removed; a stage path not named for the new folder never is", async () => {
+  test("a copy in progress: its marked stage folder is removed; a stage path not named for the new folder never is", async () => {
     const r = tmp();
     const from = seedAgent(r);
     const to = join(r, "copy");
     const stage = stageFor(to);
     put(stage, "AGENTS.md", "half");
+    put(stage, STAGE_MARK, "c1");
     const { deps, s } = fakeDeps();
-    s.journal = { v: 1, from, to, mode: "copy", rewrite: true, phase: "copying", stage, at: 0 };
+    s.journal = { v: 1, from, to, mode: "copy", rewrite: true, phase: "copying", stage, id: "c1", at: 0 };
     expect((await recoverFolderChange(deps))?.done).toMatch(/copy was removed/);
     expect(existsSync(stage)).toBe(false);
     expect(s.journal).toBeNull();
 
     const precious = join(r, "precious");
     put(precious, "keep.txt", "mine");
-    s.journal = { v: 1, from, to, mode: "copy", rewrite: true, phase: "copying", stage: precious, at: 0 };
+    s.journal = { v: 1, from, to, mode: "copy", rewrite: true, phase: "copying", stage: precious, id: "c1", at: 0 };
     await recoverFolderChange(deps);
     expect(read(precious, "keep.txt")).toBe("mine");
   });
@@ -614,5 +619,161 @@ describe("the copy check", () => {
   });
   test("the stage folder sits beside the new folder", () => {
     expect(basename(stageFor(join(tmpdir(), "app")))).toBe("app.lucid-copying");
+  });
+});
+
+// Real paths: every check judges where a path leads, not its text. Links need no privilege only off Windows.
+describe.skipIf(WIN)("checks judge the real path", () => {
+  /** A home with a protected folder, a link to it from a user folder, and a temp and clones root of its own. */
+  function linkedHome(): { r: string; home: string; omp: string; link: string; temp: string; clones: string } {
+    const r = realpathSync(tmp());
+    const home = join(r, "home"), omp = join(home, ".omp"), temp = join(r, "systmp"), clones = join(r, "clones");
+    for (const d of [omp, join(home, "projects"), temp, clones]) mkdirSync(d, { recursive: true });
+    const link = join(home, "projects", "app");
+    symlinkSync(omp, link, "dir");
+    return { r, home, omp, link, temp, clones };
+  }
+
+  test("a link in a user folder that leads to a protected folder is that protected folder", () => {
+    const h = linkedHome();
+    const protect = [h.home, h.omp];
+    expect(unsafeFolder(join(h.home, "projects", "plain"), protect, h.home, h.temp, h.clones)).toBeNull();
+    expect(unsafeFolder(h.link, protect, h.home, h.temp, h.clones)).toBe(`a folder LUCID or the system owns (${h.omp})`);
+    expect(unsafeFolder(join(h.link, "new"), protect, h.home, h.temp, h.clones)).toBe(`a folder LUCID or the system owns (${h.omp})`);
+  });
+  test("a new folder reached through a link into the old folder is inside it", () => {
+    const r = tmp();
+    const from = seedAgent(r);
+    const link = join(r, "shortcut");
+    symlinkSync(from, link, "dir");
+    expect(checkFolderChange({ from, to: join(link, "copy"), mode: "copy", rewrite: true })).toBe("The new folder cannot be inside the folder it is copied from.");
+  });
+  test("a Fleet lane working through a link to the folder holds a move", async () => {
+    const r = tmp();
+    const from = seedAgent(r);
+    const link = join(r, "shortcut");
+    symlinkSync(from, link, "dir");
+    const { deps } = fakeDeps({ lanes: async () => [{ name: "L1", cwd: link, status: "idle" }] });
+    const res = await new FolderChanges().run({ from, to: join(r, "moved"), mode: "move", rewrite: true }, deps);
+    expect(res).toEqual({ ok: false, error: "Stop the Fleet lane in this folder first (L1), then move it." });
+    expect(existsSync(join(from, "AGENTS.md"))).toBe(true);
+  });
+  test("a move of a folder that is itself a link is refused and names the real folder", async () => {
+    const r = tmp();
+    const real = seedAgent(r);
+    const from = join(r, "shortcut");
+    symlinkSync(real, from, "dir");
+    const to = join(r, "moved", "app");
+    const res = await new FolderChanges().run({ from, to, mode: "move", rewrite: false }, fakeDeps().deps);
+    expect(res).toEqual({ ok: false, error: `${from} is a link to ${real}. Move ${real} itself, or choose Copy or Point at.` });
+    expect(existsSync(real)).toBe(true);
+    expect(existsSync(to)).toBe(false);
+  });
+  test("a move by copy removes the folder it checked, even when a parent on the way is swapped for a link", async () => {
+    const r = tmp();
+    const from = seedAgent(r);
+    const other = join(r, "other");
+    put(other, "app/keep.txt", "keep");
+    const to = join(r, "other-volume", "app");
+    const swap = (): void => { renameSync(join(r, "work"), join(r, "work-aside")); symlinkSync(other, join(r, "work"), "dir"); };
+    const { deps } = fakeDeps({ rename: exdev, onJournal: (j) => { if (j?.phase === "committed") swap(); } });
+    const res = await new FolderChanges().run({ from, to, mode: "move", rewrite: false }, deps);
+    if (!res.ok) throw new Error(res.error);
+    expect(existsSync(join(other, "app", "keep.txt"))).toBe(true);
+  });
+  test("Main working through a link to the folder holds a copy", async () => {
+    const r = tmp();
+    const from = seedAgent(r);
+    const link = join(r, "shortcut");
+    symlinkSync(from, link, "dir");
+    const { deps, s } = fakeDeps({ busy: "a turn is running" });
+    s.settings = { workspace: link };
+    const res = await new FolderChanges().run({ from, to: join(r, "copy"), mode: "copy", rewrite: true }, deps);
+    expect(res).toEqual({ ok: false, error: "Main is working in this folder (a turn is running). Try again when it is done." });
+  });
+});
+
+describe("the temp-folder exemption needs a real temp folder", () => {
+  const home = join(tmpdir(), "lucid-agent-folder-home", "me");
+  const protect = [home, join(home, ".omp")];
+  const clones = join(tmpdir(), "lucid-agent-folder-clones");
+  test("a temp folder at the root does not exempt a protected folder", () => {
+    expect(unsafeFolder(join(home, ".omp"), protect, home, join(tmpdir(), "lucid-agent-folder-t"), clones)).not.toBeNull();
+    expect(unsafeFolder(join(home, ".omp"), protect, home, parse(home).root, clones)).not.toBeNull();
+  });
+  test("a temp folder that holds the home folder does not exempt it", () => {
+    expect(unsafeFolder(join(home, ".omp"), protect, home, dirname(home), clones)).not.toBeNull();
+    expect(unsafeFolder(home, protect, home, dirname(home), clones)).toBe("your home folder itself");
+  });
+});
+
+// Permission bits do not apply to the owner on Windows, nor to root.
+const posixUser = !WIN && process.getuid?.() !== 0;
+
+describe.skipIf(!posixUser)("an error reading the disk is not an empty place", () => {
+  test("a new folder whose parent cannot be read is refused, not taken as missing", () => {
+    const r = tmp();
+    const from = seedAgent(r);
+    const locked = join(r, "locked");
+    mkdirSync(locked);
+    chmodSync(locked, 0o000);
+    try {
+      expect(checkFolderChange({ from, to: join(locked, "copy"), mode: "copy", rewrite: true })).not.toBeNull();
+    } finally { chmodSync(locked, 0o755); }
+  });
+  test("a folder whose .git cannot be read is refused for a copy, not taken as no repository", () => {
+    const r = tmp();
+    const from = seedAgent(r);
+    put(from, ".git", "gitdir: /srv/repo/.git/worktrees/app\n");
+    chmodSync(from, 0o600);
+    try {
+      expect(checkFolderChange({ from, to: join(r, "copy"), mode: "copy", rewrite: true })).not.toBeNull();
+    } finally { chmodSync(from, 0o755); }
+  });
+});
+
+describe.skipIf(WIN)("a copy keeps modes", () => {
+  test("each folder and file keeps its mode, the top folder included; a link stays a link", async () => {
+    const r = tmp();
+    const from = seedAgent(r);
+    put(from, "private/key.txt", "k");
+    chmodSync(join(from, "private", "key.txt"), 0o600);
+    chmodSync(join(from, "private"), 0o700);
+    chmodSync(join(from, "assets"), 0o750);
+    symlinkSync(join(r, "elsewhere"), join(from, "out"));
+    chmodSync(from, 0o700);
+    const to = join(r, "copy");
+    const res = await new FolderChanges().run({ from, to, mode: "copy", rewrite: true }, fakeDeps().deps);
+    if (!res.ok) throw new Error(res.error);
+    const mode = (p: string): number => statSync(p).mode & 0o777;
+    expect(mode(join(to, "private", "key.txt"))).toBe(0o600);
+    expect(mode(join(to, "private"))).toBe(0o700);
+    expect(mode(join(to, "assets"))).toBe(0o750);
+    expect(mode(to)).toBe(0o700);
+    expect(lstatSync(join(to, "out")).isSymbolicLink()).toBe(true);
+  });
+});
+
+describe("a move by copy removes only what it checked", () => {
+  test("a file written into the old folder after the check keeps the old folder, and the user is told", async () => {
+    const r = tmp();
+    const from = seedAgent(r);
+    const to = join(r, "other-volume", "app");
+    const { deps } = fakeDeps({ rename: exdev, onJournal: (j) => { if (j?.phase === "committed") put(from, "late.txt", "new"); } });
+    const res = await new FolderChanges().run({ from, to, mode: "move", rewrite: true }, deps);
+    if (!res.ok) throw new Error(res.error);
+    expect(existsSync(join(from, "late.txt"))).toBe(true);
+    expect(res.data.removedOld).toBe(false);
+    expect(res.data.leftover).toMatch(/kept/);
+  });
+  test("a file changed in the old folder after the check keeps the old folder", async () => {
+    const r = tmp();
+    const from = seedAgent(r);
+    const to = join(r, "other-volume", "app");
+    const { deps } = fakeDeps({ rename: exdev, onJournal: (j) => { if (j?.phase === "committed") put(from, "README.md", "edited after the copy"); } });
+    const res = await new FolderChanges().run({ from, to, mode: "move", rewrite: true }, deps);
+    if (!res.ok) throw new Error(res.error);
+    expect(existsSync(join(from, "README.md"))).toBe(true);
+    expect(res.data.removedOld).toBe(false);
   });
 });

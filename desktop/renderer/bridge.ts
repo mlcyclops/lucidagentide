@@ -981,6 +981,8 @@ export interface LucidBridge {
   agentFolderChange(req: FolderChangeRequest): Promise<KgwReply<AgentFolderView>>;
   /** P-AGENT.FOLDER1: every folder change running in the engine, for the module's progress line. Null = no answer. */
   agentFolderProgress(): Promise<FolderProgress[] | null>;
+  /** P-AGENT.FOLDER2 (ADR-0852): what this engine's start did about a folder change the last one left, once; null when nothing. */
+  agentFolderRecovery(): Promise<{ done: string } | null>;
   /** P-AGENT.FOLDER1: stop the change of `from` while its copy is still being made or checked. */
   agentFolderCancel(from: string): Promise<{ cancelled: boolean } | null>;
   /** Release one quarantined call - the audited fail-closed override (ADR-0019 C). */
@@ -2242,6 +2244,7 @@ export const bridge: LucidBridge = {
   jobsExternalWake: (enabled) => post("/api/jobs/external-wake", { enabled }),
   agentFolderChange: (req) => postReply("/api/agents/folder", req),
   agentFolderProgress: () => getData("/api/agents/folder/progress"),
+  agentFolderRecovery: () => getData("/api/agents/folder/recovery"),
   agentFolderCancel: (from) => post("/api/agents/folder/cancel", { from }),
   sandboxGrantAdd: (mode) => post("/api/security/sandbox-grant/add", { mode }),
   securityDismiss: (id) => post("/api/security/dismiss", { id }),

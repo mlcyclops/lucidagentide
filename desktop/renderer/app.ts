@@ -19908,6 +19908,10 @@ function wire(): void {
     jobs: { list: () => bridge.jobsList(), create: (spec) => bridge.jobsCreate(spec), update: (id, patch) => bridge.jobsUpdate(id, patch), remove: (id) => bridge.jobsDelete(id), changed: () => { void refreshJobs(); } },
     perfTier: () => perfWatch.tier(),
   });
+  // P-AGENT.FOLDER2 (ADR-0852): a folder change the last engine was stopped in was finished or undone at start; say what.
+  void bridge.agentFolderRecovery().then((r) => {
+    if (r?.done) showToast({ tone: "warn", title: "An Agent folder change was interrupted", desc: `${r.done.charAt(0).toUpperCase()}${r.done.slice(1)}`, timeout: 15000 });
+  }).catch(() => {});
   // P-BUDDY.1 (ADR-0667): floating Agent buddies over the main composer and each Fleet card (Agent Worlds attaches its
   // own through initViz). They poll fleet status only while the grid or Agent Worlds is on screen.
   agentBuddies = mountAgentBuddies({
