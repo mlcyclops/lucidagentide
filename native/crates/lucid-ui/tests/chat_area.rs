@@ -77,6 +77,7 @@ impl Engine for FakeEngine {
         if [
             "/api/attention?names=app",
             "/api/build-info",
+            "/api/left-out",
             "/api/settings",
             "/api/auth",
             "/api/config",

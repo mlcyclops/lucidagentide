@@ -14,8 +14,8 @@ use serde_json::{Value, json};
 
 use super::super::fetch::{Call, Fetch, arr, b, not_done, ready, refusal, s};
 use super::super::form::{
-    RowPress, bare_row, field_width, icon_btn, note_icon, on_badge, pick, prov, prov_head,
-    prov_new, toggle_remove,
+    RowPress, after_last_row, bare_row, field_width, icon_btn, note_icon, on_badge, pick, prov,
+    prov_head, prov_new, toggle_remove,
 };
 use super::{Card, CardReq};
 use crate::areas::{AreaCtx, EngineCall};
@@ -181,7 +181,7 @@ impl Agents {
                 },
                 |ui| {
                     ui.add_enabled_ui(!busy, |ui| {
-                        icon_btn(ui, "check", "Connect", ButtonKind::Ok).clicked()
+                        after_last_row(icon_btn(ui, "check", "Connect", ButtonKind::Ok)).clicked()
                     })
                     .inner
                 },

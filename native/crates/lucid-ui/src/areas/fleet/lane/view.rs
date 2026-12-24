@@ -14,7 +14,7 @@ use lucid_ui_kit::look::{Look, look};
 use lucid_ui_kit::markdown::{self, prose};
 use lucid_ui_kit::paint::{alpha, hairline, mix, paint_icon};
 use lucid_ui_kit::parts::thread::{chevron, turned};
-use lucid_ui_kit::parts::{Chosen, context_menu, menu_item, paint_part};
+use lucid_ui_kit::parts::{Chosen, context_menu, keyed, menu_item, paint_part};
 use lucid_ui_kit::type_scale::{CAPTION, MICRO, TINY, TypeStyle};
 use lucid_ui_kit::widgets::linediff::DiffKind;
 use lucid_ui_kit::widgets::scroll_jump::{
@@ -593,10 +593,15 @@ pub(in super::super) fn queue_strip(ui: &mut Ui, lanes: &mut Lanes, lane: &Lane)
             ui.disable();
         }
         ui.spacing_mut().item_spacing.y = 4.0;
+        // The engine takes the first prompt when a turn ends, and the rest move up: a press stays with
+        // the prompt it began on.
+        let mut twins = std::collections::HashMap::new();
         for (i, s) in shown.iter().enumerate() {
-            let got = ui
-                .push_id(i, |ui| staged(ui, card, (i, shown.len()), s, running))
-                .inner;
+            let nth = twins.entry(&s.text).or_insert(0_usize);
+            *nth += 1;
+            let got = keyed(ui, ("staged", &s.text, *nth), |ui| {
+                staged(ui, card, (i, shown.len()), s, running)
+            });
             act = act.or(got);
         }
     });
@@ -768,6 +773,11 @@ fn staged_controls(
                 staged_button(ui, label, &name, tip)
             })
             .inner;
+        // Moving a prompt keeps it in the strip; the other buttons take it out.
+        let pressed = match what {
+            Action::Move(..) => pressed.clicked(),
+            _ => clicked_once(&pressed),
+        };
         if pressed {
             *act = Some(what);
         }
@@ -776,7 +786,7 @@ fn staged_controls(
 }
 
 /// `.fleet-q-btn`: a word, or an arrow or cross drawn as its character looks.
-fn staged_button(ui: &mut Ui, label: &str, name: &str, tip: &str) -> bool {
+fn staged_button(ui: &mut Ui, label: &str, name: &str, tip: &str) -> egui::Response {
     let l = look(ui.ctx());
     let (rect, r) = ui.allocate_exact_size(ui.available_size(), Sense::click());
     let on = ui.is_enabled();
@@ -811,7 +821,7 @@ fn staged_button(ui: &mut Ui, label: &str, name: &str, tip: &str) -> bool {
             p.galley(mid - g.size() / 2.0, g, ink);
         }
     }
-    tooltip(r.on_hover_cursor(CursorIcon::PointingHand), tip).clicked()
+    tooltip(r.on_hover_cursor(CursorIcon::PointingHand), tip)
 }
 
 /// The pasted-image strip over the composer (`paintAttachStrip`): the images an Update brought back ride the

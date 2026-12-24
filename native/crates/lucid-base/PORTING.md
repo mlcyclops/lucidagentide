@@ -573,7 +573,7 @@ Source: `desktop/repo_root.ts` @ `d097e5c2c2abc4477a461b552f6f37d861efb258`
 | repo_root.test.ts: a throwing probe is a failed probe, not a crash and not an accepted candidate | ts_repo_root_a_throwing_probe_is_a_failed_probe_not_a_crash_and_not_an_accepted_candidate |
 | repo_root.test.ts: nothing carries the gate: unproven, both probed paths named, root still nameable | ts_repo_root_nothing_carries_the_gate_unproven_both_probed_paths_named_root_still_nameable |
 | repo_root.test.ts: gatePath() resolves to a file that is actually on disk in this checkout | ts_repo_root_gate_path_resolves_to_a_file_that_is_actually_on_disk_in_this_checkout |
-| repo_root.test.ts: every omp -e asset acp_backend names is on disk under the resolved root | ts_repo_root_every_omp_e_asset_acp_backend_names_is_on_disk_under_the_resolved_root |
+| repo_root.test.ts: every extension file a session starts with is on disk under the resolved root | ts_repo_root_every_extension_file_a_session_starts_with_is_on_disk_under_the_resolved_root |
 | repo_root.test.ts: repoAsset builds under the resolved root | ts_repo_root_repo_asset_builds_under_the_resolved_root |
 | repo_root.test.ts: the refusal NAMES every path it probed, so a broken install is diagnosable from the message | ts_repo_root_the_refusal_names_every_path_it_probed_so_a_broken_install_is_diagnosable_from_the_message |
 | repo_root.test.ts: acp_backend.ts derives no repo root from import.meta | ts_repo_root_acp_backend_ts_derives_no_repo_root_from_import_meta |

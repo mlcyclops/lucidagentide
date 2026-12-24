@@ -21,6 +21,7 @@ use super::super::dock::menu_row;
 use super::super::lane::{self, Lanes};
 use super::super::model::lane_view_model::{LaneActivity, lane_stages};
 use super::super::skin::{IconBtn, at, band, line, line_in, mini, mini_width, select, text_width};
+use super::super::spawn::ModelOption;
 use super::super::wire::Lane;
 use super::{Act, Actions, Ask, RiskModal, StopCall, rules};
 use crate::areas::AreaId;
@@ -128,55 +129,51 @@ pub(crate) fn head_tags(l: &'static Look, lane: &Lane, now_ms: f64) -> [Option<H
 /// `.fleet-model { max-width }`.
 const MODEL_MAX: f32 = 168.0;
 
-fn model_words(lane: &Lane) -> &str {
-    if lane.acts.model.is_empty() {
-        "model"
-    } else {
-        &lane.acts.model
+fn model_words<'a>(lane: &'a Lane, models: &'a [ModelOption]) -> &'a str {
+    let id = lane.acts.model.as_str();
+    if id.is_empty() {
+        return "model";
     }
+    models
+        .iter()
+        .find(|m| m.value == id)
+        .map_or(id, |m| &m.label)
 }
 
 /// The model select is as wide as its words, its 4 px padding and Chromium's arrow.
-pub(crate) fn model_width(ui: &Ui, lane: &Lane) -> f32 {
+pub(crate) fn model_width(ui: &Ui, lane: &Lane, models: &[ModelOption]) -> f32 {
     let style = look(ui.ctx()).lane_model.text;
-    (text_width(ui, style, model_words(lane)) + 32.0)
+    (text_width(ui, style, model_words(lane, models)) + 32.0)
         .ceil()
         .min(MODEL_MAX)
 }
 
-fn model_select(ui: &mut Ui, a: &mut Actions, lane: &Lane, models: &[String]) {
+fn model_select(ui: &mut Ui, a: &mut Actions, lane: &Lane, models: &[ModelOption]) {
     let part = &look(ui.ctx()).lane_model;
     let x = &lane.acts;
-    let opts = rules::model_options(&x.model, models);
-    let mut pick = x.model.clone();
+    let words = model_words(lane, models);
+    let mut pick = x.model.as_str();
     let size = (ui.available_width(), part.size.y);
-    let combo = select(
-        ui,
-        ("fleet-model", &lane.id),
-        part,
-        size,
-        model_words(lane),
-        |ui| {
-            for m in &opts {
-                ui.selectable_value(&mut pick, m.clone(), m.as_str());
-            }
-        },
-    );
+    let combo = select(ui, ("fleet-model", &lane.id), part, size, words, |ui| {
+        for (value, label) in rules::model_options(&x.model, models) {
+            ui.selectable_value(&mut pick, value, label);
+        }
+    });
     let cid = combo.response.id;
     ui.ctx()
         .accesskit_node_builder(cid, |n| n.set_label("Agent model"));
     combo.response.on_hover_text(if x.model.is_empty() {
         "No model reported"
     } else {
-        x.model.as_str()
+        words
     });
     if pick != x.model {
-        a.push(Act::Model(lane.id.clone(), pick));
+        a.push(Act::Model(lane.id.clone(), pick.to_owned()));
     }
 }
 
 /// Draws one control of a card's head.
-pub(crate) fn tool(ui: &mut Ui, a: &mut Actions, lane: &Lane, tool: Tool, models: &[String]) {
+pub(crate) fn tool(ui: &mut Ui, a: &mut Actions, lane: &Lane, tool: Tool, models: &[ModelOption]) {
     let l = look(ui.ctx());
     let btn = |ui: &mut Ui, icon: &str, tip: &str, ink: Option<Color32>| {
         let name = lucid_ui_kit::widgets::tip_text::tip_name(tip);
@@ -438,13 +435,10 @@ pub(crate) fn card_body(
     let id = lane.id.clone();
     // Each band's buttons carry the band and, for an approval, the request in their ids, so a
     // band that replaces another never inherits its focus; a changed band also drops the focus.
-    let ask = lane
-        .approval
-        .as_ref()
-        .map(|x| (x.summary.as_str(), x.kind.as_str()));
+    let ask = lane.approval.as_ref();
     let run = a.run_of(&id);
-    if run.request.as_ref().map(|(s, k)| (s.as_str(), k.as_str())) != ask {
-        run.request = ask.map(|(s, k)| (s.to_owned(), k.to_owned()));
+    if run.request.as_ref() != ask {
+        run.request = ask.cloned();
         run.ask_whole = false;
     }
     let streaming = run.streaming;
@@ -670,11 +664,15 @@ fn approval(ui: &mut Ui, a: &mut Actions, lane: &Lane) {
             Some(&mut run.ask_whole),
         )
     });
-    match pressed {
-        Some(0) => a.push(Act::Answer(lane.id.clone(), true, false)),
-        Some(1) => a.push(Act::Answer(lane.id.clone(), true, true)),
-        Some(_) => a.push(Act::Answer(lane.id.clone(), false, false)),
-        None => {}
+    if let Some(button) = pressed {
+        // The request whose words are painted above, whatever a later status says.
+        let ask = lane.approval.as_ref().map_or("", |x| x.id.as_str());
+        a.push(Act::Answer(
+            lane.id.clone(),
+            ask.to_owned(),
+            button != 2,
+            button == 1,
+        ));
     }
 }
 

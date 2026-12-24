@@ -760,6 +760,59 @@ fn lane_queue_takes_no_second_press_until_the_next_status() {
     assert_eq!(removes(&h), 2, "a press after the next status goes through");
 }
 
+#[test]
+fn lane_queue_press_stays_with_the_prompt_it_began_on() {
+    let open = || {
+        let mut h = stepped("lucid-dark", WIDE, FakeEngine::default(), 0.03);
+        h.run();
+        h
+    };
+    let polls = |h: &Harness<'_, State>| {
+        let asked = h.state().engine.asked.lock().expect("lock");
+        asked.iter().filter(|p| *p == "/api/fleet/status").count()
+    };
+    // How many frames until the next status, so that the press is short and lies around it.
+    let mut h = open();
+    let before = polls(&h);
+    let frames = (1..4000).find(|_| {
+        h.step();
+        polls(&h) > before
+    });
+    let frames = frames.expect("a status read");
+    assert!(frames > 3);
+    let mut h = open();
+    for _ in 0..frames - 3 {
+        h.step();
+    }
+    let at = h.get_by_label("Remove staged prompt 1").rect().center();
+    let button = |h: &mut Harness<'_, State>, pressed| {
+        h.event(egui::Event::PointerMoved(at));
+        h.event(egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+    };
+    button(&mut h, true);
+    h.step();
+    // The turn ended and the engine took the first prompt: the second one is under the pointer now.
+    let first = r#"{"text":"Write the docs for the users route","images":0},"#;
+    assert!(STATUS.contains(first));
+    h.state_mut().engine.status = Some(STATUS.replacen(first, "", 1));
+    for _ in 0..6 {
+        h.step();
+    }
+    assert!(h.query_by_label("Remove staged prompt 2").is_none());
+    let now = h.get_by_label("Remove staged prompt 1").rect().center();
+    assert_eq!(now, at, "the second prompt moved up");
+    button(&mut h, false);
+    for _ in 0..3 {
+        h.step();
+    }
+    assert_eq!(removes(&h), 0, "{:?}", posts(&h));
+}
+
 /// The fixture status with one more lane (a pushed one) in `state`.
 fn status_with(id: &str, state: &str, turns: u32) -> String {
     STATUS.replacen(
@@ -954,4 +1007,56 @@ fn lane_queue_hold_outlives_a_status_asked_before_the_remove_went_out() {
     }
     h.run_steps(1);
     assert!(h.query_by_label("Remove staged prompt 2").is_none());
+}
+
+/// The strip is held until a status asked after the remove lands, and that can be between the two
+/// clicks of a double click: the row that moved up is still not pressed.
+#[test]
+fn a_status_between_two_clicks_lets_no_second_prompt_go() {
+    for mouse in [true, false] {
+        // Every frame is due for a status read.
+        let mut h = stepped("lucid-dark", WIDE, FakeEngine::default(), 3.0);
+        h.run_steps(6);
+        h.ctx
+            .options_mut(|o| o.input_options.max_double_click_delay = 60.0);
+        let button = h.get_by_label("Remove staged prompt 1");
+        let at = button.rect().center();
+        if mouse {
+            h.hover_at(at);
+        } else {
+            button.focus();
+        }
+        h.run_steps(2);
+        let mut now = h.ctx.input(|i| i.time);
+        // A frame `dt` seconds after the last one, whatever the harness's own step is.
+        let mut frame = |h: &mut Harness<'static, State>, dt: f64| {
+            now += dt;
+            h.input_mut().time = Some(now);
+            h.step();
+        };
+        for again in [false, true] {
+            if mouse {
+                h.drag_at(at);
+                frame(&mut h, 1.0 / 60.0);
+                h.drop_at(at);
+            } else if again {
+                // The key is still down: its repeat.
+                h.event(egui::Event::Key {
+                    key: egui::Key::Enter,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: true,
+                    modifiers: egui::Modifiers::default(),
+                });
+            } else {
+                h.key_down(egui::Key::Enter);
+            }
+            frame(&mut h, 1.0 / 60.0);
+            // The remove goes out and the next status, which lifts the hold, lands.
+            for _ in 0..4 {
+                frame(&mut h, 3.0);
+            }
+        }
+        assert_eq!(removes(&h), 1, "mouse {mouse}");
+    }
 }

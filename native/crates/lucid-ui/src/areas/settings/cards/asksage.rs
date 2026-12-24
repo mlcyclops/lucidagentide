@@ -388,8 +388,7 @@ impl AskSage {
                 None => self.send_only(ctx, &Value::Bool(true)),
             }
         }
-        // The original announces ON/off whatever the reply was (`app.ts:20671`). A message that
-        // says cloud providers are refused must be true, so only a confirming reply announces it.
+        // Only a reply that confirms the new state is announced as it.
         if let Some(r) = self.only_call.poll() {
             let confirmed = r
                 .as_ref()
