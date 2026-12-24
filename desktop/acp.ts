@@ -333,6 +333,12 @@ export class ACPClient {
   /** True once the child has exited or failed to spawn: the connection can never answer again. */
   get isDead(): boolean { return this.dead !== null; }
 
+  /** Whether the agent still owes an answer to a request of ours. */
+  get isWaiting(): boolean { return this.pending.size > 0; }
+
+  /** When the first prompt of any session was sent to this agent, on both clocks, or null. No tool ran before it. */
+  firstPrompt: { date: number; performance: number } | null = null;
+
   /** P-LIVENESS.1: the spawned child's pid (the root of the agent's process tree), while it runs. */
   get pid(): number | null { return this.dead === null ? (this.held ? this.held.hello.childPid : this.proc?.pid ?? null) : null; }
 
@@ -397,6 +403,7 @@ export class ACPClient {
       timer.unref?.();
     }
     opts.signal?.addEventListener("abort", onAbort, { once: true });
+    if (method === "session/prompt") this.firstPrompt ??= { date: Date.now(), performance: performance.now() };
     try { this.write({ jsonrpc: "2.0", id, method, params }); }
     catch (e) { this.pending.delete(id); cleanup(); reject(new Error(`acp: ${method} write failed: ${String(e)}`)); }
     return promise;

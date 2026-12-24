@@ -11,6 +11,7 @@ mod frame;
 mod inspector;
 mod mounts;
 mod nav;
+mod omp_needed;
 mod paint;
 mod places;
 mod rail;
@@ -175,6 +176,7 @@ pub struct Shell {
     opener: Option<Id>,
     relaunch: Option<(Relaunch, Vec<RelaunchTicket>)>,
     mounts: mounts::Mounts,
+    omp_needed: omp_needed::OmpNeeded,
     frame: frame::Frame,
     docks: windows::Docks,
     /// Width of the title bar's right group last frame.
@@ -220,6 +222,7 @@ impl Shell {
             opener: None,
             relaunch: None,
             mounts: mounts::Mounts::default(),
+            omp_needed: omp_needed::OmpNeeded::default(),
             frame: frame::Frame::default(),
             docks: windows::Docks::default(),
             bar_end_w: 260.0,
@@ -476,6 +479,7 @@ impl Shell {
         self.mounts_ui(ui, palette, &avoid, now_ms);
         self.search(ui, palette);
         self.frame_end(ui, palette, focused);
+        self.omp_needed.frame(ui, self.engine.as_ref());
         screen::publish(
             ui.ctx(),
             screen::Layout {

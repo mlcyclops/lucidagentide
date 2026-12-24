@@ -20,6 +20,8 @@ One JSON object in UTF-8, ended by a newline, at most 1 MiB. The starter may clo
 | `settingsToken` | token | the token for settings changes between programs ([settings-path.md](settings-path.md)) |
 | `engineSocket` | full path | the socket file the engine listens on instead of a port. Only with `publicPort` |
 | `engineSecret` | token | what the engine proves itself with to the program in front, new for every start. Only with `publicPort` |
+| `ompIdleMs` | whole number, 1 to 2147483647 | omp starts when it is needed and stops after this many milliseconds without use ([lean-start.md](lean-start.md)); without it omp runs all the time |
+| `whisperIdleMs` | whole number, 1 to 2147483647 | the same for whisper-server |
 
 A token is 32 to 512 printable ASCII characters without spaces. Unknown fields are ignored. A known field of the wrong kind, no line in time, or a line that is not such an object stops the engine with code 1 and `[engine] error: not started: <reason>`; the reason never holds any part of the line. Tokens named in the environment do not count when a line was announced.
 

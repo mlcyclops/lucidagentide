@@ -110,7 +110,7 @@ import { OpenAiCompatibleSttBackend, WhisperCppSttBackend, WhistleSttBackend, st
 import { WhistleClient, type WhistleTranscriber } from "../harness/voice/whistle_client.ts"; // CREATOR-WHISTLE (ADR-0432): the one in-process STT worker
 import { WHISTLE_ASSETS, WHISTLE_MODEL_SHA256, resolveWhistleDir, verifyWhistleAsset } from "./whistle_assets.ts"; // CREATOR-WHISTLE: pinned assets
 import { stageWhistleAssets } from "./whistle_stage.ts"; // CREATOR-WHISTLE: dev-run staging of the pinned assets
-import { installWhisper, removeWhisperModel, shouldAutostartWhisper, startWhisper, stopWhisper, whisperStatus as whisperRuntimeStatus, type WhisperRuntimeDeps } from "./whisper_runtime.ts"; // P-STT.2b: managed offline Whisper
+import { installWhisper, removeWhisperModel, shouldAutostartWhisper, startWhisper, stopWhisper, whisperOwned, whisperStatus as whisperRuntimeStatus, type WhisperRuntimeDeps } from "./whisper_runtime.ts"; // P-STT.2b: managed offline Whisper
 import { downloadWhisperModel, resolveWhisperBin, spawnWhisperServer } from "./whisper_manager.ts";
 import { stageWhisperBinary } from "./whisper_binary_stage.ts"; // P-STT.7: dev-run pinned-binary staging
 import { whisperServeUrl, type WhisperTier } from "./whisper_install.ts";
@@ -192,6 +192,7 @@ import { claimPairing, markTodo, meetingDetail, meetingsView, MEETING_HUB_CRED_R
 import { handleVaultRoutes, setMainVaultToken } from "./vault_routes.ts"; // P-VAULT-V2.1 (ADR-0474): /api/vault/*; loading it takes LUCID_VAULT_MAIN_TOKEN out of process.env
 import { MEETING_HUB_ENV } from "./cred_env.ts";
 import { CHALLENGE_HEADER, engineProof, HandoffError, takeHandoff } from "./engine_handoff.ts"; // ADR-0861
+import { WhisperOnDemand } from "./lean_start.ts"; // docs/parity/lean-start.md
 import { applyVaultEnv, vaultRedactEnv } from "./vault_env.ts"; // P-VAULT-V2.1 (ADR-0474): engine-side credential env; security review: a lane's redaction names
 import { handleVaultBackupRoutes } from "./vault_backup_routes.ts"; // P-VAULT-UI.1 (ADR-0475): /api/vault/backup|restore
 import { handleSessionTransferRoutes } from "./session_transfer_routes.ts"; // P-SESSXFER.1 (ADR-0682): /api/sessions/transfer|export|import
@@ -268,7 +269,11 @@ function settingsData() {
 // (verified live); faster-whisper / any OpenAI-compatible server serves /v1/audio/transcriptions - try
 // the whisper.cpp shape first, then the OpenAI shape ONLY on a real transport failure (never on silence,
 // which would mislabel a healthy server - see sttTransportFailed).
-async function transcribeClip(audio: Uint8Array, mimeType?: string, language?: string): Promise<{ text: string; note: string }> {
+function transcribeClip(audio: Uint8Array, mimeType?: string, language?: string): Promise<{ text: string; note: string }> {
+  const transcribe = () => transcribeNow(audio, mimeType, language);
+  return whisperOnDemand ? whisperOnDemand.use(transcribe) : transcribe();
+}
+async function transcribeNow(audio: Uint8Array, mimeType?: string, language?: string): Promise<{ text: string; note: string }> {
   const v = voiceSettings();
   const topts = { mimeType, language };
   const refused = voiceLockdownRefusal("stt", v.sttProvider, v);
@@ -711,7 +716,7 @@ const HANDOFF = await takeHandoff().then((h) => {
   if (hub) setMeetingHubToken(hub);
   Object.assign(process.env, credentials);
   takeSettingsToken(h.settingsToken);
-  return { mainToken: h.mainToken, publicPort: h.publicPort, engineSocket: h.engineSocket, engineSecret: h.engineSecret };
+  return { mainToken: h.mainToken, publicPort: h.publicPort, engineSocket: h.engineSocket, engineSecret: h.engineSecret, ompIdleMs: h.ompIdleMs, whisperIdleMs: h.whisperIdleMs };
 }, (e: unknown) => {
   console.error(`[engine] error: not started: ${e instanceof HandoffError ? e.message : "standard input could not be read"}`);
   process.exit(1);
@@ -815,6 +820,17 @@ if (parentWatch) {
   }, parentWatch.intervalMs);
   watchdog.unref?.(); // diagnostic, never a reason to keep the loop alive
 }
+// docs/parity/lean-start.md: with an idle time in the start line, whisper-server starts for the first clip instead, and only
+// its model is fetched here.
+let whisperTier: WhisperTier | undefined; // what the user started last
+const whisperOnDemand = HANDOFF?.whisperIdleMs ? new WhisperOnDemand({
+  idleMs: HANDOFF.whisperIdleMs,
+  wanted: () => shouldAutostartWhisper({ ...whisperRuntimeStatus(whisperDeps()), running: false }, voiceSettings()),
+  answers: () => whisperDeps().health(whisperRuntimeStatus(whisperDeps()).port),
+  start: () => startWhisper(whisperDeps(), { tier: whisperTier }),
+  owned: whisperOwned,
+  stop: () => { void stopWhisper(); },
+}) : null;
 // P-STT.6 + P-STT.7: autostart the managed offline Whisper so dictation works out of the box - in the
 // INSTALLED app (bundled binary) AND in a dev run that has a resolvable binary (the runtime-staged
 // pinned build, LUCID_WHISPER_BIN, or PATH). The gate (shouldAutostartWhisper, unit-tested) skips
@@ -826,6 +842,7 @@ void (async () => {
     const d = whisperDeps();
     const v = voiceSettings();
     if (!shouldAutostartWhisper(whisperRuntimeStatus(d), v)) return;
+    if (whisperOnDemand) { await installWhisper(d, undefined, () => {}); return; }
     const r = await startWhisper(d, {});
     console.log(r.ok ? `[whisper] autostarted${r.tier ? ` (${r.tier})` : " (adopted a running server)"}` : `[whisper] autostart did not run: ${r.reason}`);
   } catch (e) { console.warn("[whisper] autostart failed:", e); }
@@ -2384,6 +2401,11 @@ const IDENTITY_PORT = process.env.LUCID_MAIN_PID === String(process.ppid) ? Numb
 const LAST_SESSION_FILE = lastSessionPath(IDENTITY_PORT);
 const PREVIOUS_SESSION = readLastSession(LAST_SESSION_FILE);
 backend.configureRecovery({ persistSession: (sessionId) => { writeLastSession(LAST_SESSION_FILE, { sessionId, cwd: currentWorkspace(), at: Date.now() }); } });
+if (HANDOFF?.ompIdleMs) backend.startLean({
+  idleMs: HANDOFF.ompIdleMs,
+  neededElsewhere: () => pendingGuestPrompt ? "a guest's prompt waits" : collabManager.status().allowEdit ? "a guest may drive" : null,
+  sessionFile: sessionPathById,
+});
 // P-PWA-FOCUS.1: the lane-to-guest tap. ONE persistent observer, registered here at module scope right
 // after the lane manager exists (this file is evaluated once per engine process, and this statement sits
 // outside every route handler and every poll tick) - so it is installed exactly once and covers all lanes
@@ -4454,9 +4476,10 @@ return Bun.serve({
         const staged = await ensureWhisperBinary(); // P-STT.7: same stage-on-demand as install
         if (staged) return json({ ok: false, data: { ok: false, reason: staged }, error: staged });
         const rr = await startWhisper(whisperDeps(), { tier: typeof wb.tier === "string" ? (wb.tier as WhisperTier) : undefined });
+        if (rr.ok) { whisperTier = rr.tier; whisperOnDemand?.switched(true); }
         return json({ ok: rr.ok, data: rr, error: rr.reason });
       }
-      if (p === "/api/whisper/stop" && req.method === "POST") { const rr = await stopWhisper(whisperDeps()); return json({ ok: rr.ok, data: rr }); }
+      if (p === "/api/whisper/stop" && req.method === "POST") { whisperOnDemand?.switched(false); const rr = await stopWhisper(whisperDeps()); return json({ ok: rr.ok, data: rr }); }
       // P-STT.6 (ADR-0267): delete a downloaded model's weights (reclaim disk; the only path for the
       // no-longer-offered medium/large tiers). Fail-closed on the running tier - stop the server first.
       if (p === "/api/whisper/remove" && req.method === "POST") {
@@ -6505,7 +6528,7 @@ return Bun.serve({
         const pdText = typeof b.pdText === "string" ? b.pdText : undefined;
         return json({ ok: true, data: await trainerSetRole({ role, tasks, pdText }) });
       }
-      if (p === "/api/config") return json({ ok: true, data: await backend.getConfig() });
+      if (p === "/api/config") return json({ ok: true, ...(await backend.config(url.searchParams.get("fresh") === "1")) });
       // P-MODELDEF: the user's explicitly-chosen model (sticky default across launches). GET reads it;
       // POST {value} persists it ("" clears). The renderer sets it only on a genuine user pick.
       if (p === "/api/model/chosen") {
@@ -7657,6 +7680,13 @@ return Bun.serve({
         const reply = await answer();
         rewarm();
         return json({ ok: reply.ok, data: reply, ...(reply.error ? { error: reply.error } : {}) });
+      }
+      // docs/parity/lean-start.md: somebody is in front of the window. Answers once omp has the session open; without lean
+      // start there is nothing to do. With `keep` it only stays if it runs. UI token only.
+      if (p === "/api/needed" && req.method === "POST") {
+        if ((await readBody<{ keep?: unknown }>(req)).keep === true) { backend.keepAwake(); return json({ ok: true, data: { ready: false } }); }
+        try { await backend.needed(); return json({ ok: true, data: { ready: true } }); }
+        catch (e) { return json({ ok: false, error: clientError(e, "omp could not be started") }); }
       }
       // P-ASKLUCID.SPEED1: the panel opened: open a warm side-completion session for the first question now. UI
       // token only, no body, nothing returned but ok; a failure just means the question opens its own session.
