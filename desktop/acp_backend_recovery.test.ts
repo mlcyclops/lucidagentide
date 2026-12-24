@@ -307,6 +307,18 @@ describe("the model of a prompt sent while a fresh session still switches to it"
     setChosenModel("");
   }, 30_000);
 
+  test("the model that a switch leads to is shown in its own session only", async () => {
+    setChosenModel("acme/chosen");
+    process.env.FAKE_MODEL_SWITCH_MS = "20000";
+    const shown = async () => (await backend.getConfig()).find((c) => c?.id === "model")?.currentValue;
+    expect(await shown()).toBe("acme/chosen"); // the first session is open, and its switch runs
+    expect(backend.activeModelName()).toBe("acme/chosen");
+    await backend.loadSession("fake-session-1");
+    expect(await shown()).not.toBe("acme/chosen");
+    expect(backend.activeModelName()).not.toBe("acme/chosen");
+    setChosenModel("");
+  }, 30_000);
+
   test("a switch that does not end holds no prompt of another session", async () => {
     setChosenModel("acme/chosen");
     process.env.FAKE_MODEL_SWITCH_MS = "20000";

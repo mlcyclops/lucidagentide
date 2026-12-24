@@ -17,8 +17,8 @@
 
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { withFileLock } from "../engine_vault.ts";
 import { LANE_ID_RE, type LaneTurnRecord } from "../fleet_lanes.ts";
+import { asOnlyWriter } from "./store.ts";
 
 export interface ControllerLane {
   /** The engine lane id the controller addresses (`lane-<8 hex>`), kept across restarts. */
@@ -77,8 +77,7 @@ export class ControllerLaneStore {
   #change(change: () => void): boolean {
     this.#read();
     if (this.#broken) return false;
-    mkdirSync(dirname(this.#file), { recursive: true, mode: 0o700 });
-    return withFileLock(`${this.#file}.lock`, () => {
+    return asOnlyWriter(this.#file, () => {
       this.#read();
       if (this.#broken) return false;
       change();

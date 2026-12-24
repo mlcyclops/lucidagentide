@@ -40,7 +40,7 @@ export type AppLock =
   /** Another app holds the lock and did not answer in time: do not start, tell the user. */
   | { kind: "held" };
 
-interface Db { exec(sql: string): unknown; close(): void }
+export interface Db { exec(sql: string): unknown; close(): void }
 /** Garbage collection closes a database nobody refers to, and the lock with it. */
 const heldDbs = new Set<Db>();
 
@@ -53,9 +53,22 @@ async function openDb(path: string): Promise<Db> {
 
 /** One attempt. Null when it is held, or when another process is just trying: callers retry, see `groupLock`. */
 export async function tryFileLock(path: string): Promise<FileLock | null> {
+  createLockFile(path);
+  return lockDb(await openDb(path));
+}
+
+/** `tryFileLock` without a wait, for a caller that has the runtime's SQLite class at hand (controller/store.ts). */
+export function tryFileLockWith(Database: new (path: string) => Db, path: string): FileLock | null {
+  createLockFile(path);
+  return lockDb(new Database(path));
+}
+
+function createLockFile(path: string): void {
   // Owner-only from the start. "wx" never opens a file that is already there.
   try { closeSync(openSync(path, "wx", 0o600)); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e; }
-  const db = await openDb(path);
+}
+
+function lockDb(db: Db): FileLock | null {
   try {
     // The change makes a read-only file an error. It stays in memory, because nobody commits it.
     db.exec("PRAGMA busy_timeout=0; PRAGMA journal_mode=MEMORY; BEGIN EXCLUSIVE; PRAGMA user_version=1");

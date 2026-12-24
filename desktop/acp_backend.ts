@@ -880,9 +880,13 @@ class Backend {
   private modelSet: { sid: string | null; done: Promise<unknown> } | null = null;
   /** The session whose init (`sessioning`) has not started that switch yet. */
   private settling: string | null = null;
-  /** The model that switch leads to; "" when none runs. Until it ends omp still reports its own default, which the user
-   *  never picked: the window, a new Fleet agent and the last-used model go by this one. */
-  private modelNext = "";
+  /** The model that switch leads to, with its session. */
+  private modelNextOf: { sid: string | null; model: string } | null = null;
+  /** The model the switch of the open session leads to; "" when none runs. Until it ends omp still reports its own
+   *  default, which the user never picked: the window, a new Fleet agent and the last-used model go by this one. The
+   *  switch of another session says nothing about the open one. */
+  private get modelNext(): string { return this.modelNextOf?.sid === this.sessionId ? this.modelNextOf.model : ""; }
+  private set modelNext(model: string) { this.modelNextOf = model ? { sid: this.sessionId, model } : null; }
   /** How long a prompt waits for it. */
   modelWaitMs = SESSION_MS;
   private listener: ((e: ChatEvent) => void) | null = null;
@@ -1871,7 +1875,10 @@ class Backend {
         // open on the last-used model, else the best one the user's configured providers expose, THEN clamp it to
         // the managed policy (a no-op when unmanaged), so a remembered model the organization denies never stays.
         else set = this.applyStartupModel(remembered).catch(() => {}).then(() => this.enforceModelPolicy()).catch(() => ({ ok: false }));
-        this.modelSet = { sid, done: set.finally(() => { if (this.sessionId === sid) { this.modelNext = ""; this.syncModelEnv(); } }) };
+        this.modelSet = { sid, done: set.finally(() => {
+          if (this.modelNextOf?.sid === sid) this.modelNextOf = null;
+          if (this.sessionId === sid) this.syncModelEnv();
+        }) };
       })().finally(() => { this.sessioning = null; this.settling = null; });
     }
     await this.sessioning;

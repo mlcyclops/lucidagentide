@@ -325,3 +325,72 @@ fn stop_while_the_engine_is_down_says_so_and_arrives_once_it_is_up() {
         .collect();
     assert_eq!(paths, ["/api/chat", "/api/chat/cancel"], "nothing resumes");
 }
+
+/// Every item of `s` until one is a confirmed Stop.
+fn until_stopped(s: &lucid_ui::areas::EngineStream) -> Vec<StreamItem> {
+    let end = Instant::now() + Duration::from_secs(10);
+    let mut all = Vec::new();
+    while !all.iter().any(|i| matches!(i, StreamItem::Stopped(Ok(())))) {
+        assert!(Instant::now() < end, "not stopped: {all:?}");
+        std::thread::sleep(Duration::from_millis(5));
+        all.extend(s.poll());
+    }
+    all
+}
+
+/// Two Stops while the engine counts as down are one: the user reads once that the agent was not reached, and the
+/// engine gets one cancel for the turn once it is up.
+#[test]
+fn two_stops_while_the_engine_is_down_are_told_once_and_sent_once() {
+    let (port, log) = serve(|mut r| match r.path.as_str() {
+        "/api/chat/cancel" => r.json("200 OK", r#"{"ok":true,"data":{"cancelled":true}}"#),
+        _ => r.stream(&[SNAP]),
+    });
+    let e = engine(port);
+    let s = drop_then_down(&e, &log);
+    s.cancel();
+    s.cancel();
+    std::thread::sleep(Duration::from_millis(200));
+    let mut all = s.poll();
+    e.mark_up();
+    all.extend(until_stopped(&s));
+    std::thread::sleep(Duration::from_millis(500));
+    all.extend(s.poll());
+    let count = |want: fn(&StreamItem) -> bool| all.iter().filter(|i| want(i)).count();
+    assert_eq!(
+        count(|i| matches!(i, StreamItem::Stopped(Err(_)))),
+        1,
+        "{all:?}"
+    );
+    assert_eq!(
+        count(|i| matches!(i, StreamItem::Stopped(Ok(())))),
+        1,
+        "{all:?}"
+    );
+    assert_eq!(bodies(&log, "/api/chat/cancel"), [r#"{"turnId":"t1"}"#]);
+    // A Stop after that is a new one, and goes out at once.
+    s.cancel();
+    let end = Instant::now() + Duration::from_secs(10);
+    while bodies(&log, "/api/chat/cancel").len() < 2 {
+        assert!(Instant::now() < end, "the later Stop was not sent");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// The engine that came up does not know the turn (HTTP 409): it is a new one, and the turn ended with the old one. The
+/// chat is told that the turn is stopped, not left with "the agent may still be working".
+#[test]
+fn a_stop_that_waited_for_a_new_engine_ends_as_stopped() {
+    let (port, log) = serve(|mut r| match r.path.as_str() {
+        "/api/chat/cancel" => r.json("409 Conflict", r#"{"ok":false,"error":"no such turn"}"#),
+        _ => r.stream(&[SNAP]),
+    });
+    let e = engine(port);
+    let s = drop_then_down(&e, &log);
+    s.cancel();
+    e.mark_up();
+    let all = until_stopped(&s);
+    let told = |i: &&StreamItem| matches!(i, StreamItem::Stopped(Err(_)));
+    assert_eq!(all.iter().filter(told).count(), 1, "{all:?}");
+    assert_eq!(bodies(&log, "/api/chat/cancel").len(), 1);
+}

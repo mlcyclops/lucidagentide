@@ -273,6 +273,42 @@ describe("whisper-server", () => {
     expect(starting).toBe(true);
     expect(await Promise.all([first, clip()])).toEqual([true, true]);
   });
+
+  test("a start that never ends holds a clip for the limit and no later clip, also after the server was switched off", async () => {
+    let starts = 0;
+    const whisper = new WhisperOnDemand({
+      idleMs: 50, startWaitMs: 80, wanted: () => true, answers: async () => false, owned: () => false, stop: () => {},
+      start: () => { starts++; return new Promise(() => {}); },
+    });
+    const clip = async () => { const at = performance.now(); await whisper.use(async () => {}); return performance.now() - at; };
+    const never = Bun.sleep(2000).then(() => -1);
+    const [first, second] = await Promise.race([Promise.all([clip(), clip()]), never.then(() => [-1, -1])]);
+    expect(first).toBeGreaterThanOrEqual(70);
+    expect(second).toBeGreaterThanOrEqual(70);
+    expect(Math.max(first!, second!)).toBeLessThan(1000);
+    const later = await Promise.race([clip(), never]);
+    expect(later).toBeGreaterThanOrEqual(0);
+    expect(later).toBeLessThan(40);
+    whisper.switched(false);
+    const off = await Promise.race([clip(), never]);
+    expect(off).toBeGreaterThanOrEqual(0);
+    expect(off).toBeLessThan(40);
+    expect(starts).toBe(1);
+  });
+
+  test("a clip that comes after the server was switched off does not wait for a start that is under way", async () => {
+    const whisper = new WhisperOnDemand({
+      idleMs: 50, wanted: () => true, answers: async () => false, owned: () => false, stop: () => {},
+      start: () => Bun.sleep(300),
+    });
+    const first = whisper.use(async () => {});
+    await Bun.sleep(5);
+    whisper.switched(false);
+    const at = performance.now();
+    await whisper.use(async () => {});
+    expect(performance.now() - at).toBeLessThan(100);
+    await first;
+  });
 });
 
 describe.if(ALONE)("omp", () => {

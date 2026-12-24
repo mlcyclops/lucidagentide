@@ -210,12 +210,16 @@ export interface WhisperDeps {
   /** Whether this engine started the server that runs. */
   owned(): boolean;
   stop(): void;
+  /** How long a clip waits for a start. Absent: 45 s, above the 30 s that `startWhisper` gives the server to answer. */
+  startWaitMs?: number;
 }
 
 /** The managed whisper-server, started by the first clip that needs it. */
 export class WhisperOnDemand {
   private using = 0;
   private starting: Promise<void> | null = null;
+  /** The start that a clip has waited for in vain. No later clip waits for that one. */
+  private late: Promise<void> | null = null;
   private off = false;
   private readonly idle: IdleStop;
 
@@ -236,12 +240,15 @@ export class WhisperOnDemand {
   }
 
   private async ready(): Promise<void> {
-    // A start that is under way is waited for, whatever the settings say about a new one meanwhile.
-    if (!this.starting && (this.off || !this.d.wanted())) return;
-    this.starting ??= (async () => {
+    // Stopped by the user: no clip starts it or waits for it. Otherwise a start that is under way is waited for,
+    // whatever the settings say about a new one meanwhile.
+    if (this.off || (this.starting ? this.starting === this.late : !this.d.wanted())) return;
+    const starting = this.starting ??= (async () => {
       if (!(await this.d.answers())) await this.d.start();
     })().catch(() => {}).finally(() => { this.starting = null; });
-    await this.starting;
+    const limit = Promise.withResolvers<void>();
+    const timer = setTimeout(() => { this.late = starting; limit.resolve(); }, this.d.startWaitMs ?? 45_000);
+    await Promise.race([starting, limit.promise]).finally(() => clearTimeout(timer));
   }
 
   /** The user started or stopped the server in the settings. Stopped means that no clip starts it again. */

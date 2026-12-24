@@ -24,7 +24,7 @@ use common::{ENGINE, Folder, free_port, is_free, repo};
 use lucid_base::leftover_reaper::{
     ProcRow, ProcessOps as _, Signal, SystemProcesses, may_be_same, strict_descendants,
 };
-use lucid_shell::engine::front_door::{self, EXIT_PORT_BUSY, put_in_front};
+use lucid_shell::engine::front_door::{EXIT_PORT_BUSY, put_in_front};
 use lucid_shell::engine::launch::{EnvKeys, EnvPlan, SpawnPlan};
 use lucid_shell::engine::launch_keys::{Nonce, Token};
 use lucid_shell::engine::supervisor::{
@@ -408,10 +408,58 @@ fn only_the_front_door_says_that_the_engine_is_down() {
         assert!(began.elapsed() < HANG, "{}", app.sup.tail());
         std::thread::sleep(Duration::from_millis(5));
     }
-    let own = app.sup.door_lines();
-    assert!(!own.contains(said), "{own}");
-    assert!(!front_door::engine_is_down(&own), "{own}");
+    let own = app.sup.door();
+    assert!(!own.engine_is_down(), "{own:?}");
     app.quit();
+}
+
+/// A request that the front door refuses and writes down: a body far over the limit.
+fn refused(port: u16, method: &str, path: &str) {
+    let mut stream =
+        TcpStream::connect(SocketAddr::from((Ipv4Addr::LOCALHOST, port))).expect("it listens");
+    let request = format!(
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: 99999999999999\r\n\r\n"
+    );
+    stream.write_all(request.as_bytes()).expect("sent");
+    let _ = stream.read_to_end(&mut Vec::new());
+}
+
+/// Its word about the engine holds while requests that it refuses, and writes down, come in: one with a very long
+/// first word, then many.
+#[test]
+fn refused_requests_do_not_bring_a_down_engine_up() {
+    let (data, port) = (Folder::new(), free_port());
+    let app = App::up(&data.0, port, Engine::Counting);
+    // The front door starts the next engine after a pause that grows, so a later round has more time.
+    for round in 0..6 {
+        kill(app.programs().engine());
+        let began = Instant::now();
+        while !app.sup.door().engine_is_down() {
+            assert!(began.elapsed() < HANG, "{}", app.sup.tail());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        refused(port, &"A".repeat(9000), "/x");
+        for _ in 0..40 {
+            refused(port, "POST", &format!("/{}", "p".repeat(190)));
+        }
+        let last = format!("/last-{round}");
+        refused(port, "POST", &last);
+        while !app.sup.tail().contains(&last) {
+            assert!(began.elapsed() < HANG, "{}", app.sup.tail());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let down = app.sup.door().engine_is_down();
+        // Still down after the look: then it was down at the look.
+        if ask(port, "/say") == Some(503) {
+            assert!(down, "{:?}", app.sup.door());
+            return app.quit();
+        }
+        while app.sup.door().engine_is_down() || ask(port, "/say") != Some(200) {
+            assert!(began.elapsed() < HANG, "{}", app.sup.tail());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    panic!("the engine was up again before the look in every round");
 }
 
 /// The front door starts the next one, and the app's window is told.
@@ -422,14 +470,14 @@ fn a_crashed_engine_comes_back() {
     let clients = Clients::start(port);
     for _ in 0..rounds() {
         let before = app.programs();
-        assert!(!front_door::engine_is_down(&app.sup.door_lines()));
+        assert!(!app.sup.door().engine_is_down());
         kill(before.engine());
         let began = Instant::now();
-        while !front_door::engine_is_down(&app.sup.door_lines()) {
+        while !app.sup.door().engine_is_down() {
             assert!(began.elapsed() < HANG, "{}", app.sup.tail());
             std::thread::sleep(Duration::from_millis(5));
         }
-        while front_door::engine_is_down(&app.sup.door_lines()) {
+        while app.sup.door().engine_is_down() {
             assert!(began.elapsed() < HANG, "{}", app.sup.tail());
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -681,7 +729,7 @@ fn two_apps_on_one_data_folder_leave_each_other_alone() {
                 Ok(mut app) if way == EngineCrash => {
                     kill(programs.engine());
                     let began = Instant::now();
-                    while !front_door::engine_is_down(&app.sup.door_lines()) {
+                    while !app.sup.door().engine_is_down() {
                         assert!(began.elapsed() < HANG, "{}", app.sup.tail());
                         std::thread::sleep(Duration::from_millis(5));
                     }
@@ -728,10 +776,7 @@ fn a_start_that_waits_says_so_at_once() {
     let lock = lucid_base::common_lock::group_lock(&data.0, &group, Duration::ZERO);
     let lock = lock.expect("a lock").expect("it is free");
     let mut app = App::start(&data.0, port, Engine::Counting);
-    let waits = || {
-        app.output
-            .read(|tail| front_door::waiting(tail).map(str::to_owned))
-    };
+    let waits = || app.output.door().waiting().map(str::to_owned);
     let began = Instant::now();
     let why = loop {
         if let Some(why) = waits() {
@@ -745,8 +790,7 @@ fn a_start_that_waits_says_so_at_once() {
     assert!(why.contains(&named), "{why}");
     drop(lock);
     app.wait();
-    let waits = app.output.read(|tail| front_door::waiting(tail).is_some());
-    assert!(!waits, "it goes on");
+    assert_eq!(app.output.door().waiting(), None, "it goes on");
     app.quit();
 }
 

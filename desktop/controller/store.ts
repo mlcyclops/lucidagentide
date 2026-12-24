@@ -8,15 +8,42 @@
 // shown once to the human who paired, and stored only as an argon2id hash (Bun.password, no new dependency).
 // The token never leaves this module except in the pair() return value, and nothing here logs it.
 //
+// Another LUCID on the same data folder reads and writes the same file. A change is made under the operating system
+// lock `locks/<file name>.lock` beside it (common_lock.ts), which ends with its process, however that ends: a lock
+// file that a process left behind holds nobody. A change is a read and a write with no wait in it, so the lock is
+// asked for at most CHANGE_WAIT_MS; without it nothing is written and the change throws StoreBusy (routes.ts: 503).
+//
 // The file lives under the engine data root and is written owner-only (0600) through temp + rename, so a
 // torn write never replaces the store. A store that exists but does not parse is NOT treated as empty: it
 // refuses every token and every pair/unpair until a human fixes it (fail-closed, and no silent overwrite of
 // pairings the engine could not read).
 
+import { Database } from "bun:sqlite";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
-import { withFileLock } from "../engine_vault.ts";
+import { basename, dirname, join } from "node:path";
+import { tryFileLockWith } from "../common_lock.ts";
+
+/** How long a change waits for the change of another LUCID. */
+export const CHANGE_WAIT_MS = 2000;
+
+/** Another process held the change lock of a store file for CHANGE_WAIT_MS. Nothing was written. */
+export class StoreBusy extends Error {}
+
+/** Runs `change` as the only writer of `file` among the processes that share its folder. */
+export function asOnlyWriter<T>(file: string, change: () => T): T {
+  const folder = join(dirname(file), "locks");
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  const path = join(folder, `${basename(file)}.lock`);
+  for (const deadline = performance.now() + CHANGE_WAIT_MS; ;) {
+    const lock = tryFileLockWith(Database, path);
+    if (lock) {
+      try { return change(); } finally { lock.release(); }
+    }
+    if (performance.now() >= deadline) throw new StoreBusy(`another LUCID is changing ${basename(file)}; retry shortly`);
+    Bun.sleepSync(5 + Math.random() * 20);
+  }
+}
 
 export interface Pairing {
   id: string;
@@ -112,8 +139,7 @@ export class PairingStore {
   #change<T>(change: () => T): T {
     this.#read();
     if (this.#broken) return change(); // changes nothing, and says so
-    mkdirSync(dirname(this.#file), { recursive: true, mode: 0o700 });
-    return withFileLock(`${this.#file}.lock`, () => { this.#read(); return change(); });
+    return asOnlyWriter(this.#file, () => { this.#read(); return change(); });
   }
 
   /** Mint a pairing and its token. The token is returned ONCE and never stored in the clear.

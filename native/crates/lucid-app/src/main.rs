@@ -27,7 +27,6 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
-use lucid_shell::engine::front_door;
 use lucid_shell::engine::supervisor::LatestOutput;
 use lucid_shell::os::opener;
 use lucid_shell::os::single_instance::{self, Instance};
@@ -224,10 +223,9 @@ impl App {
             Phase::Starting => {
                 bare_titlebar(ui, self.shell.theme_id());
                 let product = self.product;
-                let waits = |tail: &str| front_door::waiting(tail).map(str::to_owned);
-                let waits = self.wire.as_ref().and_then(|w| w.output.read(waits));
-                egui::CentralPanel::default()
-                    .show(ui, |ui| screens::splash(ui, product, waits.as_deref()));
+                let door = self.wire.as_ref().map(|w| w.output.door());
+                let waits = door.as_ref().and_then(|d| d.waiting());
+                egui::CentralPanel::default().show(ui, |ui| screens::splash(ui, product, waits));
             }
             Phase::Failed(why) => {
                 bare_titlebar(ui, self.shell.theme_id());

@@ -42,7 +42,7 @@ import { closeLaneWorktree, createRemoteLaneWorktree, laneWorktreeRecord, remove
 import type { ControllerLane, ControllerLaneStore } from "./lane_store.ts";
 import { controllerOpenApi } from "./openapi.ts";
 import { DEFAULT_APPROVAL_HOURS, MAX_APPROVAL_HOURS, p256FromSpki, verifyRemoteDecision, type RemoteAsk } from "./remote_policy.ts";
-import { isLaneCount, PAIRING_NAME_RE, SPOKE_NODE_RE, type Pairing, type PairingStore, type RemotePolicy } from "./store.ts";
+import { isLaneCount, PAIRING_NAME_RE, SPOKE_NODE_RE, StoreBusy, type Pairing, type PairingStore, type RemotePolicy } from "./store.ts";
 
 /** Routes the controller token opens. pair/unpair are NOT here: they stay on the UI token. */
 export const CONTROLLER_ROUTES: ReadonlySet<string> = new Set(
@@ -99,9 +99,8 @@ export interface ControllerDeps {
    *  lane list and mistakes a lane still coming back for one that ended. */
   restoring?: Promise<unknown> | null;
   restoreWaitMs?: number;
-  /** Another LUCID on the same data folder has the controller lanes (dev.ts takes the `controller-lanes` lock at its
-   *  start, or does not get it). This engine then brings none back and starts none: the same lane id, folder and omp
-   *  session would otherwise run twice. */
+  /** Another LUCID on the same data folder has the controller lanes (`ownControllerLanes`). This engine then brings
+   *  none back and starts none: the same lane id, folder and omp session would otherwise run twice. */
   lanesElsewhere?: boolean;
 }
 
@@ -218,6 +217,53 @@ export const controllerPreamble = (name: string) =>
 
 /** The one entry point. `pairing` is the header token's verified pairing (null for the UI token or none). */
 export async function handleController(req: Request, path: string, pairing: Pairing | null, deps: ControllerDeps): Promise<Response> {
+  try {
+    return await route(req, path, pairing, deps);
+  } catch (e) {
+    // Another LUCID held a store file for the whole wait of a change (store.ts): nothing was written there.
+    if (e instanceof StoreBusy) return reply(503, { ok: false, error: e.message });
+    throw e;
+  }
+}
+
+/** Which lanes that a holder kept running an engine takes back: all of them, or only those that are, or are not, a
+ *  controller's. */
+export type HeldLanes = "all" | "controller" | "others";
+
+/** One LUCID on a data folder has the controller lanes. `take` asks once for the lock that says so, which goes with its
+ *  process. Until it is got, this engine counts as the second one: it brings no controller lane back, takes none back
+ *  from a holder and starts none, and asks again every `everyMs`, so that it takes the lanes over when the other LUCID
+ *  has closed. `reattach` (P-HOLDER.1) takes held lanes back; for a controller's it runs only with the lock and before
+ *  the restore, which then finds them running and does not start them a second time. Resolves after the first
+ *  question, with the lanes that came back then. */
+export async function ownControllerLanes(deps: ControllerDeps, take: () => Promise<boolean>, everyMs = 2000, reattach: (which: HeldLanes) => Promise<void> = async () => {}): Promise<string[]> {
+  deps.lanesElsewhere = true;
+  const mine = async (held: HeldLanes): Promise<string[]> => {
+    try {
+      await reattach(held);
+      return await restoreControllerLanes(deps);
+    } finally { deps.lanesElsewhere = false; }
+  };
+  if (await take().catch(() => false)) return mine("all");
+  console.log("[controller] another LUCID on this data folder has the controller lanes: none is brought back or started here");
+  await reattach("others");
+  const again = setInterval(() => {
+    void take().catch(() => false).then((got) => {
+      if (!got || !deps.lanesElsewhere || deps.restoring) return;
+      clearInterval(again);
+      // Requests wait for the lanes to be back, as at the start.
+      const back = mine("controller").then(
+        (lanes) => console.log(`[controller] the other LUCID has closed: the controller lanes are here now${lanes.length ? ` (restored ${lanes.join(", ")})` : ""}`),
+        (e) => console.warn("[controller] lane restore failed:", e),
+      ).finally(() => { if (deps.restoring === back) deps.restoring = null; });
+      deps.restoring = back;
+    });
+  }, everyMs);
+  again.unref?.();
+  return [];
+}
+
+async function route(req: Request, path: string, pairing: Pairing | null, deps: ControllerDeps): Promise<Response> {
   const url = new URL(req.url);
   // ADR-0501: nothing answers from a half-restored engine. A lane list read before the restore finished would show
   // a lane that is still coming back as gone, and a controller would end its task (seen live on the Azure spoke).

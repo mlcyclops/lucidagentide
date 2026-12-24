@@ -5,7 +5,7 @@
 // and the /api/controller/* policy (ownership, fixed workspace, fail-closed prompt scan, events, 403s).
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { scanAndDecide, type GateDecision } from "../../harness/security/gate.ts";
@@ -14,8 +14,8 @@ import type { TelemetryEvent } from "../../harness/telemetry/events.ts";
 import type { LaneView } from "../fleet_lanes.ts";
 import { apiAuthorized } from "../origin_guard.ts";
 import { ControllerLaneStore } from "./lane_store.ts";
-import { CONTROLLER_ROUTES, controllerPreamble, handleController, LANES_ELSEWHERE_ERROR, type ControllerDeps } from "./routes.ts";
-import { PairingStore, type Pairing } from "./store.ts";
+import { CONTROLLER_ROUTES, controllerPreamble, handleController, LANES_ELSEWHERE_ERROR, ownControllerLanes, type ControllerDeps } from "./routes.ts";
+import { CHANGE_WAIT_MS, PairingStore, type Pairing } from "./store.ts";
 
 let dir: string;
 let ws: string;
@@ -399,6 +399,102 @@ describe("two LUCIDs on one data folder", () => {
     second.advanceCrl(one.pairing.id, { version: 1, serials: [] }); // no remote policy: changes nothing
     expect(second.pairingForLane("lane-00000001")).toBeNull();
     expect(b.all().map((l) => [l.id, l.turns])).toEqual([["lane-00000002", 1]]);
+  });
+
+  test("a lock file that an earlier writer left behind holds no change", async () => {
+    const r = rig();
+    const { token } = await r.pair("hermes");
+    const file = join(dir, "controller-pairings.json");
+    // As a writer that was killed in its change leaves them: the file of the lock itself, and one that names a
+    // process which is alive (pid 1), written a moment ago.
+    expect(existsSync(join(dir, "locks", "controller-pairings.json.lock"))).toBe(true);
+    writeFileSync(`${file}.lock`, JSON.stringify({ pid: 1, token: "x", ts: Date.now() }));
+    writeFileSync(join(dir, "controller-lanes.json.lock"), JSON.stringify({ pid: 1, token: "x", ts: Date.now() }));
+    const at = performance.now();
+    expect((await r.call("spawn", (await r.store.verify(token))!, {})).status).toBe(200);
+    expect((await r.call("unpair", null, { name: "hermes" })).status).toBe(200);
+    expect(performance.now() - at).toBeLessThan(1500);
+    expect(await r.store.verify(token)).toBeNull();
+  });
+
+  test("a writer that is killed in its change holds nobody; one that stands still is waited for a short time, then 503", async () => {
+    const r = rig();
+    const { token } = await r.pair("hermes");
+    const file = join(dir, "controller-pairings.json");
+    const holder = `import { asOnlyWriter } from ${JSON.stringify(join(import.meta.dir, "store.ts"))};
+      asOnlyWriter(${JSON.stringify(file)}, () => { console.log("held"); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60000); });`;
+    const other = Bun.spawn([process.execPath, "-e", holder], { stdout: "pipe", stderr: "inherit" });
+    try {
+      expect(new TextDecoder().decode((await other.stdout.getReader().read()).value)).toContain("held");
+      let ticks = 0;
+      const timer = setInterval(() => { ticks++; }, 10);
+      const at = performance.now();
+      const busy = await r.call("unpair", null, { name: "hermes" });
+      const took = performance.now() - at;
+      clearInterval(timer);
+      expect([busy.status, busy.body.error]).toEqual([503, "another LUCID is changing controller-pairings.json; retry shortly"]);
+      expect(took).toBeGreaterThanOrEqual(CHANGE_WAIT_MS);
+      expect(took).toBeLessThan(CHANGE_WAIT_MS + 1500);
+      expect(ticks).toBeLessThan(5); // ponytail: the wait stands on the engine's loop, for CHANGE_WAIT_MS at most
+      expect((await r.store.verify(token))?.name).toBe("hermes"); // nothing was written
+      other.kill("SIGKILL");
+      await other.exited;
+      const again = performance.now();
+      expect((await r.call("unpair", null, { name: "hermes" })).status).toBe(200);
+      expect(performance.now() - again).toBeLessThan(1000);
+      expect(await r.store.verify(token)).toBeNull();
+    } finally {
+      other.kill("SIGKILL");
+    }
+  }, 20_000);
+
+  test("the second one asks for the controller lanes again, and has them once the first one has closed", async () => {
+    const r = rig();
+    const { pairing } = await r.pair("hermes");
+    // The first LUCID left a lane of this pairing.
+    r.store.addLane(pairing.id, "lane-0000000a");
+    r.deps.lanes.put({ id: "lane-0000000a", pairingId: pairing.id, name: "left", cwd: ws, model: "m", sessionId: null, turns: 0, transcript: [] });
+    r.deps.fleet.laneRunning = () => null; // no holder kept it running
+    let asked = 0, free = false;
+    // What it takes back from holders, and whether the lane was started before that.
+    const held: string[] = [];
+    const reattach = async (which: string) => { await Bun.sleep(5); held.push(`${which}${r.lanes.has("lane-0000000a") ? ", after the start" : ""}`); };
+    expect(await ownControllerLanes(r.deps, async () => { asked++; return free; }, 10, reattach)).toEqual([]);
+    expect(held).toEqual(["others"]); // a controller's lane stays with its holder: the first LUCID may take it back
+    await Bun.sleep(50); // a real timer asks again
+    expect(asked).toBeGreaterThan(2);
+    expect((await r.call("spawn", pairing, {})).status).toBe(503);
+    expect(r.spawns).toEqual([]);
+    free = true; // the first one has closed
+    const began = performance.now();
+    while (r.deps.lanesElsewhere) {
+      expect(performance.now() - began).toBeLessThan(2000);
+      await Bun.sleep(5);
+    }
+    // A request waits for the lanes to be back, then sees them and may start one.
+    expect((await r.call("lanes", pairing)).body.data.lanes.map((l) => l.id)).toEqual(["lane-0000000a"]);
+    expect(r.lanes.has("lane-0000000a")).toBe(true);
+    expect(held).toEqual(["others", "controller"]); // with the lock, and before the lane is started
+    expect((await r.call("spawn", pairing, {})).status).toBe(200);
+    const then = asked;
+    await Bun.sleep(40);
+    expect(asked).toBe(then); // it has the lock: nothing more to ask
+  });
+
+  test("the one that has the controller lanes takes every held lane back before it brings the others back", async () => {
+    const r = rig();
+    const { pairing } = await r.pair("hermes");
+    r.store.addLane(pairing.id, "lane-0000000b");
+    r.deps.lanes.put({ id: "lane-0000000b", pairingId: pairing.id, name: "left", cwd: ws, model: "m", sessionId: null, turns: 0, transcript: [] });
+    const held: string[] = [];
+    // The holder kept this lane's agent running: once it is taken back, the restore must not start it again.
+    r.deps.fleet.laneRunning = () => (held.length ? false : null);
+    r.deps.fleet.resumedTurn = () => null;
+    const reattach = async (which: string) => { await Bun.sleep(5); held.push(which); };
+    expect(await ownControllerLanes(r.deps, async () => true, 10, reattach)).toEqual(["lane-0000000b"]);
+    expect(held).toEqual(["all"]);
+    expect(r.spawns).toEqual([]);
+    expect(r.deps.lanesElsewhere).toBe(false);
   });
 
   test("the one that does not have the controller lanes starts none", async () => {
