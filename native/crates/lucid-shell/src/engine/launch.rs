@@ -546,7 +546,7 @@ fn set_idle_grace(env: &mut EnvPlan) {
     }
 }
 
-/// The whole `startDevServer` spawn: [`resolve_engine_spawn`] plus [`engine_env`] and [`set_idle_grace`].
+/// The whole `startDevServer` spawn: [`resolve_engine_spawn`] plus [`engine_env`] and `set_idle_grace`.
 pub fn plan(spawn: EngineSpawn, repo_root: &Path, inputs: &EngineEnvInputs<'_>) -> SpawnPlan {
     let mut env = engine_env(inputs);
     set_idle_grace(&mut env);

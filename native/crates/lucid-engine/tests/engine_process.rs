@@ -54,6 +54,42 @@ console.log("some other line");
 console.log("a later line");
 "#;
 
+/// omp's helper in `folder`, with one language server whose user leaves after the first look. Gives what it is asked to
+/// stop.
+#[cfg(unix)]
+fn omp_helper(folder: &Path) -> std::sync::mpsc::Receiver<Value> {
+    use std::io::{BufRead as _, BufReader, Write as _};
+    std::fs::write(folder.join("token"), "t").expect("written");
+    let listener = std::os::unix::net::UnixListener::bind(folder.join("daemon.sock"));
+    let listener = listener.expect("free");
+    let (tell, stopped) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("a connection");
+        let lines = BufReader::new(stream.try_clone().expect("the same")).lines();
+        let mut leases = 2;
+        for line in lines.map_while(Result::ok) {
+            let request: Value = serde_json::from_str(&line).expect("JSON");
+            let answer = match request["op"].as_str() {
+                None => serde_json::json!({ "v": 1, "daemon": {} }),
+                Some("list") => {
+                    leases = i32::from(leases == 2);
+                    let unit = serde_json::json!({
+                        "id": "lsp", "generation": "1", "state": "ready", "leases": leases,
+                        "policy": { "hold": "leases" },
+                    });
+                    serde_json::json!({ "id": request["id"], "ok": true, "result": { "units": [unit] } })
+                }
+                Some(_) => {
+                    let _ = tell.send(request);
+                    return;
+                }
+            };
+            writeln!(stream, "{answer}").expect("sent");
+        }
+    });
+    stopped
+}
+
 /// Held for writing while a port is tried, and for reading while a program is started. macOS marks a new socket as not to
 /// be inherited only in a second step. A program started in between keeps the socket for as long as it runs, and its port
 /// is taken for everybody else.
@@ -142,6 +178,8 @@ impl Program {
             .arg("--")
             .args(engine)
             .env("LUCID_DATA_ROOT", data)
+            // Never the helper of whoever runs the tests.
+            .env("OMP_DAEMON_DIR", data)
             .envs(env.iter().copied())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -522,6 +560,29 @@ async fn it_ends_with_the_program_that_started_it() {
         "it waits for nobody"
     );
     closed(behind(&answer)).await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn after_a_killed_app_it_settles_omps_helper() {
+    let data = Folder::new();
+    let stopped = omp_helper(&data.0);
+    let mut parent = Command::new("bun");
+    parent
+        .args(["-e", "setInterval(() => {}, 1000)"])
+        .kill_on_drop(true);
+    let mut parent = start(&mut parent);
+    let pid = parent.id().expect("runs").to_string();
+    let mut program = Program::start(&data.0, &[("LUCID_MAIN_PID", pid.as_str())]);
+    program.until_up().await;
+    assert!(stopped.try_recv().is_err(), "nothing while the app runs");
+    parent.kill().await.expect("it can be killed");
+    soon("the end", program.child.wait()).await.expect("ends");
+    let asked = stopped.try_recv().expect("it was asked");
+    assert_eq!(
+        (&asked["op"], &asked["unit"]),
+        (&"stop".into(), &"lsp".into())
+    );
 }
 
 #[tokio::test]

@@ -1181,6 +1181,51 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// A helper of omp's with one language server that has a user only at the first look, as when the agent ends.
+    #[cfg(unix)]
+    #[test]
+    fn the_end_of_the_run_settles_omps_helper() {
+        use std::io::{BufRead as _, BufReader, Write as _};
+        let root = std::env::temp_dir().join(format!("lucid-app-omp-{}", std::process::id()));
+        let l = no_engine(&root);
+        let folders = omp_helper::folders(|name| std::env::var_os(name), &l.home);
+        let folder = folders.first().expect("one");
+        assert!(folder.starts_with(&root), "not the user's own");
+        std::fs::create_dir_all(folder).expect("the folder");
+        std::fs::write(folder.join("token"), "t").expect("the token");
+        let listener = std::os::unix::net::UnixListener::bind(folder.join("daemon.sock"));
+        let listener = listener.expect("free");
+        let (mut run, _client) = EngineRun::start(&l, &Arc::default()).expect("start");
+        let helper = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("a connection");
+            let lines = BufReader::new(stream.try_clone().expect("the same")).lines();
+            let mut leases = 1;
+            for line in lines.map_while(Result::ok) {
+                let answer = if line.contains(r#""op":"stop""#) {
+                    return true;
+                } else if line.contains(r#""op":"list""#) {
+                    let number = line
+                        .split(r#""id":""#)
+                        .nth(1)
+                        .and_then(|l| l.split('"').next());
+                    let number = number.expect("a number");
+                    let unit = format!(
+                        r#"{{"id":"lsp","generation":"1","state":"ready","leases":{leases},"policy":{{"hold":"leases"}}}}"#
+                    );
+                    leases = 0;
+                    format!(r#"{{"id":"{number}","ok":true,"result":{{"units":[{unit}]}}}}"#)
+                } else {
+                    r#"{"v":1,"daemon":{}}"#.to_owned()
+                };
+                writeln!(stream, "{answer}").expect("sent");
+            }
+            false
+        });
+        assert!(run.end(QUIT_BUDGET));
+        assert!(helper.join().expect("no panic"), "it was asked to stop it");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// The process table of a made-up machine; it never answers when `rows` is `None`.
     struct Table {
         rows: Option<Vec<ProcRow>>,
