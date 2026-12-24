@@ -575,7 +575,7 @@ impl LocalScreen {
                     )),
                 },
                 Msg::Checked(shown, bind, key, r) => {
-                    let ended = self.store_checked(ctx, shown, bind, &key.0, r);
+                    let ended = self.store_checked(ctx, &shown, bind, &key.0, r);
                     self.rekeying &= !ended;
                     refresh |= ended;
                 }
@@ -753,7 +753,7 @@ impl LocalScreen {
     fn store_checked(
         &mut self,
         ctx: &AreaCtx<'_>,
-        shown: LocalProviderDef,
+        shown: &LocalProviderDef,
         bind: Bind,
         key: &str,
         r: Reply,
