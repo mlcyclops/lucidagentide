@@ -290,9 +290,10 @@ enum Load {
 
 #[derive(Debug)]
 enum Msg {
-    Config(Result<Configs, EngineError>),
+    /// With the number of the last pick when it was asked.
+    Config(Result<Configs, EngineError>, u64),
     /// The list of an earlier run of omp, `None` when there is none: ask for omp's own.
-    OldConfig(Option<Configs>),
+    OldConfig(Option<Configs>, u64),
     /// omp's own list did not come: what is known stays.
     KeepConfig,
     Auth(AuthStatus),
@@ -305,11 +306,11 @@ enum Msg {
     Local(Vec<LocalProviderRef>),
     Platform(String),
     Oauth(Result<Option<String>, String>),
-    /// The answer to a model pick, with what was picked before it.
-    Picked(Result<Configs, String>, String, String),
+    /// The answer to a model pick, with the model and the pick's number.
+    Picked(Result<Configs, String>, String, u64),
     Thought(Result<Configs, String>, String, String),
-    /// The re-read after a key or sign-in, with its number.
-    Refreshed(Result<Configs, String>, u64),
+    /// The re-read after a key or sign-in, with its number and that of the last pick when it was asked.
+    Refreshed(Result<Configs, String>, u64, u64),
     /// Whether a turn runs, for [`PickerScreen::restart_due`].
     TurnRuns(bool),
 }
@@ -363,6 +364,14 @@ pub struct PickerScreen {
     thinking: Option<Thinking>,
     /// The list shown is the kept copy; the engine has not answered yet.
     cached: bool,
+    /// Thinking level picks whose answer is still out.
+    thinks_out: u32,
+    /// The thinking level the engine last confirmed, while a pick is out.
+    think_before: Option<String>,
+    /// Number of the last model pick.
+    picks: u64,
+    /// The model the engine last confirmed, while a pick is on its way.
+    before: Option<String>,
     /// The row under the pointer and since when.
     hover: Option<(String, f64)>,
     /// Number of the last re-read sent, and whether its answer is still out.
@@ -480,10 +489,10 @@ impl PickerScreen {
     fn refresh_by(&mut self, call: EngineCall, ctx: &AreaCtx<'_>) {
         self.refresh += 1;
         self.refreshing = true;
-        let n = self.refresh;
+        let (n, picks) = (self.refresh, self.picks);
         self.call(ctx, call, move |r| {
             let r = r.map(|d| configs(&d)).map_err(|e| e.to_string());
-            Some(Msg::Refreshed(r, n))
+            Some(Msg::Refreshed(r, n, picks))
         });
     }
 
@@ -498,9 +507,9 @@ impl PickerScreen {
         self.refreshing
     }
 
-    /// Lands the re-read while the picker is not on screen.
+    /// Lands the re-read and the answer to a pick while the picker is not on screen.
     pub fn background(&mut self, ctx: &AreaCtx<'_>) {
-        if self.refreshing || self.restart_due {
+        if self.refreshing || self.restart_due || self.before.is_some() {
             self.drain(ctx);
         }
     }
@@ -539,7 +548,7 @@ impl PickerScreen {
         }
         curated_models(cfg, &self.opts())
             .into_iter()
-            .filter(|m| self.claude_ok || !is_api_only_model(&m.value) || is_gov_model(&m.value))
+            .filter(|m| self.unavailable(&m.value).is_none())
             .map(|m| {
                 let name = clean_model_name(&m.name).to_owned();
                 let current = m.value == cfg.current;
@@ -581,15 +590,15 @@ impl PickerScreen {
         self.gov = Read::Pending;
         self.managed = Read::Pending;
         self.policy_read += 1;
-        let read = self.policy_read;
+        let (read, picks) = (self.policy_read, self.picks);
         let inbox = Arc::clone(&self.inbox);
         ctx.engine().call(
             EngineCall::get("/api/config"),
             Box::new(move |res| {
                 let old = res.as_deref().is_ok_and(list_is_old);
                 let msg = match reply_data(res).map(|d| configs(&d)) {
-                    Ok(c) if old => Msg::OldConfig((!c.0.options.is_empty()).then_some(c)),
-                    config => Msg::Config(config),
+                    Ok(c) if old => Msg::OldConfig((!c.0.options.is_empty()).then_some(c), picks),
+                    config => Msg::Config(config, picks),
                 };
                 inbox
                     .lock()
@@ -636,6 +645,17 @@ impl PickerScreen {
         });
     }
 
+    /// Shows a list that was asked for after pick number `picks`. A pick made since keeps its model and
+    /// thinking levels.
+    fn land_config(&mut self, (mut c, thinking): Configs, picks: u64) {
+        if picks == self.picks {
+            self.thinking = thinking;
+        } else if let Some(Load::Ready(shown) | Load::Offline(shown)) = &self.config {
+            c.current.clone_from(&shown.current);
+        }
+        self.config = Some(Load::Ready(c));
+    }
+
     #[expect(clippy::too_many_lines, reason = "one arm per reply")]
     fn drain(&mut self, ctx: &AreaCtx<'_>) {
         let msgs = std::mem::take(&mut *self.inbox.lock().unwrap_or_else(PoisonError::into_inner));
@@ -644,33 +664,38 @@ impl PickerScreen {
         }
         for m in msgs {
             match m {
-                Msg::Config(Ok((c, thinking))) => {
+                Msg::Config(Ok(c), picks) => {
                     self.cached = false;
-                    self.thinking = thinking;
-                    self.config = Some(Load::Ready(c));
+                    self.land_config(c, picks);
                 }
-                Msg::OldConfig(known) => {
+                Msg::OldConfig(known, picks) => {
                     // Shown as "updating" until omp's own list is here.
                     self.cached = true;
-                    if let Some((c, thinking)) = known {
-                        self.thinking = thinking;
-                        self.config = Some(Load::Ready(c));
+                    if let Some(c) = known {
+                        self.land_config(c, picks);
                     }
                     let nothing = !matches!(self.config, Some(Load::Ready(_)));
+                    let picks = self.picks;
                     self.call(ctx, EngineCall::get(FRESH_CONFIG), move |r| {
                         if r.is_err() && !nothing {
                             return Some(Msg::KeepConfig);
                         }
-                        Some(Msg::Config(r.map(|d| configs(&d))))
+                        Some(Msg::Config(r.map(|d| configs(&d)), picks))
                     });
                 }
                 Msg::KeepConfig => self.cached = false,
-                Msg::Picked(Ok((c, thinking)), asked, before) => {
-                    if c.current != asked {
-                        self.unconfirmed(ctx, "Model");
-                        self.set_current(before);
-                        continue;
+                // A newer pick replaced this one: its own answer decides, and falls back to this model.
+                Msg::Picked(r, asked, n) if n != self.picks => {
+                    if r.is_ok_and(|(c, _)| c.current == asked) && self.before.is_some() {
+                        self.before = Some(asked);
                     }
+                }
+                Msg::Picked(Ok((c, thinking)), asked, _) if c.current == asked => {
+                    self.before = None;
+                    // The sticky default for the next launch (`bridge.setChosenModel`).
+                    let chosen = json!({ "value": asked }).to_string();
+                    self.call(ctx, EngineCall::post("/api/model/chosen", chosen), |_| None);
+                    ctx.raise(ShellEvent::of(ModelsRefreshed));
                     let label = c
                         .options
                         .iter()
@@ -695,12 +720,24 @@ impl PickerScreen {
                     self.thinking = thinking;
                     self.config = Some(Load::Ready(c));
                 }
-                Msg::Picked(Err(_), _, before) => {
+                Msg::Picked(..) => {
                     self.unconfirmed(ctx, "Model");
-                    self.set_current(before);
+                    if let Some(before) = self.before.take() {
+                        self.set_current(before);
+                    }
                 }
                 Msg::Thought(r, asked, before) => {
-                    if let Some(t) = r.ok().and_then(|(_, t)| t).filter(|t| t.current == asked) {
+                    self.thinks_out = self.thinks_out.saturating_sub(1);
+                    let applied = r.ok().and_then(|(_, t)| t).filter(|t| t.current == asked);
+                    // A later pick is still out: its answer decides, and falls back to what applied.
+                    if self.thinks_out > 0 {
+                        if applied.is_some() {
+                            self.think_before = Some(asked);
+                        }
+                        continue;
+                    }
+                    let before = self.think_before.take().unwrap_or(before);
+                    if let Some(t) = applied {
                         ctx.toast(
                             ToastOpts::new(
                                 format!("Thinking: {}", t.label(&asked)),
@@ -716,13 +753,12 @@ impl PickerScreen {
                         }
                     }
                 }
-                Msg::Refreshed(r, n) if n == self.refresh => {
+                Msg::Refreshed(r, n, picks) if n == self.refresh => {
                     self.refreshing = false;
                     match r {
-                        Ok((c, thinking)) => {
-                            self.thinking = thinking;
+                        Ok(c) => {
                             self.cached = false;
-                            self.config = Some(Load::Ready(c));
+                            self.land_config(c, picks);
                             ctx.raise(ShellEvent::of(ModelsRefreshed));
                         }
                         Err(why) => ctx.toast(
@@ -739,10 +775,10 @@ impl PickerScreen {
                 Msg::TurnRuns(true) if self.restart_due && self.refreshing => {
                     self.refresh_by(EngineCall::get(FRESH_CONFIG), ctx);
                 }
-                Msg::Config(Err(EngineError::NotStarted)) => {
+                Msg::Config(Err(EngineError::NotStarted), _) => {
                     self.config = Some(Load::Offline(fallback_models()));
                 }
-                Msg::Config(Err(e)) => self.config = Some(Load::Failed(e.to_string())),
+                Msg::Config(Err(e), _) => self.config = Some(Load::Failed(e.to_string())),
                 Msg::Auth(a) => {
                     self.claude_ok = a
                         .majors
@@ -823,19 +859,23 @@ impl PickerScreen {
     fn act(&mut self, ctx: &AreaCtx<'_>, a: Action) {
         match a {
             Action::Pick(v) => {
-                // A user pick is the sticky default for the next launch (`bridge.setChosenModel`).
-                let chosen = json!({ "value": v }).to_string();
-                self.call(ctx, EngineCall::post("/api/model/chosen", chosen), |_| None);
                 let body = json!({ "configId": "model", "value": v }).to_string();
-                let before = match &self.config {
+                let shown = match &self.config {
                     Some(Load::Ready(c) | Load::Offline(c)) => c.current.clone(),
                     _ => String::new(),
                 };
+                // A second press on the model that was just picked.
+                if self.before.is_some() && shown == v {
+                    return;
+                }
+                self.before.get_or_insert(shown);
+                self.picks += 1;
+                let n = self.picks;
                 // The switch shows at once; an answer that does not confirm it takes it back.
                 self.set_current(v.clone());
-                self.call(ctx, EngineCall::post("/api/setConfig", body), |r| {
+                self.call(ctx, EngineCall::post("/api/setConfig", body), move |r| {
                     let r = r.map(|d| configs(&d)).map_err(|e| e.to_string());
-                    Some(Msg::Picked(r, v, before))
+                    Some(Msg::Picked(r, v, n))
                 });
             }
             Action::Think(v) => {
@@ -843,6 +883,8 @@ impl PickerScreen {
                     return;
                 };
                 let before = std::mem::replace(&mut t.current, v.clone());
+                self.think_before.get_or_insert_with(|| before.clone());
+                self.thinks_out += 1;
                 let body = json!({ "configId": "thinking", "value": v }).to_string();
                 self.call(ctx, EngineCall::post("/api/setConfig", body), |r| {
                     let r = r.map(|d| configs(&d)).map_err(|e| e.to_string());
@@ -875,9 +917,12 @@ impl PickerScreen {
             Action::Refresh => {
                 self.restart_due = false;
                 self.config = Some(Load::Loading);
-                self.call(ctx, EngineCall::post("/api/config/refresh", "{}"), |r| {
-                    Some(Msg::Config(r.map(|d| configs(&d))))
-                });
+                let picks = self.picks;
+                self.call(
+                    ctx,
+                    EngineCall::post("/api/config/refresh", "{}"),
+                    move |r| Some(Msg::Config(r.map(|d| configs(&d)), picks)),
+                );
             }
         }
     }
@@ -887,20 +932,25 @@ impl PickerScreen {
         let pass = ui.ctx().cumulative_pass_nr();
         // First draw, or back after the user was elsewhere: accounts, local providers and
         // policy may have changed there.
-        // Settings draws on top without stopping this screen, so being covered counts as away.
-        let covered = ui.ctx().memory(|m| m.top_modal_layer().is_some());
+        // Settings draws on top without stopping this screen, so being covered counts as away. The window
+        // this screen is drawn in does not cover it.
+        let own = ui.layer_id();
+        let covered = ui
+            .ctx()
+            .memory(|m| m.top_modal_layer().is_some_and(|l| l != own));
         let back = !covered && self.last_pass.is_none_or(|p| pass > p + 1);
         self.last_pass = (!covered).then_some(pass);
         if self.config.is_none() || back {
             self.load(ctx);
         }
         self.drain(ctx);
-        if ui.input(|i| i.key_pressed(Key::Escape)) {
-            if self.search.is_empty() {
+        if self.search.is_empty() {
+            if ui.input(|i| i.key_pressed(Key::Escape)) {
                 self.login_open = Some(false);
-            } else {
-                self.search.clear();
             }
+        } else if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
+            // The search goes first, the window with the next press.
+            self.search.clear();
         }
         ui.spacing_mut().item_spacing.y = 8.0;
         let p = ctx.palette();
@@ -1578,5 +1628,95 @@ impl<T: Copy> Read<T> {
             Self::Got(t) => Some(*t),
             Self::Pending | Self::Failed => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use super::*;
+    use crate::areas::{Engine, EngineReply, Requests};
+
+    /// Keeps every answer until the test gives it.
+    #[derive(Default)]
+    struct Held(RefCell<Vec<EngineReply>>);
+
+    impl std::fmt::Debug for Held {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("Held")
+        }
+    }
+
+    impl Engine for Held {
+        fn call(&self, _: EngineCall, reply: EngineReply) {
+            self.0.borrow_mut().push(reply);
+        }
+
+        fn is_running(&self) -> bool {
+            true
+        }
+    }
+
+    const OPUS: &str = "anthropic/claude-opus-5-5";
+    const MYTHOS: &str = "asksage-anthropic/claude-mythos-5";
+
+    fn ready() -> PickerScreen {
+        let options = [OPUS, MYTHOS].map(|v| ModelOption::new(v, v)).to_vec();
+        PickerScreen {
+            config: Some(Load::Ready(ModelConfig {
+                current: OPUS.to_owned(),
+                options,
+            })),
+            gov: Read::Got(GovState {
+                configured: true,
+                only: false,
+            }),
+            managed: Read::Got(ManagedLock::default()),
+            claude_ok: true,
+            thinking: Some(Thinking {
+                current: "low".to_owned(),
+                options: Vec::new(),
+            }),
+            ..PickerScreen::default()
+        }
+    }
+
+    #[test]
+    fn search_offers_no_model_the_list_calls_unavailable() {
+        let s = ready();
+        assert!(s.unavailable(MYTHOS).is_some());
+        let offered: Vec<String> = s.choices().into_iter().map(|c| c.0).collect();
+        assert_eq!(offered, [OPUS]);
+    }
+
+    /// The level shown after "high" and then "xhigh" were picked and answered in that order.
+    fn level_after(answers: [Result<&str, &str>; 2]) -> String {
+        let engine = Held::default();
+        let q = Requests::default();
+        let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &q, &engine);
+        let mut s = ready();
+        s.act(&ctx, Action::Think("high".to_owned()));
+        s.act(&ctx, Action::Think("xhigh".to_owned()));
+        let replies = engine.0.take();
+        for (reply, answer) in replies.into_iter().zip(answers) {
+            reply(match answer {
+                Ok(level) => Ok(json!({ "ok": true, "data": [
+                    { "id": "thinking", "currentValue": level,
+                      "options": [{ "value": level, "name": level }] }] })
+                .to_string()),
+                Err(why) => Err(EngineError::Failed(why.to_owned())),
+            });
+        }
+        s.drain(&ctx);
+        s.thinking.map(|t| t.current).unwrap_or_default()
+    }
+
+    #[test]
+    fn two_quick_thinking_picks_end_on_the_level_that_applied_last() {
+        assert_eq!(level_after([Err("500"), Err("500")]), "low");
+        assert_eq!(level_after([Ok("high"), Err("500")]), "high");
+        assert_eq!(level_after([Err("500"), Ok("xhigh")]), "xhigh");
+        assert_eq!(level_after([Ok("high"), Ok("xhigh")]), "xhigh");
     }
 }

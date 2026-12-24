@@ -793,12 +793,12 @@ fn providers_accounts_block_switch_add_rename_remove() {
     h.get_by_label("Account name").type_text("Team");
     h.run();
     let key = h
-        .query_all_by_label("ANTHROPIC_API_KEY")
+        .query_all_by_label("Key for the new account")
         .next()
         .expect("add key field");
     key.click();
     h.run();
-    h.query_all_by_label("ANTHROPIC_API_KEY")
+    h.query_all_by_label("Key for the new account")
         .next()
         .expect("add key field")
         .type_text("sk-ant-9");
@@ -812,7 +812,7 @@ fn providers_accounts_block_switch_add_rename_remove() {
         vec![r#"{"key":"sk-ant-9","name":"Team","providerId":"anthropic"}"#.to_string()]
     );
     let shown = h
-        .query_all_by_label("ANTHROPIC_API_KEY")
+        .query_all_by_label("Key for the new account")
         .next()
         .and_then(|n| n.value())
         .unwrap_or_default();

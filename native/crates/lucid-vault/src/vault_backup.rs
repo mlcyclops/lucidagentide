@@ -228,7 +228,7 @@ pub fn seal_vault_backup(
     let key = derive_key(crypto, passphrase, &salt, BACKUP_KDF_ITER)?;
     let salt = js::to_base64(&salt);
     let export = Export {
-        entries: entries.iter().map(EntryOut::from).collect(),
+        entries: entries.iter().map(EntryOut::as_read).collect(),
         exported_at: js::number_value(js::now_ms()),
     };
     let mut plain = serde_json::to_vec(&export).map_err(|_| VaultBackupError::Malformed)?;

@@ -183,7 +183,8 @@ Each row is `done (test)` or `left: reason`. A row marked done with a `left:` ta
 - FLEET-075: done, no direct test
 - FLEET-076: done, no direct test
 - FLEET-077: done (`actions_stop_then_dismiss`)
-- FLEET-078: done (`actions_allow_session_deny_post_answers`)
+- FLEET-078: done (`actions_allow_session_deny_post_answers`, `an_answer_names_the_request_on_the_card`,
+  `a_refused_answer_shows_the_new_request_and_says_so`)
 - FLEET-079: done (`actions_recovery_and_drain`)
 - FLEET-081: done (`actions_card_chips_and_bars`)
 - FLEET-082: done (`actions_card_chips_and_bars`)

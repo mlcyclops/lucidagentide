@@ -17,7 +17,7 @@ use egui::{Color32, Id, Key, Rect, Role, Ui, pos2, vec2};
 use lucid_ui_kit::look::{Look, look};
 use lucid_ui_kit::parts::{Button, ButtonKind, TextInput};
 use lucid_ui_kit::type_scale::{CAPTION, TypeStyle};
-use lucid_ui_kit::widgets::tooltip;
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone, tooltip};
 use serde_json::{Map, Value as Json};
 
 use super::super::omp_lists::{FRESH_CONFIG, list_is_old};
@@ -26,7 +26,8 @@ use super::policy::{Policy, PolicyReads};
 use super::skin::{IconBtn, at, check, line, line_in, mini, mini_width, select, text_width};
 use git_url::{Scheme, git_auth_hint, git_cred_ref, parse_git_remote, provider_label};
 use lucid_api::workspace::GithubVia;
-use models::{ModelOption, fleet_model_options, start_model};
+use models::start_model;
+pub(crate) use models::{ModelOption, fleet_model_options};
 use repo_picker::{Pick, RepoPicker, keep_newest};
 
 /// `.fleet-spawn-card { width: 360px }` in the free layout; the others give it the whole row.
@@ -436,15 +437,26 @@ impl SpawnForm {
             }
             // PORT-QUIRK: the token-save warning is shown as in `submitSpawn`.
             Err(reason) => {
-                let warn = std::mem::take(&mut self.warn);
-                self.err = Some(if warn.is_empty() {
-                    reason
-                } else {
-                    format!("{warn} {reason}")
-                });
+                self.refused(reason, ctx);
                 spawned
             }
         }
+    }
+
+    fn refused(&mut self, reason: String, ctx: &AreaCtx<'_>) {
+        let warn = std::mem::take(&mut self.warn);
+        let said = if warn.is_empty() {
+            reason
+        } else {
+            format!("{warn} {reason}")
+        };
+        // Its form is gone: nothing else would say it.
+        if !self.open {
+            ctx.toast(
+                ToastOpts::new("The agent was not started", said.clone()).tone(ToastTone::Danger),
+            );
+        }
+        self.err = Some(said);
     }
 
     /// `browseSpawnFolder`: a cancel leaves what is typed alone.
@@ -1059,7 +1071,7 @@ fn data(body: &str) -> Option<Json> {
 }
 
 /// `/api/config`: the `model` option's choices (labelled by `name`) and current value.
-fn parse_models(body: &str) -> Option<(Vec<ModelOption>, String)> {
+pub(crate) fn parse_models(body: &str) -> Option<(Vec<ModelOption>, String)> {
     let cfg = data(body)?;
     let model = cfg
         .as_array()?

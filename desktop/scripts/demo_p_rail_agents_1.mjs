@@ -419,7 +419,7 @@ export async function verifyRailAgents(page, opts = {}) {
       for (const deadline = Date.now() + 150000; !rang && Date.now() < deadline;) {
         const s = await api("/api/fleet/status").catch(() => null);
         const l = s?.lanes?.find((x) => x.id === laneId);
-        if (l?.status === "needs-approval") await api("/api/fleet/answer", { laneId, allow: true, scope: "session" });
+        if (l?.status === "needs-approval") await api("/api/fleet/answer", { laneId, askId: l.pendingApproval?.id, allow: true, scope: "session" });
         rang = await page.evaluate((id) => window.__agrRings.includes(id), typer);
         await pause(1000);
       }

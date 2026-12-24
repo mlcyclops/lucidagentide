@@ -19,6 +19,7 @@
 
   { "file": "desktop/lane_holder.test.ts", "match": "CI builds the holder before the tests", "reason": "a guard that only runs when the Rust program is missing; the job builds it" },
   { "file": "harness/security/scanner_beside.test.ts", "match": "CI builds the Rust scanner before the tests", "reason": "a guard that only runs when the Rust program is missing; the job builds it" },
+  { "file": "harness/runs/sandbox_install_folder.test.ts", "match": "with the real bwrap", "reason": "needs bwrap and LUCID_TEST_BWRAP_DIR, which the runner does not have; run by hand on a host with bwrap" },
   { "file": "harness/launcher/neovim_plugin.test.ts", "match": ["neovim plugin helper test skipped (nvim not installed)", "neovim plugin pure helpers pass headless nvim assertions"], "reason": "one of two tests that stand in for each other: with nvim installed the helpers run, without it the notice does" },
 
   { "file": "desktop/engine_public_port.test.ts", "match": "(waits for the shared spawn change)", "reason": "switched off in the source until the change its name waits for has landed" },

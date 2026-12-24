@@ -13,7 +13,7 @@ use egui_kittest::{Harness, SnapshotResults};
 use lucid_ui::areas::Method;
 use lucid_ui_kit::theme::{lucid_dark, lucid_light};
 use support::{
-    FakeEngine, NARROW, St, WIDE, audit_card, evidence, fixture, harness, panel, show_card,
+    FakeEngine, NARROW, St, WIDE, audit_card, evidence, fixture, harness, panel, saying, show_card,
 };
 
 const LIST: &str = r#"{"ok":true,"data":{"status":{"state":"ok","custody":"keychain","entries":2},"entries":[
@@ -46,10 +46,7 @@ fn the_vault_card_lists_when_open_and_fits_its_card() {
         .click();
     h.run();
     h.get_by_label("OpenAI API key");
-    assert_eq!(
-        h.get_all_by_role_and_label(Role::Button, "Rotate").count(),
-        2
-    );
+    assert_eq!(h.get_all(saying("Rotate")).count(), 2);
     audit_card(&h, "Credential vault", "vault card");
 }
 
