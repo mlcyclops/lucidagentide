@@ -89,6 +89,7 @@ if (process.env.FAKE_LOAD_FAIL === "1") {
     while ((nl = buf.indexOf("\\n")) >= 0) {
       const m = JSON.parse(buf.slice(0, nl)); buf = buf.slice(nl + 1);
       if (m.id === undefined) continue;
+      if (m.method === "session/set_config_option" && process.env.FAKE_MODEL_SWITCH_MS === "refuse") { say({ id: m.id, error: { code: -32000, message: "no" } }); continue; }
       if (m.method === "session/set_config_option") {
         setTimeout(() => { model = m.params.value; say({ id: m.id, result: options() }); }, Number(process.env.FAKE_MODEL_SWITCH_MS));
         continue;
@@ -106,9 +107,10 @@ if (process.env.FAKE_LOAD_FAIL === "1") {
   await import(${JSON.stringify(pathToFileURL(FAKE_AGENT).href)});
 }
 // Registered AFTER the agent's own stdin listener: attaching first would start the stream flowing before
-// the agent listens, and it could miss the first request.
+// the agent listens, and it could miss the first request. It still runs first, so a request is
+// in the trace before its answer is out.
 let traceBuf = "";
-process.stdin.on("data", (c) => {
+process.stdin.prependListener("data", (c) => {
   traceBuf += String(c);
   let nl;
   while ((nl = traceBuf.indexOf("\\n")) >= 0) {
@@ -159,7 +161,7 @@ function trace(): Trace[] {
 // read HOME-derived paths at module load, which must never resolve to this machine's real ones.
 const { backend } = await import("./acp_backend.ts");
 const { ACPClient } = await import("./acp.ts");
-const { flushPendingSettings, setChosenModel } = await import("./settings_store.ts");
+const { flushPendingSettings, lastModel, setChosenModel } = await import("./settings_store.ts");
 
 function incidents(): { kind: string; outcome: string }[] {
   return listIncidents(INCIDENTS).map((m) => ({ kind: m.kind, outcome: m.outcome }));
@@ -259,6 +261,29 @@ describe("the model of a prompt sent while a fresh session still switches to it"
       setChosenModel("");
     }, 30_000);
   }
+
+  test("the model list and a new agent name the user's model from the first answer on, and it stays the last used", async () => {
+    setChosenModel("acme/chosen");
+    process.env.FAKE_MODEL_SWITCH_MS = "1500";
+    const seen = new Set<string>(), used = new Set<string>();
+    for (const end = Date.now() + 2500; Date.now() < end; await Bun.sleep(20)) {
+      const m = await named();
+      if (!m) continue;
+      seen.add(m); seen.add(backend.activeModelName()); used.add(lastModel());
+    }
+    expect([...seen]).toEqual(["acme/chosen"]);
+    expect([...used]).not.toContain("acme/own");
+    setChosenModel("");
+  }, 30_000);
+
+  test("a switch omp refuses names the model the session is really on", async () => {
+    setChosenModel("acme/chosen");
+    process.env.FAKE_MODEL_SWITCH_MS = "refuse";
+    expect(await ask()).toBe("by acme/own");
+    expect(await named()).toBe("acme/own");
+    expect(backend.activeModelName()).toBe("acme/own");
+    setChosenModel("");
+  }, 30_000);
 
   test("a switch that does not end stops the prompt with a reason, and the next one goes through once it has", async () => {
     setChosenModel("acme/chosen");

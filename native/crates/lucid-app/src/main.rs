@@ -13,6 +13,7 @@
 
 mod boot;
 mod dialogs;
+mod frameless;
 mod prefs;
 mod screens;
 
@@ -26,13 +27,15 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
+use lucid_shell::engine::front_door;
+use lucid_shell::engine::supervisor::LatestOutput;
 use lucid_shell::os::opener;
 use lucid_shell::os::single_instance::{self, Instance};
 use lucid_ui::areas::{
     Engine, MemPrefs, NoEngine, Relaunch, RelaunchOutcome, RelaunchTicket, UiPrefs,
 };
 use lucid_ui::engine::ApiEngine;
-use lucid_ui::shell::{MIN_SIZE, START_SIZE, Shell, WINDOW_TITLE};
+use lucid_ui::shell::{MIN_SIZE, START_SIZE, Shell, WINDOW_TITLE, bare_titlebar};
 use lucid_updater as _;
 
 use boot::{EndOnDrop, EngineRun, LIVENESS_EVERY, Launch, OBSERVE_EVERY, lock};
@@ -65,6 +68,8 @@ struct Wire {
     run: Shared<EngineRun>,
     engine: ApiEngine,
     phase: Shared<Phase>,
+    /// What the engine prints, for the splash.
+    output: LatestOutput,
     ending: Arc<AtomicBool>,
 }
 
@@ -193,6 +198,9 @@ impl App {
 
     fn frame(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
+        // Takes effect on the next frame, so the first one is drawn unscaled behind the splash.
+        ctx.set_zoom_factor(self.shell.scale());
+        frameless::resize_edges(&ctx);
         if let Some(came) = self.arriving.as_ref().map(Receiver::try_recv)
             && !matches!(came, Err(TryRecvError::Empty))
         {
@@ -214,10 +222,15 @@ impl App {
         }
         match self.phase() {
             Phase::Starting => {
+                bare_titlebar(ui, self.shell.theme_id());
                 let product = self.product;
-                egui::CentralPanel::default().show(ui, |ui| screens::splash(ui, product));
+                let waits = |tail: &str| front_door::waiting(tail).map(str::to_owned);
+                let waits = self.wire.as_ref().and_then(|w| w.output.read(waits));
+                egui::CentralPanel::default()
+                    .show(ui, |ui| screens::splash(ui, product, waits.as_deref()));
             }
             Phase::Failed(why) => {
+                bare_titlebar(ui, self.shell.theme_id());
                 let offered: &[FailureChoice] = if self.wire.is_some() {
                     &[FailureChoice::Retry, FailureChoice::Quit]
                 } else {
@@ -328,6 +341,7 @@ fn wire(launch: &Launch, ctx: &Arc<OnceLock<egui::Context>>, end: &Ending) -> Re
     });
     let (run, client) = EngineRun::start(launch, &end.flag)
         .map_err(|e| format!("The engine could not be started: {e}"))?;
+    let output = run.output();
     let run = Arc::clone(end.run.get_or_init(|| Arc::new(Mutex::new(run))));
     let engine = ApiEngine::new(client, repaint)
         .map_err(|e| format!("The engine connection could not be set up: {e}"))?;
@@ -335,6 +349,7 @@ fn wire(launch: &Launch, ctx: &Arc<OnceLock<egui::Context>>, end: &Ending) -> Re
         run,
         engine,
         phase: Arc::new(Mutex::new(Phase::Starting)),
+        output,
         ending: Arc::clone(&end.flag),
     })
 }
@@ -433,6 +448,8 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(WINDOW_TITLE)
+            // `frame: false` (desktop/main.ts:722): the shell draws the title bar itself.
+            .with_decorations(false)
             .with_inner_size(START_SIZE)
             .with_min_inner_size(MIN_SIZE),
         ..Default::default()

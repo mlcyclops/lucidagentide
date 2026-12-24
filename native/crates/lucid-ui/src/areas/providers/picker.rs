@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use egui::{
     Color32, Key, Pos2, RichText, Role, ScrollArea, Sense, Shape, Stroke, Ui, WidgetInfo, vec2,
 };
+use lucid_ui_kit::parts::keyed;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, one_line_label, text_field, tooltip};
 use serde_json::{Value, json};
 
@@ -27,6 +28,7 @@ use super::picker_families::{
     split_local_models, starred_of, toggle_fav, usage_from_sessions,
 };
 use super::relogin::{LOGIN_TIP, LoginState, login_choices, provider_short_name};
+use crate::areas::omp_lists::{FRESH_CONFIG, list_is_old};
 use crate::areas::{AreaCtx, AreaId, EngineCall, EngineError};
 
 /// The footer button.
@@ -204,6 +206,8 @@ enum Load {
 #[derive(Debug)]
 enum Msg {
     Config(Result<ModelConfig, EngineError>),
+    /// The list of an earlier run of omp, `None` when there is none: ask for omp's own.
+    OldConfig(Option<ModelConfig>),
     Auth(AuthStatus),
     /// The lockdown setting; `None` when the read failed.
     Gov(Option<GovState>, u64),
@@ -351,9 +355,22 @@ impl PickerScreen {
         self.managed = Read::Pending;
         self.policy_read += 1;
         let read = self.policy_read;
-        self.call(ctx, EngineCall::get("/api/config"), |r| {
-            Some(Msg::Config(r.map(|d| ModelConfig::from_json(&d))))
-        });
+        let inbox = Arc::clone(&self.inbox);
+        ctx.engine().call(
+            EngineCall::get("/api/config"),
+            Box::new(move |res| {
+                let old = res.as_deref().is_ok_and(list_is_old);
+                let config = reply_data(res).map(|d| ModelConfig::from_json(&d));
+                let msg = match config {
+                    Ok(c) if old => Msg::OldConfig((!c.options.is_empty()).then_some(c)),
+                    config => Msg::Config(config),
+                };
+                inbox
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(msg);
+            }),
+        );
         self.call(ctx, EngineCall::get("/api/auth"), |r| {
             r.ok().map(|d| Msg::Auth(AuthStatus::from_json(&d)))
         });
@@ -401,6 +418,16 @@ impl PickerScreen {
         for m in msgs {
             match m {
                 Msg::Config(Ok(c)) => self.config = Some(Load::Ready(c)),
+                Msg::OldConfig(known) => {
+                    let nothing = known.is_none();
+                    if let Some(c) = known {
+                        self.config = Some(Load::Ready(c));
+                    }
+                    self.call(ctx, EngineCall::get(FRESH_CONFIG), move |r| match r {
+                        Err(_) if !nothing => None, // what is known stays
+                        r => Some(Msg::Config(r.map(|d| ModelConfig::from_json(&d)))),
+                    });
+                }
                 Msg::Picked(Ok(c)) => {
                     if is_api_only_model(&c.current) && !is_gov_model(&c.current) {
                         let label = c
@@ -717,7 +744,7 @@ impl PickerScreen {
             )
         {
             for m in &local {
-                self.row(ui, ctx, m, &rows, act);
+                self.row(ui, ctx, ("local", m), &rows, act);
             }
             for pm in &pending {
                 if culled(ui) {
@@ -736,7 +763,7 @@ impl PickerScreen {
         let starred = starred_of(&filtered, &self.favs);
         if !starred.is_empty() && self.header(ui, ctx, "favs", "Favorites", starred.len(), act) {
             for m in &starred {
-                self.row(ui, ctx, m, &rows, act);
+                self.row(ui, ctx, ("favs", m), &rows, act);
             }
         }
         let order = self
@@ -747,7 +774,7 @@ impl PickerScreen {
         for (fam, ms) in group_by_family(&rest, order) {
             if self.header(ui, ctx, fam.id, fam.label, ms.len(), act) {
                 for m in &ms {
-                    self.row(ui, ctx, m, &rows, act);
+                    self.row(ui, ctx, (fam.id, m), &rows, act);
                 }
             }
         }
@@ -803,7 +830,21 @@ impl PickerScreen {
         open
     }
 
+    /// One model of `section`. The same model may stand in two sections.
     fn row(
+        &self,
+        ui: &mut Ui,
+        ctx: &AreaCtx<'_>,
+        (section, m): (&str, &ModelOption),
+        rows: &RowCtx<'_>,
+        act: &mut Option<Action>,
+    ) {
+        keyed(ui, (section, &m.value), |ui| {
+            self.row_ui(ui, ctx, m, rows, act);
+        });
+    }
+
+    fn row_ui(
         &self,
         ui: &mut Ui,
         ctx: &AreaCtx<'_>,

@@ -557,7 +557,6 @@ impl Knowledge {
     fn header(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-            ui.label(RichText::new("KG").strong());
             let mut scope = self.scope.clone();
             if let Some(shown) = self.capped {
                 scope = format!(

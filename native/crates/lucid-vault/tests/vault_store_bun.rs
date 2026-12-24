@@ -81,6 +81,7 @@ fn patch(m: &Value) -> VaultMetaPatch {
         source: m["source"].as_str().and_then(VaultSource::from_name),
         workspace: text(&m["scope"]["workspace"]),
         env_name: text(&m["envName"]),
+        host: text(&m["host"]),
         added_at: m["addedAt"].as_f64(),
         updated_at: m["updatedAt"].as_f64(),
         rotated_at: m["rotatedAt"].as_f64(),

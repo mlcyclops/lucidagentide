@@ -922,6 +922,7 @@ fn ask_lucid_menu_is_reduced() {
         |ui, s: &mut Ask| {
             let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &s.requests, &s.engine);
             let _: Option<ComposerAction> = s.c.ui_with(ui, false, &ctx);
+            s.c.plus_ui(ui, &ctx);
         },
         state,
     );
@@ -1031,6 +1032,13 @@ fn tray_evidence(theme: &str, size: Vec2, tag: &str) {
     );
     eng.hold("/api/attachments");
     drop_paths(&mut h, &[file(&d, "notes.md", b"# notes")]);
+    // The bar under a file being scanned goes round every 1.25 s: the picture is taken at a fixed time, however
+    // many frames it took to get here.
+    let at = 20.25;
+    assert!(h.ctx.input(|i| i.time) < at, "the still comes later now");
+    while h.ctx.input(|i| i.time) < at {
+        h.step();
+    }
     snap(&mut h, &format!("CHAT-014-after-{tag}"));
 }
 
