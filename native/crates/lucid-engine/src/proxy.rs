@@ -44,6 +44,8 @@ const SPARE_CONNECTIONS: usize = 32;
 /// How long the supervisor may take to see that the engine has ended, once a connection has failed. A system closes the
 /// files of a process a moment before it reports the end.
 const END_WAIT: Duration = Duration::from_secs(2);
+/// After this time a request without an answer is worth a line in the log.
+const LONG_WAIT: Duration = Duration::from_secs(30);
 /// The header count the engine's server (Bun) reads as well.
 const MAX_HEADERS: usize = 200;
 /// The longest part of a path that goes into the log.
@@ -661,12 +663,15 @@ impl Delivery {
         }
     }
 
-    /// Sends the request once and gives the head of the reply, with the connection it came on.
+    /// Sends the request once and gives the head of the reply, with the connection it came on. That may take as long as it
+    /// needs: the engine can be busy with this very request and answer nobody else meanwhile.
     async fn ask(&self, request: Request<Upload>) -> Result<(Line, Response<Incoming>), Refusal> {
         let sent = Arc::clone(&request.body().sent);
         let mut request = request.map(Either::Right);
         let who = self.engine.identity();
         let mut kept = who.and_then(|who| self.kept.take(&who));
+        let mut long = pin!(sleep(LONG_WAIT));
+        let mut told = false;
         loop {
             let again = kept.is_some();
             let mut line = match kept.take() {
@@ -674,11 +679,19 @@ impl Delivery {
                 Some(line) => line,
                 None => self.open().await?,
             };
-            let got = tokio::select! {
-                got = line.send(request, &sent) => got,
-                () = self.stands_still() => {
-                    let wait = self.proof_wait.as_secs_f32();
-                    return Err(Refusal::Broken(format!("it has stood still for {wait} s")));
+            let got = {
+                let mut sending = pin!(line.send(request, &sent));
+                tokio::select! {
+                    got = &mut sending => got,
+                    () = &mut long, if !told => {
+                        told = true;
+                        log(format_args!(
+                            "{}: no answer for {} s, still waiting",
+                            self.label,
+                            LONG_WAIT.as_secs()
+                        ));
+                        sending.await
+                    }
                 }
             };
             let mut error = match got {
@@ -712,17 +725,6 @@ impl Delivery {
             Some(HealthVerdict::Ours) => Ok(line),
             Some(_) => Err(Refusal::EngineDown(NOT_IT.to_owned())),
             None => Err(self.just_ended().await),
-        }
-    }
-
-    /// Resolves when the engine does not answer a question beside a request either. Asked as long as a request waits for
-    /// the head of its reply, which may take as long as it needs.
-    async fn stands_still(&self) {
-        loop {
-            sleep(self.proof_wait).await;
-            if !self.engine.answers(self.proof_wait).await {
-                return;
-            }
         }
     }
 

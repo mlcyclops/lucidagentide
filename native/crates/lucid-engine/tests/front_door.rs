@@ -6,7 +6,6 @@
 mod common;
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use common::{
@@ -664,11 +663,12 @@ enum Then {
     Closes,
     /// Breaks off at the second one, which it has read.
     BreaksOff,
-    /// Does not answer the second one, nor any question from then on.
-    StandsStill,
-    /// Takes a second for the second one.
-    Thinks,
+    /// Works on a request for `/7` for [`BUSY`] and answers nothing on any connection meanwhile.
+    IsBusy,
 }
+
+/// Far longer than an engine may take for a question in the test below.
+const BUSY: Duration = Duration::from_secs(2);
 
 /// An engine that writes down the target of each request, behind a front door, and what it was asked.
 async fn keeping(
@@ -678,16 +678,13 @@ async fn keeping(
 ) -> (common::Door, SmallEngine, mpsc::UnboundedReceiver<String>) {
     let file = folder.0.join("e.sock");
     let (seen, got) = mpsc::unbounded_channel();
-    let still = Arc::<AtomicBool>::default();
+    let busy = Arc::<Mutex<()>>::default();
     let it = who();
     let me = it.clone();
     let engine = SmallEngine::on_file(&file, move |mut c| {
-        let (seen, still, me) = (seen.clone(), Arc::clone(&still), me.clone());
+        let (seen, busy, me) = (seen.clone(), Arc::clone(&busy), me.clone());
         async move {
-            if still.load(Ordering::SeqCst) {
-                c.rest_of_it().await;
-                return;
-            }
+            drop(busy.lock().await);
             if !prove(&mut c, &me).await {
                 return;
             }
@@ -696,19 +693,16 @@ async fn keeping(
                 c.body(&head).await;
                 count += 1;
                 let target = head.split(' ').nth(1).expect("a target").to_owned();
+                let works = then == Then::IsBusy && target == "/7";
+                let turn = busy.lock().await;
                 let _ = seen.send(target);
-                match then {
-                    Then::BreaksOff if count == 2 => return,
-                    Then::StandsStill if count == 2 => {
-                        still.store(true, Ordering::SeqCst);
-                        c.rest_of_it().await;
-                        return;
-                    }
-                    Then::Thinks if count == 2 => {
-                        tokio::time::sleep(Duration::from_secs(1)).await;
-                    }
-                    _ => {}
+                if then == Then::BreaksOff && count == 2 {
+                    return;
                 }
+                if works {
+                    tokio::time::sleep(BUSY).await;
+                }
+                drop(turn);
                 let close = if then == Then::Closes {
                     "Connection: close\r\n"
                 } else {
@@ -802,26 +796,42 @@ async fn a_request_on_a_kept_connection_that_breaks_is_not_sent_again() {
     assert_eq!(arrived(&mut got), ["/0", "/1", "/2"]);
 }
 
-/// An engine that thinks for longer than it may take for a question answers questions meanwhile.
+/// An engine that works on one request and answers nobody meanwhile. What waits on a proven connection gets its answer,
+/// however long that takes. What needs a new one is told after the limit for the question that it has not gone out.
 #[tokio::test]
-async fn an_engine_that_stands_still_after_its_proof_is_given_up() {
-    for (then, status) in [(Then::StandsStill, 502), (Then::Thinks, 200)] {
-        let folder = Folder::new();
-        let limits = Limits {
-            proof_wait: Duration::from_millis(300),
-            ..Limits::default()
-        };
-        let (door, _engine, mut got) = keeping(then, &folder, limits).await;
-        assert_eq!(ask_for(&door, 0).await.0, 200);
-        let (code, body) = soon("an answer", ask_for(&door, 1)).await;
-        assert_eq!(code, status, "{body}");
-        assert_eq!(
-            body.contains("stood still for 0.3 s"),
-            code == 502,
-            "{body}"
-        );
-        assert_eq!(arrived(&mut got), ["/0", "/1"], "{then:?}");
-    }
+async fn an_engine_that_is_busy_for_long_answers_what_waits() {
+    let folder = Folder::new();
+    let limits = Limits {
+        proof_wait: Duration::from_millis(300),
+        ..Limits::default()
+    };
+    let (door, engine, mut got) = keeping(Then::IsBusy, &folder, limits).await;
+    soon("two kept connections", async {
+        while engine.accepted() < 2 {
+            tokio::join!(ask_for(&door, 0), ask_for(&door, 1));
+        }
+    })
+    .await;
+    arrived(&mut got);
+    let began = Instant::now();
+    let beside = async {
+        // By now the engine works on the first one.
+        assert_eq!(got.recv().await.as_deref(), Some("/7"));
+        tokio::join!(ask_for(&door, 8), async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let answer = ask_for(&door, 9).await;
+            (answer, began.elapsed())
+        })
+    };
+    let all = async { tokio::join!(ask_for(&door, 7), beside) };
+    let (busy, (kept, (new, after))) = soon("the answers", all).await;
+    assert_eq!(busy.0, 200, "{}", busy.1);
+    assert_eq!(kept.0, 200, "{}", kept.1);
+    assert!(began.elapsed() >= BUSY);
+    assert_eq!(new.0, 503, "{}", new.1);
+    assert!(after < BUSY, "{after:?}");
+    assert_eq!(ask_for(&door, 10).await.0, 200);
+    assert_eq!(arrived(&mut got), ["/8", "/10"], "each once, and /9 never");
 }
 
 /// One that takes the connection and the question and stands still. The request has not gone out, and nothing waits on.

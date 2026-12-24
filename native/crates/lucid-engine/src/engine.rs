@@ -99,15 +99,6 @@ impl Engine {
         self.started.is_some()
     }
 
-    /// Whether it answers a question on a new connection within `wait`. One that somebody else started is not asked.
-    pub(crate) async fn answers(&self, wait: Duration) -> bool {
-        let Some(started) = &self.started else {
-            return true;
-        };
-        let said = health::ask(&self.place, Some(started.pid), &started.who, wait).await;
-        said == Asked::Answered(HealthVerdict::Ours)
-    }
-
     /// Who must answer on a connection before the first request goes out on it. `None` for an engine that somebody else started.
     pub(crate) fn identity(&self) -> Option<Arc<Identity>> {
         self.started.as_ref().map(|s| Arc::clone(&s.who))

@@ -4,10 +4,10 @@
 //! The front door: the program on the port the app knows, in front of the TypeScript engine
 //! (`desktop/dev.ts`) on a socket file. It owns no route yet and passes every request on.
 //!
-//! [`owners`] says which engine answers a request, [`proxy`] passes requests on, over connections it keeps, and [`engine`] starts the
-//! TypeScript engine and starts it again when it ends. [`link`] is the way to it, [`proof`] how it proves itself, and
-//! [`start_line`] what each program is told at its start. [`old_engine`] keeps two engines off one data folder and port,
-//! and [`parent`] ends this program with the one that started it.
+//! [`owners`] says which engine answers a request, [`proxy`] passes requests on, over connections it keeps, and
+//! [`engine`] starts the TypeScript engine and starts it again when it ends. [`link`] is the way to it, [`proof`] how it
+//! proves itself, and [`start_line`] what each program is told at its start. [`old_engine`] keeps two engines off one
+//! data folder and port, and [`parent`] ends this program with the one that started it.
 //!
 //! What it keeps to:
 //! - A request goes to the engine at most once, on a connection that no other request uses meanwhile. Nothing is retried

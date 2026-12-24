@@ -12,8 +12,9 @@
 // for build-staged assets. If none resolves, the install/start route stages the pinned server.
 
 import { spawn } from "node:child_process";
+import { readFileSync, readdirSync, readlinkSync } from "node:fs";
 import { dirname } from "node:path";
-import { looksLikeWhisperModel, type WhisperModel } from "./whisper_install.ts";
+import { looksLikeWhisperModel, whisperModelFileNames, whisperServerArgs, type WhisperModel } from "./whisper_install.ts";
 import type { WhisperProc } from "./whisper_runtime.ts";
 
 export interface BinResolveIO {
@@ -67,6 +68,27 @@ export function spawnWhisperServer(bin: string, args: string[]): WhisperProc {
     kill: () => { try { proc.kill(); } catch { /* gone */ } },
     failure: () => failure ? `${failure}${stderr.trim() ? `: ${stderr.trim()}` : ""}` : null,
   };
+}
+
+/** Linux, from /proc: the processes that listen on `port` and were started as LUCID starts its server
+ *  (whisperServerArgs, with one of its models from `modelDir`). Processes of other users cannot be read and are left out. */
+export function ownWhisperServers(port: number, modelDir: string): number[] {
+  const read = (path: string): string => { try { return readFileSync(path, "utf8"); } catch { return ""; } };
+  const sockets = new Set<string>();
+  for (const line of `${read("/proc/net/tcp")}\n${read("/proc/net/tcp6")}`.split("\n")) {
+    const f = line.trim().split(/\s+/); // sl, local address:port in hex, remote, state (0A = LISTEN), ..., inode
+    if (f[3] === "0A" && parseInt(f[1]!.split(":").at(-1)!, 16) === port) sockets.add(`socket:[${f[9]}]`);
+  }
+  if (!sockets.size) return [];
+  const dir = modelDir.replace(/\/$/, "");
+  const ours = whisperModelFileNames().map((file) => `\0${whisperServerArgs(`${dir}/${file}`, port).join("\0")}\0`);
+  return readdirSync("/proc").filter((pid) => /^\d+$/.test(pid)).filter((pid) => {
+    const command = read(`/proc/${pid}/cmdline`);
+    if (!ours.some((args) => command.endsWith(args))) return false;
+    try {
+      return readdirSync(`/proc/${pid}/fd`).some((fd) => { try { return sockets.has(readlinkSync(`/proc/${pid}/fd/${fd}`)); } catch { return false; } });
+    } catch { return false; }
+  }).map(Number);
 }
 
 export interface DownloadIO {

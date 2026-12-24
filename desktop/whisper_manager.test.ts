@@ -8,9 +8,9 @@ import { describe, expect, it } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { downloadWhisperModel, resolveWhisperBin, spawnWhisperServer, type BinResolveIO, type DownloadIO } from "./whisper_manager.ts";
+import { downloadWhisperModel, ownWhisperServers, resolveWhisperBin, spawnWhisperServer, type BinResolveIO, type DownloadIO } from "./whisper_manager.ts";
 import type { WhisperProc } from "./whisper_runtime.ts";
-import { WHISPER_MODELS } from "./whisper_install.ts";
+import { WHISPER_MODELS, whisperServerArgs } from "./whisper_install.ts";
 
 function binIO(over: Partial<BinResolveIO> = {}): BinResolveIO {
   return { env: {}, exists: () => false, which: () => null, platform: "darwin", ...over };
@@ -107,6 +107,39 @@ describe("local Whisper assets and native processes", () => {
       expect(reason.length).toBeLessThan(2200);
     } finally { proc.kill(); }
   });
+});
+
+describe.skipIf(process.platform !== "linux")("ownWhisperServers", () => {
+  it("names the listener on the port only when it was started as LUCID starts its server", async () => {
+    const root = mkdtempSync(join(tmpdir(), "lucid whisper owner "));
+    const procs: WhisperProc[] = [];
+    try {
+      // Argument 1 is the script, the rest is what the server gets. It listens on a port of its own choice and says which.
+      const script = join(root, "server.js");
+      writeFileSync(script, `const at = process.argv.indexOf("--port") + 1;
+        const s = Bun.serve({ hostname: "127.0.0.1", port: Number(process.argv[at]), reusePort: true, fetch: () => new Response("ok") });`);
+      const free = () => { const s = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() }); const p = s.port!; s.stop(true); return p; };
+      const start = async (args: string[], port: number) => {
+        const p = spawnWhisperServer(process.execPath, [script, ...args]);
+        procs.push(p);
+        for (let i = 0; i < 500; i++) { try { await fetch(`http://127.0.0.1:${port}/`); return p; } catch { await Bun.sleep(20); } }
+        throw new Error("the server did not come up");
+      };
+      const model = join(root, WHISPER_MODELS.tiny.fileName);
+      const [port, foreign] = [free(), free()];
+      const ours = await start(whisperServerArgs(model, port), port);
+      expect(ownWhisperServers(port, root)).toEqual([ours.pid]);
+      expect(ownWhisperServers(port, `${root}/`)).toEqual([ours.pid]);
+      // Another folder's model, another port, and other programs.
+      expect(ownWhisperServers(port, join(root, "elsewhere"))).toEqual([]);
+      expect(ownWhisperServers(foreign, root)).toEqual([]);
+      await start(["--port", String(foreign)], foreign);
+      expect(ownWhisperServers(foreign, root)).toEqual([]);
+      await start([...whisperServerArgs(join(root, "my-own-model.bin"), foreign)], foreign);
+      expect(ownWhisperServers(foreign, root)).toEqual([]);
+      expect(ownWhisperServers(port, root)).toEqual([ours.pid]);
+    } finally { for (const p of procs) p.kill(); rmSync(root, { recursive: true, force: true }); }
+  }, 30_000);
 });
 
 async function nativeFailure(proc: WhisperProc): Promise<string> {
