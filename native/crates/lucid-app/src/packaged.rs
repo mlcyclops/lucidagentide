@@ -4,15 +4,37 @@
 //! An installed app: where its engine, Bun, omp and Python are, and that all of them are there. `cargo
 //! xtask package` writes `resources/parts.json` with what a start needs; without that file this is a
 //! source checkout. Nothing outside the package stands in for a part of it.
+//!
+//! Every start looks whether each file is there with its size. What is in the files is compared once for an installed
+//! version ([`Package::check_once`]), and again when the engine did not start.
 
-use std::path::{Path, PathBuf};
+use std::collections::BTreeMap;
+use std::path::{Component, Path, PathBuf};
 
 use lucid_shell::engine::launch::runtime_path;
+use serde::Deserialize;
+use sha2::{Digest as _, Sha256};
 
 /// The port that names the data folder of an installed Rust app (`LucidAgentIDE-5329`), next to the
 /// released app's 5319: the two are then two instances, as with `LUCID_PORT`, and share what instances share
 /// (`~/.omp`: sessions, settings, models). When the Rust app is the released one, this goes.
 pub(crate) const PORT: &str = "5329";
+
+/// A file that a start needs, as `parts.json` lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+struct Part {
+    /// What it is, for the user.
+    what: String,
+    size: u64,
+    sha256: String,
+}
+
+/// The list `cargo xtask package` writes.
+#[derive(Debug, Deserialize)]
+struct List {
+    /// By the path from `resources`.
+    needs: BTreeMap<String, Part>,
+}
 
 /// The folders of an installed app.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,6 +45,9 @@ pub(crate) struct Package {
     pub(crate) bun: PathBuf,
     omp: PathBuf,
     python: PathBuf,
+    needs: Vec<(PathBuf, Part)>,
+    /// Names this list in this place.
+    stamp: String,
 }
 
 /// The package the program `exe` belongs to, or `None` in a source checkout.
@@ -50,21 +75,32 @@ pub(crate) fn find(exe: &Path, platform: &str) -> Result<Option<Package>, String
         }
         Err(e) => return Err(incomplete("its list of parts", &record, &e.to_string())),
     };
-    let list: serde_json::Value = serde_json::from_str(&text)
-        .map_err(|e| incomplete("its list of parts", &record, &e.to_string()))?;
-    let needs = list["needs"]
-        .as_object()
-        .filter(|n| !n.is_empty())
-        .ok_or_else(|| incomplete("its list of parts", &record, "it names none"))?;
-    for (path, what) in needs {
-        let at = join(&resources, path);
-        if let Err(e) = std::fs::metadata(&at) {
-            return Err(incomplete(
-                what.as_str().unwrap_or(path),
-                &at,
-                &e.to_string(),
-            ));
+    let bad = |why: &str| incomplete("its list of parts", &record, why);
+    let list: List = serde_json::from_str(&text).map_err(|e| bad(&e.to_string()))?;
+    if list.needs.is_empty() {
+        return Err(bad("it names none"));
+    }
+    let mut needs = Vec::with_capacity(list.needs.len());
+    for (path, part) in list.needs {
+        if !Path::new(&path)
+            .components()
+            .all(|c| matches!(c, Component::Normal(_)))
+        {
+            return Err(bad(&format!("{path} is not in the package")));
         }
+        let at = join(&resources, &path);
+        let wrong = match std::fs::metadata(&at) {
+            Err(e) => Some(e.to_string()),
+            Ok(m) if !m.is_file() => Some("it is no file".to_owned()),
+            Ok(m) if m.len() != part.size => {
+                Some(format!("it has {} of {} bytes", m.len(), part.size))
+            }
+            Ok(_) => None,
+        };
+        if let Some(why) = wrong {
+            return Err(incomplete(&part.what, &at, &why));
+        }
+        needs.push((at, part));
     }
     let win = platform == "win32";
     let ext = if win { ".exe" } else { "" };
@@ -81,13 +117,21 @@ pub(crate) fn find(exe: &Path, platform: &str) -> Result<Option<Package>, String
             &resources,
             &format!("runtimes/python-{platform}-{arch}/{python}"),
         ),
+        needs,
+        stamp: hex(Sha256::new()
+            .chain_update(&text)
+            .chain_update(resources.as_os_str().as_encoded_bytes())),
         resources,
     }))
 }
 
+fn hex(hash: Sha256) -> String {
+    format!("{:x}", hash.finalize())
+}
+
 fn incomplete(what: &str, at: &Path, why: &str) -> String {
     format!(
-        "This installation of LUCID is incomplete: {what} cannot be read ({}: {why}). Install LUCID again.",
+        "This installation of LUCID is damaged: {what} cannot be used ({}: {why}). Install LUCID again.",
         at.display()
     )
 }
@@ -111,16 +155,55 @@ impl Package {
         self.resources.join("repo")
     }
 
-    /// How Bun starts the engine, from the repository folder. Windows packages have it as one file. No `.ts` or `.js`
-    /// is a problem in a protected folder any more, as it was with the Bun of ADR-0260 (docs/parity/packaging.md).
-    pub(crate) fn engine_args(&self) -> Vec<String> {
-        let one = self.repo().join("desktop").join("dev.js").is_file();
-        let file = if one {
-            "desktop/dev.js"
-        } else {
-            "desktop/dev.ts"
+    /// How Bun starts the engine, from the repository folder. No `.ts` is a problem in a protected folder any more, as
+    /// it was with the Bun of ADR-0260 (docs/parity/packaging.md).
+    pub(crate) fn engine_args() -> Vec<String> {
+        ["run", "desktop/dev.ts"].map(str::to_owned).into()
+    }
+
+    /// Compares the content of every file a start needs.
+    ///
+    /// # Errors
+    /// The user-facing reason, naming the first file that is not the one of the package.
+    pub(crate) fn check(&self) -> Result<(), String> {
+        let differs = |(at, part): &(PathBuf, Part)| {
+            let mut hash = Sha256::new();
+            let why =
+                match std::fs::File::open(at).and_then(|mut f| std::io::copy(&mut f, &mut hash)) {
+                    Err(e) => e.to_string(),
+                    Ok(_) if hex(hash) == part.sha256 => return None,
+                    Ok(_) => "it is not the file of this version".to_owned(),
+                };
+            Some(incomplete(&part.what, at, &why))
         };
-        vec!["run".to_owned(), file.to_owned()]
+        // Side by side, so that it takes as long as the largest file.
+        std::thread::scope(|s| {
+            let all: Vec<_> = self
+                .needs
+                .iter()
+                .map(|need| s.spawn(move || differs(need)))
+                .collect();
+            // A comparison that broke off has not passed.
+            let broken = |_| Some("The files of LUCID could not be compared.".to_owned());
+            all.into_iter()
+                .find_map(|t| t.join().unwrap_or_else(broken))
+        })
+        .map_or(Ok(()), Err)
+    }
+
+    /// [`Self::check`], unless it passed for this version in this place before. `data` is the folder that remembers it.
+    ///
+    /// # Errors
+    /// As for [`Self::check`].
+    pub(crate) fn check_once(&self, data: &Path) -> Result<(), String> {
+        let passed = data.join("package-checked");
+        if std::fs::read_to_string(&passed).is_ok_and(|s| s == self.stamp) {
+            return Ok(());
+        }
+        self.check()?;
+        // Not remembered: the next start compares again.
+        let _ = std::fs::create_dir_all(data).and_then(|()| std::fs::write(&passed, &self.stamp));
+        Ok(())
     }
 
     /// `ensureRuntimes` of an installed app: its own programs, whatever the environment says. `LUCID_OMP_ONLY`
@@ -157,6 +240,8 @@ mod tests {
     use super::*;
     use crate::boot::platform;
 
+    const ENGINE: &str = "the engine's text";
+
     /// A package in a folder with a blank and an umlaut. Returns the program.
     fn package(name: &str) -> PathBuf {
         let root = std::env::temp_dir().join(format!(
@@ -172,11 +257,11 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("dir");
         std::fs::create_dir_all(resources.join("repo").join("desktop")).expect("resources");
         let exe = dir.join("lucid-app");
-        for f in [&exe, &resources.join("repo/desktop/dev.ts")] {
-            std::fs::write(f, "").expect("file");
-        }
-        let list = r#"{"needs":{"repo/desktop/dev.ts":"the engine"}}"#;
-        std::fs::write(resources.join("parts.json"), list).expect("list");
+        std::fs::write(&exe, "").expect("program");
+        std::fs::write(resources.join("repo/desktop/dev.ts"), ENGINE).expect("engine");
+        let list = serde_json::json!({ "needs": { "repo/desktop/dev.ts": {
+            "what": "the engine", "size": ENGINE.len(), "sha256": hex(Sha256::new().chain_update(ENGINE)) } } });
+        std::fs::write(resources.join("parts.json"), list.to_string()).expect("list");
         exe
     }
 
@@ -221,11 +306,53 @@ mod tests {
     }
 
     #[test]
-    fn the_engine_starts_from_its_one_file_where_the_package_has_it() {
-        let p = found(&package("one file"));
-        assert_eq!(p.engine_args(), ["run", "desktop/dev.ts"]);
-        std::fs::write(p.repo().join("desktop").join("dev.js"), "").expect("file");
-        assert_eq!(p.engine_args(), ["run", "desktop/dev.js"]);
+    fn a_cut_a_swapped_and_a_foreign_part_are_named() {
+        let exe = package("cut");
+        let p = found(&exe);
+        let (engine, data) = (
+            p.repo().join("desktop").join("dev.ts"),
+            p.resources.join("data"),
+        );
+        std::fs::write(&engine, "").expect("cut");
+        let why = find(&exe, platform()).expect_err("cut");
+        assert!(
+            why.contains("the engine") && why.contains("0 of 17 bytes"),
+            "{why}"
+        );
+        // The same length, so only the content tells.
+        std::fs::write(&engine, ENGINE.to_uppercase()).expect("swap");
+        for why in [p.check(), p.check_once(&data)] {
+            let why = why.expect_err("swapped");
+            assert!(
+                why.contains("the engine") && why.contains("Install LUCID again"),
+                "{why}"
+            );
+        }
+        assert!(!data.exists(), "a check that failed is not remembered");
+        let list = p.resources.join("parts.json");
+        let text = std::fs::read_to_string(&list).expect("list");
+        std::fs::write(&list, text.replace("repo/", "../repo/")).expect("list");
+        let why = find(&exe, platform()).expect_err("outside");
+        assert!(why.contains("is not in the package"), "{why}");
+    }
+
+    #[test]
+    fn a_version_is_compared_once() {
+        let exe = package("once");
+        let p = found(&exe);
+        let data = p.resources.join("data");
+        p.check_once(&data).expect("whole");
+        let engine = p.repo().join("desktop").join("dev.ts");
+        std::fs::write(&engine, ENGINE.to_uppercase()).expect("swap");
+        p.check_once(&data).expect("remembered");
+        p.check().expect_err("asked again after a failed start");
+        // Another version in the same place.
+        let list = p.resources.join("parts.json");
+        let text = std::fs::read_to_string(&list).expect("list");
+        std::fs::write(&list, format!("{text} ")).expect("list");
+        found(&exe)
+            .check_once(&data)
+            .expect_err("a new version is compared");
     }
 
     #[test]

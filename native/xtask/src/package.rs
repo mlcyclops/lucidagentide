@@ -15,6 +15,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 use serde_json::{Value, json};
+use sha2::{Digest as _, Sha256};
+
+use crate::licenses::Contents;
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -100,6 +103,14 @@ fn package_of(path: &str) -> Option<String> {
     Some(format!("node_modules/{}", name.join("/")))
 }
 
+/// The folder of the package a file is in, wherever its `node_modules` is.
+fn folder_of_package(path: &str) -> Option<String> {
+    let (before, rest) = path.rsplit_once("node_modules/")?;
+    let depth = if rest.starts_with('@') { 2 } else { 1 };
+    let name: Vec<_> = rest.split('/').take(depth).collect();
+    Some(format!("{before}node_modules/{}", name.join("/")))
+}
+
 fn strings(v: &Value) -> Vec<String> {
     v.as_array()
         .into_iter()
@@ -145,9 +156,20 @@ fn copy(from: &Path, to: &Path) -> Result<()> {
     if let Some(dir) = to.parent() {
         fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
-    fs::copy(from, to)
-        .map(drop)
-        .map_err(|e| format!("{} to {}: {e}", from.display(), to.display()))
+    let done = fs::copy(from, to).map(drop);
+    #[cfg(unix)]
+    let done = done.and_then(|()| plain_mode(to));
+    done.map_err(|e| format!("{} to {}: {e}", from.display(), to.display()))
+}
+
+/// The same rights in every package, whatever the build machine's are: everybody may read a file and run a program,
+/// only the owner may change them.
+#[cfg(unix)]
+fn plain_mode(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let runs = fs::metadata(path)?.permissions().mode() & 0o111 != 0;
+    let mode = if runs { 0o755 } else { 0o644 };
+    fs::set_permissions(path, fs::Permissions::from_mode(mode))
 }
 
 /// Runs `cmd` and shows its output; an error names the program and how it ended.
@@ -252,6 +274,9 @@ fn dependencies(repo: &Path, package: &str) -> Result<Vec<String>> {
     Ok(out)
 }
 
+/// What the build does to a part of the finished package to see whether the app notices.
+type Harm = fn(&Path, u64) -> std::io::Result<()>;
+
 /// One build of a package.
 struct Build {
     target: Target,
@@ -266,6 +291,8 @@ struct Build {
     needs: BTreeMap<String, String>,
     /// Bytes by part.
     sizes: BTreeMap<String, u64>,
+    /// The packages of `node_modules` that are packed into bundles.
+    bundled: BTreeSet<String>,
 }
 
 impl Build {
@@ -354,14 +381,24 @@ impl Build {
             let out = self.scratch.join("bundle");
             let file = entry.rsplit('/').next().unwrap_or_default();
             let out_arg = out.display().to_string();
-            let mut args = vec!["build", entry.as_str(), "--outdir", out_arg.as_str()];
-            if part["for"] == "bun" {
-                args.extend(FOR_BUN);
-            } else {
-                // Without a source map: twice the size, for a debugger nobody opens here.
-                args.extend(["--target=browser", "--minify"]);
-            }
-            self.script(&args)?;
+            let meta = self.scratch.join("bundle.json");
+            let meta_arg = format!("--metafile={}", meta.display());
+            // Without a source map: twice the size, for a debugger nobody opens here.
+            self.script(&[
+                "build",
+                entry.as_str(),
+                "--outdir",
+                out_arg.as_str(),
+                "--target=browser",
+                "--minify",
+                meta_arg.as_str(),
+            ])?;
+            let inputs = read_json(&meta)?;
+            let inputs = inputs["inputs"]
+                .as_object()
+                .ok_or("bundle.json has no inputs")?;
+            self.bundled
+                .extend(inputs.keys().filter_map(|f| folder_of_package(f)));
             out.join(file).with_extension("js")
         } else {
             let script = strings(&part["script"]);
@@ -598,38 +635,98 @@ impl Build {
                 ));
             }
         }
+        // Gone, cut short, and another file of the same length.
+        let harms: [(&str, Harm); 3] = [
+            ("without", |_, _| Ok(())),
+            ("with an empty", |p, _| fs::write(p, "")),
+            ("with another", |p, n| fs::File::create(p)?.set_len(n)),
+        ];
         for name in ["LUCID_BUN_BIN", "LUCID_OMP_BIN", "SCANNER_PYTHON"] {
+            // `.bin/omp` is a link: what counts is the file it starts.
             let path = Path::new(own[name]);
+            let path = path
+                .canonicalize()
+                .map_err(|e| format!("{}: {e}", path.display()))?;
             let away = path.with_extension("away");
             let moved = |from: &Path, to: &Path| {
                 fs::rename(from, to).map_err(|e| format!("{}: {e}", from.display()))
             };
-            moved(path, &away)?;
-            let answer = ask();
-            moved(&away, path)?;
-            let (ok, said) = answer?;
-            if ok
-                || !said.contains("Install LUCID again")
-                || !said.contains(&path.display().to_string())
-            {
-                return Err(format!(
-                    "without {} the built app says:\n{said}",
-                    path.display()
-                ));
+            let size = len(&path);
+            for (how, harm) in harms {
+                moved(&path, &away)?;
+                let answer = harm(&path, size)
+                    .map_err(|e| format!("{}: {e}", path.display()))
+                    .and_then(|()| ask());
+                moved(&away, &path)?;
+                let (ok, said) = answer?;
+                if ok || !said.contains("Install LUCID again") {
+                    return Err(format!(
+                        "{how} {} the built app says:\n{said}",
+                        path.display()
+                    ));
+                }
             }
         }
-        println!("the built app uses its own Bun, omp and Python, and refuses without one of them");
+        println!(
+            "the built app uses its own Bun, omp and Python, and refuses when one of them is gone, cut or swapped"
+        );
         Ok(())
+    }
+
+    /// The files of a workspace do not configure the omp of the package.
+    fn check_workspace(&self, app: &Path) -> Result<()> {
+        run(Command::new("bun")
+            .arg(self.repo.join("tools/package_workspace_check.ts"))
+            .arg(app)
+            .arg(&self.resources))
+    }
+
+    /// What must be there at each start, with the size and hash the app compares.
+    fn record(&self) -> Result<Value> {
+        let mut out = serde_json::Map::new();
+        for (path, what) in &self.needs {
+            let at = self.resources.join(path);
+            let mut hash = Sha256::new();
+            let size = fs::File::open(&at)
+                .and_then(|mut f| std::io::copy(&mut f, &mut hash))
+                .map_err(|e| format!("{what}, {}: {e}", at.display()))?;
+            let hash = format!("{:x}", hash.finalize());
+            out.insert(
+                path.clone(),
+                json!({ "what": what, "size": size, "sha256": hash }),
+            );
+        }
+        Ok(Value::Object(out))
+    }
+
+    /// The licence of LUCID and the notices of all others, in `front`.
+    fn licenses(&mut self, list: &Value, front: &Path) -> Result<String> {
+        copy(&self.repo.join("LICENSE"), &front.join("LICENSE.txt"))?;
+        let mut files = Vec::new();
+        walk(&self.resources, "", &|_| false, &mut files)?;
+        let dir = front.join("licenses");
+        let said = Contents {
+            repo: &self.repo,
+            resources: &self.resources,
+            list,
+            os: self.target.os,
+            bundled: &self.bundled,
+            files: &files,
+        }
+        .write(&dir)?;
+        let mut notices = Vec::new();
+        walk(&dir, "", &|_| false, &mut notices)?;
+        let size = notices.iter().map(|f| len(&dir.join(f))).sum();
+        self.sizes.insert("licences".to_owned(), size);
+        Ok(said)
     }
 
     /// The files beside the parts, and the one file to download.
     fn pack(&self, packaging: &Path, work: &Path, folder: &Path) -> Result<PathBuf> {
-        let front = if self.target.os == "darwin" {
-            &self.resources
-        } else {
-            folder
-        };
-        copy(&packaging.join("README.txt"), &front.join("README.txt"))?;
+        copy(
+            &packaging.join("README.txt"),
+            &self.front(folder).join("README.txt"),
+        )?;
         match self.target.os {
             "darwin" => {
                 self.script(&["run", "desktop/build/make-icons.ts"])?;
@@ -649,7 +746,7 @@ impl Build {
                     .arg(folder))?;
                 let file = work.join(format!("LucidAgent-rust-macos-{}.zip", self.target.arch));
                 run(Command::new("ditto")
-                    .args(["-c", "-k", "--keepParent"])
+                    .args(["-c", "-k", "--norsrc", "--keepParent"])
                     .arg(folder)
                     .arg(&file))?;
                 Ok(file)
@@ -684,6 +781,15 @@ impl Build {
                     .arg("lucid-agent-rust"))?;
                 Ok(file)
             }
+        }
+    }
+
+    /// Where a person looks first.
+    fn front(&self, folder: &Path) -> PathBuf {
+        if self.target.os == "darwin" {
+            self.resources.clone()
+        } else {
+            folder.to_owned()
         }
     }
 
@@ -799,6 +905,7 @@ fn build(target: Target) -> Result<()> {
         resources,
         needs: BTreeMap::new(),
         sizes: BTreeMap::new(),
+        bundled: BTreeSet::new(),
     };
 
     // Refuses an omp that is not the locked one or has not passed the gate probe, before anything is built.
@@ -830,13 +937,15 @@ fn build(target: Target) -> Result<()> {
         let what = what.as_str().unwrap_or_default().to_owned();
         b.needs.insert(target.fill(path), what);
     }
+    b.check(&start)?;
     let version = env!("CARGO_PKG_VERSION");
-    let record =
-        json!({ "app": version, "omp": omp_version(&b.resources.join("repo"))?, "needs": b.needs });
+    let omp = omp_version(&b.resources.join("repo"))?;
+    let record = json!({ "app": version, "omp": omp, "needs": b.record()? });
     fs::write(b.resources.join("parts.json"), format!("{record:#}\n"))
         .map_err(|e| format!("parts.json: {e}"))?;
-    b.check(&start)?;
     b.check_own_programs(&program)?;
+    b.check_workspace(&program)?;
+    println!("{}", b.licenses(&list, &b.front(&folder))?);
 
     let file = b.pack(&native.join("packaging"), &work, &folder)?;
     let _ = fs::remove_dir_all(&b.scratch);
@@ -930,6 +1039,65 @@ mod tests {
         assert_eq!(file, b"icns\0\0\0\x13ic10\0\0\0\x0bPNG");
     }
 
+    /// Bun and Python have their licences here under their versions, so a new version asks for them again.
+    #[test]
+    fn the_licences_are_those_of_the_pinned_runtimes() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let pins = fs::read_to_string(repo.join("desktop/build/fetch-runtimes.ts")).expect("pins");
+        let list =
+            fs::read_to_string(repo.join("native/packaging/parts.json")).expect("parts.json");
+        for (pin, before) in [("BUN_VERSION", "bun-"), ("PY_VERSION", "python-")] {
+            let pinned = pins
+                .split_once(&format!("const {pin} = \""))
+                .and_then(|(_, r)| r.split_once('"'))
+                .map(|(v, _)| v)
+                .expect(pin);
+            assert!(
+                list.contains(&format!("licenses/{before}{pinned}.")),
+                "{before}{pinned}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_copied_file_has_the_same_rights_on_every_build_machine() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = std::env::temp_dir().join(format!("lucid-package-mode-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("folder");
+        let (from, to) = (dir.join("from"), dir.join("to"));
+        for (mode, want) in [
+            (0o666, 0o644),
+            (0o600, 0o644),
+            (0o700, 0o755),
+            (0o775, 0o755),
+        ] {
+            fs::write(&from, "").expect("file");
+            fs::set_permissions(&from, fs::Permissions::from_mode(mode)).expect("mode");
+            copy(&from, &to).expect("copy");
+            let have = fs::metadata(&to).expect("file").permissions().mode() & 0o777;
+            assert_eq!(have, want, "from {mode:o}");
+        }
+        fs::remove_dir_all(dir).expect("cleanup");
+    }
+
+    #[test]
+    fn a_file_belongs_to_the_innermost_package_folder() {
+        for (path, want) in [
+            (
+                "desktop/node_modules/@a/b/c.js",
+                Some("desktop/node_modules/@a/b"),
+            ),
+            (
+                "node_modules/a/node_modules/b/c.js",
+                Some("node_modules/a/node_modules/b"),
+            ),
+            ("desktop/dev.ts", None),
+        ] {
+            assert_eq!(folder_of_package(path).as_deref(), want);
+        }
+    }
+
     #[test]
     fn a_program_to_run_that_is_gone_stops_the_build() {
         let files = ["harness/omp/a.ts", "harness/omp/b.ts"].map(str::to_owned);
@@ -956,6 +1124,14 @@ mod tests {
         for part in list["parts"].as_array().expect("parts") {
             let name = part["name"].as_str().expect("name");
             assert!(part["to"].is_string(), "{name}");
+            for f in part["license"].as_array().into_iter().flatten() {
+                let f = f.as_str().expect("a path");
+                let installed = f.contains("node_modules/");
+                assert!(
+                    installed || native.join("..").join(f).is_file(),
+                    "{name}: {f}"
+                );
+            }
             let source = ["from", "bin", "lib", "bundle"];
             assert!(source.iter().any(|k| part[k].is_string()), "{name}");
             if let Some(dir) = part["cargo"].as_str() {
