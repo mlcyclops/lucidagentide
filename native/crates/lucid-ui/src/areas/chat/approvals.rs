@@ -925,7 +925,8 @@ fn full_text(
             area.show(ui, |ui| ui.add(egui::Label::new(galley)))
         })
         .inner;
-    let height = out.inner_rect.height();
+    // `inner_rect` is the room it was given; short text takes less.
+    let height = out.inner_rect.height().min(out.content_size.y);
     if cut {
         let below = out.content_size.y - out.state.clamped_offset().y - height;
         let said = match (below / style.line_px()).round() {
