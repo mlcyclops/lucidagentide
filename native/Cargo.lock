@@ -2482,6 +2482,7 @@ dependencies = [
 name = "lucid-features"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "lucid-attach",
  "lucid-base",
  "lucid-jobs",
@@ -2490,6 +2491,7 @@ dependencies = [
  "lucid-policy",
  "lucid-relay-client",
  "lucid-session",
+ "lucid-settings",
  "lucid-skills",
  "lucid-vault",
  "lucid-workspace",
@@ -2675,6 +2677,7 @@ dependencies = [
  "base64 0.22.1",
  "getrandom 0.3.4",
  "hmac",
+ "libc",
  "libloading",
  "lucid-base",
  "lucid-policy",
