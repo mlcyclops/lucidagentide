@@ -33,6 +33,7 @@ mod classify;
 mod fatal;
 mod git;
 mod programs;
+mod windows;
 
 pub use classify::{
     UNKNOWN_PROGRAM, classify_command, classify_command_in, classify_eval, is_destructive_program,
@@ -295,9 +296,7 @@ pub enum LoopVerdict {
 }
 
 /// Auto when `tier` is within the dial; an absent dial is T0, and T4 runs only under a T4 dial (ADR-0639).
-///
-/// This reads the tier only and is for the rows without a command; a command goes through [`loop_exec_verdict`].
-pub fn loop_verdict(dial_max: Option<RiskTier>, tier: RiskTier) -> LoopVerdict {
+fn loop_verdict(dial_max: Option<RiskTier>, tier: RiskTier) -> LoopVerdict {
     if tier <= dial_max.unwrap_or(RiskTier::T0) {
         LoopVerdict::Auto
     } else {
@@ -305,7 +304,8 @@ pub fn loop_verdict(dial_max: Option<RiskTier>, tier: RiskTier) -> LoopVerdict {
     }
 }
 
-/// [`loop_verdict`] for a command: what the organization's policy denies does not run in a loop, whatever the dial says.
+/// Whether a command runs in a loop: auto when its tier is within the dial, where an absent dial is T0 and T4 runs only
+/// under a T4 dial (ADR-0639). What the organization's policy denies does not run, whatever the dial says.
 pub fn loop_exec_verdict(
     store: &ExecStore,
     cls: &ExecClass,

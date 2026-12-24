@@ -79,10 +79,6 @@ pub(crate) struct Line<'a> {
     pub(crate) heredoc: bool,
     /// Nested deeper than this reader follows; the rest was not read.
     pub(crate) deep: bool,
-    /// Has a comment or an escaped character, which only a POSIX shell reads this way.
-    pub(crate) posix: bool,
-    /// Has a `{` or `}` outside quotes that is not around digits only: `PowerShell` reads code there.
-    pub(crate) block: bool,
     /// Start and end of each closed quoted text and each escaped character. In order when `compound` is false.
     pub(crate) quoted: Vec<(usize, usize)>,
 }
@@ -374,7 +370,6 @@ impl<'a> Reader<'a> {
             }
             // A comment, up to the line feed.
             '#' if l.word.is_none() => {
-                self.out.posix = true;
                 let tick = (end == Some('`')).then(|| self.find('`')).flatten();
                 self.i = [self.find('\n'), tick]
                     .into_iter()
@@ -416,7 +411,6 @@ impl<'a> Reader<'a> {
                 let plain = next.is_some_and(|c| "()[];*?! ".contains(c));
                 let len = next.map_or(0, char::len_utf8);
                 if plain {
-                    self.out.posix = true;
                     self.out.quoted.push((self.i, self.i + 2));
                     l.quote();
                 }
@@ -467,10 +461,6 @@ impl<'a> Reader<'a> {
             '{' => {
                 let braces = literal_braces(rest);
                 let len = braces.unwrap_or(1);
-                self.out.block |= !rest[1..len]
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || b == b'}')
-                    || braces.is_none();
                 l.add(&rest[..len], if braces.is_some() { 1 } else { 3 });
                 self.i += len;
             }
@@ -503,7 +493,6 @@ impl<'a> Reader<'a> {
                 } else {
                     1
                 };
-                self.out.block |= ch == '}';
                 l.add(ch.encode_utf8(&mut [0; 4]), level);
                 self.i += ch.len_utf8();
             }

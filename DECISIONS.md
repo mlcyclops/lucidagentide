@@ -30417,7 +30417,7 @@ The port plan says UI views are egui native views (ADR-R002), not embedded brows
 6. A scan's record says which scanner answered it.
 7. The speed of one call, through the client, is measured on all three systems.
 8. Invariant 2 is amended.
-## ADR-R009 -- The Rust engine uses the machine policy file only when an administrator alone can write it (2026-12-23)
+## ADR-R009 -- The machine policy file counts only when an administrator alone can write it (2026-12-23)
 
 **Status:** Proposed. **Relates:** ADR-0068, ADR-0844, ADR-R001.
 
@@ -30427,7 +30427,7 @@ The port plan says UI views are egui native views (ADR-R002), not embedded brows
 1. **Linux and macOS.** The file counts when root owns it and every folder on the way to it, and neither group nor others can write to any of them. A folder that others can write is fine when it has the sticky bit and the entry below it belongs to root. The way goes through every link, so the folders of the link and those of the real path both count.
 2. **Windows.** The file counts when nobody but an administrator can change or replace it. Administrators, SYSTEM or TrustedInstaller own the file and every folder up to the drive. No other account has one of these rights, where Domain Admins and Enterprise Admins may have them too:
    - on the file: write data, append data, write attributes, write extended attributes, delete, change permissions or take ownership;
-   - on a folder: delete child, delete, change permissions or take ownership. The right to add files or folders does not count, since it replaces nothing that is there. A folder that an administrator makes under `C:\ProgramData` passes with the rights it inherits.
+   - on a folder: delete child, delete, change permissions or take ownership. The right to add files or folders does not count, since it replaces nothing that is there. A folder under `C:\ProgramData` that Administrators own passes with the rights it inherits.
 
    The generic rights count as the rights they stand for. An entry that is only there to be inherited gives nothing on the folder itself; what the file got from it stands in the file's own list. An entry of a kind the engine does not know counts as one for somebody else, and a missing access list as one that lets everybody in. The file and its folders may not be links, junctions or other reparse points, and the file system has to keep access rights. Owner and rights of the file are read from the handle its text is read from. The reason names the file or folder, its owner, the account and what an administrator has to do.
 3. A file that does not pass cannot be used: the strictest settings apply, and the reason names what is wrong. A file that is not there is no policy.
@@ -30436,7 +30436,7 @@ The port plan says UI views are egui native views (ADR-R002), not embedded brows
 
 **Proof.** `cargo test -p lucid-policy`: the cases in `native/fixtures/policy_cases/machine_file_owner.json` and `repeated_keys.json`, and on Windows real files: one of the system, one in the user's temp folder, and one in a new folder under `C:\ProgramData`, as it is, with more rights for users, and through a junction.
 
-**Consequences.** Whoever deploys the file sets its rights with it: owner root and mode 0644 in folders with mode 0755, or on Windows a file that an administrator creates in a folder an administrator created.
+**Consequences.** Whoever deploys the file sets its rights with it: owner root and mode 0644 in folders with mode 0755, or on Windows a file and a folder that Administrators own. Windows can make the person who creates a file its owner, also when that person is an administrator. That person then also has full control through an entry of their own. A file or folder made by hand may therefore belong to a person and is refused until an administrator hands it over, first the folder and then the file: `icacls <path> /setowner *S-1-5-32-544`, then `icacls <path> /reset`, which gives it the rights it inherits.
 
 ### ADR-R001 amendment 2 -- `lucid-design`, a crate for the Design engine (2026-12-23)
 

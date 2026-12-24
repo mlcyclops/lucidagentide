@@ -151,9 +151,6 @@ No TS tests. 16 characterization tests: tests/char_incident_store.rs (char_incid
 - Differential domains below 10 distinct inputs: judgment_policy.jevActive (8, the whole 4x2 domain) and network_whitelist.emptyStore (nullary).
 - diff/cases_lockdown_route.ts: findings B1/S1 hosts (xn-- non-ASCII label, U+2488, fullwidth, U+00AD, U+FE0F, Roman numeral, uppercase) plus 60 seeded fuzz hosts, added to httpHost, isLoopbackHost and lockdownEgressExempt (90 hosts each).
 
-## creator_registry, cui_policy
-
-One Rust test per TS test, named after it in snake case (long names shortened), in `tests/ts_creator_registry.rs` and `tests/ts_cui_policy.rs`, in the TS order within each file.
 ## managed_config
 
 58 TS tests, 58 Rust tests in `tests/ts_managed_config.rs`, one per test, named after it. `tests/policy_file_cases.rs` runs the shared cases of `policy_file.test.ts`, `tests/policy_file.rs` holds the rest of that file and `policy_settings.test.ts`, and `src/managed_config/query.rs` holds `policy_registry.test.ts`. Differential cases: `diff/cases_managed_config.ts`.
@@ -173,3 +170,7 @@ One Rust test per TS test, named after it in snake case (long names shortened), 
 ## env_names
 
 `tests/env_name_cases.rs` runs the shared cases of `env_name_policy.test.ts` and the states of `env_name_answer.test.ts` that need no vault.
+
+## creator_registry, cui_policy
+
+One Rust test per TS test, named after it in snake case (long names shortened), in `tests/ts_creator_registry.rs` and `tests/ts_cui_policy.rs`, in the TS order within each file.

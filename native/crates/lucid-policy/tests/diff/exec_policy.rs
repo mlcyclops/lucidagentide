@@ -57,12 +57,16 @@ pub(crate) fn run(m: &Value) {
     for (i, c) in arr(get(m, "classify")).iter().enumerate() {
         let (input, want) = (get(c, "input"), get(c, "output"));
         let cmd = s(get(input, "cmd")).expect("cmd");
-        let rated = |shell| class_value(&classify_command_in(cmd, shell));
-        let got = vobj(vec![
-            ("posix", rated(Shell::Posix)),
-            ("windows", rated(Shell::Windows)),
-        ]);
-        check("exec_policy", "classify", i, input, &got, want);
+        // The reader for the shells of Windows follows rules of its own (`src/exec_policy/windows.rs`).
+        let got = class_value(&classify_command_in(cmd, Shell::Posix));
+        check(
+            "exec_policy",
+            "classify",
+            i,
+            input,
+            &got,
+            get(want, "posix"),
+        );
     }
     for (i, c) in arr(get(m, "evals")).iter().enumerate() {
         let (input, want) = (get(c, "input"), get(c, "output"));
@@ -158,7 +162,11 @@ pub(crate) fn run(m: &Value) {
         let (input, want) = (get(c, "input"), get(c, "output"));
         let dial = RiskTier::from_value(get(input, "dial"));
         let tier = RiskTier::from_value(get(input, "tier")).expect("tier");
-        let verdict = match loop_verdict(dial, tier) {
+        let cls = ExecClass {
+            tier,
+            ..classify_command("ls")
+        };
+        let verdict = match loop_exec_verdict(&ExecStore::default(), &cls, dial) {
             LoopVerdict::Auto => "auto",
             LoopVerdict::Block => "block",
         };

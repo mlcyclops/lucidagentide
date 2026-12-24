@@ -72,9 +72,9 @@ fn none_failed(failed: &[String], of: usize) {
 fn classify(case: &Value) -> ExecClass {
     let command = text(case, "command");
     match text(case, "shell") {
-        "posix" => classify_command_in(command, Shell::Posix),
         "windows" => classify_command_in(command, Shell::Windows),
-        _ => classify_command(command),
+        // `a_case_that_names_no_shell_is_rated_the_same_for_both_kinds` compares the two.
+        _ => classify_command_in(command, Shell::Posix),
     }
 }
 
@@ -82,11 +82,24 @@ fn classify(case: &Value) -> ExecClass {
 /// (`a_git_setting_that_can_name_a_program_asks` in `command_rules.rs`).
 const NAMES_A_PROGRAM: [&str; 3] = ["git-read-64", "git-value-01", "git-value-03"];
 
+/// Cases about quoted text that every shell of Windows passes on as it is written. The real shells show it
+/// (`src/exec_policy/windows/shells.rs`), so this engine rates the program.
+const THE_SAME_IN_EVERY_SHELL: [&str; 1] = ["more-h-04-windows"];
+
+/// T3 without a key, and `unknown` among its programs: the rating of a line that the shells of Windows may read in
+/// different ways.
+fn is_unread(r: &ExecClass) -> bool {
+    r.tier == RiskTier::T3 && r.key.is_none() && r.programs.iter().any(|p| p == UNKNOWN_PROGRAM)
+}
+
 fn check_commands(cases: &[Value]) {
     let failed: Vec<String> = cases
         .iter()
         .filter_map(|c| {
             let r = classify(c);
+            if THE_SAME_IN_EVERY_SHELL.contains(&text(c, "id")) {
+                return (r.tier != RiskTier::T0).then(|| text(c, "id").to_owned());
+            }
             let tier = if NAMES_A_PROGRAM.contains(&text(c, "id")) {
                 "T3"
             } else {
@@ -127,7 +140,8 @@ fn check_asks(cases: &[Value]) {
                 ..ExecStore::default()
             };
             // The eval class is the only one whose program is "eval", so a policy that denies it names the class.
-            let is_eval = exec_managed_deny(call, &eval_only, &tools).is_some();
+            let is_eval = exec_managed_deny(call, &eval_only, &tools)
+                .is_some_and(|why| why.starts_with("eval is denied"));
             let floor = exec_floor(call, &store, &tools).is_some();
             let want = a.get("floor").and_then(Value::as_bool);
             (Some(floor) != want || is_eval != (text(a, "class") == "eval"))
@@ -171,7 +185,7 @@ fn every_ask_case() {
 }
 
 #[test]
-fn a_case_that_names_no_shell_is_rated_the_same_for_both_kinds() {
+fn a_case_that_names_no_shell_is_rated_the_same_for_both_kinds_or_unread_on_windows() {
     let (a, b) = (file("commands"), file("commands_more"));
     let all: Vec<&Value> = at(&a, "commands")
         .iter()
@@ -182,8 +196,9 @@ fn a_case_that_names_no_shell_is_rated_the_same_for_both_kinds() {
         .filter(|c| c.get("shell").is_none())
         .filter(|c| {
             let command = text(c, "command");
-            classify_command_in(command, Shell::Posix).tier
-                != classify_command_in(command, Shell::Windows).tier
+            let posix = classify_command_in(command, Shell::Posix);
+            let windows = classify_command_in(command, Shell::Windows);
+            windows.tier != posix.tier && !(is_unread(&windows) && posix.tier < RiskTier::T3)
         })
         .map(|c| text(c, "id").to_owned())
         .collect();
@@ -198,8 +213,10 @@ fn commands_that_always_ask_do_so_wherever_they_stand() {
         .iter()
         .flat_map(|f| commands.iter().map(move |c| f.replacen("{}", c, 1)))
         .filter(|line| {
-            let r = classify_command(line);
-            r.tier != RiskTier::T4 || !r.always_prompt
+            [Shell::Posix, Shell::Windows].iter().any(|shell| {
+                let r = classify_command_in(line, *shell);
+                r.tier != RiskTier::T4 || !r.always_prompt
+            })
         })
         .collect();
     none_failed(&failed, frames.len() * commands.len());
@@ -216,9 +233,15 @@ fn everyday_commands_run_without_asking_unless_the_entry_gives_a_reason() {
         .flat_map(|o| [(o, Shell::Posix), (o, Shell::Windows)])
         .filter(|(o, shell)| {
             let command = text(o, "command");
-            // cmd takes this caret out.
-            if *shell == Shell::Windows && command.contains("^:") {
-                return false;
+            // Forms that the shells of Windows read in different ways.
+            let variable = command
+                .split('$')
+                .skip(1)
+                .any(|t| t.starts_with(|c: char| c == '{' || c.is_ascii_alphabetic()));
+            let posix_only = variable || ["'", "^:", "LANG="].iter().any(|t| command.contains(t));
+            if *shell == Shell::Windows && posix_only {
+                return !is_unread(&classify_command_in(command, *shell))
+                    && o.get("reason").is_none();
             }
             let safe = classify_command_in(command, *shell).risk == ExecRisk::Safe;
             let was = o.get("before").is_some_and(|b| text(b, "risk") == "safe");
