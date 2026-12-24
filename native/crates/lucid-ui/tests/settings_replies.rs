@@ -1444,3 +1444,18 @@ fn a_key_is_not_written_after_the_address_changed() {
         "the entry was the provider's already"
     );
 }
+
+#[test]
+fn the_old_window_switch_says_why_it_has_no_effect_where_no_web_view_can_start() {
+    let mut h = open("developer", "developer", all());
+    let note = "This switch has no effect on this machine";
+    assert!(h.query_by_label_contains(note).is_none());
+    assert!(
+        h.query_by_label_contains("Off by default.").is_some(),
+        "the card names the default the start uses"
+    );
+    lucid_ui::old_window::cannot_start(&h.ctx, "Showing web pages needs WebKitGTK 4.1.");
+    steps(&mut h, 2);
+    assert!(h.query_by_label_contains(note).is_some());
+    assert!(h.query_by_label_contains("needs WebKitGTK 4.1").is_some());
+}

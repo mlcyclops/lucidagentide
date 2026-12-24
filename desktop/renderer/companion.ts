@@ -63,6 +63,16 @@ export function frameAddress(address: string, token: string, c: Companion | null
   return token ? `${address}&t=${encodeURIComponent(token)}` : address;
 }
 
+/** What closing the window would lose, the first that holds: an unsaved file, a running dictation, PDF markup that is
+ *  not saved, a document with edits in the Design editor, then `typed` (typedWork). Empty: nothing. */
+export function lostWork(has: { file: boolean; dictating: boolean; markup: boolean; design: boolean }, typed: () => string): string {
+  if (has.file) return "The open file has changes that are not saved.";
+  if (has.dictating) return "A dictation is running.";
+  if (has.markup) return "The PDF markup has changes that are not saved.";
+  if (has.design) return "The Design editor has a document with edits. It is kept in this window only.";
+  return typed();
+}
+
 /** Fields the app shows its own state in, or that hold a search: nothing typed there is work. */
 const NO_WORK = '#input, #prevPath, [type="search"], [type="checkbox"], [type="radio"], [type="range"], [type="hidden"], [role="combobox"], [readonly], [data-palette]';
 

@@ -186,7 +186,7 @@ mod plugin {
 }
 
 #[cfg(all(target_os = "linux", not(web_host)))]
-pub(crate) use app::{Host, exists, wait};
+pub(crate) use app::{Host, exists, missing, wait};
 
 #[cfg(all(target_os = "linux", not(web_host)))]
 mod app {
@@ -295,7 +295,7 @@ mod app {
     }
 
     /// What a user can do about a library that does not load.
-    fn missing(why: &str) -> String {
+    pub(crate) fn missing(why: &str) -> String {
         if !why.contains("cannot open shared object file") {
             return format!("the system's web view could not be loaded: {why}");
         }

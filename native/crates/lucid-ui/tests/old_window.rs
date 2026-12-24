@@ -11,7 +11,8 @@ use std::sync::{Arc, Mutex};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable as _;
 use lucid_ui::areas::{
-    AreaId, Engine, EngineCall, EngineError, EngineReply, EngineStream, NoEngine, StreamCall,
+    AreaId, Engine, EngineCall, EngineError, EngineReply, EngineStream, NoEngine, Relaunch,
+    StreamCall,
 };
 use lucid_ui::old_window::OldWindows;
 use lucid_ui::shell::Shell;
@@ -244,11 +245,44 @@ fn what_would_be_lost_is_asked_about_first() {
 }
 
 #[test]
-fn a_page_that_does_not_answer_closes_anyway() {
+fn a_page_that_does_not_answer_is_not_closed_without_a_question() {
     let mut w = window();
-    w.trainer();
+    let id = w.trainer();
     w.click("Back to LUCID");
     w.h.run_steps(120);
+    assert!(w.has("The page is not answering."), "the user is asked");
+    assert!(!w.views.take_commands().contains(&Command::Close(id)));
+    w.h.key_press(egui::Key::Escape);
+    w.h.run_steps(3);
+    assert!(!w.has("The page is not answering."), "Escape means Stay");
+    assert!(w.h.query_by_label("Back to LUCID").is_some());
+
+    w.click("Back to LUCID");
+    w.h.run_steps(8);
+    assert!(w.has("The page is not answering."));
+    w.says(id, &leave("", "typed on a slow machine"));
+    w.h.run_steps(3);
+    assert!(
+        w.views.take_commands().contains(&Command::Close(id)),
+        "an answer that comes late still counts"
+    );
+    assert!(
+        w.has("Added to the composer"),
+        "and what it held comes along"
+    );
+}
+
+#[test]
+fn a_silent_page_closes_when_the_user_says_so() {
+    let mut w = window();
+    let id = w.trainer();
+    w.click("Back to LUCID");
+    w.h.run_steps(8);
+    w.click("Close");
+    let commands = w.views.take_commands();
+    let ends = |c: &Command| matches!(c, Command::Call(_, v) if v["end"] == true);
+    assert!(commands.iter().any(ends), "its requests end first");
+    assert!(commands.contains(&Command::Close(id)), "{commands:?}");
     assert!(w.h.query_by_label("Back to LUCID").is_none());
 }
 
@@ -315,18 +349,205 @@ fn an_area_that_is_not_ported_opens_there_too_and_another_place_uses_the_same_wi
 }
 
 #[test]
-fn a_view_that_cannot_start_says_why_and_closes() {
+fn a_view_that_cannot_start_takes_the_offer_away_and_the_entries_say_what_they_said() {
     let mut w = window();
-    let id = w.trainer();
+    w.click("Trainer");
+    let commands = w.views.take_commands();
+    let [Command::Load(id, _)] = &commands[..] else {
+        panic!("{commands:?}");
+    };
     w.views.push(
-        id,
+        *id,
         Event::Failed("Showing web pages needs WebKitGTK 4.1".into()),
     );
+    w.h.run_steps(4);
+    assert!(
+        w.h.query_by_label("Back to LUCID").is_none(),
+        "no page that cannot be shown"
+    );
+    assert!(
+        w.has("Pages of the earlier app cannot be shown here"),
+        "said once, with the reason"
+    );
+    w.click("Trainer");
+    assert!(w.has("Trainer is not in this version yet"));
+    w.h.ctx.input_mut(|i| i.events.clear());
+    w.h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
     w.h.run_steps(3);
-    assert!(w.has("needs WebKitGTK 4.1"));
+    w.h.event(egui::Event::Text("Knowledge World".into()));
+    w.h.run_steps(3);
+    assert!(
+        w.h.query_by_label("Knowledge World").is_none(),
+        "Search lists no place of the old window"
+    );
+    let commands = w.views.take_commands();
+    assert!(
+        !commands.iter().any(|c| matches!(c, Command::Load(..))),
+        "{commands:?}"
+    );
+}
+
+#[test]
+fn a_page_that_stopped_working_says_so_and_back_leads_out() {
+    let mut w = window();
+    let id = w.trainer();
+    w.views
+        .push(id, Event::Failed("The page's process ended.".into()));
+    w.h.run_steps(3);
+    assert!(w.has("This page stopped working") && w.has("process ended"));
     w.click("Back to LUCID");
     w.h.run_steps(2);
     assert!(w.h.query_by_label("Back to LUCID").is_none());
+    w.views.take_commands();
+    w.click("Trainer");
+    let commands = w.views.take_commands();
+    assert!(
+        matches!(&commands[..], [Command::Load(..)]),
+        "the next press opens it again: {commands:?}"
+    );
+}
+
+#[test]
+fn agent_builder_opens_fleet_without_the_old_window_and_its_place_with_it() {
+    let mut h = shell(Box::new(NoEngine));
+    h.get_by_label("Agent Builder").click();
+    h.run_steps(3);
+    let nav = h.state().nav();
+    assert!(
+        nav.dock() == Some(AreaId::Fleet) || nav.main() == AreaId::Fleet,
+        "{nav:?}"
+    );
+    assert!(
+        h.query_all_by_label_contains("is not in this version yet")
+            .next()
+            .is_none()
+    );
+
+    let mut w = window();
+    w.click("Agent Builder");
+    let commands = w.views.take_commands();
+    let [Command::Load(_, Source::Window(page))] = &commands[..] else {
+        panic!("{commands:?}");
+    };
+    assert_eq!(page.place, "agentBuilder");
+}
+
+#[test]
+fn the_microphone_stays_off_with_the_old_window_on() {
+    let w = window();
+    assert!(
+        w.h.query_by_label("Dictation is not part of this preview.")
+            .is_some()
+    );
+    assert!(w.h.query_by_label("Dictate").is_none());
+}
+
+#[test]
+fn f6_in_the_page_brings_the_keyboard_to_the_bar_and_escape_at_the_question_means_stay() {
+    let mut w = window();
+    let id = w.trainer();
+    w.says(id, r#"{"__lucid":"window","window":"bar"}"#);
+    assert!(w.h.get_by_label("Back to LUCID").is_focused());
+    w.views.take_commands();
+    w.h.key_press(egui::Key::Enter);
+    w.h.run_steps(2);
+    assert_eq!(
+        w.calls("leave"),
+        [json!(true)],
+        "Enter on the bar leads back"
+    );
+    w.says(id, &leave("Text you typed is not saved.", ""));
+    assert!(w.has("Close Trainer?"));
+    assert!(
+        w.h.get_by_label("Stay").is_focused(),
+        "the answer that loses nothing has the keyboard"
+    );
+    w.h.key_press(egui::Key::Escape);
+    w.h.run_steps(3);
+    assert!(!w.has("Close Trainer?"), "Escape means Stay");
+    assert!(w.h.query_by_label("Back to LUCID").is_some());
+    assert!(!w.views.take_commands().contains(&Command::Close(id)));
+}
+
+#[test]
+fn the_keyboard_returns_to_the_entry_that_opened_the_page() {
+    let mut w = window();
+    w.h.get_by_label("Trainer").focus();
+    w.h.run_steps(2);
+    w.h.key_press(egui::Key::Enter);
+    w.h.run_steps(3);
+    let commands = w.views.take_commands();
+    let [Command::Load(id, _)] = &commands[..] else {
+        panic!("{commands:?}");
+    };
+    w.views.push(*id, Event::Loaded);
+    w.click("Back to LUCID");
+    w.says(*id, &leave("", ""));
+    w.h.run_steps(4);
+    assert!(w.h.query_by_label("Back to LUCID").is_none());
+    assert!(w.h.get_by_label("Trainer").is_focused());
+}
+
+#[test]
+fn the_bar_says_when_main_waits_for_an_answer() {
+    let mut w = window_with(Box::new(Turn::default()));
+    let id = w.trainer();
+    assert!(!w.has("Main waits for your answer"));
+    w.click("Back to LUCID");
+    w.says(id, &leave("", ""));
+    w.h.run_steps(8);
+    assert!(w.h.query_by_label("Allow once").is_some(), "its question");
+    w.click("Trainer");
+    assert!(w.has("Main waits for your answer"));
+}
+
+/// An engine that answers nothing.
+#[derive(Debug, Clone, Default)]
+struct Silent {
+    calls: Arc<Mutex<Vec<String>>>,
+}
+
+impl Engine for Silent {
+    fn call(&self, call: EngineCall, reply: EngineReply) {
+        self.calls.lock().expect("calls").push(call.path);
+        reply(Err(EngineError::NotStarted));
+    }
+
+    fn is_running(&self) -> bool {
+        true
+    }
+}
+
+#[test]
+fn the_way_back_asks_for_the_session_again_and_says_when_the_engine_stays_silent() {
+    let engine = Silent::default();
+    let mut w = window_with(Box::new(engine.clone()));
+    let id = w.trainer();
+    let asked = |e: &Silent| {
+        let calls = e.calls.lock().expect("calls");
+        calls.iter().filter(|c| *c == "/api/session/busy").count()
+    };
+    let before = asked(&engine);
+    w.click("Back to LUCID");
+    w.says(id, &leave("", ""));
+    w.h.run_steps(8);
+    assert_eq!(asked(&engine) - before, 3, "once, and twice again");
+    assert!(w.has("The engine did not answer"));
+}
+
+#[test]
+fn a_restart_asked_in_the_page_restarts_the_app_after_the_page_had_its_say() {
+    let mut w = window();
+    let id = w.trainer();
+    w.says(id, r#"{"__lucid":"window","window":"relaunch"}"#);
+    assert_eq!(w.calls("leave"), [json!(true)]);
+    assert!(w.h.state_mut().take_relaunch().is_none());
+    w.says(id, &leave("", ""));
+    w.h.run_steps(3);
+    assert!(matches!(
+        w.h.state_mut().take_relaunch(),
+        Some((Relaunch::App, _))
+    ));
 }
 
 #[test]

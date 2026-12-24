@@ -23,7 +23,7 @@ fn later(ui: &mut Ui, ctx: &AreaCtx<'_>, icon: &str, tip: &str, (what, at): (&st
     }
 }
 
-/// What the dictation button says without the old window: this window has no dictation, so the button is off.
+/// What the dictation button says: this window has no dictation, so the button is off.
 const NO_DICTATION: &str = "Dictation is not part of this preview.";
 
 impl ChatArea {
@@ -33,20 +33,11 @@ impl ChatArea {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 7.0;
             self.composer.plus_ui(ui, ctx);
-            if ctx.old_window() {
-                later(
-                    ui,
-                    ctx,
-                    "mic",
-                    "Dictate|Speak your prompt instead of typing it.",
-                    ("Dictation", "chat"),
-                );
-            } else {
-                // Off, with the sentence as its name and its tip: a press starts nothing.
-                let mic = IconButton::new("mic", NO_DICTATION).kind(IconButtonKind::Tool);
-                ui.add_enabled(false, mic)
-                    .on_disabled_hover_text(NO_DICTATION);
-            }
+            // Off, with the sentence as its name and its tip: a press starts nothing. The old window's chat is no
+            // answer either: it would take this window's place, and Dictate had to be pressed again there.
+            let mic = IconButton::new("mic", NO_DICTATION).kind(IconButtonKind::Tool);
+            ui.add_enabled(false, mic)
+                .on_disabled_hover_text(NO_DICTATION);
             later(
                 ui,
                 ctx,

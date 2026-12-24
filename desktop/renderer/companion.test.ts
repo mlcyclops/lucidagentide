@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 import { describe, expect, test } from "bun:test";
-import { companion, frameAddress, openPlace, turnToShow, typedWork, unsentPrompts } from "./companion.ts";
+import { companion, frameAddress, lostWork, openPlace, turnToShow, typedWork, unsentPrompts } from "./companion.ts";
 
 const control = (hidden = false) => { const c = { hidden, clicks: 0, click() { this.clicks++; } }; return c as typeof c & HTMLElement; };
 
@@ -70,4 +70,15 @@ describe("the window beside the Rust app", () => {
     expect(await openPlace("constructor", () => control(), async () => {})).toBe(false);
     expect(await openPlace("world", () => null, async () => {})).toBe(false);
   });
+});
+
+test("leaving names the first work that would be lost, markup and design before typed text", () => {
+  const none = { file: false, dictating: false, markup: false, design: false };
+  const typed = () => "typed";
+  expect(lostWork(none, () => "")).toBe("");
+  expect(lostWork(none, typed)).toBe("typed");
+  expect(lostWork({ ...none, design: true }, typed)).toContain("Design editor");
+  expect(lostWork({ ...none, markup: true, design: true }, typed)).toContain("PDF markup");
+  expect(lostWork({ ...none, dictating: true, markup: true }, typed)).toContain("dictation");
+  expect(lostWork({ file: true, dictating: true, markup: true, design: true }, typed)).toContain("open file");
 });

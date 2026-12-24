@@ -227,6 +227,8 @@ pub struct ChatArea {
     moves: u64,
     /// A turn ran at the last composer draw.
     was_running: bool,
+    /// How often the engine did not say which session Main is on, on the way back from the old window.
+    back_tries: u8,
     /// The height of what the last frame drew under the docked approvals.
     under_dock: f32,
     /// When the button last turned from Send to Stop, ms on the egui clock.
@@ -294,6 +296,7 @@ impl Default for ChatArea {
             from_before: Vec::new(),
             moves: 0,
             was_running: false,
+            back_tries: 0,
             under_dock: 120.0,
             stop_shown_at: 0.0,
             pressed_at: None,
@@ -1342,6 +1345,8 @@ impl Area for ChatArea {
     /// The turn's stream is read whatever area is open, so a lost connection is seen at once.
     fn background(&mut self, ctx: &AreaCtx<'_>) {
         self.drain(ctx, ctx.time());
+        // The old window lies over the cards: its bar says that one waits.
+        ctx.set_main_asks(self.approvals.cards().len());
         self.each_part(|p, chat| p.background(chat, ctx));
     }
 

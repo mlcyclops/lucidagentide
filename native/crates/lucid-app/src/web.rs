@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use eframe::egui;
 use lucid_shell::engine::launch_keys::Nonce;
 use lucid_ui::areas::AreaId;
-use lucid_ui::old_window::{OldWindows, place_of};
+use lucid_ui::old_window::{self, OldWindows, place_of};
 use lucid_webview::geom::{Rect, visible_bounds};
 #[cfg(target_os = "linux")]
 use lucid_webview::host::wait;
@@ -76,6 +76,14 @@ pub(crate) fn keep_errors_apart(window: &impl HasDisplayHandle) -> bool {
     true
 }
 
+/// Whether a web view can start on this machine. When none can, the Developer card says why and every entry says what
+/// it says without the old window.
+fn can_start(ctx: &egui::Context) -> bool {
+    lucid_webview::start::can_start()
+        .inspect_err(|why| old_window::cannot_start(ctx, why))
+        .is_ok()
+}
+
 /// The eframe app around `draw`.
 pub(crate) struct Window<F> {
     draw: F,
@@ -93,7 +101,7 @@ impl<F: FnMut(&mut egui::Ui)> Window<F> {
         let views = Views::default();
         let wake = ctx.clone();
         let host = Host::new(views.clone(), Arc::new(move || wake.request_repaint()));
-        if let (Some((engine, without)), true) = (old, host.is_some()) {
+        if let Some((engine, without)) = old.filter(|_| can_start(ctx) && host.is_some()) {
             OldWindows {
                 views,
                 open: Arc::new(move |place| old_window(&engine, place)),

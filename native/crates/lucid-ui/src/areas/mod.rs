@@ -762,6 +762,11 @@ impl<'a> AreaCtx<'a> {
         self.requests.has_old_window()
     }
 
+    /// Says whether a turn of Main waits for the user's answer.
+    pub(crate) fn set_main_asks(&self, questions: usize) {
+        self.requests.main_asks.set(questions);
+    }
+
     /// Whether this build has the area `id` in the old window.
     pub(crate) fn in_old_window(&self, id: AreaId) -> bool {
         let without = self.requests.old_window.get();
@@ -1003,12 +1008,19 @@ pub struct Requests {
     /// What is not ported opens in the old window ([`crate::old_window`]).
     /// `Some`: with the areas this build does not have.
     old_window: Cell<Option<&'static [AreaId]>>,
+    /// A turn of Main waits for the user's answer.
+    main_asks: Cell<usize>,
 }
 
 impl Requests {
     /// Whether what is not ported opens in the old window.
     pub(crate) fn has_old_window(&self) -> bool {
         self.old_window.get().is_some()
+    }
+
+    /// Whether a turn of Main waits for the user's answer.
+    pub(crate) fn main_asks(&self) -> bool {
+        self.main_asks.get() > 0
     }
 
     /// Raises `event` for every area at the start of the next frame.
