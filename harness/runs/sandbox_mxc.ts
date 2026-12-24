@@ -105,11 +105,11 @@ export function mxcRequest(caps: ProfileCaps, ctx: SandboxCtx, tier: MxcTier): M
     version: MXC_SCHEMA_VERSION,
     containment: "processcontainer",
     containerId: MXC_CONTAINER_ID,
-    process: { cwd: ctx.workspace, env: Object.entries(env).map(([k, v]) => `${k}=${v}`), inheritDefaultEnv: true },
+    process: { cwd: ctx.startFolder ?? ctx.workspace, env: Object.entries(env).map(([k, v]) => `${k}=${v}`), inheritDefaultEnv: true },
     filesystem: {
       readwritePaths,
       // A path granted read-write is never ALSO listed read-only: MXC applies both and the stricter wins.
-      readonlyPaths: dedupe(ctx.grantRx ?? []).filter((p) => !rwKeys.has(p.toLowerCase())),
+      readonlyPaths: dedupe([ctx.startFolder, ...(ctx.grantRx ?? [])]).filter((p) => !rwKeys.has(p.toLowerCase())),
     },
     network: mxcNetwork(caps, ctx, tier),
     ui: MXC_UI,

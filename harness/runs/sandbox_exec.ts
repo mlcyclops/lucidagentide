@@ -179,6 +179,9 @@ export function loopbackExempted(): boolean {
 export interface SandboxCtx {
   /** The workspace the agent works in — bound read-write inside the sandbox. */
   workspace: string;
+  /** P-SEC.STARTFOLDER1 (ADR-0858): the folder the contained program starts in (desktop/start_folder.ts), readable and
+   *  not writable inside the sandbox. Absent: it starts in the workspace. */
+  startFolder?: string;
   /** $HOME override (tests); defaults to os.homedir(). */
   home?: string;
   /** P-SANDBOX.2 (ADR-0166): the running loopback egress proxy for `canNetwork:true` profiles. When
@@ -590,6 +593,7 @@ export class BwrapBackend implements SandboxBackend {
       // omp session state / config / credentials; fs containment is omp --isolate's job (ADR-0028).
       "--bind-try", home, home,
       "--bind", ctx.workspace, ctx.workspace,
+      ...(ctx.startFolder ? ["--ro-bind", ctx.startFolder, ctx.startFolder, "--chdir", ctx.startFolder] : []),
     ];
     const env: Record<string, string> = {};
     // P-SANDBOX.2 (ADR-0166): three network states for the wrap —
@@ -638,6 +642,7 @@ export function seatbeltProfile(caps: ProfileCaps, ctx: SandboxCtx): string {
     // network-off, or network-capable but unmediated (fail-closed): cut network AND DNS.
     lines.push("(deny network*)", '(deny mach-lookup (global-name "com.apple.mDNSResponder"))');
   }
+  if (ctx.startFolder) lines.push(`(deny file-write* (subpath ${JSON.stringify(ctx.startFolder)}))`);
   return lines.join("\n");
 }
 
@@ -674,6 +679,7 @@ export class SeatbeltBackend implements SandboxBackend {
  *  P-SANDBOX.7 follow-up (ADR-0172 phasing). Until it ships, `available()` is false ⇒ disclosed passthrough. */
 export function appContainerArgs(caps: ProfileCaps, ctx: SandboxCtx): string[] {
   const args = ["--workspace", ctx.workspace]; // bound read-write inside the container (fs stays omp --isolate's job)
+  if (ctx.startFolder) args.push("--start-folder", ctx.startFolder, "--grant-rx", ctx.startFolder);
   if (ctx.home) args.push("--home", ctx.home);
   for (const d of ctx.grantRx ?? []) args.push("--grant-rx", d);
   for (const d of ctx.grantRw ?? []) args.push("--grant-rw", d);

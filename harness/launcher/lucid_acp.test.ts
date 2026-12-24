@@ -9,9 +9,9 @@
 // is needed — the launcher is structured so the gate can't be bypassed.
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import {
   APPENDED_POLICY,
   assets,
@@ -32,7 +32,8 @@ import {
 import { BUILD_POLICY, DELEGATION_POLICY } from "../prompt/assembler.ts";
 import { BwrapBackend, NoopBackend, resolveBackend, type BackendResolution } from "../runs/sandbox_exec.ts";
 import { _resetKbStoreForTest, kbStore, stopKb } from "../../desktop/kb_store.ts";
-import { OMP_BUN_ISOLATION, ompHeadLength } from "../../desktop/omp_bin.ts";
+import { bunIsolation, ompHeadLength } from "../../desktop/omp_bin.ts";
+import { startBunfig } from "../../desktop/start_folder.ts";
 
 const okProbe = async () => ({ ok: true });
 const deadProbe = async () => ({ ok: false, reason: "scanner sidecar unavailable: exited code=1" });
@@ -42,9 +43,9 @@ const NOOP_SANDBOX: BackendResolution = { ok: true, backend: new NoopBackend(), 
 const BWRAP_SANDBOX: BackendResolution = { ok: true, backend: new BwrapBackend(() => true), disclosed: false };
 const REFUSED_SANDBOX: BackendResolution = { ok: false, reason: "managed policy requires runtime isolation, but no sandbox backend exists for win32 yet (P-SANDBOX.4)" };
 
-/** omp's own arguments: `args` without the `--config=<null> --no-env-file <cli.js>` head a Bun launch adds when this
+/** omp's own arguments: `args` without the `--config=<LUCID's empty file> --no-env-file <cli.js>` head a Bun launch adds when this
  *  machine's omp is a Bun shim (ADR-0838), so command-shape tests hold either way. */
-const ompArgs = (args: string[]): string[] => args.slice(ompHeadLength(["omp", ...args], process.platform) - 1);
+const ompArgs = (args: string[]): string[] => args.slice(ompHeadLength(["omp", ...args]) - 1);
 
 /** A spawn spy that records the call and drives a fake child to the given exit code (or error). */
 function spawnSpy(opts: { exit?: number; error?: Error } = {}) {
@@ -252,16 +253,23 @@ test("runRpc FAIL-CLOSED: a dead scanner refuses and never spawns omp", async ()
   expect(errOut).toContain("FAIL-CLOSED");
 });
 
-test("runRpc spawns the gated omp in RPC mode in the directory the panel chose", async () => {
+/** ADR-0858: omp started in LUCID's start folder and was sent to `project` before anything else. */
+function expectStart(call: { cwd: string; args: string[] }, project: string): void {
+  expect(basename(call.cwd)).toBe("omp-start");
+  expect(readdirSync(call.cwd).sort()).toEqual(["bunfig.toml", "tsconfig.json"]);
+  const at = call.args[0] === "acp" ? 1 : 0;
+  expect(call.args.slice(at, at + 3)).toEqual(["--cwd", resolve(project), "-e"]);
+  expect(call.args[at + 3]).toBe(assets().gate); // the gate is the first extension
+}
+
+test("runRpc spawns the gated omp in RPC mode and sends it to the directory the panel chose", async () => {
   const spy = spawnSpy({ exit: 0 });
   const code = await runRpc({ passthru: ["--mode", "rpc"], scannerProbe: okProbe, spawnFn: spy.fn, cwd: "/panel/dir", env: {}, sandbox: NOOP_SANDBOX, stderr: () => {} });
   expect(code).toBe(0);
   const call = spy.calls[0]!;
-  expect(call.args[0]).toBe("-e");
-  expect(call.args.some((a) => a.endsWith("security_extension.ts"))).toBe(true);
   expect(call.args.some((a) => a.endsWith("lucid_welcome_extension.ts") || a.endsWith("lucid_theme_extension.ts"))).toBe(false);
   expect(call.args.slice(-2)).toEqual(["--mode", "rpc"]);
-  expect(call.cwd).toBe("/panel/dir");
+  expectStart(call, "/panel/dir");
 });
 
 test("runRelayHost FAIL-CLOSED: no gate or scanner means Chrome is not served at all", async () => {
@@ -269,7 +277,9 @@ test("runRelayHost FAIL-CLOSED: no gate or scanner means Chrome is not served at
   const modules = { declareWorkerHostEntry: () => void seen.push("declare"), runNativeHost: async () => void seen.push("serve") };
   expect(await runRelayHost({ scannerProbe: deadProbe, modules, stderr: () => {} })).toBe(1);
   expect(seen).toEqual([]);
-  expect(await runRelayHost({ scannerProbe: okProbe, modules, stderr: () => {} })).toBe(0);
+  const { spawn, spawnSync } = Bun;
+  try { expect(await runRelayHost({ scannerProbe: okProbe, modules, stderr: () => {} })).toBe(0); }
+  finally { Object.assign(Bun, { spawn, spawnSync }); } // ADR-0858: the host's own starts get Bun's flags (omp_bin.test.ts)
   expect(seen).toEqual(["declare", "serve"]); // the launcher is the worker host BEFORE the host can start a session
 });
 
@@ -298,7 +308,7 @@ test("ADR-0803: `lucid hub` says the terminal hub was removed and exits 2; it ne
   expect(writes.join("")).toContain("the terminal hub was removed (ADR-0803)");
 });
 
-test("runAcp spawns the gated omp when preflight passes, and threads the workspace as cwd", async () => {
+test("runAcp spawns the gated omp when preflight passes, and sends it to the workspace", async () => {
   const spy = spawnSpy({ exit: 0 });
   const code = await runAcp({ scannerProbe: okProbe, spawnFn: spy.fn, cwd: "/work/dir", env: {}, sandbox: NOOP_SANDBOX, stderr: () => {} });
   expect(code).toBe(0);
@@ -308,7 +318,7 @@ test("runAcp spawns the gated omp when preflight passes, and threads the workspa
   expect(call.args).toContain("-e");
   expect(call.args.some((a) => a.endsWith("security_extension.ts"))).toBe(true); // gate loaded
   expect(call.args[call.args.length - 1]).toBe(APPENDED_POLICY);
-  expect(call.cwd).toBe("/work/dir");
+  expectStart(call, "/work/dir");
 });
 
 test("runAcp returns the child's exit code, and 127 on spawn error", async () => {
@@ -356,8 +366,8 @@ test("ADR-0838: a Bun-shim omp starts on LUCID's Bun with the project's bunfig.t
     const spy = spawnSpy({ exit: 0 });
     const code = await runAcp({ scannerProbe: okProbe, spawnFn: spy.fn, cwd: "/work/dir", env: { LUCID_OMP_BIN: omp, LUCID_BUN_BIN: process.execPath }, sandbox: NOOP_SANDBOX, stderr: () => {} });
     expect(code).toBe(0);
-    expect(spy.calls[0]!.launch.slice(0, 5)).toEqual([process.execPath, win ? "--config=NUL" : "--config=/dev/null", "--no-env-file", win ? script : realpathSync(script), "acp"]);
-    expect(spy.calls[0]!.cwd).toBe("/work/dir");
+    const { launch, cwd } = spy.calls[0]!;
+    expect(launch.slice(0, 9)).toEqual([process.execPath, `--config=${join(cwd, "bunfig.toml")}`, "--no-env-file", `--tsconfig-override=${join(cwd, "tsconfig.json")}`, "--preload", join(repoRoot(), "harness", "omp", "start_preload.ts"), win ? script : realpathSync(script), "acp", "--cwd"]); // ADR-0858
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -375,7 +385,7 @@ test("ADR-0838: with the launch flags this machine's Bun runs no planted bunfig 
     expect(plain.stdout.toString().trim()).toBe("planted");
     expect(existsSync(marker)).toBe(true);
     rmSync(marker);
-    const r = Bun.spawnSync([process.execPath, ...OMP_BUN_ISOLATION(process.platform), join(dir, "main.ts")], { cwd: dir, env, stdout: "pipe", stderr: "pipe" });
+    const r = Bun.spawnSync([process.execPath, ...bunIsolation(startBunfig()), join(dir, "main.ts")], { cwd: dir, env, stdout: "pipe", stderr: "pipe" });
     expect(r.exitCode).toBe(0);
     expect(r.stdout.toString().trim()).toBe("unset");
     expect(existsSync(marker)).toBe(false);
@@ -390,18 +400,32 @@ test("an isolating backend WRAPS the spawn: cmd becomes bwrap, the omp argv pres
   expect(call.cmd).toBe("bwrap");
   const sep = call.args.indexOf("--");
   expect(sep).toBeGreaterThan(0);
-  expect(call.args[sep + ompHeadLength(call.args.slice(sep + 1), process.platform) + 1]).toBe("acp"); // [omp, "acp", ...] preserved verbatim
+  expect(call.args[sep + ompHeadLength(call.args.slice(sep + 1)) + 1]).toBe("acp"); // [omp, "acp", ...] preserved verbatim
   expect(call.args).not.toContain("--unshare-net"); // trusted-local session keeps network (proxy = P-SANDBOX.2)
 });
 
-test("P-SEC.SPAWNPATH1: the AppContainer helper named by its bare name is spawned by its PATH location, in the project", async () => {
+test("a relative LUCID_WORKSPACE is taken from the folder the user is in, for omp and for the sandbox", async () => {
+  const spy = spawnSpy({ exit: 0 });
+  const project = resolve("some", "project");
+  await runAcp({ scannerProbe: okProbe, spawnFn: spy.fn, env: { LUCID_WORKSPACE: join("some", "project") }, sandbox: NOOP_SANDBOX, stderr: () => {} });
+  expectStart(spy.calls[0]!, project);
+  await runAcp({ scannerProbe: okProbe, spawnFn: spy.fn, env: { LUCID_WORKSPACE: join("some", "project") }, sandbox: BWRAP_SANDBOX, proxyStart: async () => null, stderr: () => {} });
+  const { launch } = spy.calls[1]!;
+  expect(launch).toContain(project);
+  expect(launch).not.toContain(join("some", "project"));
+});
+
+test("P-SEC.SPAWNPATH1: the AppContainer helper named by its bare name is spawned by its PATH location and starts omp in the start folder", async () => {
   const helper = "C:\\tools\\lucid-appcontainer.exe";
   const sandbox = resolveBackend({ platform: "win32", which: (b) => b === helper, probe: () => true, locate: (b) => (b === "lucid-appcontainer" ? helper : null) });
   const spy = spawnSpy({ exit: 0 });
   const code = await runAcp({ scannerProbe: okProbe, spawnFn: spy.fn, cwd: "/work/dir", env: {}, sandbox, proxyStart: async () => null, stderr: () => {} });
   expect(code).toBe(0);
-  expect(spy.calls[0]!.cmd).toBe(helper); // never "lucid-appcontainer", which Windows looks up in /work/dir first
-  expect(spy.calls[0]!.cwd).toBe("/work/dir");
+  expect(spy.calls[0]!.cmd).toBe(helper); // never "lucid-appcontainer", which Windows looks up in the working folder first
+  const { cwd, args } = spy.calls[0]!;
+  expect(args[args.indexOf("--workspace") + 1]).toBe(resolve("/work/dir"));
+  expect(args[args.indexOf("--start-folder") + 1]).toBe(cwd);
+  expectStart({ cwd, args: ompArgs(args.slice(args.indexOf("--") + 2)) }, "/work/dir");
   // Not on PATH: no AppContainer backend at all (the disclosed passthrough), never the bare name.
   const none = resolveBackend({ platform: "win32", which: () => true, probe: () => true, locate: () => null });
   expect(none.ok && none.backend.name).toBe("noop");
@@ -475,19 +499,25 @@ test("runTui fail-closes identically under managed require-isolation with no bac
   expect(errOut).toMatch(/FAIL-CLOSED/);
 });
 
-test("runTui spawns the gated omp (native TUI, no acp) with passthru + workspace cwd", async () => {
+test("runTui spawns the gated omp (native TUI, no acp) with passthru, sent to the workspace", async () => {
   const spy = spawnSpy({ exit: 0 });
   const code = await runTui({ scannerProbe: okProbe, spawnFn: spy.fn, cwd: "/work/dir", passthru: ["--model", "haiku"], env: {}, sandbox: NOOP_SANDBOX, stderr: () => {} });
   expect(code).toBe(0);
   expect(spy.calls.length).toBe(1);
   const call = spy.calls[0]!;
   expect(call.args).not.toContain("acp");
-  expect(call.args[0]).toBe("-e");
-  expect(call.args.some((a) => a.endsWith("security_extension.ts"))).toBe(true); // gate loaded
   expect(call.args.some((a) => a.endsWith("mcp_result_gate.ts"))).toBe(true); // MCP result gate loaded too (parity with acp)
   expect(call.args).toContain("--append-system-prompt");
   expect(call.args.slice(-2)).toEqual(["--model", "haiku"]); // passthru threaded through
-  expect(call.cwd).toBe("/work/dir");
+  expectStart(call, "/work/dir");
+});
+
+test("a --cwd the user passes is taken from the folder the user is in", async () => {
+  for (const passthru of [["--cwd", "sub", "hi"], ["--cwd=sub", "hi"]]) {
+    const spy = spawnSpy({ exit: 0 });
+    await runTui({ scannerProbe: okProbe, spawnFn: spy.fn, cwd: "/work/dir", passthru, env: {}, sandbox: NOOP_SANDBOX, stderr: () => {} });
+    expect(spy.calls[0]!.args.slice(-3)).toEqual(["--cwd", resolve("/work/dir", "sub"), "hi"]);
+  }
 });
 
 test("runTui returns the child's exit code, and 127 on spawn error", async () => {
@@ -529,8 +559,7 @@ test("runTui loads the skin -e in the spawned argv (repo asset exists), gate sti
   const code = await runTui({ scannerProbe: okProbe, spawnFn: spy.fn, env: {}, sandbox: NOOP_SANDBOX, stderr: () => {} });
   expect(code).toBe(0);
   const call = spy.calls[0]!;
-  expect(call.args[0]).toBe("-e");
-  expect(call.args.some((x) => x.endsWith("security_extension.ts"))).toBe(true);
+  expectStart(call, process.cwd());
   expect(call.args.some((x) => x.endsWith("lucid_theme_extension.ts"))).toBe(true); // the skin rides along
   expect(call.args.indexOf(call.args.find((x) => x.endsWith("lucid_theme_extension.ts"))!)).toBeGreaterThan(call.args.indexOf(call.args.find((x) => x.endsWith("security_extension.ts"))!));
 });
@@ -657,5 +686,5 @@ test("runTui welcome OFF (LUCID_WELCOME=off): no welcome -e, no quiet config, ga
     expect(spawnArgs[configIdx + 1]).not.toMatch(/lucid_tui\.config\.yml$/);
   }
   // gate is still the first -e
-  expect(spawnArgs[1]).toBe(assets().gate);
+  expect(spawnArgs[spawnArgs.indexOf("-e") + 1]).toBe(assets().gate);
 });
