@@ -969,7 +969,13 @@ fn char_repo_collect_lucids_own_repository_is_private_and_gone_after_the_report(
     }
     for name in [OLD, "fetch-notes", "mine"] {
         let long_ago = SystemTime::now() - Duration::from_hours(2);
-        let folder = std::fs::File::open(fetch_dir.join(name)).unwrap();
+        let mut how = std::fs::OpenOptions::new();
+        #[cfg(unix)]
+        how.read(true);
+        // Windows opens a folder only with FILE_FLAG_BACKUP_SEMANTICS.
+        #[cfg(windows)]
+        std::os::windows::fs::OpenOptionsExt::custom_flags(how.write(true), 0x0200_0000);
+        let folder = how.open(fetch_dir.join(name)).unwrap();
         folder.set_modified(long_ago).unwrap();
     }
     let host = Fake {
