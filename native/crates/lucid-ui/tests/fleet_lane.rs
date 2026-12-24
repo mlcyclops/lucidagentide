@@ -563,20 +563,13 @@ fn lane_reply_links_go_through_open_external() {
     assert_eq!(h.state().opened, ["https://example.com/guide"]);
 }
 
-#[test]
-fn lane_keeps_following_within_28_px_of_the_end() {
-    let mut h = harness("lucid-dark", WIDE);
-    // Open diffs make the pane scroll; it follows to the end.
-    h.get_by_label("edit: Editing src/routes/users.ts").click();
-    h.run();
-    h.get_by_label("bash: Running the route tests").click();
-    h.run();
-    // A small scroll up, inside the lane's at-the-end distance (28 px).
+/// Turns the wheel by `points` over the first lane's output (up is positive).
+fn wheel(h: &mut Harness<'_, State>, points: f32) {
     let at = h.get_by_label("api-server").rect().center() + egui::vec2(60.0, 120.0);
     h.hover_at(at);
     h.event(egui::Event::MouseWheel {
         unit: egui::MouseWheelUnit::Point,
-        delta: egui::vec2(0.0, 12.0),
+        delta: egui::vec2(0.0, points),
         modifiers: egui::Modifiers::NONE,
         phase: egui::TouchPhase::Move,
         source: egui::MouseWheelSource::Wheel,
@@ -584,6 +577,22 @@ fn lane_keeps_following_within_28_px_of_the_end() {
     for _ in 0..8 {
         h.step();
     }
+}
+
+#[test]
+fn lane_keeps_following_within_28_px_of_the_end() {
+    let mut h = harness("lucid-dark", WIDE);
+    // Open diffs make the pane scroll; it follows to the end.
+    // The edit row starts above the pane's top, and egui gives a row out of sight no node.
+    wheel(&mut h, 400.0);
+    h.get_by_label("edit: Editing src/routes/users.ts").click();
+    h.run();
+    wheel(&mut h, -4000.0);
+    h.get_by_label("bash: Running the route tests").click();
+    h.run();
+    wheel(&mut h, -4000.0);
+    // A small scroll up, inside the lane's at-the-end distance (28 px).
+    wheel(&mut h, 12.0);
     assert!(
         h.query_by_label("Jump to the end").is_none(),
         "12 px is still at the end"
@@ -777,6 +786,7 @@ fn lane_click_lands_on_the_frame_a_card_resizes() {
             ..FakeEngine::default()
         },
     );
+    h.set_size(Vec2::new(1320.0, 1000.0));
     for _ in 0..4 {
         h.step();
     }

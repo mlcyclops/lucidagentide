@@ -8,12 +8,15 @@
 
 use std::borrow::Cow;
 
-use egui::{Button, Label, RichText, Sense, Ui, vec2};
-use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button};
+use egui::{Align, Layout, Role, Sense, Ui, WidgetInfo, vec2};
+use lucid_ui_kit::look::look;
+use lucid_ui_kit::parts::{Button, ButtonKind};
+use lucid_ui_kit::type_scale::{LABEL, SMALL};
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone, tooltip};
 use serde_json::{Value, json};
 
 use super::super::fetch::{Call, Fetch, Load, arr, b, ready, s};
-use super::mcp::note;
+use super::super::form::{icon_btn, note, note_icon};
 use super::{Card, CardReq};
 use crate::areas::{AreaCtx, EngineCall};
 
@@ -202,6 +205,30 @@ fn outcome(reply: Result<Value, String>) -> ToastOpts {
     }
 }
 
+/// `.brh-lines`: a colored dot and its sentence per line.
+fn status_lines(ui: &mut Ui, lines: &[(Tone, String)]) {
+    let l = look(ui.ctx());
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing = vec2(8.0, 5.0);
+        for (tone, text) in lines {
+            let (dot, ink) = match tone {
+                Tone::Ok => (l.green, l.txt_2),
+                Tone::Warn => (l.amber, l.amber_txt),
+                Tone::Off => (l.txt_4, l.txt_2),
+            };
+            ui.horizontal_top(|ui| {
+                let (r, _) = ui.allocate_exact_size(vec2(7.0, 18.0), Sense::hover());
+                ui.painter().circle_filled(r.center(), 3.5, dot);
+                let width = ui.available_width();
+                let mut job = SMALL.line(1.5).job(ui.ctx(), text, ink, width);
+                job.wrap.break_anywhere = !text.contains(' ');
+                // A row does not wrap a label on its own.
+                ui.add(egui::Label::new(job).wrap());
+            });
+        }
+    });
+}
+
 impl Card for BrowserRelay {
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, _req: &mut CardReq) {
         if !matches!(self.status.state(), Load::Failed(_))
@@ -210,43 +237,38 @@ impl Card for BrowserRelay {
             return;
         }
         let Some(st) = data(self.status.state()) else {
-            ui.label(RichText::new(LOAD_ERROR).color(ui.visuals().warn_fg_color));
+            note_icon(ui, "shield", LOAD_ERROR);
             return;
         };
-        let p = ctx.palette();
-        for (tone, text) in lines(st) {
-            let dot = match tone {
-                Tone::Ok => "green",
-                Tone::Warn => "amber",
-                Tone::Off => "txt-4",
-            };
-            let dot = p.color(dot).unwrap_or(ui.visuals().weak_text_color());
-            ui.horizontal_top(|ui| {
-                let (r, _) = ui.allocate_exact_size(vec2(7.0, 16.0), Sense::hover());
-                ui.painter().circle_filled(r.center(), 3.5, dot);
-                ui.vertical(|ui| ui.add(Label::new(text).wrap()));
-            });
-        }
+        status_lines(ui, &lines(st));
         let mut chrome = None;
         if b(st, "supported") {
+            let l = look(ui.ctx());
             let id = s(st, "extensionId");
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Extension id").weak());
-                ui.add(Label::new(RichText::new(id).monospace()).truncate())
-                    .on_hover_text("Chrome derives this from the extension folder, so it stays the same until the folder changes. Allowlist it in Chrome policy.");
-                if button(ui, "Copy")
-                    .on_hover_text("Copy the extension id for your Chrome policy.")
-                    .clicked()
-                {
-                    ui.ctx().copy_text(id.to_owned());
-                    // egui cannot report a refused clipboard, so there is no failure toast.
-                    ctx.toast(
-                        ToastOpts::new("Copied", "The extension id is on your clipboard.")
-                            .timeout(2200.0),
-                    );
-                }
+            let size = vec2(ui.available_width(), 26.0);
+            let copy = Button::new("Copy").icon("copy");
+            let room = copy.measure(ui) + 8.0;
+            let copied = ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                LABEL.line_label(ui, "Extension id", l.txt_3);
+                let w = (ui.available_width() - room).max(40.0);
+                let g = LABEL.mono().one_line(ui.ctx(), id, l.accent_2, w);
+                let r = ui.add(egui::Label::new(g).selectable(true));
+                r.widget_info(|| WidgetInfo::labeled(Role::Label, true, id));
+                tooltip(r, "Extension id|Chrome derives this from the extension folder, so it stays the same until the folder changes. Allowlist it in Chrome policy.");
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let r = ui.add(copy);
+                    tooltip(r, "Copy|Copy the extension id for your Chrome policy.").clicked()
+                }).inner
             });
+            if copied.inner {
+                ui.ctx().copy_text(id.to_owned());
+                // egui cannot report a refused clipboard, so there is no failure toast.
+                ctx.toast(
+                    ToastOpts::new("Copied", "The extension id is on your clipboard.")
+                        .timeout(2200.0),
+                );
+            }
             let busy = self.install.busy();
             let on = !busy && s(&st["policy"], "mode") != "off";
             let label = if busy {
@@ -254,21 +276,20 @@ impl Card for BrowserRelay {
             } else {
                 button_label(st)
             };
-            ui.horizontal_wrapped(|ui| {
-                if ui
-                    .add_enabled(on, Button::new(label))
-                    .on_hover_text("Writes the extension folder and registers the Chrome native host for this user. Chrome is not touched.")
-                    .clicked()
-                {
-                    chrome = Some(false);
-                }
-                if ui
-                    .add_enabled(on, Button::new("Install and open in Chrome"))
-                    .on_hover_text("Does the same, then loads the extension into Chrome. This can restart Chrome.")
-                    .clicked()
-                {
-                    chrome = Some(true);
-                }
+            ui.add_enabled_ui(on, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                    let r = icon_btn(ui, "download", label, ButtonKind::Ok);
+                    let tip = format!("{label}|Writes the extension folder and registers the Chrome native host for this user. Chrome is not touched.");
+                    if tooltip(r, &tip).clicked() {
+                        chrome = Some(false);
+                    }
+                    let both = "Install and open in Chrome";
+                    let r = icon_btn(ui, "link", both, ButtonKind::Default);
+                    if tooltip(r, "Install and open in Chrome|Does the same, then loads the extension into Chrome. This can restart Chrome.").clicked() {
+                        chrome = Some(true);
+                    }
+                });
             });
         }
         note(ui, ADMIN_HELP);
@@ -280,7 +301,7 @@ impl Card for BrowserRelay {
     }
 
     /// Reads the status while the card is still collapsed, for the header's sub.
-    fn shown(&mut self, ctx: &AreaCtx<'_>) -> bool {
+    fn shown(&mut self, _ui: &Ui, ctx: &AreaCtx<'_>) -> bool {
         self.status.poll(ctx);
         true
     }

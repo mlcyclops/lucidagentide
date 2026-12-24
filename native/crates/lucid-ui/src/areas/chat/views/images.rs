@@ -8,8 +8,11 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use egui::{Frame, RichText, Ui};
-use lucid_ui_kit::widgets::{button, one_line_label, tooltip};
+use egui::{Ui, vec2};
+use lucid_ui_kit::look::look;
+use lucid_ui_kit::parts::thread::boxed;
+use lucid_ui_kit::parts::{Button, ButtonKind};
+use lucid_ui_kit::type_scale::{CAPTION, NOTE};
 
 use super::super::events::ToolImage;
 use super::super::images::{
@@ -17,6 +20,7 @@ use super::super::images::{
     parse_image_data_url,
 };
 use super::super::steps::human_bytes;
+use super::common::glyph;
 
 /// The download file stem (`imageFileName` default).
 const STEM: &str = "lucid-image";
@@ -62,37 +66,36 @@ pub struct Download {
 /// Draws the card; returns the Download pressed this frame.
 pub fn images_ui(ui: &mut Ui, title: &str, images: &[ChatImage]) -> Option<Download> {
     let mut out = None;
-    Frame::group(ui.style()).show(ui, |ui| {
-        one_line_label(ui, title);
+    let l = look(ui.ctx());
+    boxed(ui, &l.event, None, |ui| {
+        ui.horizontal(|ui| {
+            glyph(ui, "eye", 14.0, l.txt_3);
+            ui.add_space(l.event.gap);
+            NOTE.line_label(ui, title, l.txt_2);
+        });
+        ui.add_space(8.0);
         ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(12.0, 12.0);
             for (i, im) in images.iter().enumerate() {
                 let name = image_file_name(im.mime_type, i64::try_from(i).unwrap_or(0), STEM);
-                Frame::new()
-                    .fill(ui.visuals().extreme_bg_color)
-                    .corner_radius(8.0)
-                    .inner_margin(6.0)
-                    .show(ui, |ui| {
-                        ui.vertical(|ui| {
-                            ui.set_max_width(220.0);
-                            one_line_label(ui, &name);
-                            ui.label(
-                                RichText::new(human_bytes(usize_f64(im.bytes)))
-                                    .small()
-                                    .weak(),
-                            );
-                            if tooltip(
-                                button(ui, "Download"),
-                                "Download this image to your machine",
-                            )
-                            .clicked()
-                            {
-                                out = Some(Download {
-                                    data_url: im.data_url.clone(),
-                                    file_name: name.clone(),
-                                });
-                            }
-                        });
+                boxed(ui, &l.ask_target, None, |ui| {
+                    ui.vertical(|ui| {
+                        ui.set_max_width(220.0);
+                        NOTE.line_label(ui, &name, l.txt);
+                        CAPTION.line_label(ui, &human_bytes(usize_f64(im.bytes)), l.txt_4);
+                        ui.add_space(6.0);
+                        let save = Button::new("Download")
+                            .kind(ButtonKind::Default)
+                            .icon("download")
+                            .tip("Download this image to your machine");
+                        if ui.add(save).clicked() {
+                            out = Some(Download {
+                                data_url: im.data_url.clone(),
+                                file_name: name.clone(),
+                            });
+                        }
                     });
+                });
             }
         });
     });

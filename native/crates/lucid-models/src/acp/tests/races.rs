@@ -414,7 +414,7 @@ fn a_reply_nested_too_deep_to_read_ends_the_client_instead_of_leaving_its_reques
         let acp = client(Handlers::default());
         assert!(acp.attach_held(&held(&link)));
         let opts = RequestOpts {
-            timeout: Some(Duration::from_millis(500)),
+            timeout: Some(SOON),
             signal: None,
         };
         let pending = acp.request("m", None, opts);
@@ -678,7 +678,7 @@ fn a_detach_does_not_wait_for_a_send_in_progress() {
         detacher.detach();
         tell.send(())
     });
-    let answer = done.recv_timeout(Duration::from_secs(2));
+    let answer = done.recv_timeout(SOON);
     link.stalled.store(false, SeqCst);
     sending.join().expect("sent");
     assert_eq!(answer, Ok(()));
