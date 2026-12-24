@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! `WebView2` tells about a frame's navigation in an event of its own, which `wry` does not pass on.
+//! Asks the gate about the navigations of frames, which `WebView2` tells about in an event of their own.
 
 #![expect(unsafe_code, reason = "WebView2 has no safe interface")]
 

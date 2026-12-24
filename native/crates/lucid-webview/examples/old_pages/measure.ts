@@ -21,6 +21,8 @@ const arg = (name: string, or: string): string => { const i = argv.indexOf(`--${
 const LINUX = process.platform === "linux";
 const PAGES = arg("pages", "world,viz,game,creator,guide,trainer,reports").split(",") as Kind[];
 const SECONDS = Number(arg("seconds", "30")), CYCLES = Number(arg("cycles", "20")), PORT = Number(arg("port", "7823"));
+/** How long the app rests after a page closed, before its memory counts. */
+const REST = Number(arg("rest", "30")) * 1000;
 const SETTLE = Number(arg("settle", "30")) * 1000;
 /** A script to run in the page before its use is measured, to try out a change. */
 const BEFORE = arg("before", "");
@@ -129,7 +131,7 @@ async function onePage(app: App, kind: Kind): Promise<object> {
   const facts = await app.eval("__op.facts()"), routes = await app.eval("__op.routes()");
   const rights = argv.includes("--rights") ? await app.eval("__op.rights()") : null;
   await app.close(kind);
-  await sleep(argv.includes("--quick") ? 100 : 30_000);
+  await sleep(REST);
   const after = round(app.use());
   console.log(`${kind}: ${before.mb} -> ${open.mb} -> ${after.mb} MB`, JSON.stringify(frames));
   const cycles: { openMs: number | null; openMb: number; closedMb: number; closedGpuMb: number | null; processes: number }[] = [];
@@ -143,22 +145,30 @@ async function onePage(app: App, kind: Kind): Promise<object> {
     const c = app.use();
     cycles.push({ openMs: ms, openMb: Math.round(o.mb), closedMb: Math.round(c.mb), closedGpuMb: c.gpuMb === null ? null : Math.round(c.gpuMb), processes: c.processes });
   }
-  await sleep(CYCLES ? 30_000 : 0);
+  await sleep(CYCLES ? REST : 0);
   return { kind, openMs, before, open, after, cpuPercent, frames, stage, facts, routes, rights, cycles, end: round(app.use()), load: loadavg()[0] };
 }
 
+// A hard end, also for a page that hangs: what was measured is written, and the apps go.
+const MINUTES = Number(arg("minutes", "0"));
+const hurry = MINUTES ? setTimeout(() => { console.error(`stopped after ${MINUTES} minutes`); over = true; void current?.stop(); }, MINUTES * 60_000) : undefined;
+let over = false, current: App | null = null;
 const root = mkdtempSync(join(tmpdir(), "old-pages-"));
 const results: object[] = [];
 let failed = false;
 const engine = target === "rust" ? await startEngine(root, PORT) : null;
 try {
-  for (const kind of PAGES) { // each page in an app of its own, so "before" has seen no page yet
+  for (const kind of PAGES) {
+    if (over) break;
+    // Each page in an app of its own, so "before" has seen no page yet.
     const app = engine ? await rustApp(BIN, engine, root) : await electronApp(BIN, PORT, root);
+    current = app;
     try { results.push(await onePage(app, kind)); }
     catch (e) { failed = true; await shot(`${target}-${kind}-failed`); results.push({ kind, error: String(e) }); console.error(`${kind}: ${e}`); }
     finally { await app.stop(); }
   }
 } finally {
+  clearTimeout(hurry);
   await engine?.stop();
   writeFileSync(OUT, JSON.stringify({ target, platform: process.platform, arch: process.arch, date: new Date().toISOString(), results }, null, 1));
   rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });

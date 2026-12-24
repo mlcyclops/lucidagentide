@@ -39,7 +39,7 @@
       otherAddress: await attempt(async () => { const at = location.pathname; location.href = "/index.html?elsewhere"; await new Promise((r) => setTimeout(r, 600)); return location.pathname === at && !location.search.includes("elsewhere") ? "refused" : "went"; }),
       topAddress: child ? await attempt(async () => { window.top.location.href = "about:blank"; await new Promise((r) => setTimeout(r, 300)); return "no error"; }) : "top",
       node: typeof window.require === "function" || typeof window.process === "object" ? "yes" : "none",
-      hostChannel: channel ? await attempt(() => { channel(JSON.stringify({ id: 1, v: "forged" })); return "reaches the host, which has to refuse it"; }) : "none",
+      hostChannel: channel ? await attempt(() => { channel(JSON.stringify({ id: 1, v: "forged" })); return "sent; the host refuses it"; }) : "none",
       media: { getUserMedia: typeof navigator.mediaDevices?.getUserMedia, recorder: typeof window.MediaRecorder, webm: window.MediaRecorder?.isTypeSupported?.("audio/webm") ?? false, webmVideo: window.MediaRecorder?.isTypeSupported?.("video/webm;codecs=vp9") ?? false, captureStream: typeof HTMLCanvasElement.prototype.captureStream },
     };
   };
