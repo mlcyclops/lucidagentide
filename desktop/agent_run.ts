@@ -22,7 +22,7 @@ import { loadSpecFile, loadSpecTrust } from "../harness/agent/file_store.ts";
 import { TraceRecorder } from "../harness/agent/trace.ts"; // P-AGENT.13: best-effort run provenance
 import { buildKmsFetchRequest } from "../harness/agent/kms.ts"; // P-AGENT.16: provider-sourced secrets
 import { connectorStatus, runConnector } from "./addon_seam.ts"; // P-AGENT.16: enterprise kms connector
-import { bunProbeVerdict, OMP_PROBE_TIMEOUT_MS, resolveOmpBin } from "./omp_bin.ts"; // one probed omp resolver, shared with dev.ts + acp_backend.ts
+import { bunProbeVerdict, OMP_PROBE_TIMEOUT_MS, ompLaunch, resolveOmpBin } from "./omp_bin.ts"; // one probed omp resolver, shared with dev.ts + acp_backend.ts
 import { gatePath, gateRefusal, repoAsset } from "./repo_root.ts"; // P-GATE-PATH.1 (ADR-0356): one probed repo root, never import.meta.dir
 import { validateSpec, type AgentSpec } from "../harness/agent/spec.ts";
 import type { TrustLabel } from "../harness/contracts.ts";
@@ -164,7 +164,7 @@ function spawnGatedOmp(o: SpawnOpts): AgentRunResult {
   const providerArgs = existsSync(azureEntra) ? ["-e", azureEntra] : [];
   const args = ["-p", "--model", o.model, "--no-lsp", "--no-session", ...gateArgs, ...providerArgs, ...o.ompExtensionArgs, "--append-system-prompt", o.systemPrompt, o.prompt];
   try {
-    const proc = Bun.spawnSync([ompBin(), ...args], {
+    const proc = Bun.spawnSync([...ompLaunch(ompBin()), ...args], { // ADR-0838: not the run folder's bunfig.toml or .env
       cwd: o.runDir,
       stdout: "pipe",
       stderr: "pipe",

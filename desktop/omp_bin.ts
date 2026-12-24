@@ -23,8 +23,8 @@
 // commit c2d8cf9 exists solely because the broker resolved a DIFFERENT omp than the model list. One
 // resolver means that class of bug cannot come back.
 
-import { readlinkSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { closeSync, existsSync, openSync, readlinkSync, readSync, realpathSync } from "node:fs";
+import { basename, dirname, posix, resolve, win32 } from "node:path";
 import { programPath } from "./exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
 
 /** The file to start for `candidate`: omp's own script when that is a link to it (`node_modules/.bin/omp` everywhere
@@ -235,4 +235,88 @@ export function ompUnavailableReport(r: OmpResolution): { title: string; detail:
       "official installer. Otherwise install bun (https://bun.sh) and restart LUCID.",
     ].join("\n"),
   };
+}
+
+// ── ADR-0838 (issue #894): Bun never loads the workspace's bunfig.toml or dotenv files into omp ──────────────────
+
+/** What ompLaunchArgv reads, injected so the rule is tested without a real install. */
+export interface OmpLaunchDeps {
+  /** The Bun runtime LUCID ships (LUCID_BUN_BIN, an absolute path), or undefined. */
+  bun: string | undefined;
+  platform: string;
+  /** Up to the first 512 bytes of a file, or null when it cannot be read. */
+  readHead(p: string): Uint8Array | null;
+  /** The resolved target of a link, or null. */
+  realpath(p: string): string | null;
+  exists(p: string): boolean;
+}
+
+/** Bun's flags that keep a process from reading the working folder's bunfig.toml and dotenv files. Bun does not parse
+ *  quotes in BUN_OPTIONS, and the null device has no spaces in its name, so the same words work in either place. */
+export const OMP_BUN_ISOLATION = (platform: string): string[] => [`--config=${platform === "win32" ? "NUL" : "/dev/null"}`, "--no-env-file"];
+
+/** The script a Bun shim for omp runs, or null. Windows: `<dir>\bin\omp.exe` beside `omp.bunx`, whose UTF-16LE text
+ *  starts with the script's path relative to `<dir>`, a closing quote, a NUL, then the runtime's name (`bun`). POSIX:
+ *  `.bin/omp` links to (or is a copy of) the package's `dist/cli.js`, a script with a bun shebang. */
+function ompShimScript(bin: string, d: OmpLaunchDeps): string | null {
+  if (d.platform === "win32") {
+    if (!/\.exe$/i.test(bin)) return null;
+    const bytes = d.readHead(bin.replace(/\.exe$/i, ".bunx"));
+    if (!bytes) return null;
+    const m = /^([^"\0]+)"\0bun\b/.exec(Buffer.from(bytes).toString("utf16le"));
+    if (!m) return null;
+    const script = win32.resolve(win32.dirname(win32.dirname(bin)), m[1]!);
+    return /\.(c|m)?js$/i.test(script) && d.exists(script) ? script : null;
+  }
+  const target = d.realpath(bin) ?? bin;
+  const head = d.readHead(target);
+  return head && /^#!\/usr\/bin\/env bun\s/.test(new TextDecoder().decode(head.subarray(0, 64))) ? target : null;
+}
+
+/** ompLaunchArgv on this machine. `bun` defaults to LUCID's bundled Bun (LUCID_BUN_BIN), else the Bun running this
+ *  process. */
+export function ompLaunch(bin: string, bun: string | undefined = process.env.LUCID_BUN_BIN || (/^bun(\.exe)?$/i.test(basename(process.execPath)) ? process.execPath : undefined)): string[] {
+  return ompLaunchArgv(bin, {
+    bun,
+    platform: process.platform,
+    readHead: (p) => {
+      let fd: number | undefined;
+      try {
+        fd = openSync(p, "r");
+        const buf = new Uint8Array(512);
+        return buf.subarray(0, readSync(fd, buf, 0, 512, 0));
+      } catch { return null; } finally { if (fd !== undefined) closeSync(fd); }
+    },
+    realpath: (p) => { try { return realpathSync(p); } catch { return null; } },
+    exists: existsSync,
+  });
+}
+
+/**
+ * The argv that starts omp (its launcher arguments follow). omp is installed as a Bun shim that runs `bun <cli.js>` in
+ * omp's working folder, the agent's workspace, and Bun then loads that folder's `bunfig.toml` (a `preload` runs the
+ * workspace's code inside omp, before any LUCID extension and with the session's secrets in its environment) and its
+ * dotenv files. A shim cannot pass Bun flags, and BUN_OPTIONS would reach every program the agent starts (omp keeps
+ * the other BUN_OPTIONS flags for its tool children), so LUCID runs `<bun> --config=<null device> --no-env-file
+ * <cli.js>` itself. omp still reads the workspace's `.env` on purpose (it fills only unset names); with
+ * `--no-env-file` omp knows its launch environment and strips those values from its tool shells exactly.
+ * A launcher it cannot read this way (no bundled Bun, not a Bun shim, a test double) starts as before: `[bin]`. Pure.
+ */
+export function ompLaunchArgv(bin: string, d: OmpLaunchDeps): string[] {
+  const p = d.platform === "win32" ? win32 : posix;
+  if (!d.bun || !p.isAbsolute(d.bun) || !d.exists(d.bun)) return [bin];
+  const script = ompShimScript(bin, d);
+  return script ? [d.bun, ...OMP_BUN_ISOLATION(d.platform), script] : [bin];
+}
+
+/** The omp entry in a launch argv (the script after Bun's isolation flags, else the launcher itself): what the
+ *  sandbox grants read access for, and what a lane runtime copy maps. */
+export function ompEntryOf(argv: readonly string[], platform: string): string {
+  const flags = OMP_BUN_ISOLATION(platform);
+  return argv[1] === flags[0] && argv[2] === flags[1] && argv[3] ? argv[3] : argv[0]!;
+}
+
+/** How many leading argv entries start omp: 4 for a Bun launch, 1 for a launcher run as is. */
+export function ompHeadLength(argv: readonly string[], platform: string): number {
+  return ompEntryOf(argv, platform) === argv[0] ? 1 : 4;
 }

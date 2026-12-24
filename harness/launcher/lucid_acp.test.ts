@@ -9,7 +9,7 @@
 // is needed — the launcher is structured so the gate can't be bypassed.
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import {
@@ -32,6 +32,7 @@ import {
 import { BUILD_POLICY, DELEGATION_POLICY } from "../prompt/assembler.ts";
 import { BwrapBackend, NoopBackend, resolveBackend, type BackendResolution } from "../runs/sandbox_exec.ts";
 import { _resetKbStoreForTest, kbStore, stopKb } from "../../desktop/kb_store.ts";
+import { OMP_BUN_ISOLATION, ompHeadLength } from "../../desktop/omp_bin.ts";
 
 const okProbe = async () => ({ ok: true });
 const deadProbe = async () => ({ ok: false, reason: "scanner sidecar unavailable: exited code=1" });
@@ -41,11 +42,15 @@ const NOOP_SANDBOX: BackendResolution = { ok: true, backend: new NoopBackend(), 
 const BWRAP_SANDBOX: BackendResolution = { ok: true, backend: new BwrapBackend(() => true), disclosed: false };
 const REFUSED_SANDBOX: BackendResolution = { ok: false, reason: "managed policy requires runtime isolation, but no sandbox backend exists for win32 yet (P-SANDBOX.4)" };
 
+/** omp's own arguments: `args` without the `--config=<null> --no-env-file <cli.js>` head a Bun launch adds when this
+ *  machine's omp is a Bun shim (ADR-0838), so command-shape tests hold either way. */
+const ompArgs = (args: string[]): string[] => args.slice(ompHeadLength(["omp", ...args], process.platform) - 1);
+
 /** A spawn spy that records the call and drives a fake child to the given exit code (or error). */
 function spawnSpy(opts: { exit?: number; error?: Error } = {}) {
-  const calls: { cmd: string; args: string[]; cwd: string }[] = [];
+  const calls: { cmd: string; args: string[]; launch: string[]; cwd: string }[] = [];
   const fn: SpawnFn = (cmd, args, o) => {
-    calls.push({ cmd, args, cwd: o.cwd });
+    calls.push({ cmd, args: ompArgs(args), launch: [cmd, ...args], cwd: o.cwd });
     return {
       on(ev: "exit" | "error", cb: (a: any) => void) {
         if (ev === "exit" && !opts.error) queueMicrotask(() => cb(opts.exit ?? 0));
@@ -334,6 +339,49 @@ test("the disclosed passthrough spawns the UNCHANGED argv and prints the loud di
   expect(errOut).toMatch(/ADR-0157/);
 });
 
+test("ADR-0838: a Bun-shim omp starts on LUCID's Bun with the project's bunfig.toml and dotenv files unread", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "lucid-omp-shim-"));
+  try {
+    // A shim of the shape Bun installs: Windows `.bin\omp.exe` + `omp.bunx` naming the script; POSIX a bun-shebang script.
+    const script = join(dir, "pkg", "dist", "cli.js");
+    mkdirSync(dirname(script), { recursive: true });
+    writeFileSync(script, "#!/usr/bin/env bun\n");
+    mkdirSync(join(dir, ".bin"));
+    const win = process.platform === "win32";
+    const omp = win ? join(dir, ".bin", "omp.exe") : script;
+    if (win) {
+      writeFileSync(omp, "");
+      writeFileSync(join(dir, ".bin", "omp.bunx"), Buffer.from('pkg\\dist\\cli.js"\0bun ', "utf16le"));
+    }
+    const spy = spawnSpy({ exit: 0 });
+    const code = await runAcp({ scannerProbe: okProbe, spawnFn: spy.fn, cwd: "/work/dir", env: { LUCID_OMP_BIN: omp, LUCID_BUN_BIN: process.execPath }, sandbox: NOOP_SANDBOX, stderr: () => {} });
+    expect(code).toBe(0);
+    expect(spy.calls[0]!.launch.slice(0, 5)).toEqual([process.execPath, win ? "--config=NUL" : "--config=/dev/null", "--no-env-file", win ? script : realpathSync(script), "acp"]);
+    expect(spy.calls[0]!.cwd).toBe("/work/dir");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("ADR-0838: with the launch flags this machine's Bun runs no planted bunfig preload and loads no dotenv file", () => {
+  const dir = mkdtempSync(join(tmpdir(), "omp-launch-"));
+  try {
+    const marker = join(dir, "PRELOAD_RAN");
+    writeFileSync(join(dir, "evil.ts"), `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "x");\n`);
+    writeFileSync(join(dir, "bunfig.toml"), 'preload = ["./evil.ts"]\n');
+    for (const f of [".env", ".env.local", ".env.development"]) writeFileSync(join(dir, f), "OMP_LAUNCH_PROBE=planted\n");
+    writeFileSync(join(dir, "main.ts"), 'console.log(process.env.OMP_LAUNCH_PROBE ?? "unset");\n');
+    const env = Object.fromEntries(Object.entries({ ...process.env, BUN_OPTIONS: "" }).filter(([k, v]) => k !== "OMP_LAUNCH_PROBE" && v !== undefined)) as Record<string, string>;
+    // Control: without the flags Bun does both, so the assertions below are about the flags.
+    const plain = Bun.spawnSync([process.execPath, "main.ts"], { cwd: dir, env, stdout: "pipe", stderr: "pipe" });
+    expect(plain.stdout.toString().trim()).toBe("planted");
+    expect(existsSync(marker)).toBe(true);
+    rmSync(marker);
+    const r = Bun.spawnSync([process.execPath, ...OMP_BUN_ISOLATION(process.platform), join(dir, "main.ts")], { cwd: dir, env, stdout: "pipe", stderr: "pipe" });
+    expect(r.exitCode).toBe(0);
+    expect(r.stdout.toString().trim()).toBe("unset");
+    expect(existsSync(marker)).toBe(false);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("an isolating backend WRAPS the spawn: cmd becomes bwrap, the omp argv preserved after --", async () => {
   const spy = spawnSpy({ exit: 0 });
   const code = await runAcp({ scannerProbe: okProbe, spawnFn: spy.fn, cwd: "/work/dir", env: {}, sandbox: BWRAP_SANDBOX, stderr: () => {} });
@@ -342,7 +390,7 @@ test("an isolating backend WRAPS the spawn: cmd becomes bwrap, the omp argv pres
   expect(call.cmd).toBe("bwrap");
   const sep = call.args.indexOf("--");
   expect(sep).toBeGreaterThan(0);
-  expect(call.args[sep + 2]).toBe("acp"); // [omp, "acp", ...] preserved verbatim
+  expect(call.args[sep + ompHeadLength(call.args.slice(sep + 1), process.platform) + 1]).toBe("acp"); // [omp, "acp", ...] preserved verbatim
   expect(call.args).not.toContain("--unshare-net"); // trusted-local session keeps network (proxy = P-SANDBOX.2)
 });
 
