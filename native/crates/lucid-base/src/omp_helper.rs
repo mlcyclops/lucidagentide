@@ -10,8 +10,12 @@
 //!
 //! So no process is ended here. The helper is asked, over its own protocol, to stop exactly the units that had a user
 //! when the close began and have none after our agents have ended. A unit somebody still holds, one that was already
-//! without a user, and one that was started to stay are left alone. [`IDLE_GRACE`] makes the helper leave a second
-//! after its last user, whoever that is.
+//! without a user, and one that is to stay, from its start or since then, are left alone. [`IDLE_GRACE`] makes the
+//! helper leave a second after its last user, whoever that is.
+//!
+//! The helper tells how many users a unit has and not who they are. So a unit whose last other user leaves during the
+//! close is stopped too, and so is one that somebody takes between the last look and the stop: omp starts it again for
+//! its next user.
 //!
 //! Everything here is best effort: without an answer the helper ends on its own terms.
 
@@ -47,18 +51,17 @@ type Stream = std::os::unix::net::UnixStream;
 #[cfg(windows)]
 type Stream = std::fs::File;
 
-/// The folders of the helpers our agents use, by omp's own rule. `get` reads an environment variable.
+/// The folders of the helpers our agents use, by omp's own rule. `get` reads an environment variable. None on Windows:
+/// our agents have no orderly end there yet, and only after one is it known what they have left.
 pub fn folders(get: impl Fn(&str) -> Option<OsString>, home: &Path) -> Vec<PathBuf> {
+    if cfg!(windows) {
+        return Vec::new();
+    }
     let set = |name| get(name).filter(|v| !v.is_empty()).map(PathBuf::from);
     if let Some(dir) = set("OMP_DAEMON_DIR") {
         return vec![dir];
     }
     let base = home.join(set("PI_CONFIG_DIR").unwrap_or_else(|| ".omp".into()));
-    if cfg!(windows) {
-        // An agent in a container has a helper of its own (`agentSandboxCtx`, `desktop/acp_backend.ts`).
-        let contained = home.join(".omp").join("run").join("daemon-contained");
-        return vec![base.join("run").join("daemon"), contained];
-    }
     let state = set("XDG_STATE_HOME").map(|d| d.join("omp"));
     let state = state.filter(|d| d.exists()).unwrap_or(base);
     vec![state.join("run").join("daemon")]
@@ -145,7 +148,7 @@ fn work(folder: &Path, settle: &Receiver<Patience>, tell: &Sender<()>) -> io::Re
         let units = link.units()?;
         // One that an agent took in its last moment counts as well.
         note(&mut used, &units);
-        used.retain(|id| units.iter().any(|u| u.id == *id && u.lives()));
+        used.retain(|id| units.iter().any(|u| u.id == *id && u.goes_with_its_users()));
         in_vain += 1;
         let mut free = HashSet::new();
         for unit in units.iter().filter(|u| u.leases == 0) {
@@ -175,7 +178,7 @@ fn work(folder: &Path, settle: &Receiver<Patience>, tell: &Sender<()>) -> io::Re
 
 /// Adds the units that live as long as somebody holds them and are held now.
 fn note(used: &mut HashSet<String>, units: &[Unit]) {
-    let held = |u: &&Unit| u.leases > 0 && u.policy.hold == "leases" && u.lives();
+    let held = |u: &&Unit| u.leases > 0 && u.goes_with_its_users();
     used.extend(units.iter().filter(held).map(|u| u.id.clone()));
 }
 
@@ -195,8 +198,9 @@ struct Policy {
 }
 
 impl Unit {
-    fn lives(&self) -> bool {
-        self.state != "exited" && self.state != "failed"
+    /// It runs, and only as long as somebody holds it. omp can change the second at any time.
+    fn goes_with_its_users(&self) -> bool {
+        self.policy.hold == "leases" && self.state != "exited" && self.state != "failed"
     }
 }
 
@@ -208,13 +212,18 @@ struct Link {
 
 impl Link {
     fn open(folder: &Path) -> io::Result<Self> {
-        let token = std::fs::read_to_string(folder.join("token"))?;
+        let token = token(folder)?;
+        let at = endpoint(folder)?;
+        #[cfg(unix)]
+        let stream = connect(&at, user())?;
+        #[cfg(windows)]
+        let stream = connect(&at)?;
         let mut link = Self {
-            stream: BufReader::new(connect(&endpoint(folder)?)?),
+            stream: BufReader::new(stream),
             asked: 0,
         };
         let client = json!({ "pid": std::process::id(), "build": "lucid", "exe": [] });
-        link.write(&json!({ "v": PROTOCOL, "token": token.trim(), "client": client }))?;
+        link.write(&json!({ "v": PROTOCOL, "token": token, "client": client }))?;
         let welcome = link.read()?;
         if welcome.get("daemon").is_some() && welcome["v"] == PROTOCOL {
             Ok(link)
@@ -270,9 +279,66 @@ impl Link {
     }
 }
 
+/// What the helper of `folder` knows its clients by: a regular file with 64 hexadecimal characters.
+fn token(folder: &Path) -> io::Result<String> {
+    let mut how = std::fs::OpenOptions::new();
+    how.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        // A pipe is opened without waiting for its other end.
+        how.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = how.open(folder.join("token"))?;
+    if !file.metadata()?.is_file() {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let mut text = String::new();
+    file.take(4096).read_to_string(&mut text)?;
+    let token = text.trim();
+    if token.len() == 64 && token.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Ok(token.to_owned())
+    } else {
+        Err(io::ErrorKind::InvalidData.into())
+    }
+}
+
+/// The user this program runs as.
 #[cfg(unix)]
-fn connect(endpoint: &str) -> io::Result<Stream> {
-    Stream::connect(endpoint)
+fn user() -> u32 {
+    // SAFETY: the call takes nothing and cannot fail.
+    unsafe { libc::geteuid() }
+}
+
+/// Connects to a helper that runs as `user`.
+#[cfg(unix)]
+fn connect(endpoint: &str, user: u32) -> io::Result<Stream> {
+    let stream = Stream::connect(endpoint)?;
+    if peer(&stream)? == user {
+        Ok(stream)
+    } else {
+        Err(io::ErrorKind::PermissionDenied.into())
+    }
+}
+
+/// The user at the other end.
+#[cfg(target_os = "linux")]
+fn peer(stream: &Stream) -> io::Result<u32> {
+    let peer = rustix::net::sockopt::socket_peercred(stream)?;
+    Ok(peer.uid.as_raw())
+}
+
+/// The user at the other end.
+#[cfg(all(unix, not(target_os = "linux")))]
+fn peer(stream: &Stream) -> io::Result<u32> {
+    use std::os::fd::AsRawFd as _;
+    let (mut user, mut group) = (0, 0);
+    // SAFETY: the socket is open, and both numbers may be written to.
+    if unsafe { libc::getpeereid(stream.as_raw_fd(), &raw mut user, &raw mut group) } == 0 {
+        Ok(user)
+    } else {
+        Err(io::Error::last_os_error())
+    }
 }
 
 #[cfg(windows)]
@@ -293,8 +359,7 @@ fn endpoint(folder: &Path) -> io::Result<String> {
     let folder = folder.to_str().ok_or(io::ErrorKind::InvalidFilename)?;
     #[cfg(unix)]
     {
-        // SAFETY: the call takes nothing and cannot fail.
-        Ok(socket_file(folder, unsafe { libc::geteuid() }))
+        Ok(socket_file(folder, user()))
     }
     #[cfg(windows)]
     {

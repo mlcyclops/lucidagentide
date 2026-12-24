@@ -226,7 +226,7 @@ async fn closed(file: &Path) {
 #[cfg(unix)]
 fn omp_helper(folder: &Path) -> std::sync::mpsc::Receiver<Value> {
     use std::io::{BufRead as _, BufReader, Write as _};
-    std::fs::write(folder.join("token"), "t").expect("written");
+    std::fs::write(folder.join("token"), "0".repeat(64)).expect("written");
     let listener = std::os::unix::net::UnixListener::bind(folder.join("daemon.sock"));
     let listener = listener.expect("free");
     let (tell, stopped) = std::sync::mpsc::channel();
