@@ -13,6 +13,7 @@ use lucid_ui_kit::widgets::{icon_button, one_line_label, text_field};
 use super::cron::DOW;
 use super::view::{self, CadenceKind, Fill, Missed};
 use super::{Action, AreaCtx, JobsArea, Sheet};
+use crate::areas::settings::form::clicked_once;
 
 /// The sheet's widest size.
 const SHEET_W: f32 = 680.0;
@@ -365,7 +366,7 @@ fn row(
                 out.push(Action::History(j.id.clone()));
             }
             let del = Button::new(RichText::new("Delete").color(color(ctx, "red", Color32::RED)));
-            if ui.add(del).clicked() {
+            if clicked_once(&ui.add(del)) {
                 out.push(Action::Delete(j.id.clone()));
             }
         });

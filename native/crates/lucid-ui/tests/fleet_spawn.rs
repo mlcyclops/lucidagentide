@@ -181,6 +181,11 @@ fn harness_with(
     let mut h = Harness::builder().with_size(size).build_ui_state(
         |ui, s: &mut State| {
             let requests = Requests::default();
+            if !lucid_ui_kit::look::enabled(ui.ctx()) {
+                lucid_ui_kit::look::enable(ui.ctx());
+                ui.ctx().request_repaint();
+                return;
+            }
             if !s.applied {
                 theme::apply(ui.ctx(), s.palette);
                 s.applied = true;
@@ -682,7 +687,7 @@ fn spawn_enter_uses_the_url_typed_in_the_same_frame() {
     }
     h.run();
     let asked = h.state().engine.asked.lock().expect("lock").clone();
-    // Stricter than the original: the token typed for github.com stays with that host.
+    // The token typed for github.com stays with that host.
     assert!(!asked.iter().any(|(p, _)| p == "/api/vault/put"));
     let body = &spawn_bodies(&h)[0];
     assert_eq!(body["repoUrl"], "https://gitlab.com/team/app.git");
