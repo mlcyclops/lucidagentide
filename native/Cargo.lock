@@ -2460,13 +2460,16 @@ name = "lucid-engine"
 version = "0.1.0"
 dependencies = [
  "getrandom 0.3.4",
+ "hmac",
  "http-body-util",
  "hyper",
  "hyper-util",
  "lucid-base",
+ "lucid-shell",
  "rustix 1.1.6",
  "serde",
  "serde_json",
+ "sha2",
  "socket2",
  "thiserror 2.0.21",
  "tokio",

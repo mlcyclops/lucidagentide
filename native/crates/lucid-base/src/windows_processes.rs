@@ -7,16 +7,17 @@
 use std::io;
 use std::os::windows::ffi::OsStringExt as _;
 use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
-use std::time::{SystemTime, UNIX_EPOCH};
 
-use windows_sys::Win32::Foundation::{ERROR_NO_MORE_FILES, FILETIME, HANDLE, INVALID_HANDLE_VALUE};
-use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+use windows_sys::Wdk::System::SystemInformation::{
+    NtQuerySystemInformation, SystemProcessInformation,
+};
+use windows_sys::Win32::Foundation::{
+    FILETIME, RtlNtStatusToDosError, STATUS_INFO_LENGTH_MISMATCH,
 };
 use windows_sys::Win32::System::Threading::{
-    GetProcessIoCounters, GetProcessTimes, IO_COUNTERS, OpenProcess,
-    PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
+use windows_sys::Win32::System::WindowsProgramming::SYSTEM_PROCESS_INFORMATION;
 
 /// One process. What this user may not ask about another one's process is `None`.
 #[derive(Debug, Clone, PartialEq)]
@@ -38,114 +39,148 @@ pub struct Process {
     pub io_bytes: Option<f64>,
 }
 
-/// Every process, or only `pid`.
+/// Every process, or only `pid`. All but the path is from one moment, so a process that is ending has its start time too.
 ///
 /// # Errors
-/// The table could not be read whole. That never means "nothing is running".
+/// The table could not be read. That never means "nothing is running".
 pub fn list(pid: Option<u32>) -> io::Result<Vec<Process>> {
-    let mut rows = snapshot()?;
-    let taken_at = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(io::Error::other)?
-        .as_secs_f64()
-        * 1000.0;
-    if let Some(pid) = pid {
-        rows.retain(|r| r.pid == pid);
-    }
-    for row in &mut rows {
-        add_facts(row, taken_at);
+    let mut rows = Vec::new();
+    for (entry, name) in entries(&snapshot()?)? {
+        // The system keeps these as pointers.
+        let (Ok(own), Ok(parent)) = (
+            u32::try_from(entry.UniqueProcessId.addr()),
+            u32::try_from(entry.Reserved2.addr()),
+        ) else {
+            return Err(io::ErrorKind::InvalidData.into());
+        };
+        if pid.is_some_and(|pid| pid != own) {
+            continue;
+        }
+        // `Reserved1` holds, after 24 other bytes, the three times: created, user, kernel. In `Reserved7` are three
+        // counts of operations and then their bytes: read, written, other.
+        let time = |n: usize| {
+            let at = 24 + 8 * n;
+            let bytes = entry.Reserved1.get(at..at + 8)?;
+            i64::from_ne_bytes(bytes.try_into().ok()?).try_into().ok()
+        };
+        let (Some(created), Some(user), Some(kernel)) = (time(0), time(1), time(2)) else {
+            return Err(io::ErrorKind::InvalidData.into());
+        };
+        let moved = entry.Reserved7[3..].iter();
+        let moved = moved.filter_map(|&n| u64::try_from(n).ok());
+        rows.push(Process {
+            pid: own,
+            parent,
+            name,
+            exe: path(own, created),
+            // The two that are always there, the idle one and the system itself, have none.
+            started_at: (created > 0).then(|| (ms(created) - SINCE_1601).floor()),
+            cpu_ms: Some((ms(user) + ms(kernel)).floor()),
+            io_bytes: Some(moved.map(from_u64).sum()),
+        });
     }
     Ok(rows)
 }
 
-fn owned(handle: HANDLE) -> io::Result<OwnedHandle> {
-    if handle.is_null() || handle == INVALID_HANDLE_VALUE {
-        return Err(io::Error::last_os_error());
+/// The system counts time in steps of 100 ns.
+fn ms(time: u64) -> f64 {
+    from_u64(time) / 10_000.0
+}
+
+/// From 1601, where the system starts to count, to 1970, in ms.
+const SINCE_1601: f64 = 11_644_473_600_000.0;
+
+/// The table as the system writes it, in words so that its entries are aligned.
+fn snapshot() -> io::Result<Vec<u64>> {
+    let mut words = 32 * 1024;
+    loop {
+        let mut table = vec![0_u64; words];
+        let size = u32::try_from(words * 8).map_err(io::Error::other)?;
+        let mut needed = 0_u32;
+        // SAFETY: `table` is writable for `size` bytes, and `needed` is writable.
+        let status = unsafe {
+            NtQuerySystemInformation(
+                SystemProcessInformation,
+                table.as_mut_ptr().cast(),
+                size,
+                &raw mut needed,
+            )
+        };
+        if status >= 0 {
+            return Ok(table);
+        }
+        if status != STATUS_INFO_LENGTH_MISMATCH {
+            // SAFETY: the call takes no pointers.
+            let code = unsafe { RtlNtStatusToDosError(status) };
+            return Err(io::Error::from_raw_os_error(code.cast_signed()));
+        }
+        // With room for processes that start meanwhile.
+        words = usize::try_from(needed.max(size)).map_err(io::Error::other)? / 8 + 8 * 1024;
     }
-    // SAFETY: the caller just got this open handle from the system and nobody else owns it.
-    Ok(unsafe { OwnedHandle::from_raw_handle(handle) })
+}
+
+/// The entries of a table, each with its name.
+fn entries(table: &[u64]) -> io::Result<Vec<(SYSTEM_PROCESS_INFORMATION, String)>> {
+    let first = table.as_ptr().addr();
+    let mut all = Vec::new();
+    let mut at = 0;
+    loop {
+        let rest = table.get(at / 8..).unwrap_or_default();
+        if at % 8 != 0 || size_of_val(rest) < size_of::<SYSTEM_PROCESS_INFORMATION>() {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        // SAFETY: `rest` is aligned for the entry and long enough, checked above, and every pattern of bits is one of
+        // this plain struct.
+        let entry = unsafe { rest.as_ptr().cast::<SYSTEM_PROCESS_INFORMATION>().read() };
+        // The names are in the table as well. The idle process has none.
+        let name = &entry.ImageName;
+        let from = name.Buffer.addr().wrapping_sub(first);
+        let letter = |n: usize| {
+            let at = from.checked_add(2 * n)?;
+            let word = table.get(at / 8)?.to_ne_bytes();
+            let (letters, _) = word.as_chunks::<2>();
+            Some(u16::from_ne_bytes(*letters.get(at % 8 / 2)?))
+        };
+        let name: Option<Vec<u16>> = (0..usize::from(name.Length) / 2).map(letter).collect();
+        all.push((entry, text(&name.unwrap_or_default())));
+        match entry.NextEntryOffset {
+            0 => return Ok(all),
+            next => at += usize::try_from(next).map_err(io::Error::other)?,
+        }
+    }
 }
 
 fn text(wide: &[u16]) -> String {
-    let end = wide.iter().position(|&c| c == 0).unwrap_or(wide.len());
-    std::ffi::OsString::from_wide(&wide[..end])
+    std::ffi::OsString::from_wide(wide)
         .to_string_lossy()
         .into_owned()
 }
 
-fn snapshot() -> io::Result<Vec<Process>> {
+/// The program file of the process that has this number and was created then. `None` when it has ended since, or is not
+/// this user's to ask.
+fn path(pid: u32, created: u64) -> Option<String> {
     // SAFETY: the call takes no pointers.
-    let snapshot = owned(unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) })?;
-    let mut entry = PROCESSENTRY32W {
-        dwSize: u32::try_from(size_of::<PROCESSENTRY32W>()).map_err(io::Error::other)?,
-        ..PROCESSENTRY32W::default()
-    };
-    let mut rows = Vec::new();
-    // SAFETY: the handle is open, and `entry` is writable and carries its size.
-    let mut more = unsafe { Process32FirstW(snapshot.as_raw_handle(), &raw mut entry) };
-    while more != 0 {
-        rows.push(Process {
-            pid: entry.th32ProcessID,
-            parent: entry.th32ParentProcessID,
-            name: text(&entry.szExeFile),
-            exe: None,
-            started_at: None,
-            cpu_ms: None,
-            io_bytes: None,
-        });
-        // SAFETY: as for the first one.
-        more = unsafe { Process32NextW(snapshot.as_raw_handle(), &raw mut entry) };
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if process.is_null() {
+        return None;
     }
-    let end = io::Error::last_os_error();
-    if end.raw_os_error().map(i32::cast_unsigned) == Some(ERROR_NO_MORE_FILES) {
-        Ok(rows)
-    } else {
-        Err(end)
-    }
-}
-
-/// 100 ns steps, as ms.
-fn ms(t: FILETIME) -> f64 {
-    (f64::from(t.dwHighDateTime) * 4_294_967_296.0 + f64::from(t.dwLowDateTime)) / 10_000.0
-}
-
-fn add_facts(row: &mut Process, taken_at: f64) {
-    // SAFETY: the call takes no pointers.
-    let opened = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, row.pid) };
-    let Ok(process) = owned(opened) else {
-        return;
-    };
-    let [mut created, mut exited, mut kernel, mut user] = [FILETIME::default(); 4];
+    // SAFETY: the system just gave us this open handle and nobody else owns it.
+    let process = unsafe { OwnedHandle::from_raw_handle(process) };
+    let [mut since, mut exited, mut kernel, mut user] = [FILETIME::default(); 4];
     // SAFETY: the handle is open and the four times are writable.
     let read = unsafe {
         GetProcessTimes(
             process.as_raw_handle(),
-            &raw mut created,
+            &raw mut since,
             &raw mut exited,
             &raw mut kernel,
             &raw mut user,
         )
     };
-    // FILETIME counts from 1601. Whole ms, as the original has it.
-    let started_at = (ms(created) - 11_644_473_600_000.0).floor();
-    // One that started after the table was read only has the number of the process in it.
-    if read == 0 || started_at > taken_at {
-        return;
+    let since = u64::from(since.dwHighDateTime) << 32 | u64::from(since.dwLowDateTime);
+    if read == 0 || since != created {
+        return None;
     }
-    row.started_at = Some(started_at);
-    row.cpu_ms = Some((ms(kernel) + ms(user)).floor());
-
-    let mut io = IO_COUNTERS::default();
-    // SAFETY: the handle is open and `io` is writable.
-    if unsafe { GetProcessIoCounters(process.as_raw_handle(), &raw mut io) } != 0 {
-        let count = [
-            io.ReadTransferCount,
-            io.WriteTransferCount,
-            io.OtherTransferCount,
-        ];
-        row.io_bytes = Some(count.into_iter().map(from_u64).sum());
-    }
-
     // The longest path Windows has.
     let mut path = vec![0_u16; 32_768];
     let mut len = 32_768_u32;
@@ -153,9 +188,8 @@ fn add_facts(row: &mut Process, taken_at: f64) {
     let read = unsafe {
         QueryFullProcessImageNameW(process.as_raw_handle(), 0, path.as_mut_ptr(), &raw mut len)
     };
-    if read != 0 {
-        row.exe = Some(text(&path));
-    }
+    let path = path.get(..usize::try_from(len).ok()?)?;
+    (read != 0).then(|| text(path))
 }
 
 /// Exact up to 2^53, as in the original.
@@ -171,7 +205,7 @@ fn from_u64(n: u64) -> f64 {
 #[cfg(test)]
 mod tests {
     use std::process::{Command, Stdio};
-    use std::time::Instant;
+    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
     use super::*;
 
@@ -219,6 +253,33 @@ mod tests {
         let one = one.expect("the table");
         assert_eq!(one.len(), 1, "only the one that was asked for");
         assert_eq!(one[0].started_at, ping.started_at);
+    }
+
+    /// A stop tells by its start time whether a number still is the process it was.
+    #[test]
+    fn a_process_that_ends_keeps_its_start_time_until_it_is_gone() {
+        for _ in 0..20 {
+            let mut child = Command::new("cmd")
+                .args(["/C", "ping -n 30 127.0.0.1"])
+                .stdout(Stdio::null())
+                .spawn()
+                .expect("it starts");
+            let started = list(Some(child.id())).expect("the table");
+            let [started] = started.as_slice() else {
+                panic!("one process: {started:?}");
+            };
+            assert!(started.started_at.is_some(), "{started:?}");
+            child.kill().expect("it runs");
+            let began = Instant::now();
+            loop {
+                let now = list(Some(child.id())).expect("the table");
+                let Some(now) = now.first() else { break };
+                assert_eq!(now.started_at, started.started_at);
+                // Its handle is open here, so nobody else gets the number.
+                assert!(began.elapsed() < Duration::from_secs(20), "{now:?}");
+            }
+            child.wait().expect("it has ended");
+        }
     }
 
     #[test]
