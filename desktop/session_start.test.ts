@@ -48,6 +48,19 @@ describe("SessionStart", () => {
     });
   }
 
+  test("a wait that ended with its request takes no line: the next wait for the session gets it", async () => {
+    const s = make();
+    const request = new AbortController();
+    const first = s.confirm("s1", Date.now() + 5_000, request.signal);
+    request.abort();
+    expect(await first).toContain("session_guard_extension");
+    const second = s.confirm("s1", Date.now() + 300);
+    s.read(line(s));
+    expect(await second).toBeNull();
+    expect(s.isOpen("s1")).toBe(true);
+    expect(await s.confirm("s2", Date.now() + 5_000, request.signal)).toContain("session_guard_extension"); // ended before it began
+  });
+
   test("an omp with one session: its line is enough, whatever the id", async () => {
     const s = make();
     s.read(line(s, { session: "any" }));
@@ -155,6 +168,17 @@ describe("ACPClient", () => {
     expect((await ask(c, "session/new")).sessionId).toBe("s1");
     await c.stop();
   });
+
+  test("a load that fails takes its wait with it: the same load again gets its own report and opens", async () => {
+    const c = agent('if (m.method === "session/load" && !globalThis.failed) { globalThis.failed = true; console.log(JSON.stringify({ jsonrpc: "2.0", id: m.id, error: { code: -32002, message: "Session not found" } })); continue; } say(id, PARTS)');
+    c.start();
+    await expect(ask(c, "session/load", "old")).rejects.toThrow("Session not found");
+    expect(c.hasStarted("old")).toBe(false);
+    expect((await ask(c, "session/load", "old")).saw).toBe("session/load");
+    expect((await ask(c, "session/prompt", "old")).saw).toBe("session/prompt");
+    expect(c.isDead).toBe(false);
+    await c.stop();
+  }, 45_000);
 
   test("no report, and no answer at all, within the limit: the text names the start check", async () => {
     const answers = [agent(""), agent("continue;")].map(async (c) => {
