@@ -335,7 +335,9 @@ mod tests {
         drop(folder);
         assert!(path.join(BUNFIG).is_file(), "dropping it removes nothing");
         // As a later engine sees it: not one of its own, and not empty of other files.
-        made().clear();
+        let name = path.to_string_lossy();
+        let number = name.rsplit('-').next().and_then(|n| n.parse().ok());
+        assert!(made().remove(&number.expect("a number")), "{path:?}");
         drop(StartFolder::new(&parent).expect("a later start sweeps"));
         assert!(path.join(BUNFIG).is_file(), "no sweep takes it");
         let other = parent.join("not-a-start");
