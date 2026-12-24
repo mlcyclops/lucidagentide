@@ -21,6 +21,7 @@ const EXCEPTIONS: { path: RegExp; reason: string }[] = [
   { path: /\.test\.ts$|(^|\/)fixtures?(\/|\.ts$)/, reason: "tests and their fixtures" },
   { path: /^tools\/(build_[^/]+|typecheck|metrics\/[^/]+)\.ts$/, reason: "build tools run in LUCID's repository" },
   { path: /^desktop\/addon_seam\.ts$/, reason: "an add-on's program starts in the add-on's own folder, whose files are its code" },
+  { path: /^harness\/omp\/gate_probe\//, reason: "the gate probe a developer runs from LUCID's repository, in temporary folders it creates" },
 ];
 
 const CALL = /\b(Bun\.spawnSync|Bun\.spawn|spawnSync|spawn|execFileSync|execFile)\(/g;
