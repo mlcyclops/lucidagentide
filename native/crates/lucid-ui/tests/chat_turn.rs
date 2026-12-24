@@ -7,6 +7,7 @@
 //! against a scripted engine; snapshot evidence in both themes, wide and narrow.
 
 mod chat_fake;
+mod lockdown_off;
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -102,6 +103,9 @@ fn answer(reply: EngineReply, r: Reply) {
 
 impl Engine for Script {
     fn call(&self, call: EngineCall, reply: EngineReply) {
+        if let Some(body) = lockdown_off::answer(&call.path) {
+            return reply(Ok(body.to_owned()));
+        }
         let path = call.path.clone();
         self.calls.lock().expect("lock").push(call);
         let next = self

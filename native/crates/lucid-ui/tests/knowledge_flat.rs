@@ -6,6 +6,8 @@
 //! and the resource guard; then snapshot evidence with a box audit in Lucid Dark and Lucid Light,
 //! wide and narrow.
 
+mod lockdown_off;
+
 use std::sync::{Arc, Mutex};
 
 use egui::Vec2;
@@ -53,6 +55,9 @@ struct FakeEngine {
 
 impl Engine for FakeEngine {
     fn call(&self, call: EngineCall, reply: EngineReply) {
+        if let Some(body) = lockdown_off::answer(&call.path) {
+            return reply(Ok(body.to_owned()));
+        }
         self.asked
             .lock()
             .expect("lock")

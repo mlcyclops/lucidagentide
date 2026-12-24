@@ -489,6 +489,10 @@ impl Shell {
             titlebar::window_grip(ui, titlebar);
         }
         self.frame_end(ui, palette, focused);
+        if bar_on_top.is_some() && self.nav.overlay().is_none() {
+            // egui keeps the next press from what a dialog covered in the pass before: draw it away now.
+            ui.ctx().request_discard("a dialog closed");
+        }
         // Not `read_response`: that takes the focus from a widget another layer was pressed over.
         self.focus_layer = ui.memory(egui::Memory::focused).and_then(|id| {
             ui.ctx().viewport(|v| {
