@@ -47,7 +47,7 @@ fn parse_page(body: &str) -> Option<SessionPage> {
 
 impl ChatArea {
     /// Send waits while Main switches or the opened transcript is still on its way.
-    fn hold_send(&mut self) {
+    pub(super) fn hold_send(&mut self) {
         if self.opened.switching || self.opened.loading {
             self.composer.pause();
         } else {
@@ -64,12 +64,17 @@ impl ChatArea {
                 self.opened.switching = false;
                 self.leave_view(ctx);
                 self.opened.id = None;
+                self.hold_staged();
             }
             ShellEvent::SessionOpened { id } => {
                 self.opened.switching = false;
                 let live = self.transcript.is_running() && self.opened.id.as_ref() == Some(id);
+                let same = self.opened.id.as_ref() == Some(id);
                 if !live {
                     self.open_session(id, ctx);
+                }
+                if !same {
+                    self.hold_staged();
                 }
             }
             // Another folder: its conversation starts empty, and no page of the old one lands.
@@ -77,6 +82,7 @@ impl ChatArea {
                 self.reset();
                 self.leave_view(ctx);
                 self.opened.id = None;
+                self.hold_staged();
             }
             _ => return,
         }

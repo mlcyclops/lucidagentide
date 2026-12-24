@@ -7,6 +7,7 @@
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { isBuiltin } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { validatePluginManifest } from "../../../harness/plugins/package.ts";
@@ -43,6 +44,9 @@ describe("stage", () => {
     const client = readFileSync(join(out, "client.js"), "utf8");
     expect(client).toContain(`from "@oh-my-pi/pi-tui-classic"`);
     expect(client).not.toMatch(/from "@oh-my-pi\/pi-tui"/);
+    // No other package by name: a subpath like "@oh-my-pi/pi-utils/chalk" does not load through NODE_PATH.
+    const named = [...client.matchAll(/^(?:import|export)\b[^"']*?\bfrom "([^"]+)";?$/gm)].map((m) => m[1]!).filter((n) => !isBuiltin(n));
+    expect([...new Set(named)]).toEqual(["@oh-my-pi/pi-tui-classic"]);
   });
 
   test("server.js loads and refuses to run outside the plugin runtime", () => {
@@ -54,8 +58,9 @@ describe("stage", () => {
   });
 
   test("client.js loads against the IDE's node_modules and prints its help", () => {
+    // An empty install cache: nothing may load from a copy Bun fetched or kept, only through NODE_PATH.
     const r = Bun.spawnSync([process.execPath, join(out, "client.js"), "--help"], {
-      env: { ...process.env, NODE_PATH: join(REPO, "node_modules"), LUCID_PLUGIN_DATA: join(out, "..", "data") },
+      env: { ...process.env, NODE_PATH: join(REPO, "node_modules"), LUCID_PLUGIN_DATA: join(out, "..", "data"), BUN_INSTALL_CACHE_DIR: join(out, "..", "no-cache") },
       stdout: "pipe", stderr: "pipe",
     });
     expect({ code: r.exitCode, stderr: r.stderr.toString() }).toMatchObject({ code: 0 });

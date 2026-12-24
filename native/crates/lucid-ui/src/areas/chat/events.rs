@@ -242,6 +242,8 @@ pub enum ChatEvent {
     Error(String),
     /// Any other type, by name.
     Unknown(String),
+    /// `slash-command-created`: the command object the agent made, as JSON.
+    SlashCommandCreated(String),
 }
 
 /// Why a line is not a chat event.
@@ -333,6 +335,9 @@ impl ChatEvent {
             "progress" => Self::Progress(raw()),
             "waiting" => Self::Waiting(raw()),
             "judgment" => Self::Judgment(raw()),
+            "slash-command-created" => {
+                Self::SlashCommandCreated(v.get("command").map(Json::to_string).unwrap_or_default())
+            }
             "tool-image" => Self::ToolImage {
                 images: v
                     .get("images")
