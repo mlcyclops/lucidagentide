@@ -8,7 +8,7 @@
 //! cargo test --release -p lucid-app --test core_smoke -- run            every step
 //! cargo test --release -p lucid-app --test core_smoke -- run 1 2 3 4    some steps
 //! LUCID_SMOKE_APP=<path of lucid-app> cargo test ... -- run             a packaged app
-//! LUCID_SMOKE_OUT=<folder>                                              where the results go
+//! LUCID_SMOKE_OUT=<folder>                                              the results go to <folder>/core-smoke
 //! ```
 //!
 //! Without `run` it does nothing, so `cargo test --workspace` stays quick. Needs `bun install` in the
@@ -88,8 +88,10 @@ fn run(only: &[usize]) -> Result<bool, String> {
 
     alone::enter()?;
     let tmp = Path::new(env!("CARGO_TARGET_TMPDIR"));
-    let out =
-        std::env::var_os("LUCID_SMOKE_OUT").map_or_else(|| tmp.join("core-smoke"), PathBuf::from);
+    // A folder of this test alone: its old pictures are deleted below, and nothing else may be.
+    let out = std::env::var_os("LUCID_SMOKE_OUT")
+        .map_or_else(|| tmp.to_owned(), PathBuf::from)
+        .join("core-smoke");
     let out = std::path::absolute(out).map_err(text("the results' folder"))?;
     // Not under /tmp, as no real home folder is.
     let dir = tmp.join(format!("core-smoke-run-{}", std::process::id()));
@@ -164,6 +166,10 @@ fn run(only: &[usize]) -> Result<bool, String> {
             None => drop(results.remove(0)),
         }
     }
+    // The verdict is made on every step, before any of them leaves the report.
+    let passed = results
+        .iter()
+        .all(|r| r.why.is_none() || !MUST_PASS.contains(&r.number));
     if public {
         results.retain(|r| !INTERNAL.contains(&r.number));
         n.programs.clear();
@@ -177,7 +183,5 @@ fn run(only: &[usize]) -> Result<bool, String> {
     drop(w);
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&bus);
-    Ok(results
-        .iter()
-        .all(|r| r.why.is_none() || !MUST_PASS.contains(&r.number)))
+    Ok(passed)
 }
