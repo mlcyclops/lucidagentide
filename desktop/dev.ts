@@ -2093,7 +2093,6 @@ const jobScheduler = new JobScheduler({
 // saveJobs, the store's one writer, so the change is LUCID's own and the scheduler sees it as such.
 const folderChanges = new FolderChanges();
 const folderDeps: FolderRunDeps<GuiSettings, ScheduledJob> = {
-  git: gitExe,
   lanes: async () => (await fleet.status()).lanes,
   main: {
     folder: currentWorkspace,

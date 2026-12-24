@@ -7174,6 +7174,10 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-21):** v2.8.2-beta.3 = 2.8.2-beta.2 plus the Windows build fix (`desktop/build/fetch-runtimes.ts` extracts zips with System32 `tar.exe`; beta.2's Windows job failed on a missing `unzip`, so beta.2 is macOS and Linux only), #869 (omp 19.6.0, GPT-6.3 Astra, ADR-0828), #890 (host spawns never run an exe from the child's working folder, ADR-0833), #893 (host git never enters a submodule, ADR-0804), #880 (the On agent banner bounded by the chat column, ADR-0823), #895 (shipped Bun binaries never load `.env` or `bunfig.toml` from their working folder, ADR-0834); quiet in What's new; README prerelease links; published by the beta_release dispatch.
 - **stubbed:** none.
 - **next:** the stable cut with the sites, the Tahiti repin and the Intune package (ADR-0824, ADR-0833 and ADR-0834 are security fixes).
+## P-AGENT.FOLDER1 fix round 2 (ADR-0806): the folder-change journal is the engine's own
+- **shipped (2026-12-21):** the journal moved from agent-writable `~/.omp` to `<engine data root>/folder-change.json` (none without a data root), names the engine that wrote it so a second engine on the same data root leaves a live change alone, and only one folder change runs at a time engine-wide; `git worktree repair` after a move runs through `hostGit` (ADR-0804).
+- **stubbed:** not run on a packaged build; no engine kill mid-change was run outside the unit tests.
+- **next:** a real Windows move of Main's own folder, and one killed mid-copy, on a packaged build.
 ## P-SEASON.2: picking a theme turns off the special theme painting over it (ADR-0835)
 - **shipped (2026-12-21):** a theme tile click unpins a pinned holiday (and turns the calendar off when it has a holiday live today), paints the pick at once, shows the dropdown at None and says "<Season> theme turned off"; `seasonPrefsAfterThemePick` with unit tests; `demo_p_season_2.mjs` real-input proof, wide and narrow, light and dark.
 - **stubbed:** the calendar-driven case is covered by unit tests only (the demo cannot move the clock to a holiday).
