@@ -61,23 +61,25 @@
     },
     {
       "name": "a program in front that has the engine listen on a socket file",
-      "line": "{\"v\":1,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"publicPort\":65535,\"settingsToken\":\"c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3\",\"engineSocket\":\"/data/engine-socket/0a1b.sock\"}",
+      "line": "{\"v\":1,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"publicPort\":65535,\"settingsToken\":\"c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3\",\"engineSocket\":\"/data/engine-socket/0a1b.sock\",\"engineSecret\":\"d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4\"}",
       "accept": {
         "mainToken": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
         "credentials": {},
         "publicPort": 65535,
         "settingsToken": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
-        "engineSocket": "/data/engine-socket/0a1b.sock"
+        "engineSocket": "/data/engine-socket/0a1b.sock",
+        "engineSecret": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4"
       }
     },
     {
       "name": "a Rust engine beside it: the token for its calls and the owner of each group",
-      "line": "{\"v\":1,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"publicPort\":65535,\"settingsToken\":\"c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3\",\"engineSocket\":\"/data/engine-socket/0a1b.sock\",\"internalToken\":\"d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4\",\"owners\":{\"skills\":\"rust\",\"usage\":\"typescript\"}}",
+      "line": "{\"v\":1,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"publicPort\":65535,\"settingsToken\":\"c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3\",\"engineSocket\":\"/data/engine-socket/0a1b.sock\",\"engineSecret\":\"e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5\",\"internalToken\":\"d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4\",\"owners\":{\"skills\":\"rust\",\"usage\":\"typescript\"}}",
       "accept": {
         "mainToken": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
         "publicPort": 65535,
         "settingsToken": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
         "engineSocket": "/data/engine-socket/0a1b.sock",
+        "engineSecret": "e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5",
         "internalToken": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
         "owners": {
           "skills": "rust",
@@ -190,6 +192,16 @@
       "name": "an empty socket file",
       "line": "{\"v\":1,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"publicPort\":5319,\"engineSocket\":\"\"}",
       "refuse": "engineSocket"
+    },
+    {
+      "name": "a secret without a public port",
+      "line": "{\"v\":1,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"engineSecret\":\"d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4\"}",
+      "refuse": "engineSecret"
+    },
+    {
+      "name": "a secret of 31 characters",
+      "line": "{\"v\":1,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"publicPort\":5319,\"engineSecret\":\"ddddddddddddddddddddddddddddddd\"}",
+      "refuse": "engineSecret"
     },
     {
       "name": "an internal token without a socket file",

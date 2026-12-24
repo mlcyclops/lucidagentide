@@ -8,7 +8,7 @@ import { describe, expect, test } from "bun:test";
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { HANDOFF_MAX_BYTES, HandoffError, handoffLine, parseHandoff, type EngineHandoff } from "./engine_handoff.ts";
+import { engineProof, HANDOFF_MAX_BYTES, HandoffError, handoffLine, parseHandoff, type EngineHandoff } from "./engine_handoff.ts";
 
 const MAIN = "a1".repeat(32);
 const { cases } = JSON.parse(readFileSync(join(import.meta.dir, "engine_handoff_cases.json"), "utf8")) as { cases: { name: string; line: string; accept?: EngineHandoff; refuse?: string }[] };
@@ -28,6 +28,13 @@ test("the engine reads back what its starter writes, on one line", () => {
   const line = handoffLine(h);
   expect(line.indexOf("\n")).toBe(line.length - 1);
   expect(parseHandoff(line)).toEqual(h);
+});
+
+test("the engine's proof is the one the Rust side expects", () => {
+  const [secret, challenge] = ["d4".repeat(32), "0f".repeat(32)];
+  expect(engineProof(secret, challenge)).toBe("436d48635d21de2f74ddf8a697c677f52fa77b569204c19774085c56b4ea9963"); // src/proof.rs
+  for (const bad of [null, "", "0f", challenge.toUpperCase(), `${challenge}\n`]) expect(engineProof(secret, bad)).toBeNull();
+  expect(engineProof(undefined, challenge)).toBeNull();
 });
 
 test("a refusal says why without any part of the line", () => {

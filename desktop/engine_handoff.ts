@@ -7,6 +7,7 @@
 // engine_handoff_cases.json holds examples for every program that writes or reads it. An engine started without the
 // announcement does not read standard input. Node-safe: settings_store.ts, which Electron main bundles, imports it.
 
+import { createHmac } from "node:crypto";
 import { isAbsolute } from "node:path";
 
 export const HANDOFF_ENV = "LUCID_ENGINE_HANDOFF";
@@ -28,13 +29,15 @@ export interface EngineHandoff {
   settingsToken?: string;
   /** The socket file the engine listens on instead of a port. Only with a publicPort. */
   engineSocket?: string;
+  /** What the engine proves itself with to the program in front (engineProof). Only with a publicPort. */
+  engineSecret?: string;
   /** The token for the calls the Rust engine makes to this one (internal_routes.ts). Only with an engineSocket. */
   internalToken?: string;
   /** Who owns each group of routes and files in this run (engine_owners.ts). */
   owners?: Record<string, string>;
 }
 
-export type HandoffRefusal = "announcement" | "none" | "size" | "json" | "version" | "mainToken" | "vaultToken" | "credentials" | "publicPort" | "settingsToken" | "engineSocket" | "internalToken" | "owners";
+export type HandoffRefusal = "announcement" | "none" | "size" | "json" | "version" | "mainToken" | "vaultToken" | "credentials" | "publicPort" | "settingsToken" | "engineSocket" | "engineSecret" | "internalToken" | "owners";
 const WHY: Record<HandoffRefusal, string> = {
   announcement: `${HANDOFF_ENV} names a way this engine does not know (it knows "stdin")`,
   none: "the program that started it announced a line on standard input and none came",
@@ -49,6 +52,7 @@ const WHY: Record<HandoffRefusal, string> = {
   engineSocket: "engineSocket in the line on standard input is not a full path, or there is no publicPort with it",
   internalToken: "internalToken in the line on standard input is not a token of its own, or there is no engineSocket with it",
   owners: "owners in the line on standard input does not name one engine for each group",
+  engineSecret: "engineSecret in the line on standard input is not a token, or there is no publicPort with it",
 };
 /** The message never holds any part of the line. */
 export class HandoffError extends Error {
@@ -82,8 +86,9 @@ export function parseHandoff(line: string): EngineHandoff {
   if (o.publicPort !== undefined && !isPort(o.publicPort)) throw new HandoffError("publicPort");
   if (o.settingsToken !== undefined && !isToken(o.settingsToken)) throw new HandoffError("settingsToken");
   if (o.engineSocket !== undefined && !(typeof o.engineSocket === "string" && isAbsolute(o.engineSocket) && !o.engineSocket.includes("\0") && o.publicPort)) throw new HandoffError("engineSocket");
-  if (o.internalToken !== undefined && !(isToken(o.internalToken) && o.engineSocket && ![o.mainToken, o.vaultToken, o.settingsToken].includes(o.internalToken))) throw new HandoffError("internalToken");
+  if (o.internalToken !== undefined && !(isToken(o.internalToken) && o.engineSocket && ![o.mainToken, o.vaultToken, o.settingsToken, o.engineSecret].includes(o.internalToken))) throw new HandoffError("internalToken");
   if (o.owners !== undefined && !(isObject(o.owners) && Object.values(o.owners).every((v) => v === "typescript" || v === "rust"))) throw new HandoffError("owners");
+  if (o.engineSecret !== undefined && !(isToken(o.engineSecret) && o.publicPort)) throw new HandoffError("engineSecret");
   const credentials: Record<string, string> = {};
   for (const [name, value] of Object.entries(o.credentials ?? {})) {
     if (CREDENTIAL_NAME_RE.test(name) && typeof value === "string" && value && !value.includes("\0")) credentials[name] = value;
@@ -95,7 +100,15 @@ export function parseHandoff(line: string): EngineHandoff {
     ...(o.engineSocket === undefined ? {} : { engineSocket: o.engineSocket as string }),
     ...(o.internalToken === undefined ? {} : { internalToken: o.internalToken as string }),
     ...(o.owners === undefined ? {} : { owners: o.owners as Record<string, string> }),
+    ...(o.engineSecret === undefined ? {} : { engineSecret: o.engineSecret as string }),
   };
+}
+
+/** The header beside a health question in which the program in front asks for the engine's proof. */
+export const CHALLENGE_HEADER = "x-lucid-challenge";
+/** The engine's answer to a challenge, or null when there is none to answer. Rust: src/proof.rs in the crate lucid-engine. */
+export function engineProof(secret: string | undefined, challenge: string | null): string | null {
+  return secret && challenge && /^[0-9a-f]{64}$/.test(challenge) ? createHmac("sha256", secret).update(challenge).digest("hex") : null;
 }
 
 /** The first line of `input`, without its newline. What follows it is not read as anything. */

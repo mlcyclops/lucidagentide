@@ -16,12 +16,14 @@ use hyper::body::Bytes;
 use hyper::header::{HeaderMap, HeaderValue, InvalidHeaderValue};
 use hyper::{Request, client, header};
 use hyper_util::rt::TokioIo;
+use lucid_base::port_guard::HealthVerdict;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 use tokio::time::timeout;
 
-use crate::engine::{EngineState, NOT_IT};
+use crate::engine::{EngineState, Identity, NOT_IT};
+use crate::health;
 use crate::link::{self, Stream};
 
 const HEADER: &str = "x-lucid-internal";
@@ -234,15 +236,15 @@ impl InternalCalls {
         }
     }
 
-    /// A connection to the engine this program started, and to nobody else.
-    async fn connect(&self) -> Result<Stream, String> {
+    /// A connection to the engine this program started, and who has to answer there before it is asked.
+    async fn connect(&self) -> Result<(Stream, Arc<Identity>), String> {
         let engine = match &*self.engine.borrow() {
             EngineState::Up(engine) => engine.clone(),
             EngineState::Down(reason) => return Err(reason.clone()),
         };
-        if !engine.is_supervised() {
+        let Some(who) = engine.identity() else {
             return Err("it was started by somebody else".to_owned());
-        }
+        };
         let connecting = timeout(CONNECT_WAIT, link::connect(&engine.place));
         let (stream, listener) = connecting
             .await
@@ -254,7 +256,7 @@ impl InternalCalls {
         if !engine.is(listener) {
             return Err(NOT_IT.to_owned());
         }
-        Ok(stream)
+        Ok((stream, who))
     }
 
     async fn ask<T: DeserializeOwned>(
@@ -271,16 +273,23 @@ impl InternalCalls {
             .header(HEADER, &*self.token)
             .body(Full::new(Bytes::from(body)))
             .map_err(|e| not_sent(e.to_string()))?;
-        let stream = self.connect().await.map_err(not_sent)?;
+        let (stream, who) = self.connect().await.map_err(not_sent)?;
         let handshake = client::conn::http1::handshake(TokioIo::new(stream)).await;
         let (mut sender, connection) = handshake.map_err(|e| not_sent(e.to_string()))?;
         let exchange = async {
             let answer = async {
-                let response = sender.send_request(request).await?;
+                // As on every connection: nothing before the engine has proven itself.
+                let proven = health::verdict(&mut sender, Full::default(), &who).await;
+                if proven != Some(HealthVerdict::Ours) || sender.ready().await.is_err() {
+                    return Err(not_sent(NOT_IT.to_owned()));
+                }
+                let failed = |e: hyper::Error| CallError::NoAnswer(e.to_string());
+                let response = sender.send_request(request).await.map_err(failed)?;
                 let status = response.status();
                 let body = Limited::new(response.into_body(), ANSWER_MAX);
                 let body = body.collect().await;
-                Ok::<_, hyper::Error>((status, body.map(http_body_util::Collected::to_bytes)))
+                let body = body.map_err(|e| CallError::NoAnswer(e.to_string()))?;
+                Ok((status, body.to_bytes()))
             };
             tokio::pin!(answer);
             // The connection has to be driven while the answer is read; its own end says nothing the answer does not.
@@ -289,14 +298,12 @@ impl InternalCalls {
                 _ = connection => answer.await,
             }
         };
-        let answered = match wait {
+        let (status, body) = match wait {
             Some(wait) => timeout(wait, exchange)
                 .await
                 .map_err(|_| CallError::NoAnswer("it took too long".to_owned()))?,
             None => exchange.await,
-        };
-        let (status, body) = answered.map_err(|e| CallError::NoAnswer(e.to_string()))?;
-        let body = body.map_err(|e| CallError::NoAnswer(e.to_string()))?;
+        }?;
         serde_json::from_slice(&body).map_err(|_| {
             if status.is_success() {
                 CallError::NoAnswer("its answer cannot be read".to_owned())

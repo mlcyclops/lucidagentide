@@ -4,9 +4,10 @@
 //! The front door: the program on the port the app knows, in front of the TypeScript engine
 //! (`desktop/dev.ts`) on a socket file. It owns no route yet and passes every request on.
 //!
-//! [`owners`] says which engine answers a request and [`owner_switch`] moves a group from one to the other, [`proxy`] passes requests on, and [`engine`] starts the
-//! TypeScript engine and starts it again when it ends. [`link`] is the way to it
-//! and [`internal`] what this program asks it to do. [`old_engine`] keeps two engines off one data folder, and
+//! [`owners`] says which engine answers a request and [`owner_switch`] moves a group from one to the other, [`proxy`]
+//! passes requests on, and [`engine`] starts the TypeScript engine and starts it again when it ends. [`link`] is the way
+//! to it, [`proof`] how it proves itself, [`internal`] what this program asks it to do, and [`start_line`] what each
+//! program is told at its start. [`old_engine`] keeps two engines off one data folder, and
 //! [`parent`] ends this program with the one that started it.
 //!
 //! What it keeps to:
@@ -14,8 +15,8 @@
 //! - Method, path, query, headers and both bodies stay as sent. Only the headers that describe one
 //!   connection (`Connection` and its kind) are left out.
 //! - It sets no limit on how long the engine may be silent. The limits it does set are in [`proxy::Limits`].
-//! - A request goes only to the engine this program started and that still runs, unless it was told to attach to
-//!   another one.
+//! - A request goes only to the engine this program started, that still runs and that has proven itself on this very
+//!   connection, unless it was told to attach to another one.
 //! - `/internal/` is between the two engines and not answered on the port the app knows.
 //! - Its log names the method and the path. Never a query, a header or a body, and nothing the engine is told at
 //!   its start.
@@ -29,6 +30,8 @@ pub mod old_engine;
 pub mod owner_switch;
 pub mod owners;
 pub mod parent;
+pub mod proof;
 pub mod proxy;
+pub mod start_line;
 
 use log::log;

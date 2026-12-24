@@ -127,6 +127,8 @@ pub fn should_sectionize(sections: &[AnswerSection]) -> bool {
 /// A tool step's authored code, enough to size a diffstat.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ChipCode {
+    /// The file it is for.
+    pub path: Option<String>,
     /// Written file content (all adds).
     pub content: Option<String>,
     /// Edit old text.
@@ -135,6 +137,17 @@ pub struct ChipCode {
     pub new_text: Option<String>,
     /// Hashline patch.
     pub patch: Option<String>,
+}
+
+impl ChipCode {
+    /// There is code to show, not only a path.
+    #[must_use]
+    pub fn shows(&self) -> bool {
+        self.content.is_some()
+            || self.patch.is_some()
+            || self.old_text.is_some()
+            || self.new_text.is_some()
+    }
 }
 
 /// Chip category; drives icon and accent.

@@ -17,13 +17,14 @@ use std::time::Duration;
 
 use common::{AGAIN, Conn, Folder, connect_when_up, door, repo, soon, up};
 use lucid_base::common_lock::group_lock;
-use lucid_engine::engine::{EngineCommand, EngineState, HandOver, supervise};
+use lucid_engine::engine::{EngineCommand, EngineState, FirstStart, HandOver, supervise};
 use lucid_engine::internal::{Block, CallError, InternalCalls};
 use lucid_engine::link::SocketFolder;
-use lucid_engine::old_engine::LastEngine;
+use lucid_engine::old_engine::DataFolder;
 use lucid_engine::owner_switch::OwnerSwitch;
 use lucid_engine::owners::{Owner, OwnerTable};
 use lucid_engine::proxy::{FrontDoor, Limits};
+use lucid_engine::start_line::Told;
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt as _;
 use tokio::net::TcpListener;
@@ -33,7 +34,7 @@ use tokio::sync::{oneshot, watch};
 const ENGINE: &str = r#"
 const { appendFileSync, existsSync } = require("node:fs");
 const desktop = process.argv.at(-1), data = process.env.LUCID_DATA_ROOT;
-const { takeHandoff } = await import(desktop + "/engine_handoff.ts");
+const { engineProof, takeHandoff } = await import(desktop + "/engine_handoff.ts");
 const owners = await import(desktop + "/engine_owners.ts");
 const { handleInternal } = await import(desktop + "/internal_routes.ts");
 const note = (file, text) => appendFileSync(data + "/" + file, text + "\n");
@@ -63,7 +64,7 @@ const calls = {
 };
 Bun.serve({ unix: line.engineSocket, idleTimeout: 0, async fetch(req) {
   const path = new URL(req.url).pathname;
-  if (path === "/api/health") return Response.json({ ok: true, nonce: process.env.LUCID_ENGINE_NONCE });
+  if (path === "/api/health") return Response.json({ ok: true, nonce: process.env.LUCID_ENGINE_NONCE, proof: engineProof(line.engineSecret, req.headers.get("x-lucid-challenge")) });
   const internal = await handleInternal(req, path, calls);
   if (internal) return internal;
   const refused = owners.refusedRequest(req.method, path);
@@ -127,6 +128,7 @@ async fn no_write_is_lost_or_done_twice_while_the_owner_changes_there_and_back()
         .arg("--")
         .args(engine())
         .env_remove("LUCID_MAIN_PID")
+        .env_remove("LUCID_ENGINE_HANDOFF")
         .env("LUCID_DATA_ROOT", &data.0)
         .stdin(Stdio::piped())
         .kill_on_drop(true)
@@ -240,6 +242,7 @@ async fn owners_that_cannot_be_used_stop_the_start() {
         let out = Command::new(env!("CARGO_BIN_EXE_lucid-engine-rs"))
             .args(["--port", &port.to_string(), "--owners", file])
             .args(["--engine-folder", folder, "--", "lucid-no-such-program"])
+            .env_remove("LUCID_ENGINE_HANDOFF")
             .env("LUCID_DATA_ROOT", folder)
             .output();
         let out = soon("the end", out).await.expect("runs");
@@ -342,7 +345,7 @@ struct Running {
     engine: watch::Receiver<EngineState>,
     port: u16,
     stop: oneshot::Sender<()>,
-    supervisor: tokio::task::JoinHandle<()>,
+    supervisor: tokio::task::JoinHandle<Result<(), String>>,
 }
 
 impl Running {
@@ -362,9 +365,10 @@ impl Running {
         let what = HandOver {
             public_port: port,
             nonce: "nonce".to_owned(),
-            main_token: "m".repeat(32),
-            vault_token: None,
-            settings_token: None,
+            told: Told {
+                main_token: "m".repeat(32),
+                ..Told::default()
+            },
             internal_token: Some(TOKEN.to_owned()),
         };
         let command = EngineCommand {
@@ -373,10 +377,11 @@ impl Running {
             folder: data.0.clone(),
         };
         let sockets = SocketFolder::new(&data.0).expect("a name");
-        let old = LastEngine::new(&data.0, port, "nonce");
+        let old = DataFolder::new(&data.0, port, "nonce");
         let (stop, stopped) = oneshot::channel::<()>();
         let supervisor = tokio::spawn(supervise(
             command,
+            FirstStart::Repeat,
             what,
             sockets,
             old,
@@ -421,7 +426,8 @@ impl Running {
 
     async fn stop(self) {
         let _ = self.stop.send(());
-        soon("the end", self.supervisor).await.expect("it ends");
+        let ended = soon("the end", self.supervisor).await.expect("it ends");
+        ended.expect("as it was told");
     }
 }
 

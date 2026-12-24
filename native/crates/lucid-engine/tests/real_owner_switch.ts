@@ -11,6 +11,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
+import { handoffLine } from "../../../../desktop/engine_handoff.ts";
 import { buildFakeOmp, isolatedHome } from "../../../../desktop/scripts/demo_fake_omp.ts";
 
 const REPO = join(import.meta.dir, "..", "..", "..", "..");
@@ -32,7 +33,7 @@ const env: Record<string, string> = {};
 for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !/^(LUCID_|PI_|OMP_|FAKE_|PORT$)/i.test(k)) env[k] = v;
 Object.assign(env, isolatedHome(home), {
   LUCID_DATA_ROOT: data, LUCID_GUI_SETTINGS_FILE: settings, LUCID_OMP_BIN: buildFakeOmp(join(root, "shim"), REPO), LUCID_JOB_OS_TASKS: "0",
-  LUCID_MAIN_TOKEN: UI, PATH: [bin, dirname(process.execPath), env.PATH].join(delimiter),
+  LUCID_ENGINE_HANDOFF: "stdin", PATH: [bin, dirname(process.execPath), env.PATH].join(delimiter),
 });
 const probe = createServer();
 await new Promise<void>((done) => probe.listen(0, "127.0.0.1", done));
@@ -42,6 +43,8 @@ await new Promise((done) => probe.close(done));
 const owners = join(root, "owners.json");
 writeFileSync(owners, "{}");
 const door = Bun.spawn([BINARY, "--port", String(port), "--owners", owners, "--engine-folder", REPO, "--", process.execPath, join(REPO, "desktop", "dev.ts")], { cwd: root, env, stdin: "pipe", stdout: "ignore", stderr: Bun.file(join(root, "log")) });
+door.stdin.write(handoffLine({ mainToken: UI }));
+await door.stdin.flush();
 const ask = (method: string, path: string, body?: string | Uint8Array, headers: Record<string, string> = {}): Promise<Response> =>
   fetch(`http://127.0.0.1:${port}${path}`, { method, headers: { "x-lucid-token": UI, "content-type": "application/json", ...headers }, body, signal: AbortSignal.timeout(30_000) });
 const until = async (what: string, probe: () => Promise<boolean>): Promise<number> => {

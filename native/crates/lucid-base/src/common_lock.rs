@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! One lock protocol for the Electron app, the Bun engine and the Rust app (`docs/parity/common-lock.md`; the
-//! TypeScript side is `desktop/common_lock.ts`). Nothing calls this yet.
+//! TypeScript side is `desktop/common_lock.ts`). The front door (`lucid-engine`) takes a group lock; nothing takes the app
+//! lock yet.
 //!
 //! The lock is an operating system lock on a file, so it ends with the process, however that ends: there is no stale
 //! lock to clean up, and so no moment in which two launches both clean up and both win. TypeScript takes it through

@@ -3,7 +3,6 @@
 
 //! Starting the TypeScript engine on a socket file, and starting it again when it ends.
 
-use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fmt;
 use std::io;
@@ -15,19 +14,21 @@ use std::time::Duration;
 
 use lucid_base::common_lock::group_lock;
 use lucid_base::port_guard::HealthVerdict;
-use serde::Serialize;
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::process::{Child, ChildStdout, Command};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::{Instant, sleep};
 
-use crate::health::{self, Asked, Identity};
+pub use crate::health::Identity;
+use crate::health::{self, Asked};
 use crate::internal::InternalCalls;
 use crate::link::{Place, SocketFolder};
 use crate::log::{self, log};
 use crate::old_engine::OldEngine;
 use crate::owner_switch::OwnerSwitch;
-use crate::owners::{BOUND, Group, Owner, OwnerTable};
+use crate::owners::{BOUND, OwnerTable};
+use crate::proof::Secret;
+use crate::start_line::{self, Told};
 
 /// Where the TypeScript engine is.
 #[derive(Debug, Clone)]
@@ -53,6 +54,7 @@ struct Started {
     asks: mpsc::Sender<oneshot::Sender<()>>,
     /// The engine's process.
     pid: u32,
+    who: Arc<Identity>,
     /// As many as there are copies of this: one for each request on its way.
     _user: Arc<()>,
 }
@@ -66,27 +68,27 @@ impl Engine {
         }
     }
 
-    /// An engine this program started as process `pid` and that listens on `socket`, and the end at which its
-    /// supervisor answers for it.
-    pub fn started(socket: &Path, pid: u32) -> (Self, Lifeline) {
-        Self::with_users(socket, pid, Arc::new(()))
+    /// An engine this program started as process `pid`, that listens on `socket` and proves itself as `who`, and the end
+    /// at which its supervisor answers for it.
+    pub fn started(socket: &Path, pid: u32, who: Identity) -> (Self, Lifeline) {
+        Self::with_users(socket, pid, who, Arc::new(()))
     }
 
-    fn with_users(socket: &Path, pid: u32, users: Arc<()>) -> (Self, Lifeline) {
+    fn with_users(socket: &Path, pid: u32, who: Identity, users: Arc<()>) -> (Self, Lifeline) {
         let (asks, asked) = mpsc::channel(64);
         let engine = Self {
             place: Place::Socket(socket.into()),
             started: Some(Started {
                 asks,
                 pid,
+                who: Arc::new(who),
                 _user: Arc::clone(&users),
             }),
         };
         (engine, Lifeline { asked, users })
     }
 
-    /// Whether the engine runs at this moment. Asked after a connection stands and before anything is sent: while the
-    /// engine runs, or is not yet waited for, no other process has its number.
+    /// Whether the engine runs at this moment. Asked after a connection stands and before anything is sent.
     pub(crate) async fn runs(&self) -> bool {
         let Some(started) = &self.started else {
             return true;
@@ -107,6 +109,11 @@ impl Engine {
     /// Whether a supervisor looks after it.
     pub(crate) fn is_supervised(&self) -> bool {
         self.started.is_some()
+    }
+
+    /// Who must answer on a connection before a request goes out on it. `None` for an engine that somebody else started.
+    pub(crate) fn identity(&self) -> Option<Arc<Identity>> {
+        self.started.as_ref().map(|s| Arc::clone(&s.who))
     }
 }
 
@@ -149,65 +156,17 @@ pub struct EngineCommand {
     pub folder: PathBuf,
 }
 
-/// What the engine is told at its start and nobody else is.
+/// What every engine of this program is given.
 #[derive(Clone)]
 pub struct HandOver {
     /// The port the engine gives out and accepts in `Host`.
     pub public_port: u16,
     /// What the engine answers to a health question.
     pub nonce: String,
-    /// The UI token of this start.
-    pub main_token: String,
-    /// The key of the main-only vault routes.
-    pub vault_token: Option<String>,
-    /// The token for settings changes between programs (`docs/parity/settings-path.md`).
-    pub settings_token: Option<String>,
-    /// The token for [`crate::internal::InternalCalls`], which nobody else gets. Without it the engine takes none.
+    /// What this program was told for the engine.
+    pub told: Told,
+    /// The token for [`InternalCalls`], which nobody else gets. Without it the engine takes none.
     pub internal_token: Option<String>,
-}
-
-/// The engine's start line (`docs/parity/engine-start-line.md`).
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct StartLine<'a> {
-    v: u8,
-    main_token: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    vault_token: Option<&'a str>,
-    public_port: u16,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    settings_token: Option<&'a str>,
-    engine_socket: &'a Path,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    internal_token: Option<&'a str>,
-    owners: BTreeMap<&'a str, Owner>,
-}
-
-impl HandOver {
-    fn identity(&self) -> Identity {
-        Identity {
-            public_port: self.public_port,
-            nonce: self.nonce.as_str().into(),
-        }
-    }
-
-    fn line(&self, socket: &Path, owners: &OwnerTable) -> io::Result<Vec<u8>> {
-        let mut line = serde_json::to_vec(&StartLine {
-            v: 1,
-            main_token: &self.main_token,
-            vault_token: self.vault_token.as_deref(),
-            public_port: self.public_port,
-            settings_token: self.settings_token.as_deref(),
-            engine_socket: socket,
-            internal_token: self.internal_token.as_deref(),
-            owners: owners
-                .groups()
-                .map(|g| (g.name(), Group::owner(g)))
-                .collect(),
-        })?;
-        line.push(b'\n');
-        Ok(line)
-    }
 }
 
 /// Nothing of it is ever printed.
@@ -218,20 +177,22 @@ impl fmt::Debug for HandOver {
 }
 
 /// Starts `engine` and tells it what only it may know, as one line on its standard input. The one place that does.
+/// `secret` is this start's own.
 fn hand_over(
     mut engine: Command,
     what: &HandOver,
     socket: &Path,
+    secret: &Secret,
     owners: &OwnerTable,
 ) -> io::Result<Child> {
-    let line = what.line(socket, owners)?;
+    let line = start_line::write(what, socket, secret, owners)?;
+    for token in TOKENS {
+        engine.env_remove(token);
+    }
     let mut child = engine
         // It stands in the engine's answer to a health question, for everybody to read.
         .env("LUCID_ENGINE_NONCE", &what.nonce)
-        .env("LUCID_ENGINE_HANDOFF", "stdin")
-        .env_remove(MAIN_TOKEN)
-        .env_remove(VAULT_TOKEN)
-        .env_remove(SETTINGS_TOKEN)
+        .env(start_line::ANNOUNCED, "stdin")
         .stdin(Stdio::piped())
         .spawn()?;
     if let Some(mut input) = child.stdin.take() {
@@ -241,12 +202,13 @@ fn hand_over(
     Ok(child)
 }
 
-/// The variables in which this program is told the tokens. The engine gets them in its start line and not here.
-pub const MAIN_TOKEN: &str = "LUCID_MAIN_TOKEN";
-/// See [`MAIN_TOKEN`].
-pub const VAULT_TOKEN: &str = "LUCID_VAULT_MAIN_TOKEN";
-/// See [`MAIN_TOKEN`].
-pub const SETTINGS_TOKEN: &str = "LUCID_SETTINGS_TOKEN";
+/// The variables an engine without a start line reads its tokens from. This program reads none of them, and the engine
+/// does not get them.
+const TOKENS: [&str; 3] = [
+    "LUCID_MAIN_TOKEN",
+    "LUCID_VAULT_MAIN_TOKEN",
+    "LUCID_SETTINGS_TOKEN",
+];
 
 const FIRST_PAUSE: Duration = Duration::from_millis(500);
 const LONGEST_PAUSE: Duration = Duration::from_secs(10);
@@ -267,45 +229,70 @@ const PIECE: u64 = 8 * 1024;
 /// How often the engine looks whether this program still runs (`desktop/parent_watch.ts`; 2 s unless told otherwise).
 const PARENT_WATCH_MS: &str = "250";
 
+/// What becomes of an engine that cannot be brought up even once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(clippy::exhaustive_enums, reason = "a choice of the caller")]
+pub enum FirstStart {
+    /// Tried again like every later one, for a front door that somebody started by hand.
+    Repeat,
+    /// The front door ends and says why: the app that started it tells its user at once.
+    GiveUp,
+}
+
 /// Runs the engine until `stop` resolves, then ends it. When it ends by itself it is started again, after a pause
 /// that doubles from 0.5 s to 10 s. It never starts one while `old` says that another is in the way. `state` always
 /// says where the engine is, or why it is not there. When `owners` wants other owners the engine is ended and started
 /// again with them, once it says that it is not busy. When it does not come up with them, it goes on with the last ones
 /// it ran with.
+///
+/// # Errors
+/// The engine did not come up at the first try, and `first` says to give up then. This is the reason.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "what the program is made of, for one caller"
+)]
 pub async fn supervise(
     command: EngineCommand,
+    first: FirstStart,
     what: HandOver,
     sockets: SocketFolder,
     mut old: impl OldEngine,
     mut owners: OwnerSwitch,
     state: watch::Sender<EngineState>,
     stop: impl Future<Output = ()>,
-) {
+) -> Result<(), String> {
     tokio::pin!(stop);
     let calls = what
         .internal_token
         .as_deref()
         .map(|token| InternalCalls::new(state.subscribe(), what.public_port, token));
+    let mut was_up = false;
     let mut pause = FIRST_PAUSE;
     loop {
         let began = Instant::now();
         state.send_replace(EngineState::Down("it is starting".to_owned()));
         let waited = tokio::select! {
             waited = wait_for_old(&mut old, &state) => waited,
-            () = &mut stop => return,
+            () = &mut stop => return Ok(()),
         };
         let started = waited.and_then(|()| owners.settle()).map(|owners| {
-            let socket = sockets.next()?;
-            Ok::<_, io::Error>((start(&command, &what, &socket, &owners)?, socket))
+            let (socket, secret) = (sockets.next()?, Secret::new()?);
+            let child = start(&command, &what, &socket, &secret, &owners)?;
+            let who = Identity {
+                public_port: what.public_port,
+                nonce: what.nonce.as_str().into(),
+                secret: Some(secret),
+            };
+            Ok::<_, io::Error>((child, socket, who))
         });
         let reason = match started {
             Err(reason) => reason,
             Ok(Err(e)) => format!("it could not be started: {e}"),
-            Ok(Ok((child, socket))) => {
+            Ok(Ok((child, socket, who))) => {
                 log(format_args!("the TypeScript engine starts"));
                 let ended = run(
                     child,
-                    &what,
+                    &who,
                     &socket,
                     &mut old,
                     &mut owners,
@@ -317,9 +304,15 @@ pub async fn supervise(
                 old.ended();
                 let _ = std::fs::remove_file(&socket);
                 match ended {
-                    Ended::Down(reason) => reason,
+                    Ended::Down {
+                        reason,
+                        was_up: this,
+                    } => {
+                        was_up |= this;
+                        reason
+                    }
                     Ended::Switch => continue,
-                    Ended::Stopped => return,
+                    Ended::Stopped => return Ok(()),
                 }
             }
         };
@@ -329,6 +322,9 @@ pub async fn supervise(
             ));
             continue;
         }
+        if !was_up && first == FirstStart::GiveUp {
+            return Err(reason);
+        }
         if began.elapsed() >= RAN_WELL {
             pause = FIRST_PAUSE;
         }
@@ -337,7 +333,7 @@ pub async fn supervise(
         state.send_replace(EngineState::Down(reason));
         tokio::select! {
             () = sleep(pause) => {}
-            () = &mut stop => return,
+            () = &mut stop => return Ok(()),
         }
         pause = (pause * 2).min(LONGEST_PAUSE);
     }
@@ -371,6 +367,7 @@ fn start(
     command: &EngineCommand,
     what: &HandOver,
     socket: &Path,
+    secret: &Secret,
     owners: &OwnerTable,
 ) -> io::Result<Child> {
     let mut engine = Command::new(&command.program);
@@ -384,13 +381,17 @@ fn start(
         .kill_on_drop(true);
     #[cfg(windows)]
     engine.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    hand_over(engine, what, socket, owners)
+    hand_over(engine, what, socket, secret, owners)
 }
 
 /// How a run of the engine came to its end.
 enum Ended {
-    /// By itself or because it had to be ended, for this reason.
-    Down(String),
+    /// By itself or because it had to be ended.
+    Down {
+        reason: String,
+        /// It had taken requests.
+        was_up: bool,
+    },
     /// For another one with other owners.
     Switch,
     /// Because this program ends.
@@ -404,7 +405,7 @@ enum Ended {
 )]
 async fn run(
     mut child: Child,
-    what: &HandOver,
+    who: &Identity,
     socket: &Path,
     old: &mut impl OldEngine,
     owners: &mut OwnerSwitch,
@@ -412,15 +413,16 @@ async fn run(
     state: &watch::Sender<EngineState>,
     stop: &mut (impl Future<Output = ()> + Unpin),
 ) -> Ended {
+    let ended = |reason: String, was_up| Ended::Down { reason, was_up };
     if let Some(output) = child.stdout.take() {
         tokio::spawn(pass_output(output));
     }
     let Some(pid) = child.id() else {
-        return Ended::Down("it ended at once".to_owned());
+        return ended("it ended at once".to_owned(), false);
     };
     let folder = owners.folder().to_owned();
     let proven = async {
-        prove(socket, pid, what).await?;
+        prove(socket, pid, who).await?;
         same_release(&folder)
     };
     tokio::pin!(proven);
@@ -439,8 +441,8 @@ async fn run(
             }
         };
         let reason = tokio::select! {
-            ended = child.wait() => match ended {
-                Ok(status) => return Ended::Down(format!("it ended with {status}")),
+            done = child.wait() => match done {
+                Ok(status) => return ended(format!("it ended with {status}"), !proving),
                 Err(e) => format!("it could not be watched: {e}"),
             },
             () = &mut *stop => {
@@ -456,7 +458,7 @@ async fn run(
                     line.finish(SWITCH_WAIT).await;
                     if !owners.wants_others() {
                         // Taken back in the meantime.
-                        let (engine, again) = Engine::with_users(socket, pid, Arc::clone(&line.users));
+                        let (engine, again) = Engine::with_users(socket, pid, who.clone(), Arc::clone(&line.users));
                         *line = again;
                         state.send_replace(EngineState::Up(engine));
                         due.set(owners.due(calls.cloned()));
@@ -473,9 +475,10 @@ async fn run(
                         log(format_args!("the engine could not be noted in the data folder: {e}"));
                     }
                     owners.worked();
-                    let (engine, line) = Engine::started(socket, pid);
+                    let (engine, line) = Engine::started(socket, pid, who.clone());
                     lifeline = Some(line);
                     state.send_replace(EngineState::Up(engine));
+                    log(format_args!("the TypeScript engine is up"));
                     continue;
                 }
                 Err(reason) => reason,
@@ -499,7 +502,7 @@ async fn run(
         state.send_replace(EngineState::Down(reason.clone()));
         drop(lifeline);
         end(child).await;
-        return Ended::Down(reason);
+        return ended(reason, !proving);
     }
 }
 
@@ -507,18 +510,18 @@ fn runs(child: &mut Child) -> bool {
     matches!(child.try_wait(), Ok(None))
 }
 
-/// Waits until the engine that runs as process `pid` answers on `socket`, with the nonce of this start.
-async fn prove(socket: &Path, pid: u32, what: &HandOver) -> Result<(), String> {
+/// Waits until the engine that runs as process `pid` answers on `socket` as `who`.
+async fn prove(socket: &Path, pid: u32, who: &Identity) -> Result<(), String> {
     let place = Place::Socket(socket.into());
-    let who = what.identity();
     loop {
-        match health::ask(&place, Some(pid), &who, Duration::from_secs(5)).await {
+        match health::ask(&place, Some(pid), who, Duration::from_secs(5)).await {
             Asked::Answered(HealthVerdict::Ours) => return Ok(()),
             Asked::Another
             | Asked::Answered(
                 HealthVerdict::ForeignMissingNonce | HealthVerdict::ForeignWrongNonce,
             ) => return Err(NOT_IT.to_owned()),
-            // Busy with its start. When it ends, its supervisor stops asking.
+            // Not there yet, which costs next to nothing to ask. When it ends, its supervisor stops asking.
+            Asked::Nobody => sleep(Duration::from_millis(10)).await,
             _ => sleep(Duration::from_millis(50)).await,
         }
     }
@@ -586,62 +589,6 @@ async fn end(mut child: Child) {
 mod tests {
     use super::*;
 
-    #[test]
-    fn what_is_handed_over_is_not_printed() {
-        assert_eq!(format!("{:?}", what("token")), "HandOver { .. }");
-    }
-
-    fn what(main_token: &str) -> HandOver {
-        HandOver {
-            public_port: 1,
-            nonce: "nonce-of-this-start".to_owned(),
-            main_token: main_token.to_owned(),
-            vault_token: None,
-            settings_token: None,
-            internal_token: None,
-        }
-    }
-
-    const TABLE: &str = r#"{ "version": 1, "groups": [
-        { "name": "skills", "step": 1, "owner": "rust", "routes": [], "files": [] },
-        { "name": "usage", "step": 1, "owner": "typescript", "routes": [], "files": [] }] }"#;
-
-    /// The published cases: what an engine takes from a line, written by this side, is that line again.
-    #[test]
-    fn the_line_is_written_as_the_cases_have_it() {
-        let cases = include_str!("../../../../desktop/engine_handoff_cases.json");
-        let cases: serde_json::Value = serde_json::from_str(cases).expect("JSON");
-        let mut written = 0;
-        for case in cases["cases"].as_array().expect("cases") {
-            let accept = &case["accept"];
-            let text = |name: &str| accept[name].as_str().map(str::to_owned);
-            // This side always names the owners.
-            let (Some(socket), true) = (text("engineSocket"), accept["owners"].is_object()) else {
-                continue;
-            };
-            let port = accept["publicPort"].as_u64().expect("a port");
-            let what = HandOver {
-                public_port: port.try_into().expect("a port"),
-                nonce: String::new(),
-                main_token: text("mainToken").expect("a token"),
-                vault_token: text("vaultToken"),
-                settings_token: text("settingsToken"),
-                internal_token: text("internalToken"),
-            };
-            let table = OwnerTable::from_json(TABLE).expect("a table");
-            let line = what.line(Path::new(&socket), &table).expect("a line");
-            let line = line.strip_suffix(b"\n").expect("a newline");
-            let line: serde_json::Value = serde_json::from_slice(line).expect("JSON");
-            let case = case["line"].as_str().expect("a line");
-            assert_eq!(
-                line,
-                serde_json::from_str::<serde_json::Value>(case).expect("JSON")
-            );
-            written += 1;
-        }
-        assert!(written > 0, "no case for this side");
-    }
-
     /// An earlier engine that is there for `.0` more questions.
     struct Old(usize);
 
@@ -661,12 +608,18 @@ mod tests {
 
     /// The reasons `supervise` gives, up to the first one that `last` accepts.
     async fn reasons(old: Old, last: impl Fn(&str) -> bool) -> Vec<String> {
+        let first = FirstStart::Repeat;
         let command = EngineCommand {
             program: "lucid-no-such-program".into(),
             args: Vec::new(),
             folder: std::env::temp_dir(),
         };
-        let what = what("");
+        let what = HandOver {
+            public_port: 1,
+            nonce: String::new(),
+            told: Told::default(),
+            internal_token: None,
+        };
         let sockets = SocketFolder::new(&std::env::temp_dir().join("x".repeat(100)));
         let sockets = sockets.expect("a name");
         let (state, mut seen) = watch::channel(EngineState::Down(String::new()));
@@ -687,7 +640,7 @@ mod tests {
         let watched = async {
             tokio::select! {
                 all = all => all,
-                () = supervise(command, what, sockets, old, owners, state, std::future::pending()) => unreachable!(),
+                _ = supervise(command, first, what, sockets, old, owners, state, std::future::pending()) => unreachable!(),
             }
         };
         tokio::time::timeout(Duration::from_secs(300), watched)
