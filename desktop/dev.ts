@@ -748,7 +748,7 @@ onSettingsChanged((effects) => {
 });
 // A keyring that is slow to answer holds up only what needs a saved key (savedKeysReady), not the start. One that
 // answers at once is waited for, so that nothing below ever sees the keys missing.
-readKeyringInBackground((dir) => { if (dir === keyVaultDir()) { reloadEnv(); applyVaultEnv(); } });
+readKeyringInBackground((dir) => { if (dir === keyVaultDir()) { reloadEnv(mayHoldGlobalEnv); applyVaultEnv(); } });
 keyVaultStatus(); // asks it
 if (!(await keyringAnswered(keyVaultDir(), 1000))) console.error("[vault] the keyring has not answered yet; the engine starts without waiting for it");
 applyEnv(mayHoldGlobalEnv); // make stored API keys available to a spawned omp acp (never under a reserved env name)
@@ -8748,11 +8748,11 @@ backend.startAutomationScheduler();
 // here; a job no longer armed loses its task; a task registered with a launcher this install no longer has is
 // registered again. No jobs: nothing to reconcile, and the OS key store is not touched.
 async function startJobs(): Promise<void> {
-  const jobs = loadJobs();
-  if (jobs.length) {
+  if (loadJobs().length) {
     // The key that signs a job comes from the keyring: no job is judged, and none fires, before it has answered.
     keyVaultStatus();
     while (!(await keyringAnswered(keyVaultDir(), 60_000))) { /* asked again */ }
+    const jobs = loadJobs(); // only now: a job may have been changed or deleted meanwhile
     let launcher: string | null;
     try { launcher = launcherKey(wakeLauncher()); } catch { launcher = null; }
     const r = reconcileJobOsTasks(jobs, { sync: syncJobOsTask, wake: externalWake(), launcher });
