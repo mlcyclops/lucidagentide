@@ -6,15 +6,15 @@
 mod chat_fake;
 mod chat_flow_fake;
 
+use chat_flow_fake::*;
 use egui::Key;
 use egui::Vec2;
 use egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::SnapshotOptions;
-use egui_kittest::kittest::{Queryable};
+use egui_kittest::kittest::Queryable;
 use lucid_ui::shell::Shell;
 use lucid_ui_kit::audit::audit_harness;
-use chat_flow_fake::*;
 
 #[test]
 fn a_dead_agent_offers_restart_and_says_how_it_went() {
