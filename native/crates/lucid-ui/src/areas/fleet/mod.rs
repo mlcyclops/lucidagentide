@@ -23,6 +23,7 @@ mod policy;
 mod review;
 pub mod sched;
 pub mod shots;
+mod skin;
 mod spawn;
 pub(crate) use spawn::parse_spawn;
 pub mod status;
@@ -194,6 +195,9 @@ impl Area for FleetArea {
         if matches!(event, ShellEvent::FirstRoleChosen) {
             self.agents.adopt_first_run_default();
         }
+        if event.get::<ShowDock>().is_some() {
+            dock::show(&mut self.fleet);
+        }
     }
 
     /// The Agents view of the window's right rail: the toggle in its head and, when it is on, the
@@ -253,6 +257,9 @@ impl Area for FleetArea {
         }
         if let Some(st) = &self.fleet.last {
             self.fleet.lanes.poll(ctx, &st.lanes, now);
+            if self.fleet.lanes.take_wake() {
+                self.fleet.status_at = None;
+            }
             self.fleet.spinups.sync(&st.lanes, now * 1000.0);
         }
         ui.ctx().request_repaint_after(POLL);
@@ -268,7 +275,7 @@ impl Area for FleetArea {
         self.review.ui(ui, ctx);
         dock::land(&mut self.fleet, ctx);
         if dock::minimized(&self.fleet) {
-            dock::pill(ui, ctx.palette(), &mut self.fleet);
+            dock::pill(ui, &mut self.fleet);
         } else {
             view::draw(ui, ctx.palette(), &mut self.fleet);
         }
@@ -279,13 +286,17 @@ impl Area for FleetArea {
         dock::remember(&mut self.fleet, ctx);
         crate::shell::signals::set_dock_pill(ui.ctx(), dock::minimized(&self.fleet));
         self.fleet.jobs.show(ui, ctx);
-        self.fleet.automations.show(ui, ctx.palette(), ctx);
+        self.fleet.automations.show(ui, ctx);
         // Preview opens one page today; the lane id goes along once it hosts one per agent.
         if shots::take_open_preview(ui.ctx()).is_some() {
             ctx.open(super::AreaId::Preview);
         }
     }
 }
+
+/// The Fleet was asked for: a minimized dock comes back ([`model::dock::FleetButtonAction::RestoreGrid`]).
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct ShowDock;
 
 /// Creates this area.
 pub fn area() -> Box<dyn Area> {

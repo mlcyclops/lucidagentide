@@ -29,6 +29,7 @@ use super::wire::FleetStatus;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 use store::{AgentsDoc, LaneLike, LaneMemo, Relocate, RemovedAgent};
 
+pub(super) use art::hsl;
 pub(super) use store::norm_folder;
 
 pub(crate) use store::Purpose;
