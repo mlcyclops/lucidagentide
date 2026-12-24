@@ -11,7 +11,7 @@ import type { VizBusEvent } from "./viz_bus.ts";
 import { createDemo, DEMO_ASK_MS, DEMO_CYCLE_MS } from "./viz_demo.ts";
 import {
   ASK_POLL_GRACE_MS, askChoice, askTypeOf, drainNewApprovals, LANE_ASK_MS, MAIN_ASK_MS, pendingApprovals, resolveApproval, triage,
-  applyEvent, applyFleet, applyLaneStatus, applyRuns, census, COMMIT_HOLD_MS, COMMIT_MAX_MS, committing, createVizState, cubeHalf, describeNode, drainEvents, edgesOf, fmtRate, frameInterval,
+  applyEvent, applyFleet, applyLaneStatus, applyRuns, census, COMMIT_HOLD_MS, COMMIT_MAX_MS, committing, createVizState, cubeHalf, paintedAsk, describeNode, drainEvents, edgesOf, fmtRate, frameInterval,
   GONE_MS, HUB_ID, idleSeconds, layoutPositions, LOG_MAX, markAsked, personaFor, shortLabel, superviseText, teamOf, tick, vizTierOpts,
   type PowerKind, type VizApproval, type VizEvent, type VizState,
 } from "./viz_model.ts";
@@ -550,6 +550,16 @@ describe("P-VIZ.APPROVE1 approvals", () => {
     applyEvent(s, mainAsk("p3"), T0 + MAIN_ASK_MS + 10);
     applyEvent(s, ev(HUB_ID, { type: "done" }, "chat"), T0 + MAIN_ASK_MS + 20);
     expect(pendingApprovals(s)).toEqual([]);
+  });
+
+  test("an answer from the pop-out finds the ask it painted, not the one that took its place", () => {
+    const s = createVizState(T0);
+    applyFleet(s, [lane("L1", "working")], T0);
+    applyEvent(s, laneAsk("L1", "run make"), T0 + 1);
+    const shown = s.nodes.get("L1")!.approvals[0]!.id;
+    expect(paintedAsk(s, "L1", shown)?.summary).toBe("run make");
+    applyEvent(s, laneAsk("L1", "run make install"), T0 + 2);
+    expect(paintedAsk(s, "L1", shown)).toBeNull();
   });
 
   test("a subagent's ask surfaces on its parent lane (and Main's helpers on Main)", () => {

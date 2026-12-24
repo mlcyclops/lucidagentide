@@ -866,6 +866,11 @@ function pollAsk(s: VizState, n: VizNode, l: VizLaneInput, now: number): void {
   }
 }
 
+/** The node's open ask with the id an answer surface painted, or null when another took its place. */
+export function paintedAsk(s: VizState, nodeId: string, id: string | null): VizApproval | null {
+  return s.nodes.get(nodeId)?.approvals.find((a) => a.id === id) ?? null;
+}
+
 /** The ask with this id was settled (answered here or elsewhere): it leaves. The ask, or null when none was open. */
 export function resolveApproval(s: VizState, id: string): VizApproval | null {
   for (const n of s.nodes.values()) {
