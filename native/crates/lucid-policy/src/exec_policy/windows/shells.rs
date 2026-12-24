@@ -13,7 +13,8 @@ use std::time::{Duration, Instant};
 use super::{is_bare_word, is_prefix, is_quoted_text, readings};
 use crate::command_words::read_line;
 
-const LIMIT: Duration = Duration::from_secs(60);
+/// Against a shell that hangs. A run takes about a minute on a busy Windows machine.
+const LIMIT: Duration = Duration::from_secs(180);
 
 const PROGRAM: &str = r#"
 use std::io::Write;
