@@ -154,7 +154,7 @@ import { JobScheduler, type LedgerHit } from "./job_scheduler.ts"; // P-SCHED.1 
 import { createJob as createScheduledJob, jobTargetRepo, loadJobs, normalizeJobSpec, saveJobs, updateJob, nextFireAt } from "./scheduled_jobs.ts"; // P-SCHED.1 (aliased: creator_jobs.ts exports a createJob too, and the second import silently replaced the first at runtime)
 import { armJob, armSnapshot, CLI_CLIENT_HEADER, injectTokenMeta, isUiHeartbeat, publishTokenDiscovery, setArmKey, shutdownRefusal, snapshotState, uiAttachedAt, wakeJob } from "./job_wake.ts"; // P-WAKE.1 (ADR-0483): external wake
 import { applyWakeTask, type Platform as OsPlatform, type WakeTaskAction } from "./os_schedule.ts"; // P-WAKE.1: one OS task per armed job
-import { ephemeralInstallReason, externalWakeState, launcherKey, reconcileJobOsTasks, REARM_TO_KEEP, syncJobOsTask as syncOsTask, type ExternalWakeState, type OsTaskDeps } from "./job_os_task.ts"; // P-WAKE.1: arm, disarm and delete wiring
+import { ephemeralInstallReason, externalWakeState, jobOsTasks, launcherKey, REARM_TO_KEEP, type ExternalWakeState, type OsTaskDeps } from "./job_os_task.ts"; // P-WAKE.1: arm, disarm and delete wiring
 import { loadJobArmKey, type JobArmKey } from "./job_arm_key.ts"; // P-WAKE.1: the vault-held key the arm snapshot is signed with
 import { keyringAnswered, readKeyringInBackground } from "./engine_vault.ts";
 import { keyVaultDir } from "./settings_store.ts";
@@ -2112,7 +2112,7 @@ function externalWakeView(): { userOn: boolean; on: boolean; offReason?: string;
 }
 /** Register an OS task for every armed job, or take them away, after the switch has changed. */
 function applyJobsExternalWake(on: boolean): void {
-  const r = reconcileJobOsTasks(loadJobs(), { sync: syncJobOsTask, wake: externalWake(), register: on });
+  const r = osTasks.reconcile(loadJobs(), { register: on });
   if (r.changed.length) saveJobs(r.jobs);
   emitSecurityEvent({ category: "exec", type: "scheduled_job", decision: "allow", severity: on ? "medium" : "info", tool: "scheduled_job", reason: `run armed jobs while LUCID is closed turned ${on ? "on" : "off"} (${r.changed.length} OS tasks changed)` });
 }
@@ -2125,7 +2125,8 @@ const osTaskDeps: OsTaskDeps = {
   onFailure: (job, action, reason) => emitSecurityEvent({ category: "exec", type: "scheduled_job", decision: "block", severity: "medium", tool: "scheduled_job", reason: `os task ${action} failed for [${job.id}]: ${reason}`.slice(0, 200) }),
 };
 /** Register, disable or remove a job's OS task (job_os_task.ts). Never throws; the result is stored on the job. */
-const syncJobOsTask = (job: ScheduledJob, action: WakeTaskAction) => syncOsTask(job, action, osTaskDeps);
+const osTasks = jobOsTasks(osTaskDeps);
+const syncJobOsTask = osTasks.sync;
 /** The job as the renderer sees it: never the wake nonce (it opens the wake route; `lucid job wake` reads it from the store). */
 function publicJob<J extends ScheduledJob>(j: J): J { return { ...j, wakeNonce: undefined }; }
 /** P-WAKE.1: when a desktop window last made an authenticated API call (isUiHeartbeat), so a `lucid job wake` that
@@ -8784,7 +8785,7 @@ async function startJobs(): Promise<void> {
     const jobs = loadJobs(); // only now: a job may have been changed or deleted meanwhile
     let launcher: string | null;
     try { launcher = launcherKey(wakeLauncher()); } catch { launcher = null; }
-    const r = reconcileJobOsTasks(jobs, { sync: syncJobOsTask, wake: externalWake(), launcher, owner: JOB_TASK_OWNER });
+    const r = osTasks.reconcile(jobs, { launcher });
     if (r.changed.length) {
       saveJobs(r.jobs);
       for (const id of r.changed) {

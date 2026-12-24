@@ -158,3 +158,10 @@ export function reconcileJobOsTasks(jobs: readonly ScheduledJob[], o: { sync: (j
   });
   return { jobs: out, changed };
 }
+
+/** The reconcile of one install, bound to its `deps`: the policy and the owner in `deps` hold at every place the
+ *  engine calls it (its start, the Jobs sheet's switch), so neither can be left out at one of them. */
+export function jobOsTasks(deps: OsTaskDeps): { sync: (job: ScheduledJob, action: WakeTaskAction) => OsTaskState; reconcile: (jobs: readonly ScheduledJob[], o?: { register?: boolean; launcher?: string | null }) => { jobs: ScheduledJob[]; changed: string[] } } {
+  const sync = (job: ScheduledJob, action: WakeTaskAction): OsTaskState => syncJobOsTask(job, action, deps);
+  return { sync, reconcile: (jobs, o = {}) => reconcileJobOsTasks(jobs, { ...o, sync, wake: deps.policy(), owner: deps.owner }) };
+}
