@@ -80,13 +80,16 @@ function windows(pids: number[]): Use {
 
 function macos(pids: number[]): Use {
   const names: Record<string, number> = {};
+  // `top` cuts a name at 16 letters, which makes one of all of WebKit's helpers.
+  const whole = new Map(run("ps", "-axo", "pid=,comm=").split("\n").map((l) => { const [pid = "", ...comm] = l.trim().split(/\s+/); return [Number(pid), comm.join(" ").split("/").pop() ?? ""] as const; }));
   let mb = 0, n = 0;
   for (const line of run("top", "-l", "1", "-stats", "pid,mem,command").split("\n")) {
     const m = /^(\d+)\*?\s+(\d+)([BKMG])[+-]?\s+(.+?)\s*$/.exec(line.trim());
     if (!m || !pids.includes(Number(m[1]))) continue;
     const v = Number(m[2]) * ({ B: 1 / MB, K: 1 / 1024, M: 1, G: 1024 }[m[3]!] ?? 0);
     mb += v; n++;
-    names[m[4]!] = Math.round((names[m[4]!] ?? 0) + v);
+    const name = whole.get(Number(m[1])) || m[4]!;
+    names[name] = Math.round((names[name] ?? 0) + v);
   }
   return { mb, gpuMb: null, cpuSeconds: null, drawSeconds: null, driver: null, processes: n, names };
 }

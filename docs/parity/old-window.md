@@ -78,6 +78,18 @@ The view itself allows:
 a running dictation are named, and the user decides. An unsent prompt moves to the message box here. A turn goes on. The
 page ends its requests before it goes; a page that does not answer within 0.7 seconds goes anyway.
 
+What the two windows hand each other on the way back:
+
+- **A question answered in the other window.** The engine tells every window of a turn that a question was answered
+  (`permission-resolved`). The card of a question that was not answered here goes, and a replay of the turn does not
+  bring it back (`chat/approvals.rs`, `resolved`).
+- **Prompts that wait.** The page hands over its staged prompts with their pictures and files, and the pictures and
+  files of its message box. They wait above the message box here, behind those staged here, and a notice says how many
+  came along (`chat/parts/old_window.rs`).
+- **A turn that still runs.** When the old window has closed, the conversation asks the engine which session Main is on
+  and opens it as a press in the session list does: its messages are read and its running turn is followed, with its
+  question and Stop (`ChatArea::on_return`).
+
 While the old window is open the app's own notices wait, because anything drawn over a web view hides it. A saved file is
 named in the bar.
 

@@ -134,6 +134,12 @@ async function onePage(app: App, kind: Kind): Promise<object> {
   await sleep(REST);
   const after = round(app.use());
   console.log(`${kind}: ${before.mb} -> ${open.mb} -> ${after.mb} MB`, JSON.stringify(frames));
+  // `--watch <seconds>`: what each process still holds, every 10 seconds after the window is gone.
+  for (let s = 0; s < Number(arg("watch", "0")); s += 10) {
+    const u = round(app.use());
+    console.log(`${kind}, ${Math.round(REST / 1000) + s} s after closing: ${u.processes} processes, ${u.mb} MB`, JSON.stringify(u.names));
+    await sleep(10_000);
+  }
   const cycles: { openMs: number | null; openMb: number; closedMb: number; closedGpuMb: number | null; processes: number }[] = [];
   for (let i = 0; i < CYCLES; i++) {
     const t = await app.open(kind);
