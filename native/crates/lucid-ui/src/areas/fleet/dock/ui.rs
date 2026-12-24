@@ -165,10 +165,10 @@ pub(in crate::areas::fleet) fn head_button(
     ui: &mut Ui,
     f: &mut Fleet,
     live: &[LiveAgent],
-    b: HeadButton,
+    button: HeadButton,
 ) {
     let l = look(ui.ctx());
-    match b {
+    match button {
         HeadButton::Next(n) => {
             let words = next_words(n);
             let r = ui.add(Chip::new(&l.fleet_next, &words));
@@ -251,7 +251,7 @@ pub(in crate::areas::fleet) fn menu_row(
 ) -> Response {
     let l = look(ui.ctx());
     let part = &l.row_option;
-    let m = part.margin();
+    let pad = part.margin();
     let height = part.outer_height(ROW.line_px());
     let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
     r.widget_info(|| WidgetInfo::selected(Role::Button, true, on, label));
@@ -261,13 +261,13 @@ pub(in crate::areas::fleet) fn menu_row(
     }
     let ink = if lit { l.txt } else { part.rest.text };
     let mid = rect.center().y;
-    let mut x = rect.left() + m.leftf();
+    let mut x = rect.left() + pad.leftf();
     if !icon.is_empty() {
         let at = Rect::from_center_size(pos2(x + 7.5, mid), Vec2::splat(15.0));
         paint_icon(ui.painter(), at, icon, l.accent_2);
         x += 15.0 + part.gap;
     }
-    let mut right = rect.right() - m.rightf();
+    let mut right = rect.right() - pad.rightf();
     if on {
         let key = Rect::from_center_size(pos2(right - 9.0, mid), vec2(18.0, 18.0));
         ui.painter().rect(
@@ -281,10 +281,11 @@ pub(in crate::areas::fleet) fn menu_row(
         paint_icon(ui.painter(), at, "check", l.txt_3);
         right = key.left() - part.gap;
     }
-    let g = part
+    let label_g = part
         .text
         .one_line(ui.ctx(), label, ink, (right - x).max(0.0));
-    ui.painter().galley(pos2(x, mid - g.size().y / 2.0), g, ink);
+    ui.painter()
+        .galley(pos2(x, mid - label_g.size().y / 2.0), label_g, ink);
     r.on_hover_cursor(CursorIcon::PointingHand)
 }
 
@@ -519,8 +520,8 @@ fn tab_items(
 fn board_add(ui: &mut Ui) -> Response {
     let l = look(ui.ctx());
     let part = &l.board_add;
-    let m = part.margin();
-    let w = (text_width(ui, part.text, "Board") + 11.0 + part.gap + m.sum().x).ceil();
+    let pad = part.margin();
+    let w = (text_width(ui, part.text, "Board") + 11.0 + part.gap + pad.sum().x).ceil();
     let (rect, r) = ui.allocate_exact_size(vec2(w, part.height()), Sense::click());
     let on = ui.is_enabled();
     r.widget_info(|| WidgetInfo::labeled(Role::Button, on, "+ Board"));
@@ -532,12 +533,12 @@ fn board_add(ui: &mut Ui) -> Response {
     };
     dashed(ui.painter(), rect, part.rest.radius, Stroke::new(1.0, edge));
     let mid = rect.center().y;
-    let x = rect.left() + m.leftf();
+    let x = rect.left() + pad.leftf();
     let plus = Rect::from_center_size(pos2(x + 5.5, mid), Vec2::splat(11.0));
     paint_icon(ui.painter(), plus, "plus", ink);
-    let g = part.text.one_line(ui.ctx(), "Board", ink, f32::INFINITY);
-    let at = pos2(x + 11.0 + part.gap, mid - g.size().y / 2.0);
-    ui.painter().galley(at, g, ink);
+    let label_g = part.text.one_line(ui.ctx(), "Board", ink, f32::INFINITY);
+    let at = pos2(x + 11.0 + part.gap, mid - label_g.size().y / 2.0);
+    ui.painter().galley(at, label_g, ink);
     r.on_hover_cursor(CursorIcon::PointingHand)
 }
 
@@ -563,21 +564,26 @@ fn tab(
     let on = f.current == id;
     // `paintNeeds`: a tab's dot shows whenever an agent it shows needs you.
     let needs = board_has_needs(board, live);
-    let m = part.margin();
+    let pad = part.margin();
     let tail = if needs { part.gap + DOT } else { 0.0 };
-    let w = (text_width(ui, part.text, name) + tail + m.sum().x)
+    let w = (text_width(ui, part.text, name) + tail + pad.sum().x)
         .ceil()
         .min(TAB_MAX_W);
     let (rect, r) = ui.allocate_exact_size(vec2(w, part.height()), Sense::click());
     r.widget_info(|| WidgetInfo::selected(Role::Button, true, on, name));
     let painted = paint_part(ui, rect, &r, part, on.into());
-    let room = rect.width() - m.sum().x - tail;
-    let g = part.text.one_line(ui.ctx(), name, painted.text, room);
-    let at = pos2(rect.left() + m.leftf(), rect.center().y - g.size().y / 2.0);
-    painted.painter.galley(at, g, painted.text);
+    let room = rect.width() - pad.sum().x - tail;
+    let name_g = part.text.one_line(ui.ctx(), name, painted.text, room);
+    let at = pos2(
+        rect.left() + pad.leftf(),
+        rect.center().y - name_g.size().y / 2.0,
+    );
+    painted.painter.galley(at, name_g, painted.text);
     if needs {
-        let c = pos2(rect.right() - m.rightf() - DOT / 2.0, rect.center().y);
-        ui.push_id(id, |ui| dot(ui, c, DOT / 2.0, "An agent here needs you"));
+        let dot_at = pos2(rect.right() - pad.rightf() - DOT / 2.0, rect.center().y);
+        ui.push_id(id, |ui| {
+            dot(ui, dot_at, DOT / 2.0, "An agent here needs you");
+        });
     }
     let r = tooltip(
         r.on_hover_cursor(CursorIcon::PointingHand),
@@ -1304,10 +1310,10 @@ fn divider(ui: &mut Ui, d: &mut Dock, s: &Section<'_>) {
         let tail = if s.named_group { BTN + 7.0 } else { 0.0 };
         let room = row.right() - x - tail - 7.0 - text_width(ui, COUNT, &count);
         if s.named_group {
-            let w = text_width(ui, NAME, name).min(room);
-            let spot = Rect::from_min_size(pos2(x, row.top()), vec2(w + 0.5, row.height()));
+            let name_w = text_width(ui, NAME, name).min(room);
+            let spot = Rect::from_min_size(pos2(x, row.top()), vec2(name_w + 0.5, row.height()));
             line_in(ui, spot, NAME, name, l.txt_3);
-            x += w + 7.0;
+            x += name_w + 7.0;
         } else if let Some(lane) = s.lanes.first() {
             x += crate::areas::fleet::view::repo_tag(ui, pos2(x, row.center().y), room, lane) + 7.0;
             line = crate::areas::fleet::view::repo_line(lane);
@@ -1617,7 +1623,7 @@ fn finish_drag(ui: &Ui, d: &mut Dock, rects: &[(String, Rect)]) {
 }
 
 /// The minimized dock (`paintPill`): one colored dot and count per lane state, a 0 when no agent runs;
-/// the tooltip names the lanes. Clicking it restores the dock.
+/// the tooltip names the lanes. Clicking it restores the dock. The shell shows it in the status bar.
 pub(in crate::areas::fleet) fn pill(ui: &mut Ui, f: &mut Fleet) {
     const COUNT: TypeStyle = MICRO.weight(700.0).mono();
     let lanes: Vec<RollupLane<'_>> = f
@@ -1650,44 +1656,44 @@ pub(in crate::areas::fleet) fn pill(ui: &mut Ui, f: &mut Fleet) {
     } else {
         &l.fleet_pill
     };
-    let m = part.margin();
+    let pad = part.margin();
     let widths: Vec<f32> = pips
         .iter()
         .map(|(_, n)| 10.0 + text_width(ui, COUNT, n))
         .collect();
     let inner = widths.iter().sum::<f32>() + 6.0 * px_count(widths.len().saturating_sub(1));
-    let w = m.sum().x + 12.0 + part.gap + inner + part.gap + 13.0;
-    let (rect, r) = ui.allocate_exact_size(vec2(w.ceil(), part.height()), Sense::click());
-    r.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Restore the fleet panel"));
-    let painted = paint_part(ui, rect, &r, part, roll.attention.into());
-    let p = &painted.painter;
+    let w = pad.sum().x + 12.0 + part.gap + inner + part.gap + 13.0;
+    let (rect, resp) = ui.allocate_exact_size(vec2(w.ceil(), part.height()), Sense::click());
+    resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Restore the fleet panel"));
+    let face = paint_part(ui, rect, &resp, part, roll.attention.into());
+    let painter = &face.painter;
     let mid = rect.center().y;
-    let mut x = rect.left() + m.leftf();
+    let mut x = rect.left() + pad.leftf();
     let bolt = Rect::from_center_size(pos2(x + 6.0, mid), Vec2::splat(12.0));
-    paint_icon(p, bolt, "bolt", l.txt);
+    paint_icon(painter, bolt, "bolt", l.txt);
     x += 12.0 + part.gap;
     for ((status, n), w) in pips.iter().zip(widths) {
         let (ink, _) = lane_colors(ui, status);
         let quiet = matches!(status.as_str(), "idle" | "stopped");
         let ink = if quiet { alpha(ink, 0.55) } else { ink };
-        p.circle_filled(pos2(x + 3.5, mid), 3.5, ink);
+        painter.circle_filled(pos2(x + 3.5, mid), 3.5, ink);
         let asks = matches!(
             status.as_str(),
             "needs-approval" | "awaiting-input" | "likely-stuck"
         );
         let words = if asks { l.txt } else { l.txt_2 };
-        let g = COUNT.one_line(ui.ctx(), n, words, f32::INFINITY);
-        p.galley(pos2(x + 10.0, mid - g.size().y / 2.0), g, words);
+        let count_g = COUNT.one_line(ui.ctx(), n, words, f32::INFINITY);
+        painter.galley(pos2(x + 10.0, mid - count_g.size().y / 2.0), count_g, words);
         x += w + 6.0;
     }
     up_arrow(
-        p,
-        pos2(rect.right() - m.rightf() - 6.5, mid),
+        painter,
+        pos2(rect.right() - pad.rightf() - 6.5, mid),
         13.0,
         l.accent_2,
     );
     let tip = format!("LUCID Fleet|{tip}. Click to reopen; agents keep running either way.");
-    if tooltip(r.on_hover_cursor(CursorIcon::PointingHand), &tip).clicked() {
+    if tooltip(resp.on_hover_cursor(CursorIcon::PointingHand), &tip).clicked() {
         f.dock.minimized = false;
     }
 }
