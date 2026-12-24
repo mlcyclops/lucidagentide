@@ -35,6 +35,9 @@ export interface OsTaskDeps {
   launcher: () => { exe: string; exeArgs: string[] };
   /** applyWakeTask in production. Method syntax: tests may type `plan` as the full WakeTaskPlan. */
   apply(plan: WakeTaskPlan | WakeTaskControl, action: WakeTaskAction): { ok: boolean; output: string };
+  /** LUCID_JOB_TASK_OWNER: the name of this install when it is one of several on one job store. Written on every task
+   *  it registers; at its start it changes only tasks that carry this name (reconcileJobOsTasks). */
+  owner?: string;
   /** Told about every failure (dev.ts: a scheduled_job security event). */
   onFailure?: (job: ScheduledJob, action: WakeTaskAction, reason: string) => void;
 }
@@ -70,7 +73,7 @@ export function syncJobOsTask(job: ScheduledJob, action: WakeTaskAction, deps: O
     return fail(e instanceof ScheduleRefusedError || e instanceof Error ? e.message : String(e));
   }
   const r = deps.apply(plan, "register");
-  return r.ok ? { platform, registered: true, launcher } : fail(r.output || "the OS refused the task");
+  return r.ok ? { platform, registered: true, launcher, ...(deps.owner ? { owner: deps.owner } : {}) } : fail(r.output || "the OS refused the task");
 }
 
 /** What an armed job with no arm-time nonce or snapshot shows: armed before P-WAKE.1, or its store entry was
@@ -85,8 +88,9 @@ export const REARM_TO_KEEP = "armed without LUCID's arm record (set before this 
  *  - anything under the temp dir;
  *  - a packaged Windows install with no NSIS uninstaller beside it (MSI, Microsoft Store/AppX, portable): only the
  *    NSIS uninstaller removes the `LUCID Job *` tasks (installer.nsh), so the others would leave a task waking the
- *    machine for a missing program. */
-export function ephemeralInstallReason(o: { platform: string; repoDir: string; env: Readonly<Record<string, string | undefined>>; tmpDir: string; packaged: boolean; hasUninstaller: boolean }): string | null {
+ *    machine for a missing program;
+ *  - `leavesTasks`: an install that is removed by deleting its folder, on any system (the packaged Rust app). */
+export function ephemeralInstallReason(o: { platform: string; repoDir: string; env: Readonly<Record<string, string | undefined>>; tmpDir: string; packaged: boolean; hasUninstaller: boolean; leavesTasks?: boolean }): string | null {
   const fold = o.platform === "win32" || o.platform === "darwin";
   const norm = (p: string) => { const s = p.replace(/\\/g, "/").replace(/\/+$/, ""); return fold ? s.toLowerCase() : s; };
   const repo = norm(o.repoDir);
@@ -95,6 +99,7 @@ export function ephemeralInstallReason(o: { platform: string; repoDir: string; e
   if (o.env.PORTABLE_EXECUTABLE_DIR || o.env.PORTABLE_EXECUTABLE_FILE) return "LUCID is running as the portable build, which unpacks into a temporary folder (install LUCID with the Setup installer to run jobs while LUCID is closed)";
   if (o.platform === "darwin" && (repo.includes("/apptranslocation/") || repo.startsWith("/volumes/"))) return "LUCID is running from a disk image or a translocated copy (move LUCID to Applications and open it from there to run jobs while LUCID is closed)";
   if (under(o.tmpDir)) return "LUCID is running from a temporary folder";
+  if (o.leavesTasks) return "this LUCID is removed by deleting its folder, which would leave the OS task behind (arm the job in the installed LUCID to run it while LUCID is closed)";
   if (o.platform === "win32" && o.packaged && !o.hasUninstaller) return "this kind of LUCID install (MSI, Microsoft Store or portable) cannot remove the OS task when LUCID is uninstalled (install LUCID with the Setup installer to run jobs while LUCID is closed)";
   return null;
 }
@@ -116,10 +121,15 @@ export function launcherKey(l: { exe: string; exeArgs: string[] }): string {
  *    registered is disabled too, so a stale task no longer boots a full engine only to be refused. Its reason says why.
  *  - `wake` on and `launcher` given: a registered task whose launcher is not this install's (an update or a move) is
  *    registered again, so it never points at a path that is gone; a refusal removes it (syncJobOsTask).
- *  - `wake` on and `register` set (the user just turned it on): every armed job without a registered task gets one. */
-export function reconcileJobOsTasks(jobs: readonly ScheduledJob[], o: { sync: (j: ScheduledJob, action: WakeTaskAction) => OsTaskState; wake?: ExternalWakeState; register?: boolean; launcher?: string | null }): { jobs: ScheduledJob[]; changed: string[] } {
+ *  - `wake` on and `register` set (the user just turned it on): every armed job without a registered task gets one.
+ *  - `owner` given (this install is one of several on the store): a task belongs to the install that registered it.
+ *    The two rules about a registered task of a job that is still armed (wake off, another launcher) then hold only
+ *    for tasks this install registered. The task of another install stays as it is: that install's own start keeps it
+ *    right, and this one may be deleted tomorrow. */
+export function reconcileJobOsTasks(jobs: readonly ScheduledJob[], o: { sync: (j: ScheduledJob, action: WakeTaskAction) => OsTaskState; wake?: ExternalWakeState; register?: boolean; launcher?: string | null; owner?: string }): { jobs: ScheduledJob[]; changed: string[] } {
   const changed: string[] = [];
   const wakeOff = o.wake !== undefined && !o.wake.allowExternalWake;
+  const mine = (j: ScheduledJob): boolean => o.owner === undefined || j.osTask?.owner === o.owner;
   const out = jobs.map((j) => {
     if (j.armed && (!j.wakeNonce || !j.armedSnapshot)) {
       changed.push(j.id);
@@ -131,12 +141,12 @@ export function reconcileJobOsTasks(jobs: readonly ScheduledJob[], o: { sync: (j
       changed.push(j.id);
       return { ...j, osTask: o.sync(j, "disable") };
     }
-    if (wakeOff && j.osTask?.registered) {
+    if (wakeOff && j.osTask?.registered && mine(j)) {
       changed.push(j.id);
       const r = o.sync(j, "disable");
       return { ...j, osTask: r.reason ? r : { ...r, reason: `${o.wake!.offReason ?? "running while LUCID is closed is off"}; ${STAY_OPEN}` } };
     }
-    if (!wakeOff && o.launcher !== undefined && j.armed && !j.suspended && j.osTask?.registered && j.osTask.launcher !== o.launcher) {
+    if (!wakeOff && o.launcher !== undefined && j.armed && !j.suspended && j.osTask?.registered && mine(j) && j.osTask.launcher !== o.launcher) {
       changed.push(j.id);
       return { ...j, osTask: o.sync(j, "register") };
     }

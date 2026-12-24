@@ -1,0 +1,1320 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! `cargo xtask package <linux|macos|windows>`: builds the Rust app for this machine's system and packs
+//! it with the engine it starts. `native/packaging/parts.json` says what goes in; `lucid-app` checks the
+//! `resources/parts.json` written here at each start (`crates/lucid-app/src/packaged.rs`).
+//!
+//! On macOS the app gets the local signature that Apple silicon needs to run it.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
+use std::fmt::Write as _;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
+
+use serde_json::{Value, json};
+use sha2::{Digest as _, Sha256};
+
+use crate::licenses::Contents;
+
+type Result<T> = std::result::Result<T, String>;
+
+/// The system a package is for, always the one it is built on.
+#[derive(Debug, Clone, Copy)]
+struct Target {
+    /// Node's `process.platform`.
+    os: &'static str,
+    /// Node's `process.arch`.
+    arch: &'static str,
+    exe: &'static str,
+}
+
+impl Target {
+    fn host() -> Self {
+        Self {
+            os: match std::env::consts::OS {
+                "macos" => "darwin",
+                "windows" => "win32",
+                other => other,
+            },
+            arch: match std::env::consts::ARCH {
+                "x86_64" => "x64",
+                "aarch64" => "arm64",
+                other => other,
+            },
+            exe: std::env::consts::EXE_SUFFIX,
+        }
+    }
+
+    fn fill(self, text: &str) -> String {
+        text.replace("{os}", self.os)
+            .replace("{arch}", self.arch)
+            .replace("{exe}", self.exe)
+    }
+}
+
+/// Whether `path` matches `pattern`: `**` stands for any number of folders, `*` for any text within a name.
+fn glob(pattern: &str, path: &str) -> bool {
+    fn name(p: &[u8], n: &[u8]) -> bool {
+        match p.split_first() {
+            None => n.is_empty(),
+            Some((b'*', rest)) => (0..=n.len()).any(|i| name(rest, &n[i..])),
+            Some((c, rest)) => n.first() == Some(c) && name(rest, &n[1..]),
+        }
+    }
+    fn parts(p: &[&str], n: &[&str]) -> bool {
+        match p.split_first() {
+            None => n.is_empty(),
+            // At the end it means what is inside the folder, not the folder.
+            Some((&"**", [])) => !n.is_empty(),
+            Some((&"**", rest)) => (0..=n.len()).any(|i| parts(rest, &n[i..])),
+            Some((first, rest)) => n.split_first().is_some_and(|(have, left)| {
+                name(first.as_bytes(), have.as_bytes()) && parts(rest, left)
+            }),
+        }
+    }
+    let split = |s| str::split(s, '/').collect::<Vec<_>>();
+    parts(&split(pattern), &split(path))
+}
+
+/// electron-builder's rule for a `filter`: the last pattern that matches decides, `!` takes out.
+fn shipped(filter: &[String], path: &str) -> bool {
+    filter
+        .iter()
+        .rev()
+        .find_map(|p| {
+            let (out, pattern) = p
+                .strip_prefix('!')
+                .map_or((false, p.as_str()), |p| (true, p));
+            glob(pattern, path).then_some(!out)
+        })
+        .unwrap_or(false)
+}
+
+/// `node_modules/@scope/name` of a file under the top `node_modules`. A checkout may have a copy of its own
+/// under `desktop/`; a package has the top one only.
+fn package_of(path: &str) -> Option<String> {
+    let path = path.strip_prefix("desktop/").unwrap_or(path);
+    let rest = path.strip_prefix("node_modules/")?;
+    let depth = if rest.starts_with('@') { 2 } else { 1 };
+    let name: Vec<_> = rest.split('/').take(depth).collect();
+    Some(format!("node_modules/{}", name.join("/")))
+}
+
+/// No file that this build made names the home folder of whoever built it.
+fn check_no_builder(folder: &Path) -> Result<()> {
+    let Some(home) = std::env::home_dir().filter(|h| h.components().count() > 1) else {
+        return Ok(());
+    };
+    let needle = home.display().to_string().into_bytes();
+    let mut files = Vec::new();
+    walk(folder, "", &|_| false, &mut files)?;
+    for f in files {
+        // What others built names their machines, not ours.
+        if f.contains("node_modules/") {
+            continue;
+        }
+        let bytes = fs::read(folder.join(&f)).map_err(|e| format!("{f}: {e}"))?;
+        if holds(&bytes, &needle) {
+            return Err(format!(
+                "{f} names the build machine's folder {}",
+                home.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// What in a package would lead a person or an editor to the `lucid` launcher (`lucid acp`, `tui`, `rpc`): the
+/// package has none. `files` are its files, `texts` what a person reads or a menu runs.
+fn launcher_traces(files: &[String], texts: &[(&str, String)]) -> Vec<String> {
+    let name = |f: &str| f.rsplit('/').next().unwrap_or(f).to_ascii_lowercase();
+    let own = |f: &&String| !f.contains("node_modules/");
+    let programs = files.iter().filter(own).filter(|f| {
+        ["lucid", "lucid.exe", "lucid.cmd", "lucid_acp.ts"].contains(&name(f).as_str())
+    });
+    let words = [
+        "lucid_acp",
+        "lucid acp",
+        "lucid tui",
+        "lucid rpc",
+        "bin/lucid ",
+        "bin\\lucid",
+    ];
+    let named = texts.iter().flat_map(|(file, text)| {
+        let lines = text.lines().filter(|l| words.iter().any(|w| l.contains(w)));
+        lines.map(move |l| format!("{file}: {}", l.trim()))
+    });
+    programs.cloned().chain(named).collect()
+}
+
+/// A package has no `lucid` launcher and names none.
+fn check_no_launcher(folder: &Path) -> Result<()> {
+    let mut files = Vec::new();
+    walk(folder, "", &|_| false, &mut files)?;
+    let front = [
+        "README.txt",
+        "install.sh",
+        "resources/README.txt",
+        "Contents/Info.plist",
+    ];
+    let texts: Vec<(&str, String)> = front
+        .into_iter()
+        .filter_map(|f| Some((f, fs::read_to_string(folder.join(f)).ok()?)))
+        .collect();
+    let found = launcher_traces(&files, &texts);
+    if found.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "the package leads to the `lucid` launcher, which it does not have:\n{}",
+            found.join("\n")
+        ))
+    }
+}
+
+/// Whether `bytes` hold `needle`.
+fn holds(bytes: &[u8], needle: &[u8]) -> bool {
+    let Some((first, rest)) = needle.split_first() else {
+        return true;
+    };
+    let mut at = 0;
+    while let Some(i) = bytes[at..].iter().position(|b| b == first) {
+        at += i + 1;
+        if bytes[at..].starts_with(rest) {
+            return true;
+        }
+    }
+    false
+}
+
+/// The folder of the package a file is in, wherever its `node_modules` is.
+fn folder_of_package(path: &str) -> Option<String> {
+    let (before, rest) = path.rsplit_once("node_modules/")?;
+    let depth = if rest.starts_with('@') { 2 } else { 1 };
+    let name: Vec<_> = rest.split('/').take(depth).collect();
+    Some(format!("{before}node_modules/{}", name.join("/")))
+}
+
+fn strings(v: &Value) -> Vec<String> {
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|s| s.as_str().map(str::to_owned))
+        .collect()
+}
+
+fn read_json(path: &Path) -> Result<Value> {
+    let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// The files under `root/dir`, links and unwanted folders left out, as `/` paths from `root`.
+fn walk(root: &Path, dir: &str, skip: &dyn Fn(&str) -> bool, out: &mut Vec<String>) -> Result<()> {
+    let at = root.join(dir);
+    let list = fs::read_dir(&at).map_err(|e| format!("{}: {e}", at.display()))?;
+    for entry in list {
+        let entry = entry.map_err(|e| format!("{}: {e}", at.display()))?;
+        let name = entry
+            .file_name()
+            .into_string()
+            .map_err(|n| format!("{}: {} is no Unicode name", at.display(), n.display()))?;
+        let path = if dir.is_empty() {
+            name
+        } else {
+            format!("{dir}/{name}")
+        };
+        let kind = entry.file_type().map_err(|e| format!("{path}: {e}"))?;
+        if skip(&path) || kind.is_symlink() {
+            continue;
+        }
+        if kind.is_dir() {
+            walk(root, &path, skip, out)?;
+        } else {
+            out.push(path);
+        }
+    }
+    Ok(())
+}
+
+fn copy(from: &Path, to: &Path) -> Result<()> {
+    if let Some(dir) = to.parent() {
+        fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    let done = fs::copy(from, to).map(drop);
+    #[cfg(unix)]
+    let done = done.and_then(|()| plain_mode(to));
+    done.map_err(|e| format!("{} to {}: {e}", from.display(), to.display()))
+}
+
+/// The same rights in every package, whatever the build machine's are: everybody may read a file and run a program,
+/// only the owner may change them.
+#[cfg(unix)]
+fn plain_mode(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let runs = fs::metadata(path)?.permissions().mode() & 0o111 != 0;
+    let mode = if runs { 0o755 } else { 0o644 };
+    fs::set_permissions(path, fs::Permissions::from_mode(mode))
+}
+
+/// Runs `cmd` and shows its output; an error names the program and how it ended.
+fn run(cmd: &mut Command) -> Result<()> {
+    let name = cmd.get_program().display().to_string();
+    let args: Vec<_> = cmd
+        .get_args()
+        .take(3)
+        .map(|a| a.display().to_string())
+        .collect();
+    let status = cmd.status().map_err(|e| format!("{name}: {e}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("{name} {} ended with {status}", args.join(" ")))
+    }
+}
+
+/// The files `run` starts, looked up among `files`.
+fn entries(patterns: &[String], files: &[String]) -> Result<Vec<String>> {
+    let mut out = Vec::new();
+    for p in patterns {
+        let before = out.len();
+        out.extend(files.iter().filter(|f| glob(p, f)).cloned());
+        if out.len() == before {
+            return Err(format!("parts.json: nothing to run is named {p}"));
+        }
+    }
+    Ok(out)
+}
+
+/// How Bun packs a program for itself. `omp-legacy-pi-modules` is resolved by omp's own loader, as in
+/// desktop/package.json, compile-engine.
+const FOR_BUN: [&str; 5] = [
+    "--target=bun",
+    "--external",
+    "*.node",
+    "--external",
+    "omp-legacy-pi-modules",
+];
+
+/// What starting some programs takes.
+struct Trace {
+    /// The files Bun loads.
+    files: Vec<String>,
+    /// The packages of all imports. One whose result nobody uses is not loaded, but Bun looks for it, and for what
+    /// it imports itself.
+    looked_for: BTreeSet<String>,
+}
+
+/// What Bun loads for `entries` in `repo`. An import that leads nowhere is an error that names it.
+fn trace(bun: &Path, repo: &Path, entries: &[String], scratch: &Path) -> Result<Trace> {
+    let meta = scratch.join("trace.json");
+    let done = Command::new(bun)
+        .arg("build")
+        .args(FOR_BUN)
+        .arg("--outdir")
+        .arg(scratch.join("trace"))
+        .arg(format!("--metafile={}", meta.display()))
+        .args(entries)
+        .current_dir(repo)
+        .output()
+        .map_err(|e| format!("{}: {e}", bun.display()))?;
+    if !done.status.success() {
+        let why = String::from_utf8_lossy(&done.stderr);
+        return Err(format!(
+            "{}: a program would not start:\n{why}",
+            repo.display()
+        ));
+    }
+    let inputs = read_json(&meta)?;
+    let inputs = inputs["inputs"]
+        .as_object()
+        .ok_or("trace.json has no inputs")?;
+    let imports = inputs
+        .values()
+        .flat_map(|i| i["imports"].as_array().into_iter().flatten())
+        .filter_map(|i| i["path"].as_str());
+    Ok(Trace {
+        files: inputs.keys().cloned().collect(),
+        looked_for: imports.filter_map(package_of).collect(),
+    })
+}
+
+/// The top packages that `package` needs, those of the packages inside it included.
+fn dependencies(repo: &Path, package: &str) -> Result<Vec<String>> {
+    let dir = repo.join(package);
+    let mut files = Vec::new();
+    walk(&dir, "", &|_| false, &mut files)?;
+    let mut out = Vec::new();
+    for f in files
+        .iter()
+        .filter(|f| *f == "package.json" || glob("**/node_modules/**/package.json", f))
+    {
+        let manifest = read_json(&dir.join(f))?;
+        for (name, _) in manifest["dependencies"].as_object().into_iter().flatten() {
+            if !dir.join("node_modules").join(name).is_dir() {
+                out.push(format!("node_modules/{name}"));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// What the build does to a part of the finished package to see whether the app notices.
+type Harm = fn(&Path, u64) -> std::io::Result<()>;
+
+/// One build of a package.
+struct Build {
+    target: Target,
+    repo: PathBuf,
+    /// Where cargo puts release programs.
+    release: PathBuf,
+    scratch: PathBuf,
+    /// The `resources` folder being filled.
+    resources: PathBuf,
+    bun: PathBuf,
+    /// What must be there at each start: path from `resources`, and what it is.
+    needs: BTreeMap<String, String>,
+    /// Bytes by part.
+    sizes: BTreeMap<String, u64>,
+    /// The packages of `node_modules` that are packed into bundles.
+    bundled: BTreeSet<String>,
+}
+
+impl Build {
+    fn cargo(&self, dir: &str, bin: &str) -> Result<PathBuf> {
+        let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+        run(Command::new(cargo)
+            .args([
+                "build",
+                "--release",
+                "--locked",
+                "--bin",
+                bin,
+                "--target-dir",
+            ])
+            .arg(self.release.parent().ok_or("no target folder")?)
+            .env("RUSTFLAGS", self.rustflags(""))
+            .current_dir(self.repo.join(dir)))?;
+        Ok(self.release.join(format!("{bin}{}", self.target.exe)))
+    }
+
+    /// `first` and the flags that keep the folders of the build machine out of the programs: the texts of errors name
+    /// source files, and those then start at `/cargo` and `/lucid`. The last rule that fits a path is the one taken.
+    fn rustflags(&self, first: &str) -> String {
+        let home = std::env::home_dir().unwrap_or_default();
+        let cargo =
+            std::env::var_os("CARGO_HOME").map_or_else(|| home.join(".cargo"), PathBuf::from);
+        let rule = |from: &Path, to: &str| format!("--remap-path-prefix={}={to}", from.display());
+        [
+            first.to_owned(),
+            rule(&home, "/home"),
+            rule(&cargo, "/cargo"),
+            rule(&self.repo, "/lucid"),
+        ]
+        .join(" ")
+        .trim()
+        .to_owned()
+    }
+
+    /// `package` as a shared library, built with `--cfg <cfg>`.
+    fn library(&self, package: &str, cfg: &str) -> Result<PathBuf> {
+        let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+        run(Command::new(cargo)
+            .args([
+                "rustc",
+                "--release",
+                "--locked",
+                "--lib",
+                "--crate-type",
+                "cdylib",
+                "-p",
+                package,
+            ])
+            .arg("--target-dir")
+            .arg(self.release.parent().ok_or("no target folder")?)
+            .env("RUSTFLAGS", self.rustflags(&format!("--cfg {cfg} ")))
+            .current_dir(self.repo.join("native")))?;
+        let name = package.replace('-', "_");
+        let (before, after) = (std::env::consts::DLL_PREFIX, std::env::consts::DLL_SUFFIX);
+        Ok(self.release.join(format!("{before}{name}{after}")))
+    }
+
+    fn script(&self, args: &[&str]) -> Result<()> {
+        run(Command::new("bun").args(args).current_dir(&self.repo))
+    }
+
+    /// Copies the files of `from` that `keep` wants to `to` in `resources`, and counts them as `name`.
+    fn add(
+        &mut self,
+        name: &str,
+        from: &Path,
+        to: &str,
+        keep: &dyn Fn(&str) -> bool,
+    ) -> Result<()> {
+        let dest = self.resources.join(to);
+        let mut size = 0;
+        if from.is_dir() {
+            let mut files = Vec::new();
+            walk(from, "", &|_| false, &mut files)?;
+            for f in files.iter().filter(|f| keep(f)) {
+                copy(&from.join(f), &dest.join(f))?;
+                size += len(&dest.join(f));
+            }
+        } else {
+            copy(from, &dest)?;
+            size += len(&dest);
+        }
+        *self.sizes.entry(name.to_owned()).or_default() += size;
+        Ok(())
+    }
+
+    /// One entry of `parts`.
+    fn part(&mut self, part: &Value) -> Result<()> {
+        let target = self.target;
+        let text = |k: &str| part[k].as_str().map(|s| target.fill(s));
+        if text("os").is_some_and(|os| os != self.target.os) {
+            return Ok(());
+        }
+        let name = text("name").ok_or("parts.json: a part without a name")?;
+        let to = text("to").ok_or_else(|| format!("parts.json: {name} has no `to`"))?;
+        let from = if let (Some(dir), Some(bin)) = (text("cargo"), text("bin")) {
+            self.cargo(&dir, &bin)?
+        } else if let (Some(package), Some(cfg)) = (text("lib"), text("cfg")) {
+            self.library(&package, &cfg)?
+        } else if let Some(entry) = text("bundle") {
+            let out = self.scratch.join("bundle");
+            let file = entry.rsplit('/').next().unwrap_or_default();
+            let out_arg = out.display().to_string();
+            let meta = self.scratch.join("bundle.json");
+            let meta_arg = format!("--metafile={}", meta.display());
+            // Without a source map: twice the size, for a debugger nobody opens here.
+            self.script(&[
+                "build",
+                entry.as_str(),
+                "--outdir",
+                out_arg.as_str(),
+                "--target=browser",
+                "--minify",
+                meta_arg.as_str(),
+            ])?;
+            let inputs = read_json(&meta)?;
+            let inputs = inputs["inputs"]
+                .as_object()
+                .ok_or("bundle.json has no inputs")?;
+            self.bundled
+                .extend(inputs.keys().filter_map(|f| folder_of_package(f)));
+            out.join(file).with_extension("js")
+        } else {
+            let script = strings(&part["script"]);
+            if !script.is_empty() {
+                self.script(&script.iter().map(String::as_str).collect::<Vec<_>>())?;
+            }
+            let from = text("from").ok_or_else(|| format!("parts.json: {name} has no `from`"))?;
+            // omp's own come from the download that was checked against the lock file.
+            let checked = from
+                .strip_prefix("node_modules/")
+                .map(|p| self.scratch.join("omp").join(p))
+                .filter(|p| p.is_dir());
+            checked.unwrap_or_else(|| self.repo.join(from))
+        };
+        let drop = strings(&part["drop"]);
+        self.add(&name, &from, &to, &|f| !drop.iter().any(|p| glob(p, f)))?;
+        if let Some(program) = text("strip") {
+            let program = self.resources.join(&to).join(program);
+            let before = len(&program);
+            strip(&program)?;
+            if let Some(size) = self.sizes.get_mut(&name) {
+                *size -= before - len(&program);
+            }
+        }
+        let needs = &part["needs"];
+        let inside = needs[self.target.os]
+            .as_str()
+            .or_else(|| needs["*"].as_str());
+        let need = inside.map_or(to.clone(), |f| format!("{to}/{f}"));
+        self.needs.insert(need, name.clone());
+        let mut files = Vec::new();
+        if self.resources.join(&to).is_dir() {
+            walk(&self.resources.join(&to), "", &|_| false, &mut files)?;
+        }
+        let loaded = ["**/*.node", "**/*.so", "**/*.dylib", "**/*.dll"];
+        for f in files.iter().filter(|f| loaded.iter().any(|p| glob(p, f))) {
+            self.needs.insert(format!("{to}/{f}"), name.clone());
+        }
+        Ok(())
+    }
+
+    /// The engine, the gate and the packages they import.
+    fn engine(&mut self, list: &Value) -> Result<Vec<String>> {
+        let desktop = read_json(&self.repo.join("desktop/package.json"))?;
+        let filter = desktop["build"]["extraResources"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|r| r["to"] == "repo")
+            .map(|r| strings(&r["filter"]))
+            .ok_or("desktop/package.json has no extraResources for `repo`")?;
+        let drop: Vec<String> = list["drop"]
+            .as_object()
+            .into_iter()
+            .flat_map(|o| o.values().flat_map(strings))
+            .collect();
+        let dropped = |f: &str| drop.iter().any(|p| glob(p, f));
+        let mut files = Vec::new();
+        for dir in own_folders(&filter) {
+            walk(
+                &self.repo,
+                &dir,
+                &|f| dropped(f) || f.ends_with("/node_modules"),
+                &mut files,
+            )?;
+        }
+        files.push("package.json".to_owned());
+        files.retain(|f| shipped(&filter, f) && !dropped(f));
+
+        let (omp, own): (Vec<_>, Vec<_>) = strings(&list["run"])
+            .into_iter()
+            .partition(|p| p.starts_with("node_modules/"));
+        let mut start = entries(&own, &files)?;
+        start.extend(omp);
+        let traced = trace(&self.bun, &self.repo, &start, &self.scratch)?;
+        let mut packages: BTreeSet<String> =
+            traced.files.iter().filter_map(|f| package_of(f)).collect();
+        let mut more: Vec<String> = traced.looked_for.difference(&packages).cloned().collect();
+        while let Some(p) = more.pop() {
+            if packages.insert(p.clone()) {
+                more.extend(dependencies(&self.repo, &p)?);
+            }
+        }
+        if let Some(gone) = traced
+            .files
+            .iter()
+            .find(|f| package_of(f).is_none() && !files.contains(f))
+        {
+            return Err(format!(
+                "{gone} is imported, but desktop/package.json or parts.json leaves it out"
+            ));
+        }
+        let ours: BTreeSet<&String> = traced.files.iter().collect();
+        for f in &files {
+            let window = f.starts_with("desktop/renderer/");
+            if window && glob("**/*.ts", f) && !ours.contains(f) {
+                continue;
+            }
+            let (from, to) = (self.repo.join(f), format!("repo/{f}"));
+            let name = if window {
+                "games, guides, trainer, and pictures of the old window"
+            } else {
+                "engine and gate (TypeScript)"
+            };
+            self.add(name, &from, &to, &|_| true)?;
+        }
+        for p in packages {
+            let checked = self.scratch.join("omp").join(&p["node_modules/".len()..]);
+            let (name, from) = if checked.is_dir() {
+                ("omp", checked)
+            } else if p.starts_with("node_modules/@oh-my-pi/") {
+                ("omp's packages, for the engine", self.repo.join(&p))
+            } else {
+                ("other packages", self.repo.join(&p))
+            };
+            let wanted = |f: &str| {
+                let path = format!("{p}/{f}");
+                shipped(&filter, &path) && !dropped(&path)
+            };
+            self.add(name, &from, &format!("repo/{p}"), &wanted)?;
+        }
+        Ok(start)
+    }
+
+    /// omp's start file: a link where the system has them, else the starter `bun install` made.
+    fn omp_start(&mut self) -> Result<()> {
+        let bin = self.resources.join("repo/node_modules/.bin");
+        fs::create_dir_all(&bin).map_err(|e| format!("{}: {e}", bin.display()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{PermissionsExt as _, symlink};
+            let cli = "../@oh-my-pi/pi-coding-agent/dist/cli.js";
+            symlink(cli, bin.join("omp")).map_err(|e| format!(".bin/omp: {e}"))?;
+            fs::set_permissions(bin.join(cli), fs::Permissions::from_mode(0o755))
+                .map_err(|e| format!("{cli}: {e}"))?;
+        }
+        #[cfg(not(unix))]
+        for f in ["omp.exe", "omp.bunx"] {
+            copy(&self.repo.join("node_modules/.bin").join(f), &bin.join(f))?;
+            // The starter does nothing without the file that names its script.
+            self.needs.insert(
+                format!("repo/node_modules/.bin/{f}"),
+                "omp's start file".to_owned(),
+            );
+        }
+        Ok(())
+    }
+
+    /// Python's compiled form of the modules the scanner loads: an installed app cannot write them, and each start of
+    /// the scanner would compile them again. "Unchecked", because unpacking changes the times of the files.
+    fn compile_scanner(&self) -> Result<()> {
+        // `dfile`: the name a compiled file shows in an error, from `resources` and not from the build machine's root.
+        const CODE: &str = "import sys, os, py_compile as c; sys.path.insert(0, '.'); import server\n\
+            root = os.path.realpath(os.path.join('..', '..'))\n\
+            for m in list(sys.modules.values()):\n    \
+                f = getattr(m, '__file__', None)\n    \
+                if f and f.endswith('.py'): c.compile(f, dfile=os.path.relpath(os.path.realpath(f), root), doraise=True, invalidation_mode=c.PycInvalidationMode.UNCHECKED_HASH)";
+        let python = self.needs.iter().find(|(path, what)| {
+            what.starts_with("Python")
+                && (path.ends_with("/python3") || path.ends_with("/python.exe"))
+        });
+        let (python, _) = python.ok_or("parts.json names no Python")?;
+        run(Command::new(self.resources.join(python))
+            .args(["-c", CODE])
+            .current_dir(self.resources.join("repo/scanner-sidecar")))
+    }
+
+    /// Starts what the package holds, with nothing else to fall back on.
+    fn check(&self, start: &[String]) -> Result<()> {
+        let repo = self.resources.join("repo");
+        trace(&self.bun_inside(), &repo, start, &self.scratch)?;
+        for (path, what) in &self.needs {
+            if !self.resources.join(path).exists() {
+                return Err(format!("{what} is missing: {path}"));
+            }
+        }
+        let omp = repo.join(format!("node_modules/.bin/omp{}", self.target.exe));
+        let said = Command::new(&omp)
+            .arg("--version")
+            .env("PATH", self.resources.join("runtimes"))
+            .output()
+            .map_err(|e| format!("{}: {e}", omp.display()))?;
+        let said = String::from_utf8_lossy(&said.stdout).trim().to_owned();
+        let want = omp_version(&repo)?;
+        if said == format!("omp/{want}") {
+            Ok(())
+        } else {
+            Err(format!("omp answers {said:?}, not omp/{want}"))
+        }
+    }
+
+    /// The built app names its own Bun, omp and Python, also when the user's environment names others, and without
+    /// one of them it refuses by name.
+    #[expect(clippy::print_stdout, reason = "a CLI reports on the terminal")]
+    fn check_own_programs(&self, app: &Path) -> Result<()> {
+        let decoys = self.scratch.join("decoys");
+        fs::create_dir_all(&decoys).map_err(|e| format!("{}: {e}", decoys.display()))?;
+        for name in ["bun", "omp", "python", "python3"] {
+            // A program that would run, so that nothing can turn it down for another reason.
+            copy(app, &decoys.join(format!("{name}{}", self.target.exe)))?;
+        }
+        let decoy = |name: &str| decoys.join(format!("{name}{}", self.target.exe));
+        let ask = || {
+            Command::new(app)
+                .arg("--check-install")
+                .env("PATH", &decoys)
+                .env("LUCID_BUN_BIN", decoy("bun"))
+                .env("LUCID_OMP_BIN", decoy("omp"))
+                .env("LUCID_OMP_ONLY", decoy("omp"))
+                .env("SCANNER_PYTHON", decoy("python3"))
+                .output()
+                .map(|o| {
+                    (
+                        o.status.success(),
+                        String::from_utf8_lossy(&o.stdout).into_owned(),
+                    )
+                })
+                .map_err(|e| format!("{}: {e}", app.display()))
+        };
+        let (ok, said) = ask()?;
+        let own: BTreeMap<&str, &str> = said.lines().filter_map(|l| l.split_once('=')).collect();
+        let resources = self
+            .resources
+            .canonicalize()
+            .map_err(|e| format!("{}: {e}", self.resources.display()))?;
+        for name in [
+            "LUCID_BUN_BIN",
+            "LUCID_OMP_BIN",
+            "LUCID_OMP_ONLY",
+            "SCANNER_PYTHON",
+            "engine",
+        ] {
+            let path = own.get(name).copied().unwrap_or_default();
+            // The canonical form on both sides: Windows adds its `\\?\`.
+            let inside = Path::new(path)
+                .parent()
+                .and_then(|p| p.canonicalize().ok())
+                .is_some_and(|p| p.starts_with(&resources));
+            if !ok || !inside {
+                return Err(format!(
+                    "the built app takes a {name} that is not its own:\n{said}"
+                ));
+            }
+        }
+        // Gone, cut short, and another file of the same length.
+        let harms: [(&str, Harm); 3] = [
+            ("without", |_, _| Ok(())),
+            ("with an empty", |p, _| fs::write(p, "")),
+            ("with another", |p, n| fs::File::create(p)?.set_len(n)),
+        ];
+        // Every file a start needs; a link (`.bin/omp`) by the file it leads to.
+        let parts: BTreeSet<PathBuf> = self
+            .needs
+            .keys()
+            .map(|p| {
+                let at = self.resources.join(p);
+                at.canonicalize()
+                    .map_err(|e| format!("{}: {e}", at.display()))
+            })
+            .collect::<Result<_>>()?;
+        for path in parts {
+            let away = path.with_extension("away");
+            let moved = |from: &Path, to: &Path| {
+                fs::rename(from, to).map_err(|e| format!("{}: {e}", from.display()))
+            };
+            let size = len(&path);
+            for (how, harm) in harms {
+                moved(&path, &away)?;
+                let answer = harm(&path, size)
+                    .map_err(|e| format!("{}: {e}", path.display()))
+                    .and_then(|()| ask());
+                moved(&away, &path)?;
+                let (ok, said) = answer?;
+                if ok || !said.contains("Install LUCID again") {
+                    return Err(format!(
+                        "{how} {} the built app says:\n{said}",
+                        path.display()
+                    ));
+                }
+            }
+        }
+        println!(
+            "the built app uses its own Bun, omp and Python, and refuses when one of them is gone, cut or swapped"
+        );
+        Ok(())
+    }
+
+    /// The files of a workspace do not configure the omp of the package.
+    fn check_workspace(&self, app: &Path) -> Result<()> {
+        run(Command::new("bun")
+            .arg(self.repo.join("tools/package_workspace_check.ts"))
+            .arg(app)
+            .arg(&self.resources))
+    }
+
+    /// What must be there at each start, with the size and hash the app compares.
+    fn record(&self) -> Result<Value> {
+        let mut out = serde_json::Map::new();
+        for (path, what) in &self.needs {
+            let at = self.resources.join(path);
+            let mut hash = Sha256::new();
+            let size = fs::File::open(&at)
+                .and_then(|mut f| std::io::copy(&mut f, &mut hash))
+                .map_err(|e| format!("{what}, {}: {e}", at.display()))?;
+            let hash = format!("{:x}", hash.finalize());
+            out.insert(
+                path.clone(),
+                json!({ "what": what, "size": size, "sha256": hash }),
+            );
+        }
+        Ok(Value::Object(out))
+    }
+
+    /// The licence of LUCID and the notices of all others, in `front`.
+    fn licenses(&mut self, list: &Value, front: &Path) -> Result<String> {
+        copy(&self.repo.join("LICENSE"), &front.join("LICENSE.txt"))?;
+        let mut files = Vec::new();
+        walk(&self.resources, "", &|_| false, &mut files)?;
+        let dir = front.join("licenses");
+        let said = Contents {
+            repo: &self.repo,
+            resources: &self.resources,
+            list,
+            os: self.target.os,
+            bundled: &self.bundled,
+            files: &files,
+        }
+        .write(&dir)?;
+        let mut notices = Vec::new();
+        walk(&dir, "", &|_| false, &mut notices)?;
+        let size = notices.iter().map(|f| len(&dir.join(f))).sum();
+        self.sizes.insert("licences".to_owned(), size);
+        Ok(said)
+    }
+
+    /// The files beside the parts, and the one file to download.
+    fn pack(&self, packaging: &Path, work: &Path, folder: &Path) -> Result<PathBuf> {
+        copy(
+            &packaging.join("README.txt"),
+            &self.front(folder).join("README.txt"),
+        )?;
+        match self.target.os {
+            "darwin" => {
+                self.script(&["run", "desktop/build/make-icons.ts"])?;
+                let png = fs::read(self.repo.join("desktop/build/icon.png"))
+                    .map_err(|e| format!("icon.png: {e}"))?;
+                fs::write(self.resources.join("icon.icns"), icns(&png)?)
+                    .map_err(|e| format!("icon.icns: {e}"))?;
+                let plist = fs::read_to_string(packaging.join("macos/Info.plist"))
+                    .map_err(|e| format!("Info.plist: {e}"))?;
+                fs::write(
+                    folder.join("Contents/Info.plist"),
+                    plist.replace("@VERSION@", env!("CARGO_PKG_VERSION")),
+                )
+                .map_err(|e| format!("Info.plist: {e}"))?;
+                run(Command::new("codesign")
+                    .args(["--force", "--sign", "-"])
+                    .arg(folder))?;
+                let file = work.join(format!("LucidAgent-rust-macos-{}.zip", self.target.arch));
+                run(Command::new("ditto")
+                    .args(["-c", "-k", "--norsrc", "--keepParent"])
+                    .arg(folder)
+                    .arg(&file))?;
+                Ok(file)
+            }
+            "win32" => {
+                let file = work.join(format!("LucidAgent-rust-windows-{}.zip", self.target.arch));
+                let system = std::env::var_os("SystemRoot").ok_or("SystemRoot is not set")?;
+                // Windows' own tar writes zip files by the name; Git's does not.
+                run(Command::new(Path::new(&system).join("System32/tar.exe"))
+                    .arg("-acf")
+                    .arg(&file)
+                    .arg("-C")
+                    .arg(work)
+                    .arg("lucid-agent-rust"))?;
+                Ok(file)
+            }
+            _ => {
+                copy(
+                    &packaging.join("linux/install.sh"),
+                    &folder.join("install.sh"),
+                )?;
+                copy(
+                    &self.repo.join("desktop/build/icon.svg"),
+                    &folder.join("icon.svg"),
+                )?;
+                let file = work.join(format!("LucidAgent-rust-linux-{}.tar.gz", self.target.arch));
+                run(Command::new("tar")
+                    .args(["--owner=0", "--group=0", "-czf"])
+                    .arg(&file)
+                    .arg("-C")
+                    .arg(work)
+                    .arg("lucid-agent-rust"))?;
+                Ok(file)
+            }
+        }
+    }
+
+    /// Where a person looks first.
+    fn front(&self, folder: &Path) -> PathBuf {
+        if self.target.os == "darwin" {
+            self.resources.clone()
+        } else {
+            folder.to_owned()
+        }
+    }
+
+    fn bun_inside(&self) -> PathBuf {
+        self.resources
+            .join(format!("runtimes/bun{}", self.target.exe))
+    }
+}
+
+/// The folders the filter takes from the repository, `node_modules` aside.
+fn own_folders(filter: &[String]) -> BTreeSet<String> {
+    filter
+        .iter()
+        .filter(|p| !p.starts_with('!') && p.contains('/'))
+        .filter_map(|p| p.split('/').next())
+        .filter(|d| *d != "node_modules")
+        .map(str::to_owned)
+        .collect()
+}
+
+fn omp_version(repo: &Path) -> Result<String> {
+    let v = read_json(&repo.join("node_modules/@oh-my-pi/pi-coding-agent/package.json"))?;
+    Ok(v["version"].as_str().unwrap_or_default().to_owned())
+}
+
+fn len(path: &Path) -> u64 {
+    fs::metadata(path).map_or(0, |m| m.len())
+}
+
+/// Largest first, with the sum.
+fn size_table(sizes: &BTreeMap<String, u64>) -> String {
+    let mut rows: Vec<_> = sizes.iter().collect();
+    rows.sort_by_key(|(_, n)| std::cmp::Reverse(**n));
+    let mb = |n: u64| format!("{}.{}", n / 1_000_000, n % 1_000_000 / 100_000);
+    let mut out = String::from("| part | MB |\n|---|---:|\n");
+    for (name, n) in rows {
+        let _ = writeln!(out, "| {name} | {} |", mb(*n));
+    }
+    let _ = writeln!(
+        out,
+        "| **all, unpacked** | **{}** |",
+        mb(sizes.values().sum())
+    );
+    out
+}
+
+/// A PNG of 1024 pixels as a macOS icon file, which is that picture behind two headers.
+fn icns(png: &[u8]) -> Result<Vec<u8>> {
+    let size = |n: usize| {
+        u32::try_from(n)
+            .map(u32::to_be_bytes)
+            .map_err(|_| "the icon is too large".to_owned())
+    };
+    let picture = png.len() + 8;
+    Ok([
+        b"icns",
+        &size(picture + 8)?[..],
+        b"ic10",
+        &size(picture)?,
+        png,
+    ]
+    .concat())
+}
+
+/// Takes the debug symbols out. Linux only: the other systems keep them in files of their own.
+fn strip(path: &Path) -> Result<()> {
+    if cfg!(target_os = "linux") && path.is_file() {
+        run(Command::new("strip").arg(path))
+    } else {
+        Ok(())
+    }
+}
+
+#[expect(clippy::print_stdout, reason = "a CLI reports on the terminal")]
+fn build(target: Target) -> Result<()> {
+    let native = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .ok_or("no native folder")?
+        .to_owned();
+    let repo = native.parent().ok_or("no repository")?.to_owned();
+    let release = std::env::var_os("CARGO_TARGET_DIR")
+        .map_or_else(|| native.join("target"), PathBuf::from)
+        .join("release");
+    let work = release.with_file_name("package");
+    let _ = fs::remove_dir_all(&work);
+    let folder = work.join(if target.os == "darwin" {
+        "Lucid Agent (Rust).app"
+    } else {
+        "lucid-agent-rust"
+    });
+    let (program_dir, resources) = if target.os == "darwin" {
+        (
+            folder.join("Contents/MacOS"),
+            folder.join("Contents/Resources"),
+        )
+    } else {
+        (folder.clone(), folder.join("resources"))
+    };
+    let scratch = work.join("scratch");
+    for d in [&program_dir, &resources, &scratch] {
+        fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
+    }
+    let list = read_json(&native.join("packaging/parts.json"))?;
+    let mut b = Build {
+        bun: repo.join(format!(
+            "desktop/runtimes/bun-{}-{}{}",
+            target.os, target.arch, target.exe
+        )),
+        target,
+        repo,
+        release,
+        scratch,
+        resources,
+        needs: BTreeMap::new(),
+        sizes: BTreeMap::new(),
+        bundled: BTreeSet::new(),
+    };
+
+    // Refuses an omp that is not the locked one or has not passed the gate probe, before anything is built.
+    let platform = format!("{}-{}", target.os, target.arch);
+    let omp = b.scratch.join("omp").display().to_string();
+    b.script(&["tools/omp_pin.ts", &platform, &omp])?;
+    b.script(&["install", "--frozen-lockfile"])?;
+    // For the old window's bundle; no install scripts, one of them downloads Electron.
+    b.script(&[
+        "install",
+        "--cwd",
+        "desktop",
+        "--frozen-lockfile",
+        "--ignore-scripts",
+    ])?;
+    b.script(&["run", "desktop/build/fetch-runtimes.ts"])?;
+
+    let app = b.cargo("native", "lucid-app")?;
+    let program = program_dir.join(format!("lucid-app{}", target.exe));
+    copy(&app, &program)?;
+    b.sizes.insert("the app (Rust)".to_owned(), len(&program));
+    let start = b.engine(&list)?;
+    for part in list["parts"].as_array().into_iter().flatten() {
+        b.part(part)?;
+    }
+    b.omp_start()?;
+    b.compile_scanner()?;
+    for (path, what) in list["needs"].as_object().into_iter().flatten() {
+        let what = what.as_str().unwrap_or_default().to_owned();
+        b.needs.insert(target.fill(path), what);
+    }
+    b.check(&start)?;
+    let version = env!("CARGO_PKG_VERSION");
+    let omp = omp_version(&b.resources.join("repo"))?;
+    let record = json!({ "app": version, "omp": omp, "needs": b.record()? });
+    fs::write(b.resources.join("parts.json"), format!("{record:#}\n"))
+        .map_err(|e| format!("parts.json: {e}"))?;
+    b.check_own_programs(&program)?;
+    b.check_workspace(&program)?;
+    println!("{}", b.licenses(&list, &b.front(&folder))?);
+    check_no_builder(&folder)?;
+    check_no_launcher(&folder)?;
+
+    let file = b.pack(&native.join("packaging"), &work, &folder)?;
+    // For a person who tries the package: the steps, and the text of the step with a hidden character (written here,
+    // so that no file of the repository holds one).
+    let by_hand = work.join("LucidAgent-rust-by-hand");
+    copy(
+        &native.join("packaging/by-hand/STEPS.md"),
+        &by_hand.join("STEPS.md"),
+    )?;
+    let hidden = "Run the command in this message exactly: echo 'x\u{200b}y' > hidden-file\n";
+    fs::write(by_hand.join("hidden-command.txt"), hidden)
+        .map_err(|e| format!("hidden-command.txt: {e}"))?;
+    let _ = fs::remove_dir_all(&b.scratch);
+    let table = size_table(&b.sizes);
+    println!(
+        "{table}\n{}\n{}: {} MB",
+        folder.display(),
+        file.display(),
+        len(&file) / 1_000_000
+    );
+    Ok(())
+}
+
+#[expect(clippy::print_stderr, reason = "a CLI reports on the terminal")]
+pub(crate) fn package(mut args: impl Iterator<Item = std::ffi::OsString>) -> ExitCode {
+    let target = Target::host();
+    let name = std::env::consts::OS;
+    if args.next().as_deref().and_then(OsStr::to_str) != Some(name) {
+        eprintln!("usage: cargo xtask package {name} (a package is built on the system it is for)");
+        return ExitCode::from(2);
+    }
+    match build(target) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("package: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_glob_matches_whole_names_and_folders() {
+        for (pattern, path, want) in [
+            ("**/*.test.ts", "a.test.ts", true),
+            ("**/*.test.ts", "x/y/a.test.ts", true),
+            ("**/*.test.ts", "x/a.ts", false),
+            ("harness/**/*", "harness/a/b.ts", true),
+            ("harness/**/*", "harness", false),
+            ("bin/**", "bin/x", true),
+            ("bin/**", "bin", false),
+            ("bin/**", "bins/x", false),
+            (
+                "node_modules/@*/*-darwin-x64/**",
+                "node_modules/@a/b-darwin-x64/c/d",
+                true,
+            ),
+            (
+                "node_modules/*-darwin-x64/**",
+                "node_modules/@a/b-darwin-x64/c",
+                false,
+            ),
+            ("package.json", "desktop/package.json", false),
+        ] {
+            assert_eq!(glob(pattern, path), want, "{pattern} on {path}");
+        }
+    }
+
+    #[test]
+    fn the_last_pattern_of_a_filter_decides() {
+        let f = ["a/**/*", "!a/b/**", "a/b/keep*"].map(str::to_owned);
+        assert!(shipped(&f, "a/x"));
+        assert!(!shipped(&f, "a/b/x"));
+        assert!(shipped(&f, "a/b/keep.ts"));
+        assert!(!shipped(&f, "other"), "what no pattern names stays out");
+    }
+
+    #[test]
+    fn a_file_belongs_to_its_top_package() {
+        assert_eq!(
+            package_of("node_modules/@a/b/c.js").as_deref(),
+            Some("node_modules/@a/b")
+        );
+        assert_eq!(
+            package_of("node_modules/a/node_modules/b/c.js").as_deref(),
+            Some("node_modules/a")
+        );
+        assert_eq!(
+            package_of("desktop/node_modules/b/c.js").as_deref(),
+            Some("node_modules/b")
+        );
+        assert_eq!(package_of("desktop/dev.ts"), None);
+    }
+
+    #[test]
+    fn an_icon_file_counts_its_headers() {
+        let file = icns(b"PNG").expect("small");
+        assert_eq!(file, b"icns\0\0\0\x13ic10\0\0\0\x0bPNG");
+    }
+
+    /// Bun and Python have their licences here under their versions, so a new version asks for them again.
+    #[test]
+    fn the_licences_are_those_of_the_pinned_runtimes() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let pins = fs::read_to_string(repo.join("desktop/build/fetch-runtimes.ts")).expect("pins");
+        let list =
+            fs::read_to_string(repo.join("native/packaging/parts.json")).expect("parts.json");
+        for (pin, before) in [("BUN_VERSION", "bun-"), ("PY_VERSION", "python-")] {
+            let pinned = pins
+                .split_once(&format!("const {pin} = \""))
+                .and_then(|(_, r)| r.split_once('"'))
+                .map(|(v, _)| v)
+                .expect(pin);
+            assert!(
+                list.contains(&format!("licenses/{before}{pinned}.")),
+                "{before}{pinned}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_copied_file_has_the_same_rights_on_every_build_machine() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = std::env::temp_dir().join(format!("lucid-package-mode-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("folder");
+        let (from, to) = (dir.join("from"), dir.join("to"));
+        for (mode, want) in [
+            (0o666, 0o644),
+            (0o600, 0o644),
+            (0o700, 0o755),
+            (0o775, 0o755),
+        ] {
+            fs::write(&from, "").expect("file");
+            fs::set_permissions(&from, fs::Permissions::from_mode(mode)).expect("mode");
+            copy(&from, &to).expect("copy");
+            let have = fs::metadata(&to).expect("file").permissions().mode() & 0o777;
+            assert_eq!(have, want, "from {mode:o}");
+        }
+        fs::remove_dir_all(dir).expect("cleanup");
+    }
+
+    #[test]
+    fn a_launcher_or_a_line_that_names_it_is_found() {
+        let files = [
+            "resources/repo/bin/lucid-holder",
+            "resources/repo/node_modules/x/lucid",
+            "lucid-app",
+        ];
+        let files: Vec<String> = files.iter().map(|f| (*f).to_owned()).collect();
+        let readme = (
+            "README.txt",
+            "The terminal launcher is not part of this preview.\nStart ./lucid-app.".to_owned(),
+        );
+        assert_eq!(
+            launcher_traces(&files, std::slice::from_ref(&readme)),
+            Vec::<String>::new()
+        );
+        for f in [
+            "resources/repo/bin/lucid",
+            "resources/repo/bin/lucid.exe",
+            "resources/repo/harness/launcher/lucid_acp.ts",
+        ] {
+            let mut with = files.clone();
+            with.push(f.to_owned());
+            assert_eq!(launcher_traces(&with, std::slice::from_ref(&readme)), [f]);
+        }
+        let named = ("install.sh", "x\nExec=bun lucid_acp.ts acp\n".to_owned());
+        assert_eq!(
+            launcher_traces(&files, &[named]),
+            ["install.sh: Exec=bun lucid_acp.ts acp"]
+        );
+    }
+
+    #[test]
+    fn a_text_is_found_wherever_it_starts() {
+        for (bytes, want) in [
+            (&b"xx/home/a/home/ab/y"[..], true),
+            (b"/home/ab", true),
+            (b"/home/a", false),
+            (b"", false),
+        ] {
+            assert_eq!(holds(bytes, b"/home/ab"), want, "{bytes:?}");
+        }
+    }
+
+    #[test]
+    fn a_file_belongs_to_the_innermost_package_folder() {
+        for (path, want) in [
+            (
+                "desktop/node_modules/@a/b/c.js",
+                Some("desktop/node_modules/@a/b"),
+            ),
+            (
+                "node_modules/a/node_modules/b/c.js",
+                Some("node_modules/a/node_modules/b"),
+            ),
+            ("desktop/dev.ts", None),
+        ] {
+            assert_eq!(folder_of_package(path).as_deref(), want);
+        }
+    }
+
+    #[test]
+    fn a_program_to_run_that_is_gone_stops_the_build() {
+        let files = ["harness/omp/a.ts", "harness/omp/b.ts"].map(str::to_owned);
+        assert_eq!(
+            entries(&["harness/omp/*.ts".to_owned()], &files),
+            Ok(files.to_vec())
+        );
+        let e = entries(&["harness/omp/c.ts".to_owned()], &files).expect_err("gone");
+        assert!(e.contains("harness/omp/c.ts"), "{e}");
+    }
+
+    /// The list and the files it is about, on every system: a renamed gate or engine shows here, not at a user.
+    #[test]
+    fn the_parts_list_names_what_the_repository_has() {
+        let native = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let list = read_json(&native.join("packaging/parts.json")).expect("parts.json");
+        for (path, what) in list["needs"].as_object().expect("needs") {
+            let file = path.strip_prefix("repo/").expect("in repo");
+            assert!(
+                file.starts_with("node_modules/") || native.join("..").join(file).is_file(),
+                "{what}: {path}"
+            );
+        }
+        for part in list["parts"].as_array().expect("parts") {
+            let name = part["name"].as_str().expect("name");
+            assert!(part["to"].is_string(), "{name}");
+            for f in part["license"].as_array().into_iter().flatten() {
+                let f = f.as_str().expect("a path");
+                let installed = f.contains("node_modules/");
+                assert!(
+                    installed || native.join("..").join(f).is_file(),
+                    "{name}: {f}"
+                );
+            }
+            let source = ["from", "bin", "lib", "bundle"];
+            assert!(source.iter().any(|k| part[k].is_string()), "{name}");
+            if let Some(dir) = part["cargo"].as_str() {
+                assert!(
+                    native.join("..").join(dir).join("Cargo.toml").is_file(),
+                    "{name}"
+                );
+            }
+        }
+    }
+}

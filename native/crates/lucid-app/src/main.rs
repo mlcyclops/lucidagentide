@@ -11,9 +11,13 @@
 //! `lucid://` SEAM: links reaching a second launch focus this window but are not yet forwarded
 //! to the UI (`lucid_shell::os::deep_link::AuthUrlInbox` has no receiving area).
 
+// An installed app opens no console window beside its own.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod boot;
 mod dialogs;
 mod frameless;
+mod packaged;
 mod prefs;
 mod screens;
 
@@ -356,6 +360,9 @@ fn wire(launch: &Launch, ctx: &Arc<OnceLock<egui::Context>>, end: &Ending) -> Re
             c.request_repaint();
         }
     });
+    if let Some(package) = &launch.package {
+        package.check_once(&launch.user_data)?;
+    }
     let (run, client) = EngineRun::start(launch, &end.flag)
         .map_err(|e| format!("The engine could not be started: {e}"))?;
     let output = run.output();
@@ -369,6 +376,28 @@ fn wire(launch: &Launch, ctx: &Arc<OnceLock<egui::Context>>, end: &Ending) -> Re
         output,
         ending: Arc::clone(&end.flag),
     })
+}
+
+/// `--check-install`: says which programs a start would use, or why it would not start. Opens nothing.
+#[expect(clippy::print_stdout, reason = "its answer goes to stdout")]
+fn check_install() -> eframe::Result {
+    let whole = |l: Launch| match &l.package {
+        Some(p) => p.check().map(|()| l),
+        None => Ok(l),
+    };
+    match Launch::from_env().and_then(whole) {
+        Ok(launch) => {
+            println!("engine={}", launch.bun.display());
+            for (name, value) in launch.runtime_env() {
+                println!("{name}={value}");
+            }
+            Ok(())
+        }
+        Err(why) => {
+            println!("{why}");
+            std::process::exit(1)
+        }
+    }
 }
 
 /// Writes the engine's helpers down every [`OBSERVE_EVERY`], the first time soon after the start.
@@ -415,6 +444,9 @@ fn main() -> eframe::Result {
             println!("{}", env!("CARGO_PKG_VERSION"));
         }
         return Ok(());
+    }
+    if std::env::args().nth(1).as_deref() == Some("--check-install") {
+        return check_install();
     }
     let ctx_cell: Arc<OnceLock<egui::Context>> = Arc::default();
     let launch = Launch::from_env();

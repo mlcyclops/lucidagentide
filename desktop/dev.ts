@@ -2073,6 +2073,10 @@ function lucidHostCommand(): string[] | null {
  *  gated launcher on LUCID's bun. Never process.execPath alone: in a packaged engine that is lucid-engine, and a
  *  task running it would start a full engine. Neither found, or an install the task would outlive (AppImage, portable,
  *  MSI, Store, a disk image: job_os_task.ts ephemeralInstallReason): the arm is refused (LUCID must stay open). */
+/** LUCID_JOB_TASK_OWNER, set by the packaged Rust app: it runs beside an installed LUCID on the same job store and is
+ *  removed by deleting its folder, and it has no `lucid` launcher. It registers no OS task, at its start it changes
+ *  none it did not register, and it leaves the browser relay host to the installed LUCID. */
+const JOB_TASK_OWNER = process.env.LUCID_JOB_TASK_OWNER?.trim() || undefined;
 function wakeLauncher(): { exe: string; exeArgs: string[] } {
   const installDir = join(REPO_DIR, "..", "..");
   const packaged = existsSync(join(REPO_DIR, "..", "app.asar"));
@@ -2080,7 +2084,7 @@ function wakeLauncher(): { exe: string; exeArgs: string[] } {
   if (packaged && process.platform === "win32") {
     try { hasUninstaller = readdirSync(installDir).some((n) => /^Uninstall .+\.exe$/i.test(n)); } catch { /* unreadable: treated as none */ }
   }
-  const ephemeral = ephemeralInstallReason({ platform: process.platform, repoDir: REPO_DIR, env: process.env, tmpDir: tmpdir(), packaged, hasUninstaller });
+  const ephemeral = ephemeralInstallReason({ platform: process.platform, repoDir: REPO_DIR, env: process.env, tmpDir: tmpdir(), packaged, hasUninstaller, leavesTasks: !!JOB_TASK_OWNER });
   if (ephemeral) throw new Error(ephemeral);
   const bin = join(REPO_DIR, "bin", process.platform === "win32" ? "lucid.exe" : "lucid");
   if (existsSync(bin)) return { exe: bin, exeArgs: [] };
@@ -2116,6 +2120,7 @@ const osTaskDeps: OsTaskDeps = {
   platform: process.platform as OsPlatform,
   policy: externalWake,
   launcher: wakeLauncher,
+  owner: JOB_TASK_OWNER,
   apply: (plan, action) => applyWakeTask(plan, action),
   onFailure: (job, action, reason) => emitSecurityEvent({ category: "exec", type: "scheduled_job", decision: "block", severity: "medium", tool: "scheduled_job", reason: `os task ${action} failed for [${job.id}]: ${reason}`.slice(0, 200) }),
 };
@@ -8779,7 +8784,7 @@ async function startJobs(): Promise<void> {
     const jobs = loadJobs(); // only now: a job may have been changed or deleted meanwhile
     let launcher: string | null;
     try { launcher = launcherKey(wakeLauncher()); } catch { launcher = null; }
-    const r = reconcileJobOsTasks(jobs, { sync: syncJobOsTask, wake: externalWake(), launcher });
+    const r = reconcileJobOsTasks(jobs, { sync: syncJobOsTask, wake: externalWake(), launcher, owner: JOB_TASK_OWNER });
     if (r.changed.length) {
       saveJobs(r.jobs);
       for (const id of r.changed) {
@@ -8796,7 +8801,7 @@ void startJobs().catch((e) => { console.error(`[jobs] the scheduler did not star
 // extension into Chrome. Under `user` it only repairs a host the user installed whose launcher omp rewrote (ADR-0724).
 // A failure is logged, never fatal.
 function relayHostDeps(): RelayHostDeps {
-  return realRelayHostDeps({ home: homedir(), ompBin, hostCommand: lucidHostCommand });
+  return realRelayHostDeps({ home: homedir(), ompBin, hostCommand: lucidHostCommand, beside: !!JOB_TASK_OWNER });
 }
 void autoRegisterRelayHost(relayHostDeps(), managedBrowserRelay())
   .then((r) => { if (r.ran) console.log(`[browser-relay] ${r.result?.ok ? "registered" : "not registered"}: ${r.reason}`); })

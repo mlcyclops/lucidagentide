@@ -70,11 +70,16 @@ export interface OmpCandidateInput {
    *  binary is spawned with the agent's workspace as its working folder, and Windows searches that folder
    *  before PATH, so a bare `omp` would run an omp.exe the agent wrote there, outside the sandbox. */
   pathBin?: string | null;
+  /** LUCID_OMP_ONLY, set by the packaged Rust app: the omp of the package, and no other candidate. Omitted: read from
+   *  the environment. */
+  only?: string | undefined;
 }
 
 /** The candidate order, most specific first. Pure. Exported for the test and for diagnostics: when every
  *  candidate fails a probe, the caller logs THIS list so the failure names what it tried. */
 export function ompCandidates(i: OmpCandidateInput): string[] {
+  const only = ("only" in i ? i.only : process.env.LUCID_OMP_ONLY)?.trim();
+  if (only) return [only];
   const out: string[] = [];
   if (i.envBin && i.envBin.trim()) out.push(i.envBin.trim());
   for (const c of i.installed ?? []) if (c && c.trim()) out.push(c.trim());
