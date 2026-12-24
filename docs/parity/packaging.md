@@ -58,6 +58,11 @@ build, and so does a new version of Bun or Python until its licence file is ther
 - **No `lucid` launcher** (`lucid acp`, `tui`, `rpc`): a package holds no such program, and of `harness/launcher` only the modules the engine imports, and
   the build stops when it finds one or a line that names it. The two things that would start it are off in a package: no
   system task for a job, and no browser relay host (Settings says so in one sentence; the installed LUCID keeps its own).
+- **A copy before the first start.** Settings, the vault's file and the job list in `~/.omp` are used by the installed
+  LUCID too. Before its first start a packaged app copies the three to `~/.omp/lucid-preview-backup-<date>` (folder 0700,
+  each copy with the mode of its original), once: a mark in its own data folder remembers it, and a backup folder that
+  is there is never written over. When a copy cannot be made the app does not start and says why
+  (`packaged::backup_once`). The package's README says how to put them back.
 - **WebKitGTK is not linked into the Linux app.** The web view is `resources/liblucid_webview.so`, loaded with the first
   page. Without WebKitGTK 4.1 the app works, and a page says what to install. No screen opens a page yet.
 - **The app draws with OpenGL (glow) on all systems.** A Windows without OpenGL 2 (virtual machine, remote desktop, no
