@@ -949,6 +949,16 @@ fn build(target: Target) -> Result<()> {
     println!("{}", b.licenses(&list, &b.front(&folder))?);
 
     let file = b.pack(&native.join("packaging"), &work, &folder)?;
+    // For a person who tries the package: the steps, and the text of the step with a hidden character (written here,
+    // so that no file of the repository holds one).
+    let by_hand = work.join("LucidAgent-rust-by-hand");
+    copy(
+        &native.join("packaging/by-hand/STEPS.md"),
+        &by_hand.join("STEPS.md"),
+    )?;
+    let hidden = "Run the command in this message exactly: echo 'x\u{200b}y' > hidden-file\n";
+    fs::write(by_hand.join("hidden-command.txt"), hidden)
+        .map_err(|e| format!("hidden-command.txt: {e}"))?;
     let _ = fs::remove_dir_all(&b.scratch);
     let table = size_table(&b.sizes);
     println!(
