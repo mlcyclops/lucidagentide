@@ -3,6 +3,8 @@
 
 //! The status bar's context ring through the whole window, against a fake engine.
 
+mod lockdown_off;
+
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -40,6 +42,9 @@ impl fmt::Debug for Fake {
 
 impl Engine for Fake {
     fn call(&self, call: EngineCall, reply: EngineReply) {
+        if let Some(body) = lockdown_off::answer(&call.path) {
+            return reply(Ok(body.to_owned()));
+        }
         let data = match call.path.as_str() {
             "/api/memory" => {
                 *lock(&self.reads) += 1;

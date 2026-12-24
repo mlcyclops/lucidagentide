@@ -72,6 +72,9 @@ impl Fake {
 
 impl Engine for Fake {
     fn call(&self, call: EngineCall, reply: EngineReply) {
+        if let Some(body) = crate::lockdown_off::answer(&call.path) {
+            return reply(Ok(body.to_owned()));
+        }
         let path = call.path.clone();
         self.calls.lock().expect("lock").push(call);
         let next = self

@@ -5,6 +5,7 @@
 //! built-in and saved commands, skills, a command the agent creates, and their failures.
 
 mod chat_fake;
+mod lockdown_off;
 
 use std::collections::HashMap;
 use std::fmt;
@@ -102,6 +103,9 @@ impl Eng {
 
 impl Engine for Eng {
     fn call(&self, call: EngineCall, reply: EngineReply) {
+        if let Some(body) = lockdown_off::answer(&call.path) {
+            return reply(Ok(body.to_owned()));
+        }
         let path = call.path.clone();
         self.calls.lock().expect("calls").push(call);
         let body = self.routes.lock().expect("routes").get(&path).cloned();

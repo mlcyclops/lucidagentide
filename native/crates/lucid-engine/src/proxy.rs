@@ -3,23 +3,22 @@
 
 //! Passing requests on.
 //!
-//! Each request gets its own task (`deliver`) and its own connection to the engine. The reply holds a line to
-//! that task; when the reply is dropped, because it was read to its end or because the client left, the task
-//! closes the connection. A shared pool of connections would be faster, but the engine closes idle ones, and a
-//! request sent into a closing connection can only be given up or sent twice.
+//! Each request gets its own task (`Delivery`) and has a connection to the engine to itself, a kept one or a new one
+//! (`line.rs`). The reply holds a line to that task: read to its end, the connection is kept for the next request;
+//! when the client leaves before, the task closes it. No request is sent twice.
 
 use std::error::Error as _;
 use std::io;
-use std::pin::Pin;
+use std::pin::{Pin, pin};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, ready};
 use std::time::Duration;
 
-use http_body_util::{Either, Empty, Full, LengthLimitError, Limited};
+use http_body_util::{Either, Full, LengthLimitError, Limited};
 use hyper::body::{Body, Bytes, Frame, Incoming, SizeHint};
 use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
-use hyper::{Method, Request, Response, StatusCode, Version, client, server, service};
+use hyper::{Method, Request, Response, StatusCode, Version, server, service};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use lucid_base::origin_guard::{ReqShape, is_allowed_request};
 use lucid_base::port_guard::HealthVerdict;
@@ -29,7 +28,7 @@ use tokio::sync::{Semaphore, oneshot, watch};
 use tokio::time::{Sleep, sleep, timeout};
 
 use crate::engine::{Engine, EngineState, NOT_IT};
-use crate::health;
+use crate::line::{Kept, Line};
 use crate::link::{self, Stream};
 use crate::log;
 use crate::owners::{Owner, OwnerTable, engine_path};
@@ -45,6 +44,8 @@ const SPARE_CONNECTIONS: usize = 32;
 /// How long the supervisor may take to see that the engine has ended, once a connection has failed. A system closes the
 /// files of a process a moment before it reports the end.
 const END_WAIT: Duration = Duration::from_secs(2);
+/// After this time a request without an answer is worth a line in the log.
+const LONG_WAIT: Duration = Duration::from_secs(30);
 /// The header count the engine's server (Bun) reads as well.
 const MAX_HEADERS: usize = 200;
 /// The longest part of a path that goes into the log.
@@ -116,8 +117,8 @@ impl Limits {
     }
 }
 
-/// Files for everything but connections: the engine's pipes, the runtime, the data folder.
-const FILES_BESIDE: u64 = 64;
+/// Files for everything but open requests: the engine's pipes, the runtime, the data folder, connections at rest.
+const FILES_BESIDE: u64 = 80;
 
 /// The front door for one public port.
 #[derive(Debug)]
@@ -127,6 +128,7 @@ pub struct FrontDoor {
     owners: OwnerTable,
     limits: Limits,
     late: Arc<Semaphore>,
+    kept: Arc<Kept>,
 }
 
 impl FrontDoor {
@@ -143,6 +145,7 @@ impl FrontDoor {
             owners,
             limits,
             late: Arc::new(Semaphore::new(LATE_REQUESTS)),
+            kept: Arc::default(),
         }
     }
 
@@ -285,13 +288,14 @@ impl FrontDoor {
             body_limit: self.limits.body,
             label: Arc::clone(label),
             late: Arc::clone(&self.late),
+            kept: Arc::clone(&self.kept),
         };
         tokio::spawn(delivery.run(Request::from_parts(parts, body), reply, left));
         Ok(Exchange { answer, line })
     }
 }
 
-/// A request on its way. Dropping it, or the reply it gives, closes the connection to the engine.
+/// A request on its way. Dropping it, or the reply it gives before its end, closes the connection to the engine.
 #[derive(Debug)]
 struct Exchange {
     answer: oneshot::Receiver<Result<Response<Incoming>, Refusal>>,
@@ -311,7 +315,7 @@ impl Exchange {
             parts,
             Either::Right(Passed {
                 body,
-                _line: self.line,
+                line: Some(self.line),
             }),
         ))
     }
@@ -583,96 +587,145 @@ struct Delivery {
     body_limit: u64,
     label: Arc<str>,
     late: Arc<Semaphore>,
+    kept: Arc<Kept>,
 }
 
 impl Delivery {
-    /// `left` resolves when nobody waits for the reply or reads it any more. The connection is then closed, once the
-    /// request itself has gone out.
+    /// `left` resolves when nobody waits for the reply or reads it any more, with a word when it was read to its end. The
+    /// connection is then kept for another request or, once the request itself has gone out, closed.
     async fn run(
         self,
         request: Request<Upload>,
         reply: oneshot::Sender<Answer>,
-        left: oneshot::Receiver<()>,
+        mut left: oneshot::Receiver<()>,
     ) {
         let sent = Arc::clone(&request.body().sent);
-        let exchange = self.exchange(request, reply);
-        tokio::pin!(exchange);
+        let mut asked = pin!(self.ask(request));
+        let mut line = None;
+        let mut read = false;
         tokio::select! {
-            () = &mut exchange => return,
-            _ = left => {}
+            answer = &mut asked => {
+                let answer = answer.map(|(on, response)| {
+                    line = Some(on);
+                    response
+                });
+                // The receiver is gone when the client is. What went wrong is then told to the log only.
+                if let Err(Err(refusal)) = reply.send(answer) {
+                    refusal.log(&self.label);
+                }
+                let Some(line) = &mut line else {
+                    return;
+                };
+                tokio::select! {
+                    // The reply has been read to its end, or its body says why not.
+                    () = line.drive() => return,
+                    end = &mut left => read = end.is_ok(),
+                }
+            }
+            _ = &mut left => {}
         }
         let mut whole = sent.whole.subscribe();
-        if *whole.borrow_and_update() {
-            return;
-        }
-        // An upload that broke off ends the exchange by itself.
-        let rest = async {
-            tokio::select! {
-                () = &mut exchange => {}
-                _ = whole.wait_for(|w| *w) => {}
+        if !*whole.borrow_and_update() {
+            // An upload that broke off ends the exchange by itself.
+            let rest = async {
+                let whole = whole.wait_for(|w| *w);
+                if let Some(line) = &mut line {
+                    tokio::select! {
+                        () = line.drive() => false,
+                        _ = whole => true,
+                    }
+                } else {
+                    tokio::select! {
+                        answer = &mut asked => {
+                            if let Err(refusal) = answer {
+                                refusal.log(&self.label);
+                            }
+                            false
+                        }
+                        _ = whole => true,
+                    }
+                }
+            };
+            let went_out = match self.late.try_acquire() {
+                Ok(_place) => timeout(LATE_WAIT, rest).await.ok(),
+                Err(_) => None,
+            };
+            if went_out.is_none() {
+                log(format_args!(
+                    "{}: given up, the client has left and the engine did not take the request",
+                    self.label
+                ));
             }
-        };
-        let in_time = match self.late.try_acquire() {
-            Ok(_place) => timeout(LATE_WAIT, rest).await.is_ok(),
-            Err(_) => false,
-        };
-        if !in_time {
-            log(format_args!(
-                "{}: given up, the client has left and the engine did not take the request",
-                self.label
-            ));
+            read &= went_out == Some(true);
+        }
+        if let Some(line) = line.filter(|_| read) {
+            self.kept.keep(line).await;
         }
     }
 
-    async fn exchange(&self, request: Request<Upload>, reply: oneshot::Sender<Answer>) {
-        let answer = |answer: Answer| {
-            // The receiver is gone when the client is. What went wrong is then told to the log only.
-            if let Err(Err(refusal)) = reply.send(answer) {
-                refusal.log(&self.label);
-            }
-        };
-        let stream = match self.connect().await {
-            Ok(stream) => stream,
-            Err(refusal) => return answer(Err(refusal)),
-        };
+    /// Sends the request once and gives the head of the reply, with the connection it came on. That may take as long as it
+    /// needs: the engine can be busy with this very request and answer nobody else meanwhile.
+    async fn ask(&self, request: Request<Upload>) -> Result<(Line, Response<Incoming>), Refusal> {
         let sent = Arc::clone(&request.body().sent);
-        let request = request.map(Either::Right);
-        let wire = TokioIo::new(Wire {
-            stream,
-            sent: Arc::clone(&sent),
-        });
-        let handshake = client::conn::http1::Builder::new()
-            .preserve_header_case(true)
-            .handshake(wire);
-        let (mut sender, connection) = match handshake.await {
-            Ok(both) => both,
-            Err(e) => return answer(Err(Refusal::Unreachable(e.to_string()))),
-        };
-        let ask = async move {
-            // The first thing on every connection, and nothing of the request before it.
-            if let Some(who) = self.engine.identity() {
-                let nothing = Either::Left(Empty::new());
-                let asked = health::verdict(&mut sender, nothing, &who);
-                let Ok(said) = timeout(self.proof_wait, asked).await else {
-                    let wait = self.proof_wait.as_secs_f32();
-                    let why = format!("it did not say who it is within {wait} s");
-                    return answer(Err(Refusal::Unreachable(why)));
-                };
-                match said {
-                    Some(HealthVerdict::Ours) => {}
-                    Some(_) => return answer(Err(Refusal::EngineDown(NOT_IT.to_owned()))),
-                    None => return answer(Err(self.just_ended().await)),
+        let mut request = request.map(Either::Right);
+        let who = self.engine.identity();
+        let mut kept = who.and_then(|who| self.kept.take(&who));
+        let mut long = pin!(sleep(LONG_WAIT));
+        let mut told = false;
+        loop {
+            let again = kept.is_some();
+            let mut line = match kept.take() {
+                Some(_) if !self.engine.runs().await => return Err(self.just_ended().await),
+                Some(line) => line,
+                None => self.open().await?,
+            };
+            let got = {
+                let mut sending = pin!(line.send(request, &sent));
+                tokio::select! {
+                    got = &mut sending => got,
+                    () = &mut long, if !told => {
+                        told = true;
+                        log(format_args!(
+                            "{}: no answer for {} s, still waiting",
+                            self.label,
+                            LONG_WAIT.as_secs()
+                        ));
+                        sending.await
+                    }
                 }
-                if sender.ready().await.is_err() {
-                    return answer(Err(self.just_ended().await));
+            };
+            let mut error = match got {
+                Ok(response) => return Ok((line, response)),
+                Err(error) => error,
+            };
+            match error.take_message() {
+                // The engine had closed it before, and nothing of the request has gone out. A new one says more.
+                Some(back) if again => {
+                    sent.begun.store(false, Ordering::Release);
+                    sent.whole.send_replace(false);
+                    request = back;
                 }
+                _ => return Err(broken(&error.into_error(), self.body_limit)),
             }
-            sent.begun.store(true, Ordering::Release);
-            let got = sender.send_request(request).await;
-            answer(got.map_err(|e| broken(&e, self.body_limit)));
+        }
+    }
+
+    /// A new connection to the engine that has shown who it is.
+    async fn open(&self) -> Result<Line, Refusal> {
+        let stream = self.connect().await?;
+        let line = Line::new(stream, self.engine.identity()).await;
+        let mut line = line.map_err(|e| Refusal::Unreachable(e.to_string()))?;
+        // The first thing on every connection, and nothing of a request before it.
+        let Ok(said) = timeout(self.proof_wait, line.verdict()).await else {
+            let wait = self.proof_wait.as_secs_f32();
+            let why = format!("it did not say who it is within {wait} s");
+            return Err(Refusal::Unreachable(why));
         };
-        // The connection runs until the reply has been read to its end. Its errors reach the reply's body.
-        let _ = tokio::join!(ask, connection);
+        match said {
+            Some(HealthVerdict::Ours) => Ok(line),
+            Some(_) => Err(Refusal::EngineDown(NOT_IT.to_owned())),
+            None => Err(self.just_ended().await),
+        }
     }
 
     /// A connection that leads to the engine's process.
@@ -763,13 +816,13 @@ fn broken(e: &hyper::Error, limit: u64) -> Refusal {
 
 /// How far a request has come.
 #[derive(Debug)]
-struct Sent {
+pub(crate) struct Sent {
     /// It is its turn on the connection.
-    begun: AtomicBool,
+    pub(crate) begun: AtomicBool,
     /// Its body has been read from the client to the end.
-    body_read: AtomicBool,
+    pub(crate) body_read: AtomicBool,
     /// It has gone out whole.
-    whole: watch::Sender<bool>,
+    pub(crate) whole: watch::Sender<bool>,
 }
 
 impl Sent {
@@ -784,7 +837,7 @@ impl Sent {
 
 /// A request body on its way to the engine.
 #[derive(Debug)]
-struct Upload {
+pub(crate) struct Upload {
     body: Limited<Incoming>,
     /// [`Limits::body_wait`], and its clock while the client owes the next piece.
     wait: Duration,
@@ -840,65 +893,32 @@ impl Body for Upload {
     }
 }
 
-/// The connection to the engine. It notes when the request has gone out whole.
-struct Wire {
-    stream: Stream,
-    sent: Arc<Sent>,
-}
-
-impl AsyncRead for Wire {
-    fn poll_read(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &mut ReadBuf<'_>,
-    ) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.stream).poll_read(cx, buf)
-    }
-}
-
-impl AsyncWrite for Wire {
-    fn poll_write(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &[u8],
-    ) -> Poll<io::Result<usize>> {
-        Pin::new(&mut self.stream).poll_write(cx, buf)
-    }
-
-    fn poll_write_vectored(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        bufs: &[io::IoSlice<'_>],
-    ) -> Poll<io::Result<usize>> {
-        Pin::new(&mut self.stream).poll_write_vectored(cx, bufs)
-    }
-
-    fn is_write_vectored(&self) -> bool {
-        self.stream.is_write_vectored()
-    }
-
-    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        ready!(Pin::new(&mut self.stream).poll_flush(cx))?;
-        // hyper flushes the socket once its own buffer is empty.
-        if self.sent.begun.load(Ordering::Acquire) && self.sent.body_read.load(Ordering::Acquire) {
-            self.sent.whole.send_replace(true);
-        }
-        Poll::Ready(Ok(()))
-    }
-
-    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.stream).poll_shutdown(cx)
-    }
-}
-
 /// The body of a reply: the front door's own, or the engine's.
 type Reply = Either<Full<Bytes>, Passed>;
 
-/// The engine's reply body, piece by piece as it arrives. Dropping it closes the connection to the engine.
+/// The engine's reply body, piece by piece as it arrives. Dropping it before its end closes the connection to the engine.
 #[derive(Debug)]
 struct Passed {
     body: Incoming,
-    _line: oneshot::Sender<()>,
+    line: Option<oneshot::Sender<()>>,
+}
+
+impl Passed {
+    /// It has been read to its end.
+    fn end(&mut self) {
+        if let Some(line) = self.line.take() {
+            let _ = line.send(());
+        }
+    }
+}
+
+/// One without any content is not read at all.
+impl Drop for Passed {
+    fn drop(&mut self) {
+        if self.body.is_end_stream() {
+            self.end();
+        }
+    }
 }
 
 impl Body for Passed {
@@ -909,7 +929,11 @@ impl Body for Passed {
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
     ) -> Poll<Option<hyper::Result<Frame<Bytes>>>> {
-        Pin::new(&mut self.body).poll_frame(cx)
+        let frame = ready!(Pin::new(&mut self.body).poll_frame(cx));
+        if frame.is_none() || self.body.is_end_stream() {
+            self.end();
+        }
+        Poll::Ready(frame)
     }
 
     fn is_end_stream(&self) -> bool {
