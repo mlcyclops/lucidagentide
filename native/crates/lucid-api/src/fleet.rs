@@ -296,6 +296,8 @@ wire! {
 
     /// The ask a lane is waiting on.
     pub struct PendingApproval {
+        /// Names the request in the answer; an older engine sends none.
+        pub id: Option<String>,
         /// What it wants to do.
         pub summary: String,
         /// The ask kind.
@@ -1353,7 +1355,9 @@ impl Client {
             .await
     }
 
-    /// `fleetAnswer`: `scope` is sent only when given.
+    /// `fleetAnswer`: answers the request `ask_id` names ([`PendingApproval::id`]). The id and `scope` are sent
+    /// only when given. When another request is open, the reply has `changed` and that request as
+    /// `pendingApproval`, and nothing was answered.
     ///
     /// # Errors
     ///
@@ -1361,12 +1365,16 @@ impl Client {
     pub async fn fleet_answer(
         &self,
         lane_id: &str,
+        ask_id: Option<&str>,
         allow: Flag,
         scope: Option<ApprovalScope>,
     ) -> Result<Option<Value>, ApiError> {
         let mut body = json!({ "laneId": lane_id, "allow": allow.is_yes() });
-        if let (Some(s), Some(dst)) = (scope, body.as_object_mut()) {
-            dst.insert("scope".to_owned(), json!(s));
+        if let Some(id) = ask_id {
+            body["askId"] = json!(id);
+        }
+        if let Some(s) = scope {
+            body["scope"] = json!(s);
         }
         self.post_data("/api/fleet/answer", &body).await
     }
