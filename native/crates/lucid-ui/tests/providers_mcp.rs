@@ -143,9 +143,9 @@ fn providers_mcp_golden_catalog() {
         let got = normalize_org_catalog(field(c, "input"));
         let want = items(field(c, "output"));
         if name == "idn" {
-            // Pinned divergence: the TS URL parser punycodes the host and keeps the entry; the
-            // port's parser has no IDNA and drops it. Changing either side fails here.
-            assert_eq!(want.len(), 1, "TS keeps the IDN entry");
+            // Pinned: the port's parser has no IDNA and drops the entry; the golden row keeps it.
+            // Changing either side fails here.
+            assert_eq!(want.len(), 1, "the golden row holds the IDN entry");
             assert_eq!(
                 strs(field(&want[0], "officialDomains")),
                 ["xn--bcher-kva.example.com"]

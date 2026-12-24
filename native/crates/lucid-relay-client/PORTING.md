@@ -83,18 +83,16 @@ for the global `fetch` and `Date.now`, plus small JS-compatible helpers (`atob`,
   `store.ts` there takes for "no pairings yet"; the port fails closed.
 - `store`: files are rewritten in the canonical key order. Save drops unknown top-level fields, which matches the
   TS (it writes only `{pairings}`). Unknown fields on a pairing, on `remote` and on `remote.crl` round-trip (the `extra` maps), written with the known
-  fields; the TS keeps its original key order instead. Every mutator (`pair`, `unpair`, `add_lane`, `remove_lane`, `retain_lanes`, `advance_crl`) returns
-  `Err(<io message>)` where the TS `#save` throws; none swallows a failed save. I/O error texts are Rust's, not Node's.
+  fields; the TS keeps its original key order instead. Every mutator (`pair`, `unpair`, `add_lane`, `remove_lane`, `retain_lanes`, `advance_crl`) returns `Err(<io message>)` when the save fails; none swallows a failed save. I/O error texts are Rust's, not Node's.
 - `cli_forwarder`: file contents are read as lossy UTF-8, like `readFileSync(..., "utf8")`.
 
-- `relay_auth`: stricter than the original, `ring` verifies RS256 only for 2048 to 8192 bit keys and an odd exponent of at most 33 bits (at least 3); anything else, a malformed key included, is refused as "bad signature". Firebase signing keys are 2048-bit. Characterized in `tests/char_rsa_1024.rs`.
+- `relay_auth`: `ring` verifies RS256 only for 2048 to 8192 bit keys and an odd exponent of at most 33 bits (at least 3); anything else, a malformed key included, is refused as "bad signature". Firebase signing keys are 2048-bit. Characterized in `tests/char_rsa_1024.rs`.
 
-## Kept bugs and ambiguities
+## Behavior notes
 
-- `parse_key_combo("constructor+a")` and `"toString"` resolve inherited `Object.prototype` members in the TS
-  (`MODIFIER_ALIASES[...]`, `NAMED_KEYS[...]`). Not reproduced: both are refused as unknown. Decision for the owner.
-- `link::parse_share_link` accepts both base64 alphabets in the secret (the TS only maps `-`/`_` then calls `atob`).
-- `relay_auth`: `iat` missing is "issued in the future"; kept.
+- `parse_key_combo` refuses `constructor+a` and `toString` as unknown.
+- `link::parse_share_link` accepts both base64 alphabets in the secret.
+- `relay_auth`: a missing `iat` counts as issued in the future.
 - `browser_keys`: `trim` follows JS whitespace (U+FEFF stripped, U+0085 not).
 
 ## Not ported
@@ -126,10 +124,8 @@ Source: desktop/browser_keys.test.ts (14 tests) -> tests/ts_browser_keys.rs (14 
 Differential (diff/browser_keys.ts): supportedKeyNames 1, parseKeyCombo 85 (empty, whitespace, unicode, astral
 chars over the 60 UTF-16 unit limit, BOM, NBSP, literal plus forms, F-key edges, every alias).
 
-TS oddities:
-- Prototype keys: `MODIFIER_ALIASES["constructor"]` and `NAMED_KEYS["toString"]` resolve to inherited functions, so
-  "constructor+a" parses as `a` with no modifiers and "toString" yields a function as keyCode. Excluded from the
-  differential; the port should refuse both (not a bug worth keeping).
+Behavior notes:
+- `constructor+a` and `toString` are refused as unknown. Prototype keys are not in the differential.
 - `raw.length > 60` counts UTF-16 units, not chars (31 emoji are "too long"). Covered by the differential.
 - `trim()` strips U+FEFF; Rust `str::trim` does not. "\uFEFFa" must parse as `a` (differential case 77).
 
@@ -152,8 +148,7 @@ Differential (diff/device_stt_policy.ts): isStrict 4 (the whole domain), decideS
 supported x provable x status, plus 14 reasons for the unsupported branch: none, empty, blanks, known tokens,
 prose, padded prose, tab, unicode, wrong case).
 
-TS oddity: `UNSUPPORTED_COPY[cap.reason]` with reason "toString"/"constructor" returns an inherited function, so
-`reason` becomes a function, not a sentence. Excluded from the differential; the port should use the generic copy.
+The reasons `toString` and `constructor` get the generic copy; they are not in the differential.
 
 # drive_file mapping
 
@@ -197,9 +192,7 @@ lanes are `StuckLane`. `newlyStuck(...).now` is a `BTreeSet`, fed back as a `Has
 Differential (diff/fleet_status.ts): LANE_STATUS_ORDER 1, laneStatusWord 14, laneIsAttention 14, displayStatus 105,
 newlyStuck 11 (`now` sorted), laneRollup 19.
 
-TS oddity: record lookups on prototype keys (`LANE_STATUS_WORDS["constructor"]`, `"__proto__"`, `"toString"`) return
-inherited values, so a lane with status "constructor" prints "1 function Object() { [native code] }". Excluded
-from the differential; the port should print the raw status.
+A status such as `constructor`, `__proto__` or `toString` prints as it is; these are not in the differential.
 
 # headed_browser_reveal mapping
 
@@ -221,7 +214,7 @@ Source: `desktop/collab/link.test.ts` (13 tests) -> `tests/ts_link.rs` (13 tests
   base64url), formatShareLink 13, formatBrowserLink 10, formatRelayLink 10, formatPwaLink 10, mintRoomLinks 27,
   parseShareLink 35. Error messages are compared except where atob throws (DOMException, recorded as `{error:true}`).
 
-`parse_share_link` reads a link as the original does (atob semantics); the differential cases pin it.
+`parse_share_link` reads a link with `atob` semantics; the differential cases pin it.
 
 # net_addrs: TS test mapping
 
@@ -361,23 +354,20 @@ iat 1_600_000_000 and exp 4_000_000_000.
 
 ## Gaps and disagreements with API.md
 
-- `max_rooms_per_user` / `max_connects_per_minute` are `Option<u32>`; the TS accepts any positive safe integer
-  (for example `"99999999999"`). No differential case exceeds `u32::MAX`.
-- `Jwt.header` / `Jwt.payload` are `serde_json::Map`, but the TS `decodeJwt` also accepts a JSON array there
-  (`typeof [] === "object"`). Array cases are left out of the `decodeJwt` differential; the `verify` differential
-  keeps them (TS reasons `alg must be RS256, got undefined` and `token expired`), so the Rust `verify` must treat a
-  JSON array like an object without named keys rather than as a malformed token.
+- `max_rooms_per_user` / `max_connects_per_minute` are `Option<u32>`. No differential case exceeds `u32::MAX`.
+- `Jwt.header` / `Jwt.payload` are `serde_json::Map`. Array cases are left out of the `decodeJwt` differential; the `verify` differential
+  keeps them: `verify` treats a JSON array like an object without named keys (`alg must be RS256, got undefined`, `token expired`), not as a malformed token.
 - The differential pins JS runtime behavior the port must reproduce: Bun's `Buffer.from(s, "base64url")`,
   `String(alg)` in the refusal text
   (`[object Object]`, `RS256` for `["RS256"]`, `1.5`), `for (k of "abc")` iterating a string `keys` value to an
   empty key set, and the WebCrypto JWK import checks listed above.
 
-## TS oddities (candidates for PORTING.md "kept bugs")
+## Behavior notes: relay_auth
 
 - A token without `iat` is refused as `token issued in the future` (missing iat defaults to +Infinity).
-- `alg: ["RS256"]` is refused with the confusing reason `alg must be RS256, got RS256`.
-- `{"keys":"abc"}` from the JWKS endpoint is silently an empty key set (`unknown signing key`), not an error.
-- `admissionDecision` does not normalize its `allowedEmails` argument; only `createFirebaseVerifier` does.
+- `alg: ["RS256"]` is refused with the reason `alg must be RS256, got RS256`.
+- `{"keys":"abc"}` from the JWKS endpoint is an empty key set (`unknown signing key`).
+- The admission decision compares `allowedEmails` as given; the verifier normalizes them.
 - `Cache-Control` `max-age` is matched case-sensitively (`Max-Age=` is ignored and the ttl fallback applies).
 - `authFromEnv` parses numbers with JS `Number()`: `"0x10"`, `"0b11"`, `"0o7"`, `" 7 "`, `"1e2"`, `".5"`, `"5."` are
   accepted; `"1_000"` is not.
@@ -440,10 +430,9 @@ values are masked to `<ts>` and only `expireAt - lastSeenAt` (the retention) is 
   until `flush()`. With no flush between hooks the TS writes more (less coalescing) and drops fewer rooms at
   `maxPendingRooms`. So the `max_pending_rooms` drop path (`droppedWrites > 0`) has no differential case; the
   `max pending rooms 1 with flushes` case only checks that a cap of 1 with flushes writes everything.
-- `max_pending_rooms` is `Option<usize>`, so the TS error for a non-integer or negative value
-  (`maxPendingRooms must be a positive integer` for 1.5 or -1) is only checked for 0.
+- `max_pending_rooms` is `Option<usize>`, so `maxPendingRooms must be a positive integer` is only checked for 0.
 
-## TS oddities (candidates for PORTING.md "kept bugs")
+## Behavior notes: relay_presence
 
 - `relayPresenceFromEnv` uses `??` for the project: `RELAY_FIRESTORE_PROJECT=""` shadows `RELAY_FIREBASE_PROJECT`
   and fails with `Firestore relay presence requires a project id`.
@@ -614,8 +603,8 @@ sampling loop's record, stop and restart.
 
 The module state of the TS is `NetDiagWatcher` (start, stop, ensure, view) over `WatchLog`. Differences:
 
-- Stricter than the original: `lsof` is started by its absolute path from PATH's absolute entries (ADR-0833).
-- Stricter than the original: each tool run is bounded to 15 s and 4 MiB. A run that reaches either bound is no capture:
+- `lsof` is started by its absolute path from PATH's absolute entries (ADR-0833).
+- Each tool run is bounded to 15 s and 4 MiB. A run that reaches either bound is no capture:
   the last socket snapshot stays instead of reading as "every socket closed".
 - `Debug` of `WatchLog` and `NetDiagView` prints the number of DNS names, not the names.
 - Ticks run one after another, 2 s apart. The TS fires every 2 s and skips a tick while one runs.
@@ -634,7 +623,7 @@ Differential (diff/netdiag.ts): addr 17, netstat 12, lsof 11, tasklist 9, socket
 Source: desktop/collab/sync_state.test.ts (28 `it`) -> tests/ts_sync_state.rs (28 tests plus flooring, a
 non-finite window and label order).
 
-- Lengths come in as `f64` (the TS treats a non-finite one as read in full); counts and positions are `u64`.
+- Lengths come in as `f64` (a non-finite `seen` counts as read in full); counts and positions are `u64`.
 - `auto_window_ms` has no default argument: pass `SYNC_AUTO_WINDOW_MS`.
 - Equal counts sort by an approximation of `localeCompare`: punctuation and space, digits, letters ignoring
   case, lowercase first, then code points. No ICU: accented letters sort after `z`, and punctuation and symbols
@@ -660,12 +649,12 @@ and `Debug` redaction).
   escaped lone surrogate.
 - `bound_transcript` measures a shed code body by its own JSON instead of re-serializing the turn; same sizes.
 
-Kept as in the original: `no-response` settles an empty answer even after streamed text.
+`no-response` settles an empty answer even after streamed text.
 
-Stricter than the original: at most `MAX_BLOCKS_PER_TURN` gate blocks per turn; block texts, tool names,
+At most `MAX_BLOCKS_PER_TURN` gate blocks per turn; block texts, tool names,
 intents, paths and author names are clipped to 1024 units and a longer tool call id is dropped; an in-flight
 answer holds no more than its clip needs; `bound_transcript` counts its budget in UTF-8 bytes. Tests
-`stricter_than_the_original_*` in tests/ts_turn_journal.rs, the in-flight one in `turn_journal.rs`.
+`char_*` in tests/ts_turn_journal.rs, the in-flight one in `turn_journal.rs`.
 
 Differential (diff/turn_journal.ts): clip 7, 30 op scripts (user, fold, since, live, bound at and around the
 exact size; the original counts bytes there). Long strings are written as repeats and long outputs compared by
@@ -684,7 +673,7 @@ Source: desktop/collab/pwa_history.test.ts (7 `it`) -> tests/ts_pwa_history.rs (
 - `parse_history` reads with `lucid_policy::json` (`JSON.parse` rules), which stops at 512 levels of nesting. A
   lone surrogate becomes U+FFFD and a non-finite number inside a kept item becomes `null`.
 - A `null` in the list given to `serialize_history` is skipped; the TS throws.
-- Stricter than the original: `parse_history` does not parse an envelope over `HISTORY_MAX_BYTES`.
+- `parse_history` does not parse an envelope over `HISTORY_MAX_BYTES`.
 
 Differential (diff/pwa_history.ts): serialize 43 (every posture, the byte cap minus one, at and plus one,
 shedding and dropping), parse 28.
@@ -696,9 +685,9 @@ Source: desktop/collab/remote_entitlement.test.ts (21 `it`) -> tests/ts_remote_e
 
 - `RELAY_NOT_ENTITLED_REASON` is `relay_client`'s, as in the TS; the differential pins it to the TS export.
 - `remoteGate(bool, bool)` takes `Account` and `Admission`.
-- Stricter than the original: checkout sends only a token of printable ASCII; it needs an `https://` base URL
+- Checkout sends only a token of printable ASCII; it needs an `https://` base URL
   and returns only an `https://` URL, each with a host; any `error` member refuses; a reply over 64 KiB is
-  refused; the request has a 30 s timeout. Tests `stricter_than_the_original_*` in
+  refused; the request has a 30 s timeout. Tests `char_*` in
   tests/ts_remote_entitlement.rs.
 - The request carries `max_body_bytes` (64 KiB) for the `Fetch` implementation to stop reading at.
 - A claims payload or reply nested over 512 levels reads as malformed: no claims, no URL.
@@ -718,9 +707,9 @@ handler, a broadcast cut short, `reconcile` and a torn-down pipe).
   A broadcast goes to the pipes that existed when it started and are still up.
 - `RelayControlMessage` (`pi-wire`) is defined here: join, leave, room closed.
 
-- Stricter than the original: a torn-down pipe delivers nothing, and `reconcile(live)` sets the pipes to the live
+- A torn-down pipe delivers nothing, and `reconcile(live)` sets the pipes to the live
   guests after a relay reconnect. The coordinator calls it with none.
-- Kept as in the original: a unicast to a peer without a pipe builds one.
+- A unicast to a peer without a pipe builds one.
 
 Differential (diff/fanout_host.ts): 30 op scripts; the log of pipe calls and callbacks is compared.
 
@@ -730,7 +719,7 @@ No TS test file of its own; `validPromptAudio` is tested by `prompt_audio.test.t
 predicates by `signaling.test.ts`.
 
 - `Frame::from_json` is the boundary where a peer's object is checked.
-- Stricter than the original: a field of the wrong type is read as absent; a `hello` whose name is not a string is
+- A field of the wrong type is read as absent; a `hello` whose name is not a string is
   ignored; a frame of over 200000 values is dropped unread; a signal's SDP is at most 64 KiB and its ICE line
   4 KiB.
 - The text is read with `lucid_base::json`: a lone surrogate reads as U+FFFD, and JSON nested past 127 levels or
@@ -769,15 +758,14 @@ control messages and held unicasts). The TS sleeps on real timers; the port has 
   guests there.
 - Before a replacement takes over, `pump` drains the old socket: until it has nothing more, or for the rest of the
   call and one whole further call.
-- Stricter than the original: a host carries nothing held to a new relay connection; an inbound message over 8 MiB
+- A host carries nothing held to a new relay connection; an inbound message over 8 MiB
   or a control message over 64 KiB is dropped; at most 128 control messages are kept before `auth-ok`; held
   envelopes are capped at 16 MiB as well as 256; one `pump` reads 8 MiB or 256 events; a relay's close reason is cut
   to 200 units.
 - A guest that has met the host dials again when the room is closed or gone without the host's goodbye, for ten
-  minutes. Any other guest stops, as in the original.
+  minutes. Any other guest stops.
 - A message over 8 MiB is not sent.
-- Every binary message goes through `intake` (below). A guest stops at one that does not decrypt, kept as in the
-  original; a host drops it.
+- Every binary message goes through `intake` (below). A guest stops at one that does not decrypt; a host drops it.
 - The default clock is monotonic for timers and wall time for liveness.
 
 Differential (diff/relay_client.ts): 28 close cases (14 codes, with and without a reason).
@@ -789,7 +777,7 @@ this crate's) -> tests/ts_relay_policy.rs (1 test plus refusals, entry forms and
 
 - A guest's `CollabSocket` takes only a `RelayUrl`, made by the check for joining. A host's takes only a `HostUrl`,
   made by the check for hosting (next section).
-- `RelayPolicy::from_config` reads the parsed managed configuration. Stricter than the original: what cannot be read
+- `RelayPolicy::from_config` reads the parsed managed configuration. What cannot be read
   is `RelayPolicy::Unreadable` and refuses every relay.
 - A `RelayUrl` is always a parsed ws(s) address without a user name, password, query or fragment, and that is what is
   dialed.
@@ -812,7 +800,7 @@ tests/ts_hosting_relay_policy.rs. The case files are unchanged copies in tests/f
 - `HostUrl` carries the check: the socket asks it before the first dial, each retry and each rotation, and once more
   before it presents the sign-in token. A refusal closes the socket for good. `HostingFacts` is what the check reads,
   anew each time; it cannot be left out.
-- An `ApprovedRelay` holds the parsed address, and rooms are made from that. Stricter than the original: an address
+- An `ApprovedRelay` holds the parsed address, and rooms are made from that. An address
   that is not ws or wss is refused at the start.
 - The token rule is applied again where the socket is made (`ApprovedRelay::sends_token`).
 
@@ -840,7 +828,7 @@ overlapping checks, a stopped share, and dials that wait for their answer.
 
 - The owner holds the one `DirectShare` where the original has a module variable. `pump` runs the check, so an
   answer is polled (`RelayQuestion`).
-- Stricter than the original: `start` asks as well, and no dial goes out before its answer.
+- `start` asks as well, and no dial goes out before its answer.
 - `RelayCheck::ask` names the relay of the share.
 - `RelayCheck::managed` is also true when it is not known whether the device is managed.
 - `WebRtcHostCoordinator::reconnects` counts what the check reacts to.
@@ -852,11 +840,11 @@ model_folder_select.test.ts (4) and fleet_remote.test.ts (3) -> tests/ts_host.rs
 posture and cloud speech, size bounds, roster bound and reopen; the rate limits are under intake).
 
 - The callbacks are one trait, `HostHooks`. `posture` returning `None` stands for a missing or throwing callback.
-- Stricter than the original: every time the transport (re)opens the host forgets its guests and broadcasts
+- Every time the transport (re)opens the host forgets its guests and broadcasts
   `{"t":"rejoin"}`; a write of a number that has not joined is answered with a refusal and a `rejoin`; a hello without
   the token does not lower what its number has; at most 64 guests; a prompt or note is cut to 20000 units, at most 6
   images pass, a lane id over 256 units is ignored, and an echoed protocol string is cut to 32 units.
-- Kept as in the original: `transcriptLimit` 0 replays everything retained.
+- `transcriptLimit` 0 replays everything retained.
 
 Differential (diff/host.ts): 24 op scripts (prompts, events, every guest frame, leaves, options, posture, stop);
 every frame sent and callback made is compared per op.
@@ -869,7 +857,7 @@ model_folder_select.test.ts (3), fleet_remote.test.ts (2) and prompt_audio.test.
 `renderControls` tests of model_folder_select.test.ts belong to `pwa_view`, which is not ported.
 
 - The callbacks are one trait, `GuestHooks`; `view_changed` carries no view, `view()` copies it when asked.
-- Stricter than the original: only `readOnly: false` in a welcome gives edit access.
+- Only `readOnly: false` in a welcome gives edit access.
 - `rejoin` is answered with the normal hello (name, token, `since`), and the lane being watched.
 - Added to the original: each write carries a `wid`, and a prompt, stop or lane stop whose refusal names it is sent
   once more after the next welcome; a hello without a welcome is repeated after 2, 4 and 8 s.
@@ -891,14 +879,13 @@ the handles.
 - A channel gets a `PeerSeal` in place of the room key, so its messages pass the same `intake` as the relay's. One
   that was made on an earlier relay connection reads nothing more.
 - The demux takes 64 peers at once.
-- Kept as in the original: a transient relay close is not reported to the guest.
+- A transient relay close is not reported to the guest.
 
 # intake
 
 No TS original. `diff/share_cases.json` is the contract with the TypeScript end: `rules` in words, `bounds`, and cases
 as data. tests/share_cases.rs runs the cases over the bare relay socket and over the coordinators, and compares every
-bound with the code; tests/share_load.rs has a share under load and over many reconnects. Stricter than the original:
-each message that can change something is taken once, over both paths and across reconnects; frames and bytes are
+bound with the code; tests/share_load.rs has a share under load and over many reconnects. Each message that can change something is taken once, over both paths and across reconnects; frames and bytes are
 counted for each number before decryption; a host drops what does not decrypt, and frames, joins and leaves of number
 0.
 

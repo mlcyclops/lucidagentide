@@ -135,12 +135,10 @@ the engine's; the area is its client.
   (`ask_lucid_panel.ts:519`), which matters only when another window writes the same key. Changes are written
   the frame they happen (`Recs::flush`, also called by the window while the panel is hidden), as `saveMemory`
   writes at once.
-- Chip labels and questions put engine strings (lane names, goal and session titles, follow-ups) in verbatim, as
-  the TS does. They are plain text to the user and to the model; scanning or cleaning them belongs in the engine.
+- Chip labels and questions put engine strings (lane names, goal and session titles, follow-ups) in verbatim.
   The welcome folds their whitespace to one line, as HTML does in a button.
-- A `lanes` that is not an array (or holds `null`) makes the TS reading throw and the panel show no suggestions;
-  `context_from_bodies` returns None for it and the row is empty (`// quirk:` in `lanes_from_fleet`).
-- Follow-ups are kept as in the original: the area shows the reply's list, bounded by the engine's
+- For a `lanes` that is not an array (or holds `null`), `context_from_bodies` returns None and the row is empty (`// quirk:` in `lanes_from_fleet`).
+- Follow-ups: the area shows the reply's list, bounded by the engine's
   `splitFollowups` (`// quirk:` in `wire.rs`).
 - `streaming` comes from the engine's switch blocker (`/api/session/busy`); the app reads its own chat flag.
   `otherSessions` counts the listed sessions less the open one; the app counts the sidebar's rows.
@@ -257,8 +255,8 @@ Notes:
 - The "+" tooltip says `Ctrl+U` on every platform (the TS uses `modCombo`).
 - File bytes are read on the UI thread, and only for a file whose name, size and the policy let it through
   (the size comes from the file system).
-- The image attach policy is kept as in the original: the engine enforces the policy on images.
-- A send while files wait on the policy read says "Ask again in a moment" (the TS would send without them).
+- The engine enforces the policy on images.
+- A send while files wait on the policy read says "Ask again in a moment".
 
 ## Action cards (`cards.rs`, PR 5)
 

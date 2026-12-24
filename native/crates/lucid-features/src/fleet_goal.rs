@@ -115,7 +115,7 @@ impl FleetGoal {
         };
         let now = (this.deps.now)();
         if this.goal.as_mut().is_some_and(|g| recover_tasks(g, now)) {
-            // Best effort, as TS: the recovered goal is kept in memory either way.
+            // Best effort: the recovered goal is kept in memory either way.
             let _ = this.save(this.goal.as_ref());
         }
         this
@@ -138,7 +138,7 @@ impl FleetGoal {
         let out = tick(self.goal.as_mut(), &self.heartbeat, &lanes, started);
         self.agents = out.agents;
         if out.changed {
-            // Best effort, as TS: the tick's result stands in memory and the next change saves it.
+            // Best effort: the tick's result stands in memory and the next change saves it.
             let _ = self.save(self.goal.as_ref());
         }
         self.heartbeat = AosHeartbeat {

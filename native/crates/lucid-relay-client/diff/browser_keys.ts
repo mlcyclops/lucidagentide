@@ -1,8 +1,10 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
 // Differential cases for browser_keys: imports the original TS and records inputs plus outputs.
 import { parseKeyCombo, supportedKeyNames } from "../../../../desktop/browser_keys.ts";
 
-// Inputs that hit Object.prototype keys ("constructor", "toString") are left out on purpose: the TS
-// record lookups return inherited functions there (a TS bug, see MAPPING_browser_keys.md).
+// Inputs that hit Object.prototype keys ("constructor", "toString") are left out on purpose.
 const INPUTS = [
   "", "   ", "\t\n", "Escape", "esc", "ENTER", "return", "pgdn", "pgup", "ArrowDown", "arrowleft", "  Tab  ",
   "a", "A", "7", "/", "\\", " ", "+", "++", "Control++", "Control+ +", "Control+", "+Control", "Control+a",

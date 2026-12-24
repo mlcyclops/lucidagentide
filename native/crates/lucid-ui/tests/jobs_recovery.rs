@@ -1260,7 +1260,7 @@ fn security_216_the_restore_is_skipped() {
     let cases = [
         (null, NO_TURN, "recovered", headline),
         (previous(), RUNNING, "not-recovered", headline),
-        // Not in the TypeScript: what could not be read is said, never taken for "none".
+        // What could not be read is said, never taken for "none".
         (
             previous(),
             r#"{"ok":false,"data":null}"#,

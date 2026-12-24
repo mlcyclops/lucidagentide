@@ -341,7 +341,7 @@ pub fn egress_allow_all_verdict(url: &str) -> EgressVerdict {
 }
 
 /// Whether the policy takes allow-all out of the user's hands: a disable, a non-empty `allowedHosts` (even one of
-/// blanks, as the TS counts the raw list), or a list that cannot be read.
+/// blanks), or a list that cannot be read.
 pub fn egress_allow_all_managed(managed: Option<&ManagedEgressPolicy>) -> bool {
     managed.is_some_and(|m| forbids_allow_all(m) || managed_lists_unreadable(Some(m)))
 }

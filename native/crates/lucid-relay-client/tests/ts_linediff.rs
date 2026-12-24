@@ -82,7 +82,7 @@ fn ts_linediff_patch_stat_counts_content_lines_only() {
     assert_eq!(patch_stat(patch), stat(2, 1));
 }
 
-/// Not in the TS file: the size guard, which the TS only states in a comment.
+/// The size guard.
 #[test]
 fn past_the_cell_limit_the_diff_is_coarse() {
     let old = "same\n".repeat(2001);

@@ -70,7 +70,7 @@ pub enum PreviousRun {
 }
 
 fn pid(v: Option<&Value>) -> Option<u32> {
-    // isPid: a positive integer. JSON numbers past u32 are refused here (TS accepts any positive integer).
+    // isPid: a positive integer. JSON numbers past u32 are refused here.
     super::js_whole(v)
         .filter(|&n| n > 0.0 && n <= f64::from(u32::MAX))
         .and_then(|n| u32::try_from(super::whole_to_i64(n)).ok())

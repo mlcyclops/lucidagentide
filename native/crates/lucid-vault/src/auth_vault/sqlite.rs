@@ -201,7 +201,7 @@ impl AuthStore for SqliteAuthStore {
 
     fn delete_oauth(&self, which: OauthDelete<'_>) -> Result<usize, StoreError> {
         let db = self.open(OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-        // Overwrites the deleted token in the pages it frees; older WAL frames keep it until reused.
+        // Overwrites the deleted token in the pages it frees.
         db.pragma_update(None, "secure_delete", "on")
             .map_err(|e| failed(&e))?;
         let removed = match which {

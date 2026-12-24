@@ -23,7 +23,7 @@ use crate::areas::settings::fetch::{Call, Fetch, Load, b, not_done, ready, refus
 use crate::areas::{AreaCtx, EngineCall};
 
 /// The typed gate (`.china-unlock`): the field and the button, enabled only for the exact word
-/// (trimmed, as the original reads it). True when the button was clicked.
+/// (trimmed). True when the button was clicked.
 pub(super) fn ack_gate(ui: &mut Ui, typed: &mut String, prompt: &str, label: &str) -> bool {
     let w = field_width(ui, trail_width(ui, &[&[("", label)]]));
     let ready = typed.trim() == "ACKNOWLEDGE";

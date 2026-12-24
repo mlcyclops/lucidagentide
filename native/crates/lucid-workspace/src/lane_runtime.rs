@@ -569,7 +569,7 @@ impl LaneRuntime {
         });
         let end = end.or_else(|| (seen == units).then_some(p.len()))?;
         let (head, rest) = p.split_at(end);
-        // Stricter than the original: `/` separates as `\` does, so a path written with either, or
+        // `/` separates as `\` does, so a path written with either, or
         // with both, names the copy's file.
         let folded = |s: &str| s.to_lowercase().replace('/', "\\");
         (folded(head) == folded(&prefix)).then_some(rest)

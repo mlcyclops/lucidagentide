@@ -27,7 +27,7 @@ const VIEW_EVENTS: usize = 200;
 const MAX_DNS: usize = 100;
 const INTERVAL: Duration = Duration::from_secs(2);
 const PROBE_TIMEOUT: Duration = Duration::from_millis(600);
-/// Bounds on one tool run (stricter than the original).
+/// Bounds on one tool run.
 const TOOL_TIMEOUT: Duration = Duration::from_secs(15);
 const TOOL_MAX_BYTES: u64 = 4 * 1024 * 1024;
 
@@ -547,7 +547,7 @@ impl WatchLog {
     }
 }
 
-/// Run a read-only OS tool with no window and no input. "" when it cannot start (as the TS), `None` when
+/// Run a read-only OS tool with no window and no input. "" when it cannot start, `None` when
 /// it ran past `timeout` or its output reached `max` bytes: a cut capture would read as closed sockets.
 fn tool_output(program: &str, args: &[&str], timeout: Duration, max: u64) -> Option<String> {
     let mut cmd = Command::new(program);

@@ -566,7 +566,7 @@ fn ts_lane_transcript_a_prompt_or_a_textless_answer_copies_as_the_plain_turn() {
     assert_eq!(turn_reply_text(&tools_only), turn_copy_text(&tools_only));
 }
 
-/// Not in the TS file: the input cap counts UTF-16 units.
+/// The input cap counts UTF-16 units.
 #[test]
 fn the_input_cap_counts_utf16_units() {
     let input = format!("{}\u{1f600}tail", "x".repeat(LANE_INPUT_CAP - 1));
@@ -580,7 +580,7 @@ fn the_input_cap_counts_utf16_units() {
     assert!(rest.starts_with("[truncated: 5 more characters"), "{rest}");
 }
 
-/// Not in the TS file: commands, code and transcript text stay out of `Debug`.
+/// Commands, code and transcript text stay out of `Debug`.
 #[test]
 fn debug_prints_no_content() {
     let tool = LaneToolRow {

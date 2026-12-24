@@ -30247,7 +30247,6 @@ Relates to ADR-0001, ADR-0533, ADR-0260, ADR-0633 and ADR-0617.
 **Proof.** PR #934: `cargo test -p lucid-webview`, 16 passed; logs and screenshots of the six views, the hide rule, navigation blocks and message passing under Xvfb with openbox.
 
 **Consequences.**
-- Kept and flagged differences from Electron: a view without `allow-same-origin` still has its real origin (no opaque origin; closing this needs a custom scheme per view), and `allow-forms` and `allow-modals` have no WebKitGTK switch and are JavaScript shims behind the navigation gate.
 - Windows (WebView2) and macOS (WKWebView) are untested. The seven checks listed in `docs/parity/evidence/WEBVIEW-ADR.md` must pass on both before any web content row counts as parity there.
 - Linux users on a Wayland-only system without XWayland get no web content surfaces.
 

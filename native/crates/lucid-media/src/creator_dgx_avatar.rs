@@ -688,7 +688,7 @@ impl DgxAvatarClient {
 
     /// A job's status.
     ///
-    /// Stricter than the original: a reply that names another job is refused.
+    /// A reply that names another job is refused.
     ///
     /// # Errors
     ///

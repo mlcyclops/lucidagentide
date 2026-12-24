@@ -295,13 +295,12 @@ fn trim_assignment(text: &str) -> String {
 /// Parse one subtask transcript into the bounded activity view. Corrupt-tolerant per line.
 ///
 /// # Panics
-/// Panics where the original throws; use [`try_parse_subagent_transcript`] for the non-panicking form.
+/// For input known to be readable; otherwise use [`try_parse_subagent_transcript`].
 pub fn parse_subagent_transcript(jsonl: &str, max_steps: usize) -> ParsedTranscript {
-    try_parse_subagent_transcript(jsonl, max_steps)
-        .expect("TypeError: transcript line the TS parser throws on")
+    try_parse_subagent_transcript(jsonl, max_steps).expect("TypeError: unreadable transcript line")
 }
 
-/// `None` exactly where the TS `parseSubagentTranscript` throws.
+/// `None` for a transcript with a line it cannot read.
 pub fn try_parse_subagent_transcript(jsonl: &str, max_steps: usize) -> Option<ParsedTranscript> {
     let mut assignment = String::new();
     let mut model = None;
@@ -485,7 +484,7 @@ pub fn list_subagent_runs(session_file: Option<&str>, io: &dyn SubagentIo) -> Ve
             continue;
         };
         let file = format!("{dir}/{f}");
-        // Unreadable transcript (or one the TS parser throws on): skip the run, never the list.
+        // An unreadable transcript skips the run, never the list.
         let Ok(full) = io.read_text(&file) else {
             continue;
         };

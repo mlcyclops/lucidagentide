@@ -62,9 +62,9 @@ Tests: 14 of the 24 in `ask_lucid_features.test.ts` are ported, and 2 in part: "
 - Functions that returned a new object change the goal in place and say whether they did, so the store still skips unchanged writes. `control`, `set_criterion`, `set_task_check` and `cancel_task` change nothing when they refuse.
 - `control`, `set_criterion` and `set_task_check` take `AosControl` and `AosMark` instead of raw strings and booleans.
 - Integers serialize without `.0`, as `JSON.stringify` writes them. Other magnitudes below 1e-5 or from 1e16 up are spelled differently (`5e-6` for TS `0.000005`, `1e+16` for TS `10000000000000000`); they read back equal, and only there do the goal file's bytes differ from the TS one.
-- `parse_goal` is stricter than TS on values only a hand edit produces: the status and budget caps must have their real types, unknown fields are dropped instead of kept, a task's optional fields of the wrong type read as absent, and unreadable attempt counts allow no further retry.
-- Stricter than the original: a task depending on a task that is not there (hand edit) is cancelled.
-- Stricter than the original: `parse_check_verdict` stops after reading 4 MiB in all and then fails every check. A balanced object that is JSON but that `serde_json` cannot hold (nesting over 128, a number beyond f64) ends the search and fails every check, so no later or inner object answers for it.
+- `parse_goal`, on values only a hand edit produces: the status and budget caps must have their real types, unknown fields are dropped, a task's optional fields of the wrong type read as absent, and unreadable attempt counts allow no further retry.
+- A task depending on a task that is not there (hand edit) is cancelled.
+- `parse_check_verdict` stops after reading 4 MiB in all and then fails every check. A balanced object that is JSON but that `serde_json` cannot hold (nesting over 128, a number beyond f64) ends the search and fails every check, so no later or inner object answers for it.
 - A UTF-16 cut (result tail, error head, verdict detail) drops a surrogate pair it would split; TS keeps half.
 - `Debug` of goals, criteria, tasks, checks and dispatches prints ids and lengths, not titles, criteria, blocked reasons, prompts, commands or results.
 - `lucid-api::fleet::AosSnapshot` is the client's opaque wire view of the same snapshot.
@@ -77,7 +77,7 @@ Tests: all 24 of `aos.test.ts`, plus branch tests. Differential: seeded runs of 
 - `lanes` returns a `Result`; an error is what a throwing tick is in TS (`consecutive_errors` and the `[aos] heartbeat tick failed` line on stderr).
 - The write is `lucid_base::atomic_file::write_atomic` (random temp suffix and fsync, where TS names the temp by pid).
 - The goal file is read only when it is a regular file of at most 16 MiB (`state_file::read_capped`, which never blocks on a FIFO).
-- Stricter than the original: dismissing reports a failed delete other than "not found".
+- Dismissing reports a failed delete other than "not found".
 - On Windows the home folder is `USERPROFILE` (`lucid_session::util::home_dir`); untested here. Without a home, `fleet_goal_path` is `None`.
 - New dependency: `uuid` (already a workspace dependency) for the goal id, TS `randomUUID`.
 
@@ -86,8 +86,8 @@ Tests: all 6 of `fleet_goal.test.ts`, plus disk and dispatch edges.
 ## browser_snapshot (`desktop/browser_snapshot.ts`)
 
 - The page scripts are the TS template literals as evaluated; the differential holds them and every built script byte for byte.
-- `BrowserAction::from_value` is stricter than `isBrowserAction`: the optional fields must be strings (or absent), `kind` must be a string, and `node` must be a whole number no larger than 2^53. Fields the type does not name are dropped.
-- `BrowserPage::from_value` also requires `w`, `h`, both scroll numbers, a `fingerprint` and only valid actions; `is_browser_page_shape` is the TS check.
+- In `BrowserAction::from_value` the optional fields must be strings (or absent), `kind` must be a string, and `node` must be a whole number no larger than 2^53. Fields the type does not name are dropped.
+- `BrowserPage::from_value` also requires `w`, `h`, both scroll numbers, a `fingerprint` and only valid actions; `is_browser_page_shape` checks the shape only.
 - `BrowserFreshness::from_value` reads an `act` body's `fresh`; it keeps `guard: null` apart from a missing guard and drops fields the type does not name.
 - Freshness values are compared as parsed JSON. Both sides must go through the same parser, since `serde_json` may differ from JavaScript in the last digit of a long float.
 - `Debug` of actions, pages and freshness prints no label, value, address or text.
@@ -159,14 +159,14 @@ Tests: all 3 of `eta_backtest.test.ts`.
 
 ## vault_env (`desktop/vault_env.ts`)
 
-- The TS changes `process.env`. `VaultEnv` is a value: what the process was started with and the changes on top. `apply_to` gives them to a child, `get` and `set` read and change one name. The environment of the running process stays as it is.
+- `VaultEnv` is a value: what the process was started with and the changes on top. `apply_to` gives them to a child, `get` and `set` read and change one name. The environment of the running process stays as it is.
 - The settings (embeddings, Creator refs, Local Providers) are read through a closure at each refresh; `settings_store.ts` is not part of this crate.
 - A key the process was started with is used at every refresh while its provider keeps its vault entry and host. The report's `names` are those from the vault.
 - Beside `LUCID_GIT_PAT_<HOST>` goes `LUCID_GIT_HOST_<HOST>`, the host the token was saved for, or `LUCID_GIT_LABEL_HOST_<HOST>` when only the entry's label names one (`lucid_vault::cred_env`). `redact_names` leaves both out.
-- `apply_to` is for the start of an agent alone; no other child gets these variables. `VaultEnv` holds the values as text for the life of the engine, so the engine is started with core dumps off.
-- The TS logs the names after each change; here the caller has them in `VaultEnvReport`.
+- `apply_to` is for the start of an agent alone; no other child gets these variables.
+- The caller has the names after each change in `VaultEnvReport`.
 
-The TS has no tests of its own; there are 7 `char_vault_env_*`.
+Tests: 7 `char_vault_env_*`.
 
 ## vault_env_import (`desktop/vault_env_import.ts`)
 

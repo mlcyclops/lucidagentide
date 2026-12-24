@@ -1,8 +1,10 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
 // Differential cases for fleet_status: imports the original TS and records inputs plus outputs.
 import { LANE_ATTENTION, LANE_STATUS_ORDER, LANE_STATUS_WORDS, displayStatus, laneRollup, newlyStuck } from "../../../../desktop/collab/fleet_status.ts";
 
-// Object.prototype keys ("constructor", "toString", "__proto__") are left out of every status list: the TS
-// record lookups return inherited values there (a TS bug, see MAPPING_fleet_status.md).
+// Object.prototype keys ("constructor", "toString", "__proto__") are left out of every status list.
 const STATUSES = [...LANE_STATUS_ORDER, "", "hibernating", "Working", "\u00e9tat", "needs approval", "done "];
 
 type In = { status: string; stuck?: boolean; livenessState?: string };

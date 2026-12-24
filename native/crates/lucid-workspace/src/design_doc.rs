@@ -17,7 +17,7 @@ pub fn design_doc_path(workspace_dir: &str) -> String {
     join(&[workspace_dir, DESIGN_DOC_NAME])
 }
 
-/// /(^|[\\/])DESIGN.md$/i, kept as in the original: the "." matches any code unit except a line terminator. Case
+/// /(^|[\\/])DESIGN.md$/i: the "." matches any code unit except a line terminator. Case
 /// folding is ASCII only (JS /i without the u flag).
 pub fn is_design_doc_path(p: &str) -> bool {
     let u: Vec<u16> = p.encode_utf16().collect();

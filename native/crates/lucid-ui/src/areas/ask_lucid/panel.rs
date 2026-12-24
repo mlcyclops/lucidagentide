@@ -616,7 +616,7 @@ impl AskLucid {
                 } => {
                     bubble(bg_lucid).show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        // A refused URL is not opened; the TS policy drops it silently too.
+                        // A refused URL is not opened.
                         if let Some(url) = markdown::show_links(ui, doc) {
                             let _ = ctx.open_external(&url);
                         }

@@ -68,8 +68,7 @@ pub(crate) fn run(m: &Value) {
             });
         let got = json!({ "digest": artifact.digest, "receipt": receipt, "manifest": manifest, "loaded": loaded });
         let mut want = c["out"].clone();
-        // Stricter than the original on Windows, which has no `"` in a name: nothing is written for
-        // such a skill, where the original stops at that file.
+        // Windows has no `"` in a name: nothing is written for such a skill.
         if cfg!(windows) && artifact.resources.iter().any(|r| r.path.contains('"')) {
             want["receipt"]["ok"] = json!(false);
             want["receipt"]["reason"] = json!("a name or resource path that Windows cannot keep");

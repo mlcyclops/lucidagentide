@@ -375,7 +375,7 @@ fn ts_turn_journal_bound_sheds_thinking_then_drops_whole_turns() {
     assert!(r2.turns.iter().all(|t| t.thinking.is_none()));
 }
 
-// Not in the TS file: clip counts UTF-16 units, and Debug never prints conversation text.
+// Clip counts UTF-16 units, and Debug never prints conversation text.
 #[test]
 fn clip_counts_utf16_units_and_a_split_pair_shows_the_replacement_char() {
     assert_eq!(clip("ab\u{1f600}", 4), "ab\u{1f600}");
@@ -384,7 +384,7 @@ fn clip_counts_utf16_units_and_a_split_pair_shows_the_replacement_char() {
 }
 
 #[test]
-fn stricter_than_the_original_every_journal_field_is_bounded() {
+fn char_every_journal_field_is_bounded() {
     let long = "x".repeat(5_000);
     let mut j = TurnJournal::default();
     j.user("q", Some(&long));
@@ -417,7 +417,7 @@ fn stricter_than_the_original_every_journal_field_is_bounded() {
 }
 
 #[test]
-fn stricter_than_the_original_a_tool_call_id_is_kept_up_to_the_field_clip() {
+fn char_a_tool_call_id_is_kept_up_to_the_field_clip() {
     let mut j = TurnJournal::default();
     let at = "i".repeat(1_024);
     j.fold(JournalEvent::Tool(tool(&at, "bash", "")));
@@ -428,7 +428,7 @@ fn stricter_than_the_original_a_tool_call_id_is_kept_up_to_the_field_clip() {
 }
 
 #[test]
-fn stricter_than_the_original_the_replay_budget_counts_bytes() {
+fn char_the_replay_budget_counts_bytes() {
     let wide = "\u{6f22}".repeat(TRANSCRIPT_CLIP);
     let input: Vec<TranscriptTurn> = (1..=40)
         .map(|i| {

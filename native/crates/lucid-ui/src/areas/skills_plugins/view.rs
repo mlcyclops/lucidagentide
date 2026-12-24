@@ -417,7 +417,7 @@ fn inspect_body(ui: &mut Ui, ctx: &AreaCtx<'_>, v: &InspectView) -> bool {
     // What the engine's label means, shown for every label: this crate does not decide which
     // labels lock enabling (ADR-R001 amendment 1).
     ui.label(RichText::new(trust_tip(trust)).small().color(muted(ctx)));
-    // The TS passes an empty description here, so the description check always fails (kept).
+    // The description is passed empty here, so the description check always fails.
     for item in readiness_checklist(&v.name, "", trust, v.body.as_deref()) {
         let (mark, color) = if item.ok {
             ("ok:", tok(ctx, "txt-2", Color32::LIGHT_GRAY))

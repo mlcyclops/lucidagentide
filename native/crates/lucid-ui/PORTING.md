@@ -119,7 +119,7 @@ Line numbers point at the key constant unless a get/set line is given.
 
 ## New agent form: Find repos
 
-- Stricter than the original: a token belongs to the host it was typed for. A changed host, an
+- A token belongs to the host it was typed for. A changed host, an
   ssh remote or a picked repo drops it (`tests/fleet_spawn.rs`
   `spawn_token_belongs_to_the_host_it_was_typed_for`, `tests/fleet_repo_picker.rs`
   `a_local_pick_drops_the_typed_token`).

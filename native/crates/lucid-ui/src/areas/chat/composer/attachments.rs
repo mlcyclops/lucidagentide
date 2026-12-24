@@ -103,7 +103,7 @@ pub fn accept_attachment(
         .map(str::trim)
         .filter(|n| !n.is_empty())
         .map(str::to_owned);
-    // Quirk kept: the stored data_url is the caller's original string, not the re-serialized one.
+    // The stored data_url is the caller's original string, not the re-serialized one.
     Ok(Attachment {
         id: id.to_owned(),
         data_url: data_url.to_owned(),

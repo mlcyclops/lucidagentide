@@ -1260,7 +1260,7 @@ impl DgxVisionClient {
 
     /// A job's view.
     ///
-    /// Stricter than the original: a reply that names another job is refused.
+    /// A reply that names another job is refused.
     ///
     /// # Errors
     ///

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
 // Differential cases for device_stt_policy: imports the original TS and records inputs plus outputs.
 import { decideSttMode, isStrict, type HostPosture, type SttCapability } from "../../../../desktop/collab/device_stt_policy.ts";
 
@@ -8,8 +11,7 @@ const POSTURES: HostPosture[] = [
   { cui: false, lockdown: true },
 ];
 const STATUSES = ["available", "downloadable", "downloading", "unavailable", "unknown"] as const;
-// Reasons that are Object.prototype keys ("toString", "constructor") are left out: the TS record lookup
-// returns an inherited function there (a TS bug, see MAPPING_device_stt_policy.md).
+// Reasons that are Object.prototype keys ("toString", "constructor") are left out.
 const REASONS: (string | undefined)[] = [
   undefined, "", "   ", "installed-pwa-ios", "ios-webkit", "no-api", "probe-failed", "some-future-token",
   "the microphone permission was denied", "  padded prose reason  ", "tab\tseparated", "\u00fcnicode reason \u{1F600}",

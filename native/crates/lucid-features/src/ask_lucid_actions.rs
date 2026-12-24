@@ -11,7 +11,7 @@
 //! - an [`AskAction`] is rebuilt from the fields named here, never passed through, and it cannot be
 //!   deserialized, so [`validate_action`] is the only way an engine gets one
 //! - a lane or task id must be one that was in the snapshot Lucid was shown
-//! - every text is bounded (UTF-16 units, as TS `length`), and one-line fields are made one line
+//! - every text is bounded (UTF-16 units), and one-line fields are made one line
 //! - at most [`MAX_ACTIONS`] per reply
 //!
 //! A dropped action is counted, so the panel can say that something proposed was not shown.

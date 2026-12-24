@@ -107,7 +107,7 @@ fn tell_end(pid: rustix::process::Pid) -> rustix::io::Result<OwnedFd> {
 enum Process {
     Open(std::os::windows::io::OwnedHandle),
     Gone,
-    /// It exists and may not be opened. It counts as running, as in the original.
+    /// It exists and may not be opened. It counts as running.
     Closed,
 }
 

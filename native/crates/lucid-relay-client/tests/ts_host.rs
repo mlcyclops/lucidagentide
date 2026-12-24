@@ -1069,7 +1069,7 @@ fn the_roster_is_bounded() {
 }
 
 #[test]
-fn stricter_than_the_original_a_reopened_transport_starts_with_an_empty_roster() {
+fn char_a_reopened_transport_starts_with_an_empty_roster() {
     let (host, mock, calls) = start(Setup::default());
     mock.open();
     mock.hello_with(1, "editor", Some(TOKEN_B64), None);

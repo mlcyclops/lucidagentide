@@ -297,7 +297,7 @@ fn load_failure_is_shown() {
 }
 
 /// SETTINGS-337: with "Allow all" on and no managed lock the list and form draw at 0.55 opacity
-/// (`.wl-standby`) and stay usable, as in the original; the snapshot pins the dimming.
+/// (`.wl-standby`) and stay usable; the snapshot pins the dimming.
 #[test]
 fn allow_all_dims_list_and_form() {
     let mut h = open(lucid_dark(), WIDE, engine("list", "posture-default"));

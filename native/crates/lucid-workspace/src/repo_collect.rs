@@ -8,7 +8,7 @@
 //! reads recent commits across branches and, on GitHub with a signed-in `gh`, the pull requests. Every
 //! network reach-out leaves a security event. The output goes to [`crate::repo_activity`].
 //!
-//! Stricter than the original: nothing is fetched into the user's repository, and nothing in it is
+//! Nothing is fetched into the user's repository, and nothing in it is
 //! written. The remote's URL is read from it once; LUCID fetches that URL into a bare repository of
 //! its own (`OwnRepo`), with its own settings and no hooks, and reads the remote's branches there. It
 //! lives in a private folder under `ReportHost::fetch_dir` for as long as one repo of one report is

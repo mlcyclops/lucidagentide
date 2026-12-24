@@ -126,7 +126,7 @@ fn char_env_name_policy_a_workspace_secret_never_takes_a_reserved_name() {
 }
 
 #[test]
-fn char_env_name_policy_stricter_than_the_original() {
+fn char_env_name_policy_extra_reserved_names() {
     for name in [
         "NPM_CONFIG_REGISTRY",
         "electron_run_as_node",

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! `desktop/vault_env.ts` has no tests of its own; these describe what the port does.
+//! What the port of `desktop/vault_env.ts` does.
 
 mod vault_common;
 

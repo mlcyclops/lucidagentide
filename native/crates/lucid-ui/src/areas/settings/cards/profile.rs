@@ -137,8 +137,7 @@ impl Profile {
 }
 
 impl Profile {
-    /// The typed values stay (`state.username = u`); only the attribution is taken. Stricter than the
-    /// original: a refused or failed save says so.
+    /// The typed values stay (`state.username = u`); only the attribution is taken. A refused or failed save says so.
     fn saved(&mut self, ctx: &AreaCtx<'_>, r: Result<Value, String>) {
         let refused = match &r {
             Ok(v) if b(v, "ok") => None,

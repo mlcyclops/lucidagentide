@@ -64,7 +64,7 @@ The geometry modules (`geom`) and the resize, encode and import modules (`export
 - `agent_view`: `buildAgentManifest` is `build_agent_manifest`, types `Manifest*`. It takes
   `geom::path::path_bbox` from the geometry unit (`src/geom`, see its notes).
 
-Kept quirk: a tile with the wrong channel count under a key stops `write_raster` after the tiles before it
+A tile with the wrong channel count under a key stops `write_raster` after the tiles before it
 were written.
 
 ## Test map

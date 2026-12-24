@@ -756,9 +756,8 @@ fn str_of<'a>(v: &'a Json, k: &str) -> &'a str {
     v.get(k).and_then(Json::as_str).unwrap_or_default()
 }
 
-/// The lanes of a `/api/fleet/status` body; None when the TS mapping would throw.
-// quirk: `(fleet?.lanes ?? []).map(..)` throws on a `lanes` that is not an array (and on a `null`
-// lane), the app's `recSignals` rejects, and the panel shows no suggestions at all.
+/// The lanes of a `/api/fleet/status` body; None for a `lanes` that is not an array (or holds
+/// `null`), and the panel then shows no suggestions.
 pub fn lanes_from_fleet(body: Option<&str>) -> Option<Vec<RecLane>> {
     let d = data(body);
     let lanes = match d.as_ref().and_then(|d| d.get("lanes")) {

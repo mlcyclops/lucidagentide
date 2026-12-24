@@ -12,7 +12,7 @@
 //! database file. Each method is one narrow query, so a token blob is read only for a snapshot and a disconnect
 //! reads no row.
 //!
-//! Best effort, as in TS: any failure is reported as nothing done, never a panic. It is a convenience repair,
+//! Best effort: any failure is reported as nothing done, never a panic. It is a convenience repair,
 //! not a security gate.
 //!
 //! **Every function blocks**: it opens the database and waits up to 2 s for each lock, and
