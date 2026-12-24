@@ -87,6 +87,11 @@ impl ApiEngine {
         (self.repaint)();
     }
 
+    /// Asks for a frame: something changed that the window reads itself.
+    pub fn wake(&self) {
+        (self.repaint)();
+    }
+
     async fn send(client: &Client, call: EngineCall) -> Result<String, EngineError> {
         let req = match call.method {
             Method::Get => client.get(&call.path),

@@ -101,6 +101,7 @@ impl Wire {
             );
             // Nobody listens for the first health wait or a Retry.
             let _ = tx.send(r.unwrap_or_else(|o| o));
+            engine.wake();
         });
         rx
     }
@@ -271,7 +272,7 @@ impl App {
                     if self.last_check.elapsed() >= LIVENESS_EVERY {
                         self.last_check = Instant::now();
                         if let Ok(mut run) = w.run.try_lock() {
-                            let down = run.exited() || run.is_between_engines();
+                            let down = run.is_down();
                             // A restart from the window marks it itself.
                             if down == w.engine.is_running() && self.restarting.is_none() {
                                 if down {
@@ -285,7 +286,6 @@ impl App {
                             }
                         }
                     }
-                    ctx.request_repaint_after(LIVENESS_EVERY);
                 }
                 if let Some((what, mut tickets)) = self.shell.take_relaunch() {
                     let refused = match (what, &self.wire) {
@@ -381,6 +381,20 @@ fn observe(run: &Shared<EngineRun>, ending: &AtomicBool) {
     }
 }
 
+/// Looks after the engine and wakes the window when there is something to see, so that a window at
+/// rest is not drawn for it.
+fn watch(run: &Shared<EngineRun>, engine: &ApiEngine, ending: &AtomicBool) {
+    while !ending.load(Ordering::SeqCst) {
+        std::thread::sleep(LIVENESS_EVERY);
+        let news = run
+            .try_lock()
+            .is_ok_and(|mut r| r.is_down() == engine.is_running() || r.has_notice());
+        if news {
+            engine.wake();
+        }
+    }
+}
+
 /// Starts the engine on a thread of its own, so that the window is there at once. The receiver gets
 /// the engine side, its health wait under way.
 fn start_engine(
@@ -395,6 +409,9 @@ fn start_engine(
             w.settle(wait_ready);
             let (run, ending) = (Arc::clone(&w.run), Arc::clone(&w.ending));
             std::thread::spawn(move || observe(&run, &ending));
+            let (run, ending) = (Arc::clone(&w.run), Arc::clone(&w.ending));
+            let engine = w.engine.clone();
+            std::thread::spawn(move || watch(&run, &engine, &ending));
         }
         // The window may be gone already; then the run is ended through `end`.
         let _ = tx.send(w);
