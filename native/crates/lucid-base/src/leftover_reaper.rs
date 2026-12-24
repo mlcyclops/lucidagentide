@@ -776,7 +776,7 @@ pub struct SystemProcesses {
 impl SystemProcesses {
     /// This machine's table.
     pub fn new() -> Self {
-        /// One for the whole process: a query that hangs must not cost a thread per caller.
+        /// One for the whole process, so that at most one thread of it waits for the system.
         static SLOT: LazyLock<Arc<Slot>> = LazyLock::new(Arc::default);
         Self {
             slot: Arc::clone(&SLOT),

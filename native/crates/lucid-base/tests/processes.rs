@@ -216,10 +216,10 @@ fn a_thread_is_no_process() {
     thread.join().expect("joined");
 }
 
-/// Runs `test` of this file again as `script` starts it ("$@"), in namespaces that `flags` name. The second
-/// one finds `INSIDE` set. Where the system gives this user no namespaces, it does not run.
+/// Runs the test `name` of this file again as `script` starts it ("$@"), in namespaces that `flags` name. The second
+/// one finds `INSIDE` set. `false` where the system gives this user no namespaces, and it did not run.
 #[cfg(target_os = "linux")]
-fn in_namespaces(test: &str, flags: &str, script: &str) {
+fn in_namespaces(name: &str, flags: &str, script: &str) -> bool {
     let run = |command: &[&str]| {
         let mut unshare = Command::new("unshare");
         unshare
@@ -228,16 +228,15 @@ fn in_namespaces(test: &str, flags: &str, script: &str) {
         unshare.env(INSIDE, "1").stdin(Stdio::null()).output()
     };
     if !run(&["true"]).is_ok_and(|out| out.status.success()) {
-        println!("not run: no namespaces here");
-        return;
+        return false;
     }
     let this = std::env::current_exe().expect("this program");
     let this = this.to_str().expect("a path");
-    let out = run(&[this, "--exact", test, "--nocapture"]).expect("unshare");
-    let text = [out.stdout, out.stderr].concat();
-    let text = String::from_utf8_lossy(&text);
-    assert!(out.status.success(), "{text}");
-    assert!(text.contains("1 passed"), "{text}");
+    let out = run(&[this, "--exact", name, "--nocapture"]).expect("unshare");
+    let said = [out.stdout, out.stderr].concat();
+    let said = String::from_utf8_lossy(&said);
+    assert!(out.status.success() && said.contains("1 passed"), "{said}");
+    true
 }
 
 #[cfg(target_os = "linux")]
@@ -249,11 +248,16 @@ const INSIDE: &str = "LUCID_TEST_INSIDE";
 fn a_process_that_may_not_be_seen_is_not_gone() {
     const TEST: &str = "a_process_that_may_not_be_seen_is_not_gone";
     match std::env::var(INSIDE).as_deref() {
-        Err(_) => in_namespaces(
-            TEST,
-            "-Urpfm",
-            "mount -t proc -o hidepid=2 proc /proc && exec setpriv --bounding-set=-all --inh-caps=-all \"$@\"",
-        ),
+        Err(_) => {
+            let ran = in_namespaces(
+                TEST,
+                "-Urpfm",
+                "mount -t proc -o hidepid=2 proc /proc && exec setpriv --bounding-set=-all --inh-caps=-all \"$@\"",
+            );
+            if !ran {
+                println!("not run: no namespaces here");
+            }
+        }
         // The process nobody may see, and its child, which looks.
         Ok("1") => {
             let this = std::env::current_exe().expect("this program");
@@ -284,7 +288,10 @@ fn a_process_that_may_not_be_seen_is_not_gone() {
 fn the_proc_of_another_pid_namespace_is_not_read() {
     if std::env::var(INSIDE).is_err() {
         let test = "the_proc_of_another_pid_namespace_is_not_read";
-        return in_namespaces(test, "-Upf", "exec \"$@\"");
+        if !in_namespaces(test, "-Upf", "exec \"$@\"") {
+            println!("not run: no namespaces here");
+        }
+        return;
     }
     let own = std::process::id();
     let mut processes = SystemProcesses::new();
