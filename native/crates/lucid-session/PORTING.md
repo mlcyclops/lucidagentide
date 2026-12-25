@@ -1,6 +1,6 @@
 # lucid-session porting notes
 
-Base: `desktop/*.ts` at repo HEAD 83896e85. Dependency: `serde_json` (preserve_order) for JSON parsing and printing; no std equivalent. No async runtime: nothing here is inherently async I/O.
+Base: `desktop/*.ts` at repo HEAD 83896e85. Dependencies: `serde_json` (preserve_order) for JSON parsing and printing (no std equivalent); `lucid-base` for `HEALTH_PROBE_NOTE` (interject_store). No async runtime: nothing here is inherently async I/O.
 
 ## TypeScript copied
 
@@ -42,6 +42,7 @@ commit in the last column, the one that brought the port in.
 | turn_pending | desktop/turn_pending.ts | 7a57563fd3a3 |
 | turn_recovery | desktop/turn_recovery.ts | 3c96082dba46 |
 | ailoc_log | desktop/ailoc_log.ts | aec58feb51fc |
+| interject_store | desktop/interject_store.ts | 04722612877e |
 
 Test mapping: each `desktop/<m>.test.ts` maps to `tests/ts_<m>.rs` (Test's table lives with the tests).
 
@@ -64,6 +65,7 @@ Test mapping: each `desktop/<m>.test.ts` maps to `tests/ts_<m>.rs` (Test's table
 - subagent_activity: `Date.parse` handles ISO forms only (date-time without offset, lowercase `t`/`z` and non-ISO formats give 0). Runs sort byte-wise, not `localeCompare`. `parse_subagent_transcript` (API.md, used by the tests) panics where the original throws, kept as in the original; `try_parse_subagent_transcript` is the non-panicking form and the only one the library itself calls, so `list_subagent_runs` skips such runs. Paths join with `/`, no `..` normalization.
 - session_steps: process-global state in a Mutex; `HOME` then `USERPROFILE` for the home dir.
 - tool_input: BigInt and cyclic input cannot exist in `serde_json::Value`; those TS cases are not portable. Integer-valued floats (`1.0`) print as the input text, not as JS would.
+- interject_store: the module-global queues are an owned `InterjectStore` (thread-safe; the HTTP layer holds one), so `__resetInterjects` is a new store. `awaitPeerReply(t, from, ms)` is `await_peer_reply(t, from).wait(timeout)`: registration is immediate, the wait blocks a thread (no async runtime here), and dropping the `PeerReply` cancels it; a note it holds and never handed out goes back to the peer queue in send order, past the cap if need be (the TS has no cancel). `{ok, code, reason}` is `Result<(), InterjectRefusal>` (`code()`, `Display`) and `Result<(), PeerRefusal>`. `PeerNote`, `InterjectStore` and `PeerReply` never print note text in `Debug`. A lone surrogate cannot exist in `&str`. `HEALTH_PROBE_NOTE` comes from `lucid_base::health_watch`.
 - serde_json rejects a few things `JSON.parse` accepts (lone-surrogate escapes, numbers beyond f64, nesting over 128): such lines count as corrupt.
 
 ## Kept on purpose
@@ -231,4 +233,61 @@ TS runs: `bun test desktop/<file>.test.ts` on the base passes (108 tests, 11 fil
 | invalid counts cannot corrupt dashboard totals | `ts_ailoc_log_invalid_counts_cannot_corrupt_dashboard_totals` |
 | roll-up sums counts by model, repo, and identity | `ts_ailoc_log_roll_up_sums_counts_by_model_repo_and_identity` |
 
+### interject_store
+
+`tests/ts_interject_store.rs`; `char_` tests there cover the refusal strings, the `unknown-target` and `idle` states, the UTF-16 cap, `carry_pending_notes`, waiter cancellation and order, and `Debug` redaction. Differential: `interject_store` in `diff/gen.ts`.
+
+| TS test | Rust test |
+|---|---|
+| peer notes: queue and drain FIFO, separately from operator notes | `ts_interject_store_peer_queue_and_drain_fifo_separately_from_operator_notes` |
+| refuses self, empty, over-long, and the ninth note | `ts_interject_store_peer_refuses_self_empty_over_long_and_the_ninth_note` |
+| a queued matching note answers a waiter at once and leaves the queue | `ts_interject_store_peer_a_queued_matching_note_answers_a_waiter_at_once` |
+| a note arriving while someone waits resolves the wait and is never drained again | `ts_interject_store_peer_a_note_arriving_while_someone_waits_resolves_the_wait` |
+| a wait with no note times out to null; a zero timeout on an empty queue is null | `ts_interject_store_peer_a_wait_with_no_note_times_out_to_none` |
+| accepts a note and reports it pending | `ts_interject_store_add_accepts_a_note_and_reports_it_pending` |
+| trims the note before storing | `ts_interject_store_add_trims_the_note_before_storing` |
+| refuses empty and whitespace-only notes | `ts_interject_store_add_refuses_empty_and_whitespace_only_notes` |
+| refuses a missing target | `ts_interject_store_add_refuses_a_missing_target` |
+| accepts exactly 4000 chars, refuses 4001 (measured after trim) | `ts_interject_store_add_accepts_exactly_4000_refuses_4001_measured_after_trim` |
+| caps pending notes at 8 per target and refuses the 9th with a reason | `ts_interject_store_add_caps_pending_notes_at_8_per_target` |
+| returns notes FIFO and clears the queue | `ts_interject_store_drain_returns_notes_fifo_and_clears_the_queue` |
+| draining frees capacity for new notes | `ts_interject_store_drain_frees_capacity_for_new_notes` |
+| per-target isolation: draining one target leaves the others untouched | `ts_interject_store_drain_per_target_isolation` |
+| unknown target drains to an empty list | `ts_interject_store_drain_unknown_target_is_empty` |
+
 Not differentially checkable: `chat_gate` (thread blocking), `chat_stream` `Response`/`AbortSignal`, wall-clock `at` stamps and Snowflake ids (compared structurally instead).
+
+## agent_turn (desktop/acp_backend.ts f44679ab67a1b8704c15d43aae2d8a67b910d8e9: parts of `prompt`, the update and request handlers, `askUser`, `askExec`, `resolvePermission`, `cancel`)
+
+Rust: `src/agent_turn/` (`mod.rs` the turn and its clocks, `asked.rs` what omp asks and is told, `question.rs` and `text.rs` what a person sees, `inbox.rs`, `event.rs`), `tests/agent_turn.rs`. One turn on an omp that already runs and has a session. Nothing calls it yet.
+
+The cases are a table, `diff/agent_turn_cases.json`, which both versions run against the same scripted omp (`harness/mcp/testing/fake_acp_steps.ts`). `bun native/crates/lucid-session/diff/agent_turn.ts` runs the original and records events, messages, answers taken and counts; the Rust test runs the table natively, compares, and fails when a case changed since it was recorded. It needs `bun` on PATH, and unix.
+
+| TS | Rust |
+| --- | --- |
+| `backend.prompt(text, onEvent)` | blocking `Turns::run(&omp, Prompt, observer) -> TurnEnd`, with the `Omp` of `lucid_models::omp_start`; events on the calling thread, in wire order |
+| `ChatEvent` | `TurnEvent`; `to_json` gives the same fields. A question has its parts in `asks` too, and `detail` is all of them as text |
+| `resolvePermission(id, option)` | `Turns::answer(id, option) -> bool` |
+| `cancel()` | `Turns::stop()` |
+| `exec_policy`, Ask or Agent mode, the security log | the `Judge` trait: `judge` gets a `Request`, `remember`, `record` |
+
+What holds:
+
+- A tool runs when a person chose an option that allows it, or the `Judge` allowed it, while its turn runs. No answer in time, Stop, the end of the turn, a dead omp, and a question omp takes back refuse.
+- An answer counts once, for its own question, before its time is over, and only if it was offered. The id of a question is not used again, also not by the next engine.
+- State and reply change under one lock: after Stop no approval is sent, and a later question is refused without being shown.
+- omp asks through `session/request_permission` or through a form (`elicitation/create`). Both become the same `Question` and the same `Request` for the `Judge`. A form without an approving option is declined.
+- A question has parts: the exact name of the tool from the announced call, every argument, the folder and the variables a call sets, omp's description, and, marked as such, the words of the agent. A form is matched to the open call it describes. When omp gives no arguments, the question says so.
+- A text longer than 8192 characters is shown in part, with its length and the name of the part. `Turns::waiting` and `Question::text` give the whole. Control characters, direction marks and other characters that show nothing are named, as in `⟨U+202E⟩`.
+- A request is refused without a question when it shows nothing, when omp left out a part that nothing else holds, when an option has no known kind, when two options or two open requests have one id, or when omp offers no way to allow this call only.
+- A button says what its kind does. "Always allow", which omp keeps itself, is not offered for a call that carries a command, or that may carry one.
+- Allowing a command tells omp to allow this one call. The command shown is the one in the request.
+- "For the rest of this turn" covers one program, or the commands without a program. For a command that always asks it covers that call.
+- The `Judge` hears only of requests of the running turn. What it allows or refuses carries a reason for the log; without a reason a person is asked.
+- `answer` is true, and the log says allowed, only when omp was told.
+- Pieces and questions of another session are not part of the turn. A turn whose window broke off lasts until omp's reply, and no other begins before it.
+- omp has 30 seconds to end a turn after Stop. Then its process is ended and `TurnEnd::error` is `AcpError::Dead`. This clock and the one of the questions run on their own thread and do not wait for the window. A window that does not keep up gets several pieces of text as one.
+- An emoji cut between two pieces is held back until it is whole.
+- `TurnEvent::QuestionGone` is new: a question ended without an answer, and the window has to close it. The table leaves it out, and compares the parts of a question with the one text of the original.
+
+Left out: opening the session, the model rule, the text put before the prompt, notes sent into a running turn, the watchdog and resuming, `progress` events, goal loops, the website and folder questions, cards for subagents, preview, images of tools, the agent builder and new slash commands, line counts, ownership, and what is kept after a turn. A call of the `task` tool is reported as an ordinary tool call.
