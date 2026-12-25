@@ -152,6 +152,7 @@ import { FleetGoal } from "./fleet_goal.ts"; // P-AOS.1 (ADR-0452): the standing
 import { addAgents, createBoard, dropAgents, moveBoard, openBoards, parseAgentsBody, parsePruneBody, pruneBoards, removeBoard, renameBoard, setLayout } from "./fleet_boards.ts"; // P-FLEET-BOARDS.1 (ADR-0601): the Fleet window's boards
 import { appendLaneLedger, isTimelineKind, laneSessionNames, listTimeline, readLaneLedger, relocateLaneLedger } from "./timeline.ts"; // P-FLEET.L5: lane-session ledger + the reviewable timeline; P-SCHED.1 reads it to recover a job's lane; P-SESS-SEARCH.1 tags spoke sessions
 import { JobScheduler, type LedgerHit } from "./job_scheduler.ts"; // P-SCHED.1 (ADR-0443): scheduled lane jobs
+import { newReportIn, openReport, renderReport, saveReport } from "./job_report.ts"; // P-SCHED.REPORT1 (ADR-0860)
 import { createJob as createScheduledJob, jobTargetRepo, loadJobs, normalizeJobSpec, saveJobs, updateJob, nextFireAt } from "./scheduled_jobs.ts"; // P-SCHED.1 (aliased: creator_jobs.ts exports a createJob too, and the second import silently replaced the first at runtime)
 import { armJob, armSnapshot, CLI_CLIENT_HEADER, injectTokenMeta, isUiHeartbeat, publishTokenDiscovery, setArmKey, shutdownRefusal, snapshotState, uiAttachedAt, wakeJob } from "./job_wake.ts"; // P-WAKE.1 (ADR-0483): external wake
 import { applyWakeTask, type Platform as OsPlatform, type WakeTaskAction } from "./os_schedule.ts"; // P-WAKE.1: one OS task per armed job
@@ -2104,6 +2105,14 @@ const jobScheduler = new JobScheduler({
   },
   ledgerLookup,
   setAuto: (laneId, on) => { fleet.setAuto(laneId, on); },
+  setModel: (laneId, model) => fleet.setModel(laneId, model),
+  report: (job, run, answer) => {
+    const { html, headline } = renderReport({ agent: job.target.name, jobName: job.name, prompt: job.prompt, folder: job.target.cwd, ...run }, answer);
+    const path = saveReport(job.target.name, job.id, run.startedAt, html);
+    openReport(path);
+    return { path, headline };
+  },
+  ownReport: newReportIn,
   cancel: (laneId) => { fleet.cancel(laneId); },
   audit: (e) => {
     emitSecurityEvent({ category: "exec", type: "scheduled_job", decision: e.outcome === "error" || e.outcome === "timeout" || e.outcome === "suspended" ? "block" : "allow", severity: e.outcome === "started" || e.outcome === "ok" ? "info" : "medium", tool: "scheduled_job", reason: `${e.name} [${e.jobId}] ${e.outcome}${e.laneId ? ` lane ${e.laneId}` : ""}${e.note ? `: ${e.note}` : ""}`.slice(0, 200) });
@@ -7361,7 +7370,7 @@ return Bun.serve({
         if (managedJobsPolicy().lock && !(Object.keys(patch).length === 1 && patch.armed === false)) return json({ ok: false, error: JOBS_LOCKED });
         const current = loadJobs().find((j) => j.id === id);
         if (!current) return json({ ok: false, error: "no such job" });
-        const merged = normalizeJobSpec({ name: current.name, prompt: current.prompt, target: current.target, cron: current.cron, armed: current.armed, autoApprove: current.autoApprove, maxMinutes: current.maxMinutes, missed: current.missed, once: current.once === true, ...patch });
+        const merged = normalizeJobSpec({ name: current.name, prompt: current.prompt, target: current.target, cron: current.cron, armed: current.armed, autoApprove: current.autoApprove, maxMinutes: current.maxMinutes, missed: current.missed, once: current.once === true, model: current.model, report: current.report === true, ...patch });
         if (!merged.ok) return json({ ok: false, error: merged.reason });
         // Arming a suspended job is the user saying "I fixed it": the suspension clears and the cursor
         // restarts from now, so the fires missed while suspended are not owed.

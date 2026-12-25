@@ -10,7 +10,7 @@
 // browser build and the desktop app share one real backend. The preload only
 // adds native window controls + crisp zoom.
 
-import { app, BrowserWindow, clipboard, crashReporter, dialog, ipcMain, Menu, powerMonitor, safeStorage, screen, shell } from "electron";
+import { app, BrowserWindow, clipboard, crashReporter, dialog, ipcMain, Menu, powerMonitor, safeStorage, screen, shell, webFrameMain } from "electron";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { appendFileSync, chmodSync, copyFileSync, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -49,6 +49,7 @@ import { captureCropFromCssRect } from "./preview_capture.ts"; // P-PREVIEW.1: C
 import { flavorInfo, resolveBuildFlavor } from "./build_flavor.ts"; // CREATOR-0 (ADR-0279): the product-line identity
 import { engineBuildCapabilitiesEnv, fixBuildCapabilities, resolveBuildCapabilities } from "./build_capabilities.ts"; // P-CAPS.1 (ADR-0829)
 import { installAppNavigation, openExternalHttp } from "./navigation_policy.ts";
+import { muteFrames } from "./preview_mute.ts"; // P-PREVIEW.MUTE1 (ADR-0861)
 import { ADMIN_BOUNDS_FILE, ADMIN_MIN_SIZE, ADMIN_PARTITION, ADMIN_WINDOW_TITLE, adminBounds, adminNavigation, adminOpenAction } from "./admin_window.ts"; // P-RS-WINDOW.1 (ADR-0543)
 import { pluginOrigin } from "./plugins/ports.ts";
 import { isEngineDocument } from "./origin_guard.ts"; // P-SANDBOX.15 (ADR-0396): the UI token goes only to our own window
@@ -778,6 +779,12 @@ function createWindow(): void {
   // 127.0.0.1, the engine's bind address. `localhost` can resolve to [::1] first, a socket any local
   // process may own, which would then receive the UI token and render as our window.
   installAppNavigation(win.webContents, `${engineAppUrl(PORT)}/`, (url) => shell.openExternal(url));
+  // P-PREVIEW.MUTE1 (ADR-0861): a plugin app or site in the Preview panel gets the mute script as it commits, so its
+  // sound is under the panel's button from the start; a reload keeps the mute.
+  win.webContents.on("did-frame-navigate", (_e, _url, _code, _text, isMainFrame, processId, routingId) => {
+    const frame = isMainFrame ? undefined : webFrameMain.fromId(processId, routingId);
+    if (frame) muteFrames([frame], new URL(engineAppUrl(PORT)).origin, previewMuted);
+  });
   // P-KGMARKET.4: once the renderer is up, flush any lucid://auth URL that arrived during a cold launch.
   win.webContents.on("did-finish-load", () => {
     if (pendingAuthUrl) { win?.webContents.send("lucid:authCallback", pendingAuthUrl); pendingAuthUrl = null; }
@@ -1471,6 +1478,14 @@ function startAttentionLoop(): void {
     })();
   }, ATTENTION_POLL_MS);
 }
+
+/** P-PREVIEW.MUTE1: the Preview panel's mute, for frames that load later. */
+let previewMuted = false;
+ipcMain.handle("lucid:mutePreview", (e, on: unknown) => {
+  if (!win || win.isDestroyed() || e.sender !== win.webContents || e.senderFrame !== win.webContents.mainFrame) return;
+  previewMuted = on === true;
+  muteFrames(win.webContents.mainFrame.framesInSubtree, new URL(engineAppUrl(PORT)).origin, previewMuted);
+});
 
 // Open an EXTERNAL http(s) URL in the user's default browser via the OS — a reliable path for the OAuth
 // sign-in page that doesn't depend on the renderer's window.open reaching setWindowOpenHandler (which can

@@ -2393,6 +2393,12 @@ demo-P-ULTRA.1: ## P-ULTRA.1 (ADR-0808): omp 19.4.10 and the Google AI Ultra pla
 	node --check desktop/scripts/demo_p_ultra_1.mjs
 	@if [ -n "$$LUCID_DEMO_CDP_URL" ] && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_ultra_1.mjs; else echo "demo-P-ULTRA.1: set LUCID_DEMO_CDP_URL and LUCID_DEMO_URL to run the real-UI proof"; fi
 
+.PHONY: demo-P-DESK.POLISH1
+demo-P-DESK.POLISH1: ## P-DESK.POLISH1 (ADR-0860, ADR-0861): a schedule picks its model, keeps 50 runs in view and can write an HTML report (lucid-sketch diagrams, charts, tables); Fleet Side by Side comes back from Minimize as it was; the lane mic is inside the prompt box; plugin apps run at desktop width in Preview or in the OS browser; Preview mute. Real-UI proof (QA engine: QA_AGENT_MODEL=anthropic/claude-opus-5-5,anthropic/claude-haiku-5-5 bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7811; Chrome with --use-fake-ui-for-media-stream --use-fake-device-for-media-stream): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7811/ node desktop/scripts/demo_p_desk_polish_1.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/job_report.test.ts desktop/scheduled_jobs.test.ts desktop/job_wake.test.ts desktop/preview_bridge.test.ts desktop/renderer/jobs_view.test.ts desktop/renderer/plugins_flyout.test.ts harness/mcp/testing/fake_acp_script.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_desk_polish_1.mjs
+	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_desk_polish_1.mjs; else echo "demo-P-DESK.POLISH1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
 .PHONY: demo-P-GOAL.15
 demo-P-GOAL.15: ## P-GOAL.15 (ADR-0845): loop reports, memory and the run log stay plain files in the workspace loops folder; archive and restore never replace a report and say so. Real-UI proof (own engine and browser): LUCID_DEMO_CHROME=/path/to/chrome-headless-shell bun desktop/scripts/demo_p_goal_15.mjs
 	$(BUN) test $(TEST_IGNORES) desktop/goal_memory.test.ts desktop/goal_memory_files.test.ts harness/adr_numbering.test.ts
