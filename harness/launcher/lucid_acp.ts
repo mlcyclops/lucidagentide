@@ -90,13 +90,13 @@ function userDataDir(): string {
  *
  *  Two bundled layouts, because the launcher runs from both: a packaged tree puts `repo` and `runtimes`
  *  side by side under `resources/`, while a dev checkout has `desktop/runtimes/` (build/fetch-runtimes
- *  writes there). POSIX prefers `bin/python3` and falls back to the versioned `bin/python3.12`, the real
+ *  writes there). POSIX prefers `bin/python3` and falls back to the versioned `bin/python3.15`, the real
  *  binary the aliases symlink to, matching runtime.ts bundledPython(). */
 function scannerPythonCandidates(repo: string): string[] {
   const leaf = `python-${process.platform}-${process.arch}`;
   const rel = process.platform === "win32"
     ? [["python.exe"]]
-    : [["bin", "python3"], ["bin", "python3.12"], ["bin", "python"]];
+    : [["bin", "python3"], ["bin", "python3.15"], ["bin", "python"]];
   const out: string[] = [];
   for (const base of [join(repo, "..", "runtimes", leaf), join(repo, "desktop", "runtimes", leaf)]) {
     for (const parts of rel) out.push(join(base, ...parts));

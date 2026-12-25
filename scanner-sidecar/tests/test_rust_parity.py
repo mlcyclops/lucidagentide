@@ -6,7 +6,7 @@
 Python is the reference: every reply of the Rust program must be the same bytes this server writes.
 
     cargo build --release --manifest-path native/lucid-scanner/Cargo.toml
-    uv run --no-project --python 3.12 --with pytest python -m pytest scanner-sidecar -s
+    uv run --no-project --python 3.15 --with pytest python -m pytest scanner-sidecar -s
 
 LUCID_SCANNER_BIN     the program to test (then a missing one fails instead of skipping)
 LUCID_PARITY_TEXTS    random texts to compare (default 1,000,000)
@@ -19,7 +19,6 @@ import random
 import subprocess
 import sys
 import threading
-import unicodedata
 from pathlib import Path
 
 import pytest
@@ -30,12 +29,6 @@ sys.path.insert(0, str(SIDECAR))
 import gen_rust  # noqa: E402
 from fixtures.adversarial import CLEAN_CORPUS, FIXTURES  # noqa: E402
 from server import _handle  # noqa: E402
-
-if unicodedata.unidata_version != gen_rust.UNICODE_VERSION:
-    _why = f"this Python has Unicode {unicodedata.unidata_version}, the Rust scanner {gen_rust.UNICODE_VERSION}"
-    if os.environ.get("LUCID_SCANNER_BIN"):
-        pytest.fail(_why, pytrace=False)
-    pytest.skip(_why, allow_module_level=True)
 
 _EXE = "lucid-scanner.exe" if os.name == "nt" else "lucid-scanner"
 BIN = Path(os.environ.get("LUCID_SCANNER_BIN") or gen_rust.CRATE / "target" / "release" / _EXE)
@@ -51,7 +44,9 @@ def binary() -> str:
 
 
 def test_the_committed_rust_files_are_current():
-    assert gen_rust.TABLES.read_text(encoding="utf-8") == gen_rust.tables(), "run scanner-sidecar/gen_rust.py"
+    # Written from unicode.org's file, compared with what this Python says.
+    ucd = gen_rust.Ucd.of_this_python()
+    assert gen_rust.TABLES.read_text(encoding="utf-8") == gen_rust.tables(ucd), "run scanner-sidecar/gen_rust.py"
     assert gen_rust.GOLDEN.read_text(encoding="utf-8") == gen_rust.golden(), "run scanner-sidecar/gen_rust.py"
 
 
@@ -133,9 +128,9 @@ _RISKY = (
     + [chr(c) for c in (0xE0000, 0xE0001, 0xE0020, 0xE0041, 0xE007F, 0xE0080, 0x00AD, 0x070F, 0x1D173, 0x110BD)]
     + [chr(c) for c in (0xDFFF, 0xD800, 0xDBFF, 0xDC00, 0xE000, 0xF8FF, 0xF900, 0xF0000, 0xFFFFD, 0x10FFFD, 0x10FFFF)]
     + [chr(c) for c in sorted(gen_rust.scanner._LATIN_CONFUSABLE)]
-    # Greek and Cyrillic that look like nothing Latin, marks, other scripts, letters added after 15.0.
+    # Greek and Cyrillic that look like nothing Latin, marks, other scripts, letters added since 14.0.
     + list("\u0394\u03a3\u03bb\u03bc\u03c0\u0431\u0434\u0436\u0301\u0308\u20dd\ufe0f\u05d0\u0627\u4e2d\uac00")
-    + [chr(c) for c in (0xFF41, 0x1D400, 0x2090, 0xAA, 0x212B, 0x1C89, 0xA7CB, 0x10D40, 0x0378, 0x1F389, 0x20BB7)]
+    + [chr(c) for c in (0xFF41, 0x1D400, 0x2090, 0xAA, 0x212B, 0x1C89, 0xA7CB, 0xA7D2, 0x11F00, 0x1343F, 0x10D40, 0x0378, 0x1F389, 0x20BB7)]
 )
 _NORMAL = list("abcdefghijklmnopqrstuvwxyzABCXYZ0123456789_-.,:;/()'\"\\ \t\n\r\u00e9\u00fc") + ["\x00", "\x1f", "\x7f"]
 
