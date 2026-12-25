@@ -601,11 +601,14 @@ Harness files that the other desktop modules import (the allowlist; none reaches
 | `harness/omp/lucid_theme_extension.ts` | harness/omp/lucid_theme_extension.ts |
 | `harness/omp/lucid_welcome_extension.ts` | harness/omp/lucid_welcome_extension.ts |
 | `harness/omp/lucid_welcome.ts` | harness/omp/lucid_welcome.ts |
+| `harness/omp/managed_models.ts` | harness/omp/managed_models.ts |
 | `harness/omp/mcp_result_gate.ts` | harness/omp/mcp_result_gate.ts |
+| `harness/omp/native_session.ts` | harness/omp/native_session.ts |
 | `harness/omp/open_work_extension.ts` | harness/omp/open_work_extension.ts |
 | `harness/omp/openfilm_extension.ts` | harness/omp/openfilm_extension.ts |
 | `harness/omp/preview_extension.ts` | harness/omp/preview_extension.ts |
 | `harness/omp/protection_refusal.ts` | harness/omp/protection_refusal.ts |
+| `harness/omp/refuse_tools_extension.ts` | harness/omp/refuse_tools_extension.ts |
 | `harness/omp/sandbox_grant_extension.ts` | harness/omp/sandbox_grant_extension.ts |
 | `harness/omp/secret_intake_extension.ts` | harness/omp/secret_intake_extension.ts |
 | `harness/omp/security_extension.ts` | harness/omp/security_extension.ts |
