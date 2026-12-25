@@ -967,9 +967,125 @@ fn a_lane_whose_holder_is_gone_comes_back_parked_and_none_is_started_over_a_sile
     assert!(view.parked);
     assert_eq!(second.manager.lane_transcript(&id).len(), 2);
     assert_eq!(second.records(), []);
-    assert_eq!(text_of(&say(&second, &id, "again")), "back");
-    second.manager.remove(&id, Force::No).expect("removed");
+    second.manager.shutdown();
+    drop(second);
+
+    // Nobody spoke to it: the engine after that one finds it too.
+    let third = fleet_with(&root, Host::new(&root), true, None);
+    let back = third.manager.restore();
+    assert_eq!(back.len(), 1, "still there");
+    assert!(back[0].1.as_ref().expect("parked").parked);
+    assert_eq!(third.manager.lane_transcript(&id).len(), 2);
+    assert_eq!(text_of(&say(&third, &id, "again")), "back");
+    third.manager.remove(&id, Force::No).expect("removed");
     let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn auto_mode_of_a_parked_lane_stays_as_it_was_set_last() {
+    for (while_parked, after) in [(None, true), (Some(false), false)] {
+        let root = bench("auto");
+        let first = fleet_with(&root, Host::new(&root), true, None);
+        let id = first.open();
+        say(&first, &id, "hello");
+        first.manager.set_auto(&id, true).expect("on");
+        assert!(first.manager.park(&id));
+        if let Some(on) = while_parked {
+            first.manager.set_auto(&id, on).expect("set");
+        }
+        first.manager.shutdown();
+        drop(first);
+
+        let second = fleet_with(&root, Host::new(&root), true, None);
+        second.manager.set_auto_default(true);
+        let back = second.manager.restore();
+        let view = back[0].1.as_ref().expect("parked");
+        assert_eq!((view.parked, view.auto_approve), (true, after));
+        // Stopped, it leaves no record for a switch to write again.
+        assert!(second.manager.stop(&id));
+        second.manager.set_auto(&id, true).expect("on");
+        let record = root.join(format!("lane-holders/{id}.parked.json"));
+        assert!(!record.exists());
+        second.manager.remove(&id, Force::No).expect("removed");
+        let _ = fs::remove_dir_all(&root);
+    }
+}
+
+fn signal(pid: u32, name: &str) {
+    let sent = Command::new("kill")
+        .args([name, &pid.to_string()])
+        .status()
+        .expect("kill runs");
+    assert!(sent.success(), "{name}");
+}
+
+#[test]
+fn a_prompt_while_the_lane_is_being_parked_waits_and_keeps_its_new_omp() {
+    let fleet = fleet("parking", true);
+    let id = fleet.open();
+    say(&fleet, &id, "hello");
+    let (_, holder, _) = fleet.records()[0].clone();
+    // A holder that does not run cannot confirm the end of its omp.
+    signal(holder, "-STOP");
+    let (manager, lane) = (fleet.manager.clone(), id.clone());
+    let parking = thread::spawn(move || manager.park(&lane));
+    until("parked", || fleet.manager.lane_views()[0].parked);
+    let (turn, heard) = start(&fleet, &id, "again");
+    thread::sleep(Duration::from_millis(500));
+    let kept = fleet.records();
+    signal(holder, "-CONT");
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].1, holder, "no second omp beside the one that ends");
+    parking.join().expect("parked");
+    turn.join().expect("turn");
+    assert_eq!(text_of(&heard), "back", "{:?}", errors_of(&heard));
+
+    let now = fleet.records();
+    assert_eq!(now.len(), 1, "the new holder has its record");
+    assert!(now[0].1 != holder && alive(now[0].1) && alive(now[0].2));
+    until("the first ended", || !alive(holder));
+    let view = fleet.manager.lane_views()[0].clone();
+    assert_eq!((view.parked, view.held_runtime), (false, Some("install")));
+    assert_eq!(text_of(&say(&fleet, &id, "hello")), "hi");
+    fleet.manager.remove(&id, Force::No).expect("removed");
+    let _ = fs::remove_dir_all(&fleet.root);
+}
+
+#[test]
+fn a_sink_may_ask_for_the_lane_when_its_prompt_is_refused() {
+    let fleet = fleet("sink", false);
+    let id = fleet.open();
+    let (turn, _) = start(&fleet, &id, "slow");
+    until("the turn runs", || {
+        fleet.manager.lane_running(&id) == Some(true)
+    });
+    let refused = || {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (manager, lane) = (fleet.manager.clone(), id.clone());
+        thread::spawn(move || {
+            let views = manager.clone();
+            let sink: Sink = Arc::new(move |event: &LaneEvent| {
+                if let LaneEvent::Error(why) = event {
+                    let _ = tx.send((why.clone(), views.lane_views().len()));
+                }
+            });
+            manager.prompt(&lane, "hello", &sink, Vec::new());
+        });
+        rx.recv_timeout(Duration::from_secs(20)).expect("answered")
+    };
+    assert_eq!(
+        refused(),
+        ("agent is busy - one turn at a time per agent".into(), 1)
+    );
+    fleet.signal("go");
+    turn.join().expect("turn");
+    assert!(fleet.manager.stop(&id));
+    assert_eq!(
+        refused(),
+        ("agent is stopped - respawn it to continue".into(), 1)
+    );
+    fleet.manager.shutdown();
+    let _ = fs::remove_dir_all(&fleet.root);
 }
 
 const LANES: usize = 12;
