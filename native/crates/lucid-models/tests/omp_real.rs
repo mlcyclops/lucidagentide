@@ -542,6 +542,12 @@ fn a_part_that_does_not_register_ends_the_session_by_name() {
                 "import './not_there.ts'; export default function () {}",
             ),
             (chat(), "mcp_result_gate.ts", "export const nothing = 1;"),
+            // It catches its own error, so only the missing mark tells.
+            (
+                chat(),
+                "vault_redact_extension.ts",
+                "export default function () { try { throw new Error('broken'); } catch {} }",
+            ),
             (
                 Session::ShortAnswer,
                 "asksage_extension.ts",
@@ -957,8 +963,9 @@ fn a_sub_agent_without_a_needed_part_calls_no_tool() {
     each_omp(|omp| {
         let bench = Bench::new(omp);
         let mut launch = bench.launch(chat());
-        let once =
-            "let n = 0; export default function () { if (n++) throw new Error('only once'); }";
+        let once = "import { markLoaded } from './loaded_marks.ts'; let n = 0; \
+            export default function (pi) { if (n++) throw new Error('only once'); \
+            markLoaded(pi, 'vault_redact_extension'); }";
         launch.base.repo.root = install(&bench, &[("vault_redact_extension.ts", once)]);
         let chat = Chat::start(&launch);
         let session = chat.open(&bench).expect("a session");
