@@ -60,6 +60,13 @@ struct Outcome {
     unsaid: bool,
 }
 
+impl Outcome {
+    fn refuse(mut self, error: String) -> Self {
+        (self.error, self.refused) = (Some(error), true);
+        self
+    }
+}
+
 impl Inner {
     /// An event of omp for the windows.
     fn hand_on(&self, turn: &Turn, event: TurnEvent) {
@@ -279,12 +286,7 @@ impl Inner {
                 *notes = carried;
                 blocks
             }
-            Err(error) => {
-                return Outcome {
-                    refused: true,
-                    ..failed(error)
-                };
-            }
+            Err(error) => return Outcome::default().refuse(error),
         };
         let mut resumes = 0.0;
         loop {
@@ -295,6 +297,9 @@ impl Inner {
                 workspace: self.app.folder().to_string_lossy().into_owned(),
             };
             let Some((round, end)) = self.round(turn, &omp, prompt) else {
+                if resumes == 0.0 {
+                    self.notes.put_back(MASTER, std::mem::take(notes)); // nobody has read them
+                }
                 return Outcome::default();
             };
             let mark = locked(&self.mark).take();
@@ -326,6 +331,11 @@ impl Inner {
                     turn.tell(left_to_user(&verdict.reason));
                     return outcome;
                 }
+            }
+            // Another omp, and the rules may have changed since. What goes before the text was sent already.
+            match self.app.prepare(omp.client(), &session, ask) {
+                Ok(prepared) => *model = prepared.model,
+                Err(error) => return outcome.refuse(error),
             }
             turn.tell(recovering(&verdict.reason));
             resumes += 1.0;
