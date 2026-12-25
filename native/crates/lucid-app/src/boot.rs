@@ -773,19 +773,18 @@ impl EngineRun {
             return damage;
         }
         let port = self.port;
-        let mut tail = self.sup.tail();
         // Its last lines can arrive a moment after its end.
         for _ in 0..20 {
-            if self.sup.exit().is_none() || front_door::refusal(&tail).is_some() {
+            if self.sup.exit().is_none() || self.sup.door().refusal().is_some() {
                 break;
             }
             std::thread::sleep(Duration::from_millis(10));
-            tail = self.sup.tail();
         }
+        let (tail, door) = (self.sup.tail(), self.sup.door());
         let how = match self.sup.exit() {
             Some(e) => match e.code {
                 Some(front_door::EXIT_PORT_BUSY) => return self.foreign_why(),
-                _ if let Some(why) = front_door::refusal(&tail) => {
+                _ if let Some(why) = door.refusal() => {
                     format!("The engine could not be started: {why}.")
                 }
                 Some(c) => format!("The engine exited with code {c}."),
@@ -878,7 +877,7 @@ impl EngineRun {
 
     /// The engine behind the front door has ended, and the next one is not up yet.
     pub(crate) fn is_between_engines(&self) -> bool {
-        front_door::engine_is_down(&self.sup.tail())
+        self.sup.door().engine_is_down()
     }
 
     /// `endRun`: stop the engine in at most `budget`; the run is marked clean only when the stop is

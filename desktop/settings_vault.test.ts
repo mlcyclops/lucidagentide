@@ -11,6 +11,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { _setVaultBackendForTest, keyringAnswered, openSealed, readKeyringInBackground, readVault, sealSecrets, SECRETS_FILE, type OsKeyStore } from "./engine_vault.ts";
 import { mayHoldGlobalEnv } from "./env_name_policy.ts";
 import {
@@ -317,6 +318,24 @@ describe("settings loaded while the keyring is silent", () => {
     } finally {
       if (before === undefined) delete process.env.NODE_OPTIONS; else process.env.NODE_OPTIONS = before;
     }
+  });
+
+  test("a reload before any rule is named puts no saved key into the environment", () => {
+    const { file } = scratch();
+    // A process of its own: the rule is kept by the module, and other tests here have named one.
+    const from = (name: string): string => JSON.stringify(pathToFileURL(join(import.meta.dir, name)).href);
+    const script = `
+      const { _setVaultBackendForTest } = await import(${from("engine_vault.ts")});
+      const { load, reloadEnv, save } = await import(${from("settings_store.ts")});
+      const key = Buffer.alloc(32, 7);
+      _setVaultBackendForTest(() => ({ kind: "dpapi", read: () => key, create: () => true }));
+      const s = load(); s.keys = { LUCID_VAULT_TEST_KEY: "saved" }; save(s);
+      reloadEnv();
+      console.log(JSON.stringify(process.env.LUCID_VAULT_TEST_KEY ?? null));`;
+    const env = { ...process.env, LUCID_GUI_SETTINGS_FILE: file };
+    delete env.LUCID_VAULT_TEST_KEY;
+    const ran = Bun.spawnSync([process.execPath, "-e", script], { env });
+    expect(ran.stdout.toString().trim() + ran.stderr.toString()).toBe("null");
   });
 
   test("saving a key meanwhile gives the reason", () => {

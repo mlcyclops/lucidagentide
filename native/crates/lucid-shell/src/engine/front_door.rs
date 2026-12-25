@@ -6,7 +6,7 @@
 //!
 //! The supervisor treats it as the engine: it answers the health check with the engine's nonce, its stop takes the engine
 //! along, and its output holds the engine's. What differs is in here: the tokens go to its standard input and are in no
-//! environment, and it starts an engine that has crashed again by itself, which its log tells ([`engine_is_down`]).
+//! environment, and it starts an engine that has crashed again by itself, which its log tells ([`DoorSays`]).
 
 use std::fmt;
 use std::path::PathBuf;
@@ -98,26 +98,71 @@ pub fn put_in_front(
 /// What its own lines in the output begin with.
 pub const LOG_MARK: &str = "[front-door] ";
 
-/// Why it ended without an engine, from the end of its output.
-pub fn refusal(tail: &str) -> Option<&str> {
-    let mark = "[front-door] cannot start: ";
-    let at = tail.rfind(mark)? + mark.len();
-    tail[at..].lines().next()
+/// The longest line that is looked at. Its own lines about itself are far shorter.
+const LINE_MAX: usize = 8192;
+
+/// What the front door said last about itself, taken from its own stream (its stderr, which holds nothing of the
+/// engine's) as it arrives. Only a whole line that begins with its mark counts, and each answer is kept by itself: no
+/// number and no length of other lines moves one out.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DoorSays {
+    engine: Option<String>,
+    refusal: Option<String>,
+    waiting: Option<String>,
+    /// The line that has not ended yet.
+    part: String,
+    /// That line is longer than [`LINE_MAX`]: what is left of it is no line of its own.
+    long: bool,
 }
 
-/// What it waits for before it starts the engine, from the end of its output. `None` once it goes on.
-pub fn waiting(tail: &str) -> Option<&str> {
-    let last = &tail[tail.rfind(LOG_MARK)? + LOG_MARK.len()..];
-    let (line, _) = last.split_once('\n')?;
-    line.strip_prefix("waiting: ")
-}
+impl DoorSays {
+    /// Takes the next piece of its stream.
+    pub fn hear(&mut self, mut text: &str) {
+        while let Some((line, rest)) = text.split_once('\n') {
+            if !self.long && self.part.len() + line.len() <= LINE_MAX {
+                self.part.push_str(line);
+                self.line();
+            }
+            self.part.clear();
+            self.long = false;
+            text = rest;
+        }
+        if self.long || self.part.len() + text.len() > LINE_MAX {
+            self.part.clear();
+            self.long = true;
+        } else {
+            self.part.push_str(text);
+        }
+    }
 
-/// Whether the engine behind it has ended and the next one is not up yet, from the end of its output. An engine that is
-/// down prints nothing, so the line about it stays there.
-pub fn engine_is_down(tail: &str) -> bool {
-    let mark = "[front-door] the TypeScript engine ";
-    tail.rfind(mark)
-        .is_some_and(|at| !tail[at + mark.len()..].starts_with("is up"))
+    fn line(&mut self) {
+        let Some(said) = self.part.trim_end_matches('\r').strip_prefix(LOG_MARK) else {
+            return;
+        };
+        self.waiting = said.strip_prefix("waiting: ").map(str::to_owned);
+        if let Some(engine) = said.strip_prefix("the TypeScript engine ") {
+            self.engine = Some(engine.to_owned());
+        }
+        if let Some(why) = said.strip_prefix("cannot start: ") {
+            self.refusal = Some(why.to_owned());
+        }
+    }
+
+    /// Why it ended without an engine.
+    pub fn refusal(&self) -> Option<&str> {
+        self.refusal.as_deref()
+    }
+
+    /// What it waits for before it starts the engine. `None` once it goes on, which its next line tells.
+    pub fn waiting(&self) -> Option<&str> {
+        self.waiting.as_deref()
+    }
+
+    /// Whether the engine behind it has ended and the next one is not up yet. An engine that is down prints nothing,
+    /// and what the front door prints about others does not count, so its word about the engine stays.
+    pub fn engine_is_down(&self) -> bool {
+        (self.engine.as_deref()).is_some_and(|says| !says.starts_with("is up"))
+    }
 }
 
 #[cfg(test)]
@@ -177,27 +222,76 @@ mod tests {
         }
     }
 
+    fn heard(text: &str) -> DoorSays {
+        let mut says = DoorSays::default();
+        says.hear(text);
+        says
+    }
+
     #[test]
     fn its_log_tells_of_the_engine() {
         let mark = |lines: &[&str]| {
-            let line = |s: &&str| format!("noise[front-door] the TypeScript engine {s}\nmore\n");
+            let line = |s: &&str| format!("[front-door] the TypeScript engine {s}\nmore\n");
             lines.iter().map(line).collect::<String>()
         };
-        assert!(!engine_is_down(""));
-        assert!(!engine_is_down("the TypeScript engine is down"));
-        assert!(engine_is_down(&mark(&["is down: it ended"])));
-        assert!(engine_is_down(&mark(&["is up", "is down: x"])));
-        assert!(engine_is_down(&mark(&["is down: x", "starts"])));
-        assert!(!engine_is_down(&mark(&["starts", "is up"])));
-        assert_eq!(
-            refusal("a\n[front-door] cannot start: it ended with 1\nb"),
-            Some("it ended with 1")
+        let down = |text: &str| heard(text).engine_is_down();
+        assert!(!down(""));
+        assert!(!down("the TypeScript engine is down\n"));
+        assert!(down(&mark(&["is down: it ended"])));
+        assert!(down(&mark(&["is up", "is down: x"])));
+        assert!(down(&mark(&["is down: x", "starts"])));
+        assert!(!down(&mark(&["starts", "is up"])));
+        // Inside a line it is somebody's text, and half a line is not said yet.
+        let inside = "[front-door] POST /a[front-door] the TypeScript engine z: refused\n";
+        assert!(!down(&format!("{}{inside}", mark(&["is up"]))));
+        let half = "[front-door] the TypeScript engine is down";
+        assert!(!down(&format!("{}{half}", mark(&["is up"]))));
+        let refused = heard("a\n[front-door] cannot start: it ended with 1\nb");
+        assert_eq!(refused.refusal(), Some("it ended with 1"));
+        assert_eq!(heard("a\n").refusal(), None);
+        let waits = "a\n[front-door] waiting: another LUCID\nb\n";
+        assert_eq!(heard(waits).waiting(), Some("another LUCID"));
+        let half = heard("[front-door] waiting: anoth");
+        assert_eq!(half.waiting(), None, "half a line");
+        let on = format!("{waits}{}", mark(&["starts"]));
+        assert_eq!(heard(&on).waiting(), None);
+        assert_eq!(heard("waiting: a\n").waiting(), None);
+    }
+
+    /// What it says about the engine is not moved out by its other lines, however many and however long, and comes in
+    /// pieces as a pipe gives them.
+    #[test]
+    fn its_word_about_the_engine_stays_under_any_other_lines() {
+        let mut says = heard("[front-door] the TypeScript engine is down: it ended\n");
+        for _ in 0..40 {
+            says.hear(&format!(
+                "[front-door] POST /{}: too large\n",
+                "p".repeat(190)
+            ));
+        }
+        assert!(says.engine_is_down(), "many lines");
+        // One line of 20000 characters in pieces of 8192, as `pump` reads them: the piece that begins inside it holds
+        // the front door's words and is no line.
+        let long = format!(
+            "[front-door] {}[front-door] the TypeScript engine is up {} /x: too large\n",
+            "A".repeat(8192 - 13),
+            "A".repeat(11000)
         );
-        assert_eq!(refusal("a\n"), None);
-        let waits = "a\n[front-door] waiting: another LUCID\nb";
-        assert_eq!(waiting(waits), Some("another LUCID"));
-        assert_eq!(waiting("[front-door] waiting: anoth"), None, "half a line");
-        assert_eq!(waiting(&format!("{waits}{}", mark(&["starts"]))), None);
-        assert_eq!(waiting("waiting: a\n"), None);
+        let (first, rest) = long.split_at(8192);
+        assert!(rest.starts_with("[front-door] the TypeScript engine is up"));
+        says.hear(first);
+        let (second, third) = rest.split_at(8192);
+        says.hear(second);
+        says.hear(third);
+        assert!(says.engine_is_down(), "a long line");
+        says.hear("[front-door] the TypeScript eng");
+        assert!(says.engine_is_down(), "half a line");
+        says.hear("ine is up\r\n[front-door] cannot start: x\n");
+        assert!(!says.engine_is_down());
+        assert_eq!(says.refusal(), Some("x"));
+        // The engine cannot choose the words of the start screen: its lines are not in this stream, and in any other
+        // place of a line they are not the front door's.
+        says.hear("x [front-door] waiting: for you\n x[front-door] cannot start: y\n");
+        assert_eq!((says.waiting(), says.refusal()), (None, Some("x")));
     }
 }

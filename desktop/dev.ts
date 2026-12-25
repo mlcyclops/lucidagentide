@@ -668,7 +668,8 @@ function markWorkspaceSetupAsked(path: string): void {
   saveSettings(s);
 }
 import { EVENTS_LOG_PATH, recordSkillActivated } from "./skills_log.ts";
-import { auditTierVerdict, CONTROLLER_ROUTES, forgetControllerLane, handleController, restoreControllerLanes, type ControllerDeps } from "./controller/routes.ts"; // P-CTRL.2 (ADR-0438); lane lifecycle ADR-0500/0501
+import { groupLock } from "./common_lock.ts";
+import { auditTierVerdict, CONTROLLER_ROUTES, forgetControllerLane, handleController, ownControllerLanes, type ControllerDeps, type HeldLanes } from "./controller/routes.ts"; // P-CTRL.2 (ADR-0438); lane lifecycle ADR-0500/0501
 import { ControllerLaneStore } from "./controller/lane_store.ts"; // ADR-0501: controller lanes survive a restart
 import { OFF_TASK_SYSTEM, offTaskPrompt, parseOffTask } from "./controller/remote_policy.ts"; // P-CTRL-REMOTE.1 (ADR-0531)
 import { PairingStore, type Pairing } from "./controller/store.ts"; // P-CTRL.2: the hashed pairing store
@@ -8821,15 +8822,26 @@ void pluginHealer.startup().then(() => plugins.autostart()).catch((e) => console
 // controller routes do (the gate set with controllerDeps), and open when this settles, success or not.
 // P-HOLDER.1 (ADR-0534): first take back every lane a holder kept running (its turn, if any, carries on), so the
 // controller restore below finds those lanes running instead of respawning them and calling their turns interrupted.
-async function reattachHeldLanes(): Promise<void> {
+// A controller's lane (supervised) is taken back only by the LUCID that has the controller lanes (`ownControllerLanes`).
+async function reattachHeldLanes(which: HeldLanes): Promise<void> {
   if (!laneHolders) return;
   for (const rec of laneHolders.all()) {
+    if (which !== "all" && rec.supervised !== (which === "controller")) continue;
     // One record that throws must not keep the others (and the controller restore after them) from coming back.
     const r = await fleet.reattach(rec).catch((e) => ({ ok: false, reason: e instanceof Error ? e.message : String(e) }));
     console.log(r.ok ? `[fleet] reattached ${rec.laneId} (${rec.name})${rec.inFlight ? ", its turn carries on" : ""}` : `[fleet] ${rec.laneId} did not come back: ${r.reason}`);
   }
 }
-void reattachHeldLanes().catch((e) => console.warn("[fleet] reattach failed:", e)).then(() => restoreControllerLanes(controllerDeps)).then(
+// One LUCID on a data folder has the controller lanes. The lock goes with this process; until it is held, this engine
+// counts as the second one, which brings no lane back and starts none (a lock that cannot be asked for included).
+controllerDeps.lanesElsewhere = true;
+let firstAsk = true;
+const restoreOwnControllerLanes = (): Promise<string[]> => ownControllerLanes(controllerDeps, async () => {
+  const wait = firstAsk ? 2000 : 0;
+  firstAsk = false;
+  return (await groupLock(process.env.LUCID_DATA_ROOT || join(homedir(), ".omp"), "controller-lanes", wait)) !== null;
+}, 2000, (which) => reattachHeldLanes(which).catch((e) => console.warn("[fleet] reattach failed:", e)));
+void restoreOwnControllerLanes().then(
   (back) => { if (back.length) console.log(`[controller] restored ${back.length} lane(s): ${back.join(", ")}`); },
   (e) => console.warn("[controller] lane restore failed:", e),
 ).finally(() => { controllerDeps.restoring = null; controllerRestore.resolve(); fleetRestored(); });

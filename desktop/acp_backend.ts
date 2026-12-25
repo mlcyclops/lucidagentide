@@ -776,11 +776,18 @@ class Backend {
   private folderHold: Promise<void> | null = null;
   private starting: Promise<void> | null = null;
   private sessioning: Promise<void> | null = null; // dedupe concurrent session/new (getConfig races it with a timeout)
-  /** The switch of a fresh session to the user's model, which session init does not wait for. Never rejects. */
-  private modelSet: Promise<unknown> | null = null;
-  /** The model that switch leads to; "" when none runs. Until it ends omp still reports its own default, which the user
-   *  never picked: the window, a new Fleet agent and the last-used model go by this one. */
-  private modelNext = "";
+  /** The switch of a fresh session to the user's model, which session init does not wait for, and the session it
+   *  belongs to: another session waits for none. `done` never rejects. */
+  private modelSet: { sid: string | null; done: Promise<unknown> } | null = null;
+  /** The session whose init (`sessioning`) has not started that switch yet. */
+  private settling: string | null = null;
+  /** The model that switch leads to, with its session. */
+  private modelNextOf: { sid: string | null; model: string } | null = null;
+  /** The model the switch of the open session leads to; "" when none runs. Until it ends omp still reports its own
+   *  default, which the user never picked: the window, a new Fleet agent and the last-used model go by this one. The
+   *  switch of another session says nothing about the open one. */
+  private get modelNext(): string { return this.modelNextOf?.sid === this.sessionId ? this.modelNextOf.model : ""; }
+  private set modelNext(model: string) { this.modelNextOf = model ? { sid: this.sessionId, model } : null; }
   /** How long a prompt waits for it. */
   modelWaitMs = SESSION_MS;
   private listener: ((e: ChatEvent) => void) | null = null;
@@ -1783,7 +1790,11 @@ class Backend {
 
   private async ensureSession(): Promise<void> {
     await this.start();
-    if (this.sessionId) return;
+    if (this.sessionId) {
+      // The init of this very session still runs and has not started its switch (modelSet): a prompt waits for that.
+      if (this.settling === this.sessionId) await this.sessioning?.catch(() => {});
+      return;
+    }
     // Dedupe: getConfig() races ensureSession against a timeout, so several callers can pile up while a
     // slow session/new is in flight. Share ONE init so we never spawn duplicate sessions; if session/new
     // hangs, `sessioning` stays pending and later callers await the same promise (getConfig still returns
@@ -1794,7 +1805,7 @@ class Backend {
         // omp's hardcoded default into the store the moment omp reports it, which would erase the real value.
         const remembered = lastModel();
         const s: any = await this.acp!.request("session/new", { cwd: currentWorkspace(), mcpServers: mcpServersForAcp() }, { timeoutMs: SESSION_MS });
-        this.sessionId = s?.sessionId ?? s?.id ?? null;
+        this.sessionId = this.settling = s?.sessionId ?? s?.id ?? null;
         if (Array.isArray(s?.configOptions)) this.configOptions = s.configOptions;
         this.catalogStale = false; this.listsAt = null;
         this.modelNext = this.startupTarget(remembered);
@@ -1806,23 +1817,29 @@ class Backend {
         // (never awaited): a slow/hung model switch must NOT block session init - which getConfig()/loadConfig()
         // lean on - else the picker freezes on "updating...". prompt() waits for it instead (modelReady), and its
         // clamp before every turn is the authoritative fail-closed guarantee.
-        if (this.asksageLocked()) this.modelSet = this.enforceModelPolicy().catch(() => ({ ok: false }));
+        const sid = this.sessionId;
+        let set: Promise<unknown>;
+        if (this.asksageLocked()) set = this.enforceModelPolicy().catch(() => ({ ok: false }));
         // P-MODEL.1 (ADR-0250): otherwise never leave the fresh session on omp's hardcoded Opus default -
         // open on the last-used model, else the best one the user's configured providers expose, THEN clamp it to
         // the managed policy (a no-op when unmanaged), so a remembered model the organization denies never stays.
-        else this.modelSet = this.applyStartupModel(remembered).catch(() => {}).then(() => this.enforceModelPolicy()).catch(() => ({ ok: false }));
-        const sid = this.sessionId;
-        this.modelSet = this.modelSet!.finally(() => { if (this.sessionId === sid) { this.modelNext = ""; this.syncModelEnv(); } });
-      })().finally(() => { this.sessioning = null; });
+        else set = this.applyStartupModel(remembered).catch(() => {}).then(() => this.enforceModelPolicy()).catch(() => ({ ok: false }));
+        this.modelSet = { sid, done: set.finally(() => {
+          if (this.modelNextOf?.sid === sid) this.modelNextOf = null;
+          if (this.sessionId === sid) this.syncModelEnv();
+        }) };
+      })().finally(() => { this.sessioning = null; this.settling = null; });
     }
     await this.sessioning;
   }
 
   /** The fresh session has the user's model. Until then omp would answer with its own default. */
   private async modelReady(): Promise<void> {
+    const set = this.modelSet;
+    if (!set || set.sid !== this.sessionId) return; // no switch, or the switch of a session that is no longer the open one
     const late = Promise.withResolvers<"late">();
     const timer = setTimeout(() => late.resolve("late"), this.modelWaitMs);
-    const done = await Promise.race([this.modelSet, late.promise]);
+    const done = await Promise.race([set.done, late.promise]);
     clearTimeout(timer);
     if (done === "late") throw new Error("The agent has not switched to your model yet, so your message was not sent. Send it again in a moment.");
   }

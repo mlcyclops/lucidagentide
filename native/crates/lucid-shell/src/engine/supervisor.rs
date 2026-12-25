@@ -43,6 +43,7 @@ use lucid_base::leftover_reaper::{
 use lucid_base::owned_child::OwnedChild;
 use lucid_base::run_ledger::EngineRecord;
 
+use super::front_door::DoorSays;
 use super::js::iso_from_ms;
 use super::launch::SpawnPlan;
 use super::launch_keys::Nonce;
@@ -208,6 +209,8 @@ pub trait EngineChild {
     fn members(&self, rows: &[ProcRow]) -> Option<HashSet<u32>>;
     /// The last 4000 characters of its stdout and stderr (`engineTail`).
     fn tail(&self) -> String;
+    /// What a front door said about itself on its stderr. Nothing for an engine without one.
+    fn door(&self) -> DoorSays;
 }
 
 /// Starts engine processes.
@@ -246,20 +249,21 @@ pub struct StdSpawner {
     pub output: LatestOutput,
 }
 
-/// The end of the output of the child that a [`StdSpawner`] started last, for a thread that must not wait for the
+/// What the front door that a [`StdSpawner`] started last said about itself, for a thread that must not wait for the
 /// supervisor.
 #[derive(Debug, Clone, Default)]
-pub struct LatestOutput(Arc<Mutex<Arc<Mutex<String>>>>);
+pub struct LatestOutput(Arc<Mutex<Arc<Mutex<DoorSays>>>>);
 
 impl LatestOutput {
-    /// What `look` makes of it.
+    /// What it said, as of now.
     ///
     /// # Panics
     /// A thread panicked while it held the output.
-    pub fn read<T>(&self, look: impl FnOnce(&str) -> T) -> T {
-        let tail = Arc::clone(&self.0.lock().expect("engine output lock poisoned"));
-        let tail = tail.lock().expect("engine output tail lock poisoned");
-        look(&tail)
+    pub fn door(&self) -> DoorSays {
+        let door = Arc::clone(&self.0.lock().expect("engine output lock poisoned"));
+        door.lock()
+            .expect("engine output tail lock poisoned")
+            .clone()
     }
 }
 
@@ -280,12 +284,14 @@ pub fn append_log(path: &Path, what: &str, lines: &str) {
 pub struct StdChild {
     child: OwnedChild,
     tail: Arc<Mutex<String>>,
+    door: Arc<Mutex<DoorSays>>,
 }
 
-/// Forward one child pipe to `out`, `log` and the tail until EOF.
+/// Forward one child pipe to `out`, `log` and the tail until EOF, and to `own`, which hears this pipe alone.
 fn pump<R: io::Read + Send + 'static, W: io::Write + 'static>(
     r: Option<R>,
     tail: Arc<Mutex<String>>,
+    own: Option<Arc<Mutex<DoorSays>>>,
     log: Option<PathBuf>,
     out: fn() -> W,
 ) {
@@ -307,10 +313,16 @@ fn pump<R: io::Read + Send + 'static, W: io::Write + 'static>(
             if let Some(f) = file.as_mut() {
                 let _ = f.write_all(chunk);
             }
+            let text = String::from_utf8_lossy(chunk);
             push_tail(
                 &mut tail.lock().expect("engine output tail lock poisoned"),
-                &String::from_utf8_lossy(chunk),
+                &text,
             );
+            if let Some(own) = &own {
+                own.lock()
+                    .expect("engine output tail lock poisoned")
+                    .hear(&text);
+            }
         }
     });
 }
@@ -337,16 +349,20 @@ impl Spawner for StdSpawner {
             let _ = stdin.write_all(line.expose().as_bytes());
         }
         let tail = Arc::new(Mutex::new(String::new()));
-        *self.output.0.lock().expect("engine output lock poisoned") = Arc::clone(&tail);
+        let door = Arc::new(Mutex::new(DoorSays::default()));
+        *self.output.0.lock().expect("engine output lock poisoned") = Arc::clone(&door);
         let log = self.log.clone();
+        // Only a front door gets a start line. Without one that stream is the engine's, and nothing in it counts.
+        let own = plan.line.is_some().then(|| Arc::clone(&door));
         pump(
             child.take_stdout(),
             Arc::clone(&tail),
+            None,
             log.clone(),
             io::stdout,
         );
-        pump(child.take_stderr(), Arc::clone(&tail), log, io::stderr);
-        Ok(StdChild { child, tail })
+        pump(child.take_stderr(), Arc::clone(&tail), own, log, io::stderr);
+        Ok(StdChild { child, tail, door })
     }
 }
 
@@ -366,6 +382,12 @@ impl EngineChild for StdChild {
     }
     fn tail(&self) -> String {
         self.tail
+            .lock()
+            .expect("engine output tail lock poisoned")
+            .clone()
+    }
+    fn door(&self) -> DoorSays {
+        self.door
             .lock()
             .expect("engine output tail lock poisoned")
             .clone()
@@ -718,6 +740,15 @@ impl<S: Spawner, N: EngineNet, P: ProcessOps> Supervisor<S, N, P> {
         self.child
             .as_ref()
             .map_or_else(|| self.spawn_error_tail.clone(), EngineChild::tail)
+    }
+
+    /// What the front door said about itself on its stderr, which holds nothing of the engine's. Nothing without a
+    /// front door, where that stream is the engine's.
+    pub fn door(&self) -> DoorSays {
+        match &self.child {
+            Some(child) if self.plan.line.is_some() => child.door(),
+            _ => DoorSays::default(),
+        }
     }
 
     /// `engineExit`, refreshed: Some once the current engine exited or failed to spawn.
@@ -1192,6 +1223,11 @@ mod tests {
         fn tail(&self) -> String {
             "engine output".into()
         }
+        fn door(&self) -> DoorSays {
+            let mut says = DoorSays::default();
+            says.hear("[front-door] the TypeScript engine is down: said by the door\n");
+            says
+        }
     }
 
     #[derive(Debug)]
@@ -1363,6 +1399,15 @@ mod tests {
         assert_eq!(s.wait_for_server(None), ServerWait::Down);
         assert_eq!(s.tail(), "[engine] dev-server spawn failed: no bun\n");
         assert!(s.stop(QUIT_BUDGET).verified, "no engine was ever started");
+    }
+
+    /// Without a front door that stream is the engine's, and nothing in it counts.
+    #[test]
+    fn only_a_front_door_has_lines_of_its_own() {
+        let world = Shared::default();
+        let mut s = sup(&world, vec![], None);
+        s.start(QUERY_LIMIT, &mut |_| {});
+        assert_eq!(s.door(), DoorSays::default());
     }
 
     #[test]

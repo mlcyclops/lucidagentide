@@ -8,14 +8,42 @@
 // shown once to the human who paired, and stored only as an argon2id hash (Bun.password, no new dependency).
 // The token never leaves this module except in the pair() return value, and nothing here logs it.
 //
+// Another LUCID on the same data folder reads and writes the same file. A change is made under the operating system
+// lock `locks/<file name>.lock` beside it (common_lock.ts), which ends with its process, however that ends: a lock
+// file that a process left behind holds nobody. A change is a read and a write with no wait in it, so the lock is
+// asked for at most CHANGE_WAIT_MS; without it nothing is written and the change throws StoreBusy (routes.ts: 503).
+//
 // The file lives under the engine data root and is written owner-only (0600) through temp + rename, so a
 // torn write never replaces the store. A store that exists but does not parse is NOT treated as empty: it
 // refuses every token and every pair/unpair until a human fixes it (fail-closed, and no silent overwrite of
 // pairings the engine could not read).
 
+import { Database } from "bun:sqlite";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { basename, dirname, join } from "node:path";
+import { tryFileLockWith } from "../common_lock.ts";
+
+/** How long a change waits for the change of another LUCID. */
+export const CHANGE_WAIT_MS = 2000;
+
+/** Another process held the change lock of a store file for CHANGE_WAIT_MS. Nothing was written. */
+export class StoreBusy extends Error {}
+
+/** Runs `change` as the only writer of `file` among the processes that share its folder. */
+export function asOnlyWriter<T>(file: string, change: () => T): T {
+  const folder = join(dirname(file), "locks");
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  const path = join(folder, `${basename(file)}.lock`);
+  for (const deadline = performance.now() + CHANGE_WAIT_MS; ;) {
+    const lock = tryFileLockWith(Database, path);
+    if (lock) {
+      try { return change(); } finally { lock.release(); }
+    }
+    if (performance.now() >= deadline) throw new StoreBusy(`another LUCID is changing ${basename(file)}; retry shortly`);
+    Bun.sleepSync(5 + Math.random() * 20);
+  }
+}
 
 export interface Pairing {
   id: string;
@@ -75,9 +103,18 @@ export class PairingStore {
 
   constructor(file: string) {
     this.#file = file;
+    this.#read();
+  }
+
+  /** What the file holds now. Another LUCID on the same data folder writes it too, so every question is answered from
+   *  the file and never from an earlier read. */
+  #read(): void {
+    const held = new Map(this.#pairings.map((p) => [p.id, p]));
+    this.#pairings = [];
+    this.#broken = null;
     let raw: string;
     try {
-      raw = readFileSync(file, "utf8");
+      raw = readFileSync(this.#file, "utf8");
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code === "ENOENT") return; // no pairings yet
       this.#broken = `pairing store unreadable: ${(e as Error).message}`;
@@ -86,15 +123,29 @@ export class PairingStore {
     try {
       const parsed = JSON.parse(raw) as { pairings?: unknown };
       if (!Array.isArray(parsed.pairings) || !parsed.pairings.every(isPairing)) throw new Error("bad shape");
-      this.#pairings = parsed.pairings;
+      // A pairing that is still there stays the same object, so whoever holds it (a request under way) sees its lanes.
+      this.#pairings = parsed.pairings.map((now) => {
+        const p = held.get(now.id);
+        if (!p) return now;
+        for (const k of Object.keys(p)) delete (p as unknown as Record<string, unknown>)[k];
+        return Object.assign(p, now);
+      });
     } catch {
       this.#broken = "pairing store is malformed";
     }
   }
 
+  /** One change: the file is read and written back under its lock, so what another LUCID changed meanwhile stays. */
+  #change<T>(change: () => T): T {
+    this.#read();
+    if (this.#broken) return change(); // changes nothing, and says so
+    return asOnlyWriter(this.#file, () => { this.#read(); return change(); });
+  }
+
   /** Mint a pairing and its token. The token is returned ONCE and never stored in the clear.
    *  `readOnly` (P-CTRL-RO.1a) marks an observation-only pairing; it is persisted only when true. */
   async pair(name: string, workspace: string, remote?: RemotePolicy, maxLanes?: number, spokeNode?: string, readOnly = false): Promise<{ ok: true; pairing: Pairing; token: string } | { ok: false; error: string }> {
+    this.#read();
     if (this.#broken) return { ok: false, error: this.#broken };
     if (!PAIRING_NAME_RE.test(name)) return { ok: false, error: "invalid pairing name" };
     if (this.#pairings.some((p) => p.name === name)) return { ok: false, error: "a pairing with that name exists" };
@@ -108,84 +159,104 @@ export class PairingStore {
       ...(readOnly ? { readOnly: true } : {}),
       ...(remote ? { remote } : {}), ...(maxLanes !== undefined ? { maxLanes } : {}), ...(spokeNode !== undefined ? { spokeNode } : {}),
     };
-    this.#pairings.push(pairing);
-    this.#save();
-    return { ok: true, pairing, token };
+    return this.#change(() => {
+      if (this.#broken) return { ok: false, error: this.#broken };
+      if (this.#pairings.some((p) => p.name === name)) return { ok: false, error: "a pairing with that name exists" };
+      this.#pairings.push(pairing);
+      this.#save();
+      return { ok: true, pairing, token };
+    });
   }
 
   /** Revoke by name. The token stops working at once; the lanes it spawned stay, visible to the human only. */
   unpair(name: string): Pairing | null {
-    if (this.#broken) return null;
-    const i = this.#pairings.findIndex((p) => p.name === name);
-    if (i < 0) return null;
-    const [gone] = this.#pairings.splice(i, 1);
-    this.#save();
-    return gone!;
+    return this.#change(() => {
+      if (this.#broken) return null;
+      const i = this.#pairings.findIndex((p) => p.name === name);
+      if (i < 0) return null;
+      const [gone] = this.#pairings.splice(i, 1);
+      this.#save();
+      return gone!;
+    });
   }
 
   /** The live pairing a header token belongs to, or null. Malformed, unknown, revoked, or a broken store: null. */
   async verify(token: string | null): Promise<Pairing | null> {
+    this.#read();
     if (this.#broken || !token) return null;
     const m = TOKEN_RE.exec(token);
     if (!m) return null;
     const p = this.#pairings.find((x) => x.id === m[1]);
     if (!p) return null;
     try {
-      return (await Bun.password.verify(token, p.hash)) && this.#pairings.includes(p) ? p : null; // a revoke during verify wins
+      if (!(await Bun.password.verify(token, p.hash))) return null;
+      this.#read(); // a revoke during verify wins, also one by another LUCID
+      return this.#pairings.find((x) => x.id === p.id && x.hash === p.hash) ?? null;
     } catch {
       return null;
     }
   }
 
   addLane(pairingId: string, laneId: string): void {
-    const p = this.#pairings.find((x) => x.id === pairingId);
-    if (!p) return;
-    p.lanes.push(laneId);
-    this.#save();
+    this.#change(() => {
+      const p = this.#pairings.find((x) => x.id === pairingId);
+      if (!p) return;
+      p.lanes.push(laneId);
+      this.#save();
+    });
   }
 
   /** Why the store refuses everything (an unreadable or malformed file), or null. The boot-time lane restore
    *  (ADR-0501) touches nothing while it is set, so a torn file never reads as "every pairing was revoked". */
   get broken(): string | null {
+    this.#read();
     return this.#broken;
   }
 
   /** ADR-0500: a closed lane is no longer this pairing's; its slot and its id are gone. */
   removeLane(pairingId: string, laneId: string): void {
-    const p = this.#pairings.find((x) => x.id === pairingId);
-    if (!p || !p.lanes.includes(laneId)) return;
-    p.lanes = p.lanes.filter((l) => l !== laneId);
-    this.#save();
+    this.#change(() => {
+      const p = this.#pairings.find((x) => x.id === pairingId);
+      if (!p || !p.lanes.includes(laneId)) return;
+      p.lanes = p.lanes.filter((l) => l !== laneId);
+      this.#save();
+    });
   }
 
   /** ADR-0501: at boot, keep only the lane ids that came back. The rest ended with the previous engine. */
   retainLanes(keep: ReadonlySet<string>): void {
-    if (this.#broken) return;
-    let changed = false;
-    for (const p of this.#pairings) {
-      const kept = p.lanes.filter((l) => keep.has(l));
-      if (kept.length !== p.lanes.length) { p.lanes = kept; changed = true; }
-    }
-    if (changed) this.#save();
+    this.#change(() => {
+      if (this.#broken) return;
+      let changed = false;
+      for (const p of this.#pairings) {
+        const kept = p.lanes.filter((l) => keep.has(l));
+        if (kept.length !== p.lanes.length) { p.lanes = kept; changed = true; }
+      }
+      if (changed) this.#save();
+    });
   }
 
   /** The live pairing with this id (a revoked pairing is gone), for the boot-time lane restore (ADR-0501). */
   byId(pairingId: string): Pairing | null {
+    this.#read();
     return this.#pairings.find((p) => p.id === pairingId) ?? null;
   }
 
   /** The pairing that spawned `laneId`, for audit lines raised inside the fleet (P-CTRL-REMOTE.1). */
   pairingForLane(laneId: string): Pairing | null {
+    this.#read();
     return this.#pairings.find((p) => p.lanes.includes(laneId)) ?? null;
   }
 
   /** Record a newer CRL for a remote pairing. An older or equal version changes nothing (tighten only), and neither
    *  does one without `nextUpdate` once a list with it is held (ADR-0510). */
   advanceCrl(pairingId: string, crl: RemotePolicy["crl"]): void {
-    const p = this.#pairings.find((x) => x.id === pairingId);
-    if (!p?.remote || crl.version <= p.remote.crl.version || (p.remote.crl.nextUpdate !== undefined && crl.nextUpdate === undefined)) return;
-    p.remote.crl = { version: crl.version, serials: [...crl.serials], ...(crl.nextUpdate !== undefined ? { nextUpdate: crl.nextUpdate } : {}) };
-    this.#save();
+    this.#change(() => {
+      const p = this.#pairings.find((x) => x.id === pairingId);
+      if (!p?.remote || crl.version <= p.remote.crl.version || (p.remote.crl.nextUpdate !== undefined && crl.nextUpdate === undefined)) return;
+      p.remote.crl = { version: crl.version, serials: [...crl.serials], ...(crl.nextUpdate !== undefined ? { nextUpdate: crl.nextUpdate } : {}) };
+      this.#save();
+    });
   }
 
   #save(): void {

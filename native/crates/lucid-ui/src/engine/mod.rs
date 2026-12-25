@@ -9,6 +9,7 @@
 //! here: areas see paths and bodies only.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use lucid_api::{ApiError, Chat, Client};
 use tokio::sync::watch;
@@ -50,6 +51,14 @@ fn failed(e: &ApiError) -> EngineError {
 /// new engine has passed the nonce check.
 fn down() -> EngineError {
     EngineError::Failed("the engine is not running".into())
+}
+
+/// Stop while the engine is down: nothing was sent, so nobody knows whether the agent has stopped.
+fn not_told() -> EngineError {
+    EngineError::Failed(
+        "the engine is not running, so it was not told to stop, and the agent may still be working"
+            .into(),
+    )
 }
 
 impl ApiEngine {
@@ -209,20 +218,42 @@ impl Engine for ApiEngine {
         let rt = self.rt.handle().clone();
         let running = self.running.subscribe();
         let wake = Arc::clone(&repaint);
+        // A Stop of this turn waits for the engine to be up.
+        let waits = Arc::new(AtomicBool::new(false));
         sink.on_cancel(move |sink| {
-            if !*running.borrow() {
-                // A down engine has no turn left to stop; the read must not resume with the next.
+            let up = *running.borrow();
+            if !up {
+                // The user has read it already, and one cancel for the turn is enough.
+                if waits.swap(true, Ordering::SeqCst) {
+                    return;
+                }
+                // Nothing goes out to a port that may be another program's. The read ends, so that it does not
+                // resume with the next engine, and the user reads that the agent was not reached.
                 stop.end_read();
-                sink.stopped(Ok(()));
+                sink.stopped(Err(not_told()));
                 wake();
-                return;
             }
-            // `ChatStop::cancel` ends the read at once, then asks the engine to stop the same turn.
-            let (stop, wake) = (stop.clone(), Arc::clone(&wake));
+            // `ChatStop::cancel` ends the read at once, then asks the engine to stop the same turn. An engine that
+            // counted as down is asked as soon as it is up: if it is the same one, it still runs the turn, and a new
+            // one answers that it knows no such turn (HTTP 409). That turn ended with its engine, so it is stopped.
+            let (stop, wake, mut running) = (stop.clone(), Arc::clone(&wake), running.clone());
+            let waits = Arc::clone(&waits);
             rt.spawn(async move {
+                if running.wait_for(|up| *up).await.is_err() {
+                    return;
+                }
                 let r = stop.cancel().await;
-                sink.stopped(r.map(drop).map_err(|e| failed(&e)));
-                wake();
+                let gone = !up && matches!(r, Err(ApiError::Status { status: 409, .. }));
+                if !up {
+                    waits.store(false, Ordering::SeqCst);
+                }
+                if gone {
+                    sink.stopped(Ok(()));
+                    wake();
+                } else if up || r.is_ok() {
+                    sink.stopped(r.map(drop).map_err(|e| failed(&e)));
+                    wake();
+                }
             });
         });
         let detached = sink.clone();

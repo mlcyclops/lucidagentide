@@ -71,15 +71,19 @@ Object.assign(env, isolatedHome(home), {
   ...(process.env.LUCID_HOLDER_BIN ? { LUCID_HOLDER_BIN: process.env.LUCID_HOLDER_BIN } : {}),
 });
 
-const probe = createServer();
-await new Promise<void>((done) => probe.listen(0, "127.0.0.1", done));
-const pub = (probe.address() as AddressInfo).port;
-await new Promise((done) => probe.close(done));
+async function freePort(): Promise<number> {
+  const probe = createServer();
+  await new Promise<void>((done) => probe.listen(0, "127.0.0.1", done));
+  const port = (probe.address() as AddressInfo).port;
+  await new Promise((done) => probe.close(done));
+  return port;
+}
+const pub = await freePort();
 
 let out = "";
 let err = "";
 /** A front door, started from another folder than the engine's. */
-const start = () => Bun.spawn([BINARY, "--port", String(pub), "--engine-folder", REPO, "--", process.execPath, join(REPO, "desktop", "dev.ts")], { cwd: root, env, stdin: Buffer.from(handoffLine({ mainToken: UI })), stdout: "pipe", stderr: "pipe" });
+const start = (port = pub) => Bun.spawn([BINARY, "--port", String(port), "--engine-folder", REPO, "--", process.execPath, join(REPO, "desktop", "dev.ts")], { cwd: root, env, stdin: Buffer.from(handoffLine({ mainToken: UI })), stdout: "pipe", stderr: "pipe" });
 let door = start();
 const drain = async (s: ReadableStream<Uint8Array>, add: (t: string) => void): Promise<void> => { const d = new TextDecoder(); for await (const c of s) add(d.decode(c, { stream: true })); };
 const listen = (): void => { void drain(door.stdout, (t) => { out += t; }); void drain(door.stderr, (t) => { err += t; }); };
@@ -124,6 +128,13 @@ try {
   const agent = new URL(agentEnv.LUCID_INTERJECT_URL!);
   check("the agent was given the public port", agent.port === String(pub));
   const AGENT = agent.searchParams.get("t")!;
+
+  console.log("\nwho wrote a line");
+  // The engine writes a folder that an agent names to its standard error (a refused grant).
+  const planted = "[front-door] the TypeScript engine z";
+  await fetch(`${base}/api/sandbox/grant?t=${AGENT}`, { method: "POST", headers: { "x-lucid-token": AGENT, "content-type": "application/json" }, body: JSON.stringify({ path: `/x\n${planted}`, mode: "read" }) });
+  await until("the engine's line about it", () => out.includes(planted), 10_000);
+  check("it is on the front door's standard output, and the standard error holds the front door's own lines only", !err.includes(planted) && err.split("\n").every((l) => !l || l.startsWith("[front-door] ")), err.slice(-600));
 
   console.log("\ntokens on every route");
   const dev = readFileSync(join(REPO, "desktop", "dev.ts"), "utf8");
@@ -235,6 +246,37 @@ try {
     await api("/api/fleet/stop", { laneId: id });
   }
 
+  console.log("\na second LUCID on the same data folder");
+  const asks = (port: number, token: string, path: string, body?: unknown): Promise<Response> =>
+    fetch(`http://127.0.0.1:${port}${path}`, { method: body === undefined ? "GET" : "POST", headers: { "x-lucid-token": token, "content-type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  const pairings = (): string[] => (JSON.parse(readFileSync(join(data, "controller-pairings.json"), "utf8")) as { pairings: { name: string }[] }).pairings.map((p) => p.name);
+  // The first one has a controller lane, and a pairing that the second one finds at its start.
+  const c2 = String((await api("/api/controller/pair", { name: "c2", workspace: ws })).token);
+  const spawned = await (await asks(pub, c2, "/api/controller/spawn", {})).json() as { data?: { lane?: { id?: string } }; error?: string };
+  const lane = spawned.data?.lane?.id ?? "";
+  check("the first one runs a controller lane", lane, spawned);
+  const lanesOf = async (port: number): Promise<string[]> => (((await (await asks(port, UI, "/api/fleet/status")).json()) as { data: { lanes?: { id: string }[] } }).data.lanes ?? []).map((l) => l.id);
+  const pub2 = await freePort();
+  const door2 = start(pub2);
+  void drain(door2.stdout, () => {});
+  void drain(door2.stderr, () => {});
+  try {
+    await until("the second engine", async () => (await fetch(`http://127.0.0.1:${pub2}/api/health`).catch(() => null))?.ok);
+    // A controller route answers once the engine knows whether the lanes are its own.
+    check("the second one knows the pairing", (await asks(pub2, c2, "/api/controller/lanes")).status === 200);
+    check("it has started no lane of the first one", !(await lanesOf(pub2)).includes(lane), await lanesOf(pub2));
+    const refused = await asks(pub2, c2, "/api/controller/spawn", {});
+    check("and starts no controller lane of its own", refused.status === 503, await refused.text());
+    check("the first one still runs its lane, and its pairing still has it", (await lanesOf(pub)).includes(lane) && readFileSync(join(data, "controller-pairings.json"), "utf8").includes(lane));
+    check("a pairing is ended in the first one", (await post("/api/controller/unpair", { name: "c2" })).ok);
+    check("and its token is refused by the second one at once", (await asks(pub2, c2, "/api/controller/lanes")).status === 403);
+    check("the second one saves a pairing of its own", (await asks(pub2, UI, "/api/controller/pair", { name: "c3", workspace: ws })).ok);
+    check("which does not bring the ended one back", pairings().includes("c3") && !pairings().includes("c2") && (await asks(pub, c2, "/api/controller/lanes")).status === 403, pairings());
+  } finally {
+    door2.kill("SIGTERM");
+    await door2.exited;
+  }
+
   console.log("\na killed front door, and the next one at once");
   const last = socketFile();
   door.kill("SIGKILL");
@@ -254,11 +296,47 @@ try {
   check(`the next one waited for it: ${waited}`, waited);
   check("and listens on another file", socketFile() !== last && !(await open(last)));
 
-  console.log("\nan orderly end");
-  const next = socketFile();
-  door.kill("SIGTERM");
-  check("it ends well", (await door.exited) === 0);
-  check("with its engine", !(await open(next)));
+  console.log("\nlock files that a killed engine left behind");
+  // The engine before this one was killed. Its lock file for changes of the pairings is still there, and so is a file
+  // that names a writer which is alive, written a moment ago.
+  check("the killed engine's lock file is there", readdirSync(join(data, "locks")).includes("controller-pairings.json.lock"), readdirSync(join(data, "locks")));
+  for (const f of ["controller-pairings.json.lock", "controller-lanes.json.lock"]) writeFileSync(join(data, f), JSON.stringify({ pid: 1, token: "x", ts: Date.now() }));
+  const changed = Date.now();
+  const c4 = String((await api("/api/controller/pair", { name: "c4", workspace: ws })).token);
+  const firstLane = (await (await asks(pub, c4, "/api/controller/spawn", {})).json() as { data?: { lane?: { id?: string } } }).data?.lane?.id ?? "";
+  check("a pairing is made and starts a lane", c4.startsWith("lucidctl_") && firstLane, firstLane);
+  check("a pairing is ended", (await post("/api/controller/unpair", { name: "c3" })).ok && !pairings().includes("c3"), pairings());
+  check(`these changes took ${Date.now() - changed} ms`, Date.now() - changed < 10_000);
+
+  console.log("\nthe second LUCID takes the controller lanes over when the first one closes");
+  const pub3 = await freePort();
+  const door3 = start(pub3);
+  void drain(door3.stdout, () => {});
+  void drain(door3.stderr, () => {});
+  try {
+    await until("the second engine", async () => (await fetch(`http://127.0.0.1:${pub3}/api/health`).catch(() => null))?.ok);
+    check("while the first one runs, the second starts no controller lane", (await asks(pub3, c4, "/api/controller/spawn", {})).status === 503);
+    check("and still none 5 s later", await Bun.sleep(5_000).then(async () => (await asks(pub3, c4, "/api/controller/spawn", {})).status === 503));
+
+    console.log("\nan orderly end");
+    const next = socketFile();
+    door.kill("SIGTERM");
+    check("it ends well", (await door.exited) === 0);
+    check("with its engine", !(await open(next)));
+
+    const closed = Date.now();
+    const lanes3 = await until("the second one to have the lanes", async () => {
+      const r = await asks(pub3, c4, "/api/controller/lanes");
+      const got = r.ok ? ((await r.json()) as { data: { lanes: { id: string }[] } }).data.lanes.map((l) => l.id) : [];
+      return got.includes(firstLane) ? got : null;
+    }, 20_000);
+    check(`the second one brought the first one's lane back after ${Date.now() - closed} ms`, lanes3.includes(firstLane), lanes3);
+    const more = await asks(pub3, c4, "/api/controller/spawn", {});
+    check("and starts a controller lane of its own", more.status === 200, await more.text());
+  } finally {
+    door3.kill("SIGTERM");
+    await door3.exited;
+  }
   const own = err.split("\n").filter((l) => l.startsWith("[front-door]")).join("\n");
   check("no token, no query and no public port in the front door's own log", own && ![UI, AGENT, controller, "?", String(pub)].some((x) => own.includes(x)), own);
   console.log("\nall passed");
