@@ -416,8 +416,10 @@ impl<P: Policy> Rules<P> {
         }
         let network = self.0.network();
         if class == Class::Search {
-            // A query is no host, so no site decision applies to it.
-            return Some(if network.whitelist.posture.allow_web_search {
+            // A query is no host, so no site decision applies to it. The switch does not count while the
+            // user's answers about sites are not known.
+            let known = !network.whitelist.unreadable && !network.hosts.unreadable;
+            return Some(if known && network.whitelist.posture.allow_web_search {
                 allow("web search is switched on")
             } else {
                 ask
