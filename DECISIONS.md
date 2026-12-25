@@ -30150,6 +30150,46 @@ Three shipped binaries start with an agent-writable working folder:
 **Proof.** `make demo-P-ATTACH.2`: unit tests (a Word file with a byte-order mark, zero-width spaces and an emoji joiner stages cleaned with its count; right-to-left text with embedding marks stages; a clean file carries no count; tag characters still block with the plain message; the chip tip), and `desktop/scripts/demo_p_attach_2.mjs` with real input against the real scanner, wide and narrow in Lucid Dark and wide in Lucid Light, failing against the old build.
 
 **Consequences.** Documents with invisible formatting attach instead of failing. The model sees text without zero-width or direction marks, which carry no meaning for it. A homoglyph or private-use finding rated high still blocks, now named in the message.
+
+## ADR-0860: P-SCHED.MODEL1 and P-SCHED.REPORT1, a scheduled Agent runs on the model the user picks, keeps its last 50 runs in view, and can leave an HTML report (2026-12-24)
+
+**Status.** Accepted.
+
+**Context.** "Schedule this Agent" had no model choice: a run used whatever model the lane had, or the one the ledger remembered. The engine kept 50 runs per job but the Agent module showed none and the Jobs sheet five, without a way to a run's report. The owner's FixIt agent writes a daily HTML report he likes; every other agent would have to build its own.
+
+**Decision.**
+1. A job has an optional `model`. The schedule form lists the composer's curated models and starts on the one the main composer uses now; the Jobs sheet's form has the same field, where empty means the agent's own model. A live lane is switched for the run and gets its own model back after it, failed runs included; a lane that has to be started is started on it. If the switch fails the run ends as an error and nothing is sent: running on another model could send the work to a provider the user did not pick.
+2. A job has an optional `report`. The scheduler appends instructions to the prompt asking for one fenced `lucid-report` JSON block at the end of the answer, and `desktop/job_report.ts` draws the page from it: headline, what needs the user, what was done, tables, bar, line and donut charts, and diagrams through the built-in lucid-sketch engine. The model supplies facts, never markup. Rejected: letting the agent write the HTML (every report different, approvals for the file write, and agent-authored script opened from disk).
+3. The page is safe to open from disk. Every string is escaped, clipped and run through `redactSecrets`; links are http(s) only; a CSP allows the inline style and one hashed theme script and nothing from the network. The outcome is LUCID's measurement: a failed or timed-out run says so first, whatever the agent wrote. With no readable block the page shows the agent's own words and says that is what they are.
+4. Reports are written to `<data root>/job-reports/<agent>/<date>_<time>_<job>.html` (a folder a sandboxed agent cannot write) and opened with the OS default app by a fixed program path and one argument. The run's history row keeps the path. A job without `report` whose agent leaves a new HTML file in its own `reports` folder gets that path, so FixIt's reports are found too. A report that cannot be written never fails the run; the row says why.
+5. The Agent module lists each schedule's runs folded under it: date and time, how it went, how long, the report's headline, and the report's path with open, show in folder and copy. The Jobs sheet uses the same list. Only an `.html` path can be opened from the list, so an edited job store cannot start a program. "Waiting for the agent" rows go once the run they waited for is recorded, so the 50 rows are 50 runs.
+6. `model` and `report` are part of the arm-time signature (ADR-0483) only when set, so jobs armed before this keep verifying and an edit of either in the store still suspends the job.
+7. In the Agent module, Change folder moved below Activate.
+
+**Proof.** `make demo-P-DESK.POLISH1`.
+
+**Consequences.** The report block is visible at the end of the lane's transcript. Reports are never deleted by LUCID.
+
+## ADR-0861: P-FLEET.RESTORE1, P-STT.LANE2, P-PLUGINS.BROWSER1 and P-PREVIEW.MUTE1, Fleet comes back as it was, the mic sits in the prompt box, plugin apps show whole or in the browser, and the Preview can be muted (2026-12-24)
+
+**Status.** Accepted.
+
+**Context.** Four owner reports.
+- Side by Side, minimized and restored, came back as narrow slivers. `measureFit` read `getBoundingClientRect()` while the genie animation (ADR-0751) still scaled the dock up from its pill, planned 110 px cards, and nothing measured again because the layout size never changed.
+- The lane mic was smaller than Send: `.fleet-mic` set 26 px earlier in the stylesheet than `.fleet-card-btn` set 20 px, so 20 won (the "+" had the same fault).
+- Premium plugin apps looked wrong in Preview: laid out at the panel's width they fell back to phone layouts with tabs and columns cut off, `confirm()` answered false because the frame had no `allow-modals`, and the Browser button was disabled on their tabs.
+- There was no way to silence a page in Preview.
+
+**Decision.**
+1. Fleet measures layout pixels (`offsetWidth`, `offsetHeight`), which a transform does not change.
+2. The mic moves inside the lane's prompt box, one size with "+" and Send. It shows only while the box is empty, so text never runs under it; Ctrl+D still dictates into a box with text. While dictating, the waveform and the stop button take a second row inside the same box. The Agent Worlds panel shares the markup and gets the same.
+3. A plugin tab is laid out at no less than 1024 px and the panel's Fit scales it. Its frame also gets `allow-modals`, fullscreen and autoplay. Camera, microphone and location stay out: the desktop shell would grant them without asking, a browser asks.
+4. A plugin app can run in the OS browser: the Preview header's Browser button on its tab, and Open in browser in the Plugins drawer. Same process, same loopback address. LUCID says once that work an app keeps in the browser stays in that browser, and offers Stop when no Preview tab holds the app.
+5. Mute is per page, not per window, because Electron can only mute the whole window and that would silence LUCID's own voice. One script (`desktop/preview_mute.ts`) holds media elements, Web Audio and speech at zero while the page keeps reading its own values. Served pages carry it from their first line and hear the button over postMessage; plugin and site frames get it from Electron main as they commit. The choice is kept across sessions and covers the hidden checks behind the loading curtain.
+
+**Proof.** `make demo-P-DESK.POLISH1`: real input, wide and narrow; with the old measurement it fails on 110 px cards. The plugin half of Mute was run in Electron 44.5.1 against `isCurrentlyAudible()`: silent on 10 of 10 loads for a page whose script is a file.
+
+**Consequences.** A plugin or site that starts an endless sound from an inline script in its first bytes can be ahead of the injected script (1 load in 10 in that worst case) and stays audible until it is reloaded. Pathfinder's blocked map was the plugin's own fault (`Referrer-Policy: no-referrer`, which OpenStreetMap refuses) and is fixed in its repository.
 ## ADR-0838: P-SEC.AUTOLOAD2, omp starts on LUCID's Bun with the workspace's `bunfig.toml` and dotenv files unread (2026-12-21)
 
 **Status.** Accepted. Follow-up to ADR-0834 ("Not covered: omp itself").

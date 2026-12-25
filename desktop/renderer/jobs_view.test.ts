@@ -5,7 +5,7 @@
 // day/hour placement and row shape, the cadence builder, and the sheet's rows.
 
 import { describe, expect, test } from "bun:test";
-import { cadenceToCron, cronToCadence, externalWakeHtml, fmtNext, jobFormHtml, jobFormRead, jobFormValues, jobPatch, jobSpecFrom, NEW_JOB_VALUES, jobRowHtml, jobsHoverHtml, jobsSheetHtml, jobsSubText, jobsTile, osTaskToast, stayOpenNote, type JobView, type JobsData } from "./jobs_view.ts";
+import { cadenceToCron, cronToCadence, externalWakeHtml, fmtNext, jobFormHtml, jobFormRead, jobFormValues, jobPatch, jobSpecFrom, NEW_JOB_VALUES, jobRowHtml, jobsHoverHtml, jobsSheetHtml, runListHtml, jobsSubText, jobsTile, osTaskToast, stayOpenNote, type JobView, type JobsData } from "./jobs_view.ts";
 
 const now = new Date(2026, 9, 8, 14, 0).getTime(); // Thu 14:00
 const H = 3600_000;
@@ -189,5 +189,29 @@ describe("P-JOBEDIT.1 edit a saved job", () => {
     const v = jobFormRead(fd({ name: "n", target: "l2", prompt: "p", kind: "weekly", hhmm: "08:00", day: ["2", "4"], autoApprove: "on", maxMinutes: "5", missed: "skip" }));
     expect(v).toMatchObject({ days: [2, 4], autoApprove: true, armed: false, maxMinutes: 5, missed: "skip" });
     expect(jobFormRead(fd({ maxMinutes: "" })).maxMinutes).toBe(60);
+  });
+});
+
+// P-SCHED.REPORT1 (ADR-0860): the run list under a job.
+describe("runListHtml", () => {
+  const now = Date.now();
+  const base = { id: "j", name: "n", prompt: "p", cron: "0 2 * * *", armed: true, autoApprove: false, maxMinutes: 60, missed: "run-once" as const, createdAt: 0, nextFireAt: null, target: { name: "a", cwd: "C:\\w" } };
+  test("only an HTML report can be opened; any path can be copied, and without the desktop shell only that", () => {
+    const j: JobView = { ...base, history: [
+      { startedAt: now, endedAt: now + 1, outcome: "ok", report: "C:\\r\\a.html" },
+      { startedAt: now, endedAt: now + 1, outcome: "ok", report: "C:\\r\\evil.exe" },
+    ] };
+    const desktop = runListHtml(j, false, true);
+    expect(desktop).toContain('data-run-open="C:\\r\\a.html"');
+    expect(desktop).not.toContain('data-run-open="C:\\r\\evil.exe"');
+    const web = runListHtml(j, false, false);
+    expect(web).not.toContain("data-run-open");
+    expect(web).not.toContain("data-run-folder");
+    expect(web.match(/data-run-copy/g)).toHaveLength(2);
+  });
+  test("a run with no end is Running only while its job runs, and only the newest one", () => {
+    const j: JobView = { ...base, history: [{ startedAt: now, outcome: "ok", note: "running" }, { startedAt: now - 9, outcome: "ok", note: "running" }] };
+    expect(runListHtml(j, true, false).match(/>(Running|Interrupted)</g)).toEqual([">Running<", ">Interrupted<"]);
+    expect(runListHtml(j, false, false)).not.toContain(">Running<");
   });
 });

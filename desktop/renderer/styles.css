@@ -3332,7 +3332,6 @@ html[data-pchip-motion="still"] .ta-orbit,html[data-pchip-motion="still"] .ta-sh
   transition:border-color var(--t-fast),color var(--t-fast),background var(--t-fast)}
 .al-plus:hover{border-color:var(--line-strong);color:var(--accent-2)}
 /* A lane bar's "+" matches its Send button. */
-.fleet-plus{width:26px;height:26px}
 .fleet-plus:hover{color:var(--accent-2)}
 /* The drop highlight: an accent ring, a soft inner glow and a centered label, over whichever bar is under
    the dragged files. The zones are positioned (.composer-wrap and .fleet-card already are). */
@@ -3388,17 +3387,14 @@ html[data-pchip-motion="still"] .ta-orbit,html[data-pchip-motion="still"] .ta-sh
 .ct-wave canvas{width:132px;height:18px;display:block}
 .ct-wave-time{font-size:10.5px;font-variant-numeric:tabular-nums;color:var(--txt-3);white-space:nowrap}
 /* P-STT.LANE1 (ADR-0754): the Dictate button on the lane bars, the Agent Worlds panel and Ask Lucid wears the
-   composer's recording look, and its waveform chip sits above the bar, left-aligned, while a session runs. */
-.fleet-mic{width:26px;height:26px}
+   composer's recording look. Ask Lucid's waveform chip sits above its bar; a lane bar's sits inside its prompt box. */
 .fleet-mic:hover{color:var(--accent-2)}
 .al-mic{flex:none;display:inline-flex;align-items:center;justify-content:center;width:38px;height:38px;padding:0;
   border:1px solid var(--line);border-radius:10px;background:var(--bg-1);color:var(--txt-3);cursor:pointer;
   transition:border-color var(--t-fast),color var(--t-fast),background var(--t-fast)}
 .al-mic:hover{border-color:var(--line-strong);color:var(--accent-2)}
 .fleet-mic.recording,.al-mic.recording{border-color:var(--red);color:var(--red);background:color-mix(in srgb,var(--red) 16%,var(--bg-2));animation:micpulse 1.2s ease-in-out infinite}
-.fleet-card .ct-wave,.viz-panel .ct-wave,.ald .ct-wave{align-self:flex-start}
-.fleet-card .ct-wave{margin:6px 7px 0}
-.ald .ct-wave{margin:0 12px 8px}
+.ald .ct-wave{align-self:flex-start;margin:0 12px 8px}
 @keyframes micpulse{0%,100%{box-shadow:0 0 0 0 color-mix(in srgb,var(--red) 45%,transparent)}50%{box-shadow:0 0 0 4px transparent}}
 /* P-VOICE.1: Voice settings-card rows (label + control). */
 .voice-row{display:flex;align-items:center;gap:8px;margin-top:8px}
@@ -3562,8 +3558,23 @@ html[data-pchip-motion="still"] .ta-orbit,html[data-pchip-motion="still"] .ta-sh
 .job-target>span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .job-prompt{font-size:12px;color:var(--txt-2);line-height:1.5;white-space:pre-wrap;word-break:break-word}
 .job-acts{display:flex;gap:6px;flex-wrap:wrap}
-.job-hist{display:flex;flex-direction:column;gap:2px;border-top:1px dashed var(--line-soft);padding-top:5px}
-.job-run{font-size:11px;color:var(--txt-3);font-family:var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.job-hist{display:flex;flex-direction:column;gap:8px;border-top:1px dashed var(--line-soft);padding-top:8px;max-height:260px;overflow-y:auto}
+/* P-SCHED.REPORT1: one run: when, how it went, how long; its note; its report's path with open / folder / copy. Shared
+   by the Jobs sheet and the Agent module's schedule form. */
+.job-run{font-size:11.5px;line-height:1.4;color:var(--txt-3);min-width:0}
+.job-run-h{display:flex;align-items:center;gap:7px;min-width:0;white-space:nowrap}
+.job-run-dot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--txt-4)}
+.job-run-dot.ok{background:var(--green)}.job-run-dot.bad{background:var(--red)}
+.job-run-when{min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--txt-2)}
+.job-run-h b{flex:none;font-weight:600}.job-run-h b.ok{color:var(--green-txt,var(--green))}.job-run-h b.bad{color:var(--red-txt)}
+.job-run-took{flex:none;margin-left:auto}
+.job-run-note{padding-left:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.job-run-file{display:flex;align-items:center;gap:4px;padding:2px 0 0 14px;min-width:0}
+/* the path is cut at its start, so the file name is what stays readable */
+.job-run-file span{flex:1;min-width:0;direction:rtl;text-align:left;font-family:var(--mono);font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.job-run-file button{flex:none;width:22px;height:22px;display:grid;place-items:center;padding:0;border:1px solid var(--line);border-radius:6px;background:var(--bg-1);color:var(--txt-3);cursor:pointer}
+.job-run-file button:hover{color:var(--txt);background:var(--bg-3)}
+.job-run-file button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 .job-form{border:1px solid var(--line);border-radius:10px;background:var(--bg-2);padding:11px 12px;display:flex;flex-direction:column;gap:8px}
 .job-form-h{display:inline-flex;align-items:center;gap:6px;max-width:100%;min-width:0;white-space:nowrap;font-size:12.5px;font-weight:650;color:var(--txt)}
 .job-form-sub{font-size:11.5px;font-weight:400;color:var(--txt-2);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} /* P-JOBEDIT.1 */
@@ -4284,12 +4295,20 @@ html[data-pchip-motion="still"] .ta-orbit,html[data-pchip-motion="still"] .ta-sh
 .popover.agr-pop:has(.agr-sched){width:304px}
 .agr-sched{display:flex;flex-direction:column;gap:8px}
 .agr-sched .cfg-lbl{margin-bottom:0}
-.agr-sj-list{display:flex;flex-direction:column;gap:4px}
+.agr-sj-list{display:flex;flex-direction:column;gap:6px}
 .agr-sj-list[hidden]{display:none}
 .agr-sj{display:flex;align-items:center;gap:6px;padding:5px 6px 5px 9px;border-radius:8px;border:1px solid color-mix(in srgb,var(--G) 30%,var(--line));
   background:color-mix(in srgb,var(--G) 7%,var(--bg-2))}
 .agr-sj.off{border-color:var(--line);background:var(--bg-2);opacity:.75}
 .agr-sj-tx{flex:1;min-width:0}
+/* P-SCHED.REPORT1: the runs of one schedule, folded under it until asked for. */
+.agr-sj-w{display:flex;flex-direction:column;gap:6px}
+.agr-sj-runs{display:flex;align-items:center;gap:6px;width:100%;padding:4px 8px 4px 9px;border:0;border-radius:6px;background:none;color:var(--txt-3);font:inherit;font-size:11px;text-align:left;cursor:pointer}
+.agr-sj-runs span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.agr-sj-runs:hover{color:var(--txt);background:var(--bg-3)}
+.agr-sj-runs:focus-visible{outline:2px solid var(--accent);outline-offset:-1px}
+.agr-sj-runs .agr-chev{flex:none;transition:transform var(--t)}.agr-sj-runs[aria-expanded="true"] .agr-chev{transform:rotate(90deg)}
+.agr-sj-hist{display:flex;flex-direction:column;gap:8px;max-height:210px;overflow-y:auto;padding:7px 8px 7px 9px;border-radius:8px;background:var(--bg-2)}
 .agr-sj-tx b{display:block;font-size:12px;font-weight:600;color:var(--txt);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .agr-sj-tx i{display:block;font-style:normal;font-size:10.5px;color:var(--txt-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .agr-sj-b{flex:none;width:24px;height:24px;display:grid;place-items:center;padding:0;border:1px solid var(--line);border-radius:6px;background:var(--bg-1);color:var(--txt-3);cursor:pointer}
@@ -4648,7 +4667,7 @@ body.preview-open .thread{font-size:.9em}
 /* P-PREVIEW.5b: the preview header is a compact toolbar - trim vertical padding (Settings keeps 13px) and
    keep it to ONE row (the input shrinks, buttons stay tight) so it doesn't wrap and steal height. */
 /* P-PREVIEW.20: the panel chrome is TWO rows, each one line high, on any width. The header holds the
-   title plus Reload, Screenshot and one overflow; below 520px of panel the button labels drop and the
+   title plus Reload, Screenshot and one overflow; below 600px of panel the button labels drop and the
    icons stay (tooltips still name them), so the header never wraps into a second row. */
 .preview-panel .set-head{padding:4px 10px;gap:8px;flex-wrap:nowrap;min-height:38px;container-type:inline-size}
 .preview-panel .set-title{min-width:0;flex:1 1 auto;font-size:13px;overflow:hidden;white-space:nowrap}
@@ -4743,7 +4762,9 @@ body.preview-open .thread{font-size:.9em}
 .preview-panel .kg-tools .kg-search{flex:1 1 64px;min-width:50px}
 .preview-panel .kg-tools .btn-mini{flex:none;padding:4px 8px;font-size:11px}
 .preview-panel .kg-tools .btn-mini .ic{width:13px;height:13px}
-@container (max-width:520px){
+/* The seven header buttons with every label need about 760px beside the title: first the secondary labels go, then all. */
+@container (max-width:760px){.preview-panel :is(#prevReload,#prevDevice,#prevExternal,#prevPick) .bl{display:none}}
+@container (max-width:600px){
   .preview-panel .kg-tools .btn-mini .bl{display:none}
   .preview-panel .kg-tools .btn-mini{padding:4px 7px}
 }
@@ -4775,7 +4796,6 @@ body.preview-open .thread{font-size:.9em}
 /* P-PICK.1 (ADR-0786): Pick element. The layer covers the preview body and never takes the pointer, so the page
    under it gets the hover and the click; only the picked-element card does. Hidden while LUCID captures. */
 #prevPick[aria-pressed="true"]{color:var(--accent);border-color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent)}
-@container (max-width:640px){.preview-panel #prevPick .bl{display:none}} /* the header stays one row (P-PREVIEW.20); the tooltip names it */
 .pick-layer{position:absolute;inset:0;z-index:3;pointer-events:none;overflow:hidden}
 .pick-layer[hidden],.pick-layer [hidden]{display:none}
 body.lucid-capturing .pick-layer{visibility:hidden}
@@ -6991,9 +7011,27 @@ td.row-act .btn-mini{padding:3px 8px;font-size:10.5px}
 /* P-FLEET.L3: Send flips to STAGE while the lane is busy - tinted so the mode change reads at a glance. */
 .fleet-send.staging{color:var(--amber)}
 .fleet-compose{display:flex;align-items:flex-end;gap:6px;padding:6px 7px;border-top:1px solid var(--line-soft)}
-.fleet-input{flex:1;min-width:0;resize:none;min-height:26px;max-height:64px;background:var(--bg-1);border:1px solid var(--line);border-radius:7px;color:var(--txt);font:inherit;font-size:11.5px;line-height:1.4;padding:5px 7px}
+.fleet-input{flex:1;min-width:0;resize:none;min-height:28px;max-height:64px;background:var(--bg-1);border:1px solid var(--line);border-radius:7px;color:var(--txt);font:inherit;font-size:11.5px;line-height:1.4;padding:5px 7px}
 .fleet-input:focus{outline:none;border-color:var(--accent)}
-.fleet-send{width:26px;height:26px;color:var(--accent-2)}
+/* The bar's buttons ("+", mic, Send) are one size. Set here, after .fleet-card-btn's 20px, which used to win over the
+   "+" and the mic and left them smaller than Send. */
+.fleet-compose .fleet-card-btn{width:28px;height:28px}
+.fleet-send{color:var(--accent-2)}
+/* P-STT.LANE2: the prompt box holds the text, the mic and (while dictating) the live waveform. The mic shows only while
+   the box is empty, so typed text never runs under it; Ctrl+D still dictates into a box with text. While dictating, the
+   text keeps the first row and the waveform and the stop button take a second one inside the same box. */
+.fleet-prompt{flex:1;min-width:0;display:flex;flex-wrap:wrap;align-items:flex-end;background:var(--bg-1);border:1px solid var(--line);border-radius:7px}
+.fleet-prompt:focus-within{border-color:var(--accent)}
+.fleet-prompt .fleet-input{flex:1 1 0;background:transparent;border:0;border-radius:0}
+.fleet-prompt .fleet-input:focus,.fleet-prompt .fleet-input:focus-visible{outline:none;box-shadow:none} /* the box around it shows the focus */
+.fleet-prompt .fleet-mic{border:0;background:transparent}
+.fleet-prompt .fleet-input:not(:placeholder-shown) ~ .fleet-mic:not(.recording){display:none}
+.fleet-prompt:has(.fleet-mic.recording){border-color:color-mix(in srgb,var(--red) 55%,var(--line))}
+.fleet-prompt:has(.fleet-mic.recording) .fleet-input{flex:1 0 100%}
+.fleet-prompt .fleet-mic.recording{border-radius:6px;background:color-mix(in srgb,var(--red) 16%,var(--bg-2))}
+.fleet-prompt .ct-wave{flex:1 1 0;min-width:0;align-self:center;border:0;background:none;padding:0 4px 0 7px}
+.fleet-prompt .ct-wave[hidden]{display:none}
+.fleet-prompt .ct-wave canvas{flex:1 1 0;width:0;min-width:0}
 .fleet-cancel{white-space:nowrap;flex:none}
 /* status frames: LED + border carry the lane color; ONLY the two action-needed states animate */
 .fleet-card.lane-starting{--lane:var(--txt-4)}
@@ -9587,7 +9625,6 @@ html[data-pchip-motion="still"] .pchip,html[data-pchip-motion="still"] .pchip .p
 .viz-panel .fleet-files{padding:2px 0;border-top:0}
 .viz-panel .fleet-compose{align-items:flex-end;gap:6px;padding:0;border-top:0;margin:0}
 .viz-panel .fleet-input{min-height:30px;max-height:120px;font-size:12px}
-.viz-panel .fleet-compose .fleet-card-btn{width:28px;height:28px}
 .viz-panel .fleet-compose .fleet-card-btn:disabled{opacity:.45;cursor:not-allowed}
 .viz-panel .fleet-compose .fleet-card-btn:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 .viz-panel.sized .viz-panel-card{height:100%;box-sizing:border-box;transform:none}

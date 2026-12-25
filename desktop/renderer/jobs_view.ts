@@ -13,13 +13,15 @@ import { icon } from "./icons.ts";
 import { tipEsc } from "./tip_text.ts"; // P-TIP.1 (ADR-0599)
 
 export type JobOutcome = "ok" | "error" | "timeout" | "waiting" | "suspended" | "cancelled";
-export interface JobRunView { startedAt: number; endedAt?: number; outcome: JobOutcome; laneId?: string; note?: string }
+export interface JobRunView { startedAt: number; endedAt?: number; outcome: JobOutcome; laneId?: string; note?: string; /** P-SCHED.REPORT1: the run's HTML report on disk. */ report?: string }
 export interface JobView {
   id: string; name: string; prompt: string; cron: string; armed: boolean; autoApprove: boolean; maxMinutes: number;
   missed: "run-once" | "skip"; createdAt: number; lastRunAt?: number; lastOutcome?: JobOutcome; suspended?: string;
   nextFireAt: number | null; history: JobRunView[];
   /** P-SCHED.AGENT1: a one-time run (disarmed by the engine after its date). */
   once?: boolean;
+  /** P-SCHED.MODEL1 / P-SCHED.REPORT1 (ADR-0860): the job's own model ("" = the agent's) and its HTML report option. */
+  model?: string; report?: boolean;
   target: { laneId?: string; name: string; cwd: string; model?: string; repo?: string };
   /** P-WAKE.1 (ADR-0483): the job's OS task. Registered: the OS starts LUCID for each fire (on win32 it also wakes
    *  the machine; launchd and systemd user timers do not). */
@@ -168,10 +170,38 @@ function outcomePill(j: JobView, running: boolean): string {
   return `<span class="pill">armed</span>`;
 }
 
-function runLine(r: JobRunView): string {
-  const when = new Date(r.startedAt).toLocaleString();
-  const dur = r.endedAt && r.endedAt > r.startedAt ? ` (${Math.max(1, Math.round((r.endedAt - r.startedAt) / 60_000))} min)` : "";
-  return `${when}: ${r.outcome}${dur}${r.note ? ` - ${r.note}` : ""}`;
+/** PURE: a run's state in words, with the tone its dot takes. A run with no end is running, or was cut off when LUCID closed. */
+export function runState(r: JobRunView, running: boolean): { word: string; tone: "ok" | "bad" | "off" } {
+  if (r.endedAt === undefined) return running ? { word: "Running", tone: "off" } : { word: "Interrupted", tone: "bad" };
+  switch (r.outcome) {
+    case "ok": return { word: "Succeeded", tone: "ok" };
+    case "error": return { word: "Failed", tone: "bad" };
+    case "timeout": return { word: "Timed out", tone: "bad" };
+    case "suspended": return { word: "Not run", tone: "bad" };
+    case "cancelled": return { word: "Missed", tone: "off" };
+    case "waiting": return { word: "Waiting for the agent", tone: "off" };
+  }
+}
+
+/** The runs of one job, newest first (the engine keeps 50): when, how it went, how long it took, and where its report
+ *  is. `canOpen`: the desktop shell can open the file and show its folder; without it the path can still be copied.
+ *  Only an .html path gets an Open button, so a job store someone edited cannot turn it into a program launcher. */
+export function runListHtml(j: JobView, running: boolean, canOpen: boolean): string {
+  if (!j.history.length) return `<div class="job-run">No runs yet.</div>`;
+  return j.history.map((r, i) => {
+    const s = runState(r, running && i === 0);
+    const took = r.endedAt !== undefined && r.endedAt > r.startedAt ? `${Math.max(1, Math.round((r.endedAt - r.startedAt) / 60_000))} min` : "";
+    const when = new Date(r.startedAt).toLocaleString([], { weekday: "short", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
+    const note = r.note && r.note !== "running" ? r.note : "";
+    const file = r.report ? esc(r.report) : "";
+    return `<div class="job-run"><div class="job-run-h"><i class="job-run-dot ${s.tone}"></i><span class="job-run-when">${esc(when)}</span><b class="${s.tone}">${s.word}</b><span class="job-run-took">${took}</span></div>`
+      + (note ? `<div class="job-run-note" title="${esc(note)}">${esc(note)}</div>` : "")
+      + (file ? `<div class="job-run-file"><span title="${file}"><bdi>${file}</bdi></span>`
+        + (canOpen && /\.html?$/i.test(r.report!) ? `<button type="button" data-run-open="${file}" aria-label="Open this report in your browser" title="Open in your browser">${icon("link", 12)}</button>` : "")
+        + (canOpen ? `<button type="button" data-run-folder="${file}" aria-label="Show this report in its folder" title="Show in folder">${icon("folder", 12)}</button>` : "")
+        + `<button type="button" data-run-copy="${file}" aria-label="Copy this report's path" title="Copy path">${icon("copy", 12)}</button></div>` : "")
+      + `</div>`;
+  }).join("");
 }
 
 /** P-WAKE.1: the armed job's OS task line, or "" (disarmed, suspended, or an engine older than P-WAKE.1). */
@@ -184,15 +214,14 @@ function osTaskLine(j: JobView): string {
 }
 
 /** One job row in the sheet. */
-export function jobRowHtml(j: JobView, now: number, running: boolean): string {
+export function jobRowHtml(j: JobView, now: number, running: boolean, canOpen = false): string {
   const next = j.armed && !j.suspended ? `next ${fmtNext(j.nextFireAt, now)}` : j.suspended ? j.suspended : "not scheduled";
-  const hist = j.history.slice(0, 5).map((r) => `<div class="job-run">${esc(runLine(r))}</div>`).join("");
   return `<div class="job-row" data-job="${esc(j.id)}">
     <div class="job-head">
       <b class="job-name">${esc(j.name)}</b>${outcomePill(j, running)}
       <span class="job-meta">${esc(describeCron(j.cron))} · ${esc(next)}</span>
     </div>
-    <div class="job-target">${icon("folder", 11)}<span>${esc(j.target.name)} · ${esc(repoLabel(j.target))}${j.target.model ? ` · ${esc(j.target.model)}` : ""}${j.autoApprove ? " · auto-mode" : " · asks park"} · ${j.maxMinutes} min cap · missed: ${j.missed}</span></div>
+    <div class="job-target">${icon("folder", 11)}<span>${esc(j.target.name)} · ${esc(repoLabel(j.target))}${j.model || j.target.model ? ` · ${esc(j.model || j.target.model!)}` : ""}${j.report ? " · HTML report" : ""}${j.autoApprove ? " · auto-mode" : " · asks park"} · ${j.maxMinutes} min cap · missed: ${j.missed}</span></div>
     ${osTaskLine(j)}
     <div class="job-prompt">${esc(j.prompt.length > 180 ? `${j.prompt.slice(0, 180)}\u2026` : j.prompt)}</div>
     <div class="job-acts">
@@ -202,7 +231,7 @@ export function jobRowHtml(j: JobView, now: number, running: boolean): string {
       <button class="btn-mini" data-job-hist="${esc(j.id)}" aria-expanded="false">${icon("clock", 11)} History</button>
       <button class="btn-mini danger" data-job-del="${esc(j.id)}">${icon("trash", 11)} Delete</button>
     </div>
-    <div class="job-hist" hidden>${hist || `<div class="job-run">No runs yet.</div>`}</div>
+    <div class="job-hist" hidden>${runListHtml(j, running, canOpen)}</div>
   </div>`;
 }
 
@@ -222,13 +251,13 @@ export function externalWakeHtml(w: ExternalWakeView | undefined): string {
 }
 
 /** The whole sheet body: the list, then the add form. */
-export function jobsSheetHtml(data: JobsData, targets: JobTargetView[], now: number): string {
-  const rows = data.jobs.map((j) => jobRowHtml(j, now, data.running.includes(j.id))).join("");
+export function jobsSheetHtml(data: JobsData, targets: JobTargetView[], now: number, models: readonly ModelChoice[] = [], canOpen = false): string {
+  const rows = data.jobs.map((j) => jobRowHtml(j, now, data.running.includes(j.id), canOpen)).join("");
   return `<div class="jobs-head"><span class="jobs-title">${icon("calendar", 16)} Scheduled jobs</span><span class="jobs-sub">${esc(jobsSubText(data.jobs))}</span><button class="set-close" data-jobs-close aria-label="Close">${icon("close", 16)}</button></div>
   <div class="jobs-body">
     <div class="jobs-wake" data-jobs-wake>${externalWakeHtml(data.externalWake)}</div>
     <div class="jobs-list">${rows || `<div class="cfg-empty">No jobs yet. Add one below; it starts disarmed.</div>`}</div>
-    ${jobFormHtml(targets)}
+    ${jobFormHtml(targets, NEW_JOB_VALUES, undefined, models)}
   </div>`;
 }
 
@@ -239,10 +268,12 @@ export interface JobFormValues {
   name: string; targetLaneId: string; prompt: string;
   kind: CadenceKind; hhmm: string; days: number[]; cron: string;
   autoApprove: boolean; armed: boolean; maxMinutes: number; missed: "run-once" | "skip";
+  /** "" = the agent's own model. */
+  model: string; report: boolean;
 }
 export const NEW_JOB_VALUES: JobFormValues = {
   name: "", targetLaneId: "", prompt: "", kind: "daily", hhmm: "02:00", days: [1, 2, 3, 4, 5], cron: "",
-  autoApprove: false, armed: false, maxMinutes: 60, missed: "run-once",
+  autoApprove: false, armed: false, maxMinutes: 60, missed: "run-once", model: "", report: false,
 };
 
 /** PURE: the inverse of cadenceToCron. A plain "m h * * *" is daily, "m h * * d,d" weekly, anything else stays a cron expression. */
@@ -263,6 +294,7 @@ export function jobFormValues(j: JobView): JobFormValues {
   return {
     name: j.name, targetLaneId: j.target.laneId ?? "", prompt: j.prompt, ...cronToCadence(j.cron),
     autoApprove: j.autoApprove, armed: j.armed, maxMinutes: j.maxMinutes, missed: j.missed,
+    model: j.model ?? "", report: j.report === true,
   };
 }
 
@@ -275,12 +307,13 @@ export function jobFormRead(fd: { get(k: string): unknown; getAll(k: string): un
     kind: s("kind", "daily") as CadenceKind, hhmm: s("hhmm"), days: fd.getAll("day").map((d) => Number(d)), cron: s("cron"),
     autoApprove: fd.get("autoApprove") === "on", armed: fd.get("armed") === "on",
     maxMinutes: n("maxMinutes", 60), missed: s("missed", "run-once") === "skip" ? "skip" : "run-once",
+    model: s("model"), report: fd.get("report") === "on",
   };
 }
 
 export interface JobSpecOut {
   name: string; prompt: string; cron: string; target: { laneId?: string; name: string; cwd: string; model?: string; repo?: string };
-  autoApprove: boolean; armed: boolean; maxMinutes: number; missed: "run-once" | "skip";
+  autoApprove: boolean; armed: boolean; maxMinutes: number; missed: "run-once" | "skip"; model: string; report: boolean;
 }
 /** PURE: the client-side checks shared by create and edit (the engine's normalizeJobSpec checks the rest).
  *  Editing keeps the saved target when its agent is no longer in the list and the pick is unchanged. */
@@ -293,7 +326,7 @@ export function jobSpecFrom(v: JobFormValues, targets: JobTargetView[], editing?
   if (!target) return { ok: false, error: "Pick an agent (start one in Fleet first)." };
   return { ok: true, spec: {
     name: v.name, prompt: v.prompt, cron, target, autoApprove: v.autoApprove, armed: v.armed,
-    maxMinutes: v.maxMinutes, missed: v.missed,
+    maxMinutes: v.maxMinutes, missed: v.missed, model: v.model, report: v.report,
   } };
 }
 
@@ -301,7 +334,7 @@ export function jobSpecFrom(v: JobFormValues, targets: JobTargetView[], editing?
 export function jobPatch(j: JobView, spec: JobSpecOut): Record<string, unknown> {
   const before: JobSpecOut = {
     name: j.name, prompt: j.prompt, cron: j.cron, target: j.target, autoApprove: j.autoApprove, armed: j.armed, maxMinutes: j.maxMinutes,
-    missed: j.missed,
+    missed: j.missed, model: j.model ?? "", report: j.report === true,
   };
   const out: Record<string, unknown> = {};
   for (const k of Object.keys(spec) as (keyof JobSpecOut)[]) {
@@ -312,8 +345,15 @@ export function jobPatch(j: JobView, spec: JobSpecOut): Record<string, unknown> 
   return out;
 }
 
+export interface ModelChoice { value: string; label: string }
+/** PURE: a schedule's model choices with `current` selected; a current model that is no longer offered stays listed. */
+export function modelOptionsHtml(models: readonly ModelChoice[], current: string): string {
+  const all = !current || models.some((m) => m.value === current) ? models : [{ value: current, label: current }, ...models];
+  return all.map((m) => `<option value="${esc(m.value)}"${m.value === current ? " selected" : ""}>${esc(m.label)}</option>`).join("");
+}
+
 /** The New job / Edit job form (one implementation). */
-export function jobFormHtml(targets: JobTargetView[], values: JobFormValues = NEW_JOB_VALUES, editing?: JobView): string {
+export function jobFormHtml(targets: JobTargetView[], values: JobFormValues = NEW_JOB_VALUES, editing?: JobView, models: readonly ModelChoice[] = []): string {
   const v = values;
   const sel = (a: string, b: string) => (a === b ? " selected" : "");
   const known = targets.some((t) => t.laneId === v.targetLaneId);
@@ -323,6 +363,7 @@ export function jobFormHtml(targets: JobTargetView[], values: JobFormValues = NE
       <div class="job-form-h">${editing ? `${icon("pen", 13)} Edit job <span class="job-form-sub">Changes apply from the next run; a run in progress finishes as it started.</span>` : `${icon("plus", 13)} New job`}</div>
       <label class="job-f"><span>Name</span><input class="prov-key" name="name" required maxlength="80" placeholder="Nightly ticket triage" value="${esc(v.name)}" /></label>
       <label class="job-f"><span>Agent</span><select class="prov-key" name="target" required>${opts || `<option value="">no agents yet (spawn one in Fleet)</option>`}</select></label>
+      <label class="job-f"><span>Model</span><select class="prov-key" name="model"><option value="">The agent's own model</option>${modelOptionsHtml(models, v.model)}</select></label>
       <label class="job-f"><span>Prompt</span><textarea class="prov-key" name="prompt" rows="3" required placeholder="What the agent should do when the job fires">${esc(v.prompt)}</textarea></label>
       <div class="job-f"><span id="jobWhenLbl">When</span>
         <div class="job-when">
@@ -335,6 +376,7 @@ export function jobFormHtml(targets: JobTargetView[], values: JobFormValues = NE
       </div>
       <div class="job-f"><span>Options</span><div class="job-opts">
         <label><input type="checkbox" name="autoApprove"${v.autoApprove ? " checked" : ""} /><span>Full auto-mode for the run (the gate still scans every call; without it, an ask parks the run until you answer)</span></label>
+        <label><input type="checkbox" name="report"${v.report ? " checked" : ""} /><span>Write an HTML report of each run and open it in the browser</span></label>
         <label><span>Cap</span> <input class="prov-key job-num" name="maxMinutes" type="number" min="1" max="720" value="${v.maxMinutes}" /> <span>min</span></label>
         <label><span>If missed</span> <select class="prov-key" name="missed"><option value="run-once"${sel(v.missed, "run-once")}>run once within 2 h</option><option value="skip"${sel(v.missed, "skip")}>skip</option></select></label>
         <label><input type="checkbox" name="armed"${v.armed ? " checked" : ""} /><span>${editing ? "Armed" : "Arm now"}</span></label>

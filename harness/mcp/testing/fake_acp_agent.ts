@@ -53,8 +53,10 @@ const LOAD_SESSION = process.env.FAKE_ACP_LOAD_SESSION === "1";
 const INIT_MS = Math.max(0, Math.min(120_000, Number(process.env.FAKE_ACP_INIT_MS) || 0));
 // P-ACCT.2: FAKE_ACP_MODEL makes session/new report an active model the way omp does (its `model` config option),
 // so a UI check can see which provider a turn ran on. Unset (every existing test): no config options, as before.
-const MODEL_CONFIG = process.env.FAKE_ACP_MODEL
-  ? { configOptions: [{ id: "model", name: "Model", type: "select", currentValue: process.env.FAKE_ACP_MODEL, options: [{ value: process.env.FAKE_ACP_MODEL, name: process.env.FAKE_ACP_MODEL }] }] }
+// A comma-separated list offers several, the first one active (P-SCHED.MODEL1's demo picks another).
+const MODELS = (process.env.FAKE_ACP_MODEL ?? "").split(",").filter(Boolean);
+const MODEL_CONFIG = MODELS.length
+  ? { configOptions: [{ id: "model", name: "Model", type: "select", currentValue: MODELS[0], options: MODELS.map((m) => ({ value: m, name: m })) }] }
   : {};
 const ZWSP = String.fromCodePoint(0x200b);
 let hangingPromptId: number | undefined;

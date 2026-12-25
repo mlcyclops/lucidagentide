@@ -7190,6 +7190,10 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-21):** v2.8.2-beta.4 = 2.8.2-beta.3 plus #900 (a theme pick turns off the holiday theme over it, ADR-0835; files dropped anywhere on the chat attach, document text cleaned of invisible marks before the scan, blocks named in words, ADR-0836), #876 (agent inside the MXC container again, Herd 0.2.2, ADR-0825), #877 (fleet lanes in the main session's sandbox, ADR-0826), #878 (approved folders verified on MXC launches, ADR-0827), #859 (Agent folder point, copy or move, ADR-0806), #771 (scheduled jobs run while LUCID is closed, OS wake tasks), #892 (model endpoint files in Local Providers, ADR-0832), #874 (Meet relay continuity and release checks); quiet in What's new; README prerelease links; published by the beta_release dispatch.
 - **stubbed:** #771 still needs one real Windows Task Scheduler wake run by a person.
 - **next:** the stable cut with the sites, the Tahiti repin and the Intune package.
+## P-DESK.POLISH1: scheduled runs with a model, history and HTML report (ADR-0860); Fleet restore, the lane mic, plugin apps in the browser, Preview mute (ADR-0861)
+- **shipped (2026-12-24):** a schedule picks its model (starts on the main composer's), lists its last 50 runs with the report path, and can write an HTML report drawn by LUCID from the agent's `lucid-report` block (tables, charts, lucid-sketch diagrams) and open it; Change folder sits below Activate; Side by Side comes back from Minimize as it was; the lane mic is Send's size inside the prompt box with its waveform; plugin apps are laid out at desktop width in Preview and open in the OS browser; Preview has a Mute button; `make demo-P-DESK.POLISH1`.
+- **stubbed:** no packaged-app run; the report's auto-open is off in QA engines, so opening it was checked by command only.
+- **next:** a signed Pathfinder package with the map fix (its own repo's PR), then a packaged-build pass over the plugin tabs.
 - **shipped (2026-12-23):** P-POLICY.1 (ADR-0840): a multi-line command is rated like any other compound command; host lists apply in every egress posture via the pure `egressDecide`.
 - **stubbed:** none.
 - **next:** the same two rules in the Rust policy port, on its own branch.
@@ -7224,3 +7228,8 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-23):** P-POLICY.2 (ADR-0841): commands are rated by the words a shell passes, through one reader (`desktop/command_words.ts`) shared with the remote lanes; the ratings are plain data in `desktop/fixtures/policy_cases/`.
 - **stubbed:** none.
 - **next:** the Rust port reads the same case files.
+
+## Release cut: v2.8.2-beta.5 (prerelease): scheduled runs with a model, history and report, plugin apps in the browser, Fleet fixes
+- **shipped (2026-12-25):** v2.8.2-beta.5 = 2.8.2-beta.4 plus #1260 (ADR-0860, ADR-0861), #1268 (#1147 ADR-0845, #1149 ADR-0847, #1153 ADR-0846, #1157 ADR-0844, #1164 ADR-0851, #1166 scanner process, #1247 ADR-0862), #1126 (ADR-0840), #908 (ADR-0838), #1023, and the relay and holder dependency updates #1226 and #1227; quiet in What's new; README prerelease links; published by the beta_release dispatch.
+- **stubbed:** no packaged-app pass over the plugin tabs and Preview mute.
+- **next:** that packaged pass on this beta, then the stable cut with the sites, the Tahiti repin and the Intune package.
