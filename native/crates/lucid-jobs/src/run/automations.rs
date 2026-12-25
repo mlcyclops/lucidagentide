@@ -9,15 +9,21 @@
 //! - A schedule needs a budget (`budgetUsd`), like every run.
 //! - A schedule runs only as it was when it was switched on in this app. What was switched on is
 //!   kept in the engine's data folder; a record of the list that differs from it is not due.
-//! - The list is written whole or not at all.
+//!   Beside it lies when it ran last: the time in the list can put a run off, never bring it
+//!   forward.
+//! - An id that is in the list twice is not due and cannot be switched on.
+//! - The list is written whole or not at all, and changed under a lock that every engine on this
+//!   data folder takes.
 //!
 //! Schedules of built agents (`kind: "agent"`) are listed and never due here.
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use jiff::Zoned;
 use lucid_base::atomic_file::write_atomic;
+use lucid_base::common_lock::{FileLock, group_lock};
 use lucid_base::path_guard::path_within;
 use serde_json::{Map, Value, json};
 
@@ -30,6 +36,8 @@ use crate::loop_budget::normalize_budget;
 /// A list larger than this is not read.
 const LIST_MAX: u64 = 4 * 1024 * 1024;
 const MINUTE: f64 = 60_000.0;
+/// How long a change waits for another engine's change of the same list.
+const LOCK_WAIT: Duration = Duration::from_secs(5);
 
 /// How often.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -176,11 +184,12 @@ impl Automation {
 
     /// The moment it is next due: now or earlier when it is due already. None when it never is.
     pub fn due_at(&self, now: &Zoned) -> Option<f64> {
-        if !self.enabled() {
-            return None;
-        }
-        let last = self.last();
-        if last.is_nan() {
+        self.due_after(self.last(), now)
+    }
+
+    /// [`due_at`](Self::due_at) for a last run at `last`.
+    fn due_after(&self, last: f64, now: &Zoned) -> Option<f64> {
+        if !self.enabled() || last.is_nan() {
             return None;
         }
         match self.cadence()? {
@@ -242,6 +251,48 @@ impl Automation {
     }
 }
 
+/// What the data folder keeps of a schedule that is switched on.
+struct Armed {
+    /// [`Automation::armed_as`] at that moment.
+    run: String,
+    /// When it ran last, or what the list said when it was switched on.
+    last: Option<f64>,
+}
+
+impl Armed {
+    fn of(armed: &Map<String, Value>, id: &str) -> Option<Self> {
+        let entry = armed.get(id)?;
+        Some(Self {
+            run: entry.get("run")?.as_str()?.to_owned(),
+            last: entry.get("last").and_then(Value::as_f64),
+        })
+    }
+
+    fn json(&self) -> Value {
+        json!({ "run": self.run, "last": self.last.map(json_number) })
+    }
+}
+
+/// The text of a plain file of at most [`LIST_MAX`] bytes. A pipe under that name would keep the
+/// reader waiting, so it is not opened.
+fn read_list(path: &Path) -> Option<Value> {
+    let meta = fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > LIST_MAX {
+        return None;
+    }
+    serde_json::from_slice(&fs::read(path).ok()?).ok()
+}
+
+/// The change that switches a record on or off.
+fn enabled(on: Value) -> Map<String, Value> {
+    Map::from_iter([("enabled".to_owned(), on)])
+}
+
+/// Whether `id` names more than one record: nobody can say then which of them is meant.
+fn is_twice(list: &[Automation], id: &str) -> bool {
+    list.iter().filter(|a| a.id() == id).nth(1).is_some()
+}
+
 fn ms(at: &Zoned) -> f64 {
     // Milliseconds since 1970 are far inside what a double holds exactly.
     format!("{}", at.timestamp().as_millisecond())
@@ -271,45 +322,57 @@ impl Automations {
         path_within(&root.to_string_lossy(), &file.to_string_lossy()).map(PathBuf::from)
     }
 
+    fn key(&self) -> Option<String> {
+        Some(owner::key(&fs::canonicalize(&self.workspace).ok()?))
+    }
+
+    fn runs(&self) -> PathBuf {
+        self.data_root.join("runs")
+    }
+
+    /// Held over every read and write that belong together.
+    fn lock(&self) -> Option<FileLock> {
+        let group = format!("list-{}", self.key()?);
+        group_lock(&self.runs(), &group, LOCK_WAIT).ok()?
+    }
+
     fn armed_path(&self) -> Option<PathBuf> {
-        let workspace = fs::canonicalize(&self.workspace).ok()?;
-        Some(
-            self.data_root
-                .join("runs")
-                .join(format!("{}.armed.json", owner::key(&workspace))),
-        )
+        Some(self.runs().join(format!("{}.armed.json", self.key()?)))
     }
 
     fn armed(&self) -> Map<String, Value> {
-        let read = || -> Option<Map<String, Value>> {
-            let path = self.armed_path()?;
-            if fs::metadata(&path).ok()?.len() > LIST_MAX {
-                return None;
+        match self.armed_path().and_then(|path| read_list(&path)) {
+            Some(Value::Object(map)) => map,
+            _ => Map::new(),
+        }
+    }
+
+    /// Changes the entry of `id` in what is switched on; None removes it. Under the lock.
+    fn arm(&self, id: &str, entry: Option<&Armed>) -> Option<()> {
+        let mut armed = self.armed();
+        match entry {
+            Some(entry) => {
+                armed.insert(id.to_owned(), entry.json());
             }
-            match serde_json::from_slice(&fs::read(path).ok()?).ok()? {
-                Value::Object(map) => Some(map),
-                _ => None,
-            }
-        };
-        read().unwrap_or_default()
+            None if armed.remove(id).is_none() => return Some(()),
+            None => {}
+        }
+        let file = self.armed_path()?;
+        fs::create_dir_all(file.parent()?).ok()?;
+        write_atomic(&file, Value::Object(armed).to_string().as_bytes()).ok()?;
+        Some(())
     }
 
     /// Whether `a` is as it was when it was switched on here.
     pub fn is_armed(&self, a: &Automation) -> bool {
-        self.armed().get(a.id()).and_then(Value::as_str) == Some(a.armed_as().as_str())
+        Armed::of(&self.armed(), a.id()).is_some_and(|armed| armed.run == a.armed_as())
     }
 
     /// The list, newest first. Anything wrong with it: empty.
     pub fn list(&self) -> Vec<Automation> {
-        let read = || -> Option<Vec<Value>> {
-            let path = self.path()?;
-            if fs::metadata(&path).ok()?.len() > LIST_MAX {
-                return None;
-            }
-            match serde_json::from_slice(&fs::read(path).ok()?).ok()? {
-                Value::Array(list) => Some(list),
-                _ => None,
-            }
+        let read = match self.path().and_then(|path| read_list(&path)) {
+            Some(Value::Array(list)) => list,
+            _ => Vec::new(),
         };
         let keep = |v: Value| match v {
             Value::Object(a)
@@ -321,11 +384,7 @@ impl Automations {
             }
             _ => None,
         };
-        read()
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(keep)
-            .collect()
+        read.into_iter().filter_map(keep).collect()
     }
 
     fn write(&self, list: &[Automation]) -> bool {
@@ -388,6 +447,7 @@ impl Automations {
                 a.insert("agentModel".into(), text("agentModel").into());
             }
         }
+        let _lock = self.lock()?;
         let mut list = self.list();
         list.insert(0, Automation(a));
         self.write(&list).then(|| list.swap_remove(0))
@@ -396,6 +456,12 @@ impl Automations {
     /// Change fields of one record; its id and the time it was made stay. None when it is not
     /// there, the new cadence is malformed, or the list cannot be written.
     pub fn update(&self, id: &str, patch: &Map<String, Value>) -> Option<Automation> {
+        let _lock = self.lock()?;
+        self.change(id, patch)
+    }
+
+    /// [`update`](Self::update), under the lock.
+    fn change(&self, id: &str, patch: &Map<String, Value>) -> Option<Automation> {
         let mut list = self.list();
         let at = list.iter().position(|a| a.id() == id)?;
         if patch
@@ -412,53 +478,72 @@ impl Automations {
         self.write(&list).then(|| list.swap_remove(at))
     }
 
-    fn set_enabled(&self, id: &str, armed_as: Option<&str>) -> Option<Automation> {
-        let mut patch = Map::new();
-        patch.insert("enabled".into(), armed_as.is_some().into());
-        let a = self.update(id, &patch)?;
-        let mut armed = self.armed();
-        match armed_as {
-            Some(_) => armed.insert(id.to_owned(), a.armed_as().into()),
-            None => armed.remove(id),
-        };
-        let file = self.armed_path()?;
-        fs::create_dir_all(file.parent()?).ok()?;
-        write_atomic(&file, Value::Object(armed).to_string().as_bytes()).ok()?;
-        Some(a)
-    }
-
     /// Switch a schedule on, as it is now. A person does this, through the app. None, and nothing
-    /// changes, for one without a budget.
+    /// changes, for one without a budget and for an id that is in the list twice.
     pub fn switch_on(&self, id: &str) -> Option<Automation> {
-        let a = self.list().into_iter().find(|a| a.id() == id)?;
-        if normalize_budget(a.goal_spec().budget_usd) <= 0.0 {
+        let _lock = self.lock()?;
+        let list = self.list();
+        let a = list.iter().find(|a| a.id() == id)?;
+        if normalize_budget(a.goal_spec().budget_usd) <= 0.0 || is_twice(&list, id) {
             return None;
         }
-        self.set_enabled(id, Some(""))
+        let a = self.change(id, &enabled(true.into()))?;
+        let before = Armed::of(&self.armed(), id).and_then(|armed| armed.last);
+        let ran = before.unwrap_or(f64::NAN).max(a.last());
+        let entry = Armed {
+            run: a.armed_as(),
+            last: Some(ran).filter(|at| at.is_finite()),
+        };
+        self.arm(id, Some(&entry))?;
+        Some(a)
     }
 
     /// Switch a schedule off.
     pub fn switch_off(&self, id: &str) -> Option<Automation> {
-        self.set_enabled(id, None)
+        let _lock = self.lock()?;
+        // First what lets it run, so that a list that cannot be written does not keep it on.
+        self.arm(id, None)?;
+        self.change(id, &enabled(false.into()))
     }
 
-    /// Take a record off the list.
+    /// Take a record off the list. Written back into it by hand, it is switched off.
     pub fn delete(&self, id: &str) -> bool {
+        let Some(_lock) = self.lock() else {
+            return false;
+        };
         let list = self.list();
         let rest: Vec<Automation> = list.iter().filter(|a| a.id() != id).cloned().collect();
-        rest.len() != list.len() && self.write(&rest)
+        rest.len() != list.len() && self.arm(id, None).is_some() && self.write(&rest)
+    }
+
+    /// `id` ran at `at`: in the data folder, which is what counts, and in the list, which shows
+    /// it. None when the first cannot be written or `id` is switched off by now. Under the lock.
+    fn stamp(&self, id: &str, at: f64, result: Option<&str>) -> Option<()> {
+        let armed = Armed::of(&self.armed(), id).and_then(|entry| {
+            let last = Some(at);
+            self.arm(id, Some(&Armed { last, ..entry }))
+        });
+        let mut patch = Map::new();
+        patch.insert("lastRunAt".into(), json_number(at));
+        if let Some(result) = result {
+            patch.insert("lastResult".into(), js::head(result, 200).into());
+        }
+        let _ = self.change(id, &patch); // the list only shows it
+        armed
     }
 
     /// The goal schedules that may run, each with the moment it is due.
     fn runnable(&self, now: &Zoned) -> Vec<(f64, Automation)> {
         let list = self.list();
         let armed = self.armed();
-        let is_armed = |a: &Automation| {
-            armed.get(a.id()).and_then(Value::as_str) == Some(a.armed_as().as_str())
-        };
-        list.into_iter()
-            .filter(|a| !a.is_agent() && is_armed(a))
-            .filter_map(|a| Some((a.due_at(now)?, a)))
+        list.iter()
+            .filter(|a| !a.is_agent() && !is_twice(&list, a.id()))
+            .filter_map(|a| {
+                let armed = Armed::of(&armed, a.id()).filter(|armed| armed.run == a.armed_as())?;
+                // The later of the two; `max` passes over one that is no number.
+                let ran = armed.last.unwrap_or(f64::NAN).max(a.last());
+                Some((a.due_after(ran, now)?, a.clone()))
+            })
             .collect()
     }
 }
@@ -508,29 +593,30 @@ impl Source for AutomationJobs {
             Ok(claimed) => claimed,
             Err(ClaimError::Held | ClaimError::Io(_)) => return Ran::Busy,
         };
-        // Read again under the claim: another engine may have run it since it was found due.
-        let due = list.runnable(now).into_iter().find(|(_, a)| a.id() == id);
-        let Some((_, a)) = due.filter(|(at, _)| ms(now) >= *at) else {
-            return Ran::Done;
-        };
-        let stamp = |at: f64, result: Option<&str>| {
-            let mut patch = Map::new();
-            patch.insert("lastRunAt".into(), json_number(at));
-            if let Some(result) = result {
-                patch.insert("lastResult".into(), js::head(result, 200).into());
+        let a = {
+            let Some(_lock) = list.lock() else {
+                return Ran::Busy;
+            };
+            // Read again under the claim: another engine may have run it since it was found due,
+            // or a person switched it off.
+            let due = list.runnable(now).into_iter().find(|(_, a)| a.id() == id);
+            let Some((_, a)) = due.filter(|(at, _)| ms(now) >= *at) else {
+                return Ran::Done;
+            };
+            // Before it runs: a run that takes long, or never returns, is not due again.
+            if list.stamp(id, ms(now), None).is_none() {
+                return Ran::Busy;
             }
-            list.update(id, &patch).is_some()
+            a
         };
-        // Before it runs: a run that takes long, or never returns, is not due again.
-        if !stamp(ms(now), None) {
-            return Ran::Busy;
-        }
         let result = if normalize_budget(a.goal_spec().budget_usd) > 0.0 {
             (self.run)(&a, &mut claim, left)
         } else {
             "refused: this schedule has no budget".to_owned()
         };
-        stamp(ms(&Zoned::now()).max(ms(now)), Some(&result));
+        if let Some(_lock) = list.lock() {
+            let _ = list.stamp(id, ms(&Zoned::now()).max(ms(now)), Some(&result));
+        }
         Ran::Done
     }
 }

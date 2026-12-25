@@ -207,6 +207,8 @@ Intended differences, all stricter than the original or kept as in the original 
 - A loop asks nobody: what the judge of the chat would ask a person is refused. There is no permission mode of its own for a loop.
 - One run per workspace, by an operating system lock in the engine's data folder; a run whose engine ended is found by the next claim (`one_workspace_has_one_run`).
 - A schedule needs a budget to be switched on, and runs only as it was when it was switched on in this app (`only_a_schedule_switched_on_here_and_unchanged_since_is_due`). The list is written whole (temporary file and rename).
+- The list is in the workspace, where the agent can write. So when a schedule ran last is kept in the engine's data folder too, and the time in the list can only put a run off (`the_list_cannot_say_that_a_schedule_has_not_run`). An id that is in the list twice does not run (`an_id_that_is_in_the_list_twice_does_not_run`), and a deleted schedule that is written back is switched off (`a_deleted_schedule_that_is_written_back_is_switched_off`).
+- A change of the list takes a lock in the data folder, so two engines do not overwrite each other (`changes_at_the_same_time_are_all_kept`).
 - The two prompt sentences that had a long dash have a colon.
 - When omp ends during a run the run ends with `loop error` and its report.
 
