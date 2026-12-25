@@ -11,7 +11,7 @@ import type { VizBusEvent } from "./viz_bus.ts";
 import { createDemo, DEMO_ASK_MS, DEMO_CYCLE_MS } from "./viz_demo.ts";
 import {
   ASK_POLL_GRACE_MS, askChoice, askTypeOf, drainNewApprovals, LANE_ASK_MS, MAIN_ASK_MS, pendingApprovals, resolveApproval, triage,
-  applyEvent, applyFleet, applyLaneStatus, applyRuns, census, COMMIT_HOLD_MS, COMMIT_MAX_MS, committing, createVizState, cubeHalf, describeNode, drainEvents, edgesOf, fmtRate, frameInterval,
+  applyEvent, applyFleet, applyLaneStatus, applyRuns, census, COMMIT_HOLD_MS, COMMIT_MAX_MS, committing, createVizState, cubeHalf, paintedAsk, popOutStep, describeNode, drainEvents, edgesOf, fmtRate, frameInterval,
   GONE_MS, HUB_ID, idleSeconds, layoutPositions, LOG_MAX, markAsked, personaFor, shortLabel, superviseText, teamOf, tick, vizTierOpts,
   type PowerKind, type VizApproval, type VizEvent, type VizState,
 } from "./viz_model.ts";
@@ -461,7 +461,7 @@ describe("P-VIZ.APPROVE1 approvals", () => {
     ev(HUB_ID, { type: "permission", id, tool: "edit", detail: "src/a.ts", options: ACP_OPTS, ...extra }, "chat");
   const laneAsk = (laneId: string, summary = "Edit a.ts", kind = "edit", origin: VizBusEvent["origin"] = "lane"): VizBusEvent =>
     ev(laneId, { type: "permission", summary, kind }, origin);
-  const parked = (id: string, pa?: { summary: string; kind: string }) => ({ ...lane(id, "needs-approval"), ...(pa ? { pendingApproval: pa } : {}) });
+  const parked = (id: string, pa?: { id?: string; summary: string; kind: string }) => ({ ...lane(id, "needs-approval"), ...(pa ? { pendingApproval: pa } : {}) });
 
   test("Main's ask joins once by its engine id with its options, and leaves when its chat card is answered", () => {
     const s = createVizState(T0);
@@ -505,6 +505,18 @@ describe("P-VIZ.APPROVE1 approvals", () => {
     expect(pendingApprovals(s)).toEqual([]);
   });
 
+  test("a lane's next ask with the same text is another ask, by the engine's id", () => {
+    const s = createVizState(T0);
+    const poll = (id: string, at: number): void => applyFleet(s, [parked("L1", { id, summary: "git push", kind: "execute" })], at);
+    poll("e1", T0);
+    applyEvent(s, ev("L1", { type: "permission", id: "e1", summary: "git push", kind: "execute" }), T0 + 10);
+    expect(pendingApprovals(s).map((a) => [a.id, a.askId])).toEqual([["L1#1", "e1"]]);
+    applyEvent(s, ev("L1", { type: "permission", id: "e2", summary: "git push", kind: "execute" }), T0 + 20);
+    expect(pendingApprovals(s).map((a) => [a.id, a.askId])).toEqual([["L1#2", "e2"]]);
+    poll("e3", T0 + 30);
+    expect(pendingApprovals(s).map((a) => [a.id, a.askId])).toEqual([["L1#3", "e3"]]);
+  });
+
   test("the poll adds an ask it reports, and clears one only once it is older than the poll's grace", () => {
     const s = createVizState(T0);
     applyFleet(s, [parked("L1", { summary: "Fetch docs", kind: "fetch" })], T0);
@@ -538,6 +550,31 @@ describe("P-VIZ.APPROVE1 approvals", () => {
     applyEvent(s, mainAsk("p3"), T0 + MAIN_ASK_MS + 10);
     applyEvent(s, ev(HUB_ID, { type: "done" }, "chat"), T0 + MAIN_ASK_MS + 20);
     expect(pendingApprovals(s)).toEqual([]);
+  });
+
+  test("an answer from the pop-out finds the ask it painted, not the one that took its place", () => {
+    const s = createVizState(T0);
+    applyFleet(s, [lane("L1", "working")], T0);
+    applyEvent(s, laneAsk("L1", "run make"), T0 + 1);
+    const shown = s.nodes.get("L1")!.approvals[0]!.id;
+    expect(paintedAsk(s, "L1", shown)?.summary).toBe("run make");
+    applyEvent(s, laneAsk("L1", "run make install"), T0 + 2);
+    expect(paintedAsk(s, "L1", shown)).toBeNull();
+  });
+
+  test("the pop-out shows the open ask, waits for its own answer, and closes with nothing open", () => {
+    const s = createVizState(T0);
+    applyFleet(s, [lane("L1", "working")], T0);
+    applyEvent(s, laneAsk("L1", "run make"), T0 + 1);
+    const shown = s.nodes.get("L1")!.approvals[0]!.id;
+    expect(popOutStep(s, "L1", shown, false)).toMatchObject({ ask: { summary: "run make" }, changed: false, open: true });
+    resolveApproval(s, shown);
+    expect(popOutStep(s, "L1", shown, true)).toEqual({ ask: null, changed: false, open: true });
+    expect(popOutStep(s, "L1", shown, false)).toEqual({ ask: null, changed: false, open: false });
+    applyEvent(s, laneAsk("L1", "run make install"), T0 + 2);
+    for (const underWay of [true, false]) {
+      expect(popOutStep(s, "L1", shown, underWay)).toMatchObject({ ask: { summary: "run make install" }, changed: true, open: true });
+    }
   });
 
   test("a subagent's ask surfaces on its parent lane (and Main's helpers on Main)", () => {

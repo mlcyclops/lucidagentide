@@ -19,7 +19,7 @@
 // (after migration both hold the same value; after a later rotation the vault holds the newer one).
 // Values never reach a log line: only env NAMES are logged.
 
-import { creatorTargetEnvName, credEnvPlan, MEETING_HUB_ENV } from "./cred_env.ts";
+import { creatorTargetEnvName, credEnvPlan, isGitHostEnvName, MEETING_HUB_ENV } from "./cred_env.ts";
 import { readVault } from "./engine_vault.ts";
 import { baseUrlOrigin, providerEnvVar, type LocalProviderDef } from "./local_providers.ts";
 import { materializeLocalProviders } from "./local_providers_runtime.ts";
@@ -67,7 +67,7 @@ export function applyVaultEnv(): VaultEnvReport {
     return { names: [], meetingHub: false, localProviders: [], problem: vault.problem };
   }
   const secrets = vault.secrets;
-  const env = credEnvPlan({ refs: () => Object.keys(secrets), read: (ref) => secrets[ref] ?? null }, embeddingsConfig());
+  const env = credEnvPlan({ refs: () => Object.keys(secrets), read: (ref) => secrets[ref] ?? null, meta: (ref) => vault.entries[ref] }, embeddingsConfig());
 
   const hub = env[MEETING_HUB_ENV] ?? "";
   delete env[MEETING_HUB_ENV];
@@ -135,7 +135,7 @@ export function applyVaultEnv(): VaultEnvReport {
  *  harness/omp/vault_redact_extension.ts reads the values from its own env and replaces them in every tool
  *  result with `[vault:<NAME>]` before the model sees it. */
 export function vaultRedactEnv(overlay: Readonly<Record<string, string>>): { LUCID_VAULT_REDACT_NAMES: string } {
-  const names = new Set([...Object.keys(overlay), ...applied.keys()]);
+  const names = new Set([...Object.keys(overlay), ...[...applied.keys()].filter((n) => !isGitHostEnvName(n))]);
   const vault = readVault(keyVaultDir());
   if (!vault.problem) {
     for (const [ref, value] of Object.entries(vault.secrets)) {

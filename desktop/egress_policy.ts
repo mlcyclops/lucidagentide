@@ -19,7 +19,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { managedConfig, type ManagedEgressPolicy } from "./managed_config.ts";
+import { managedConfig, type ManagedEgressPolicy, readableEgress } from "./managed_config.ts";
 import { DEFAULT_POSTURE, type EgressPosture, isIpv4, loadWhitelist, matchIp, whitelistMatch, type WhitelistContext, type WhitelistEntry, type WhitelistStore } from "./network_whitelist.ts";
 
 const FILE = join(homedir(), ".omp", "lucid-egress.json");
@@ -98,6 +98,7 @@ export function applyEgressChoice(store: EgressStore, url: string, choice: Egres
  *     whitelist), so a host outside the org list always prompts.
  *   - `disableDangerMode` forbids allow-all outright. */
 export function clampEgress(store: EgressStore, managed?: ManagedEgressPolicy): EgressStore {
+  managed = readableEgress(managed);
   if (!managed) return store;
   const norm = (h: string) => h.trim().toLowerCase();
   const denied = new Set((managed.deniedHosts ?? []).map(norm).filter(Boolean));
@@ -189,6 +190,7 @@ export function egressAllowAllVerdict(url: string): EgressVerdict {
 /** The managed policy CLAMPS the posture: a restrictive allow-list or a disabled danger mode forces allowAll
  *  OFF (enterprise = whitelist-enforced; the "contact your Support Desk" path). Pure. */
 export function clampPosture(posture: EgressPosture, managed?: ManagedEgressPolicy): EgressPosture {
+  managed = readableEgress(managed);
   if (!managed) return posture;
   const restrictive = !!managed.disableDangerMode || (managed.allowedHosts?.length ?? 0) > 0;
   return { allowAll: restrictive ? false : posture.allowAll, allowWebSearch: posture.allowWebSearch };

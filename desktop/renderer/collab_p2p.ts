@@ -78,9 +78,21 @@ export interface StartP2PHostOpts {
    *  strictest posture, which costs a phone its dictate button; wire it so a relay share that upgrades
    *  to P2P mid-session does not silently lose device STT. */
   posture?: () => { cui: boolean; lockdown: boolean };
+  /** P-COLLAB.22: the engine's hosting relay check, asked before every dial of the signalling socket (the first
+   *  and each reconnect). The socket is dialed, and frames leave, only after a yes; a refusal ends the share.
+   *  `unreachable` marks a missing answer: asked again a few times, then the share ends only when `managed()`. */
+  authorizeRelay?: () => Promise<{ ok: boolean; error?: string; unreachable?: boolean }>;
+  managed?: () => boolean;
+  onRelayRefused?: (reason: string, kind: "relay_not_approved" | "relay_unreachable") => void;
   /** Test-only: inject the relay socket (an in-memory loopback for the self-test). Defaults to the real WebSocket. */
   wsFactory?: WebSocketFactory;
 }
+
+// P-COLLAB.22: a reconnect check with no answer from the engine is asked again this many times, waiting longer each time.
+const RECHECK_TRIES = 3;
+const RECHECK_WAIT_MS = 1_000;
+// A question the engine accepts but never answers counts as no answer after this long.
+const RECHECK_ANSWER_MS = 5_000;
 
 let host: { coord: ReturnType<typeof webrtcHostCoordinator>; meta: Omit<P2PHostStatus, "participantCount" | "participants" | "active"> } | null = null;
 
@@ -106,8 +118,34 @@ export async function startP2PHost(opts: StartP2PHostOpts): Promise<P2PHostStatu
   const startedAt = Date.now();
 
   const wsUrl = `${opts.relayWsBase.replace(/\/+$/, "")}/r/${roomId}`;
+  // This share, once it is the current host; the first dial asks before that is set.
+  let mine: typeof host = null;
+  const gone = (): boolean => mine !== null && host !== mine;
+  const end = (reason: string, kind: "relay_not_approved" | "relay_unreachable"): string => {
+    if (!gone()) { stopP2PHost(); opts.onRelayRefused?.(reason, kind); }
+    return reason;
+  };
+  const authorize = opts.authorizeRelay;
+  /** The answer for one dial: null lets it go ahead, a reason ends the share. */
+  const authorizeDial = authorize && (async (): Promise<string | null> => {
+    for (let attempt = 0; attempt < RECHECK_TRIES; attempt++) {
+      if (attempt) await new Promise<void>((r) => setTimeout(r, RECHECK_WAIT_MS * attempt));
+      if (gone()) return "the share ended";
+      const noAnswer = { ok: false, unreachable: true, error: undefined };
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const a = await Promise.race([
+        authorize().catch(() => noAnswer),
+        new Promise<typeof noAnswer>((r) => { timer = setTimeout(() => r(noAnswer), RECHECK_ANSWER_MS); }),
+      ]);
+      clearTimeout(timer);
+      if (a.ok) return null;
+      if (!a.unreachable) return end(a.error ?? "this relay is not approved", "relay_not_approved");
+    }
+    return opts.managed?.() ? end("LUCID could not confirm the relay is still approved", "relay_unreachable") : null;
+  });
   const coord = webrtcHostCoordinator({
     wsUrl,
+    ...(authorizeDial ? { authorizeDial } : {}),
     key,
     iceServers: buildIceServers(opts.ice),
     wsFactory: opts.wsFactory,
@@ -135,7 +173,7 @@ export async function startP2PHost(opts: StartP2PHostOpts): Promise<P2PHostStatu
     startedAt,
     allowEdit: opts.allowEdit,
   };
-  host = { coord, meta };
+  host = mine = { coord, meta };
   return p2pHostStatus()!;
 }
 
@@ -205,4 +243,10 @@ export function stopP2PGuest(): void {
 /** Parsed relay endpoint of an invite (for the managed authorize-connect check), or null if it carries none. */
 export function p2pLinkEndpoint(link: string): string | null {
   try { return parseShareLink(link).relay; } catch { return null; }
+}
+
+/** P-COLLAB.22: the Share dock's memory of whether the hosted LUCID relay is approved, for one refusal reason.
+ *  A missing answer is not kept, so the next draw asks again. */
+export function hostedAnswerToKeep(reason: string, a: { ok: boolean; unreachable?: boolean }): { reason: string; ok: boolean } | null {
+  return a.unreachable ? null : { reason, ok: a.ok };
 }

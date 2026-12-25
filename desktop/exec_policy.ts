@@ -25,7 +25,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { managedConfig, type ManagedExecPolicy, type RiskTier, TIER_ORDER } from "./managed_config.ts";
+import { EVERY_PROGRAM, isRiskTier, managedConfig, type ManagedExecPolicy, policyList, type RiskTier, TIER_ORDER } from "./managed_config.ts";
 
 export type { RiskTier } from "./managed_config.ts";
 
@@ -390,8 +390,14 @@ export function loopVerdict(dialMax: RiskTier | undefined, tier: RiskTier): "aut
 /** Tighten one dial row by the managed loop ceiling (ADR-0068) — never higher than the org's max. */
 export function clampDialRow(row: RiskTier | undefined, managedMax?: RiskTier): RiskTier {
   const r = row ?? "T0";
-  if (managedMax && TIER_ORDER[r] > TIER_ORDER[managedMax]) return managedMax;
-  return r;
+  if (managedMax === undefined) return r;
+  if (!isRiskTier(managedMax)) return "T0";
+  return TIER_ORDER[r] > TIER_ORDER[managedMax] ? managedMax : r;
+}
+
+/** Is this program on the managed denylist? The entry "*" stands for every program, also one without a name (a compound command). */
+export function denies(store: ExecStore, key: string | null): boolean {
+  return (store.denyPrograms ?? []).some((p) => p === EVERY_PROGRAM || p === key);
 }
 
 // ── pure verdict + choice-folding (mirrors egress) ───────────────────────────────────────────────────
@@ -406,10 +412,11 @@ export function execVerdict(
   cls: ExecClass,
   opts: { unattended?: boolean; turnAllowed?: boolean } = {},
 ): ExecVerdict {
-  if (cls.risk === "safe") return "allow";
   const gate: ExecVerdict = opts.unattended ? "block" : "prompt";
+  if (denies(store, null)) return gate; // every program is denied, read-only ones too
+  if (cls.risk === "safe") return "allow";
   // A managed denylisted program can never be auto-allowed (overrides danger + pins, like an egress deny).
-  if (cls.key && (store.denyPrograms ?? []).includes(cls.key)) return gate;
+  if (denies(store, cls.key)) return gate;
   // P-AUTO.FULL1 (ADR-0639): danger mode is FULL auto: it runs the catastrophic patterns too (sudo, ssh into
   // sudo, rm -rf, pipe-to-shell), attended or not. Only the organization's managed policy still stops it: a
   // denylisted program (above) or `disableDangerMode` (clampExec turns danger off).
@@ -464,7 +471,7 @@ export function execFloor(toolCall: unknown, store: ExecStore, ...requestTools: 
  *  Catastrophic patterns are the user's call in auto-mode; a session grant keeps the whole floor (execFloor). */
 export function execManagedDeny(toolCall: unknown, store: ExecStore, ...requestTools: unknown[]): string | null {
   const cls = classifyExecAsk(toolCall, requestTools);
-  return cls?.key && (store.denyPrograms ?? []).includes(cls.key) ? `${cls.key} is denied by your organization's policy` : null;
+  return cls && denies(store, cls.key) ? `${cls.key ?? "this command"} is denied by your organization's policy` : null;
 }
 
 /** The class of an exec permission ask, or null when the ask is not an exec ask. */
@@ -544,7 +551,7 @@ export function applyExecChoice(store: ExecStore, cls: ExecClass, choice: ExecCh
 export function clampExec(store: ExecStore, managed?: ManagedExecPolicy): ExecStore {
   if (!managed) return store;
   const norm = (p: string) => p.trim().toLowerCase();
-  const denied = new Set((managed.denylist ?? []).map(norm).filter(Boolean));
+  const denied = new Set((policyList(managed.denylist, [EVERY_PROGRAM]) ?? []).map(norm).filter(Boolean));
   const allow = (store.allowPrograms ?? []).map(norm).filter((p) => !denied.has(p));
   const deny = new Set([...(store.denyPrograms ?? []).map(norm), ...denied]);
   const danger = managed.disableDangerMode ? false : store.dangerMode ?? false;

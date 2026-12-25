@@ -164,7 +164,7 @@ initUpdateCard((text) => showToast({ title: "Updates", desc: text, tone: "info",
 import { docsUrl, docsLinkHtml } from "./docs_links.ts"; // P-DOCS.2 (ADR-0681): docs.lucid-agents.com, single source
 // P-COLLAB.17 (ADR-0202): renderer-side direct-P2P share/join (RTCPeerConnection is renderer-only) - the "prefer
 // direct connection" toggle runs the share peer-to-peer over WebRTC, with the relay used only to signal + fall back.
-import { startP2PHost, stopP2PHost, p2pHostActive, p2pHostStatus, setP2PHostOptions, teeEvent as p2pTeeEvent, teeUserTurn as p2pTeeUserTurn, startP2PGuest, stopP2PGuest, p2pGuestActive, p2pGuestSendPrompt, p2pLinkEndpoint } from "./collab_p2p.ts";
+import { hostedAnswerToKeep, startP2PHost, stopP2PHost, p2pHostActive, p2pHostStatus, setP2PHostOptions, teeEvent as p2pTeeEvent, teeUserTurn as p2pTeeUserTurn, startP2PGuest, stopP2PGuest, p2pGuestActive, p2pGuestSendPrompt, p2pLinkEndpoint } from "./collab_p2p.ts";
 import type { CollabOptions } from "../collab/frames.ts"; // P-COLLAB.14 (ADR-0228): edit-guest model+folder pickers
 import { loadDockState, saveDockState, clampToViewport, snapDecision, participantSummary, isCollapsed, orderBindAddresses, redactShareSnapshot, classifyInviteLink, defaultShape, JOIN_DOCK_KEY, type DockShape, type DockState, type DockStorage, type ShareSnapshot } from "./share_dock.ts"; // P-SHARE.1/2/3 + P-COLLAB.20 (ADR-0242) + P-VOICE.4 (ADR-0248): the floating Share / Join / Voice docks
 import { dockHoldsFocus, showDock } from "./share_dock_dom.ts"; // #806: dock stacking (DOM half)
@@ -3276,11 +3276,11 @@ async function renderChatTurn(text: string, connect: (onEvent: (e: ChatEvent) =>
     }
     else if (e.type === "permission" && opts.laneId) {
       // P-FLEET.L19: a LANE's ask carries {summary, kind} and is answered through fleetAnswer, not the
-      // master's respondPermission; it has no id or options, so the master card cannot render it. The
+      // master's respondPermission; it has no options, so the master card cannot render it. The
       // persistent spoke ask dock above the composer owns it (with the once / session / deny choice).
-      const ask = e as unknown as { summary?: string; kind?: string };
+      const ask = e as unknown as { id?: string; summary?: string; kind?: string };
       setPhase("Needs approval"); paintHud();
-      noteSpokeAsk(opts.laneId, { summary: String(ask.summary ?? "a privileged action"), kind: String(ask.kind ?? "action") });
+      noteSpokeAsk(opts.laneId, { id: String(ask.id ?? ""), summary: String(ask.summary ?? "a privileged action"), kind: String(ask.kind ?? "action") });
     }
     else if (e.type === "permission") {
       // P-VIZ.APPROVE1 (ADR-0655): Visualize took the tapped ask; a replay of one already answered leaves it again.
@@ -4267,7 +4267,7 @@ function onLaneWatchEvent(e: LaneEvent): void {
   // P-FLEET.L19: an ask surfaces in the spoke ask dock whoever started the turn (this composer, the
   // lane's grid card, or its queue). The dock dedupes, so the prompt stream reporting it too is harmless.
   if (e.type === "permission") {
-    if (isLaneTarget(state.composerTarget)) noteSpokeAsk(state.composerTarget.laneId, { summary: e.summary, kind: e.kind });
+    if (isLaneTarget(state.composerTarget)) noteSpokeAsk(state.composerTarget.laneId, { id: e.id, summary: e.summary, kind: e.kind });
     return;
   }
   // The lane's own status is the authority on whether a turn is running, whoever started it. It also
@@ -5339,7 +5339,8 @@ function emailDomainOk(em: string): boolean {
 /** #778 (ADR-0752): the boot cinematic sits above a first-run modal; its Esc-to-skip wins until it is gone. */
 const underBootCine = () => !!document.getElementById("bootCine");
 function promptForEmailIfMissing(onDone?: () => void): void {
-  if (state.attribution?.decided || document.getElementById("emailGate")) { onDone?.(); return; }
+  // A policy that cannot be read accepts no email domain: asking would hold the window behind a question without an answer.
+  if (state.managed?.damaged || state.attribution?.decided || document.getElementById("emailGate")) { onDone?.(); return; }
   const a = state.attribution;
   const ws = a?.workstation ?? "this workstation";
   const allowSkip = a ? a.allowSkip : true;          // managed policy can disable skipping
@@ -6384,9 +6385,24 @@ function startTour(role: UserRole): void {
   place();
 }
 
+// P-POLICY.5 (ADR-0844): what the user sees when the company policy cannot be read, or the variable's file is not used.
+const POLICY_DAMAGED = "Until it is repaired, the strictest settings apply: commands and websites ask or are refused, and most models, agent lanes, scheduled jobs, file attachments and sharing are off. Ask your administrator to repair the policy, then restart LUCID.";
+const POLICY_IGNORED = "is not used, because this computer has an administrator's policy. Ask your administrator if this is not expected.";
+function policyNotes(): string {
+  const { damaged, reason, ignoredVariablePath: ignored } = state.managed ?? {};
+  return (damaged ? `<div class="set-note warn" data-policy-note="damaged">${icon("shield", 12)} <span><b>The company policy cannot be read:</b> <code class="policy-path">${esc(damaged)}</code> (${esc(reason ?? "")}). ${POLICY_DAMAGED}</span></div>` : "")
+    + (ignored ? `<div class="set-note" data-policy-note="ignored">${icon("info", 12)} The policy file <code class="policy-path">${esc(ignored)}</code> (LUCID_MANAGED_CONFIG) ${POLICY_IGNORED}</div>` : "");
+}
+/** Said once at start; Settings keeps showing it. */
+function announcePolicy(): void {
+  const { damaged, reason, ignoredVariablePath: ignored } = state.managed ?? {};
+  const actions = [{ label: "Open Settings", kind: "ok" as const, run: () => openSettingsTo("profile") }, { label: "Close" }];
+  if (ignored) showToast({ tone: "info", title: "A policy file is not used", desc: `${ignored} ${POLICY_IGNORED}`, actions, timeout: 12_000 });
+  if (damaged) showToast({ tone: "danger", title: "The company policy cannot be read", desc: `${damaged} (${reason}). ${POLICY_DAMAGED}`, actions, timeout: 0 });
+}
 function secProfile(s: { username: string; email?: string; attribution?: import("./bridge.ts").ProfileSettings["attribution"] } | null): string {
   const a = s?.attribution;
-  const managedLine = a?.managed
+  const managedLine = a?.managed && !state.managed?.damaged
     ? `<div class="set-note">${icon("shield", 12)} Managed by <b>${esc(a.orgName || "your organization")}</b>${a.requireEmail ? " - a corporate email is required" : ""}${a.allowedDomains?.length ? ` (${a.allowedDomains.map((d) => "@" + esc(d)).join(", ")})` : ""}.</div>`
     : "";
   const idLine = a
@@ -6404,7 +6420,7 @@ function secProfile(s: { username: string; email?: string; attribution?: import(
   return setCard("profile", "Profile", "", `<div class="prov-grid"><div class="prov-row prov-field"><label class="prov-field-label" for="setUsername">Name</label><input id="setUsername" class="prov-key" placeholder="e.g. Ada Lovelace" value="${esc(s?.username ?? "")}" /></div>
     <div class="prov-row prov-field"><label class="prov-field-label" for="setEmail">Email</label><input id="setEmail" class="prov-key" type="email" inputmode="email" autocomplete="email" placeholder="Optional, for code-activity attribution" value="${esc(s?.email ?? "")}" />
       <button class="btn-mini ok" id="saveUsername">${icon("check", 12)} Save</button></div></div>
-    ${managedLine}${idLine}
+    ${policyNotes()}${managedLine}${idLine}
     ${roleRow}`, true);
 }
 function secProviders(auth: import("./bridge.ts").AuthStatus | null): string {
@@ -7546,7 +7562,7 @@ function secOverview(): string {
   const tiles = overviewTiles().map((t) => `<button class="set-tile" type="button" data-set-jump="${t.sec}" aria-label="${esc(`${t.title}: ${t.badge}. Open its settings`)}">
     <span class="set-tile-h">${icon(t.icon, 15)}<b class="set-tile-t">${esc(t.title)}</b><span class="set-tile-b t-${t.tone}">${esc(t.badge)}</span></span>
     <span class="set-tile-d">${esc(t.detail)}</span></button>`).join("");
-  return setCard("overview", "What's connected", "click a tile to open its card", `<div class="set-tiles">${tiles}</div>`, false);
+  return setCard("overview", "What's connected", "click a tile to open its card", `${policyNotes()}<div class="set-tiles">${tiles}</div>`, false);
 }
 /** Repaint the Overview once per frame however many hydrations land in it, keeping a focused tile focused. */
 let setOverviewQueued = false;
@@ -7588,20 +7604,21 @@ function mcpQuickTile(e: McpCatalogEntry): string {
 }
 function secMcpQuick(): string {
   const org = orgMcpCatalog();
-  const entries = org.length ? org : MCP_COMMUNITY_CATALOG;
+  const listed = org.length > 0 || !!state.managed?.mcpListed;
+  const entries = listed ? org : MCP_COMMUNITY_CATALOG;
   const cats = [...new Set(entries.map((e) => e.category))];
   const cat = cats.some((c) => c === mcpQuickCat) ? mcpQuickCat : "all";
   const chips = ["all", ...cats].map((c) => `<button class="mcpq-chip${c === cat ? " on" : ""}" type="button" data-mcpq-cat="${esc(c)}" aria-pressed="${c === cat}">${esc(c === "all" ? "All" : MCP_CATEGORY_LABEL[c as McpCatalogEntry["category"]] ?? c)}</button>`).join("");
   const tiles = entries.filter((e) => cat === "all" || e.category === cat).map(mcpQuickTile).join("");
-  const source = org.length
+  const source = listed
     ? `<div class="mcpq-src">${icon("shield", 13)}<span>Authorized by ${esc(state.managed?.orgName || "your organization")}</span></div>`
     : `<div class="mcpq-src">${icon("check", 13)}<span>Community catalog: official vendor endpoints only</span></div>`;
-  const note = `<div class="set-note">${icon("info", 12)} ${org.length ? "Your organization's policy lists these servers." : "Every entry is the vendor's own endpoint, checked against the vendor's own documentation page; look-alike servers are left out."} Connecting adds the server to <b>MCP connectors</b> below, where you can turn it off or remove it. Tool output is still scanned by the security gate.</div>`;
+  const note = `<div class="set-note">${icon("info", 12)} ${listed ? "Your organization's policy lists these servers." : "Every entry is the vendor's own endpoint, checked against the vendor's own documentation page; look-alike servers are left out."} Connecting adds the server to <b>MCP connectors</b> below, where you can turn it off or remove it. Tool output is still scanned by the security gate.</div>`;
   return setCard("mcpQuick", "Quick connect", "official MCP servers", `${source}<div class="mcpq-chips" role="group" aria-label="Filter by category">${chips}</div><div class="mcpq-grid">${tiles || `<div class="empty">Nothing in this category.</div>`}</div>${note}`, false);
 }
 async function mcpQuickConnect(id: string): Promise<void> {
   const org = orgMcpCatalog();
-  const e = (org.length ? org : MCP_COMMUNITY_CATALOG).find((x) => x.id === id);
+  const e = (org.length || state.managed?.mcpListed ? org : MCP_COMMUNITY_CATALOG).find((x) => x.id === id);
   if (!e || !catalogEntryIsOfficial(e)) return; // never connect an entry that fails the official-domain check
   let token: string | undefined;
   if (e.auth === "token") {
@@ -17140,6 +17157,7 @@ function openReportsPanel(): void {
   // (stacked panels also collided on the rpRole/rpProvider/rpVoice ids - the duplicate-id warning).
   const open = document.querySelector(".reports-modal")?.closest(".goal-scrim");
   if (open) { if (ttsAudio && !ttsAudio.paused) { ttsAudio.pause(); ttsAudio = null; } open.remove(); return; }
+  const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null; // focus returns here on close
   const curRole = state.userRole ?? "developer";
   const rOpt = (r: string, label: string) => `<option value="${r}"${r === curRole ? " selected" : ""}>${label}</option>`;
   const ov = el(`<div class="goal-scrim"><div class="goal-modal reports-modal">
@@ -17190,7 +17208,8 @@ function openReportsPanel(): void {
     </div>
   </div></div>`);
   document.body.appendChild(ov);
-  const close = () => { document.removeEventListener("keydown", onKey); if (ttsAudio && !ttsAudio.paused) { ttsAudio.pause(); ttsAudio = null; } ov.remove(); };
+  const close = () => { document.removeEventListener("keydown", onKey); if (ttsAudio && !ttsAudio.paused) { ttsAudio.pause(); ttsAudio = null; } ov.remove(); if (opener?.isConnected) opener.focus(); };
+  ($("#rpClose", ov) as HTMLElement | null)?.focus();
   // #801: Esc closes the panel; only when it is the topmost goal-scrim (a report viewer on top keeps it).
   const onKey = (ev: KeyboardEvent) => {
     if (!ov.isConnected) { document.removeEventListener("keydown", onKey); return; } // rail toggle removed the node
@@ -17368,15 +17387,15 @@ function openReportsPanel(): void {
       const when = r.updatedAt ? new Date(r.updatedAt).toLocaleString() : "";
       const badge = r.kind === "aar" ? `<span class="rp-badge aar">AAR</span>` : `<span class="rp-badge brief">Brief${r.role ? ` · ${esc(r.role)}` : ""}</span>`;
       const acts = archived
-        ? `<button type="button" class="rp-act" data-rp-restore data-tip="Restore to active">${icon("restore", 13)}</button>
-           <button type="button" class="rp-act danger" data-rp-delete data-tip="Delete permanently">${icon("trash", 13)}</button>`
-        : `<button type="button" class="rp-act" data-rp-archive data-tip="Archive (soft-delete)">${icon("archive", 13)}</button>`;
+        ? `<button type="button" class="rp-act" data-rp-restore aria-label="Restore to active" data-tip="Restore to active">${icon("restore", 13)}</button>
+           <button type="button" class="rp-act danger" data-rp-delete aria-label="Delete permanently" data-tip="Delete permanently">${icon("trash", 13)}</button>`
+        : `<button type="button" class="rp-act" data-rp-archive aria-label="Archive" data-tip="Archive (soft-delete)">${icon("archive", 13)}</button>`;
       return `<div class="rp-row" data-kind="${r.kind}" data-rel="${esc(r.rel)}" data-title="${esc(r.title)}">
         <button type="button" class="rp-open" data-rp-open>${badge}<span class="rp-title">${esc(r.title)}</span><span class="rp-when">${esc(when)}</span></button>
         <span class="rp-acts">
-          <button type="button" class="rp-act" data-rp-copy data-tip="Copy markdown">${icon("copy", 13)}</button>
-          <button type="button" class="rp-act" data-rp-dl data-tip="Download .md">${icon("download", 13)}</button>
-          <button type="button" class="rp-act" data-rp-kg data-tip="Push to the knowledge graph">${icon("graph", 13)}</button>
+          <button type="button" class="rp-act" data-rp-copy aria-label="Copy markdown" data-tip="Copy markdown">${icon("copy", 13)}</button>
+          <button type="button" class="rp-act" data-rp-dl aria-label="Download .md" data-tip="Download .md">${icon("download", 13)}</button>
+          <button type="button" class="rp-act" data-rp-kg aria-label="Push to the knowledge graph" data-tip="Push to the knowledge graph">${icon("graph", 13)}</button>
           ${acts}</span></div>`;
     }).join("");
   };
@@ -17393,8 +17412,16 @@ function openReportsPanel(): void {
       return;
     }
     if (t.closest("[data-rp-kg]")) { void pushReportToKg(kind, rel, archived, t.closest("[data-rp-kg]") as HTMLElement); return; }
-    if (t.closest("[data-rp-archive]")) { await bridge.reportArchive(kind, rel); showToast({ title: "Archived", desc: "Moved to the archive. Delete again there to remove it for good.", timeout: 2400 }); void loadList(); return; }
-    if (t.closest("[data-rp-restore]")) { await bridge.reportRestore(kind, rel); showToast({ title: "Restored", desc: "Back in the active list.", timeout: 1800 }); void loadList(); return; }
+    if (t.closest("[data-rp-archive]")) {
+      const r = await bridge.reportArchive(kind, rel).catch(() => null);
+      showToast(r?.archived ? { title: "Archived", desc: "Moved to the archive. Delete again there to remove it for good.", timeout: 2400 } : { tone: "warn", title: "Not archived", desc: "The archive already has a report with this name, or the file could not be moved.", timeout: 2600 });
+      void loadList(); return;
+    }
+    if (t.closest("[data-rp-restore]")) {
+      const r = await bridge.reportRestore(kind, rel).catch(() => null);
+      showToast(r?.restored ? { title: "Restored", desc: "Back in the active list.", timeout: 1800 } : { tone: "warn", title: "Not restored", desc: "The active list already has a report with this name, or the file could not be moved.", timeout: 2600 });
+      void loadList(); return;
+    }
     if (t.closest("[data-rp-delete]")) {
       const r = await bridge.reportDelete(kind, rel).catch(() => null);
       showToast(r?.deleted ? { title: "Deleted", desc: "Permanently removed.", timeout: 1800 } : { tone: "warn", title: "Not deleted", desc: "Only archived reports can be permanently deleted.", timeout: 2600 });
@@ -18060,9 +18087,11 @@ function shareBodyHtml(st: CollabShareStatus | null, p2p?: CollabP2PConfig | nul
   }
   if (!st.relay) {
     return dockSec("sec-relay-setup", "Relay setup", true, `
-      <div class="share-setup-note">${icon("shield", 13)}<span>No relay is configured yet. Pick one: the <b>LUCID relay</b> (sign in with Google once; a phone can open the invite in the LUCID web app and, if you allow it, drive), or your own <b>self-hosted</b> relay for a sovereign, air-gapped posture.</span></div>
-      <div class="share-hosted"><button type="button" class="share-hosted-cta" data-share-relay-hosted data-tip="Use the LUCID relay|Run by TechLead 187 LLC on Google Cloud. Sign in with Google once; the session stays end-to-end encrypted.">${RELAY_GLYPH}<span>Use the LUCID relay</span></button><span class="share-hosted-sub">TechLead 187 LLC \u00b7 Google Cloud</span></div>
-      <label class="share-lbl">Or a self-hosted relay URL</label>
+      ${st.relayRefused ? `<div class="share-setup-note">${icon("shield", 13)}<span>${esc(st.relayRefused)}</span></div>` : ""}
+      <div class="share-setup-note">${icon("shield", 13)}<span>${st.relayRefused && !st.hostedAllowed ? "Enter a relay your organization approves." : `${st.relayRefused ? "Pick an approved relay:" : "No relay is configured yet. Pick one:"} the <b>LUCID relay</b> (sign in with Google once; a phone can open the invite in the LUCID web app and, if you allow it, drive), or your own <b>self-hosted</b> relay for a sovereign, air-gapped posture.`}</span></div>
+      ${st.relayRefused && !st.hostedAllowed ? "" : `      <div class="share-hosted"><button type="button" class="share-hosted-cta" data-share-relay-hosted data-tip="Use the LUCID relay|Run by TechLead 187 LLC on Google Cloud. Sign in with Google once; the session stays end-to-end encrypted.">${RELAY_GLYPH}<span>Use the LUCID relay</span></button><span class="share-hosted-sub">TechLead 187 LLC \u00b7 Google Cloud</span></div>
+`}
+      <label class="share-lbl">${st.relayRefused && !st.hostedAllowed ? "Relay URL" : "Or a self-hosted relay URL"}</label>
       <div class="share-field"><input class="share-link-input" id="shareRelayUrl" type="text" placeholder="wss://relay.your-org.internal" spellcheck="false" /></div>
       <label class="share-check"><input type="checkbox" id="shareRelayPublic" /> <span>Use the public relay (<code>my.omp.sh</code>) instead - fine for a quick demo, not for sensitive work.</span></label>
       <div id="shareRelayErr" class="modal-err" hidden></div>`, collapsed)
@@ -18432,7 +18461,8 @@ function openSharePanel(): void {
     const serveHtml = show?.active ? "" : shareRelayServeHtml(serve);
     const serveSec = serveHtml ? dockSec("sec-serve", "Host the relay here", false, serveHtml, dockState.collapsed) : "";
     const ui = { allowEdit: allowEditPref, preferDirect: preferP2PPref ?? p2pCfg?.preferDirect ?? false };
-    return serveSec + shareBodyHtml(show, p2pCfg, authInfo, dockState.collapsed, ui) + reconnectSectionHtml(show, dockState.collapsed);
+    const ended = show && !show.active && show.shareEnded ? `<div class="share-setup-note">${icon("shield", 13)}<span>Sharing stopped: ${esc(show.shareEnded)}</span></div>` : "";
+    return ended + serveSec + shareBodyHtml(show, p2pCfg, authInfo, dockState.collapsed, ui) + reconnectSectionHtml(show, dockState.collapsed);
   };
   const cachedSnap = cachedShareSnapshot<ShareSnapshot<CollabRelay, CollabRelayServeStatus | null>>();
   if (cachedSnap) {
@@ -18526,6 +18556,7 @@ function openSharePanel(): void {
     const idle: CollabShareStatus = { active: false, participantCount: 0, participants: [], relay: lastRelay };
     body.innerHTML = composeBody(idle, lastServe, lastP2pCfg, { gated: !!lastRelay?.gated, signedIn: cu.signedIn === true, email: cu.email });
   };
+  let hostedAsked: { reason: string; ok: boolean } | null = null; // P-COLLAB.22: is the LUCID relay approved, per refusal reason
   const draw = async () => {
     const [st, serve, p2p] = await Promise.all([currentShareStatus(), bridge.collabRelayServeStatus(), bridge.collabP2PConfig()]);
     // When THIS device is hosting the relay, that IS the relay - so show the "ready" state (Start), never the
@@ -18534,6 +18565,11 @@ function openSharePanel(): void {
     let show = st;
     if (st && !st.active && !st.relay && serve?.running && serve.wsBase) {
       show = { ...st, relay: { wsBase: serve.wsBase, httpBase: serve.wsBase.replace(/^ws/, "http"), label: "this device (embedded relay)", source: "embedded" } };
+    }
+    // Asked once per refusal reason, not on every poll.
+    if (show?.relayRefused) {
+      if (hostedAsked?.reason !== show.relayRefused) hostedAsked = hostedAnswerToKeep(show.relayRefused, await bridge.collabAuthorizeHost(LUCID_HOSTED_RELAY));
+      show = { ...show, hostedAllowed: hostedAsked?.ok ?? false };
     }
     // The "be the relay" toggle sits above the share flow in the non-live states; when a share is live the
     // body is the roster + Stop, so the toggle is hidden (you can't change relay mid-share). P-COLLAB.17: the
@@ -18660,11 +18696,12 @@ function openSharePanel(): void {
         // Direct P2P: mint + host in the RENDERER (RTCPeerConnection is renderer-only). Resolve the authorized
         // relay endpoint (external, or the embedded one) - it is used only to signal + as the fallback.
         setShareProg("Finding a relay…", "Resolving a server to help your peers connect");
-        const [back, serve] = await Promise.all([bridge.collabStatus(), bridge.collabRelayServeStatus()]);
-        let relay = back?.relay ?? null;
-        if (!relay && serve?.running && serve.wsBase) relay = { wsBase: serve.wsBase, httpBase: serve.wsBase.replace(/^ws/, "http"), label: "this device (embedded relay)", source: "embedded" };
+        const back = await bridge.collabStatus();
+        if (back?.relayRefused) { startFail("Couldn't start sharing", back.relayRefused); return; }
+        const relay = back?.relay ?? null; // only the relay the engine checked; this device's own relay is folded in there
         if (!relay) { startFail("Couldn't start sharing", "No relay is configured to help peers connect. Set one, or host the relay on this device."); return; }
         setShareProg("Connecting…", `Opening a direct peer-to-peer channel via ${relay.label}`);
+        const relayWsBase = relay.wsBase;
         try {
           const p2pStatus = await startP2PHost({
             relayWsBase: relay.wsBase, relayHttpBase: relay.httpBase, relayLabel: relay.label, relaySource: relay.source,
@@ -18684,6 +18721,10 @@ function openSharePanel(): void {
             // device-native dictation is permitted. Read fresh per call (the titlebar toggle can flip mid
             // share), and it matches the relay host's wiring so upgrading to P2P never changes the answer.
             posture: () => ({ cui: state.sessionMode === "cui", lockdown: !!(state.managed?.asksageOnly || state.asksage?.only) }),
+            // P-COLLAB.22: the engine re-checks this share's relay on every reconnect; a refusal ends it.
+            authorizeRelay: () => bridge.collabAuthorizeHost(relayWsBase),
+            managed: () => !!state.managed?.managed,
+            onRelayRefused: (reason, kind) => { bridge.collabAudit("share_stopped", { transport: "direct-p2p", access: allowEdit ? "edit" : "view", roomId: p2pStatus.roomId, reason: kind }); showToast({ tone: "danger", title: "Sharing stopped", desc: reason, timeout: 5500 }); void draw(); },
           });
           bridge.collabAudit("share_started", { transport: "direct-p2p", access: allowEdit ? "edit" : "view", roomId: p2pStatus.roomId });
         } catch (e) { startFail("Couldn't start sharing", String((e as Error)?.message ?? e)); return; }
@@ -18733,7 +18774,7 @@ function openSharePanel(): void {
     // marks this URL gated and points phone invites at the LUCID web app (dev.ts effectiveRelay).
     if (t.closest("[data-share-relay-hosted]")) {
       const r = await bridge.collabSetRelay({ url: LUCID_HOSTED_RELAY, publicOptIn: false });
-      if (r?.relay?.wsBase !== LUCID_HOSTED_RELAY) {
+      if (!r.ok || r.data.relay?.wsBase !== LUCID_HOSTED_RELAY) {
         const err = $("#shareRelayErr", ov) as HTMLElement | null;
         if (err) { err.textContent = "The LUCID relay was not saved (your organization may allow only its own relays)."; err.hidden = false; }
         return;
@@ -18747,7 +18788,8 @@ function openSharePanel(): void {
       const err = $("#shareRelayErr", ov) as HTMLElement | null;
       if (!url && !pub) { if (err) { err.textContent = "Enter a self-hosted wss:// URL, or tick the public relay."; err.hidden = false; } return; }
       if (url && !/^wss?:\/\//i.test(url)) { if (err) { err.textContent = "The relay URL must start with wss:// (or ws:// for a local test)."; err.hidden = false; } return; }
-      await bridge.collabSetRelay({ url, publicOptIn: pub });
+      const saved = await bridge.collabSetRelay({ url, publicOptIn: pub });
+      if (!saved.ok) { if (err) { err.textContent = saved.error; err.hidden = false; } return; }
       await draw();
       return;
     }
@@ -20036,9 +20078,11 @@ function wire(): void {
     // host. The plaintext goes renderer -> main's safeStorage and nowhere else; it never reaches the agent.
     saveGitToken: async ({ host, token, label }) => {
       if (!bridge.isElectron || !bridge.credStore) return { ok: false, error: "the encrypted vault needs the LUCID desktop app" };
-      const ref = gitCredRef(host);
+      // P-FLEET.L21 (ADR-0846): the vault name drops the port; the host it was saved for, port included, is
+      // stored beside the token and compared exactly by the engine.
+      const ref = gitCredRef(host.replace(/:\d+$/, ""));
       if (!ref) return { ok: false, error: `unusable host "${host}"` };
-      const r = await bridge.credStore({ ref, kind: "apikey", secret: token, label });
+      const r = await bridge.credStore({ ref, kind: "apikey", secret: token, label, host });
       if (r && "error" in r) return { ok: false, error: String(r.error) };
       state.creds = await bridge.credList().catch(() => state.creds);
       return { ok: true };
@@ -20096,9 +20140,11 @@ function wire(): void {
     // P-FLEET.L18: the on-orbit form clones too - identical vault path as the grid form's deps above.
     saveGitToken: async ({ host, token, label }) => {
       if (!bridge.isElectron || !bridge.credStore) return { ok: false, error: "the encrypted vault needs the LUCID desktop app" };
-      const ref = gitCredRef(host);
+      // P-FLEET.L21 (ADR-0846): the vault name drops the port; the host it was saved for, port included, is
+      // stored beside the token and compared exactly by the engine.
+      const ref = gitCredRef(host.replace(/:\d+$/, ""));
       if (!ref) return { ok: false, error: `unusable host "${host}"` };
-      const r = await bridge.credStore({ ref, kind: "apikey", secret: token, label });
+      const r = await bridge.credStore({ ref, kind: "apikey", secret: token, label, host });
       if (r && "error" in r) return { ok: false, error: String(r.error) };
       state.creds = await bridge.credList().catch(() => state.creds);
       return { ok: true };
@@ -20236,7 +20282,7 @@ function wire(): void {
     // routes as Visualize's pop-out (a lane by fleetAnswer, Main by its chat card or the engine route)
     asks: {
       fleetStatus: () => bridge.fleetStatus(),
-      fleetAnswer: (laneId, allow, scope) => bridge.fleetAnswer(laneId, allow, scope),
+      fleetAnswer: bridge.fleetAnswer,
       respondMain: (id, oid) => { const pick = chatAsks.get(id); if (pick) pick(oid); else void bridge.respondPermission(id, oid); },
       explainCommand: (command) => bridge.explainCommand(command),
       mainPending: () => [...openMainPerms.values()],
@@ -23248,7 +23294,11 @@ void bridge.getSettings().then((s) => { // your saved name → the "You" label o
       window.matchMedia("(prefers-reduced-motion: reduce)").matches,
     );
   }
-  runOnboarding(); // ADR-0088/0089 + P-GOVCUI.1: role pick → email → gov/CUI setup → first-run tour, in sequence
+  void bridge.managed().catch(() => null).then((m) => {
+    if (m) state.managed = m;
+    announcePolicy(); // P-POLICY.5 (ADR-0844): before the first-run questions, which read the policy
+    runOnboarding(); // ADR-0088/0089 + P-GOVCUI.1: role pick → email → gov/CUI setup → first-run tour, in sequence
+  });
 });
 refresh();
 void bridge.chatBackground().then((c) => { if (c) { state.chatBg = c; applyChatBg(c); } }); // P-APPEAR.1: paint the saved chat background

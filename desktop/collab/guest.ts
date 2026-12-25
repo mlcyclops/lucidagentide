@@ -223,11 +223,12 @@ export class CollabGuest {
     return true;
   }
 
-  /** P-PWA-FLEET.1: answer a lane's pending approval (EDIT access only). `scope` "session" also remembers
+  /** P-PWA-FLEET.1: answer a lane's pending approval (EDIT access only). `askId` is the id of the request that
+   *  was shown ("" when the host's status carries none). `scope` "session" also remembers
    *  the ask's kind for the lane's lifetime; the host re-validates scope + edit rights fail-closed. */
-  fleetAnswer(laneId: string, allow: boolean, scope?: "once" | "session"): boolean {
+  fleetAnswer(laneId: string, askId: string, allow: boolean, scope?: "once" | "session"): boolean {
     if (this.#ended || this.#readOnly || !laneId) return false;
-    this.#transport.send({ t: "fleet-answer", laneId, allow, ...(scope ? { scope } : {}) }, 0);
+    this.#transport.send({ t: "fleet-answer", laneId, ...(askId ? { askId } : {}), allow, ...(scope ? { scope } : {}) }, 0);
     return true;
   }
 
