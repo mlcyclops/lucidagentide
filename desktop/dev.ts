@@ -8771,7 +8771,9 @@ await refreshRecall();
 
 // P-AGENT.FOLDER1 (ADR-0806): an Agent folder change the last engine was killed in is finished (its state written for
 // where the folder is) or undone (a half-made copy removed) before the schedulers start. Never deletes an old folder.
-await recoverFolderChange(folderDeps).catch((e) => { console.error(`[agent-folder] recovery: ${e instanceof Error ? e.message : String(e)}`); });
+await recoverFolderChange(folderDeps)
+  .then((r) => { if (r) console.error(`[agent-folder] at start: ${r.done}`); })
+  .catch((e) => { console.error(`[agent-folder] recovery: ${e instanceof Error ? e.message : String(e)}`); });
 
 // P-GOAL.5 (ADR-0047): arm the in-process automation scheduler. It only ticks while this dev server
 // (and thus the app) is running; nothing is registered with the OS, so closing the app stops it.

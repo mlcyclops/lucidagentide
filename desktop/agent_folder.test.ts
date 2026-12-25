@@ -301,6 +301,62 @@ describe("copy, move and point on real folders", () => {
     expect(existsSync(to)).toBe(false);
     expect(existsSync(join(from, "AGENTS.md"))).toBe(true);
   });
+  test("a jobs write that fails and settings that are not known to be set back leave the folder and the journal", async () => {
+    const r = tmp();
+    const from = seedAgent(r);
+    const to = join(r, "new", "app");
+    const { deps, s } = fakeDeps({ failJobs: true });
+    s.settings = { workspace: from, recentWorkspaces: [from] };
+    s.jobs = [{ id: "a", target: { cwd: from, name: "A" } }];
+    // Another program owns the settings file: the way back is only sent, and its owner never confirms it.
+    let undone = 0;
+    deps.settings.undo = () => { undone++; };
+    deps.settings.saved = async () => { if (undone) throw new Error("the owner did not answer"); };
+    const res = await new FolderChanges().run({ from, to, mode: "move", rewrite: false }, deps);
+    expect(res.ok).toBe(false);
+    expect(res.error).toContain(`The folder is at ${to}`);
+    expect(s.settings.workspace).toBe(to); // nobody set them back
+    expect(existsSync(join(to, "AGENTS.md"))).toBe(true); // so the folder is where they name it
+    expect(existsSync(from)).toBe(false);
+    expect(s.journal?.phase).toBe("commit"); // and the next start finishes the change
+    // The owner confirms: the change is undone as before.
+    const again = fakeDeps({ failJobs: true });
+    const from2 = seedAgent(join(r, "two"));
+    const to2 = join(r, "two", "new", "app");
+    again.s.settings = { workspace: from2 };
+    again.s.jobs = [{ id: "a", target: { cwd: from2, name: "A" } }];
+    again.deps.settings.undo = (before) => { again.s.settings = before; };
+    again.deps.settings.saved = async () => {};
+    const res2 = await new FolderChanges().run({ from: from2, to: to2, mode: "move", rewrite: false }, again.deps);
+    expect(res2.ok).toBe(false);
+    expect([again.s.settings.workspace, existsSync(from2), existsSync(to2), again.s.journal]).toEqual([from2, true, false, null]);
+  });
+  test("settings whose save is not confirmed leave the folder and the journal, and Point at keeps that journal", async () => {
+    const r = tmp();
+    const from = seedAgent(r);
+    const to = join(r, "new", "app");
+    const { deps, s } = fakeDeps();
+    s.settings = { workspace: from };
+    s.jobs = [{ id: "a", target: { cwd: from, name: "A" } }];
+    // Another program owns the settings file: the save is sent, and its owner never confirms it.
+    deps.settings.saved = async () => { throw new Error("the owner did not answer"); };
+    const move = await new FolderChanges().run({ from, to, mode: "move", rewrite: false }, deps);
+    expect(move.ok).toBe(false);
+    expect(move.error).toContain(`The folder is at ${to}`);
+    expect(move.error).not.toContain("Nothing changed");
+    expect([s.settings.workspace, existsSync(from), existsSync(join(to, "AGENTS.md")), s.journal?.phase]).toEqual([to, false, true, "commit"]);
+    // The advice of that message, while the owner still does not confirm: the journal of the move stays.
+    const point = await new FolderChanges().run({ from, to, mode: "point", rewrite: false }, deps);
+    expect(point.ok).toBe(false);
+    expect(point.error).not.toContain("Nothing changed");
+    expect(s.journal?.phase).toBe("commit");
+    expect(s.restarts).toBe(0);
+    // The owner confirms: Point at finishes the change, and Main leaves the folder that is gone.
+    deps.settings.saved = async () => {};
+    const done = await new FolderChanges().run({ from, to, mode: "point", rewrite: false }, deps);
+    expect(done.ok).toBe(true);
+    expect([s.settings.workspace, s.jobs[0]?.target?.cwd, s.restarts]).toEqual([to, to, 1]);
+  });
   test("an instruction file that cannot be rewritten never undoes the move; it is reported", async () => {
     const r = tmp();
     const from = seedAgent(r);

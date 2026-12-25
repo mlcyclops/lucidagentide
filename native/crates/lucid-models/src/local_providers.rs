@@ -538,13 +538,15 @@ pub fn vault_binding_reasons(
     let Some(vault_ref) = def.vault_ref.as_deref().filter(|r| !r.is_empty()) else {
         return vec![];
     };
-    if vault_ref == local_provider_own_vault_ref(&def.id) {
-        return vec![];
-    }
     let origin = base_url_origin(&def.base_url);
     let prior = providers.iter().find(|p| p.id == def.id);
     let prior_origin = prior.and_then(|p| base_url_origin(&p.base_url));
-    if prior.is_some_and(|p| p.vault_ref.as_deref() == Some(vault_ref)) && prior_origin == origin {
+    let same_entry = prior.is_some_and(|p| p.vault_ref.as_deref() == Some(vault_ref));
+    if same_entry && prior_origin == origin {
+        return vec![];
+    }
+    // Its own key needs no confirm, except to go along to another host than the one it was stored for.
+    if vault_ref == local_provider_own_vault_ref(&def.id) && !same_entry {
         return vec![];
     }
     let mut reasons = Vec::new();

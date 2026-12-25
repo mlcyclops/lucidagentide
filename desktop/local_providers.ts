@@ -265,11 +265,13 @@ export function localProviderOwnVaultRef(id: string): string {
  *  (settings_store.upsertLocalProvider). */
 export function vaultBindingReasons(def: Pick<LocalProviderDef, "id" | "vaultRef" | "baseUrl">, providers: readonly LocalProviderDef[], vaultHas: (ref: string) => boolean | null): string[] {
   const ref = def.vaultRef;
-  if (!ref || ref === localProviderOwnVaultRef(def.id)) return [];
+  if (!ref) return [];
   const origin = baseUrlOrigin(def.baseUrl);
   const prior = providers.find((p) => p.id === def.id);
   const priorOrigin = prior ? baseUrlOrigin(prior.baseUrl) : null;
   if (prior && prior.vaultRef === ref && priorOrigin === origin) return [];
+  // Its own key needs no confirm, except to go along to another host than the one it was stored for.
+  if (ref === localProviderOwnVaultRef(def.id) && prior?.vaultRef !== ref) return [];
   const reasons: string[] = [];
   if (prior?.vaultRef) reasons.push(`${prior.name} sent vault entry ${prior.vaultRef} to ${priorOrigin ?? "its host"}; this save sends vault entry ${ref} to ${origin ?? "a new host"}`);
   const held = vaultHas(ref);

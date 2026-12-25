@@ -161,6 +161,7 @@ It compares each change with the file and writes in one step, with nothing else 
 | The new value | 200 `done` | finished |
 | The old value | writes, then 200 `done` after the file is on disk | finished |
 | Something else, in any of the changes | 409 `changed`, writes nothing | shows the current value and reports that it was changed elsewhere |
+| A change to an entry, and the setting is there but is no map (a list, a text, `null`) | 409 `changed`, writes nothing | the same |
 | The message has expired | 410 `expired`, writes nothing | as no answer; the owner has not written |
 | The message is no message, or carries a secret | 400 `invalid` | reports it |
 | The file cannot be read or written | 500 `failed`, nothing is written | tries again |
@@ -204,6 +205,7 @@ The answer is `{"v": 1, "result": "...", "error": "..."}`. Anything else, such a
 
 - **Each save gets a new name.** An owner or a sender that saves a new account key, MCP token or TURN credential stores it as `<name in the table>@<8 hex digits>` and puts that name into the entry. An entry and its secret therefore change together, in one rename.
 - An entry without the field uses the name in the table; files from before look like this. An empty string says that the entry has no secret. A name that does not begin with the entry's own name and `@` counts as empty. A named secret that is not in the vault is missing; there is no second place to look.
+- **A secret belongs to the address it was saved with.** An MCP server whose `url` changes, and settings that get a new `turn:` or `turns:` address in `collabIceUrls`, keep a secret only when another one is saved in the same step. Otherwise the name becomes the empty string, also when the vault cannot be read at that moment. An address is compared as it is written, the whole text: another port, path, letter case or a `/` at the end is another address, and the secret has to be entered again. An address that is no text (an object, a list in a list) counts as one of its own. The owner holds a sender to the same rule: a message that gives an entry a new address and leaves the name of its secret as it was is saved with the empty name. In TypeScript `upsertMcpServer` without a token always writes the empty name, and a local provider's own key (`lpkey_<id>`) is removed from the vault when the provider is removed or saved without that name.
 - **After the confirmation** the owner removes what the change no longer uses. The new file is on disk by then.
 - **After a refusal** the sender removes the secret it had stored for that save. When it does not know whether the change was saved, it looks at the file ten seconds later and removes the secret only if no entry names it.
 - `keys` have no entry that could disagree with them. A new key is valid as soon as it is in the vault.

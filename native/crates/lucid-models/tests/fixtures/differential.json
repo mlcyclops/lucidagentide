@@ -24811,6 +24811,217 @@
      "vault": {}
     },
     "out": []
+   },
+   {
+    "in": {
+     "def": {
+      "id": "lp_dgx_x",
+      "name": "DGX Spark · Vienna VA",
+      "ompProvider": "dgx-vienna",
+      "baseUrl": "https://10.20.30.41/v1",
+      "api": "openai-completions",
+      "authKind": "bearer",
+      "vaultRef": "lpkey_lp_dgx_x",
+      "zone": "internal",
+      "enabled": true,
+      "models": [
+       {
+        "id": "llama-3.1-70b-instruct",
+        "name": "Llama 3.1 70B",
+        "contextWindow": 131072,
+        "maxTokens": 8192
+       }
+      ],
+      "createdAt": 1700000000000,
+      "updatedAt": 1700000000000
+     },
+     "providers": [
+      {
+       "id": "lp_dgx_x",
+       "name": "DGX Spark · Vienna VA",
+       "ompProvider": "dgx-vienna",
+       "baseUrl": "https://10.20.30.40:8000/v1",
+       "api": "openai-completions",
+       "authKind": "bearer",
+       "vaultRef": "lpkey_lp_dgx_x",
+       "zone": "internal",
+       "enabled": true,
+       "models": [
+        {
+         "id": "llama-3.1-70b-instruct",
+         "name": "Llama 3.1 70B",
+         "contextWindow": 131072,
+         "maxTokens": 8192
+        }
+       ],
+       "createdAt": 1700000000000,
+       "updatedAt": 1700000000000
+      }
+     ],
+     "vault": {}
+    },
+    "out": [
+     "DGX Spark · Vienna VA sent vault entry lpkey_lp_dgx_x to https://10.20.30.40:8000; this save sends vault entry lpkey_lp_dgx_x to https://10.20.30.41"
+    ]
+   },
+   {
+    "in": {
+     "def": {
+      "id": "lp_dgx_x",
+      "name": "DGX Spark · Vienna VA",
+      "ompProvider": "dgx-vienna",
+      "baseUrl": "https://10.20.30.41/v1",
+      "api": "openai-completions",
+      "authKind": "bearer",
+      "vaultRef": "lpkey_lp_dgx_x",
+      "zone": "internal",
+      "enabled": true,
+      "models": [
+       {
+        "id": "llama-3.1-70b-instruct",
+        "name": "Llama 3.1 70B",
+        "contextWindow": 131072,
+        "maxTokens": 8192
+       }
+      ],
+      "createdAt": 1700000000000,
+      "updatedAt": 1700000000000
+     },
+     "providers": [
+      {
+       "id": "lp_dgx_x",
+       "name": "DGX Spark · Vienna VA",
+       "ompProvider": "dgx-vienna",
+       "baseUrl": "https://10.20.30.40:8000/v1",
+       "api": "openai-completions",
+       "authKind": "bearer",
+       "vaultRef": "lpkey_lp_dgx_x",
+       "zone": "internal",
+       "enabled": true,
+       "models": [
+        {
+         "id": "llama-3.1-70b-instruct",
+         "name": "Llama 3.1 70B",
+         "contextWindow": 131072,
+         "maxTokens": 8192
+        }
+       ],
+       "createdAt": 1700000000000,
+       "updatedAt": 1700000000000
+      }
+     ],
+     "vault": {
+      "lpkey_lp_dgx_x": null
+     }
+    },
+    "out": [
+     "DGX Spark · Vienna VA sent vault entry lpkey_lp_dgx_x to https://10.20.30.40:8000; this save sends vault entry lpkey_lp_dgx_x to https://10.20.30.41",
+     "the vault could not be read to check lpkey_lp_dgx_x"
+    ]
+   },
+   {
+    "in": {
+     "def": {
+      "id": "lp_dgx_x",
+      "name": "DGX Spark · Vienna VA",
+      "ompProvider": "dgx-vienna",
+      "baseUrl": "https://10.20.30.40:8000/other",
+      "api": "openai-completions",
+      "authKind": "bearer",
+      "vaultRef": "lpkey_lp_dgx_x",
+      "zone": "internal",
+      "enabled": true,
+      "models": [
+       {
+        "id": "llama-3.1-70b-instruct",
+        "name": "Llama 3.1 70B",
+        "contextWindow": 131072,
+        "maxTokens": 8192
+       }
+      ],
+      "createdAt": 1700000000000,
+      "updatedAt": 1700000000000
+     },
+     "providers": [
+      {
+       "id": "lp_dgx_x",
+       "name": "DGX Spark · Vienna VA",
+       "ompProvider": "dgx-vienna",
+       "baseUrl": "https://10.20.30.40:8000/v1",
+       "api": "openai-completions",
+       "authKind": "bearer",
+       "vaultRef": "lpkey_lp_dgx_x",
+       "zone": "internal",
+       "enabled": true,
+       "models": [
+        {
+         "id": "llama-3.1-70b-instruct",
+         "name": "Llama 3.1 70B",
+         "contextWindow": 131072,
+         "maxTokens": 8192
+        }
+       ],
+       "createdAt": 1700000000000,
+       "updatedAt": 1700000000000
+      }
+     ],
+     "vault": {
+      "lpkey_lp_dgx_x": true
+     }
+    },
+    "out": []
+   },
+   {
+    "in": {
+     "def": {
+      "id": "lp_dgx_x",
+      "name": "DGX Spark · Vienna VA",
+      "ompProvider": "dgx-vienna",
+      "baseUrl": "https://10.20.30.40:8000/v1",
+      "api": "openai-completions",
+      "authKind": "bearer",
+      "vaultRef": "lpkey_lp_dgx_x",
+      "zone": "internal",
+      "enabled": true,
+      "models": [
+       {
+        "id": "llama-3.1-70b-instruct",
+        "name": "Llama 3.1 70B",
+        "contextWindow": 131072,
+        "maxTokens": 8192
+       }
+      ],
+      "createdAt": 1700000000000,
+      "updatedAt": 1700000000000
+     },
+     "providers": [
+      {
+       "id": "lp_dgx_x",
+       "name": "DGX Spark · Vienna VA",
+       "ompProvider": "dgx-vienna",
+       "baseUrl": "https://10.20.30.40:8000/v1",
+       "api": "openai-completions",
+       "authKind": "bearer",
+       "vaultRef": "cred_apikey_1_abc",
+       "zone": "internal",
+       "enabled": true,
+       "models": [
+        {
+         "id": "llama-3.1-70b-instruct",
+         "name": "Llama 3.1 70B",
+         "contextWindow": 131072,
+         "maxTokens": 8192
+        }
+       ],
+       "createdAt": 1700000000000,
+       "updatedAt": 1700000000000
+      }
+     ],
+     "vault": {
+      "lpkey_lp_dgx_x": true
+     }
+    },
+    "out": []
    }
   ],
   "HostConfirmRequired": [
