@@ -100,7 +100,8 @@ pub trait App: Send + Sync {
     /// `session` was opened or loaded in `client`; `reply` has its models and modes.
     fn session_opened(&self, _client: &AcpClient, _session: &str, _reply: &Value) {}
 
-    /// The last word before a prompt: the model rule, and what goes before the text.
+    /// The last word before a prompt: the model rule, and what goes before the text. Asked again when
+    /// a turn goes on in a new omp; then only the model counts.
     ///
     /// # Errors
     /// Why this turn may not run, for the person.
@@ -963,6 +964,14 @@ impl Chat {
         }
     }
 
+    /// Forget the last turn when it was not in `session`: no window gets the answer of another session.
+    fn forget_turn(&self, session: Option<&str>) {
+        locked(&self.inner.state).turn.take_if(|turn| {
+            let live = locked(&turn.live);
+            !live.running() && (session.is_none() || live.session_id.as_deref() != session)
+        });
+    }
+
     /// Leave the session omp has open: two open ones share what only one can have. The caller holds
     /// `work`.
     fn close_session(&self) {
@@ -991,6 +1000,7 @@ impl Chat {
         self.stop_and_wait();
         let inner = &self.inner;
         let _work = locked(&inner.work);
+        self.forget_turn(Some(session));
         let alive = {
             let state = locked(&inner.state);
             let alive = (state.omp.as_ref()).is_some_and(|omp| !omp.client().is_dead());
@@ -1023,6 +1033,7 @@ impl Chat {
     pub fn new_session(&self) {
         self.stop_and_wait();
         let _work = locked(&self.inner.work);
+        self.forget_turn(None);
         self.close_session();
     }
 

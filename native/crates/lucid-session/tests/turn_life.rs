@@ -587,6 +587,24 @@ fn a_note_in_a_prompt_that_got_nowhere_waits_again() {
     }
 }
 
+#[test]
+fn a_note_waits_again_when_stop_comes_before_the_prompt() {
+    let bench = Bench::plain(&json!({ "go": [{ "chunk": "a" }] }));
+    let chat = bench.chat.clone();
+    let stop = move || {
+        chat.notes().add(MASTER, "remember").expect("queued");
+        assert!(chat.stop(None, None), "it runs");
+    };
+    *bench.before.lock().expect("before") = Some(Box::new(stop));
+    assert_eq!(done(&bench.say("go")), "");
+    until("the end", || bench.turns_ended() == 1);
+    assert_eq!(bench.prompts().len(), 0);
+    assert_eq!(bench.chat.notes().count(MASTER), 1, "nobody has read it");
+    bench.say("go");
+    let prompt = bench.prompts().remove(0);
+    assert_eq!(prompt.matches("\nremember\n").count(), 1, "{prompt}");
+}
+
 /// Looks every 50 ms; asks after 100 ms and starts omp again after 250 ms of silence.
 fn hasty() -> Clocks {
     Clocks {
@@ -680,6 +698,21 @@ fn a_turn_that_stands_still_goes_on_in_a_new_omp_and_twice_at_most() {
     assert_eq!(done(&events), "part\n\npart\n\npart");
     assert!(shown(&events).contains("[agent unavailable: "));
     assert_eq!(bench.prompts().len(), 6);
+}
+
+#[test]
+fn a_model_taken_away_meanwhile_gets_no_prompt_in_the_new_omp() {
+    let bench = Bench::plain(&json!({ "go": [{ "chunk": "part" }, { "hang": true }] }));
+    let window = bench.start("go");
+    let mut events = read_to(&window, is_text("part"));
+    let why = "Your organization does not allow this model.";
+    *bench.refuse.lock().expect("refuse") = Some(why.to_owned());
+    assert_eq!(bench.chat.recover(), Ok(()));
+    events.extend(rest(&window));
+    assert_eq!(bench.prompts().len(), 1, "nothing goes to the new omp");
+    assert_eq!(done(&events), "part");
+    let blocked = format!("[blocked: {why}]");
+    assert_eq!(shown(&events).matches(&blocked).count(), 1, "{events:?}");
 }
 
 #[test]
@@ -1019,6 +1052,7 @@ fn an_old_session_is_opened_without_its_old_words() {
     // The turn is stopped first, and the open session is left.
     assert_eq!(bench.chat.load("older"), Ok(()));
     assert_eq!(done(&rest(&window)), "a");
+    assert!(bench.chat.status(None, None).is_none(), "another session's");
     let events = bench.say("on");
     assert_eq!(shown(&events), "b");
     assert_eq!(snapshot(&events).session_id.as_deref(), Some("older"));
@@ -1034,7 +1068,9 @@ fn an_old_session_is_opened_without_its_old_words() {
     assert_eq!(sent[sent.len() - 4..], after);
     assert_eq!(bench.chat.load("older"), Ok(()));
     assert_eq!(bench.sent().len(), sent.len(), "it is open");
+    assert!(bench.chat.status(None, None).is_some(), "of this session");
     bench.chat.new_session();
+    assert!(bench.chat.status(None, None).is_none(), "the one before's");
     bench.say("on");
     assert_ne!(bench.chat.session().as_deref(), Some("older"));
 }
