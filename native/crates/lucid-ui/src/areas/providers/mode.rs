@@ -76,6 +76,9 @@ enum Known {
     Is(UiMode),
 }
 
+/// The answers that came in: which request, and the mode the engine confirmed.
+type Inbox = Arc<Mutex<Vec<(u64, Option<UiMode>)>>>;
+
 /// The switch's state across frames.
 #[derive(Debug, Default)]
 pub(super) struct ModeSwitch {
@@ -84,7 +87,7 @@ pub(super) struct ModeSwitch {
     asked: Option<UiMode>,
     /// Number of the last request; an older answer says nothing.
     sent: u64,
-    inbox: Arc<Mutex<Vec<(u64, Option<UiMode>)>>>,
+    inbox: Inbox,
 }
 
 impl ModeSwitch {

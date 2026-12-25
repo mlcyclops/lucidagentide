@@ -1088,19 +1088,19 @@ impl std::fmt::Debug for Modes {
     }
 }
 
-fn mode_answer(ui: &str) -> Result<String, EngineError> {
-    Ok(json!({ "ok": true, "data": { "current": "default", "ui": ui } }).to_string())
+fn mode_answer(ui: &str) -> String {
+    json!({ "ok": true, "data": { "current": "default", "ui": ui } }).to_string()
 }
 
 impl Engine for Modes {
     fn call(&self, call: EngineCall, reply: EngineReply) {
         match call.path.as_str() {
-            "/api/modes" => reply(mode_answer(*self.on.lock().expect("lock"))),
+            "/api/modes" => reply(Ok(mode_answer(*self.on.lock().expect("lock")))),
             "/api/uimode" => {
                 self.inner.calls.lock().expect("lock").push(call);
                 match (&self.held, self.after) {
                     (Some(held), _) => held.lock().expect("lock").push(reply),
-                    (None, Some(ui)) => reply(mode_answer(ui)),
+                    (None, Some(ui)) => reply(Ok(mode_answer(ui))),
                     (None, None) => reply(Err(EngineError::Failed("HTTP 500".into()))),
                 }
             }
@@ -1183,7 +1183,7 @@ fn providers_picker_the_mode_is_locked_while_a_change_is_out() {
     h.step();
     assert_eq!(engine.inner.posts("/api/uimode").len(), 1);
     let reply = held.lock().expect("lock").pop().expect("one change out");
-    reply(mode_answer("plan"));
+    reply(Ok(mode_answer("plan")));
     h.run();
     assert_eq!(mode_shown(&h), ["Plan"]);
 }
