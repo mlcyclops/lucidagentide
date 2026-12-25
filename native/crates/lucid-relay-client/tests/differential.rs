@@ -5,6 +5,8 @@ mod answer_chips;
 mod browser_keys;
 #[path = "differential/cli_forwarder.rs"]
 mod cli_forwarder;
+#[path = "differential/crypto.rs"]
+mod crypto;
 #[path = "differential/device_stt_policy.rs"]
 mod device_stt_policy;
 #[path = "differential/drive_file.rs"]
@@ -15,8 +17,12 @@ mod drive_relay_codes;
 mod fanout_host;
 #[path = "differential/fleet_status.rs"]
 mod fleet_status;
+#[path = "differential/guest.rs"]
+mod guest;
 #[path = "differential/headed_browser_reveal.rs"]
 mod headed_browser_reveal;
+#[path = "differential/host.rs"]
+mod host;
 #[path = "differential/lane_transcript.rs"]
 mod lane_transcript;
 #[path = "differential/linediff.rs"]
@@ -27,6 +33,8 @@ mod link;
 mod net_addrs;
 #[path = "differential/netdiag.rs"]
 mod netdiag;
+#[path = "differential/prefer_p2p.rs"]
+mod prefer_p2p;
 #[path = "differential/preview_snapshot.rs"]
 mod preview_snapshot;
 #[path = "differential/pwa_history.rs"]
@@ -35,6 +43,10 @@ mod pwa_history;
 mod qr;
 #[path = "differential/relay_auth.rs"]
 mod relay_auth;
+#[path = "differential/relay_client.rs"]
+mod relay_client;
+#[path = "differential/relay_policy.rs"]
+mod relay_policy;
 #[path = "differential/relay_presence.rs"]
 mod relay_presence;
 #[path = "differential/relay_token_cache.rs"]
@@ -313,4 +325,70 @@ fn differential_sync_state() {
         c.len()
     );
     sync_state::run(&c);
+}
+
+#[test]
+fn differential_crypto() {
+    let c = cases("crypto");
+    assert!(
+        c.len() >= 10,
+        "crypto needs at least 10 cases, has {}",
+        c.len()
+    );
+    crypto::run(&c);
+}
+
+#[test]
+fn differential_guest() {
+    let c = cases("guest");
+    assert!(
+        c.len() >= 10,
+        "guest needs at least 10 cases, has {}",
+        c.len()
+    );
+    guest::run(&c);
+}
+
+#[test]
+fn differential_host() {
+    let c = cases("host");
+    assert!(
+        c.len() >= 10,
+        "host needs at least 10 cases, has {}",
+        c.len()
+    );
+    host::run(&c);
+}
+
+#[test]
+fn differential_prefer_p2p() {
+    let c = cases("prefer_p2p");
+    assert!(
+        c.len() >= 10,
+        "prefer_p2p needs at least 10 cases, has {}",
+        c.len()
+    );
+    prefer_p2p::run(&c);
+}
+
+#[test]
+fn differential_relay_client() {
+    let c = cases("relay_client");
+    assert!(
+        c.len() >= 10,
+        "relay_client needs at least 10 cases, has {}",
+        c.len()
+    );
+    relay_client::run(&c);
+}
+
+#[test]
+fn differential_relay_policy() {
+    let c = cases("relay_policy");
+    assert!(
+        c.len() >= 10,
+        "relay_policy needs at least 10 cases, has {}",
+        c.len()
+    );
+    relay_policy::run(&c);
 }

@@ -463,6 +463,11 @@ pub fn add_track(io: &mut impl LibraryIo, base: &str, input: &AddTrackInput) -> 
     }
 }
 
+/// Whether a ledger row's `file` names a file in the audio folder itself, on every platform.
+fn is_plain_name(file: &str) -> bool {
+    !file.contains(['/', '\\', ':']) && !file.trim_end_matches(['.', ' ']).is_empty()
+}
+
 /// Apply `patch` to track `id` and log it to the ledger.
 pub fn update_track(
     io: &mut impl LibraryIo,
@@ -501,7 +506,9 @@ pub fn remove_track(io: &mut impl LibraryIo, base: &str, id: &str) -> LibraryRes
     {
         return fail(UNRECORDED);
     }
-    let _ = io.remove_file(&join(&[&library_audio_dir(base), &cur.file]));
+    if is_plain_name(&cur.file) {
+        let _ = io.remove_file(&join(&[&library_audio_dir(base), &cur.file]));
+    }
     LibraryResult {
         ok: true,
         error: None,
@@ -543,7 +550,7 @@ pub fn track_audio(io: &mut impl LibraryIo, base: &str, id: &str) -> TrackAudio 
         return err("That track is not in the library.");
     };
     let path = join(&[&library_audio_dir(base), &cur.file]);
-    if !io.exists(&path) {
+    if !is_plain_name(&cur.file) || !io.exists(&path) {
         return err("The audio file for that track is missing.");
     }
     match io.read_base64(&path) {

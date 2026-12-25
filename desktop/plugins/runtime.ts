@@ -29,9 +29,10 @@ import { spawn, spawnSync, execFile, type ChildProcess } from "node:child_proces
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
-import { dirname, extname, join, resolve, sep } from "node:path";
+import { basename, dirname, extname, join, resolve, sep } from "node:path";
 import { payloadHashProblem, safeRelPath, type DaemonEntry, type PluginManifest, type ServerEntry, type WebEntry } from "../../harness/plugins/package.ts";
 import { formatSquatter, ownerProbeSpec, parseOwnerProbe } from "../port_guard.ts";
+import { bunFlags } from "../omp_bin.ts";
 import { system32Exe } from "../exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
 import { recordBlock } from "../security_log.ts";
 import { uninstallPlugin } from "./install.ts";
@@ -116,6 +117,13 @@ export function resolvePluginNode(desktopDir: string, env: Record<string, string
     if (existsSync(exe)) return exe;
   } catch { /* no dev electron */ }
   return null;
+}
+
+/** The arguments that run a script and its own arguments (`args`) under `exe`. The Rust app names its Bun instead of Electron (LUCID_ELECTRON_EXE): Bun then
+ *  reads no bunfig.toml, `.env` or tsconfig.json by itself, as Electron's Node does not. Throws when LUCID's start folder
+ *  cannot be made (ADR-0858). */
+export function nodeArgs(exe: string, args: string[]): string[] {
+  return /^bun([-.]|$)/i.test(basename(exe)) ? [...bunFlags(), ...args] : args;
 }
 
 /** The plugin's preferred port: a stable hash of its id into the plugin range. */
@@ -361,7 +369,8 @@ export class PluginRuntime {
       const e = p.manifest.entry as ServerEntry;
       const node = this.deps.nodeExe();
       if (!node) return { ok: false, error: "the Electron runtime for server plugins was not found" };
-      cmd = node; args = [join(p.dir, e.main)]; asNode = true; healthPath = e.healthPath;
+      cmd = node; asNode = true; healthPath = e.healthPath;
+      try { args = nodeArgs(node, [join(p.dir, e.main)]); } catch (err) { return { ok: false, error: `could not start: ${(err as Error).message}` }; }
     } else {
       const e = p.manifest.entry as DaemonEntry;
       cmd = join(p.dir, e.exe); args = e.args ?? []; asNode = false; healthPath = e.healthPath;
@@ -425,7 +434,8 @@ export class PluginRuntime {
     const command = asNode ? this.deps.nodeExe() : join(p.dir, m.command);
     if (!command) return null;
     const files = p.manifest.files ?? {};
-    const args = (m.args ?? []).map((a) => (safeRelPath(a) && a in files ? join(p.dir, a) : a));
+    let args = (m.args ?? []).map((a) => (safeRelPath(a) && a in files ? join(p.dir, a) : a));
+    if (asNode) { try { args = nodeArgs(command, args); } catch (err) { console.error(`[plugins] ${p.manifest.id}: ${(err as Error).message}`); return null; } }
     // The same allowlisted env the plugin's own process gets, so the MCP child starts identically whether or
     // not omp merges its own environment into a stdio server's.
     const env = Object.entries(childEnv(this.envKeys, pluginEnv(p, port, this.deps.agentBin()), asNode)).map(([name, value]) => ({ name, value }));
@@ -434,7 +444,7 @@ export class PluginRuntime {
 
   private registerMcp(p: InstalledPlugin, port: number): void {
     const s = this.mcpServerFor(p, port);
-    if (!s) { if (p.manifest.mcp) console.error(`[plugins] ${p.manifest.id}: MCP not registered (the Electron runtime was not found)`); return; }
+    if (!s) { if (p.manifest.mcp) console.error(`[plugins] ${p.manifest.id}: MCP not registered (its program was not found or cannot start)`); return; }
     setPluginMcp(p.manifest.id, s);
     this.deps.onMcpChange();
   }

@@ -100,7 +100,7 @@ fn parse_live(v: &Value) -> Option<SessionLive> {
 }
 
 /// `relTime`: "just now", "Nm ago", "Nh ago", "Nd ago", "unknown".
-pub(super) fn rel_time(now_ms: f64, then_ms: Option<f64>) -> String {
+pub(crate) fn rel_time(now_ms: f64, then_ms: Option<f64>) -> String {
     let Some(then) = then_ms.filter(|t| t.is_finite()) else {
         return "unknown".to_owned();
     };

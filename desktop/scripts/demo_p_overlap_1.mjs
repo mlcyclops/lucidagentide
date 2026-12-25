@@ -164,6 +164,7 @@ export async function verifyOverlap(page, base) {
       results.push({ size: size.name, approvalBar: "clear of the floating Agent" });
     }
     const allow = await topmost(`${bar} [data-fleet-allow]`, "Allow");
+    await pause(600); // an allow counts once the request has been open for 500 ms
     await page.mouse.click((allow.left + allow.right) / 2, (allow.top + allow.bottom) / 2);
     await until(async () => !(await shown(bar)), "Allow did not answer the ask", 8000);
     await api("/api/fleet/stop", { laneId }); await api("/api/fleet/remove", { laneId });

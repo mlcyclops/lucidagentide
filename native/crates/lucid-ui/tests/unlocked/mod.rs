@@ -9,6 +9,8 @@ pub(crate) fn settings(path: &str) -> Option<&'static str> {
         "/api/asksage" => Some(r#"{"ok":true,"data":{"configured":true,"only":false}}"#),
         "/api/managed" => Some(r#"{"ok":true,"data":{"managed":false,"asksageOnly":false}}"#),
         "/api/local-providers" => Some(r#"{"ok":true,"data":{"providers":[]}}"#),
+        // No model yet: a card offers the models already running.
+        "/api/config" => Some(r#"{"ok":true,"data":[]}"#),
         "/api/auth" => Some(r#"{"ok":true,"data":{"gateway":[],"majors":[],"others":[]}}"#),
         _ => None,
     }

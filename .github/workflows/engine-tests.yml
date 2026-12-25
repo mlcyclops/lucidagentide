@@ -1,0 +1,105 @@
+name: Engine tests
+
+# The TypeScript engine (desktop/, harness/, tools/, plugins/) on staging/rust-integration: its type checks and
+# its tests, for pull requests into staging, for pull requests stacked on a port/ or fix/ branch, and for pushes
+# to staging. ci.yml runs only for master, and the engine changes on staging every day.
+#
+# One job on our Linux x64 runner. The repo is public, so fork pull requests never run here: the job checks
+# that the head repo is this repo before it takes a runner.
+#
+# It runs when TypeScript or something its tests read changed: everything but the Rust workspace and the parity
+# documents. Those have their own gate (rust-app.yml), which also runs the TypeScript tests that read them
+# (tools/port_drift.test.ts, tools/parity_inventory_check.test.ts). The two Rust programs the tests start,
+# native/lucid-holder and native/lucid-scanner, are built here and do start this job.
+#
+# The tests run without a network: tools/engine_tests.ts gives each batch of test files a network namespace with
+# only loopback up. The job passes no secret to any step.
+
+on:
+  pull_request:
+    branches: [staging/rust-integration, "port/**", "fix/**"]
+    paths: &engine-paths
+      - "**"
+      - "!native/**"
+      - "native/lucid-holder/**"
+      - "native/lucid-scanner/**"
+      - "!docs/parity/**"
+  push:
+    branches: [staging/rust-integration]
+    paths: *engine-paths
+
+permissions:
+  contents: read
+
+# A newer push to a pull request replaces its run. A staging run is let finish.
+concurrency:
+  group: engine-tests-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  engine:
+    name: tsc, bun test (linux-x64)
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, Linux, X64]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The Bun the packaged app ships (the pin .github/actions/setup-bundled-bun reads, without its pwsh).
+      - name: read the Bun pin
+        id: bun
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^const BUN_VERSION = "\([0-9]*\.[0-9]*\.[0-9]*\)";.*/\1/p' desktop/build/fetch-runtimes.ts)
+          [ "$(printf '%s\n' "$version" | grep -c .)" = 1 ] || { echo "::error::expected exactly one BUN_VERSION pin in desktop/build/fetch-runtimes.ts"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ steps.bun.outputs.version }}
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: "1.100"
+      # The two programs are a few seconds of compiling after their dependencies; the cache keeps those. Only
+      # staging writes it, as in rust-app.yml. cache-bin off: on a persistent runner rust-cache deletes the
+      # image's rustup from CARGO_HOME/bin.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: engine-tests
+          workspaces: |
+            native/lucid-holder
+            native/lucid-scanner
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/staging/rust-integration' }}
+      # Not --frozen-lockfile, as in ci.yml.
+      - name: install
+        run: |
+          bun install
+          cd desktop && bun install
+      # desktop/lane_holder.test.ts and harness/security/scanner_beside.test.ts run the real programs, and fail
+      # under CI when one is missing.
+      - name: build lucid-holder and lucid-scanner
+        run: |
+          cd desktop
+          bun run build-holder
+          bun run build-scanner
+      # harness + tools + plugins, the renderer and Electron side, the engine's server side (package.json "typecheck").
+      - name: tsc
+        run: |
+          status=0
+          bun x tsc --noEmit || status=1
+          bun x tsc --noEmit -p desktop/tsconfig.json || status=1
+          bun x tsc --noEmit -p desktop/tsconfig.server.json || status=1
+          echo "left out of tsc: tools/visual_compare (page code and untyped .mjs imports; see tsconfig.json)"
+          exit "$status"
+      # Every first-party test file outside the trees the Makefile's TEST_IGNORES names, four batches side by
+      # side. The step ends with how many tests ran, every test left out with its reason, and the ten slowest files.
+      - name: bun test
+        if: ${{ !cancelled() }}
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: bun tools/engine_tests.ts --jobs 4

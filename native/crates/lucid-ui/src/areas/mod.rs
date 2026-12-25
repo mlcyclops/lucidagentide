@@ -25,6 +25,7 @@ use self::jobs::recovery::{Outcome, RunId, RunOpts};
 
 pub mod ask_lucid;
 pub mod chat;
+pub(crate) mod context_meter;
 pub mod creator;
 pub mod design;
 pub mod fleet;
@@ -33,8 +34,11 @@ pub mod jobs;
 pub mod kgw;
 pub mod knowledge_flat;
 pub mod mascot;
+pub(crate) mod omp_lists;
 pub mod onboarding;
 pub mod orbit;
+pub(crate) mod palette;
+pub(crate) mod plain_sight;
 pub mod preview;
 pub mod providers;
 pub mod remote;
@@ -293,6 +297,10 @@ pub struct FloatingDialog {
     /// Draws a backdrop, and nothing behind it takes input (`.modal-ov`).
     pub modal: bool,
 }
+
+/// A button of area `id` outside the rail was pressed: opens it, or closes it when it shows.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct PressArea(pub(crate) AreaId);
 
 /// Something that happened to the window, sent to every area ([`Area::on_event`]).
 ///

@@ -11,6 +11,7 @@ on:
       - "bun.lock"
       - "harness/omp/gate_probe/**"
       - "harness/omp/security_extension.ts"
+      - "tools/omp_pin*.ts"
       - ".github/workflows/omp-gate-probe.yml"
   push:
     branches: [master, staging/rust-integration]
@@ -37,3 +38,6 @@ jobs:
         run: bun install --frozen-lockfile
       - name: Probe
         run: bun run harness/omp/gate_probe/run.ts
+      # A package of the Rust app holds only an omp this probe has passed (tools/omp_pin.ts).
+      - name: The recorded pass is this version's
+        run: bun test ./tools/omp_pin.test.ts
