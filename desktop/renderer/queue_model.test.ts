@@ -5,7 +5,7 @@
 
 import { describe, expect, test } from "bun:test";
 import type { Attachment } from "./composer_attachments.ts";
-import { addQueued, canSteer, editQueued, laneDrainReady, mainCheckoutCwd, nextHold, parallelPushNotice, parallelPushPrompt, parallelPushRefusal, pollLaneView, pushLaneName, pushNowRoute, pushRecovery, stageKeyFor, stageSignature, type PushSource, type QueuedItem } from "./queue_model.ts";
+import { addQueued, canSteer, editQueued, laneDrainReady, leaveStack, mainCheckoutCwd, nextHold, parallelPushNotice, parallelPushPrompt, parallelPushRefusal, pollLaneView, pushLaneName, pushNowRoute, pushRecovery, stageKeyFor, stageSignature, type PushSource, type QueuedItem } from "./queue_model.ts";
 
 const hold = (text: string): QueuedItem => ({ text, mode: "hold" });
 const push = (text: string): QueuedItem => ({ text, mode: "push" });
@@ -296,6 +296,28 @@ describe("laneDrainReady (P-PUSH.PAR1)", () => {
     expect(laneDrainReady({ ...idle, status: "needs-approval" })).toBe(false);
     expect(laneDrainReady({ ...idle, streaming: true })).toBe(false);
     expect(laneDrainReady({ ...idle, queued: 0 })).toBe(false);
+  });
+});
+
+describe("leaveStack: the composer goes to another agent", () => {
+  const a = hold("a"), note = push("note"), b = hold("b");
+  const items = [a, note, b];
+  const none = () => false;
+  test("every next-turn prompt of an agent goes into its own queue, in order; the record of a push stays", () => {
+    const r = leaveStack(items, { lane: true, stopped: false, pushing: none });
+    expect(r.hand).toEqual([a, b]);
+    expect(r.keep).toEqual([note]);
+  });
+  test("Main has no such queue: its prompts wait for the composer to come back", () => {
+    expect(leaveStack(items, { lane: false, stopped: false, pushing: none })).toEqual({ hand: [], keep: items });
+  });
+  test("after a Stop nothing is handed over, because an idle agent would run it at once", () => {
+    expect(leaveStack(items, { lane: true, stopped: true, pushing: none }).hand).toEqual([]);
+  });
+  test("a prompt that is starting in a new agent is not handed over too", () => {
+    const r = leaveStack(items, { lane: true, stopped: false, pushing: (q) => q === a });
+    expect(r.hand).toEqual([b]);
+    expect(r.keep).toEqual([a, note]);
   });
 });
 
