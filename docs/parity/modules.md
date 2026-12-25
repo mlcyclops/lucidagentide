@@ -11,19 +11,19 @@ Generated from `staging/rust-integration` @ 83896e85 by a static import scan of 
 
 | Crate | Modules | Lines | Depends on | Scope |
 |---|---|---|---|---|
-| `lucid-base` | 30 | 5664 | none | leaf helpers: atomic file writes, path guards, exe lookup, version/build flavor, process view, run ledger, addon seam |
+| `lucid-base` | 31 | 5738 | none | leaf helpers: atomic file writes, path guards, exe lookup, version/build flavor, process view, run ledger, addon seam |
 | `lucid-settings` | 1 | 457 | lucid-base | the settings file with one owner: owner, sender, reader (`settings-path.md`) |
 | `lucid-attach` | 7 | 1778 | lucid-base | attachment kinds, attachment store, preview resolution, fs browse |
 | `lucid-policy` | 20 | 4812 | lucid-base, lucid-attach | account, egress, exec, CUI, regulated, sandbox and network policy, security log, audit export, incidents |
 | `lucid-vault` | 21 | 4340 | lucid-base, lucid-policy | credential and secret vault, auth status, OAuth relogin, env files, vault backup/destinations |
 | `lucid-models` | 25 | 3978 | lucid-base, lucid-policy | model catalog, roles, pricing, local providers, ACP client caps, engine discovery/launch |
 | `lucid-jobs` | 10 | 1485 | lucid-base, lucid-policy, lucid-vault | job scheduler, cron, OS schedule, loops (budget, estimate, preflight, report), goals |
-| `lucid-workspace` | 19 | 4887 | lucid-base, lucid-policy | workspace setup, repo probe/identity, git broker, checkouts, lanes, worktrees, code/symbol graph |
+| `lucid-workspace` | 20 | 5098 | lucid-base, lucid-policy | workspace setup, repo probe/identity, git broker, checkouts, lanes, worktrees, code/symbol graph |
 | `lucid-skills` | 11 | 1378 | lucid-base, lucid-attach, lucid-policy, lucid-vault, lucid-workspace | skills registry/import/scan, plugins install/ledger/runtime, KB and KGW stores |
 | `lucid-media` | 29 | 7243 | lucid-base, lucid-policy | whisper/whistle install and runtime, creator pipeline, voice flags |
 | `lucid-session` | 17 | 1489 | lucid-base, lucid-policy, lucid-models, lucid-workspace, lucid-skills | session ownership/steps/transfer, turns log/recovery, chat gate/stream, tool input/failure, ailoc logs |
 | `lucid-relay-client` | 42 | 8832 | lucid-base, lucid-policy, lucid-skills | collab relay client, signaling, WebRTC session, controller store/routes, remote spokes |
-| `lucid-features` | 51 | 10963 | lucid-base, lucid-attach, lucid-policy, lucid-vault, lucid-models, lucid-jobs, lucid-workspace, lucid-skills, lucid-session, lucid-relay-client | app glue that ties several crates together (ask_lucid, attention, agent run, fleet lanes, *_routes): port last |
+| `lucid-features` | 52 | 11313 | lucid-base, lucid-attach, lucid-policy, lucid-vault, lucid-models, lucid-jobs, lucid-workspace, lucid-skills, lucid-session, lucid-relay-client | app glue that ties several crates together (ask_lucid, attention, agent run, fleet lanes, *_routes): port last |
 
 The crate graph is acyclic. To get there, modules that import upward (for example `fleet_lanes.ts`, `sessions.ts`, `vault_env.ts`, every `*_routes.ts` that wires stores together) moved into `lucid-features`, which is ported last.
 
