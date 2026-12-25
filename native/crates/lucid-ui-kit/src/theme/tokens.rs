@@ -6005,6 +6005,10 @@ pub(crate) static RULES: &[(&str, &[(&str, &str)])] = &[
             ("border-color", "var(--line)"),
         ],
     ),
+    (
+        ".fleet-compose .fleet-card-btn",
+        &[("width", "28px"), ("height", "28px")],
+    ),
     (".fleet-send", &[("color", "var(--accent-2)")]),
     (
         ".fleet-grp-chip",
