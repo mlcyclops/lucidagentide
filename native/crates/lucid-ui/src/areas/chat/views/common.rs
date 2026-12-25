@@ -15,6 +15,8 @@ use lucid_ui_kit::type_scale::{self, TypeStyle};
 use lucid_ui_kit::widgets::linediff::{DiffKind, PatchLineType, line_diff, patch_line_type};
 
 use super::super::answer::ChipCode;
+use crate::areas::settings::form::clicked_once;
+use lucid_ui_kit::widgets::tooltip;
 
 /// `.thoughts-head`, `.subagent-head`: 12px mono in a button.
 pub(in super::super) const HEAD: TypeStyle = type_scale::BUTTON_LARGE.weight(400.0).mono();
@@ -76,7 +78,8 @@ pub(super) struct FoldRow<'a> {
 /// `.ts-state`.
 #[derive(Clone, Copy)]
 pub(super) enum RowState<'a> {
-    Running,
+    /// Open, and how long it has run (empty until the second frame).
+    Running(&'a str),
     /// Done, and how long it took.
     Done(&'a str),
     Failed,
@@ -142,7 +145,12 @@ impl FoldRow<'_> {
             p.galley(pos2(x, mid - g.size().y / 2.0), g, run.color);
             x += w + GAP;
         }
-        r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+        let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
+        // app.ts `finish`: a call that never got its report says so.
+        if matches!(self.state, Some(RowState::Unknown)) {
+            return tooltip(r, "no result report").clicked();
+        }
+        r.clicked()
     }
 }
 
@@ -154,6 +162,7 @@ const MARK_GAP: f32 = 4.0;
 fn state_width(ui: &Ui, s: RowState<'_>) -> f32 {
     match s {
         RowState::Done(t) => MARK + MARK_GAP + text_width(ui, STATE, t),
+        RowState::Running(t) if !t.is_empty() => MARK + MARK_GAP + text_width(ui, STATE, t),
         _ => 12.0,
     }
 }
@@ -167,7 +176,7 @@ fn paint_state(ui: &Ui, left: egui::Pos2, s: RowState<'_>) {
     let at = Rect::from_center_size(pos2(left.x + MARK / 2.0, left.y), Vec2::splat(MARK));
     let p = ui.painter();
     match s {
-        RowState::Running => {
+        RowState::Running(ran) => {
             let t = if lucid_ui_kit::look::reduced_motion(ui.ctx()) {
                 0.0
             } else {
@@ -175,6 +184,11 @@ fn paint_state(ui: &Ui, left: egui::Pos2, s: RowState<'_>) {
                 ui.input(|i| i.time)
             };
             spinner(p, at, t, l.cyan);
+            if !ran.is_empty() {
+                let g = STATE.one_line(ui.ctx(), ran, l.txt_4, f32::INFINITY);
+                let x = left.x + MARK + MARK_GAP;
+                p.galley(pos2(x, left.y - g.size().y / 2.0), g, l.txt_4);
+            }
         }
         RowState::Done(text) => {
             paint_icon(p, at.expand(1.5), "check", l.txt_4);
@@ -217,7 +231,11 @@ pub(super) fn detail(ui: &mut Ui, text: &str) {
 /// `add` inside `pad`, over the full width.
 pub(in super::super) fn padded<R>(ui: &mut Ui, pad: Vec2, add: impl FnOnce(&mut Ui) -> R) -> R {
     let all = ui.available_rect_before_wrap();
-    let room = Rect::from_min_max(all.min + pad, pos2(all.right() - pad.x, all.bottom()));
+    let left = all.left() + pad.x;
+    let room = Rect::from_min_max(
+        pos2(left, all.top() + pad.y),
+        pos2((all.right() - pad.x).max(left), all.bottom()),
+    );
     let r = ui.scope_builder(egui::UiBuilder::new().max_rect(room), |ui| {
         ui.spacing_mut().item_spacing = Vec2::ZERO;
         ui.set_min_width(room.width());
@@ -356,7 +374,8 @@ pub(in super::super) fn close_button(ui: &mut Ui, tip: &str) -> bool {
     let at = Rect::from_center_size(rect.center(), Vec2::splat(12.0));
     paint_icon(p, at, "close", if hot { l.txt } else { l.txt_4 });
     let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
-    lucid_ui_kit::widgets::tooltip(r, tip).clicked()
+    // What it closes leaves, and the next one may move under the pointer.
+    clicked_once(&lucid_ui_kit::widgets::tooltip(r, tip))
 }
 
 /// A button drawn as `part`: an optional glyph and its label, one line.

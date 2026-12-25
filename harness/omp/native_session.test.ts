@@ -9,6 +9,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseEnv } from "node:util";
+import { markLoaded } from "./loaded_marks.ts";
 import { keepToPermitted, readRule, refusal, registeredAt } from "./managed_models.ts";
 import { loadParts } from "./native_session.ts";
 
@@ -18,8 +19,8 @@ type Register = (pi: { on(event: string, handler: string): void; registerTool(to
 const LIMITS = { files: 1000, part: 100, parts: 250 };
 async function load(parts: Record<string, Register>, needed: string[] = []): Promise<{ problem: string | null; out: string[]; got: string[] }> {
   const got: string[] = [];
-  const pi = { on: (e: string, h: string) => got.push(`${e}:${h}`), registerTool: (t: string) => got.push(t), send: (t: string) => got.push(t) };
-  const all: Record<string, Register> = { security_extension: (p) => p.on("tool_call", "gate"), ...parts };
+  const pi = { events: {}, on: (e: string, h: string) => got.push(`${e}:${h}`), registerTool: (t: string) => got.push(t), send: (t: string) => got.push(t) };
+  const all: Record<string, Register> = { security_extension: (p) => { p.on("tool_call", "gate"); markLoaded(p, "security_extension"); }, ...parts };
   const table = Object.fromEntries(Object.entries(all).map(([name, register]) => [name, async () => ({ default: register })]));
   const asked = Object.keys(all).map((name) => ({ name, needed: name === "security_extension" || needed.includes(name) }));
   const { problem, out } = await loadParts(pi, asked, table, LIMITS);
@@ -44,6 +45,15 @@ test("a needed part that is late refuses the session, and all parts together hav
   const seen = await load({ a: never, b: never, c: never, d: never, e: never });
   expect(performance.now() - t).toBeLessThan(250 + 250 + 200);
   expect(seen.out).toHaveLength(5);
+});
+
+test("a part that protects the session and swallows its own error is not taken for loaded", async () => {
+  const broken: Register = (pi) => { try { pi.on("tool_call", "half"); throw new Error("broken"); } catch { /* not marked, as commit_gate_extension.ts does */ } };
+  expect((await load({ commit_gate_extension: broken }, ["commit_gate_extension"])).problem).toBe("commit_gate_extension.ts did not load (it did not register)");
+  const left = await load({ commit_gate_extension: broken });
+  expect(left).toEqual({ problem: null, out: ["commit_gate_extension: it did not register"], got: ["tool_call:gate"] });
+  const idle = await load({ vault_redact_extension: (pi) => markLoaded(pi, "vault_redact_extension") }, ["vault_redact_extension"]);
+  expect(idle.problem).toBeNull(); // marked with nothing to do
 });
 
 const rule = (models: string[], addresses: Record<string, string> = {}): string => JSON.stringify({ models, addresses });

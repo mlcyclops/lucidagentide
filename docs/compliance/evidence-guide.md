@@ -26,9 +26,9 @@ Release-level evidence (SBOM, gitleaks, osv-scanner, a runner copy of the report
 Managed policy and CUI lockdown (03.01.03, 03.01.05, 03.01.12, 03.01.20):
 
 ```powershell
-Get-Content "$env:ProgramData\LucidAgentIDE\managed-config.json"
+Get-Content "C:\ProgramData\LucidAgentIDE\managed-config.json"
 reg query "HKLM\Software\Policies\LucidAgentIDE" /s
-Get-Acl "$env:ProgramData\LucidAgentIDE" | Format-List Owner, AccessToString
+Get-Acl "C:\ProgramData\LucidAgentIDE" | Format-List Owner, AccessToString
 ```
 
 ```bash

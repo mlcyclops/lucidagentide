@@ -17,7 +17,7 @@ use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::path::Path;
 use std::process::Stdio;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use common::{ENGINE, Folder, free_port, is_free, repo};
@@ -69,6 +69,8 @@ struct App {
     sup: Sup,
     output: LatestOutput,
     port: u16,
+    /// What the real engine wants to see before it starts its dictation server.
+    token: Option<Token>,
 }
 
 impl App {
@@ -124,15 +126,16 @@ impl App {
             line: None,
         };
         let token = || Token::generate().expect("random bytes");
+        let main = token();
         let door = env!("CARGO_BIN_EXE_lucid-engine-rs").into();
         let spawner = StdSpawner::default();
         let output = spawner.output.clone();
         let mut sup = Supervisor::new(
             spawner,
             LoopbackNet,
-            SystemProcesses::new(PLATFORM),
+            SystemProcesses::new(),
             EngineTarget {
-                plan: put_in_front(door, direct, port, &token(), &token()),
+                plan: put_in_front(door, direct, port, &main, &token()),
                 port,
                 nonce,
                 platform: PLATFORM.to_owned(),
@@ -141,13 +144,28 @@ impl App {
             },
         );
         sup.start(START_BUDGET, &mut |_| {});
-        Self { sup, output, port }
+        Self {
+            sup,
+            output,
+            port,
+            token: (engine.is_real() && cfg!(unix)).then_some(main),
+        }
     }
 
     fn up(data: &Path, port: u16, engine: Engine) -> Self {
         let mut app = Self::start(data, port, engine);
         app.wait();
+        app.start_dictation();
         app
+    }
+
+    /// The real engine starts its dictation server when it is needed.
+    fn start_dictation(&self) {
+        if let Some(token) = &self.token {
+            let header = format!("x-lucid-token: {}\r\n", token.expose());
+            let status = ask_with(self.port, "/api/whisper/start", &header);
+            assert_eq!(status, Some(200), "{}", self.sup.tail());
+        }
     }
 
     fn wait(&mut self) {
@@ -172,7 +190,7 @@ impl App {
 }
 
 fn table() -> Vec<ProcRow> {
-    let mut procs = SystemProcesses::new(PLATFORM);
+    let mut procs = SystemProcesses::new();
     procs
         .list(None, Duration::from_secs(20))
         .expect("the process list")
@@ -234,10 +252,10 @@ impl Programs {
 
 /// Ends exactly this process, hard.
 fn kill(row: &ProcRow) {
-    SystemProcesses::new(PLATFORM).signal(row, Signal::Kill);
+    SystemProcesses::new().signal(row, Signal::Kill);
 }
 
-/// A stand-in for the dictation server, which the real engine starts by itself when it finds one with its model.
+/// A stand-in for the dictation server.
 #[cfg(unix)]
 fn dictation_server(data: &Path, home: &Path) -> std::path::PathBuf {
     use std::os::unix::fs::PermissionsExt;
@@ -278,10 +296,14 @@ fn is_tidy(data: &Path, port: u16) {
 
 /// One request on a connection of its own: the status, or `None` without a whole answer.
 fn ask(port: u16, target: &str) -> Option<u16> {
+    ask_with(port, target, "")
+}
+
+fn ask_with(port: u16, target: &str, header: &str) -> Option<u16> {
     let mut stream = TcpStream::connect(SocketAddr::from((Ipv4Addr::LOCALHOST, port))).ok()?;
     stream.set_read_timeout(Some(HANG)).ok()?;
     let request = format!(
-        "POST {target} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{{}}"
+        "POST {target} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n{header}Content-Type: application/json\r\nContent-Length: 2\r\n\r\n{{}}"
     );
     stream.write_all(request.as_bytes()).ok()?;
     let mut answer = String::new();
@@ -299,19 +321,25 @@ type Asked = Vec<(String, Option<u16>)>;
 /// Clients that ask without a pause until they are stopped.
 struct Clients {
     stop: Arc<AtomicBool>,
+    /// How many answers with 200 they have had.
+    answered: Arc<AtomicUsize>,
     asking: Vec<std::thread::JoinHandle<Asked>>,
 }
 
 impl Clients {
     fn start(port: u16) -> Self {
         let stop = Arc::<AtomicBool>::default();
+        let answered = Arc::<AtomicUsize>::default();
         let client = |c: usize| {
-            let stop = Arc::clone(&stop);
+            let (stop, answered) = (Arc::clone(&stop), Arc::clone(&answered));
             std::thread::spawn(move || {
                 let mut asked = Vec::new();
                 while !stop.load(Ordering::SeqCst) {
                     let id = format!("?id={c}-{}", asked.len());
                     let status = ask(port, &format!("/count{id}"));
+                    if status == Some(200) {
+                        answered.fetch_add(1, Ordering::SeqCst);
+                    }
                     asked.push((id, status));
                     std::thread::sleep(Duration::from_millis(5));
                 }
@@ -319,7 +347,21 @@ impl Clients {
             })
         };
         let asking = (0..4).map(client).collect();
-        Self { stop, asking }
+        Self {
+            stop,
+            answered,
+            asking,
+        }
+    }
+
+    /// Waits until one more request is answered with 200: a machine can be through with a step of a test before
+    /// the first client has asked.
+    fn one_more_answer(&self) {
+        let (had, began) = (self.answered.load(Ordering::SeqCst), Instant::now());
+        while self.answered.load(Ordering::SeqCst) == had {
+            assert!(began.elapsed() < HANG, "no answer after {had}");
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 
     /// Stops them. No request may have arrived twice, and one that was answered has arrived.
@@ -383,6 +425,8 @@ fn a_crashed_engine_comes_back() {
     for _ in 0..rounds() {
         let before = app.programs();
         assert!(!front_door::engine_is_down(&app.sup.tail()));
+        // The engine is killed while the clients ask, and the one that comes back answers them.
+        clients.one_more_answer();
         kill(before.engine());
         let began = Instant::now();
         while !front_door::engine_is_down(&app.sup.tail()) {
@@ -398,6 +442,7 @@ fn a_crashed_engine_comes_back() {
         assert_eq!(after.door().pid, before.door().pid, "the same front door");
         assert_ne!(after.engine().pid, before.engine().pid);
         assert_eq!(app.sup.exit(), None);
+        clients.one_more_answer();
     }
     clients.arrived_once(&data.0);
     let programs = app.programs();
@@ -623,6 +668,7 @@ fn two_apps_on_one_data_folder_leave_each_other_alone() {
                 // Both at once.
                 let mut both = ports.map(|port| App::start(data, port, Engine::Any));
                 both.iter_mut().for_each(App::wait);
+                both.iter().for_each(App::start_dictation);
                 let [stays, leaves] = both;
                 (stays, Ok(leaves))
             } else {
@@ -633,7 +679,7 @@ fn two_apps_on_one_data_folder_leave_each_other_alone() {
             let mut stays = stays;
             let before = Own::of(data, ports[0], stays.door());
             let door = leaves.as_ref().map_or_else(|(_, door)| *door, App::door);
-            Own::of(data, ports[1], door);
+            let dictation = Own::of(data, ports[1], door).dictation;
             let programs = Programs::under(door);
             match leaves {
                 Ok(app) if way == Quit => app.quit(),
@@ -645,6 +691,9 @@ fn two_apps_on_one_data_folder_leave_each_other_alone() {
                         std::thread::sleep(Duration::from_millis(5));
                     }
                     app.wait();
+                    // The next engine ends the dictation server of the one that crashed.
+                    let left = programs.0.iter().filter(|r| Some(r.pid) == dictation);
+                    Programs(left.cloned().collect()).are_gone();
                     app.quit();
                 }
                 Ok(mut app) => {

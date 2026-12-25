@@ -1,0 +1,41 @@
+{
+  "denylist": [
+    { "id": "deny-01", "entry": "build.exe.cmd", "command": "build.exe.cmd release", "denied": true },
+    { "id": "deny-02", "entry": "build.exe.cmd", "command": "build.exe release", "denied": true },
+    { "id": "deny-03", "entry": "build.exe.cmd", "command": "C:/tools/Build.EXE.CMD release", "denied": true },
+    { "id": "deny-04", "entry": "build.exe.cmd", "command": "ls", "denied": false },
+    { "id": "deny-05", "entry": "run.bat.exe", "command": "run.bat.exe x", "denied": true },
+    { "id": "deny-06", "entry": "Tool.COM.ps1", "command": "tool.com.ps1 x", "denied": true },
+    { "id": "deny-07", "entry": "wget.exe", "command": "wget x", "denied": true },
+    { "id": "deny-08", "entry": "wget", "command": "wget.exe x", "denied": true },
+    { "id": "deny-09", "entry": "wget.exe", "command": "curl x", "denied": false },
+    { "id": "deny-10", "entry": ".exe", "command": "ls", "denied": true },
+    { "id": "deny-12", "entry": ".cmd.exe", "command": "ls", "denied": true },
+    { "id": "deny-11", "entry": "a.exe.exe.exe", "command": "a.exe x", "denied": true }
+  ],
+  "commands": [
+    { "id": "var-01", "command": "echo %X% \"a & b\"", "shell": "windows", "risk": "risky", "tier": "T3", "key": null, "alwaysPrompt": false },
+    { "id": "var-02", "command": "echo %AB% \"a & b\"", "shell": "windows", "risk": "risky", "tier": "T3", "key": null, "alwaysPrompt": false },
+    { "id": "var-03", "command": "echo \"a & b\" %X%", "shell": "windows", "risk": "risky", "tier": "T3", "key": null, "alwaysPrompt": false },
+    { "id": "var-04", "command": "echo %X% \"a b\"", "shell": "windows", "risk": "risky", "tier": "T3", "key": null, "alwaysPrompt": false },
+    { "id": "var-05", "command": "echo \"%X%\"", "shell": "windows", "risk": "risky", "tier": "T3", "key": null, "alwaysPrompt": false },
+    { "id": "var-06", "command": "echo %XYZ% \"a & b\"", "shell": "windows", "risk": "risky", "tier": "T3", "key": null, "alwaysPrompt": false },
+    { "id": "var-07", "command": "echo \"a & b\"", "shell": "windows", "risk": "safe", "tier": "T0", "key": "echo", "alwaysPrompt": false },
+    { "id": "var-08", "command": "date +%Y%m%d", "shell": "windows", "risk": "safe", "tier": "T0", "key": "date", "alwaysPrompt": false },
+    { "id": "var-09", "command": "git log --format=\"%h %an <%ae>\" -1", "shell": "windows", "risk": "safe", "tier": "T0", "key": "git", "alwaysPrompt": false },
+    { "id": "var-10", "command": "git log --pretty=format:\"%h %ad | %s\" --date=short", "shell": "windows", "risk": "safe", "tier": "T0", "key": "git", "alwaysPrompt": false },
+    { "id": "var-11", "command": "echo 50% \"a & b\" 60%", "shell": "windows", "risk": "safe", "tier": "T0", "key": "echo", "alwaysPrompt": false },
+    { "id": "var-12", "command": "echo %X% \"a & b\"", "risk": "safe", "tier": "T0", "key": "echo", "alwaysPrompt": false },
+    { "id": "var-13", "command": "echo \"a\" 5%X%", "shell": "windows", "risk": "risky", "tier": "T3", "key": null, "alwaysPrompt": false },
+    { "id": "var-14", "command": "echo \"a & b\" \"%X%\"", "shell": "windows", "risk": "risky", "tier": "T3", "key": null, "alwaysPrompt": false },
+    { "id": "var-15", "command": "git log --format=\"%h %s | %an%ae\"", "shell": "windows", "risk": "risky", "tier": "T3", "key": null, "alwaysPrompt": false },
+    { "id": "var-16", "command": "echo \"%X% & b\"", "shell": "windows", "risk": "risky", "tier": "T3", "key": null, "alwaysPrompt": false },
+    { "id": "var-17", "command": "date \"+%Y-%m-%d\"", "shell": "windows", "risk": "risky", "tier": "T3", "key": null, "alwaysPrompt": false },
+    { "id": "var-18", "command": "date \"+%H:%M\"", "shell": "windows", "risk": "risky", "tier": "T3", "key": null, "alwaysPrompt": false },
+    { "id": "var-19", "command": "git log --format=\"%H%n%s\" -1", "shell": "windows", "risk": "risky", "tier": "T3", "key": null, "alwaysPrompt": false },
+    { "id": "var-20", "command": "git log --pretty=\"%h%d\"", "shell": "windows", "risk": "risky", "tier": "T3", "key": null, "alwaysPrompt": false },
+    { "id": "var-21", "command": "git log -1 --format=%cd --date=format:\"%Y%m%d\"", "shell": "windows", "risk": "risky", "tier": "T3", "key": null, "alwaysPrompt": false },
+    { "id": "var-22", "command": "printf \"%s%d\" a 1", "shell": "windows", "risk": "risky", "tier": "T3", "key": null, "alwaysPrompt": false },
+    { "id": "var-23", "command": "echo %~1% \"a & b\"", "shell": "windows", "risk": "risky", "tier": "T3", "key": null, "alwaysPrompt": false }
+  ]
+}

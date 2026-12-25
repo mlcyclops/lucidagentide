@@ -75,17 +75,53 @@ fn a_lock_says_when_its_holder_started() {
     }
     #[cfg(target_os = "macos")]
     {
+        // Where `ps` may not run there is nothing to compare with; the form is checked then.
         let ps = std::process::Command::new("/bin/ps")
             .args(["-o", "lstart=", "-p", &std::process::id().to_string()])
             .envs([("LC_ALL", "C"), ("TZ", "UTC")])
-            .output()
-            .unwrap();
-        assert_eq!(start, String::from_utf8(ps.stdout).unwrap().trim());
+            .output();
+        let printed = ps
+            .ok()
+            .filter(|out| out.status.success())
+            .and_then(|out| String::from_utf8(out.stdout).ok())
+            .map(|text| text.trim().to_owned())
+            .filter(|text| !text.is_empty());
+        match printed {
+            Some(printed) => assert_eq!(start, printed),
+            None => assert_eq!(start.split_whitespace().count(), 5, "{start}"),
+        }
     }
     #[cfg(windows)]
     assert!(start.parse::<u64>().unwrap() > 0);
     // The same for every lock of one process.
     assert_eq!(held_body(&lock)["start"], body["start"]);
+}
+
+/// The start of this process as a lock has it, moved to a time far from it, in the same form.
+fn another_start(lock: &Path) -> String {
+    let ours = held_body(lock)["start"]
+        .as_str()
+        .expect("a start")
+        .to_owned();
+    let moved = |n: &str, by: u64| (n.parse::<u64>().unwrap() + by).to_string();
+    if cfg!(target_os = "linux") {
+        let (boot, ticks) = ours.rsplit_once(':').unwrap();
+        format!("{boot}:{}", moved(ticks, 1000))
+    } else if cfg!(windows) {
+        moved(&ours, 10_000_000_000)
+    } else {
+        // `Wed Dec 23 21:40:01 2026`: another year.
+        format!("{} 1999", ours.rsplit_once(' ').unwrap().0)
+    }
+}
+
+/// A lock of this very process, `age` old, that says it started at `start`.
+fn lock_of_ours(lock: &Path, age: Duration, start: &str) -> String {
+    let ts = now_ms() - u64::try_from(age.as_millis()).unwrap();
+    let body = json!({"pid": std::process::id(), "token": "other", "ts": ts, "start": start});
+    let body = body.to_string();
+    fs::write(lock, &body).unwrap();
+    body
 }
 
 #[test]
@@ -94,6 +130,25 @@ fn a_live_pid_that_started_at_another_time_owns_no_lock() {
     let lock = s.0.join("secrets.lock");
     old_lock_of_ours(&lock, Some(json!("another start")));
     with_file_lock(&lock, quick(2000), || Ok(())).expect("taken over");
+    // As soon as the lock is stale, and not for its age: 40 s is under three times the stale time.
+    let other = another_start(&lock);
+    lock_of_ours(&lock, Duration::from_secs(40), &other);
+    with_file_lock(&lock, quick(2000), || Ok(())).expect("taken over");
+}
+
+/// A text that is no start of the form read here shows no other process: the lock goes by its age.
+#[test]
+fn a_start_that_is_no_mark_is_judged_by_the_age_of_the_lock() {
+    let s = Scratch::new("rules");
+    let lock = s.0.join("secrets.lock");
+    for start in ["another start", "", "12:34:56"] {
+        let body = lock_of_ours(&lock, Duration::from_secs(40), start);
+        let e = with_file_lock(&lock, quick(100), || Ok(())).expect_err("held");
+        assert!(e.to_string().contains("is held by pid"), "{e}");
+        assert_eq!(fs::read_to_string(&lock).unwrap(), body);
+        lock_of_ours(&lock, LONG_AGO, start);
+        with_file_lock(&lock, quick(2000), || Ok(())).expect("taken over");
+    }
 }
 
 #[test]
@@ -429,6 +484,119 @@ fn a_git_token_keeps_its_host_through_every_write() {
         store.put(&put).expect("stored without");
         assert_eq!(host(), None, "{bad}");
     }
+}
+
+/// What another build wrote into an entry, and this one does not know, stays while the value stays.
+#[test]
+fn fields_this_build_does_not_know_stay_with_an_entry_while_its_value_stays() {
+    let s = Scratch::new("rules");
+    let dir = s.vault();
+    let key = random_key();
+    let v = vault(&dir, FakeStore::with(&key));
+    v.update(delta(
+        &[("a", "value-a"), ("b", "value-b"), ("c", "value-c")],
+        &[],
+    ))
+    .expect("stored");
+    // Another build writes the file with two more fields in every entry.
+    let unknown: std::collections::BTreeMap<String, Value> = [
+        ("zeta".to_owned(), json!({"deep": [1, 2]})),
+        ("alpha".to_owned(), Value::Null),
+    ]
+    .into();
+    let mut entries = (*v.read().entries).clone();
+    for entry in entries.values_mut() {
+        entry.other.clone_from(&unknown);
+    }
+    let sealed = seal_entries(&crypto(), &key, &entries).expect("sealed");
+    fs::write(dir.join(SECRETS_FILE), sealed.to_string()).unwrap();
+    let text = serde_json::to_string(&sealed).unwrap();
+    assert!(!text.contains("zeta"), "sealed with the rest");
+
+    // Another entry changes, one gets a new label, one a new value.
+    let mut change = delta(
+        &[("other", "x"), ("b", "value-b"), ("c", "new-value-c")],
+        &[],
+    );
+    let label = VaultMetaPatch {
+        label: Some("B".to_owned()),
+        ..VaultMetaPatch::default()
+    };
+    change.meta.insert("b".to_owned(), label);
+    v.update(change).expect("stored");
+    let now = v.read().entries;
+    assert_eq!(now["a"].other, unknown);
+    assert_eq!(
+        (now["b"].meta.label.as_str(), &now["b"].other),
+        ("B", &unknown)
+    );
+    assert!(now["c"].other.is_empty(), "they went with the old value");
+    assert!(now["other"].other.is_empty());
+    // A write that changes nothing writes nothing.
+    let before = fs::read(dir.join(SECRETS_FILE)).unwrap();
+    v.update(delta(&[("a", "value-a")], &[])).expect("stored");
+    assert_eq!(fs::read(dir.join(SECRETS_FILE)).unwrap(), before);
+}
+
+/// A `kind`, `source` or `scope` that another build wrote with a value this one does not know stays as it was
+/// stored while the value of the entry stays, until a write here sets that field.
+#[test]
+fn a_value_of_a_known_field_that_this_build_does_not_know_stays_as_it_was_stored() {
+    let s = Scratch::new("rules");
+    let dir = s.vault();
+    let key = random_key();
+    let v = vault(&dir, FakeStore::with(&key));
+    let values = [
+        ("a", "value-a"),
+        ("b", "value-b"),
+        ("c", "value-c"),
+        ("d", "value-d"),
+    ];
+    v.update(delta(&values, &[])).expect("stored");
+    let foreign: std::collections::BTreeMap<String, Value> = [
+        ("kind".to_owned(), json!("certificate")),
+        ("source".to_owned(), json!("synced")),
+        ("scope".to_owned(), json!({"type": "team", "id": 7})),
+    ]
+    .into();
+    let mut entries = (*v.read().entries).clone();
+    for entry in entries.values_mut() {
+        entry.other.clone_from(&foreign);
+    }
+    let sealed = seal_entries(&crypto(), &key, &entries).expect("sealed");
+    fs::write(dir.join(SECRETS_FILE), sealed.to_string()).unwrap();
+
+    // Another entry changes; `b` gets another kind, `d` the kind it shows here, `c` a new value.
+    let mut change = delta(
+        &[
+            ("other", "x"),
+            ("b", "value-b"),
+            ("c", "new-value-c"),
+            ("d", "value-d"),
+        ],
+        &[],
+    );
+    let kind = |kind| VaultMetaPatch {
+        kind: Some(kind),
+        ..VaultMetaPatch::default()
+    };
+    change.meta.insert("b".to_owned(), kind(VaultKind::Token));
+    change.meta.insert("d".to_owned(), kind(VaultKind::Other));
+    v.update(change).expect("stored");
+    let now = v.read().entries;
+    assert_eq!(now["a"].other, foreign);
+    assert_eq!(now["a"].meta.kind, VaultKind::Other);
+    assert_eq!(now["a"].meta.workspace, None);
+    assert_eq!(now["d"].other, foreign);
+    let mut without_kind = foreign;
+    without_kind.remove("kind");
+    assert_eq!(now["b"].other, without_kind);
+    assert_eq!(now["b"].meta.kind, VaultKind::Token);
+    assert!(now["c"].other.is_empty(), "they went with the old value");
+    // A write that changes nothing writes nothing.
+    let before = fs::read(dir.join(SECRETS_FILE)).unwrap();
+    v.update(delta(&[("a", "value-a")], &[])).expect("stored");
+    assert_eq!(fs::read(dir.join(SECRETS_FILE)).unwrap(), before);
 }
 
 #[test]

@@ -12,6 +12,12 @@
 
 fn main() {
     let windows = std::env::var_os("CARGO_CFG_WINDOWS").is_some();
+    let is = |name: &str, value: &str| std::env::var(name).is_ok_and(|v| v == value);
+    // The app may load another OpenGL first (lucid-app/src/software_gl.rs).
+    if is("CARGO_PKG_NAME", "lucid-app") && is("CARGO_CFG_TARGET_ENV", "msvc") {
+        println!("cargo::rustc-link-arg-bins=/DELAYLOAD:opengl32.dll");
+        println!("cargo::rustc-link-arg-bins=delayimp.lib");
+    }
     for (name, value) in [("WGPU_BACKEND", "dx12,vulkan"), ("RUST_TEST_THREADS", "1")] {
         println!("cargo::rerun-if-env-changed={name}");
         if windows && std::env::var_os(name).is_none() {

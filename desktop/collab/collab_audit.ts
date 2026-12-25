@@ -23,7 +23,9 @@ import { EVENTS_LOG_PATH } from "../skills_log.ts"; // the shared GUI audit NDJS
 export type CollabTransport = "relay" | "direct-p2p";
 export type CollabAccess = "view" | "edit";
 
-export interface ShareMeta { transport: CollabTransport; access: CollabAccess; roomId?: string; relaySource?: string }
+/** P-COLLAB.22: why a share ended, when the relay check ended it (a closed set; never free text). */
+export type ShareEndReason = "relay_not_approved" | "relay_unreachable";
+export interface ShareMeta { transport: CollabTransport; access: CollabAccess; roomId?: string; relaySource?: string; reason?: ShareEndReason }
 export interface GuestMeta { transport: CollabTransport; access?: CollabAccess; roomId?: string; guest?: string }
 
 const MAX_NAME_LEN = 48;
@@ -62,6 +64,7 @@ function shareFields(m: ShareMeta): Record<string, unknown> {
     access: m.access,
     ...(m.roomId ? { roomId: m.roomId.slice(0, 64) } : {}),
     ...(m.relaySource ? { relaySource: m.relaySource.slice(0, 32) } : {}),
+    ...(m.reason ? { reason: m.reason } : {}),
   };
 }
 function guestFields(m: GuestMeta): Record<string, unknown> {
@@ -97,7 +100,7 @@ export function recordCollabAudit(action: unknown, meta: unknown, sink: string |
   return true;
 }
 
-/** Whitelist the audit metadata: only these five known, non-secret fields, type-checked + length-capped. */
+/** Whitelist the audit metadata: only these known, non-secret fields, type-checked + length-capped. */
 function sanitizeMeta(meta: unknown): Record<string, unknown> {
   const m = (meta && typeof meta === "object") ? (meta as Record<string, unknown>) : {};
   const out: Record<string, unknown> = { transport: m.transport === "relay" ? "relay" : "direct-p2p" };
@@ -105,5 +108,6 @@ function sanitizeMeta(meta: unknown): Record<string, unknown> {
   if (typeof m.roomId === "string" && m.roomId.trim()) out.roomId = m.roomId.slice(0, 64);
   if (typeof m.relaySource === "string" && m.relaySource.trim()) out.relaySource = m.relaySource.slice(0, 32);
   if (typeof m.guest === "string" && cleanName(m.guest)) out.guest = cleanName(m.guest);
+  if (m.reason === "relay_not_approved" || m.reason === "relay_unreachable") out.reason = m.reason;
   return out;
 }

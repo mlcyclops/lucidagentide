@@ -83,7 +83,7 @@ export function keepToPermitted(registry: unknown, text: string): string | null 
       return why === null ? own.apply(this, args) : async () => { throw new Error(`LUCID sent nothing: ${why}.`); };
     },
   };
-  if (!proto || Object.keys(wrap).some((name) => typeof proto[name] !== "function")) return "omp's list of models is not as LUCID knows it";
+  if (!proto || Object.keys(wrap).some((name) => typeof proto[name] !== "function")) return "the model list of omp is not as LUCID knows it";
   for (const [name, around] of Object.entries(wrap)) proto[name] = around(proto[name]!);
   held[RULE] = rule;
   return null;

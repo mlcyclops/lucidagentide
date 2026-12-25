@@ -8,7 +8,7 @@
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rusqlite::types::ValueRef;
 use rusqlite::{
@@ -19,8 +19,34 @@ use super::{
     ActiveOauth, AuthRow, AuthStore, OauthDelete, OauthRowPrint, SetDisabledCause, StoreError,
 };
 
-/// TS `PRAGMA busy_timeout = 2000`.
+/// TS `PRAGMA busy_timeout = 2000`. Measured on the clock: SQLite's own timeout adds up the pauses it asked
+/// for, so a machine where a pause or a try for the lock takes longer waits for a multiple of it.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// The pause before the next try for a lock that was tried `tries` times and waited for `waited` long; `None`
+/// when the time is over. The pauses grow as SQLite's own do.
+fn pause(tries: i32, waited: Duration) -> Option<Duration> {
+    const STEPS: [u64; 12] = [1, 2, 5, 10, 15, 20, 25, 25, 25, 50, 50, 100];
+    let left = BUSY_TIMEOUT
+        .checked_sub(waited)
+        .filter(|left| !left.is_zero())?;
+    let step = usize::try_from(tries).ok().and_then(|t| STEPS.get(t));
+    Some(Duration::from_millis(step.copied().unwrap_or(100)).min(left))
+}
+
+/// SQLite's busy handler for one connection: called with 0 at the first failed try for a lock, then counting
+/// up. Says whether to try again.
+fn wait_for_lock() -> impl FnMut(i32) -> bool + Send + 'static {
+    let mut since = Instant::now();
+    move |tries| {
+        if tries <= 0 {
+            since = Instant::now();
+        }
+        pause(tries, since.elapsed())
+            .map(std::thread::sleep)
+            .is_some()
+    }
+}
 
 /// The vault file at one path. Every call opens its own connection, as TS does: omp owns the file.
 #[derive(Debug, Clone)]
@@ -39,7 +65,7 @@ impl SqliteAuthStore {
         // Neither creates the file. The bundled SQLite is built with `SQLITE_USE_URI`, so a path starting with
         // `file:` is read as a URI whatever the flags; [`super::vault_path`] gives an absolute path.
         let flags = access | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-        let db = Connection::open_with_flags(&self.path, flags).map_err(|_| {
+        let mut db = Connection::open_with_flags(&self.path, flags).map_err(|_| {
             // Asked only after the failure: a vault that is there must not be reported as absent, or a
             // disconnect would read as "nothing to sign out of" while the token is on disk.
             if matches!(self.path.try_exists(), Ok(false)) {
@@ -48,7 +74,8 @@ impl SqliteAuthStore {
                 StoreError::Failed("vault could not be opened".to_owned())
             }
         })?;
-        db.busy_timeout(BUSY_TIMEOUT).map_err(|e| failed(&e))?;
+        db.busy_handler(Some(wait_for_lock()))
+            .map_err(|e| failed(&e))?;
         Ok(db)
     }
 
@@ -224,5 +251,36 @@ impl AuthStore for SqliteAuthStore {
             ),
         };
         removed.map_err(|e| failed(&e))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The time a wait has taken ends it, however few tries that were.
+    #[test]
+    fn a_wait_for_the_lock_ends_after_two_seconds_on_the_clock() {
+        let ms = Duration::from_millis;
+        assert_eq!(pause(0, Duration::ZERO), Some(ms(1)));
+        assert_eq!(pause(11, ms(300)), Some(ms(100)));
+        assert_eq!(pause(1000, ms(300)), Some(ms(100)));
+        // Never past the end.
+        assert_eq!(pause(30, ms(1950)), Some(ms(50)));
+        for tries in [0, 1, 11, 12, 1000, -1] {
+            assert_eq!(pause(tries, ms(2000)), None, "{tries}");
+            assert_eq!(pause(tries, ms(5130)), None, "{tries}");
+        }
+    }
+
+    /// A machine where every pause takes four times as long still gives up after two seconds.
+    #[test]
+    fn slow_pauses_do_not_make_the_wait_longer() {
+        let (mut waited, mut tries) = (Duration::ZERO, 0);
+        while let Some(pause) = pause(tries, waited) {
+            waited += pause * 4;
+            tries += 1;
+        }
+        assert!(waited < Duration::from_millis(2400), "{waited:?}");
     }
 }

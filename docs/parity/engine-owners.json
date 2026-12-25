@@ -52,6 +52,7 @@
       ],
       "files": [
         { "file": "omp:lucid-briefs/**", "by": ["desktop/report_store.ts"] },
+        { "file": "data:report-copies/**", "by": ["desktop/report_copy.ts"] },
         { "file": "temp:*/rollup.duckdb", "by": ["desktop/dev.ts"] }
       ]
     },
@@ -60,6 +61,7 @@
       "step": 1,
       "owner": "typescript",
       "routes": [
+        "ANY /api/left-out",
         "POST /api/skill/activated",
         "ANY /api/skills",
         "POST /api/skills",
@@ -83,7 +85,8 @@
         { "file": "omp:lucid-skill-scans.jsonl", "by": ["desktop/skills_scan_log.ts"] },
         { "file": "settings:lucid-skill-enabled.json", "by": ["desktop/shopping_skills.ts"] },
         { "file": "settings:lucid-shopping-*.json", "by": ["desktop/shopping_skills.ts"] },
-        { "file": "workspace:.omp/commands/*.json", "by": ["harness/commands/file_store.ts"] }
+        { "file": "workspace:.omp/commands/*.json", "by": ["harness/commands/file_store.ts"] },
+        { "file": "data:lucid-left-out.json", "by": ["harness/launcher/left_out.ts"] }
       ]
     },
     {
@@ -561,6 +564,8 @@
         "ANY /api/model/chosen",
         "ANY /api/model/last",
         "ANY /api/modes",
+        "POST /api/agent/open-work",
+        "POST /api/needed",
         "ANY /api/net-status",
         "POST /api/newSession",
         "GET /api/plugins",
@@ -734,6 +739,9 @@
         { "file": "data:engine-discovery-*.json", "by": ["desktop/engine_discovery.ts"] },
         { "file": "data:engine-nonce-*.json", "by": ["desktop/engine_discovery.ts"] },
         { "file": "omp:lucid-last-session-*.json", "by": ["desktop/engine_recovery.ts"] },
+        { "file": "data:omp-catalog.json", "by": ["desktop/acp_backend.ts", "desktop/lean_start.ts"] },
+        { "file": "data:omp-start/**", "by": ["desktop/start_folder.ts"] },
+        { "file": "data:omp-start/tsconfig.json", "by": ["desktop/start_folder.ts"] },
         { "file": "data:plugins/**", "by": ["desktop/plugins/install.ts", "desktop/plugins/ledger.ts", "desktop/plugins/runtime.ts", "desktop/plugins/intent.ts", "desktop/plugins/restore.ts"] },
         { "file": "data:plugins/*/current.json", "by": ["desktop/plugins/install.ts", "desktop/plugins/restore.ts"] },
         { "file": "data:plugins/*/.current-*.json", "by": ["desktop/plugins/install.ts"] },
@@ -744,6 +752,7 @@
         { "file": "data:last-run-version.json", "by": ["desktop/release_cleanup.ts"] },
         { "file": "data:release-cleanup.json", "by": ["desktop/release_cleanup.ts"] },
         { "file": "omp:lucid-scheduled-jobs.json", "by": ["desktop/scheduled_jobs.ts"] },
+        { "file": "data:job-reports/**", "by": ["desktop/job_report.ts"] },
         { "file": "os:systemd/user/**", "by": ["desktop/os_schedule.ts"] },
         { "file": "os:LaunchAgents/**", "by": ["desktop/os_schedule.ts"] },
         { "file": "os:NativeMessagingHosts/**", "by": ["desktop/browser_relay_host.ts"] },
@@ -759,6 +768,7 @@
       "routes": [
         "POST /api/collab/audit",
         "POST /api/collab/authorize-connect",
+        "POST /api/collab/authorize-host",
         "POST /api/collab/guest-abort",
         "ANY /api/collab/guest-inbox",
         "POST /api/collab/guest-model",

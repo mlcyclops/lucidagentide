@@ -16,7 +16,7 @@ use lucid_ui::areas::{FileDialog, FileDialogResult, Method};
 use lucid_ui_kit::theme::{apply, lucid_dark};
 use lucid_ui_kit::widgets::{ToastOpts, ToastStack};
 use serde_json::{Value, json};
-use support::{FakeEngine, St, evidence_card, harness, show_card};
+use support::{FakeEngine, St, evidence_card, harness, saying, show_card};
 
 const LOCAL: &str = include_str!("../../../fixtures/lucid-ui/providers/local/local.json");
 
@@ -63,8 +63,8 @@ fn press(h: &mut Harness<'_, St>, label: &str) {
     settle(h);
 }
 
-fn press_nth(h: &mut Harness<'_, St>, label: &str, nth: usize) {
-    h.get_all_by_role_and_label(Role::Button, label)
+fn press_nth(h: &mut Harness<'_, St>, label: &'static str, nth: usize) {
+    h.get_all(saying(label))
         .nth(nth)
         .expect("button")
         .click_accesskit();

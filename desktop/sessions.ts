@@ -15,7 +15,7 @@ import { basename, dirname, join, relative, sep } from "node:path";
 import { UNTRUSTED_END, UNTRUSTED_START } from "../harness/prompt/assembler.ts";
 import { EXTRACT_SYSTEM } from "../harness/personal/distiller.ts";
 import { ASK_LUCID_SYSTEM } from "./ask_lucid.ts"; // P-ASKLUCID.5 (ADR-0586): to recognize its throwaway sessions
-import { CARRIED_MARKER } from "./interject_store.ts";
+import { CARRIED_MARKER, RESTART_MARKER } from "./interject_store.ts";
 import { currentWorkspace } from "./workspace.ts";
 import { __resetSessionFiles, noteSessionFileChanged, sessionFiles, sessionFilesSync, type SessionFileEntry } from "../tools/session_files.ts";
 
@@ -68,12 +68,26 @@ export function stripInjectedPreamble(text: string): string {
 // note ends at its first blank line (the harness's own notes are one paragraph). It stays in the transcript,
 // the record of what the agent was told, but it never names the session: before this, every session a lane
 // was attached to was titled "[LUCID OPERATOR NOTE - sent while no tool s...".
-const CARRIED_NOTE = new RegExp(`^\\s*${CARRIED_MARKER.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\n[\\s\\S]*?(?:\\n\\n|$)`);
+const literal = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const CARRIED_NOTE = new RegExp(`^\\s*${literal(CARRIED_MARKER)}\\n[\\s\\S]*?(?:\\n\\n|$)`);
+
+// docs/parity/lean-start.md: after the agent's process was replaced, the next prompt opens with one line for the agent
+// (interject_store.ts restartLine), and omp stores it inside the user's turn. It is LUCID's sentence, never part of
+// what the user wrote: not in the title, the search text or an export, and the transcript shows it as a note.
+const RESTART_NOTE = new RegExp(`^\\s*${literal(RESTART_MARKER)}[^\\n]*(?:\\n\\n|\\n?$)`);
+
+/** A stored user message as the transcript shows it: the injected preamble removed, and the line about a replaced
+ *  agent process apart from the text, as the live chat shows it. */
+export function shownUserText(raw: string): { text: string; note?: string } {
+  const s = stripInjectedPreamble(raw);
+  const m = RESTART_NOTE.exec(s);
+  return m ? { text: stripInjectedPreamble(s.slice(m[0].length)), note: m[0].trim().replace(/^\[LUCID\] /, "") } : { text: s };
+}
 
 /** A user message with the injected preamble AND any leading carried operator notes removed: what the
  *  user typed. The session title and the search text read this; the transcript keeps the notes. */
 export function typedText(text: string): string {
-  let s = stripInjectedPreamble(text);
+  let s = shownUserText(text).text;
   for (let m = CARRIED_NOTE.exec(s); m; m = CARRIED_NOTE.exec(s)) s = stripInjectedPreamble(s.slice(m[0].length));
   return s;
 }
@@ -813,7 +827,8 @@ function msgText(message: any): string {
 // P-RESUME.1 (ADR-0171): user messages carry their 1-based user ordinal (`turn`) so restored agent
 // activity (thinking/tool steps from the lucid-steps sidecar) anchors to the right message even in a
 // tail-limited page; `userTotal` re-syncs the recorder's turn counter on every resume read.
-export interface TranscriptPage { messages: { role: string; text: string; turn?: number }[]; total: number; userTotal: number }
+/** `note`: a line of LUCID's that belongs in front of a user message (the agent's process was replaced). */
+export interface TranscriptPage { messages: { role: string; text: string; turn?: number; note?: string }[]; total: number; userTotal: number }
 
 /** The `{ type: "session" }` record of a transcript: its id and cwd. Found by SCANNING for the record,
  *  never by reading line one: omp 18 prepends a fixed-width `{ type: "title" }` slot as the first line of
@@ -842,7 +857,7 @@ export function sessionMessages(id: string, limit = 0, root: string = sessionsRo
   let content = "";
   try { if (p) content = readFileSync(p, "utf8"); } catch { /* unreadable */ }
   if (!content) return { messages: [], total: 0, userTotal: 0 };
-  const out: { role: string; text: string; turn?: number }[] = [];
+  const out: TranscriptPage["messages"] = [];
   let users = 0;
   for (const ln of content.split("\n")) {
     if (!ln) continue;
@@ -850,9 +865,10 @@ export function sessionMessages(id: string, limit = 0, root: string = sessionsRo
     if (o.type === "message" && (o.message?.role === "user" || o.message?.role === "assistant")) {
       // Strip the injected preamble from USER turns only (assistant text never carries it).
       const raw = msgText(o.message);
-      const t = o.message.role === "user" ? stripInjectedPreamble(raw) : raw;
+      const shown = o.message.role === "user" ? shownUserText(raw) : { text: raw };
+      const t = shown.text;
       if (t.trim()) {
-        if (o.message.role === "user") { users++; out.push({ role: "user", text: t, turn: users }); }
+        if (o.message.role === "user") { users++; out.push({ role: "user", text: t, turn: users, ...(shown.note ? { note: shown.note } : {}) }); }
         else out.push({ role: "assistant", text: t });
       }
     }
