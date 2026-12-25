@@ -30422,7 +30422,6 @@ The port plan says UI views are egui native views (ADR-R002), not embedded brows
 6. A scan's record says which scanner answered it.
 7. The speed of one call, through the client, is measured on all three systems.
 8. Invariant 2 is amended.
-## ADR-R009 -- The Rust engine uses the machine policy file only when an administrator alone can write it (2026-12-23)
 ## ADR-R009 -- The machine policy file counts only when an administrator alone can write it (2026-12-23)
 
 **Status:** Proposed. **Relates:** ADR-0068, ADR-0844, ADR-R001.
