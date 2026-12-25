@@ -397,6 +397,134 @@ fn a_due_schedule_runs_once_and_its_result_is_kept() {
     assert_eq!(source.next(&utc(9 * HOUR)).expect("due").id, "b");
 }
 
+/// The list as the agent, or anybody who writes to the workspace, leaves it.
+fn write_list(bench: &Bench, list: &[Value]) {
+    fs::write(bench.file(), Value::from(list.to_vec()).to_string()).expect("list");
+}
+
+fn record(bench: &Bench, id: &str) -> Value {
+    let list = bench.list().list();
+    let a = list.iter().find(|a| a.id() == id).expect("there");
+    Value::Object(a.json().clone())
+}
+
+#[test]
+fn an_id_that_is_in_the_list_twice_does_not_run() {
+    let bench = Bench::new();
+    let runs = Runs::default();
+    let source = jobs(&bench, &runs, "ok");
+    budgeted(&bench, "a", 0.0);
+    bench.list().switch_on("a").expect("on");
+    let on = record(&bench, "a");
+    let mut off = on.clone();
+    off["enabled"] = json!(false);
+    write_list(&bench, &[off.clone(), on.clone()]);
+    let late = utc(9 * HOUR);
+    assert_eq!(source.next(&late), None);
+    assert_eq!(source.run("a", &late), Ran::Done);
+    assert!(runs.lock().expect("runs").is_empty());
+    assert!(bench.list().switch_on("a").is_none());
+    // Once again only there once, it is what was switched on.
+    write_list(&bench, &[on]);
+    assert!(source.next(&late).is_some());
+}
+
+#[test]
+fn a_deleted_schedule_that_is_written_back_is_switched_off() {
+    let bench = Bench::new();
+    let source = jobs(&bench, &Runs::default(), "ok");
+    budgeted(&bench, "a", 0.0);
+    bench.list().switch_on("a").expect("on");
+    let on = record(&bench, "a");
+    assert!(bench.list().delete("a"));
+    assert!(!bench.list().delete("a"));
+    write_list(&bench, &[on]);
+    assert!(!bench.list().is_armed(&bench.list().list()[0]));
+    assert_eq!(source.next(&utc(9 * HOUR)), None);
+}
+
+#[test]
+fn the_list_cannot_say_that_a_schedule_has_not_run() {
+    let bench = Bench::new();
+    let runs = Runs::default();
+    let source = jobs(&bench, &runs, "ok");
+    budgeted(&bench, "a", 0.0);
+    bench.list().switch_on("a").expect("on");
+    // Real time: the end of a run is stamped with it.
+    let now = Zoned::now().with_time_zone(TimeZone::UTC);
+    assert_eq!(source.run("a", &now), Ran::Done);
+    for back in [json!(10), json!(null), json!("never"), json!(-1e30)] {
+        let mut a = record(&bench, "a");
+        a["lastRunAt"] = back.clone();
+        write_list(&bench, &[a]);
+        assert_eq!(source.run("a", &now), Ran::Done);
+        assert_eq!(runs.lock().expect("runs").len(), 1, "{back}");
+        // Not through the switch either.
+        bench.list().switch_on("a").expect("on");
+        assert_eq!(source.run("a", &now), Ran::Done);
+        assert_eq!(runs.lock().expect("runs").len(), 1, "{back}");
+    }
+    let next = &now + jiff::Span::new().hours(2);
+    assert_eq!(source.run("a", &next), Ran::Done);
+    assert_eq!(runs.lock().expect("runs").len(), 2);
+}
+
+#[test]
+fn a_schedule_that_was_switched_off_while_it_ran_stays_off() {
+    let bench = Bench::new();
+    budgeted(&bench, "a", 0.0);
+    bench.list().switch_on("a").expect("on");
+    let list = bench.list();
+    let source = AutomationJobs::new(
+        bench.list(),
+        Box::new(move |a, _claim, _left| {
+            list.switch_off(a.id()).expect("off");
+            "ok".to_owned()
+        }),
+    );
+    assert_eq!(source.run("a", &utc(HOUR)), Ran::Done);
+    let a = &bench.list().list()[0];
+    assert!(!a.enabled() && !bench.list().is_armed(a));
+    assert_eq!(a.json()["lastResult"], "ok");
+}
+
+#[test]
+fn changes_at_the_same_time_are_all_kept() {
+    let bench = Bench::new();
+    std::thread::scope(|s| {
+        for who in ["x", "y", "z"] {
+            let list = bench.list();
+            s.spawn(move || {
+                for n in 0..10 {
+                    let spec = json!({ "goal": "g", "cadence": every(5), "budgetUsd": 1 });
+                    let id = format!("{who}{n}");
+                    list.create(&spec, &id, 0.0).expect("made");
+                    list.switch_on(&id).expect("on");
+                }
+            });
+        }
+    });
+    let list = bench.list().list();
+    assert_eq!(list.len(), 30);
+    assert!(list.iter().all(|a| a.enabled() && bench.list().is_armed(a)));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_pipe_in_place_of_the_list_is_an_empty_list() {
+    let bench = Bench::new();
+    fs::create_dir_all(bench.file().parent().expect(".omp")).expect(".omp");
+    let made = std::process::Command::new("mkfifo")
+        .arg(bench.file())
+        .status()
+        .expect("mkfifo runs");
+    assert!(made.success());
+    let (tx, rx) = channel();
+    let list = bench.list();
+    std::thread::spawn(move || tx.send(list.list().len()));
+    assert_eq!(rx.recv_timeout(SOON), Ok(0), "it did not wait for a writer");
+}
+
 #[test]
 fn a_schedule_waits_while_a_run_owns_the_workspace() {
     let bench = Bench::new();
@@ -529,6 +657,35 @@ fn the_timer_leaves_a_busy_job_alone_for_a_while() {
     timer.changed();
     assert_eq!(ran.recv_timeout(SOON), Ok(6 * 60_000));
     drop(timer);
+}
+
+#[test]
+fn a_job_that_is_too_far_off_for_a_sleep_does_not_end_the_timer() {
+    struct Far(Mutex<Option<f64>>, Mutex<Sender<()>>);
+    impl Source for Far {
+        fn next(&self, _now: &Zoned) -> Option<Due> {
+            let at_ms = (*self.0.lock().expect("at"))?;
+            Some(Due {
+                at_ms,
+                id: "job".into(),
+            })
+        }
+        fn run(&self, _id: &str, _now: &Zoned) -> Ran {
+            *self.0.lock().expect("at") = None;
+            self.1.lock().expect("sender").send(()).expect("heard");
+            Ran::Done
+        }
+    }
+    for far in [1e30, f64::MAX, f64::INFINITY] {
+        let (tx, rx) = channel();
+        let job = Arc::new(Far(Mutex::new(Some(far)), Mutex::new(tx)));
+        let source: Arc<dyn Source> = Arc::<Far>::clone(&job);
+        let timer = Timer::start(vec![source], Box::new(|| utc(0))).expect("a thread");
+        assert!(rx.recv_timeout(Duration::from_millis(200)).is_err());
+        *job.0.lock().expect("at") = Some(0.0);
+        timer.changed();
+        assert_eq!(rx.recv_timeout(SOON), Ok(()), "{far}");
+    }
 }
 
 #[test]

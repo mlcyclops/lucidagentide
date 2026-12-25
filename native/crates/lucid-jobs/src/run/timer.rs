@@ -181,7 +181,8 @@ fn run(shared: &Shared, sources: &[Arc<dyn Source>], clock: &dyn Fn() -> Zoned) 
             if left <= 0.0 {
                 break;
             }
-            let sleep = Duration::from_secs_f64(left / 1000.0).min(SLICE);
+            // Cut before it is a duration: a moment too far off for one would panic here.
+            let sleep = Duration::from_secs_f64((left / 1000.0).min(SLICE.as_secs_f64()));
             state = shared
                 .wake
                 .wait_timeout(state, sleep)
