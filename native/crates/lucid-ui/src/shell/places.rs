@@ -34,7 +34,11 @@ pub(super) fn form(id: AreaId) -> Form {
     match id {
         AreaId::Chat | AreaId::Shell => Form::Chat,
         AreaId::RepoGit => Form::Sidebar,
-        AreaId::KnowledgeFlat | AreaId::Preview | AreaId::Remote | AreaId::Creator => Form::Side,
+        AreaId::KnowledgeFlat
+        | AreaId::Preview
+        | AreaId::AgentBuilder
+        | AreaId::Remote
+        | AreaId::Creator => Form::Side,
         AreaId::Fleet => Form::Dock,
         // ponytail: Ask Lucid docks inside the center; over the whole window it needs its area to
         // answer `floating_rect`. The Editor's page only says how a snippet gets there.

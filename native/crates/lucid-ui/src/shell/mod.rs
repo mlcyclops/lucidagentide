@@ -750,13 +750,17 @@ impl Shell {
         for PressArea(id) in events.iter().filter_map(ShellEvent::get) {
             self.open_area(egui, *id);
         }
-        // Opening the Editor closes Settings and the knowledge graph (`setIdeExclusivity`).
+        // Opening the Editor closes Settings, the knowledge graph and the Agent Builder
+        // (`setIdeExclusivity`).
         if events
             .iter()
             .any(|e| matches!(e, ShellEvent::OpenInIde { .. }))
         {
             self.nav = self.nav.back();
-            if matches!(self.nav.main(), AreaId::KnowledgeFlat | AreaId::Kgw) {
+            if matches!(
+                self.nav.main(),
+                AreaId::KnowledgeFlat | AreaId::Kgw | AreaId::AgentBuilder
+            ) {
                 self.nav = self.nav.open(AreaId::Chat);
             }
             self.last_nav = self.nav;

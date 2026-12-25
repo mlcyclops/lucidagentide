@@ -80,8 +80,8 @@ struct Fleet {
     automations: shots::automations::Automations,
     /// The Jobs sheet (scheduled jobs that wake a lane).
     jobs: sched::JobsSheet,
-    /// The Agent Builder, opened from the header.
-    builder: builder::Builder,
+    /// The More menu's Agent Builder row was picked: the shell opens its side panel.
+    builder_asked: bool,
     /// The New agent form.
     spawn: spawn::SpawnForm,
     /// The settings that decide which models the form and the cards offer.
@@ -272,10 +272,6 @@ impl Area for FleetArea {
             self.fleet.spinups.sync(&st.lanes, now * 1000.0);
         }
         ui.ctx().request_repaint_after(POLL);
-        if self.fleet.builder.is_open() {
-            self.fleet.builder.ui(ui, ctx);
-            return;
-        }
         if let Some(st) = self.fleet.last.as_ref().filter(|s| !s.restoring) {
             self.review
                 .prune(st.lanes.iter().map(|l| l.id.as_str()), ctx);
@@ -296,6 +292,9 @@ impl Area for FleetArea {
         crate::shell::signals::set_dock_pill(ui.ctx(), dock::minimized(&self.fleet));
         self.fleet.jobs.show(ui, ctx);
         self.fleet.automations.show(ui, ctx);
+        if std::mem::take(&mut self.fleet.builder_asked) {
+            ctx.open(AreaId::AgentBuilder);
+        }
         // Preview opens one page today; the lane id goes along once it hosts one per agent.
         if shots::take_open_preview(ui.ctx()).is_some() {
             ctx.open(super::AreaId::Preview);

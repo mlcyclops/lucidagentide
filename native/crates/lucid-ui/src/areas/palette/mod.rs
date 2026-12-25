@@ -186,11 +186,12 @@ const HELD: &[AreaId] = &[
 /// The places in the original's order (the Ask Lucid button, then the rail), then those the
 /// old rail does not list.
 fn places() -> impl Iterator<Item = Entry> {
-    const FIRST: [AreaId; 4] = [
+    const FIRST: [AreaId; 5] = [
         AreaId::AskLucid,
         AreaId::Chat,
         AreaId::KnowledgeFlat,
         AreaId::Preview,
+        AreaId::AgentBuilder,
     ];
     let place = |a: AreaId| {
         let hint = if a == AreaId::AskLucid {
@@ -213,6 +214,7 @@ fn places() -> impl Iterator<Item = Entry> {
         entry("Memory & context", "layers", "view", Act::Memory),
         place(AreaId::KnowledgeFlat),
         place(AreaId::Preview),
+        place(AreaId::AgentBuilder),
     ]
     .into_iter()
     .chain(rest.map(place))

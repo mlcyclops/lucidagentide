@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! The Agent Builder (`desktop/renderer/agent_builder.ts` and its `app.ts` wiring) and the
-//! "Schedule this Agent" form (`agent_schedule.ts`, `agents_rail.ts` schedHtml), opened from the
-//! Fleet header. `flow` holds the LUCID Agent role rules (`agent_flow.ts`).
+//! "Schedule this Agent" form (`agent_schedule.ts`, `agents_rail.ts` schedHtml). It is an area of
+//! its own, the side panel beside the chat (`#agentBuilder`): the rail and the Fleet's More menu
+//! open the same one, and its draft stays while it is closed. `flow` holds the LUCID Agent role
+//! rules (`agent_flow.ts`).
 //!
 //! Every read and write goes through the engine exactly as the renderer's bridge sends it; the
 //! engine re-validates and decides trust, this screen only shows what it answered.
@@ -15,14 +17,17 @@ pub mod spec;
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use egui::{Button, Color32, Frame, Key, Label, Margin, RichText, ScrollArea, TextEdit, Ui, vec2};
+use egui::{
+    Button, Color32, Frame, Key, Label, Margin, Modifiers, RichText, ScrollArea, Stroke, TextEdit,
+    Ui, vec2,
+};
 use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::widgets::{
     ToastOpts, ToastTone, icon_button, one_line_label, text_field, tooltip,
 };
 use serde_json::{Value, json};
 
-use super::super::{AreaCtx, AreaId, EngineCall};
+use super::super::{Area, AreaCtx, AreaId, EngineCall};
 use crate::areas::settings::form::clicked_once;
 use spec::{list, text};
 
@@ -102,15 +107,10 @@ enum Connect {
     From(String),
 }
 
-/// Whether the panel shows (`#agentBuilder` hidden or not).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-enum Shown {
-    #[default]
-    Closed,
-    Open,
-    /// Closed this frame; the header button takes focus back next frame.
-    Closing,
-}
+/// `.ab-side`: the flyout's width.
+const SIDE_W: f32 = 280.0;
+/// What the flyout leaves the canvas in the narrowest panel.
+const CANVAS_KEEP: f32 = 120.0;
 
 /// The builder Schedule flyout's cadence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -120,7 +120,7 @@ enum Cadence {
     Daily,
 }
 
-/// The two screens behind the header button.
+/// The panel's two screens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum Tab {
     #[default]
@@ -128,11 +128,9 @@ enum Tab {
     AgentSchedule,
 }
 
-/// The Builder's state, kept on the Fleet area.
+/// The area: its state lives as long as the window, so a draft outlives the panel.
 #[derive(Debug, Default)]
-pub(super) struct Builder {
-    /// The panel shows instead of the grid.
-    shown: Shown,
+struct Builder {
     tab: Tab,
     asked: bool,
     spec: Option<Value>,
@@ -173,6 +171,14 @@ fn c(p: &Palette, token: &str) -> Color32 {
     p.color(token).unwrap_or(Color32::GRAY)
 }
 
+/// The box of `.ab-trust` and `.ab-errs`, edged in `tone`.
+fn banner(p: &Palette, tone: &str) -> Frame {
+    Frame::new()
+        .stroke(Stroke::new(1.0, c(p, tone).gamma_multiply(0.45)))
+        .corner_radius(6)
+        .inner_margin(Margin::symmetric(10, 7))
+}
+
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -183,32 +189,29 @@ fn toast(ctx: &AreaCtx<'_>, tone: ToastTone, title: &str, desc: impl Into<String
     ctx.toast(ToastOpts::new(title, desc).tone(tone));
 }
 
+/// Creates this area.
+pub fn area() -> Box<dyn Area> {
+    Box::new(Builder::default())
+}
+
+impl Area for Builder {
+    fn id(&self) -> AreaId {
+        AreaId::AgentBuilder
+    }
+
+    /// A save, a schedule that waits for it or a run finishes with the panel closed.
+    fn background(&mut self, ctx: &AreaCtx<'_>) {
+        if !self.busy.is_empty() {
+            self.land(ctx);
+        }
+    }
+
+    fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        self.draw(ui, ctx);
+    }
+}
+
 impl Builder {
-    /// Its row in the Fleet's More menu (`#agentBuilder` in the old rail). True when picked.
-    pub(super) fn menu_item(&mut self, ui: &mut Ui) -> bool {
-        let r = super::dock::menu_row(ui, "spark", "Agent Builder", false);
-        let tip =
-            "Agent Builder|Build a reusable agent workflow, schedule an Agent, run and share it";
-        let picked = tooltip(r, tip).clicked();
-        if picked {
-            self.shown = Shown::Open;
-        }
-        picked
-    }
-
-    /// Gives the focus back to `opener` once the panel closed.
-    pub(super) fn return_focus(&mut self, opener: &egui::Response) {
-        if self.shown == Shown::Closing {
-            opener.request_focus();
-            self.shown = Shown::Closed;
-        }
-    }
-
-    /// The panel shows instead of the grid.
-    pub(super) fn is_open(&self) -> bool {
-        self.shown == Shown::Open
-    }
-
     fn call(&mut self, ctx: &AreaCtx<'_>, key: Key2, call: EngineCall) {
         self.busy.push(key);
         let inbox = Arc::clone(&self.inbox);
@@ -235,7 +238,7 @@ impl Builder {
         }
     }
 
-    fn id(&mut self, pre: &str) -> String {
+    fn new_id(&mut self, pre: &str) -> String {
         self.nonce += 1;
         format!("{pre}_{:x}{:x}", now_ms(), self.nonce)
     }
@@ -499,7 +502,9 @@ impl Builder {
         self.baseline = Some(sp.clone());
     }
 
+    /// A new local agent: another agent's trust label does not apply to it.
     fn fresh(&mut self) {
+        self.trust = None;
         self.nonce += 1;
         let s = spec::new_spec("New agent", now_ms(), self.nonce);
         self.set_spec(s);
@@ -567,7 +572,7 @@ impl Builder {
         let body = json!({ "spec": s });
         match act {
             Act::Add(kind) => {
-                let id = self.id("n");
+                let id = self.new_id("n");
                 if let Some(sp) = self.spec.as_mut() {
                     let id = spec::add_node(sp, kind, id);
                     self.side = Side::Node(id);
@@ -611,8 +616,9 @@ impl Builder {
         }
     }
 
-    /// Draws the panel; Esc (with no flyout open) or Back sets `open` to false.
-    pub(super) fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+    /// Draws the panel under the shell's head, which has the title and the close button. Esc closes
+    /// the More menu, then the flyout, never the panel.
+    fn draw(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         self.repaint = Some(ui.ctx().clone());
         self.touch();
         self.land(ctx);
@@ -624,29 +630,23 @@ impl Builder {
         let p = ctx.palette();
         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
         // A dropdown closes itself on Esc, and a focused text field takes Esc to drop focus, so
-        // neither may also close a layer here.
-        let esc = ui.input(|i| i.key_pressed(Key::Escape))
+        // neither may also close a layer here. The key is taken only when it closes something: the
+        // conversation beside the panel uses it too.
+        let esc = self.tab == Tab::Builder
+            && (self.more_open || self.side != Side::None)
             && !egui::Popup::is_any_open(ui.ctx())
-            && !self.text_focus;
+            && !self.text_focus
+            && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
         // egui drops focus at the start of the frame Esc arrives in, so read last frame's.
         self.text_focus = ui.ctx().text_edit_focused();
         if esc {
             if self.more_open {
                 self.more_open = false;
-            } else if self.side != Side::None {
-                self.side = Side::None;
             } else {
-                self.shown = Shown::Closing;
-                return;
+                self.side = Side::None;
             }
         }
         ui.horizontal(|ui| {
-            if icon_button(ui, "\u{ab}", "Back to the Fleet grid").clicked() {
-                self.shown = Shown::Closing;
-            }
-            ui.add(
-                Label::new(RichText::new("Agent Builder").strong().size(14.0)).selectable(false),
-            );
             for (t, label) in [
                 (Tab::Builder, "Workflow"),
                 (Tab::AgentSchedule, "Schedule this Agent"),
@@ -658,7 +658,12 @@ impl Builder {
         });
         ui.separator();
         if self.tab == Tab::AgentSchedule {
-            for (key, call) in self.form.ui(ui, p, now_ms()) {
+            let calls = ScrollArea::vertical()
+                .id_salt("ab-schedule")
+                .auto_shrink([false, false])
+                .show(ui, |ui| self.form.ui(ui, p, now_ms()))
+                .inner;
+            for (key, call) in calls {
                 self.call(ctx, key, call);
             }
             return;
@@ -667,8 +672,20 @@ impl Builder {
             match &self.load_error {
                 Some(e) => {
                     ui.colored_label(c(p, "red"), format!("Couldn't load your agents: {e}"));
-                    if ui.button("Start a new agent").clicked() {
+                    let (again, new) = ui
+                        .horizontal(|ui| {
+                            (
+                                ui.button("Try again").clicked(),
+                                ui.button("Start a new agent").clicked(),
+                            )
+                        })
+                        .inner;
+                    if new {
                         self.fresh();
+                    } else if again {
+                        self.load_error = None;
+                        self.asked = false;
+                        ui.ctx().request_repaint();
                     }
                 }
                 None => {
@@ -679,11 +696,7 @@ impl Builder {
         };
         self.toolbar(ui, ctx);
         self.banners(ui, p, ctx);
-        let side_w = if ui.available_width() > 1000.0 {
-            340.0
-        } else {
-            280.0
-        };
+        let side_w = SIDE_W.min(ui.available_width() - CANVAS_KEEP);
         if self.side != Side::None {
             egui::Panel::right("ab-side")
                 .resizable(false)
@@ -707,9 +720,15 @@ impl Builder {
     /// The trust banner and the errors banner.
     fn banners(&mut self, ui: &mut Ui, p: &Palette, ctx: &AreaCtx<'_>) {
         if let Some((label, why)) = self.trust.clone() {
-            Frame::new().fill(c(p, "bg-2")).inner_margin(Margin::same(6)).show(ui, |ui| {
+            // `.ab-trust-<label>`.
+            let tone = match label.as_str() {
+                "quarantined" => "red",
+                "suspicious" => "amber",
+                _ => "blue",
+            };
+            banner(p, tone).fill(c(p, &format!("{tone}-dim"))).show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(&label).strong().color(c(p, if label == "quarantined" { "red" } else { "amber" })));
+                    ui.label(RichText::new(&label).strong().color(c(p, &format!("{tone}-txt"))));
                     let room = ui.available_width() - if label == "quarantined" { 0.0 } else { 170.0 };
                     ui.allocate_ui(vec2(room.max(60.0), 24.0), |ui| one_line_label(ui, &why));
                     if label != "quarantined" {
@@ -729,11 +748,17 @@ impl Builder {
                 if n > 1 { "s" } else { "" },
                 self.errors.join("; ")
             );
-            ui.add(
-                Label::new(RichText::new(msg).color(c(p, "red")))
-                    .truncate()
-                    .show_tooltip_when_elided(true),
-            );
+            // `.ab-errs`.
+            banner(p, "red")
+                .fill(c(p, "red").gamma_multiply(0.16))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.add(
+                        Label::new(RichText::new(msg).color(c(p, "red-txt-2")))
+                            .truncate()
+                            .show_tooltip_when_elided(true),
+                    );
+                });
         }
     }
 
