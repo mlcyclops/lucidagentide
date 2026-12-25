@@ -18,6 +18,7 @@ pub mod console_host;
 pub mod eta_backtest;
 pub mod fleet_goal;
 mod js;
+pub mod lanes;
 pub mod remote_agents;
 pub mod settings_vault;
 mod state_file;

@@ -625,7 +625,67 @@
       }
      ]
     }
-   ]
+   ],
+   "differs": {
+    "why": "a session for a short answer has no servers: nothing in it calls a tool",
+    "sent": [
+     {
+      "process": 0,
+      "method": "initialize",
+      "params": {
+       "protocolVersion": 1,
+       "clientCapabilities": {
+        "fs": {
+         "readTextFile": false,
+         "writeTextFile": false
+        }
+       }
+      }
+     },
+     {
+      "process": 0,
+      "method": "session/new",
+      "params": {
+       "cwd": "<root>/ws",
+       "mcpServers": []
+      }
+     },
+     {
+      "process": 0,
+      "method": "session/set_config_option",
+      "params": {
+       "sessionId": "s1",
+       "configId": "model",
+       "value": "p/small"
+      }
+     },
+     {
+      "process": 0,
+      "method": "session/prompt",
+      "params": {
+       "sessionId": "s1",
+       "prompt": [
+        {
+         "type": "text",
+         "text": "SYSTEM\n\nQ"
+        },
+        {
+         "type": "image",
+         "data": "QUJD",
+         "mimeType": "image/png"
+        }
+       ]
+      }
+     },
+     {
+      "process": 0,
+      "method": "session/close",
+      "params": {
+       "sessionId": "s1"
+      }
+     }
+    ]
+   }
   },
   "ts": {
    "answers": [
@@ -3104,7 +3164,166 @@
      "text_only": true,
      "model": "p/other"
     }
-   ]
+   ],
+   "differs": {
+    "why": "no session has servers, so the prepared one fits the second question",
+    "sent": [
+     {
+      "process": 0,
+      "method": "initialize",
+      "params": {
+       "protocolVersion": 1,
+       "clientCapabilities": {
+        "fs": {
+         "readTextFile": false,
+         "writeTextFile": false
+        }
+       }
+      }
+     },
+     {
+      "process": 0,
+      "method": "session/new",
+      "params": {
+       "cwd": "<root>/ws",
+       "mcpServers": []
+      }
+     },
+     {
+      "process": 0,
+      "method": "session/set_config_option",
+      "params": {
+       "sessionId": "s1",
+       "configId": "model",
+       "value": "p/small"
+      }
+     },
+     {
+      "process": 0,
+      "method": "session/new",
+      "params": {
+       "cwd": "<root>/ws",
+       "mcpServers": []
+      }
+     },
+     {
+      "process": 0,
+      "method": "session/set_config_option",
+      "params": {
+       "sessionId": "s2",
+       "configId": "model",
+       "value": "p/other"
+      }
+     },
+     {
+      "process": 0,
+      "method": "session/prompt",
+      "params": {
+       "sessionId": "s2",
+       "prompt": [
+        {
+         "type": "text",
+         "text": "SYSTEM\n\nQ"
+        }
+       ]
+      }
+     },
+     {
+      "process": 0,
+      "method": "session/close",
+      "params": {
+       "sessionId": "s2"
+      }
+     },
+     {
+      "process": 0,
+      "method": "session/prompt",
+      "params": {
+       "sessionId": "s1",
+       "prompt": [
+        {
+         "type": "text",
+         "text": "SYSTEM\n\nR"
+        }
+       ]
+      }
+     },
+     {
+      "process": 0,
+      "method": "session/close",
+      "params": {
+       "sessionId": "s1"
+      }
+     },
+     {
+      "process": 0,
+      "method": "session/new",
+      "params": {
+       "cwd": "<root>/ws",
+       "mcpServers": []
+      }
+     },
+     {
+      "process": 0,
+      "method": "session/set_config_option",
+      "params": {
+       "sessionId": "s3",
+       "configId": "model",
+       "value": "p/other"
+      }
+     },
+     {
+      "process": 0,
+      "method": "session/prompt",
+      "params": {
+       "sessionId": "s3",
+       "prompt": [
+        {
+         "type": "text",
+         "text": "SYSTEM\n\nS"
+        }
+       ]
+      }
+     },
+     {
+      "process": 0,
+      "method": "session/close",
+      "params": {
+       "sessionId": "s3"
+      }
+     }
+    ],
+    "answers": [
+     {
+      "text": "one",
+      "phases": [
+       "starting",
+       {
+        "model": "p/other"
+       },
+       "writing"
+      ]
+     },
+     {
+      "text": "two",
+      "phases": [
+       {
+        "model": "p/small"
+       },
+       "writing"
+      ]
+     },
+     {
+      "text": "three",
+      "phases": [
+       {
+        "model": "p/other"
+       },
+       "writing"
+      ]
+     }
+    ]
+   }
   },
   "ts": {
    "answers": [
@@ -4031,6 +4250,9 @@
  "omp refuses both models": {
   "case": {
    "name": "omp refuses both models",
+   "ends": [
+    "Refused"
+   ],
    "agent": {
     "refuse": [
      "p/new",
@@ -4051,7 +4273,66 @@
      "model": "p/new",
      "fallback": "p/old"
     }
-   ]
+   ],
+   "differs": {
+    "why": "the model omp has set does not stand in for one that was asked for; here the answer is none",
+    "sent": [
+     {
+      "process": 0,
+      "method": "initialize",
+      "params": {
+       "protocolVersion": 1,
+       "clientCapabilities": {
+        "fs": {
+         "readTextFile": false,
+         "writeTextFile": false
+        }
+       }
+      }
+     },
+     {
+      "process": 0,
+      "method": "session/new",
+      "params": {
+       "cwd": "<root>/ws",
+       "mcpServers": []
+      }
+     },
+     {
+      "process": 0,
+      "method": "session/set_config_option",
+      "params": {
+       "sessionId": "s1",
+       "configId": "model",
+       "value": "p/new"
+      }
+     },
+     {
+      "process": 0,
+      "method": "session/set_config_option",
+      "params": {
+       "sessionId": "s1",
+       "configId": "model",
+       "value": "p/old"
+      }
+     },
+     {
+      "process": 0,
+      "method": "session/close",
+      "params": {
+       "sessionId": "s1"
+      }
+     }
+    ],
+    "answers": [
+     {
+      "text": "",
+      "phases": [
+       "starting"
+      ]
+     }
+    ]
+   }
   },
   "ts": {
    "answers": [

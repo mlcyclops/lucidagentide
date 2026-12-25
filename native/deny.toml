@@ -8,6 +8,8 @@ confidence-threshold = 0.93
 allow = [
     "MIT",
     "MIT-0",
+    # The two small crates under interprocess (doctest-file, recvmsg); the shipped lucid-holder carries them already.
+    "0BSD",
     "Apache-2.0",
     "Apache-2.0 WITH LLVM-exception",
     "BSD-2-Clause",

@@ -15,6 +15,7 @@ import { cases as ask_lucid_followups } from "./cases_ask_lucid_followups.ts";
 import { cases as attention } from "./cases_attention.ts";
 import { cases as turn_progress } from "./cases_turn_progress.ts";
 import { cases as eta_backtest } from "./cases_eta_backtest.ts";
+import { cases as lanes } from "./cases_lanes.ts";
 
 const fixture = {
   aos: aos(),
@@ -25,6 +26,7 @@ const fixture = {
   attention: attention(),
   turn_progress: turn_progress(),
   eta_backtest: eta_backtest(),
+  lanes: await lanes(),
 };
 const out = join(dirname(import.meta.dir), "tests", "fixtures", "differential.json");
 mkdirSync(dirname(out), { recursive: true });

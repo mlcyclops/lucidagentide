@@ -162,9 +162,17 @@ impl ModelRule {
         }
     }
 
-    /// Whether the model must always be named, so that omp never falls back to its own.
-    pub(super) fn restricts(&self) -> bool {
+    /// Whether the model must always be named, so that omp never falls back to its own. The
+    /// chat then starts with [`Models::Managed`](crate::omp_start::Models::Managed).
+    pub fn restricts(&self) -> bool {
         self.locked || !self.allowed.is_empty() || !self.denied.is_empty()
+    }
+
+    /// The permitted ones of the models omp offers, for
+    /// [`Permitted::models`](crate::omp_start::Permitted::models).
+    pub fn permitted(&self) -> Vec<String> {
+        let offered = self.offered.iter();
+        offered.filter(|m| self.permits(m)).cloned().collect()
     }
 
     fn permits(&self, model: &str) -> bool {
