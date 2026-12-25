@@ -93,7 +93,7 @@ function buildSourceSkeleton(dst: string): void {
   mkdirSync(join(dst, "desktop", "renderer"), { recursive: true });
   console.log("  building renderer bundle + compiling the engine (source mode)...");
   run(["bun", "build", "renderer/app.ts", "--target=browser", "--outfile", join(dst, "desktop", "renderer", "app.bundle.js"), "--sourcemap=inline"], { cwd: DESKTOP });
-  run(["bun", "build", "--compile", "dev.ts", "--outfile", join(dst, "bin", engineExeName(PLAT)), "--external", "*.node"], { cwd: DESKTOP });
+  run(["bun", "build", "--compile", "--no-compile-autoload-dotenv", "--no-compile-autoload-bunfig", "dev.ts", "--outfile", join(dst, "bin", engineExeName(PLAT)), "--external", "*.node"], { cwd: DESKTOP });
   // package.json files ride along - cheap, and boot-time version reads must not 404 the skeleton.
   for (const rel of ["package.json", join("desktop", "package.json")]) {
     if (existsSync(join(REPO, rel))) cpSync(join(REPO, rel), join(dst, rel));

@@ -20,6 +20,7 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
+use crate::areas::settings::form::clicked_once;
 use egui::accesskit::{Live, Role};
 use egui::{Align, Layout, Modal, RichText, ScrollArea, Ui, UiBuilder};
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, one_line_label};
@@ -707,7 +708,8 @@ impl RecoverySupervisor {
                             ui.ctx().accesskit_node_builder(resp.id, |node| {
                                 node.set_description(about.trim_end());
                             });
-                            if resp.clicked() {
+                            // Every button of a notice ends in the stack closing up.
+                            if clicked_once(&resp) {
                                 pressed.push((n.id.clone(), act, resp.id));
                             }
                         }

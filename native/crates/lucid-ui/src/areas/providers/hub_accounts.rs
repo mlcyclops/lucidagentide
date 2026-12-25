@@ -7,12 +7,16 @@
 
 use std::collections::BTreeMap;
 
-use egui::{Color32, FontId, Response, RichText, Role, Sense, Stroke, Ui, WidgetInfo, vec2};
-use lucid_ui_kit::widgets::{button, icon_button, one_line_label, secret_field, text_field};
+use egui::{Align, Color32, Layout, Response, Role, Sense, Stroke, Ui, WidgetInfo, vec2};
+use lucid_ui_kit::look::look;
+use lucid_ui_kit::parts::form::{Span, note_rich};
+use lucid_ui_kit::parts::{Button, ButtonKind, NoteTone, TextInput, Tone, badge, keyed};
+use lucid_ui_kit::type_scale::NOTE;
 use serde_json::Value;
 
 use super::auth::{ProviderAuth, truthy};
 use crate::areas::AreaCtx;
+use crate::areas::settings::form::{COL_GAP, bare_row, icon_btn};
 
 /// One account of a provider (`account_policy.ts` `AccountView`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -192,7 +196,7 @@ pub enum AcctAction {
     Add {
         /// Its name.
         name: String,
-        /// The key; the fields are already cleared.
+        /// The key; it stays in its field until [`AcctEdit::add_taken`].
         key: String,
     },
     /// Add was clicked with a field empty.
@@ -210,6 +214,8 @@ pub struct AcctEdit {
     add_key: String,
     renaming: Option<(String, String)>,
     removing: Option<String>,
+    /// The typed account is being added; the fields are off until the answer.
+    adding: bool,
 }
 
 impl std::fmt::Debug for AcctEdit {
@@ -219,6 +225,7 @@ impl std::fmt::Debug for AcctEdit {
             .field("add_key", &super::hub_ui::Redacted(self.add_key.len()))
             .field("renaming", &self.renaming)
             .field("removing", &self.removing)
+            .field("adding", &self.adding)
             .finish()
     }
 }
@@ -239,13 +246,26 @@ impl AcctEdit {
         self.renaming = None;
         self.removing = None;
     }
+
+    /// The engine refused the typed account: it stays in its fields.
+    pub fn add_refused(&mut self) {
+        self.adding = false;
+    }
+
+    /// The engine took the typed account: it leaves its fields.
+    pub fn add_taken(&mut self) {
+        self.add_name.clear();
+        self.add_key.clear();
+        self.adding = false;
+    }
 }
 
 /// The switch dot: a named button, filled when active.
 fn dot(ui: &mut Ui, ctx: &AreaCtx<'_>, a: &AccountView) -> Response {
     let active = a.active;
     let p = ctx.palette();
-    let (rect, resp) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click());
+    // `.acct-switch`: the 13px dot with 2px around it.
+    let (rect, resp) = ui.allocate_exact_size(vec2(17.0, 17.0), Sense::click());
     let name = if active {
         "Active: omp is using this account"
     } else {
@@ -255,12 +275,16 @@ fn dot(ui: &mut Ui, ctx: &AreaCtx<'_>, a: &AccountView) -> Response {
     resp.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, name));
     let green = p.color("green").unwrap_or(Color32::GREEN);
     let line = p.color("line-strong").unwrap_or(Color32::GRAY);
-    if active {
-        ui.painter().circle_filled(rect.center(), 4.5, green);
+    let rim = if active {
+        ui.painter().circle_filled(rect.center(), 3.3, green);
+        green
+    } else if resp.hovered() || resp.has_focus() {
+        p.color("accent").unwrap_or(line)
     } else {
-        ui.painter()
-            .circle_stroke(rect.center(), 4.5, Stroke::new(1.5, line));
-    }
+        line
+    };
+    ui.painter()
+        .circle_stroke(rect.center(), 5.75, Stroke::new(1.5, rim));
     let tip = if active {
         "Active|omp is using this account"
     } else {
@@ -269,28 +293,11 @@ fn dot(ui: &mut Ui, ctx: &AreaCtx<'_>, a: &AccountView) -> Response {
     lucid_ui_kit::widgets::tooltip(resp, tip)
 }
 
-/// A text field drawn by `field`, named `name`, with the placeholder `hint` painted.
-fn hinted(
-    ui: &mut Ui,
-    ctx: &AreaCtx<'_>,
-    field: fn(&mut Ui, &mut String, &str) -> Response,
-    value: &mut String,
-    (name, hint): (&str, &str),
-) {
-    let r = field(ui, value, name);
-    if value.is_empty() {
-        let c = ctx.palette().color("txt-4").unwrap_or(Color32::GRAY);
-        ui.painter_at(r.rect).text(
-            r.rect.left_center() + vec2(lucid_ui_kit::widgets::field_inset(ui), 0.0),
-            egui::Align2::LEFT_CENTER,
-            hint,
-            FontId::proportional(12.5),
-            c,
-        );
-    }
-}
-
 /// Draws the account block of `p` (nothing for a provider that can hold no account).
+#[expect(
+    clippy::too_many_lines,
+    reason = "one row per account, then the add row"
+)]
 pub fn accounts_block(
     ui: &mut Ui,
     ctx: &AreaCtx<'_>,
@@ -301,104 +308,158 @@ pub fn accounts_block(
     if accts.is_empty() && p.env.is_empty() && p.oauth_id.is_empty() {
         return None;
     }
-    let pal = ctx.palette();
-    let col = |t: &str| pal.color(t).unwrap_or(Color32::GRAY);
+    let l = look(ui.ctx());
     let mut act = None;
-    // Rows of small buttons stay a touch target apart (kit audit: 6px).
-    ui.spacing_mut().item_spacing.y = ui.spacing().item_spacing.y.max(6.0);
+    // `.acct-add`: the name and the key share the row with the button.
+    let add_w = Button::new("Add account").icon("plus").measure(ui);
+    let fields_w = ui.available_width() - add_w - 2.0 * COL_GAP;
+    let name_w = (fields_w / 2.0).max(60.0);
+    let key_w = name_w;
+    let gap = ui.spacing().item_spacing.y;
+    ui.spacing_mut().item_spacing.y = 6.0;
     for a in accts {
         if let Some((id, text)) = edit.renaming.as_mut().filter(|(id, _)| *id == a.id) {
             let id = id.clone();
-            let mut close = false;
-            ui.horizontal(|ui| {
-                ui.spacing_mut().text_edit_width = (ui.available_width() - 150.0).max(100.0);
-                hinted(ui, ctx, text_field, text, ("Name", "e.g. Work"));
-                if button(ui, "Save").clicked() {
-                    let name = text.trim().to_owned();
-                    if !name.is_empty() && name != a.name {
-                        act = Some(AcctAction::Rename(id.clone(), name));
-                    }
-                    close = true;
-                } else if button(ui, "Cancel").clicked() {
-                    close = true;
+            // As wide as the "Account name" field under it (stacked fields share a width).
+            let field = TextInput::new(text, "Name").hint("e.g. Work").width(name_w);
+            let (_, (save, cancel)) = bare_row(
+                ui,
+                name_w,
+                |ui| ui.add(field),
+                |ui| {
+                    let save = icon_btn(ui, "check", "Save", ButtonKind::Ok).clicked();
+                    (save, ui.add(Button::new("Cancel")).clicked())
+                },
+            );
+            if save {
+                let name = text.trim().to_owned();
+                if !name.is_empty() && name != a.name {
+                    act = Some(AcctAction::Rename(id, name));
                 }
-            });
-            if close {
+            }
+            if save || cancel {
                 edit.renaming = None;
             }
             continue;
         }
         if edit.removing.as_deref() == Some(a.id.as_str()) {
-            ui.horizontal(|ui| {
-                ui.add(
-                    egui::Label::new(RichText::new(remove_confirm(a)).color(col("txt"))).truncate(),
-                );
-                if button(ui, "OK").clicked() {
-                    act = Some(AcctAction::Remove(a.id.clone()));
-                    edit.removing = None;
-                } else if button(ui, "Cancel").clicked() {
+            let ask = remove_confirm(a);
+            row(ui, |ui| {
+                if ui.add(Button::new("Cancel")).clicked() {
                     edit.removing = None;
                 }
+                let ok = Button::new("OK").kind(ButtonKind::Danger);
+                if ui.add(ok).clicked() {
+                    act = Some(AcctAction::Remove(a.id.clone()));
+                    edit.removing = None;
+                }
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    NOTE.line_label(ui, &ask, l.txt);
+                });
             });
             continue;
         }
-        ui.horizontal(|ui| {
-            if dot(ui, ctx, a).clicked() {
-                act = Some(AcctAction::Switch(a.id.clone()));
-            }
-            let trail =
-                70.0 + if a.parked { 60.0 } else { 0.0 } + if a.removable { 70.0 } else { 0.0 };
-            let suffix = account_suffix(a);
-            let line = if suffix.is_empty() {
-                a.name.clone()
-            } else {
-                format!("{} \u{b7} {suffix}", a.name)
-            };
-            ui.scope(|ui| {
-                ui.set_max_width((ui.available_width() - trail).max(60.0));
-                one_line_label(ui, &line);
+        keyed(ui, ("acct", &a.id), |ui| {
+            row(ui, |ui| {
+                let small = |icon, tip| Button::new(tip).icon(icon).icon_size(12.0).glyph(ICO_PAD);
+                let trash = small("trash", "Remove this account").kind(ButtonKind::Danger);
+                let trash = a.removable.then_some(trash);
+                let pen = small("pen", "Rename this account");
+                let gap = trash.as_ref().map_or(0.0, |t| t.measure(ui) + COL_GAP);
+                // Their room first, the buttons after the switch, so Tab walks the row as it reads.
+                let size = vec2(pen.measure(ui) + gap, 20.0);
+                let (at, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                if a.parked {
+                    badge(ui, "parked", Tone::Neutral);
+                }
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    if dot(ui, ctx, a).clicked() {
+                        act = Some(AcctAction::Switch(a.id.clone()));
+                    }
+                    let suffix = account_suffix(a);
+                    let (style, ink) = if a.active {
+                        (NOTE.weight(600.0), l.txt)
+                    } else {
+                        (NOTE, l.txt_2)
+                    };
+                    let mut job = style.job(ui.ctx(), &a.name, ink, f32::INFINITY);
+                    if !suffix.is_empty() {
+                        let text = format!(" \u{b7} {suffix}");
+                        job.append(&text, 0.0, style.format(ui.ctx(), l.txt_4));
+                    }
+                    ui.add(egui::Label::new(job).truncate());
+                });
+                let order = Layout::left_to_right(Align::Center);
+                ui.scope_builder(egui::UiBuilder::new().max_rect(at).layout(order), |ui| {
+                    ui.spacing_mut().item_spacing.x = COL_GAP;
+                    if ui.add(pen).clicked() {
+                        edit.removing = None;
+                        edit.renaming = Some((a.id.clone(), a.name.clone()));
+                    }
+                    if let Some(trash) = trash
+                        && ui.add(trash).clicked()
+                    {
+                        edit.renaming = None;
+                        edit.removing = Some(a.id.clone());
+                    }
+                });
             });
-            if a.parked {
-                ui.label(RichText::new("PARKED").size(9.5).color(col("txt-4")));
-            }
-            if icon_button(ui, "Rename", "Rename this account").clicked() {
-                edit.removing = None;
-                edit.renaming = Some((a.id.clone(), a.name.clone()));
-            }
-            if a.removable && icon_button(ui, "Remove", "Remove this account").clicked() {
-                edit.renaming = None;
-                edit.removing = Some(a.id.clone());
-            }
         });
     }
+    if !accts.is_empty() {
+        ui.add_space(2.0);
+    }
+    ui.spacing_mut().item_spacing.y = gap;
     if !p.env.is_empty() {
-        ui.horizontal(|ui| {
-            let w = ((ui.available_width() - 120.0) / 2.0).max(90.0);
-            ui.spacing_mut().text_edit_width = w;
-            let names = ("Account name", "Name, e.g. Work");
-            hinted(ui, ctx, text_field, &mut edit.add_name, names);
-            let hint = format!("Paste {}\u{2026}", p.env);
-            hinted(ui, ctx, secret_field, &mut edit.add_key, (&p.env, &hint));
-            if button(ui, "Add account").clicked() {
-                let name = edit.add_name.trim().to_owned();
-                let key = edit.add_key.trim().to_owned();
-                act = Some(if name.is_empty() || key.is_empty() {
-                    AcctAction::AddMissing
-                } else {
-                    // The key lives only in the field until it is posted.
-                    edit.add_name.clear();
-                    edit.add_key.clear();
-                    AcctAction::Add { name, key }
-                });
-            }
-        });
+        let hint = format!("Paste {}\u{2026}", p.env);
+        let adding = edit.adding;
+        let (name, key) = (&mut edit.add_name, &mut edit.add_key);
+        let (_, add) = bare_row(
+            ui,
+            name_w,
+            |ui| {
+                if adding {
+                    ui.disable();
+                }
+                let field = TextInput::new(name, "Account name").hint("Name, e.g. Work");
+                ui.add(field.width(name_w))
+            },
+            |ui| {
+                // Not the variable's name: the provider's own key field below carries that.
+                let field = TextInput::new(key, "Key for the new account").hint(&hint);
+                let field = field.secret();
+                ui.add(field.width(key_w));
+                icon_btn(ui, "plus", "Add account", ButtonKind::Ok).clicked()
+            },
+        );
+        if add {
+            let name = edit.add_name.trim().to_owned();
+            let key = edit.add_key.trim().to_owned();
+            act = Some(if name.is_empty() || key.is_empty() {
+                AcctAction::AddMissing
+            } else {
+                edit.adding = true;
+                AcctAction::Add { name, key }
+            });
+        }
     }
     if p.can_oauth {
-        ui.add(
-            egui::Label::new(RichText::new(oauth_hint(p)).size(11.5).color(col("txt-3"))).wrap(),
-        );
+        note_rich(ui, NoteTone::Plain, "info", &[Span::T(&oauth_hint(p))]);
     }
     act
+}
+
+/// `.acct-ico { padding: 3px 6px }`.
+const ICO_PAD: egui::Vec2 = vec2(6.0, 3.0);
+
+/// One row of the block, filled from the right.
+fn row(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    let size = vec2(ui.available_width(), 20.0);
+    ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
+        ui.set_min_height(size.y);
+        ui.spacing_mut().item_spacing.x = COL_GAP;
+        add(ui);
+    });
 }
 
 #[cfg(test)]

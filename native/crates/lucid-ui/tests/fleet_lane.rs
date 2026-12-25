@@ -13,7 +13,8 @@ use egui::{OutputCommand, Vec2};
 use egui_kittest::kittest::Queryable;
 use egui_kittest::{Harness, SnapshotOptions};
 use lucid_ui::areas::{
-    Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, Method, Requests, fleet,
+    Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, EngineStream, Method, Requests,
+    StreamCall, StreamSink, fleet,
 };
 use lucid_ui_kit::audit::audit_harness;
 use lucid_ui_kit::theme::{self, Palette};
@@ -57,6 +58,8 @@ struct FakeEngine {
     deferred: Deferred,
     /// Spawns so far: the n-th new lane is `lane-p` then `lane-p2`, `lane-p3`.
     spawns: Mutex<usize>,
+    /// The open lane watches, by lane.
+    watches: Mutex<Vec<(String, StreamSink)>>,
 }
 
 /// Held replies (not `Debug` themselves).
@@ -70,6 +73,17 @@ impl std::fmt::Debug for Deferred {
 }
 
 impl Engine for FakeEngine {
+    fn stream(&self, call: StreamCall) -> EngineStream {
+        let (stream, sink) = EngineStream::new();
+        if let StreamCall::Lines { path, body } = call {
+            assert_eq!(path, "/api/fleet/watch", "the only stream a card opens");
+            let body: serde_json::Value = serde_json::from_str(&body).expect("json body");
+            let lane = body["laneId"].as_str().expect("a lane").to_owned();
+            self.watches.lock().expect("lock").push((lane, sink));
+        }
+        stream
+    }
+
     fn call(&self, call: EngineCall, reply: EngineReply) {
         self.asked.lock().expect("lock").push(call.path.clone());
         if call.method == Method::Post {
@@ -194,6 +208,11 @@ fn stepped(theme_id: &str, size: Vec2, engine: FakeEngine, dt: f32) -> Harness<'
         .build_ui_state(
             |ui, s: &mut State| {
                 let requests = Requests::default();
+                if !lucid_ui_kit::look::enabled(ui.ctx()) {
+                    lucid_ui_kit::look::enable(ui.ctx());
+                    ui.ctx().request_repaint();
+                    return;
+                }
                 if !s.applied {
                     theme::apply(ui.ctx(), s.palette);
                     s.applied = true;
@@ -315,6 +334,104 @@ fn lane_follows_at_most_two_busy_lanes_per_poll() {
     assert_eq!(reads(&h, "lane-d"), 1);
 }
 
+/// Sends `lines` down the watch of `lane`.
+fn say(h: &mut Harness<'_, State>, lane: &str, lines: &[&str]) {
+    let watches = h.state().engine.watches.lock().expect("lock");
+    let (_, sink) = watches
+        .iter()
+        .rfind(|(id, _)| id == lane)
+        .expect("a watch of the lane");
+    for l in lines {
+        sink.line((*l).to_owned());
+    }
+    drop(watches);
+    h.step();
+    h.step();
+}
+
+#[test]
+fn lane_shows_the_running_turn_as_it_streams_and_settles_it_from_the_record() {
+    let mut h = harness("lucid-dark", WIDE);
+    let held: Vec<String> = {
+        let w = h.state().engine.watches.lock().expect("lock");
+        w.iter().map(|(id, _)| id.clone()).collect()
+    };
+    assert_eq!(held, ["lane-a", "lane-b"], "two busy lanes, one watch each");
+    say(
+        &mut h,
+        "lane-a",
+        &[
+            r#"{"type":"thinking","text":"The schema first."}"#,
+            r#"{"type":"tool","id":"t1","name":"read","detail":"src/schema.ts","status":"open"}"#,
+            r#"{"type":"token","text":"Now the "}"#,
+        ],
+    );
+    h.get_by_label("The schema first.");
+    h.get_by_label("Now the ");
+    say(
+        &mut h,
+        "lane-a",
+        &[
+            r#"{"type":"tool","id":"t1","name":"read","detail":"src/schema.ts","status":"done","elapsedMs":1200}"#,
+            r#"{"type":"token","text":"handler."}"#,
+        ],
+    );
+    h.get_by_label("Now the handler.");
+    // Until then the polls leave the record alone: it holds this turn's prompt and calls already.
+    let before = reads(&h, "lane-a");
+    for _ in 0..40 {
+        h.step();
+    }
+    assert_eq!(reads(&h, "lane-a"), before, "nothing shows twice");
+    // The turn ends: the record is read, and what streamed makes room for it.
+    say(&mut h, "lane-a", &[r#"{"type":"done"}"#]);
+    h.run();
+    assert!(reads(&h, "lane-a") > before);
+    assert!(h.query_by_label("Now the handler.").is_none());
+}
+
+/// A turn while it runs: what it thinks, the call it made and the one it waits on, and the text so far.
+fn live_evidence(theme_id: &str, tag: &str) {
+    let size = if tag == "wide" { WIDE } else { NARROW };
+    let name = format!("FLEET-711-after-{theme_id}-{tag}");
+    let mut h = harness(theme_id, size);
+    say(
+        &mut h,
+        "lane-b",
+        &[
+            r#"{"type":"thinking","text":"The schema first, then the page that reads it."}"#,
+            r#"{"type":"tool","id":"t1","name":"read","detail":"src/schema.ts","status":"done","elapsedMs":1200}"#,
+            r#"{"type":"tool","id":"t2","name":"bash","detail":"bun test settings","status":"open"}"#,
+            r#"{"type":"token","text":"The overlay reads its **theme** from `settings.ts` now"}"#,
+        ],
+    );
+    h.get_by_label_contains("The overlay reads its");
+    let out = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../docs/parity/evidence");
+    h.snapshot_options(&name, &SnapshotOptions::new().output_path(out));
+    let report = audit_harness(&h);
+    assert!(report.is_clean(), "{name}: {report:?}");
+}
+
+#[test]
+fn lane_live_turn_lucid_dark_wide() {
+    live_evidence("lucid-dark", "wide");
+}
+
+#[test]
+fn lane_live_turn_lucid_dark_narrow() {
+    live_evidence("lucid-dark", "narrow");
+}
+
+#[test]
+fn lane_live_turn_lucid_light_wide() {
+    live_evidence("lucid-light", "wide");
+}
+
+#[test]
+fn lane_live_turn_lucid_light_narrow() {
+    live_evidence("lucid-light", "narrow");
+}
+
 #[test]
 fn lane_copy_buttons_copy_plain_text() {
     let mut h = harness("lucid-dark", WIDE);
@@ -413,7 +530,8 @@ fn lane_queue_remove_and_reorder_post_and_update_optimistically() {
     h.hover_at(egui::pos2(2.0, 2.0));
     h.run();
     h.get_by_label("Remove staged prompt 2").click();
-    h.run();
+    // Before the next poll.
+    h.run_steps(2);
     let p = posts(&h);
     assert_eq!(p[0].0, "/api/fleet/queue/move");
     assert_eq!(
@@ -642,6 +760,59 @@ fn lane_queue_takes_no_second_press_until_the_next_status() {
     assert_eq!(removes(&h), 2, "a press after the next status goes through");
 }
 
+#[test]
+fn lane_queue_press_stays_with_the_prompt_it_began_on() {
+    let open = || {
+        let mut h = stepped("lucid-dark", WIDE, FakeEngine::default(), 0.03);
+        h.run();
+        h
+    };
+    let polls = |h: &Harness<'_, State>| {
+        let asked = h.state().engine.asked.lock().expect("lock");
+        asked.iter().filter(|p| *p == "/api/fleet/status").count()
+    };
+    // How many frames until the next status, so that the press is short and lies around it.
+    let mut h = open();
+    let before = polls(&h);
+    let frames = (1..4000).find(|_| {
+        h.step();
+        polls(&h) > before
+    });
+    let frames = frames.expect("a status read");
+    assert!(frames > 3);
+    let mut h = open();
+    for _ in 0..frames - 3 {
+        h.step();
+    }
+    let at = h.get_by_label("Remove staged prompt 1").rect().center();
+    let button = |h: &mut Harness<'_, State>, pressed| {
+        h.event(egui::Event::PointerMoved(at));
+        h.event(egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+    };
+    button(&mut h, true);
+    h.step();
+    // The turn ended and the engine took the first prompt: the second one is under the pointer now.
+    let first = r#"{"text":"Write the docs for the users route","images":0},"#;
+    assert!(STATUS.contains(first));
+    h.state_mut().engine.status = Some(STATUS.replacen(first, "", 1));
+    for _ in 0..6 {
+        h.step();
+    }
+    assert!(h.query_by_label("Remove staged prompt 2").is_none());
+    let now = h.get_by_label("Remove staged prompt 1").rect().center();
+    assert_eq!(now, at, "the second prompt moved up");
+    button(&mut h, false);
+    for _ in 0..3 {
+        h.step();
+    }
+    assert_eq!(removes(&h), 0, "{:?}", posts(&h));
+}
+
 /// The fixture status with one more lane (a pushed one) in `state`.
 fn status_with(id: &str, state: &str, turns: u32) -> String {
     STATUS.replacen(
@@ -836,4 +1007,56 @@ fn lane_queue_hold_outlives_a_status_asked_before_the_remove_went_out() {
     }
     h.run_steps(1);
     assert!(h.query_by_label("Remove staged prompt 2").is_none());
+}
+
+/// The strip is held until a status asked after the remove lands, and that can be between the two
+/// clicks of a double click: the row that moved up is still not pressed.
+#[test]
+fn a_status_between_two_clicks_lets_no_second_prompt_go() {
+    for mouse in [true, false] {
+        // Every frame is due for a status read.
+        let mut h = stepped("lucid-dark", WIDE, FakeEngine::default(), 3.0);
+        h.run_steps(6);
+        h.ctx
+            .options_mut(|o| o.input_options.max_double_click_delay = 60.0);
+        let button = h.get_by_label("Remove staged prompt 1");
+        let at = button.rect().center();
+        if mouse {
+            h.hover_at(at);
+        } else {
+            button.focus();
+        }
+        h.run_steps(2);
+        let mut now = h.ctx.input(|i| i.time);
+        // A frame `dt` seconds after the last one, whatever the harness's own step is.
+        let mut frame = |h: &mut Harness<'static, State>, dt: f64| {
+            now += dt;
+            h.input_mut().time = Some(now);
+            h.step();
+        };
+        for again in [false, true] {
+            if mouse {
+                h.drag_at(at);
+                frame(&mut h, 1.0 / 60.0);
+                h.drop_at(at);
+            } else if again {
+                // The key is still down: its repeat.
+                h.event(egui::Event::Key {
+                    key: egui::Key::Enter,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: true,
+                    modifiers: egui::Modifiers::default(),
+                });
+            } else {
+                h.key_down(egui::Key::Enter);
+            }
+            frame(&mut h, 1.0 / 60.0);
+            // The remove goes out and the next status, which lifts the hold, lands.
+            for _ in 0..4 {
+                frame(&mut h, 3.0);
+            }
+        }
+        assert_eq!(removes(&h), 1, "mouse {mouse}");
+    }
 }

@@ -9,10 +9,13 @@
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use egui::{RichText, Spinner, Ui};
-use lucid_ui_kit::widgets::one_line_label;
+use egui::Ui;
+use lucid_ui_kit::parts::NoteTone;
+use lucid_ui_kit::parts::form::{Span, note_rich, skeleton};
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 use serde_json::Value;
 
+use crate::areas::omp_lists::{FRESH_CONFIG, is_old};
 use crate::areas::{AreaCtx, EngineCall, EngineError};
 
 type Slot = Arc<Mutex<Option<Result<String, EngineError>>>>;
@@ -59,7 +62,7 @@ fn start(ctx: &AreaCtx<'_>, call: EngineCall) -> Slot {
 fn take(slot: &Slot) -> Option<Load> {
     let r = slot.lock().unwrap_or_else(PoisonError::into_inner).take()?;
     Some(match r {
-        Ok(body) => match serde_json::from_str(&body) {
+        Ok(body) => match lucid_base::json::parse(&body) {
             Ok(v) => Load::Ready(v),
             Err(_) => Load::Failed("The engine sent a reply LUCID could not read.".to_owned()),
         },
@@ -74,6 +77,10 @@ pub(crate) struct Fetch {
     path: &'static str,
     slot: Option<Slot>,
     state: Load,
+    /// Asked when the reply is from before omp's start.
+    again: Option<&'static str>,
+    /// The read in flight is that second one.
+    second: bool,
 }
 
 impl Fetch {
@@ -83,6 +90,16 @@ impl Fetch {
             path,
             slot: None,
             state: Load::Idle,
+            again: None,
+            second: false,
+        }
+    }
+
+    /// `/api/config` for a card: the last known list, then omp's own.
+    pub(crate) fn omp_list() -> Self {
+        Self {
+            again: Some(FRESH_CONFIG),
+            ..Self::new("/api/config")
         }
     }
 
@@ -96,8 +113,21 @@ impl Fetch {
         if let Some(slot) = &self.slot
             && let Some(l) = take(slot)
         {
-            self.state = l;
             self.slot = None;
+            let old = matches!(&l, Load::Ready(v) if is_old(v));
+            let second = std::mem::take(&mut self.second);
+            // A second read that failed leaves the first answer shown.
+            if !second || matches!(l, Load::Ready(_)) {
+                self.state = l;
+            }
+            // Every first read that is old asks once more, also after a reload.
+            if old
+                && !second
+                && let Some(path) = self.again
+            {
+                self.second = true;
+                self.slot = Some(start(ctx, EngineCall::get(path)));
+            }
         }
         &self.state
     }
@@ -124,6 +154,7 @@ impl Fetch {
         if self.state == Load::Idle {
             self.state = Load::Loading;
         }
+        self.second = false;
         self.slot = Some(start(ctx, EngineCall::get(self.path)));
     }
 }
@@ -134,7 +165,7 @@ impl fmt::Debug for Fetch {
             .field("path", &self.path)
             .field("pending", &self.slot.is_some())
             .field("state", &self.state)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -173,20 +204,49 @@ impl Call {
     }
 }
 
+/// Why the engine did not do what a POST asked; `None` when it did.
+pub(crate) fn refusal(r: &Result<Value, String>) -> Option<String> {
+    let why = match r {
+        Ok(v) if b(v, "ok") => return None,
+        Ok(v) => s(v, "error"),
+        Err(why) => why,
+    };
+    let why = if why.is_empty() {
+        "The engine did not confirm it."
+    } else {
+        why
+    };
+    Some(why.to_owned())
+}
+
+/// Says that a change was not made, and why.
+pub(crate) fn not_done(ctx: &AreaCtx<'_>, title: &str, why: String) {
+    ctx.toast(
+        ToastOpts::new(title, why)
+            .tone(ToastTone::Danger)
+            .timeout(6000.0),
+    );
+}
+
 /// Draws the loading and error states every card shares; returns the value when ready.
 pub(crate) fn ready<'a>(ui: &mut Ui, load: &'a Load) -> Option<&'a Value> {
     match load {
         Load::Ready(v) => Some(v),
         Load::Idle | Load::Loading => {
-            ui.horizontal(|ui| {
-                ui.add(Spinner::new());
-                one_line_label(ui, "Reading the current state");
-            });
+            skeleton(ui, "Reading the current state");
             None
         }
         Load::Failed(why) => {
-            one_line_label(ui, "Could not load this card.");
-            ui.label(RichText::new(why.as_str()).weak());
+            note_rich(
+                ui,
+                NoteTone::Warn,
+                "info",
+                &[
+                    Span::B("Could not load this card."),
+                    Span::T(" "),
+                    Span::T(why),
+                ],
+            );
             None
         }
     }
@@ -214,6 +274,8 @@ mod tests {
     use serde_json::json;
 
     use super::{Fetch, Load};
+    use crate::areas::omp_lists::FRESH_CONFIG;
+    use crate::areas::{AreaCtx, EngineError, HeldEngine, Requests};
 
     #[test]
     fn debug_never_prints_a_reply_body() {
@@ -222,5 +284,41 @@ mod tests {
         let shown = format!("{f:?}");
         assert!(!shown.contains("sk-live-123"), "{shown}");
         assert!(shown.contains("/api/config"), "{shown}");
+    }
+
+    #[test]
+    fn every_old_list_is_followed_by_one_question_for_omps_own() {
+        const OLD: &str = r#"{"ok":true,"asOf":1,"data":[]}"#;
+        const FRESH: &str = r#"{"ok":true,"data":[1]}"#;
+        let (engine, requests) = (HeldEngine::default(), Requests::default());
+        let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &requests, &engine);
+        let asked = || -> Vec<String> { engine.pending().into_iter().map(|c| c.path).collect() };
+        let ready = |body: &str| Load::Ready(serde_json::from_str(body).expect("json"));
+        let mut f = Fetch::omp_list();
+
+        f.poll(&ctx);
+        assert_eq!(asked(), ["/api/config"]);
+        engine.release(Ok(OLD.to_owned()));
+        assert_eq!(*f.poll(&ctx), ready(OLD));
+        assert_eq!(asked(), [FRESH_CONFIG]);
+        engine.release(Ok(FRESH.to_owned()));
+        assert_eq!(*f.poll(&ctx), ready(FRESH));
+        assert_eq!(asked(), Vec::<String>::new());
+
+        // A later reload that gets an old list again asks again.
+        f.reload(&ctx);
+        engine.release(Ok(OLD.to_owned()));
+        assert_eq!(*f.poll(&ctx), ready(OLD));
+        assert_eq!(asked(), [FRESH_CONFIG]);
+        // The second answer is never followed by a third question, and a failed one leaves the first shown.
+        engine.release(Err(EngineError::Failed("no omp".into())));
+        assert_eq!(*f.poll(&ctx), ready(OLD));
+        assert_eq!(asked(), Vec::<String>::new());
+        f.reload(&ctx);
+        engine.release(Ok(OLD.to_owned()));
+        f.poll(&ctx);
+        engine.release(Ok(OLD.to_owned()));
+        assert_eq!(*f.poll(&ctx), ready(OLD));
+        assert_eq!(asked(), Vec::<String>::new());
     }
 }

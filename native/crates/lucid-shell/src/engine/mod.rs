@@ -5,31 +5,29 @@
 //!
 //! Pure decision cores first, each a port of one TypeScript module:
 //! [`launch`] (spawn command and environment), [`port_guard`] (the nonce handshake), [`orphan`]
-//! (reaping our own orphan), [`parent_watch`], [`discovery`], [`reaper`] (leftovers of an unclean run).
-//! [`launch_keys`] holds the per-launch token and nonce, [`supervisor`] the start, health, restart and stop
-//! loop over a [`supervisor::Spawner`] seam.
+//! (reaping our own orphan), [`parent_watch`], [`discovery`]; `lucid_base::leftover_reaper` has the leftovers of
+//! an unclean run. [`front_door`] puts the program in front of the engine that owns its port. [`launch_keys`] holds the per-launch token and nonce, [`supervisor`] the start, health,
+//! restart and stop loop over a [`supervisor::Spawner`] seam.
 
 mod js;
 
 pub mod discovery;
+pub mod front_door;
 pub mod launch;
 pub mod launch_keys;
 pub mod orphan;
 pub mod parent_watch;
 pub mod port_guard;
-pub mod reaper;
 pub mod supervisor;
 
-/// A program and its argv, as the TypeScript `{ cmd, args, env? }` specs: spawned directly, never
-/// through a shell string (`env` holds extra variables merged over the parent's).
+/// A program and its argv, as the TypeScript `{ cmd, args }` specs: spawned directly, never through a
+/// shell string.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandSpec {
     /// The program.
     pub cmd: String,
     /// Its arguments.
     pub args: Vec<String>,
-    /// Extra environment for this one command.
-    pub env: Vec<(String, String)>,
 }
 
 impl CommandSpec {
@@ -37,7 +35,6 @@ impl CommandSpec {
         Self {
             cmd: cmd.into(),
             args,
-            env: Vec::new(),
         }
     }
 }
@@ -77,69 +74,4 @@ fn win_join(parts: &[&str]) -> String {
         out.push(c);
     }
     out
-}
-
-/// Run `spec` to completion, killing it after `timeout` (Node `execFile`'s `timeout`), with no
-/// console window. stdout and stderr are captured; stdin is closed.
-///
-/// # Errors
-/// Spawn failure, or `TimedOut` when the deadline passed.
-pub(crate) fn run_with_timeout(
-    spec: &CommandSpec,
-    timeout: std::time::Duration,
-) -> std::io::Result<std::process::Output> {
-    use std::process::{Command, Stdio};
-    let mut cmd = Command::new(&spec.cmd);
-    cmd.args(&spec.args)
-        .envs(spec.env.iter().map(|(k, v)| (k, v)))
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    hide_window(&mut cmd);
-    let mut child = cmd.spawn()?;
-    let out = drain(child.stdout.take());
-    let err = drain(child.stderr.take());
-    let deadline = std::time::Instant::now() + timeout;
-    let status = loop {
-        if let Some(s) = child.try_wait()? {
-            break s;
-        }
-        if std::time::Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::TimedOut,
-                format!("{} timed out", spec.cmd),
-            ));
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    };
-    Ok(std::process::Output {
-        status,
-        stdout: out.join().unwrap_or_default(),
-        stderr: err.join().unwrap_or_default(),
-    })
-}
-
-/// Drain a pipe on a thread so a chatty child never blocks on a full pipe while we poll.
-fn drain<R: std::io::Read + Send + 'static>(p: Option<R>) -> std::thread::JoinHandle<Vec<u8>> {
-    std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        if let Some(mut p) = p {
-            let _ = p.read_to_end(&mut buf);
-        }
-        buf
-    })
-}
-
-/// `windowsHide: true`: `CREATE_NO_WINDOW` on Windows, nothing elsewhere.
-pub(crate) fn hide_window(cmd: &mut std::process::Command) {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt as _;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    #[cfg(not(windows))]
-    let _ = cmd;
 }

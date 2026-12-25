@@ -53,7 +53,7 @@ pub fn card_title(title: Option<&str>, count: usize) -> String {
     }
 }
 
-/// A Download request: which image, saved under which name.
+/// A Download request: which image (or text), saved under which name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Download {
@@ -61,6 +61,20 @@ pub struct Download {
     pub data_url: String,
     /// The file name.
     pub file_name: String,
+    /// What to write instead of an image's bytes (a message saved as markdown).
+    pub text: Option<String>,
+}
+
+impl Download {
+    /// `markdown` saved as `file_name` (a message's Save as .md).
+    #[must_use]
+    pub fn markdown(file_name: &str, markdown: &str) -> Self {
+        Self {
+            data_url: String::new(),
+            file_name: file_name.to_owned(),
+            text: Some(markdown.to_owned()),
+        }
+    }
 }
 
 /// Draws the card; returns the Download pressed this frame.
@@ -92,6 +106,7 @@ pub fn images_ui(ui: &mut Ui, title: &str, images: &[ChatImage]) -> Option<Downl
                             out = Some(Download {
                                 data_url: im.data_url.clone(),
                                 file_name: name.clone(),
+                                text: None,
                             });
                         }
                     });
@@ -124,9 +139,12 @@ pub fn downloads_dir() -> Option<PathBuf> {
 /// # Errors
 /// `InvalidData` for a data URL that is not a valid image; any write error.
 pub fn save(dir: &Path, d: &Download) -> io::Result<PathBuf> {
-    let bytes = parse_image_data_url(&d.data_url)
-        .and_then(|p| decode_base64(p.base64))
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "not a valid image"))?;
+    let bytes = match &d.text {
+        Some(text) => text.clone().into_bytes(),
+        None => parse_image_data_url(&d.data_url)
+            .and_then(|p| decode_base64(p.base64))
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "not a valid image"))?,
+    };
     let (stem, ext) = d
         .file_name
         .rsplit_once('.')
@@ -158,7 +176,7 @@ pub fn save(dir: &Path, d: &Download) -> io::Result<PathBuf> {
 }
 
 /// Standard base64 (padding optional); `None` on a byte outside the alphabet.
-fn decode_base64(s: &str) -> Option<Vec<u8>> {
+pub(in super::super) fn decode_base64(s: &str) -> Option<Vec<u8>> {
     let val = |c: u8| -> Option<u32> {
         Some(u32::from(match c {
             b'A'..=b'Z' => c - b'A',
@@ -200,6 +218,7 @@ mod tests {
         let d = Download {
             data_url: "data:image/png;base64,aGVsbG8=".into(),
             file_name: "lucid-image-1.png".into(),
+            text: None,
         };
         let a = save(&dir, &d).expect("first");
         let b = save(&dir, &d).expect("second");

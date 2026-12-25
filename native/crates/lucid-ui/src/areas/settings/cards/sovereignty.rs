@@ -5,10 +5,13 @@
 //! models". Drawn only when omp's model option lists a China-origin model; those stay hidden
 //! until the user types ACKNOWLEDGE. The flag lives in the engine (`/api/china-ack`).
 
-use egui::{Color32, RichText, Ui};
-use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button};
+use egui::Ui;
+use lucid_ui_kit::parts::NoteTone;
+use lucid_ui_kit::parts::form::{Span, note_link, note_rich};
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 use serde_json::{Value, json};
 
+use super::super::form::note_lead;
 use super::others::ack_gate;
 use super::providers::data;
 use super::{Card, CardReq};
@@ -63,7 +66,7 @@ fn china_count(config: &Value) -> usize {
 /// Creates this card.
 pub(in crate::areas::settings) fn create() -> Box<dyn Card> {
     Box::new(Sovereignty {
-        config: Fetch::new("/api/config"),
+        config: Fetch::omp_list(),
         ack: Fetch::new("/api/china-ack"),
         set: Call::default(),
         typed: String::new(),
@@ -91,7 +94,7 @@ impl Sovereignty {
 }
 
 impl Card for Sovereignty {
-    fn shown(&mut self, ctx: &AreaCtx<'_>) -> bool {
+    fn shown(&mut self, _ui: &Ui, ctx: &AreaCtx<'_>) -> bool {
         self.config.poll(ctx);
         self.count() > 0
     }
@@ -132,8 +135,6 @@ impl Card for Sovereignty {
                 );
             }
         }
-        let pal = ctx.palette();
-        let col = |t: &str| pal.color(t).unwrap_or(Color32::GRAY);
         let n = self.count();
         let ack_load = self.ack.poll(ctx).clone();
         // `state.chinaAck` starts false until the engine answers; the original draws the locked card.
@@ -141,33 +142,30 @@ impl Card for Sovereignty {
             Load::Ready(v) => data(v).is_some_and(|d| b(d, "acknowledged")),
             _ => false,
         });
+        note_lead(ui);
         if acked {
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(format!(
-                        "{n} China-origin model(s) are unlocked and listed in the picker."
-                    ))
-                    .color(col("green")),
-                );
-                if button(ui, "Re-lock").clicked() && !self.set.busy() {
-                    self.set.send(
-                        ctx,
-                        EngineCall::post(
-                            "/api/china-ack",
-                            json!({ "acknowledge": false }).to_string(),
-                        ),
-                    );
-                }
-            });
+            let text = format!("{n} China-origin model(s) are unlocked and listed in the picker.");
+            let pressed = note_link(ui, NoteTone::Ok, "check", &[Span::T(&text)], "Re-lock");
+            if pressed.clicked() && !self.set.busy() {
+                let body = json!({ "acknowledge": false }).to_string();
+                self.set.send(ctx, EngineCall::post("/api/china-ack", body));
+            }
             return;
         }
-        ui.label(
-            RichText::new(format!(
-                "{n} model(s) from China-based providers (DeepSeek, Kimi/Moonshot, MiniMax, GLM/Zhipu, StepFun) are hidden. They route to servers outside U.S. jurisdiction with no U.S. data sovereignty; review each provider's privacy policy before use."
-            ))
-            .color(col("red")),
+        let who = format!("{n} model(s) from China-based providers");
+        note_rich(
+            ui,
+            NoteTone::Plain,
+            "shield",
+            &[
+                Span::B(&who),
+                Span::T(
+                    " (DeepSeek, Kimi/Moonshot, MiniMax, GLM/Zhipu, StepFun) are hidden. They route to servers outside U.S. jurisdiction with ",
+                ),
+                Span::B("no U.S. data sovereignty"),
+                Span::T("; review each provider's privacy policy before use."),
+            ],
         );
-        ui.add_space(6.0);
         if ack_gate(ui, &mut self.typed, "Type ACKNOWLEDGE to unlock", "Unlock") && !self.set.busy()
         {
             self.set.send(
