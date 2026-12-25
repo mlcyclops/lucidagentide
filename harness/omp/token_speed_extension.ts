@@ -10,8 +10,8 @@
 // vendored, shared engine (harness/metrics/token_speed.ts) so the omp terminal and
 // the desktop IDE share one tested core.
 //
-//   omp -e harness/omp/security_extension.ts -e harness/omp/token_speed_extension.ts "..."
-//   (wired into the `omp:secure` npm script.)
+//   bun run omp:secure
+//   (the launcher loads it through convenience_extensions.ts)
 //
 // The number is OUTPUT only: it is fed from assistant text/thinking/tool-call
 // deltas and, when present, omp's `ev.partial.usage.output` — never the system

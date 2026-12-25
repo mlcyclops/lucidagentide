@@ -401,7 +401,7 @@ Kept as in the original: path handling. A caller must pass the real home folder 
 
 Rust: `src/engine_discovery.rs`, `tests/ts_engine_discovery.rs` (all 18 TS cases, plus 4 characterization), one unit test for the process-check verdicts, differential `diff/cases_engine_discovery.ts` (both parsers 350 raws each, group lookup 19, paths 4, written file bytes 2; off Windows only).
 
-Duplicate: `native/crates/lucid-shell/src/engine/discovery.rs` ports the reading half (parse, list, verify, prune, `pid_alive`, group lookup; no writers). This crate cannot reuse it (`lucid-shell` is the shell app's crate). One of the two should go when a caller lands.
+Duplicate: `native/crates/lucid-shell/src/engine/discovery.rs` ports the reading half (parse, list, verify, prune, group lookup; no writers). This crate cannot reuse it (`lucid-shell` is the shell app's crate). One of the two should go when a caller lands.
 
 | TS | Rust |
 | --- | --- |
@@ -412,14 +412,14 @@ Duplicate: `native/crates/lucid-shell/src/engine/discovery.rs` ports the reading
 
 Deliberate differences, all stricter:
 
-- Stricter than the original: a process check that cannot answer says ALIVE. Unix is dead only when `kill -0` (through `/bin/sh`, `LC_ALL=C`) answers "No such process" (`/proc/<pid>` short-circuits to alive on Linux), and Windows only when `System32\\tasklist.exe` succeeds and does not list the pid. So a pid above i32::MAX stays.
+- A process check is `lucid_base::processes::pid_alive`: dead only when the system says there is no such process.
 - Stricter than the original: files are read through one handle: opened non-blocking, `fstat` checked (regular file, owner and mode for token files), capped at 64 KiB (group file 4 MiB).
 - Stricter than the original: the nonce temp file is created exclusively and given to the group through its handle.
 - The handshake is HTTP/1.0 over std with one 2 s deadline and a 64 KiB cap. Stricter than the original: redirects are not followed.
 - Stricter than the original: `pid` must fit u32.
 - Entries with equal `startedAt` list in name order; `localeCompare` is replaced by byte order (same for ISO 8601).
 
-Not testable here: the Windows `tasklist` branch, macOS `/usr/bin/id`.
+Not testable here: macOS `/usr/bin/id`.
 
 ## local_providers_runtime (desktop/local_providers_runtime.ts 16d40363bff4139c30cdb06fe35c12773dae24ab)
 
@@ -463,7 +463,7 @@ Duplicate: `lucid-api/src/providers.rs` has the client's `UsageMeterView`, `Usag
 
 ## acp (desktop/acp.ts 4289e6ee1ec6b2fc6332e674e16313a93cd63899)
 
-Rust: `src/acp/` (`mod.rs` client and dispatch, `process.rs` child, `held.rs` holder, `pipe.rs` bounded IO, `log.rs`, `error.rs`), `tests/ts_acp.rs`, `tests/acp_races.rs` (what one thread cannot do wrong: calls at the same moment, panicking handlers), differential `diff/cases_acp.ts` (`rpcError`). Tests of the process half run on unix and use `/bin/sh` where TS used `bun -e`.
+Rust: `src/acp/` (`mod.rs` client and dispatch, `process.rs` child, `held.rs` holder, `pipe.rs` bounded IO, `log.rs`, `error.rs`), `src/acp/tests/ts_acp.rs`, `src/acp/tests/races.rs` (what one thread cannot do wrong: calls at the same moment, panicking handlers), differential `diff/cases_acp.ts` (`rpcError`). Tests of the process half run on unix and use `/bin/sh` where TS used `bun -e`.
 
 | TS | Rust |
 | --- | --- |
@@ -511,23 +511,24 @@ Not testable here: the Windows `taskkill /T` stop, `CREATE_NO_WINDOW`, the holde
 
 ## omp_start (desktop/omp_bin.ts, desktop/start_folder.ts of #1173, desktop/acp_backend.ts f44679ab67a1b8704c15d43aae2d8a67b910d8e9: the start arguments of the chat and of `startUtil`, `ompConfigArgs`, `applyAttributionEnv`)
 
-Rust: `src/omp_start/` (`mod.rs` the start and what it refuses, `program.rs` Bun, its flags and omp's script, `folder.rs`, `environment.rs`, `bash_rules.rs`, `sandbox.rs`), `tests/omp_start.rs`, `tests/omp_real.rs`. The one way the engine starts omp: `short_answers` uses it, `lucid-session`'s `agent_turn` takes the `Omp` it gives, and goal loops and lanes come through it later.
+Rust: `src/omp_start/` (`mod.rs` the start and what it refuses, `program.rs` Bun, its flags and omp's script, `folder.rs`, `environment.rs`, `models.rs` the models of a managed session, `parts.rs`, `bash_rules.rs`, `sandbox.rs`), `tests/omp_start.rs`, `tests/omp_real.rs`. The one way the engine starts omp: `short_answers` uses it, `lucid-session`'s `agent_turn` takes the `Omp` it gives, lanes come through `Ready::connect_held`, and goal loops through it later. `AcpClient::new` is private, so there is no other way to an omp.
 
-`Launch::check` gives a complete start or the reason there is none, `Checked::contain` takes the sandbox, `Ready::connect` gives the `Omp`. What omp loads for it is in `harness/omp`: `native_session.ts` (the one extension omp gets; it loads LUCID's own by name), `refuse_tools_extension.ts`, `native_session.yml`, `native_short_answer.yml`, `native_managed_models.yml`. `start_preload.ts`, `dotenv_read.ts`, `omp_bun`, the two empty settings files, `desktop/start_folder.ts` and `desktop/omp_bin.ts` are those of #1173, unchanged.
+`Launch::check` gives a complete start or the reason there is none, `Checked::contain` takes the sandbox, `Ready::connect` gives the `Omp`. What omp loads for it is in `harness/omp`: `native_session.ts` (the one extension omp gets; it loads LUCID's own by name), `refuse_tools_extension.ts`, `native_session.yml`, `native_short_answer.yml`, `native_managed_models.yml`, `managed_models.ts`, `env_names.json`. `start_preload.ts`, `omp_bun`, the two empty settings files and `desktop/start_folder.ts` are those of #1173, unchanged; `desktop/omp_bin.ts` is that of #1173 with `ompScript` of #1219; `dotenv_read.ts` is that of #1173 and also reads the user's own files by `env_names.json`.
 
 At every start:
 
 - omp starts in a new folder of LUCID's own (mode 0700) with an empty `bunfig.toml` and a `tsconfig.json` with `{}`, and goes to the workspace by `--cwd`. Bun gets both files by its flags, no dotenv files, and `start_preload.ts`. A session with a shell also has its rules for commands in that folder. The folder is removed with its omp, and what an ended engine left is removed by the next start.
-- omp is the `dist/cli.js` of omp's package in a version of `TESTED_OMP`. Anything else starts nothing. `find_omp` asks for the version in the same way a session is started.
-- The variables are made from a list: what a user's programs need, the provider names of `lucid-vault`'s `env_name_policy`, the vault's keys and the workspace's secrets by the same rules, and LUCID's own. `PI_CONFIG_DIR`, `PI_CODING_AGENT_DIR`, `OMP_PROFILE`, `LUCID_SCANNER_DIR` and `SCANNER_PYTHON` are always set, from the user's shell or his own `.env` files. With a proxy, this machine is reached without it. A name that may not be handed over refuses the start by that name.
-- The names to hide from tool results always include the keys and secrets this start hands over.
-- omp loads LUCID's extensions and no others, by absolute path. A part the session needs refuses it by name when it is not on disk, does not load, does not register or does not finish; in a sub-agent it refuses every tool call. A part it can do without is left out and named on omp's stderr. Program files in omp's command folders are not loaded; text commands are.
+- omp is the `dist/cli.js` of omp's package in a version of `TESTED_OMP`. Bun is a version of `TESTED_BUN`, asked once per file. Anything else starts nothing. `find_omp` decides by what is on disk and runs no omp.
+- The variables are those the user started LUCID with, the vault's keys and the workspace's secrets by the name rules of `lucid-vault`, and LUCID's own. The names in `harness/omp/env_names.json` and the `LUCID_` names of the user's environment are not handed on, also not from the user's `.env` files; that file also says which names count only from the environment LUCID was started with and which count from `~/.env` but not from omp's own two files. `Omp::names_left_out` names what was left out of which file, for the host to tell the user once. `NODE_PATH` and `BUN_RUNTIME_TRANSPILER_CACHE_PATH` are handed on with absolute paths outside the workspace. `Environment::only` is the setting "Give the agent only these variables". `PI_CONFIG_DIR`, `PI_CODING_AGENT_DIR`, `OMP_PROFILE`, `LUCID_SCANNER_DIR` and `SCANNER_PYTHON` are always set, from the user's shell or his own `.env` files, and `NO_PROXY` and `no_proxy` always name this machine. A name that may not be handed over refuses the start by that name.
+- The names to hide from tool results always include the keys and secrets this start hands over, and the user's variables whose names have the shape of a credential's.
+- The scanner's Python starts with `-E -s -B` and its own few variables, as in #1166.
+- omp loads LUCID's extensions and no others, by absolute path. A part the session needs refuses it by name when it is not on disk, does not load, does not register or does not finish; in a sub-agent it refuses every tool call. A part it can do without has 6 s; one that throws or is late is left out with everything it registered, and `Omp::left_out` names it for each session. Program files in omp's command folders are not loaded; text commands are.
 - LUCID's settings files are the last. Rules of the user or the project that deny a shell command stay, every other command is asked.
-- `Models::Managed`: omp goes to no other model by itself. The roles in `ConfigOverlays::model_roles` are the host's part.
+- `Models::Managed` names the permitted models. Each of omp's roles gets one of them, and omp's model registry offers and serves only these, each at an address of omp's catalog, of an extension of LUCID or of `Permitted::addresses`. An address below the one in `Permitted::addresses` is taken when it reads the same after parsing and has no percent sign there. Addresses of providers and the `OTEL_` names in the user's variables are not handed on. omp's web search is a model of its own kind: it runs when the host permits one (`web/exa` in `Permitted::models` and for the role `web`) or when the chat's model has a search of its own, else the tool answers "No web search model configured." `tests/omp_real.rs` compares the roles with omp's own list and runs a sub-agent for each agent omp lists.
 - A short answer has no tools, and a hook refuses every call of one.
-- LUCID's files, settings and folder, Bun, omp and the scanner do not lie in omp's own folder, also not through a link.
+- LUCID's files, settings and folder, Bun, omp and the scanner do not lie in omp's own folder, also not through a link, and the start folder does not lie in the workspace.
 
-The arguments and variables of a start differ from the original by design, so the table of `short_answers` does not compare them. `tests/omp_real.rs` starts the real omp of the repository (after `bun install`), and the one named by `LUCID_TEST_OMP`, with a model on this machine and a workspace full of settings, program files and variables; without an omp it says so. Unix only; on Windows the code is type checked.
+The arguments and variables of a start differ from the original by design, so the table of `short_answers` does not compare them. `tests/omp_real.rs` starts the real omp of the repository (after `bun install`), and the one named by `LUCID_TEST_OMP`, with a model on this machine and a workspace full of settings, program files and variables; without an omp it says "skipped". `omp-gate-probe.yml` runs it with the Bun LUCID ships and every omp of `TESTED_OMP`. Unix only; on Windows the code is type checked.
 
 ## short_answers (desktop/acp_backend.ts f44679ab67a1b8704c15d43aae2d8a67b910d8e9: `complete`, `completeOn`, `warmSpare`, `startUtil`, and the start arguments in `ompConfigArgs`)
 
@@ -565,7 +566,7 @@ What the start and the answer do:
 
 - Under a lock or managed lists the model is always named. It is chosen once the process is up and looked at again right before the question leaves; a rule that changed meanwhile refuses the question. When omp takes neither the model nor the fallback there is no answer. Only an error omp answers with is a refusal: a cancel, a time-out or the end of the process ends the question as what it is.
 - An answer takes the pieces of its own session. A session has no MCP servers. A request from omp is answered with an error.
-- The text of a question is text: a name after an `@` in it adds no file.
+- The text of a question is text: a name after an `@` in it adds no file, and a `/` at its beginning is no command.
 - An answer over 16 MiB ends the question.
 - There is no fallback to the chat's process: the answer is none, with `End::NotStarted`.
 - Thinking starts the stall clock again. The total limit ends an answer that only thinks; nothing moves it.

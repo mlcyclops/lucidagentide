@@ -9,18 +9,18 @@ use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-/// Most bytes kept per stream; these tools print a few hundred.
+/// Most bytes of output kept; these tools print a few hundred.
 const OUTPUT_CAP: u64 = 64 * 1024;
 
 /// What a finished tool said.
 pub(crate) struct Captured {
     pub(crate) success: bool,
     pub(crate) stdout: Vec<u8>,
-    pub(crate) stderr: Vec<u8>,
 }
 
 /// None when the tool could not start, did not finish in `timeout`, or printed more than the cap:
 /// every one of them means "no answer".
+#[cfg(unix)]
 pub(crate) fn run_bounded(command: &mut Command, timeout: Duration) -> Option<Captured> {
     Tool::start(command, timeout)?.finish()
 }
@@ -30,7 +30,6 @@ pub(crate) struct Tool {
     child: Child,
     deadline: Instant,
     out: Receiver<Option<Vec<u8>>>,
-    err: Receiver<Option<Vec<u8>>>,
 }
 
 impl Tool {
@@ -40,16 +39,14 @@ impl Tool {
         let mut child = command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
+            .stderr(Stdio::null())
             .spawn()
             .ok()?;
         let out = drain(child.stdout.take()?);
-        let err = drain(child.stderr.take()?);
         Some(Self {
             child,
             deadline,
             out,
-            err,
         })
     }
 
@@ -73,7 +70,6 @@ impl Tool {
         Some(Captured {
             success: status.success(),
             stdout: self.out.recv_timeout(left()).ok()??,
-            stderr: self.err.recv_timeout(left()).ok()??,
         })
     }
 }

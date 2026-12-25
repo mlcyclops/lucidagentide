@@ -107,23 +107,3 @@ export function repoAsset(...parts: string[]): string {
   return join(resolvedRepo().root, ...parts);
 }
 
-/** The security gate extension path, or null when it is not on disk anywhere we know to look.
- *
- *  A null is NOT a degraded mode. It means this process cannot gate an omp child, so the caller MUST
- *  refuse to spawn one (invariant 3: no code path may treat "scan unavailable" as "pass"). Dropping the
- *  `-e` and continuing, or passing an unresolvable path and letting omp log its own miss, both run the
- *  agent UNGATED, which is the failure this whole module exists to make impossible. */
-export function gatePath(): string | null {
-  const r = resolvedRepo();
-  return r.proven ? join(r.root, ...KEYSTONE) : null;
-}
-
-/** The refusal text for a missing gate, naming every path probed. Shared so the chat surface, the
- *  fleet-lane surface, the util connection and the headless runner all refuse in the same words.
- *
- *  `r` defaults to this process's resolution and exists so the UNPROVEN message is testable: in a dev
- *  checkout the gate is always found, so a no-argument version could only ever be exercised in the one
- *  state it is never used in. */
-export function gateRefusal(r: RepoResolution = resolvedRepo()): string {
-  return `refusing to start the agent: the security gate extension is not on disk, so the session cannot be gated (invariant 3, fail-closed). Probed: ${r.rejected.join(", ")}`;
-}

@@ -7,10 +7,14 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::LazyLock;
 
 use lucid_base::exe_path::{is_executable, program_path};
 use lucid_base::repo_root::RepoResolution;
-use lucid_models::omp_start::{Base, ConfigOverlays, Environment, Launch, Models, Redact, Session};
+use lucid_models::omp_start::{
+    Base, ConfigOverlays, Environment, Launch, Models, Redact, Session, TESTED_BUN,
+};
 use serde_json::{Value, json};
 
 pub(crate) fn repo() -> PathBuf {
@@ -18,9 +22,26 @@ pub(crate) fn repo() -> PathBuf {
     fs::canonicalize(here.join("../../..")).expect("repo")
 }
 
+/// The Bun of `PATH`, or the one named by `LUCID_TEST_BUN`: by its own file, not a shim of a version
+/// manager, and one LUCID starts.
 pub(crate) fn bun() -> String {
-    let env: HashMap<String, String> = std::env::vars().collect();
-    program_path("bun", &env, "linux", is_executable).expect("bun is on PATH")
+    static BUN: LazyLock<String> = LazyLock::new(|| {
+        let env: HashMap<String, String> = std::env::vars().collect();
+        let named = env.get("LUCID_TEST_BUN").cloned();
+        let bun = named.or_else(|| program_path("bun", &env, "linux", is_executable));
+        let bun = bun.expect("bun is on PATH");
+        let said = Command::new(&bun)
+            .args(["-p", "process.execPath + ' ' + Bun.version"])
+            .output();
+        let said = String::from_utf8(said.expect("bun runs").stdout).expect("UTF-8");
+        let (path, version) = said.trim().rsplit_once(' ').expect("a path and a version");
+        assert!(
+            TESTED_BUN.contains(&version),
+            "Bun {version} is on PATH; put {TESTED_BUN:?} there or name it in LUCID_TEST_BUN"
+        );
+        path.to_owned()
+    });
+    BUN.clone()
 }
 
 pub(crate) fn text(path: &Path) -> String {
@@ -33,7 +54,7 @@ pub(crate) fn script(root: &Path) -> PathBuf {
 }
 
 /// Put an omp package in `root` that follows `steps` (`harness/mcp/testing/fake_acp_steps.ts`), and
-/// the settings files of a start. What `--version` ran in is written to `probed`.
+/// the settings files of a start. A start with `--version` is noted in `probed`.
 pub(crate) fn stand_in(root: &Path, steps: &Value) {
     for dir in ["home/.omp/agent", "ws", "signals", "settings", "omp/dist"] {
         fs::create_dir_all(root.join(dir)).expect("folder");
@@ -94,6 +115,7 @@ pub(crate) fn launch(root: &Path, session: Session) -> Launch {
             },
             environment: Environment {
                 user: user.map(|(name, value)| (name.to_owned(), value)).into(),
+                only: None,
                 keys: BTreeMap::new(),
                 lucid: BTreeMap::new(),
             },

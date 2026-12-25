@@ -168,6 +168,13 @@ impl ModelRule {
         self.locked || !self.allowed.is_empty() || !self.denied.is_empty()
     }
 
+    /// The permitted ones of the models omp offers, for
+    /// [`Permitted::models`](crate::omp_start::Permitted::models).
+    pub fn permitted(&self) -> Vec<String> {
+        let offered = self.offered.iter();
+        offered.filter(|m| self.permits(m)).cloned().collect()
+    }
+
     fn permits(&self, model: &str) -> bool {
         let id = model.trim().to_lowercase();
         let within = |list: &[String]| list.iter().any(|part| id.contains(part.as_str()));

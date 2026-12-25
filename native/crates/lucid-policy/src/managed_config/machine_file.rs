@@ -203,7 +203,8 @@ fn access_problem(
         let owner = name(&rights.owner);
         if !is_system(&rights.owner) {
             return Some(format!(
-                "{shown} belongs to {owner}; an administrator has to {remedy}"
+                "{shown} belongs to {owner}; an administrator has to {remedy}. The owner is changed in Explorer: \
+                 Properties, Security, Advanced, Change next to Owner."
             ));
         }
         let who = match &rights.list {
@@ -323,15 +324,19 @@ mod windows {
                     })
                 };
             }
-            let folder = OpenOptions::new()
-                .access_mode(READ_CONTROL)
-                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-                .open(at)?;
-            rights(&folder)
+            folder_rights(at)
         };
         access_problem(&path, &look, &|sid| {
             account(sid).unwrap_or_else(|| sid.to_owned())
         })
+    }
+
+    fn folder_rights(at: &Path) -> io::Result<Rights> {
+        let folder = OpenOptions::new()
+            .access_mode(READ_CONTROL)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(at)?;
+        rights(&folder)
     }
 
     /// Frees what `GetSecurityInfo` and the SID functions gave.
@@ -501,7 +506,8 @@ mod windows {
         use std::path::{Path, PathBuf};
         use std::process::Command;
 
-        use super::problem;
+        use super::super::is_system;
+        use super::{folder_rights, problem};
 
         fn found(path: &Path) -> Option<String> {
             problem(path, &File::open(path).expect("the file opens"))
@@ -510,7 +516,20 @@ mod windows {
         #[test]
         fn a_file_of_windows_passes_and_one_in_the_users_temp_folder_does_not() {
             let system = Path::new(r"C:\Windows\System32\kernel32.dll");
-            assert_eq!(found(system), None);
+            let why = found(system);
+            // Needs a drive `C:\` that belongs to Windows or its administrators, as Windows sets it up. On a PC
+            // where it belongs to somebody else, a file of Windows is refused as well, and the reason names the drive.
+            let root = folder_rights(Path::new(r"C:\")).expect("the rights of the drive");
+            if is_system(&root.owner) {
+                assert!(why.is_none(), "kernel32.dll does not pass: {why:?}");
+            } else {
+                println!(
+                    "C:\\ belongs to {}: checking that it is refused",
+                    root.owner
+                );
+                let why = why.expect("a drive of somebody else is refused");
+                assert!(why.starts_with(r"C:\ belongs to "), "{why}");
+            }
             let name = format!("lucid-machine-file-{}.json", std::process::id());
             let own = std::env::temp_dir().join(name);
             std::fs::write(&own, "{}").expect("write");
@@ -519,7 +538,7 @@ mod windows {
             assert!(why.is_some(), "the user can write there");
         }
 
-        /// A folder under `C:\ProgramData` with a policy file, removed on drop.
+        /// A folder under `C:\ProgramData` with a policy file that Administrators own, removed on drop.
         struct Folder(PathBuf);
 
         impl Folder {
@@ -529,6 +548,13 @@ mod windows {
                 std::fs::create_dir(&folder).expect("a folder");
                 let made = Self(folder);
                 std::fs::write(made.file(), "{}").expect("write");
+                // What an administrator makes by hand can belong to that person, who then also has an entry of their
+                // own in the list. The folder comes first: the file takes its rights from there.
+                for place in [&made.0, &made.file()] {
+                    let place = place.to_str().expect("UTF-8");
+                    run("icacls", &[place, "/setowner", "*S-1-5-32-544"]);
+                    run("icacls", &[place, "/reset"]);
+                }
                 made
             }
             fn file(&self) -> PathBuf {
@@ -572,6 +598,8 @@ mod windows {
                 return;
             }
             let made = Folder::new("real");
+            // The file passes, so what is refused below is the way to it.
+            assert_eq!(found(&made.file()), None);
             let link = made.0.with_extension("link");
             let (link, target) = (
                 link.to_str().expect("UTF-8"),

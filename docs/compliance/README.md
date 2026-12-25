@@ -68,10 +68,12 @@ NIST SP 800-171 applies to the customer's system, not to a software product. LUC
 
 1. **Install** the signed Windows build (verify with `Get-AuthenticodeSignature`, see `evidence-guide.md`). macOS builds are unsigned (POA&M P-4).
 2. **Managed policy.** An administrator writes `managed-config.json` to an admin-only location; LUCID only reads it and a managed value only ever tightens a setting (`desktop/managed_config.ts`).
-   - Windows: `%ProgramData%\LucidAgentIDE\managed-config.json`, or the same JSON as a `Json` REG_SZ value under `HKLM\Software\Policies\LucidAgentIDE` (Intune / GPO). The file wins per setting when both exist.
+   - Windows: `C:\ProgramData\LucidAgentIDE\managed-config.json`, or the same JSON as a `Json` REG_SZ value under `HKLM\Software\Policies\LucidAgentIDE` (Intune / GPO). The file wins per setting when both exist.
    - macOS: `/Library/Application Support/LucidAgentIDE/managed-config.json`
-   - Linux: `/etc/lucidagentide/managed-config.json` (ignored if group or world writable)
-   - Any OS: `LUCID_MANAGED_CONFIG=<path>` set by the MDM.
+   - Linux: `/etc/lucidagentide/managed-config.json`
+   - Any OS: `LUCID_MANAGED_CONFIG=<path>` set by the MDM. This file is the policy only on a computer with neither a machine file nor a Group Policy; beside one of them it is not used, and Settings and the engine log name it. Its `requireFips: true` still counts.
+   - A policy that is present and cannot be read (no permission, not a JSON object, over 64 MiB, nested over 512 levels, or writable by group or others on macOS and Linux) puts the strictest value of every setting in force, FIPS cryptography included. The window still opens, and names the file and the reason at start and in Settings. The in-app update is off as well. Repair the file and restart LUCID. When a tool updates the file, let it write a new file and rename it into place, so that LUCID never reads a half-written one.
+   - A setting of the wrong type, for example a string where a list belongs, has its strictest value. `null` means the setting is absent. Entries of empty text in a list do not count, and a list with nothing else has the wrong type; write `[]` for an empty list. A mistyped `retentionDays` means the normal 7 days. In `security.exec.denylist` the entry `"*"` stands for every program. Read-only commands ask as well then.
 
    ```json
    {
@@ -101,7 +103,7 @@ NIST SP 800-171 applies to the customer's system, not to a software product. LUC
 
 | Item | Windows | macOS | Linux | Override |
 | --- | --- | --- | --- | --- |
-| Managed policy | `%ProgramData%\LucidAgentIDE\managed-config.json`; `HKLM\Software\Policies\LucidAgentIDE` | `/Library/Application Support/LucidAgentIDE/managed-config.json` | `/etc/lucidagentide/managed-config.json` | `LUCID_MANAGED_CONFIG` |
+| Managed policy | `C:\ProgramData\LucidAgentIDE\managed-config.json`; `HKLM\Software\Policies\LucidAgentIDE` | `/Library/Application Support/LucidAgentIDE/managed-config.json` | `/etc/lucidagentide/managed-config.json` | `LUCID_MANAGED_CONFIG` |
 | GUI settings (no secrets when an OS vault is usable) | `~\.omp\lucid-gui.json` | `~/.omp/lucid-gui.json` | `~/.omp/lucid-gui.json` | `LUCID_GUI_SETTINGS_FILE` |
 | Engine vault (provider keys, MCP tokens) | `~\.omp\lucid-engine-vault\secrets.v1.json` + `master.dpapi` (DPAPI, CurrentUser) | `~/.omp/lucid-engine-vault/secrets.v1.json`; key in Keychain service `LUCID Engine Vault` | `~/.omp/lucid-engine-vault/secrets.v1.json`; key in Secret Service `lucid-engine-vault` | `LUCID_ENGINE_VAULT_DIR` |
 | Electron credential vault (whitelist auth, git PATs) | `~\.omp\lucid-cred-vault\` (safeStorage) | same under `~/.omp` | same under `~/.omp` | |

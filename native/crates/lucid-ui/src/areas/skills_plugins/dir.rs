@@ -5,11 +5,12 @@
 //! (`skillRowsFrom` in app.ts), grouped by root, and signed for stale-while-revalidate
 //! (`skillsDirSig` in `skills_dir.ts`).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use super::bundled::{Flavor, installed_skills};
 use super::gov::{ROOT_ORDER, SkillRoot, Trust, skill_key};
 use super::json::{Value, str_or_empty};
+use crate::areas::{PrefsWriteError, UiPrefs};
 use serde_json::json;
 
 /// One discovered skill as `/api/skills` sends it (`SkillView`).
@@ -105,11 +106,27 @@ pub struct SkillDirRow {
     pub findings: Option<u32>,
 }
 
+/// Where the switches are kept, for the Skills directory and the "/" list.
+const ENABLED_KEY: &str = "lucid.skill-enabled";
+
 /// The user's explicit enable overrides (`lucid.skill-enabled`): only OFF is stored.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Overrides(HashMap<String, bool>);
 
 impl Overrides {
+    /// The switches as they were last kept; `None` when there are none to read.
+    pub(crate) fn stored(prefs: &dyn UiPrefs) -> Option<Self> {
+        serde_json::from_str(&prefs.get(ENABLED_KEY)?)
+            .ok()
+            .map(Self)
+    }
+
+    /// Keeps the switches (`localStorage.setItem`).
+    pub(crate) fn keep(&self, prefs: &dyn UiPrefs) -> Result<(), PrefsWriteError> {
+        // In key order, so the kept text does not change with the map's.
+        let sorted: BTreeMap<&String, &bool> = self.0.iter().collect();
+        prefs.set(ENABLED_KEY, &json!(sorted).to_string())
+    }
     pub(crate) fn get(&self, key: &str) -> Option<bool> {
         self.0.get(key).copied()
     }

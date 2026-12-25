@@ -29,6 +29,7 @@ use super::wire::FleetStatus;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 use store::{AgentsDoc, LaneLike, LaneMemo, Relocate, RemovedAgent};
 
+pub(super) use art::hsl;
 pub(super) use store::norm_folder;
 
 pub(crate) use store::Purpose;
@@ -173,9 +174,15 @@ pub(super) enum LanesLoaded {
 }
 
 /// The rail's state, kept on the Fleet area.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent flags of one view (loaded, first run, shown, ...)"
+)]
 #[derive(Debug, Default)]
 pub(super) struct Agents {
     loaded: bool,
+    /// The first-run role step just ended.
+    first_run: bool,
     doc: AgentsDoc,
     /// The rail shows Agents (`view === "agents"`).
     shown: bool,
@@ -225,7 +232,31 @@ pub(super) struct Agents {
 const ADD_ID: &str = "\u{1}add";
 
 impl Agents {
-    /// Draws the rail at the right of `ui` and runs its polls. `status` is the Fleet poll's last
+    /// Whether the rail shows the Agents (`view === "agents"`).
+    pub(super) fn is_shown(&self) -> bool {
+        self.shown
+    }
+
+    /// The first-run role step ended: the rail lands on the Agents unless a view was already chosen.
+    /// Everyone else keeps what they have, which is the metrics until they flip the toggle.
+    pub(super) fn adopt_first_run_default(&mut self) {
+        self.first_run = true;
+    }
+
+    /// Reads the stored Agents and view once, then takes the first-run default if one is due.
+    fn load(&mut self, egui_ctx: &Context) {
+        let stored = |key| egui_ctx.data_mut(|d| d.get_persisted::<String>(Id::unique(key)));
+        if !self.loaded {
+            self.loaded = true;
+            self.doc = store::load_doc(stored(store::AGENTS_KEY).as_deref());
+            self.shown = geom::read_view(stored(store::VIEW_KEY).as_deref());
+        }
+        if std::mem::take(&mut self.first_run) && stored(store::VIEW_KEY).is_none() {
+            self.flip_view(egui_ctx);
+        }
+    }
+
+    /// Draws the toggle and the list into the right rail `ui` and runs its polls. `status` is the Fleet poll's last
     /// answer.
     pub(super) fn ui(
         &mut self,
@@ -234,17 +265,7 @@ impl Agents {
         status: Option<&FleetStatus>,
     ) {
         let now = ui.input(|i| i.time);
-        if !self.loaded {
-            self.loaded = true;
-            let (doc, view) = ui.ctx().data_mut(|d| {
-                (
-                    d.get_persisted::<String>(Id::unique(store::AGENTS_KEY)),
-                    d.get_persisted::<String>(Id::unique(store::VIEW_KEY)),
-                )
-            });
-            self.doc = store::load_doc(doc.as_deref());
-            self.shown = geom::read_view(view.as_deref());
-        }
+        self.load(ui.ctx());
         // A queued take over waits for Main's turn to end, with the rail hidden too.
         if self.shown || self.queued.pending().is_some() {
             self.poll(now, ctx);
@@ -252,6 +273,7 @@ impl Agents {
                 .request_repaint_after(std::time::Duration::from_secs_f64(POLL_S));
         }
         self.land(ui.ctx(), ctx, status, now);
+        crate::shell::signals::set_agents_view(ui.ctx(), self.shown);
         view::draw(ui, ctx, self, now);
     }
 
@@ -901,6 +923,51 @@ fn activate_outcome(body: &str, kind: Activate, asked: &str) -> Outcome {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The first-run role step.
+    #[derive(Clone, Copy)]
+    enum RoleStep {
+        Done,
+        NotShown,
+    }
+
+    /// Whether the rail shows the Agents, and what is stored, after a start with `stored` as the view.
+    fn view_after(stored: Option<&str>, step: RoleStep) -> (bool, Option<String>) {
+        let ctx = Context::default();
+        let key = Id::unique(store::VIEW_KEY);
+        if let Some(v) = stored {
+            ctx.data_mut(|d| d.insert_persisted(key, v.to_owned()));
+        }
+        let mut a = Agents::default();
+        // The rail is on screen behind the role step.
+        a.load(&ctx);
+        if matches!(step, RoleStep::Done) {
+            a.adopt_first_run_default();
+        }
+        a.load(&ctx);
+        (a.shown, ctx.data_mut(|d| d.get_persisted(key)))
+    }
+
+    #[test]
+    fn a_fresh_profile_lands_on_the_agents_after_the_role_step() {
+        assert_eq!(
+            view_after(None, RoleStep::Done),
+            (true, Some("agents".to_owned()))
+        );
+        assert_eq!(
+            view_after(None, RoleStep::NotShown),
+            (false, None),
+            "metrics otherwise"
+        );
+    }
+
+    #[test]
+    fn a_chosen_view_stays_through_the_role_step() {
+        for (view, agents) in [("metrics", false), ("agents", true)] {
+            let after = view_after(Some(view), RoleStep::Done);
+            assert_eq!(after, (agents, Some(view.to_owned())));
+        }
+    }
 
     #[test]
     fn replies_read() {

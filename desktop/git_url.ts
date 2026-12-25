@@ -51,16 +51,27 @@ function providerOf(host: string): GitProvider {
 export function parseGitRemote(raw: string): GitRemote | null {
   const url = String(raw ?? "").trim();
   if (!url) return null;
+  // P-FLEET.L21 (ADR-0846): one host for every reader. A backslash, white space or a control character, or `?`
+  // or `#` before the first path slash, is not a remote; an http(s) address is one only when the URL parser
+  // reads the same host.
+  if (/[\\\s\x00-\x1f\x7f]/.test(url)) return null;
   let scheme: "https" | "ssh";
   let host: string;
   let rest: string;
   const https = HTTPS_RE.exec(url);
   const sshUrl = SSH_URL_RE.exec(url);
   const scp = SCP_RE.exec(url);
-  if (https) { scheme = "https"; host = https[1]!; rest = https[2]!; }
+  if (https) {
+    if (/[?#]/.test(url.replace(/^https?:\/\//i, "").split("/")[0]!)) return null;
+    let parsed = "";
+    try { parsed = new URL(url).hostname.toLowerCase(); } catch { return null; }
+    if (parsed !== https[1]!.toLowerCase()) return null;
+    scheme = "https"; host = https[1]!; rest = https[2]!;
+  }
   else if (sshUrl) { scheme = "ssh"; host = sshUrl[1]!; rest = sshUrl[2]!; }
   else if (scp) { scheme = "ssh"; host = scp[1]!; rest = scp[2]!; }
   else return null;
+  if (host.endsWith(".")) return null; // a trailing dot is a second spelling of the same host
   const segs = rest.replace(/[?#].*$/, "").split("/").filter(Boolean);
   const last = segs.length ? segs[segs.length - 1]! : "";
   const repo = last.replace(/\.git$/i, "");
@@ -89,6 +100,22 @@ export function gitTokenEnvName(host: string): string {
   const slug = gitHostSlug(host);
   return slug ? `LUCID_GIT_PAT_${slug.toUpperCase()}` : "";
 }
+/** P-FLEET.L21 (ADR-0846): the env var that carries the host (and port) a saved token was saved for, beside
+ *  the token itself, and the one that carries the host an older entry's label names. "" for an unusable host. */
+export function gitSavedHostEnvName(host: string): string {
+  const slug = gitHostSlug(host);
+  return slug ? `LUCID_GIT_HOST_${slug.toUpperCase()}` : "";
+}
+export function gitLabelHostEnvName(host: string): string {
+  const slug = gitHostSlug(host);
+  return slug ? `LUCID_GIT_LABEL_HOST_${slug.toUpperCase()}` : "";
+}
+/** The host an older entry's label names: the last "(host)" in labels like "GitHub token (github.com)". */
+export function hostFromLabel(label: string | undefined): string {
+  const m = /\(([a-z0-9._-]+)\)\s*$/i.exec(String(label ?? ""));
+  return m ? m[1]!.toLowerCase() : "";
+}
+
 /** Inverse, for main.ts: turn a stored vault ref back into the env var name. Null when the ref is not a
  *  host-scoped git credential (including the legacy `git_pat`, which main injects as LUCID_GIT_PAT). */
 export function gitEnvNameFromRef(ref: string): string | null {

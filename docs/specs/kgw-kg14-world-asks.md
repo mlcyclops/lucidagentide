@@ -10,8 +10,8 @@ upper-left corner, naming the agent that needs it, with enough to decide, answer
   `respondMain(id, optionId | null)` (app.ts: the chat card's own pick, else `bridge.respondPermission`), which also
   emits `{type:"permission-resolved", id}` on `vizBus` from source `main`.
 - **Lanes:** the lane `permission` LaneEvent `{summary, kind}` on `vizBus` (source = lane id) and the fleet poll's
-  `LaneView.pendingApproval {summary, kind}` with `status: "needs-approval"`. Answered by
-  `fleetAnswer(laneId, allow, scope "once" | "session")`.
+  `LaneView.pendingApproval {id, summary, kind}` with `status: "needs-approval"`. Answered by
+  `fleetAnswer(laneId, askId, allow, scope "once" | "session")`.
 - **Merging:** reuse `viz_model.ts` as a headless model: `createVizState`, `applyEvent`, `applyFleet`,
   `pendingApprovals`, `resolveApproval`, `drainNewApprovals`, `askChoice`, `HUB_ID`, `MAIN_ASK_MS`. Never
   re-implement the ask rules (one open ask per lane, subagent asks folded onto their owner, the poll grace).
@@ -28,7 +28,7 @@ export interface KgwMainPermission { type: "permission"; id: string; tool: strin
 export interface KgwAsksDeps {
   stage: HTMLElement;                       // the world's stage (position: relative); the stack mounts in it
   fleetStatus(): Promise<{ lanes: LaneView[]; masterModel?: string } | null>;
-  fleetAnswer(laneId: string, allow: boolean, scope?: "once" | "session"): Promise<{ ok: boolean } | null>;
+  fleetAnswer(laneId: string, askId: string, allow: boolean, scope?: "once" | "session"): Promise<{ ok: boolean } | null>;
   respondMain(id: string, optionId: string | null): void;
   explainCommand(command: string): Promise<{ ok: boolean; text?: string; error?: string } | null>;
   mainPending(): readonly KgwMainPermission[];
@@ -66,7 +66,7 @@ export function createKgwAsks(d: KgwAsksDeps): KgwAsks;
   every lane (`id, name, model, status, pendingApproval`), so lane nodes exist before their bus events.
 - Agent name: Main's node is "Main agent"; a lane's node name; the model (node.model) shown muted after it.
 - Answers: main `once`/`always` → `respondMain(id, askChoice(options, choice)?.optionId)`; main `deny` →
-  `respondMain(id, askChoice(options,"deny")?.optionId ?? null)`. Lane: `fleetAnswer(lane, choice !== "deny",
+  `respondMain(id, askChoice(options,"deny")?.optionId ?? null)`. Lane: `fleetAnswer(lane, askId, choice !== "deny",
   choice === "always" ? "session" : "once")`. While answering the card's buttons are disabled; on success the ask
   is resolved in the model and the card leaves; on `null` or `ok:false` the card stays with a one-line error ("Not
   answered here. Answer it in the Fleet panel.").

@@ -33,6 +33,7 @@ mod classify;
 mod fatal;
 mod git;
 mod programs;
+mod windows;
 
 pub use classify::{
     UNKNOWN_PROGRAM, classify_command, classify_command_in, classify_eval, is_destructive_program,
@@ -295,9 +296,7 @@ pub enum LoopVerdict {
 }
 
 /// Auto when `tier` is within the dial; an absent dial is T0, and T4 runs only under a T4 dial (ADR-0639).
-///
-/// This reads the tier only and is for the rows without a command; a command goes through [`loop_exec_verdict`].
-pub fn loop_verdict(dial_max: Option<RiskTier>, tier: RiskTier) -> LoopVerdict {
+fn loop_verdict(dial_max: Option<RiskTier>, tier: RiskTier) -> LoopVerdict {
     if tier <= dial_max.unwrap_or(RiskTier::T0) {
         LoopVerdict::Auto
     } else {
@@ -305,7 +304,8 @@ pub fn loop_verdict(dial_max: Option<RiskTier>, tier: RiskTier) -> LoopVerdict {
     }
 }
 
-/// [`loop_verdict`] for a command: what the organization's policy denies does not run in a loop, whatever the dial says.
+/// Whether a command runs in a loop: auto when its tier is within the dial, where an absent dial is T0 and T4 runs only
+/// under a T4 dial (ADR-0639). What the organization's policy denies does not run, whatever the dial says.
 pub fn loop_exec_verdict(
     store: &ExecStore,
     cls: &ExecClass,
@@ -759,9 +759,21 @@ pub fn exec_store() -> ExecStore {
     )
 }
 
-/// Persists the user's choice (`recordExec`).
+/// Held by [`update_exec`] from its load to its write.
+static ONE_CHANGE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Changes the store at `path`: it is loaded, changed by `change` and saved as one step within this process, or two
+/// changes at once each drop the other's. Every change of the file goes through here. Another process is not kept out.
+pub fn update_exec(path: &Path, change: impl FnOnce(&ExecStore) -> ExecStore) {
+    let _one = ONE_CHANGE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    save_exec(path, &change(&load_exec(path)));
+}
+
+/// Persists the user's choice (`recordExec`) with [`update_exec`].
 pub fn record_exec(cls: &ExecClass, choice: ExecChoice) {
     if let Some(path) = default_exec_path() {
-        save_exec(&path, &apply_exec_choice(&load_exec(&path), cls, choice));
+        update_exec(&path, |store| apply_exec_choice(store, cls, choice));
     }
 }

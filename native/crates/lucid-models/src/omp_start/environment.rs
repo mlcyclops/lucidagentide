@@ -1,131 +1,141 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! The variables omp gets: names on a list, provider keys by the vault's rules, and LUCID's own.
+//! The variables omp gets: what the user started LUCID with but for a few names, provider keys by
+//! the vault's rules, and LUCID's own.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::env::consts::{ARCH, OS};
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 use lucid_base::exe_path::{is_executable, program_path};
 use lucid_vault::env_file::parse_dot_env;
-use lucid_vault::env_name_policy::{
-    may_hold_global_env, may_hold_workspace_env, provider_config_envs,
-};
+use lucid_vault::env_name_policy::{may_hold_global_env, may_hold_workspace_env};
+use serde_json::Value;
 
-use super::{LaunchError, on_disk};
+use super::{LaunchError, Models, on_disk};
 use crate::fsio;
 
-/// What omp, its tools and the programs a person runs in a shell need of the user's variables.
-/// Everything else the user started LUCID with stays out.
-const USER: &[&str] = &[
-    // Who and where.
-    "HOME",
-    "LANG",
-    "LANGUAGE",
-    "LOGNAME",
-    "PATH",
-    "SHELL",
-    "TERM",
-    "COLORTERM",
-    "TMPDIR",
-    "TZ",
-    "USER",
-    "XDG_CACHE_HOME",
-    "XDG_CONFIG_DIRS",
-    "XDG_CONFIG_HOME",
-    "XDG_CURRENT_DESKTOP",
-    "XDG_DATA_DIRS",
-    "XDG_DATA_HOME",
-    "XDG_RUNTIME_DIR",
-    "XDG_SESSION_TYPE",
-    "XDG_STATE_HOME",
-    // The desktop, keys and signatures.
-    "DBUS_SESSION_BUS_ADDRESS",
-    "DISPLAY",
-    "GNUPGHOME",
-    "GPG_TTY",
-    "SSH_AGENT_PID",
-    "SSH_AUTH_SOCK",
-    "WAYLAND_DISPLAY",
-    "WSL_DISTRO_NAME",
-    "WSL_INTEROP",
-    "XAUTHORITY",
-    // Windows.
-    "ALLUSERSPROFILE",
-    "APPDATA",
-    "COMMONPROGRAMFILES",
-    "COMMONPROGRAMFILES(X86)",
-    "COMMONPROGRAMW6432",
-    "COMPUTERNAME",
-    "COMSPEC",
-    "HOMEDRIVE",
-    "HOMEPATH",
-    "LOCALAPPDATA",
-    "NUMBER_OF_PROCESSORS",
-    "OS",
-    "PATHEXT",
-    "PROCESSOR_ARCHITECTURE",
-    "PROCESSOR_ARCHITEW6432",
-    "PROGRAMDATA",
-    "PROGRAMFILES",
-    "PROGRAMFILES(X86)",
-    "PROGRAMW6432",
-    "PUBLIC",
-    "SESSIONNAME",
-    "SYSTEMDRIVE",
-    "SYSTEMROOT",
-    "TEMP",
-    "TMP",
-    "USERDOMAIN",
-    "USERNAME",
-    "USERPROFILE",
-    "WINDIR",
-    // The network, as the user set it up for his programs.
-    "ALL_PROXY",
-    "HTTP_PROXY",
-    "HTTPS_PROXY",
-    "NO_PROXY",
-    "all_proxy",
-    "http_proxy",
-    "https_proxy",
-    "no_proxy",
-    "NODE_TLS_REJECT_UNAUTHORIZED",
-    "SSL_CERT_DIR",
-    "SSL_CERT_FILE",
-    // Where tools are installed.
-    "ANDROID_HOME",
-    "ANDROID_SDK_ROOT",
-    "BUN_INSTALL",
-    "CARGO_HOME",
-    "CONDA_PREFIX",
-    "DENO_INSTALL",
-    "DOTNET_ROOT",
-    "GOPATH",
-    "GOROOT",
-    "HOMEBREW_CELLAR",
-    "HOMEBREW_PREFIX",
-    "HOMEBREW_REPOSITORY",
-    "JAVA_HOME",
-    "MISE_CONFIG_DIR",
-    "MISE_DATA_DIR",
-    "NIX_PATH",
-    "NIX_PROFILES",
-    "NVM_DIR",
-    "PNPM_HOME",
-    "PYENV_ROOT",
-    "RBENV_ROOT",
-    "RUSTUP_HOME",
-    "SDKMAN_DIR",
-    "VOLTA_HOME",
-    // AskSage, read by LUCID's extension.
+/// The names a start decides about, shared with `harness/omp/dotenv_read.ts`, which keeps them out
+/// of what omp reads from the user's own `.env` files.
+const NAMES: &str = include_str!("../../../../../harness/omp/env_names.json");
+
+/// What goes along even when the agent gets named variables only.
+const ALWAYS: &[&str] = if cfg!(windows) {
+    &[
+        "PATH",
+        "HOME",
+        "LANG",
+        "LANGUAGE",
+        "TMPDIR",
+        "ALLUSERSPROFILE",
+        "APPDATA",
+        "COMMONPROGRAMFILES",
+        "COMMONPROGRAMFILES(X86)",
+        "COMMONPROGRAMW6432",
+        "COMPUTERNAME",
+        "COMSPEC",
+        "HOMEDRIVE",
+        "HOMEPATH",
+        "LOCALAPPDATA",
+        "NUMBER_OF_PROCESSORS",
+        "OS",
+        "PATHEXT",
+        "PROCESSOR_ARCHITECTURE",
+        "PROCESSOR_ARCHITEW6432",
+        "PROGRAMDATA",
+        "PROGRAMFILES",
+        "PROGRAMFILES(X86)",
+        "PROGRAMW6432",
+        "PUBLIC",
+        "SYSTEMDRIVE",
+        "SYSTEMROOT",
+        "TEMP",
+        "TMP",
+        "USERDOMAIN",
+        "USERNAME",
+        "USERPROFILE",
+        "WINDIR",
+    ]
+} else {
+    &["PATH", "HOME", "LANG", "LANGUAGE", "TMPDIR", "TEMP", "TMP"]
+};
+
+fn always(name: &str) -> bool {
+    ALWAYS.iter().any(|known| same(known, name)) || name.starts_with("LC_")
+}
+
+/// The settings of `AskSage`, read by LUCID's extension.
+const ASKSAGE: [&str; 4] = [
     "ASKSAGE_BASE_URL",
     "ASKSAGE_DATASETS",
     "ASKSAGE_PERSONA",
     "ASKSAGE_QUERY_MODEL",
 ];
+
+/// What `env_names.json` says about the environment LUCID was started with. Its other lists are
+/// about the user's files.
+struct Names {
+    out: Vec<String>,
+    out_start: Vec<String>,
+    absolute: Vec<String>,
+    address: Vec<String>,
+    address_end: Vec<String>,
+    managed_start: Vec<String>,
+}
+
+impl Names {
+    fn get() -> &'static Self {
+        static READ: LazyLock<Names> = LazyLock::new(|| {
+            let all: Value = serde_json::from_str(NAMES).expect("env_names.json is JSON");
+            let list = |key: &str| -> Vec<String> {
+                let names = all[key].as_array().into_iter().flatten();
+                names.filter_map(Value::as_str).map(str::to_owned).collect()
+            };
+            Names {
+                out: list("out"),
+                out_start: list("outStart"),
+                absolute: list("absolute"),
+                address: list("address"),
+                address_end: list("addressEnd"),
+                managed_start: list("managedStart"),
+            }
+        });
+        &READ
+    }
+
+    /// The name as the lists have it: omp reads `OMP_X` as `PI_X` too.
+    fn known(name: &str) -> String {
+        let name = if cfg!(windows) {
+            name.to_ascii_uppercase()
+        } else {
+            name.to_owned()
+        };
+        match name.strip_prefix("OMP_") {
+            Some(rest) => format!("PI_{rest}"),
+            None => name,
+        }
+    }
+
+    /// Whether the user's `name` stays out of the session. With [`Models::Managed`]
+    /// the addresses of providers come from LUCID only, and there is none for telemetry.
+    fn stays_out(&self, name: &str, models: &Models) -> bool {
+        let name = Self::known(name);
+        let starts = |list: &[String]| list.iter().any(|start| name.starts_with(start.as_str()));
+        self.out.contains(&name)
+            || starts(&self.out_start)
+            || matches!(models, Models::Managed(_))
+                && (self.address.contains(&name)
+                    || starts(&self.managed_start)
+                    || self
+                        .address_end
+                        .iter()
+                        .any(|end| name.ends_with(end.as_str())))
+    }
+}
 
 /// Set at every start: what decides which omp folder is the user's, and what scans.
 const PINNED: [&str; 5] = [
@@ -141,7 +151,7 @@ const PROFILE: &str = "OMP_PROFILE";
 const SCANNER_DIR: &str = "LUCID_SCANNER_DIR";
 
 /// LUCID's variables that a start sets itself, and those that belong to the engine alone.
-const NOT_FROM_HOST: [&str; 11] = [
+const NOT_FROM_HOST: [&str; 17] = [
     "LUCID_MODEL",
     "LUCID_IDENTITY",
     "LUCID_IDENTITY_SOURCE",
@@ -153,8 +163,17 @@ const NOT_FROM_HOST: [&str; 11] = [
     "LUCID_MAIN_TOKEN",
     "LUCID_VAULT_MAIN_TOKEN",
     "LUCID_ENGINE_HANDOFF",
+    "LUCID_GIT_PAT",
+    "LUCID_FIGMA_TOKEN",
+    "LUCID_OMP_BUN",
+    "LUCID_OMP_SCRIPT",
+    ENV_ONLY,
+    PERMITTED_MODELS,
 ];
-const PROXIES: [&str; 3] = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"];
+/// Names separated by commas, for `dotenv_read.ts`.
+const ENV_ONLY: &str = "LUCID_ENV_ONLY";
+/// For `managed_models.ts`.
+pub(super) const PERMITTED_MODELS: &str = "LUCID_PERMITTED_MODELS";
 /// This machine: LUCID's extensions talk to the engine there.
 const LOCAL: [&str; 3] = ["127.0.0.1", "localhost", "::1"];
 
@@ -166,10 +185,15 @@ const LOCAL: [&str; 3] = ["127.0.0.1", "localhost", "::1"];
     reason = "a new source must be a compile error at every host"
 )]
 pub struct Environment {
-    /// What the user started LUCID with. Only names on LUCID's list and those of the providers are
-    /// taken from it.
+    /// What the user started LUCID with. omp and the agent's shell get it, but for the names in
+    /// `harness/omp/env_names.json` and every `LUCID_` name.
     pub user: BTreeMap<String, String>,
-    /// The vault's provider keys and provider settings. They win over the user's.
+    /// "Give the agent only these variables": of `user` and of the user's own `.env`
+    /// files only these exact names, and always `PATH`, `HOME`, the names for the locale and for
+    /// temporary files, and those Windows itself needs. None: no such setting.
+    pub only: Option<BTreeSet<String>>,
+    /// The vault's provider keys and provider settings, and those of `AskSage`. They win over the
+    /// user's.
     pub keys: BTreeMap<String, String>,
     /// `LUCID_` variables for the extensions: the engine's addresses, its data files.
     pub lucid: BTreeMap<String, String>,
@@ -179,6 +203,7 @@ impl fmt::Debug for Environment {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Environment")
             .field("user", &self.user.len())
+            .field("only", &self.only)
             .field("keys", &self.keys.keys())
             .field("lucid", &self.lucid.keys())
             .finish()
@@ -207,6 +232,8 @@ pub(super) struct OmpFolders {
     config_dir: String,
     agent_dir: PathBuf,
     profile: String,
+    /// The variables of the user's own files, the first that names one first.
+    files: [BTreeMap<String, String>; 3],
     /// All of them, by their real paths.
     roots: Vec<PathBuf>,
 }
@@ -219,7 +246,7 @@ impl OmpFolders {
     }
 }
 
-fn within(root: &Path, path: &Path) -> bool {
+pub(super) fn within(root: &Path, path: &Path) -> bool {
     if cfg!(any(windows, target_os = "macos")) {
         let lower = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
         lower(path).starts_with(lower(root))
@@ -229,7 +256,7 @@ fn within(root: &Path, path: &Path) -> bool {
 }
 
 /// The real path of what is there of `path`, and the rest as it is.
-fn resolved(path: &Path) -> PathBuf {
+pub(super) fn resolved(path: &Path) -> PathBuf {
     let path = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
     path.ancestors()
         .find_map(|there| {
@@ -295,6 +322,7 @@ impl Environment {
             config_dir,
             agent_dir,
             profile,
+            files,
             roots,
         })
     }
@@ -346,30 +374,75 @@ impl Environment {
         out
     }
 
-    /// The whole environment of an omp that runs LUCID's files in `repo`, but for what belongs to
-    /// one session.
+    /// What even a program of LUCID's own needs to run.
+    pub(super) fn basics(&self) -> impl Iterator<Item = (&String, &String)> {
+        self.user.iter().filter(|(name, _)| always(name))
+    }
+
+    /// The value of the user's `name` as the session gets it. None: it stays out.
+    fn of_user(
+        &self,
+        name: &str,
+        value: &str,
+        workspace: &Path,
+        models: &Models,
+    ) -> Option<String> {
+        let names = Names::get();
+        let fits = !name.is_empty() && !name.contains(['=', '\0']) && !value.contains('\0');
+        let asked = |only: &BTreeSet<String>| always(name) || only.iter().any(|o| same(o, name));
+        if !fits || names.stays_out(name, models) || !self.only.as_ref().is_none_or(asked) {
+            return None;
+        }
+        if !names.absolute.contains(&Names::known(name)) {
+            return Some(value.to_owned());
+        }
+        let workspace = resolved(workspace);
+        let outside = |path: &PathBuf| path.is_absolute() && !within(&workspace, &resolved(path));
+        let kept = std::env::join_paths(std::env::split_paths(value).filter(outside)).ok()?;
+        kept.into_string().ok().filter(|kept| !kept.is_empty())
+    }
+
+    /// The user's variables for the redaction, by the shape of their names: those in `env`, and
+    /// those omp takes from the user's own files.
+    pub(super) fn credentials(
+        &self,
+        env: &BTreeMap<String, String>,
+    ) -> Result<BTreeSet<String>, LaunchError> {
+        let files = self.omp_folders()?.files;
+        let all = env.iter().chain(files.iter().flatten());
+        Ok(all
+            .filter(|(name, value)| {
+                is_credential(name)
+                    && !name.starts_with("LUCID_")
+                    && value.chars().count() >= 8
+                    && !is_path(value)
+            })
+            .map(|(name, _)| name.clone())
+            .collect())
+    }
+
+    /// The whole environment of an omp that runs LUCID's files in `repo` for sessions in
+    /// `workspace`, but for what belongs to one session.
     pub(super) fn build(
         &self,
         repo: &str,
+        workspace: &Path,
         secrets: &BTreeMap<String, String>,
+        models: &Models,
     ) -> Result<BTreeMap<String, String>, LaunchError> {
         let not = |name: &str, what: &str| {
             Err(LaunchError::Environment(format!(
                 "{name} is no name for {what}"
             )))
         };
-        let providers = provider_config_envs();
         let mut env = BTreeMap::new();
         for (name, value) in &self.user {
-            let listed = USER.iter().any(|known| same(known, name))
-                || name.starts_with("LC_")
-                || providers.contains(name.as_str());
-            if listed {
-                put(&mut env, name, value.clone());
+            if let Some(value) = self.of_user(name, value, workspace, models) {
+                put(&mut env, name, value);
             }
         }
         for (name, value) in &self.keys {
-            if !may_hold_global_env(name) {
+            if !may_hold_global_env(name) && !ASKSAGE.contains(&name.as_str()) {
                 return not(name, "a key of a provider");
             }
             put(&mut env, name, value.clone());
@@ -404,6 +477,10 @@ impl Environment {
         ];
         for (name, value) in PINNED.into_iter().zip(values) {
             put(&mut env, name, value);
+        }
+        if let Some(only) = &self.only {
+            let only: Vec<&str> = only.iter().map(String::as_str).collect();
+            put(&mut env, ENV_ONLY, only.join(","));
         }
         reach_this_machine(&mut env);
         Ok(env)
@@ -463,14 +540,32 @@ impl Environment {
     }
 }
 
-/// With a proxy, calls to this machine still go there directly.
+/// Shaped like the name of a credential: it is, or ends in `_`, KEY, TOKEN, SECRET, PASSWORD or
+/// PASSWD, and a few more (`CREDENTIAL_NAME` of ADR-0849).
+// ponytail: `lucid_policy::env_names` has the same rule; use that once it is on this branch.
+fn is_credential(name: &str) -> bool {
+    let n = name.to_ascii_uppercase();
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    n.chars().all(word)
+        && !n.starts_with(|c: char| c.is_ascii_digit())
+        && (matches!(
+            n.rsplit('_').next(),
+            Some("KEY" | "TOKEN" | "SECRET" | "PASSWORD" | "PASSWD")
+        ) || n.ends_with("_PWD")
+            || n.ends_with("_ACCESS_KEY_ID")
+            || matches!(n.as_str(), "PGPASSWORD" | "SECRET_KEY_BASE"))
+}
+
+/// Whether `value` names a file or a folder: an absolute path to one, or to a place in a folder
+/// that is there.
+fn is_path(value: &str) -> bool {
+    let path = Path::new(value);
+    let folder = path.parent().filter(|folder| folder.parent().is_some());
+    path.is_absolute() && (path.exists() || folder.is_some_and(Path::is_dir))
+}
+
+/// Calls to this machine go there directly, whatever proxy the user has or a file names.
 fn reach_this_machine(env: &mut BTreeMap<String, String>) {
-    let proxied = env.iter().any(|(name, value)| {
-        !value.is_empty() && PROXIES.iter().any(|p| name.eq_ignore_ascii_case(p))
-    });
-    if !proxied {
-        return;
-    }
     let mut direct: Vec<String> = Vec::new();
     let user = env
         .iter()

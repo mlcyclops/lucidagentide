@@ -60,6 +60,15 @@ export function addInterject(target: string, text: string, state?: { running: bo
  *  note out of the session title and the search text (P-SESS-SEARCH.1). */
 export const CARRIED_MARKER = "[LUCID OPERATOR NOTE - sent while no tool step was running, so it is delivered with this prompt; weigh it, then handle the request below]";
 
+/** How the line begins that the agent is told once after its process was replaced under a session that goes on
+ *  (docs/parity/lean-start.md). omp stores the line inside the user's turn, so sessions.ts takes it out of what the
+ *  user wrote and gives it back as a note. */
+export const RESTART_MARKER = "[LUCID] The agent process was restarted";
+/** That line; one line, so it ends at the first blank line. */
+export function restartLine(why: string): string {
+  return `${RESTART_MARKER}${why ? ` ${why}` : ""}. What it held in memory is gone: shell variables, functions and activated environments, variables of eval cells, background jobs. MCP servers were connected again. Set up again what you need before you rely on it.`;
+}
+
 /** ADR-0414: drain every note still waiting for `target` into the block that opens its next prompt
  *  ("" when none). Called by the prompt paths (acp_backend for "master", fleet_lanes for a lane) at the
  *  moment the prompt is sent, so the note reaches the agent exactly once: either here or at a tool

@@ -30155,7 +30155,7 @@ Three shipped binaries start with an agent-writable working folder:
 
 ## ADR-R001 -- The Electron desktop app is replaced by a native Rust app: egui shell, system webview for web content, one Cargo workspace under `native/` (2026-12-21)
 
-**Status:** Proposed. Becomes Accepted when the owner approves PR `staging/rust-integration` into `master`. The owner asked for it on 2026-12-21: "Start a new staging branch for lucidagentide to refactor the entire app into rust."
+**Status:** Proposed. Becomes Accepted when mlcyclops approves PR `staging/rust-integration` into `master`. Alexander Blackwell asked for it on 2026-12-21: "Start a new staging branch for lucidagentide to refactor the entire app into rust."
 
 **Superseded in part by ADR-R001 amendment 3 (2026-12-23):** the scope that keeps the engine in TypeScript (item 1, and the consequence that Bun ships inside the product).
 
@@ -30179,6 +30179,11 @@ Invariants 1 and 4 bind this decision. omp is TypeScript on Bun, the harness run
 5. **3D scenes.** Knowledge World, Agent Worlds and Visualize are ported to wgpu paint callbacks in the egui window. They are the last wave, and a spike picks the scene layer (raw wgpu or a scene crate) before it starts.
 6. **Terminal panes.** None are needed today. If a terminal pane is added, it is `alacritty_terminal` 0.26 behind an egui widget (`egui_term` 0.1.0 has had no release since 2025-04 and is not used).
 7. **Workspace.** One Cargo workspace at `native/Cargo.toml`, members `native/crates/*` and `native/xtask`, edition 2024, one committed `Cargo.lock`, shared `[workspace.lints]` and `clippy.toml`. `native/lucid-relay` and `native/lucid-holder` are excluded from it and keep their own lock files, profiles and workflows. This amends ADR-0533 item 1 (one crate per folder directly under `native/`) for the app workspace only.
+1. Each open request has an id, a random UUID, new for each request. The status (`pendingApproval.id`) and the `permission` event carry the same one. A remote lane uses the id its request already has.
+2. `POST /api/fleet/answer` takes `{ laneId, askId, allow, scope? }`. An answer counts only when it names the open request, for an allow, a deny and "for this session". Otherwise nothing is answered or remembered, and the reply is `{ ok: false, changed: true, pendingApproval }` with the open request.
+3. Every window sends the id that was painted with the text. On `changed` it shows the open request and "The request has changed. The new one is shown."
+4. Turning full auto on allows the request that is open at that moment, unless managed policy denies it.
+5. An allow through `/api/fleet/answer` counts from 500 ms after the request opened and 500 ms after an answer to that lane was refused with `changed`; earlier it gets the same `changed` reply. A deny counts at once.
 
    | Crate | Holds | Replaces |
    | --- | --- | --- |
@@ -30202,6 +30207,8 @@ Invariants 1 and 4 bind this decision. omp is TypeScript on Bun, the harness run
 
 **Amended by ADR-R004 (2026-12-22):** items 10 and 11 now read: the merge gate also accepts `deferred` rows, and after the merge `master` keeps releasing the Electron app next to the Rust app until every deferred row is `parity` or `retired`. Electron is removed only then.
 
+**Amended by ADR-R010 (2026-12-23):** no row reads `deferred` any more, and a `kept` row does not pass the gate. Items 3 and 5 are replaced for the areas ADR-R010 keeps.
+
 **Options considered.**
 
 | Option | License | Screen reader | Web content | Code editor | 3D | Verdict |
@@ -30209,8 +30216,8 @@ Invariants 1 and 4 bind this decision. omp is TypeScript on Bun, the harness run
 | egui/eframe 0.38 + wry child views | MIT or Apache-2.0 | AccessKit, on by default | system webview where the content is web | to build on `TextEdit` and `syntect` | wgpu callbacks | chosen |
 | gpui 0.3.0 | Apache-2.0 | off in Zed itself | none | Zed's editor and terminal crates are GPL-3.0 and cannot be linked into a BUSL product | own renderer, no callback for foreign wgpu scenes | rejected |
 | iced 0.14 | MIT | none, and no release in 12 months | none | `text_editor` widget | wgpu shader widget | rejected: invariant 12 requires keyboard and focus support |
-| Slint 1.19 | GPL-3.0 or Slint's own terms | yes | none | none | limited | rejected by the owner for its license on 2026-12-09 (dgx-loader ADR-0043) |
-| Tauri 2, renderer kept | MIT or Apache-2.0 | browser | all of it | Monaco stays | three.js stays | rejected: 160,000 lines of TypeScript and the web attack surface stay, and the owner asked for a Rust app |
+| Slint 1.19 | GPL-3.0 or Slint's own terms | yes | none | none | limited | rejected by Alexander Blackwell for its license on 2026-12-09 (dgx-loader ADR-0043) |
+| Tauri 2, renderer kept | MIT or Apache-2.0 | browser | all of it | Monaco stays | three.js stays | rejected: 160,000 lines of TypeScript and the web attack surface stay, and Alexander Blackwell asked for a Rust app |
 | Dioxus 0.7 desktop | MIT or Apache-2.0 | browser | all of it | web | web | rejected: its desktop target draws in a webview, so it is Tauri with a Rust front end |
 | xilem 0.5, floem 0.2, freya 0.5 | permissive | partial | none | none | none | rejected: under 25,000 recent downloads each, no production app of this size |
 
@@ -30267,9 +30274,11 @@ Relates to ADR-R001 and ADR-R002.
 
 ## ADR-R004 -- Agent Worlds, visualizations, games and the trainer are deferred until after the merge to master (2026-12-22)
 
-**Status:** Accepted. The owner's answers on items 5 to 7, the provider guides and both apps running at once are recorded below (2026-12-22).
+**Status:** Proposed (Alexander Blackwell, 2026-12-22), for mlcyclops to confirm before the merge into `master`. His answers on items 5 to 7, the provider guides and both apps running at once are recorded below (2026-12-22).
 
-**Approval.** Alexander Blackwell (TechLead 187 LLC), 2026-12-22, relayed by the head session: "owner decisions, all approved 2026-12-22. (1) Deferred areas: write the follow-up ADR on staging that marks WORLDS, VIZ, PLAY and trainer rows deferred, so the merge to master does not wait for them." The earlier owner note in #1024: "the areas the owner put last (Agent Worlds, visualizations, games and trainer; owner 2026-12-22)".
+**Replaced in part by ADR-R010 (2026-12-23):** items 1, 5 and 6, the port of Worlds in item 7, and that the merge does not wait. These areas are not ported.
+
+**Approval.** Alexander Blackwell (TechLead 187 LLC), 2026-12-22, relayed by the head session: a follow-up ADR on staging marks the WORLDS, VIZ, PLAY and trainer rows deferred, so the merge to `master` does not wait for them. The earlier note in #1024 names the same areas as the ones he put last.
 
 On the open questions of #1033, Alexander Blackwell decided on 2026-12-22 (relayed by the head session):
 - "CONFIRMED: both apps ship after the merge to master; Electron keeps shipping until every deferred row is parity or retired."
@@ -30279,13 +30288,13 @@ On the open questions of #1033, Alexander Blackwell decided on 2026-12-22 (relay
 **Context.** The merge gate in `docs/parity/README.md` required every row of `docs/parity/inventory.md` to reach `parity` or `retired`. The WORLDS, VIZ and PLAY sections hold 3,307 of the 10,188 rows, and other sections describe the same areas again (`app.ts` wiring, the arcade in ASK, Trivia Wire settings). None of these rows was ported when this was decided. #1024 added the `deferred (<decision>)` status for this case.
 
 **Decision.**
-1. Every row of the WORLDS (Agent Worlds and Knowledge World), VIZ (Visualize) and PLAY (games and the trainer) sections reads `deferred (ADR-R004)`. The provider plan guides filed under PLAY (`desktop/renderer/guides/*.html`, their links, opening and failure toast: PLAY-011 to PLAY-015 and PLAY-679 to PLAY-833) are not deferred: they stay in the gate and are ported before the merge (owner, 2026-12-22).
+1. Every row of the WORLDS (Agent Worlds and Knowledge World), VIZ (Visualize) and PLAY (games and the trainer) sections reads `deferred (ADR-R004)`. The provider plan guides filed under PLAY (`desktop/renderer/guides/*.html`, their links, opening and failure toast: PLAY-011 to PLAY-015 and PLAY-679 to PLAY-833) are not deferred: they stay in the gate and are ported before the merge (Alexander Blackwell, 2026-12-22).
 2. So does every row of another section that is one of these views or exists only inside one: its panels, keys, toasts, settings and the background work only it uses.
 3. Games include the arcade (`desktop/renderer/mascot_game.ts`, `mascot_minigames.ts`, `desktop/arcade_games.ts`, `renderer/games/`: the app's own menu calls it "Games") and Trivia Wire (the app calls it a "status-bar game", it shares the arcade's points, and PLAY already lists it). The composer mascot and its animations are not games.
 4. A row of another section that only opens or links to one of these views from a surface that stays (the Visualize button, the World button, the Games menu entry, the Arcade button, the Trainer rail button, "Open in Visualize") stays in the gate. So do the store rows for restore, library, updates and purchase, except the purchase of Agent Worlds (item 7).
-5. A port of a deferred area starts with a pull request that changes its rows from `deferred (ADR-R004)` to `missing`. From then on they reach `parity` the same way as other rows. Until then the Electron app serves these functions, and it keeps shipping next to the Rust app until every deferred row is `parity` or `retired` (amends ADR-R001 items 10 and 11; owner confirmed, 2026-12-22).
-6. **Owner confirmed, 2026-12-22.** In the Rust app a control of item 4 is visible and opens the Electron app on that view. Hiding it was the alternative; a hidden control's row could not reach `parity`. Electron has no such entry today (its `lucid://` handler takes only `lucid://auth`, `desktop/main.ts`), so the port adds one on `master`, and the shell unit picks the mechanism (both apps claim `lucid://`). Without an installed Electron app the control says that the view needs it.
-7. **Owner changed, 2026-12-22.** The Rust app hides the purchase of Agent Worlds until Worlds are ported, so nobody pays there for something it cannot open. The paid world cards, the world packs, the Sponsor world picker and the pack purchase confirmation read `deferred (ADR-R004)` (PLUGINS-082 to PLUGINS-084, PLUGINS-086, PLUGINS-087, PLUGINS-154 to PLUGINS-225, PLUGINS-256): they ship with the Worlds port. Buttons and sheets that also sell apps stay in the gate, and the Rust app does not offer them for Worlds. Worlds a user already owns stay in the library and open in the Electron app as in item 6; the rows for the library, install, restore, owned state, world credits already bought and Open stay in the gate.
+5. A port of a deferred area starts with a pull request that changes its rows from `deferred (ADR-R004)` to `missing`. From then on they reach `parity` the same way as other rows. Until then the Electron app serves these functions, and it keeps shipping next to the Rust app until every deferred row is `parity` or `retired` (amends ADR-R001 items 10 and 11; Alexander Blackwell, 2026-12-22).
+6. **Alexander Blackwell, 2026-12-22.** In the Rust app a control of item 4 is visible and opens the Electron app on that view. Hiding it was the alternative; a hidden control's row could not reach `parity`. Electron has no such entry today (its `lucid://` handler takes only `lucid://auth`, `desktop/main.ts`), so the port adds one on `master`, and the shell unit picks the mechanism (both apps claim `lucid://`). Without an installed Electron app the control says that the view needs it.
+7. **Changed by Alexander Blackwell, 2026-12-22.** The Rust app hides the purchase of Agent Worlds until Worlds are ported, so nobody pays there for something it cannot open. The paid world cards, the world packs, the Sponsor world picker and the pack purchase confirmation read `deferred (ADR-R004)` (PLUGINS-082 to PLUGINS-084, PLUGINS-086, PLUGINS-087, PLUGINS-154 to PLUGINS-225, PLUGINS-256): they ship with the Worlds port. Buttons and sheets that also sell apps stay in the gate, and the Rust app does not offer them for Worlds. Worlds a user already owns stay in the library and open in the Electron app as in item 6; the rows for the library, install, restore, owned state, world credits already bought and Open stay in the gate.
 8. **Condition of the merge.** Both apps must be able to run at the same time. With #1006 as proposed, starting the Rust app stops the engine of a LUCID that is already open, because both use the same `run-state.json`. That is fixed before the merge to master; the hand-over of items 6 and 7 depends on it.
 
 **Consequences.** The merge to master does not wait for these areas. Users who want them keep the Electron app, so two apps are released, and must run side by side (item 8), until the last deferred row is ported or retired. The rows stay in the inventory, and `cargo xtask parity` counts them under Deferred. Changes to these areas on master still update their rows.
@@ -30343,9 +30352,11 @@ Relates to ADR-R001, ADR-R002 and ADR-R003.
 
 ### ADR-R001 amendment 3 -- The engine moves to Rust too (2026-12-23)
 
-**Status:** Accepted (owner, 2026-12-23).
+**Status:** Proposed (Alexander Blackwell, 2026-12-23), for mlcyclops to confirm before the merge into `master`.
 
-**Context.** The owner: "the staging branch thinks that the engine is going to stay typescript, that's not true, that will also be moving to rust." ADR-R001 item 1, amendment 1 and ADR-0533 point 2 say the engine stays TypeScript, and the port was planned and counted that way: engine modules that depend on omp or the gate had no crate and no owner for a port, and what a user can see the engine do was listed outside the merge gate (`docs/parity/engine-behaviors.md`, 1,300 rows).
+**Replaced in part by ADR-R010 (2026-12-23):** the areas it keeps in TypeScript are not ported.
+
+**Context.** Alexander Blackwell: "the staging branch thinks that the engine is going to stay typescript, that's not true, that will also be moving to rust." ADR-R001 item 1, amendment 1 and ADR-0533 point 2 say the engine stays TypeScript, and the port was planned and counted that way: engine modules that depend on omp or the gate had no crate and no owner for a port, and what a user can see the engine do was listed outside the merge gate (`docs/parity/engine-behaviors.md`, 1,300 rows).
 
 **Decision.**
 1. **Target.** The whole app is Rust, the engine included: `desktop/dev.ts`, the desktop modules and `harness/` (hooks, custom tools, the gate, prompt assembly, the event log).
@@ -30353,6 +30364,7 @@ Relates to ADR-R001, ADR-R002 and ADR-R003.
 3. **The count.** Engine-only rows are open work: the 1,300 rows of `engine-behaviors.md` count beside the rows of `inventory.md`. A row with nothing on screen is proven by a test, not a picture.
 4. **Owners.** Every `desktop/` module and `harness/` source file (QA scripts and tests aside) has a crate, or is in the list "Moves last" of `docs/parity/modules.md`: the sources that depend on omp, the gate or prompt assembly. `bun tools/parity_engine_boundary.ts --check` and `bun tools/parity_owners.ts` fail otherwise.
 5. **Until the cutover ships** the TypeScript engine keeps running in the app, and the Rust app stays a client of its loopback API.
+6. **omp** stays a dependency that LUCID brings in, with a pinned version, and is not ported (Alexander Blackwell, 2026-12-23), until mlcyclops decides otherwise. The gate probe (`harness/omp/gate_probe`) runs for each new omp version.
 
 **Supersedes.**
 - ADR-R001, as far as its scope keeps the engine in TypeScript.
@@ -30365,13 +30377,14 @@ Relates to ADR-R001, ADR-R002 and ADR-R003.
 - How the Rust engine works with omp, which is TypeScript and third-party. Invariant 1 rules out a fork, invariant 4 puts the gate in a `pre` hook inside omp's runtime, and ADR-R001 records that a Rust process cannot host omp. A design that cannot keep an invariant as written has to amend it in its own ADR.
 - The order of the cutover: which area the running app switches to Rust first, and when.
 
-Both come from a design note and the owner.
+Both come from a design note and Alexander Blackwell.
 
 ## ADR-R005: UI views are egui native views, no embedded browser
 
 **Date:** 2026-12-22
 **Status:** accepted
 **Relates:** ADR-R001, ADR-R002
+**Replaced in part by:** ADR-R010, which shows the pages it keeps in a web view.
 
 ### Context
 
@@ -30384,7 +30397,7 @@ The port plan says UI views are egui native views (ADR-R002), not embedded brows
 
 ## ADR-R008 -- The Unicode scanner is ported to Rust and runs beside the Python one until both agree (2026-12-23)
 
-**Status:** Proposed. The owner decides. Reviewers emertins and mlcyclops. **Relates:** ADR-0002, ADR-0533, ADR-R001.
+**Status:** Proposed, for mlcyclops to confirm before the merge into `master`. Reviewers emertins and mlcyclops. **Relates:** ADR-0002, ADR-0533, ADR-R001.
 
 **Context.** The engine moves from TypeScript to Rust in steps, and the scanner is its own step. It is one of the two correctness keystones: a finding it misses and a finding it invents both stop the line. So the Rust scanner does not replace the Python one on the strength of its own tests.
 
@@ -30410,6 +30423,7 @@ The port plan says UI views are egui native views (ADR-R002), not embedded brows
 7. The speed of one call, through the client, is measured on all three systems.
 8. Invariant 2 is amended.
 ## ADR-R009 -- The Rust engine uses the machine policy file only when an administrator alone can write it (2026-12-23)
+## ADR-R009 -- The machine policy file counts only when an administrator alone can write it (2026-12-23)
 
 **Status:** Proposed. **Relates:** ADR-0068, ADR-0844, ADR-R001.
 
@@ -30420,6 +30434,7 @@ The port plan says UI views are egui native views (ADR-R002), not embedded brows
 2. **Windows.** The file counts when nobody but an administrator can change or replace it. Administrators, SYSTEM or TrustedInstaller own the file and every folder up to the drive. No other account has one of these rights, where Domain Admins and Enterprise Admins may have them too:
    - on the file: write data, append data, write attributes, write extended attributes, delete, change permissions or take ownership;
    - on a folder: delete child, delete, change permissions or take ownership. The right to add files or folders does not count, since it replaces nothing that is there. A folder that an administrator makes under `C:\ProgramData` passes with the rights it inherits.
+   - on a folder: delete child, delete, change permissions or take ownership. The right to add files or folders does not count, since it replaces nothing that is there. A folder under `C:\ProgramData` that Administrators own passes with the rights it inherits.
 
    The generic rights count as the rights they stand for. An entry that is only there to be inherited gives nothing on the folder itself; what the file got from it stands in the file's own list. An entry of a kind the engine does not know counts as one for somebody else, and a missing access list as one that lets everybody in. The file and its folders may not be links, junctions or other reparse points, and the file system has to keep access rights. Owner and rights of the file are read from the handle its text is read from. The reason names the file or folder, its owner, the account and what an administrator has to do.
 3. A file that does not pass cannot be used: the strictest settings apply, and the reason names what is wrong. A file that is not there is no policy.
@@ -30429,6 +30444,7 @@ The port plan says UI views are egui native views (ADR-R002), not embedded brows
 **Proof.** `cargo test -p lucid-policy`: the cases in `native/fixtures/policy_cases/machine_file_owner.json` and `repeated_keys.json`, and on Windows real files: one of the system, one in the user's temp folder, and one in a new folder under `C:\ProgramData`, as it is, with more rights for users, and through a junction.
 
 **Consequences.** Whoever deploys the file sets its rights with it: owner root and mode 0644 in folders with mode 0755, or on Windows a file that an administrator creates in a folder an administrator created.
+**Consequences.** Whoever deploys the file sets its rights with it: owner root and mode 0644 in folders with mode 0755, or on Windows a file and a folder that Administrators own. Windows can make the person who creates a file its owner, also when that person is an administrator. That person then also has full control through an entry of their own. A file or folder made by hand may therefore belong to a person and is refused until an administrator hands it over, first the folder and then the file: `icacls <path> /setowner *S-1-5-32-544`, then `icacls <path> /reset`, which gives it the rights it inherits.
 
 ### ADR-R001 amendment 2 -- `lucid-design`, a crate for the Design engine (2026-12-23)
 
@@ -30442,3 +30458,261 @@ The port plan says UI views are egui native views (ADR-R002), not embedded brows
 3. The crate makes no trust decision (amendment 1, item 3): it asks neither the gate nor the scanner and reads no trust label. `sniff` and `svg_check` are file format checks, and the engine keeps running its TypeScript checks before it stores anything.
 
 Relates to ADR-R001.
+
+## ADR-R010 -- Five areas are not ported: today's code keeps doing them (2026-12-23)
+
+**Status:** Proposed (Alexander Blackwell, 2026-12-23), for mlcyclops to confirm before the merge into `master`.
+
+**Context.** ADR-R004 put Agent Worlds, visualizations, games and the trainer after the merge to `master`, served until then by the Electron app. ADR-R001 amendment 3 moves the engine to Rust. Alexander Blackwell decided on 2026-12-23, for the work on staging, that some functions stay as they are.
+
+**Decision.** These functions stay, today's code keeps doing them, and nothing of them is ported to Rust:
+1. Agent Worlds, Knowledge World, visualizations, games and the trainer: the existing pages in `lucid-webview`, created on open and destroyed on close.
+2. Creator Studio pages and the bundled guides: the same way.
+3. LUCID's hooks and tools inside omp (`harness/omp/`, `harness/hooks/`, `harness/tools/`) stay TypeScript. The scanner and the gate decision move to Rust.
+4. Terminal launcher and hub (`harness/launcher/`): the existing program.
+5. Test and maintainer code, and the 43 engine sources the port plan counts as not needed.
+
+Nothing already merged is removed.
+
+**Conditions.**
+- a. All functions of the released app stay reachable from the Rust app. A row counts as done only when the page opens from the Rust app, works, and closing it gives the memory back.
+- b. The engine routes of each area are named in `docs/parity/kept-areas.md`. Routes without a Rust owner are served by the old engine, which then starts on demand and stops after the last such page closes. That is the end state: it cannot hold before the front door owns everything else. It is measured.
+- c. The web view keeps today's sandbox and origin rules, has no more rights than the page has today, and passes the same policy checks.
+- d. A trial decides 1 and 2 for each system. A page that is too slow somewhere gets numbers and options, not a port.
+- e. The purchase of Agent Worlds stays hidden until Worlds open in the Rust app on Windows, macOS and Linux.
+
+**Inventory rows.** A row of areas 1 and 2 reads `kept (ADR-R010)`: the function stays with today's code and is not yet reachable from the Rust app under (a). It counts on its own line, neither as missing nor as done, and the merge gate stays open while there is one. A row that meets (a) becomes `parity` and names this ADR. Rows that read `parity` or `partial` stay as they are.
+
+| Area | Rows that are kept |
+| --- | --- |
+| WORLDS, VIZ, PLAY | all; PLAY includes the provider guides and their links |
+| CREATOR | all, except functions outside the Studio and its Design tab, which stay `missing`: Figma import from the composer (199, 201), `DESIGN.md` in turns and in the IDE (202, 203), Office attachments (205, 206, 428), the Creator guidance in prompts (332), the Resources tab of the Inspector and its telemetry (234 to 247, 373 to 376) |
+| every other area | rows that read `deferred (ADR-R004)`; Creator Studio rows filed there (SHELL-397, RUNTIME-362 to 366); in APPA to APPD also the rows that duplicate a kept row (`docs/parity/triage/`) and the Studio and guide rows without a duplicate |
+
+A row that only opens a kept page from a surface that stays (a button, a menu entry, a store card) is still ported (ADR-R004 item 4).
+
+**What this replaces.**
+- ADR-R004 item 1 (rows read `deferred`; the guides are ported before the merge), item 5 (a later port moves them back to `missing`) and item 6 (controls open the Electron app; they open the page in the Rust app). In item 7, Worlds are not ported, and the purchase stays hidden until (e). Items 2 and 3 hold with `kept` in place of `deferred`, items 4 and 8 hold. The merge now waits for these areas.
+- ADR-R001 items 10 and 11 where they speak of `deferred`: no row reads `deferred`, and a `kept` row does not pass the gate. Removing the Electron app removes neither the kept pages nor the engine that serves them; Bun keeps shipping.
+- ADR-R001 items 3 and 5, amendment 1 item 6 and ADR-R005, for areas 1 and 2: these LUCID interfaces are drawn in a web view and their 3D scenes are not ported to wgpu.
+- ADR-R001 amendment 3 items 1, 3 and 4, for the sources of areas 1 to 5: they are not ported. Rows of `engine-behaviors.md` that only these sources serve are not port work; they are not marked yet. Amendment 2: `lucid-design` stays, and the Design editor is not ported further.
+
+**Consequences.** The app ships two user interface stacks and keeps the TypeScript engine for these pages. The route groups `knowledge` and `center` in `engine-owners.json` hold routes of kept pages beside routes to port, so the former need a group of their own before either group changes owner.
+
+Relates to ADR-R001, ADR-R002, ADR-R004 and ADR-R005.
+**Consequences.** A script that posts to `/api/fleet/answer` has to send `askId`. A phone page that was open during the update has to be loaded again, once the new page is published, before it can answer.
+## ADR-0860: P-SCHED.MODEL1 and P-SCHED.REPORT1, a scheduled Agent runs on the model the user picks, keeps its last 50 runs in view, and can leave an HTML report (2026-12-24)
+
+**Status.** Accepted.
+
+**Context.** "Schedule this Agent" had no model choice: a run used whatever model the lane had, or the one the ledger remembered. The engine kept 50 runs per job but the Agent module showed none and the Jobs sheet five, without a way to a run's report. The owner's FixIt agent writes a daily HTML report he likes; every other agent would have to build its own.
+
+**Decision.**
+1. A job has an optional `model`. The schedule form lists the composer's curated models and starts on the one the main composer uses now; the Jobs sheet's form has the same field, where empty means the agent's own model. A live lane is switched for the run and gets its own model back after it, failed runs included; a lane that has to be started is started on it. If the switch fails the run ends as an error and nothing is sent: running on another model could send the work to a provider the user did not pick.
+2. A job has an optional `report`. The scheduler appends instructions to the prompt asking for one fenced `lucid-report` JSON block at the end of the answer, and `desktop/job_report.ts` draws the page from it: headline, what needs the user, what was done, tables, bar, line and donut charts, and diagrams through the built-in lucid-sketch engine. The model supplies facts, never markup. Rejected: letting the agent write the HTML (every report different, approvals for the file write, and agent-authored script opened from disk).
+3. The page is safe to open from disk. Every string is escaped, clipped and run through `redactSecrets`; links are http(s) only; a CSP allows the inline style and one hashed theme script and nothing from the network. The outcome is LUCID's measurement: a failed or timed-out run says so first, whatever the agent wrote. With no readable block the page shows the agent's own words and says that is what they are.
+4. Reports are written to `<data root>/job-reports/<agent>/<date>_<time>_<job>.html` (a folder a sandboxed agent cannot write) and opened with the OS default app by a fixed program path and one argument. The run's history row keeps the path. A job without `report` whose agent leaves a new HTML file in its own `reports` folder gets that path, so FixIt's reports are found too. A report that cannot be written never fails the run; the row says why.
+5. The Agent module lists each schedule's runs folded under it: date and time, how it went, how long, the report's headline, and the report's path with open, show in folder and copy. The Jobs sheet uses the same list. Only an `.html` path can be opened from the list, so an edited job store cannot start a program. "Waiting for the agent" rows go once the run they waited for is recorded, so the 50 rows are 50 runs.
+6. `model` and `report` are part of the arm-time signature (ADR-0483) only when set, so jobs armed before this keep verifying and an edit of either in the store still suspends the job.
+7. In the Agent module, Change folder moved below Activate.
+
+**Proof.** `make demo-P-DESK.POLISH1`.
+
+**Consequences.** The report block is visible at the end of the lane's transcript. Reports are never deleted by LUCID.
+
+## ADR-0861: P-FLEET.RESTORE1, P-STT.LANE2, P-PLUGINS.BROWSER1 and P-PREVIEW.MUTE1, Fleet comes back as it was, the mic sits in the prompt box, plugin apps show whole or in the browser, and the Preview can be muted (2026-12-24)
+
+**Status.** Accepted.
+
+**Context.** Four owner reports.
+- Side by Side, minimized and restored, came back as narrow slivers. `measureFit` read `getBoundingClientRect()` while the genie animation (ADR-0751) still scaled the dock up from its pill, planned 110 px cards, and nothing measured again because the layout size never changed.
+- The lane mic was smaller than Send: `.fleet-mic` set 26 px earlier in the stylesheet than `.fleet-card-btn` set 20 px, so 20 won (the "+" had the same fault).
+- Premium plugin apps looked wrong in Preview: laid out at the panel's width they fell back to phone layouts with tabs and columns cut off, `confirm()` answered false because the frame had no `allow-modals`, and the Browser button was disabled on their tabs.
+- There was no way to silence a page in Preview.
+
+**Decision.**
+1. Fleet measures layout pixels (`offsetWidth`, `offsetHeight`), which a transform does not change.
+2. The mic moves inside the lane's prompt box, one size with "+" and Send. It shows only while the box is empty, so text never runs under it; Ctrl+D still dictates into a box with text. While dictating, the waveform and the stop button take a second row inside the same box. The Agent Worlds panel shares the markup and gets the same.
+3. A plugin tab is laid out at no less than 1024 px and the panel's Fit scales it. Its frame also gets `allow-modals`, fullscreen and autoplay. Camera, microphone and location stay out: the desktop shell would grant them without asking, a browser asks.
+4. A plugin app can run in the OS browser: the Preview header's Browser button on its tab, and Open in browser in the Plugins drawer. Same process, same loopback address. LUCID says once that work an app keeps in the browser stays in that browser, and offers Stop when no Preview tab holds the app.
+5. Mute is per page, not per window, because Electron can only mute the whole window and that would silence LUCID's own voice. One script (`desktop/preview_mute.ts`) holds media elements, Web Audio and speech at zero while the page keeps reading its own values. Served pages carry it from their first line and hear the button over postMessage; plugin and site frames get it from Electron main as they commit. The choice is kept across sessions and covers the hidden checks behind the loading curtain.
+
+**Proof.** `make demo-P-DESK.POLISH1`: real input, wide and narrow; with the old measurement it fails on 110 px cards. The plugin half of Mute was run in Electron 44.5.1 against `isCurrentlyAudible()`: silent on 10 of 10 loads for a page whose script is a file.
+
+**Consequences.** A plugin or site that starts an endless sound from an inline script in its first bytes can be ahead of the injected script (1 load in 10 in that worst case) and stays audible until it is reloaded. Pathfinder's blocked map was the plugin's own fault (`Referrer-Policy: no-referrer`, which OpenStreetMap refuses) and is fixed in its repository.
+## ADR-0838: P-SEC.AUTOLOAD2, omp starts on LUCID's Bun with the workspace's `bunfig.toml` and dotenv files unread (2026-12-21)
+
+**Status.** Accepted. Follow-up to ADR-0834 ("Not covered: omp itself").
+
+**Context.** LUCID starts omp through its Bun shim (`node_modules/.bin/omp.exe` beside `omp.bunx` on Windows, a link to `dist/cli.js` with a `#!/usr/bin/env bun` line on macOS and Linux) with the workspace as its working folder. Bun then loads the workspace's `bunfig.toml`, so a `preload` entry runs the workspace's code inside omp: before any LUCID extension, in the process that holds the session's secrets, and with no tool approval. Measured on the installed v2.8.2-beta.1 (omp 19.6.0, Bun 1.4.4): `omp.exe --version` in a folder with a planted preload ran it. Two more Bun entry points had the same exposure:
+- Chrome's relay host and an OS wake task in a dev checkout run `bun harness/launcher/lucid_acp.ts` (`lucidLauncherCommand`), and the side panel's sessions start in the folder the panel chose, so that folder's `.env` could set `LUCID_OMP_BIN` or `SCANNER_PYTHON` for the launcher.
+- `lucid acp`, `lucid tui` and `lucid rpc` start omp the same way in the project.
+
+A shim cannot pass Bun flags. `BUN_OPTIONS` can, but every program the agent starts would inherit it (omp keeps the other `BUN_OPTIONS` words for its tool children), which would break the user's own `bun test` preloads. Bun does not parse quotes in `BUN_OPTIONS`, so a LUCID-owned config file under a path with spaces is not an option either.
+
+**Decision.**
+1. `ompLaunchArgv` (`desktop/omp_bin.ts`) turns the resolved omp into `<LUCID's bun> --config=<null device> --no-env-file <cli.js>`: the script is read from `omp.bunx` (Windows) or from the link target with a bun shebang (POSIX). The null device is `NUL` on Windows and `/dev/null` elsewhere. Anything it cannot read that way (no absolute bundled Bun, a native omp, a test double) starts unchanged.
+2. Every omp spawn uses it: the main session, Fleet lanes (and the lane holder through them), the utility session, built agents (`agent_run.ts`), the OAuth broker, and the launcher's `execGated`. The launcher picks its Bun from `LUCID_BUN_BIN`, then the install's `runtimes` folder (the compiled `lucid`), then the Bun running it.
+3. `lucidLauncherCommand` adds the same two flags between Bun and `lucid_acp.ts`. A host registered before this change reads as needing repair, and the engine rewrites it at the next start (the existing repair path for a moved Bun).
+4. The sandbox grants omp's read access by the `node_modules` folder that holds `cli.js`, and the runtime probe runs the same launch head.
+
+**What this does not change.** omp reads the workspace's `.env` itself on purpose (`pi-utils` `env.ts`, fill-only, never overriding a set variable). With `--no-env-file` omp knows its launch environment and strips those values from its tool shells exactly. omp's own helper processes (JS eval, local title and embedding workers) re-enter `bun cli.js` in the workspace without these flags, so a planted preload can still run there when one of them starts. That needs an omp change (pass the flags to its workers) and is left as a follow-up. The daemon starts in its own folder and is not affected.
+
+**Proof.** `desktop/omp_bin.test.ts`: the launch rule for Windows (bundled and global shims), POSIX links and copies, and every fallback. `harness/launcher/lucid_acp.test.ts` (run on Linux and Windows CI): a Bun-shim omp starts on LUCID's Bun with the flags, and a real Bun run with a planted preload and three dotenv files loads neither, with a control run showing Bun loads both without the flags. `browser_relay_host.test.ts` and `sandbox_exec.test.ts` for the host command and the grant. Manually: the installed omp 19.6.0 answered ACP `initialize` and `session/new` through the new launch in a folder with a planted preload, and the preload did not run (the shim launch ran it).
+
+**Consequences.** omp runs on the Bun LUCID ships rather than whichever `bun` the shim finds on PATH. A project's `.env.local` and `.env.<mode>` files no longer reach omp; its `.env` still does.
+## ADR-0858: P-SEC.STARTFOLDER1, omp starts in a folder of LUCID's own and goes to the workspace afterwards (2026-12-23)
+
+**Status.** Accepted. Follow-up to ADR-0834 and ADR-0838.
+
+**Context.** Bun configures a process from the folder it starts in: `.env*`, `bunfig.toml`, `tsconfig.json` (also from the folder's parents) and `package.json`. omp reads `.env` there too. The workspace's files belong to the user's own programs. What configures omp and LUCID's extensions is LUCID's, the user's shell and the user's `~/.omp`.
+
+**Decision.**
+1. omp starts in the start folder (`desktop/start_folder.ts`): `<data root>/omp-start`, mode 0700, with exactly two files, `tsconfig.json` holding `{}` and an empty `bunfig.toml`. It is checked at every start (a real folder of the user's, nothing else in it) and made again when it differs. When it cannot be made, or a file of LUCID's own that a start needs cannot be used, the start fails and the user sees that reason, not a report that omp is missing. Without the app's data root it lives in the user's configuration directory, never under `~/.omp`.
+2. omp gets the workspace as `--cwd` (built agents: their run folder). omp changes to it before it reads settings, skills, rules, `AGENTS.md`, commands or extensions, so all of these, the session list by folder and relative paths work as before, and `process.cwd()` in LUCID's extensions is the workspace. The path is always absolute: a relative `--cwd` or `LUCID_WORKSPACE` given to `lucid` is taken from the folder the user is in.
+3. Every bun LUCID starts gets that empty file as its config, `--config=<start folder>/bunfig.toml`, on every platform. This replaces the null device of ADR-0838: a real file reads the same in every Bun version and inside every sandbox. Bun does not start when the file is missing. `ompLaunch` adds two more flags: `--tsconfig-override=<start folder>/tsconfig.json`, which also holds for omp's worker threads, and `--preload harness/omp/start_preload.ts`. A missing preload file refuses the start.
+4. The preload carries the same rule to what omp starts for itself once it is in the workspace. omp builds each of those command lines from `process.execPath`, so on Linux and macOS the preload names `harness/omp/omp_bun` there, a shell script beside it that adds the flags and then becomes Bun (`exec`). omp's script gets the flags and the preload (the JS eval kernel, the daemon, services, terminal commands, `git worktree add`, clean-up runs), `-e` the flags (the supervisor of commands omp runs for itself), an install no dotenv files. Anything else starts as given, so a program the agent starts by that path reads the project's files. On Windows the preload adds them itself. A worker thread loads the preload too. Each copy of omp's packages reads the folder's `.env` once, when it loads; `harness/omp/dotenv_read.ts`, the first thing the preload loads, answers that one read as if there were no file. So no variable comes from it at any moment, also not one Bun acts on by itself (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, their lower case forms, `TZ`, `NODE_TLS_REJECT_UNAUTHORIZED`). Names the user set in the shell, in `~/.env` or in `~/.omp` stay, every other read of the file gets it, and an `eval` cell can set any name.
+5. Tools are not touched. `bun run`, `bun test` or any other program the agent starts in the workspace reads the project's files as before, so nothing goes through `BUN_OPTIONS`. A `BUN_OPTIONS` from outside is not passed to a program LUCID starts.
+6. Every start uses the same functions: main chat, lanes with and without the holder, the utility session, built agents, version checks, sign-in and sign-out, the relay host and its sessions, `lucid acp`, `tui` and `rpc`. A LUCID script that has to start in the user's folder (the Herd client, `lucid kb`) gets `bunFlags()`. Both load omp's packages, so both also load `dotenv_read.ts` first. The `lucid` launcher, compiled or not, loads its imports in the start folder (`harness/launcher/launch_env.ts`, its first import) and goes back to the user's folder right after. The folder's `.env` sets nothing for any of them. The commands LUCID saves for Chrome's relay host and for an OS task run later, so they name the empty config file in LUCID's code. `desktop/start_folder_sites.test.ts` fails for a start that uses neither.
+7. Sandboxes start the agent in the start folder and mount it read-only: bubblewrap `--ro-bind` and `--chdir`, Seatbelt a write rule, `lucid-appcontainer --start-folder` with a read grant, MXC `process.cwd` and a read-only path.
+8. The compiled programs keep `--no-compile-autoload-dotenv` and `--no-compile-autoload-bunfig` (ADR-0834); the same test covers every place that compiles one.
+
+**Alternatives.** `BUN_OPTIONS` in omp's environment reaches the agent's shells and would take a project's own `.env` and test preloads from the user. Starting omp in the start folder without `--cwd` leaves `process.cwd()` there, which `omp -p`, the terminal session and LUCID's extensions use as the project. Setting the names back after omp's packages loaded needs a moment that a helper process does not show, and cannot tell the user's own value from the same one in the project.
+
+**Proof.** `make demo-P-SEC.STARTFOLDER1`: the start folder's own rule, what the child of each kind of start sees, a stand-in omp with a worker thread and a helper process, which make requests with each of the ten names above in the workspace's `.env` (a recording proxy, a TLS server nobody signed for, the clock) and with every other variable Bun documents, omp itself starting a key command, a service, its daemon before and after a restart, an `eval` cell, `git worktree add` and an install, the list of places where omp's sources start omp again (a new omp version that changes it fails the test), the launcher and a stand-in Herd client in a project with a `.env`, the sandbox plans, and the scan over all starts. Live on omp 19.6.0 and 19.8.12 with a local stand-in model and a temporary home, compared with the previous build: main chat, utility session, lane, built agent and `lucid tui` got the same `AGENTS.md`, skills, rules, commands, tools, session list, resume and relative paths. Under bubblewrap, main chat, side session, lane and `lucid tui` ran live on both versions. macOS and Windows were not run live.
+
+**Consequences.** A project that set variables for omp itself in its `.env` sets them in the shell, in `~/.omp/agent/.env` or in LUCID's vault instead. JavaScript cells of omp's `eval` tool no longer see the project's `.env`; a cell that needs a value reads it from the file. A project that needs a proxy for omp has the user set it in the shell, in `~/.env` or in `~/.omp/agent/.env`.
+## ADR-0840: P-POLICY.1, a multi-line command is rated like any other compound command, and host lists apply in every posture (2026-12-23)
+
+**Status.** Accepted.
+
+**Context.** `classifyCommand` (`desktop/exec_policy.ts`) rates a command with shell control operators as compound: risky, tier T3, no standing-allow key. A line break separates commands as well. `desktop/egress_policy.ts` decides egress from the curated whitelist, the allow-all posture, the user's always-ask hosts and the managed `deniedHosts`.
+
+**Decision.**
+1. A line break (LF or CR) is a compound operator. A multi-line command is rated like any other compound command; leading and trailing line breaks are trimmed first, so one command on its own line is unchanged.
+2. `egressDecide` (pure, store-injected) holds the egress decision and `egressDecisionDetailed` loads the stores and calls it. Order: a curated whitelist entry allows first, as before; in the allow-all posture a host on the clamped always-ask list (user pins plus managed `deniedHosts`, via `clampEgress`) prompts; then the allow-all verdict; then the host store. The `via` values are unchanged.
+3. Every caller goes through `egressDecisionDetailed` or `egressDecision` (`acp_backend.ts`, `dev.ts`, `harness/runs/egress_proxy.ts`); `demo_p_netwl_5.ts` now calls `egressDecide` instead of repeating the order.
+
+**Proof.** `bun test desktop/exec_policy.test.ts desktop/egress_policy.test.ts desktop/network_whitelist.test.ts`, `make demo-P-EXEC.1`, `make demo-P-NETWL.5`.
+
+**Consequences.** A multi-line command is rated like any other compound command. Host lists apply in every posture.
+
+## ADR-0845: P-GOAL.15, loop memory, reports and the run log stay as plain files in the real workspace loops folder (2026-12-23)
+
+**Status.** Accepted.
+
+**Context.** `desktop/goal_memory.ts` reads, lists, writes, appends, moves and deletes files under `<workspace>/.omp/loops`. It needs one rule for which files count and how they are read, written and moved.
+
+**Decision.**
+1. Every file goal_memory touches is directly in the real `<workspace>/.omp/loops` folder or its `archived` shelf. A link (or Windows junction) at `.omp`, `loops`, `archived` or the file itself is refused, and each function reports that as it reports any failure (null, false or skipped). The workspace path itself may contain links, and a linked `~/.omp` is allowed when the workspace is the home folder.
+2. Files are opened with `O_NOFOLLOW` and `O_NONBLOCK` where the platform has them, and the open handle must be a regular file; a file opened to write or append must have exactly one link. Every write passes the whole buffer. On Windows the path is checked with lstat before and after opening and the dev and ino must match the handle. Whole-file writes go to a new temp file (exclusive, no-follow) renamed into place. Memory appends recheck the loops folder each time.
+3. `deleteGoalReport` removes only a `*.report.md` directly in the real `archived` folder.
+4. `archiveGoalReport` and `restoreGoalReport` move only a `*.report.md`, only from the matching shelf, and never replace an existing file of the same name. They link then unlink, or where the file system has no hard links by a copy of the bytes, mode and times into a new file that must not exist yet, synced before the source is unlinked (a copy that does not complete removes only the file it created); a report over 8 MiB is not copied. A report whose active and archived names are the same file, with no other name, for over a minute is a move that stopped half way: once, when the engine starts, it keeps the archived name and removes the active one. Listing never removes a name. Only a `*.md` goal memory that parses as one is resumed. The Reports panel says when a move was refused.
+5. FIFOs and devices never block a read. A report or memory file over 8 MiB is refused; a run log over 8 MiB is read from its last 8 MiB, the first partial line dropped, and appending to it still works.
+
+**Proof.** `bun test desktop/goal_memory.test.ts desktop/goal_memory_files.test.ts` with real temp folders: links at each level, hard links, FIFOs, oversize files, shelf and name rules, the run log over the cap, a loops folder swapped after the memory file was made, moves without hard links or with a write cut short, a move left half done, resume names, run log lines after a cut-off line.
+
+**Consequences.** A loops folder that is a link, or a report that is not a plain file, is no longer shown or used; the user sees an empty list or a "not archived" notice instead.
+
+## ADR-0847: P-COLLAB.22, hosting a share follows the managed relay policy the join path follows (2026-12-23)
+
+**Status.** Accepted.
+
+**Context.** A managed policy can list the relays this device may use (`collab.allowedRelays`). Joining a share checks the relay against that list (`authorizeRelayConnect`). Hosting goes through two routes: `/api/collab/start`, where the engine hosts over the resolved relay, and the renderer's direct peer-to-peer host, which takes its signalling relay from `/api/collab/status`. Both apply the same list.
+
+**Decision.**
+1. `CollabManager` takes an injected `authorizeRelay` and runs it on the resolved relay in `start()` before any room, key, token or link exists. The engine injects `hostingRelayAuthzNow`, which reads the administrator's policy at every check: the policy file each time, the Windows registry at most every two seconds. A changed policy applies to the next check of a running share and to the next start, with no restart; `/api/collab/authorize-host` reads it the same way. A refusal throws `RelayRefusedError`, whose message is the join path's reason; `/api/collab/start` returns that message and no share is left.
+2. A running share is checked again whenever its transport reconnects: on a close that will reconnect and on every open after a close or after the first (a planned rotation only opens). The engine's socket also asks before every dial, the first, a retry and a rotation; a refused dial opens nothing, sends no sign-in token and ends the share with the reason. A refusal ends the share. The engine records the end in the audit trail (`collab_share_stopped` with `reason: "relay_not_approved"`), clears the guest inbox as a stop does, and the Share dock shows the reason. The transport is built from the relay that was checked, `gated` included. A start that is stopped or replaced while it awaits its key never comes up, and a transport that cannot start leaves the manager idle. A start refused while another share runs leaves that share, on its own approved relay, running.
+3. `/api/collab/status` hands the direct peer-to-peer host a relay only through `CollabManager.authorizedRelay()`. When policy refuses it, `relay` is null and `relayRefused` carries the reason, which the Share dock shows in its relay setup and as the start error. A direct share asks `/api/collab/authorize-host` about its own relay before every dial of its signalling socket, the first and each reconnect: the socket is dialed, and frames leave, only after a yes, and a refusal drops the waiting frames and ends the share with the reason; the engine treats the relay as embedded only when it is the one this engine serves at the moment of the check, for the engine share and the direct share alike. With no answer from the engine the direct share asks again up to three times; it then ends on a managed device and goes on on an unmanaged one. The page starts a direct share only on the relay `/api/collab/status` handed it.
+4. This device's own embedded relay (`source: "embedded"`) is governed by `allowServe` and `allowedBinds` through `authorizeRelayBind`, not by `allowedRelays`: loopback hosts, a non-loopback bind hosts only when `allowedBinds` lists it. An external relay on a loopback address still has to be in `allowedRelays`.
+5. With no managed policy, or a policy without `allowedRelays`, hosting is unchanged.
+6. A saved relay address must start with ws:// or wss://. The hosted LUCID relay is recognised by its parsed host name over wss only. The sign-in token travels only over wss, or over plain ws to this machine. The phone page address keeps its meaning for invite links either way.
+7. A policy that is present but cannot be read refuses hosting, and so does a `collab` setting of the wrong type: `collab` that is not an object, `allowedRelays` or `allowedBinds` that is not a list of texts, or `allowServe` that is not true or false. The reason names the setting. A policy that is a list rather than a set of settings refuses hosting too, and so does a relay address with a user name, password, query or fragment. The cases are in `desktop/fixtures/policy_cases/hosting_relay.json`.
+
+**Amendment (2026-12-24, with ADR-0844).** `managedPolicyNow` reads the sources through the loader of ADR-0844, which turns a setting of the wrong type into its strictest value. For `allowServe` that value alone would still allow an external relay, so the loader also keeps which `collab` setting was wrong (`collabProblem`), and hosting is refused with the setting named, as point 7 says.
+
+**Proof.** `desktop/collab/hosting_relay_policy.test.ts` with `hosting_relay_cases.json`; `hosting_relay_policy_file.test.ts` changes the policy file while a share runs; `hosting_relay_dial.test.ts` and `renderer/collab_p2p_relay_check.test.ts` cover the check before each dial; `make demo-P-COLLAB.22` boots the engine with a temp HOME, its own port and a temp `LUCID_MANAGED_CONFIG`, and calls the real routes: an unlisted relay is refused at start and withheld from status with the join path's reason, a listed relay hosts, the loopback embedded relay hosts.
+
+**Consequences.** One rule decides which relays a managed device may use, for joining and hosting alike.
+
+## ADR-0846: P-FLEET.L21, a clone token belongs to the host it was typed or saved for (2026-12-23)
+
+**Status.** Accepted.
+
+**Context.** The two New agent forms (the grid card and the orbit panel) and Settings send a typed git token with a clone, and the engine also uses saved tokens and CI tokens from its environment. A token belongs to the host the user typed or saved it for, in the forms, in the engine, in what git sends and in where Remember stores it.
+
+**Decision.**
+1. One host decision for every token, typed, saved or from the environment: the host the URL parser reads. `parseGitRemote` reads an http(s) address only when the URL parser reads the same host, and never one with a backslash, white space, a control character, a trailing dot in the host, or `?` or `#` before the first path slash. The forms, the vault name and the engine all use it, and `cloneWithToken` refuses any other http(s) address before anything runs. ssh addresses clone as git reads them, except that an address or host starting with "-" is refused.
+2. A pure module (`desktop/renderer/clone_token_host.ts`) binds a typed or pasted token to the host (host and port, lower case) in the address field, http or https. While the address is typed, a host counts once "/" and at least one more character follow it: an unbound token binds then, and a bound token is cleared when the host differs or the address becomes ssh or empty. A keystroke in the token field counts the host shown as it is. A cleared token shows one line, "Token cleared: it was typed for <host>.", which goes away when a new token is typed. Submit checks everything again: an ssh address never sends a token, and an http address sends none and the form says so.
+3. The forms send `pat` with `patHost`. The engine (`typedCloneToken`) uses the token only when `patHost` matches the address's host and refuses it before anything runs when it does not. A request without `patHost` does not use the typed token and says so when the clone fails.
+4. With a token attached, the header reaches git through `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_n` and `GIT_CONFIG_VALUE_n` in its environment, never its argv, scoped to the address's origin (`http.<origin>/.extraHeader`), with `followRedirects=false` set for the full clone address, for its origin and in general. When git's own message says it stopped at a redirect and the address lacks ".git", git itself first tries the address with ".git" under the same header and settings. Otherwise the engine asks the address with `redirect: "manual"` (token only on the same origin, at most 4 redirects and the final answer, 10 s timeout) and clones the final address when every step stays on that origin. When that cannot be reached, the message says the new address can be pasted directly. Otherwise the clone fails naming the other place, unless that name holds part of the token; a final address that holds the token is refused, and every message is redacted.
+5. A saved token carries the host (and port) it was saved for in its vault entry metadata (`host`), which the engine receives beside the token (`LUCID_GIT_HOST_<SLUG>`) and compares exactly. Host names are not secrets and are never on the list of values hidden from agents. A new value written without a host drops the stored host; a rotation keeps it. A token saved earlier without a host is used only where its label or its vault name gives this host; otherwise the clone asks for a token to be saved for that host. Vault names (`gitCredRef`, `gitTokenEnvName`) keep their form without the port. A vault destination carries the host in the `lucid-host` tag beside the value; a pull stores the host its tag gives, and a pulled value without that tag is stored without a host.
+6. The Settings token is the general token main injects as `LUCID_GIT_PAT`. Settings sends it with `patSaved: true`, and the engine uses it, like `LUCID_GIT_PAT` itself, only for github.com, gitlab.com, dev.azure.com and `*.visualstudio.com` by exact name.
+7. CI tokens (`GITHUB_TOKEN`, `GH_TOKEN`, `GITLAB_TOKEN`, the Azure DevOps variables) go only to their provider's public host on its default port, or to the host that `GH_HOST`, `GITHUB_SERVER_URL`, `CI_SERVER_URL` or `SYSTEM_COLLECTIONURI` names. When `GITHUB_SERVER_URL` names a server, GitHub CI tokens go to that server only, whatever `GH_HOST` says; `GH_HOST` names the host when `GITHUB_SERVER_URL` is not set.
+8. The GitHub CLI sign-in fill on `/api/fleet/spawn` applies only to `https://github.com/` addresses and goes through `cloneWithToken`, not the typed-token rule.
+
+**Proof.** `make demo-P-FLEET.L21`: unit tests for the module, the parser, the engine and the vault metadata, local https servers proving a redirect target never sees the header, a same-host rename cloned and a move to another place refused; `desktop/scripts/demo_p_clonehost_1.mjs` drives both forms with real keystrokes, wide and narrow, dark and light, against an isolated QA engine, and fails on the old build.
+
+**Consequences.** Callers that send `pat` without `patHost` (the Rust app on staging: `lucid-api` workspace clone and fleet spawn) clone without the typed token until they send `patHost`. An address that is not plainly one host must be pasted as the host's Clone button shows it. A token clone through a server that redirects to another place fails with that place named. Sending the header needs git 2.31 or newer, and a rejected token says so. A CI token for a self-hosted server needs the CI's own host variable.
+
+## ADR-0844: P-POLICY.5, the administrator's policy comes first, and a policy that cannot be read is the strictest policy (2026-12-23)
+
+**Status.** Accepted.
+
+**Context.** The company policy can come from the machine file, from Windows Group Policy, or from the file `LUCID_MANAGED_CONFIG` names. The TypeScript engine and the Rust engine need one rule for which source applies, for what a file that is present and cannot be read means, and for what a setting of the wrong type means. Both engines read the same cases, `desktop/fixtures/policy_cases/policy_file.json`.
+
+**Decision.**
+1. The machine file and Group Policy are the administrator's sources. When either exists, the variable's file is not merged. When neither exists, the variable's file is the policy. Between the machine file and Group Policy the file wins per setting (ADR-0068). All sections merge this way, `attribution`, `jobs`, `skillRegistry` and `fleet` included. A variable that names a file that does not exist is not a policy. On Windows the machine file is `C:\ProgramData\LucidAgentIDE\managed-config.json`.
+2. `security.crypto.requireFips` is still read from every source on its own (ADR-0473): any source can add the requirement. A variable's file that is not in force and cannot be read adds nothing.
+3. Absent means the file system says there is no such file. A machine path that is a link to a missing file is present. A source that is present and cannot be used is unreadable, not a regular file, over 64 MiB, not a JSON object, nested over 512 levels, or writable by group or others on POSIX. A file is opened once and checked through its handle. A UTF-8 byte-order mark is dropped, and UTF-16 with a mark is decoded.
+4. A source in force that cannot be used puts `STRICTEST_POLICY` in force as a whole, also beside a good second source. `managedConfig()` returns it, so no gate needs a check of its own. `managedConfig()` also names the source and a short reason, for example "group or others can write to it". While it is in force the timed clean-up of attachment copies deletes nothing, because a repair cannot bring a copy back.
+5. Every setting in `ManagedConfig` has one rule in `managed_config.ts`: its type and its strictest value. The policy passes through these rules where it is loaded, and `STRICTEST_POLICY` is built from the same table. A new setting without a rule fails the typecheck. `null` means absent, and unknown keys are kept. In a list, entries of empty text do not count; a list with nothing else is a wrong value, and only `[]` is an empty list. A mistyped `retentionDays` means the normal time, because a short one deletes. In Group Policy, value names are read without regard to case, an empty value is absent, and an empty `Json` value cannot be used. A switch written as text is `0x` with hex digits, or decimal digits. A value with a line break has the wrong type; a line break at its end does not count.
+6. The denylist entry `"*"` stands for every program, read-only and compound commands included. The chat, the fleet and the /goal loop use one check for it (`denies` in `exec_policy.ts`). A deny list that cannot be read closes the allow list beside it.
+7. Group Policy is read with `reg.exe`, with room for 64 MiB and one more try with 15 seconds. Its text counts when it names the key or holds a value. Exit code 1 without output means no policy only when a query of the parent key `HKLM\Software\Policies` answers with its keys and the policy key is not among them, because a company may refuse registry tools and `reg.exe` then gives the same exit code. When `reg.exe` cannot answer, Windows PowerShell is asked once, by its absolute path, without a profile and within 15 seconds; the query also runs in Constrained Language mode. Values are used. "Not there" is no policy, unless `reg.exe` named the key before: two answers that contradict each other are no answer. No answer from either is a source that cannot be used, and so is output over the cap, which is not read again.
+8. The window opens in every case. It says at start and in Settings (Overview and Profile) that the policy cannot be read, with the path and the reason, and that the administrator repairs it. It also names a variable's file that is not used. The engine log has one line for each. The work email question is not asked while the policy cannot be read, because no address could answer it.
+
+**Proof.** `make demo-P-POLICY.5`: the shared cases, one test per setting, and `desktop/scripts/demo_p_policy_5.mjs` with real mouse input in both Settings layouts, wide and narrow, dark and light, for both states.
+
+**Consequences.** A computer whose only policy is a readable file named by the variable, with settings of the right type, works as before. So does a computer without a policy where `reg.exe` or Windows PowerShell can answer. A computer with both an administrator's source and the variable follows the administrator's source alone. A policy file with a mistake in it restricts the app until it is repaired. The strictest policy also turns the in-app update off, so an update that is needed to read a policy has to be installed by hand. While the policy cannot be read, keys in the OS vault are refused on a computer without a FIPS 140-validated module; they stay in the vault and work again after the repair. A repaired file takes effect at the next start.
+
+## ADR-0851: P-REPORT.12, every git LUCID starts on a repository goes through host git, and the report fetches into a copy LUCID keeps (2026-12-23)
+
+**Status.** Accepted.
+
+**Context.** ADR-0399, ADR-0782, ADR-0783 and ADR-0804 set the rule for LUCID's own git on a repository an agent can write: `hostGit` checks the repository's config, forces its own settings and runs no program the repository names, apart from the hooks of a commit the user makes. The commit panel, lane worktrees and Review changes use it. The Engineering Report (ADR-0162), the change graph (P-REPORT.8), the goal loop's scopes (ADR-0057), the vault's `.env` scan (ADR-0477), the monthly code activity count and the Agent folder's worktree repair (ADR-0806) each had their own git call. The report also has needs of its own: it reaches a remote, it prints text a repository supplies, and it must say what it could not read.
+
+**Decision.**
+1. Every git LUCID starts for itself on an existing repository goes through `hostGit` or `hostRepoPaths`. Two exceptions run on a git dir LUCID wrote (`ownGit`, same forced config and environment): the report's copy below, and the picker's date read. Cloning a new address makes a repository and has its own rules (`workspace.ts`).
+2. A report never writes into the user's repository. It fetches into a bare repository in the app's data folder (`report-copies/<hash of the real path>.git` under `engineDataRoot()`, 0700, its config written before each fetch), `desktop/report_copy.ts`. An engine without such a folder, as in development, uses LUCID's own folder. The copies' folder and each copy are real folders, never links. The address and the user's settings are in the copy's config (0600) only for the fetch. The refspec is fixed (`+refs/heads/*:refs/remotes/origin/*`), with no tags, `FETCH_HEAD` or maintenance. The user's objects are an alternate and the user's branch tips are offered to the server, so only new objects are downloaded. git asks an alternate for its tips by running a command; LUCID sets that command to print the tips it already read. A partial clone's objects are not used. The next report removes the copies whose repository left the list and those not used for 30 days. A copy is made again once when an object it relied on is gone. It is also made again when it holds more than 50 packs.
+3. Only https and ssh addresses are fetched (`remoteAddress`), never a path, another protocol or a `<helper>::` form. The user part of an ssh address holds letters, digits and `_ . + -` only, and no address has a `%` before its path. A redirect is not followed, and the report says so. ssh is allowed for this one call and is told not to ask (`BatchMode=yes`, a 15 s connect limit), and so is the user's login helper (`credential.interactive=false`, `GCM_INTERACTIVE=never`), so an unknown host key or a locked key fails. The user's own settings apply as git finds them for the repository's folder: `credential.*`, `http.*`, `ssh.*`, `url.*`, `core.sshCommand` and the object checks (`transfer.fsckObjects`, `fetch.fsckObjects`, `fetch.fsck.*`) from the global and system scope, included files too, with `GIT_SSH_COMMAND`, the proxy variables and the git host token variables. The repository's settings do not. A login that an `insteadOf` adds is used only for the host that setting names. An https fetch that stalls ends by itself (git's low speed limit).
+4. The origin's user name, password and query are removed where the address is read, so the picker, the report and the audit carry none, and the host comes from the parsed address. gh runs in a neutral folder with `-R host/owner/repo`.
+5. What was not read is said, with git's own line for the cause and the shown address in it. A repository host git does not read shows as "not read: its git settings name <key>" in the brief and the annex (`url.<...>.insteadof`: the middle of a key is left out), and the others are still covered. A branch whose newest commit is missing, a branch's log, the origin's branch list or the line totals that git gave no answer for are named with the reason, and a gh answer that is not a list is an error.
+6. A branch is read by its commit id. Commit subjects, authors, branch names and PR titles are plain text in the rendered report: `clean` also writes brackets, address separators, `www.` and `@` as entities, and code spans use `cleanCode`.
+7. `HostGitOptions.top`: the folder must itself be the top of the repository, so one with an empty `.git` is not read as part of a repository around it. For every call the work tree is the folder whose own `.git` leads to the repository.
+8. The picker reads the origin and the branch tips from files (`readRepoFile`: regular files up to 64 MB, never waiting for a pipe), and one git call per repository dates them through an empty repository of LUCID's. sha256 and reftable repositories go through `hostGit`.
+9. The checkout gate and the agent's git broker name git and the subcommand (or the option without its value) in a refusal, never the command line.
+10. The vault scan treats a `.env` in a repository whose history git cannot tell about as the repository's file, so its provider and git names become workspace overrides.
+11. `hostGit` does not download an object a partial clone lacks. Making a lane's worktree, which needs the files, asks for it (`lazyFetch`). A call that runs out of time ends git and its process group.
+12. Keys that start nothing do not keep a repository from being read: `core.editor` (`GIT_EDITOR` is set), `core.worktree` (item 7), `extensions.worktreeConfig` (`config.worktree` is checked like the config; on Windows the file must exist), git-flow's, git-lfs's and gh's own keys, and the plain numbers, switches and lists named in `HOST_ALLOW`. An alias and `gpg.format` are not among them.
+13. Host git's hooks folder is the null device on Linux and macOS, and an empty folder in the app's data folder on Windows (in the temporary folder for an engine without one).
+
+**Proof.** `make demo-P-REPORT.12`: tests on real temp repositories against a local https server (the whole `.git` folder is byte for byte the same after a report; the copy receives only new objects; shallow, sha256, worktree and refused repositories; the user's login helpers, headers, ssh command and included files; a redirect; one unreadable branch), and `desktop/scripts/demo_p_report_12.mjs` with real input, wide and narrow. Measured on a 32-core Linux host: the picker with 12 repositories opens in 4.6 to 5.7 ms (4.4 to 5.2 ms before, run in turn), and a second report of a 470 MB repository with one new commit takes 317 to 340 ms (323 to 351 ms before) and receives under 1.1 KB of objects. On a busy 88-core host with a generated 454 MB repository, the picker opens in 13.9 to 16.3 ms (12.2 to 14.1 ms before) and a second report takes 154 to 188 ms (107 to 155 ms before).
+
+**Consequences.** A repository whose config names a program (a filter, a pager, an ssh command, a credential helper, an alias, an include) is named in the report instead of read, until that setting is moved to the user's global config. An http or file origin is no longer fetched; its local history is still reported. The same goes for an origin that redirects, until its address is updated, and for a login with `%` in it, which belongs in a credential helper. Remote branches fetched for a report no longer show up in the user's own repository. The report's copies take space in the app's data folder, usually far less than the repository.
+
+## ADR-0862: P-FLEET.ASK1, an answer to a Fleet request names the request (2026-12-23)
+
+**Status:** accepted.
+
+**Context.** A Fleet agent can ask for permission several times in one turn, and its request can be answered in several places: the grid, the dock above the prompt box, the orbit card, the vitals popover, the Visualize window, the Knowledge World, the terminal hub and a phone guest. Each of them paints a copy of the status, so what a person reads and what is open can be up to one refresh apart.
+
+**Decision.**
+1. Each open request has an id, a random UUID, new for each request. The status (`pendingApproval.id`) and the `permission` event carry the same one. A remote lane uses the id its request already has.
+2. `POST /api/fleet/answer` takes `{ laneId, askId, allow, scope? }`. An answer counts only when it names the open request, for an allow, a deny and "for this session". Otherwise nothing is answered or remembered, and the reply is `{ ok: false, changed: true, pendingApproval }` with the open request.
+3. Every window sends the id that was painted with the text. On `changed` it shows the open request and "The request has changed. The new one is shown."
+4. Turning full auto on allows the request that is open at that moment, unless managed policy denies it.
+5. An allow through `/api/fleet/answer` counts from 500 ms after the request opened and 500 ms after an answer to that lane was refused with `changed`; earlier it gets the same `changed` reply. A deny counts at once.
+
+**Proof.** `desktop/fleet_answer.test.ts` against a real child process: ids, late, repeated, unnamed and wrong answers, for allow, deny and "for this session", after a respawn and after full auto. The windows: `kgw_asks`, `viz_model`, `hub_tui`, `pwa_view`, `fleet_remote`.
+
+**Consequences.** A script that posts to `/api/fleet/answer` has to send `askId`. A phone page that was open during the update has to be loaded again, once the new page is published, before it can answer.

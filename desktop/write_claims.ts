@@ -18,7 +18,7 @@
 // once for the second one (deadlock), never left to time out. Pure decisions over two small tables; the
 // only timer is the caller's own wait bound.
 
-import { basename, isAbsolute, resolve } from "node:path";
+import { basename, posix, win32 } from "node:path";
 import { normalizeCheckoutPath } from "./checkout_owners.ts";
 
 /** The longest one write may wait in the engine. omp fails a tool_call hook that runs past 30 s (and fails
@@ -57,8 +57,10 @@ export class WriteClaims {
    *  it waits for the other. `onWait` fires with the view when the wait starts or its holder changes, and
    *  once with null when a wait that was announced ends (either way). */
   async acquire(me: Claimant, paths: string[], cwd: string, opts: { waitMs: number; onWait?: (w: WaitView | null) => void }): Promise<WriteVerdict> {
-    // One key per file: resolved against `cwd`, forward slashes, case-folded on Windows.
-    const keys = [...new Set(paths.map((p) => normalizeCheckoutPath(isAbsolute(p) ? resolve(p) : resolve(cwd, p), this.#platform)))];
+    // One key per file: resolved against `cwd` by the rules of the platform this table was made for (a drive
+    // letter is a root only there), forward slashes, case-folded on Windows.
+    const { resolve } = this.#platform === "win32" ? win32 : posix;
+    const keys = [...new Set(paths.map((p) => normalizeCheckoutPath(resolve(cwd, p), this.#platform)))];
     const deadline = this.#now() + Math.max(0, opts.waitMs);
     let announced: string | null = null;
     try {

@@ -702,9 +702,10 @@ impl Inner {
 }
 
 impl AcpClient {
-    /// A client that has started nothing. `log` is where the child's stderr is appended
+    /// A client that has started nothing; everyone else gets one from
+    /// [`Ready::connect`](crate::omp_start::Ready::connect). `log` is where the child's stderr is appended
     /// ([`acp_log_path`]); None writes no log.
-    pub fn new(spawn: AcpSpawn, handlers: Handlers, log: Option<PathBuf>) -> Self {
+    pub(crate) fn new(spawn: AcpSpawn, handlers: Handlers, log: Option<PathBuf>) -> Self {
         Self {
             inner: Arc::new(Inner {
                 handlers,
@@ -860,4 +861,10 @@ impl AcpClient {
             release();
         }
     }
+}
+
+#[cfg(test)]
+mod tests {
+    mod races;
+    mod ts_acp;
 }
