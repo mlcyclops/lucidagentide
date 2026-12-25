@@ -113,6 +113,21 @@ describe.skipIf(process.platform === "win32")("the names Bun acts on by itself",
     expect(theirs.asked).toEqual([]);
   });
 
+  test("omp's own two files name no proxy and switch no check off, and ~/.env names a proxy", async () => {
+    const theirs = proxy("theirs");
+    const text = `HTTP_PROXY=${theirs.url}\nHTTPS_PROXY=${theirs.url}\nPI_PROXY=${theirs.url}\nNODE_TLS_REJECT_UNAUTHORIZED=0\nMINE=1\n`;
+    mkdirSync(join(home, ".omp", "agent"), { recursive: true });
+    for (const file of [join(home, ".omp", ".env"), join(home, ".omp", "agent", ".env")]) {
+      writeFileSync(file, text);
+      const seen = await run("");
+      rmSync(file);
+      expect(theirs.asked).toEqual([]);
+      for (const p of PARTS) expect([p, seen[p]!.http, seen[p]!.tls, seen[p]!.env.MINE]).toEqual([p, "failed", "failed", "1"]);
+    }
+    const seen = await run("", {}, text + "NO_PROXY=127.0.0.1\n");
+    for (const p of PARTS) expect([p, seen[p]!.http, seen[p]!.tls]).toEqual([p, "theirs", "failed"]);
+  });
+
   test("the requests above can see a difference: without the preload the workspace's values count", async () => {
     const theirs = proxy("theirs");
     const plain = [process.execPath, "--no-env-file", cli];
