@@ -188,9 +188,10 @@ pub fn find_session(root: &Path, cwd: &str, explicit: Option<&str>) -> Option<Pa
 #[must_use]
 pub fn session_path_by_id(root: &Path, id: Option<&str>) -> Option<PathBuf> {
     let id = id?;
-    session_files_newest_first(root)
-        .into_iter()
-        .find(|p| p.file_name().is_some_and(|n| n.to_string_lossy().contains(id)))
+    session_files_newest_first(root).into_iter().find(|p| {
+        p.file_name()
+            .is_some_and(|n| n.to_string_lossy().contains(id))
+    })
 }
 
 fn session_files_newest_first(root: &Path) -> Vec<PathBuf> {
@@ -227,7 +228,11 @@ fn session_files_newest_first(root: &Path) -> Vec<PathBuf> {
 fn mtime_ms(st: &std::fs::Metadata) -> f64 {
     use std::os::unix::fs::MetadataExt;
     // i64 seconds/nanos are far inside f64's 52-bit mantissa; `as` is the only lossless-enough form.
-    #[expect(clippy::as_conversions, clippy::cast_precision_loss, reason = "mtime i64 to f64; the value fits")]
+    #[expect(
+        clippy::as_conversions,
+        clippy::cast_precision_loss,
+        reason = "mtime i64 to f64; the value fits"
+    )]
     fn to_f64(v: i64) -> f64 {
         v as f64
     }
@@ -381,11 +386,8 @@ pub fn rate_limits(home: &Path) -> Option<Vec<Budget>> {
     if !p.exists() {
         return None;
     }
-    let db = rusqlite::Connection::open_with_flags(
-        &p,
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-    )
-    .ok()?;
+    let db = rusqlite::Connection::open_with_flags(&p, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .ok()?;
     let mut stmt = db
         .prepare(
             "select label, used_fraction as used, status, resets_at as resetsAt \
@@ -455,7 +457,12 @@ pub struct CacheTotals {
 /// Aggregate [`Session`] turns into the statusline numbers. `home` replaces itself with `~` in the
 /// reported path; `cwd` is the workspace the "current session" is picked for.
 #[must_use]
-pub fn session_stats(home: &Path, root: &Path, cwd: &str, session_arg: Option<&str>) -> Option<SessionStats> {
+pub fn session_stats(
+    home: &Path,
+    root: &Path,
+    cwd: &str,
+    session_arg: Option<&str>,
+) -> Option<SessionStats> {
     let sp = find_session(root, cwd, session_arg)?;
     let s = parse_session(&sp);
     let win = session_ctx_window(&s.model, s.provider.as_deref());
@@ -472,15 +479,31 @@ pub fn session_stats(home: &Path, root: &Path, cwd: &str, session_arg: Option<&s
         path: sp
             .to_string_lossy()
             .strip_prefix(home_str.as_ref())
-            .map_or_else(|| sp.to_string_lossy().into_owned(), |rest| format!("~{rest}")),
+            .map_or_else(
+                || sp.to_string_lossy().into_owned(),
+                |rest| format!("~{rest}"),
+            ),
         model: s.model,
         turns: s.turns.len(),
         window: win,
         current,
-        peak: prompts.iter().copied().fold(f64::NEG_INFINITY, f64::max).max(0.0),
-        context_fill: if win > 0 { current / f64::from(u32::try_from(win).unwrap_or(u32::MAX)) } else { 0.0 },
+        peak: prompts
+            .iter()
+            .copied()
+            .fold(f64::NEG_INFINITY, f64::max)
+            .max(0.0),
+        context_fill: if win > 0 {
+            current / f64::from(u32::try_from(win).unwrap_or(u32::MAX))
+        } else {
+            0.0
+        },
         prompts,
-        cache: CacheTotals { read, write, fresh, hit },
+        cache: CacheTotals {
+            read,
+            write,
+            fresh,
+            hit,
+        },
         cost,
         started: s.started,
     })
@@ -488,7 +511,11 @@ pub fn session_stats(home: &Path, root: &Path, cwd: &str, session_arg: Option<&s
 
 fn pct(x: f64) -> String {
     let rounded = (x * 100.0).round();
-    #[expect(clippy::as_conversions, clippy::cast_possible_truncation, reason = "a fraction 0..1 rounded; i64 never truncates it")]
+    #[expect(
+        clippy::as_conversions,
+        clippy::cast_possible_truncation,
+        reason = "a fraction 0..1 rounded; i64 never truncates it"
+    )]
     {
         format!("{}%", rounded as i64)
     }
@@ -512,11 +539,7 @@ pub fn format_stats(s: Option<&SessionStats>, budgets: Option<&[Budget]>) -> Str
     };
     let mut lines = vec![
         "Lucid session metrics".to_owned(),
-        format!(
-            "  model    {}   ·   turns {}",
-            s.model,
-            s.turns
-        ),
+        format!("  model    {}   ·   turns {}", s.model, s.turns),
         format!("  spend    ${:.4}", s.cost),
         format!(
             "  cache    {} hit  (read {} · write {} · fresh {})",
@@ -533,10 +556,12 @@ pub fn format_stats(s: Option<&SessionStats>, budgets: Option<&[Budget]>) -> Str
             ktok(s.peak)
         ),
     ];
-    if let Some(bs) = budgets
-        .filter(|b| !b.is_empty())
-        .map(|b| b.iter().map(|x| format!("{} {}", x.label, pct(x.used))).collect::<Vec<_>>().join(" · "))
-    {
+    if let Some(bs) = budgets.filter(|b| !b.is_empty()).map(|b| {
+        b.iter()
+            .map(|x| format!("{} {}", x.label, pct(x.used)))
+            .collect::<Vec<_>>()
+            .join(" · ")
+    }) {
         lines.push(format!("  budgets  {bs}"));
     }
     let mut out = lines.join("\n");
@@ -606,7 +631,15 @@ mod tests {
 
     #[test]
     fn session_stats_none_for_missing_session() {
-        assert!(session_stats(Path::new("/"), Path::new("/"), "/x", Some("/no/such/session.jsonl")).is_none());
+        assert!(
+            session_stats(
+                Path::new("/"),
+                Path::new("/"),
+                "/x",
+                Some("/no/such/session.jsonl")
+            )
+            .is_none()
+        );
     }
 
     #[test]
@@ -645,7 +678,12 @@ mod tests {
     const NOW: f64 = 1_787_600_000_000.0;
 
     fn budget(label: &str, used: f64, resets_at: Option<f64>) -> Budget {
-        Budget { label: label.into(), used, status: "ok".into(), resets_at }
+        Budget {
+            label: label.into(),
+            used,
+            status: "ok".into(),
+            resets_at,
+        }
     }
 
     #[test]
@@ -693,7 +731,10 @@ mod tests {
         assert_eq!(ctx_window("asksage-gateway/claude-haiku-4-5"), 200_000);
         assert_eq!(ctx_window("openai-codex/gpt-6.3-astra"), 922_000);
         assert_eq!(ctx_window("unknown-model"), 200_000);
-        assert_eq!(session_ctx_window("gpt-6.3-astra", Some("openai-codex")), 922_000);
+        assert_eq!(
+            session_ctx_window("gpt-6.3-astra", Some("openai-codex")),
+            922_000
+        );
         assert_eq!(session_ctx_window("gpt-6.3-astra", Some("openai")), 272_000);
         assert_eq!(session_ctx_window("claude-haiku-4-5", None), 200_000);
     }
@@ -791,5 +832,4 @@ mod tests {
         assert!(stats.path.starts_with('~'), "{}", stats.path);
         std::fs::remove_dir_all(&d).ok();
     }
-
 }
