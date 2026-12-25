@@ -56,10 +56,41 @@ pub fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> InnerResponse<R> 
     out
 }
 
+/// [`card`] with a dashed border: the form that adds one more (`.prov` with `border-style: dashed`).
+pub fn card_dashed<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> InnerResponse<R> {
+    dashed(ui, &look(ui.ctx()).card, add)
+}
+
+/// A full-width surface drawn as `part` at rest, with its border dashed.
+pub fn dashed<R>(ui: &mut Ui, part: &Part, add: impl FnOnce(&mut Ui) -> R) -> InnerResponse<R> {
+    let mut face = part.rest.clone();
+    let border = std::mem::take(&mut face.border);
+    let out = surface(ui, part, &face, |ui| {
+        ui.set_width(ui.available_width());
+        add(ui)
+    });
+    let edge = out.response.rect.shrink(border.width / 2.0);
+    dashed_rect(ui, edge, face.radius, border);
+    out
+}
+
 /// `.acc`: a collapsible section. Its header names it and carries `count`; `add` draws the body while open.
 pub fn section<R>(
     ui: &mut Ui,
     title: &str,
+    count: &str,
+    open: &mut bool,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> Option<R> {
+    section_sub(ui, title, "", count, open, add)
+}
+
+/// [`section`] with a quiet line beside the title (`.acc-head .sub`). With one, the accessible
+/// name is `title (count)`.
+pub fn section_sub<R>(
+    ui: &mut Ui,
+    title: &str,
+    sub: &str,
     count: &str,
     open: &mut bool,
     add: impl FnOnce(&mut Ui) -> R,
@@ -76,7 +107,7 @@ pub fn section<R>(
     let out = egui::Frame::new().inner_margin(border).show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
         ui.set_width(width - 2.0 * border);
-        header(ui, title, count, open);
+        header(ui, title, sub, count, open);
         open.then(|| {
             // `.acc-pad`.
             let pad = crate::look::MarginPx {
@@ -99,7 +130,7 @@ pub fn section<R>(
     out.inner
 }
 
-fn header(ui: &mut Ui, title: &str, count: &str, open: &mut bool) -> Response {
+fn header(ui: &mut Ui, title: &str, sub: &str, count: &str, open: &mut bool) -> Response {
     const CHEVRON: f32 = 14.0;
     let l = look(ui.ctx());
     let part = &l.section_head;
@@ -109,7 +140,14 @@ fn header(ui: &mut Ui, title: &str, count: &str, open: &mut bool) -> Response {
         part.outer_height(title_style.line_px()),
     );
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
-    resp.widget_info(|| WidgetInfo::selected(Role::Button, ui.is_enabled(), *open, title));
+    resp.widget_info(|| {
+        let name = match (sub.is_empty(), count.is_empty()) {
+            (_, true) => title.to_owned(),
+            (true, false) => format!("{title} {count}"),
+            (false, false) => format!("{title} ({count})"),
+        };
+        WidgetInfo::selected(Role::Button, ui.is_enabled(), *open, name)
+    });
     if resp.clicked() {
         *open = !*open;
     }
@@ -143,11 +181,17 @@ fn header(ui: &mut Ui, title: &str, count: &str, open: &mut bool) -> Response {
         right = at.left() - part.gap;
     }
     let g = title_style.one_line(ui.ctx(), title, l.txt, (right - inner.left()).max(0.0));
+    let after = inner.left() + g.size().x + part.gap;
     painter.galley(
         pos2(inner.left(), inner.center().y - g.size().y / 2.0),
         g,
         l.txt,
     );
+    if !sub.is_empty() {
+        let style = crate::type_scale::CAPTION;
+        let g = style.one_line(ui.ctx(), sub, l.txt_4, (right - after).max(0.0));
+        painter.galley(pos2(after, inner.center().y - g.size().y / 2.0), g, l.txt_4);
+    }
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 

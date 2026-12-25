@@ -1,0 +1,21 @@
+#!/bin/sh
+# Copyright (c) 2026 TechLead 187 LLC
+# SPDX-License-Identifier: BUSL-1.1
+#
+# P-SEC.STARTFOLDER1 (ADR-0858): what omp starts when it starts itself again (start_preload.ts names this file as
+# process.execPath; Linux and macOS). omp does that from the workspace, so Bun gets the flags that keep it from reading
+# the workspace's bunfig.toml, dotenv files and tsconfig.json:
+#   omp's script   the flags and the preload, as at omp's own start (desktop/omp_bin.ts ompLaunch)
+#   -e             the flags (omp's supervisor of commands it runs for itself)
+#   install        no dotenv files (omp's installer names its folder; --tsconfig-override stops an install)
+#   anything else  nothing: a program the agent starts reads the project's files
+# `exec`, so no process stays in between. No program from PATH is used.
+dir=${0%/*}
+bun=${LUCID_OMP_BUN:-$dir/../../../runtimes/bun}
+case $1 in
+  "$LUCID_OMP_SCRIPT" | */pi-coding-agent/dist/cli.js)
+    [ $# -gt 0 ] && exec "$bun" "--config=$dir/empty_bunfig.toml" --no-env-file "--tsconfig-override=$dir/empty_tsconfig.json" --preload "$dir/start_preload.ts" "$@" ;;
+  -e) exec "$bun" "--config=$dir/empty_bunfig.toml" --no-env-file "--tsconfig-override=$dir/empty_tsconfig.json" "$@" ;;
+  install) exec "$bun" --no-env-file "$@" ;;
+esac
+exec "$bun" "$@"

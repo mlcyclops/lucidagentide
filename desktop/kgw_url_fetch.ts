@@ -239,7 +239,8 @@ async function readCapped(res: Response, max: number): Promise<Uint8Array | null
 }
 
 function decode(bytes: Uint8Array, charset: string | undefined): string {
-  try { return new TextDecoder(charset || "utf-8").decode(bytes); }
+  // The page names its own charset: a label the runtime does not know throws and falls back to UTF-8.
+  try { return new TextDecoder((charset || "utf-8") as ConstructorParameters<typeof TextDecoder>[0]).decode(bytes); }
   catch { return new TextDecoder("utf-8").decode(bytes); }
 }
 

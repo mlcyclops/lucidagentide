@@ -24,6 +24,7 @@ use lucid_ui_kit::widgets::tip_text::tip_value;
 use lucid_ui_kit::widgets::{Popover, icon_button, one_line_label, tooltip};
 use serde_json::Value as Json;
 
+use crate::areas::settings::form::clicked_once;
 use crate::areas::{AreaCtx, AreaId, EngineCall, EngineError};
 
 const KB: f64 = 1024.0;
@@ -1402,7 +1403,7 @@ impl Attach {
             for a in &mut self.images {
                 ui.horizontal(|ui| {
                     thumb(ui, a, 44.0);
-                    if icon_button(ui, "\u{d7}", REMOVE_IMAGE).clicked() {
+                    if clicked_once(&icon_button(ui, "\u{d7}", REMOVE_IMAGE)) {
                         drop_image = Some(a.id.clone());
                     }
                 });
@@ -1538,7 +1539,7 @@ fn chip_ui(ui: &mut Ui, c: &Chip, retention_days: f64, mut removed: Option<&mut 
                     );
                     let name = format!("Remove {}", c.name);
                     x.widget_info(|| WidgetInfo::labeled(A11yRole::Button, true, &name));
-                    **flag = tooltip(x, &tip).clicked();
+                    **flag = clicked_once(&tooltip(x, &tip));
                 }
             });
         })
