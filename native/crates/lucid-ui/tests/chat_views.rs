@@ -8,6 +8,7 @@
 //! with a clean box audit.
 
 mod chat_fake;
+mod lockdown_off;
 
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
@@ -19,7 +20,6 @@ use egui::{Key, Vec2};
 use egui_kittest::kittest::Queryable;
 use egui_kittest::{Harness, SnapshotOptions};
 use lucid_ui::areas::chat::ChatArea;
-use lucid_ui::areas::chat::views::stall::stall_ui;
 use lucid_ui::areas::{
     Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, EngineStream, Requests, StreamCall,
 };
@@ -42,6 +42,7 @@ struct RouteEngine {
     chat: Option<&'static str>,
     routes: Arc<Mutex<HashMap<&'static str, VecDeque<&'static str>>>>,
     held: Arc<Mutex<Vec<EngineReply>>>,
+    needed: Arc<Mutex<usize>>,
 }
 
 impl fmt::Debug for RouteEngine {
@@ -89,11 +90,24 @@ impl RouteEngine {
 
 impl Engine for RouteEngine {
     fn call(&self, call: EngineCall, reply: EngineReply) {
+        if let Some(body) = lockdown_off::answer(&call.path) {
+            return reply(Ok(body.to_owned()));
+        }
         let path = call.path.clone();
         // The composer's attachment policy fetch is not what these tests count; it answers
         // enabled, as shipped, so the evidence shows the "+".
         if path == "/api/attachments/policy" {
             reply(Ok(r#"{"ok":true,"data":{"enabled":true,"files":10,"bytes":26214400,"retentionDays":7}}"#.to_owned()));
+            return;
+        }
+        // Nor is the word that omp will be needed; `needed` counts it.
+        if path == "/api/needed" {
+            *self.needed.lock().expect("needed") += 1;
+            return;
+        }
+        // Nor is the profile, asked once for the name that signs the user's messages.
+        if path == "/api/settings" {
+            reply(Err(EngineError::NotStarted));
             return;
         }
         self.calls.lock().expect("calls").push(call);
@@ -167,6 +181,17 @@ fn type_enter<S>(h: &mut Harness<'static, S>, text: &str) {
     h.run();
 }
 
+/// Enter while a turn runs, then "Queue for next turn" on the chooser.
+fn queue<S>(h: &mut Harness<'static, S>, text: &str) {
+    type_enter(h, text);
+    choose_queue(h);
+}
+
+fn choose_queue<S>(h: &mut Harness<'static, S>) {
+    h.get_by_label("Queue for next turn").click();
+    h.run();
+}
+
 fn staged(h: &Harness<'static, Direct>) -> Vec<String> {
     h.state()
         .area
@@ -197,18 +222,22 @@ fn toast_titles(h: &Harness<'static, Direct>) -> Vec<String> {
 fn staging_update_and_remove() {
     let mut h = direct(RouteEngine::new(None), 0.25);
     type_enter(&mut h, "first");
-    type_enter(&mut h, "second");
-    type_enter(&mut h, "third");
+    queue(&mut h, "second");
+    queue(&mut h, "third");
     assert_eq!(staged(&h), ["second", "third"]);
     assert_eq!(field(&h), "");
     assert_eq!(h.get_all_by_label("next turn").count(), 2);
     assert!(h.query_by_label("second").is_some(), "pill text shown");
 
-    type_enter(&mut h, "third");
+    queue(&mut h, "third");
     assert_eq!(staged(&h), ["second", "third"], "duplicate refused");
     let toasts = h.state().requests.take_toasts();
     assert_eq!(toasts[0].title, "Not staged");
     assert_eq!(toasts[0].desc, "already staged (same as the last item).");
+    h.get_by_label("Cancel: put the text back in the composer")
+        .click();
+    h.run();
+    assert_eq!(field(&h), "third");
     // Clear the refused text so Update has no draft to protect.
     for _ in 0..5 {
         h.key_press(Key::Backspace);
@@ -233,6 +262,7 @@ fn staging_update_and_remove() {
     h.run();
     h.key_press(Key::Enter);
     h.run();
+    choose_queue(&mut h);
     assert_eq!(staged(&h), ["second", "third"]);
 
     h.get_all_by_label("Remove staged prompt")
@@ -249,7 +279,7 @@ fn turn_end_sends_the_first_staged_prompt() {
     let engine = RouteEngine::new(None);
     let mut h = direct(engine.clone(), 0.25);
     type_enter(&mut h, "first");
-    type_enter(&mut h, "next");
+    queue(&mut h, "next");
     let chat = engine.take_held().pop().expect("chat reply");
     chat(Ok("{\"type\":\"done\",\"text\":\"ok\"}\n".to_owned()));
     h.run();
@@ -258,13 +288,29 @@ fn turn_end_sends_the_first_staged_prompt() {
     assert_eq!(staged(&h), Vec::<String>::new());
 }
 
+/// omp stays while prompts wait (docs/parity/lean-start.md). The window starts it, not this area.
+#[test]
+fn omp_stays_while_prompts_are_staged() {
+    let engine = RouteEngine::new(None);
+    let mut h = direct(engine.clone(), 0.25);
+    let needed = || *engine.needed.lock().expect("needed");
+    type_enter(&mut h, "first");
+    h.run_steps(20);
+    assert_eq!(needed(), 0, "nothing is staged");
+    queue(&mut h, "next");
+    h.run_steps(20);
+    assert_eq!(needed(), 1);
+    h.run_steps(300);
+    assert_eq!(needed(), 2, "again after a minute");
+}
+
 /// CHAT-115, CHAT-119, CHAT-127, APPA-406, APPA-415, APPA-416.
 #[test]
 fn stop_guard_stop_holds_and_send_now() {
     let engine = RouteEngine::new(None);
     let mut h = direct(engine.clone(), 0.01);
     type_enter(&mut h, "first");
-    type_enter(&mut h, "later");
+    queue(&mut h, "later");
     // A press within 600 ms of Stop appearing counts as Send: nothing is cancelled.
     h.get_by_label("Stop").click();
     h.run();
@@ -316,7 +362,7 @@ fn context_menu_copy_and_steer() {
         );
     let mut h = direct(engine.clone(), 0.25);
     type_enter(&mut h, "first");
-    type_enter(&mut h, "note one");
+    queue(&mut h, "note one");
 
     h.get_by_label("note one").click_secondary();
     h.run();
@@ -339,7 +385,7 @@ fn context_menu_copy_and_steer() {
     assert_eq!(staged(&h), Vec::<String>::new());
 
     // A refused steer keeps the text staged and says the engine's reason.
-    type_enter(&mut h, "note two");
+    queue(&mut h, "note two");
     h.get_by_label("note two").click_secondary();
     h.run();
     h.get_by_label("Steer running turn").click();
@@ -371,7 +417,7 @@ fn a_lost_connection_keeps_the_queue() {
     let engine = RouteEngine::new(None);
     let mut h = direct(engine.clone(), 0.25);
     type_enter(&mut h, "first");
-    type_enter(&mut h, "next");
+    queue(&mut h, "next");
     let chat = engine.take_held().pop().expect("chat reply");
     chat(Err(EngineError::Failed("reset".to_owned())));
     h.run_steps(8);
@@ -384,7 +430,7 @@ fn a_refused_steer_after_stop_keeps_the_text() {
     let engine = RouteEngine::new(None);
     let mut h = direct(engine.clone(), 0.01);
     type_enter(&mut h, "first");
-    type_enter(&mut h, "note");
+    queue(&mut h, "note");
     // No route: the interject reply is held and refused only after Stop.
     h.get_by_label("note").click_secondary();
     h.run();
@@ -407,8 +453,8 @@ fn direct_send_clears_the_update_slot() {
     let engine = RouteEngine::new(None);
     let mut h = direct(engine.clone(), 0.25);
     type_enter(&mut h, "first");
-    type_enter(&mut h, "A");
-    type_enter(&mut h, "B");
+    queue(&mut h, "A");
+    queue(&mut h, "B");
     h.get_all_by_label("Update").next().expect("Update").click();
     h.run();
     assert_eq!(field(&h), "A");
@@ -421,7 +467,7 @@ fn direct_send_clears_the_update_slot() {
     h.key_press(Key::Enter);
     h.run();
     assert_eq!(engine.body(1)["text"], "A");
-    type_enter(&mut h, "C");
+    queue(&mut h, "C");
     assert_eq!(staged(&h), ["B", "C"]);
 }
 
@@ -449,7 +495,10 @@ fn chips_between_prose_replace_the_window() {
     type_enter(&mut h, "test **it**");
     // APPA-209: the user prompt renders its inline markdown (no literal asterisks).
     assert!(h.query_by_label_contains("**it**").is_none());
-    assert!(h.query_by_label("it").is_some());
+    assert!(
+        h.query_by_label("test it").is_some(),
+        "read out as one text"
+    );
     assert!(h.query_by_label("bash cargo test -p lucid-ui").is_some());
     assert!(h.query_by_label("I read the parser first.").is_some());
     assert!(h.query_by_label("The tests pass now.").is_some());
@@ -482,7 +531,12 @@ fn settled_turn_views() {
             .is_none()
     );
     assert!(h.query_by_label("Keep the tail after the loop.").is_some());
-    // Every call fired before the prose, so no chips: the step window stays.
+    // Every call fired before the prose, so no chips: the step window stays, folded to its summary.
+    assert!(
+        h.query_by_label_contains("Running the chat tests")
+            .is_none()
+    );
+    open_steps(&mut h);
     assert!(
         h.query_by_label("Running the chat tests \u{b7} 1 m 5 s")
             .is_some()
@@ -555,14 +609,110 @@ fn settled_turn_views() {
     std::fs::remove_dir_all(&dir).expect("cleanup");
 }
 
+/// CHAT-109, APPA-271: a chip opens to what the call did, its tool and time, and its arguments.
+#[test]
+fn a_chip_opens_to_its_call() {
+    let mut h = direct(RouteEngine::new(Some(CHIPS)), 0.25);
+    type_enter(&mut h, "test it");
+    let chip = "bash cargo test -p lucid-ui";
+    h.get_by_role_and_label(Role::Button, chip).click();
+    h.run();
+    assert!(h.query_by_label("Running the chat tests").is_some());
+    assert!(h.query_by_label_contains("Tool: bash").is_some());
+    h.get_by_role_and_label(Role::Button, chip).click();
+    h.run();
+    assert!(h.query_by_label_contains("Tool: bash").is_none());
+}
+
+const REPORT: &str = "Generate engineering report";
+
+/// APPA-274, APPA-275, APPA-352: the footer of a settled turn with tools counts its steps, sends what
+/// was observed, and offers the saved report.
+#[test]
+fn a_run_report_is_written_and_opens() {
+    let saved = r#"{"ok":true,"data":{"kind":"brief","id":"7","rel":"7-evals.md","title":"Run"}}"#;
+    let text = r##"{"ok":true,"data":{"kind":"brief","rel":"7-evals.md","markdown":"# Run"}}"##;
+    let engine = RouteEngine::new(Some(TURN))
+        .route("/api/subagents", RUNS)
+        .route("/api/eval/report", saved)
+        .route("/api/report?kind=brief&rel=7-evals.md", text);
+    let mut h = direct(engine.clone(), 0.25);
+    type_enter(&mut h, "fix the parser");
+    assert!(
+        h.query_by_label("\u{b7} 3 steps \u{b7} 0 files").is_some(),
+        "the run's figures"
+    );
+    h.get_by_label(REPORT).click();
+    h.run();
+    let at = engine
+        .paths()
+        .iter()
+        .position(|p| p == "/api/eval/report")
+        .expect("the report was asked for");
+    let body = engine.body(at);
+    assert_eq!(body["tools"].as_array().map(Vec::len), Some(3));
+    assert_eq!(body["failures"].as_array().map(Vec::len), Some(2));
+    assert_eq!(body["subagents"], 1);
+    assert!(h.query_by_label("Run report ready:").is_some());
+    h.get_by_label("Open report").click();
+    h.run();
+    let opened = h.state().requests.take_events().into_iter().any(
+        |e| matches!(e, lucid_ui::areas::ShellEvent::OpenInIde { code, .. } if code == "# Run"),
+    );
+    assert!(opened, "the report shows in the editor");
+}
+
+/// APPA-352: an answer without a tool call has no footer.
+#[test]
+fn a_plain_answer_offers_no_report() {
+    let plain = concat!(
+        r#"{"type":"token","text":"Four."}"#,
+        "\n",
+        r#"{"type":"done"}"#,
+        "\n"
+    );
+    let mut h = direct(RouteEngine::new(Some(plain)), 0.25);
+    type_enter(&mut h, "what is 2 + 2?");
+    assert!(h.query_by_label("Four.").is_some());
+    assert!(h.query_by_label(REPORT).is_none());
+}
+
+/// A report that could not be saved says so, and the button is back for another try.
+#[test]
+fn a_failed_report_can_be_asked_for_again() {
+    let engine = RouteEngine::new(Some(CHIPS)).route(
+        "/api/eval/report",
+        r#"{"ok":false,"error":"could not save report"}"#,
+    );
+    let mut h = direct(engine, 0.25);
+    type_enter(&mut h, "test it");
+    h.get_by_label(REPORT).click();
+    h.run();
+    let toasts = h.state().requests.take_toasts();
+    assert_eq!(toasts[0].title, "Could not generate report");
+    assert!(h.query_by_label(REPORT).is_some());
+}
+
+/// Opens the settled step window by its summary ("5 steps ...").
+fn open_steps<S: 'static>(h: &mut Harness<'static, S>) {
+    h.get_by(|n| {
+        n.role() == Role::DisclosureTriangle && n.label().is_some_and(|l| l.contains(" step"))
+    })
+    .click();
+    h.run();
+}
+
 /// CHAT-135, CHAT-136, CHAT-137, CHAT-138.
 #[test]
 fn step_window_folds_short_calls() {
     let mut h = direct(RouteEngine::new(Some(STEPS)), 0.25);
     type_enter(&mut h, "check");
-    h.get_by_label("Read 2 files, processing 1").click();
+    open_steps(&mut h);
+    // Neighbours fold together; a long call has its own row, and what follows it folds anew.
+    h.get_by_label("Read 2 files").click();
     h.run();
-    // The repeat of the first read counts as processing, listed with the quick calls.
+    h.get_by_label("Processing (1)").click();
+    h.run();
     assert_eq!(h.get_all_by_label("Reading src/a.ts").count(), 2);
     let row = "Running the chat tests \u{b7} 1 m 5 s";
     assert!(h.query_by_label("cargo test -p lucid-ui").is_none());
@@ -582,24 +732,10 @@ fn slow_notice_and_one_toast() {
         toasts[0].desc.lines().nth(1),
         Some("Waiting on: bash cargo build (12m) \u{b7} task ParserFix (3m)")
     );
-
-    let mut v = Harness::builder()
-        .with_size(Vec2::new(480.0, 120.0))
-        .build_ui(|ui| {
-            let pending = lucid_ui::areas::chat::stall::SlowPending {
-                label: "bash cargo build".into(),
-                elapsed_ms: 720_000.0,
-            };
-            stall_ui(ui, 180_000.0, &[pending]);
-        });
-    v.run();
+    // The status line names the wait; the thread itself stays quiet, as in the original.
     assert!(
-        v.query_by_label("Working \u{b7} waiting on 1 task \u{b7} quiet for 3 min")
-            .is_some()
-    );
-    assert!(
-        v.query_by_label("Waiting on: bash cargo build (12m)")
-            .is_some()
+        h.query_by_label_contains("waiting on 2 tasks").is_some(),
+        "phase line"
     );
 }
 
@@ -608,6 +744,7 @@ fn shell(engine: RouteEngine, theme: &str, size: Vec2) -> Harness<'static, Shell
     shell.set_theme(theme);
     let mut h = Harness::builder()
         .with_size(size)
+        .with_max_steps(8)
         .build_ui_state(|ui, shell: &mut Shell| shell.ui(ui), shell);
     h.run();
     h
@@ -624,12 +761,14 @@ fn save(h: &mut Harness<'static, Shell>, name: &str) {
 fn stack_evidence(theme: &str, size: Vec2, tag: &str) {
     let mut h = shell(RouteEngine::new(None), theme, size);
     type_enter(&mut h, "Refactor the parser");
-    type_enter(
+    queue(
         &mut h,
         "Then add a regression test for the dropped last line and run the whole chat suite",
     );
-    type_enter(&mut h, "Summarize what changed");
+    queue(&mut h, "Summarize what changed");
     save(&mut h, &format!("CHAT-112-after-{tag}"));
+    type_enter(&mut h, "Also check the Windows paths");
+    save(&mut h, &format!("APPA-486-after-{tag}"));
 }
 
 /// A settled tool-using turn with its badge and judgment window open.
@@ -680,4 +819,31 @@ fn turn_lucid_light_wide() {
 #[test]
 fn turn_lucid_light_narrow() {
     turn_evidence("lucid-light", NARROW, "lucid-light-narrow");
+}
+
+/// APPA-486, APPA-489, APPA-491: a send mid-turn asks first; Cancel and Push mid-turn.
+#[test]
+fn chooser_cancels_or_pushes() {
+    let engine =
+        RouteEngine::new(None).route("/api/interject", "{\"ok\":true,\"data\":{\"pending\":1}}");
+    let mut h = direct(engine.clone(), 0.25);
+    type_enter(&mut h, "first");
+    type_enter(&mut h, "also this");
+    assert_eq!(staged(&h), Vec::<String>::new(), "nothing staged unasked");
+    assert_eq!(field(&h), "");
+    h.get_by_label("Cancel: put the text back in the composer")
+        .click();
+    h.run();
+    assert_eq!(field(&h), "also this");
+    assert!(h.query_by_label("Queue for next turn").is_none());
+
+    h.get_by_role(Role::MultilineTextInput).focus();
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    h.get_by_label("Push mid-turn").click();
+    h.run();
+    assert_eq!(engine.paths(), ["/api/chat", "/api/interject"]);
+    assert_eq!(engine.body(1)["text"], "also this");
+    assert!(h.query_by_label("Pushed mid-turn: also this").is_some());
 }

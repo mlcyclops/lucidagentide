@@ -1018,7 +1018,7 @@ impl Inner {
     /// End the lane's omp; whether its end is confirmed.
     fn stop_client(lane: &Lane) -> bool {
         let omp = lane.state().omp.clone();
-        omp.is_none_or(|omp| omp.client().stop())
+        omp.is_none_or(|omp| omp.stop())
     }
 
     /// Bring a lane without a living omp back in place: the same id, folder, model and name, its
@@ -1084,7 +1084,7 @@ impl Inner {
         let stopped = || lane.state().status == LaneStatus::Stopped;
         let started = (|| {
             // A session has one writer: it is not loaded while its previous process may still run.
-            let ended = old.is_none_or(|old| old.client().stop());
+            let ended = old.is_none_or(|old| old.stop());
             let held = lane.state().held.as_ref().map(|held| held.identity.clone());
             if !ended && !held.is_some_and(|held| end_holder_process(&held, &SystemProbe)) {
                 return Err("The previous agent process could not be confirmed stopped.".to_owned());
@@ -1623,7 +1623,7 @@ impl Inner {
             (omp, state.held.take())
         };
         self.write_parked(lane);
-        let confirmed = omp.client().stop();
+        let confirmed = omp.stop();
         self.forget(lane, held, confirmed);
         let status = {
             let mut state = lane.state();
@@ -2769,7 +2769,7 @@ impl LaneManager {
             } else {
                 self.inner.set_status(&lane, LaneStatus::Stopped);
                 lane.turns.stop();
-                omp.client().stop();
+                omp.stop();
             }
         }
     }

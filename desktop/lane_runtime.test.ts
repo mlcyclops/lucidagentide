@@ -9,7 +9,7 @@
 //   - a new build gets its own copy, and cleanup never deletes the current copy or one a held lane's record names.
 
 import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join, sep } from "node:path";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
@@ -17,6 +17,7 @@ import { resolveExplicitPythonRuntime } from "@oh-my-pi/pi-coding-agent/eval/py/
 import { cfgPythonInterpreter } from "@oh-my-pi/pi-coding-agent/eval/settings";
 import { HolderPool } from "./lane_holder.ts";
 import { installResources, LaneRuntime, PYTHON_OVERLAY, pythonOverlayYaml } from "./lane_runtime.ts";
+import { ompScript, resolveOmpBin } from "./omp_bin.ts";
 
 const made: string[] = [];
 afterAll(() => { for (const d of made) rmSync(d, { recursive: true, force: true }); });
@@ -218,6 +219,41 @@ describe("a held lane's Python kernel runs on the copy", () => {
     const dir = (await rt.prepare())!;
     rmSync(join(dir, PYTHON_OVERLAY));
     expect(rt.map(dir, join(resources, "repo", "node_modules", ".bin", "omp.exe"), [], {}, lanes(data)).env.PI_CONFIG_FILES).toBeUndefined();
+  });
+});
+
+describe.skipIf(process.platform === "win32")("omp is started by its own file", () => {
+  /** An install whose `.bin/omp` is a link to a script that reads its data beside itself, as omp's does. */
+  function linked() {
+    const { resources, data } = install();
+    const pkg = join(resources, "repo", "node_modules", "@oh-my-pi", "pi-coding-agent", "dist");
+    writeFileSync(join(pkg, "cli.js"), "#!/usr/bin/env bun\nconsole.log(await Bun.file(new URL('rules.json', import.meta.url)).text());\n");
+    chmodSync(join(pkg, "cli.js"), 0o755);
+    writeFileSync(join(pkg, "rules.json"), "its data");
+    const link = join(resources, "repo", "node_modules", ".bin", "omp");
+    symlinkSync(join("..", "@oh-my-pi", "pi-coding-agent", "dist", "cli.js"), link);
+    return { resources, data, pkg, link };
+  }
+  const run = (cmd: string) => Bun.spawnSync([cmd], { stdout: "pipe", stderr: "ignore" });
+
+  test("in the install and in a held lane's copy it finds its data", async () => {
+    const { resources, data, pkg, link } = linked();
+    const copies = new LaneRuntime({ resources, root: join(data, "lane-runtime"), platform: "linux", arch: "x64", log: () => {} });
+    const dir = (await copies.prepare())!;
+    const found = resolveOmpBin({ envBin: link, home: data, exeSuffix: "", join, pathBin: null }, (c) => run(c).exitCode === 0);
+    expect(found).toMatchObject({ bin: join(pkg, "cli.js"), proven: true });
+    const { cmd } = copies.map(dir, found.bin, [], {}, lanes(data));
+    expect(cmd).toBe(join(dir, "repo", "node_modules", "@oh-my-pi", "pi-coding-agent", "dist", "cli.js"));
+    for (const omp of [found.bin, cmd]) expect(run(omp).stdout.toString()).toBe("its data\n");
+  });
+
+  test("any other program keeps its name", () => {
+    const { data, pkg, link } = linked();
+    mkdirSync(data, { recursive: true });
+    const shim = join(data, "omp"); // a version manager's shim: a link to its own program
+    symlinkSync(process.execPath, shim);
+    for (const p of [shim, join(pkg, "cli.js"), join(data, "gone"), "/usr/bin/env"]) expect(ompScript(p)).toBe(p);
+    expect(ompScript(link)).toBe(join(pkg, "cli.js"));
   });
 });
 

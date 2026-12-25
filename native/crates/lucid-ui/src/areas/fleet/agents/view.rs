@@ -9,11 +9,14 @@ use std::time::Duration;
 
 use egui::text::{CCursor, CCursorRange};
 use egui::{
-    Align2, Button, Color32, CornerRadius, FontId, Frame, Id, Key, Label, Margin, Modifiers, Order,
-    Rect, Response, RichText, Role, ScrollArea, Sense, Slider, Stroke, StrokeKind, TextEdit, Ui,
-    WidgetInfo, pos2, vec2,
+    Button, Color32, CornerRadius, Frame, Id, Key, Label, Margin, Modifiers, Order, Rect, Response,
+    RichText, Role, ScrollArea, Sense, Slider, Stroke, StrokeKind, TextEdit, Ui, WidgetInfo, pos2,
+    vec2,
 };
+use lucid_ui_kit::look::look;
+use lucid_ui_kit::paint::{BoxShadow, Gradient, alpha, box_shadows, fill_rect, mix, paint_icon};
 use lucid_ui_kit::theme::Palette;
+use lucid_ui_kit::type_scale::TypeStyle;
 use lucid_ui_kit::widgets::tooltip;
 
 use super::super::super::AreaCtx;
@@ -25,13 +28,22 @@ use super::store::{self, AgentColor, AgentRecord, Purpose, Theme, norm_folder};
 use super::{
     ADD_ID, Activate, AddFlow, Agents, HOVER_GRACE_S, HOVER_INTENT_S, Module, RING_S, UNDO_S,
 };
+use crate::areas::settings::form::clicked_once;
 
-/// The rail's width with Agents shown, and collapsed.
-const RAIL_W: f32 = 112.0;
-const RAIL_COLLAPSED_W: f32 = 44.0;
-/// A tile's height and the gap between tiles.
-const TILE_H: f32 = 76.0;
-const TILE_GAP: f32 = 8.0;
+/// `.rail-head`: two 32 by 30 buttons, 6 apart; the shell draws the left one (expand).
+const HEAD: (f32, f32, f32) = (32.0, 30.0, 6.0);
+/// `.agr-tile`: the metric tile around 28 px of art and a 10 px caption.
+const TILE_H: f32 = 51.5;
+/// `.agr-list { gap }`.
+const TILE_GAP: f32 = 7.0;
+/// `.tile { border-radius }`.
+const TILE_R: f32 = 12.0;
+/// `.agr-art`: 28 tall in the shape the art is drawn in.
+const ART: egui::Vec2 = vec2(37.0, 28.0);
+/// `.agr-arrow`.
+const ARROW_H: f32 = 14.0;
+/// `.agents-view:not(:hover)`: how much of a resting tile shows.
+const REST: f32 = 0.55;
 /// The popouts' width.
 const POP_W: f32 = 290.0;
 /// Shown on the controls of rows this slice leaves for later.
@@ -81,20 +93,26 @@ fn art_state(s: &Agents, id: &str) -> ArtState {
     }
 }
 
-/// Draws the rail into the right of `ui` and the popouts above it.
+/// Draws the toggle at the right of the rail's head and, with Agents shown, the list under it and
+/// the popouts above everything. `ui` is the whole rail inside its padding.
 pub(super) fn draw(ui: &mut Ui, ctx: &AreaCtx<'_>, s: &mut Agents, now: f64) {
-    let width = if s.shown { RAIL_W } else { RAIL_COLLAPSED_W };
-    egui::Panel::right("fleet-agents-rail")
-        .resizable(false)
-        .exact_size(width)
-        .frame(Frame::new().inner_margin(Margin::symmetric(6, 0)))
-        .show(ui, |ui| {
+    let all = ui.max_rect();
+    let hot = ui.rect_contains_pointer(all.expand(8.0));
+    let (w, h, gap) = HEAD;
+    let at = pos2(all.center().x + f32::midpoint(w, gap), all.top() + h / 2.0);
+    ui.scope(|ui| {
+        if s.shown && !hot {
+            ui.multiply_opacity(REST);
+        }
+        toggle(ui, s, Rect::from_center_size(at, vec2(w, h)));
+    });
+    if s.shown {
+        let body = all.with_min_y(all.top() + h + gap);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
             ui.spacing_mut().item_spacing = vec2(6.0, TILE_GAP);
-            ui.horizontal(|ui| toggle(ui, s));
-            if s.shown {
-                rail(ui, ctx, s, now);
-            }
+            rail(ui, s, now);
         });
+    }
     if s.shown {
         let screen = ui.ctx().content_rect();
         module(ui, ctx, s, now, screen);
@@ -160,22 +178,45 @@ fn folder_popout(ui: &mut Ui, ctx: &AreaCtx<'_>, s: &mut Agents, screen: Rect) {
 }
 
 /// The mini Lucid toggle (`#railAgents`).
-fn toggle(ui: &mut Ui, s: &mut Agents) {
-    let (rect, resp) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::click());
+fn toggle(ui: &mut Ui, s: &mut Agents, rect: Rect) {
+    let resp = ui.interact(rect, Id::unique("rail-agents"), Sense::click());
     let name = if s.shown {
         "Show metrics"
     } else {
         "Show Agents"
     };
     resp.widget_info(|| WidgetInfo::selected(Role::Button, true, s.shown, name));
+    let l = look(ui.ctx());
     let p = ui.painter();
-    if s.shown || resp.hovered() {
-        p.rect_filled(rect, 6, ui.visuals().widgets.hovered.weak_bg_fill);
+    if s.shown {
+        let glow = BoxShadow {
+            offset: vec2(0.0, 0.0),
+            blur: 14.0,
+            spread: -6.0,
+            color: alpha(l.hero, 0.8),
+            inset: false,
+        };
+        box_shadows(p, rect, 8.0, [glow].iter());
+        let fill = Gradient::linear(162.0, mix(l.hero, 0.14, l.bg_3), l.bg_2);
+        fill_rect(p, rect, 8, &fill.into());
+    } else {
+        p.rect_filled(rect, 8, if resp.hovered() { l.bg_3 } else { l.bg_2 });
     }
+    let edge = if s.shown {
+        mix(l.hero, 0.42, l.line)
+    } else {
+        l.line
+    };
+    p.rect_stroke(rect, 8, Stroke::new(1.0, edge), StrokeKind::Inside);
     if resp.has_focus() {
-        p.rect_stroke(rect, 6, ui.visuals().selection.stroke, StrokeKind::Inside);
+        p.rect_stroke(rect, 8, ui.visuals().selection.stroke, StrokeKind::Inside);
     }
-    toggle_art(p, rect.center(), 20.0);
+    // `.agr-tb-fig`: muted until it is on or under the pointer.
+    let mut p = p.clone();
+    if !s.shown && !resp.hovered() {
+        p.multiply_opacity(0.8);
+    }
+    toggle_art(&p, rect.center(), 22.0);
     let clicked = resp.clicked();
     tooltip(resp, if s.shown { TOGGLE_ON } else { TOGGLE_OFF });
     if clicked {
@@ -192,13 +233,12 @@ enum Step {
 }
 
 /// The list with its arrows and the Undo button.
-fn rail(ui: &mut Ui, ctx: &AreaCtx<'_>, s: &mut Agents, now: f64) {
-    let p = ctx.palette();
+fn rail(ui: &mut Ui, s: &mut Agents, now: f64) {
     let pitch = TILE_H + TILE_GAP;
     let undo_live = s.undo.as_ref().is_some_and(|(_, t)| now - t < UNDO_S);
     let footer = if undo_live { 34.0 } else { 0.0 };
     // Whole tiles only, so no tile peeks out under an arrow.
-    let room = ui.available_height() - 2.0 * (18.0 + TILE_GAP) - footer;
+    let room = ui.available_height() - 2.0 * (ARROW_H + TILE_GAP) - footer;
     let list_h = (((room + TILE_GAP) / pitch).floor() * pitch - TILE_GAP).max(TILE_H);
     let state_id = ui.scope_id().with("agents-scroll");
     let (top, content) = ui
@@ -222,7 +262,7 @@ fn rail(ui: &mut Ui, ctx: &AreaCtx<'_>, s: &mut Agents, now: f64) {
     if let Some(t) = s.scroll_to.take() {
         area = area.vertical_scroll_offset(t);
     }
-    let out = area.show(ui, |ui| tiles(ui, p, s, now));
+    let out = area.show(ui, |ui| tiles(ui, s, now));
     ui.ctx().data_mut(|d| {
         d.insert_temp(state_id, (out.state.clamped_offset().y, out.content_size.y));
     });
@@ -245,7 +285,7 @@ fn rail(ui: &mut Ui, ctx: &AreaCtx<'_>, s: &mut Agents, now: f64) {
 
 /// A scroll arrow named `name`, or its empty room when there is nothing more that way.
 fn arrow(ui: &mut Ui, name: Option<&str>, dir: f32) -> Option<Step> {
-    let size = vec2(ui.available_width(), 18.0);
+    let size = vec2(ui.available_width(), ARROW_H);
     let Some(name) = name else {
         ui.allocate_exact_size(size, Sense::hover());
         return None;
@@ -278,62 +318,54 @@ fn triangle(ui: &Ui, center: egui::Pos2, dir: egui::Vec2, color: Color32) {
 }
 
 /// Paints one tile (its box, brick, LED and name) at `drawn`.
-fn paint_tile(
-    ui: &Ui,
-    p: &Palette,
-    a: &AgentRecord,
-    name: &str,
-    drawn: Rect,
-    look: (ArtState, bool),
-) {
-    let (st, lit) = look;
+fn paint_tile(ui: &Ui, a: &AgentRecord, name: &str, drawn: Rect, state: (ArtState, bool)) {
+    let (st, lit) = state;
     let pal = palette_of(a);
+    let l = look(ui.ctx());
     let painter = ui.painter();
-    let border = if lit { pal.g } else { c(p, "line") };
-    painter.rect_filled(drawn, 8, c(p, "bg-2"));
-    painter.rect_stroke(drawn, 8, Stroke::new(1.0, border), StrokeKind::Inside);
-    let art = Rect::from_center_size(pos2(drawn.center().x, drawn.top() + 27.0), vec2(56.0, 42.0));
-    agent_art(painter, art, &pal, st);
-    if st == ArtState::Work {
-        painter.circle_filled(drawn.right_top() + vec2(-8.0, 8.0), 3.0, pal.g);
+    // A resting tile dims its box and art, never its name (#776).
+    let mut quiet = painter.clone();
+    if !lit && st != ArtState::Work && !ui.rect_contains_pointer(ui.clip_rect()) {
+        quiet.multiply_opacity(REST);
     }
-    painter.text(
-        pos2(drawn.center().x, drawn.bottom() - 11.0),
-        Align2::CENTER_CENTER,
-        clip_label(ui, name, drawn.width() - 10.0),
-        FontId::proportional(11.0),
-        c(p, "txt-1"),
-    );
+    let fill = Gradient::linear(162.0, l.bg_3, l.bg_2);
+    fill_rect(&quiet, drawn, TILE_R, &fill.into());
+    let border = if lit {
+        mix(pal.g, 0.34, l.line)
+    } else {
+        l.line
+    };
+    quiet.rect_stroke(drawn, TILE_R, Stroke::new(1.0, border), StrokeKind::Inside);
+    let art = Rect::from_center_size(pos2(drawn.center().x, drawn.top() + 5.0 + ART.y / 2.0), ART);
+    agent_art(&quiet, art, &pal, st);
+    if st == ArtState::Work {
+        painter.circle_filled(drawn.right_top() + vec2(-7.5, 7.5), 2.5, pal.g);
+    }
+    caption(ui, drawn, name, l.txt);
 }
 
-/// `name` cut with an ellipsis to fit `w` at 11 px (Invariant 11: one line, never wrapped).
-fn clip_label(ui: &Ui, name: &str, w: f32) -> String {
-    let font = FontId::proportional(11.0);
-    let fits = |t: &str| {
-        ui.fonts_mut(|f| {
-            f.layout_no_wrap(t.to_owned(), font.clone(), Color32::WHITE)
-                .size()
-                .x
-        }) <= w
-    };
-    if fits(name) {
-        return name.to_owned();
-    }
-    let chars: Vec<char> = name.chars().collect();
-    let mut n = chars.len();
-    while n > 1 {
-        n -= 1;
-        let mut t: String = chars[..n].iter().collect();
-        t.push('\u{2026}');
-        if fits(&t) {
-            return t;
-        }
-    }
-    "\u{2026}".to_owned()
+/// `.agr-tile .l`: the name, on one line at the bottom of its tile.
+fn caption(ui: &Ui, tile: Rect, text: &str, color: Color32) {
+    let style = TypeStyle::new(10.0).weight(600.0).line(1.15).spacing(-0.2);
+    let g = style.one_line(ui.ctx(), text, color, tile.width() - 8.0);
+    let at = pos2(
+        tile.center().x - g.size().x / 2.0,
+        tile.bottom() - 5.0 - g.size().y,
+    );
+    ui.painter().galley(at, g, color);
+}
+
+/// A dashed rounded border.
+fn dashed(painter: &egui::Painter, rect: Rect, radius: f32, stroke: Stroke) {
+    let mut path = Vec::new();
+    let rect = egui::epaint::RoundedRect::new(rect.shrink(0.5), radius);
+    egui::epaint::tessellator::path::rounded_rectangle(&mut path, rect);
+    path.extend(path.first().copied());
+    painter.extend(egui::Shape::dashed_line(&path, stroke, 4.0, 3.0));
 }
 
 /// The tiles and the add tile; hover intent, clicks, keys and drags.
-fn tiles(ui: &mut Ui, p: &Palette, s: &mut Agents, now: f64) {
+fn tiles(ui: &mut Ui, s: &mut Agents, now: f64) {
     let names = store::display_names(&s.doc.agents);
     let w = ui.available_width();
     let agents = s.doc.agents.clone();
@@ -370,7 +402,7 @@ fn tiles(ui: &mut Ui, p: &Palette, s: &mut Agents, now: f64) {
         }
         let hot = s.module.as_ref().is_some_and(|m| m.id == a.id);
         let lit = ring || hot || resp.has_focus() || drawn != rect;
-        paint_tile(ui, p, a, name, drawn, (art_state(s, &a.id), lit));
+        paint_tile(ui, a, name, drawn, (art_state(s, &a.id), lit));
         hovered_any |= tile_hover(ui, s, &resp, &a.id, now);
         if resp.clicked() {
             s.add = None;
@@ -393,7 +425,7 @@ fn tiles(ui: &mut Ui, p: &Palette, s: &mut Agents, now: f64) {
         }
         tile_drag(ui, s, &resp, &a.id, rect, &rects);
     }
-    rects.push(add_tile(ui, p, s, w));
+    rects.push(add_tile(ui, s, w));
     if !hovered_any {
         s.hover = None;
     }
@@ -510,7 +542,7 @@ fn tile_drag(ui: &Ui, s: &mut Agents, resp: &Response, id: &str, rect: Rect, dra
 }
 
 /// The "Add agent" tile (`.agr-add`); returns its rect.
-fn add_tile(ui: &mut Ui, p: &Palette, s: &mut Agents, w: f32) -> Rect {
+fn add_tile(ui: &mut Ui, s: &mut Agents, w: f32) -> Rect {
     let (rect, resp) = ui.allocate_exact_size(vec2(w, TILE_H), Sense::click());
     if ui.clip_rect().contains_rect(rect) {
         resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Add a folder as an Agent"));
@@ -520,27 +552,18 @@ fn add_tile(ui: &mut Ui, p: &Palette, s: &mut Agents, w: f32) -> Rect {
         s.focus = None;
     }
     let on = s.add.is_some() || resp.has_focus() || resp.hovered();
-    let painter = ui.painter();
-    painter.rect_stroke(
-        rect,
-        8,
-        Stroke::new(1.0, c(p, if on { "accent" } else { "line" })),
-        StrokeKind::Inside,
-    );
-    painter.text(
-        rect.center() - vec2(0.0, 10.0),
-        Align2::CENTER_CENTER,
-        "+",
-        FontId::proportional(24.0),
-        c(p, "txt-2"),
-    );
-    painter.text(
-        rect.center_bottom() - vec2(0.0, 12.0),
-        Align2::CENTER_CENTER,
-        "Add agent",
-        FontId::proportional(11.0),
-        c(p, "txt-2"),
-    );
+    let l = look(ui.ctx());
+    let mut quiet = ui.painter().clone();
+    if !on && !ui.rect_contains_pointer(ui.clip_rect()) {
+        quiet.multiply_opacity(REST);
+    }
+    let line = Stroke::new(1.0, if on { l.accent } else { l.line });
+    dashed(&quiet, rect, TILE_R, line);
+    let art = Rect::from_center_size(pos2(rect.center().x, rect.top() + 5.0 + ART.y / 2.0), ART);
+    dashed(&quiet, art, 6.0, Stroke::new(1.0, l.txt_3));
+    let plus = Rect::from_center_size(art.center(), vec2(16.0, 16.0));
+    paint_icon(&quiet, plus, "plus", l.txt_2);
+    caption(ui, rect, "Add agent", l.txt_2);
     if resp.clicked() {
         s.module = None;
         s.add = s.add.is_none().then(AddFlow::default);
@@ -748,7 +771,8 @@ fn module_actions(ui: &mut Ui, p: &Palette, h: &Head<'_>, md: &mut Module, ev: &
     if md.confirm_remove {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Remove?").color(c(p, "red")));
-            ev.remove = ui.button("Yes").clicked();
+            // It stands where "Remove from rail" was pressed.
+            ev.remove = clicked_once(&ui.button("Yes"));
             if ui.button("Cancel").clicked() {
                 md.confirm_remove = false;
             }

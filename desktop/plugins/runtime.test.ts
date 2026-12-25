@@ -17,7 +17,7 @@ import { pluginDataDir, readInstalled } from "./installed.ts";
 import { readRunIntents, runIntentDir, setRunIntent } from "./intent.ts";
 import { pluginMcpServers } from "./mcp.ts";
 import { pluginOrigin, PLUGIN_PORT_MAX, PLUGIN_PORT_MIN } from "./ports.ts";
-import { PluginRuntime, preferredPort, resolveWebFile, webCsp, type RuntimeDeps } from "./runtime.ts";
+import { nodeArgs, PluginRuntime, preferredPort, resolveWebFile, webCsp, type RuntimeDeps } from "./runtime.ts";
 import { buildPlugin } from "../../tools/build_plugin.ts";
 import { pluginSelfNavigation } from "../navigation_policy.ts";
 import type { PluginManifest } from "../../harness/plugins/package.ts";
@@ -63,6 +63,20 @@ async function until(cond: () => boolean, ms: number): Promise<boolean> {
 }
 
 describe("server plugins", () => {
+  test("under Bun a plugin starts as under Electron's Node: no bunfig.toml or .env of its folder is read", () => {
+    writeFileSync(join(work, "pre.js"), 'console.log("preload")');
+    writeFileSync(join(work, "bunfig.toml"), `preload = [${JSON.stringify(join(work, "pre.js"))}]`);
+    writeFileSync(join(work, ".env"), "FROM_DOTENV=1");
+    const main = join(work, "server.js");
+    writeFileSync(main, "console.log(process.env.FROM_DOTENV, process.argv.slice(2).join())");
+    const run = (args: string[]): string => Bun.spawnSync([process.execPath, ...args], { cwd: work, env: {} }).stdout.toString().trim();
+    expect(run([main, "a"])).toBe("preload\n1 a"); // what Bun does by itself
+    expect(run(nodeArgs(process.execPath, [main, "a"]))).toBe("undefined a");
+    expect(nodeArgs("/opt/lucid/lucidagentide-desktop", [main, "a"])).toEqual([main, "a"]);
+    expect(nodeArgs("C:/lucid/bun.exe", [main]).length).toBeGreaterThan(1);
+    expect(nodeArgs("/r/bun-linux-x64", [main]).length).toBeGreaterThan(1);
+  });
+
   test("start reaches health on a stable loopback port, registers MCP, and stop leaves no orphan", async () => {
     expect((await installPluginBytes(buildServerFixture(KEY), "fixture-server", deps)).ok).toBe(true);
     const rt = makeRuntime();
@@ -84,7 +98,7 @@ describe("server plugins", () => {
     const mcp = pluginMcpServers();
     expect(mcp.map((s) => s.name)).toEqual(["plugin-fixture-server"]);
     expect(mcp[0]!.command).toBe(process.execPath);
-    expect(mcp[0]!.args[0]).toContain(join("0.1.0", "app", "mcp.cjs"));
+    expect(mcp[0]!.args.at(-1)).toContain(join("0.1.0", "app", "mcp.cjs"));
     expect(mcp[0]!.env).toContainEqual({ name: "PORT", value: String(port) });
     expect(mcp[0]!.env).toContainEqual({ name: "ELECTRON_RUN_AS_NODE", value: "1" });
     expect(mcpChanges).toBe(1);

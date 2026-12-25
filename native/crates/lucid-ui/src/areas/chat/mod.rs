@@ -6,13 +6,17 @@
 pub mod answer;
 pub mod approvals;
 pub mod composer;
+mod cull;
 pub mod events;
+mod hero;
 pub mod hud;
 pub mod images;
 mod jsnum;
 pub mod judgment;
+mod omp_needed;
 pub(crate) mod parts;
 pub mod queue;
+mod report;
 mod session;
 pub mod stall;
 pub mod steps;
@@ -21,6 +25,7 @@ pub mod subagent;
 pub mod timeline;
 pub mod timeline_model;
 pub mod toolfail;
+mod tools;
 pub mod transcript;
 pub mod turn_end;
 pub mod views;
@@ -33,18 +38,25 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use egui::{Key, OutputCommand, Ui, vec2};
 use lucid_api::{ImageInput, SendPrompt};
+use lucid_ui_kit::look::{look, reduced_motion};
+use lucid_ui_kit::markdown::prose::PROSE;
+use lucid_ui_kit::paint::alpha;
+use lucid_ui_kit::parts::thread::THREAD_GAP;
+use lucid_ui_kit::type_scale::CAPTION;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, one_line_label};
 use serde_json::Value as Json;
 
 use self::approvals::{Answer, Approvals, RADAR_URL};
 use self::composer::attach_menu::PlusMenuConfig;
+use self::composer::slash::Prepared;
 use self::composer::{Composer, ComposerAction, ComposerOpts};
 use self::events::ChatEvent;
 use self::hud::{Hud, HudAction, STATUS_ASK};
 use self::queue::{
-    AddOpts, EditRefusal, PushCtx, PushKeep, PushRefusalCode, QueueEntry, QueueMode, QueuedItem,
-    add_queued, edit_queued, next_hold, push_recovery,
+    EditRefusal, PushCtx, PushKeep, PushRefusalCode, QueueEntry, QueueMode, QueuedItem,
+    edit_queued, next_hold, push_recovery,
 };
+use self::report::Report;
 use self::stall::{SlowPending, SnapshotView, StreamJoin, slow_toast_copy, snapshot_phase_label};
 use self::stop_guard::{StopClick, StopIntent, stop_click_intent};
 use self::subagent::delegation_settled;
@@ -54,6 +66,7 @@ use self::turn_end::{BACK_IN_COMPOSER, CONNECTION_LOST, MAY_STILL_RUN, NOT_SENT_
 use self::views::images::{Download, downloads_dir, save};
 use self::views::queue::{QueueAct, stack_ui};
 use self::views::subagent::{RunView, parse_runs};
+use super::context_meter::share_usage;
 use super::jobs::recovery::machine::Trigger;
 use super::jobs::recovery::{Outcome, RunOpts};
 use super::{
@@ -81,9 +94,12 @@ enum Incoming {
     /// A `/api/subagents` poll answered.
     Runs(Vec<RunView>),
     /// A Steer (`/api/interject`) was refused; the text, its old stack slot and the engine's reason.
-    SteerRefused(String, usize, PushRefusalCode, String),
+    /// It ends with how often the session had changed when it was pushed.
+    SteerRefused(String, usize, PushRefusalCode, String, u64),
     /// A Steer landed.
     Steered(String),
+    /// The name in the user's profile.
+    Asker(String),
 }
 
 /// How often delegation cards poll their runs (app.ts `setInterval(..., 2500)`).
@@ -94,13 +110,20 @@ impl Incoming {
     fn outlives_turn(&self) -> bool {
         matches!(
             self,
-            Self::Steered(_) | Self::SteerRefused(..) | Self::RecoveryChecked(_) | Self::Page(..)
+            Self::Steered(_)
+                | Self::SteerRefused(..)
+                | Self::RecoveryChecked(_)
+                | Self::Page(..)
+                | Self::Asker(_)
         )
     }
 }
 
 /// Inbox items tagged with the send they belong to; [`ChatArea::drain`] drops older ones.
 type Inbox = Arc<Mutex<VecDeque<(u64, Incoming)>>>;
+
+/// What stays free for the thread over a full approvals dock.
+const THREAD_LEFT: f32 = 40.0;
 
 /// Per-turn views around an assistant answer.
 #[derive(Debug)]
@@ -111,6 +134,30 @@ struct TurnView {
     notes: Vec<String>,
     /// Replaces the empty answer of a turn that was never sent.
     end_text: Option<String>,
+    /// The report offered under the settled turn, and what it is about.
+    report: Report,
+    run: String,
+    failures: Vec<report::Failure>,
+    agents: usize,
+    /// The model that answered.
+    model: String,
+}
+
+impl TurnView {
+    fn new(hud: Hud) -> Self {
+        Self {
+            hud,
+            reasoning: Reasoning::default(),
+            no_response: None,
+            notes: Vec::new(),
+            end_text: None,
+            report: Report::default(),
+            run: format!("run-{:.0}", epoch_ms()),
+            failures: Vec::new(),
+            agents: 0,
+            model: String::new(),
+        }
+    }
 }
 
 /// The conversation area.
@@ -162,10 +209,23 @@ pub struct ChatArea {
     timeline: TimelineDock,
     /// Prompts staged while a turn runs, in run order.
     staged: Vec<QueueEntry>,
+    /// The prompt sent mid-turn whose hold-or-push chooser is open (`#queueChooser`).
+    chooser: Option<String>,
+    /// The composer takes focus at its next draw (the chooser was canceled).
+    focus_composer: bool,
+    /// The size of the queue and the height of what stands under it, last frame.
+    queue: egui::Vec2,
+    under_queue: f32,
     /// The user pressed Stop: staged prompts wait until they send again.
     stop_holds: bool,
+    /// Prompts staged before the session changed: only Send now runs them.
+    from_before: Vec<QueueEntry>,
+    /// How often the session on screen changed.
+    moves: u64,
     /// A turn ran at the last composer draw.
     was_running: bool,
+    /// The height of what the last frame drew under the docked approvals.
+    under_dock: f32,
     /// When the button last turned from Send to Stop, ms on the egui clock.
     stop_shown_at: f64,
     /// When the pointer last went down, ms on the egui clock.
@@ -180,8 +240,14 @@ pub struct ChatArea {
     restage_before: Option<QueueEntry>,
     /// When the latest turn ended, epoch ms; arms the delegation settle check.
     turn_ended_at: Option<f64>,
+    /// Keeps omp while prompts are staged.
+    keep_omp: omp_needed::KeepOmp,
     /// The session opened from the list.
     opened: session::Opened,
+    /// The model the last turn ran on.
+    model: String,
+    /// The profile was asked for the name that signs the user's messages.
+    asked_name: bool,
 }
 
 impl Default for ChatArea {
@@ -192,7 +258,9 @@ impl Default for ChatArea {
             reset_pending: false,
             transcript: Transcript::new(),
             composer: Composer::new(
-                ComposerOpts::default().with_attachments(PlusMenuConfig::full()),
+                ComposerOpts::default()
+                    .with_attachments(PlusMenuConfig::full())
+                    .with_slash(),
             ),
             inbox: Arc::default(),
             seq: 0,
@@ -215,8 +283,15 @@ impl Default for ChatArea {
             turn_done: false,
             timeline: TimelineDock::default(),
             staged: Vec::new(),
+            chooser: None,
+            focus_composer: false,
+            queue: egui::Vec2::ZERO,
+            under_queue: 0.0,
             stop_holds: false,
+            from_before: Vec::new(),
+            moves: 0,
             was_running: false,
+            under_dock: 120.0,
             stop_shown_at: 0.0,
             pressed_at: None,
             slow_toasted: false,
@@ -224,7 +299,10 @@ impl Default for ChatArea {
             downloads: None,
             restage_before: None,
             turn_ended_at: None,
+            keep_omp: omp_needed::KeepOmp::default(),
             opened: session::Opened::default(),
+            model: String::new(),
+            asked_name: false,
         }
     }
 }
@@ -264,7 +342,7 @@ fn failure_notice(e: &EngineError) -> Notice {
 }
 
 /// Whether a `/api/chat/status` reply says no turn runs. An unreadable reply does not.
-fn is_idle(body: &str) -> bool {
+pub(super) fn is_idle(body: &str) -> bool {
     serde_json::from_str::<Json>(body)
         .is_ok_and(|v| v.get("data").is_some() && v["data"]["running"].as_bool() != Some(true))
 }
@@ -322,6 +400,7 @@ impl ChatArea {
                 StreamItem::Event(e) => {
                     let e = e.into();
                     self.on_event(&e, ctx, now);
+                    Self::tell_left_out(&e, ctx);
                     self.each_part(|p, chat| p.on_turn_event(chat, &e, ctx, now));
                 }
                 StreamItem::End(r) => self.on_end(r, ctx, now),
@@ -395,6 +474,9 @@ impl ChatArea {
 
     fn drain(&mut self, ctx: &AreaCtx<'_>, now: f64) {
         self.drain_stream(ctx, now);
+        for t in self.approvals.land() {
+            ctx.toast(t);
+        }
         let items: Vec<_> = self
             .inbox
             .lock()
@@ -430,12 +512,25 @@ impl ChatArea {
                 Incoming::Page(ask, body) => self.on_page(ask, body, ctx),
                 Incoming::OpenStatus(ask, body) => self.on_open_status(ask, body, ctx, now),
                 Incoming::Interject(r) => self.on_interject(r, ctx),
+                Incoming::Asker(name) => self.transcript.set_asker(&name),
                 Incoming::Runs(runs) => self.transcript.set_runs(&runs),
                 Incoming::Steered(text) => self.transcript.push_notice(Notice::new(
                     NoticeKind::Note,
                     format!("Pushed mid-turn: {text}"),
                 )),
-                Incoming::SteerRefused(text, at, code, reason) => {
+                Incoming::SteerRefused(text, at, _, _, moves) if moves != self.moves => {
+                    restage(&mut self.staged, at, text);
+                    let at = at.min(self.staged.len() - 1);
+                    self.from_before.push(Arc::clone(&self.staged[at]));
+                    ctx.toast(
+                        ToastOpts::new(
+                            "Push not delivered",
+                            "The session changed. Your note is staged; press Send now to run it here.",
+                        )
+                        .tone(ToastTone::Warn),
+                    );
+                }
+                Incoming::SteerRefused(text, at, code, reason, _) => {
                     self.steer_refused(text, at, code, &reason, ctx, now);
                 }
             }
@@ -451,6 +546,7 @@ impl ChatArea {
         self.settle_files(false);
         self.composer.resume();
         self.transcript = Transcript::new();
+        self.asked_name = false;
         self.turns.clear();
         self.approvals = Approvals::default();
         self.banner = None;
@@ -460,6 +556,7 @@ impl ChatArea {
         self.lost = false;
         self.stopping = false;
         self.return_refused();
+        self.cancel_chooser();
         self.recheck_at = None;
         self.rechecks = 0;
         self.turn_done = false;
@@ -484,10 +581,31 @@ impl ChatArea {
         }
     }
 
+    /// The session goes on, and the window says which part of LUCID it has not.
+    fn tell_left_out(e: &ChatEvent, ctx: &AreaCtx<'_>) {
+        let ChatEvent::ExtensionLeftOut(name) = e else {
+            return;
+        };
+        ctx.toast(
+            ToastOpts::new(
+                "A part of LUCID did not load",
+                format!(
+                    "Not available in this session: {name}. Everything that protects the session is. Reinstall LUCID to repair it."
+                ),
+            )
+            .tone(ToastTone::Warn)
+            .timeout(15_000.0),
+        );
+    }
+
     fn on_event(&mut self, e: &ChatEvent, ctx: &AreaCtx<'_>, now: f64) {
         let live = self.transcript.live_index();
         if let Some(id) = e.turn_id() {
             self.turn_id = Some(id);
+        }
+        share_usage(e, ctx);
+        if self.ended_by_error(e, ctx, now) {
+            return;
         }
         match e {
             ChatEvent::TurnSnapshot(raw) => {
@@ -511,11 +629,6 @@ impl ChatArea {
                     },
                 );
             }
-            // A stream error before any snapshot: the engine refused the send.
-            ChatEvent::Error(_) if !self.saw_snapshot => {
-                self.refused_send(ctx, now);
-                return;
-            }
             ChatEvent::Permission { options, raw, .. } => {
                 if let Some(i) = live {
                     self.approvals.add(raw, i, options.clone());
@@ -526,6 +639,7 @@ impl ChatArea {
                     self.add_note(n);
                 }
             }
+            ChatEvent::Note(text) if !text.is_empty() => self.add_note(text.clone()),
             ChatEvent::NoResponse {
                 model,
                 stop_reason,
@@ -578,6 +692,7 @@ impl ChatArea {
             }
             _ => {}
         }
+        self.note_run(e);
         if let Some(v) = self.live_view() {
             v.hud.apply(e, now);
         }
@@ -586,6 +701,52 @@ impl ChatArea {
         if terminal && let Some(i) = live {
             self.turn_done = true;
             self.finish_view(i, ctx, now);
+        }
+    }
+
+    /// The two errors that end the turn at once. Any other one leaves its status unknown.
+    fn ended_by_error(&mut self, e: &ChatEvent, ctx: &AreaCtx<'_>, now: f64) -> bool {
+        match e {
+            // The session did not start: nothing runs, and the card says why.
+            ChatEvent::Error(why) if turn_end::did_not_start(why) => {
+                let live = self.transcript.live_index();
+                self.turn_done = true;
+                self.finish_turn(ctx, now);
+                if let Some(v) = live.and_then(|i| self.turns.get_mut(&i)) {
+                    v.no_response = Some((turn_end::DID_NOT_START.to_owned(), why.clone()));
+                    v.hud.set_phase("Not started", now);
+                }
+                true
+            }
+            // Before any snapshot: the engine refused the send.
+            ChatEvent::Error(_) if !self.saw_snapshot => {
+                self.refused_send(ctx, now);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Keeps what the turn's report tells: failed calls, delegations, the model.
+    fn note_run(&mut self, e: &ChatEvent) {
+        if let ChatEvent::Done { model: Some(m), .. } = e {
+            self.model.clone_from(m);
+        }
+        let Some(v) = self.live_view() else { return };
+        match e {
+            ChatEvent::Block {
+                tool,
+                reason,
+                command,
+                quarantined: Some(false),
+                ..
+            } => v.failures.push(report::Failure {
+                tool: tool.clone(),
+                reason: reason.clone(),
+                command: command.clone(),
+            }),
+            ChatEvent::Subagent { .. } => v.agents += 1,
+            _ => {}
         }
     }
 
@@ -628,6 +789,8 @@ impl ChatArea {
             let ms = v.hud.elapsed_ms(now);
             v.hud.finish(now);
             v.reasoning.finish(Some(ms));
+            v.model.clone_from(&self.model);
+            self.transcript.set_took(i, ms);
         }
         for a in self.approvals.finalize(i) {
             respond(ctx, a);
@@ -686,9 +849,7 @@ impl ChatArea {
             self.recheck_at = Some(now + 1.0);
             return;
         }
-        if !self.opened.switching {
-            self.composer.resume();
-        }
+        self.hold_send();
         self.return_refused();
     }
 
@@ -810,6 +971,19 @@ impl ChatArea {
     }
 
     fn send(&mut self, text: String, ctx: &AreaCtx<'_>, now: f64) {
+        // "/" commands run here, so a staged or retried prompt gets them too (app.ts send()).
+        let wire = match self.composer.prepare(&text, ctx) {
+            Prepared::Send(w) => w,
+            Prepared::Done => return,
+            Prepared::Rest(rest) => {
+                self.composer.put_back_text(rest);
+                return;
+            }
+            Prepared::Keep => {
+                self.composer.put_back_text(text);
+                return;
+            }
+        };
         // With no engine the prompt never leaves: the thread is still unused.
         if ctx.engine().is_running() {
             ctx.recovery_moved_on();
@@ -819,7 +993,7 @@ impl ChatArea {
         self.settle_files(false);
         let out = self.composer.take_outgoing();
         let ids: Vec<String> = out.files.into_iter().map(|a| a.id).collect();
-        let prompt = SendPrompt::new(text.as_str())
+        let prompt = SendPrompt::new(wire)
             .with_images(
                 out.images
                     .into_iter()
@@ -841,17 +1015,13 @@ impl ChatArea {
         let seed = usize::try_from(self.seq).unwrap_or_default();
         self.turns.insert(
             self.transcript.entries().len() + 1,
-            TurnView {
-                hud: Hud::new(&text, seed, now),
-                reasoning: Reasoning::default(),
-                no_response: None,
-                notes: Vec::new(),
-                end_text: None,
-            },
+            TurnView::new(Hud::new(&text, seed, now)),
         );
         self.last_prompt.clone_from(&text);
         self.transcript.push_user(text);
         self.sent_files = ids;
+        self.transcript
+            .set_sent_images(out.staged.iter().map(|a| a.data_url.clone()));
         self.sent_images = out.staged;
         self.stream = Some(ctx.engine().stream(StreamCall::Send(prompt)));
     }
@@ -862,6 +1032,22 @@ impl ChatArea {
             self.stopping = true;
             s.cancel();
         }
+    }
+
+    /// Asks the profile once for the name that signs the user's messages (app.ts `state.username`).
+    fn ask_name(&mut self, ctx: &AreaCtx<'_>) {
+        if self.asked_name || self.transcript.entries().is_empty() {
+            return;
+        }
+        self.asked_name = true;
+        self.call(ctx, EngineCall::get("/api/settings"), |r| {
+            let name = r
+                .ok()
+                .and_then(|b| serde_json::from_str::<Json>(&b).ok())
+                .and_then(|v| v["data"]["username"].as_str().map(str::to_owned))
+                .filter(|n| !n.is_empty());
+            name.map(Incoming::Asker).into_iter().collect()
+        });
     }
 
     /// Fires a due status check; keeps a frame coming until it is.
@@ -880,8 +1066,7 @@ impl ChatArea {
     }
 }
 
-/// Sends a permission answer (bridge.respondPermission: fire and forget; the engine fails
-/// closed on its own) and shows a docked card's toast.
+/// Denies an ask the turn left open (nothing waits on the reply) and shows a docked card's toast.
 fn respond(ctx: &AreaCtx<'_>, a: Answer) {
     ctx.engine().call(
         EngineCall::post("/api/chat/permission", a.body()),
@@ -907,14 +1092,59 @@ fn session_state_ui(ui: &mut Ui, opened: &session::Opened) -> bool {
     .inner
 }
 
-/// A blinking stream cursor (app.ts `.cursor`).
-fn cursor(ui: &mut Ui, now: f64) {
-    ui.ctx().request_repaint_after(Duration::from_millis(500));
-    let (rect, _) = ui.allocate_exact_size(vec2(7.0, 14.0), egui::Sense::hover());
-    if (now * 2.0).floor() % 2.0 == 0.0 {
-        ui.painter()
-            .rect_filled(rect, 1.0, ui.visuals().text_color());
+/// The caret after the text that streams in (`.cursor`): it fades slowly, on a line of its own.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "whether text stands above it"
+)]
+fn cursor(ui: &mut Ui, now: f64, below_text: bool) {
+    let l = look(ui.ctx());
+    if below_text {
+        ui.add_space(12.0);
     }
+    let line = PROSE.line_px();
+    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), line), egui::Sense::hover());
+    let share = if reduced_motion(ui.ctx()) {
+        1.0
+    } else {
+        views::common::animate(ui, row, 50);
+        // `caret`: full for 42% of the 1.05 s, down to .18 at 70%.
+        #[expect(
+            clippy::as_conversions,
+            clippy::cast_possible_truncation,
+            reason = "a share of the blink, 0 to 1"
+        )]
+        let t = (now / 1.05).fract() as f32;
+        (1.0 - (t - 0.42) / 0.28).clamp(0.0, 1.0) * 0.82 + 0.18
+    };
+    let at = egui::Rect::from_min_size(
+        egui::pos2(row.left() + 1.0, row.center().y - 7.9),
+        vec2(7.0, 16.8),
+    );
+    ui.painter().rect_filled(at, 2.0, alpha(l.accent_2, share));
+}
+
+/// `.thread-tail-note`: a small centered line with Reconnect after it; true when pressed.
+fn tail_note(ui: &mut Ui, msg: &str) -> bool {
+    let l = look(ui.ctx());
+    let style = CAPTION.spacing(0.22);
+    let button_w = 92.0;
+    let all = ui.available_width();
+    let text = style.one_line(ui.ctx(), msg, l.txt_4, (all - button_w).max(60.0));
+    let left = ((all - button_w - text.size().x) / 2.0).max(0.0);
+    ui.add_space(6.0);
+    let pressed = ui
+        .horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            ui.add_space(left);
+            ui.allocate_ui(vec2(text.size().x + 1.0, 24.0), |ui| {
+                style.line_label(ui, msg, l.txt_4);
+            });
+            button(ui, "Reconnect").clicked()
+        })
+        .inner;
+    ui.add_space(10.0);
+    pressed
 }
 
 impl Area for ChatArea {
@@ -936,10 +1166,15 @@ impl Area for ChatArea {
         self.each_part(|p, chat| p.on_shell_event(chat, event, ctx));
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the thread and what each press in it sets off"
+    )]
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         let now = ui.input(|i| i.time);
         self.drain(ctx, now);
         self.tick(ui, ctx, now);
+        self.ask_name(ctx);
         self.composer.set_drop_zone(ui.max_rect());
         // Areas never open links themselves. Take the `OpenUrl` commands the transcript emitted this
         // draw and hand each to the shell's checked opener instead.
@@ -957,49 +1192,97 @@ impl Area for ChatArea {
             let (turns, approvals) = (&mut self.turns, &self.approvals);
             let banner = self.banner.as_ref().filter(|_| !self.recovering);
             let staged = self.staged.len();
-            download = self
-                .transcript
-                .ui_with(ui, epoch_ms(), &mut |ui, slot| match slot {
-                    Slot::BeforeAnswer(i, t) => {
-                        if let Some(v) = turns.get_mut(&i)
-                            && !t.thinking().is_empty()
-                        {
-                            v.reasoning.ui(ui, t.thinking(), i);
-                        }
+            for v in turns.values_mut() {
+                v.report.land(ctx);
+            }
+            let serial = self.transcript.serial();
+            let transcript = &mut self.transcript;
+            let mut hook = |ui: &mut Ui, slot: Slot<'_>| match slot {
+                Slot::BeforeAnswer(i, t) => {
+                    if let Some(v) = turns.get_mut(&i)
+                        && !t.thinking().is_empty()
+                    {
+                        v.reasoning.ui(ui, t.thinking(), (serial, i));
+                        ui.add_space(8.0);
                     }
-                    Slot::AfterAnswer(i, t) => {
-                        if t.is_live() && !t.text().is_empty() {
-                            cursor(ui, now);
-                        }
-                        let Some(v) = turns.get_mut(&i) else { return };
-                        if let Some(text) = &v.end_text {
-                            ui.label(text.as_str());
-                        }
-                        if let Some((head, body)) = &v.no_response {
-                            turn_end::no_response_ui(ui, head, body);
-                        }
-                        if let Some(p) = approvals.inline_ui(ui, i) {
-                            picked = Some(p);
-                        }
-                        if v.hud.ui(ui, staged) == Some(HudAction::AskStatus) {
-                            ask = true;
-                        }
-                        v.notes.retain(|n| !turn_end::note_chip_ui(ui, n));
+                }
+                Slot::AfterText(i, t) => {
+                    if t.is_live() {
+                        cursor(ui, now, !t.text().is_empty());
                     }
-                    Slot::Tail => {
-                        if let Some(msg) = banner {
-                            ui.horizontal(|ui| {
-                                reconnect = button(ui, "Reconnect").clicked();
-                                one_line_label(ui, msg);
-                            });
-                        }
+                    let Some(v) = turns.get_mut(&i) else { return };
+                    let l = look(ui.ctx());
+                    if let Some(text) = &v.end_text {
+                        PROSE.label(ui, text, l.txt);
                     }
-                });
+                    if let Some((head, body)) = &v.no_response
+                        && turn_end::no_response_ui(ui, head, body, v.hud.restarting())
+                    {
+                        v.hud.restart(ctx, now);
+                    }
+                }
+                Slot::AfterAnswer(i, t) => {
+                    if let Some(p) = approvals.inline_ui(ui, i) {
+                        picked = Some(p);
+                    }
+                    let Some(v) = turns.get_mut(&i) else { return };
+                    ui.add_space(9.0);
+                    let startup = v
+                        .no_response
+                        .as_ref()
+                        .is_some_and(|(head, _)| head == turn_end::STARTUP_HEAD);
+                    v.hud.poll(
+                        ctx,
+                        now,
+                        startup.then_some("Send your message again when you are ready."),
+                    );
+                    match v.hud.ui(ui, staged) {
+                        Some(HudAction::AskStatus) => ask = true,
+                        Some(a) => v.hud.run(&a, ctx, now),
+                        None => {}
+                    }
+                    if !t.is_live() && !t.tools().is_empty() {
+                        let run = report::Run {
+                            id: v.run.clone(),
+                            model: &v.model,
+                            failures: &v.failures,
+                            agents: v.agents,
+                            hud: &v.hud,
+                        };
+                        v.report.ui(ui, t, &run, ctx);
+                    }
+                }
+                Slot::AfterMessage(i) => {
+                    let Some(v) = turns.get_mut(&i) else { return };
+                    v.notes.retain(|n| {
+                        ui.add_space(THREAD_GAP);
+                        !turn_end::note_chip_ui(ui, n)
+                    });
+                }
+                Slot::Tail => {
+                    if let Some(msg) = banner {
+                        ui.add_space(THREAD_GAP);
+                        reconnect = tail_note(ui, msg);
+                    }
+                }
+            };
+            if transcript.entries().is_empty() {
+                download = transcript.ui_with(ui, epoch_ms(), &mut hook);
+            } else {
+                // The thread reaches the column's edges (`.chat` has no side padding); the shell keeps
+                // 26 by 8 free around every area.
+                let all = ui.max_rect().expand2(vec2(26.0, 8.0));
+                download = ui
+                    .scope_builder(egui::UiBuilder::new().max_rect(all), |ui| {
+                        transcript.ui_with(ui, epoch_ms(), &mut hook)
+                    })
+                    .inner;
+            }
         }
         if let Some((id, oid)) = picked
             && let Some(a) = self.approvals.pick(&id, Some(&oid))
         {
-            respond(ctx, a);
+            self.approvals.send(ctx, a);
         }
         if ask {
             let body = serde_json::json!({ "target": "master", "text": STATUS_ASK, "live": true })
@@ -1045,19 +1328,16 @@ impl Area for ChatArea {
     }
 
     fn composer_ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        // What must stay in the window under the approvals: the queue, the message box and Stop.
+        let bottom = ui.max_rect().bottom();
+        let under_dock = self.under_dock;
         let now = ui.input(|i| i.time);
         self.drain(ctx, now);
-        // The tools row.
-        ui.horizontal(|ui| {
-            let t = timeline::toggle_button(ui);
-            if t.clicked() {
-                self.timeline.toggle(t.id, ctx);
-            }
-            self.each_part(|p, chat| p.tools_ui(chat, ui, ctx));
-        });
         if self.approvals.has_dock() {
+            self.approvals.explain(ctx);
             let mut radar = false;
-            let picked = self.approvals.dock_ui(ui, &mut |_| radar = true);
+            let room = bottom - ui.cursor().top() - under_dock - THREAD_LEFT;
+            let picked = self.approvals.dock_ui(ui, room, &mut |_| radar = true);
             if radar {
                 match ctx.open_external(RADAR_URL) {
                     Ok(()) => ctx.toast(
@@ -1073,9 +1353,10 @@ impl Area for ChatArea {
             if let Some((id, oid)) = picked
                 && let Some(a) = self.approvals.pick(&id, Some(&oid))
             {
-                respond(ctx, a);
+                self.approvals.send(ctx, a);
             }
         }
+        let dock_end = ui.cursor().top();
         let now_ms = now * 1000.0;
         if ui.input(|i| i.pointer.any_pressed()) {
             self.pressed_at = Some(now_ms);
@@ -1089,21 +1370,26 @@ impl Area for ChatArea {
             self.release_held(ctx, now);
         }
         self.was_running = self.transcript.is_running();
-        if let Some(act) = stack_ui(ui, &self.staged, running, self.stop_holds) {
+        self.send_ready(ctx, now);
+        let room = bottom - ui.cursor().top() - self.under_queue - THREAD_LEFT;
+        if let Some(act) = self.queue_ui(ui, room) {
             self.queue_act(act, ui, ctx);
         }
-        // Enter while a turn runs stages the prompt (app.ts send() mid-turn) instead of sending.
+        let queue_end = ui.cursor().top();
+        self.chooser_ui(ui, ctx, now);
+        // Enter while a turn runs asks: hold it or push it (app.ts send() mid-turn).
         let field = self.composer.field_id();
         if running
-            && !self.composer.text().trim().is_empty()
+            && self.composer.has_draft()
             && ui.memory(|m| m.has_focus(field))
             && ui.input_mut(|i| {
                 let mods = i.modifiers;
                 !mods.shift && i.consume_key(mods, Key::Enter)
             })
         {
-            self.stage_composer(ctx);
+            self.open_chooser(ctx);
         }
+        self.keep_omp.frame(ctx, self.staged.len(), now_ms);
         self.each_part(|p, chat| p.composer_ui(chat, ui, ctx));
         match self.composer.ui_with(ui, running, ctx) {
             Some(ComposerAction::Send(text)) => {
@@ -1124,10 +1410,25 @@ impl Area for ChatArea {
                         self.stop_holds = true;
                         self.stop();
                     }
-                    StopIntent::Send => self.stage_composer(ctx),
+                    StopIntent::Send => self.open_chooser(ctx),
                 }
             }
             None => {}
+        }
+        self.tools_row(ui, ctx);
+        let under_queue = ui.cursor().top() - queue_end;
+        if (under_queue - self.under_queue).abs() > 0.5 {
+            self.under_queue = under_queue;
+            if !self.staged.is_empty() {
+                ui.ctx().request_repaint();
+            }
+        }
+        let under_dock = ui.cursor().top() - dock_end;
+        if (under_dock - self.under_dock).abs() > 0.5 {
+            self.under_dock = under_dock;
+            if self.approvals.has_dock() {
+                ui.ctx().request_repaint();
+            }
         }
     }
 }
@@ -1148,41 +1449,80 @@ impl ChatArea {
         &self.staged
     }
 
-    /// Stages the composer's text as a "next turn" item; a refusal is a toast and the text stays.
-    fn stage_composer(&mut self, ctx: &AreaCtx<'_>) {
-        if !self.composer.has_draft() {
-            return;
-        }
-        let text = self.composer.text().to_owned();
-        let opts = AddOpts {
-            before: self.restage_before.take(),
-            ..AddOpts::default()
-        };
-        match add_queued(&self.staged, &text, QueueMode::Hold, opts) {
-            Ok(q) => {
-                self.staged = q;
-                self.composer.set_text("");
-            }
-            Err(e) => {
-                let mut t = ToastOpts::new("Not staged", format!("{e}."));
-                t.tone = ToastTone::Warn;
-                ctx.toast(t);
-            }
-        }
-    }
-
     /// app.ts releaseHeldPrompt: at turn end the first "next turn" item runs, unless Stop held the
     /// queue or the composer holds a draft.
     fn release_held(&mut self, ctx: &AreaCtx<'_>, now: f64) {
         // P-QUEUE-IMG.1 (app.ts releaseHeldPrompt): images and files are a draft too, never swept
-        // into this send.
-        if self.stop_holds || self.composer.has_draft() {
+        // into this send. While Send is paused the session may be about to change: they wait too.
+        if self.stop_holds || self.composer.is_paused() || self.composer.has_draft() {
             return;
         }
-        if let Some((next, rest)) = next_hold(&self.staged) {
-            self.staged = rest;
-            self.send(next.text.clone(), ctx, now);
+        let before = &self.from_before;
+        let here: Vec<QueueEntry> = self
+            .staged
+            .iter()
+            .filter(|q| !before.iter().any(|b| Arc::ptr_eq(b, q)))
+            .cloned()
+            .collect();
+        if let Some((next, _)) = next_hold(&here) {
+            self.staged.retain(|q| !Arc::ptr_eq(q, &next));
+            self.send_item(&next, ctx, now);
         }
+    }
+
+    /// Sends the prompt that waited for its skills or the saved commands, unless a turn began meanwhile.
+    fn send_ready(&mut self, ctx: &AreaCtx<'_>, now: f64) {
+        if !self.transcript.is_running()
+            && let Some(text) = self.composer.take_ready(ctx)
+        {
+            self.restage_before = None;
+            self.send(text, ctx, now);
+        }
+    }
+
+    /// The staged prompts, scrolling where they need more than `room`: the message box and Stop stay in the
+    /// window.
+    fn queue_ui(&mut self, ui: &mut Ui, room: f32) -> Option<QueueAct> {
+        /// A pill and a half: enough to see that there is more.
+        const LEAST: f32 = 45.0;
+        if self.staged.is_empty() {
+            self.queue = egui::Vec2::ZERO;
+            return None;
+        }
+        // The pills stand as near to the message box as to each other.
+        ui.spacing_mut().item_spacing.y = 4.0;
+        let running = self.transcript.is_running();
+        let (items, stop_holds, before) = (&self.staged, self.stop_holds, &self.from_before);
+        let room = room.max(LEAST);
+        let top = ui.cursor().top();
+        let least = egui::vec2(ui.available_width(), room);
+        let fits = |size: egui::Vec2| size.x <= least.x + 0.5 && size.y <= least.y;
+        if fits(self.queue) {
+            let out = ui.scope(|ui| stack_ui(ui, items, running, stop_holds, before));
+            self.queue = egui::vec2(out.response.rect.width(), ui.cursor().top() - top);
+            if !fits(self.queue) {
+                ui.ctx().request_discard("the queue needs to scroll");
+            }
+            return out.inner;
+        }
+        let out = egui::ScrollArea::both()
+            .id_salt("lucid-queue")
+            .auto_shrink([false, true])
+            .max_height(room)
+            .min_scrolled_height(room)
+            .show(ui, |ui| {
+                lucid_ui_kit::clip::report_clip(ui);
+                stack_ui(ui, items, running, stop_holds, before)
+            });
+        self.queue = out.content_size;
+        out.inner
+    }
+
+    /// Another session is on screen: what is staged now was meant for the one before, so it waits for Send
+    /// now.
+    fn hold_staged(&mut self) {
+        self.moves += 1;
+        self.from_before.clone_from(&self.staged);
     }
 
     fn queue_act(&mut self, act: QueueAct, ui: &Ui, ctx: &AreaCtx<'_>) {
@@ -1206,6 +1546,8 @@ impl ChatArea {
                     self.staged = e.rest;
                     self.restage_before = e.before;
                     self.composer.set_text(e.item.text.clone());
+                    self.composer.put_back_images(e.item.atts.clone());
+                    self.composer.tray_mut().restore(&e.item.files);
                     ctx.toast(ToastOpts::new(
                             "Staged prompt back in the composer",
                             "Edit the text or its images. Staged again, it keeps its place in the stack.",
@@ -1223,9 +1565,11 @@ impl ChatArea {
             },
             QueueAct::SendNow(i) => {
                 // Never clobbers a draft: the item stays staged.
-                if let Some(q) = item(i).filter(|_| !self.composer.has_draft()) {
+                if let Some(q) =
+                    item(i).filter(|_| !self.composer.has_draft() && !self.sending_paused(ctx))
+                {
                     self.staged = without(&self.staged, i);
-                    self.send(q.text.clone(), ctx, ui.input(|i| i.time));
+                    self.send_item(&q, ctx, ui.input(|i| i.time));
                 }
             }
             QueueAct::CopyPrompt(i) => {
@@ -1258,7 +1602,7 @@ impl ChatArea {
                 }
             }
             QueueAct::Steer(i) => {
-                if let Some(q) = item(i) {
+                if let Some(q) = item(i).filter(|_| !self.sending_paused(ctx)) {
                     self.staged = without(&self.staged, i);
                     self.steer(q.text.clone(), i, ctx);
                 }
@@ -1270,17 +1614,18 @@ impl ChatArea {
     fn steer(&mut self, text: String, at: usize, ctx: &AreaCtx<'_>) {
         let body =
             serde_json::json!({ "target": "master", "text": text, "live": true }).to_string();
-        let (inbox, seq) = (Arc::clone(&self.inbox), self.seq);
+        let (inbox, seq, moves) = (Arc::clone(&self.inbox), self.seq, self.moves);
         ctx.engine().call(
             EngineCall::post("/api/interject", body),
             Box::new(move |reply| {
                 let item = match reply {
-                    Ok(body) => steer_reply(text, at, &body),
+                    Ok(body) => steer_reply(text, at, &body, moves),
                     Err(_) => Incoming::SteerRefused(
                         text,
                         at,
                         PushRefusalCode::Unreachable,
                         "LUCID could not reach its engine".to_owned(),
+                        moves,
                     ),
                 };
                 push(&inbox, seq, [item]);
@@ -1298,7 +1643,8 @@ impl ChatArea {
         ctx: &AreaCtx<'_>,
         now: f64,
     ) {
-        let draft = self.composer.has_draft();
+        // While Send is paused the note is staged, as behind a draft.
+        let draft = self.composer.has_draft() || self.composer.is_paused();
         let plan = push_recovery(
             code,
             reason,
@@ -1323,15 +1669,19 @@ impl ChatArea {
 
     fn download(&self, d: &Download, ctx: &AreaCtx<'_>) {
         let Some(dir) = self.downloads.clone().or_else(downloads_dir) else {
-            let mut t = ToastOpts::new("Image not saved", "No Downloads folder was found.");
+            let mut t = ToastOpts::new("Not saved", "No Downloads folder was found.");
             t.tone = ToastTone::Warn;
             ctx.toast(t);
             return;
         };
+        let what = if d.text.is_some() { "Reply" } else { "Image" };
         match save(&dir, d) {
-            Ok(path) => ctx.toast(ToastOpts::new("Image saved", path.display().to_string())),
+            Ok(path) => ctx.toast(ToastOpts::new(
+                format!("{what} saved"),
+                path.display().to_string(),
+            )),
             Err(e) => {
-                let mut t = ToastOpts::new("Image not saved", format!("{e}."));
+                let mut t = ToastOpts::new(format!("{what} not saved"), format!("{e}."));
                 t.tone = ToastTone::Warn;
                 ctx.toast(t);
             }
@@ -1371,7 +1721,7 @@ impl ChatArea {
 }
 
 /// The inbox item of an `/api/interject` reply body (`{ok, code?, error?}`).
-fn steer_reply(text: String, at: usize, body: &str) -> Incoming {
+fn steer_reply(text: String, at: usize, body: &str, moves: u64) -> Incoming {
     let v: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
     if v.get("ok").and_then(serde_json::Value::as_bool) == Some(true) {
         return Incoming::Steered(text);
@@ -1391,7 +1741,7 @@ fn steer_reply(text: String, at: usize, body: &str) -> Incoming {
         .filter(|e| !e.is_empty())
         .unwrap_or("the engine refused the note")
         .to_owned();
-    Incoming::SteerRefused(text, at, code, reason)
+    Incoming::SteerRefused(text, at, code, reason, moves)
 }
 
 /// pushMidTurn(text, at): a refused Steer goes back to its old slot as a Hold (app.ts).
@@ -1402,6 +1752,7 @@ fn restage(staged: &mut Vec<QueueEntry>, at: usize, text: String) {
             text,
             mode: QueueMode::Hold,
             atts: Vec::new(),
+            files: Vec::new(),
         }),
     );
 }
@@ -1417,6 +1768,7 @@ mod tests {
                 text: t.to_owned(),
                 mode: QueueMode::Hold,
                 atts: Vec::new(),
+                files: Vec::new(),
             })
         };
         let mut s: Vec<QueueEntry> = vec![e("a"), e("c")];

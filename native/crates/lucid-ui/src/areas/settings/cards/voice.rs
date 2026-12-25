@@ -7,19 +7,29 @@
 //! picker and the read-aloud flags. Every setting is the engine's (`/api/voice-settings`); the card
 //! adopts each reply, so what it shows is what the engine stored.
 
-use egui::{Align, ComboBox, Layout, ProgressBar, RichText, Ui, vec2};
-use lucid_ui_kit::widgets::{
-    ToastOpts, ToastTone, button, one_line_label, secret_field, text_field, tooltip,
+use crate::areas::settings::form::clicked_once;
+use egui::{Align, Layout, Role, Sense, Ui, WidgetInfo, vec2};
+use lucid_ui_kit::look::look;
+use lucid_ui_kit::paint::hairline;
+use lucid_ui_kit::parts::form::{self, Span, group_label, note_rich};
+use lucid_ui_kit::parts::{
+    Button, ButtonKind, IconButton, IconButtonKind, NoteTone, TextInput, Tone, badge, badge_icon,
+    keyed,
 };
+use lucid_ui_kit::type_scale::{CAPTION, NOTE, ROW, SMALL};
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone, tooltip};
 use serde_json::{Map, Value, json};
 
-use super::super::fetch::{Call, Fetch, Load, arr, b, s};
-use super::embeddings::{Secret, pill};
+use super::super::fetch::{Call, Fetch, Load, arr, b, not_done, refusal, s};
+use super::super::form::{
+    bare_row, check_row, field_width, icon_btn, marks, note, note_icon, prov, prov_head, prov_hint,
+    said_as, trail_width, voice_row,
+};
+use super::embeddings::Secret;
 use super::{Card, CardReq};
+use crate::areas::providers::hub_ui::KEY_NOT_CLEARED;
 use crate::areas::{AreaCtx, EngineCall};
 
-/// Width of the row labels (`.voice-lbl`).
-const LBL_W: f32 = 120.0;
 /// `KEY_NOT_SAVED` in app.ts.
 const KEY_NOT_SAVED: &str = "The OS vault could not store it, so nothing was saved. Check that you are signed in to this account's keychain, then try again.";
 const EL_SIGNUP: &str = "https://try.elevenlabs.io/nru4d3mgw8b5";
@@ -169,22 +179,6 @@ fn reply_data(r: Result<Value, String>) -> Option<Value> {
         .filter(|d| !d.is_null())
 }
 
-/// A row with the fixed label column (`.voice-row`).
-fn row(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui)) {
-    ui.horizontal_top(|ui| {
-        ui.allocate_ui_with_layout(
-            vec2(LBL_W, 28.0),
-            Layout::left_to_right(Align::Center),
-            |ui| {
-                ui.set_min_size(vec2(LBL_W, 28.0));
-                one_line_label(ui, label);
-            },
-        );
-        ui.vertical(add);
-    });
-}
-
-/// A select with an accessible name; `opts` are `(value, label, enabled, why disabled)`.
 /// The picker's offered tiers; an unrunnable one is greyed with its reason.
 fn tier_opts(tiers: &[Value]) -> Vec<(String, String, bool, String)> {
     tiers
@@ -209,25 +203,18 @@ fn tier_opts(tiers: &[Value]) -> Vec<(String, String, bool, String)> {
         .collect()
 }
 
-/// The `ElevenLabs` hint (`PROV_HINTS.elevenlabs`) with its two links.
-fn el_hint(ui: &mut Ui, ctx: &AreaCtx<'_>) {
-    ui.label(
-        RichText::new(
-            "Cloud voice (paid) for read-aloud, the podcast, and speech-to-text. Billed per character: a \
-             brief/AAR narration (~2-3k chars) runs ~$0.10-$0.30; one reply is a few cents. Audio leaves \
-             the device, so for air-gap/DoD use offline Whisper / Kokoro below.",
-        )
-        .weak(),
-    );
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 12.0;
-        if ui.link("Create an account").clicked() {
-            ctx.open_external(EL_SIGNUP).ok();
-        }
-        if ui.link("API keys").clicked() {
-            ctx.open_external(EL_KEYS).ok();
-        }
-    });
+/// A select in a [`voice_row`] that fills it; `opts` are `(value, label, enabled, why disabled)`.
+fn select_row(
+    ui: &mut Ui,
+    label: &str,
+    name: &str,
+    cur: &str,
+    opts: &[(String, String, bool, String)],
+) -> Option<String> {
+    voice_row(ui, label, |ui, _| {
+        let w = ui.available_width();
+        select(ui, name, w, cur, opts)
+    })
 }
 
 fn select(
@@ -242,21 +229,17 @@ fn select(
         .find(|o| o.0 == cur)
         .map_or(cur, |o| o.1.as_str());
     let mut picked = None;
-    let r = ComboBox::from_id_salt(name)
-        .selected_text(shown)
-        .width(w)
-        .truncate()
-        .show_ui(ui, |ui| {
-            for (v, label, en, why) in opts {
-                let r = ui.add_enabled(*en, egui::Button::selectable(v == cur, label.as_str()));
-                if !why.is_empty() {
-                    r.clone().on_disabled_hover_text(why.as_str());
-                }
-                if r.clicked() && v != cur {
-                    picked = Some(v.clone());
-                }
+    let r = form::select(ui, name, w, shown, |ui| {
+        for (v, label, en, why) in opts {
+            let r = ui.add_enabled(*en, egui::Button::selectable(v == cur, label.as_str()));
+            if !why.is_empty() {
+                r.clone().on_disabled_hover_text(why.as_str());
             }
-        });
+            if r.clicked() && v != cur {
+                picked = Some(v.clone());
+            }
+        }
+    });
     ui.ctx()
         .accesskit_node_builder(r.response.id, |n| n.set_label(name));
     picked
@@ -323,13 +306,28 @@ impl Voice {
                     .tone(ToastTone::Warn)
                     .timeout(4500.0),
                 ),
-                None => {}
+                None => {
+                    // The picker goes back to the voice the engine has.
+                    self.reload_voices(ctx);
+                    not_done(
+                        ctx,
+                        "Voice setting not saved",
+                        "The engine did not take it; the previous setting stands.".to_owned(),
+                    );
+                }
             }
         }
         if let Some(r) = self.key.poll() {
             let (env, saving) = std::mem::take(&mut self.key_env);
             let ok = r.as_ref().is_ok_and(|v| b(v, "ok"));
-            if saving && !ok {
+            if !saving && !ok {
+                not_done(
+                    ctx,
+                    &format!("{env} not removed"),
+                    KEY_NOT_CLEARED.to_owned(),
+                );
+                self.auth.reload(ctx);
+            } else if !ok {
                 ctx.toast(
                     ToastOpts::new(format!("{env} not saved"), KEY_NOT_SAVED)
                         .tone(ToastTone::Danger)
@@ -350,9 +348,14 @@ impl Voice {
                 self.reload_voices(ctx);
             }
         }
-        if self.fav.poll().is_some() {
+        if let Some(r) = self.fav.poll() {
             self.reload_voices(ctx);
-            let (t, d) = if self.fav_add.take().unwrap_or(false) {
+            let added = self.fav_add.take().unwrap_or(false);
+            if let Some(why) = refusal(&r) {
+                not_done(ctx, "Favorites not changed", why);
+                return;
+            }
+            let (t, d) = if added {
                 (
                     "Added to favorites",
                     "This voice now appears first in the picker.",
@@ -480,7 +483,11 @@ impl Voice {
         }
     }
 
-    fn el_key_row(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, w: f32) {
+    fn el_key_row(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        const SAVE: &[(&str, &str)] = &[("check", "Save")];
+        const BOTH: &[(&str, &str)] = &[("check", "Save"), ("", "Clear")];
+        /// `PROV_HINTS.elevenlabs`; its two links follow.
+        const HINT: &str = "Cloud voice (paid) for read-aloud, the podcast, and speech-to-text. Billed per character: a brief/AAR narration (~2-3k chars) runs **~$0.10-$0.30**; one reply is a few cents. Audio leaves the device, so for air-gap/DoD use offline Whisper / Kokoro below.";
         let Some(p) = data(self.auth.poll(ctx))
             .map(|d| arr(d, "others"))
             .and_then(|o| o.iter().find(|p| s(p, "id") == "elevenlabs"))
@@ -489,54 +496,44 @@ impl Voice {
             return;
         };
         let env = s(&p, "env").to_owned();
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(s(&p, "name")).strong());
-            if b(&p, "keySet") {
-                pill(
-                    ui,
-                    ctx.palette(),
-                    &format!("key \u{2022}\u{2022}{}", s(&p, "keyLast4")),
-                    "green",
-                );
-            } else {
-                pill(ui, ctx.palette(), "not set", "txt-3");
-            }
-        });
-        let (mut save, mut clear) = (false, false);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-            ui.spacing_mut().text_edit_width = w;
-            let r = secret_field(ui, &mut self.el_key.0, &env);
-            if self.el_key.0.is_empty() {
-                let hint = if b(&p, "keySet") {
-                    format!(
-                        "saved \u{2022}\u{2022}{} - type to replace",
-                        s(&p, "keyLast4")
-                    )
+        let set = b(&p, "keySet");
+        let last4 = s(&p, "keyLast4");
+        let hint = if set {
+            format!("saved \u{2022}\u{2022}{last4} - type to replace")
+        } else {
+            format!("Paste {env}\u{2026}")
+        };
+        let busy = self.key.busy();
+        let (save, clear) = prov(ui, |ui| {
+            prov_head(ui, None, s(&p, "name"), &[], |ui| {
+                if set {
+                    badge(ui, &format!("key \u{2022}\u{2022}{last4}"), Tone::Cyan);
                 } else {
-                    format!("Paste {env}\u{2026}")
-                };
-                ui.painter().text(
-                    r.rect.left_center() + vec2(6.0, 0.0),
-                    egui::Align2::LEFT_CENTER,
-                    hint,
-                    egui::TextStyle::Body.resolve(ui.style()),
-                    ui.visuals().weak_text_color(),
-                );
+                    badge(ui, "not set", Tone::Neutral);
+                }
+            });
+            let w = field_width(ui, trail_width(ui, &[if set { BOTH } else { SAVE }]));
+            let field = TextInput::new(&mut self.el_key.0, &env)
+                .hint(&hint)
+                .secret();
+            let (_, pressed) = bare_row(
+                ui,
+                w,
+                |ui| ui.add(field.width(w)),
+                |ui| {
+                    if busy {
+                        ui.disable();
+                    }
+                    let save = icon_btn(ui, "check", "Save", ButtonKind::Ok).clicked();
+                    (save, set && ui.add(Button::new("Clear")).clicked())
+                },
+            );
+            let links = [("Create an account", EL_SIGNUP), ("API keys", EL_KEYS)];
+            if let Some(url) = prov_hint(ui, &marks(HINT), &links) {
+                ctx.open_external(url).ok();
             }
-            let busy = self.key.busy();
-            save = ui
-                .add_enabled_ui(!busy, |ui| button(ui, "Save"))
-                .inner
-                .clicked();
-            if b(&p, "keySet") {
-                clear = ui
-                    .add_enabled_ui(!busy, |ui| button(ui, "Clear"))
-                    .inner
-                    .clicked();
-            }
+            pressed
         });
-        el_hint(ui, ctx);
         if save {
             let val = self.el_key.0.trim().to_owned();
             if val.is_empty() {
@@ -565,33 +562,37 @@ impl Voice {
                 ),
             );
         }
-        ui.separator();
     }
 
-    fn whisper_block(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, w: f32) {
+    /// `.voice-whisper-inner`.
+    fn whisper_block(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         let Some(st) = self.whisper_status(ui, ctx) else {
             return;
         };
+        let l = look(ui.ctx());
+        soft_rule(ui);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Local Whisper").strong());
-            one_line_label(ui, "offline STT on this machine");
+            ui.spacing_mut().item_spacing.x = 8.0;
+            NOTE.weight(700.0).line_label(ui, "Local Whisper", l.txt_2);
+            CAPTION.line_label(ui, "offline STT on this machine", l.txt_3);
         });
-        ui.label(s(&st, "summary"));
+        note_rich(ui, NoteTone::Plain, "info", &[Span::T(s(&st, "summary"))]);
         if !b(&st, "binAvailable") {
-            ui.label(RichText::new(s(&st, "binHint")).weak());
+            note_rich(ui, NoteTone::Plain, "info", &[Span::T(s(&st, "binHint"))]);
         }
-        self.whisper_controls(ui, ctx, w, &st);
+        self.whisper_controls(ui, ctx, &st);
         self.installed_models(ui, ctx, &st);
-        ui.separator();
     }
 
-    /// The status, polled every 500 ms while the long start request runs, so the bar shows live
+    /// The status, polled every 500 ms while the long start request runs or the engine says an
+    /// install is under way (started before Settings was opened again), so the bar shows live
     /// download progress. Best-effort: nothing is drawn until it lands (`card.innerHTML = ""`).
     fn whisper_status(&mut self, ui: &Ui, ctx: &AreaCtx<'_>) -> Option<Value> {
-        // Poll while the long start request runs, so the bar shows live download progress.
         let now = ui.input(|i| i.time);
-        if self.wstart.busy() {
-            if now - self.last_wpoll >= 0.5 {
+        let installing = data(self.whisper.state()).is_some_and(|d| b(&d["install"], "active"));
+        if self.wstart.busy() || installing {
+            // One read at a time: a slow one still lands.
+            if now - self.last_wpoll >= 0.5 && !self.whisper.pending() {
                 self.last_wpoll = now;
                 self.whisper.reload(ctx);
             }
@@ -601,7 +602,7 @@ impl Voice {
         data(self.whisper.poll(ctx)).cloned()
     }
 
-    fn whisper_controls(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, w: f32, st: &Value) {
+    fn whisper_controls(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, st: &Value) {
         let now = ui.input(|i| i.time);
         let running = b(st, "running");
         let active = s(st, "activeTier");
@@ -620,7 +621,7 @@ impl Voice {
                 format!("Downloading model {pct}%")
             };
             let frac: f32 = format!("{f}").parse().unwrap_or(0.0);
-            ui.add(ProgressBar::new(frac).desired_width(w).text(label));
+            progress(ui, frac, &label);
         } else if b(st, "capable") {
             let pick = self.whisper_tier.clone().unwrap_or_else(|| {
                 [
@@ -634,23 +635,26 @@ impl Voice {
                 .to_owned()
             });
             let opts = tier_opts(arr(st, "tiers"));
-            row(ui, "Model", |ui| {
-                if let Some(t) = select(ui, "Whisper model", w, &pick, &opts) {
-                    self.whisper_tier = Some(t);
-                }
-            });
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
+            if let Some(t) = select_row(ui, "Model", "Whisper model", &pick, &opts) {
+                self.whisper_tier = Some(t);
+            }
+            let row = vec2(ui.available_width(), 26.0);
+            ui.allocate_ui_with_layout(row, Layout::left_to_right(Align::Center), |ui| {
+                ui.set_min_height(row.y);
                 if running {
-                    if ui.add_enabled_ui(!self.wstop.busy(), |ui| button(ui, "Stop")).inner.clicked() {
+                    let stop = ui.add_enabled_ui(!self.wstop.busy(), |ui| {
+                        clicked_once(&icon_btn(ui, "close", "Stop", ButtonKind::Default))
+                    });
+                    if stop.inner {
                         self.wstop.send(ctx, EngineCall::post("/api/whisper/stop", "{}"));
                     }
-                    let t = if active.is_empty() { "running".to_owned() } else { format!("running \u{b7} {active}") };
-                    pill(ui, ctx.palette(), &t, "green");
                 } else {
                     let busy = self.wstart.busy();
                     let label = if busy { "Working\u{2026}" } else { "Install & start" };
-                    if ui.add_enabled_ui(b(st, "binAvailable") && !busy, |ui| button(ui, label)).inner.clicked() {
+                    let start = ui.add_enabled_ui(b(st, "binAvailable") && !busy, |ui| {
+                        clicked_once(&icon_btn(ui, "expand", label, ButtonKind::Ok))
+                    });
+                    if start.inner {
                         ctx.toast(
                             ToastOpts::new(
                                 "Setting up local Whisper\u{2026}",
@@ -662,8 +666,17 @@ impl Voice {
                         self.last_wpoll = now;
                         self.wstart.send(ctx, EngineCall::post("/api/whisper/start", body.to_string()));
                     }
-                    pill(ui, ctx.palette(), "stopped", "txt-3");
                 }
+                // `.whisper-status { margin-left: auto }`.
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if running && active.is_empty() {
+                        badge_icon(ui, "check", "running", Tone::Green);
+                    } else if running {
+                        badge_icon(ui, "check", &format!("running \u{b7} {active}"), Tone::Green);
+                    } else {
+                        badge(ui, "stopped", Tone::Neutral);
+                    }
+                });
             });
         }
     }
@@ -675,7 +688,8 @@ impl Voice {
         let tiers = arr(st, "tiers");
         let installed: Vec<&Value> = tiers.iter().filter(|t| b(t, "installed")).collect();
         if !installed.is_empty() {
-            ui.label(RichText::new("Installed models").strong());
+            let l = look(ui.ctx());
+            CAPTION.line_label(ui, "Installed models", l.txt_3);
             for t in installed {
                 let tier = s(t, "tier");
                 let mb = t
@@ -684,38 +698,40 @@ impl Voice {
                     .or_else(|| t.get("approxMB").and_then(Value::as_f64))
                     .unwrap_or(0.0)
                     .round();
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    one_line_label(ui, s(t, "label"));
-                    pill(ui, ctx.palette(), &format!("{mb} MB"), "accent");
-                    if !b(t, "offered") {
-                        pill(ui, ctx.palette(), "not offered", "amber");
-                    }
-                    if running && active == tier {
-                        pill(ui, ctx.palette(), "in use", "green");
-                    } else {
-                        let r = ui
-                            .add_enabled_ui(!self.wremove.busy(), |ui| button(ui, "Remove"))
-                            .inner;
-                        if tooltip(r, &format!("Delete {mb} MB of model weights from disk"))
-                            .clicked()
-                        {
-                            tier.clone_into(&mut self.wremove_tier);
-                            self.wremove.send(
-                                ctx,
-                                EngineCall::post(
-                                    "/api/whisper/remove",
-                                    json!({ "tier": tier }).to_string(),
-                                ),
-                            );
+                let row = vec2(ui.available_width(), 26.0);
+                // A finished download adds a row: a press stays with its model.
+                keyed(ui, ("whisper", &tier), |ui| {
+                    ui.allocate_ui_with_layout(row, Layout::right_to_left(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        if running && active == tier {
+                            badge_icon(ui, "check", "in use", Tone::Green);
+                        } else {
+                            let r = ui.add_enabled_ui(!self.wremove.busy(), |ui| {
+                                icon_btn(ui, "close", "Remove", ButtonKind::Danger)
+                            });
+                            let tip = format!("Delete {mb} MB of model weights from disk");
+                            let r = said_as(r.inner, format!("Remove {}", s(t, "label")));
+                            if clicked_once(&tooltip(r, &tip)) {
+                                tier.clone_into(&mut self.wremove_tier);
+                                let body = json!({ "tier": tier }).to_string();
+                                self.wremove
+                                    .send(ctx, EngineCall::post("/api/whisper/remove", body));
+                            }
                         }
-                    }
+                        if !b(t, "offered") {
+                            badge(ui, "not offered", Tone::Amber);
+                        }
+                        badge(ui, &format!("{mb} MB"), Tone::Cyan);
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                            SMALL.line_label(ui, s(t, "label"), l.txt_2);
+                        });
+                    });
                 });
             }
         }
     }
 
-    fn endpoints_box(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, w: f32) {
+    fn endpoints_box(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         let Some(d) = data(self.endpoints.poll(ctx)).cloned() else {
             return;
         };
@@ -735,42 +751,29 @@ impl Voice {
                 String::new(),
             )
         }));
-        row(ui, "Endpoints", |ui| {
-            if let Some(id) = select(ui, "Endpoints", w, active, &opts).filter(|id| !id.is_empty())
-            {
-                self.activate.send(
-                    ctx,
-                    EngineCall::post(
-                        "/api/voice/endpoints/activate",
-                        json!({ "id": id }).to_string(),
-                    ),
-                );
-            }
-        });
-        ui.label(
-            RichText::new(
-                "One-click transfer: in the Private AI Platform's Voice tab hit Send to LUCID - the config \
-                 lands in the handoff folder and appears here on the next Settings open. Configs never carry secrets.",
-            )
-            .weak(),
+        let picked = select_row(ui, "Endpoints", "Endpoints", active, &opts);
+        if let Some(id) = picked.filter(|id| !id.is_empty()) {
+            let body = json!({ "id": id }).to_string();
+            self.activate
+                .send(ctx, EngineCall::post("/api/voice/endpoints/activate", body));
+        }
+        note(
+            ui,
+            "One-click transfer: in the Private AI Platform's Voice tab hit **Send to LUCID** - the config lands in the handoff folder and appears here on the next Settings open. Configs never carry secrets.",
         );
-        row(ui, "Import", |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                ui.spacing_mut().text_edit_width = w - 86.0;
-                text_field(ui, &mut self.import_json, "Endpoint JSON");
-                let busy = self.import.busy();
-                let go = ui.add_enabled_ui(!busy && !self.import_json.trim().is_empty(), |ui| {
-                    tooltip(
-                        button(ui, "Import"),
-                        "Import|Paste a .json exported from the Private AI Platform (Export config)",
-                    )
-                });
-                if go.inner.clicked() {
-                    let body = json!({ "json": self.import_json }).to_string();
-                    self.import.send(ctx, EngineCall::post("/api/voice/endpoints/import", body));
-                }
+        voice_row(ui, "Import", |ui, _| {
+            let w = field_width(ui, trail_width(ui, &[&[("expand", "Import")]]));
+            ui.add(TextInput::new(&mut self.import_json, "Endpoint JSON").width(w));
+            let on = !self.import.busy() && !self.import_json.trim().is_empty();
+            let go = ui.add_enabled_ui(on, |ui| {
+                icon_btn(ui, "expand", "Import", ButtonKind::Default)
             });
+            let tip = "Import|Paste a .json exported from the Private AI Platform (Export config)";
+            if tooltip(go.inner, tip).clicked() {
+                let body = json!({ "json": self.import_json }).to_string();
+                self.import
+                    .send(ctx, EngineCall::post("/api/voice/endpoints/import", body));
+            }
         });
         let rejects = arr(&d, "rejects");
         if !rejects.is_empty() {
@@ -778,10 +781,9 @@ impl Voice {
                 .iter()
                 .map(|r| format!("{}: {}", s(r, "file"), s(r, "reason")))
                 .collect();
-            ui.label(
-                RichText::new(format!("Skipped: {}", list.join(" \u{b7} ")))
-                    .color(ui.visuals().error_fg_color),
-            );
+            let list = list.join(" \u{b7} ");
+            let spans = [Span::B("Skipped:"), Span::T(" "), Span::T(&list)];
+            note_rich(ui, NoteTone::Plain, "shield", &spans);
         }
     }
 
@@ -810,7 +812,7 @@ impl Voice {
         );
     }
 
-    fn voice_picker(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, w: f32) {
+    fn voice_picker(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         let vd = data(self.voices.poll(ctx)).cloned();
         let loading = matches!(self.voices.state(), Load::Idle | Load::Loading) && vd.is_none();
         let list = vd.as_ref().map_or(&[][..], |d| arr(d, "voices"));
@@ -831,12 +833,11 @@ impl Voice {
             .unwrap_or_default();
         let mut picked = None;
         let mut fav = false;
-        row(ui, "Voice", |ui| {
+        voice_row(ui, "Voice", |ui, _| {
             if self.engine_changing {
                 ui.disable();
             }
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
+            {
                 let name = |v: &Value| {
                     let c = s(v, "category");
                     if c.is_empty() {
@@ -855,39 +856,31 @@ impl Voice {
                         .map(name)
                         .unwrap_or_default()
                 };
-                let r = ComboBox::from_id_salt("voiceSelect")
-                    .selected_text(shown)
-                    .width(w - 86.0)
-                    .truncate()
-                    .show_ui(ui, |ui| {
-                        let is_fav = |v: &&Value| favs.iter().any(|f| f == s(v, "voiceId"));
-                        let (fl, rest): (Vec<&Value>, Vec<&Value>) = list.iter().partition(is_fav);
-                        let mut group = |ui: &mut Ui, title: &str, vs: &[&Value]| {
-                            ui.label(RichText::new(title).weak().small());
-                            for v in vs {
-                                let id = s(v, "voiceId");
-                                if ui
-                                    .add(egui::Button::selectable(id == self.chosen, name(v)))
-                                    .clicked()
-                                {
-                                    picked = Some(id.to_owned());
-                                }
+                let w = ui.available_width() - 38.0;
+                let r = form::select(ui, "voiceSelect", w, shown, |ui| {
+                    let is_fav = |v: &&Value| favs.iter().any(|f| f == s(v, "voiceId"));
+                    let (fl, rest): (Vec<&Value>, Vec<&Value>) = list.iter().partition(is_fav);
+                    let mut group = |ui: &mut Ui, title: &str, vs: &[&Value]| {
+                        group_label(ui, title);
+                        for v in vs {
+                            let id = s(v, "voiceId");
+                            let option = egui::Button::selectable(id == self.chosen, name(v));
+                            if ui.add(option).clicked() {
+                                picked = Some(id.to_owned());
                             }
-                        };
-                        if !fl.is_empty() {
-                            group(ui, "Favorites", &fl);
                         }
-                        group(ui, "All voices", &rest);
-                    });
+                    };
+                    if !fl.is_empty() {
+                        group(ui, "Favorites", &fl);
+                    }
+                    group(ui, "All voices", &rest);
+                });
                 ui.ctx()
                     .accesskit_node_builder(r.response.id, |n| n.set_label("Voice"));
-                // No star glyph in the app fonts yet: a labelled button (kit candidate: icon font).
-                fav = tooltip(
-                    button(ui, "Favorite"),
-                    "Favorite|Star the selected voice - favorites are listed first",
-                )
-                .clicked();
-            });
+                let tip = "Favorite|Star the selected voice - favorites are listed first";
+                let star = IconButton::new("spark", tip).kind(IconButtonKind::Boxed);
+                fav = ui.add(star.glyph_size(12.0)).clicked();
+            }
         });
         if !loading && list.is_empty() {
             let note = vd
@@ -895,7 +888,7 @@ impl Voice {
                 .map(|d| s(d, "note"))
                 .filter(|n| !n.is_empty())
                 .unwrap_or("This engine didn't return a voice list - check its key or URL.");
-            ui.label(RichText::new(note).weak());
+            note_rich(ui, NoteTone::Plain, "info", &[Span::T(note)]);
         }
         if let Some(id) = picked {
             self.chosen.clone_from(&id);
@@ -907,10 +900,43 @@ impl Voice {
     }
 }
 
+/// The line over the Local Whisper block.
+fn soft_rule(ui: &mut Ui) {
+    let ink = look(ui.ctx()).line_soft;
+    let size = vec2(ui.available_width(), 1.0);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    hairline(ui.painter(), rect, ink);
+}
+
+/// `.whisper-bar` with its words on the right.
+fn progress(ui: &mut Ui, share: f32, label: &str) {
+    let l = look(ui.ctx());
+    let row = vec2(ui.available_width(), 26.0);
+    ui.allocate_ui_with_layout(row, Layout::right_to_left(Align::Center), |ui| {
+        ui.spacing_mut().item_spacing.x = 9.0;
+        ROW.line_label(ui, label, l.txt);
+        let size = vec2(ui.available_width(), 6.0);
+        let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
+        resp.widget_info(|| WidgetInfo::labeled(Role::ProgressIndicator, true, label));
+        ui.painter().rect_filled(rect, 3.0, l.bg_3);
+        let done = rect.with_max_x(rect.left() + rect.width() * share.clamp(0.0, 1.0));
+        ui.painter().rect_filled(done, 3.0, l.accent);
+    });
+}
+
 impl Card for Voice {
+    fn background(&mut self, ctx: &AreaCtx<'_>) {
+        self.land(ctx);
+    }
+
+    // Kept while the key is being saved, so its answer is still told.
+    fn reopen(&mut self) -> bool {
+        self.el_key.0.clear();
+        self.key.busy()
+    }
+
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, _req: &mut CardReq) {
         self.land(ctx);
-        ui.spacing_mut().item_spacing.y = 8.0;
         let load = self.vset.poll(ctx).clone();
         let d = match &load {
             Load::Ready(v) => v.get("data").cloned().unwrap_or(Value::Null),
@@ -924,13 +950,11 @@ impl Card for Voice {
         if self.st.is_none() {
             self.adopt(&d);
         }
-        let w = (ui.available_width() - LBL_W - 16.0).clamp(160.0, 360.0);
-        ui.spacing_mut().text_edit_width = w;
-
-        self.el_key_row(ui, ctx, w);
-        ui.label(
-            "Speech-to-text powers the mic button by the composer. Offline Whisper keeps audio on-device \
-             (air-gap / DoD); ElevenLabs Scribe is cloud (higher accuracy, audio leaves the device).",
+        self.el_key_row(ui, ctx);
+        note_icon(
+            ui,
+            "mic",
+            "**Speech-to-text** powers the mic button by the composer. **Offline Whisper** keeps audio on-device (air-gap / DoD); **ElevenLabs Scribe** is cloud (higher accuracy, audio leaves the device).",
         );
         let Some(st) = &self.st else { return };
         let (stt, tts, flags) = (st.stt.clone(), st.tts.clone(), st.flags);
@@ -940,21 +964,16 @@ impl Card for Voice {
             .map(|(v, l)| ((*v).to_owned(), (*l).to_owned(), true, String::new()))
             .collect();
         let mut patch: Option<Value> = None;
-        row(ui, "STT engine", |ui| {
-            if let Some(v) = select(ui, "STT engine", w, &stt, &stt_opts) {
-                patch = Some(json!({ "sttProvider": v }));
-            }
-        });
+        if let Some(v) = select_row(ui, "STT engine", "STT engine", &stt, &stt_opts) {
+            patch = Some(json!({ "sttProvider": v }));
+        }
         if stt == "whisper" {
-            row(ui, "Whisper URL", |ui| {
+            voice_row(ui, "Whisper URL", |ui, _| {
                 // Saved on `change` (blur after an edit), like the original input.
-                let r = text_field(ui, &mut self.stt_url, "Whisper URL");
-                super::mcp::hint(
-                    ui,
-                    &r,
-                    &self.stt_url,
-                    "http://localhost:9000 (self-hosted whisper.cpp / faster-whisper)",
-                );
+                let w = ui.available_width();
+                let field = TextInput::new(&mut self.stt_url, "Whisper URL")
+                    .hint("http://localhost:9000 (self-hosted whisper.cpp / faster-whisper)");
+                let r = ui.add(field.width(w));
                 if r.lost_focus() && self.stt_url != self.saved_urls.0 {
                     // Sent once: the field now matches what was sent until the reply lands.
                     self.stt_url.clone_into(&mut self.saved_urls.0);
@@ -965,7 +984,7 @@ impl Card for Voice {
         if let Some(p) = patch.take() {
             self.on_patch(ctx, p);
         }
-        self.whisper_block(ui, ctx, w);
+        self.whisper_block(ui, ctx);
 
         // Engines that cannot speak are greyed with the reason; the selected one stays enabled.
         let engines = data(self.voices.state())
@@ -984,31 +1003,27 @@ impl Card for Voice {
                 ((*v).to_owned(), (*l).to_owned(), ready, why)
             })
             .collect();
-        row(ui, "TTS engine", |ui| {
-            if let Some(v) = select(ui, "TTS engine", w, &tts, &tts_opts) {
-                patch = Some(json!({ "ttsProvider": v }));
-            }
-        });
+        if let Some(v) = select_row(ui, "TTS engine", "TTS engine", &tts, &tts_opts) {
+            patch = Some(json!({ "ttsProvider": v }));
+        }
         if tts == "dots-tts" {
-            row(ui, "dots.tts URL", |ui| {
-                let r = text_field(ui, &mut self.dots_url, "dots.tts URL");
-                super::mcp::hint(
-                    ui,
-                    &r,
-                    &self.dots_url,
+            voice_row(ui, "dots.tts URL", |ui, _| {
+                let w = ui.available_width();
+                let field = TextInput::new(&mut self.dots_url, "dots.tts URL").hint(
                     "http://127.0.0.1:8084 (the tunnel or proxy mouth of your box's dots.tts service)",
                 );
+                let r = ui.add(field.width(w));
                 if r.lost_focus() && self.dots_url != self.saved_urls.1 {
                     self.dots_url.clone_into(&mut self.saved_urls.1);
                     patch.get_or_insert_with(|| json!({ "dotsTtsUrl": self.dots_url }));
                 }
             });
-            self.endpoints_box(ui, ctx, w);
+            self.endpoints_box(ui, ctx);
         }
         if let Some(p) = patch.take() {
             self.on_patch(ctx, p);
         }
-        self.voice_picker(ui, ctx, w);
+        self.voice_picker(ui, ctx);
 
         self.read_aloud(ui, ctx, flags);
     }
@@ -1017,44 +1032,22 @@ impl Card for Voice {
 impl Voice {
     /// The auto-speak, conversation and digest rows (`applyVoicePatch` for the flags).
     fn read_aloud(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, flags: Flags) {
+        const AUTO: &str =
+            "Read every reply aloud as it streams - the composer's voice button toggles this too.";
+        const CONV: &str = "Hands-free turn-taking: the mic opens when the reply finishes speaking, and a few seconds of silence sends your turn. Needs auto-speak.";
+        const DIGEST: &str = "Speak the first sentence, then a short digest of the reply instead of every word - made for slow self-hosted engines like dots.tts (5-10s a clip over the VPN). The full text stays in the chat. Needs auto-speak.";
         let mut f = flags;
         let mut fp = FlagPatch::default();
-        row(ui, "Auto-speak", |ui| {
-            if ui
-                .checkbox(&mut f.auto, "Read every reply aloud as it streams - the composer's voice button toggles this too.")
-                .changed()
-            {
-                fp.auto = Some(f.auto);
+        if check_row(ui, "Auto-speak", &mut f.auto, AUTO).changed() {
+            fp.auto = Some(f.auto);
+        }
+        ui.add_enabled_ui(flags.auto, |ui| {
+            if check_row(ui, "Conversation", &mut f.conv, CONV).changed() {
+                fp.conv = Some(f.conv);
             }
-        });
-        row(ui, "Conversation", |ui| {
-            ui.add_enabled_ui(flags.auto, |ui| {
-                if ui
-                    .checkbox(
-                        &mut f.conv,
-                        "Hands-free turn-taking: the mic opens when the reply finishes speaking, and a few seconds \
-                         of silence sends your turn. Needs auto-speak.",
-                    )
-                    .changed()
-                {
-                    fp.conv = Some(f.conv);
-                }
-            });
-        });
-        row(ui, "Spoken digest", |ui| {
-            ui.add_enabled_ui(flags.auto, |ui| {
-                if ui
-                    .checkbox(
-                        &mut f.digest,
-                        "Speak the first sentence, then a short digest of the reply instead of every word - made \
-                         for slow self-hosted engines like dots.tts (5-10s a clip over the VPN). The full text \
-                         stays in the chat. Needs auto-speak.",
-                    )
-                    .changed()
-                {
-                    fp.digest = Some(f.digest);
-                }
-            });
+            if check_row(ui, "Spoken digest", &mut f.digest, DIGEST).changed() {
+                fp.digest = Some(f.digest);
+            }
         });
         if fp.auto.is_some() || fp.conv.is_some() || fp.digest.is_some() {
             // Applied now, like `applyVoicePatch`; the engine's reply settles it.

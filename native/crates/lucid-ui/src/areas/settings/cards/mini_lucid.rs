@@ -3,22 +3,33 @@
 
 //! The "Mini Lucid" card (`secMiniLucid` in `desktop/renderer/app.ts`, body `miniLucidCardHtml`
 //! in `desktop/renderer/mini_lucid.ts`, `suggestToggleHtml` in `lucid_suggest.ts`).
-//! "Lucid may suggest things" is engine-kept (`lucid.suggest.enabled` in `/api/ui/prefs`); the
-//! show switch, presence and size live in the original's localStorage and here in the card's
-//! memory. The picture opt-out (`pictureToggleHtml`, `screen_shot.ts`) is kept in the UI
-//! preferences under its renderer key, where Ask Lucid reads it.
+//! "Lucid may suggest things" is engine-kept (`lucid.suggest.enabled` in `/api/ui/prefs`). The
+//! show switch, presence, size and the picture opt-out (`pictureToggleHtml`, `screen_shot.ts`,
+//! read by Ask Lucid) are kept in the UI preferences under their renderer keys.
 
 use egui::Ui;
 use serde_json::{Value, json};
 
-use super::super::fetch::{Call, Fetch, ready};
-use super::notifications::{group, note, radio, switch, ui_pref};
-use super::{Card, CardReq};
+use super::super::fetch::{Call, Fetch, ready, refusal};
+use super::super::form::{lead, note};
+use super::notifications::{group, radio, switch, ui_pref};
+use super::{Card, CardReq, keep};
 use crate::areas::ask_lucid::screen::{PICTURE_KEY, picture_enabled};
 use crate::areas::{AreaCtx, EngineCall};
 
 /// `SUGGEST_ENABLED_KEY`.
 const SUGGEST_KEY: &str = "lucid.suggest.enabled";
+/// `MASCOT_HIDDEN_KEY`, `MINI_PRESENCE_KEY` and `MASCOT_SIZE_KEY` of `mini_lucid.ts`.
+const HIDDEN_KEY: &str = "lucid.mascot.hidden";
+const PRESENCE_KEY: &str = "lucid.mini.presence";
+const SIZE_KEY: &str = "lucid.mascot.size";
+
+/// The stored choice `key` among `all`, else the first of them.
+fn kept(ctx: &AreaCtx<'_>, key: &str, all: &[(&'static str, &str, &str)]) -> &'static str {
+    let raw = ctx.prefs().get(key);
+    let found = all.iter().find(|x| raw.as_deref() == Some(x.0));
+    found.map_or(all[0].0, |x| x.0)
+}
 
 /// `MINI_PRESENCES` with `MINI_PRESENCE_LABEL` and `MINI_PRESENCE_DESC`.
 const PRESENCES: [(&str, &str, &str); 3] = [
@@ -54,9 +65,6 @@ pub(in crate::areas::settings) fn create() -> Box<dyn Card> {
     Box::new(MiniLucid {
         prefs: Fetch::new("/api/ui/prefs"),
         save: Call::default(),
-        shown: true,
-        presence: "off",
-        size: "small",
         suggest: None,
     })
 }
@@ -65,12 +73,6 @@ pub(in crate::areas::settings) fn create() -> Box<dyn Card> {
 struct MiniLucid {
     prefs: Fetch,
     save: Call,
-    /// `!readMascotHidden` (memory).
-    shown: bool,
-    /// `readPresence` (memory; an untouched install is "off").
-    presence: &'static str,
-    /// `readMascotSize` (memory).
-    size: &'static str,
     /// `suggestEnabled`, once read from the engine.
     suggest: Option<bool>,
 }
@@ -84,26 +86,43 @@ impl Card for MiniLucid {
     }
 
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, _req: &mut CardReq) {
-        if let Some(Err(why)) = self.save.poll() {
+        if let Some(why) = self.save.poll().as_ref().and_then(refusal) {
+            // Back to what the engine has.
+            self.suggest = None;
+            self.prefs.reload(ctx);
             ctx.toast(
                 lucid_ui_kit::widgets::ToastOpts::new("Could not save the suggestion setting", why)
                     .tone(lucid_ui_kit::widgets::ToastTone::Warn)
                     .timeout(4000.0),
             );
         }
-        switch(
+        lead(ui);
+        let mut shown = ctx.prefs().get(HIDDEN_KEY).as_deref() != Some("1");
+        if switch(
             ui,
-            &mut self.shown,
+            &mut shown,
             "Show the Lucid mascot",
             "Off after a right-click on him, in every role. Turn it back on here.",
-        );
+        ) {
+            keep(ctx, HIDDEN_KEY, if shown { "0" } else { "1" });
+        }
         group(ui, "On the prompt bar");
+        let was = kept(ctx, PRESENCE_KEY, &PRESENCES);
+        let mut presence = was;
         for (id, label, desc) in PRESENCES {
-            radio(ui, &mut self.presence, id, label, desc);
+            radio(ui, &mut presence, id, label, desc);
+        }
+        if presence != was {
+            keep(ctx, PRESENCE_KEY, presence);
         }
         group(ui, "Size");
+        let was = kept(ctx, SIZE_KEY, &SIZES);
+        let mut size = was;
         for (id, label, desc) in SIZES {
-            radio(ui, &mut self.size, id, label, desc);
+            radio(ui, &mut size, id, label, desc);
+        }
+        if size != was {
+            keep(ctx, SIZE_KEY, size);
         }
         note(
             ui,

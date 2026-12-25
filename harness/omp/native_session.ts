@@ -8,17 +8,25 @@
 //
 // in that order. A name with `!` is needed: when that part does not load, does not register or does not finish, there
 // is no session, and the error names the part. In a sub-agent, where omp goes on without an extension that failed, every
-// tool call is refused instead. A part without `!` is left out and named on stderr.
+// tool call is refused instead. A part without `!` that throws or is late is left out: nothing it registered stays.
+// The parts that protect a session mark themselves once their hooks are registered (loaded_marks.ts). Some of them catch
+// their own error, so one of these without its mark did not load.
+// Which parts are left out goes to the engine as a line on stderr, once per session:
+//
+//   [LUCID] parts {"session":"<id>","out":[{"part":"asksage_extension","why":"..."}]}
 
 import * as fs from "node:fs";
 import { basename, dirname, resolve } from "node:path";
+import { loadedMarks, PARTS as MARKED } from "./loaded_marks.ts";
+import { keepToPermitted, registeredAt } from "./managed_models.ts";
 import { writeStderrNotice } from "./stderr_notice.ts";
 
 type Load = () => Promise<{ default: unknown }>;
 interface Pi {
   registerFlag(name: string, options: { type: "string"; description: string }): void;
   on(event: "tool_call", handler: () => { block: true; reason: string }): void;
-  pi?: { getAgentDir?: () => string };
+  on(event: "session_start", handler: (event: unknown, ctx: { sessionManager: { getSessionId(): string } }) => void): void;
+  pi?: { getAgentDir?: () => string; ModelRegistry?: unknown };
 }
 
 // Written out, so that omp finds each file when it reads this one.
@@ -53,8 +61,8 @@ const PARTS: Record<string, Load> = {
 };
 
 const FLAG = "lucid-parts";
-/** The engine waits 30 s for a session. */
-const IMPORT_MS = 12_000, NEEDED_MS = 6_000, OPTIONAL_MS = 1_500;
+/** The engine waits 30 s for a session: for the files, for one part and for all parts. */
+const LIMITS = { files: 12_000, part: 6_000, parts: 14_000 };
 
 /** PURE: the parts omp's arguments name, in order. */
 export function partsIn(argv: readonly string[]): { name: string; needed: boolean }[] {
@@ -68,25 +76,55 @@ async function within<T>(work: Promise<T> | T, ms: number): Promise<T> {
   try { return await Promise.race([work, late.promise]); } finally { clearTimeout(timer); }
 }
 
-/** Load `parts` in order. Returns why the session must not work, or null. */
-export async function loadParts(pi: object, parts: readonly { name: string; needed: boolean }[], table: Record<string, Load> = PARTS): Promise<string | null> {
-  if (parts[0]?.name !== "security_extension" || !parts[0].needed) return "security_extension.ts was not asked for first";
-  const modules = await Promise.allSettled(parts.map(({ name }) => Object.hasOwn(table, name) ? within(table[name]!(), IMPORT_MS) : Promise.reject(new Error("not a part of LUCID"))));
-  const failed: string[] = [];
+/** `pi` as one part sees it. What the part registers waits until `keep`; after `drop` nothing it does arrives. */
+function forPart(pi: object): { pi: object; keep: () => void; drop: () => void } {
+  let waiting: (() => void)[] | null = [], out = false;
+  const seen = new Proxy(pi, {
+    get(target, name) {
+      const value = Reflect.get(target, name, target) as unknown;
+      if (typeof value !== "function" || Object.keys(value).length > 0) return value;
+      return (...args: unknown[]): unknown => {
+        if (out) return undefined;
+        if (name === "registerProvider") registeredAt(String(args[0]), (args[1] as { baseUrl?: unknown } | undefined)?.baseUrl);
+        const call = (): unknown => value.apply(target, args);
+        if (!waiting || !/^(on|register[A-Z]\w*)$/.test(String(name))) return call();
+        waiting.push(call);
+      };
+    },
+  });
+  return {
+    pi: seen,
+    keep: () => { const calls = waiting ?? []; waiting = null; for (const call of calls) call(); },
+    drop: () => { out = true; waiting = []; },
+  };
+}
+
+export interface LeftOut { part: string; why: string }
+
+/** Load `parts` in order. `problem`: why the session must not work, or null; `out`: the parts it has not. */
+export async function loadParts(pi: object, parts: readonly { name: string; needed: boolean }[], table: Record<string, Load> = PARTS, limits = LIMITS): Promise<{ problem: string | null; out: LeftOut[] }> {
+  if (parts[0]?.name !== "security_extension" || !parts[0].needed) return { problem: "security_extension.ts was not asked for first", out: [] };
+  const modules = await Promise.allSettled(parts.map(({ name }) => Object.hasOwn(table, name) ? within(table[name]!(), limits.files) : Promise.reject(new Error("not a part of LUCID"))));
+  const end = performance.now() + limits.parts;
+  const failed: string[] = [], out: LeftOut[] = [];
   for (const [i, { name, needed }] of parts.entries()) {
+    const part = forPart(pi);
     try {
       const module = modules[i]!;
       if (module.status === "rejected") throw module.reason;
       const register = module.value.default;
       if (typeof register !== "function") throw new Error("it exports no extension");
-      await within(register(pi), needed ? NEEDED_MS : OPTIONAL_MS);
+      await within(register(part.pi), Math.min(limits.part, Math.max(0, end - performance.now())));
+      if (MARKED.includes(name) && !loadedMarks(pi).has(name)) throw new Error("it did not register");
+      part.keep();
     } catch (e) {
-      const why = `${name}.ts did not load (${(e instanceof Error ? e.message : String(e)).slice(0, 200)})`;
-      if (needed) failed.push(why);
-      else writeStderrNotice(`\n[LUCID] left out: ${why}\n`);
+      part.drop();
+      const why = (e instanceof Error ? e.message : String(e)).slice(0, 200);
+      if (needed) failed.push(`${name}.ts did not load (${why})`);
+      else out.push({ part: name, why });
     }
   }
-  return failed.length > 0 ? failed.join("; ") : null;
+  return { problem: failed.length > 0 ? failed.join("; ") : null, out };
 }
 
 const COMMANDS = Symbol.for("lucid.native.commandFolders");
@@ -117,8 +155,18 @@ export default async function nativeSession(pi: Pi): Promise<void> {
   pi.registerFlag(FLAG, { type: "string", description: "The parts of LUCID in this session" });
   const agentDir = pi.pi?.getAgentDir?.();
   if (agentDir) textCommandsOnly(agentDir);
-  const problem = agentDir ? await loadParts(pi, partsIn(process.argv)) : "omp does not name its folder";
-  if (problem === null) { started = true; return; }
+  const permitted = process.env.LUCID_PERMITTED_MODELS;
+  let problem = agentDir ? null : "omp does not name its folder";
+  if (permitted !== undefined) problem ??= keepToPermitted(pi.pi?.ModelRegistry, permitted);
+  if (problem === null) {
+    const loaded = await loadParts(pi, partsIn(process.argv));
+    problem = loaded.problem;
+    if (problem === null) {
+      started = true;
+      pi.on("session_start", (_, ctx) => writeStderrNotice(`\n[LUCID] parts ${JSON.stringify({ session: ctx.sessionManager.getSessionId(), out: loaded.out })}\n`));
+      return;
+    }
+  }
   const reason = `LUCID did not start this session: ${problem}. Install LUCID again: your settings and sessions stay.`;
   pi.on("tool_call", () => ({ block: true, reason }));
   if (!started) throw new Error(reason);

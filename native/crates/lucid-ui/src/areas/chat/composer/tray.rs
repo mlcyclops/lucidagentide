@@ -25,6 +25,7 @@ use super::kinds::{
     AttachKind, AttachPolicy, StagedAttachment, attach_ext, attach_kind_of, attach_refusal, en_us,
     format_bytes, known_ext, limits,
 };
+use crate::areas::settings::form::clicked_once;
 
 /// What a chip is doing (`ChipState`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1076,7 +1077,7 @@ impl Tray {
             for i in &self.items {
                 wrap_before(ui, &i.view);
                 let removable = i.view.state != ChipState::Sending;
-                if chip_ui(ui, &i.view, days, removable).is_some_and(|r| r.clicked()) {
+                if chip_ui(ui, &i.view, days, removable).is_some_and(|r| clicked_once(&r)) {
                     removed = Some(i.key.clone());
                 }
             }

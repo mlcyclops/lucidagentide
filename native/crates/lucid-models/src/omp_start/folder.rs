@@ -11,7 +11,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use super::LaunchError;
-use crate::engine_discovery::pid_alive;
 
 /// `omp-start-<pid>-<n>`.
 const PREFIX: &str = "omp-start-";
@@ -26,8 +25,11 @@ const BUNFIG: &str = "bunfig.toml";
 const TSCONFIG: &str = "tsconfig.json";
 /// The session's rules for shell commands, for a session that has a shell. No name Bun looks for.
 const RULES: &str = "bash-rules.json";
+/// The model of each of omp's roles, for a session whose models are managed.
+const ROLES: &str = "model-roles.json";
 /// Marks a folder whose omp a holder keeps running after this process. No sweep removes it.
 const HELD: &str = "held";
+const FILES: [&str; 4] = [BUNFIG, TSCONFIG, RULES, ROLES];
 
 fn made() -> MutexGuard<'static, BTreeSet<u64>> {
     // Whole between two statements, so a panic elsewhere does not matter.
@@ -126,9 +128,18 @@ impl StartFolder {
 
     /// Put the session's rules for shell commands there.
     pub(super) fn write_rules(&self, rules: &str) -> Result<PathBuf, LaunchError> {
-        self.write(RULES, rules)
-            .map_err(|e| LaunchError::StartFolder(format!("no {RULES}: {e}")))?;
-        Ok(self.path.join(RULES))
+        self.settings(RULES, rules)
+    }
+
+    /// Put the models of omp's roles there.
+    pub(super) fn write_roles(&self, roles: &str) -> Result<PathBuf, LaunchError> {
+        self.settings(ROLES, roles)
+    }
+
+    fn settings(&self, name: &str, content: &str) -> Result<PathBuf, LaunchError> {
+        self.write(name, content)
+            .map_err(|e| LaunchError::StartFolder(format!("no {name}: {e}")))?;
+        Ok(self.path.join(name))
     }
 
     /// Leave the folder to an omp that a holder keeps running after this process: dropping it
@@ -201,7 +212,7 @@ fn open(path: &Path) -> io::Result<File> {
 
 /// The files made here, then the folder, which stays when anything else is in it.
 fn remove(folder: &Path) {
-    for name in [BUNFIG, TSCONFIG, RULES] {
+    for name in FILES {
         let _ = fs::remove_file(folder.join(name));
     }
     let _ = fs::remove_dir(folder);
@@ -246,7 +257,7 @@ fn remove_left(parent: &Path) {
             if !made.contains(&n) {
                 remove(&entry.path());
             }
-        } else if !pid_alive(pid) {
+        } else if !lucid_base::processes::pid_alive(pid.into()) {
             remove(&entry.path());
         }
     }
@@ -254,13 +265,7 @@ fn remove_left(parent: &Path) {
 
 fn only_ours(folder: &Path) -> bool {
     fs::read_dir(folder).is_ok_and(|mut inside| {
-        inside.all(|entry| {
-            entry.is_ok_and(|e| {
-                [BUNFIG, TSCONFIG, RULES]
-                    .iter()
-                    .any(|name| e.file_name() == *name)
-            })
-        })
+        inside.all(|entry| entry.is_ok_and(|e| FILES.iter().any(|name| e.file_name() == *name)))
     })
 }
 
@@ -310,6 +315,7 @@ mod tests {
         }
         folder.write_rules("{}").expect("rules");
         folder.write_rules("{}").expect_err("written once");
+        folder.write_roles("{}").expect("roles");
         drop(folder);
         assert!(!path.exists(), "{path:?}");
         assert!(parent.is_dir());
@@ -328,7 +334,9 @@ mod tests {
         drop(folder);
         assert!(path.join(BUNFIG).is_file(), "dropping it removes nothing");
         // As a later engine sees it: not one of its own, and not empty of other files.
-        made().clear();
+        let name = path.to_string_lossy();
+        let number = name.rsplit('-').next().and_then(|n| n.parse().ok());
+        assert!(made().remove(&number.expect("a number")), "{path:?}");
         drop(StartFolder::new(&parent).expect("a later start sweeps"));
         assert!(path.join(BUNFIG).is_file(), "no sweep takes it");
         let other = parent.join("not-a-start");

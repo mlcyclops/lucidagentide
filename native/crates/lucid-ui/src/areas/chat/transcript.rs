@@ -8,19 +8,29 @@
 //! Each assistant turn caches its parsed markdown with the generation it was parsed at. A token
 //! bumps only the live turn's generation, so settled turns are never parsed or laid out again.
 
-use egui::{Align, Frame, Id, Layout, RichText, ScrollArea, Ui};
-use lucid_ui_kit::markdown::{self, Doc};
-use lucid_ui_kit::widgets::one_line_label;
+use std::sync::atomic::{AtomicU64, Ordering};
 
+use egui::{
+    Color32, ColorImage, CursorIcon, Id, Key, Modifiers, Rect, Role, ScrollArea, Sense, Stroke,
+    StrokeKind, TextureHandle, TextureOptions, Ui, UiBuilder, Vec2, pos2, vec2,
+};
+use lucid_ui_kit::look::look;
+use lucid_ui_kit::markdown::prose::{self, Ends};
+use lucid_ui_kit::markdown::{self, Doc};
+use lucid_ui_kit::paint::paint_icon;
+use lucid_ui_kit::parts::thread::{Speaker, THREAD_GAP, THREAD_PAD, THREAD_WIDTH, message};
+use lucid_ui_kit::type_scale::CAPTION;
+use lucid_ui_kit::widgets::tooltip;
+
+use super::cull::Cull;
 use super::events::ChatEvent;
 use super::images::ChatImage;
 use super::judgment::JudgmentReport;
-use super::stall::SlowPending;
 use super::toolfail::ToolFailEntry;
 use super::views::answer::{Part, build_parts, parts_ui};
-use super::views::images::{Download, accept, card_title, images_ui};
+use super::views::common::{block_row, event_row, named};
+use super::views::images::{Download, accept, card_title, decode_base64, images_ui};
 use super::views::judgment::{TurnPhase, judgment_ui, parse_report};
-use super::views::stall::stall_ui;
 use super::views::steps::steps_ui;
 use super::views::subagent::{Delegation, RunView, card_ui};
 use super::views::toolfail::toolfail_ui;
@@ -38,6 +48,8 @@ pub struct ToolStep {
     pub id: Option<String>,
     /// Tool name (the real one once `tool-meta` arrives).
     pub name: String,
+    /// The name the call was announced with: it says which kind of tool it is.
+    pub kind: String,
     /// One-line description.
     pub detail: String,
     /// Pass or fail, once settled.
@@ -66,6 +78,7 @@ impl ToolStep {
         Self {
             id,
             name: name.to_owned(),
+            kind: name.to_owned(),
             detail: detail.to_owned(),
             ok: None,
             input,
@@ -73,6 +86,17 @@ impl ToolStep {
             elapsed_ms: None,
             code: None,
             offset: 0,
+        }
+    }
+
+    /// What the step window calls it: a coarse kind reported later never replaces the first name
+    /// (`relabel` in app.ts), only the chip shows it.
+    #[must_use]
+    pub fn label(&self) -> &str {
+        if is_coarse(&self.name) {
+            &self.kind
+        } else {
+            &self.name
         }
     }
 
@@ -146,8 +170,8 @@ pub struct AssistantTurn {
     doc: Option<(u64, Doc)>,
     parses: u64,
     judgments: Vec<JudgmentReport>,
-    /// The provider's silence while live: how long, and the open calls.
-    slow: Option<(f64, Vec<SlowPending>)>,
+    /// How long the turn took, once it ended.
+    took_ms: Option<f64>,
     /// The settled answer's sections and chips, built once at settle.
     parts: Option<Vec<Part>>,
 }
@@ -212,6 +236,8 @@ pub enum Entry {
         text: String,
         /// Its markdown.
         doc: Doc,
+        /// The images that went with it.
+        images: Vec<SentImage>,
     },
     /// The agent's turn.
     Assistant(AssistantTurn),
@@ -230,20 +256,70 @@ pub enum Entry {
     Delegation(Delegation),
 }
 
+/// Numbers the conversations of a run.
+static SERIAL: AtomicU64 = AtomicU64::new(0);
+
+/// One image sent with a prompt. Its pixels are decoded once, the first time it is drawn.
+pub struct SentImage {
+    data_url: String,
+    /// `None` until the first draw; `Some(None)` when it cannot be decoded.
+    #[expect(clippy::option_option, reason = "not yet tried, or tried and failed")]
+    texture: Option<Option<TextureHandle>>,
+}
+
+impl std::fmt::Debug for SentImage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // The data URL is the whole picture: its size is enough.
+        f.debug_struct("SentImage")
+            .field("bytes", &self.data_url.len())
+            .finish_non_exhaustive()
+    }
+}
+
 /// The conversation.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Transcript {
     entries: Vec<Entry>,
     /// Index of the live assistant turn in `entries`.
     live: Option<usize>,
     /// A line above the first entry (the tail-page note).
     head_note: Option<String>,
+    /// What the user's messages are signed with.
+    asker: String,
+    /// Tells this conversation from every other one drawn in the run. What the user folded is kept
+    /// under it, so the next conversation starts with its own folds.
+    serial: u64,
+    cull: Cull,
+}
+
+impl Default for Transcript {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+            live: None,
+            head_note: None,
+            asker: "You".to_owned(),
+            serial: SERIAL.fetch_add(1, Ordering::Relaxed),
+            cull: Cull::default(),
+        }
+    }
 }
 
 impl Transcript {
     /// An empty conversation.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The number of this conversation in the run, for the ids of what is drawn in it.
+    pub(super) fn serial(&self) -> u64 {
+        self.serial
+    }
+
+    /// How many entries the last frame drew; the rest stood too far from the window.
+    #[must_use]
+    pub fn drawn(&self) -> usize {
+        self.cull.drawn()
     }
 
     /// Every entry, oldest first.
@@ -266,12 +342,30 @@ impl Transcript {
         self.settle();
         let text = text.into();
         let doc = markdown::parse(&text);
-        self.entries.push(Entry::User { text, doc });
+        self.entries.push(Entry::User {
+            text,
+            doc,
+            images: Vec::new(),
+        });
         self.live = Some(self.entries.len());
         self.entries.push(Entry::Assistant(AssistantTurn {
             live: true,
             ..AssistantTurn::default()
         }));
+    }
+
+    /// Shows the images of `data_urls` under the latest prompt.
+    pub fn set_sent_images(&mut self, data_urls: impl IntoIterator<Item = String>) {
+        let user = self.entries.iter_mut().rev().find_map(|e| match e {
+            Entry::User { images, .. } => Some(images),
+            _ => None,
+        });
+        if let Some(images) = user {
+            images.extend(data_urls.into_iter().map(|data_url| SentImage {
+                data_url,
+                texture: None,
+            }));
+        }
     }
 
     /// Adds a settled message of a saved transcript; `role` is `user` or `assistant`.
@@ -280,6 +374,7 @@ impl Transcript {
             Entry::User {
                 text: text.to_owned(),
                 doc: markdown::parse(text),
+                images: Vec::new(),
             }
         } else {
             Entry::Assistant(AssistantTurn {
@@ -288,6 +383,11 @@ impl Transcript {
                 ..AssistantTurn::default()
             })
         });
+    }
+
+    /// Signs the user's messages with `name` ("You" until the profile has one).
+    pub fn set_asker(&mut self, name: &str) {
+        name.clone_into(&mut self.asker);
     }
 
     /// Says `note` above the first entry.
@@ -325,9 +425,15 @@ impl Transcript {
     pub fn settle(&mut self) {
         if let Some(Entry::Assistant(t)) = self.live.take().and_then(|i| self.entries.get_mut(i)) {
             t.live = false;
-            t.slow = None;
             t.parses += 1;
             t.parts = Some(build_parts(&t.text, &t.tools));
+        }
+    }
+
+    /// Says how long the turn at `entry` took.
+    pub fn set_took(&mut self, entry: usize, ms: f64) {
+        if let Some(Entry::Assistant(t)) = self.entries.get_mut(entry) {
+            t.took_ms = Some(ms);
         }
     }
 
@@ -404,7 +510,6 @@ impl Transcript {
                 if let Some(turn) = self.live_turn() {
                     turn.text.push_str(t);
                     turn.generation += 1;
-                    turn.slow = None;
                 }
             }
             // A snapshot (every attach opens with one) carries the whole answer so far.
@@ -462,7 +567,6 @@ impl Transcript {
                     step.code.clone_from(code);
                     step.offset = turn.text.len();
                     turn.tools.push(step);
-                    turn.slow = None;
                 }
             }
             ChatEvent::ToolMeta {
@@ -503,20 +607,6 @@ impl Transcript {
                     self.push_notice(Notice::new(
                         NoticeKind::Blocked,
                         format!("Blocked {tool} \u{b7} {reason}"),
-                    ));
-                }
-            }
-            ChatEvent::Slow { waited_ms, pending } => {
-                if let Some(turn) = self.live_turn() {
-                    turn.slow = Some((
-                        *waited_ms,
-                        pending
-                            .iter()
-                            .map(|p| SlowPending {
-                                label: p.label.clone(),
-                                elapsed_ms: p.elapsed_ms,
-                            })
-                            .collect(),
                     ));
                 }
             }
@@ -575,35 +665,88 @@ impl Transcript {
         hook: &mut dyn FnMut(&mut Ui, Slot<'_>),
     ) -> Option<Download> {
         if self.entries.is_empty() {
-            ui.with_layout(Layout::top_down(Align::Center), |ui| {
-                ui.add_space(ui.available_height() * 0.35);
-                ui.heading(EMPTY_TITLE);
-                one_line_label(ui, EMPTY_DETAIL);
-            });
+            super::hero::ui(ui, EMPTY_TITLE, EMPTY_DETAIL);
             return None;
         }
         let mut out = None;
+        let l = look(ui.ctx());
         ScrollArea::vertical()
             .auto_shrink([false, false])
             .stick_to_bottom(true)
             .show(ui, |ui| {
-                if let Some(note) = &self.head_note {
-                    ui.vertical_centered(|ui| {
-                        ui.add(egui::Label::new(RichText::new(note).small().weak()).truncate());
-                    });
-                    ui.add_space(8.0);
-                }
-                for (i, e) in self.entries.iter_mut().enumerate() {
-                    let id = Id::unique(("chat-entry", i));
-                    if let Some(d) = entry_ui(ui, i, id, e, now, hook) {
-                        out = Some(d);
+                lucid_ui_kit::clip::report_clip(ui);
+                ui.spacing_mut().item_spacing = Vec2::ZERO;
+                // `.thread`: centered, `max-width: min(1320px, 96vw)`, 22px at its sides.
+                let all = ui.available_rect_before_wrap();
+                let window = ui.ctx().content_rect().width();
+                let width = all.width().min(THREAD_WIDTH).min(window * 0.96);
+                let left = (all.center().x - width / 2.0).round();
+                let column = Rect::from_min_max(
+                    pos2(left + THREAD_PAD, all.top()),
+                    pos2(left + width - THREAD_PAD, all.bottom()),
+                );
+                ui.scope_builder(UiBuilder::new().max_rect(column), |ui| {
+                    ui.add_space(22.0);
+                    if let Some(note) = &self.head_note {
+                        ui.vertical_centered(|ui| {
+                            ui.add_space(6.0);
+                            CAPTION.spacing(0.22).line_label(ui, note, l.txt_4);
+                            ui.add_space(10.0);
+                        });
+                        ui.add_space(THREAD_GAP);
                     }
+                    let count = self.entries.len();
+                    let serial = self.serial;
+                    self.cull.begin(ui, count, ui.available_width());
+                    // The last turn, and the running one when a prompt was steered into it.
+                    let prompt = |e: &Entry| matches!(e, Entry::User { .. });
+                    let last = self.entries.iter().rposition(prompt).unwrap_or(0);
+                    let last = self.live.map_or(last, |live| live.min(last));
+                    let mut first = true;
+                    for i in 0..self.entries.len() {
+                        let (before, rest) = self.entries.split_at_mut(i);
+                        let Some((e, after)) = rest.split_first_mut() else {
+                            break;
+                        };
+                        // A delegation is drawn inside the turn that started it.
+                        if matches!(e, Entry::Delegation(_)) && in_a_turn(before) {
+                            continue;
+                        }
+                        if !first {
+                            ui.add_space(THREAD_GAP);
+                        }
+                        first = false;
+                        let at = At {
+                            i,
+                            serial,
+                            asker: &self.asker,
+                        };
+                        if i < last && self.cull.skip(ui, (i, at.id(i)), || words(e)) {
+                            continue;
+                        }
+                        let drawn = self.cull.draw(ui, (i, at.id(i)), |ui| {
+                            entry_ui(ui, at, e, after, now, hook)
+                        });
+                        if drawn.is_some() {
+                            out = drawn;
+                        }
+                    }
+                    hook(ui, Slot::Tail);
                     ui.add_space(8.0);
-                }
-                hook(ui, Slot::Tail);
+                });
+                scroll_keys(ui);
             });
         out
     }
+}
+
+/// Whether an answer came since the last prompt.
+fn in_a_turn(before: &[Entry]) -> bool {
+    before
+        .iter()
+        .rev()
+        .take_while(|e| !matches!(e, Entry::User { .. }))
+        .any(|e| matches!(e, Entry::Assistant(_)))
 }
 
 /// omp's coarse ACP kinds (app.ts `COARSE_KINDS`): a `tool-meta` name that is one of these is
@@ -618,12 +761,12 @@ fn is_coarse(name: &str) -> bool {
 
 /// Draws a parsed reply. A clicked link leaves as egui `OpenUrl`, which `ChatArea::ui` takes
 /// back and routes through `AreaCtx::open_external`.
-pub(super) fn prose(ui: &mut Ui, doc: &Doc) {
-    let (url, code) = markdown::show_with_code_action(ui, doc, "View in IDE");
-    if let Some(url) = url {
+pub(super) fn prose(ui: &mut Ui, doc: &Doc, ends: Ends) {
+    let pressed = prose::prose(ui, doc, ends);
+    if let Some(url) = pressed.link {
         ui.ctx().open_url(egui::OpenUrl::new_tab(url));
     }
-    if let Some(code) = code {
+    if let Some(code) = pressed.code {
         ui.ctx().data_mut(|d| d.insert_temp(view_code_id(), code));
     }
 }
@@ -639,82 +782,312 @@ pub(super) fn view_code_id() -> Id {
 pub enum Slot<'a> {
     /// Above the answer of the turn at this entry index.
     BeforeAnswer(usize, &'a AssistantTurn),
-    /// Below it.
+    /// Right under its text.
+    AfterText(usize, &'a AssistantTurn),
+    /// Under its text, delegations and windows.
     AfterAnswer(usize, &'a AssistantTurn),
+    /// Under the whole message, at the thread's own edge.
+    AfterMessage(usize),
     /// After every entry.
     Tail,
 }
 
+/// An entry's words, for a screen reader while the entry is not drawn.
+fn words(e: &Entry) -> String {
+    match e {
+        Entry::User { text, .. } => text.clone(),
+        Entry::Assistant(t) => t.text.clone(),
+        Entry::Notice(n) => n.text.clone(),
+        Entry::ToolFails(g) => {
+            let lines: Vec<&str> = g.iter().map(|f| f.reason.as_str()).collect();
+            lines.join("\n")
+        }
+        Entry::Images { title, .. } => title.clone(),
+        Entry::Delegation(d) => d.title.clone(),
+    }
+}
+
+/// Which entry is drawn.
+#[derive(Clone, Copy)]
+struct At<'a> {
+    i: usize,
+    /// [`Transcript::serial`].
+    serial: u64,
+    asker: &'a str,
+}
+
+impl At<'_> {
+    /// The id of entry `i` of this conversation.
+    fn id(&self, i: usize) -> Id {
+        Id::unique(("chat-entry", self.serial, i))
+    }
+}
+
 fn entry_ui(
     ui: &mut Ui,
-    i: usize,
-    id: Id,
+    at: At<'_>,
     e: &mut Entry,
+    after: &mut [Entry],
     now: f64,
     hook: &mut dyn FnMut(&mut Ui, Slot<'_>),
 ) -> Option<Download> {
+    let id = at.id(at.i);
     match e {
-        Entry::User { text, doc } => {
-            // The bubble hugs short prompts: markdown fills its width, so cap it at the text's.
-            let natural = ui
-                .painter()
-                .layout_no_wrap(
-                    text.clone(),
-                    egui::TextStyle::Body.resolve(ui.style()),
-                    ui.visuals().text_color(),
-                )
-                .size()
-                .x
-                + 4.0;
-            ui.with_layout(Layout::top_down(Align::Max), |ui| {
-                Frame::new()
-                    .fill(ui.visuals().widgets.inactive.weak_bg_fill)
-                    .corner_radius(8.0)
-                    .inner_margin(8.0)
-                    .show(ui, |ui| {
-                        ui.set_max_width((ui.available_width() * 0.8).min(natural));
-                        prose(ui, doc);
-                    });
+        Entry::User { text, doc, images } => {
+            let row = ui.scope(|ui| {
+                message(ui, Speaker::User, at.asker, |ui| {
+                    prose(ui, doc, Ends::Trim);
+                    sent_images_ui(ui, images);
+                });
             });
+            return actions_ui(ui, id, row.response.rect, text);
         }
         Entry::Assistant(t) => {
-            hook(ui, Slot::BeforeAnswer(i, t));
-            let phase = if t.live {
-                TurnPhase::Live
-            } else {
-                TurnPhase::Settled
-            };
-            judgment_ui(ui, id.with("judgment"), &t.judgments, phase);
-            // APPA-270: chips between prose replace the activity window.
-            let chips_between = t
-                .parts
-                .as_ref()
-                .is_some_and(|p| super::views::answer::chips_between(p));
-            if !chips_between {
-                steps_ui(ui, id.with("steps"), &t.tools);
-            }
-            if let Some((waited, pending)) = &t.slow {
-                stall_ui(ui, *waited, pending);
-            }
-            if let Some(parts) = &t.parts {
-                parts_ui(ui, id.with("parts"), parts);
-            } else if t.text.is_empty() {
-                if t.live {
-                    ui.label(RichText::new("Working").weak());
-                }
-            } else {
-                prose(ui, t.doc());
-            }
-            hook(ui, Slot::AfterAnswer(i, t));
+            let row = ui.scope(|ui| {
+                message(ui, Speaker::Agent, "LucidAgent", |ui| {
+                    turn_ui(ui, at, t, after, now, hook);
+                });
+            });
+            // app.ts: a reply still streaming has nothing to copy yet.
+            let out = (!t.live)
+                .then(|| actions_ui(ui, id, row.response.rect, &t.text))
+                .flatten();
+            hook(ui, Slot::AfterMessage(at.i));
+            return out;
         }
-        Entry::Notice(n) => {
-            one_line_label(ui, &n.text);
-        }
+        Entry::Notice(n) => notice_ui(ui, n),
         Entry::ToolFails(g) => toolfail_ui(ui, id, g),
         Entry::Images { title, images } => return images_ui(ui, title, images),
         Entry::Delegation(d) => card_ui(ui, id, d, now),
     }
     None
+}
+
+/// What the agent's text column holds, top to bottom: reasoning, answer, delegations, steps, judgments,
+/// then what the area adds (questions, the status line, the run's footer).
+fn turn_ui(
+    ui: &mut Ui,
+    at: At<'_>,
+    t: &mut AssistantTurn,
+    after: &mut [Entry],
+    now: f64,
+    hook: &mut dyn FnMut(&mut Ui, Slot<'_>),
+) {
+    let i = at.i;
+    let id = at.id(i);
+    hook(ui, Slot::BeforeAnswer(i, t));
+    let phase = if t.live {
+        TurnPhase::Live
+    } else {
+        TurnPhase::Settled
+    };
+    // APPA-270: chips between prose replace the activity window.
+    let chips_between = t
+        .parts
+        .as_ref()
+        .is_some_and(|p| super::views::answer::chips_between(p));
+    if let Some(parts) = &t.parts {
+        parts_ui(ui, id.with("parts"), parts);
+    } else if !t.text.is_empty() {
+        prose(ui, t.doc(), Ends::Trim);
+    }
+    hook(ui, Slot::AfterText(i, t));
+    // Each new card lands right under the text, so the newest is first.
+    let cards = after
+        .iter()
+        .enumerate()
+        .take_while(|(_, e)| !matches!(e, Entry::User { .. } | Entry::Assistant(_)));
+    let mut cards: Vec<_> = cards
+        .filter_map(|(n, e)| match e {
+            Entry::Delegation(d) => Some((n, d)),
+            _ => None,
+        })
+        .collect();
+    cards.reverse();
+    for (n, d) in cards {
+        ui.add_space(8.0);
+        card_ui(ui, at.id(i + 1 + n), d, now);
+    }
+    if !chips_between && !t.tools.is_empty() {
+        ui.add_space(8.0);
+        steps_ui(ui, id.with("steps"), &t.tools, phase, t.took_ms);
+    }
+    if !t.judgments.is_empty() {
+        ui.add_space(8.0);
+        judgment_ui(ui, id.with("judgment"), &t.judgments, phase);
+    }
+    hook(ui, Slot::AfterAnswer(i, t));
+}
+
+/// `PageUp`, `PageDown`, the arrows, Home, End and Space scroll the thread while nothing else holds the
+/// keyboard (app.ts `initChatFollow`).
+fn scroll_keys(ui: &Ui) {
+    let ctx = ui.ctx();
+    if ctx.memory(|m| m.focused().is_some() || m.top_modal_layer().is_some())
+        || egui::Popup::is_any_open(ctx)
+    {
+        return;
+    }
+    let page = ui.clip_rect().height() * 0.875;
+    let delta = ui.input_mut(|i| {
+        let mut hit = |mods, key| i.consume_key(mods, key);
+        let none = Modifiers::NONE;
+        // Shift first: `consume_key` lets Shift through on a plain key.
+        if hit(Modifiers::SHIFT, Key::Space) || hit(none, Key::PageUp) {
+            Some(page)
+        } else if hit(none, Key::Space) || hit(none, Key::PageDown) {
+            Some(-page)
+        } else if hit(none, Key::ArrowUp) {
+            Some(40.0)
+        } else if hit(none, Key::ArrowDown) {
+            Some(-40.0)
+        } else if hit(none, Key::Home) {
+            Some(1e7)
+        } else if hit(none, Key::End) {
+            Some(-1e7)
+        } else {
+            None
+        }
+    });
+    if let Some(y) = delta {
+        ui.scroll_with_delta(vec2(0.0, y));
+    }
+}
+
+/// `.msg-actions`: Copy markdown and Save as .md at the message's top right, seen while the pointer
+/// is over the message or one of them has the focus. Returns a pressed Save.
+fn actions_ui(ui: &mut Ui, id: Id, row: Rect, markdown: &str) -> Option<Download> {
+    const SIZE: f32 = 27.0;
+    const GAP: f32 = 6.0;
+    let md = markdown.trim();
+    if md.is_empty() {
+        return None;
+    }
+    let l = look(ui.ctx());
+    let at = |from_right: f32| {
+        Rect::from_min_size(
+            pos2(row.right() - from_right, row.top() - 3.0),
+            Vec2::splat(SIZE),
+        )
+    };
+    let (copy, save) = (at(2.0 * SIZE + GAP), at(SIZE));
+    let copy_r = ui.interact(copy, id.with("msg-copy"), Sense::click());
+    let save_r = ui.interact(save, id.with("msg-save"), Sense::click());
+    named(&copy_r, Role::Button, "Copy markdown");
+    named(&save_r, Role::Button, "Save as .md");
+    let shown = ui.rect_contains_pointer(row) || copy_r.has_focus() || save_r.has_focus();
+    let done = id.with("msg-copied");
+    let now = ui.input(|i| i.time);
+    let copied = ui
+        .data(|d| d.get_temp::<f64>(done))
+        .is_some_and(|t| now - t < 1.2);
+    if shown {
+        let paint = |r: &egui::Response, rect: Rect, icon: &str, ink: Option<Color32>| {
+            let hot = r.hovered() || r.has_focus();
+            let (fill, edge, text) = if hot {
+                (l.bg_3, l.line_strong, l.txt)
+            } else {
+                (l.bg_2, l.line, l.txt_2)
+            };
+            let p = ui.painter();
+            p.rect(
+                rect,
+                7.0,
+                fill,
+                Stroke::new(1.0, ink.unwrap_or(edge)),
+                StrokeKind::Inside,
+            );
+            let glyph = Rect::from_center_size(rect.center(), Vec2::splat(13.0));
+            paint_icon(p, glyph, icon, ink.unwrap_or(text));
+        };
+        if copied {
+            paint(&copy_r, copy, "check", Some(l.green));
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(200));
+        } else {
+            paint(&copy_r, copy, "copy", None);
+        }
+        paint(&save_r, save, "download", None);
+    }
+    if tooltip(
+        copy_r.on_hover_cursor(CursorIcon::PointingHand),
+        "Copy markdown",
+    )
+    .clicked()
+    {
+        ui.ctx().copy_text(md.to_owned());
+        ui.data_mut(|d| d.insert_temp(done, now));
+    }
+    tooltip(
+        save_r.on_hover_cursor(CursorIcon::PointingHand),
+        "Save as .md",
+    )
+    .clicked()
+    .then(|| Download::markdown("lucid-reply.md", md))
+}
+
+/// `.msg-imgs`: the images that went with a prompt, at most 260 px on a side.
+fn sent_images_ui(ui: &mut Ui, images: &mut [SentImage]) {
+    const SIDE: f32 = 260.0;
+    if images.is_empty() {
+        return;
+    }
+    let l = look(ui.ctx());
+    ui.add_space(8.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::splat(8.0);
+        for (n, image) in images.iter_mut().enumerate() {
+            let texture = image.texture.get_or_insert_with(|| {
+                let picture = decode(&image.data_url)?;
+                Some(ui.ctx().load_texture(
+                    format!("sent-image-{n}"),
+                    picture,
+                    TextureOptions::LINEAR,
+                ))
+            });
+            let Some(texture) = texture else {
+                CAPTION.line_label(ui, "attached image (cannot be shown)", l.txt_3);
+                continue;
+            };
+            let size = texture.resolution_vec2();
+            let size = size * (SIDE / size.x.max(size.y)).min(1.0);
+            let r = ui.add(
+                egui::Image::new((texture.id(), size))
+                    .corner_radius(8)
+                    .alt_text("attached image"),
+            );
+            ui.painter()
+                .rect_stroke(r.rect, 8.0, Stroke::new(1.0, l.line), StrokeKind::Inside);
+        }
+    });
+}
+
+/// The pixels of an image data URL, shrunk to what 260 px on a 2x screen can show.
+fn decode(data_url: &str) -> Option<ColorImage> {
+    let parsed = super::images::parse_image_data_url(data_url)?;
+    let mut picture = image::load_from_memory(&decode_base64(parsed.base64)?).ok()?;
+    if picture.width() > 520 || picture.height() > 520 {
+        picture = picture.thumbnail(520, 520);
+    }
+    let rgba = picture.into_rgba8();
+    let size = [rgba.width(), rgba.height()].map(|n| usize::try_from(n).unwrap_or_default());
+    Some(ColorImage::from_rgba_unmultiplied(size, rgba.as_raw()))
+}
+
+/// A line of the thread that is not a message.
+fn notice_ui(ui: &mut Ui, n: &Notice) {
+    let icon = match n.kind {
+        NoticeKind::Blocked => {
+            let rest = n.text.strip_prefix("Blocked ").unwrap_or(&n.text);
+            let (tool, why) = rest.split_once(" \u{b7} ").unwrap_or((rest, ""));
+            block_row(ui, tool, why, &n.text);
+            return;
+        }
+        NoticeKind::Note => "send",
+        NoticeKind::ToolFailed => "toolbox",
+        _ => "info",
+    };
+    event_row(ui, icon, &n.text, None);
 }
 
 #[cfg(test)]

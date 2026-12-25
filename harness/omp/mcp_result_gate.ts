@@ -51,6 +51,7 @@ import { UNTRUSTED_START, UNTRUSTED_END } from "../prompt/assembler.ts";
 import { neutralizeDelimiters } from "../prompt/untrusted.ts";
 import { gateArtifactReentry, reentryBlockNotice } from "./artifact_reentry.ts";
 import { taintFor } from "../security/trust_propagation.ts"; // P-CAP.1b (ADR-0590)
+import { markLoaded } from "./loaded_marks.ts"; // P-GATE.2 (ADR-0853)
 import { writeStderrNotice } from "./stderr_notice.ts";
 import { sharedScanner } from "./shared_scanner.ts";
 
@@ -275,12 +276,13 @@ export async function handleToolResult(scanner: ScannerClient, event: ToolResult
   }
 }
 
-// Default export: the live extension omp loads via `-e`. omp runs this factory for every session it binds
+// Default export: the live extension omp loads. omp runs this factory for every session it binds
 // (each ACP session and each subagent), so it takes the process's one shared client instead of starting a
 // sidecar per run, which leaked one sidecar per subagent (P-SCANLIVE.3, ADR-0605, issue #632). Still lazy:
 // importing the pure core / factory for tests starts nothing.
 const mcpResultGate: ExtensionFactory = (pi) => {
   createMcpResultGate(sharedScanner())(pi);
+  markLoaded(pi, "mcp_result_gate");
 };
 
 export default mcpResultGate;

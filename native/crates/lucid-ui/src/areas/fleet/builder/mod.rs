@@ -23,6 +23,7 @@ use lucid_ui_kit::widgets::{
 use serde_json::{Value, json};
 
 use super::super::{AreaCtx, AreaId, EngineCall};
+use crate::areas::settings::form::clicked_once;
 use spec::{list, text};
 
 /// Which engine reply landed.
@@ -182,25 +183,27 @@ fn toast(ctx: &AreaCtx<'_>, tone: ToastTone, title: &str, desc: impl Into<String
     ctx.toast(ToastOpts::new(title, desc).tone(tone));
 }
 
-/// The Fleet header entry (`#agentBuilder` rail button).
-pub(super) fn entry(ui: &mut Ui, b: &mut Builder) {
-    let r = ui.add(Button::new("Agent Builder").min_size(vec2(0.0, 24.0)));
-    if b.shown == Shown::Closing {
-        // Focus returns to the control that opened the panel.
-        r.request_focus();
-        b.shown = Shown::Closed;
-    }
-    if tooltip(
-        r,
-        "Agent Builder|Build a reusable agent workflow, schedule an Agent, run and share it",
-    )
-    .clicked()
-    {
-        b.shown = Shown::Open;
-    }
-}
-
 impl Builder {
+    /// Its row in the Fleet's More menu (`#agentBuilder` in the old rail). True when picked.
+    pub(super) fn menu_item(&mut self, ui: &mut Ui) -> bool {
+        let r = super::dock::menu_row(ui, "spark", "Agent Builder", false);
+        let tip =
+            "Agent Builder|Build a reusable agent workflow, schedule an Agent, run and share it";
+        let picked = tooltip(r, tip).clicked();
+        if picked {
+            self.shown = Shown::Open;
+        }
+        picked
+    }
+
+    /// Gives the focus back to `opener` once the panel closed.
+    pub(super) fn return_focus(&mut self, opener: &egui::Response) {
+        if self.shown == Shown::Closing {
+            opener.request_focus();
+            self.shown = Shown::Closed;
+        }
+    }
+
     /// The panel shows instead of the grid.
     pub(super) fn is_open(&self) -> bool {
         self.shown == Shown::Open
@@ -763,7 +766,7 @@ impl Builder {
                             let s = if uses > 1 { "s" } else { "" };
                             tooltip(ui.label(RichText::new(format!("{uses} step{s}")).small()), &format!("Used by {uses} step{s}|Removing it blocks the call and flags the step"));
                         }
-                        if icon_button(ui, "\u{00d7}", &format!("Remove {t}: the agent will be BLOCKED from calling it")).clicked() {
+                        if clicked_once(&icon_button(ui, "\u{00d7}", &format!("Remove {t}: the agent will be BLOCKED from calling it"))) {
                             let n = spec::remove_tool(sp, t);
                             let desc = if n > 0 { format!("Removed from the allow-list. {n} step{} still reference it. Fix or delete {} (or re-add the tool) before saving.", if n > 1 { "s" } else { "" }, if n > 1 { "them" } else { "it" }) } else { "Removed from the allow-list. This agent can no longer call it.".into() };
                             toast(ctx, if n > 0 { ToastTone::Warn } else { ToastTone::Ok }, &format!("{t} blocked"), desc);

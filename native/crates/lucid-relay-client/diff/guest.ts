@@ -65,7 +65,7 @@ export async function cases(): Promise<unknown[]> {
       else if (op.name === "setWorkspace") result = guest.setWorkspace(op.a);
       else if (op.name === "fleetPrompt") result = guest.fleetPrompt(op.a, op.b);
       else if (op.name === "fleetStop") result = guest.fleetStop(op.a);
-      else if (op.name === "fleetAnswer") result = guest.fleetAnswer(op.a, op.flag, op.flag ? "session" : undefined);
+      else if (op.name === "fleetAnswer") result = guest.fleetAnswer(op.a, op.b, op.flag, op.flag ? "session" : undefined);
       else result = guest.interject(op.a, op.b);
       output.push(JSON.parse(JSON.stringify({ sent, result, view: guest.view(), since: guest.since(), posture: guest.posture(), watching: guest.watching() })));
     }

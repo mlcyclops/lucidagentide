@@ -6,6 +6,7 @@
 //! notice. Snapshot evidence in both themes, wide and narrow, with a clean box audit.
 
 mod chat_fake;
+mod lockdown_off;
 
 use std::fmt;
 use std::sync::{Arc, Mutex};
@@ -36,6 +37,7 @@ struct FakeEngine {
     calls: Arc<Mutex<Vec<EngineCall>>>,
     body: Option<&'static str>,
     held: Arc<Mutex<Vec<EngineReply>>>,
+    needed: Arc<Mutex<usize>>,
 }
 
 impl fmt::Debug for FakeEngine {
@@ -62,22 +64,43 @@ impl FakeEngine {
 
 impl Engine for FakeEngine {
     fn call(&self, call: EngineCall, reply: EngineReply) {
+        if let Some(body) = lockdown_off::answer(&call.path) {
+            return reply(Ok(body.to_owned()));
+        }
         // The composer asks for the attachment policy on its first frame; these tests count only
         // the chat routes (tests/chat_attach.rs covers the policy). It answers enabled, as shipped.
         if call.path == "/api/attachments/policy" {
             return reply(Ok(POLICY_ON.to_owned()));
         }
-        // Nor the shell's own reads (the bell, What's new, startup recovery), which get no answer here.
+        // Nor the shell's own reads (the bell, What's new, startup recovery, the frame, the sessions sidebar), which
+        // get no answer here.
         if [
             "/api/attention?names=app",
             "/api/build-info",
+            "/api/left-out",
             "/api/settings",
             "/api/auth",
+            "/api/config",
+            "/api/memory",
+            "/api/security",
+            "/api/sessions",
+            "/api/session/busy",
+            "/api/workspace",
+            // The vault area asks for a waiting secret request on every screen.
+            "/api/secret/pending",
             "/api/recovery/state",
+            "/api/asksage",
+            "/api/managed",
         ]
         .contains(&call.path.as_str())
+            || call.path.starts_with("/api/net-status")
         {
             return reply(Err(EngineError::NotStarted));
+        }
+        // Nor the word that somebody is in front of the window; `needed` counts it.
+        if call.path == "/api/needed" {
+            *self.needed.lock().expect("needed lock") += 1;
+            return;
         }
         // So does the title bar repo chip (tests/repo_git_repo_chip.rs covers it). No repo here.
         if call.path == "/api/repo/context" {
@@ -167,6 +190,77 @@ fn send_is_disabled_until_the_composer_has_text() {
     );
 }
 
+const NO_DICTATION: &str = "Dictation is not part of this preview.";
+
+#[test]
+fn the_dictation_button_is_off_and_says_why() {
+    let engine = FakeEngine::default();
+    let mut h = harness(Box::new(engine.clone()), "lucid-dark", WIDE);
+    assert!(
+        h.query_all_by_label("Dictate").next().is_none(),
+        "no button promises dictation"
+    );
+    let mic = h.get_by_label(NO_DICTATION);
+    assert_eq!(mic.accesskit_node().role(), Role::Button);
+    assert!(mic.accesskit_node().is_disabled(), "off");
+    let before = engine.calls.lock().unwrap().len();
+    mic.click();
+    h.run_steps(5);
+    assert_eq!(
+        engine.calls.lock().unwrap().len(),
+        before,
+        "a press calls nothing"
+    );
+    assert!(
+        h.query_all_by_label("Dictation is not in this version yet")
+            .next()
+            .is_none(),
+        "and no toast"
+    );
+    assert!(h.query_all_by_value(NO_DICTATION).next().is_none());
+    h.get_by_label(NO_DICTATION).hover();
+    h.run_steps(60);
+    assert!(
+        h.query_all_by_value(NO_DICTATION).next().is_some(),
+        "the tip shows the sentence"
+    );
+}
+
+#[test]
+fn the_other_tools_stay_on() {
+    let mut h = harness(Box::new(FakeEngine::default()), "lucid-dark", WIDE);
+    let voice = h.get_by_label("Voice - read aloud");
+    assert!(!voice.accesskit_node().is_disabled());
+    voice.click();
+    h.run_steps(5);
+    assert!(
+        h.query_all_by_label("Reading aloud is not in this version yet")
+            .next()
+            .is_some(),
+        "its toast"
+    );
+}
+
+fn mic_off_picture(name: &str, theme: &str) {
+    let h = &mut harness(Box::new(FakeEngine::default()), theme, WIDE);
+    let mic = h.get_by_label(NO_DICTATION);
+    assert!(mic.accesskit_node().is_disabled(), "{name}: off");
+    let report = audit_harness(h);
+    assert!(report.is_clean(), "{name}: {report:?}");
+    let out = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../docs/parity/evidence");
+    h.snapshot_options(name, &SnapshotOptions::new().output_path(out));
+}
+
+#[test]
+fn composer_mic_off_lucid_dark() {
+    mic_off_picture("CHAT-composer-mic-off-lucid-dark", "lucid-dark");
+}
+
+#[test]
+fn composer_mic_off_lucid_light() {
+    mic_off_picture("CHAT-composer-mic-off-lucid-light", "lucid-light");
+}
+
 #[test]
 fn no_engine_shows_an_honest_error() {
     let mut h = harness(Box::new(NoEngine), "lucid-dark", WIDE);
@@ -212,6 +306,8 @@ fn enter_while_running_stages_the_prompt() {
     h.get_by_role(Role::MultilineTextInput).type_text("more");
     h.run();
     h.key_press(Key::Enter);
+    h.run();
+    h.get_by_label("Queue for next turn").click();
     h.run();
     let value = h.get_by_role(Role::MultilineTextInput).value();
     assert_eq!(value.as_deref(), Some(""));
@@ -350,6 +446,34 @@ fn transcript_links_go_through_open_external() {
     );
 }
 
+#[test]
+fn a_part_that_did_not_load_is_named_in_a_toast() {
+    const LEFT_OUT: &str = "{\"type\":\"extension-left-out\",\"name\":\"the second opinion on answers (judgment_extension)\"}\n{\"type\":\"done\",\"text\":\"ok\"}\n";
+    let state = Direct {
+        area: ChatArea::default(),
+        requests: Requests::default(),
+        engine: FakeEngine::answering(LEFT_OUT),
+    };
+    let mut h = Harness::builder().with_size(WIDE).build_ui_state(
+        |ui, s: &mut Direct| {
+            let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &s.requests, &s.engine);
+            s.area.composer_ui(ui, &ctx);
+            s.area.ui(ui, &ctx);
+        },
+        state,
+    );
+    h.run();
+    send(&mut h, "hi");
+
+    let toasts = h.state().requests.take_toasts();
+    assert_eq!(toasts.len(), 1, "{toasts:?}");
+    assert_eq!(toasts[0].title, "A part of LUCID did not load");
+    assert_eq!(
+        toasts[0].desc,
+        "Not available in this session: the second opinion on answers (judgment_extension). Everything that protects the session is. Reinstall LUCID to repair it."
+    );
+}
+
 fn evidence(name: &str, theme: &str, size: Vec2) {
     let mut h = harness(Box::new(FakeEngine::answering(STREAM)), theme, size);
     send(&mut h, "What is 2 + 2?");
@@ -389,4 +513,32 @@ fn chat_lucid_light_narrow() {
         "lucid-light",
         NARROW,
     );
+}
+
+/// `docs/parity/lean-start.md`: a window in front has omp started once; one behind others starts nothing.
+#[test]
+fn the_window_in_front_has_omp_started() {
+    for in_front in [true, false] {
+        let engine = FakeEngine::answering(STREAM);
+        let needed = Arc::clone(&engine.needed);
+        let mut shell = Shell::new(Box::new(engine));
+        shell.set_theme("lucid-dark");
+        let mut h = Harness::builder()
+            .with_size(WIDE)
+            .build_ui_state(|ui, shell: &mut Shell| shell.ui(ui), shell);
+        // Building it has drawn it: one that was in front the whole time has told by now.
+        *needed.lock().expect("needed lock") = 0;
+        h.input_mut().focused = false;
+        h.run_steps(5);
+        assert_eq!(*needed.lock().expect("needed lock"), 0);
+        // More than a minute, so that the first word does not count any more.
+        h.input_mut().time = Some(100.0);
+        h.step();
+        h.input_mut().focused = in_front;
+        for i in 0..20_u8 {
+            h.input_mut().time = Some(100.1 + f64::from(i));
+            h.step();
+        }
+        assert_eq!(*needed.lock().expect("needed lock"), usize::from(in_front));
+    }
 }

@@ -812,7 +812,7 @@ impl Inner {
         };
         if outdated {
             // Never started, this only runs the release.
-            side.client().stop();
+            side.omp.stop();
             return Err("restarted meanwhile".into());
         }
         // Ended by `close` or `restart` since, it starts nothing.
@@ -848,7 +848,7 @@ impl Inner {
 
     /// End this process. Once that is confirmed nothing here keeps it or its folder.
     fn end(&self, side: &Side) -> bool {
-        if !side.client().stop() {
+        if !side.omp.stop() {
             return false;
         }
         let spare = locked(&self.spare).take_if(|spare| spare.side.is(side));
@@ -987,9 +987,16 @@ impl Drop for Reset<'_> {
 /// Between an `@` and the name after it: no space a person sees, and a space to omp.
 const JOINT: char = '\u{feff}';
 
-/// The text of a question as text only: omp adds a file to a prompt that names it with an `@`.
+/// Before a `/` at the beginning: nothing a person sees, and no space, which omp would cut off.
+const FIRST: char = '\u{2060}';
+
+/// The text of a question as text only: omp adds a file to a prompt that names it with an `@`, and
+/// takes one that begins with `/` as a command.
 fn plain(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
+    let mut out = String::with_capacity(text.len() + FIRST.len_utf8());
+    if text.trim_start_matches(is_space).starts_with('/') {
+        out.push(FIRST);
+    }
     let mut before = JOINT;
     for c in text.chars() {
         out.push(c);

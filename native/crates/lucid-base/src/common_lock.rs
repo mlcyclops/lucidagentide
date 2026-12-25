@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! One lock protocol for the Electron app, the Bun engine and the Rust app (`docs/parity/common-lock.md`; the
-//! TypeScript side is `desktop/common_lock.ts`). Nothing calls this yet.
+//! TypeScript side is `desktop/common_lock.ts`). The front door (`lucid-engine`) takes a group lock; nothing takes the app
+//! lock yet.
 //!
 //! The lock is an operating system lock on a file, so it ends with the process, however that ends: there is no stale
 //! lock to clean up, and so no moment in which two launches both clean up and both win. TypeScript takes it through
@@ -41,7 +42,6 @@ const CALLERS_MAX: usize = 32;
 /// A held lock on a file; dropping it, or the end of the process, releases it.
 #[derive(Debug)]
 pub struct FileLock {
-    #[cfg_attr(windows, expect(dead_code, reason = "held for its lock only"))]
     file: Option<File>,
     #[cfg(unix)]
     id: (u64, u64),
@@ -114,6 +114,35 @@ impl FileLock {
     }
 }
 
+/// Where the bytes `SQLite` uses for its own locks begin.
+#[cfg(windows)]
+fn sqlite_bytes() -> windows_sys::Win32::System::IO::OVERLAPPED {
+    use windows_sys::Win32::System::IO::{OVERLAPPED, OVERLAPPED_0, OVERLAPPED_0_0};
+    OVERLAPPED {
+        Anonymous: OVERLAPPED_0 {
+            Anonymous: OVERLAPPED_0_0 {
+                Offset: 0x4000_0000,
+                OffsetHigh: 0,
+            },
+        },
+        ..OVERLAPPED::default()
+    }
+}
+
+#[cfg(windows)]
+impl Drop for FileLock {
+    /// Windows frees the locks of a file that is closed when it finds the time; said explicitly, it is now.
+    fn drop(&mut self) {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::UnlockFileEx;
+        if let Some(file) = &self.file {
+            let mut at = sqlite_bytes();
+            // SAFETY: as in `lock_sqlite_bytes`.
+            let _ = unsafe { UnlockFileEx(file.as_raw_handle(), 0, 512, 0, &raw mut at) };
+        }
+    }
+}
+
 /// Locks the bytes `SQLite` uses for its own locks (`PENDING_BYTE` and the 511 after it); false when they are taken.
 /// Not the whole file: Windows would then refuse `SQLite` the read of the header with which it opens the file.
 #[cfg(windows)]
@@ -123,17 +152,8 @@ fn lock_sqlite_bytes(file: &File) -> io::Result<bool> {
     use windows_sys::Win32::Storage::FileSystem::{
         LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY, LockFileEx,
     };
-    use windows_sys::Win32::System::IO::{OVERLAPPED, OVERLAPPED_0, OVERLAPPED_0_0};
 
-    let mut at = OVERLAPPED {
-        Anonymous: OVERLAPPED_0 {
-            Anonymous: OVERLAPPED_0_0 {
-                Offset: 0x4000_0000,
-                OffsetHigh: 0,
-            },
-        },
-        ..OVERLAPPED::default()
-    };
+    let mut at = sqlite_bytes();
     let flags = LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY;
     // SAFETY: the handle is open for as long as `file` is borrowed, and was opened without FILE_FLAG_OVERLAPPED, so the
     // call is over when it returns and nothing keeps the pointer to `at`.
@@ -150,6 +170,8 @@ fn lock_sqlite_bytes(file: &File) -> io::Result<bool> {
 
 #[cfg(unix)]
 impl Drop for FileLock {
+    /// A `fcntl` lock belongs to this process alone: a program that is being started has a copy of the file,
+    /// not of the lock, so closing is enough.
     fn drop(&mut self) {
         // Closed while the list is locked, so nobody locks the file again between the two steps.
         if let Ok(mut held) = HELD.lock() {

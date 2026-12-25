@@ -66,6 +66,14 @@ export type LaneStatus = "starting" | "working" | "needs-approval" | "awaiting-i
 /** P-FLEET.L6: how far an ALLOW reaches. "once" answers only the pending ask; "session" also remembers
  *  the ask's kind for the lane's lifetime. A deny never records anything, whatever the scope says. */
 export type ApprovalScope = "once" | "session";
+/** An allow counts from this long after the request opened, and after an answer on its lane was refused as `changed`:
+ *  the second press of a double click lands on what was just painted. */
+const ASK_SETTLE_MS = 500;
+/** A lane's open request as the status shows it. `id` is new for every request, also for the same text and after a
+ *  respawn or a reattach; an answer sends it back (`FleetLaneManager.answer`). */
+export interface PendingApproval { id: string; summary: string; kind: string }
+/** `changed`: the answer named another request than the open one, `pendingApproval`; nothing was answered. */
+export interface AnswerResult { ok: boolean; changed?: true; pendingApproval?: PendingApproval }
 
 export interface LaneView {
   id: string;
@@ -86,7 +94,7 @@ export interface LaneView {
   canRetry: boolean;
   /** P-FLEET.L4: how many times this lane has been respawned in place (same id, memory carried). */
   respawns: number;
-  pendingApproval?: { summary: string; kind: string };
+  pendingApproval?: PendingApproval;
   /** P-FLEET.L6: this lane approves privileged actions WITHOUT asking. The in-omp security gate
    *  (invariant 4) still scans every tool call - auto mode removes only the human approval step. */
   autoApprove: boolean;
@@ -164,7 +172,7 @@ export type LaneEvent =
   | { type: "progress"; progress: ProgressView }
   /** P-WAIT.1: a write in this turn waits for a file another worker is editing (write_claims.ts). */
   | { type: "waiting"; wait: WaitView }
-  | { type: "permission"; summary: string; kind: string }
+  | { type: "permission"; id: string; summary: string; kind: string }
   /** P-FLEET.L6: an ask was granted WITHOUT a human - full auto-mode or a standing session allow. */
   | { type: "auto-approved"; summary: string; mode: "auto" | "session" }
   /** P-CTRL-REMOTE.1 (ADR-0531): a remote lane's tier policy ran an action on its own or refused it outright. */
@@ -287,8 +295,8 @@ export interface LaneSessionRecord {
 }
 
 export interface FleetLaneDeps {
-  /** The gated omp argv for a lane (MUST carry the -e security gate; built by acp_backend). */
-  argv: (cwd: string) => { cmd: string; args: string[] } | Promise<{ cmd: string; args: string[] }>;
+  /** The gated omp argv for a lane (MUST carry the -e security gate; built by acp_backend). `running`: for an agent that runs already. */
+  argv: (cwd: string, running?: boolean) => { cmd: string; args: string[] } | Promise<{ cmd: string; args: string[] }>;
   /** P-SANDBOX.21 (ADR-0826): puts a lane's spawn in the sandbox the main session uses (built by acp_backend).
    *  `copy` is the lane runtime copy a held lane's spawn was mapped onto, else null. Throws to refuse the lane.
    *  Amendment 3: `spawn.env` is the lane's whole environment, without the engine's agent token and with its channel
@@ -310,6 +318,8 @@ export interface FleetLaneDeps {
   /** ADR-0483 item 6: managed `fleet.maxLanes`, the cap on lanes that are not stopped; null = no cap. */
   maxLanes?: () => number | null;
   now?: () => number;
+  /** The clock ASK_SETTLE_MS is measured on: one that never goes back (default `performance.now`). */
+  tick?: () => number;
   /** P-FLEET.L5: durable lane-session ledger sink (dev.ts appends JSONL). Optional and fail-quiet -
    *  a broken ledger must never block a lane. */
   recordLaneSession?: (rec: LaneSessionRecord) => void;
@@ -418,7 +428,9 @@ interface Lane {
   sinks: Set<(e: LaneEvent) => void>;
   /** The unanswered permission ask, if any. Resolving it answers the remote. `ask` is set on a remote lane:
    *  the bounded view and digest a remote decision must name (P-CTRL-REMOTE.1). */
-  pending: { summary: string; kind: string; resolve: (allow: boolean) => void; ask?: RemoteAsk; /** P-FLEET.AUTO2: the org's managed policy denies it, so turning auto on never answers it. */ managedDeny?: true } | null;
+  pending: PendingApproval & { resolve: (allow: boolean) => void; ask?: RemoteAsk; /** P-FLEET.AUTO2: the org's managed policy denies it, so turning auto on never answers it. */ managedDeny?: true; openedAt: number } | null;
+  /** When an answer on this lane was last refused because it named another request. */
+  refusedAt?: number;
   /** P-CTRL-REMOTE.1 (ADR-0531): set from the pairing's human-chosen policy; null for every other lane. */
   remote: RemoteLanePolicy | null;
   /** P-FLEET.L6: approve every ask without a human (per-lane; initialized from the manager default). */
@@ -495,6 +507,8 @@ interface Lane {
   worktree: EngineWorktree | null;
 }
 
+const openRequest = ({ id, summary, kind }: PendingApproval): PendingApproval => ({ id, summary, kind });
+
 export class FleetLaneManager {
   /** LH-03 + P-SANDBOX.21 (ADR-0826 amendment 3): the channel keys of every lane that calls the engine back on a
    *  channel: the holders' (held lanes) or, with no holders, this manager's own (a contained lane that is this engine's
@@ -504,6 +518,7 @@ export class FleetLaneManager {
   /** P-OWN.1: write/edit calls waiting for their terminal update, keyed lane id + NUL + toolCallId. */
   readonly #pendingWrites = new PendingWrites(1024);
   readonly #claims: WriteClaims;
+  readonly #mono: () => number;
   readonly #durations: DurationHistory;
   /** P-PWA-FOCUS.1: persistent cross-lane observers, present AND future lanes. Held here rather than in
    *  lane.sinks alone because a lane that does not exist yet has no sink set to join - spawn() replays
@@ -532,6 +547,7 @@ export class FleetLaneManager {
     this.#holders = deps.holders ?? null;
     this.channels = this.#holders?.channels ?? new LaneChannels();
     this.#claims = deps.claims ?? new WriteClaims({ now: deps.now ?? Date.now });
+    this.#mono = deps.tick ?? (() => performance.now());
     this.#durations = deps.history ?? new DurationHistory();
     if (deps.maxLanes) this.#maxLanes = deps.maxLanes;
     this.#deps = { argv: deps.argv, masterModel: deps.masterModel, ...(deps.contain ? { contain: deps.contain } : {}), ...(deps.masterSessionId ? { masterSessionId: deps.masterSessionId } : {}), sample: deps.sample ?? (() => sampleSystem()), statDir: deps.statDir ?? (async (p) => (await stat(p)).isDirectory()), ...(deps.statDirMs ? { statDirMs: deps.statDirMs } : {}), now: deps.now ?? Date.now, ...(deps.recordLaneSession ? { recordLaneSession: deps.recordLaneSession } : {}), ...(deps.env ? { env: deps.env } : {}), ...(deps.interject ? { interject: deps.interject } : {}), ...(deps.carriedNotes ? { carriedNotes: deps.carriedNotes } : {}), ...(deps.onWrite ? { onWrite: deps.onWrite } : {}), ...(deps.preface ? { preface: deps.preface } : {}), ...(deps.repo ? { repo: deps.repo } : {}), ...(deps.offTask ? { offTask: deps.offTask } : {}), ...(deps.remoteAudit ? { remoteAudit: deps.remoteAudit } : {}) };
@@ -698,7 +714,7 @@ export class FleetLaneManager {
       return forget(`its agent exited (code ${link.hello.exited}) while no engine was attached`);
     }
     let plan: { cmd: string; args: string[] };
-    try { plan = await this.#deps.argv(rec.cwd); } catch (e) { await link.kill(); return forget(e instanceof Error ? e.message : String(e)); }
+    try { plan = await this.#deps.argv(rec.cwd, true); } catch (e) { await link.kill(); return forget(e instanceof Error ? e.message : String(e)); }
     const t = this.#deps.now();
     const lane: Lane = {
       id: rec.laneId, name: rec.name, cwd: rec.cwd, model: rec.model, status: "starting", createdAt: rec.createdAt, lastActivityAt: t,
@@ -727,6 +743,8 @@ export class FleetLaneManager {
     for (const obs of this.#observers) this.#attachObserver(obs, lane);
     this.#wire(lane);
     lane.client.reserveIds(rec.lastRequestId);
+    // A record without `started` is from an engine that did not check: the next prompt starts that agent again.
+    if (rec.started && rec.sessionId) lane.client.adoptSession(rec.sessionId);
     const answered = new Set(rec.inFlight?.answered ?? []);
     lane.client.skipRequest = (id) => answered.has(id);
     if (rec.inFlight) {
@@ -769,7 +787,7 @@ export class FleetLaneManager {
     if (!lane) { sink({ type: "error", message: `unknown agent "${laneId}"` }); return; }
     if (lane.busy) { sink({ type: "error", message: "agent is busy - one turn at a time per agent" }); return; }
     if (lane.status === "stopped") { sink({ type: "error", message: "agent is stopped - respawn it to continue" }); return; }
-    if (lane.recovering || lane.status === "error" || lane.client.isDead || !lane.sessionId) {
+    if (lane.recovering || lane.status === "error" || lane.client.isDead || !lane.sessionId || !lane.client.hasStarted(lane.sessionId)) {
       const r = await this.#recover(lane);
       if (!r.ok) { sink({ type: "error", message: r.reason ?? "agent recovery failed" }); return; }
       // Other prompts can be waiting on the same recovery. Only one may take the new connection.
@@ -1066,20 +1084,37 @@ export class FleetLaneManager {
     return r.ok ? { ok: true, lane: this.#view(lane) } : { ok: false, reason: r.reason };
   }
 
-  /** Answer the lane's pending approval. No pending ask is a quiet no-op (a late click, not an error).
-   *  P-FLEET.L6: scope "session" ALSO remembers the ask's kind for the lane's lifetime - but only on an
-   *  allow. A deny records NOTHING regardless of scope (fail-closed: refusals never build allowlists). */
-  answer(laneId: string, allow: boolean, scope?: ApprovalScope): { ok: boolean } {
+  /** Answer ONE request of the lane, named by the id its status carries. No pending ask is a quiet no-op (a late
+   *  click, not an error); an answer without the open request's id, allow or deny, changes nothing and gets the open
+   *  request back. An allow that comes within ASK_SETTLE_MS gets the same reply; a deny counts at once. P-FLEET.L6: scope "session" ALSO remembers that request's kind for the lane's lifetime - but only
+   *  on an allow. A deny records NOTHING regardless of scope (fail-closed: refusals never build allowlists). */
+  answer(laneId: string, askId: string, allow: boolean, scope?: ApprovalScope): AnswerResult {
     const lane = this.#lanes.get(laneId);
     if (!lane?.pending) return { ok: false };
+    const changed: AnswerResult = { ok: false, changed: true, pendingApproval: openRequest(lane.pending) };
+    const now = this.#mono();
+    if (lane.pending.id !== askId) { lane.refusedAt = now; return changed; }
     // P-CTRL-REMOTE.1 (ADR-0531): a remote lane's parked ask is released only by a decision the engine verified
     // (`answerAsk`, after `verifyRemoteDecision` and its audit line). This path carries no certificate, no
     // presence evidence and no audit, and it is reachable with the UI token and by a collab edit guest, so an
     // allow through it would step around all three. A deny stays: refusing is always safe.
     if (allow && lane.pending.ask) return { ok: false };
+    if (allow && now - Math.max(lane.pending.openedAt, lane.refusedAt ?? 0) < ASK_SETTLE_MS) return changed;
     if (allow && scope === "session") lane.sessionAllow.add(lane.pending.kind); // BEFORE resolve - resolve nulls pending
+    return this.#settle(lane, askId, allow);
+  }
+
+  /** The one place a person's answer, a verified remote decision or full auto-mode settles an open request: only the
+   *  request with that id. */
+  #settle(lane: Lane, askId: string, allow: boolean): { ok: boolean } {
+    if (lane.pending?.id !== askId) return { ok: false };
     lane.pending.resolve(allow);
     return { ok: true };
+  }
+
+  /** Full auto-mode was just turned on: the open request is allowed with it, unless managed policy denies it. */
+  #autoSettle(lane: Lane): void {
+    if (lane.pending && !lane.pending.managedDeny) this.#settle(lane, lane.pending.id, true);
   }
 
   /** P-CTRL-REMOTE.1 (ADR-0531): the open remote ask of a remote lane, or null. */
@@ -1091,10 +1126,8 @@ export class FleetLaneManager {
    *  timed out, replaced by a newer ask) changes nothing, so a late or replayed decision never lands on a
    *  different action. Remote asks never build session grants. */
   answerAsk(laneId: string, askId: string, allow: boolean): { ok: boolean } {
-    const pending = this.#lanes.get(laneId)?.pending;
-    if (!pending?.ask || pending.ask.id !== askId) return { ok: false };
-    pending.resolve(allow);
-    return { ok: true };
+    const lane = this.#lanes.get(laneId);
+    return lane?.pending?.ask ? this.#settle(lane, askId, allow) : { ok: false };
   }
 
   /** P-FLEET.L6: flip one lane's full auto-mode. Turning it ON with an ask open resolves that ask as an
@@ -1107,7 +1140,7 @@ export class FleetLaneManager {
     if (on && lane.supervised) return { ok: false, reason: "a controller agent stays supervised - auto needs the controller consent (P-CTRL.4)" };
     lane.autoApprove = on;
     this.#saveHeld(lane);
-    if (on && !lane.pending?.managedDeny) lane.pending?.resolve(true);
+    if (on) this.#autoSettle(lane);
     return { ok: true, lane: this.#view(lane) };
   }
 
@@ -1118,7 +1151,7 @@ export class FleetLaneManager {
       if (lane.supervised) continue;
       lane.autoApprove = on;
       this.#saveHeld(lane);
-      if (on && !lane.pending?.managedDeny) lane.pending?.resolve(true);
+      if (on) this.#autoSettle(lane);
     }
   }
 
@@ -1554,7 +1587,7 @@ export class FleetLaneManager {
     if (pool) {
       // P-HOLDER.1: the same command, cwd and environment, owned by a holder instead of this process.
       await lane.client.startHeld(async (cmd, args, cwd, env) => {
-        const h = await pool.launch(lane.id, cmd, args, cwd, env, contain ? (spawn, copy) => contain(lane.id, spawn, lane.cwd, copy) : undefined);
+        const h = await pool.launch(lane.id, cmd, args, cwd, env, contain ? (spawn, copy) => contain(lane.id, spawn, lane.cwd, copy) : undefined, lane.cwd);
         if (lane.status === "stopped") {
           await h.link.kill();
           throw new Error("Agent stopped during launch.");
@@ -1730,6 +1763,13 @@ export class FleetLaneManager {
       // minutes is alive, and the harness must not treat it as silent.
       lane.health = onActivity(lane.health, lane.lastActivityAt);
       switch (u?.sessionUpdate) {
+        case "config_option_update": {
+          // omp moved the lane to another model by itself: the card names the one that answers. Before the handshake has
+          // set the lane's model, omp reports its own default.
+          const model = Array.isArray(u.configOptions) ? u.configOptions.find((c: { id?: unknown } | null) => c?.id === "model")?.currentValue : undefined;
+          if (lane.status !== "starting" && typeof model === "string" && model && model !== lane.model) { lane.model = model; this.#saveHeld(lane); }
+          break;
+        }
         case "agent_message_chunk":
           if (u.content?.type === "text") {
             const text = lane.stepText.text(String(u.content.text));
@@ -1905,7 +1945,7 @@ export class FleetLaneManager {
       pool.save({
         v: 1, laneId: lane.id, holderId: lane.held.holderId, endpoint: lane.held.endpoint, token: lane.held.token,
         pid: lane.held.pid, childPid: lane.held.childPid, start: lane.held.start, childStart: lane.held.childStart, channel: lane.held.channel, name: lane.name, cwd: lane.cwd, model: lane.model,
-        sessionId: lane.sessionId, canLoadSession: lane.canLoadSession, turns: lane.turns, transcript: lane.transcript,
+        sessionId: lane.sessionId, started: lane.sessionId !== null && lane.client.hasStarted(lane.sessionId), canLoadSession: lane.canLoadSession, turns: lane.turns, transcript: lane.transcript,
         supervised: lane.supervised, autoApprove: lane.autoApprove, remote: lane.remote, hubSessionId: lane.hubSessionId, createdAt: lane.createdAt,
         consumed: lane.client.consumedOffset, lastRequestId: lane.client.lastRequestId, inFlight: lane.held.inFlight, runtime: lane.held.runtime,
         worktree: lane.worktree,
@@ -1994,9 +2034,10 @@ export class FleetLaneManager {
       gate.resolve(allow);
     };
     const timer = setTimeout(() => resolve(false), remote?.timeoutMs ?? APPROVAL_TIMEOUT_MS);
-    lane.pending = { summary, kind, resolve, ...(remote ? { ask: remote.ask } : {}), ...(managedDeny ? { managedDeny: true as const } : {}) };
+    const id = remote?.ask.id ?? randomUUID();
+    lane.pending = { id, summary, kind, resolve, ...(remote ? { ask: remote.ask } : {}), ...(managedDeny ? { managedDeny: true as const } : {}), openedAt: this.#mono() };
     this.#setStatus(lane, "needs-approval");
-    this.#emit(lane, { type: "permission", summary, kind });
+    this.#emit(lane, { type: "permission", id, summary, kind });
     return gate.promise;
   }
 
@@ -2043,7 +2084,7 @@ export class FleetLaneManager {
       openCalls: lane.openCalls.size,
       ...(lane.lastHealth ? { lastHealth: { ...lane.lastHealth } } : {}),
       ...(lane.lastUsage ? { usage: { ...lane.lastUsage } } : {}),
-      ...(lane.pending ? { pendingApproval: { summary: lane.pending.summary, kind: lane.pending.kind } } : {}),
+      ...(lane.pending ? { pendingApproval: openRequest(lane.pending) } : {}),
       // P-PROGRESS.1: live progress while a turn runs or the child is dead; P-WAIT.1: the file one of its
       // writes waits for, while it does.
       ...(lane.busy || lane.client.isDead ? { progress: this.#progress(lane) } : {}),

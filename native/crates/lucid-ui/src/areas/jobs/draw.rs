@@ -8,11 +8,13 @@ use egui::{
     Align, Button, Checkbox, Color32, ComboBox, DragValue, Frame, Layout, Modal, RichText, Role,
     ScrollArea, Sense, TextEdit, Ui, Vec2, WidgetInfo, vec2,
 };
+use lucid_ui_kit::parts::keyed;
 use lucid_ui_kit::widgets::{icon_button, one_line_label, text_field};
 
 use super::cron::DOW;
 use super::view::{self, CadenceKind, Fill, Missed};
 use super::{Action, AreaCtx, JobsArea, Sheet};
+use crate::areas::settings::form::clicked_once;
 
 /// The sheet's widest size.
 const SHEET_W: f32 = 680.0;
@@ -40,7 +42,6 @@ pub(super) fn area(
     zone: Option<&str>,
 ) -> Vec<Action> {
     let mut out = Vec::new();
-    ui.heading("Jobs");
     one_line_label(
         ui,
         "The jobs tile of the right rail lives here until the shell has a metrics rail.",
@@ -258,7 +259,10 @@ fn sheet(
                     hist_open: sh.hist_open.contains(&j.id),
                     focus_edit: sh.focus_edit.as_deref() == Some(j.id.as_str()),
                 };
-                row(ui, ctx, j, &view::job_row(j, now, running, tz), st, out);
+                // The list is read again while the sheet is open: a press stays with its job.
+                keyed(ui, ("job", &j.id), |ui| {
+                    row(ui, ctx, j, &view::job_row(j, now, running, tz), st, out);
+                });
             }
             sh.focus_edit = None;
             ui.add_space(8.0);
@@ -366,7 +370,7 @@ fn row(
                 out.push(Action::History(j.id.clone()));
             }
             let del = Button::new(RichText::new("Delete").color(color(ctx, "red", Color32::RED)));
-            if ui.add(del).clicked() {
+            if clicked_once(&ui.add(del)) {
                 out.push(Action::Delete(j.id.clone()));
             }
         });

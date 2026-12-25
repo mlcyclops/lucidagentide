@@ -26,6 +26,11 @@ commit in the last column, the one that brought the port in.
 | `desktop/lane_holder.ts` | `dd0922e050d30dbbd7c323862b554b72e2f3c064` | `8a4e9cf4e0` |
 | `harness/omp/engine_channel.ts` | `d6dcc7aa10ed3141eedf9976bf7328f34b5a01de` | `8a4e9cf4e0` |
 | `harness/omp/engine_endpoint.ts` | `53e5889e194e4eaee6b51653ebf432a406f15778` | `8a4e9cf4e0` |
+| `desktop/vault_destinations.ts` | `f11cb5a8468131363a1e53db92f873e25841dde8` | `6984c7b88c` |
+| `desktop/vault_env.ts` | `d511a0604f9baadd49cd7e05156acc000a9ebfd1` | `6984c7b88c` |
+| `desktop/vault_env_import.ts` | `c2bab1f7dbc3efb5338275d51a7f637c39c3070b` | `6984c7b88c` |
+| `desktop/vault_lifecycle.ts` | `c3fa4c999160c46523c0d2a53061d2fdf2fa28bf` | `6984c7b88c` |
+| `harness/mcp/registry.ts` | `8428074f4aabdbed6c7dd572efafe164b37d2089` | `6984c7b88c` |
 
 ## Shared
 
@@ -224,3 +229,58 @@ One more thread, for all lanes together, sleeps until the next idle lane is due 
 `lane_holder.test.ts` (26): ported as their own tests on the real holder in `tests/lanes.rs` are the turn in flight over a restart, stopping a lane, the holder that is alive but silent keeping its record (as the lane that is not started over it: `gone` and `unreached`), and the channel surviving its engine; in `tests/ts_lanes.rs` the five identity tests, the record that is not trusted, the squatter, the old holder and the socket's folder. Not ported: the two cases already in `lucid-models` (`acp`), the sandbox and install-folder cases (no lane runtime copy here), the keep-for running out, the cut-off client, the frame over the limit, the connection that never says hello, and the two Windows cases.
 
 `lane_channel.test.ts` (12): the pure rules are replayed from the TypeScript in `diff/cases_lanes.ts` (`authenticate`, `admits`, `round_trip`, `without_agent_token`, `routes`); the malformed key is `ts_lane_channel_a_malformed_key_...`. The tests that drive `engineFetch`, the lane's side, stay in TypeScript.
+
+## vault_env (`desktop/vault_env.ts`)
+
+- The TS changes `process.env`. `VaultEnv` is a value: what the process was started with and the changes on top. `apply_to` gives them to a child, `get` and `set` read and change one name. The environment of the running process stays as it is.
+- The settings (embeddings, Creator refs, Local Providers) are read through a closure at each refresh; `settings_store.ts` is not part of this crate.
+- A key the process was started with is used at every refresh while its provider keeps its vault entry and host. The report's `names` are those from the vault.
+- Beside `LUCID_GIT_PAT_<HOST>` goes `LUCID_GIT_HOST_<HOST>`, the host the token was saved for, or `LUCID_GIT_LABEL_HOST_<HOST>` when only the entry's label names one (`lucid_vault::cred_env`). `redact_names` leaves both out.
+- `apply_to` is for the start of an agent alone; no other child gets these variables. `VaultEnv` holds the values as text for the life of the engine, so the engine is started with core dumps off.
+- The TS logs the names after each change; here the caller has them in `VaultEnvReport`.
+
+The TS has no tests of its own; there are 7 `char_vault_env_*`.
+
+## vault_env_import (`desktop/vault_env_import.ts`)
+
+- The module state is `EnvFiles`. The git program is a parameter, since `sandbox_exec.ts` is not ported.
+- `materialize` starts one thread that sleeps until its time is over, or until the file is written again or blanked. Dropping `EnvFiles` blanks what it wrote.
+- The journal `vault-env-materialized.json` is the TS one; each engine blanks what the other wrote.
+- `.gitignore` keeps its bytes and its mode. A `.env` that is not UTF-8 is read and not written.
+- A blank after an import is made in the text that was imported; a file that changed meanwhile is reported in `file_problem`.
+- An imported git token gets its host.
+- Every blank also overwrites and removes the temporary files of that `.env` (`.env.<pid>.<8 hex digits>.tmp`), and nothing else.
+- When a digest cannot be computed, no value is blanked, the entry stays in the journal and counts as failed. A journal that is not understood is not written over, and no `.env` is filled while it is there. An entry that is not understood is kept. The journal's folder is made with mode 0700.
+- A file counts as the repository's (`tracked`) when git says so, and also when git gives no clear answer and the workspace or a folder above it has a `.git`.
+- The timer ends by the time that passed or by the wall clock, whichever comes first. It looks at both at least once a minute.
+- `startup_cleanup` runs before anything else in the engine, and `shutdown_cleanup` on every way out.
+
+Tests: 25 `ts_*` for the tests that are not about routes or the start of an agent, 14 `char_*`, and 2 `diff_*` that run the TS under Bun on the same workspace, vault and journal (need `bun` and `git` on PATH).
+
+## vault_destinations (`desktop/vault_destinations.ts`)
+
+- The settings are the `DestinationSettings` trait over the raw JSON list, the connector the `KmsConnector` trait (`AddonConnector` is the add-on's).
+- Calls block. The automatic backup runs on one thread that ends when nothing waits; `flush_auto_backup` is for a clean shutdown.
+- Entries of one push go out in the order of their names there.
+- The problems of a refused input come in the order of the sorted field names.
+- `scrub_values` finds a value as it is, inside JSON and in base64, and each of these also percent-encoded or as a web form writes it, in any mix.
+- Saving a destination, turning on its automatic backup, an import and `materialize` are actions of a person, never a tool of the model.
+
+Tests: 14 `ts_dest_*` for `vault_destinations.test.ts` without its route tests and the one against an installed add-on, 3 `char_dest_*`, 1 `char_lifecycle_*`, and 1 `diff_*` for the pure functions beside the TS under Bun.
+
+## settings_vault
+
+Joins `lucid-settings` and the vault, which `desktop/settings_store.ts` does in one file: `SettingsVault` is the vault the owner of the settings file keeps its secrets in, and the owner is the `DestinationSettings` of the vault destinations.
+
+Tests: 2 `char_settings_vault_*`.
+
+## vault_lifecycle (`desktop/vault_lifecycle.ts`)
+
+- `startup_cleanup` and `shutdown_cleanup` take the `EnvFiles` and the `HostEnv`. The caller logs the counts.
+
+## remote_agents (`harness/mcp/registry.ts`)
+
+- Entries are JSON values, so a field of another build stays. The file is written by temp file and rename; a file that cannot be read or is not understood is an error for a write. Other fields of the file and entries of another shape are kept.
+- `lucidBinPath` is the caller's.
+
+Tests: the 6 of `registry.test.ts` as 5 `ts_registry_*`, and 3 `char_registry_*`.

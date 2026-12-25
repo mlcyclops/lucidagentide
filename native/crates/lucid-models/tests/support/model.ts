@@ -4,7 +4,8 @@
 // tests/support/model.ts - a model on this machine for tests/omp_real.rs, as two providers: `/chosen/v1` and `/other/v1`.
 //   bun model.ts <folder>   writes its address to <folder>/address and each request to <folder>/requests; ends with stdin
 // A prompt with `CALLS:<hex of [[tool, args], ...]>` gets these calls one after the other, then a closing text. One
-// with FAIL gets status 500 from `/chosen`, one with SLOW its answer after a second.
+// with FAIL gets status 500 from `/chosen`, one with SLOW its answer after a second. What omp sends to `/otel` is
+// kept in <folder>/telemetry.
 
 import { appendFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -16,6 +17,10 @@ const server = Bun.serve({
   port: 0, hostname: "127.0.0.1", idleTimeout: 0,
   async fetch(r) {
     const { pathname } = new URL(r.url);
+    if (pathname.startsWith("/otel/")) {
+      appendFileSync(join(folder, "telemetry"), Buffer.from(await r.arrayBuffer()));
+      return new Response("");
+    }
     if (!pathname.endsWith("/chat/completions")) return Response.json({ data: [{ id: "m", object: "model" }] });
     const body = await r.json() as Request;
     const messages = body.messages ?? [];
