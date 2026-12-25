@@ -132,6 +132,7 @@ Plan: `lucid-relay-client` shares wire types with `lucid-relay` by extracting th
 | `native_dialog.ts` | 263 | 1 | 5 in native_dialog.test.ts | exe_path | dev, kg_device_unlock, renderer/bridge |
 | `mxc_runtime.ts` | 370 | 1 | 16 in mxc_runtime.test.ts | ../harness/runs/mxc_assets, ../harness/runs/sandbox_exec, ../harness/runs/sandbox_mxc, exe_path | acp_backend, dev, lane_holder |
 | `renderer/image_data_url.ts` | 35 | 0 | none | - | ask_lucid_service, collab/pwa_view, dev, renderer/ask_image_card, renderer/capture_driver, renderer/chat_images, renderer/composer_attachments |
+| `renderer/clone_token_host.ts` | 74 | 0 | in clone_token_host.test.ts, clone_token_host_http.test.ts | - | renderer/fleet_grid, renderer/fleet_orbit, workspace |
 
 ### lucid-settings
 
@@ -268,6 +269,7 @@ Plan: `lucid-relay-client` shares wire types with `lucid-relay` by extracting th
 | `write_claims.ts` | 135 | 1 | 9 in write_claims.test.ts | checkout_owners | acp_backend, dev, fleet_lanes |
 | `repo_probe.ts` | 328 | 3 | none | audit_export, exe_path, git_url, repo_fs, repo_identity | acp_backend, dev, scripts/demo_p_repo_1 |
 | `workspace.ts` | 203 | 4 | 30 in workspace.test.ts, workspace_setup.test.ts | ../harness/runs/sandbox_exec, git_url, settings_store | acp_backend, agent_folder, dev, repo_collect, secret_intake, session_transfer_routes, sessions, skill_studio (+5) |
+| `report_copy.ts` | 211 | 5 | in report_copy.test.ts | atomic_file, host_git, incident_store, repo_fs, settings_store | dev, host_git, repo_collect |
 | `agent_folder.ts` | 745 | 5 | 45 in agent_folder.test.ts | workspace | dev |
 | `repo_collect.ts` | 279 | 5 | 10 in repo_collect.test.ts | ../harness/brief/repo_activity, ../harness/runs/sandbox_exec, audit_export, exe_path, settings_store, workspace | dev, scripts/demo_p_report_10, scripts/demo_p_report_9 |
 
@@ -404,6 +406,7 @@ Plan: `lucid-relay-client` shares wire types with `lucid-relay` by extracting th
 | `attention_center.ts` | 178 | 2 | 15 in attention_center.test.ts | atomic_file, attention | attention_routes, dev |
 | `call_pulse.ts` | 168 | 2 | 8 in call_pulse.test.ts | leftover_reaper | acp_backend, call_pulse_proc, dev, fleet_lanes, turn_progress |
 | `scheduled_jobs.ts` | 306 | 2 | 14 in scheduled_jobs.test.ts | cron, repo_identity | dev, job_os_task, job_scheduler, job_wake, os_schedule |
+| `job_report.ts` | 350 | 3 | in job_report.test.ts | ask_lucid_screen, scheduled_jobs | dev, job_scheduler |
 | `call_pulse_proc.ts` | 45 | 3 | none | call_pulse, leftover_reaper | acp_backend, fleet_lanes |
 | `lean_start.ts` | 253 | 3 | 36 in lean_start.test.ts | leftover_reaper | acp_backend, dev |
 | `preview_resolve.ts` | 257 | 3 | 52 in preview_resolve.test.ts | egress_policy | acp_backend, dev, preview_file, preview_inline, scripts/demo_p_preview_1, scripts/demo_p_preview_2, scripts/demo_p_preview_3, scripts/demo_p_preview_3a (+3) |
