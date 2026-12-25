@@ -19,6 +19,7 @@ pub mod eta_backtest;
 pub mod fleet_goal;
 mod js;
 pub mod remote_agents;
+pub mod session_metrics;
 pub mod settings_vault;
 mod state_file;
 pub mod turn_progress;
