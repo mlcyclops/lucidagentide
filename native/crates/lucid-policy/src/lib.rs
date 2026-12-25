@@ -4,8 +4,8 @@
 //! `lucid-policy`: policy checks, a port of engine modules under `desktop/` that do not touch omp; `docs/parity/modules.md` lists which top-level `desktop/*.ts` files it replaces (ADR-R001).
 
 pub mod account_policy;
-pub mod creator_registry;
 mod command_words;
+pub mod creator_registry;
 pub mod egress_policy;
 pub mod env_names;
 pub mod exec_policy;
