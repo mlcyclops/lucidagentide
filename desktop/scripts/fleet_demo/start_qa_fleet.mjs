@@ -109,6 +109,7 @@ Object.assign(env, {
   LUCID_DATA_ROOT: DATA, LUCID_GUI_SETTINGS_FILE: SETTINGS, LUCID_OMP_BIN: shim,
   // P-WAKE.1: arming a job on a QA engine must never register a real launchd / systemd / Task Scheduler task.
   LUCID_JOB_OS_TASKS: "0",
+  LUCID_JOB_REPORT_OPEN: "0",
   FAKE_ACP_MODE: "script", FAKE_ACP_SCRIPT_DIR: SCRIPT_DIR,
   // P-SPINUP.1: QA_AGENT_START_MS=<ms> slows every fake agent's handshake like a real one (spin-up UI demos).
   ...(process.env.QA_AGENT_START_MS ? { FAKE_ACP_INIT_MS: process.env.QA_AGENT_START_MS } : {}),
@@ -117,6 +118,8 @@ Object.assign(env, {
   // P-WORLDS.UPDATE1: QA_PLUGIN_DEV_LOOPBACK=1 lets this QA engine download a plugin package over plain http from
   // 127.0.0.1 (the install smoke switch), so demo_p_worlds_update_1.mjs can serve a newer signed world from a fake store.
   ...(process.env.QA_PLUGIN_DEV_LOOPBACK === "1" ? { LUCID_PLUGIN_DEV_LOOPBACK: "1" } : {}),
+  // P-POLICY.5: QA_POLICY_FILE=<path> starts this QA engine under that policy file (demo_p_policy_5.mjs).
+  ...(process.env.QA_POLICY_FILE ? { LUCID_MANAGED_CONFIG: process.env.QA_POLICY_FILE } : {}),
 });
 
 const OUT_LOG = join(ROOT, "engine.out.log");

@@ -970,7 +970,7 @@ look! {
         lane_button: Control [".fleet-card-btn", ".fleet-card-head .fleet-card-btn"]
             { hover: [".fleet-card-btn:hover", ".fleet-card-head .fleet-card-btn:hover"] };
         /// `.fleet-send`: the send button of a card's prompt bar.
-        lane_send: Control [".fleet-card-btn", ".fleet-send"] { hover: [".fleet-card-btn:hover"] };
+        lane_send: Control [".fleet-card-btn", ".fleet-compose .fleet-card-btn", ".fleet-send"] { hover: [".fleet-card-btn:hover"] };
         /// `.fleet-grp-chip`; selected is a named group.
         lane_group: Control [".fleet-grp-chip", ".fleet-card-head .fleet-grp-chip"]
             { hover: [".fleet-grp-chip:hover"], selected: [".fleet-grp-chip.named"] };

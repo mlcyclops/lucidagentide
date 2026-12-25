@@ -235,6 +235,41 @@ describe("request files", () => {
     expect(process.env.LUCID_DEST_T_NEW).toBeUndefined(); // LUCID_* is reserved (env_name_policy.ts): vault only, never process.env
   });
 
+  test("a git token's host travels in the lucid-host tag: pushed with it, pulled with it, none without it", async () => {
+    const root = scratch(); useFakeStore(); fakeAddon(root);
+    const dest = upsertVaultDestination({ name: "Gov KV", kind: "azure-kv", config: AZ_CONFIG });
+    const hostOf = (ref: string): string | undefined => vaultList().find((m) => m.ref === ref)?.host;
+    vaultPut({ ref: "git_pat_example_org", value: "tok-dest-host-000001", kind: "apikey", source: "typed", host: "example.org:8443" });
+    vaultPut({ ref: "git_pat_example_com", value: "tok-dest-host-000002", kind: "apikey", source: "typed", host: "example.com" });
+    const future = new Date(Date.now() + 3_600_000).toISOString();
+    // There: example_org saved for another host, example_com with no host tag, corp_example new with a host, example_net new without.
+    const remote: Record<string, { value: string; host?: string }> = {
+      git_pat_example_org: { value: "tok-dest-host-000003", host: "Example.org" },
+      git_pat_example_com: { value: "tok-dest-host-000004" },
+      git_pat_corp_example: { value: "tok-dest-host-000005", host: "corp.example" },
+      git_pat_example_net: { value: "tok-dest-host-000006" },
+    };
+    const calls = fakeRunner((verb) => {
+      if (verb === "put") return okReply({ pushed: [], detail: "ok" });
+      if (verb === "list") return okReply({ items: Object.entries(remote).map(([ref, r]) => ({ name: azureSecretName(ref), tags: lucidSecretTags(ref, "apikey", 1_000, r.host), updatedOn: future })), detail: "listed" });
+      const req = calls[calls.length - 1]!.request;
+      writeFileSync(req.out!, JSON.stringify(Object.fromEntries(Object.entries(remote).map(([ref, r]) => [azureSecretName(ref), r.value]))));
+      return okReply({ pulled: 4, detail: "pulled 4" });
+    });
+    await pushToDestination(dest.id);
+    const sent = Object.fromEntries((calls[0]!.request.items ?? []).map((i) => [i.tags["lucid-ref"], i.tags["lucid-host"]]));
+    expect(sent).toEqual({ git_pat_example_org: "example.org:8443", git_pat_example_com: "example.com" });
+
+    const r = await pullFromDestination(dest.id);
+    expect(r).toMatchObject({ ok: true, added: 2, updated: 2 });
+    expect(vaultGet("git_pat_example_org")).toBe("tok-dest-host-000003");
+    expect(hostOf("git_pat_example_org")).toBe("example.org");
+    expect(vaultGet("git_pat_example_com")).toBe("tok-dest-host-000004");
+    expect(hostOf("git_pat_example_com")).toBeUndefined();
+    expect(hostOf("git_pat_corp_example")).toBe("corp.example");
+    expect(hostOf("git_pat_example_net")).toBeUndefined();
+  });
+
   test("through the real seam: a fake add-on CLI sees a 0600 file, its exit-1 JSON line is parsed, and the file is gone", async () => {
     const root = scratch(); useFakeStore();
     // Beside the fake connector (the child's env is not this test's mutated process.env).

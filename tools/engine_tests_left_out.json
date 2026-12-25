@@ -3,6 +3,7 @@
   { "file": "desktop/engine_vault.test.ts", "match": "DPAPI", "reason": "Windows only (job objects, ACLs, DPAPI, CNG, Task Scheduler, cmd.exe): for a Windows host (the Windows gate of ci.yml)" },
   { "file": "desktop/exe_path.test.ts", "match": "on this Windows host", "reason": "Windows only (job objects, ACLs, DPAPI, CNG, Task Scheduler, cmd.exe): for a Windows host (the Windows gate of ci.yml)" },
   { "file": "desktop/managed_config.test.ts", "match": "live: a user LUCID_MANAGED_CONFIG", "reason": "Windows only (job objects, ACLs, DPAPI, CNG, Task Scheduler, cmd.exe): for a Windows host (the Windows gate of ci.yml)" },
+  { "file": "desktop/policy_registry.test.ts", "match": "on Windows", "reason": "Windows only (job objects, ACLs, DPAPI, CNG, Task Scheduler, cmd.exe): for a Windows host (the Windows gate of ci.yml)" },
   { "file": "desktop/controller/remote_approval.test.ts", "match": "an 8.3 short name", "reason": "Windows only (job objects, ACLs, DPAPI, CNG, Task Scheduler, cmd.exe): for a Windows host (the Windows gate of ci.yml)" },
   { "file": "desktop/crash_dumps_installer.test.ts", "match": "Windows host", "reason": "Windows only (job objects, ACLs, DPAPI, CNG, Task Scheduler, cmd.exe): for a Windows host (the Windows gate of ci.yml)" },
   { "file": "desktop/os_schedule.win32.test.ts", "match": "Task Scheduler: register, query, disable, delete a throwaway task", "reason": "Windows only (job objects, ACLs, DPAPI, CNG, Task Scheduler, cmd.exe): for a Windows host (the Windows gate of ci.yml)" },
