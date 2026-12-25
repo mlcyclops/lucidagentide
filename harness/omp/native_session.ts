@@ -9,12 +9,15 @@
 // in that order. A name with `!` is needed: when that part does not load, does not register or does not finish, there
 // is no session, and the error names the part. In a sub-agent, where omp goes on without an extension that failed, every
 // tool call is refused instead. A part without `!` that throws or is late is left out: nothing it registered stays.
+// The parts that protect a session mark themselves once their hooks are registered (loaded_marks.ts). Some of them catch
+// their own error, so one of these without its mark did not load.
 // Which parts are left out goes to the engine as a line on stderr, once per session:
 //
 //   [LUCID] parts {"session":"<id>","out":[{"part":"asksage_extension","why":"..."}]}
 
 import * as fs from "node:fs";
 import { basename, dirname, resolve } from "node:path";
+import { loadedMarks, PARTS as MARKED } from "./loaded_marks.ts";
 import { keepToPermitted, registeredAt } from "./managed_models.ts";
 import { writeStderrNotice } from "./stderr_notice.ts";
 
@@ -112,6 +115,7 @@ export async function loadParts(pi: object, parts: readonly { name: string; need
       const register = module.value.default;
       if (typeof register !== "function") throw new Error("it exports no extension");
       await within(register(part.pi), Math.min(limits.part, Math.max(0, end - performance.now())));
+      if (MARKED.includes(name) && !loadedMarks(pi).has(name)) throw new Error("it did not register");
       part.keep();
     } catch (e) {
       part.drop();

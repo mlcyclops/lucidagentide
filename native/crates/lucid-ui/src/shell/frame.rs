@@ -9,13 +9,17 @@ use lucid_ui_kit::widgets::CommandPalette;
 use lucid_ui_kit::widgets::format::fmt_num;
 use serde_json::Value;
 
-use crate::areas::providers::picker::{ModelConfig, clean_model_name, fallback_models};
+use crate::areas::context_meter::LiveUsage;
+use crate::areas::providers::model_info::model_ctx;
+use crate::areas::providers::picker::{
+    CONFIG_CACHE_KEY, ModelConfig, clean_model_name, fallback_models, parse_cached,
+};
 use crate::areas::settings::fetch::{Fetch, Load};
 use crate::areas::settings::security::net_monitor::{NetMonitor, Probe};
 use crate::areas::settings::security::net_status::OsNet;
 use crate::areas::settings::security::perf_tier::Visibility;
 use crate::areas::settings::security::sec_review::split_reviewed;
-use crate::areas::{AreaCtx, UiPrefs};
+use crate::areas::{AreaCtx, ShellEvent, UiPrefs};
 
 const SIDEBAR_KEY: &str = "lucid.sidebar-collapsed";
 const SIDEBAR_W_KEY: &str = "lucid.sidebar-w";
@@ -73,14 +77,18 @@ pub(super) struct Frame {
     pub(super) zoom_pinned: bool,
     pub(super) search: CommandPalette,
     model: Fetch,
+    /// The model config of the last launch, or the one last kept.
+    kept_model: Option<ModelConfig>,
     memory: Fetch,
-    security: Fetch,
+    pub(super) security: Fetch,
     /// Read off the replies when they land, not every frame: the model's id and its name on the
     /// chip, and what waits in the Security panel (`#railBadge`).
     chip: (String, String),
     pub(super) awaiting: Awaiting,
     net: NetMonitor,
     last_poll: f64,
+    /// The running session's last `usage` sample.
+    live: Option<LiveUsage>,
     /// The window was minimized or not in front last frame.
     away: bool,
 }
@@ -107,12 +115,14 @@ impl Default for Frame {
             zoom_pinned: false,
             search: CommandPalette::default(),
             model: Fetch::new("/api/config"),
+            kept_model: None,
             memory: Fetch::new("/api/memory"),
             security: Fetch::new("/api/security"),
             chip: (FIRST_MODEL.to_owned(), FIRST_MODEL.to_owned()),
             awaiting: Awaiting::Nothing,
             net: NetMonitor::new(0.0),
             last_poll: f64::NEG_INFINITY,
+            live: None,
             away: false,
         }
     }
@@ -141,6 +151,10 @@ impl Frame {
             width: width(prefs, SIDEBAR_W_KEY, SIDEBAR_W),
         };
         self.inspector_w = width(prefs, INSPECTOR_W_KEY, INSPECTOR_W);
+        self.kept_model = prefs
+            .get(CONFIG_CACHE_KEY)
+            .and_then(|raw| parse_cached(&raw));
+        self.chip = model_of(&self.model, self.kept_model.as_ref());
         if let Some(z) = number(prefs, ZOOM_KEY) {
             self.zoom = z.clamp(ZOOM_RANGE.0, ZOOM_RANGE.1);
         }
@@ -185,6 +199,11 @@ impl Frame {
         let _ = prefs.set(ZOOM_KEY, &self.zoom.to_string());
     }
 
+    /// The next poll reads now ("Refresh dashboards now").
+    pub(super) fn refresh_now(&mut self) {
+        self.last_poll = f64::NEG_INFINITY;
+    }
+
     /// Reads what the chips show, on the renderer's refresh beat.
     pub(super) fn poll(&mut self, ui: &Ui, ctx: &AreaCtx<'_>) {
         let now = ui.input(|i| i.time);
@@ -194,6 +213,10 @@ impl Frame {
         });
         let came_back = std::mem::replace(&mut self.away, away) && !away;
         let up = ctx.engine().is_running();
+        // Back in front, everything reads at once.
+        if came_back {
+            self.last_poll = f64::NEG_INFINITY;
+        }
         if up {
             let every = if away { POLL_S * AWAY } else { POLL_S };
             let due = now - self.last_poll >= every;
@@ -212,7 +235,8 @@ impl Frame {
                 read(&mut self.security),
             );
             if model {
-                self.chip = model_of(&self.model);
+                self.keep_model(ctx.prefs());
+                self.chip = model_of(&self.model, self.kept_model.as_ref());
             }
             if security {
                 self.awaiting = awaiting(&self.security);
@@ -240,6 +264,30 @@ impl Frame {
                 Probe::WhenDue
             },
         );
+    }
+
+    /// Keeps the engine's model config for the next launch, when it changed.
+    fn keep_model(&mut self, prefs: &dyn UiPrefs) {
+        let Some(d) = data(&self.model) else {
+            return;
+        };
+        let now = ModelConfig::from_json(d);
+        if now.current.is_empty() || self.kept_model.as_ref() == Some(&now) {
+            return;
+        }
+        if let Some(entry) = d
+            .as_array()
+            .and_then(|a| a.iter().find(|c| c["id"] == "model"))
+        {
+            // Best effort, as `localStorage.setItem`.
+            let _ = prefs.set(CONFIG_CACHE_KEY, &serde_json::json!([entry]).to_string());
+        }
+        self.kept_model = Some(now);
+    }
+
+    /// The model list changed: the badge reads it now rather than at the next beat.
+    pub(super) fn reload_model(&mut self, ctx: &AreaCtx<'_>) {
+        self.model.reload(ctx);
     }
 
     pub(super) fn net(&mut self) -> &mut NetMonitor {
@@ -306,19 +354,55 @@ impl Frame {
         ]
     }
 
-    /// Tokens in the context window and its size, `None` before a session has any.
+    /// What moves the context figure.
+    pub(super) fn on_event(&mut self, event: &ShellEvent) {
+        if let Some(live) = event.get::<LiveUsage>() {
+            self.live = Some(*live);
+            return;
+        }
+        match event {
+            // Another session's figures, or a finished turn: read again now.
+            ShellEvent::SessionOpened { .. }
+            | ShellEvent::SessionReset
+            | ShellEvent::WorkspaceOpened(_) => {
+                self.live = None;
+                self.memory = Fetch::new("/api/memory");
+                self.last_poll = f64::NEG_INFINITY;
+            }
+            ShellEvent::TurnEnded => self.last_poll = f64::NEG_INFINITY,
+            _ => {}
+        }
+    }
+
+    /// Tokens in the context window and the window's size, `None` before either is known.
     pub(super) fn context_fill(&self) -> Option<(f64, f64)> {
-        let s = data(&self.memory)?.get("session")?;
-        let n = |k: &str| s.get(k).and_then(Value::as_f64);
-        Some((n("current")?, n("window").filter(|w| *w > 0.0)?))
+        // The model's real window over the reported one, which is wrong for gateway models.
+        let listed = model_ctx(&self.chip.0)
+            .and_then(|w| u32::try_from(w).ok())
+            .map(f64::from);
+        let known = |of: Option<f64>| listed.or(of).filter(|w| *w > 0.0);
+        if let Some(live) = self.live {
+            return Some((live.used(), known(live.size())?));
+        }
+        let session = data(&self.memory)?.get("session")?;
+        let n = |k: &str| session.get(k).and_then(Value::as_f64);
+        Some((n("current")?, known(n("window"))?))
+    }
+
+    /// Whether the figure comes from the running turn.
+    pub(super) fn context_is_live(&self) -> bool {
+        self.live.is_some()
     }
 }
 
 /// The selected model's id, and its name on the chip (`modelLabel`).
-fn model_of(read: &Fetch) -> (String, String) {
+fn model_of(read: &Fetch, kept: Option<&ModelConfig>) -> (String, String) {
     let config = match read.state() {
-        Load::Failed(_) => fallback_models(),
-        _ => data(read).map(ModelConfig::from_json).unwrap_or_default(),
+        Load::Failed(_) => kept.cloned().unwrap_or_else(fallback_models),
+        _ => data(read)
+            .map(ModelConfig::from_json)
+            .or_else(|| kept.cloned())
+            .unwrap_or_default(),
     };
     if config.current.is_empty() {
         // `state.model` before the engine named one (app.ts:351).
@@ -416,6 +500,27 @@ mod tests {
         assert!(!again.sidebar.open);
         assert_eq!(again.sidebar.width, 300.0);
         assert_eq!(again.zoom(), 1.1);
+    }
+
+    #[test]
+    fn another_folder_drops_the_running_turns_figure() {
+        let mut f = Frame::default();
+        f.on_event(&ShellEvent::of(LiveUsage::new(420_000.0, 1_000_000.0)));
+        assert!(f.context_is_live());
+        f.on_event(&ShellEvent::WorkspaceOpened("/tmp/other".into()));
+        assert!(!f.context_is_live(), "it was the old folder's session");
+    }
+
+    #[test]
+    fn another_folder_starts_the_context_figure_over() {
+        let mut f = Frame {
+            live: Some(LiveUsage::new(800_000.0, 1_000_000.0)),
+            ..Frame::default()
+        };
+        assert!(f.context_is_live());
+        f.on_event(&ShellEvent::WorkspaceOpened("/w/other".into()));
+        assert!(!f.context_is_live());
+        assert_eq!(f.context_fill(), None);
     }
 
     #[test]

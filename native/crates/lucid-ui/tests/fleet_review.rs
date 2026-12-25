@@ -5,6 +5,8 @@
 //! (`native/fixtures/lucid-ui/fleet/review/`): snapshot evidence and a box audit in Lucid Dark and
 //! Lucid Light, wide and narrow, then the note, send, persistence and keyboard behavior.
 
+mod double_press;
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -47,6 +49,11 @@ struct FakeEngine {
 }
 
 impl Engine for FakeEngine {
+    /// A lane watch that stays silent; the live turn has its own tests in `fleet_lane.rs`.
+    fn stream(&self, _: lucid_ui::areas::StreamCall) -> lucid_ui::areas::EngineStream {
+        lucid_ui::areas::EngineStream::new().0
+    }
+
     fn call(&self, call: EngineCall, reply: EngineReply) {
         let path = call.path.split('?').next().unwrap_or_default().to_owned();
         let m = if call.method == Method::Get {
@@ -156,6 +163,11 @@ fn harness(
     let mut h = Harness::builder().with_size(size).build_ui_state(
         |ui, s: &mut State| {
             let requests = Requests::default();
+            if !lucid_ui_kit::look::enabled(ui.ctx()) {
+                lucid_ui_kit::look::enable(ui.ctx());
+                ui.ctx().request_repaint();
+                return;
+            }
             if !s.applied {
                 theme::apply(ui.ctx(), s.palette);
                 s.applied = true;
@@ -601,4 +613,23 @@ fn review_an_older_read_landing_last_never_leaves_the_dialog_loading() {
     h.state().engine.release(0);
     h.run();
     h.get_by_label("3 files: changes since it branched from main (1a2b3c4).");
+}
+
+/// The notes close up when one is deleted.
+#[test]
+fn a_second_press_takes_no_second_note() {
+    let note = |text: &str| {
+        let row = r#"{\"kind\":\"add\",\"old\":null,\"new\":2,\"text\":\"const a = 2;\"}"#;
+        format!(r#"{{\"path\":\"src/app.ts\",\"rows\":[{row}],\"text\":\"{text}\"}},"#)
+    };
+    let first = r#"\"lane\":\"lane-1\",\"notes\":["#;
+    let more = format!("{first}{}{}", note("second"), note("third"));
+    let prefs = PREFS.replace(first, &more);
+    assert_ne!(prefs, PREFS);
+    let mut h = opened("lucid-dark", WIDE, REVIEW, prefs.leak());
+    let all = h.query_all_by_label("Delete").count();
+    assert!(all >= 3, "{all}");
+    double_press::one_each(&mut h, "Delete", move |h| {
+        all - h.query_all_by_label("Delete").count()
+    });
 }

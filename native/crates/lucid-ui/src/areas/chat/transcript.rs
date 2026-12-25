@@ -10,12 +10,17 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use egui::{Id, Rect, ScrollArea, Ui, UiBuilder, Vec2, pos2};
+use egui::{
+    Color32, ColorImage, CursorIcon, Id, Key, Modifiers, Rect, Role, ScrollArea, Sense, Stroke,
+    StrokeKind, TextureHandle, TextureOptions, Ui, UiBuilder, Vec2, pos2, vec2,
+};
 use lucid_ui_kit::look::look;
 use lucid_ui_kit::markdown::prose::{self, Ends};
 use lucid_ui_kit::markdown::{self, Doc};
+use lucid_ui_kit::paint::paint_icon;
 use lucid_ui_kit::parts::thread::{Speaker, THREAD_GAP, THREAD_PAD, THREAD_WIDTH, message};
 use lucid_ui_kit::type_scale::CAPTION;
+use lucid_ui_kit::widgets::tooltip;
 
 use super::cull::Cull;
 use super::events::ChatEvent;
@@ -23,8 +28,8 @@ use super::images::ChatImage;
 use super::judgment::JudgmentReport;
 use super::toolfail::ToolFailEntry;
 use super::views::answer::{Part, build_parts, parts_ui};
-use super::views::common::{block_row, event_row};
-use super::views::images::{Download, accept, card_title, images_ui};
+use super::views::common::{block_row, event_row, named};
+use super::views::images::{Download, accept, card_title, decode_base64, images_ui};
 use super::views::judgment::{TurnPhase, judgment_ui, parse_report};
 use super::views::steps::steps_ui;
 use super::views::subagent::{Delegation, RunView, card_ui};
@@ -231,6 +236,8 @@ pub enum Entry {
         text: String,
         /// Its markdown.
         doc: Doc,
+        /// The images that went with it.
+        images: Vec<SentImage>,
     },
     /// The agent's turn.
     Assistant(AssistantTurn),
@@ -251,6 +258,23 @@ pub enum Entry {
 
 /// Numbers the conversations of a run.
 static SERIAL: AtomicU64 = AtomicU64::new(0);
+
+/// One image sent with a prompt. Its pixels are decoded once, the first time it is drawn.
+pub struct SentImage {
+    data_url: String,
+    /// `None` until the first draw; `Some(None)` when it cannot be decoded.
+    #[expect(clippy::option_option, reason = "not yet tried, or tried and failed")]
+    texture: Option<Option<TextureHandle>>,
+}
+
+impl std::fmt::Debug for SentImage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // The data URL is the whole picture: its size is enough.
+        f.debug_struct("SentImage")
+            .field("bytes", &self.data_url.len())
+            .finish_non_exhaustive()
+    }
+}
 
 /// The conversation.
 #[derive(Debug)]
@@ -318,12 +342,30 @@ impl Transcript {
         self.settle();
         let text = text.into();
         let doc = markdown::parse(&text);
-        self.entries.push(Entry::User { text, doc });
+        self.entries.push(Entry::User {
+            text,
+            doc,
+            images: Vec::new(),
+        });
         self.live = Some(self.entries.len());
         self.entries.push(Entry::Assistant(AssistantTurn {
             live: true,
             ..AssistantTurn::default()
         }));
+    }
+
+    /// Shows the images of `data_urls` under the latest prompt.
+    pub fn set_sent_images(&mut self, data_urls: impl IntoIterator<Item = String>) {
+        let user = self.entries.iter_mut().rev().find_map(|e| match e {
+            Entry::User { images, .. } => Some(images),
+            _ => None,
+        });
+        if let Some(images) = user {
+            images.extend(data_urls.into_iter().map(|data_url| SentImage {
+                data_url,
+                texture: None,
+            }));
+        }
     }
 
     /// Adds a settled message of a saved transcript; `role` is `user` or `assistant`.
@@ -332,6 +374,7 @@ impl Transcript {
             Entry::User {
                 text: text.to_owned(),
                 doc: markdown::parse(text),
+                images: Vec::new(),
             }
         } else {
             Entry::Assistant(AssistantTurn {
@@ -691,6 +734,7 @@ impl Transcript {
                     hook(ui, Slot::Tail);
                     ui.add_space(8.0);
                 });
+                scroll_keys(ui);
             });
         out
     }
@@ -789,14 +833,27 @@ fn entry_ui(
 ) -> Option<Download> {
     let id = at.id(at.i);
     match e {
-        Entry::User { doc, .. } => {
-            message(ui, Speaker::User, at.asker, |ui| prose(ui, doc, Ends::Trim));
+        Entry::User { text, doc, images } => {
+            let row = ui.scope(|ui| {
+                message(ui, Speaker::User, at.asker, |ui| {
+                    prose(ui, doc, Ends::Trim);
+                    sent_images_ui(ui, images);
+                });
+            });
+            return actions_ui(ui, id, row.response.rect, text);
         }
         Entry::Assistant(t) => {
-            message(ui, Speaker::Agent, "LucidAgent", |ui| {
-                turn_ui(ui, at, t, after, now, hook);
+            let row = ui.scope(|ui| {
+                message(ui, Speaker::Agent, "LucidAgent", |ui| {
+                    turn_ui(ui, at, t, after, now, hook);
+                });
             });
+            // app.ts: a reply still streaming has nothing to copy yet.
+            let out = (!t.live)
+                .then(|| actions_ui(ui, id, row.response.rect, &t.text))
+                .flatten();
             hook(ui, Slot::AfterMessage(at.i));
+            return out;
         }
         Entry::Notice(n) => notice_ui(ui, n),
         Entry::ToolFails(g) => toolfail_ui(ui, id, g),
@@ -860,6 +917,161 @@ fn turn_ui(
         judgment_ui(ui, id.with("judgment"), &t.judgments, phase);
     }
     hook(ui, Slot::AfterAnswer(i, t));
+}
+
+/// `PageUp`, `PageDown`, the arrows, Home, End and Space scroll the thread while nothing else holds the
+/// keyboard (app.ts `initChatFollow`).
+fn scroll_keys(ui: &Ui) {
+    let ctx = ui.ctx();
+    if ctx.memory(|m| m.focused().is_some() || m.top_modal_layer().is_some())
+        || egui::Popup::is_any_open(ctx)
+    {
+        return;
+    }
+    let page = ui.clip_rect().height() * 0.875;
+    let delta = ui.input_mut(|i| {
+        let mut hit = |mods, key| i.consume_key(mods, key);
+        let none = Modifiers::NONE;
+        // Shift first: `consume_key` lets Shift through on a plain key.
+        if hit(Modifiers::SHIFT, Key::Space) || hit(none, Key::PageUp) {
+            Some(page)
+        } else if hit(none, Key::Space) || hit(none, Key::PageDown) {
+            Some(-page)
+        } else if hit(none, Key::ArrowUp) {
+            Some(40.0)
+        } else if hit(none, Key::ArrowDown) {
+            Some(-40.0)
+        } else if hit(none, Key::Home) {
+            Some(1e7)
+        } else if hit(none, Key::End) {
+            Some(-1e7)
+        } else {
+            None
+        }
+    });
+    if let Some(y) = delta {
+        ui.scroll_with_delta(vec2(0.0, y));
+    }
+}
+
+/// `.msg-actions`: Copy markdown and Save as .md at the message's top right, seen while the pointer
+/// is over the message or one of them has the focus. Returns a pressed Save.
+fn actions_ui(ui: &mut Ui, id: Id, row: Rect, markdown: &str) -> Option<Download> {
+    const SIZE: f32 = 27.0;
+    const GAP: f32 = 6.0;
+    let md = markdown.trim();
+    if md.is_empty() {
+        return None;
+    }
+    let l = look(ui.ctx());
+    let at = |from_right: f32| {
+        Rect::from_min_size(
+            pos2(row.right() - from_right, row.top() - 3.0),
+            Vec2::splat(SIZE),
+        )
+    };
+    let (copy, save) = (at(2.0 * SIZE + GAP), at(SIZE));
+    let copy_r = ui.interact(copy, id.with("msg-copy"), Sense::click());
+    let save_r = ui.interact(save, id.with("msg-save"), Sense::click());
+    named(&copy_r, Role::Button, "Copy markdown");
+    named(&save_r, Role::Button, "Save as .md");
+    let shown = ui.rect_contains_pointer(row) || copy_r.has_focus() || save_r.has_focus();
+    let done = id.with("msg-copied");
+    let now = ui.input(|i| i.time);
+    let copied = ui
+        .data(|d| d.get_temp::<f64>(done))
+        .is_some_and(|t| now - t < 1.2);
+    if shown {
+        let paint = |r: &egui::Response, rect: Rect, icon: &str, ink: Option<Color32>| {
+            let hot = r.hovered() || r.has_focus();
+            let (fill, edge, text) = if hot {
+                (l.bg_3, l.line_strong, l.txt)
+            } else {
+                (l.bg_2, l.line, l.txt_2)
+            };
+            let p = ui.painter();
+            p.rect(
+                rect,
+                7.0,
+                fill,
+                Stroke::new(1.0, ink.unwrap_or(edge)),
+                StrokeKind::Inside,
+            );
+            let glyph = Rect::from_center_size(rect.center(), Vec2::splat(13.0));
+            paint_icon(p, glyph, icon, ink.unwrap_or(text));
+        };
+        if copied {
+            paint(&copy_r, copy, "check", Some(l.green));
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(200));
+        } else {
+            paint(&copy_r, copy, "copy", None);
+        }
+        paint(&save_r, save, "download", None);
+    }
+    if tooltip(
+        copy_r.on_hover_cursor(CursorIcon::PointingHand),
+        "Copy markdown",
+    )
+    .clicked()
+    {
+        ui.ctx().copy_text(md.to_owned());
+        ui.data_mut(|d| d.insert_temp(done, now));
+    }
+    tooltip(
+        save_r.on_hover_cursor(CursorIcon::PointingHand),
+        "Save as .md",
+    )
+    .clicked()
+    .then(|| Download::markdown("lucid-reply.md", md))
+}
+
+/// `.msg-imgs`: the images that went with a prompt, at most 260 px on a side.
+fn sent_images_ui(ui: &mut Ui, images: &mut [SentImage]) {
+    const SIDE: f32 = 260.0;
+    if images.is_empty() {
+        return;
+    }
+    let l = look(ui.ctx());
+    ui.add_space(8.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::splat(8.0);
+        for (n, image) in images.iter_mut().enumerate() {
+            let texture = image.texture.get_or_insert_with(|| {
+                let picture = decode(&image.data_url)?;
+                Some(ui.ctx().load_texture(
+                    format!("sent-image-{n}"),
+                    picture,
+                    TextureOptions::LINEAR,
+                ))
+            });
+            let Some(texture) = texture else {
+                CAPTION.line_label(ui, "attached image (cannot be shown)", l.txt_3);
+                continue;
+            };
+            let size = texture.resolution_vec2();
+            let size = size * (SIDE / size.x.max(size.y)).min(1.0);
+            let r = ui.add(
+                egui::Image::new((texture.id(), size))
+                    .corner_radius(8)
+                    .alt_text("attached image"),
+            );
+            ui.painter()
+                .rect_stroke(r.rect, 8.0, Stroke::new(1.0, l.line), StrokeKind::Inside);
+        }
+    });
+}
+
+/// The pixels of an image data URL, shrunk to what 260 px on a 2x screen can show.
+fn decode(data_url: &str) -> Option<ColorImage> {
+    let parsed = super::images::parse_image_data_url(data_url)?;
+    let mut picture = image::load_from_memory(&decode_base64(parsed.base64)?).ok()?;
+    if picture.width() > 520 || picture.height() > 520 {
+        picture = picture.thumbnail(520, 520);
+    }
+    let rgba = picture.into_rgba8();
+    let size = [rgba.width(), rgba.height()].map(|n| usize::try_from(n).unwrap_or_default());
+    Some(ColorImage::from_rgba_unmultiplied(size, rgba.as_raw()))
 }
 
 /// A line of the thread that is not a message.

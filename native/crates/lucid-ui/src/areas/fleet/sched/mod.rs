@@ -171,9 +171,10 @@ impl JobsSheet {
         model::jobs_tile(self.data.as_ref()?, (self.clock)(), &self.zone)
     }
 
-    /// The Fleet header's Jobs button: `Jobs`, then the tile's count (`in 12h`, `1 live`,
-    /// `off`) once a list has been read. A press opens the sheet.
-    pub fn header_button(&mut self, ui: &mut Ui) {
+    /// Its row in the Fleet's More menu: `Jobs`, then the tile's count (`in 12h`, `1 live`, `off`) once a
+    /// list has been read. A press opens the sheet, which gives the focus back to `opener`. True when
+    /// picked.
+    pub fn menu_item(&mut self, ui: &mut Ui, opener: Id) -> bool {
         let tile = self.tile();
         let label = tile
             .as_ref()
@@ -182,13 +183,12 @@ impl JobsSheet {
             || "Scheduled jobs|Wake a Fleet agent on a schedule. Click to manage.".to_owned(),
             |(_, t)| format!("Scheduled jobs|{t}"),
         );
-        let resp = lucid_ui_kit::widgets::tooltip(
-            ui.add(egui::Button::new(label).min_size(egui::vec2(0.0, 24.0))),
-            &tip,
-        );
-        if resp.clicked() {
-            self.open(Some(resp.id));
+        let r = super::dock::menu_row(ui, "calendar", &label, false);
+        let picked = lucid_ui_kit::widgets::tooltip(r, &tip).clicked();
+        if picked {
+            self.open(Some(opener));
         }
+        picked
     }
 
     /// Swaps in a new form; answers to saves from the old one no longer touch it.

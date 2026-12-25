@@ -70,7 +70,7 @@ fn engine(auth: &Value) -> FakeEngine {
         .post(
             "/api/auth/oauth",
             &ok(
-                &json!({ "started": true, "url": "https://accounts.example.com/oauth",
+                &json!({ "started": true, "url": "https://auth.openai.com/codex/device",
                         "code": "ABCD-1234" }),
             ),
         )

@@ -35,6 +35,8 @@ const put = (root: string, rel: string, text: string | Buffer): void => {
 const read = (root: string, rel: string): string => readFileSync(join(root, ...rel.split("/")), "utf8");
 const git = (cwd: string, ...args: string[]): string => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 const fwd = (p: string): string => p.replace(/\\/g, "/");
+/** The folder as this OS writes it: backslashes on Windows only. A POSIX path has no backslash spelling to rewrite. */
+const native = (p: string): string => (WIN ? fwd(p).replace(/\//g, "\\") : fwd(p));
 const errno = (code: string): Error => Object.assign(new Error(code), { code });
 
 interface Job { id: string; target: { cwd: string; name: string; laneId?: string } }
@@ -55,7 +57,6 @@ interface FakeOpts {
 function fakeDeps(o: FakeOpts = {}): { deps: FolderRunDeps<FolderState, Job>; s: Fake } {
   const s: Fake = { settings: {}, jobs: [], journal: null, phases: [], audits: [], maps: [], holds: 0, restarts: 0 };
   const deps: FolderRunDeps<FolderState, Job> = {
-    git: () => "git",
     lanes: o.lanes ?? (async () => []),
     main: {
       folder: () => s.settings.workspace ?? join(tmpdir(), "lucid-agent-folder-nowhere"),
@@ -189,7 +190,7 @@ describe("refusals", () => {
 /** A folder whose instruction files name it in several spellings, plus files that must not change. */
 function seedAgent(root: string): string {
   const from = join(root, "work", "app");
-  const f = fwd(from), b = f.replace(/\//g, "\\");
+  const f = fwd(from), b = native(from);
   put(from, "AGENTS.md", `Work in ${f} only.\r\nScripts: ${b}\\scripts\r\nNot ${f}2.\r\n`);
   put(from, ".agents/skills/build/SKILL.md", `Run node ${f}/tools/build.mjs`);
   put(from, ".mcp.json", JSON.stringify({ servers: { fs: { args: [b] } } }));
@@ -210,8 +211,8 @@ describe("copy, move and point on real folders", () => {
     const res = await new FolderChanges().run({ from, to, mode: "copy", rewrite: true }, deps);
     if (!res.ok) throw new Error(res.error);
     expect(res.data.files.sort()).toEqual([".agents/skills/build/SKILL.md", ".mcp.json", "AGENTS.md"]);
-    expect(read(to, "AGENTS.md")).toBe(`Work in ${fwd(to)} only.\r\nScripts: ${fwd(to).replace(/\//g, "\\")}\\scripts\r\nNot ${fwd(from)}2.\r\n`);
-    expect(JSON.parse(read(to, ".mcp.json")).servers.fs.args[0]).toBe(fwd(to).replace(/\//g, "\\"));
+    expect(read(to, "AGENTS.md")).toBe(`Work in ${fwd(to)} only.\r\nScripts: ${native(to)}\\scripts\r\nNot ${fwd(from)}2.\r\n`);
+    expect(JSON.parse(read(to, ".mcp.json")).servers.fs.args[0]).toBe(native(to));
     expect(read(to, "README.md")).toBe(`Repo at ${fwd(from)}`);
     expect(read(to, "node_modules/pkg/AGENTS.md")).toBe(`vendored ${fwd(from)}`);
     expect(readFileSync(join(to, "assets", "logo.bin"))).toEqual(Buffer.from([0, 1, 2, 3, 0, 255]));

@@ -812,7 +812,7 @@ impl Inner {
         };
         if outdated {
             // Never started, this only runs the release.
-            side.client().stop();
+            side.omp.stop();
             return Err("restarted meanwhile".into());
         }
         // Ended by `close` or `restart` since, it starts nothing.
@@ -848,7 +848,7 @@ impl Inner {
 
     /// End this process. Once that is confirmed nothing here keeps it or its folder.
     fn end(&self, side: &Side) -> bool {
-        if !side.client().stop() {
+        if !side.omp.stop() {
             return false;
         }
         let spare = locked(&self.spare).take_if(|spare| spare.side.is(side));

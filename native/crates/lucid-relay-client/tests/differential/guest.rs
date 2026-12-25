@@ -121,7 +121,7 @@ fn call(guest: &CollabGuest, op: &Value) -> bool {
         "setWorkspace" => guest.set_workspace(a),
         "fleetPrompt" => guest.fleet_prompt(a, b),
         "fleetStop" => guest.fleet_stop(a),
-        "fleetAnswer" => guest.fleet_answer(a, flag, flag.then_some(AnswerScope::Session)),
+        "fleetAnswer" => guest.fleet_answer(a, b, flag, flag.then_some(AnswerScope::Session)),
         "interject" => guest.interject(a, b),
         other => panic!("unknown call {other}"),
     }

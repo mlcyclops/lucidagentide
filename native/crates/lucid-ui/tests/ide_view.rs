@@ -6,6 +6,7 @@
 //! Esc, resizes, follows the theme and gives way to the other right-edge surfaces.
 
 mod chat_fake;
+mod lockdown_off;
 
 use std::sync::Arc;
 
@@ -33,6 +34,9 @@ struct Fake;
 
 impl Engine for Fake {
     fn call(&self, call: EngineCall, reply: EngineReply) {
+        if let Some(body) = lockdown_off::answer(&call.path) {
+            return reply(Ok(body.to_owned()));
+        }
         if call.path != "/api/chat" {
             return reply(Ok(r#"{"ok":true}"#.to_owned()));
         }

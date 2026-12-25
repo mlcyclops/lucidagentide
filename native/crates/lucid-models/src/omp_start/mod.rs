@@ -32,7 +32,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use lucid_base::repo_root::{KEYSTONE, RepoResolution, gate_refusal};
 use lucid_vault::env_name_policy::provider_key_envs;
@@ -350,7 +350,7 @@ impl Ready {
         Omp {
             client,
             parts,
-            _folder: Arc::new(self.folder),
+            folder: Arc::new(Mutex::new(Some(self.folder))),
         }
     }
 }
@@ -386,18 +386,31 @@ pub fn remove_held_folder(folder: &Path) {
     folder::remove_held(folder);
 }
 
-/// An omp that was started here, or is about to be. Clones share it; its folder goes with the last.
+/// An omp that was started here, or is about to be. Clones share it. Its folder goes with
+/// [`stop`](Self::stop), else with the last of them.
 #[derive(Debug, Clone)]
 pub struct Omp {
     client: AcpClient,
     parts: Parts,
-    _folder: Arc<StartFolder>,
+    folder: Arc<Mutex<Option<StartFolder>>>,
 }
 
 impl Omp {
     /// The connection.
     pub fn client(&self) -> &AcpClient {
         &self.client
+    }
+
+    /// End the process; true once that is confirmed, and then its folder is gone, whoever else
+    /// still has this.
+    pub fn stop(&self) -> bool {
+        if !self.client.stop() {
+            return false;
+        }
+        // Removed under the lock: a second caller returns only after it is gone.
+        let mut folder = self.folder.lock().unwrap_or_else(PoisonError::into_inner);
+        drop(folder.take());
+        true
     }
 
     /// The parts this session has to do without, with the reason. None: omp has not said so far,
@@ -664,4 +677,29 @@ fn quiet<'a>(
     command.current_dir(folder).env_clear().envs(env);
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(command, 0x0800_0000); // CREATE_NO_WINDOW
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A thread that ends a timed-out process can still have it when the engine is dropped.
+    #[test]
+    fn the_start_folder_goes_when_the_process_ends_not_with_the_last_holder() {
+        let base = std::env::temp_dir().join(format!("lucid-omp-{}", std::process::id()));
+        std::fs::create_dir_all(&base).expect("base");
+        let folder = StartFolder::new(&base.join("own")).expect("made");
+        let path = folder.path().to_owned();
+        let ready = Ready {
+            spawn: AcpSpawn::new("never-started", Vec::new(), path.clone()),
+            folder,
+            release: None,
+        };
+        let omp = ready.connect(Handlers::default(), None);
+        let other = omp.clone();
+        assert!(omp.stop());
+        assert!(!path.exists(), "{path:?}");
+        drop(other);
+        std::fs::remove_dir_all(&base).expect("clean up");
+    }
 }

@@ -856,6 +856,8 @@ posture and cloud speech, size bounds, roster bound and reopen; the rate limits 
   `{"t":"rejoin"}`; a write of a number that has not joined is answered with a refusal and a `rejoin`; a hello without
   the token does not lower what its number has; at most 64 guests; a prompt or note is cut to 20000 units, at most 6
   images pass, a lane id over 256 units is ignored, and an echoed protocol string is cut to 32 units.
+- `fleet-answer` names its request (`askId`). A text the hook returns goes to that guest as an `error`. An `askId`
+  over 256 units counts as none, which the engine refuses.
 - Kept as in the original: `transcriptLimit` 0 replays everything retained.
 
 Differential (diff/host.ts): 24 op scripts (prompts, events, every guest frame, leaves, options, posture, stop);
