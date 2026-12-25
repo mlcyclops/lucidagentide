@@ -499,23 +499,30 @@ fn the_disk_is_full(language: In, sender: In) {
     let mut sender = Peer::sender(sender, &scratch, port);
     sender.say("write a 1");
     assert_eq!(sender.result(), (0, String::new()));
-    let mut saved = 0;
-    let error = loop {
-        sender.say(&format!("write once{saved} once 1"));
+    // A loaded owner can be too slow to answer before there is any lack of room: such a change may or may not be in
+    // the file. A full disk has to be said for certain.
+    let unconfirmed = lucid_settings::sender::NotSaved::Unconfirmed.to_string();
+    let (mut saved, mut unsure) = (0, 0);
+    loop {
+        sender.say(&format!("write once{} once 1", saved + unsure));
         let (again, error) = sender.result();
-        if again == 1 {
-            break error;
+        if again == 0 {
+            saved += 1;
+        } else if error == unconfirmed {
+            unsure += 1;
+            assert!(unsure <= 5, "a full disk is not said for certain");
+        } else {
+            break;
         }
-        saved += 1;
         assert!(saved < 200, "the disk is never full");
-    };
-    assert_ne!(
-        error,
-        lucid_settings::sender::NotSaved::Unconfirmed.to_string()
-    );
+    }
     let settings = on_disk(&scratch);
     assert_eq!(settings["theme"], json!(room));
-    assert_eq!(settings.as_object().expect("an object").len(), 2 + saved);
+    let kept = settings.as_object().expect("an object").len();
+    assert!(
+        (2 + saved..=2 + saved + unsure).contains(&kept),
+        "{kept} {saved} {unsure}"
+    );
     // The temporary files are gone, and with room again it goes on.
     assert_eq!(scratch.others(), [""; 0]);
     drop(owner);

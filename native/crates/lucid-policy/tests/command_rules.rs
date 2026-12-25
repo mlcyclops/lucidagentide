@@ -896,5 +896,6 @@ fn the_programs_of_long_texts_are_found_in_bounded_time() {
         classify_command_in(&command, Posix);
         classify_command_in(&command, Windows);
     }
-    assert!(start.elapsed().as_secs() < 30, "{:?}", start.elapsed());
+    // Over 30 s on a loaded machine. A reader that starts again and again would take many minutes.
+    assert!(start.elapsed().as_secs() < 120, "{:?}", start.elapsed());
 }

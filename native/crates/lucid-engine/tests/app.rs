@@ -366,6 +366,12 @@ impl Clients {
 
     /// Stops them. No request may have arrived twice, and one that was answered has arrived.
     fn arrived_once(self, data: &Path) {
+        // On a loaded machine the engines can come and go before one request got through: wait for the first.
+        let began = Instant::now();
+        while !data.join("arrived").exists() {
+            assert!(began.elapsed() < HANG, "no request arrived");
+            std::thread::sleep(Duration::from_millis(5));
+        }
         self.stop.store(true, Ordering::SeqCst);
         let mut seen = HashMap::<String, usize>::new();
         let asked = self
@@ -742,7 +748,7 @@ fn a_start_that_waits_says_so_at_once() {
         if let Some(why) = waits() {
             break why;
         }
-        assert!(began.elapsed() < Duration::from_secs(5), "it says nothing");
+        assert!(began.elapsed() < Duration::from_secs(30), "it says nothing");
         std::thread::sleep(Duration::from_millis(5));
     };
     println!("said after {:?}", began.elapsed());

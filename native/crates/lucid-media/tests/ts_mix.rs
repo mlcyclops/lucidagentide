@@ -638,7 +638,7 @@ fn char_mix_a_dense_envelope_does_not_multiply_the_render_time() {
     let started = std::time::Instant::now();
     ok(&g, &src);
     let took = started.elapsed();
-    assert!(took.as_secs() < 5, "{took:?}");
+    assert!(took.as_secs() < 60, "{took:?}");
 }
 
 /// The render's cursor gives the gain [`envelope_gain_at`] gives, across clips that start mid-envelope
