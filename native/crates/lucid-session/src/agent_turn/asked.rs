@@ -265,12 +265,23 @@ impl Asked {
             .collect();
         let description = Some(description.join("\n")).filter(|d| !is_blank(d));
         let described = description.as_deref().and_then(described_tool);
-        let tool = match (known.and_then(|k| k.name.clone()), described) {
-            // Two names: neither is certain.
-            (Some(name), Some(other)) if name != other => None,
-            (Some(name), _) | (None, Some(name)) => Some(name),
-            (None, None) => None,
-        };
+        // Every place that can name it, those of `askToolName` too.
+        let mut names = [known.and_then(|k| k.name.clone()), described]
+            .into_iter()
+            .chain(
+                [
+                    &call["name"],
+                    &call["toolName"],
+                    &params["tool"],
+                    &params["toolName"],
+                ]
+                .map(seen),
+            )
+            .flatten();
+        // Two names: neither is certain.
+        let tool = names
+            .next()
+            .filter(|name| names.all(|other| other == *name));
         let title = seen(&call["title"]);
         let arguments = [Some(raw_input(call)), known.map(|k| &k.arguments)]
             .into_iter()
@@ -527,5 +538,45 @@ pub(super) fn refusal(method: &str) -> Option<Value> {
         "session/request_permission" => Some(cancelled()),
         "elicitation/create" => Some(declined()),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tool_of(call: Value, request: Value) -> Option<String> {
+        let mut params = json!({ "toolCall": { "toolCallId": "a", "kind": "search", "title": "x" }, "options": [
+            { "optionId": "yes", "name": "Allow", "kind": "allow_once" },
+            { "optionId": "no", "name": "Reject", "kind": "reject_once" },
+        ] });
+        for (target, more) in [("/toolCall", call), ("", request)] {
+            let target = params.pointer_mut(target).and_then(Value::as_object_mut);
+            let more = more.as_object().cloned().unwrap_or_default();
+            target.expect("an object").extend(more);
+        }
+        let asked = Asked::read("session/request_permission", &params, &HashMap::new());
+        asked.expect("a question").tool
+    }
+
+    #[test]
+    fn a_tool_is_known_by_every_place_that_names_it() {
+        let search = Some("web_search".to_owned());
+        for key in ["name", "toolName"] {
+            assert_eq!(tool_of(json!({ key: "web_search" }), json!({})), search);
+        }
+        for key in ["tool", "toolName"] {
+            assert_eq!(tool_of(json!({}), json!({ key: "web_search" })), search);
+        }
+        let both = tool_of(
+            json!({ "name": "web_search" }),
+            json!({ "tool": "web_search" }),
+        );
+        assert_eq!(both, search);
+        assert_eq!(
+            tool_of(json!({ "name": "read" }), json!({ "tool": "web_search" })),
+            None
+        );
+        assert_eq!(tool_of(json!({ "name": " " }), json!({})), None);
     }
 }

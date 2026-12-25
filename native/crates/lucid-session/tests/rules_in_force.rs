@@ -90,7 +90,12 @@ fn in_its_process(test: &str, programs: &[&str], policy: Option<&str>, sites: &s
     let programs = json!({ "allowPrograms": programs });
     write("lucid-exec.json", &programs.to_string());
     let hosts = json!({ "allowHosts": ["docs.example.com", "blocked.example.com"] });
-    write("lucid-egress.json", &hosts.to_string());
+    let hosts = if test.contains("answers") {
+        "{".to_owned()
+    } else {
+        hosts.to_string()
+    };
+    write("lucid-egress.json", &hosts);
     write("lucid-whitelist.json", sites);
     let mut child = Process::new(env::current_exe().expect("this test"));
     child
@@ -170,6 +175,17 @@ fn a_policy_that_cannot_be_read_asks_about_everything() {
 fn a_file_about_sites_that_cannot_be_read_asks_about_every_site() {
     let test = "a_file_about_sites_that_cannot_be_read_asks_about_every_site";
     if !in_its_process(test, &["npm"], None, "{") {
+        return;
+    }
+    assert!(runs(&bash("npm install a")));
+    assert_eq!(page("docs.example.com"), Verdict::Ask);
+    assert_eq!(says("web_search", &json!({ "query": "x" })), Verdict::Ask);
+}
+
+#[test]
+fn answers_about_sites_that_cannot_be_read_stop_the_web_search_too() {
+    let test = "answers_about_sites_that_cannot_be_read_stop_the_web_search_too";
+    if !in_its_process(test, &["npm"], None, SITES) {
         return;
     }
     assert!(runs(&bash("npm install a")));
