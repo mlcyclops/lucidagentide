@@ -19,7 +19,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { managedConfig, type ManagedEgressPolicy } from "./managed_config.ts";
+import { managedConfig, type ManagedEgressPolicy, readableEgress } from "./managed_config.ts";
 import { DEFAULT_POSTURE, type EgressPosture, isIpv4, loadWhitelist, matchIp, whitelistMatch, type WhitelistContext, type WhitelistEntry, type WhitelistStore } from "./network_whitelist.ts";
 
 const FILE = join(homedir(), ".omp", "lucid-egress.json");
@@ -98,6 +98,7 @@ export function applyEgressChoice(store: EgressStore, url: string, choice: Egres
  *     whitelist), so a host outside the org list always prompts.
  *   - `disableDangerMode` forbids allow-all outright. */
 export function clampEgress(store: EgressStore, managed?: ManagedEgressPolicy): EgressStore {
+  managed = readableEgress(managed);
   if (!managed) return store;
   const norm = (h: string) => h.trim().toLowerCase();
   const denied = new Set((managed.deniedHosts ?? []).map(norm).filter(Boolean));
@@ -189,6 +190,7 @@ export function egressAllowAllVerdict(url: string): EgressVerdict {
 /** The managed policy CLAMPS the posture: a restrictive allow-list or a disabled danger mode forces allowAll
  *  OFF (enterprise = whitelist-enforced; the "contact your Support Desk" path). Pure. */
 export function clampPosture(posture: EgressPosture, managed?: ManagedEgressPolicy): EgressPosture {
+  managed = readableEgress(managed);
   if (!managed) return posture;
   const restrictive = !!managed.disableDangerMode || (managed.allowedHosts?.length ?? 0) > 0;
   return { allowAll: restrictive ? false : posture.allowAll, allowWebSearch: posture.allowWebSearch };
@@ -208,18 +210,29 @@ export function egressAllowAllManaged(): boolean {
 
 export interface EgressDecision { verdict: EgressVerdict; via: "whitelist" | "allow-all" | "host"; entry?: WhitelistEntry }
 
-/** Read-side, detailed: how this URL is decided. (1) an explicit curated whitelist match auto-allows first and
- *  returns the granting entry (so the caller can enforce its per-loop call budget); (2) else, in ALLOW-ALL mode,
- *  auto-allow unless the target is still-prompt (public IP / foreign ccTLD); (3) else the standing egress store
- *  decides. All honor the enterprise-managed ceiling (which also clamps allow-all off). */
-export function egressDecisionDetailed(url: string, ctx?: EgressContext): EgressDecision {
-  const managed = managedConfig().config?.security?.egress;
-  const store = loadWhitelist();
-  const entry = egressWhitelistEntry(store, url, managed, ctx);
+/** PURE, how this URL is decided. (1) an explicit curated whitelist match auto-allows first and returns the
+ *  granting entry (so the caller can enforce its per-loop call budget); (2) else, in ALLOW-ALL mode, a host on
+ *  the always-ask list (user pins + managed deniedHosts) prompts, so host lists apply in every posture; (3) else
+ *  allow-all auto-allows unless the target is still-prompt (public IP / foreign ccTLD); (4) else the standing
+ *  egress store decides. All honor the enterprise-managed ceiling (which also clamps allow-all off). */
+export function egressDecide(input: { url: string; whitelist: WhitelistStore | null | undefined;
+  egress: EgressStore; managed?: ManagedEgressPolicy; ctx?: EgressContext }): EgressDecision {
+  const { url, whitelist, managed, ctx } = input;
+  const entry = egressWhitelistEntry(whitelist, url, managed, ctx);
   if (entry) return { verdict: "allow", via: "whitelist", entry };
-  const posture = clampPosture(store.posture ?? DEFAULT_POSTURE, managed);
-  if (posture.allowAll && egressAllowAllVerdict(url) === "allow") return { verdict: "allow", via: "allow-all" };
-  return { verdict: egressVerdict(clampEgress(loadEgress(), managed), url), via: "host" };
+  const egress = clampEgress(input.egress, managed);
+  const posture = clampPosture(whitelist?.posture ?? DEFAULT_POSTURE, managed);
+  if (posture.allowAll) {
+    const host = extractHost(url);
+    if (host && (egress.alwaysAskHosts ?? []).includes(host)) return { verdict: "prompt", via: "host" };
+    if (egressAllowAllVerdict(url) === "allow") return { verdict: "allow", via: "allow-all" };
+  }
+  return { verdict: egressVerdict(egress, url), via: "host" };
+}
+
+/** Read-side, detailed: loads the whitelist, egress store and managed ceiling, then `egressDecide`. */
+export function egressDecisionDetailed(url: string, ctx?: EgressContext): EgressDecision {
+  return egressDecide({ url, whitelist: loadWhitelist(), egress: loadEgress(), managed: managedConfig().config?.security?.egress, ctx });
 }
 
 /** Read-side: is this URL allowed without asking? (Verdict only - see egressDecisionDetailed for the entry.) */

@@ -39,7 +39,7 @@ import { tokenValid } from "./origin_guard.ts";
 /** The bridge cred* metadata shape (renderer CredMetaView). */
 export interface CredView { ref: string; kind: string; label?: string; last4?: string; createdAt?: number; rotatedAt?: number; expiresAt?: number; rotationIntervalDays?: number }
 export interface EngineVaultStatus { available: boolean; custody: string; state: string; fips: boolean; entries: number }
-export interface StoreInput { ref?: string; kind: string; secret: string; label?: string; expiresAt?: number; rotationIntervalDays?: number }
+export interface StoreInput { ref?: string; kind: string; secret: string; label?: string; host?: string; expiresAt?: number; rotationIntervalDays?: number }
 export interface RotateInput { ref: string; secret: string; expiresAt?: number }
 export interface ImportItem { ref: string; value: string; meta: Partial<CredMeta> }
 export interface ImportResult { ref: string; outcome: "stored" | "present" | "replaced" | "superseded"; verified: boolean }

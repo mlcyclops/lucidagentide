@@ -76,6 +76,7 @@ const RELAY: RelayTarget = { wsBase: "wss://relay.local", httpBase: "https://rel
 // [1] the manager starts a share over the (in-memory) relay
 const mgr = new CollabManager({
   resolveRelay: () => RELAY,
+  authorizeRelay: () => ({ ok: true }),
   sessionInfo: () => ({ sessionId: "sess-42", title: "Harden the token check", model: "claude-opus-4-8", hostName: "alice" }),
   makeTransport: ({ wsUrl, key }) => new CollabSocket({ wsUrl, role: "host", key, wsFactory: () => relay.connect("host") }),
   now: () => 1_720_000_000_000,
@@ -116,7 +117,7 @@ if (mgr.active || !inbox.some((f) => f.t === "bye")) fail("stop should end the s
 ok("manager stopped the share; the guest received bye and status went idle");
 
 // [5] fail-closed: start with NO authorized relay throws
-const noRelay = new CollabManager({ resolveRelay: () => null, sessionInfo: () => ({ sessionId: "s", title: "t", model: "m", hostName: "h" }), makeTransport: () => { throw new Error("should not build a transport"); }, now: () => 0 });
+const noRelay = new CollabManager({ resolveRelay: () => null, authorizeRelay: () => ({ ok: true }), sessionInfo: () => ({ sessionId: "s", title: "t", model: "m", hostName: "h" }), makeTransport: () => { throw new Error("should not build a transport"); }, now: () => 0 });
 let refused = false;
 try { await noRelay.start(); } catch { refused = true; }
 if (!refused || noRelay.active) fail("start must fail closed when no relay is authorized");

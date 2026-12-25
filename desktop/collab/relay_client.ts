@@ -75,6 +75,8 @@ const PROBE_MS = 4_000;
 const SUSPEND_ROTATE_MS = 30_000;
 /** Max sealed envelopes buffered while a reconnect is pending; overflow is dropped (bounded memory). */
 const MAX_PENDING_SENDS = 256;
+/** The reason a socket ends with when its authorizeDial check fails to answer. */
+const NO_DIAL_ANSWER = "the relay check gave no answer";
 const WS_OPEN = 1; // WebSocket.OPEN — hard-coded so the mock socket needn't mirror the class constant.
 
 /** The minimal WebSocket surface the client drives - the global `WebSocket` satisfies it, and so does a mock. */
@@ -102,6 +104,10 @@ export interface CollabSocketOptions {
    *  and the socket sends `{"t":"auth","token"}` as its FIRST frame, holding all traffic until the relay
    *  answers `auth-ok`. Returning null is TERMINAL ("sign in"), never an unauthenticated retry loop. */
   authToken?: () => Promise<string | null> | string | null;
+  /** P-COLLAB.22: asked before every dial (the first, a retry, a rotation); a reason refuses the dial and ends the
+   *  socket with that reason. The answer may come later: no socket is dialed and no frame leaves before it, and
+   *  frames sent meanwhile wait (a refusal drops them). */
+  authorizeDial?: () => string | null | Promise<string | null>;
   /** Keepalive cadence in ms; 0 disables. Default 45s (under the relay's 120s idle ceiling). */
   keepaliveMs?: number;
   /** P-REMOTE.16 (ADR-0431): replace the socket on purpose after this long (jittered +-2 min), ahead of the
@@ -192,6 +198,8 @@ export class CollabSocket {
   /** Sticky: this instance has seen a pong, so silence is evidence (an older relay never answers). */
   #pongCapable = false;
   #rotation: Rotation | null = null;
+  /** The authorizeDial question still waiting for its answer, if any. */
+  #asking: object | null = null;
   /** A rotation that failed with the old socket kept; the next keepalive tick tries again. */
   #rotateRetry: string | null = null;
   #rotationTimer: ReturnType<typeof setTimeout> | undefined;
@@ -220,7 +228,7 @@ export class CollabSocket {
    *  socket). No-op if closed, already open, already connecting, or mid-rotation; otherwise it cancels the
    *  backoff wait and reopens NOW, so resume is snappy instead of waiting out the exponential delay. */
   reconnectNow(): void {
-    if (this.#closed || this.#ws || this.#rotation) return;
+    if (this.#closed || this.#ws || this.#rotation || this.#asking) return;
     this.#clearRetry();
     this.#attempt = 0;
     this.#openSocket();
@@ -239,7 +247,7 @@ export class CollabSocket {
   }
 
   connect(): void {
-    if (this.#ws || this.#retryTimer || this.#rotation) return;
+    if (this.#ws || this.#retryTimer || this.#rotation || this.#asking) return;
     this.#closed = false;
     this.#attempt = 0;
     this.#openSocket();
@@ -269,7 +277,8 @@ export class CollabSocket {
   /** Intentional close: clears retries, suppresses reconnect, but FLUSHES any already-queued frame first (a
    *  final `bye` enqueued right before close must still reach the wire). A later connect() starts fresh. */
   close(): void {
-    const hadActivity = this.#ws !== null || this.#retryTimer !== undefined || this.#rotation !== null;
+    const hadActivity = this.#ws !== null || this.#retryTimer !== undefined || this.#rotation !== null || this.#asking !== null;
+    this.#asking = null;
     this.#clearRetry();
     const wasClosed = this.#closed;
     // Tear down AFTER the pending send chain drains, so a frame sent immediately before close() is not lost.
@@ -290,7 +299,25 @@ export class CollabSocket {
 
   /** First connect / backoff retry: the dialed socket IS the live one from the start (as before). */
   #openSocket(): void {
-    this.#ws = this.#dial();
+    this.#askDial(() => { this.#ws = this.#dial(); });
+  }
+
+  /** Ask authorizeDial, then run `dial` on a yes; a reason ends the socket. Only the latest question counts,
+   *  and a check that fails to answer is a refusal. */
+  #askDial(dial: () => void): void {
+    let answer: string | null | undefined | Promise<string | null>;
+    try { answer = this.#opts.authorizeDial?.(); } catch { answer = NO_DIAL_ANSWER; }
+    if (!(answer instanceof Promise)) {
+      this.#asking = null;
+      if (answer) this.#failFatal(answer); else dial();
+      return;
+    }
+    const asked = (this.#asking = {});
+    void answer.catch(() => NO_DIAL_ANSWER).then((refused) => {
+      if (this.#asking !== asked) return; // closed, or asked again meanwhile
+      this.#asking = null;
+      if (refused) this.#failFatal(refused); else dial();
+    });
   }
 
   /** Create + wire one socket. It belongs to nobody yet: the caller makes it `#ws` (connect / retry) or
@@ -490,7 +517,7 @@ export class CollabSocket {
 
   /** Replace the live socket (see the header). Outbound frames buffer for the duration either way. */
   #rotate(reason: string): void {
-    if (this.#closed || this.#rotation || !this.#ws || !this.#ready) return;
+    if (this.#closed || this.#rotation || !this.#ws || !this.#ready || this.#asking) return;
     this.#clearProbe();
     this.#opts.onLog?.(`collab: rotating socket (${reason})`);
     if (!this.#canMakeBeforeBreak()) {
@@ -505,13 +532,16 @@ export class CollabSocket {
       this.#handleClose(1000, reason);
       return;
     }
-    this.#ready = false; // buffer sends until the replacement (or, on failure, the survivor) is confirmed
-    const ws = this.#dial();
-    this.#rotation = {
-      ws,
-      reason,
-      timer: setTimeout(() => this.#failRotation("timed out"), this.#rotateTimeoutMs),
-    };
+    this.#askDial(() => {
+      if (this.#closed || this.#rotation || !this.#ws) return; // the live socket went while the check ran
+      this.#ready = false; // buffer sends until the replacement (or, on failure, the survivor) is confirmed
+      const ws = this.#dial();
+      this.#rotation = {
+        ws,
+        reason,
+        timer: setTimeout(() => this.#failRotation("timed out"), this.#rotateTimeoutMs),
+      };
+    });
   }
 
   /** The replacement is ready: retire the old socket (if it is still around), swap, and go through the
@@ -626,6 +656,7 @@ export class CollabSocket {
   #failFatal(reason: string): void {
     if (this.#closed) return;
     this.#closed = true;
+    this.#asking = null;
     this.#clearRetry();
     this.#stopTimers();
     this.#abortRotation();
