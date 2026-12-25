@@ -20,6 +20,10 @@ const SAVE_TIMEOUT: f64 = 20.0;
 /// How long typed text may wait before it is kept for a restart.
 const DRAFT_EVERY: f64 = 1.0;
 
+/// The reload was answered after the user typed on.
+const TYPED_MEANWHILE: &str =
+    "You typed while the file was read from disk. Reloading drops what you typed.";
+
 /// "Open in editor" on a tool step (`openStepInEditor`). The code is not shown by `Debug`.
 #[derive(PartialEq, Eq)]
 pub(crate) struct OpenStep {
@@ -203,10 +207,12 @@ pub(super) struct Session {
     /// The Save As destination, until it is saved.
     target: Option<String>,
     saving: Option<Saving>,
-    /// Counts requests and documents, so a late answer is dropped.
+    /// Counts requests, so a late answer is dropped.
     count: u64,
-    /// The generation of the open document.
-    document: u64,
+    /// The reload on its way: its request, and `edits` when it was sent.
+    reloading: Option<(u64, u64)>,
+    /// Counts the changes the user typed.
+    edits: u64,
     draft_due: Option<f64>,
     draft_kept: bool,
     restored: bool,
@@ -247,7 +253,7 @@ impl Session {
         self.doc
             .get_or_insert_with(Viewer::new)
             .open(title, code, language, bound);
-        self.document = self.next_id();
+        self.reloading = None;
         self.banner = None;
         self.naming = None;
         self.pick = None;
@@ -325,6 +331,8 @@ impl Session {
         if let Some(sha) = base_sha {
             body["baseSha"] = json!(sha);
         }
+        // The answer of a reload would put older text over what is saved now.
+        self.reloading = None;
         doc.set_status(Status::Saving);
         let sent = doc.text().to_owned();
         self.banner = None;
@@ -370,8 +378,8 @@ impl Session {
             },
             Action::Keep => {
                 self.waiting = None;
-                // Cancelling a Save As conflict asks for a new place next time.
-                if matches!(banner, Some(Banner::Conflict(_))) {
+                // Cancelling a Save As asks for a new place next time.
+                if matches!(banner, Some(Banner::Conflict(_) | Banner::TimedOut { .. })) {
                     self.target = None;
                 }
                 if let Some(doc) = self.doc.as_mut() {
@@ -413,7 +421,8 @@ impl Session {
         }) else {
             return;
         };
-        let id = self.document;
+        let id = self.next_id();
+        self.reloading = Some((id, self.edits));
         io::send::<EditorReadResult>(ctx, &self.inbox, read_call(&path), move |r| {
             Reply::Reloaded(id, r)
         });
@@ -421,6 +430,7 @@ impl Session {
 
     /// The user typed.
     pub(super) fn edited(&mut self, now: f64) {
+        self.edits += 1;
         self.draft_due.get_or_insert(now + DRAFT_EVERY);
     }
 
@@ -440,13 +450,17 @@ impl Session {
         for reply in io::drain(&self.inbox) {
             match reply {
                 Reply::Opened(id, r) => self.opened(id, r, ctx),
-                Reply::Reloaded(id, r) if id == self.document => self.reload_answered(r),
+                Reply::Reloaded(id, r) => {
+                    if let Some((_, edits)) = self.reloading.take_if(|(sent, _)| *sent == id) {
+                        self.reload_answered(edits, r);
+                    }
+                }
                 Reply::Saved(id, r) if self.saving.as_ref().is_some_and(|s| s.id == id) => {
                     self.save_answered(r);
                     self.sync_draft(ctx);
                 }
                 Reply::Design(r) => self.design_answered(r, ctx),
-                Reply::Reloaded(..) | Reply::Saved(..) => {}
+                Reply::Saved(..) => {}
             }
         }
         if let Some(ticket) = self.pick
@@ -496,6 +510,10 @@ impl Session {
         let Some(saving) = self.saving.take() else {
             return;
         };
+        // Only a conflict is answered at the same place; any other end of a Save As asks again.
+        if reply.as_ref().is_none_or(|r| r.conflict != Some(true)) {
+            self.target = None;
+        }
         let Some(r) = reply else {
             return self.fail(NO_ANSWER.to_owned());
         };
@@ -521,14 +539,19 @@ impl Session {
             );
         } else {
             doc.saved(saving.sent, r.path.unwrap_or(saving.path), r.sha256);
-            self.target = None;
         }
     }
 
-    fn reload_answered(&mut self, reply: Option<EditorReadResult>) {
+    /// `edits` is the count when the read was sent.
+    fn reload_answered(&mut self, edits: u64, reply: Option<EditorReadResult>) {
         let Some(doc) = self.doc.as_mut() else {
             return;
         };
+        if edits != self.edits && doc.dirty() && reply.as_ref().is_some_and(|r| r.ok) {
+            doc.set_status(Status::Conflict);
+            self.banner = Some(Banner::Conflict(TYPED_MEANWHILE.to_owned()));
+            return;
+        }
         match reply {
             Some(EditorReadResult {
                 ok: true,
@@ -616,7 +639,6 @@ impl Session {
             return;
         };
         self.doc.get_or_insert_with(Viewer::new).restore(draft);
-        self.document = self.next_id();
         self.draft_kept = true;
         self.banner = Some(Banner::Restored);
         self.open = true;
