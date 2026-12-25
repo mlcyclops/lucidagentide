@@ -25,7 +25,9 @@
 //! # Locks
 //!
 //! `Lane::state` guards one lane; the list of lanes has its own lock. Neither is held across a call
-//! to omp, to the host, or to a sink.
+//! to omp, to the host, or to a sink. `Lane::records` is held from the picture of a lane to its
+//! write, so that the files on disk get the pictures in their order; it is taken before
+//! `Lane::state`, never after.
 
 #![expect(
     clippy::fn_params_excessive_bools,
@@ -441,6 +443,8 @@ struct State {
     /// Changes whenever the lane is used; a park that was planned for another value is void.
     idle_mark: u64,
     parked: bool,
+    /// The omp the lane gave back is still ending.
+    parking: bool,
     /// This engine let go of the lane's omp and leaves it to the next one.
     detached: bool,
 }
@@ -451,9 +455,12 @@ struct Lane {
     turns: Turns,
     flags: Arc<Flags>,
     state: Mutex<State>,
+    /// A recovery ended, or the omp of a parked lane did.
     recovered: Condvar,
     /// Held while a request is sent whose id is read back.
     sending: Mutex<()>,
+    /// Held while one of the lane's records is written or removed.
+    records: Mutex<()>,
 }
 
 impl Lane {
@@ -653,6 +660,7 @@ impl Inner {
     /// costs only the comeback, so it never fails the lane.
     fn save_held(&self, lane: &Lane) {
         let Some(pool) = &self.holders else { return };
+        let _order = locked(&lane.records);
         let record = {
             let state = lane.state();
             let (Some(held), Some(omp)) = (&state.held, &state.omp) else {
@@ -705,7 +713,13 @@ impl Inner {
     /// whether its end was. A holder that did not confirm is ended by its identity; one that may
     /// still run and cannot be told apart from a stranger keeps its record.
     fn forget_held(&self, lane: &Lane, confirmed: bool) {
-        let Some(held) = lane.state().held.take() else {
+        let held = lane.state().held.take();
+        self.forget(lane, held, confirmed);
+    }
+
+    /// [`forget_held`](Self::forget_held) for a holder that was taken out of the lane already.
+    fn forget(&self, lane: &Lane, held: Option<Held>, confirmed: bool) {
+        let Some(held) = held else {
             if self.holders.is_none() {
                 self.channels.forget(&lane.id);
             }
@@ -719,6 +733,7 @@ impl Inner {
             return;
         }
         if let Some(pool) = &self.holders {
+            let _order = locked(&lane.records);
             pool.remove_if(&lane.id, &held.holder_id);
         }
         if let Some(folder) = &held.start_folder {
@@ -735,12 +750,17 @@ impl Inner {
         )
     }
 
+    /// Write what brings a parked lane back. A lane that is not parked any more has no such record.
     fn write_parked(&self, lane: &Lane) {
         let Some(path) = self.parked_path(&lane.id) else {
             return;
         };
+        let _order = locked(&lane.records);
         let record = {
             let state = lane.state();
+            if !state.parked {
+                return;
+            }
             ParkedRecord {
                 v: 1,
                 lane_id: lane.id.clone(),
@@ -775,8 +795,9 @@ impl Inner {
         }
     }
 
-    fn remove_parked(&self, lane_id: &str) {
-        if let Some(path) = self.parked_path(lane_id) {
+    fn remove_parked(&self, lane: &Lane) {
+        if let Some(path) = self.parked_path(&lane.id) {
+            let _order = locked(&lane.records);
             let _ = std::fs::remove_file(path); // no record is fine
         }
     }
@@ -808,6 +829,7 @@ impl Inner {
             state: Mutex::new(state),
             recovered: Condvar::new(),
             sending: Mutex::new(()),
+            records: Mutex::new(()),
         });
         let _ = lane
             .flags
@@ -1003,7 +1025,8 @@ impl Inner {
     /// memory carried. Callers that come while one recovery runs share its result.
     fn recover(self: &Arc<Self>, lane: &Arc<Lane>) -> Result<(), String> {
         {
-            let mut state = lane.state();
+            // A session has one writer: the omp a parked lane gave back has to be gone first.
+            let mut state = Self::parked(lane);
             if state.recovering {
                 while state.recovering {
                     state = lane
@@ -1021,6 +1044,18 @@ impl Inner {
         state.last_recovery.clone_from(&result);
         lane.recovered.notify_all();
         result
+    }
+
+    /// The lane's state, once no omp of it is being given back any more.
+    fn parked(lane: &Lane) -> MutexGuard<'_, State> {
+        let mut state = lane.state();
+        while state.parking {
+            state = lane
+                .recovered
+                .wait(state)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        state
     }
 
     /// The result of the recovery that runs, or of the last one.
@@ -1076,7 +1111,7 @@ impl Inner {
                     state.parked = false;
                     state.idle_mark += 1;
                 }
-                self.remove_parked(&lane.id);
+                self.remove_parked(lane);
                 self.set_status(lane, LaneStatus::AwaitingInput);
                 self.plan_park(lane);
                 Ok(())
@@ -1567,7 +1602,7 @@ impl Inner {
     fn park_if_idle(&self, lane: &Arc<Lane>, mark: u64) {
         // Asked before the lane's lock is taken: a turn takes its own lock first.
         let asked = !lane.turns.waiting().is_empty();
-        let omp = {
+        let (omp, held) = {
             let mut state = lane.state();
             let idle = state.idle_mark == mark
                 && !state.busy
@@ -1581,14 +1616,21 @@ impl Inner {
             }
             let Some(omp) = state.omp.take() else { return };
             state.parked = true;
+            state.parking = true;
             // Its exit is expected: nothing that omp says or does counts from here.
             state.generation += 1;
-            omp
+            // With its holder, so that what is forgotten below is this one and not a later one.
+            (omp, state.held.take())
         };
         self.write_parked(lane);
         let confirmed = omp.client().stop();
-        self.forget_held(lane, confirmed);
-        let status = lane.state().status;
+        self.forget(lane, held, confirmed);
+        let status = {
+            let mut state = lane.state();
+            state.parking = false;
+            state.status
+        };
+        lane.recovered.notify_all();
         self.emit(lane, &LaneEvent::Status(status));
     }
 
@@ -1871,6 +1913,7 @@ impl LaneManager {
             last_recovery: Ok(()),
             idle_mark: 0,
             parked: false,
+            parking: false,
             detached: false,
         }
     }
@@ -2030,9 +2073,12 @@ impl LaneManager {
             // An unreadable record is left for a human, as an unreadable holder record is.
             let Some(record) = read else { continue };
             let id = record.lane_id.clone();
-            if self.inner.lane(&id).is_some() {
-                // Its holder was still there: the lane came back with its omp.
-                self.inner.remove_parked(&id);
+            if let Some(lane) = self.inner.lane(&id) {
+                // Its holder was still there: the lane came back with its omp. One whose holder was
+                // gone is parked, and this is its record.
+                if !lane.state().parked {
+                    self.inner.remove_parked(&lane);
+                }
                 continue;
             }
             let lane = self.adopt_parked(record);
@@ -2260,15 +2306,20 @@ impl LaneManager {
         let recover = {
             let state = lane.state();
             if state.busy {
-                return fail(BUSY);
+                Err(BUSY)
+            } else if state.status == LaneStatus::Stopped {
+                Err("agent is stopped - respawn it to continue")
+            } else {
+                Ok(state.recovering
+                    || state.status == LaneStatus::Error
+                    || state.session_id.is_none()
+                    || state.omp.as_ref().is_none_or(|omp| omp.client().is_dead()))
             }
-            if state.status == LaneStatus::Stopped {
-                return fail("agent is stopped - respawn it to continue");
-            }
-            state.recovering
-                || state.status == LaneStatus::Error
-                || state.session_id.is_none()
-                || state.omp.as_ref().is_none_or(|omp| omp.client().is_dead())
+        };
+        // Told without the lane's lock: a sink may ask for the lane.
+        let recover = match recover {
+            Ok(recover) => recover,
+            Err(why) => return fail(why),
         };
         if recover {
             if let Err(why) = inner.recover(&lane) {
@@ -2560,7 +2611,9 @@ impl LaneManager {
 
     fn apply_auto(&self, lane: &Lane, on: bool) {
         lane.flags.auto.store(on, Ordering::SeqCst);
+        // One of the two is the lane's record; the other writes nothing.
         self.inner.save_held(lane);
+        self.inner.write_parked(lane);
         if !on || lane.flags.remote.load(Ordering::SeqCst) {
             return;
         }
@@ -2653,6 +2706,7 @@ impl LaneManager {
         // First, so that the end of its omp is read as a stop and not as a failure.
         inner.set_status(lane, LaneStatus::Stopped);
         lane.turns.stop();
+        drop(Inner::parked(lane));
         let confirmed = Inner::stop_client(lane);
         inner.forget_held(lane, confirmed);
         {
@@ -2660,7 +2714,7 @@ impl LaneManager {
             state.parked = false;
             state.idle_mark += 1;
         }
-        inner.remove_parked(&lane.id);
+        inner.remove_parked(lane);
     }
 
     /// Dismiss a lane: stop its omp when it lives, then forget the lane. A lane in a turn is
