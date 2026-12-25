@@ -44,7 +44,7 @@ export async function cases(): Promise<unknown[]> {
       { t: "set-workspace", id: "i" },
       { t: "fleet-prompt", laneId: "l", text: "x" },
       { t: "fleet-stop", laneId: "l" },
-      { t: "fleet-answer", laneId: "l", allow: true, scope: "once" },
+      { t: "fleet-answer", laneId: "l", askId: "a", allow: true, scope: "once" },
       { t: "interject", target: "master", text: "x" },
       { t: "watch", target: "l" },
       { t: "signal", signal: { t: "sdp", sdp: { type: "offer", sdp: "v=0" } } },

@@ -8,14 +8,14 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use egui::{
-    Button, Color32, Context, FontId, Id, Key, Label, Rect, RichText, ScrollArea, TextEdit, Ui,
-    vec2,
-};
-use lucid_ui_kit::theme::Palette;
+use egui::{Context, Id, Key, Rect, ScrollArea, TextEdit, Ui, vec2};
+use lucid_ui_kit::look::look;
+use lucid_ui_kit::parts::{Button, ButtonKind, set_face, surface};
+use lucid_ui_kit::type_scale::{CAPTION, MICRO, SMALL, TypeStyle};
 use lucid_ui_kit::widgets::{Popover, tooltip};
 use serde_json::Value as Json;
 
+use super::super::skin::{line, text_width};
 use crate::areas::{AreaCtx, EngineCall, EngineError};
 
 const NO_ANSWER: &str = "The engine did not answer. Try again in a moment.";
@@ -82,6 +82,8 @@ pub(super) struct Panel {
     status_error: Option<String>,
     failure: Option<Failure>,
     message: String,
+    /// The message as it was when Draft or Commit was pressed.
+    asked_with: String,
     note: Option<(String, Tone)>,
     /// A draft or commit is out: the buttons are off.
     busy: bool,
@@ -211,6 +213,14 @@ impl Panel {
                     self.busy = false;
                     self.note = Some((e, Tone::Bad));
                 }
+                (Action::Draft, Ok(_)) if self.message != self.asked_with => {
+                    self.busy = false;
+                    self.note = Some((
+                        "The draft was not used: you changed the message while it was written."
+                            .to_owned(),
+                        Tone::Ok,
+                    ));
+                }
                 (Action::Draft, Ok(d)) => {
                     self.busy = false;
                     self.message = text_of(&d, "message");
@@ -222,7 +232,10 @@ impl Panel {
                 (Action::Commit, Ok(d)) => {
                     self.busy = false;
                     if let Some(head) = d.get("head").and_then(Json::as_str) {
-                        self.message.clear();
+                        // Words typed since belong to the next commit.
+                        if self.message == self.asked_with {
+                            self.message.clear();
+                        }
                         let note = if head.is_empty() {
                             d.get("note")
                                 .and_then(Json::as_str)
@@ -277,11 +290,12 @@ impl Panel {
         let mut pressed = None;
         Popover::new(POPOVER).show(egui, anchor, &mut open, |ui| {
             ui.set_width(WIDTH);
-            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-            pressed = self.body(ui, ctx.palette());
+            ui.spacing_mut().item_spacing = vec2(8.0, 10.0);
+            pressed = self.body(ui);
         });
         if let Some(action) = pressed {
             self.busy = true;
+            self.asked_with.clone_from(&self.message);
             let doing = if action == Action::Draft {
                 "Drafting from the staged diff\u{2026}"
             } else {
@@ -296,67 +310,98 @@ impl Panel {
         open
     }
 
-    fn body(&mut self, ui: &mut Ui, p: &Palette) -> Option<Action> {
+    fn body(&mut self, ui: &mut Ui) -> Option<Action> {
+        let l = look(ui.ctx());
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Commit").strong().size(13.0));
-            ui.add(Label::new(text(p, &self.branch, "txt-3")).truncate());
+            let w = text_width(ui, HEAD, "Commit");
+            ui.scope(|ui| {
+                ui.set_max_width(w + 1.0);
+                line(ui, HEAD, "Commit", l.txt_3, "");
+            });
+            let room = ui.available_width();
+            let w = text_width(ui, BRANCH, &self.branch).min(220.0).min(room);
+            ui.add_space(room - w - 1.0);
+            line(ui, BRANCH, &self.branch, l.cyan, &self.branch);
         });
-        self.staged(ui, p);
+        self.staged(ui);
         self.message_box(ui);
         let pressed = self.actions(ui);
         if let Some((note, tone)) = &self.note {
-            let token = match tone {
-                Tone::Ok => "green-txt",
-                Tone::Bad => "red-txt",
-                Tone::Busy => "txt-2",
+            let ink = match tone {
+                Tone::Ok => l.green_txt,
+                Tone::Bad => l.red_txt,
+                Tone::Busy => l.txt_2,
             };
-            ui.label(text(p, note, token));
+            TEXT.label(ui, note, ink);
         }
         if let Some(f) = &self.failure {
-            hook_output(ui, p, f);
+            hook_output(ui, f);
         }
         pressed
     }
 
     /// The staged files, the hooks Commit runs and why it is off.
-    fn staged(&self, ui: &mut Ui, p: &Palette) {
+    fn staged(&self, ui: &mut Ui) {
+        let l = look(ui.ctx());
         match (&self.status_error, &self.status) {
             (Some(e), _) => {
-                ui.label(text(p, e, "red-txt"));
+                TEXT.label(ui, e, l.red_txt);
             }
             (None, None) => {
-                ui.label(text(p, "Reading the staged files\u{2026}", "txt-2"));
+                TEXT.label(ui, "Reading the staged files\u{2026}", l.txt_2);
             }
             (None, Some(s)) => {
                 let shown = u64::try_from(s.files.len()).unwrap_or(u64::MAX);
-                let line = staged_line(shown.saturating_add(s.files_more));
-                ui.label(text(p, &line, "txt-2"));
+                let text = staged_line(shown.saturating_add(s.files_more));
+                TEXT.label(ui, &text, l.txt_2);
             }
         }
         let Some(s) = &self.status else { return };
         if !s.files.is_empty() {
-            file_list(ui, p, s);
+            file_list(ui, s);
         }
-        ui.label(text(p, &s.hooks, "txt-2"));
+        TEXT.label(ui, &s.hooks, l.txt_2);
         if let Some(why) = &s.blocked {
-            ui.label(text(p, why, "red-txt"));
+            TEXT.label(ui, why, l.red_txt);
         }
     }
 
     fn message_box(&mut self, ui: &mut Ui) {
+        let l = look(ui.ctx());
+        let part = &l.commit_message;
         let id = ui.make_persistent_id("gitai-msg");
-        let edit = ui.add(
-            TextEdit::multiline(&mut self.message)
-                .id(id)
-                .desired_rows(4)
-                .char_limit(MESSAGE_MAX)
-                .font(FontId::monospace(12.0))
-                .desired_width(f32::INFINITY)
-                .hint_text("Commit message"),
-        );
-        edit.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::MultilineTextInput, true, "Commit message")
-        });
+        let slot = ui.painter().add(egui::Shape::Noop);
+        let out = egui::Frame::new()
+            .inner_margin(part.margin())
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                let edit = ui.add(
+                    TextEdit::multiline(&mut self.message)
+                        .id(id)
+                        .frame(egui::Frame::NONE)
+                        .desired_rows(4)
+                        .char_limit(MESSAGE_MAX)
+                        .font(egui::FontId::monospace(part.text.size))
+                        .text_color(l.txt)
+                        .desired_width(f32::INFINITY)
+                        .hint_text(egui::RichText::new("Commit message").monospace()),
+                );
+                edit.widget_info(|| {
+                    egui::WidgetInfo::labeled(
+                        egui::Role::MultilineTextInput,
+                        true,
+                        "Commit message",
+                    )
+                });
+                edit
+            });
+        let edit = out.inner;
+        let face = if edit.has_focus() {
+            &part.focus
+        } else {
+            &part.rest
+        };
+        set_face(ui, slot, out.response.rect, face);
         if self.focus > 0 {
             if edit.has_focus() {
                 self.focus = 0;
@@ -376,90 +421,82 @@ impl Panel {
         let draft_on = !self.busy && !nothing;
         let mut pressed = None;
         ui.horizontal(|ui| {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let commit = ui.add_enabled(
-                    draft_on && !blocked,
-                    Button::new("Commit").min_size(vec2(0.0, 26.0)),
-                );
-                if tooltip(
-                    commit,
-                    "Commit|Commit the staged files with this message. This repository's own hooks run first.",
-                )
-                .clicked()
-                {
-                    pressed = Some(Action::Commit);
-                }
-                let draft = ui.add_enabled(
-                    draft_on,
-                    Button::new("Draft with AI").min_size(vec2(0.0, 26.0)),
-                );
-                if tooltip(
-                    draft,
-                    "Draft with AI|Write a message from the staged diff. It only fills the box; nothing is committed.",
-                )
-                .clicked()
-                {
-                    pressed = Some(Action::Draft);
-                }
-            });
+            let draft = Button::new("Draft with AI").icon("sparkle").icon_size(11.0);
+            let commit = Button::new("Commit")
+                .icon("check")
+                .icon_size(11.0)
+                .kind(ButtonKind::Ok);
+            let used = draft.measure(ui) + commit.measure(ui) + 8.0;
+            ui.spacing_mut().item_spacing.x = 0.0;
+            ui.add_space((ui.available_width() - used).max(0.0));
+            let r = ui.add_enabled(draft_on, draft);
+            if tooltip(
+                r,
+                "Draft with AI|Write a message from the staged diff. It only fills the box; nothing is committed.",
+            )
+            .clicked()
+            {
+                pressed = Some(Action::Draft);
+            }
+            ui.add_space(8.0);
+            let r = ui.add_enabled(draft_on && !blocked, commit);
+            if tooltip(
+                r,
+                "Commit|Commit the staged files with this message. This repository's own hooks run first.",
+            )
+            .clicked()
+            {
+                pressed = Some(Action::Commit);
+            }
         });
         pressed
     }
 }
 
-fn color(p: &Palette, token: &str) -> Color32 {
-    p.color(token).unwrap_or(Color32::GRAY)
-}
-
-fn text(p: &Palette, s: &str, token: &str) -> RichText {
-    RichText::new(s).size(12.0).color(color(p, token))
-}
-
-fn mono(p: &Palette, s: &str) -> RichText {
-    RichText::new(s)
-        .font(FontId::monospace(11.0))
-        .color(color(p, "txt-2"))
-}
+/// `.gitai-text`, `.gitai-files` and `.cfg-lbl` of the panel.
+const TEXT: TypeStyle = SMALL.line(1.45);
+const FILE: TypeStyle = CAPTION.line(1.6).mono();
+const HEAD: TypeStyle = MICRO.spacing(1.3).upper();
+const BRANCH: TypeStyle = TypeStyle::new(11.5).weight(600.0).spacing(0.0);
 
 /// The staged file names, one line each with the full name on hover.
-fn file_list(ui: &mut Ui, p: &Palette, s: &Status) {
+fn file_list(ui: &mut Ui, s: &Status) {
+    let l = look(ui.ctx());
     ScrollArea::vertical()
         .id_salt("gitai-files")
         .max_height(96.0)
+        .auto_shrink([false, true])
         .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.spacing_mut().item_spacing.y = 0.0;
             for f in &s.files {
-                ui.add(
-                    Label::new(mono(p, f))
-                        .truncate()
-                        .show_tooltip_when_elided(false),
-                )
-                .on_hover_text(f);
+                line(ui, FILE, f, l.txt_2, f);
             }
             if s.files_more > 0 {
-                ui.label(mono(p, &format!("and {} more", s.files_more)));
+                line(ui, FILE, &format!("and {} more", s.files_more), l.txt_2, "");
             }
         });
 }
 
 /// The rejecting hook's output, its last lines.
-fn hook_output(ui: &mut Ui, p: &Palette, f: &Failure) {
-    ui.label(
-        RichText::new(format!("{} hook output", f.hook))
-            .strong()
-            .size(12.0),
-    );
-    ScrollArea::vertical()
-        .id_salt("gitai-out")
-        .max_height(180.0)
-        .show(ui, |ui| {
-            let cut = if f.omitted > 0 {
-                format!("[{} earlier lines not shown]\n", f.omitted)
-            } else {
-                String::new()
-            };
-            ui.label(mono(p, &format!("{cut}{}", f.output)));
-        });
+fn hook_output(ui: &mut Ui, f: &Failure) {
+    let l = look(ui.ctx());
+    line(ui, HEAD, &format!("{} hook output", f.hook), l.txt_3, "");
+    let part = &l.commit_output;
+    surface(ui, part, &part.rest, |ui| {
+        ui.set_width(ui.available_width());
+        ScrollArea::vertical()
+            .id_salt("gitai-out")
+            .max_height(162.0)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                let cut = if f.omitted > 0 {
+                    format!("[{} earlier lines not shown]\n", f.omitted)
+                } else {
+                    String::new()
+                };
+                part.text.label(ui, &format!("{cut}{}", f.output), l.txt_2);
+            });
+    });
 }
 
 #[cfg(test)]

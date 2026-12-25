@@ -54,6 +54,7 @@ process.env.FAKE_PID_FILE = PIDS;
 
 const WRAPPER = `
 import { appendFileSync } from "node:fs";
+import { reportStarted } from ${JSON.stringify(pathToFileURL(join(REPO, "harness", "mcp", "testing", "fake_started.ts")).href)};
 import { spawn } from "node:child_process";
 if (process.argv.includes("--version")) { console.log("fake-omp 0.0.0"); process.exit(0); }
 if (process.env.FAKE_PID_FILE) appendFileSync(process.env.FAKE_PID_FILE, process.pid + "\\n");
@@ -75,6 +76,7 @@ if (process.env.FAKE_LOAD_FAIL === "1") {
       if (m.id === undefined || !m.method) continue;
       const reply = m.method === "session/load" ? { error: { code: -32002, message: "Session not found" } }
         : { result: m.method === "initialize" ? { protocolVersion: 1, agentCapabilities: {} } : m.method === "session/new" ? { sessionId: "fresh-session-2" } : {} };
+      if (reply.result?.sessionId) reportStarted(reply.result.sessionId);
       process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, ...reply }) + "\\n");
     }
   });
@@ -89,11 +91,12 @@ if (process.env.FAKE_LOAD_FAIL === "1") {
     while ((nl = buf.indexOf("\\n")) >= 0) {
       const m = JSON.parse(buf.slice(0, nl)); buf = buf.slice(nl + 1);
       if (m.id === undefined) continue;
+      if (m.method === "session/set_config_option" && process.env.FAKE_MODEL_SWITCH_MS === "refuse") { say({ id: m.id, error: { code: -32000, message: "no" } }); continue; }
       if (m.method === "session/set_config_option") {
         setTimeout(() => { model = m.params.value; say({ id: m.id, result: options() }); }, Number(process.env.FAKE_MODEL_SWITCH_MS));
         continue;
       }
-      if (m.method === "session/new") { model = "acme/own"; say({ id: m.id, result: { sessionId: "models-1", ...options() } }); continue; }
+      if (m.method === "session/new") { model = "acme/own"; say({ id: m.id, result: { sessionId: "models-1", ...options() } }); reportStarted("models-1"); continue; }
       if (m.method === "session/prompt") {
         say({ method: "session/update", params: { sessionId: "models-1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "by " + model } } } });
         say({ id: m.id, result: { stopReason: "end_turn" } });
@@ -106,9 +109,10 @@ if (process.env.FAKE_LOAD_FAIL === "1") {
   await import(${JSON.stringify(pathToFileURL(FAKE_AGENT).href)});
 }
 // Registered AFTER the agent's own stdin listener: attaching first would start the stream flowing before
-// the agent listens, and it could miss the first request.
+// the agent listens, and it could miss the first request. It still runs first, so a request is
+// in the trace before its answer is out.
 let traceBuf = "";
-process.stdin.on("data", (c) => {
+process.stdin.prependListener("data", (c) => {
   traceBuf += String(c);
   let nl;
   while ((nl = traceBuf.indexOf("\\n")) >= 0) {
@@ -159,7 +163,7 @@ function trace(): Trace[] {
 // read HOME-derived paths at module load, which must never resolve to this machine's real ones.
 const { backend } = await import("./acp_backend.ts");
 const { ACPClient } = await import("./acp.ts");
-const { flushPendingSettings, setChosenModel } = await import("./settings_store.ts");
+const { flushPendingSettings, lastModel, setChosenModel } = await import("./settings_store.ts");
 
 function incidents(): { kind: string; outcome: string }[] {
   return listIncidents(INCIDENTS).map((m) => ({ kind: m.kind, outcome: m.outcome }));
@@ -259,6 +263,29 @@ describe("the model of a prompt sent while a fresh session still switches to it"
       setChosenModel("");
     }, 30_000);
   }
+
+  test("the model list and a new agent name the user's model from the first answer on, and it stays the last used", async () => {
+    setChosenModel("acme/chosen");
+    process.env.FAKE_MODEL_SWITCH_MS = "1500";
+    const seen = new Set<string>(), used = new Set<string>();
+    for (const end = Date.now() + 2500; Date.now() < end; await Bun.sleep(20)) {
+      const m = await named();
+      if (!m) continue;
+      seen.add(m); seen.add(backend.activeModelName()); used.add(lastModel());
+    }
+    expect([...seen]).toEqual(["acme/chosen"]);
+    expect([...used]).not.toContain("acme/own");
+    setChosenModel("");
+  }, 30_000);
+
+  test("a switch omp refuses names the model the session is really on", async () => {
+    setChosenModel("acme/chosen");
+    process.env.FAKE_MODEL_SWITCH_MS = "refuse";
+    expect(await ask()).toBe("by acme/own");
+    expect(await named()).toBe("acme/own");
+    expect(backend.activeModelName()).toBe("acme/own");
+    setChosenModel("");
+  }, 30_000);
 
   test("a switch that does not end stops the prompt with a reason, and the next one goes through once it has", async () => {
     setChosenModel("acme/chosen");

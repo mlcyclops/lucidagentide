@@ -19,7 +19,7 @@ use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 use serde_json::{Map, Value, json};
 
 use super::super::fetch::{Call, Fetch, Load, arr, b, s};
-use super::super::form::note;
+use super::super::form::{note, said_as};
 use super::mcp::{bump_rev, rev};
 use super::{Card, CardReq};
 use crate::areas::{AreaCtx, EngineCall};
@@ -454,16 +454,19 @@ impl TileCtx<'_> {
         let right = Layout::right_to_left(Align::Center);
         if !is_official(e) {
             ui.with_layout(right, |ui| {
-                ui.add_enabled(false, Button::new("Not offered"));
+                let no = ui.add_enabled(false, Button::new("Not offered"));
+                said_as(no, format!("{} not offered", e.name));
             });
             return None;
         }
-        if link(ui, LABEL, "Official docs").clicked() {
+        let docs = link(ui, LABEL, "Official docs");
+        if said_as(docs, format!("{} official docs", e.name)).clicked() {
             act = Some(Act::Docs(e.docs_url.clone()));
         }
         if conn.is_some() {
             ui.with_layout(right, |ui| {
-                if ui.add(Button::new("Manage")).clicked() {
+                let manage = ui.add(Button::new("Manage"));
+                if said_as(manage, format!("Manage {}", e.name)).clicked() {
                     act = Some(Act::Manage);
                 }
             });
@@ -482,7 +485,10 @@ impl TileCtx<'_> {
             enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
         }
         let press = ui
-            .with_layout(right, |ui| ui.add_enabled(self.idle, connect).clicked())
+            .with_layout(right, |ui| {
+                let press = ui.add_enabled(self.idle, connect);
+                said_as(press, format!("Connect {}", e.name)).clicked()
+            })
             .inner;
         if self.idle && (press || enter) {
             act = Some(Act::Connect(Box::new(e.clone())));

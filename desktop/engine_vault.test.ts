@@ -12,8 +12,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
-  _setVaultBackendForTest, dpapi, openSealed, readVault, sealSecrets, SECRETS_FILE, updateVault, vaultStatus, withFileLock,
-  type MasterMiss, type OsKeyStore,
+  _setVaultBackendForTest, asRead, dpapi, keyringAnswered, metaOf, mutateVault, openSealed, openVault, readKeyringInBackground, readVault, sealEntries, sealSecrets, SECRETS_FILE, updateVault, vaultDerivedKey, vaultStatus, withFileLock,
+  type MasterMiss, type MasterRead, type OsKeyStore,
 } from "./engine_vault.ts";
 
 const dirs: string[] = [];
@@ -227,6 +227,91 @@ describe("owner-token lock", () => {
   });
 });
 
+describe("what another build wrote", () => {
+  /** The entries as the file holds them, with every field. */
+  const stored = (dir: string, key: Buffer): Record<string, Record<string, unknown>> =>
+    openVault(key, JSON.parse(readFileSync(join(dir, SECRETS_FILE), "utf8")), 0).entries as unknown as Record<string, Record<string, unknown>>;
+
+  test("fields this build does not know stay with an entry while its value stays, and go with a new value", () => {
+    const dir = scratch();
+    const key = randomBytes(32);
+    useStore(fakeStore(key));
+    mkdirSync(dir, { recursive: true });
+    const entry = (ref: string): Record<string, unknown> => ({
+      ref, label: ref, kind: "pat", source: "typed", addedAt: 1, updatedAt: 1, value: `value-of-${ref}-0001`,
+      region: "eu-1", zeta: { deep: [1, 2] }, alpha: null, last4: "0001",
+    });
+    const written = { git_pat_a: entry("git_pat_a"), git_pat_b: entry("git_pat_b"), git_pat_c: entry("git_pat_c") };
+    writeFileSync(join(dir, SECRETS_FILE), JSON.stringify(sealEntries(key, written as never)));
+
+    // Another entry changes, one gets a new label, one a new value.
+    updateVault(dir, { set: { other: "another-secret-0002", git_pat_b: "value-of-git_pat_b-0001", git_pat_c: "a-new-value-0003" }, del: [], meta: { git_pat_b: { label: "B" } } });
+    const now = stored(dir, key);
+    const unknown = { region: "eu-1", zeta: { deep: [1, 2] }, alpha: null };
+    expect(now.git_pat_a).toMatchObject(unknown);
+    expect(now.git_pat_b).toMatchObject({ ...unknown, label: "B" });
+    expect(Object.keys(now.git_pat_b!).slice(-3)).toEqual(["alpha", "region", "zeta"]); // after the known fields, by name
+    for (const name of Object.keys(unknown)) expect(now.git_pat_c).not.toHaveProperty(name);
+    expect(now.other).not.toHaveProperty("region");
+    // The metadata for the UI has the known fields only.
+    expect(Object.keys(metaOf(readVault(dir).entries.git_pat_a!)).sort()).toEqual(["addedAt", "kind", "label", "last4", "ref", "source", "updatedAt"]);
+    // A write that changes nothing writes nothing.
+    const before = readFileSync(join(dir, SECRETS_FILE), "utf8");
+    updateVault(dir, { set: { git_pat_a: "value-of-git_pat_a-0001" }, del: [] });
+    expect(readFileSync(join(dir, SECRETS_FILE), "utf8")).toBe(before);
+  });
+
+  test("a kind, source or scope with a value this build does not know stays as stored until a write sets it", () => {
+    const dir = scratch();
+    const key = randomBytes(32);
+    useStore(fakeStore(key));
+    mkdirSync(dir, { recursive: true });
+    const foreign = { kind: "certificate", source: "synced", scope: { type: "team", id: 7 } };
+    const entry = (ref: string): Record<string, unknown> => ({ ref, label: ref, ...foreign, addedAt: 1, updatedAt: 1, value: `value-of-${ref}-0001`, last4: "0001" });
+    const written = { a: entry("a"), b: entry("b"), c: entry("c"), d: entry("d") };
+    writeFileSync(join(dir, SECRETS_FILE), JSON.stringify(sealEntries(key, written as never)));
+
+    // Another entry changes; `b` gets another kind, `d` the kind it shows here, `c` a new value.
+    updateVault(dir, {
+      set: { other: "another-secret-0002", b: "value-of-b-0001", c: "a-new-value-0003", d: "value-of-d-0001" }, del: [],
+      meta: { b: { kind: "token" }, d: { kind: "other" } },
+    });
+    const now = stored(dir, key);
+    expect(now.a).toEqual(written.a);
+    expect(Object.keys(now.a!)).toEqual(["ref", "label", "kind", "source", "addedAt", "updatedAt", "value", "scope", "last4"]);
+    expect(now.d).toEqual(written.d);
+    expect(now.b).toMatchObject({ kind: "token", source: "synced", scope: foreign.scope });
+    expect(now.c).toMatchObject({ kind: "other", source: "migrated-settings" });
+    expect(now.c).not.toHaveProperty("scope");
+    // What the UI and a backup get is what this build reads.
+    const read = readVault(dir).entries.a!;
+    expect(metaOf(read)).toEqual({ ref: "a", label: "a", kind: "other", source: "migrated-settings", addedAt: 1, updatedAt: 1, last4: "0001" });
+    expect(asRead(read)).toEqual({ ...metaOf(read), value: "value-of-a-0001" });
+    // A write that changes nothing writes nothing.
+    const before = readFileSync(join(dir, SECRETS_FILE), "utf8");
+    updateVault(dir, { set: { a: "value-of-a-0001" }, del: [] });
+    expect(readFileSync(join(dir, SECRETS_FILE), "utf8")).toBe(before);
+  });
+
+  test("a writer whose lock was taken over writes nothing over the newer vault", () => {
+    const dir = scratch();
+    const key = randomBytes(32);
+    useStore(fakeStore(key));
+    put(dir, { "key:A": "first-value-0001" });
+    const lock = join(dir, "secrets.lock");
+    const newer = JSON.stringify(sealSecrets(key, { "key:A": "first-value-0001", "key:B": "theirs-value-0002" }));
+    // This writer stands still after it has read the vault. Another engine takes its lock over and writes.
+    expect(() => mutateVault(dir, () => {
+      writeFileSync(lock, JSON.stringify({ pid: process.pid, token: "another-engine", ts: Date.now() }));
+      writeFileSync(join(dir, SECRETS_FILE), newer);
+      return { set: { "key:C": "late-value-0003" }, del: [] };
+    })).toThrow(/no longer held by this writer, nothing was written/);
+    expect(readFileSync(join(dir, SECRETS_FILE), "utf8")).toBe(newer);
+    expect(JSON.parse(readFileSync(lock, "utf8")).token).toBe("another-engine"); // and their lock stays
+    expect(readdirSync(dir).filter((f) => f.endsWith(".tmp"))).toEqual([]);
+  });
+});
+
 describe("master key creation race", () => {
   test("two processes creating the master key at once agree on one key, created once", async () => {
     const dir = scratch();
@@ -287,5 +372,62 @@ describe("real OS backend", () => {
     expect(readVault(dir).secrets).toEqual(MAP);
     expect(vaultStatus(dir)).toEqual({ custody: "dpapi", state: "ok" });
     for (const f of readdirSync(dir)) expect(readFileSync(join(dir, f), "utf8")).not.toContain("ROUNDTRIP");
+  });
+});
+
+describe("a keyring that is slow to answer", () => {
+  const SLOW: MasterMiss = { missing: "unreadable", slow: true, detail: "The keyring has not answered yet" };
+
+  test("the vault reads as unreadable, and a write says why it was not done", () => {
+    const dir = scratch();
+    const store = fakeStore(null, SLOW);
+    useStore(store);
+    expect(vaultStatus(dir)).toMatchObject({ state: "unreadable", detail: SLOW.detail });
+    expect(() => put(dir, MAP)).toThrow(/has not answered yet/);
+    expect(vaultDerivedKey(dir, "x")).toBeNull();
+    expect(store.creates).toBe(0);
+    expect(existsSync(join(dir, SECRETS_FILE))).toBe(false);
+  });
+
+  test("in the background: a key that does not open the vault is asked for once more, and then the reason is given", async () => {
+    const dir = scratch();
+    useStore(fakeStore(randomBytes(32)));
+    put(dir, MAP);
+    const other = fakeStore(randomBytes(32));
+    let asked = 0;
+    _setVaultBackendForTest(() => ({ ...other, readLater: async () => { asked++; return other.read(); } }));
+    readKeyringInBackground((d) => { readVault(d); }); // as the engine does with its settings
+    readVault(dir);
+    await Bun.sleep(50);
+    expect(asked).toBe(2);
+    expect(readVault(dir).problem).toMatch(/could not be decrypted/);
+  });
+
+  test("in the background: silent, given up on, asked again, and found", async () => {
+    const dir = scratch();
+    const key = randomBytes(32);
+    const first = fakeStore(key);
+    useStore(first);
+    put(dir, MAP);
+    const answers: PromiseWithResolvers<MasterRead>[] = [];
+    let held = 0;
+    _setVaultBackendForTest(() => ({ ...first, read: () => { held++; return Buffer.from(key); }, readLater: () => { const a = Promise.withResolvers<MasterRead>(); answers.push(a); return a.promise; } }));
+    const found: string[] = [];
+    readKeyringInBackground((d) => found.push(d));
+    expect(readVault(dir)).toMatchObject({ exists: true, secrets: {}, problem: "The keyring has not answered yet" });
+    expect(() => put(dir, {}, ["mcp:docs"])).toThrow(/has not answered yet/);
+    expect(await keyringAnswered(dir, 20)).toBe(false);
+    expect(answers).toHaveLength(1);
+    answers[0]!.resolve(SLOW);
+    await Bun.sleep(0);
+    const again = keyringAnswered(dir, 5000);
+    expect(answers).toHaveLength(2);
+    answers[1]!.resolve(Buffer.from(key));
+    expect(await again).toBe(true);
+    expect(found).toEqual([dir]);
+    expect(held).toBe(0);
+    expect(readVault(dir).secrets).toEqual(MAP);
+    put(dir, {}, ["mcp:docs"]);
+    expect(readVault(dir).secrets).toEqual({ "key:OPENAI_API_KEY": MAP["key:OPENAI_API_KEY"] });
   });
 });

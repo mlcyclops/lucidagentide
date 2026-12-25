@@ -21,7 +21,7 @@ pub use crate::health::Identity;
 use crate::health::{self, Asked};
 use crate::link::{Place, SocketFolder};
 use crate::log::{self, log};
-use crate::old_engine::OldEngine;
+use crate::old_engine::{InTheWay, OldEngine};
 use crate::proof::Secret;
 use crate::start_line::{self, Told};
 
@@ -99,7 +99,7 @@ impl Engine {
         self.started.is_some()
     }
 
-    /// Who must answer on a connection before a request goes out on it. `None` for an engine that somebody else started.
+    /// Who must answer on a connection before the first request goes out on it. `None` for an engine that somebody else started.
     pub(crate) fn identity(&self) -> Option<Arc<Identity>> {
         self.started.as_ref().map(|s| Arc::clone(&s.who))
     }
@@ -226,7 +226,7 @@ pub async fn supervise(
         };
         let started = waited.map(|()| {
             let (socket, secret) = (sockets.next()?, Secret::new()?);
-            let child = start(&command, &what, &socket, &secret)?;
+            let child = start(&command, &what, &socket, &secret, old.not_shared())?;
             let who = Identity {
                 public_port: what.public_port,
                 nonce: what.nonce.as_str().into(),
@@ -272,18 +272,30 @@ async fn wait_for_old(
     state: &watch::Sender<EngineState>,
 ) -> Result<(), String> {
     let began = Instant::now();
-    let mut told = false;
-    while let Some(why) = old.in_the_way().await {
-        if began.elapsed() >= OLD_ENGINE_WAIT {
-            return Err(format!(
-                "it was not started, because {why} after {} s; end that engine or restart the computer",
+    let mut told = String::new();
+    while let Some(way) = old.in_the_way().await {
+        let given_up = match &way {
+            InTheWay::Unusable(why) => Some(why.clone()),
+            InTheWay::OtherLucid(why) if began.elapsed() >= OLD_ENGINE_WAIT => {
+                Some(format!("{why}; close it, and then try again"))
+            }
+            InTheWay::OldEngine(why) if began.elapsed() >= OLD_ENGINE_WAIT => Some(format!(
+                "{why} after {} s; end that engine or restart the computer",
                 OLD_ENGINE_WAIT.as_secs()
-            ));
+            )),
+            _ => None,
+        };
+        if let Some(why) = given_up {
+            return Err(format!("it was not started, because {why}"));
         }
-        if !told {
-            told = true;
+        let why = match way {
+            InTheWay::OtherLucid(why) => format!("{why}; close it to go on here"),
+            InTheWay::OldEngine(why) | InTheWay::Unusable(why) => why,
+        };
+        if told != why {
             log(format_args!("waiting: {why}"));
             state.send_replace(EngineState::Down(format!("it waits, because {why}")));
+            told = why;
         }
         sleep(Duration::from_millis(100)).await;
     }
@@ -295,6 +307,7 @@ fn start(
     what: &HandOver,
     socket: &Path,
     secret: &Secret,
+    not_shared: Vec<(&'static str, String)>,
 ) -> io::Result<Child> {
     let mut engine = Command::new(&command.program);
     engine
@@ -303,6 +316,7 @@ fn start(
         // The engine ends when this process does.
         .env("LUCID_MAIN_PID", std::process::id().to_string())
         .env("LUCID_PARENT_WATCH_MS", PARENT_WATCH_MS)
+        .envs(not_shared)
         .stdout(Stdio::piped())
         .kill_on_drop(true);
     #[cfg(windows)]
@@ -463,10 +477,11 @@ mod tests {
     struct Old(usize);
 
     impl OldEngine for Old {
-        fn in_the_way(&mut self) -> impl Future<Output = Option<String>> + Send {
+        fn in_the_way(&mut self) -> impl Future<Output = Option<InTheWay>> + Send {
             let left = self.0.checked_sub(1);
             self.0 = left.unwrap_or(0);
-            std::future::ready(left.map(|_| "an old one still uses the folder".to_owned()))
+            let why = "an old one still uses the folder";
+            std::future::ready(left.map(|_| InTheWay::OldEngine(why.to_owned())))
         }
 
         fn started(&mut self, _socket: &Path) -> io::Result<()> {
@@ -489,7 +504,7 @@ mod tests {
             nonce: String::new(),
             told: Told::default(),
         };
-        let sockets = SocketFolder::new(&std::env::temp_dir().join("x".repeat(100)));
+        let sockets = SocketFolder::new(&std::env::temp_dir().join("x".repeat(100)), 1);
         let sockets = sockets.expect("a name");
         let (state, mut seen) = watch::channel(EngineState::Down(String::new()));
         let all = async {

@@ -597,12 +597,13 @@ fn fleet_methods_send_nothing_read_only_and_the_exact_frames_when_writable() {
     mock.clear();
     assert!(!guest.fleet_prompt("l1", "x"));
     assert!(!guest.fleet_stop("l1"));
-    assert!(!guest.fleet_answer("l1", true, Some(AnswerScope::Once)));
+    assert!(!guest.fleet_answer("l1", "ask-1", true, Some(AnswerScope::Once)));
     assert!(!guest.interject("master", "x"));
     assert!(mock.sent().is_empty());
     mock.host(welcome(false));
     assert!(guest.fleet_prompt("l1", "do it"));
-    assert!(guest.fleet_answer("l1", false, None));
+    assert!(guest.fleet_answer("l1", "ask-1", false, None));
+    assert!(guest.fleet_answer("l1", "", false, None));
     assert!(guest.interject("lane-2", "note"));
     assert!(guest.fleet_stop("l1"));
     let wire: Vec<Value> = mock
@@ -614,6 +615,7 @@ fn fleet_methods_send_nothing_read_only_and_the_exact_frames_when_writable() {
         wire,
         [
             json!({ "t": "fleet-prompt", "laneId": "l1", "text": "do it" }),
+            json!({ "t": "fleet-answer", "laneId": "l1", "askId": "ask-1", "allow": false }),
             json!({ "t": "fleet-answer", "laneId": "l1", "allow": false }),
             json!({ "t": "interject", "target": "lane-2", "text": "note" }),
             json!({ "t": "fleet-stop", "laneId": "l1" }),
@@ -629,7 +631,7 @@ fn fleet_methods_refuse_an_empty_target_or_blank_text() {
     assert!(!guest.fleet_prompt("", "x"));
     assert!(!guest.fleet_prompt("l1", "  "));
     assert!(!guest.fleet_stop(""));
-    assert!(!guest.fleet_answer("", true, None));
+    assert!(!guest.fleet_answer("", "ask-1", true, None));
     assert!(!guest.interject("", "x"));
     assert!(!guest.interject("master", " "));
     assert!(mock.sent().is_empty());

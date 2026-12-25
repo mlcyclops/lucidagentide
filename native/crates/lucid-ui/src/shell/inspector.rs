@@ -195,15 +195,20 @@ impl Shell {
                 .auto_shrink(false)
                 .show(ui, |ui| {
                     lucid_ui_kit::clip::report_clip(ui);
-                    let what = match self.frame.inspector.tab() {
+                    match self.frame.inspector.tab() {
                         Tab::Security => {
-                            "The Security panel is not in this version yet. The gate itself works: it scans and blocks in the engine."
+                            let ctx = AreaCtx::new(p, &self.requests, self.engine.as_ref())
+                                .with_prefs(self.prefs.as_ref());
+                            self.mounts.security.ui(ui, &ctx, &mut self.frame.security);
                         }
                         Tab::Memory => {
-                            "The Memory panel is not in this version yet. The narrow rail shows its figures."
+                            let what = "The Memory panel is not in this version yet. The narrow rail shows its figures.";
+                            ui.add(
+                                Label::new(RichText::new(what).size(12.5).color(color(p, "txt-3")))
+                                    .wrap(),
+                            );
                         }
-                    };
-                    ui.add(Label::new(RichText::new(what).size(12.5).color(color(p, "txt-3"))).wrap());
+                    }
                     ui.add_space(16.0);
                 });
         });

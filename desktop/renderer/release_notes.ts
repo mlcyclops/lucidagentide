@@ -49,6 +49,13 @@ export interface ReleaseNotes {
 /** Newest first. Add the new APP_VERSION's entry (or a quiet marker) in the same change as the bump. */
 export const RELEASE_NOTES: readonly ReleaseNotes[] = [
   {
+    version: "2.8.2-beta.5",
+    date: "2026-12-25",
+    title: "Scheduled runs with a model, history and report, plugin apps in the browser, Fleet fixes (beta)",
+    highlights: [],
+    quiet: true,
+  },
+  {
     version: "2.8.2-beta.4",
     date: "2026-12-21",
     title: "Theme picks win over holiday themes, easier document attach, sandboxed fleet lanes (beta)",

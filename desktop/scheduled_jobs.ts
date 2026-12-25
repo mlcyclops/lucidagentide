@@ -45,6 +45,8 @@ export interface JobRun {
   laneId?: string;
   sessionId?: string;
   note?: string;
+  /** P-SCHED.REPORT1 (ADR-0860): the absolute path of this run's HTML report, when one was written. */
+  report?: string;
 }
 
 export interface ScheduledJob {
@@ -59,6 +61,10 @@ export interface ScheduledJob {
   missed: MissedPolicy;
   /** P-SCHED.AGENT1: a one-time run on a date: the scheduler disarms the job once it acts on that fire. */
   once?: boolean;
+  /** P-SCHED.MODEL1 (ADR-0860): the model the user picked for this job. Empty or absent: whatever model the agent has. */
+  model?: string;
+  /** P-SCHED.REPORT1: write an HTML report of each run and open it in the browser. */
+  report?: boolean;
   createdAt: number;
   /** The last fire the scheduler ACTED on (started, skipped, or suspended), as the scheduled instant. */
   lastFireAt?: number;
@@ -75,8 +81,9 @@ export interface ScheduledJob {
    *  another LUCID's key is skipped rather than suspended as edited. */
   armKeyId?: string;
   /** P-WAKE.1: the job's OS task. `registered: false` with a reason means LUCID must stay open for it. `launcher`: the
-   *  command line the task was registered with (job_os_task.ts launcherKey), so engine start re-registers a moved one. */
-  osTask?: { platform: string; registered: boolean; reason?: string; launcher?: string };
+   *  command line the task was registered with (job_os_task.ts launcherKey), so engine start re-registers a moved one.
+   *  `owner`: the install that registered it, when that install has a name (job_os_task.ts OsTaskDeps.owner). */
+  osTask?: { platform: string; registered: boolean; reason?: string; launcher?: string; owner?: string };
   history: JobRun[];
 }
 
@@ -90,6 +97,8 @@ export interface JobSpec {
   maxMinutes?: number;
   missed?: MissedPolicy;
   once?: boolean;
+  model?: string;
+  report?: boolean;
 }
 
 export const HISTORY_MAX = 50;
@@ -132,7 +141,9 @@ export function normalizeJobSpec(raw: unknown): { ok: true; spec: Required<JobSp
     const at = nextFire(cron, new Date());
     if (!at || at.getTime() - Date.now() > ONCE_MAX_AHEAD_MS) return { ok: false, reason: "a one-time run must be within the next year" };
   }
-  return { ok: true, spec: { name, prompt, target, cron, armed: o.armed === true, autoApprove: o.autoApprove === true, maxMinutes, missed, once } };
+  const model = String(o.model ?? "").trim();
+  if (model.length > 200 || /[\u0000-\u001f\u007f]/.test(model)) return { ok: false, reason: "that is not a model name" };
+  return { ok: true, spec: { name, prompt, target, cron, armed: o.armed === true, autoApprove: o.autoApprove === true, maxMinutes, missed, once, model, report: o.report === true } };
 }
 
 /** A lane's repo as the Jobs sheet shows it (JobTarget.repo, display only): the push target's web page, else
@@ -179,10 +190,11 @@ export function dueVerdict(job: ScheduledJob, now: number, graceMs = MISSED_GRAC
   return { due: false, skippedFireAt: latest };
 }
 
-/** PURE: the job after a run (or a skip) has been recorded; history is capped newest-first. A one-time job is
+/** PURE: the job after a run (or a skip) has been recorded; history is capped newest-first, and a "waiting for the agent"
+ *  row goes once the run it waited for is recorded, so the 50 kept rows are 50 runs. A one-time job is
  *  disarmed here, whatever the outcome: its date has been acted on and must not come round again next year. */
 export function withRun(job: ScheduledJob, run: JobRun, fireAt: number): ScheduledJob {
-  const history = [run, ...job.history].slice(0, HISTORY_MAX);
+  const history = [run, ...job.history.filter((h) => h.outcome !== "waiting")].slice(0, HISTORY_MAX);
   return { ...job, lastFireAt: fireAt, lastRunAt: run.startedAt, lastOutcome: run.outcome, history, ...(job.once ? { armed: false } : {}) };
 }
 

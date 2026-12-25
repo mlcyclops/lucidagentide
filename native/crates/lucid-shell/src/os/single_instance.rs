@@ -338,8 +338,8 @@ mod tests {
 
     #[test]
     fn second_launch_hands_argv_to_the_first() {
-        let dir = crate::os::test_dir::TempDir::new();
-        let Instance::Primary(lock) = acquire(&dir.0, &[]).expect("first") else {
+        let dir = lucid_base::short_folder::ShortFolder::new().expect("a folder");
+        let Instance::Primary(lock) = acquire(dir.path(), &[]).expect("first") else {
             panic!("first must win")
         };
         let (tx, rx) = mpsc::channel();
@@ -352,7 +352,7 @@ mod tests {
             "lucid://auth?token=t".to_owned(),
         ];
         assert!(matches!(
-            acquire(&dir.0, &argv).expect("second"),
+            acquire(dir.path(), &argv).expect("second"),
             Instance::Secondary
         ));
         let got = rx
@@ -365,7 +365,7 @@ mod tests {
         );
         drop(lock);
         assert!(matches!(
-            acquire(&dir.0, &[]).expect("after release"),
+            acquire(dir.path(), &[]).expect("after release"),
             Instance::Primary(_)
         ));
     }
@@ -373,8 +373,8 @@ mod tests {
     /// A peer that connects and says nothing must not block later launches.
     #[test]
     fn silent_peer_does_not_block_the_handoff() {
-        let dir = crate::os::test_dir::TempDir::new();
-        let Instance::Primary(lock) = acquire(&dir.0, &[]).expect("first") else {
+        let dir = lucid_base::short_folder::ShortFolder::new().expect("a folder");
+        let Instance::Primary(lock) = acquire(dir.path(), &[]).expect("first") else {
             panic!("first must win")
         };
         let (tx, rx) = mpsc::channel();
@@ -382,10 +382,11 @@ mod tests {
             let _ = tx.send(argv);
         })
         .expect("listen");
-        let _silent = std::os::unix::net::UnixStream::connect(lock_path(&dir.0)).expect("silent");
+        let _silent =
+            std::os::unix::net::UnixStream::connect(lock_path(dir.path())).expect("silent");
         let argv = vec!["lucid".to_owned(), "lucid://auth?token=t".to_owned()];
         assert!(matches!(
-            acquire(&dir.0, &argv).expect("second"),
+            acquire(dir.path(), &argv).expect("second"),
             Instance::Secondary
         ));
         let got = rx
@@ -398,12 +399,14 @@ mod tests {
     #[test]
     fn unbindable_lock_is_an_error_not_a_handoff() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = crate::os::test_dir::TempDir::new();
-        std::fs::set_permissions(&dir.0, std::fs::Permissions::from_mode(0o500)).expect("chmod");
-        let got = acquire(&dir.0, &["lucid://auth?token=t".to_owned()]);
-        std::fs::set_permissions(&dir.0, std::fs::Permissions::from_mode(0o700)).expect("chmod");
+        let dir = lucid_base::short_folder::ShortFolder::new().expect("a folder");
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o500))
+            .expect("chmod");
+        let got = acquire(dir.path(), &["lucid://auth?token=t".to_owned()]);
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700))
+            .expect("chmod");
         // Root ignores the mode; nothing to check there.
-        if lock_path(&dir.0).exists() {
+        if lock_path(dir.path()).exists() {
             return;
         }
         assert!(got.is_err(), "{got:?}");
@@ -411,15 +414,15 @@ mod tests {
 
     #[test]
     fn stale_socket_is_replaced() {
-        let dir = crate::os::test_dir::TempDir::new();
-        let path = lock_path(&dir.0);
+        let dir = lucid_base::short_folder::ShortFolder::new().expect("a folder");
+        let path = lock_path(dir.path());
         // Not a dropped UnixListener: macOS sets CLOEXEC after `socket()`, so a child spawned by a
         // parallel test can inherit it and keep it accepting. A stream connect to a datagram socket
         // fails whether or not anything still holds it.
         drop(std::os::unix::net::UnixDatagram::bind(&path).expect("stale"));
         assert!(path.exists(), "a crashed run leaves the socket file");
         assert!(matches!(
-            acquire(&dir.0, &[]).expect("acquire"),
+            acquire(dir.path(), &[]).expect("acquire"),
             Instance::Primary(_)
         ));
     }

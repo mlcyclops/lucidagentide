@@ -4,17 +4,18 @@
 //! The front door: the program on the port the app knows, in front of the TypeScript engine
 //! (`desktop/dev.ts`) on a socket file. It owns no route yet and passes every request on.
 //!
-//! [`owners`] says which engine answers a request, [`proxy`] passes requests on, and [`engine`] starts the
-//! TypeScript engine and starts it again when it ends. [`link`] is the way to it, [`proof`] how it proves itself, and
-//! [`start_line`] what each program is told at its start. [`old_engine`] keeps two engines off one data folder, and
-//! [`parent`] ends this program with the one that started it.
+//! [`owners`] says which engine answers a request, [`proxy`] passes requests on, over connections it keeps, and
+//! [`engine`] starts the TypeScript engine and starts it again when it ends. [`link`] is the way to it, [`proof`] how it
+//! proves itself, and [`start_line`] what each program is told at its start. [`old_engine`] keeps two engines off one
+//! data folder and port, and [`parent`] ends this program with the one that started it.
 //!
 //! What it keeps to:
-//! - A request goes to the engine at most once, on a connection of its own. Nothing is retried.
+//! - A request goes to the engine at most once, on a connection that no other request uses meanwhile. Nothing is retried
+//!   of which a byte may have gone out.
 //! - Method, path, query, headers and both bodies stay as sent. Only the headers that describe one
 //!   connection (`Connection` and its kind) are left out.
 //! - It sets no limit on how long the engine may be silent. The limits it does set are in [`proxy::Limits`].
-//! - A request goes only to the engine this program started, that still runs and that has proven itself on this very
+//! - A request goes only to the engine this program started, that still runs and that has proven itself once on this very
 //!   connection, unless it was told to attach to another one.
 //! - `/internal/` is between the two engines and not answered on the port the app knows.
 //! - Its log names the method and the path. Never a query, a header or a body, and nothing the engine is told at
@@ -22,6 +23,7 @@
 
 pub mod engine;
 mod health;
+mod line;
 pub mod link;
 pub mod log;
 pub mod old_engine;

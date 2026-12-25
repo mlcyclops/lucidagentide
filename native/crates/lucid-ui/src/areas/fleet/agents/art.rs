@@ -96,7 +96,7 @@ pub(crate) fn theme_palette(t: Theme) -> AgentPalette {
 }
 
 /// `hsl(h s% l%)` as a color.
-fn hsl(hue: u16, sat: f32, light: f32) -> Color32 {
+pub(in super::super) fn hsl(hue: u16, sat: f32, light: f32) -> Color32 {
     // The CSS formula: f(n) = l - a * max(-1, min(k - 3, 9 - k, 1)), k = (n + h / 30) mod 12.
     let amp = sat * light.min(1.0 - light);
     let chan = |n: f32| {

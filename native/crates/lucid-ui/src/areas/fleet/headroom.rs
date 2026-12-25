@@ -17,17 +17,6 @@ pub(crate) enum Tone {
     Red,
 }
 
-impl Tone {
-    /// The palette token.
-    pub(crate) fn token(self) -> &'static str {
-        match self {
-            Self::Green => "green",
-            Self::Amber => "amber",
-            Self::Red => "red",
-        }
-    }
-}
-
 /// The "held for" chip of a meter over the line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Hot {

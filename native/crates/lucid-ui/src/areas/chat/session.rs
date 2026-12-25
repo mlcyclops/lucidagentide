@@ -11,7 +11,7 @@ use lucid_api::sessions::SessionPage;
 use serde_json::Value as Json;
 
 use super::approvals::Approvals;
-use super::transcript::Transcript;
+use super::transcript::{Notice, NoticeKind, Transcript};
 
 use super::{ChatArea, Hud, Incoming, TurnView, push};
 use crate::areas::{AreaCtx, EngineCall, ShellEvent};
@@ -47,7 +47,7 @@ fn parse_page(body: &str) -> Option<SessionPage> {
 
 impl ChatArea {
     /// Send waits while Main switches or the opened transcript is still on its way.
-    fn hold_send(&mut self) {
+    pub(super) fn hold_send(&mut self) {
         if self.opened.switching || self.opened.loading {
             self.composer.pause();
         } else {
@@ -56,6 +56,7 @@ impl ChatArea {
     }
 
     pub(super) fn on_session_event(&mut self, event: &ShellEvent, ctx: &AreaCtx<'_>) {
+        let before = self.opened.id.clone();
         match event {
             ShellEvent::SessionSwitching => self.opened.switching = true,
             ShellEvent::SessionKept => self.opened.switching = false,
@@ -64,12 +65,20 @@ impl ChatArea {
                 self.opened.switching = false;
                 self.leave_view(ctx);
                 self.opened.id = None;
+                self.hold_staged();
+                // The choice was about the turn of the session before.
+                self.cancel_chooser();
             }
             ShellEvent::SessionOpened { id } => {
                 self.opened.switching = false;
                 let live = self.transcript.is_running() && self.opened.id.as_ref() == Some(id);
+                let same = self.opened.id.as_ref() == Some(id);
                 if !live {
                     self.open_session(id, ctx);
+                }
+                if !same {
+                    self.hold_staged();
+                    self.cancel_chooser();
                 }
             }
             // Another folder: its conversation starts empty, and no page of the old one lands.
@@ -77,8 +86,18 @@ impl ChatArea {
                 self.reset();
                 self.leave_view(ctx);
                 self.opened.id = None;
+                self.hold_staged();
             }
             _ => return,
+        }
+        // A prompt that waits for its skill or the saved commands was sent in the session before.
+        let same = matches!(event, ShellEvent::SessionOpened { id } if before.as_ref() == Some(id));
+        let moved = !matches!(
+            event,
+            ShellEvent::SessionSwitching | ShellEvent::SessionKept
+        );
+        if moved && !same {
+            self.composer.stop_waiting();
         }
         self.hold_send();
     }
@@ -100,6 +119,8 @@ impl ChatArea {
         self.lost = false;
         self.stopping = false;
         self.return_refused();
+        // "Approve & retry" sends it again: a turn that is taken over in the next view is not its turn.
+        self.last_prompt.clear();
         self.recheck_at = None;
         self.turn_done = false;
         self.turn_ended_at = None;
@@ -158,6 +179,10 @@ impl ChatArea {
     fn show_page(&mut self, page: &SessionPage) {
         self.transcript = Transcript::new();
         for m in &page.messages {
+            if let Some(note) = m.note.as_deref().filter(|n| !n.is_empty()) {
+                self.transcript
+                    .push_notice(Notice::new(NoticeKind::Note, note));
+            }
             self.transcript.push_restored(&m.role, &m.text);
         }
         let shown = page.messages.len();

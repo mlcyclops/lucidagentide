@@ -14,6 +14,7 @@ use std::fs;
 use std::io::{self, Read as _, Write as _};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
+#[cfg(unix)]
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -21,7 +22,8 @@ use lucid_base::json;
 use lucid_base::port_guard::{HealthVerdict, health_verdict};
 use serde_json::Value;
 
-use crate::proc::{Captured, run_bounded};
+#[cfg(unix)]
+use crate::proc::run_bounded;
 use crate::{fsio, js};
 
 /// A discovery file is under 1 KiB.
@@ -30,6 +32,7 @@ const GROUP_FILE_CAP: u64 = 4 * 1024 * 1024;
 /// The largest `/api/health` response read.
 const HEALTH_CAP: usize = 64 * 1024;
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(2);
+#[cfg(unix)]
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 /// Exactly the keys a nonce record may carry, so a token never rides along.
 const NONCE_KEYS: [&str; 7] = [
@@ -586,46 +589,6 @@ pub fn remove_discovery(path: &Path) {
     let _ = fs::remove_file(path);
 }
 
-/// Does a process with this pid exist (someone else's counts)? False only when the OS positively
-/// says there is none; a check that cannot run, times out or is refused says true.
-pub fn pid_alive(pid: u32) -> bool {
-    if cfg!(windows) {
-        return windows_pid_alive(pid);
-    }
-    if cfg!(target_os = "linux") && Path::new(&format!("/proc/{pid}")).exists() {
-        return true;
-    }
-    // Not finding /proc/<pid> proves nothing (hidepid, no procfs): ask the kernel through kill -0.
-    let mut command = Command::new("/bin/sh");
-    command
-        .args(["-c", "kill -0 \"$1\"", "sh", &pid.to_string()])
-        .env("LC_ALL", "C");
-    !kill_says_gone(run_bounded(&mut command, PROBE_TIMEOUT).as_ref())
-}
-
-fn kill_says_gone(answer: Option<&Captured>) -> bool {
-    answer.is_some_and(|a| {
-        !a.success && String::from_utf8_lossy(&a.stderr).contains("No such process")
-    })
-}
-
-fn windows_pid_alive(pid: u32) -> bool {
-    let env: std::collections::HashMap<String, String> = std::env::vars_os()
-        .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
-        .collect();
-    let mut command = Command::new(lucid_base::exe_path::system32_exe("tasklist.exe", &env));
-    command.args(["/NH", "/FO", "CSV", "/FI", &format!("PID eq {pid}")]);
-    #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000); // CREATE_NO_WINDOW
-    !tasklist_says_gone(pid, run_bounded(&mut command, PROBE_TIMEOUT).as_ref())
-}
-
-fn tasklist_says_gone(pid: u32, answer: Option<&Captured>) -> bool {
-    answer.is_some_and(|a| {
-        a.success && !String::from_utf8_lossy(&a.stdout).contains(&format!("\"{pid}\""))
-    })
-}
-
 /// Call only after verification failed: removes a killed engine's leftover file (it holds a token)
 /// when its process is gone. A live or unknown pid keeps it. Returns whether it was pruned.
 pub fn prune_stale_discovery(
@@ -638,48 +601,4 @@ pub fn prune_stale_discovery(
     }
     remove_discovery(path);
     true
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[expect(
-        clippy::fn_params_excessive_bools,
-        reason = "the exit status of a case"
-    )]
-    fn answer(success: bool, stdout: &str, stderr: &str) -> Captured {
-        Captured {
-            success,
-            stdout: stdout.into(),
-            stderr: stderr.into(),
-        }
-    }
-
-    #[test]
-    fn a_process_check_that_fails_means_alive() {
-        assert!(!kill_says_gone(None), "kill did not answer");
-        assert!(!kill_says_gone(Some(&answer(true, "", ""))));
-        assert!(!kill_says_gone(Some(&answer(
-            false,
-            "",
-            "kill: (1) - Operation not permitted"
-        ))));
-        assert!(!kill_says_gone(Some(&answer(false, "", "sh: not found"))));
-        assert!(kill_says_gone(Some(&answer(
-            false,
-            "",
-            "sh: 1: kill: No such process"
-        ))));
-        assert!(!tasklist_says_gone(42, None), "tasklist did not answer");
-        assert!(!tasklist_says_gone(42, Some(&answer(false, "", "denied"))));
-        assert!(!tasklist_says_gone(
-            42,
-            Some(&answer(true, "\"bun.exe\",\"42\",\"Console\"", ""))
-        ));
-        assert!(tasklist_says_gone(
-            42,
-            Some(&answer(true, "\"bun.exe\",\"420\",\"Console\"", ""))
-        ));
-    }
 }
