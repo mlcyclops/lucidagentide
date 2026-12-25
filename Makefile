@@ -1931,6 +1931,12 @@ demo-P-PROMPTBARS.1: ## P-PROMPTBARS.1 (ADR-0753, invariant #13): a prompt-bar f
 	node --check desktop/scripts/demo_p_promptbars_1.mjs
 	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_promptbars_1.mjs; else echo "demo-P-PROMPTBARS.1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
 
+.PHONY: demo-P-ORBIT.STAGE1
+demo-P-ORBIT.STAGE1: ## P-ORBIT.STAGE1: a prompt staged in the composer stays with the agent it was staged on, Main's wait with Main, and one the engine refuses comes back. Real-UI proof (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7841): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7841/ node desktop/scripts/demo_p_orbit_stage_1.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/renderer/queue_model.test.ts
+	node --check desktop/scripts/demo_p_orbit_stage_1.mjs
+	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_orbit_stage_1.mjs; else echo "demo-P-ORBIT.STAGE1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
 .PHONY: demo-P-VIZ.LANE1
 demo-P-VIZ.LANE1: ## P-VIZ.LANE1 (ADR-0683): the Agent Worlds node panel is a Fleet lane card body (one renderer, lane_view.ts): live thinking and tool chips stream in, pasted or dropped images become mini chips with an x, a busy lane's Send stages onto the engine's queue with the strip's Update, Steer, reorder and remove, and the panel resizes by its edges and grip (keyboard too), persisted. Real-UI proof (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7821): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7821/ node desktop/scripts/demo_p_viz_lane_1.mjs
 	$(BUN) test $(TEST_IGNORES) desktop/renderer/lane_view_model.test.ts desktop/renderer/viz_panel_size.test.ts desktop/renderer/viz_panel_place.test.ts desktop/renderer/viz_model.test.ts desktop/renderer/lane_transcript.test.ts desktop/renderer/fleet_dock_model.test.ts desktop/renderer/queue_model.test.ts harness/adr_numbering.test.ts
