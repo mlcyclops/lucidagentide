@@ -5,6 +5,8 @@
 //! What's new after an upgrade, the update card, the "Needs you" bell and the recovery
 //! supervisor. Snapshot evidence and a box audit of each.
 
+mod lockdown_off;
+
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -43,6 +45,8 @@ struct Fake {
     sinks: Arc<Mutex<Vec<StreamSink>>>,
     /// The last run was an older version: What's new is due.
     upgraded: bool,
+    /// One secret request is pending.
+    secret: Arc<Mutex<bool>>,
 }
 
 impl fmt::Debug for Fake {
@@ -53,6 +57,9 @@ impl fmt::Debug for Fake {
 
 impl Engine for Fake {
     fn call(&self, call: EngineCall, reply: EngineReply) {
+        if let Some(body) = lockdown_off::answer(&call.path) {
+            return reply(Ok(body.to_owned()));
+        }
         let path = call.path.clone();
         lock(&self.calls).push(call);
         let data = match path.as_str() {
@@ -67,6 +74,14 @@ impl Engine for Fake {
                 json!({ "whatsNewSeen": seen, "role": "developer" })
             }
             "/api/auth" => json!({}),
+            "/api/local-providers" => json!({ "providers": [] }),
+            "/api/secret/pending" if *lock(&self.secret) => json!({ "requests": [{
+                "id": "req-1", "requester": "Main agent", "name": "OpenAI API key",
+                "kind": "apikey", "purpose": "A job.", "envName": "OPENAI_API_KEY",
+                "workspace": "fake-shop", "ref": "ws:a1b2:OPENAI_API_KEY", "replaces": false,
+                "replacesLabel": null, "createdAt": 1_797_000_000_000_u64,
+                "expiresAt": 4_000_000_000_000_u64
+            }] }),
             // Written while the run works, so it is newer than the run.
             "/api/incidents" => json!([{
                 "id": "20261222T101500Z-ab12", "kind": "engine-unreachable", "outcome": "not-recovered",
@@ -382,4 +397,61 @@ fn mounted_stills() {
             );
         }
     }
+}
+
+#[test]
+fn a_secret_request_hides_web_views() {
+    let engine = Fake::default();
+    let mut h = dark(engine.clone());
+    go(&mut h, AreaId::Preview);
+    assert!(h.state().main_rect().is_some(), "main area is free");
+    *lock(&engine.secret) = true;
+    wait(&mut h, 4);
+    h.get_by_label("A secret is needed");
+    assert!(h.state().main_rect().is_none());
+}
+
+/// SETTINGS-149: a request that ended while Settings is open says so.
+#[test]
+fn an_ended_secret_request_toasts_over_settings() {
+    let engine = Fake::default();
+    let mut h = dark(engine.clone());
+    go(&mut h, AreaId::Settings);
+    *lock(&engine.secret) = true;
+    wait(&mut h, 4);
+    h.get_by_label("A secret is needed");
+    *lock(&engine.secret) = false;
+    wait(&mut h, 4);
+    assert!(h.query_by_label("A secret is needed").is_none());
+    assert!(
+        h.query_all_by_label_contains("Secret request ended")
+            .count()
+            > 0
+    );
+}
+
+/// Escape answers the secret dialog only: the add form under it stays.
+#[test]
+fn escape_on_the_secret_dialog_keeps_the_form_under_it() {
+    let engine = Fake::default();
+    let mut h = dark(engine.clone());
+    go(&mut h, AreaId::Settings);
+    click(&mut h, "Models & providers");
+    for label in ["Local Providers", "Add a local provider"] {
+        h.get_by_role_and_label(Role::Button, label).scroll_to_me();
+        h.run_steps(12);
+        click(&mut h, label);
+    }
+    h.get_by_label("Add provider");
+    *lock(&engine.secret) = true;
+    wait(&mut h, 4);
+    h.get_by_label("A secret is needed");
+    *lock(&engine.secret) = false;
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    assert!(
+        h.query_by_label("A secret is needed").is_none(),
+        "dialog closed"
+    );
+    h.get_by_label("Add provider");
 }

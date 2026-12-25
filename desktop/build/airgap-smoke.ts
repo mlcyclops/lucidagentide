@@ -134,6 +134,16 @@ try {
 } catch (e) {
   fail(`bundled omp shim did not launch with only the bundled bun: ${(e as Error).message}`);
 }
+// The program omp starts itself with (ADR-0858): it must have kept its execute bit and find the bundled bun by itself.
+if (PLAT !== "win32") {
+  const ompBun = join(res, "repo", "harness", "omp", "omp_bun");
+  try {
+    const out = execFileSync(ompBun, ["--version"], { env: { PATH: "/nonexistent" }, encoding: "utf8" }).trim();
+    console.log(`  omp_bun OK - starts the bundled bun ${out}`);
+  } catch (e) {
+    fail(`${ompBun} did not start the bundled bun: ${(e as Error).message}`);
+  }
+}
 
 // --- 3) compiled `lucid` launcher: STARTS, i.e. its native addon resolves -----------------------------
 // Checks 1-2 exercise omp through the node_modules/.bin/omp SHIM. The marketplace IDE extensions do not

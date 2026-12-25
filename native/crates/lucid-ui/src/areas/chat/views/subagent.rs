@@ -353,8 +353,11 @@ fn dot(ui: &Ui, center: egui::Pos2, l: &Look, done: bool) {
     let share = if reduced_motion(ui.ctx()) {
         1.0
     } else {
-        ui.ctx()
-            .request_repaint_after(std::time::Duration::from_millis(60));
+        super::common::animate(
+            ui,
+            egui::Rect::from_center_size(center, Vec2::splat(DOT)),
+            60,
+        );
         #[expect(
             clippy::as_conversions,
             clippy::cast_possible_truncation,

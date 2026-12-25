@@ -343,10 +343,12 @@ describe("only an engine-verified decision releases a parked ask", () => {
     const r = rig({ presence: "required" });
     const { pairing, laneId } = await r.setup();
     const one = await r.askFor(pairing, laneId, { kind: "fetch", title: "fetch a", rawInput: { url: "https://a" } });
-    expect(fleet!.answer(laneId, true)).toEqual({ ok: false });
-    expect(fleet!.answer(laneId, true, "session")).toEqual({ ok: false });
+    expect(fleet!.answer(laneId, one.parked!.id, true)).toEqual({ ok: false });
+    expect(fleet!.answer(laneId, one.parked!.id, true, "session")).toEqual({ ok: false });
     expect(fleet!.pendingAsk(laneId)?.id).toBe(one.parked!.id); // still parked, nothing ran
-    expect(fleet!.answer(laneId, false)).toEqual({ ok: true });
+    expect(fleet!.answer(laneId, "another", false).ok).toBe(false);
+    expect(fleet!.pendingAsk(laneId)?.id).toBe(one.parked!.id);
+    expect(fleet!.answer(laneId, one.parked!.id, false)).toEqual({ ok: true });
     expect(await r.settled(laneId)).toContain(CANCELLED);
     expect(r.rulings).toEqual(["parked"]); // no allow was ever recorded
   }, TIMEOUT);

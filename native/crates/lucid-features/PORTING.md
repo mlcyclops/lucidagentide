@@ -21,12 +21,18 @@ commit in the last column, the one that brought the port in.
 | `desktop/browser_snapshot.ts` | `cd37d44a97f55c5fff0ac99d374bc64ac065624f` | `3ba8dd40e0` |
 | `desktop/console_host.ts` | `817225c855f6fa4e8e42d72efa3a2ca92bbc8722` | `f27e8447eb` |
 | `desktop/fleet_goal.ts` | `97d6af758c4497df67cff91d5fc50d1d4b9fe844` | `489ce3b5c1` |
+| `desktop/vault_destinations.ts` | `f11cb5a8468131363a1e53db92f873e25841dde8` | `6984c7b88c` |
+| `desktop/vault_env.ts` | `d511a0604f9baadd49cd7e05156acc000a9ebfd1` | `6984c7b88c` |
+| `desktop/vault_env_import.ts` | `c2bab1f7dbc3efb5338275d51a7f637c39c3070b` | `6984c7b88c` |
+| `desktop/vault_lifecycle.ts` | `c3fa4c999160c46523c0d2a53061d2fdf2fa28bf` | `6984c7b88c` |
+| `harness/mcp/registry.ts` | `8428074f4aabdbed6c7dd572efafe164b37d2089` | `6984c7b88c` |
 
 ## Shared
 
 - JSON is read with `lucid_base::json::parse` and numbers are rounded with `lucid_base::number::to_fixed`.
 - `serde_json` still differs from `JSON.parse` on numbers beyond f64 (JS reads `Infinity`) and nesting deeper than 127: the whole document fails here.
 - Lengths count UTF-16 units as in TS.
+- `attention_center` reads its file with `lucid_policy::json`, which keeps an unpaired surrogate (as U+FFFD) and an endless number.
 
 ## ask_lucid_actions (`desktop/ask_lucid_actions.ts`)
 
@@ -106,3 +112,102 @@ Tests: all 12 of `browser_control.test.ts`, plus expiry, dropped waiter and `Deb
 - Untested: the Windows calls themselves (no Windows host). Nothing calls `ensure_hidden_console` yet, and `lucid-shell/src/engine/mod.rs` `hide_window` still always passes `CREATE_NO_WINDOW`; an omp spawn should ask `omp_windows_hide`.
 
 Tests: all 7 of `console_host.test.ts`, plus the sequence's branches.
+
+## attention (`desktop/attention.ts`)
+
+- `lucid-shell/src/os/attention.rs` already carries the desktop notifier's slice (`AttentionKind`, `NOTIFY_KINDS`, `AttentionPrefs::parse`, `wants_os_notification`, `attention_text`) and `lucid-ui/src/areas/jobs/attention/mod.rs` `age` is `attentionAge`. This crate depends on neither, so both exist.
+- `lucid_relay_client::fleet_status::newly_stuck` reads only the liveness verdict, so the `stuck` flag a phone guest receives is folded into it here.
+- `AttentionPrefs::kinds` is indexed like `NOTIFY_KINDS`. `turns` is a `u64`.
+- `Debug` of events and lanes leaves the names out.
+- `attention_age` of a time that is not a number reads "now" (TS "NaNd").
+
+Tests: all 14 of `attention.test.ts`, plus wording and age.
+
+## attention_center (`desktop/attention_center.ts`)
+
+- No timer: the owner calls `observe` every `ATTENTION_TICK_MS` and shares the center behind a `Mutex`. `fleet_loaded` takes lane ids.
+- The saved file is `attention-inbox.json`, the TS format byte for byte: `{"v":1,"epoch":"..","seq":n,"items":[{"lane_id","lane_name","kind","at","notify","seq"}]}` and a newline, written by temp file and rename (`lucid_base::atomic_file`).
+- It is read only when it is a regular file of at most 256 KiB, and reading never blocks on a FIFO.
+- A lane name is cut at 200 UTF-16 units when read back; a surrogate pair across the cut is dropped (TS keeps half). A lone surrogate becomes U+FFFD. JSON nested deeper than 512 starts empty (TS reads it).
+- `attention_routes.ts` is not ported.
+
+Tests: 10 of the 15 in `attention_center.test.ts`; the other 5 test `attention_routes.ts`. Added: the file bytes and hand-edited values.
+
+## call_pulse (`desktop/call_pulse.ts`)
+
+- A process table row (`ProcRow` of `leftover_reaper.ts`) reaches the module through the `PulseProc` trait, so it needs no reaper type.
+- `call_pulse_proc.ts` (`workerProcesses`, `stopCallProcesses`) is not ported.
+- `stopped_call_note` of a time that is not a number says "about 1 min" (TS "NaN").
+- `turn_pending.ts` was ported before, as `lucid-session/src/turn_pending.rs` with all its tests; `oldest_call_start` reads its `OpenCalls`.
+
+Tests: 7 of the 8 in `call_pulse.test.ts` (the other is `workerProcesses`), plus branch tests.
+
+## turn_progress (`desktop/turn_progress.ts`)
+
+- `ProgressInput::new(history)` gives an idle worker; the caller sets the rest. `estimate_from_samples` takes the floor and basis that TS defaults to 2 and "any".
+- `ledger_turns` reads a line with `lucid_policy::json`; a model or session id with a lone surrogate reads with U+FFFD, and a label or scope cut never splits a pair (TS keeps half).
+- `Debug` of `OpenStep` and `Liveness` prints lengths, since labels carry command text.
+- The client side already has parts of it: `human_ms` in `lucid-ui/src/areas/chat/subagent.rs` and `areas/fleet/lane/transcript.rs`, and the line and aging rules in `areas/fleet/lane/progress.rs` and `areas/chat/hud.rs`. `lucid-api::fleet::ProgressView` is the client's view of the serialized shape.
+
+Tests: all 25 of `turn_progress.test.ts`, plus wording and the wire shape.
+
+## eta_backtest (`desktop/eta_backtest.ts`)
+
+- `synthetic_turns` uses the platform `ln`, `cos` and `exp`, then rounds to whole ms; the differential holds four corpora to the TS ones.
+
+Tests: all 3 of `eta_backtest.test.ts`.
+
+## vault_env (`desktop/vault_env.ts`)
+
+- The TS changes `process.env`. `VaultEnv` is a value: what the process was started with and the changes on top. `apply_to` gives them to a child, `get` and `set` read and change one name. The environment of the running process stays as it is.
+- The settings (embeddings, Creator refs, Local Providers) are read through a closure at each refresh; `settings_store.ts` is not part of this crate.
+- A key the process was started with is used at every refresh while its provider keeps its vault entry and host. The report's `names` are those from the vault.
+- Beside `LUCID_GIT_PAT_<HOST>` goes `LUCID_GIT_HOST_<HOST>`, the host the token was saved for, or `LUCID_GIT_LABEL_HOST_<HOST>` when only the entry's label names one (`lucid_vault::cred_env`). `redact_names` leaves both out.
+- `apply_to` is for the start of an agent alone; no other child gets these variables. `VaultEnv` holds the values as text for the life of the engine, so the engine is started with core dumps off.
+- The TS logs the names after each change; here the caller has them in `VaultEnvReport`.
+
+The TS has no tests of its own; there are 7 `char_vault_env_*`.
+
+## vault_env_import (`desktop/vault_env_import.ts`)
+
+- The module state is `EnvFiles`. The git program is a parameter, since `sandbox_exec.ts` is not ported.
+- `materialize` starts one thread that sleeps until its time is over, or until the file is written again or blanked. Dropping `EnvFiles` blanks what it wrote.
+- The journal `vault-env-materialized.json` is the TS one; each engine blanks what the other wrote.
+- `.gitignore` keeps its bytes and its mode. A `.env` that is not UTF-8 is read and not written.
+- A blank after an import is made in the text that was imported; a file that changed meanwhile is reported in `file_problem`.
+- An imported git token gets its host.
+- Every blank also overwrites and removes the temporary files of that `.env` (`.env.<pid>.<8 hex digits>.tmp`), and nothing else.
+- When a digest cannot be computed, no value is blanked, the entry stays in the journal and counts as failed. A journal that is not understood is not written over, and no `.env` is filled while it is there. An entry that is not understood is kept. The journal's folder is made with mode 0700.
+- A file counts as the repository's (`tracked`) when git says so, and also when git gives no clear answer and the workspace or a folder above it has a `.git`.
+- The timer ends by the time that passed or by the wall clock, whichever comes first. It looks at both at least once a minute.
+- `startup_cleanup` runs before anything else in the engine, and `shutdown_cleanup` on every way out.
+
+Tests: 25 `ts_*` for the tests that are not about routes or the start of an agent, 14 `char_*`, and 2 `diff_*` that run the TS under Bun on the same workspace, vault and journal (need `bun` and `git` on PATH).
+
+## vault_destinations (`desktop/vault_destinations.ts`)
+
+- The settings are the `DestinationSettings` trait over the raw JSON list, the connector the `KmsConnector` trait (`AddonConnector` is the add-on's).
+- Calls block. The automatic backup runs on one thread that ends when nothing waits; `flush_auto_backup` is for a clean shutdown.
+- Entries of one push go out in the order of their names there.
+- The problems of a refused input come in the order of the sorted field names.
+- `scrub_values` finds a value as it is, inside JSON and in base64, and each of these also percent-encoded or as a web form writes it, in any mix.
+- Saving a destination, turning on its automatic backup, an import and `materialize` are actions of a person, never a tool of the model.
+
+Tests: 14 `ts_dest_*` for `vault_destinations.test.ts` without its route tests and the one against an installed add-on, 3 `char_dest_*`, 1 `char_lifecycle_*`, and 1 `diff_*` for the pure functions beside the TS under Bun.
+
+## settings_vault
+
+Joins `lucid-settings` and the vault, which `desktop/settings_store.ts` does in one file: `SettingsVault` is the vault the owner of the settings file keeps its secrets in, and the owner is the `DestinationSettings` of the vault destinations.
+
+Tests: 2 `char_settings_vault_*`.
+
+## vault_lifecycle (`desktop/vault_lifecycle.ts`)
+
+- `startup_cleanup` and `shutdown_cleanup` take the `EnvFiles` and the `HostEnv`. The caller logs the counts.
+
+## remote_agents (`harness/mcp/registry.ts`)
+
+- Entries are JSON values, so a field of another build stays. The file is written by temp file and rename; a file that cannot be read or is not understood is an error for a write. Other fields of the file and entries of another shape are kept.
+- `lucidBinPath` is the caller's.
+
+Tests: the 6 of `registry.test.ts` as 5 `ts_registry_*`, and 3 `char_registry_*`.

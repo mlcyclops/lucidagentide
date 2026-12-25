@@ -15,6 +15,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { existsSync } from "node:fs";
 import { requireProgram } from "../desktop/exe_path.ts";
+import { inWorkspace, lucidStart } from "../desktop/start_folder.ts"; // P-SEC.STARTFOLDER1 (ADR-0858)
 
 function ompBin(): string {
   for (const c of [join(homedir(), ".bun", "bin", "omp.exe"), join(homedir(), ".bun", "bin", "omp")]) {
@@ -25,7 +26,7 @@ function ompBin(): string {
 
 const TIMEOUT_MS = 8000;
 
-const proc = Bun.spawn([ompBin(), "acp"], { stdin: "pipe", stdout: "pipe", stderr: "pipe", cwd: process.cwd() });
+const proc = Bun.spawn([ompBin(), ...inWorkspace(["acp"], process.cwd())], { ...lucidStart(), stdin: "pipe", stdout: "pipe", stderr: "pipe" });
 
 const request = {
   jsonrpc: "2.0",

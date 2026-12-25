@@ -19,13 +19,15 @@
 // ask's standing "always allow" option when it offers one (never the all-commands or all-sites danger option),
 // else hidden. In the ?vizDemo=1 feed every answer resolves locally (VizDemo.answer) and every surface says DEMO.
 
+import { ASK_CHANGED } from "../collab/fleet_status.ts";
+import { askPress } from "../collab/ask_press.ts";
 import { el } from "./dom.ts";
 import { esc } from "./format.ts";
 import { icon } from "./icons.ts";
 import { tipValue } from "./tip_text.ts";
 import type { LucidBridge } from "./bridge.ts";
 import type { VizDemo } from "./viz_demo.ts";
-import { askChoice, askOwner, HUB_ID, pendingApprovals, resolveApproval, triage, type AskType, type VizApproval, type VizState, type VizTriage } from "./viz_model.ts";
+import { askChoice, askOwner, HUB_ID, paintedAsk, popOutStep, pendingApprovals, resolveApproval, takeAsk, triage, type AskType, type VizApproval, type VizState, type VizTriage } from "./viz_model.ts";
 import { placePanel, type PanelSide } from "./viz_panel_place.ts";
 
 export interface ApprovalsDeps {
@@ -103,7 +105,7 @@ export function mountApprovals(d: ApprovalsDeps): ApprovalsView {
   </div>`);
   const pill = strip.querySelector("[data-viz-tri-pill]") as HTMLButtonElement;
   const list = strip.querySelector("[data-viz-tri-list]") as HTMLElement;
-  const popEl = el(`<div class="viz-ask" data-viz-ask hidden role="dialog" aria-modal="false">
+  const popEl = el(`<div class="viz-ask" data-viz-ask hidden role="dialog" aria-modal="false" tabindex="-1">
     <div class="viz-ask-card">
       <div class="viz-ask-h">
         <i class="viz-ask-dot" aria-hidden="true">${icon("shield", 13)}</i>
@@ -125,13 +127,17 @@ export function mountApprovals(d: ApprovalsDeps): ApprovalsView {
 
   const nameOf = (m: VizState, id: string): string => (id === HUB_ID ? "Main" : m.nodes.get(id)?.name ?? id);
   /** The open ask the pop-out shows: the one it was opened on while it is open, else the node's oldest. */
-  const popAsk = (m: VizState): VizApproval | null => {
-    if (!pop) return null;
-    const own = m.nodes.get(pop.node)?.approvals ?? [];
-    return own.find((a) => a.id === pop?.id) ?? own[0] ?? null;
-  };
+  const popAsk = (m: VizState): VizApproval | null => (pop ? popOutStep(m, pop.node, pop.id, false).ask : null);
 
   // ----------------------------------------------------------------------------------------- answers
+
+  /** The request changed under an answer: take the new one, and an open pop-out on that node says so. */
+  function takeChanged(m: VizState, a: VizApproval, open: object | undefined): void {
+    const node = m.nodes.get(a.node);
+    if (node && open) takeAsk(m, node, { type: "permission", ...open }, Date.now());
+    if (pop?.node === a.node) { pop.id = popAsk(m)?.id ?? pop.id; pop.note = ASK_CHANGED; }
+    askPress.changed();
+  }
 
   async function settle(a: VizApproval, choice: "once" | "auto" | "deny"): Promise<void> {
     const m = d.model();
@@ -149,8 +155,9 @@ export function mountApprovals(d: ApprovalsDeps): ApprovalsView {
         if (choice !== "deny" && !opt) note = "This ask has no such choice. Answer it in the chat.";
         else { d.respondMain(a.id, opt?.optionId ?? null); resolveApproval(m, a.id); }
       } else {
-        const r = await d.fleetAnswer(a.node, choice !== "deny").catch(() => null);
+        const r = await d.fleetAnswer(a.node, a.askId, choice !== "deny").catch(() => null);
         if (!r) note = "The engine did not answer. Nothing changed; try again.";
+        else if (r.changed) takeChanged(m, a, r.pendingApproval);
         else if (r.ok || choice === "deny") resolveApproval(m, a.id); // a refused deny: no ask was open any more
         else note = "Not approved. A remote agent's ask needs a verified decision from its controller, or it was already answered.";
         d.refresh();
@@ -161,9 +168,11 @@ export function mountApprovals(d: ApprovalsDeps): ApprovalsView {
     done(a, note);
   }
 
-  /** An answer for `a` came back: its note (empty on success) shows if the pop-out still shows `a`. */
+  /** An answer for `a` came back: its note (empty on success) shows if the pop-out still shows `a`. Settled from
+   *  here, the pop-out moves on to the node's next ask without a note. */
   function done(a: VizApproval, note: string): void {
-    if (pop?.id === a.id) pop.note = note;
+    const m = d.model();
+    if (pop?.id === a.id) { pop.note = note; if (m) pop.id = popAsk(m)?.id ?? pop.id; }
     paintPop(true);
     sync(Date.now());
   }
@@ -181,8 +190,12 @@ export function mountApprovals(d: ApprovalsDeps): ApprovalsView {
       try {
         const r = await d.fleetAuto({ ...(allLanes ? {} : { laneId: a.node }), on: true, acceptRisk: true }).catch(() => null);
         if (!r?.ok) note = `Auto-mode was not turned on: ${r && "reason" in r && typeof r.reason === "string" ? r.reason : "the engine did not answer"}. Nothing changed.`;
-        else if (await d.fleetAnswer(a.node, true).catch(() => null)) resolveApproval(m, a.id);
-        else note = "Auto-mode is on, but the engine did not confirm this ask. It clears once the agent reports.";
+        else {
+          const got = await d.fleetAnswer(a.node, a.askId, true).catch(() => null);
+          if (!got) note = "Auto-mode is on, but the engine did not confirm this ask. It clears once the agent reports.";
+          else if (got.changed) takeChanged(m, a, got.pendingApproval);
+          else resolveApproval(m, a.id); // allowed here, or auto-mode had already released it
+        }
         d.refresh();
       } finally {
         busy.delete(a.id);
@@ -197,6 +210,15 @@ export function mountApprovals(d: ApprovalsDeps): ApprovalsView {
   }
 
   // ----------------------------------------------------------------------------------------- pop-out
+
+  /** The pop-out's ask as painted; when another took its place, that one is painted with the note and nothing is
+   *  answered. */
+  function shownAsk(): VizApproval | null {
+    const m = d.model();
+    const a = m && pop ? paintedAsk(m, pop.node, pop.id) : null;
+    if (!a) paintPop(true);
+    return a;
+  }
 
   function open(nodeId: string): void {
     const m = d.model();
@@ -226,9 +248,10 @@ export function mountApprovals(d: ApprovalsDeps): ApprovalsView {
   function paintPop(force = false): void {
     const m = d.model();
     if (!pop || !m) return;
-    const a = popAsk(m);
-    if (!a) { close(); return; }
-    pop.id = a.id;
+    // With no ask open it closes, unless its own answer is under way: then it waits for the reply as painted.
+    const { ask: a, changed, open } = popOutStep(m, pop.node, pop.id, !!pop.id && busy.has(pop.id));
+    if (!a) { if (!open) close(); return; }
+    if (changed) { pop.id = a.id; pop.note = ASK_CHANGED; askPress.changed(); } // the painted ask left and nothing from here settled it
     const own = m.nodes.get(pop.node)?.approvals.length ?? 0;
     const demo = !!d.demo();
     const autoOpt = a.options ? askChoice(a.options, "always") : null;
@@ -252,7 +275,10 @@ export function mountApprovals(d: ApprovalsDeps): ApprovalsView {
     auto.setAttribute("aria-label", a.options ? `Auto: ${autoOpt?.name ?? ""}` : "Auto: turn on auto-mode for this agent and approve");
     q("[data-viz-ask-act=once]").setAttribute("data-tip", tipValue("Approve (Enter or A)", "Approve this ask once."));
     q("[data-viz-ask-act=deny]").setAttribute("data-tip", tipValue("Deny (D)", "Refuse this ask. The agent is told it was refused."));
+    // A disabled button cannot hold the focus: the pop-out holds it while an answer is under way, then Approve again.
+    if (inFlight && popEl.contains(document.activeElement)) popEl.focus({ preventScroll: true });
     for (const b of popEl.querySelectorAll<HTMLButtonElement>("[data-viz-ask-act]")) b.disabled = inFlight;
+    if (!inFlight && document.activeElement === popEl) q("[data-viz-ask-act=once]").focus({ preventScroll: true });
     const note = q("[data-viz-ask-note]");
     note.textContent = pop.note;
     note.hidden = !pop.note;
@@ -275,21 +301,21 @@ export function mountApprovals(d: ApprovalsDeps): ApprovalsView {
     const t = ev.target as HTMLElement;
     if (t.closest("[data-viz-ask-close]")) { close(); return; }
     const b = t.closest<HTMLButtonElement>("[data-viz-ask-act]");
-    const m = d.model();
-    const a = m ? popAsk(m) : null;
-    if (b && !b.disabled && a) answer(a, b.dataset.vizAskAct as "once" | "auto" | "deny");
+    if (!b || b.disabled || askPress.clickHeld()) return;
+    const a = shownAsk();
+    if (a) answer(a, b.dataset.vizAskAct as "once" | "auto" | "deny");
   });
   popEl.addEventListener("keydown", (ev) => {
     if (ev.isComposing || ev.ctrlKey || ev.metaKey || ev.altKey) return;
     const t = ev.target as HTMLElement;
-    const m = d.model();
-    const a = m ? popAsk(m) : null;
-    if (!a || busy.has(a.id)) return;
     const k = ev.key.toLowerCase();
     // Enter approves, unless another button has focus (then Enter is that button's own click).
     const approve = (ev.key === "Enter" && !(t.matches("button") && !t.matches("[data-viz-ask-act=once]"))) || k === "a";
-    if (approve) { ev.preventDefault(); answer(a, "once"); }
-    else if (k === "d") { ev.preventDefault(); answer(a, "deny"); }
+    if (!approve && k !== "d") return;
+    ev.preventDefault();
+    if (ev.repeat || askPress.keyHeld()) return; // one press, one answer (ask_press.ts)
+    const a = shownAsk();
+    if (a && !busy.has(a.id)) answer(a, approve ? "once" : "deny");
   });
 
   // ----------------------------------------------------------------------------------------- strip

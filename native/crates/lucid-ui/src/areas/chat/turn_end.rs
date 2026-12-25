@@ -5,14 +5,19 @@
 //! card (`renderNoResponseNotice`), the health note chip (`noteHealth` / `addNoteChip`) and the
 //! reconnect banner text (`showTurnReconnect`).
 
+use std::sync::{Arc, Mutex, PoisonError};
+
 use egui::{Id, Ui, vec2};
 use lucid_base::number::to_fixed;
 use lucid_ui_kit::look::look;
 use lucid_ui_kit::parts::thread::{Fold, Lead, Open, Run, boxed};
 use lucid_ui_kit::type_scale::{BODY, ROW, SMALL};
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
+use serde_json::Value as Json;
 
 use super::events::ChatEvent;
-use super::views::common::{HEAD, event_row, padded, text_width};
+use super::views::common::{HEAD, PartSize, event_row, padded, part_button, text_width};
+use crate::areas::{AreaCtx, EngineCall};
 
 /// The phase while a dropped stream is followed again (`ndjson_stream.ts`).
 pub const REATTACHING: &str =
@@ -25,6 +30,13 @@ pub const MAY_STILL_RUN: &str =
 /// The answer text of a send the engine refused because a turn was running.
 pub const NOT_SENT_BUSY: &str =
     "Not sent: the engine reported that another turn was still running. Checking the engine.";
+/// The card's title when the session did not start.
+pub const DID_NOT_START: &str = "The agent did not start";
+/// Whether a stream's error is a session that did not start (`harness/omp/protection_refusal.ts`).
+#[must_use]
+pub fn did_not_start(error: &str) -> bool {
+    error.starts_with("LUCID did not start ")
+}
 /// The note once the refused prompt is back in the composer.
 pub const BACK_IN_COMPOSER: &str =
     "Your message is back in the composer. Send it again when you are ready.";
@@ -52,6 +64,9 @@ pub struct Reasoning {
     open: bool,
     /// Live, or settled with its length (`None` when unknown).
     finished: Finished,
+    /// How wide the text wants to be, and the length and pixels per point it was measured at. The fold
+    /// keeps that width while it is closed, and measuring lays the whole text out.
+    width: Option<(usize, f32, f32)>,
 }
 
 /// Whether a reasoning block settled, and how long it took.
@@ -66,6 +81,7 @@ impl Default for Reasoning {
         Self {
             open: true,
             finished: Finished::Live,
+            width: None,
         }
     }
 }
@@ -89,12 +105,18 @@ impl Reasoning {
     }
 
     /// Draws the block over `text` (plain text, not markdown); `salt` keeps each turn's scroll apart.
-    pub fn ui(&mut self, ui: &mut Ui, text: &str, salt: usize) {
+    pub fn ui(&mut self, ui: &mut Ui, text: &str, salt: impl std::hash::Hash + std::fmt::Debug) {
         let l = look(ui.ctx());
         let live = matches!(self.finished, Finished::Live);
         let head = self.head();
         // `.reasoning-body`: 12px mono at 1.55, `padding: 2px 12px 10px`.
         let style = SMALL.mono();
+        let ppp = ui.ctx().pixels_per_point();
+        let width = match self.width {
+            Some((len, at, w)) if len == text.len() && at.to_bits() == ppp.to_bits() => w,
+            _ => text_width(ui, style, text),
+        };
+        self.width = Some((text.len(), ppp, width));
         let pressed = Fold::new(
             Id::unique(("lucid-reasoning", salt)),
             &head,
@@ -107,7 +129,7 @@ impl Reasoning {
             }],
         )
         .edge(l.accent_dim)
-        .body_width(text_width(ui, style, text) + 24.0)
+        .body_width(width + 24.0)
         .max_height(280.0)
         .follow()
         .show(ui, Open::from(self.open), |ui| {
@@ -143,6 +165,139 @@ pub fn provider_label(model: &str) -> &'static str {
     }
 }
 
+/// The head of the card for an agent process that never came up (`renderStartupFailed`).
+pub const STARTUP_HEAD: &str = "The agent engine did not start";
+
+/// app.ts `STARTUP_TIMEOUT`: omp's startup handshake ran out of time.
+fn startup_timeout(reason: &str) -> bool {
+    let r = reason.to_ascii_lowercase();
+    let Some(step) = r.strip_prefix("acp: ") else {
+        return false;
+    };
+    [
+        "initialize",
+        "session/new",
+        "session/load",
+        "session/resume",
+        "session/set_config_option",
+        "session/set_mode",
+    ]
+    .iter()
+    .any(|s| {
+        step.strip_prefix(s)
+            .is_some_and(|t| t.starts_with(" timed out"))
+    })
+}
+
+/// The two calls the user makes on a turn whose agent is in trouble.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Remedy {
+    /// `/api/recovery/recover`: restart the agent process.
+    Restart,
+    /// `/api/liveness/stop-call`: end what the stuck tool call started.
+    StopCall,
+}
+
+impl Remedy {
+    const fn at(self) -> usize {
+        match self {
+            Self::Restart => 0,
+            Self::StopCall => 1,
+        }
+    }
+}
+
+/// How long a remedy may take before it counts as unanswered (bridge.ts `postTimed`).
+const REMEDY_S: f64 = 90.0;
+
+type Answers = Arc<Mutex<Vec<(Remedy, Option<String>)>>>;
+
+/// The remedies of one turn: at most one of each in flight.
+#[derive(Debug, Default)]
+pub(super) struct Remedies {
+    answers: Answers,
+    /// When each was asked, egui seconds, indexed by [`Remedy`].
+    asked: [Option<f64>; 2],
+    /// Stop command worked: its button goes until the next progress view.
+    pub(super) stopped: bool,
+}
+
+impl Remedies {
+    /// Still waiting for the engine.
+    pub(super) fn busy(&self, what: Remedy) -> bool {
+        self.asked[what.at()].is_some()
+    }
+
+    /// Sends `what`, unless it is already in flight.
+    pub(super) fn ask(&mut self, what: Remedy, ctx: &AreaCtx<'_>, now: f64) {
+        if self.busy(what) {
+            return;
+        }
+        self.asked[what.at()] = Some(now);
+        let (path, body) = match what {
+            Remedy::Restart => ("/api/recovery/recover", "{}"),
+            Remedy::StopCall => ("/api/liveness/stop-call", r#"{"target":"master"}"#),
+        };
+        let answers = Arc::clone(&self.answers);
+        ctx.engine().call(
+            EngineCall::post(path, body.to_owned()),
+            Box::new(move |r| {
+                answers
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push((what, r.ok()));
+            }),
+        );
+    }
+
+    /// Toasts what the engine answered. `restarted` is the text after a restart; `None` uses the
+    /// engine's own reason. Anything but a clear yes is a failure.
+    pub(super) fn poll(&mut self, ctx: &AreaCtx<'_>, now: f64, restarted: Option<&str>) {
+        let mut answers: Vec<_> =
+            std::mem::take(&mut *self.answers.lock().unwrap_or_else(PoisonError::into_inner));
+        for what in [Remedy::Restart, Remedy::StopCall] {
+            if self.asked[what.at()].is_some_and(|t| now - t > REMEDY_S) {
+                answers.push((what, None));
+            }
+        }
+        for (what, body) in answers {
+            // A late answer to a call already given up on says nothing new.
+            if self.asked[what.at()].take().is_none() {
+                continue;
+            }
+            let v: Json = body
+                .and_then(|b| serde_json::from_str(&b).ok())
+                .unwrap_or_default();
+            let ok = v["data"]["ok"].as_bool() == Some(true);
+            let reason = v["data"]["reason"]
+                .as_str()
+                .or_else(|| v["error"].as_str())
+                .filter(|s| !s.is_empty());
+            let t = match (what, ok) {
+                (Remedy::Restart, true) => {
+                    ToastOpts::new("Agent restarted", restarted.or(reason).unwrap_or_default())
+                        .timeout(6000.0)
+                }
+                (Remedy::StopCall, true) => {
+                    self.stopped = true;
+                    ToastOpts::new("Command stopped", reason.unwrap_or_default()).timeout(6000.0)
+                }
+                (what, false) => ToastOpts::new(
+                    if what == Remedy::Restart {
+                        "The agent did not restart"
+                    } else {
+                        "Nothing was stopped"
+                    },
+                    reason.unwrap_or("The engine did not answer."),
+                )
+                .tone(ToastTone::Warn)
+                .timeout(9000.0),
+            };
+            ctx.toast(t);
+        }
+    }
+}
+
 /// The no-response card: head and body (renderNoResponseNotice, its model-switch buttons not
 /// ported). Quirk kept: the body ends in the colon that introduced those buttons.
 #[must_use]
@@ -151,6 +306,14 @@ pub fn no_response(
     stop_reason: Option<&str>,
     reason: Option<&str>,
 ) -> (String, String) {
+    if let Some(r) = reason.filter(|r| startup_timeout(r)) {
+        let body = if r.to_ascii_lowercase().contains("appcontainer") {
+            "LUCID started its agent process inside the Windows sandbox, and it did not answer in time, even after retrying. This is not a problem with your model. Restart the agent below. If it keeps happening, the Security panel shows the sandbox state, and the engine log records each attempt."
+        } else {
+            "LUCID's agent process did not answer in time, even after retrying. This is not a problem with your model. Restart the agent below; the engine log records each attempt."
+        };
+        return (STARTUP_HEAD.to_owned(), format!("{body}\n\n{r}"));
+    }
     let head = format!("No response from {}", provider_label(model));
     let body = match reason {
         Some(r) => format!(
@@ -188,15 +351,34 @@ pub fn health_note(e: &ChatEvent) -> Option<String> {
     })
 }
 
-/// Draws the no-response card (`.noresp-card`).
-pub fn no_response_ui(ui: &mut Ui, head: &str, body: &str) {
+/// Draws the no-response card (`.noresp-card`); true when the startup card's Restart agent was
+/// pressed.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "whether a restart is in flight"
+)]
+pub fn no_response_ui(ui: &mut Ui, head: &str, body: &str, restarting: bool) -> bool {
     let l = look(ui.ctx());
+    let mut restart = false;
     boxed(ui, &l.no_response, Some(l.amber), |ui| {
         ui.set_min_width(ui.available_width());
         BODY.weight(600.0).label(ui, head, l.txt);
         ui.add_space(8.0);
         ROW.line(1.5).label(ui, body, l.txt_2);
+        if head == STARTUP_HEAD {
+            ui.add_space(10.0);
+            let label = if restarting {
+                "Restarting\u{2026}"
+            } else {
+                "Restart agent"
+            };
+            let icon = Some(("refresh", 12.0));
+            ui.add_enabled_ui(!restarting, |ui| {
+                restart = part_button(ui, &l.button, icon, label, PartSize::Fit).clicked();
+            });
+        }
     });
+    restart
 }
 
 /// Draws a note chip; true when its dismiss was pressed.

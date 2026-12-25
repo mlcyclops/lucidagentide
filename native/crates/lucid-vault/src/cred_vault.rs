@@ -298,7 +298,7 @@ pub fn store_credential(
     }
     let reference = match input.reference.filter(|r| !r.is_empty()) {
         Some(r) => r.to_owned(),
-        None => mint_ref(input.kind, input.created_at)?,
+        None => mint_ref(input.kind.as_str(), input.created_at)?,
     };
     if !is_valid_ref(&reference) {
         return Err(CredError::InvalidRef);
@@ -603,7 +603,7 @@ fn base36(n: u64) -> String {
 }
 
 /// A file-name-safe, unique-enough public handle (not a secret).
-fn mint_ref(kind: AuthKind, created_at: Option<f64>) -> Result<String, CredError> {
+pub(crate) fn mint_ref(kind: &str, created_at: Option<f64>) -> Result<String, CredError> {
     let stamp = created_at.map_or_else(
         || {
             let since = SystemTime::now().duration_since(UNIX_EPOCH);
@@ -615,8 +615,7 @@ fn mint_ref(kind: AuthKind, created_at: Option<f64>) -> Result<String, CredError
     getrandom::fill(&mut random).map_err(|_| CredError::Random)?;
     let sign = if stamp < 0 { "-" } else { "" };
     Ok(format!(
-        "cred_{}_{sign}{}_{}",
-        kind.as_str(),
+        "cred_{kind}_{sign}{}_{}",
         base36(stamp.unsigned_abs()),
         base36(u64::from_le_bytes(random) % 1_000_000_000)
     ))

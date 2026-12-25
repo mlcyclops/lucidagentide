@@ -6,13 +6,17 @@
 //! `SignInCopy`, the device-code boxes, the GitHub Copilot domain box, the poll verdict and its
 //! toast words, plus the `AskSage` gateway note and usage bar (`secAsksage`, `quotaDisplay`).
 
-use egui::{Color32, CornerRadius, RichText, Stroke, Ui, vec2};
+use egui::{Align, Color32, CornerRadius, Layout, RichText, Stroke, Ui, vec2};
+use lucid_ui_kit::look::look;
+use lucid_ui_kit::parts::form::{Span, check, rich};
+use lucid_ui_kit::parts::{Button, ButtonKind, TextInput};
+use lucid_ui_kit::type_scale::{NOTE, SMALL};
 use lucid_ui_kit::widgets::format::fmt_num;
-use lucid_ui_kit::widgets::{button, secret_field, text_field};
 
 use super::auth::{AuthStatus, ProviderAuth, SignInCopy};
 use super::hub_accounts::{Accounts, oauth_accounts_key};
 use crate::areas::AreaCtx;
+use crate::areas::settings::form::{bare_row, field_width, icon_btn, trail_width};
 
 /// Seconds between poll checks.
 pub const POLL_EVERY_S: f64 = 2.0;
@@ -224,33 +228,29 @@ fn js_round(x: f64) -> f64 {
 pub fn usage_ui(ui: &mut Ui, ctx: &AreaCtx<'_>, u: Option<&Usage>) {
     let pal = ctx.palette();
     let col = |t: &str| pal.color(t).unwrap_or(Color32::GRAY);
-    ui.horizontal(|ui| {
-        ui.label(
-            RichText::new("AskSage Monthly Token Usage")
-                .size(12.0)
-                .color(col("txt")),
-        );
+    let l = look(ui.ctx());
+    let head = NOTE.weight(600.0);
+    let row = vec2(ui.available_width(), 20.0);
+    ui.allocate_ui_with_layout(row, Layout::right_to_left(Align::Center), |ui| {
         if let Some(u) = u {
-            ui.label(RichText::new(&u.value).strong().color(col("txt")));
+            head.mono().line_label(ui, &u.value, l.txt_2);
         }
+        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+            head.line_label(ui, "AskSage Monthly Token Usage", l.txt);
+        });
     });
     let Some(u) = u else {
-        ui.horizontal(|ui| {
-            ui.spinner();
-            ui.label(
-                RichText::new("reading usage from the gov gateway\u{2026}").color(col("txt-3")),
-            );
-        });
+        SMALL.line_label(ui, "reading usage from the gov gateway\u{2026}", l.txt_2);
         return;
     };
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 6.0), egui::Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 10.0), egui::Sense::hover());
     ui.painter()
-        .rect_filled(rect, CornerRadius::same(3), col("bg-3"));
+        .rect_filled(rect, CornerRadius::same(6), col("bg-sunk"));
     let mut fill = rect;
     fill.set_width(rect.width() * u.frac);
     ui.painter()
-        .rect_filled(fill, CornerRadius::same(3), col(u.color));
-    ui.label(RichText::new(&u.line).size(11.5).color(col("txt-3")));
+        .rect_filled(fill, CornerRadius::same(6), col(u.color));
+    SMALL.line_label(ui, &u.line, l.txt_2);
 }
 
 /// Where a gated sign-in is.
@@ -350,8 +350,12 @@ pub fn flow_ui(
 ) -> Option<FlowAction> {
     let pal = ctx.palette();
     let col = |t: &str| pal.color(t).unwrap_or(Color32::GRAY);
+    let l = look(ui.ctx());
     let say = |ui: &mut Ui, s: &str| {
-        ui.add(egui::Label::new(RichText::new(s).size(12.0).color(col("txt"))).wrap());
+        rich(ui, &[Span::T(s)], NOTE, l.txt);
+    };
+    let strong = |ui: &mut Ui, s: &str, ink: Color32| {
+        rich(ui, &[Span::B(s)], NOTE, ink);
     };
     let mut act = None;
     let copy = p.sign_in_copy.clone().unwrap_or_else(default_sign_in_copy);
@@ -362,45 +366,49 @@ pub fn flow_ui(
         .inner_margin(egui::Margin::same(9))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
             let field = |ui: &mut Ui, text: &mut String, name: &str, act: &mut Option<FlowAction>| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().text_edit_width = (ui.available_width() - 90.0).max(100.0);
-                    let r = secret_field(ui, text, name);
-                    let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                    if button(ui, "Submit").clicked() || enter {
-                        *act = Some(FlowAction::Submit(std::mem::take(text).trim().to_owned()));
-                    }
-                });
+                let w = field_width(ui, trail_width(ui, &[&[("check", "Submit")]]));
+                let (r, pressed) = bare_row(
+                    ui,
+                    w,
+                    |ui| ui.add(TextInput::new(text, name).hint(name).secret().width(w)),
+                    |ui| icon_btn(ui, "check", "Submit", ButtonKind::Ok).clicked(),
+                );
+                let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if pressed || enter {
+                    *act = Some(FlowAction::Submit(std::mem::take(text).trim().to_owned()));
+                }
             };
             match flow {
                 Flow::Risk(RiskStage::Reading) => say(ui, "Reading the account-risk warning\u{2026}"),
                 Flow::Risk(RiskStage::Warn { warning, fallback, accepted }) => {
-                    ui.label(RichText::new(&copy.title).strong().color(col("txt")));
+                    strong(ui, &copy.title, l.txt);
                     say(ui, warning);
                     if *fallback {
                         say(ui, "LUCID could not read omp's own warning text on this machine, so this is LUCID's fixed copy of it.");
                     }
-                    ui.checkbox(accepted, copy.accept.as_str());
+                    check(ui, accepted, copy.accept.as_str(), copy.accept.as_str());
                     ui.horizontal(|ui| {
-                        if ui.add_enabled(*accepted, egui::Button::new(copy.proceed.as_str())).clicked() {
+                        if ui.add_enabled(*accepted, Button::new(copy.proceed.as_str()).kind(ButtonKind::Ok)).clicked() {
                             act = Some(FlowAction::Proceed);
                         }
-                        if button(ui, "Cancel").clicked() {
+                        if ui.add(Button::new("Cancel")).clicked() {
                             act = Some(FlowAction::Cancel);
                         }
                     });
                 }
                 Flow::Risk(RiskStage::Starting) => say(ui, &copy.starting),
                 Flow::Risk(RiskStage::Paste { url }) => {
-                    ui.label(RichText::new("Finish in your browser, then paste the code here").strong().color(col("txt")));
+                    strong(ui, "Finish in your browser, then paste the code here", l.txt);
                     say(ui, &copy.paste);
                     field(ui, text, "Paste the authorization code or callback address", &mut act);
                     let url = url.clone();
                     ui.horizontal(|ui| {
-                        if button(ui, "Open sign-in page").clicked() {
+                        if ui.add(Button::new("Open sign-in page")).clicked() {
                             act = Some(FlowAction::Open(url.clone()));
                         }
-                        if button(ui, "Copy URL").clicked() {
+                        if ui.add(Button::new("Copy URL")).clicked() {
                             ui.ctx().copy_text(url.clone());
                             act = Some(FlowAction::Copy("URL copied", "Paste it into your browser."));
                         }
@@ -408,7 +416,7 @@ pub fn flow_ui(
                 }
                 Flow::Risk(RiskStage::Waiting) => say(ui, &copy.waiting),
                 Flow::Risk(RiskStage::Failed(t, why)) => {
-                    ui.label(RichText::new(t.as_str()).strong().color(col("red")));
+                    strong(ui, t.as_str(), l.red);
                     say(ui, why);
                 }
                 Flow::Paste => field(ui, text, "Paste device code here", &mut act),
@@ -424,17 +432,17 @@ pub fn flow_ui(
                     }
                     let page = show_code_flow(&p.device_oauth_id.clone().unwrap_or_default())
                         .map_or("the device page", |(_, pg)| pg);
-                    ui.label(RichText::new(format!("Enter this code on {page}:")).strong().color(col("txt")));
+                    strong(ui, &format!("Enter this code on {page}:"), l.txt);
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(code.as_deref().unwrap_or("code not shown yet")).monospace().size(16.0).color(col("txt")));
                         if let Some(c) = code
-                            && button(ui, "Copy code").clicked()
+                            && ui.add(Button::new("Copy code")).clicked()
                         {
                             ui.ctx().copy_text(c.clone());
                             act = Some(FlowAction::Copy("Code copied", "Paste it on the device page."));
                         }
                         if let Some(u) = url
-                            && button(ui, "Open sign-in page").clicked()
+                            && ui.add(Button::new("Open sign-in page")).clicked()
                         {
                             act = Some(FlowAction::Open(u.clone()));
                         }
@@ -446,13 +454,18 @@ pub fn flow_ui(
                     });
                 }
                 Flow::Copilot { out } => {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().text_edit_width = (ui.available_width() - 170.0).max(100.0);
-                        text_field(ui, text, "GitHub Enterprise domain (blank for github.com)");
-                        if button(ui, "Start Copilot sign-in").clicked() {
-                            act = Some(FlowAction::Copilot(text.trim().to_owned()));
-                        }
-                    });
+                    let name = "GitHub Enterprise domain (blank for github.com)";
+                    let start = "Start Copilot sign-in";
+                    let w = field_width(ui, trail_width(ui, &[&[("", start)]]));
+                    let (_, pressed) = bare_row(
+                        ui,
+                        w,
+                        |ui| ui.add(TextInput::new(text, name).hint(name).width(w)),
+                        |ui| ui.add(Button::new(start).kind(ButtonKind::Ok)).clicked(),
+                    );
+                    if pressed {
+                        act = Some(FlowAction::Copilot(text.trim().to_owned()));
+                    }
                     if let Some(o) = out {
                         ui.label(RichText::new(o.as_str()).monospace().size(12.0).color(col("txt-2")));
                     }

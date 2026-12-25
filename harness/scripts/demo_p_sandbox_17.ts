@@ -76,7 +76,7 @@ if (process.platform === "win32") {
 console.log("\n[6] the contained agent gets the shim, and the engine serves it on the agent's token");
 const dev = readFileSync(join(REPO, "desktop", "dev.ts"), "utf8");
 const backend = readFileSync(join(REPO, "desktop", "acp_backend.ts"), "utf8");
-ok(/"\/api\/git\/exec",/.test(dev) && dev.includes("process.env.LUCID_GIT_URL = `http://127.0.0.1:${server.port}/api/git/exec?t=${AGENT_TOKEN}`"), "/api/git/exec is an agent route and LUCID_GIT_URL carries the agent token");
+ok(/"\/api\/git\/exec",/.test(dev) && dev.includes("process.env.LUCID_GIT_URL = `http://127.0.0.1:${ENGINE_PORT}/api/git/exec?t=${AGENT_TOKEN}`"), "/api/git/exec is an agent route and LUCID_GIT_URL carries the agent token");
 ok(backend.includes('join(resolvedRepo().root, "tools", "git-broker")'), "the AppContainer spawn puts tools/git-broker first on PATH");
 
 console.log("\nP-SANDBOX.17 demo passed.");

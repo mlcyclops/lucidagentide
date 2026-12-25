@@ -304,29 +304,34 @@ fn ts_repo_root_gate_path_resolves_to_a_file_that_is_actually_on_disk_in_this_ch
 }
 
 #[test]
-fn ts_repo_root_every_omp_e_asset_acp_backend_names_is_on_disk_under_the_resolved_root() {
-    let src = std::fs::read_to_string(desktop_dir().join("acp_backend.ts")).unwrap();
-    let prefix = "repoAsset(\"harness\", \"omp\", \"";
-    let named: Vec<&str> = src
-        .match_indices(prefix)
-        .filter_map(|(i, _)| {
-            let rest = &src[i + prefix.len()..];
-            let end = rest.find('"')?;
-            if end > 0 && rest[end + 1..].starts_with(')') {
-                Some(&rest[..end])
-            } else {
-                None
-            }
+fn ts_repo_root_every_extension_file_a_session_starts_with_is_on_disk_under_the_resolved_root() {
+    // The list of what a session starts with lives in harness/launcher/omp_start.ts. Every quoted name there that
+    // names an extension is a file of harness/omp, and so is the settings file that comes last.
+    let src =
+        std::fs::read_to_string(desktop_dir().join("../harness/launcher/omp_start.ts")).unwrap();
+    let mut named: Vec<&str> = src
+        .split('"')
+        .filter(|s| {
+            !s.is_empty()
+                && s.bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+                && (s.ends_with("_extension")
+                    || s.ends_with("_extensions")
+                    || *s == "mcp_result_gate")
         })
         .collect();
-    // the real spawn carries a dozen; a matcher matching nothing must not pass
+    named.sort_unstable();
+    named.dedup();
+    // a session carries more than twenty; a matcher matching nothing must not pass
     assert!(named.len() >= 10, "{named:?}");
-    for file in named {
+    for name in named {
+        let file = format!("{name}.ts");
         assert!(
-            Path::new(&repo_asset(&["harness", "omp", file])).exists(),
+            Path::new(&repo_asset(&["harness", "omp", &file])).exists(),
             "{file}"
         );
     }
+    assert!(Path::new(&repo_asset(&["harness", "omp", "session_config.yml"])).exists());
 }
 
 #[test]

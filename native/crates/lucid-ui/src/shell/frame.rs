@@ -9,13 +9,17 @@ use lucid_ui_kit::widgets::CommandPalette;
 use lucid_ui_kit::widgets::format::fmt_num;
 use serde_json::Value;
 
-use crate::areas::providers::picker::{ModelConfig, clean_model_name, fallback_models};
+use crate::areas::context_meter::LiveUsage;
+use crate::areas::providers::model_info::model_ctx;
+use crate::areas::providers::picker::{
+    CONFIG_CACHE_KEY, ModelConfig, clean_model_name, fallback_models, parse_cached,
+};
 use crate::areas::settings::fetch::{Fetch, Load};
 use crate::areas::settings::security::net_monitor::{NetMonitor, Probe};
 use crate::areas::settings::security::net_status::OsNet;
 use crate::areas::settings::security::perf_tier::Visibility;
 use crate::areas::settings::security::sec_review::split_reviewed;
-use crate::areas::{AreaCtx, UiPrefs};
+use crate::areas::{AreaCtx, ShellEvent, UiPrefs};
 
 const SIDEBAR_KEY: &str = "lucid.sidebar-collapsed";
 const SIDEBAR_W_KEY: &str = "lucid.sidebar-w";
@@ -34,6 +38,8 @@ pub(super) const ZOOM_STEP: f32 = 0.1;
 
 /// How often the chips read the engine again: `adaptivePoll(4000, refresh)`.
 const POLL_S: f64 = 4.0;
+/// How much slower it reads while the window is minimized or not in front (`adaptivePoll`).
+const AWAY: f64 = 4.0;
 
 /// A tab of the inspector.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,10 +77,20 @@ pub(super) struct Frame {
     pub(super) zoom_pinned: bool,
     pub(super) search: CommandPalette,
     model: Fetch,
+    /// The model config of the last launch, or the one last kept.
+    kept_model: Option<ModelConfig>,
     memory: Fetch,
-    security: Fetch,
+    pub(super) security: Fetch,
+    /// Read off the replies when they land, not every frame: the model's id and its name on the
+    /// chip, and what waits in the Security panel (`#railBadge`).
+    chip: (String, String),
+    pub(super) awaiting: Awaiting,
     net: NetMonitor,
-    next_poll: f64,
+    last_poll: f64,
+    /// The running session's last `usage` sample.
+    live: Option<LiveUsage>,
+    /// The window was minimized or not in front last frame.
+    away: bool,
 }
 
 /// The sessions sidebar.
@@ -99,10 +115,15 @@ impl Default for Frame {
             zoom_pinned: false,
             search: CommandPalette::default(),
             model: Fetch::new("/api/config"),
+            kept_model: None,
             memory: Fetch::new("/api/memory"),
             security: Fetch::new("/api/security"),
+            chip: (FIRST_MODEL.to_owned(), FIRST_MODEL.to_owned()),
+            awaiting: Awaiting::Nothing,
             net: NetMonitor::new(0.0),
-            next_poll: 0.0,
+            last_poll: f64::NEG_INFINITY,
+            live: None,
+            away: false,
         }
     }
 }
@@ -130,6 +151,10 @@ impl Frame {
             width: width(prefs, SIDEBAR_W_KEY, SIDEBAR_W),
         };
         self.inspector_w = width(prefs, INSPECTOR_W_KEY, INSPECTOR_W);
+        self.kept_model = prefs
+            .get(CONFIG_CACHE_KEY)
+            .and_then(|raw| parse_cached(&raw));
+        self.chip = model_of(&self.model, self.kept_model.as_ref());
         if let Some(z) = number(prefs, ZOOM_KEY) {
             self.zoom = z.clamp(ZOOM_RANGE.0, ZOOM_RANGE.1);
         }
@@ -174,88 +199,104 @@ impl Frame {
         let _ = prefs.set(ZOOM_KEY, &self.zoom.to_string());
     }
 
+    /// The next poll reads now ("Refresh dashboards now").
+    pub(super) fn refresh_now(&mut self) {
+        self.last_poll = f64::NEG_INFINITY;
+    }
+
     /// Reads what the chips show, on the renderer's refresh beat.
     pub(super) fn poll(&mut self, ui: &Ui, ctx: &AreaCtx<'_>) {
         let now = ui.input(|i| i.time);
+        let away = ui.input(|i| {
+            let v = i.viewport();
+            v.minimized == Some(true) || v.focused == Some(false)
+        });
+        let came_back = std::mem::replace(&mut self.away, away) && !away;
         let up = ctx.engine().is_running();
+        // Back in front, everything reads at once.
+        if came_back {
+            self.last_poll = f64::NEG_INFINITY;
+        }
         if up {
-            let due = now >= self.next_poll;
-            for read in [&mut self.model, &mut self.memory, &mut self.security] {
+            let every = if away { POLL_S * AWAY } else { POLL_S };
+            let due = now - self.last_poll >= every;
+            let read = |read: &mut Fetch| {
                 // A failed first read asks again; a read in flight is never replaced.
                 if due && !read.pending() && *read.state() != Load::Idle {
                     read.reload(ctx);
                 }
+                let waiting = read.pending() || *read.state() == Load::Idle;
                 read.poll(ctx);
+                waiting && !read.pending()
+            };
+            let (model, _, security) = (
+                read(&mut self.model),
+                read(&mut self.memory),
+                read(&mut self.security),
+            );
+            if model {
+                self.keep_model(ctx.prefs());
+                self.chip = model_of(&self.model, self.kept_model.as_ref());
+            }
+            if security {
+                self.awaiting = awaiting(&self.security);
             }
             if due {
-                self.next_poll = now + POLL_S;
+                self.last_poll = now;
             }
             ui.ctx()
-                .request_repaint_after(std::time::Duration::from_secs_f64(POLL_S));
+                .request_repaint_after(std::time::Duration::from_secs_f64(every));
         }
-        let (model, _) = self.model_id();
         // ponytail: egui does not report the OS connection; the probe itself notices a dead link.
         self.net.poll(
             ctx,
-            &model,
+            &self.chip.0,
             now * 1000.0,
-            Visibility::Visible,
+            if away {
+                Visibility::Hidden
+            } else {
+                Visibility::Visible
+            },
             OsNet::Online,
-            Probe::WhenDue,
+            if came_back {
+                Probe::Now
+            } else {
+                Probe::WhenDue
+            },
         );
+    }
+
+    /// Keeps the engine's model config for the next launch, when it changed.
+    fn keep_model(&mut self, prefs: &dyn UiPrefs) {
+        let Some(d) = data(&self.model) else {
+            return;
+        };
+        let now = ModelConfig::from_json(d);
+        if now.current.is_empty() || self.kept_model.as_ref() == Some(&now) {
+            return;
+        }
+        if let Some(entry) = d
+            .as_array()
+            .and_then(|a| a.iter().find(|c| c["id"] == "model"))
+        {
+            // Best effort, as `localStorage.setItem`.
+            let _ = prefs.set(CONFIG_CACHE_KEY, &serde_json::json!([entry]).to_string());
+        }
+        self.kept_model = Some(now);
+    }
+
+    /// The model list changed: the badge reads it now rather than at the next beat.
+    pub(super) fn reload_model(&mut self, ctx: &AreaCtx<'_>) {
+        self.model.reload(ctx);
     }
 
     pub(super) fn net(&mut self) -> &mut NetMonitor {
         &mut self.net
     }
 
-    /// The selected model's id, and its name on the chip (`modelLabel`).
-    pub(super) fn model_id(&self) -> (String, String) {
-        let config = match self.model.state() {
-            Load::Failed(_) => fallback_models(),
-            _ => data(&self.model)
-                .map(ModelConfig::from_json)
-                .unwrap_or_default(),
-        };
-        if config.current.is_empty() {
-            // `state.model` before the engine named one (app.ts:351).
-            return (FIRST_MODEL.to_owned(), FIRST_MODEL.to_owned());
-        }
-        let name = config
-            .options
-            .iter()
-            .find(|o| o.value == config.current)
-            .map_or_else(
-                || config.current.rsplit('/').next().unwrap_or_default(),
-                |o| clean_model_name(&o.name),
-            )
-            .to_owned();
-        (config.current, name)
-    }
-
-    /// What waits for the user in the Security panel (`#railBadge`).
-    pub(super) fn awaiting(&self) -> Awaiting {
-        match self.security.state() {
-            Load::Idle | Load::Loading => return Awaiting::Nothing,
-            Load::Failed(_) => return Awaiting::Unknown,
-            Load::Ready(_) => {}
-        }
-        // Without the live gate's list nothing here may read as "nothing waiting".
-        let Some((d, live)) =
-            data(&self.security).and_then(|d| Some((d, d["live"]["quarantined"].as_array()?)))
-        else {
-            return Awaiting::Unknown;
-        };
-        let rows = d["approvals"].as_array().map_or(&[][..], Vec::as_slice);
-        let (active, _) = split_reviewed(rows, d["acks"]["artifacts"].as_object(), "artifact_id");
-        match live.len() + active.len() {
-            0 => Awaiting::Nothing,
-            n => Awaiting::Items {
-                n,
-                blocked: !live.is_empty()
-                    || active.iter().any(|a| a["trust_label"] == "quarantined"),
-            },
-        }
+    /// The selected model's id, and its name on the chip.
+    pub(super) fn model(&self) -> (&str, &str) {
+        (&self.chip.0, &self.chip.1)
     }
 
     /// The metric tiles of the collapsed inspector (`renderMetricsRail`).
@@ -313,11 +354,92 @@ impl Frame {
         ]
     }
 
-    /// Tokens in the context window and its size, `None` before a session has any.
+    /// What moves the context figure.
+    pub(super) fn on_event(&mut self, event: &ShellEvent) {
+        if let Some(live) = event.get::<LiveUsage>() {
+            self.live = Some(*live);
+            return;
+        }
+        match event {
+            // Another session's figures, or a finished turn: read again now.
+            ShellEvent::SessionOpened { .. }
+            | ShellEvent::SessionReset
+            | ShellEvent::WorkspaceOpened(_) => {
+                self.live = None;
+                self.memory = Fetch::new("/api/memory");
+                self.last_poll = f64::NEG_INFINITY;
+            }
+            ShellEvent::TurnEnded => self.last_poll = f64::NEG_INFINITY,
+            _ => {}
+        }
+    }
+
+    /// Tokens in the context window and the window's size, `None` before either is known.
     pub(super) fn context_fill(&self) -> Option<(f64, f64)> {
-        let s = data(&self.memory)?.get("session")?;
-        let n = |k: &str| s.get(k).and_then(Value::as_f64);
-        Some((n("current")?, n("window").filter(|w| *w > 0.0)?))
+        // The model's real window over the reported one, which is wrong for gateway models.
+        let listed = model_ctx(&self.chip.0)
+            .and_then(|w| u32::try_from(w).ok())
+            .map(f64::from);
+        let known = |of: Option<f64>| listed.or(of).filter(|w| *w > 0.0);
+        if let Some(live) = self.live {
+            return Some((live.used(), known(live.size())?));
+        }
+        let session = data(&self.memory)?.get("session")?;
+        let n = |k: &str| session.get(k).and_then(Value::as_f64);
+        Some((n("current")?, known(n("window"))?))
+    }
+
+    /// Whether the figure comes from the running turn.
+    pub(super) fn context_is_live(&self) -> bool {
+        self.live.is_some()
+    }
+}
+
+/// The selected model's id, and its name on the chip (`modelLabel`).
+fn model_of(read: &Fetch, kept: Option<&ModelConfig>) -> (String, String) {
+    let config = match read.state() {
+        Load::Failed(_) => kept.cloned().unwrap_or_else(fallback_models),
+        _ => data(read)
+            .map(ModelConfig::from_json)
+            .or_else(|| kept.cloned())
+            .unwrap_or_default(),
+    };
+    if config.current.is_empty() {
+        // `state.model` before the engine named one (app.ts:351).
+        return (FIRST_MODEL.to_owned(), FIRST_MODEL.to_owned());
+    }
+    let name = config
+        .options
+        .iter()
+        .find(|o| o.value == config.current)
+        .map_or_else(
+            || config.current.rsplit('/').next().unwrap_or_default(),
+            |o| clean_model_name(&o.name),
+        )
+        .to_owned();
+    (config.current, name)
+}
+
+/// What waits for the user in the Security panel (`#railBadge`).
+fn awaiting(read: &Fetch) -> Awaiting {
+    match read.state() {
+        Load::Idle | Load::Loading => return Awaiting::Nothing,
+        Load::Failed(_) => return Awaiting::Unknown,
+        Load::Ready(_) => {}
+    }
+    // Without the live gate's list nothing here may read as "nothing waiting".
+    let Some((d, live)) = data(read).and_then(|d| Some((d, d["live"]["quarantined"].as_array()?)))
+    else {
+        return Awaiting::Unknown;
+    };
+    let rows = d["approvals"].as_array().map_or(&[][..], Vec::as_slice);
+    let (active, _) = split_reviewed(rows, d["acks"]["artifacts"].as_object(), "artifact_id");
+    match live.len() + active.len() {
+        0 => Awaiting::Nothing,
+        n => Awaiting::Items {
+            n,
+            blocked: !live.is_empty() || active.iter().any(|a| a["trust_label"] == "quarantined"),
+        },
     }
 }
 
@@ -378,6 +500,27 @@ mod tests {
         assert!(!again.sidebar.open);
         assert_eq!(again.sidebar.width, 300.0);
         assert_eq!(again.zoom(), 1.1);
+    }
+
+    #[test]
+    fn another_folder_drops_the_running_turns_figure() {
+        let mut f = Frame::default();
+        f.on_event(&ShellEvent::of(LiveUsage::new(420_000.0, 1_000_000.0)));
+        assert!(f.context_is_live());
+        f.on_event(&ShellEvent::WorkspaceOpened("/tmp/other".into()));
+        assert!(!f.context_is_live(), "it was the old folder's session");
+    }
+
+    #[test]
+    fn another_folder_starts_the_context_figure_over() {
+        let mut f = Frame {
+            live: Some(LiveUsage::new(800_000.0, 1_000_000.0)),
+            ..Frame::default()
+        };
+        assert!(f.context_is_live());
+        f.on_event(&ShellEvent::WorkspaceOpened("/w/other".into()));
+        assert!(!f.context_is_live());
+        assert_eq!(f.context_fill(), None);
     }
 
     #[test]

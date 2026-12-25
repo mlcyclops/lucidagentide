@@ -6,9 +6,10 @@
 
 use egui::Ui;
 
-use super::{Area, AreaCtx, AreaId};
+use super::{Area, AreaCtx, AreaId, ShellEvent};
 
 pub mod auth;
+pub mod budgets;
 pub mod hub;
 pub mod hub_accounts;
 pub mod hub_signin;
@@ -18,10 +19,29 @@ pub mod local_presets;
 pub mod local_ui;
 pub mod mcp_catalog;
 pub mod mcp_ui;
+pub mod model_info;
 pub mod picker;
 pub mod picker_families;
 pub mod relogin;
 pub mod role_icons;
+
+/// The title bar model badge was pressed: show the model picker.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct ShowModels;
+
+/// The engine answered a model re-read: whoever shows a model reads the config again.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct ModelsRefreshed;
+
+/// A key was saved or a sign-in finished, here or in Settings: the model list is out of date.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ProvidersChanged {
+    /// The engine restarted the agent for it already: reading the list again is enough.
+    Known,
+    /// The first sign-in of a provider, which the engine may not have noticed: the agent has to start
+    /// again to list its models.
+    FirstSignIn,
+}
 
 /// Which screen of the area shows.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -75,6 +95,26 @@ impl Area for ProvidersArea {
 
     fn background(&mut self, ctx: &AreaCtx<'_>) {
         self.local.background(ctx);
+        // A key save or a sign-in finishes wherever the user has gone meanwhile.
+        self.hub.background(ctx);
+        self.picker.background(ctx);
+    }
+
+    fn on_event(&mut self, event: &ShellEvent, ctx: &AreaCtx<'_>) {
+        if event.get::<ShowModels>().is_some() {
+            self.screen = Screen::Models;
+        }
+        match event.get() {
+            Some(ProvidersChanged::Known) => self.picker.reread(ctx),
+            Some(ProvidersChanged::FirstSignIn) => self.picker.first_sign_in(ctx),
+            None => {}
+        }
+        if *event == ShellEvent::TurnEnded {
+            self.picker.turn_ended(ctx);
+        }
+        if let Some(&crate::areas::palette::ShowProviders(screen)) = event.get() {
+            self.screen = screen;
+        }
     }
 
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
@@ -87,6 +127,12 @@ impl Area for ProvidersArea {
             }
         });
         ui.add_space(8.0);
+        if self.picker.refreshing() && self.screen != Screen::Models {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                lucid_ui_kit::widgets::one_line_label(ui, "Updating models\u{2026}");
+            });
+        }
         match self.screen {
             Screen::Hub => self.hub.ui(ui, ctx),
             Screen::Models => self.picker.ui(ui, ctx),

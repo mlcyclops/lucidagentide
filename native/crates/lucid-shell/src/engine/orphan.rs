@@ -42,23 +42,28 @@ pub enum PortHolder {
     Unknown,
 }
 
-/// `/^lucid-engine(?:\.exe)?$/i`
+/// The packaged TypeScript engine, and the program in front of it (`lucid-engine`, the crate): that one holds the port
+/// clients know, so it is what a probe of that port finds.
+const ENGINES: [&str; 2] = ["lucid-engine", "lucid-engine-rs"];
+
+/// `/^lucid-engine(?:\.exe)?$/i`, and the same for `lucid-engine-rs`.
 fn engine_name(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
-    n == "lucid-engine" || n == "lucid-engine.exe"
+    ENGINES.contains(&n.strip_suffix(".exe").unwrap_or(&n))
 }
 
-/// `/[\\/]lucid-engine(?:\.exe)?(?:["'\s]|$)/i`
+/// `/[\\/]lucid-engine(?:\.exe)?(?:["'\s]|$)/i`, and the same for `lucid-engine-rs`.
 fn engine_in_command(command: &str) -> bool {
     let c = command.to_ascii_lowercase();
     let ends_ok = |rest: &str| {
         rest.is_empty() || rest.starts_with(['"', '\'']) || rest.starts_with(js::is_ws)
     };
     c.match_indices(['/', '\\']).any(|(at, _)| {
-        let Some(rest) = c[at + 1..].strip_prefix("lucid-engine") else {
-            return false;
+        let program = |name| {
+            let rest = c[at + 1..].strip_prefix(name)?;
+            Some(rest.strip_prefix(".exe").is_some_and(ends_ok) || ends_ok(rest))
         };
-        rest.strip_prefix(".exe").is_some_and(ends_ok) || ends_ok(rest)
+        ENGINES.into_iter().any(|name| program(name) == Some(true))
     })
 }
 
@@ -236,6 +241,30 @@ mod tests {
             "../../../../fixtures/lucid-shell/engine/orphan.json"
         ))
         .expect("fixture")
+    }
+
+    #[test]
+    fn the_program_in_front_of_the_engine_is_an_engine_too() {
+        for name in ["lucid-engine", "lucid-engine-rs", "Lucid-Engine-RS.EXE"] {
+            assert!(engine_name(name), "{name}");
+        }
+        for command in [
+            "/opt/x/bin/lucid-engine-rs --port 5319",
+            r#""C:\x\lucid-engine-rs.exe" --port 5319"#,
+            "/opt/x/bin/lucid-engine-rs",
+        ] {
+            assert!(engine_in_command(command), "{command}");
+        }
+        for name in [
+            "lucid-engine-r",
+            "lucid-engine-rs2",
+            "lucid-engine.exe.exe",
+            "engine-rs",
+            "",
+        ] {
+            assert!(!engine_name(name), "{name}");
+            assert!(!engine_in_command(&format!("/bin/{name} x")), "{name}");
+        }
     }
 
     #[test]
