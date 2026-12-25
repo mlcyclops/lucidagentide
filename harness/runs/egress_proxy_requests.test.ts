@@ -27,7 +27,8 @@ async function start(): Promise<(packet: Uint8Array) => Promise<{ rcode: number;
   let sent: Buffer[] = [];
   up.on("message", (m, r) => { sent.push(m); const a = Buffer.from(m); a[2] = 0x81; a[3] = 0x80; up.send(a, r.port, r.address); });
   await new Promise<void>((r) => up.bind(0, "127.0.0.1", () => r()));
-  proxy = new EgressProxy({ decide: (h) => ({ verdict: h.endsWith("example.com") ? "allow" : "prompt", via: "test" }), upstream: { host: "127.0.0.1", port: up.address().port } });
+  // Wide on purpose: a malformed name must be refused by the proxy itself, not by this decision.
+  proxy = new EgressProxy({ decide: (h) => ({ verdict: h.endsWith(".com") ? "allow" : "prompt", via: "test" }), upstream: { host: "127.0.0.1", port: up.address().port } });
   const { dnsPort } = await proxy.start();
   return (packet) => new Promise((resolve, reject) => {
     sent = [];

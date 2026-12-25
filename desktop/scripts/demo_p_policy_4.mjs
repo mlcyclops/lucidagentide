@@ -156,7 +156,7 @@ export async function verifyPolicy4(page, omp) {
   await click("#prevPath", "the preview address field");
   await page.keyboard.type("https://EXAMPLE.com:443/a b/../docs?q=1");
   await click("#prevOpen", "Open");
-  const src = await until(() => page.evaluate(() => [...document.querySelectorAll("iframe")].map((f) => f.src).find((s) => s.includes("example.com"))), "the preview did not load the address");
+  const src = await until(() => page.evaluate(() => [...document.querySelectorAll("iframe")].map((f) => f.src).find((s) => s && new URL(s, location.href).hostname === "example.com")), "the preview did not load the address");
   assert(src === "https://example.com/docs?q=1", `the preview loads ${src}`);
   await pause(1500);
   await shot("preview");

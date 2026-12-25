@@ -141,9 +141,10 @@ describe("store files that could not be read", () => {
       const file = join(omp, NAMES[kind]);
       const before = '{"alwaysAskHosts":["example.org"],"entries":[]}';
       writeFileSync(file, before, { mode: 0o000 });
+      // The child runs in `home`.
       const change = kind === "egress"
-        ? `const s = eg.applyEgressChoice(eg.loadEgress(), "https://example.com/", "allow-site"); fs.chmodSync(${JSON.stringify(file)}, 0o600); wl.writeStoreFile(${JSON.stringify(file)}, s);`
-        : `const s = [(w) => wl.setPosture(w, {}), (w) => wl.removeEntry(w, "x"), (w) => wl.upsertEntry(w, { id: "n1", kind: "domain", pattern: "example.com", zone: "external", scope: "always" })].reduce((w, f) => f(w), wl.loadWhitelist()); fs.chmodSync(${JSON.stringify(file)}, 0o600); wl.saveWhitelist(s);`;
+        ? `const file = process.cwd() + "/.omp/lucid-egress.json"; const s = eg.applyEgressChoice(eg.loadEgress(), "https://example.com/", "allow-site"); fs.chmodSync(file, 0o600); wl.writeStoreFile(file, s);`
+        : `const s = [(w) => wl.setPosture(w, {}), (w) => wl.removeEntry(w, "x"), (w) => wl.upsertEntry(w, { id: "n1", kind: "domain", pattern: "example.com", zone: "external", scope: "always" })].reduce((w, f) => f(w), wl.loadWhitelist()); fs.chmodSync(".omp/lucid-whitelist.json", 0o600); wl.saveWhitelist(s);`;
       inHome(home, change);
       expect(readFileSync(file, "utf8")).toContain("example.com");
       expect(readFileSync(file, "utf8")).not.toContain("unreadable");
