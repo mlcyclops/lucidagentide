@@ -30,10 +30,10 @@ enum UiMode {
 /// In the order they are drawn.
 const MODES: [UiMode; 3] = [UiMode::Agent, UiMode::Ask, UiMode::Plan];
 const NAMES: [&str; 3] = ["Agent", "Ask", "Plan"];
-/// `MODE_DESC`, as tips.
+/// `MODE_DESC`, as tips. Ask does not say "each tool call", as the original does: omp asks only for some tools.
 const TIPS: [&str; 3] = [
     "Agent|Edits files and runs tools autonomously.",
-    "Ask|Asks you to approve each tool call before it runs.",
+    "Ask|Asks you about file edits and risky commands. Some tools still run without asking.",
     "Plan|Read-only - drafts a plan, makes no changes.",
 ];
 
