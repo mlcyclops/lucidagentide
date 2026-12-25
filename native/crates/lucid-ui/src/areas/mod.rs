@@ -33,6 +33,7 @@ pub mod ide;
 pub mod jobs;
 pub mod kgw;
 pub mod knowledge_flat;
+pub(crate) mod lucid_art;
 pub mod mascot;
 pub(crate) mod omp_lists;
 pub mod onboarding;

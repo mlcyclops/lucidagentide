@@ -9,10 +9,12 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use egui::{Align2, Color32, CornerRadius, FontId, Rect, Stroke, Ui, pos2, vec2};
+use egui::{Align2, CornerRadius, FontId, Rect, Stroke, Ui, pos2, vec2};
 use lucid_ui_kit::theme::Palette;
 
+use crate::areas::fleet::agents::suit_of;
 use crate::areas::fleet::wire::Lane;
+use crate::areas::lucid_art::{WALKER_RATIO, Walk, loop_offset, walker};
 
 /// `CYCLE_MS`: one status line this long.
 pub const CYCLE_MS: f64 = 2600.0;
@@ -250,10 +252,12 @@ impl Spinups {
     }
 
     /// Draws the lane's walker over its card `card` at `now` (ms), if it has one.
-    pub(crate) fn draw(&self, ui: &mut Ui, p: &Palette, lane: &str, card: Rect, now: f64) {
-        let Some(w) = self.walkers.get(lane) else {
+    /// He wears the colors of its folder's Agent.
+    pub(crate) fn draw(&self, ui: &mut Ui, p: &Palette, lane: &Lane, card: Rect, now: f64) {
+        let Some(w) = self.walkers.get(&lane.id) else {
             return;
         };
+        let suit = suit_of(ui.ctx(), &lane.cwd);
         ui.ctx().request_repaint_after(Duration::from_millis(100));
         let shown = w.shown(now);
         let mut painter = ui.painter_at(card);
@@ -265,7 +269,7 @@ impl Spinups {
         let tr = walk_track(
             f64::from(track),
             bubble_w,
-            f64::from(WALKER_H * 40.0 / 48.0),
+            f64::from(WALKER_H * WALKER_RATIO),
             WALK_SPEED,
         );
         let along = if calm || tr.run <= 0.0 {
@@ -274,23 +278,28 @@ impl Spinups {
             let phase = ((now - w.started) / 1000.0 / tr.dur).rem_euclid(1.0);
             tr.inset + tr.run * (1.0 - (2.0 * phase - 1.0).abs())
         };
-        let stride = if calm {
-            0.0
-        } else {
-            (now / 1000.0 * 8.0).sin() * 3.0
-        };
+        // `spwFace`: out to the right, back to the left; ready, he stands and hops.
+        let right = ((now - w.started) / 1000.0 / tr.dur).rem_euclid(1.0) < 0.5;
+        let marching = !calm && w.phase == Phase::Start;
         let feet = pos2(
             card.left() + px(along),
             card.bottom() - FLOOR_PAD - shown.hop,
         );
-        figure(&painter, p, feet, px(stride));
+        let body = Rect::from_min_size(
+            feet - vec2(WALKER_H * WALKER_RATIO / 2.0, WALKER_H),
+            vec2(WALKER_H * WALKER_RATIO, WALKER_H),
+        );
+        let id = egui::Id::unique(("spinup-art", &lane.id));
+        let clock = now / 1000.0 + loop_offset(&lane.cwd);
+        let walk = Walk { marching, right };
+        walker(&painter, (id, body), &suit, clock, walk);
         if shown.text.is_empty() {
             return;
         }
         bubble(&painter, p, card, feet, px(bubble_w), &shown);
         // Screen readers hear the first line and the ready line only (aria-live polite, else off).
         ui.ctx()
-            .accesskit_node_builder(ui.make_persistent_id(("spinup", lane)), |n| {
+            .accesskit_node_builder(ui.make_persistent_id(("spinup", &lane.id)), |n| {
                 n.set_role(egui::accesskit::Role::Status);
                 n.set_label(shown.text.as_str());
                 n.set_live(shown.live);
@@ -413,32 +422,6 @@ fn bubble(
             col("green-txt"),
         ),
     };
-}
-
-/// The standing figure: head with a headband, body and two legs `stride` px apart in step.
-fn figure(painter: &egui::Painter, p: &Palette, feet: egui::Pos2, stride: f32) {
-    let col = |t: &str| p.color(t).unwrap_or_default();
-    let skin = Color32::from_rgb(0xf1, 0xc2, 0x9a);
-    let suit = col("txt");
-    painter.line_segment(
-        [feet + vec2(-3.0, -14.0), feet + vec2(-3.0 + stride, 0.0)],
-        Stroke::new(3.0, suit),
-    );
-    painter.line_segment(
-        [feet + vec2(3.0, -14.0), feet + vec2(3.0 - stride, 0.0)],
-        Stroke::new(3.0, suit),
-    );
-    painter.rect_filled(
-        Rect::from_center_size(feet + vec2(0.0, -22.0), vec2(14.0, 18.0)),
-        4.0,
-        suit,
-    );
-    painter.circle_filled(feet + vec2(0.0, -36.0), 7.5, skin);
-    painter.rect_filled(
-        Rect::from_center_size(feet + vec2(0.0, -38.0), vec2(16.0, 3.0)),
-        1.0,
-        col("accent"),
-    );
 }
 
 #[cfg(test)]

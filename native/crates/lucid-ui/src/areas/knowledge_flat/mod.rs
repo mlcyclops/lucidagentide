@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 use self::canvas::{Canvas, CanvasEvent, Marks};
 use super::settings::fetch::Call;
 use super::settings::security::perf_tier::{
-    CapNode, PerfSignals, Power, cap_graph, graph_opts, normalize_perf_mode, resolve_tier,
+    CapNode, PERF_KEY, PerfSignals, Power, cap_graph, graph_opts, normalize_perf_mode, resolve_tier,
 };
 use super::settings::security::system_guard::{
     GuardAction, SystemStatus, guard_blocked_ui, resource_panel_ui, system_status,
@@ -36,9 +36,6 @@ use crate::kg_picker::{GraphMode, KgViewState};
 pub fn area() -> Box<dyn Area> {
     Box::new(Knowledge::default())
 }
-
-/// The preference the renderer keeps the performance mode under (`perf_tier.ts`).
-const PERF_KEY: &str = "lucid.perfMode";
 
 /// One fact as the side panel shows it.
 struct FactText {

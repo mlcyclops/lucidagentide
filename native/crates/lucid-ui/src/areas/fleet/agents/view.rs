@@ -13,8 +13,10 @@ use egui::{
     RichText, Role, ScrollArea, Sense, Slider, Stroke, StrokeKind, TextEdit, Ui, WidgetInfo, pos2,
     vec2,
 };
-use lucid_ui_kit::look::look;
-use lucid_ui_kit::paint::{BoxShadow, Gradient, alpha, box_shadows, fill_rect, mix, paint_icon};
+use lucid_ui_kit::look::{T, T_FAST, look, motion};
+use lucid_ui_kit::paint::{
+    BoxShadow, Gradient, GradientShape, alpha, box_shadows, fill_rect, mix, paint_icon, ring_light,
+};
 use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::type_scale::TypeStyle;
 use lucid_ui_kit::widgets::tooltip;
@@ -22,11 +24,15 @@ use lucid_ui_kit::widgets::tooltip;
 use super::super::super::AreaCtx;
 use super::super::activate::folder::FolderOutcome;
 use super::super::activate::takeover::{busy_sheet, folder_name};
-use super::art::{AgentPalette, ArtState, agent_art, palette_of, theme_palette, toggle_art};
+use super::art::{AgentPalette, ArtState, palette_of, theme_palette};
 use super::geom::{arrow_state, page_target, place_module, scroll_target, slot_for};
 use super::store::{self, AgentColor, AgentRecord, Purpose, Theme, norm_folder};
 use super::{
     ADD_ID, Activate, AddFlow, Agents, HOVER_GRACE_S, HOVER_INTENT_S, Module, RING_S, UNDO_S,
+};
+use crate::areas::lucid_art::{
+    BRICK_RATIO, Doing, EASE_IN_OUT, EASE_OUT_LUCID, Lucid, SMOOTH_FPS, Toggle, bezier, frames,
+    loop_offset, next_step, turn,
 };
 use crate::areas::settings::form::clicked_once;
 
@@ -39,7 +45,13 @@ const TILE_GAP: f32 = 7.0;
 /// `.tile { border-radius }`.
 const TILE_R: f32 = 12.0;
 /// `.agr-art`: 28 tall in the shape the art is drawn in.
-const ART: egui::Vec2 = vec2(37.0, 28.0);
+const ART: egui::Vec2 = vec2(28.0 * BRICK_RATIO, 28.0);
+/// `.agr-ph-art .agr-art`: the figure in a popout's head.
+const HEAD_ART: egui::Vec2 = vec2(46.0 * BRICK_RATIO, 46.0);
+/// How long the light of an ended turn runs (`tileRace`, `tileShine`).
+const RACE_S: f64 = 1.5;
+/// How long a dropped tile slides into its place.
+const DROP_S: f64 = 0.18;
 /// `.agr-arrow`.
 const ARROW_H: f32 = 14.0;
 /// `.agents-view:not(:hover)`: how much of a resting tile shows.
@@ -186,8 +198,17 @@ fn toggle(ui: &mut Ui, s: &mut Agents, rect: Rect) {
         "Show Agents"
     };
     resp.widget_info(|| WidgetInfo::selected(Role::Button, true, s.shown, name));
+    let now = ui.input(|i| i.time);
+    s.toggle_hover = resp.hovered().then(|| s.toggle_hover.unwrap_or(now));
+    let since = now - *s.toggle_since.get_or_insert(now);
+    let still = s.motion.still;
     let l = look(ui.ctx());
     let p = ui.painter();
+    // `.agr-toggle:hover`: lifted by a pixel.
+    let up = ui
+        .ctx()
+        .animate_bool_with_time(resp.id, resp.hovered(), motion(ui.ctx(), T_FAST));
+    let rect = rect.translate(vec2(0.0, -up));
     if s.shown {
         let glow = BoxShadow {
             offset: vec2(0.0, 0.0),
@@ -211,12 +232,43 @@ fn toggle(ui: &mut Ui, s: &mut Agents, rect: Rect) {
     if resp.has_focus() {
         p.rect_stroke(rect, 8, ui.visuals().selection.stroke, StrokeKind::Inside);
     }
+    if let (Some(from), false) = (s.toggle_hover, still) {
+        // `.agr-toggle:hover::after`: a light runs around it.
+        let light = Gradient {
+            shape: GradientShape::Linear { deg: 90.0 },
+            stops: vec![
+                (0.50, Color32::TRANSPARENT),
+                (0.72, alpha(l.hero, 0.5)),
+                (0.86, l.hero),
+                (0.90, l.tint),
+                (0.96, Color32::TRANSPARENT),
+            ],
+        };
+        ring_light(
+            p,
+            rect.expand(1.0),
+            9.0,
+            1.4,
+            turn(now - from, 1.8) * 360.0,
+            &light,
+        );
+        next_step(p, SMOOTH_FPS);
+    }
     // `.agr-tb-fig`: muted until it is on or under the pointer.
     let mut p = p.clone();
     if !s.shown && !resp.hovered() {
         p.multiply_opacity(0.8);
     }
-    toggle_art(&p, rect.center(), 22.0);
+    let hover = s.toggle_hover.map(|from| now - from);
+    let art = Rect::from_center_size(rect.center(), vec2(24.0, 24.0));
+    let suit = theme_palette(Theme::Lucid).suit();
+    let face = Toggle {
+        on: s.shown,
+        since,
+        hover,
+        still,
+    };
+    face.draw(&p, art, &suit);
     let clicked = resp.clicked();
     tooltip(resp, if s.shown { TOGGLE_ON } else { TOGGLE_OFF });
     if clicked {
@@ -317,9 +369,26 @@ fn triangle(ui: &Ui, center: egui::Pos2, dir: egui::Vec2, color: Color32) {
     ));
 }
 
+/// How a tile shows.
+struct TileLook {
+    st: ArtState,
+    doing: Doing,
+    /// At full strength: open, focused, dragged or just done.
+    lit: bool,
+    /// How far it is raised under the pointer, 0 to 1.
+    raised: f32,
+    /// Seconds since a turn ended in its folder.
+    ring: Option<f64>,
+    still: bool,
+}
+
 /// Paints one tile (its box, brick, LED and name) at `drawn`.
-fn paint_tile(ui: &Ui, a: &AgentRecord, name: &str, drawn: Rect, state: (ArtState, bool)) {
-    let (st, lit) = state;
+fn paint_tile(ui: &Ui, a: &AgentRecord, name: &str, drawn: Rect, t: &TileLook) {
+    let (st, lit) = (t.st, t.lit);
+    let now = ui.input(|i| i.time);
+    let clock = now + loop_offset(&a.id);
+    // `.tile:hover`.
+    let drawn = drawn.translate(vec2(0.0, -2.0 * t.raised));
     let pal = palette_of(a);
     let l = look(ui.ctx());
     let painter = ui.painter();
@@ -328,20 +397,94 @@ fn paint_tile(ui: &Ui, a: &AgentRecord, name: &str, drawn: Rect, state: (ArtStat
     if !lit && st != ArtState::Work && !ui.rect_contains_pointer(ui.clip_rect()) {
         quiet.multiply_opacity(REST);
     }
+    let glow = t.raised.max(if lit { 1.0 } else { 0.0 });
+    let shadow = |y: f32, blur: f32, spread: f32, color: Color32, inset: bool| BoxShadow {
+        offset: vec2(0.0, y),
+        blur,
+        spread,
+        color,
+        inset,
+    };
+    let below = [
+        shadow(2.0, 6.0, -4.0, alpha(l.shade, 0.5), false),
+        shadow(10.0, 22.0, -12.0, alpha(pal.g, 0.55 * glow), false),
+    ];
+    box_shadows(&quiet, drawn, TILE_R, below.iter());
     let fill = Gradient::linear(162.0, l.bg_3, l.bg_2);
     fill_rect(&quiet, drawn, TILE_R, &fill.into());
-    let border = if lit {
-        mix(pal.g, 0.34, l.line)
-    } else {
-        l.line
-    };
+    let inside = [shadow(1.0, 0.0, 0.0, alpha(l.tint, 0.045), true)];
+    box_shadows(&quiet, drawn, TILE_R, inside.iter());
+    let border = mix(pal.g, 0.34 * glow, l.line);
     quiet.rect_stroke(drawn, TILE_R, Stroke::new(1.0, border), StrokeKind::Inside);
     let art = Rect::from_center_size(pos2(drawn.center().x, drawn.top() + 5.0 + ART.y / 2.0), ART);
-    agent_art(&quiet, art, &pal, st);
+    Lucid {
+        id: Id::unique(("agent-art", &a.id)),
+        suit: &pal.suit(),
+        doing: t.doing,
+        t: clock,
+        still: t.still,
+    }
+    .in_brick(&quiet, art);
     if st == ArtState::Work {
-        painter.circle_filled(drawn.right_top() + vec2(-7.5, 7.5), 2.5, pal.g);
+        // `agrLed`, on the figures' clock.
+        let pulse = if t.still {
+            1.0
+        } else {
+            frames(
+                turn(clock, 2.4),
+                EASE_IN_OUT,
+                &[(0.0, 1.0), (0.5, 0.35), (1.0, 1.0)],
+            )
+        };
+        let led = Rect::from_center_size(drawn.right_top() + vec2(-7.5, 7.5), vec2(5.0, 5.0));
+        let halo = [shadow(0.0, 6.0, 0.0, alpha(pal.g, pulse), false)];
+        box_shadows(painter, led, 2.5, halo.iter());
+        painter.circle_filled(led.center(), 2.5, alpha(pal.g, pulse));
     }
     caption(ui, drawn, name, l.txt);
+    if let (Some(since), false) = (t.ring.filter(|s| *s < RACE_S), t.still) {
+        race(ui, drawn, &pal, since);
+    }
+}
+
+/// `.tile.changed`: a turn ended here. A light runs twice around the tile and a shine crosses it.
+fn race(ui: &Ui, tile: Rect, pal: &AgentPalette, since: f64) {
+    let l = look(ui.ctx());
+    let p = turn(since, RACE_S);
+    next_step(ui.painter(), 2.0 * SMOOTH_FPS);
+    let shine = frames(p, EASE_OUT_LUCID, &[(0.0, -1.3), (0.55, 1.3)]);
+    let band = Gradient {
+        shape: GradientShape::Linear { deg: 115.0 },
+        stops: vec![
+            (0.32, Color32::TRANSPARENT),
+            (0.50, mix(pal.g, 0.30, l.tint)),
+            (0.68, Color32::TRANSPARENT),
+        ],
+    };
+    let over = tile.translate(vec2(shine * tile.width(), 0.0));
+    let inside = ui
+        .painter()
+        .with_clip_rect(tile.shrink(1.0).intersect(ui.clip_rect()));
+    fill_rect(&inside, over, 0, &band.into());
+    let fade = frames(p, EASE_OUT_LUCID, &[(0.0, 0.0), (0.12, 1.0), (1.0, 0.0)]);
+    let light = Gradient {
+        shape: GradientShape::Linear { deg: 90.0 },
+        stops: vec![
+            (0.52, Color32::TRANSPARENT),
+            (0.70, alpha(pal.g, 0.55 * fade)),
+            (0.84, alpha(pal.g, fade)),
+            (0.89, alpha(l.tint, fade)),
+            (0.95, Color32::TRANSPARENT),
+        ],
+    };
+    ring_light(
+        ui.painter(),
+        tile,
+        TILE_R,
+        1.5,
+        720.0 * bezier(EASE_OUT_LUCID, p),
+        &light,
+    );
 }
 
 /// `.agr-tile .l`: the name, on one line at the bottom of its tile.
@@ -372,7 +515,16 @@ fn tiles(ui: &mut Ui, s: &mut Agents, now: f64) {
     let mut rects: Vec<Rect> = Vec::with_capacity(agents.len() + 1);
     let mut hovered_any = false;
     let mut key: Option<(String, KeyAct)> = None;
-    for a in &agents {
+    let idle: Vec<&str> = agents
+        .iter()
+        .map(|a| a.id.as_str())
+        .filter(|id| !s.working.contains(*id))
+        .collect();
+    s.motion
+        .tick(now, if s.drag.is_none() { &idle } else { &[] });
+    let sliding = Sliding::now(ui, s, ui.cursor().top());
+    let mut top = None;
+    for (i, a) in agents.iter().enumerate() {
         let name = names.get(&a.id).map_or(a.path.as_str(), String::as_str);
         // The tile's widget id is its folder, so focus and clicks follow the Agent when the list
         // changes around it.
@@ -392,17 +544,33 @@ fn tiles(ui: &mut Ui, s: &mut Agents, now: f64) {
             ui.scroll_to_rect(rect, None);
             s.focus = None;
         }
-        let drawn = match (&s.drag, ui.ctx().pointer_latest_pos()) {
-            (Some((id, y0)), Some(ptr)) if *id == a.id => rect.translate(vec2(0.0, ptr.y - y0)),
-            _ => rect,
-        };
-        let ring = s.rings.get(&a.id).is_some_and(|t| now - t < RING_S);
-        if ring {
+        let (dy, watch) = sliding.as_ref().map_or((0.0, None), |d| d.of(i));
+        let drawn = rect.translate(vec2(0.0, slide(ui, s, &a.id, dy, now)));
+        let ring = s.rings.get(&a.id).map(|t| now - t).filter(|t| *t < RING_S);
+        if ring.is_some() {
             repaint_in(ui, 200);
         }
         let hot = s.module.as_ref().is_some_and(|m| m.id == a.id);
-        let lit = ring || hot || resp.has_focus() || drawn != rect;
-        paint_tile(ui, a, name, drawn, (art_state(s, &a.id), lit));
+        let dragged = s.drag.as_ref().is_some_and(|d| d.0 == a.id);
+        let st = art_state(s, &a.id);
+        let shown = TileLook {
+            st,
+            doing: s.motion.doing(&a.id, st, watch, now),
+            lit: ring.is_some() || hot || resp.has_focus() || dragged,
+            raised: ui.ctx().animate_bool_with_time(
+                resp.id,
+                resp.hovered() && s.drag.is_none(),
+                motion(ui.ctx(), T_FAST),
+            ),
+            ring,
+            still: s.motion.still,
+        };
+        if dragged {
+            // Over the others, painted after them.
+            top = Some((a, name, drawn, shown));
+        } else {
+            paint_tile(ui, a, name, drawn, &shown);
+        }
         hovered_any |= tile_hover(ui, s, &resp, &a.id, now);
         if resp.clicked() {
             s.add = None;
@@ -425,6 +593,9 @@ fn tiles(ui: &mut Ui, s: &mut Agents, now: f64) {
         }
         tile_drag(ui, s, &resp, &a.id, rect, &rects);
     }
+    if let Some((a, name, drawn, shown)) = top {
+        paint_tile(ui, a, name, drawn, &shown);
+    }
     rects.push(add_tile(ui, s, w));
     if !hovered_any {
         s.hover = None;
@@ -433,6 +604,83 @@ fn tiles(ui: &mut Ui, s: &mut Agents, now: f64) {
         key_move(ui, s, &id, k);
     }
     s.tile_rects = rects;
+}
+
+/// A tile on its way to another place.
+struct Sliding {
+    /// Its place in the list, and the one it would drop in.
+    from: usize,
+    slot: usize,
+    /// How far the pointer took it.
+    dy: f32,
+}
+
+impl Sliding {
+    /// The tile that is dragged now; `first` is the top of the first tile.
+    fn now(ui: &Ui, s: &Agents, first: f32) -> Option<Self> {
+        let (id, y0) = s.drag.as_ref()?;
+        let from = s.doc.agents.iter().position(|a| &a.id == id)?;
+        let dy = ui.ctx().pointer_latest_pos()?.y - y0;
+        let slot = drop_slot(s.doc.agents.len(), from, first, dy);
+        Some(Self { from, slot, dy })
+    }
+
+    /// How far tile `i` is from its place, and whether it looks up or down at the dragged one (`dragMove`).
+    fn of(&self, i: usize) -> (f32, Option<bool>) {
+        if i == self.from {
+            return (self.dy, None);
+        }
+        let pitch = TILE_H + TILE_GAP;
+        // Its place among the others.
+        let k = if i > self.from { i - 1 } else { i };
+        let shift = match i > self.from {
+            true if k < self.slot => -pitch,
+            false if k >= self.slot => pitch,
+            _ => 0.0,
+        };
+        let (lo, hi) = (self.from.min(self.slot), self.from.max(self.slot));
+        let near = k + 1 == self.slot || k == self.slot || (lo..=hi).contains(&i);
+        let row = |n: usize| f32::from(u16::try_from(n).unwrap_or(u16::MAX)) * pitch;
+        let above = row(self.from) + self.dy < row(i) + shift;
+        (shift, near.then_some(above))
+    }
+}
+
+/// The place a tile dragged by `dy` from `from` drops in: the other tiles sit at a fixed pitch from `first` on.
+fn drop_slot(count: usize, from: usize, first: f32, dy: f32) -> usize {
+    let mut y = first + TILE_H / 2.0;
+    let mut center = y;
+    let mut others = Vec::with_capacity(count);
+    for i in 0..count {
+        if i == from {
+            center = y + dy;
+        } else {
+            others.push(y);
+        }
+        y += TILE_H + TILE_GAP;
+    }
+    slot_for(&others, center)
+}
+
+/// How far to draw tile `id` from its place: `dy` at once for the dragged one, sliding for those that make room,
+/// and back into its place after the drop.
+fn slide(ui: &Ui, s: &Agents, id: &str, dy: f32, now: f64) -> f32 {
+    let dragged = s.drag.as_ref().map(|d| d.0.as_str());
+    let time = if dragged.is_some() && dragged != Some(id) && !s.motion.still {
+        T
+    } else {
+        0.0
+    };
+    let at = ui
+        .ctx()
+        .animate_value_with_time(Id::unique(("agent-slide", id)), dy, time);
+    match &s.dropped {
+        Some((who, off, since)) if who == id && now - since < DROP_S && !s.motion.still => {
+            next_step(ui.painter(), 2.0 * SMOOTH_FPS);
+            off * (1.0 - bezier(EASE_OUT_LUCID, turn(now - since, DROP_S)))
+        }
+        _ => at,
+    }
 }
 
 /// Hover intent: 140 ms over a tile opens its module. True while the tile is hovered.
@@ -496,6 +744,7 @@ fn key_move(ui: &Ui, s: &mut Agents, id: &str, k: KeyAct) {
             s.module = None;
             let next = store::move_agent(&s.doc, &id, isize::try_from(to).unwrap_or(0));
             s.commit(ui.ctx(), next);
+            s.motion.moved(&s.doc.agents, i, to, ui.input(|i| i.time));
             s.focus = Some(id);
         }
     } else if let Some(to) = to {
@@ -524,20 +773,19 @@ fn tile_drag(ui: &Ui, s: &mut Agents, resp: &Response, id: &str, rect: Rect, dra
     let (Some((dragged, y0)), Some(ptr)) = (s.drag.take(), ui.ctx().pointer_latest_pos()) else {
         return;
     };
-    let center = rect.center().y + ptr.y - y0;
-    // Tiles below the dragged one are not laid out yet this frame: they sit at a fixed pitch.
+    let Some(from) = s.doc.agents.iter().position(|a| a.id == dragged) else {
+        return;
+    };
     let first = drawn.first().map_or(rect.top(), Rect::top);
-    let mut y = first + TILE_H / 2.0;
-    let mut others = Vec::with_capacity(count);
-    for a in &s.doc.agents {
-        if a.id != dragged {
-            others.push(y);
-        }
-        y += TILE_H + TILE_GAP;
-    }
-    let slot = slot_for(&others, center);
+    let dy = ptr.y - y0;
+    let slot = drop_slot(count, from, first, dy);
     let next = store::move_agent(&s.doc, &dragged, isize::try_from(slot).unwrap_or(0));
     s.commit(ui.ctx(), next);
+    let now = ui.input(|i| i.time);
+    s.motion.moved(&s.doc.agents, from, slot, now);
+    // It was let go beside its place: that far it slides.
+    let row = |n: usize| f32::from(u16::try_from(n).unwrap_or(u16::MAX)) * (TILE_H + TILE_GAP);
+    s.dropped = Some((dragged.clone(), row(from) + dy - row(slot), now));
     s.focus = Some(dragged);
 }
 
@@ -639,13 +887,25 @@ struct Head<'a> {
     name: &'a str,
     line: &'a str,
     st: ArtState,
+    still: bool,
 }
 
 /// The module header: art, name (or the rename field), path, purpose and live state line.
 fn module_head(ui: &mut Ui, p: &Palette, h: &Head<'_>, md: &mut Module, ev: &mut ModuleEvents) {
     ui.horizontal(|ui| {
-        let (art, _) = ui.allocate_exact_size(vec2(54.0, 40.0), Sense::hover());
-        agent_art(ui.painter(), art, h.pal, h.st);
+        let (art, _) = ui.allocate_exact_size(HEAD_ART, Sense::hover());
+        let doing = match h.st {
+            ArtState::Work => Doing::Work,
+            ArtState::Idle => Doing::Idle,
+        };
+        Lucid {
+            id: Id::unique("agent-module-art"),
+            suit: &h.pal.suit(),
+            doing,
+            t: ui.input(|i| i.time) + loop_offset(&h.a.id),
+            still: h.still,
+        }
+        .in_brick(ui.painter(), art);
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
             if let Some(text) = &mut md.rename {
@@ -807,6 +1067,7 @@ fn module(ui: &mut Ui, ctx: &AreaCtx<'_>, s: &mut Agents, now: f64, screen: Rect
         name: &name,
         line: &line,
         st: art_state(s, &agent.id),
+        still: s.motion.still,
     };
     let mut ev = ModuleEvents::default();
     let out = popout(ui, "agents-module", anchor, pal.g, screen, |ui| {
@@ -953,8 +1214,15 @@ fn add_head(ui: &mut Ui, p: &Palette, add: &mut AddFlow) -> bool {
     let mut enter = false;
     let brand = theme_palette(Theme::Lucid);
     ui.horizontal(|ui| {
-        let (art, _) = ui.allocate_exact_size(vec2(54.0, 40.0), Sense::hover());
-        agent_art(ui.painter(), art, &brand, ArtState::Idle);
+        let (art, _) = ui.allocate_exact_size(HEAD_ART, Sense::hover());
+        Lucid {
+            id: Id::unique("agent-add-art"),
+            suit: &brand.suit(),
+            doing: Doing::Idle,
+            t: 0.0,
+            still: true,
+        }
+        .in_brick(ui.painter(), art);
         ui.vertical(|ui| {
             let Some(path) = add.path.clone() else {
                 ui.add(Label::new(RichText::new("Add an Agent").strong()).truncate());

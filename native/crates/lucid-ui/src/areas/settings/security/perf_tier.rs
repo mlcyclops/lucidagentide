@@ -9,6 +9,9 @@ use std::collections::HashSet;
 
 use super::gpu_probe::GpuClass;
 
+/// The preference the performance mode is kept under.
+pub(crate) const PERF_KEY: &str = "lucid.perfMode";
+
 /// A render tier, weakest first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]

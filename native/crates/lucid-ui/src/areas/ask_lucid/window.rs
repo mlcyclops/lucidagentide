@@ -15,6 +15,8 @@ use egui::{
     Align, Color32, CornerRadius, Frame, Key, Layout, Margin, Modifiers, PointerButton, Pos2, Rect,
     Response, Sense, Stroke, StrokeKind, Ui, UiBuilder, WidgetInfo, vec2,
 };
+use lucid_ui_kit::look::reduced_motion;
+use lucid_ui_kit::paint::{BoxShadow, alpha, box_shadows, mix};
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, tooltip};
 
 use super::dock::{
@@ -23,6 +25,8 @@ use super::dock::{
     place_float, resize_float, serialize_dock_state, snap_zone,
 };
 use super::panel::AskLucid;
+use crate::areas::fleet::{Theme, theme_palette};
+use crate::areas::lucid_art::{Doing, EASE_IN_OUT, Lucid, frames, turn};
 use crate::areas::{AreaCtx, EngineCall, PrefsWriteError};
 
 /// The warm-up route the panel posts to when it opens (`bridge.askLucidWarm`, dev.ts:7576).
@@ -47,6 +51,8 @@ const PILL_ROOM: f32 = 130.0;
 const PULL: f32 = 8.0;
 /// How often an animated figure or pill repaints.
 const FRAME: Duration = Duration::from_millis(66);
+/// `.al-fig`.
+const FIGURE: f32 = 40.0;
 /// Header drag id, relative to the window.
 const HEAD_ID: &str = "ask-lucid-dock-head";
 /// The eight floating handles (`HANDLES`).
@@ -961,7 +967,7 @@ pub(super) fn head(
     p: &mut AskLucid,
     ui: &mut Ui,
     now: f64,
-    figure: Figure,
+    figure: (Figure, f32),
     content: impl FnOnce(&mut Ui),
 ) {
     if !p.window.active {
@@ -1001,7 +1007,7 @@ pub(super) fn head(
             }
             ui.add_space(4.0);
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                figure_ui(ui, figure, now);
+                figure_ui(ui, figure.0, figure.1, now);
                 ui.vertical(content);
             });
         });
@@ -1035,54 +1041,57 @@ pub(super) fn head(
     }
 }
 
-/// The header figure (ASK-013): a drawn Lucid-green mark whose state is its accessible text.
-/// Idle breathes, working shows three typing dots, done flashes a check, error flashes red.
-fn figure_ui(ui: &mut Ui, figure: Figure, now: f64) {
-    let (rect, resp) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::hover());
+/// How much of a flash that began at `since` is over, 0 to 1.
+pub(super) fn flash_share(since: f64, now: f64) -> f32 {
+    turn((now - since).clamp(0.0, FLASH_S - 0.001), FLASH_S)
+}
+
+/// The header figure (ASK-013, `.al-fig`): the mini Lucid, typing while a question is out, with a glow that
+/// swells green for an answer and red for a failure. `share` is how much of that flash is over, 0 to 1.
+fn figure_ui(ui: &mut Ui, figure: Figure, share: f32, now: f64) {
+    let (rect, resp) = ui.allocate_exact_size(vec2(FIGURE, FIGURE), Sense::hover());
     resp.widget_info(|| WidgetInfo::labeled(egui::Role::Image, true, figure.label()));
-    let green = Color32::from_rgb(0x3d, 0xd6, 0x8c);
+    let still = reduced_motion(ui.ctx());
+    let pal = theme_palette(Theme::Lucid);
     let red = ui.visuals().error_fg_color;
-    let c = rect.center();
-    let phase = pt((now % 1.6) / 1.6 * std::f64::consts::TAU);
-    let painter = ui.painter();
-    match figure {
-        Figure::Idle => {
-            let r = 11.0 + 1.2 * phase.sin();
-            painter.circle_filled(c, r, green.gamma_multiply(0.85));
-            painter.circle_filled(c + vec2(-4.0, -2.0), 1.6, Color32::BLACK);
-            painter.circle_filled(c + vec2(4.0, -2.0), 1.6, Color32::BLACK);
-        }
-        Figure::Working => {
-            painter.circle_filled(c, 12.0, green.gamma_multiply(0.85));
-            for i in 0..3_u8 {
-                let k = f32::from(i);
-                let lift = 2.0 * (phase - k * 0.9).sin().max(0.0);
-                painter.circle_filled(c + vec2(-5.0 + 5.0 * k, 1.0 - lift), 1.8, Color32::BLACK);
-            }
-        }
-        Figure::Done => {
-            painter.circle_filled(c, 12.0, green);
-            painter.add(egui::Shape::line(
-                vec![
-                    c + vec2(-5.0, 0.0),
-                    c + vec2(-1.5, 4.0),
-                    c + vec2(5.5, -4.0),
-                ],
-                Stroke::new(2.0, Color32::BLACK),
-            ));
-        }
-        Figure::Error => {
-            painter.circle_filled(c, 12.0, green.gamma_multiply(0.5));
-            painter.circle_stroke(c, 12.0, Stroke::new(2.0, red));
-            painter.line_segment(
-                [c + vec2(0.0, -6.0), c + vec2(0.0, 2.0)],
-                Stroke::new(2.0, red),
-            );
-            painter.circle_filled(c + vec2(0.0, 6.0), 1.3, red);
-        }
+    // `alFigOk`, `alFigErr`: up to a quarter of the way, then back.
+    let swell = if still {
+        1.0
+    } else {
+        frames(share, EASE_IN_OUT, &[(0.0, 0.0), (0.25, 1.0), (1.0, 0.0)])
+    };
+    let (color, blur, opacity) = match figure {
+        Figure::Done => (pal.g, 12.0 + 16.0 * swell, 0.35 + 0.65 * swell),
+        Figure::Error => (
+            mix(red, swell, pal.g),
+            12.0 + 8.0 * swell,
+            0.35 + 0.65 * swell,
+        ),
+        Figure::Idle | Figure::Working => (pal.g, 12.0, 0.35),
+    };
+    let halo = [BoxShadow {
+        offset: egui::Vec2::ZERO,
+        blur,
+        spread: -6.0,
+        color: alpha(color, opacity),
+        inset: false,
+    }];
+    box_shadows(ui.painter(), rect.shrink(5.0), FIGURE / 2.0, halo.iter());
+    let doing = if figure == Figure::Working {
+        Doing::Work
+    } else {
+        Doing::Idle
+    };
+    Lucid {
+        id: egui::Id::unique("ask-lucid-figure"),
+        suit: &pal.suit(),
+        doing,
+        t: now,
+        still,
     }
-    // Paused while hidden: only a drawn figure asks for frames, and only while it moves.
-    if matches!(figure, Figure::Idle | Figure::Working) {
+    .alone(ui.painter(), rect);
+    // Only a drawn figure asks for frames, and only while it moves.
+    if matches!(figure, Figure::Done | Figure::Error) {
         ui.ctx().request_repaint_after(FRAME);
     }
 }

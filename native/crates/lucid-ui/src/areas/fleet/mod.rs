@@ -12,7 +12,7 @@
 mod actions;
 pub mod activate;
 mod agents;
-pub(crate) use agents::{Purpose, purpose_of};
+pub(crate) use agents::{Purpose, Theme, purpose_of, theme_palette};
 mod allowed;
 pub mod builder;
 mod card_models;

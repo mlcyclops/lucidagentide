@@ -11,6 +11,7 @@
 
 mod art;
 mod geom;
+mod motion;
 mod store;
 mod view;
 
@@ -26,23 +27,40 @@ use super::activate::takeover::{
     ALREADY_MOVING, BusyChoice, STOP_FAILED, TakeoverQueue, same_folder,
 };
 use super::wire::FleetStatus;
+use crate::areas::lucid_art::Suit;
+use crate::areas::settings::security::perf_tier::{
+    PERF_KEY, PerfMode, PerfTier, normalize_perf_mode,
+};
+use lucid_ui_kit::look::reduced_motion;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
-use store::{AgentsDoc, LaneLike, LaneMemo, Relocate, RemovedAgent};
+use store::{AgentRecord, AgentsDoc, LaneLike, LaneMemo, Relocate, RemovedAgent};
 
 pub(super) use art::hsl;
 pub(super) use store::norm_folder;
 
-pub(crate) use store::Purpose;
+pub(crate) use art::theme_palette;
+pub(crate) use store::{Purpose, Theme};
 
-/// What the Agents rail was told `folder` is for (`purposeOf`).
-pub(crate) fn purpose_of(ctx: &Context, folder: &str) -> Option<Purpose> {
+/// The Agent of `folder` on the rail.
+fn agent_of(ctx: &Context, folder: &str) -> Option<AgentRecord> {
     let raw = ctx.data_mut(|d| d.get_persisted::<String>(Id::unique(store::AGENTS_KEY)));
     let id = store::norm_folder(folder);
     store::load_doc(raw.as_deref())
         .agents
         .into_iter()
-        .find(|a| a.id == id)?
-        .purpose
+        .find(|a| a.id == id)
+}
+
+/// What the Agents rail was told `folder` is for (`purposeOf`).
+pub(crate) fn purpose_of(ctx: &Context, folder: &str) -> Option<Purpose> {
+    agent_of(ctx, folder)?.purpose
+}
+
+/// The colors `folder`'s Agent wears on the rail, else the brand's.
+pub(super) fn suit_of(ctx: &Context, folder: &str) -> Suit {
+    agent_of(ctx, folder)
+        .map_or_else(|| theme_palette(Theme::Lucid), |a| art::palette_of(&a))
+        .suit()
 }
 
 /// `LANE_POLL_MS`: the workspace and busy reads while the view shows.
@@ -216,6 +234,13 @@ pub(super) struct Agents {
     pub(super) lanes_loaded: LanesLoaded,
     /// Each tile's rect last frame, the add tile last; the popouts anchor on them.
     tile_rects: Vec<egui::Rect>,
+    /// What the figures do besides their state.
+    motion: motion::Motion,
+    /// The tile that was dropped, how far from its place, and when.
+    dropped: Option<(String, f32, f64)>,
+    /// When the toggle was first drawn, and since when the pointer is over it.
+    toggle_since: Option<f64>,
+    toggle_hover: Option<f64>,
     /// Take over asked while Main is busy: the agent id the busy sheet is open for.
     takeover: Option<String>,
     /// "After this turn": the agent id waiting for Main's turn to end.
@@ -274,6 +299,9 @@ impl Agents {
         }
         self.land(ui.ctx(), ctx, status, now);
         crate::shell::signals::set_agents_view(ui.ctx(), self.shown);
+        self.motion.still = reduced_motion(ui.ctx())
+            || normalize_perf_mode(ctx.prefs().get(PERF_KEY).as_deref())
+                == PerfMode::Fixed(PerfTier::Minimal);
         view::draw(ui, ctx, self, now);
     }
 

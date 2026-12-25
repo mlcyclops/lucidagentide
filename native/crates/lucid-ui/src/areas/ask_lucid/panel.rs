@@ -431,7 +431,11 @@ impl AskLucid {
             .show(ui, |ui| {
                 let line = self.status_line(now).to_owned();
                 let figure = self.figure(now);
-                super::window::head(self, ui, now, figure, |ui| {
+                let share = match self.status {
+                    Status::Done(t) | Status::Error(t) => super::window::flash_share(t, now),
+                    Status::Idle | Status::Working => 0.0,
+                };
+                super::window::head(self, ui, now, (figure, share), |ui| {
                     ui.label(RichText::new("Ask Lucid").strong().size(16.0));
                     one_line_label(ui, &line);
                 });
