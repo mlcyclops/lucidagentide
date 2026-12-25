@@ -5287,6 +5287,7 @@ body.lucid-capturing .pick-layer{visibility:hidden}
 .set-note.warn{border-color:color-mix(in srgb,var(--amber) 40%,var(--line-soft));background:color-mix(in srgb,var(--amber-dim) 50%,var(--bg-2))}
 .set-note.warn>.ic:first-child{color:var(--amber)}
 .set-note.warn>span{display:block}
+.set-note.warn code{overflow-wrap:anywhere} /* a file path may be wider than the card */
 .judge-ban{display:grid;grid-template-columns:auto auto minmax(0,1fr);gap:8px;align-items:center;margin-top:6px}
 .judge-ban code{white-space:nowrap}
 .judge-ban .abadge{white-space:nowrap}

@@ -14,6 +14,7 @@
 
 import { basename, extname, isAbsolute, join, relative, resolve } from "node:path";
 import type { ImageEditModel } from "./image_edit.ts";
+import { managedHostProblem } from "./network_whitelist.ts";
 
 /** The root saveEditedImage writes under (it adds ask-lucid/images/<day>/). */
 export function askLucidDataRoot(home: string): string {
@@ -76,7 +77,7 @@ export interface ImageEgressInput {
   /** lockdownEgressExempt(url, ...): loopback or an attested enclave host. */
   exempt: boolean;
   /** The org-managed egress ceiling, when there is one. */
-  managed?: { deniedHosts?: readonly string[]; allowedHosts?: readonly string[] } | null;
+  managed?: { deniedHosts?: string[]; allowedHosts?: string[] } | null;
 }
 
 /** PURE: may one edit request leave? The lockdown and the org ceiling block. Otherwise "allow" passes, and
@@ -86,10 +87,10 @@ export function imageEgressVerdict(i: ImageEgressInput): { allow: boolean; reaso
   const host = (i.host ?? "").trim().toLowerCase();
   if (!host) return { allow: false, reason: "The image service address is not valid." };
   if (i.locked && !i.exempt) return { allow: false, reason: `CUI lockdown is on, so images cannot be sent to ${host}.` };
-  const norm = (list: readonly string[] | undefined): string[] => (list ?? []).map((h) => h.trim().toLowerCase()).filter(Boolean);
-  if (norm(i.managed?.deniedHosts).includes(host)) return { allow: false, reason: `Your organization blocks ${host}.` };
-  const allowList = norm(i.managed?.allowedHosts);
-  if (allowList.length && !allowList.includes(host)) return { allow: false, reason: `Your organization's network allow-list does not include ${host}.` };
+  const problem = managedHostProblem(i.managed, host);
+  if (problem === "unreadable") return { allow: false, reason: "Your organization's network policy could not be read." };
+  if (problem === "denied") return { allow: false, reason: `Your organization blocks ${host}.` };
+  if (problem) return { allow: false, reason: `Your organization's network allow-list does not include ${host}.` };
   if (i.verdict === "allow" || i.verdict === "prompt") return { allow: true };
   return { allow: false, reason: `Network policy does not allow ${host}.` };
 }
