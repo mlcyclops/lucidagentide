@@ -689,7 +689,11 @@ mod tests {
     #[test]
     fn live_budgets_drops_a_row_whose_window_already_reset() {
         let stale = [budget("7 days", 1.0, Some(1_785_961_000.0))]; // seconds, weeks past
-        assert_eq!(live_budgets(&stale, NOW), Vec::new(), "a reset window is history, not status");
+        assert_eq!(
+            live_budgets(&stale, NOW),
+            Vec::new(),
+            "a reset window is history, not status"
+        );
     }
 
     #[test]
