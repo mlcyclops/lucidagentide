@@ -119,7 +119,8 @@ struct Pick {
 enum Msg {
     Role(Option<String>),
     Repos(u64, Option<(Vec<Repo>, bool)>),
-    Added(Option<Json>),
+    /// In which workspace ([`ReportsArea::workspace`]), and what the engine said.
+    Added(u64, Option<Json>),
     Brief(Option<Json>),
     Rollup(Option<String>),
     Export(Export, Option<(String, String, u64)>),
@@ -139,6 +140,8 @@ struct ReportsArea {
     inbox: Arc<Mutex<Vec<Msg>>>,
     /// The pass the panel was last drawn in: a gap means it was opened anew.
     drawn: Option<u64>,
+    /// Counts the workspaces: the chosen repositories belong to one of them.
+    workspace: u64,
     /// Numbers each load, so a late answer to an earlier one is dropped.
     seq: u64,
     repos_seq: u64,
@@ -302,10 +305,15 @@ impl ReportsArea {
         let key = if url { "url" } else { "path" };
         let body = json!({ key: value }).to_string();
         self.adding = true;
-        self.call(ctx, EngineCall::post("/api/report/repos/add", body), |r| {
-            // A refusal carries the list and the reason in `data`.
-            Msg::Added(wire::json(r).map(|mut v| v["data"].take()))
-        });
+        let workspace = self.workspace;
+        self.call(
+            ctx,
+            EngineCall::post("/api/report/repos/add", body),
+            move |r| {
+                // A refusal carries the list and the reason in `data`.
+                Msg::Added(workspace, wire::json(r).map(|mut v| v["data"].take()))
+            },
+        );
     }
 
     fn selection(&self) -> Vec<Json> {
@@ -516,7 +524,7 @@ impl ReportsArea {
                     None => self.repos = Loaded::Failed,
                 }
             }
-            Msg::Added(data) => self.added(data.as_ref(), ctx),
+            Msg::Added(workspace, data) => self.added(workspace, data.as_ref(), ctx),
             Msg::Brief(data) => self.brief(data.as_ref(), ctx),
             Msg::Rollup(rel) => self.rolled_up(rel, ctx),
             Msg::Export(what, reply) => self.exported(what, reply, ctx),
@@ -628,7 +636,7 @@ impl ReportsArea {
         }
     }
 
-    fn added(&mut self, data: Option<&Json>, ctx: &AreaCtx<'_>) {
+    fn added(&mut self, workspace: u64, data: Option<&Json>, ctx: &AreaCtx<'_>) {
         self.adding = false;
         let listed = data.and_then(wire::repos);
         let refused = data
@@ -643,6 +651,12 @@ impl ReportsArea {
             return;
         }
         self.add.clear();
+        if workspace != self.workspace {
+            // The list is as it was before the change, and nothing of it is chosen here.
+            self.load_repos(ctx);
+            ctx.toast(done("Repo added", "It's now selectable for reports."));
+            return;
+        }
         let new = match &self.repos {
             Loaded::Ready((old, _)) => repos
                 .iter()
@@ -723,6 +737,16 @@ impl Area for ReportsArea {
             };
             self.read(target, Want::View, ctx);
         }
+        if matches!(event, ShellEvent::WorkspaceOpened(_)) {
+            // The old window builds the panel anew each time, so nothing chosen for one workspace reaches
+            // the next. Here the panel lives on: a plain Generate would report on the workspace before.
+            self.workspace += 1;
+            self.checked.clear();
+            self.prs.clear();
+            self.repos = Loaded::default();
+            self.repos_seq = 0;
+            self.drawn = None;
+        }
     }
 
     fn wants_float(&mut self, _ctx: &AreaCtx<'_>) -> bool {
@@ -750,6 +774,46 @@ impl Area for ReportsArea {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::areas::{NoEngine, Requests};
+
+    fn repos(paths: [&str; 2]) -> Vec<Repo> {
+        let repo = |path: &str| Repo {
+            path: path.to_owned(),
+            is_github: true,
+            ..Repo::default()
+        };
+        paths.map(repo).into()
+    }
+
+    #[test]
+    fn a_change_of_the_workspace_forgets_the_chosen_repositories() {
+        let palette = lucid_ui_kit::theme::palette("lucid-dark").expect("theme");
+        let (requests, engine) = (Requests::default(), NoEngine);
+        let ctx = AreaCtx::new(palette, &requests, &engine);
+        let chosen = |a: &ReportsArea| {
+            let paths = a.selection().into_iter().map(|mut r| r["path"].take());
+            paths.collect::<Vec<Json>>()
+        };
+        let mut area = ReportsArea::default();
+        area.show_repos(repos(["/w/a", "/w/b"]), true);
+        area.prs.insert("/w/a".into());
+        assert_eq!(chosen(&area), ["/w/a"]);
+
+        area.on_event(&ShellEvent::WorkspaceOpened("/w/b".into()), &ctx);
+        assert_eq!(chosen(&area), Vec::<Json>::new());
+        // The first workspace is among the recent ones, so it is listed again.
+        area.show_repos(repos(["/w/b", "/w/a"]), true);
+        assert_eq!(chosen(&area), ["/w/b"]);
+        assert_eq!(area.prs, HashSet::new());
+
+        // A repository that was still being added when the workspace changed: its list is the old one.
+        let late = json!({ "ghAuth": true, "repos": [
+            { "path": "/w/a", "name": "a", "isGit": true },
+            { "path": "/w/new", "name": "new", "isGit": true },
+        ] });
+        area.landed(Msg::Added(0, Some(late)), &ctx);
+        assert_eq!(area.checked, HashSet::from(["/w/b".to_owned()]));
+    }
 
     #[test]
     fn a_title_makes_a_file_name() {
