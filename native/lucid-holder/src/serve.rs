@@ -415,11 +415,7 @@ fn attach(h: &Holder, stream: Stream) {
     };
     let _ = conn.stream.set_recv_timeout(None);
 
-    loop {
-        let frame = match proto::read_frame(&mut recv) {
-            Ok(Some(f)) => f,
-            _ => break,
-        };
+    while let Ok(Some(frame)) = proto::read_frame(&mut recv) {
         // LH-05: the kill switch works from any connection that passed the handshake, current or not.
         if frame.0 == KILL {
             shutdown(h);

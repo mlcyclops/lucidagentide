@@ -8035,6 +8035,11 @@ return Bun.serve({
         console.log(`[fleet] update install ${on ? "committed" : "released"} (${pending} start${pending === 1 ? "" : "s"} from the install folder in progress)`);
         return json({ ok: true, data: { committed: on, pending } });
       }
+      // The "New agent" form opened: the lane runtime copy starts now. The answer does not wait for it.
+      if (p === "/api/fleet/runtime/prepare" && req.method === "POST") {
+        laneHolders?.prepareRuntime();
+        return json({ ok: true, data: {} });
+      }
       // P-FLEET.L10: DISMISS a lane (stop parks it, this forgets it). Fail-closed on a live turn unless
       // the caller passes `force`, so one click can never destroy work in flight; the UI makes it a
       // two-step gesture instead. The lane's on-disk session log and its ledger line both survive, so a

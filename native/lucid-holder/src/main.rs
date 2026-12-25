@@ -3,7 +3,11 @@
 
 //! lucid-holder (P-HOLDER.1, ADR-0534): one lane's agent process, owned outside the engine.
 //!
-//!   lucid-holder run --dir <dir> --id <id> [--cwd <dir>] [--orphan-ms <ms>] -- <program> [args...]
+//! ```text
+//! lucid-holder run --dir <dir> --id <id> [--cwd <dir>] [--orphan-ms <ms>] -- <program> [args...]
+//! ```
+//!
+//! `stage` makes the runtime copy those agents run from (stage.rs).
 //!
 //! `run` starts a detached holder (`serve`, the same binary) that starts the agent with piped stdio, keeps
 //! everything the agent writes to stdout in `<dir>/<id>.spool`, and serves one client at a time on a local
@@ -21,6 +25,7 @@ mod platform;
 mod proto;
 mod serve;
 mod spool;
+mod stage;
 
 use std::ffi::OsString;
 use std::io::{Read, Write};
@@ -130,6 +135,9 @@ fn main() -> ExitCode {
     if mode == "--version" {
         println!("lucid-holder {}", env!("CARGO_PKG_VERSION"));
         return ExitCode::SUCCESS;
+    }
+    if mode == "stage" {
+        return stage::main(it);
     }
     if mode != "run" && mode != "serve" {
         eprintln!("usage: lucid-holder run --dir <dir> --id <id> [--cwd <dir>] [--orphan-ms <ms>] -- <program> [args...]");
