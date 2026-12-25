@@ -672,8 +672,6 @@
       "files": [
         { "file": "agent:agent.db", "by": ["desktop/auth_vault.ts", "desktop/auth_status.ts"] },
         { "file": "agent:sessions/**", "by": ["desktop/sessions.ts"] },
-        { "file": "data:omp-start/tsconfig.json", "by": ["desktop/start_folder.ts"] },
-        { "file": "data:omp-start/bunfig.toml", "by": ["desktop/start_folder.ts"] },
         { "file": "agent:lucid-session-index.json", "by": ["desktop/sessions.ts"] },
         { "file": "agent:lucid-live-sessions/engine-*.json", "by": ["desktop/live_sessions.ts"] },
         { "file": "agent:models.yml", "by": ["desktop/local_providers_runtime.ts"] },
