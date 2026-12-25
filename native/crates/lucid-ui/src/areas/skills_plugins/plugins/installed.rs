@@ -12,29 +12,30 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
-use egui::accesskit::Role;
-use egui::{Color32, CornerRadius, Frame, Id, Modal, RichText, Stroke, Ui, WidgetInfo};
-use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, one_line_label, tooltip};
+use egui::{Id, Modal, RichText, Ui};
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone, tooltip};
 
 use super::super::catalog::{
-    ChipTone, FREE_PLUGINS, FreeStatus, InstalledFacts, PREMIUM_PLUGINS, Source, matches_query,
-    provenance_chip,
+    ChipTone, FREE_PLUGINS, FreeStatus, InstalledFacts, PREMIUM_PLUGINS, Poster, PosterTone,
+    Source, matches_query, provenance_chip,
 };
 use super::super::json::{self, Value};
 use super::super::restore::{
     self, HealthRef, HealthStatus, NamedKind, Pending, PluginKind, RepairView, RestoreCopy,
     RestoreFacts,
 };
+use super::Act as DrawerAct;
+use super::NO_ANSWER;
+use super::look::{self, Art, Card as Face, Enabled, Kind, Pictures};
 use crate::areas::{AreaCtx, EngineCall, EngineError};
 
 /// Gap between controls; the kit's box audit wants at least 6.
 const GAP: f32 = 8.0;
-/// Side of the generated poster tile.
-const POSTER: f32 = 64.0;
 /// Width of the remove sheet.
 const SHEET_W: f32 = 460.0;
-/// "The install service did not answer" copy shared by the failure toasts.
-const NO_ANSWER: &str = "The install service did not answer. Is the LUCID engine running?";
+/// Shown instead of an empty list when the list call brought none.
+const LIST_FAILED: &str =
+    "Could not read the installed plugins. The install service did not answer.";
 /// `TIP` of the Restore purchases button.
 const RESTORE_TIP: &str = "Check every store plugin and world installed on this machine, and reinstall any that is missing or damaged.";
 /// The Installed lede.
@@ -89,7 +90,7 @@ impl InstalledPlugin {
 }
 
 /// `KIND_LABEL`; an unknown kind shows as the engine sent it.
-fn kind_label(kind: &str) -> &str {
+pub(super) fn kind_label(kind: &str) -> &str {
     match kind {
         "web" => "Web app",
         "server" => "Local server",
@@ -122,10 +123,18 @@ fn state_label(state: &str) -> &'static str {
     }
 }
 
+/// How the drawer's last list call ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ListCall {
+    Answered,
+    Failed,
+}
+
 /// A card status note (`CardNote`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum NoteTone {
     Info,
+    Ok,
     Danger,
 }
 
@@ -583,26 +592,51 @@ impl InstalledTab {
 
     /// Draws the tab body for `query` over the drawer's `list` (`None` until it first answers)
     /// and its remove sheet.
-    pub(crate) fn ui(
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "what the drawer owns and the tab reads, each a different thing"
+    )]
+    pub(super) fn ui(
         &mut self,
         ui: &mut Ui,
         ctx: &AreaCtx<'_>,
+        pictures: &Pictures,
         query: &str,
         list: Option<&[InstalledPlugin]>,
+        outcome: ListCall,
+        drawer_acts: &mut Vec<DrawerAct>,
     ) {
         let listed = list.is_some();
+        let list_failed = outcome == ListCall::Failed;
         let list = list.unwrap_or_default();
         let mut acts = Vec::new();
-        ui.spacing_mut().item_spacing = egui::vec2(GAP, GAP);
-        ui.label(LEDE);
+        super::view::lede(ui, ctx, LEDE);
         ui.horizontal(|ui| {
-            if tooltip(button(ui, "Restore purchases"), RESTORE_TIP).clicked() {
+            let restore = look::act(
+                ui,
+                ctx,
+                "Restore purchases",
+                "Restore purchases",
+                Kind::Accent,
+                Enabled::Yes,
+            );
+            if tooltip(restore, RESTORE_TIP).clicked() {
                 acts.push(Act::Restore);
             }
-            // No file picker seam: the browser build's wording.
-            one_line_label(ui, "Installing from a file needs the LUCID desktop app.");
+            if look::act(
+                ui,
+                ctx,
+                "Install from file",
+                "Install from file",
+                Kind::Go,
+                Enabled::Yes,
+            )
+            .clicked()
+            {
+                drawer_acts.push(DrawerAct::PickFile);
+            }
         });
-        let muted = ctx.palette().color("txt-3").unwrap_or(Color32::GRAY);
+        ui.add_space(6.0);
         let shown: Vec<&InstalledPlugin> = list
             .iter()
             .filter(|p| {
@@ -610,23 +644,39 @@ impl InstalledTab {
                 matches_query(&[&p.name, &p.id, kind_label(&p.kind), chip.label], query)
             })
             .collect();
+        if list_failed {
+            let red = look::tok(ctx, "red-txt");
+            lucid_ui_kit::type_scale::ROW.label(ui, LIST_FAILED, red);
+        }
         if list.is_empty() {
-            if listed {
-                ui.label(RichText::new("No plugins are installed yet.").color(muted));
+            if listed && !list_failed {
+                super::view::empty_line(ui, ctx, "No plugins are installed yet.");
             }
         } else if shown.is_empty() {
-            ui.label(RichText::new(format!("No plugins match \"{}\".", query.trim())).color(muted));
+            let text = format!("No plugins match \"{}\".", query.trim());
+            super::view::empty_line(ui, ctx, &text);
         } else {
-            for p in shown {
-                card(ui, ctx, p, self.notes.get(&p.id), &mut acts);
-            }
+            let notes = &self.notes;
+            look::grid(ui, "installed", &shown, |ui, p, w, h| {
+                card(ui, ctx, pictures, p, notes.get(&p.id), w, h, &mut acts)
+            });
         }
         if let Some(s) = &mut self.sheet {
-            remove_sheet(ui, s, &mut acts);
+            remove_sheet(ui, ctx, s, &mut acts);
         }
         for a in acts {
             self.act(a, ctx, list);
         }
+    }
+
+    /// The note of a package just installed from a file.
+    pub(super) fn set_installed_note(&mut self, id: &str, tone: super::Tone, text: &str) {
+        let tone = match tone {
+            super::Tone::Ok => NoteTone::Ok,
+            super::Tone::Info => NoteTone::Info,
+            super::Tone::Danger => NoteTone::Danger,
+        };
+        self.set_note(id, Some((tone, text.to_owned())));
     }
 }
 
@@ -647,161 +697,102 @@ fn copy_toast(c: RestoreCopy, tone: ToastTone, ms: f64) -> ToastOpts {
     ToastOpts::new(c.title, c.desc).tone(tone).timeout(ms)
 }
 
-fn tok(ctx: &AreaCtx<'_>, name: &str, fallback: Color32) -> Color32 {
-    ctx.palette().color(name).unwrap_or(fallback)
-}
-
-/// `installedCardHtml`.
+/// `installedCardHtml` and `installedFootHtml`: Open for every plugin, Remove for a private one.
+/// Export of a world needs a download seam the app does not have, so it is not drawn.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one card's facts and its place in the grid"
+)]
 fn card(
     ui: &mut Ui,
     ctx: &AreaCtx<'_>,
+    pictures: &Pictures,
     p: &InstalledPlugin,
     note: Option<&(NoteTone, String)>,
+    w: f32,
+    h: f32,
     acts: &mut Vec<Act>,
-) {
-    let line = tok(ctx, "line", Color32::DARK_GRAY);
-    Frame::group(ui.style())
-        .stroke(Stroke::new(1.0, line))
-        .corner_radius(CornerRadius::same(8))
-        .inner_margin(10.0)
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal_top(|ui| {
-                poster(ui, ctx, p);
-                ui.vertical(|ui| {
-                    ui.add(egui::Label::new(RichText::new(&p.name).strong()).truncate());
-                    ui.horizontal(|ui| {
-                        one_line_label(ui, &format!("{} {}", kind_label(&p.kind), p.version));
-                        let chip = provenance_chip(&p.facts());
-                        let warn = chip.tone == ChipTone::Warn;
-                        let fg = tok(
-                            ctx,
-                            if warn { "amber" } else { "green" },
-                            Color32::LIGHT_GREEN,
-                        );
-                        pill(ui, chip.label, fg, fg.gamma_multiply(0.15));
-                    });
-                    ui.label(RichText::new(installed_desc(p)).color(tok(
-                        ctx,
-                        "txt-2",
-                        Color32::GRAY,
-                    )));
-                    foot(ui, ctx, p, acts);
-                    if let Some((tone, text)) = note {
-                        let c = match tone {
-                            NoteTone::Info => tok(ctx, "txt-2", Color32::GRAY),
-                            NoteTone::Danger => tok(ctx, "red", Color32::LIGHT_RED),
-                        };
-                        ui.label(RichText::new(text).color(c));
-                    }
-                });
-            });
-        });
-}
-
-/// `installedFootHtml`: Open for every plugin, Remove for a private one. Export of a world needs
-/// a download seam the app does not have, so it is not drawn.
-fn foot(ui: &mut Ui, ctx: &AreaCtx<'_>, p: &InstalledPlugin, acts: &mut Vec<Act>) {
-    let muted = tok(ctx, "txt-3", Color32::GRAY);
-    // Right to left: the buttons keep their size and the meta line ellipsizes in what is left.
-    ui.allocate_ui_with_layout(
-        egui::vec2(ui.available_width(), 28.0),
-        egui::Layout::right_to_left(egui::Align::Center),
-        |ui| {
-            let meta = if p.is_world() {
-                if named_button(
-                    ui,
-                    "Open in Visualize",
-                    &format!("Open in Visualize {}", p.name),
-                )
-                .clicked()
-                {
-                    acts.push(Act::Open(p.id.clone()));
-                }
-                format!("Version {}", p.version)
-            } else {
-                if named_button(ui, "Open", &format!("Open {}", p.name)).clicked() {
-                    acts.push(Act::Open(p.id.clone()));
-                }
-                if p.source == Source::Private
-                    && named_button(ui, "Remove", &format!("Remove {}", p.name)).clicked()
-                {
-                    acts.push(Act::AskRemove(p.id.clone()));
-                }
-                state_label(&p.state).to_owned()
-            };
-            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                ui.add(egui::Label::new(RichText::new(meta).color(muted)).truncate());
-            });
-        },
-    );
-}
-
-/// A button whose accessible name says which card it acts on.
-fn named_button(ui: &mut Ui, label: &str, name: &str) -> egui::Response {
-    let r = button(ui, label);
-    let enabled = r.enabled();
-    r.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, name));
-    r
-}
-
-/// The generated poster: the plugin glyph on its tone (green store, cyan signed, amber unsigned).
-fn poster(ui: &mut Ui, ctx: &AreaCtx<'_>, p: &InstalledPlugin) {
+) -> f32 {
     let tone = if p.source == Source::Catalog {
-        "green"
+        PosterTone::Green
     } else if p.signed {
-        "cyan"
+        PosterTone::Cyan
     } else {
-        "amber"
+        PosterTone::Amber
     };
-    let c = tok(ctx, tone, Color32::LIGHT_BLUE);
-    // A store item shows its store card's poster tone; the glyph is its name's first letter.
-    let letter = PREMIUM_PLUGINS
+    // A store install shows its store card's picture; a private package, the glyph.
+    let store = PREMIUM_PLUGINS
         .iter()
-        .find(|x| p.source == Source::Catalog && x.id == p.id)
-        .map_or(p.name.as_str(), |x| x.name)
-        .chars()
-        .next()
-        .unwrap_or('?')
-        .to_uppercase()
-        .to_string();
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(POSTER, POSTER), egui::Sense::hover());
-    ui.painter()
-        .rect_filled(rect, CornerRadius::same(8), c.gamma_multiply(0.22));
-    ui.painter().rect_stroke(
-        rect,
-        CornerRadius::same(8),
-        Stroke::new(1.0, c),
-        egui::StrokeKind::Inside,
-    );
-    ui.painter().text(
-        rect.center(),
-        egui::Align2::CENTER_CENTER,
-        letter,
-        egui::FontId::proportional(28.0),
-        c,
-    );
-    resp.widget_info(|| WidgetInfo::labeled(Role::Image, true, format!("{} poster", p.name)));
-}
-
-/// A rounded pill of exactly its text's size.
-fn pill(ui: &mut Ui, text: &str, fg: Color32, bg: Color32) -> egui::Response {
-    let galley = egui::WidgetText::from(RichText::new(text).small().strong()).into_galley(
-        ui,
-        Some(egui::TextWrapMode::Extend),
-        f32::INFINITY,
-        egui::TextStyle::Small,
-    );
-    let pad = egui::vec2(7.0, 2.0);
-    let (rect, resp) = ui.allocate_exact_size(galley.size() + pad * 2.0, egui::Sense::hover());
-    ui.painter().rect_filled(rect, CornerRadius::same(9), bg);
-    ui.painter().galley(rect.min + pad, galley, fg);
-    resp.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
-    resp
+        .find(|x| p.source == Source::Catalog && x.id == p.id);
+    let art = match store {
+        Some(x) if x.media.poster == Poster::Webp => {
+            Art::Picture(x.id, x.media.glyph, x.media.tone)
+        }
+        _ => Art::Generated("plugins", tone),
+    };
+    let chip = provenance_chip(&p.facts());
+    let warn = chip.tone == ChipTone::Warn;
+    let colour = look::tok(ctx, if warn { "amber-txt" } else { "green" });
+    let kind = format!("{} {}", kind_label(&p.kind), p.version);
+    let face = Face {
+        id: &p.id,
+        name: &p.name,
+        art,
+        kind: &kind,
+        chip: Some((chip.label, colour)),
+        pitch: installed_desc(p),
+        lucid: "",
+    };
+    look::card(ui, ctx, pictures, w, h, &face, |ui| {
+        let meta = if p.is_world() {
+            format!("Version {}", p.version)
+        } else {
+            state_label(&p.state).to_owned()
+        };
+        let mut open = false;
+        let mut remove = false;
+        look::foot_row(
+            ui,
+            ctx,
+            &meta,
+            |ui| {
+                if !p.is_world() && p.source == Source::Private {
+                    let name = format!("Remove {}", p.name);
+                    remove = look::link(ui, ctx, "Remove", &name).clicked();
+                }
+            },
+            |ui| {
+                let label = if p.is_world() {
+                    "Open in Visualize"
+                } else {
+                    "Open"
+                };
+                let name = format!("{label} {}", p.name);
+                open = look::act(ui, ctx, label, &name, Kind::Go, Enabled::Yes).clicked();
+            },
+        );
+        if open {
+            acts.push(Act::Open(p.id.clone()));
+        }
+        if remove {
+            acts.push(Act::AskRemove(p.id.clone()));
+        }
+        if let Some((tone, text)) = note {
+            let c = match tone {
+                NoteTone::Info => "txt-2",
+                NoteTone::Ok => "green",
+                NoteTone::Danger => "red-txt",
+            };
+            ui.add_space(8.0);
+            lucid_ui_kit::type_scale::LABEL
+                .line(1.45)
+                .label(ui, text, look::tok(ctx, c));
+        }
+    })
 }
 
 /// `removeSheetHtml`.
-fn remove_sheet(ui: &mut Ui, s: &mut RemoveSheet, acts: &mut Vec<Act>) {
+fn remove_sheet(ui: &mut Ui, ctx: &AreaCtx<'_>, s: &mut RemoveSheet, acts: &mut Vec<Act>) {
     let resp = Modal::new(Id::NULL.with("lucid-plugins-remove")).show(ui.ctx(), |ui| {
         ui.set_width(SHEET_W.min(ui.ctx().content_rect().width() * 0.92));
         ui.spacing_mut().item_spacing = egui::vec2(GAP, GAP);
@@ -809,10 +800,10 @@ fn remove_sheet(ui: &mut Ui, s: &mut RemoveSheet, acts: &mut Vec<Act>) {
         ui.label("It stops if it is running, and its files are deleted from this machine.");
         ui.checkbox(&mut s.delete_data, "Also delete its data folder");
         ui.horizontal(|ui| {
-            if button(ui, "Cancel").clicked() {
+            if look::act(ui, ctx, "Cancel", "Cancel", Kind::Quiet, Enabled::Yes).clicked() {
                 acts.push(Act::CloseSheet);
             }
-            if button(ui, "Remove").clicked() {
+            if look::act(ui, ctx, "Remove", "Remove", Kind::Remove, Enabled::Yes).clicked() {
                 acts.push(Act::Remove);
             }
         });
