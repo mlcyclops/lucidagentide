@@ -933,6 +933,7 @@ function prepareCredEnv(): Record<string, string> {
     return credEnvPlan({
       refs: () => listCredentials(VAULT_IO, CRED_DIR()).map((m) => m.ref),
       read: (ref) => readCredential(ELECTRON_SAFE_STORAGE, VAULT_IO, CRED_DIR(), ref),
+      meta: (ref) => listCredentials(VAULT_IO, CRED_DIR()).find((m) => m.ref === ref), // label only: older entries
     }, embeddingsConfig());
   } catch { return {}; }
 }

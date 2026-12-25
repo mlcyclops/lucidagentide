@@ -5275,6 +5275,7 @@ body.lucid-capturing .pick-layer{visibility:hidden}
 .prov-grid>.prov-field>.prov-field-label:has(+.prov-field-label){grid-column:1}
 .prov-grid>.prov-field>.prov-field-label+.prov-field-label{grid-column:2 / -1}
 #settings .set-tiles{gap:var(--set-gap-card)}
+#settings .set-note+.set-tiles{margin-top:var(--set-gap-card)} /* P-POLICY.5: the policy note above the tiles */
 .set-coll.open .set-coll-body{display:block;animation:setCollOpen var(--t-slow) var(--ease-out)}
 @keyframes setCollOpen{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
 /* skeleton shimmer while a section hydrates - calm, premium sweep */
@@ -5300,6 +5301,7 @@ body.lucid-capturing .pick-layer{visibility:hidden}
 .set-note.ok{color:var(--txt-2);border-color:color-mix(in srgb,var(--green) 30%,var(--line-soft));
   background:color-mix(in srgb,var(--green-dim) 60%,var(--bg-2))}
 .set-note code{font-family:var(--mono);color:var(--accent-2);font-size:11px}
+.set-note .policy-path{overflow-wrap:anywhere} /* P-POLICY.5: a long path wraps inside the note */
 /* P-JEV.5 (ADR-0416): the Judgment card's ban list. Each row is a grid (label, badge, reason), the reason
    ellipsizes on one line (invariant #11), and the note's icon is absolute so the prose never flexes. */
 .set-note.warn{border-color:color-mix(in srgb,var(--amber) 40%,var(--line-soft));background:color-mix(in srgb,var(--amber-dim) 50%,var(--bg-2))}
@@ -8194,10 +8196,11 @@ td.row-act .btn-mini{padding:3px 8px;font-size:10.5px}
 .orbit-glance{font-size:10.5px;color:var(--txt-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .orbit-meta{display:flex;align-items:center;gap:6px;min-width:0}
 .orbit-model{font-family:var(--mono);font-size:9px;color:var(--txt-4);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.orbit-approve{display:flex;flex-direction:column;gap:4px;padding:5px 6px;border-radius:8px;
+.orbit-approve{display:flex;flex-direction:column;gap:4px;margin-top:2px;padding:5px 6px;border-radius:8px;
   background:rgb(var(--red-rgb) / .12);border:1px solid rgb(var(--red-rgb) / .4)}
 .orbit-approve-sum{font-size:10px;color:var(--txt-2);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.orbit-approve-btns{display:flex;gap:4px}
+.orbit-approve-note{font-size:10px;line-height:1.35;color:var(--red)}
+.orbit-approve-btns{display:flex;gap:6px}
 /* P-FLEET.L19: Once / Session / Deny share the card width equally instead of spilling past its edge. */
 .orbit-approve-btns .btn-mini{flex:1 1 0;min-width:0;justify-content:center;padding-inline:4px;white-space:nowrap}
 .orbit-allow{color:var(--green-txt,var(--green))}
@@ -8345,7 +8348,7 @@ td.row-act .btn-mini{padding:3px 8px;font-size:10.5px}
 .spoke-vit-ask{display:flex;flex-direction:column;gap:5px;padding:6px 7px;border-radius:8px;
   background:rgb(var(--red-rgb) / .12);border:1px solid rgb(var(--red-rgb) / .4)}
 .spoke-vit-ask>span{font-size:10.5px;color:var(--txt-2);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.spoke-vit-btns{display:flex;gap:5px}
+.spoke-vit-ask>.spoke-vit-btns{display:flex;flex-wrap:wrap;gap:6px}
 .spoke-sw-keys{font-family:var(--mono);font-size:9.5px;color:var(--txt-4);padding:4px 10px 6px;white-space:nowrap}
 
 /* ── P-FLEET.L17: Lite mode - the same hub and spoke as a still page ─────────────────────────────── */

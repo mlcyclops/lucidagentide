@@ -165,7 +165,7 @@ async function finishMain(ctx) {
 async function finishLane(ctx, id) {
   await until(async () => {
     const l = await laneOf(ctx, id);
-    if (l?.status === "needs-approval") await json(ctx, "/api/fleet/answer", { laneId: id, allow: true, scope: "session" });
+    if (l?.status === "needs-approval") await json(ctx, "/api/fleet/answer", { laneId: id, askId: l.pendingApproval?.id, allow: true, scope: "session" });
     return l && l.turns >= 1 && !["working", "needs-approval", "starting"].includes(l.status);
   }, 240000, `lane ${id} did not finish its turn`, 1000);
 }
@@ -700,8 +700,8 @@ export const steps = [
       const chip = `${card} [data-lane-preview]`;
       await until(() => page.evaluate((s) => document.querySelector(s)?.dataset.phase === "ready", chip), 180000, "the Mini Games lane never showed a ready preview chip");
       await until(async () => (await laneOf(ctx, S.lanes.game))?.status !== "working", 120000, "the Mini Games lane kept working");
-      const st = (await laneOf(ctx, S.lanes.game))?.status;
-      if (st === "needs-approval") await json(ctx, "/api/fleet/answer", { laneId: S.lanes.game, allow: false });
+      const game = await laneOf(ctx, S.lanes.game);
+      if (game?.status === "needs-approval") await json(ctx, "/api/fleet/answer", { laneId: S.lanes.game, askId: game.pendingApproval?.id, allow: false });
       await until(async () => !["working", "needs-approval"].includes((await laneOf(ctx, S.lanes.game))?.status), 120000, "the Mini Games lane did not settle");
       await page.$eval(card, (c) => c.scrollIntoView({ block: "nearest" }));
       await page.$eval(`${card} [data-fleet-out]`, (o) => { o.scrollTop = o.scrollHeight; });

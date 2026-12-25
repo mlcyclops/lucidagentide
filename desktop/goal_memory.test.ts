@@ -11,7 +11,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { appendGoalIteration, archiveGoalReport, deleteGoalReport, finishGoalMemory, listGoalReports, listResumableLoops, parseGoalMemory, readGoalReport, restoreGoalReport, resumeGoalMemory, saveGoalReport, startGoalMemory, summarizeReport } from "./goal_memory.ts";
+import { appendGoalIteration, appendRunLog, archiveGoalReport, deleteGoalReport, finishGoalMemory, listGoalReports, listResumableLoops, parseGoalMemory, readGoalReport, readRunLog, restoreGoalReport, resumeGoalMemory, savePreflightReport, saveGoalReport, startGoalMemory, summarizeReport } from "./goal_memory.ts";
 
 describe("goal_memory", () => {
   test("writes a durable markdown record under .omp/loops/", () => {
@@ -192,6 +192,279 @@ describe("saveGoalReport (P-GOAL.9)", () => {
       expect(deleteGoalReport(ws, archRel)).toBe(true);
       expect(listGoalReports(ws).length).toBe(0);
       expect(listGoalReports(ws, 50, true).length).toBe(0);
+    } finally { rmSync(ws, { recursive: true, force: true }); }
+  });
+});
+
+// P-GOAL.15 (ADR-0845): every file goal_memory touches stays inside the real `<workspace>/.omp/loops`.
+// A link at .omp, loops, archived or the file itself is refused; reads never wait on a FIFO and stop at 8 MiB.
+describe("loops folder stays real (P-GOAL.15)", () => {
+  const { linkSync, mkdirSync, symlinkSync, writeFileSync } = require("node:fs") as typeof import("node:fs");
+  const { tmpdir } = require("node:os") as typeof import("node:os");
+  const canLink = (() => {
+    const d = mkdtempSync(join(tmpdir(), "lucid-linkprobe-"));
+    try { writeFileSync(join(d, "a"), ""); symlinkSync(join(d, "a"), join(d, "b")); return true; } catch { return false; } finally { rmSync(d, { recursive: true, force: true }); }
+  })();
+  const linkTest = canLink ? test : test.skip;
+  const posixTest = process.platform === "win32" ? test.skip : test;
+  const REPORT = "# After-Action Report: Some goal\n\n**✅ Goal met** - done\n";
+  const MEMORY = "# Goal loop: Some goal\n\n- condition: c\n- status: running\n\n";
+
+  function setup(): { ws: string; out: string; loops: string; done: () => void } {
+    const base = mkdtempSync(join(tmpdir(), "lucid-loops-"));
+    const ws = join(base, "ws");
+    const out = join(base, "out");
+    mkdirSync(join(ws, ".omp", "loops", "archived"), { recursive: true });
+    mkdirSync(out);
+    return { ws, out, loops: join(ws, ".omp", "loops"), done: () => rmSync(base, { recursive: true, force: true }) };
+  }
+
+  linkTest("a linked report file is not read or listed", () => {
+    const s = setup();
+    try {
+      writeFileSync(join(s.out, "x.report.md"), REPORT);
+      symlinkSync(join(s.out, "x.report.md"), join(s.loops, "aaa-x.report.md"));
+      expect(readGoalReport(s.ws, ".omp/loops/aaa-x.report.md")).toBeNull();
+      expect(listGoalReports(s.ws).length).toBe(0);
+    } finally { s.done(); }
+  });
+
+  linkTest("a linked loops folder is not read, listed or written", () => {
+    const s = setup();
+    try {
+      rmSync(s.loops, { recursive: true });
+      writeFileSync(join(s.out, "aaa-x.report.md"), REPORT);
+      writeFileSync(join(s.out, "m1-some-goal.md"), MEMORY);
+      symlinkSync(s.out, s.loops);
+      expect(readGoalReport(s.ws, ".omp/loops/aaa-x.report.md")).toBeNull();
+      expect(listGoalReports(s.ws).length).toBe(0);
+      expect(listResumableLoops(s.ws).length).toBe(0);
+      expect(saveGoalReport(s.ws, "bbb", "Other", REPORT)).toBeNull();
+      expect(existsSync(join(s.out, "bbb-other.report.md"))).toBe(false);
+    } finally { s.done(); }
+  });
+
+  linkTest("a linked .omp folder is not written", () => {
+    const s = setup();
+    try {
+      rmSync(join(s.ws, ".omp"), { recursive: true });
+      symlinkSync(s.out, join(s.ws, ".omp"));
+      expect(startGoalMemory(s.ws, "m1", { goal: "Some goal", condition: "c" })).toBeNull();
+      expect(existsSync(join(s.out, "loops"))).toBe(false);
+    } finally { s.done(); }
+  });
+
+  linkTest("saveGoalReport does not write through a linked file", () => {
+    const s = setup();
+    try {
+      writeFileSync(join(s.out, "keep.txt"), "keep");
+      symlinkSync(join(s.out, "keep.txt"), join(s.loops, "aaa-some-goal.report.md"));
+      expect(saveGoalReport(s.ws, "aaa", "Some goal", REPORT)).toBeNull();
+      expect(readFileSync(join(s.out, "keep.txt"), "utf8")).toBe("keep");
+    } finally { s.done(); }
+  });
+
+  linkTest("resumeGoalMemory refuses a linked memory file and leaves its target alone", () => {
+    const s = setup();
+    try {
+      writeFileSync(join(s.out, "m.md"), MEMORY);
+      symlinkSync(join(s.out, "m.md"), join(s.loops, "m1-some-goal.md"));
+      expect(resumeGoalMemory(s.ws, ".omp/loops/m1-some-goal.md")).toBeNull();
+      expect(readFileSync(join(s.out, "m.md"), "utf8")).toBe(MEMORY);
+      expect(listResumableLoops(s.ws).length).toBe(0);
+    } finally { s.done(); }
+  });
+
+  linkTest("the run log is not read or appended through a link", () => {
+    const s = setup();
+    try {
+      writeFileSync(join(s.out, "log.jsonl"), "");
+      symlinkSync(join(s.out, "log.jsonl"), join(s.loops, "run-log.jsonl"));
+      const rec = { ts: 1, id: "a", goal: "g", outcome: "met", iterations: 1 } as never;
+      expect(appendRunLog(s.ws, rec)).toBe(false);
+      expect(readFileSync(join(s.out, "log.jsonl"), "utf8")).toBe("");
+      expect(readRunLog(s.ws).length).toBe(0);
+    } finally { s.done(); }
+  });
+
+  posixTest("the run log is not appended through a hard link", () => {
+    const s = setup();
+    try {
+      writeFileSync(join(s.out, "log.jsonl"), "");
+      linkSync(join(s.out, "log.jsonl"), join(s.loops, "run-log.jsonl"));
+      const rec = { ts: 1, id: "a", goal: "g", outcome: "met", iterations: 1 } as never;
+      expect(appendRunLog(s.ws, rec)).toBe(false);
+      expect(readFileSync(join(s.out, "log.jsonl"), "utf8")).toBe("");
+    } finally { s.done(); }
+  });
+
+  linkTest("a workspace reached through a link still works", () => {
+    const s = setup();
+    try {
+      const alias = join(s.out, "alias");
+      symlinkSync(s.ws, alias);
+      const rel = saveGoalReport(alias, "aaa", "Some goal", REPORT);
+      expect(rel).not.toBeNull();
+      expect(readGoalReport(alias, rel!)).toBe(REPORT);
+    } finally { s.done(); }
+  });
+
+  test("deleteGoalReport removes only a *.report.md directly in archived", () => {
+    const s = setup();
+    try {
+      writeFileSync(join(s.loops, "aaa-x.report.md"), REPORT);
+      writeFileSync(join(s.loops, "archived", "notes.md"), "n");
+      mkdirSync(join(s.loops, "archived", "sub"));
+      writeFileSync(join(s.loops, "archived", "sub", "bbb-x.report.md"), REPORT);
+      expect(deleteGoalReport(s.ws, ".omp/loops/archived/../aaa-x.report.md")).toBe(false);
+      expect(existsSync(join(s.loops, "aaa-x.report.md"))).toBe(true);
+      expect(deleteGoalReport(s.ws, ".omp/loops/archived/notes.md")).toBe(false);
+      expect(existsSync(join(s.loops, "archived", "notes.md"))).toBe(true);
+      expect(deleteGoalReport(s.ws, ".omp/loops/archived/sub/bbb-x.report.md")).toBe(false);
+      expect(existsSync(join(s.loops, "archived", "sub", "bbb-x.report.md"))).toBe(true);
+    } finally { s.done(); }
+  });
+
+  linkTest("deleteGoalReport refuses a linked archived folder", () => {
+    const s = setup();
+    try {
+      rmSync(join(s.loops, "archived"), { recursive: true });
+      writeFileSync(join(s.out, "aaa-x.report.md"), REPORT);
+      symlinkSync(s.out, join(s.loops, "archived"));
+      expect(deleteGoalReport(s.ws, ".omp/loops/archived/aaa-x.report.md")).toBe(false);
+      expect(existsSync(join(s.out, "aaa-x.report.md"))).toBe(true);
+    } finally { s.done(); }
+  });
+
+  test("archive and restore move only *.report.md from the matching shelf", () => {
+    const s = setup();
+    try {
+      writeFileSync(join(s.loops, "m1-some-goal.md"), MEMORY);
+      writeFileSync(join(s.loops, "run-log.jsonl"), "");
+      writeFileSync(join(s.loops, "aaa-x.report.md"), REPORT);
+      writeFileSync(join(s.loops, "archived", "bbb-x.report.md"), REPORT);
+      expect(archiveGoalReport(s.ws, ".omp/loops/m1-some-goal.md")).toBe(false);
+      expect(archiveGoalReport(s.ws, ".omp/loops/run-log.jsonl")).toBe(false);
+      expect(existsSync(join(s.loops, "m1-some-goal.md"))).toBe(true);
+      expect(existsSync(join(s.loops, "run-log.jsonl"))).toBe(true);
+      expect(archiveGoalReport(s.ws, ".omp/loops/archived/bbb-x.report.md")).toBe(false);
+      expect(restoreGoalReport(s.ws, ".omp/loops/aaa-x.report.md")).toBe(false);
+    } finally { s.done(); }
+  });
+
+  test("archive and restore keep an existing file of the same name", () => {
+    const s = setup();
+    try {
+      writeFileSync(join(s.loops, "aaa-x.report.md"), "active");
+      writeFileSync(join(s.loops, "archived", "aaa-x.report.md"), "archived");
+      expect(archiveGoalReport(s.ws, ".omp/loops/aaa-x.report.md")).toBe(false);
+      expect(restoreGoalReport(s.ws, ".omp/loops/archived/aaa-x.report.md")).toBe(false);
+      expect(readFileSync(join(s.loops, "aaa-x.report.md"), "utf8")).toBe("active");
+      expect(readFileSync(join(s.loops, "archived", "aaa-x.report.md"), "utf8")).toBe("archived");
+    } finally { s.done(); }
+  });
+
+  test("a report or memory file over 8 MiB is not read whole", () => {
+    const s = setup();
+    try {
+      const big = "# After-Action Report: Big\n" + "x".repeat(9 * 1024 * 1024);
+      writeFileSync(join(s.loops, "aaa-big.report.md"), big);
+      const r = readGoalReport(s.ws, ".omp/loops/aaa-big.report.md");
+      expect(r === null || r.length <= 8 * 1024 * 1024).toBe(true);
+      writeFileSync(join(s.loops, "m2-big.md"), MEMORY + "x".repeat(9 * 1024 * 1024));
+      const m = resumeGoalMemory(s.ws, ".omp/loops/m2-big.md");
+      expect(m === null || m.prior.length <= 8 * 1024 * 1024).toBe(true);
+    } finally { s.done(); }
+  });
+
+  posixTest("a FIFO in the loops folder never blocks a read", () => {
+    const s = setup();
+    try {
+      Bun.spawnSync(["mkfifo", join(s.loops, "aaa-x.report.md")]);
+      Bun.spawnSync(["mkfifo", join(s.loops, "m1-some-goal.md")]);
+      Bun.spawnSync(["mkfifo", join(s.loops, "run-log.jsonl")]);
+      const mod = join(import.meta.dir, "goal_memory.ts");
+      const code = `const g = await import(${JSON.stringify(mod)}); const ws = ${JSON.stringify(s.ws)};` +
+        `console.log(JSON.stringify([g.readGoalReport(ws, ".omp/loops/aaa-x.report.md"), g.listGoalReports(ws).length, g.listResumableLoops(ws).length, g.readRunLog(ws).length, g.resumeGoalMemory(ws, ".omp/loops/m1-some-goal.md")]));`;
+      const p = Bun.spawnSync([process.execPath, "-e", code], { timeout: 5000 });
+      expect(p.exitCode).toBe(0);
+      expect(p.stdout.toString().trim()).toBe("[null,0,0,0,null]");
+    } finally { s.done(); }
+  }, 15000);
+
+  linkTest("iteration and result lines are not written through a swapped file", () => {
+    const s = setup();
+    try {
+      const mem = startGoalMemory(s.ws, "m1", { goal: "Some goal", condition: "c" })!;
+      writeFileSync(join(s.out, "keep.txt"), "keep");
+      writeFileSync(join(s.out, "hard.txt"), "hard");
+      rmSync(mem.path);
+      symlinkSync(join(s.out, "keep.txt"), mem.path);
+      appendGoalIteration(mem, 1, "x", { done: false, reason: "y" });
+      finishGoalMemory(mem, "z");
+      expect(readFileSync(join(s.out, "keep.txt"), "utf8")).toBe("keep");
+      rmSync(mem.path);
+      linkSync(join(s.out, "hard.txt"), mem.path);
+      appendGoalIteration(mem, 1, "x", { done: false, reason: "y" });
+      finishGoalMemory(mem, "z");
+      expect(readFileSync(join(s.out, "hard.txt"), "utf8")).toBe("hard");
+    } finally { s.done(); }
+  });
+
+  linkTest("savePreflightReport does not write through a linked file", () => {
+    const s = setup();
+    try {
+      writeFileSync(join(s.out, "keep.txt"), "keep");
+      symlinkSync(join(s.out, "keep.txt"), join(s.loops, "aaa-some-goal.preflight.md"));
+      expect(savePreflightReport(s.ws, "aaa", "Some goal", "p")).toBeNull();
+      expect(readFileSync(join(s.out, "keep.txt"), "utf8")).toBe("keep");
+    } finally { s.done(); }
+  });
+
+  posixTest("save and resume refuse a hard-linked file", () => {
+    const s = setup();
+    try {
+      writeFileSync(join(s.out, "r.txt"), "keep");
+      linkSync(join(s.out, "r.txt"), join(s.loops, "aaa-some-goal.report.md"));
+      expect(saveGoalReport(s.ws, "aaa", "Some goal", REPORT)).toBeNull();
+      expect(readFileSync(join(s.out, "r.txt"), "utf8")).toBe("keep");
+      writeFileSync(join(s.out, "m.txt"), MEMORY);
+      linkSync(join(s.out, "m.txt"), join(s.loops, "m1-some-goal.md"));
+      expect(resumeGoalMemory(s.ws, ".omp/loops/m1-some-goal.md")).toBeNull();
+      expect(readFileSync(join(s.out, "m.txt"), "utf8")).toBe(MEMORY);
+    } finally { s.done(); }
+  });
+
+  linkTest("a linked archived folder is not listed, filled or emptied", () => {
+    const s = setup();
+    try {
+      rmSync(join(s.loops, "archived"), { recursive: true });
+      writeFileSync(join(s.out, "bbb-x.report.md"), REPORT);
+      symlinkSync(s.out, join(s.loops, "archived"));
+      writeFileSync(join(s.loops, "aaa-x.report.md"), REPORT);
+      expect(listGoalReports(s.ws, 50, true).length).toBe(0);
+      expect(archiveGoalReport(s.ws, ".omp/loops/aaa-x.report.md")).toBe(false);
+      expect(existsSync(join(s.out, "aaa-x.report.md"))).toBe(false);
+      expect(restoreGoalReport(s.ws, ".omp/loops/archived/bbb-x.report.md")).toBe(false);
+      expect(existsSync(join(s.out, "bbb-x.report.md"))).toBe(true);
+    } finally { s.done(); }
+  });
+});
+
+describe("run log over the read cap (P-GOAL.15)", () => {
+  test("only its last 8 MiB is read, from the first full line, and appending still works", () => {
+    const { mkdirSync, writeFileSync } = require("node:fs") as typeof import("node:fs");
+    const { tmpdir } = require("node:os") as typeof import("node:os");
+    const ws = mkdtempSync(join(tmpdir(), "lucid-runlog-"));
+    try {
+      const loops = join(ws, ".omp", "loops");
+      mkdirSync(loops, { recursive: true });
+      const line = (ts: number) => JSON.stringify({ ts, id: `r${ts}`, goal: "g", outcome: "met", iterations: 1 }) + "\n";
+      const pad = "x".repeat(1024);
+      writeFileSync(join(loops, "run-log.jsonl"), line(1) + `{"pad":"${pad.repeat(9 * 1024)}"}\n` + line(2));
+      expect(readRunLog(ws).map((r) => r.ts)).toEqual([2]);
+      expect(appendRunLog(ws, JSON.parse(line(3)))).toBe(true);
+      expect(readRunLog(ws).map((r) => r.ts)).toEqual([3, 2]);
     } finally { rmSync(ws, { recursive: true, force: true }); }
   });
 });
