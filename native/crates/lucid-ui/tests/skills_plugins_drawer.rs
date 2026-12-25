@@ -456,6 +456,37 @@ fn open_starts_an_installed_app_and_says_tabs_are_not_here() {
 }
 
 #[test]
+fn the_focus_stays_with_the_plugin_when_the_cards_move() {
+    let mut h = rig(FakeEngine::default(), "lucid-dark", TALL);
+    let focused = |h: &Harness<'_, Rig>| {
+        h.query_all_by_label_contains(": ")
+            .find(|n| n.accesskit_node().is_focused())
+            .and_then(|n| n.accesskit_node().label())
+    };
+    let names: Vec<String> = h
+        .query_all_by_label_contains("License terms: ")
+        .filter_map(|n| n.accesskit_node().label())
+        .collect();
+    assert!(names.len() > 3, "{names:?}");
+    let mut moved = 0;
+    for name in names {
+        h.set_size(TALL);
+        h.run();
+        h.get_by_label(&name).focus();
+        h.run();
+        assert_eq!(focused(&h).as_deref(), Some(name.as_str()));
+        // One column less: most cards are in another place, and the last of the folded worlds are gone.
+        h.set_size(Vec2::new(900.0, TALL.y));
+        h.run();
+        if has(&h, &name) {
+            assert_eq!(focused(&h).as_deref(), Some(name.as_str()));
+            moved += 1;
+        }
+    }
+    assert!(moved > 3, "{moved}");
+}
+
+#[test]
 fn an_installed_world_points_to_visualize() {
     let mut h = rig(
         FakeEngine::with_list(reply!("list_installed.json")),

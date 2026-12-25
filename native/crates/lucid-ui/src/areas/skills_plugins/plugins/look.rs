@@ -13,6 +13,7 @@ use egui::{
     StrokeKind, TextureHandle, TextureOptions, Ui, WidgetInfo, pos2, vec2,
 };
 use lucid_ui_kit::paint::{alpha, mix, paint_icon};
+use lucid_ui_kit::parts::keyed;
 use lucid_ui_kit::type_scale::{LABEL, NOTE, SUBTITLE, TAG, TINY, TypeStyle};
 
 use super::super::catalog::PosterTone;
@@ -155,7 +156,24 @@ pub(super) fn grid<T: Copy>(
 
 /// `.plg-card`: picture, name, kind line, pitch, the LUCID line, then `foot` at the bottom.
 /// Returns the height its content needs, without the room added to reach `height`.
+///
+/// The ids of what it draws follow the plugin and not its place in the grid, so a held press and the
+/// focus stay with the plugin when a search or a wider window moves the cards.
 pub(super) fn card(
+    ui: &mut Ui,
+    ctx: &AreaCtx<'_>,
+    pictures: &Pictures,
+    w: f32,
+    height: f32,
+    c: &Card<'_>,
+    foot: impl FnOnce(&mut Ui),
+) -> f32 {
+    keyed(ui, c.id, |ui| {
+        card_ui(ui, ctx, pictures, w, height, c, foot)
+    })
+}
+
+fn card_ui(
     ui: &mut Ui,
     ctx: &AreaCtx<'_>,
     pictures: &Pictures,
