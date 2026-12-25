@@ -45,7 +45,6 @@ use lucid_base::leftover_reaper::{
 };
 use lucid_models::acp::{AcpClient, Handlers, RequestOpts};
 use lucid_models::acp_client_caps::acp_interactive_client_caps;
-use lucid_models::engine_discovery::pid_alive;
 use lucid_models::omp_start::{Omp, Ready};
 use serde_json::{Value, json};
 
@@ -452,7 +451,7 @@ fn epoch_ms() -> f64 {
 fn end_orphan(pid: u32, began: f64) -> Result<(), String> {
     let end = Instant::now() + ORPHAN_ENDS;
     while Instant::now() < end {
-        if !pid_alive(pid) {
+        if !pid_alive(pid.into()) {
             return Ok(());
         }
         thread::sleep(Duration::from_millis(20));
@@ -462,7 +461,7 @@ fn end_orphan(pid: u32, began: f64) -> Result<(), String> {
         "macos" => "darwin",
         other => other,
     };
-    let mut system = SystemProcesses::new(platform);
+    let mut system = SystemProcesses::new();
     let until = system.now() + ORPHAN_STOPS;
     let rows = list_until(&mut system, NonZeroU32::new(pid), until);
     let rows = rows.map_err(|_| NOT_STOPPED.to_owned())?;
