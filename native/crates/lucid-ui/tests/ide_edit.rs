@@ -36,6 +36,8 @@ struct State {
     disk: Option<String>,
     /// Hold save replies instead of answering.
     hold: bool,
+    /// Hold the answer of the next read.
+    hold_read: bool,
     /// The turn announces a DESIGN.md.
     design: bool,
     held: Vec<EngineReply>,
@@ -66,6 +68,15 @@ fn ok(data: &serde_json::Value) -> Result<String, EngineError> {
     Ok(serde_json::json!({"ok": true, "data": data}).to_string())
 }
 
+/// The answer to a read: the text on disk, or a failure.
+fn read_ok(disk: Option<&str>) -> Result<String, EngineError> {
+    ok(&match disk {
+        Some(content) => serde_json::json!({"ok": true, "path": PATH,
+            "content": content, "sha256": "sha-1", "mtime": 1.0}),
+        None => serde_json::json!({"ok": false, "error": "nope"}),
+    })
+}
+
 impl Engine for Fake {
     fn call(&self, call: EngineCall, reply: EngineReply) {
         match call.path.as_str() {
@@ -87,12 +98,14 @@ impl Engine for Fake {
                 reply(Ok(body.join("\n")));
             }
             "/api/editor/file" => {
-                let disk = self.state().disk.clone();
-                match disk {
-                    Some(content) => reply(ok(&serde_json::json!({"ok": true, "path": PATH,
-                        "content": content, "sha256": "sha-1", "mtime": 1.0}))),
-                    None => reply(ok(&serde_json::json!({"ok": false, "error": "nope"}))),
+                let mut s = self.state();
+                if std::mem::take(&mut s.hold_read) {
+                    s.held.push(reply);
+                    return;
                 }
+                let disk = s.disk.clone();
+                drop(s);
+                reply(read_ok(disk.as_deref()));
             }
             "/api/editor/save" => {
                 let mut s = self.state();
@@ -282,6 +295,108 @@ fn a_conflict_asks_before_overwriting_and_reload_takes_the_disk_text() {
     h.run_steps(5);
     assert_eq!(body(&h, "greet.ts"), "theirs\n");
     assert!(has(&h, "Reloaded"));
+}
+
+/// A conflict, then "Reload from disk" whose answer is held back, then typing.
+fn type_while_reloading() -> (Fake, App, Shared) {
+    let fake = Fake::default();
+    let (mut h, prefs) = open_file(&fake);
+    edit_and_type(&mut h, "greet.ts", "mine\n");
+    fake.state().saves.push_back(ok(
+        &serde_json::json!({"ok": false, "conflict": true, "error": "changed"}),
+    ));
+    ctrl_s(&mut h);
+    fake.state().hold_read = true;
+    h.get_by_label("Reload from disk").click();
+    h.run_steps(4);
+    h.get_by_role_and_label(Role::MultilineTextInput, "greet.ts")
+        .focus();
+    h.run_steps(2);
+    h.get_by_role_and_label(Role::MultilineTextInput, "greet.ts")
+        .type_text("later");
+    h.run_steps(3);
+    assert!(body(&h, "greet.ts").contains("later"), "the typing arrived");
+    (fake, h, prefs)
+}
+
+fn answer_read(fake: &Fake, h: &mut App, disk: &str) {
+    let reply = fake.state().held.pop().expect("a read is held");
+    reply(read_ok(Some(disk)));
+    h.run_steps(4);
+}
+
+#[test]
+fn text_typed_during_a_reload_is_kept_until_the_user_drops_it() {
+    let (fake, mut h, _) = type_while_reloading();
+    answer_read(&fake, &mut h, "theirs\n");
+    let mine = body(&h, "greet.ts");
+    assert!(mine.contains("mine\n") && mine.contains("later"), "{mine}");
+    assert!(has(
+        &h,
+        "You typed while the file was read from disk. Reloading drops what you typed."
+    ));
+    // Asked for again, with nothing typed since, it takes the disk text.
+    fake.state().disk = Some("theirs\n".to_owned());
+    h.get_by_label("Reload from disk").click();
+    h.run_steps(5);
+    assert_eq!(body(&h, "greet.ts"), "theirs\n");
+    assert!(has(&h, "Reloaded"));
+}
+
+#[test]
+fn a_reload_answered_after_a_save_does_not_bring_the_old_text_back() {
+    let (fake, mut h, _) = type_while_reloading();
+    fake.state().saves.push_back(saved_ok(PATH, "sha-2"));
+    ctrl_s(&mut h);
+    assert!(has(&h, "Saved"));
+    let mine = body(&h, "greet.ts");
+    answer_read(&fake, &mut h, "theirs\n");
+    assert_eq!(body(&h, "greet.ts"), mine);
+    assert!(has(&h, "Saved"));
+}
+
+#[test]
+fn a_save_as_that_failed_asks_for_a_new_place() {
+    for (answer, said) in [
+        (
+            serde_json::json!({"ok": false, "error": "cannot write there"}),
+            "cannot write there",
+        ),
+        (
+            serde_json::json!({"ok": false, "blocked": true, "reason": "a key is in it"}),
+            "a key is in it",
+        ),
+    ] {
+        let fake = Fake::default();
+        let dialogs = Dialogs::default();
+        for dir in ["/w/out", "/w/other"] {
+            let mut d = dialogs.0.lock().expect("dialogs");
+            d.script.push_back(FileDialogResult::Picked(dir.into()));
+        }
+        let mut h = app(&fake, &Shared::default(), &dialogs);
+        ask(&mut h);
+        expand(&mut h);
+        h.get_by_label("Open in editor").click();
+        h.run_steps(5);
+        edit_and_type(&mut h, "greet.ts", "x");
+        ctrl_s(&mut h);
+        fake.state().saves.push_back(ok(&answer));
+        h.get_by_label("OK").click();
+        h.run_steps(5);
+        assert!(has(&h, said));
+        h.get_by_label("OK").click();
+        h.run_steps(3);
+        ctrl_s(&mut h);
+        assert!(has(&h, "Save as"), "{said}");
+        fake.state()
+            .saves
+            .push_back(saved_ok("/w/other/snippet.ts", "sha-2"));
+        h.get_by_label("OK").click();
+        h.run_steps(5);
+        let s = fake.state();
+        let to: Vec<_> = s.saved.iter().map(|b| b["path"].clone()).collect();
+        assert_eq!(to, ["/w/out/snippet.ts", "/w/other/snippet.ts"]);
+    }
 }
 
 #[test]
