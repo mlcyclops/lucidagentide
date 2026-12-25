@@ -43,6 +43,7 @@ use lucid_base::leftover_reaper::{
     ProcRow, ProcessOps as _, START_TOLERANCE_MS, StopFate, SystemProcesses, list_until,
     stop_processes,
 };
+use lucid_base::processes::pid_alive;
 use lucid_models::acp::{AcpClient, Handlers, RequestOpts};
 use lucid_models::acp_client_caps::acp_interactive_client_caps;
 use lucid_models::omp_start::{Omp, Ready};
