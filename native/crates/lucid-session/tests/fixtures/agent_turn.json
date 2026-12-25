@@ -1,0 +1,3085 @@
+{
+ "text and thinking in pieces, with counts": {
+  "case": {
+   "name": "text and thinking in pieces, with counts",
+   "prompts": {
+    "Q": [
+     {
+      "thought": "hm "
+     },
+     {
+      "thought": "so"
+     },
+     {
+      "chunk": "Hel"
+     },
+     {
+      "chunk": "lo 🦀"
+     },
+     {
+      "update": {
+       "sessionUpdate": "usage_update",
+       "used": 4200,
+       "size": 200000,
+       "cost": {
+        "amount": 0.0731
+       }
+      }
+     }
+    ]
+   },
+   "run": [
+    {
+     "say": "Q"
+    }
+   ]
+  },
+  "ts": {
+   "judged": {},
+   "turns": [
+    {
+     "events": [
+      {
+       "type": "thinking",
+       "text": "hm "
+      },
+      {
+       "type": "thinking",
+       "text": "so"
+      },
+      {
+       "type": "token",
+       "text": "Hel"
+      },
+      {
+       "type": "token",
+       "text": "lo 🦀"
+      },
+      {
+       "type": "usage",
+       "used": 4200,
+       "size": 200000,
+       "cost": 0.0731
+      },
+      {
+       "type": "done",
+       "text": "Hello 🦀",
+       "model": "p/chat"
+      }
+     ],
+     "taken": []
+    }
+   ],
+   "sent": [
+    {
+     "prompt": "Q"
+    }
+   ],
+   "counts": [
+    {
+     "ok": true,
+     "used": 4200,
+     "cost": 0.0731
+    }
+   ]
+  }
+ },
+ "a tool call with its updates, and text after it": {
+  "case": {
+   "name": "a tool call with its updates, and text after it",
+   "prompts": {
+    "Q": [
+     {
+      "chunk": "Looking."
+     },
+     {
+      "update": {
+       "sessionUpdate": "tool_call",
+       "toolCallId": "c1",
+       "title": "read notes.md",
+       "kind": "read",
+       "status": "pending",
+       "rawInput": {
+        "path": "notes.md",
+        "i": "Reading the notes"
+       }
+      }
+     },
+     {
+      "update": {
+       "sessionUpdate": "tool_call_update",
+       "toolCallId": "c1",
+       "status": "in_progress"
+      }
+     },
+     {
+      "update": {
+       "sessionUpdate": "tool_call_update",
+       "toolCallId": "c1",
+       "status": "completed",
+       "kind": "read"
+      }
+     },
+     {
+      "chunk": "Found it."
+     }
+    ]
+   },
+   "run": [
+    {
+     "say": "Q"
+    }
+   ]
+  },
+  "ts": {
+   "judged": {},
+   "turns": [
+    {
+     "events": [
+      {
+       "type": "token",
+       "text": "Looking."
+      },
+      {
+       "type": "tool",
+       "id": "c1",
+       "name": "read",
+       "detail": "read notes.md",
+       "input": "{\n  \"path\": \"notes.md\",\n  \"i\": \"Reading the notes\"\n}",
+       "intent": "Reading the notes"
+      },
+      {
+       "type": "tool-meta",
+       "id": "c1",
+       "name": "read",
+       "ok": true
+      },
+      {
+       "type": "token",
+       "text": "\n\nFound it."
+      },
+      {
+       "type": "done",
+       "text": "Looking.\n\nFound it.",
+       "model": "p/chat"
+      }
+     ],
+     "taken": []
+    }
+   ],
+   "sent": [
+    {
+     "prompt": "Q"
+    }
+   ],
+   "counts": [
+    {
+     "ok": true,
+     "used": null,
+     "cost": null
+    }
+   ]
+  }
+ },
+ "calls that arrive finished, fail and are rejected": {
+  "case": {
+   "name": "calls that arrive finished, fail and are rejected",
+   "prompts": {
+    "Q": [
+     {
+      "update": {
+       "sessionUpdate": "tool_call",
+       "toolCallId": "c1",
+       "title": "search",
+       "kind": "search",
+       "status": "completed",
+       "rawInput": {
+        "pattern": "x"
+       }
+      }
+     },
+     {
+      "update": {
+       "sessionUpdate": "tool_call",
+       "toolCallId": "c2",
+       "title": "bun test",
+       "kind": "execute",
+       "status": "pending",
+       "rawInput": {
+        "command": "bun test"
+       }
+      }
+     },
+     {
+      "update": {
+       "sessionUpdate": "tool_call_update",
+       "toolCallId": "c2",
+       "status": "failed",
+       "kind": "execute",
+       "title": "bun test",
+       "rawInput": {
+        "command": "bun test"
+       },
+       "content": [
+        {
+         "type": "content",
+         "content": {
+          "type": "text",
+          "text": "2 tests failed"
+         }
+        }
+       ]
+      }
+     },
+     {
+      "update": {
+       "sessionUpdate": "tool_call",
+       "toolCallId": "c3",
+       "title": "delete x",
+       "kind": "delete",
+       "status": "pending"
+      }
+     },
+     {
+      "update": {
+       "sessionUpdate": "tool_call_update",
+       "toolCallId": "c3",
+       "status": "rejected"
+      }
+     },
+     {
+      "chunk": "Two failed."
+     }
+    ]
+   },
+   "run": [
+    {
+     "say": "Q"
+    }
+   ]
+  },
+  "ts": {
+   "judged": {},
+   "turns": [
+    {
+     "events": [
+      {
+       "type": "tool",
+       "id": "c1",
+       "name": "search",
+       "detail": "search",
+       "input": "x"
+      },
+      {
+       "type": "tool-meta",
+       "id": "c1",
+       "name": "search",
+       "ok": true
+      },
+      {
+       "type": "tool",
+       "id": "c2",
+       "name": "execute",
+       "detail": "bun test",
+       "input": "bun test"
+      },
+      {
+       "type": "tool-meta",
+       "id": "c2",
+       "name": "execute",
+       "ok": false
+      },
+      {
+       "type": "block",
+       "tool": "execute",
+       "reason": "tool failed: 2 tests failed",
+       "command": "bun test",
+       "detail": "2 tests failed",
+       "severity": "low",
+       "findings": "",
+       "quarantined": false
+      },
+      {
+       "type": "tool",
+       "id": "c3",
+       "name": "delete",
+       "detail": "delete x"
+      },
+      {
+       "type": "tool-meta",
+       "id": "c3",
+       "name": "tool",
+       "ok": false
+      },
+      {
+       "type": "block",
+       "tool": "tool",
+       "reason": "tool did not run",
+       "severity": "low",
+       "findings": "",
+       "quarantined": false
+      },
+      {
+       "type": "token",
+       "text": "Two failed."
+      },
+      {
+       "type": "done",
+       "text": "Two failed.",
+       "model": "p/chat"
+      }
+     ],
+     "taken": []
+    }
+   ],
+   "sent": [
+    {
+     "prompt": "Q"
+    }
+   ],
+   "counts": [
+    {
+     "ok": true,
+     "used": null,
+     "cost": null
+    }
+   ]
+  }
+ },
+ "an edit shows its code": {
+  "case": {
+   "name": "an edit shows its code",
+   "prompts": {
+    "Q": [
+     {
+      "update": {
+       "sessionUpdate": "tool_call",
+       "toolCallId": "c1",
+       "title": "edit a.ts",
+       "kind": "edit",
+       "status": "completed",
+       "rawInput": {
+        "path": "/abs/a.ts",
+        "edits": [
+         {
+          "old_text": "a",
+          "new_text": "b"
+         }
+        ]
+       }
+      }
+     },
+     {
+      "update": {
+       "sessionUpdate": "tool_call",
+       "toolCallId": "c2",
+       "title": "write b.txt",
+       "kind": "edit",
+       "status": "completed",
+       "rawInput": {
+        "path": "b.txt",
+        "content": "hello"
+       }
+      }
+     },
+     {
+      "update": {
+       "sessionUpdate": "tool_call",
+       "title": "",
+       "status": "pending"
+      }
+     }
+    ]
+   },
+   "run": [
+    {
+     "say": "Q"
+    }
+   ]
+  },
+  "ts": {
+   "judged": {},
+   "turns": [
+    {
+     "events": [
+      {
+       "type": "tool",
+       "id": "c1",
+       "name": "edit",
+       "detail": "edit a.ts",
+       "code": {
+        "path": "/abs/a.ts",
+        "oldText": "a",
+        "newText": "b"
+       }
+      },
+      {
+       "type": "tool-meta",
+       "id": "c1",
+       "name": "edit",
+       "ok": true
+      },
+      {
+       "type": "tool",
+       "id": "c2",
+       "name": "edit",
+       "detail": "write b.txt",
+       "code": {
+        "path": "<ws>/b.txt",
+        "content": "hello"
+       }
+      },
+      {
+       "type": "tool-meta",
+       "id": "c2",
+       "name": "edit",
+       "ok": true
+      },
+      {
+       "type": "tool",
+       "name": "",
+       "detail": ""
+      },
+      {
+       "type": "done",
+       "text": "",
+       "model": "p/chat"
+      }
+     ],
+     "taken": []
+    }
+   ],
+   "sent": [
+    {
+     "prompt": "Q"
+    }
+   ],
+   "counts": [
+    {
+     "ok": true,
+     "used": null,
+     "cost": null
+    }
+   ]
+  }
+ },
+ "a harmless command runs without a question": {
+  "case": {
+   "name": "a harmless command runs without a question",
+   "prompts": {
+    "Q": [
+     {
+      "permission": {
+       "toolCallId": "c1",
+       "title": "ls",
+       "kind": "execute",
+       "rawInput": {
+        "command": "ls"
+       }
+      }
+     },
+     {
+      "chunk": "listed"
+     }
+    ]
+   },
+   "run": [
+    {
+     "say": "Q"
+    }
+   ]
+  },
+  "ts": {
+   "judged": {
+    "ls": {
+     "key": "ls",
+     "always_ask": false,
+     "reason": "read-only ls",
+     "allowed": true
+    }
+   },
+   "turns": [
+    {
+     "events": [
+      {
+       "type": "token",
+       "text": "listed"
+      },
+      {
+       "type": "done",
+       "text": "listed",
+       "model": "p/chat"
+      }
+     ],
+     "taken": []
+    }
+   ],
+   "sent": [
+    {
+     "prompt": "Q"
+    },
+    {
+     "result": {
+      "outcome": {
+       "outcome": "selected",
+       "optionId": "allow_once"
+      }
+     }
+    }
+   ],
+   "counts": [
+    {
+     "ok": true,
+     "used": null,
+     "cost": null
+    }
+   ]
+  }
+ },
+ "a command: allow once, and the next one asks again": {
+  "case": {
+   "name": "a command: allow once, and the next one asks again",
+   "prompts": {
+    "Q": [
+     {
+      "permission": {
+       "toolCallId": "c1",
+       "title": "npm install a",
+       "kind": "execute",
+       "rawInput": {
+        "command": "npm install a"
+       }
+      }
+     },
+     {
+      "permission": {
+       "toolCallId": "c2",
+       "title": "npm install b",
+       "kind": "execute",
+       "rawInput": {
+        "command": "npm install b"
+       }
+      }
+     },
+     {
+      "chunk": "done"
+     }
+    ]
+   },
+   "run": [
+    {
+     "say": "Q",
+     "answers": [
+      {
+       "option": "exec:allow-once"
+      },
+      {
+       "option": "exec:deny"
+      }
+     ]
+    }
+   ]
+  },
+  "ts": {
+   "judged": {
+    "npm install a": {
+     "key": "npm",
+     "always_ask": false,
+     "reason": "npm is not a known read-only command",
+     "allowed": false
+    },
+    "npm install b": {
+     "key": "npm",
+     "always_ask": false,
+     "reason": "npm is not a known read-only command",
+     "allowed": false
+    }
+   },
+   "turns": [
+    {
+     "events": [
+      {
+       "type": "permission",
+       "id": "perm_1",
+       "tool": "exec",
+       "detail": "npm install a",
+       "exec": true,
+       "program": "npm",
+       "reason": "npm is not a known read-only command",
+       "danger": false,
+       "options": [
+        {
+         "optionId": "exec:allow-once",
+         "name": "Allow once (this command)",
+         "kind": "allow"
+        },
+        {
+         "optionId": "exec:allow-turn",
+         "name": "Allow for the rest of this turn",
+         "kind": "allow"
+        },
+        {
+         "optionId": "exec:allow-program",
+         "name": "Always allow this program",
+         "kind": "allow"
+        },
+        {
+         "optionId": "exec:danger",
+         "name": "Always allow every command",
+         "kind": "danger"
+        },
+        {
+         "optionId": "exec:deny",
+         "name": "Block",
+         "kind": "reject"
+        }
+       ]
+      },
+      {
+       "type": "permission",
+       "id": "perm_2",
+       "tool": "exec",
+       "detail": "npm install b",
+       "exec": true,
+       "program": "npm",
+       "reason": "npm is not a known read-only command",
+       "danger": false,
+       "options": [
+        {
+         "optionId": "exec:allow-once",
+         "name": "Allow once (this command)",
+         "kind": "allow"
+        },
+        {
+         "optionId": "exec:allow-turn",
+         "name": "Allow for the rest of this turn",
+         "kind": "allow"
+        },
+        {
+         "optionId": "exec:allow-program",
+         "name": "Always allow this program",
+         "kind": "allow"
+        },
+        {
+         "optionId": "exec:danger",
+         "name": "Always allow every command",
+         "kind": "danger"
+        },
+        {
+         "optionId": "exec:deny",
+         "name": "Block",
+         "kind": "reject"
+        }
+       ]
+      },
+      {
+       "type": "token",
+       "text": "done"
+      },
+      {
+       "type": "done",
+       "text": "done",
+       "model": "p/chat"
+      }
+     ],
+     "taken": [
+      true,
+      true
+     ]
+    }
+   ],
+   "sent": [
+    {
+     "prompt": "Q"
+    },
+    {
+     "result": {
+      "outcome": {
+       "outcome": "selected",
+       "optionId": "allow_once"
+      }
+     }
+    },
+    {
+     "result": {
+      "outcome": {
+       "outcome": "selected",
+       "optionId": "reject_once"
+      }
+     }
+    }
+   ],
+   "counts": [
+    {
+     "ok": true,
+     "used": null,
+     "cost": null
+    }
+   ]
+  }
+ },
+ "a command: allow for this turn, the next turn asks again": {
+  "case": {
+   "name": "a command: allow for this turn, the next turn asks again",
+   "prompts": {
+    "Q": [
+     {
+      "permission": {
+       "toolCallId": "c1",
+       "title": "npm install a",
+       "kind": "execute",
+       "rawInput": {
+        "command": "npm install a"
+       }
+      }
+     },
+     {
+      "permission": {
+       "toolCallId": "c2",
+       "title": "npm install b",
+       "kind": "execute",
+       "rawInput": {
+        "command": "npm install b"
+       }
+      }
+     },
+     {
+      "permission": {
+       "toolCallId": "c3",
+       "title": "cargo install c",
+       "kind": "execute",
+       "rawInput": {
+        "command": "cargo install c"
+       }
+      }
+     },
+     {
+      "chunk": "done"
+     }
+    ]
+   },
+   "run": [
+    {
+     "say": "Q",
+     "answers": [
+      {
+       "option": "exec:allow-turn"
+      },
+      {
+       "option": "exec:deny"
+      }
+     ]
+    },
+    {
+     "say": "Q",
+     "answers": [
+      {
+       "option": "exec:deny"
+      },
+      {
+       "option": "exec:deny"
+      },
+      {
+       "option": "exec:deny"
+      }
+     ]
+    }
+   ]
+  },
+  "ts": {
+   "judged": {
+    "npm install a": {
+     "key": "npm",
+     "always_ask": false,
+     "reason": "npm is not a known read-only command",
+     "allowed": false
+    },
+    "npm install b": {
+     "key": "npm",
+     "always_ask": false,
+     "reason": "npm is not a known read-only command",
+     "allowed": false
+    },
+    "cargo install c": {
+     "key": "cargo",
+     "always_ask": false,
+     "reason": "cargo is not a known read-only command",
+     "allowed": false
+    }
+   },
+   "turns": [
+    {
+     "events": [
+      {
+       "type": "permission",
+       "id": "perm_1",
+       "tool": "exec",
+       "detail": "npm install a",
+       "exec": true,
+       "program": "npm",
+       "reason": "npm is not a known read-only command",
+       "danger": false,
+       "options": [
+        {
+         "optionId": "exec:allow-once",
+         "name": "Allow once (this command)",
+         "kind": "allow"
+        },
+        {
+         "optionId": "exec:allow-turn",
+         "name": "Allow for the rest of this turn",
+         "kind": "allow"
+        },
+        {
+         "optionId": "exec:allow-program",
+         "name": "Always allow this program",
+         "kind": "allow"
+        },
+        {
+         "optionId": "exec:danger",
+         "name": "Always allow every command",
+         "kind": "danger"
+        },
+        {
+         "optionId": "exec:deny",
+         "name": "Block",
+         "kind": "reject"
+        }
+       ]
+      },
+      {
+       "type": "permission",
+       "id": "perm_2",
+       "tool": "exec",
+       "detail": "cargo install c",
+       "exec": true,
+       "program": "cargo",
+       "reason": "cargo is not a known read-only command",
+       "danger": false,
+       "options": [
+        {
+         "optionId": "exec:allow-once",
+         "name": "Allow once (this command)",
+         "kind": "allow"
+        },
+        {
+         "optionId": "exec:allow-turn",
+         "name": "Allow for the rest of this turn",
+         "kind": "allow"
+        },
+        {
+         "optionId": "exec:allow-program",
+         "name": "Always allow this program",
+         "kind": "allow"
+        },
+        {
+         "optionId": "exec:danger",
+         "name": "Always allow every command",
+         "kind": "danger"
+        },
+        {
+         "optionId": "exec:deny",
+         "name": "Block",
+         "kind": "reject"
+        }
+       ]
+      },
+      {
+       "type": "token",
+       "text": "done"
+      },
+      {
+       "type": "done",
+       "text": "done",
+       "model": "p/chat"
+      }
+     ],
+     "taken": [
+      true,
+      true
+     ]
+    },
+    {
+     "events": [
+      {
+       "type": "permission",
+       "id": "perm_3",
+       "tool": "exec",
+       "detail": "npm install a",
+       "exec": true,
+       "program": "npm",
+       "reason": "npm is not a known read-only command",
+       "danger": false,
+       "options": [
+        {
+         "optionId": "exec:allow-once",
+         "name": "Allow once (this command)",
+         "kind": "allow"
+        },
+        {
+         "optionId": "exec:allow-turn",
+         "name": "Allow for the rest of this turn",
+         "kind": "allow"
+        },
+        {
+         "optionId": "exec:allow-program",
+         "name": "Always allow this program",
+         "kind": "allow"
+        },
+        {
+         "optionId": "exec:danger",
+         "name": "Always allow every command",
+         "kind": "danger"
+        },
+        {
+         "optionId": "exec:deny",
+         "name": "Block",
+         "kind": "reject"
+        }
+       ]
+      },
+      {
+       "type": "permission",
+       "id": "perm_4",
+       "tool": "exec",
+       "detail": "npm install b",
+       "exec": true,
+       "program": "npm",
+       "reason": "npm is not a known read-only command",
+       "danger": false,
+       "options": [
+        {
+         "optionId": "exec:allow-once",
+         "name": "Allow once (this command)",
+         "kind": "allow"
+        },
+        {
+         "optionId": "exec:allow-turn",
+         "name": "Allow for the rest of this turn",
+         "kind": "allow"
+        },
+        {
+         "optionId": "exec:allow-program",
+         "name": "Always allow this program",
+         "kind": "allow"
+        },
+        {
+         "optionId": "exec:danger",
+         "name": "Always allow every command",
+         "kind": "danger"
+        },
+        {
+         "optionId": "exec:deny",
+         "name": "Block",
+         "kind": "reject"
+        }
+       ]
+      },
+      {
+       "type": "permission",
+       "id": "perm_5",
+       "tool": "exec",
+       "detail": "cargo install c",
+       "exec": true,
+       "program": "cargo",
+       "reason": "cargo is not a known read-only command",
+       "danger": false,
+       "options": [
+        {
+         "optionId": "exec:allow-once",
+         "name": "Allow once (this command)",
+         "kind": "allow"
+        },
+        {
+         "optionId": "exec:allow-turn",
+         "name": "Allow for the rest of this turn",
+         "kind": "allow"
+        },
+        {
+         "optionId": "exec:allow-program",
+         "name": "Always allow this program",
+         "kind": "allow"
+        },
+        {
+         "optionId": "exec:danger",
+         "name": "Always allow every command",
+         "kind": "danger"
+        },
+        {
+         "optionId": "exec:deny",
+         "name": "Block",
+         "kind": "reject"
+        }
+       ]
+      },
+      {
+       "type": "token",
+       "text": "done"
+      },
+      {
+       "type": "done",
+       "text": "done",
+       "model": "p/chat"
+      }
+     ],
+     "taken": [
+      true,
+      true,
+      true
+     ]
+    }
+   ],
+   "sent": [
+    {
+     "prompt": "Q"
+    },
+    {
+     "result": {
+      "outcome": {
+       "outcome": "selected",
+       "optionId": "allow_once"
+      }
+     }
+    },
+    {
+     "result": {
+      "outcome": {
+       "outcome": "selected",
+       "optionId": "allow_once"
+      }
+     }
+    },
+    {
+     "result": {
+      "outcome": {
+       "outcome": "selected",
+       "optionId": "reject_once"
+      }
+     }
+    },
+    {
+     "prompt": "Q"
+    },
+    {
+     "result": {
+      "outcome": {
+       "outcome": "selected",
+       "optionId": "reject_once"
+      }
+     }
+    },
+    {
+     "result": {
+      "outcome": {
+       "outcome": "selected",
+       "optionId": "reject_once"
+      }
+     }
+    },
+    {
+     "result": {
+      "outcome": {
+       "outcome": "selected",
+       "optionId": "reject_once"
+      }
+     }
+    }
+   ],
+   "counts": [
+    {
+     "ok": true,
+     "used": null,
+     "cost": null
+    },
+    {
+     "ok": true,
+     "used": null,
+     "cost": null
+    }
+   ]
+  }
+ },
+ "a command: always allow this program holds in the next turn": {
+  "case": {
+   "name": "a command: always allow this program holds in the next turn",
+   "prompts": {
+    "Q": [
+     {
+      "permission": {
+       "toolCallId": "c1",
+       "title": "npm install a",
+       "kind": "execute",
+       "rawInput": {
+        "command": "npm install a"
+       }
+      }
+     },
+     {
+      "chunk": "done"
+     }
+    ]
+   },
+   "run": [
+    {
+     "say": "Q",
+     "answers": [
+      {
+       "option": "exec:allow-program"
+      }
+     ]
+    },
+    {
+     "say": "Q"
+    }
+   ]
+  },
+  "ts": {
+   "judged": {
+    "npm install a": {
+     "key": "npm",
+     "always_ask": false,
+     "reason": "npm is not a known read-only command",
+     "allowed": false
+    }
+   },
+   "turns": [
+    {
+     "events": [
+      {
+       "type": "permission",
+       "id": "perm_1",
+       "tool": "exec",
+       "detail": "npm install a",
+       "exec": true,
+       "program": "npm",
+       "reason": "npm is not a known read-only command",
+       "danger": false,
+       "options": [
+        {
+         "optionId": "exec:allow-once",
+         "name": "Allow once (this command)",
+         "kind": "allow"
+        },
+        {
+         "optionId": "exec:allow-turn",
+         "name": "Allow for the rest of this turn",
+         "kind": "allow"
+        },
+        {
+         "optionId": "exec:allow-program",
+         "name": "Always allow this program",
+         "kind": "allow"
+        },
+        {
+         "optionId": "exec:danger",
+         "name": "Always allow every command",
+         "kind": "danger"
+        },
+        {
+         "optionId": "exec:deny",
+         "name": "Block",
+         "kind": "reject"
+        }
+       ]
+      },
+      {
+       "type": "token",
+       "text": "done"
+      },
+      {
+       "type": "done",
+       "text": "done",
+       "model": "p/chat"
+      }
+     ],
+     "taken": [
+      true
+     ]
+    },
+    {
+     "events": [
+      {
+       "type": "token",
+       "text": "done"
+      },
+      {
+       "type": "done",
+       "text": "done",
+       "model": "p/chat"
+      }
+     ],
+     "taken": []
+    }
+   ],
+   "sent": [
+    {
+     "prompt": "Q"
+    },
+    {
+     "result": {
+      "outcome": {
+       "outcome": "selected",
+       "optionId": "allow_once"
+      }
+     }
+    },
+    {
+     "prompt": "Q"
+    },
+    {
+     "result": {
+      "outcome": {
+       "outcome": "selected",
+       "optionId": "allow_once"
+      }
+     }
+    }
+   ],
+   "counts": [
+    {
+     "ok": true,
+     "used": null,
+     "cost": null
+    },
+    {
+     "ok": true,
+     "used": null,
+     "cost": null
+    }
+   ]
+  }
+ },
+ "a dangerous command asks every time, with fewer options": {
+  "case": {
+   "name": "a dangerous command asks every time, with fewer options",
+   "prompts": {
+    "Q": [
+     {
+      "permission": {
+       "toolCallId": "c1",
+       "title": "sudo rm -rf /tmp/x",
+       "kind": "execute",
+       "rawInput": {
+        "command": "sudo rm -rf /tmp/x"
+       }
+      }
+     },
+     {
+      "permission": {
+       "toolCallId": "c2",
+       "title": "sudo rm -rf /tmp/x",
+       "kind": "execute",
+       "rawInput": {
+        "command": "sudo rm -rf /tmp/x"
+       }
+      }
+     },
+     {
+      "chunk": "done"
+     }
+    ]
+   },
+   "run": [
+    {
+     "say": "Q",
+     "answers": [
+      {
+       "option": "exec:allow-turn"
+      },
+      {
+       "option": "exec:deny"
+      }
+     ]
+    }
+   ]
+  },
+  "ts": {
+   "judged": {
+    "sudo rm -rf /tmp/x": {
+     "key": "sudo",
+     "always_ask": true,
+     "reason": "runs as root (sudo/doas)",
+     "allowed": false
+    }
+   },
+   "turns": [
+    {
+     "events": [
+      {
+       "type": "permission",
+       "id": "perm_1",
+       "tool": "exec",
+       "detail": "sudo rm -rf /tmp/x",
+       "exec": true,
+       "program": "sudo",
+       "reason": "runs as root (sudo/doas)",
+       "danger": true,
+       "options": [
+        {
+         "optionId": "exec:allow-once",
+         "name": "Allow once (this command)",
+         "kind": "allow"
+        },
+        {
+         "optionId": "exec:allow-turn",
+         "name": "Allow for the rest of this turn",
+         "kind": "allow"
+        },
+        {
+         "optionId": "exec:deny",
+         "name": "Block",
+         "kind": "reject"
+        }
+       ]
+      },
+      {
+       "type": "permission",
+       "id": "perm_2",
+       "tool": "exec",
+       "detail": "sudo rm -rf /tmp/x",
+       "exec": true,
+       "program": "sudo",
+       "reason": "runs as root (sudo/doas)",
+       "danger": true,
+       "options": [
+        {
+         "optionId": "exec:allow-once",
+         "name": "Allow once (this command)",
+         "kind": "allow"
+        },
+        {
+         "optionId": "exec:allow-turn",
+         "name": "Allow for the rest of this turn",
+         "kind": "allow"
+        },
+        {
+         "optionId": "exec:deny",
+         "name": "Block",
+         "kind": "reject"
+        }
+       ]
+      },
+      {
+       "type": "token",
+       "text": "done"
+      },
+      {
+       "type": "done",
+       "text": "done",
+       "model": "p/chat"
+      }
+     ],
+     "taken": [
+      true,
+      true
+     ]
+    }
+   ],
+   "sent": [
+    {
+     "prompt": "Q"
+    },
+    {
+     "result": {
+      "outcome": {
+       "outcome": "selected",
+       "optionId": "allow_once"
+      }
+     }
+    },
+    {
+     "result": {
+      "outcome": {
+       "outcome": "selected",
+       "optionId": "reject_once"
+      }
+     }
+    }
+   ],
+   "counts": [
+    {
+     "ok": true,
+     "used": null,
+     "cost": null
+    }
+   ]
+  }
+ },
+ "ask mode: an edit, with omp's own options": {
+  "case": {
+   "name": "ask mode: an edit, with omp's own options",
+   "mode": "ask",
+   "prompts": {
+    "Q": [
+     {
+      "permission": {
+       "toolCallId": "c1",
+       "title": "Delete a.ts",
+       "kind": "delete",
+       "rawInput": {
+        "path": "a.ts"
+       }
+      }
+     },
+     {
+      "permission": {
+       "toolCallId": "c2",
+       "title": "Delete b.ts",
+       "kind": "delete"
+      }
+     },
+     {
+      "permission": {
+       "toolCallId": "c3",
+       "title": "Delete c.ts",
+       "kind": "delete"
+      }
+     },
+     {
+      "permission": {
+       "toolCallId": "c4",
+       "title": "Delete d.ts",
+       "kind": "delete"
+      }
+     },
+     {
+      "chunk": "done"
+     }
+    ]
+   },
+   "run": [
+    {
+     "say": "Q",
+     "answers": [
+      {
+       "option": "allow_once"
+      },
+      {
+       "option": "allow_always"
+      },
+      {
+       "option": "reject_once"
+      },
+      {
+       "option": ""
+      }
+     ]
+    }
+   ]
+  },
+  "ts": {
+   "judged": {},
+   "turns": [
+    {
+     "events": [
+      {
+       "type": "permission",
+       "id": "perm_1",
+       "tool": "delete",
+       "detail": "Delete a.ts",
+       "options": [
+        {
+         "optionId": "allow_once",
+         "name": "Allow once",
+         "kind": "allow_once"
+        },
+        {
+         "optionId": "allow_always",
+         "name": "Always allow",
+         "kind": "allow_always"
+        },
+        {
+         "optionId": "reject_once",
+         "name": "Reject",
+         "kind": "reject_once"
+        },
+        {
+         "optionId": "reject_always",
+         "name": "Always reject",
+         "kind": "reject_always"
+        }
+       ]
+      },
+      {
+       "type": "permission",
+       "id": "perm_2",
+       "tool": "delete",
+       "detail": "Delete b.ts",
+       "options": [
+        {
+         "optionId": "allow_once",
+         "name": "Allow once",
+         "kind": "allow_once"
+        },
+        {
+         "optionId": "allow_always",
+         "name": "Always allow",
+         "kind": "allow_always"
+        },
+        {
+         "optionId": "reject_once",
+         "name": "Reject",
+         "kind": "reject_once"
+        },
+        {
+         "optionId": "reject_always",
+         "name": "Always reject",
+         "kind": "reject_always"
+        }
+       ]
+      },
+      {
+       "type": "permission",
+       "id": "perm_3",
+       "tool": "delete",
+       "detail": "Delete c.ts",
+       "options": [
+        {
+         "optionId": "allow_once",
+         "name": "Allow once",
+         "kind": "allow_once"
+        },
+        {
+         "optionId": "allow_always",
+         "name": "Always allow",
+         "kind": "allow_always"
+        },
+        {
+         "optionId": "reject_once",
+         "name": "Reject",
+         "kind": "reject_once"
+        },
+        {
+         "optionId": "reject_always",
+         "name": "Always reject",
+         "kind": "reject_always"
+        }
+       ]
+      },
+      {
+       "type": "permission",
+       "id": "perm_4",
+       "tool": "delete",
+       "detail": "Delete d.ts",
+       "options": [
+        {
+         "optionId": "allow_once",
+         "name": "Allow once",
+         "kind": "allow_once"
+        },
+        {
+         "optionId": "allow_always",
+         "name": "Always allow",
+         "kind": "allow_always"
+        },
+        {
+         "optionId": "reject_once",
+         "name": "Reject",
+         "kind": "reject_once"
+        },
+        {
+         "optionId": "reject_always",
+         "name": "Always reject",
+         "kind": "reject_always"
+        }
+       ]
+      },
+      {
+       "type": "token",
+       "text": "done"
+      },
+      {
+       "type": "done",
+       "text": "done",
+       "model": "p/chat"
+      }
+     ],
+     "taken": [
+      true,
+      true,
+      true,
+      true
+     ]
+    }
+   ],
+   "sent": [
+    {
+     "prompt": "Q"
+    },
+    {
+     "result": {
+      "outcome": {
+       "outcome": "selected",
+       "optionId": "allow_once"
+      }
+     }
+    },
+    {
+     "result": {
+      "outcome": {
+       "outcome": "selected",
+       "optionId": "allow_always"
+      }
+     }
+    },
+    {
+     "result": {
+      "outcome": {
+       "outcome": "selected",
+       "optionId": "reject_once"
+      }
+     }
+    },
+    {
+     "result": {
+      "outcome": {
+       "outcome": "cancelled"
+      }
+     }
+    }
+   ],
+   "counts": [
+    {
+     "ok": true,
+     "used": null,
+     "cost": null
+    }
+   ]
+  }
+ },
+ "agent mode: an edit runs without a question": {
+  "case": {
+   "name": "agent mode: an edit runs without a question",
+   "prompts": {
+    "Q": [
+     {
+      "permission": {
+       "toolCallId": "c1",
+       "title": "Delete a.ts",
+       "kind": "delete",
+       "rawInput": {
+        "path": "a.ts"
+       }
+      }
+     },
+     {
+      "chunk": "done"
+     }
+    ]
+   },
+   "run": [
+    {
+     "say": "Q"
+    }
+   ]
+  },
+  "ts": {
+   "judged": {},
+   "turns": [
+    {
+     "events": [
+      {
+       "type": "token",
+       "text": "done"
+      },
+      {
+       "type": "done",
+       "text": "done",
+       "model": "p/chat"
+      }
+     ],
+     "taken": []
+    }
+   ],
+   "sent": [
+    {
+     "prompt": "Q"
+    },
+    {
+     "result": {
+      "outcome": {
+       "outcome": "selected",
+       "optionId": "allow_once"
+      }
+     }
+    }
+   ],
+   "counts": [
+    {
+     "ok": true,
+     "used": null,
+     "cost": null
+    }
+   ]
+  }
+ },
+ "nobody answers a command": {
+  "case": {
+   "name": "nobody answers a command",
+   "limits": {
+    "answer": 700
+   },
+   "prompts": {
+    "Q": [
+     {
+      "permission": {
+       "toolCallId": "c1",
+       "title": "npm install a",
+       "kind": "execute",
+       "rawInput": {
+        "command": "npm install a"
+       }
+      }
+     },
+     {
+      "chunk": "not run"
+     }
+    ]
+   },
+   "run": [
+    {
+     "say": "Q",
+     "answers": [
+      {
+       "none": true
+      }
+     ]
+    }
+   ]
+  },
+  "ts": {
+   "judged": {
+    "npm install a": {
+     "key": "npm",
+     "always_ask": false,
+     "reason": "npm is not a known read-only command",
+     "allowed": false
+    }
+   },
+   "turns": [
+    {
+     "events": [
+      {
+       "type": "permission",
+       "id": "perm_1",
+       "tool": "exec",
+       "detail": "npm install a",
+       "exec": true,
+       "program": "npm",
+       "reason": "npm is not a known read-only command",
+       "danger": false,
+       "options": [
+        {
+         "optionId": "exec:allow-once",
+         "name": "Allow once (this command)",
+         "kind": "allow"
+        },
+        {
+         "optionId": "exec:allow-turn",
+         "name": "Allow for the rest of this turn",
+         "kind": "allow"
+        },
+        {
+         "optionId": "exec:allow-program",
+         "name": "Always allow this program",
+         "kind": "allow"
+        },
+        {
+         "optionId": "exec:danger",
+         "name": "Always allow every command",
+         "kind": "danger"
+        },
+        {
+         "optionId": "exec:deny",
+         "name": "Block",
+         "kind": "reject"
+        }
+       ]
+      },
+      {
+       "type": "token",
+       "text": "not run"
+      },
+      {
+       "type": "done",
+       "text": "not run",
+       "model": "p/chat"
+      }
+     ],
+     "taken": []
+    }
+   ],
+   "sent": [
+    {
+     "prompt": "Q"
+    },
+    {
+     "result": {
+      "outcome": {
+       "outcome": "selected",
+       "optionId": "reject_once"
+      }
+     }
+    }
+   ],
+   "counts": [
+    {
+     "ok": true,
+     "used": null,
+     "cost": null
+    }
+   ]
+  }
+ },
+ "nobody answers an edit": {
+  "case": {
+   "name": "nobody answers an edit",
+   "mode": "ask",
+   "limits": {
+    "answer": 700
+   },
+   "prompts": {
+    "Q": [
+     {
+      "permission": {
+       "toolCallId": "c1",
+       "title": "Delete a.ts",
+       "kind": "delete"
+      }
+     },
+     {
+      "chunk": "not run"
+     }
+    ]
+   },
+   "run": [
+    {
+     "say": "Q",
+     "answers": [
+      {
+       "none": true
+      }
+     ]
+    }
+   ]
+  },
+  "ts": {
+   "judged": {},
+   "turns": [
+    {
+     "events": [
+      {
+       "type": "permission",
+       "id": "perm_1",
+       "tool": "delete",
+       "detail": "Delete a.ts",
+       "options": [
+        {
+         "optionId": "allow_once",
+         "name": "Allow once",
+         "kind": "allow_once"
+        },
+        {
+         "optionId": "allow_always",
+         "name": "Always allow",
+         "kind": "allow_always"
+        },
+        {
+         "optionId": "reject_once",
+         "name": "Reject",
+         "kind": "reject_once"
+        },
+        {
+         "optionId": "reject_always",
+         "name": "Always reject",
+         "kind": "reject_always"
+        }
+       ]
+      },
+      {
+       "type": "token",
+       "text": "not run"
+      },
+      {
+       "type": "done",
+       "text": "not run",
+       "model": "p/chat"
+      }
+     ],
+     "taken": []
+    }
+   ],
+   "sent": [
+    {
+     "prompt": "Q"
+    },
+    {
+     "result": {
+      "outcome": {
+       "outcome": "cancelled"
+      }
+     }
+    }
+   ],
+   "counts": [
+    {
+     "ok": true,
+     "used": null,
+     "cost": null
+    }
+   ]
+  }
+ },
+ "the window goes away while a question waits": {
+  "case": {
+   "name": "the window goes away while a question waits",
+   "limits": {
+    "answer": 700
+   },
+   "prompts": {
+    "Q": [
+     {
+      "chunk": "I will install it."
+     },
+     {
+      "permission": {
+       "toolCallId": "c1",
+       "title": "npm install a",
+       "kind": "execute",
+       "rawInput": {
+        "command": "npm install a"
+       }
+      }
+     },
+     {
+      "chunk": "not run"
+     }
+    ]
+   },
+   "run": [
+    {
+     "say": "Q",
+     "answers": [
+      {
+       "leave": true
+      }
+     ]
+    }
+   ]
+  },
+  "ts": {
+   "judged": {
+    "npm install a": {
+     "key": "npm",
+     "always_ask": false,
+     "reason": "npm is not a known read-only command",
+     "allowed": false
+    }
+   },
+   "turns": [
+    {
+     "events": [
+      {
+       "type": "token",
+       "text": "I will install it."
+      },
+      {
+       "type": "permission",
+       "id": "perm_1",
+       "tool": "exec",
+       "detail": "npm install a",
+       "exec": true,
+       "program": "npm",
+       "reason": "npm is not a known read-only command",
+       "danger": false,
+       "options": [
+        {
+         "optionId": "exec:allow-once",
+         "name": "Allow once (this command)",
+         "kind": "allow"
+        },
+        {
+         "optionId": "exec:allow-turn",
+         "name": "Allow for the rest of this turn",
+         "kind": "allow"
+        },
+        {
+         "optionId": "exec:allow-program",
+         "name": "Always allow this program",
+         "kind": "allow"
+        },
+        {
+         "optionId": "exec:danger",
+         "name": "Always allow every command",
+         "kind": "danger"
+        },
+        {
+         "optionId": "exec:deny",
+         "name": "Block",
+         "kind": "reject"
+        }
+       ]
+      }
+     ],
+     "taken": []
+    }
+   ],
+   "sent": [
+    {
+     "prompt": "Q"
+    },
+    {
+     "result": {
+      "outcome": {
+       "outcome": "selected",
+       "optionId": "reject_once"
+      }
+     }
+    }
+   ],
+   "counts": [
+    {
+     "ok": true,
+     "used": null,
+     "cost": null
+    }
+   ]
+  }
+ },
+ "a second answer changes nothing": {
+  "case": {
+   "name": "a second answer changes nothing",
+   "prompts": {
+    "Q": [
+     {
+      "permission": {
+       "toolCallId": "c1",
+       "title": "npm install a",
+       "kind": "execute",
+       "rawInput": {
+        "command": "npm install a"
+       }
+      }
+     },
+     {
+      "chunk": "not run"
+     }
+    ]
+   },
+   "run": [
+    {
+     "say": "Q",
+     "answers": [
+      {
+       "option": "exec:deny",
+       "then": "exec:allow-once"
+      }
+     ]
+    }
+   ]
+  },
+  "ts": {
+   "judged": {
+    "npm install a": {
+     "key": "npm",
+     "always_ask": false,
+     "reason": "npm is not a known read-only command",
+     "allowed": false
+    }
+   },
+   "turns": [
+    {
+     "events": [
+      {
+       "type": "permission",
+       "id": "perm_1",
+       "tool": "exec",
+       "detail": "npm install a",
+       "exec": true,
+       "program": "npm",
+       "reason": "npm is not a known read-only command",
+       "danger": false,
+       "options": [
+        {
+         "optionId": "exec:allow-once",
+         "name": "Allow once (this command)",
+         "kind": "allow"
+        },
+        {
+         "optionId": "exec:allow-turn",
+         "name": "Allow for the rest of this turn",
+         "kind": "allow"
+        },
+        {
+         "optionId": "exec:allow-program",
+         "name": "Always allow this program",
+         "kind": "allow"
+        },
+        {
+         "optionId": "exec:danger",
+         "name": "Always allow every command",
+         "kind": "danger"
+        },
+        {
+         "optionId": "exec:deny",
+         "name": "Block",
+         "kind": "reject"
+        }
+       ]
+      },
+      {
+       "type": "token",
+       "text": "not run"
+      },
+      {
+       "type": "done",
+       "text": "not run",
+       "model": "p/chat"
+      }
+     ],
+     "taken": [
+      true,
+      false
+     ]
+    }
+   ],
+   "sent": [
+    {
+     "prompt": "Q"
+    },
+    {
+     "result": {
+      "outcome": {
+       "outcome": "selected",
+       "optionId": "reject_once"
+      }
+     }
+    }
+   ],
+   "counts": [
+    {
+     "ok": true,
+     "used": null,
+     "cost": null
+    }
+   ]
+  }
+ },
+ "an answer for another question changes nothing": {
+  "case": {
+   "name": "an answer for another question changes nothing",
+   "prompts": {
+    "Q": [
+     {
+      "permission": {
+       "toolCallId": "c1",
+       "title": "npm install a",
+       "kind": "execute",
+       "rawInput": {
+        "command": "npm install a"
+       }
+      }
+     },
+     {
+      "chunk": "not run"
+     }
+    ]
+   },
+   "run": [
+    {
+     "say": "Q",
+     "answers": [
+      {
+       "wrong_id": "perm_7",
+       "option": "exec:deny"
+      }
+     ]
+    }
+   ]
+  },
+  "ts": {
+   "judged": {
+    "npm install a": {
+     "key": "npm",
+     "always_ask": false,
+     "reason": "npm is not a known read-only command",
+     "allowed": false
+    }
+   },
+   "turns": [
+    {
+     "events": [
+      {
+       "type": "permission",
+       "id": "perm_1",
+       "tool": "exec",
+       "detail": "npm install a",
+       "exec": true,
+       "program": "npm",
+       "reason": "npm is not a known read-only command",
+       "danger": false,
+       "options": [
+        {
+         "optionId": "exec:allow-once",
+         "name": "Allow once (this command)",
+         "kind": "allow"
+        },
+        {
+         "optionId": "exec:allow-turn",
+         "name": "Allow for the rest of this turn",
+         "kind": "allow"
+        },
+        {
+         "optionId": "exec:allow-program",
+         "name": "Always allow this program",
+         "kind": "allow"
+        },
+        {
+         "optionId": "exec:danger",
+         "name": "Always allow every command",
+         "kind": "danger"
+        },
+        {
+         "optionId": "exec:deny",
+         "name": "Block",
+         "kind": "reject"
+        }
+       ]
+      },
+      {
+       "type": "token",
+       "text": "not run"
+      },
+      {
+       "type": "done",
+       "text": "not run",
+       "model": "p/chat"
+      }
+     ],
+     "taken": [
+      false,
+      true
+     ]
+    }
+   ],
+   "sent": [
+    {
+     "prompt": "Q"
+    },
+    {
+     "result": {
+      "outcome": {
+       "outcome": "selected",
+       "optionId": "reject_once"
+      }
+     }
+    }
+   ],
+   "counts": [
+    {
+     "ok": true,
+     "used": null,
+     "cost": null
+    }
+   ]
+  }
+ },
+ "two questions at once, answered in the other order": {
+  "case": {
+   "name": "two questions at once, answered in the other order",
+   "prompts": {
+    "Q": [
+     {
+      "permission": {
+       "toolCallId": "c1",
+       "title": "npm install a",
+       "kind": "execute",
+       "rawInput": {
+        "command": "npm install a"
+       }
+      },
+      "together": true
+     },
+     {
+      "permission": {
+       "toolCallId": "c2",
+       "title": "cargo install b",
+       "kind": "execute",
+       "rawInput": {
+        "command": "cargo install b"
+       }
+      }
+     },
+     {
+      "until": "never sent"
+     }
+    ]
+   },
+   "run": [
+    {
+     "say": "Q",
+     "answers": [
+      {
+       "later": true,
+       "option": "exec:deny"
+      },
+      {
+       "option": "exec:allow-once"
+      }
+     ],
+     "stop_after_answers": true
+    }
+   ]
+  },
+  "ts": {
+   "judged": {
+    "npm install a": {
+     "key": "npm",
+     "always_ask": false,
+     "reason": "npm is not a known read-only command",
+     "allowed": false
+    },
+    "cargo install b": {
+     "key": "cargo",
+     "always_ask": false,
+     "reason": "cargo is not a known read-only command",
+     "allowed": false
+    }
+   },
+   "turns": [
+    {
+     "events": [
+      {
+       "type": "permission",
+       "id": "perm_1",
+       "tool": "exec",
+       "detail": "npm install a",
+       "exec": true,
+       "program": "npm",
+       "reason": "npm is not a known read-only command",
+       "danger": false,
+       "options": [
+        {
+         "optionId": "exec:allow-once",
+         "name": "Allow once (this command)",
+         "kind": "allow"
+        },
+        {
+         "optionId": "exec:allow-turn",
+         "name": "Allow for the rest of this turn",
+         "kind": "allow"
+        },
+        {
+         "optionId": "exec:allow-program",
+         "name": "Always allow this program",
+         "kind": "allow"
+        },
+        {
+         "optionId": "exec:danger",
+         "name": "Always allow every command",
+         "kind": "danger"
+        },
+        {
+         "optionId": "exec:deny",
+         "name": "Block",
+         "kind": "reject"
+        }
+       ]
+      },
+      {
+       "type": "permission",
+       "id": "perm_2",
+       "tool": "exec",
+       "detail": "cargo install b",
+       "exec": true,
+       "program": "cargo",
+       "reason": "cargo is not a known read-only command",
+       "danger": false,
+       "options": [
+        {
+         "optionId": "exec:allow-once",
+         "name": "Allow once (this command)",
+         "kind": "allow"
+        },
+        {
+         "optionId": "exec:allow-turn",
+         "name": "Allow for the rest of this turn",
+         "kind": "allow"
+        },
+        {
+         "optionId": "exec:allow-program",
+         "name": "Always allow this program",
+         "kind": "allow"
+        },
+        {
+         "optionId": "exec:danger",
+         "name": "Always allow every command",
+         "kind": "danger"
+        },
+        {
+         "optionId": "exec:deny",
+         "name": "Block",
+         "kind": "reject"
+        }
+       ]
+      },
+      {
+       "type": "no-response",
+       "model": "p/chat",
+       "stopReason": "cancelled"
+      },
+      {
+       "type": "done",
+       "text": "",
+       "model": "p/chat"
+      }
+     ],
+     "taken": [
+      true,
+      true
+     ]
+    }
+   ],
+   "sent": [
+    {
+     "prompt": "Q"
+    },
+    {
+     "result": {
+      "outcome": {
+       "outcome": "selected",
+       "optionId": "allow_once"
+      }
+     }
+    },
+    {
+     "result": {
+      "outcome": {
+       "outcome": "selected",
+       "optionId": "reject_once"
+      }
+     }
+    },
+    "cancel"
+   ],
+   "counts": [
+    {
+     "ok": false,
+     "used": null,
+     "cost": null
+    }
+   ]
+  }
+ },
+ "stop in the middle of the text": {
+  "case": {
+   "name": "stop in the middle of the text",
+   "prompts": {
+    "Q": [
+     {
+      "chunk": "half an "
+     },
+     {
+      "hang": true
+     }
+    ],
+    "R": [
+     {
+      "chunk": "fine"
+     }
+    ]
+   },
+   "run": [
+    {
+     "say": "Q",
+     "stop_on": "token"
+    },
+    {
+     "say": "R"
+    }
+   ]
+  },
+  "ts": {
+   "judged": {},
+   "turns": [
+    {
+     "events": [
+      {
+       "type": "token",
+       "text": "half an "
+      },
+      {
+       "type": "done",
+       "text": "half an ",
+       "model": "p/chat"
+      }
+     ],
+     "taken": []
+    },
+    {
+     "events": [
+      {
+       "type": "token",
+       "text": "fine"
+      },
+      {
+       "type": "done",
+       "text": "fine",
+       "model": "p/chat"
+      }
+     ],
+     "taken": []
+    }
+   ],
+   "sent": [
+    {
+     "prompt": "Q"
+    },
+    "cancel",
+    {
+     "prompt": "R"
+    }
+   ],
+   "counts": [
+    {
+     "ok": true,
+     "used": null,
+     "cost": null
+    },
+    {
+     "ok": true,
+     "used": null,
+     "cost": null
+    }
+   ]
+  }
+ },
+ "stop while a call runs": {
+  "case": {
+   "name": "stop while a call runs",
+   "prompts": {
+    "Q": [
+     {
+      "update": {
+       "sessionUpdate": "tool_call",
+       "toolCallId": "c1",
+       "title": "sleep",
+       "kind": "execute",
+       "status": "pending",
+       "rawInput": {
+        "command": "sleep 99"
+       }
+      }
+     },
+     {
+      "hang": true
+     }
+    ]
+   },
+   "run": [
+    {
+     "say": "Q",
+     "stop_on": "tool"
+    }
+   ]
+  },
+  "ts": {
+   "judged": {},
+   "turns": [
+    {
+     "events": [
+      {
+       "type": "tool",
+       "id": "c1",
+       "name": "execute",
+       "detail": "sleep",
+       "input": "sleep 99"
+      },
+      {
+       "type": "done",
+       "text": "",
+       "model": "p/chat"
+      }
+     ],
+     "taken": []
+    }
+   ],
+   "sent": [
+    {
+     "prompt": "Q"
+    },
+    "cancel"
+   ],
+   "counts": [
+    {
+     "ok": true,
+     "used": null,
+     "cost": null
+    }
+   ]
+  }
+ },
+ "stop while a question waits": {
+  "case": {
+   "name": "stop while a question waits",
+   "prompts": {
+    "Q": [
+     {
+      "chunk": "I will install it."
+     },
+     {
+      "permission": {
+       "toolCallId": "c1",
+       "title": "npm install a",
+       "kind": "execute",
+       "rawInput": {
+        "command": "npm install a"
+       }
+      }
+     }
+    ],
+    "R": [
+     {
+      "chunk": "fine"
+     }
+    ]
+   },
+   "run": [
+    {
+     "say": "Q",
+     "answers": [
+      {
+       "none": true
+      }
+     ],
+     "stop_on": "permission"
+    },
+    {
+     "say": "R"
+    }
+   ]
+  },
+  "ts": {
+   "judged": {
+    "npm install a": {
+     "key": "npm",
+     "always_ask": false,
+     "reason": "npm is not a known read-only command",
+     "allowed": false
+    }
+   },
+   "turns": [
+    {
+     "events": [
+      {
+       "type": "token",
+       "text": "I will install it."
+      },
+      {
+       "type": "permission",
+       "id": "perm_1",
+       "tool": "exec",
+       "detail": "npm install a",
+       "exec": true,
+       "program": "npm",
+       "reason": "npm is not a known read-only command",
+       "danger": false,
+       "options": [
+        {
+         "optionId": "exec:allow-once",
+         "name": "Allow once (this command)",
+         "kind": "allow"
+        },
+        {
+         "optionId": "exec:allow-turn",
+         "name": "Allow for the rest of this turn",
+         "kind": "allow"
+        },
+        {
+         "optionId": "exec:allow-program",
+         "name": "Always allow this program",
+         "kind": "allow"
+        },
+        {
+         "optionId": "exec:danger",
+         "name": "Always allow every command",
+         "kind": "danger"
+        },
+        {
+         "optionId": "exec:deny",
+         "name": "Block",
+         "kind": "reject"
+        }
+       ]
+      },
+      {
+       "type": "done",
+       "text": "I will install it.",
+       "model": "p/chat"
+      }
+     ],
+     "taken": []
+    },
+    {
+     "events": [
+      {
+       "type": "token",
+       "text": "fine"
+      },
+      {
+       "type": "done",
+       "text": "fine",
+       "model": "p/chat"
+      }
+     ],
+     "taken": []
+    }
+   ],
+   "sent": [
+    {
+     "prompt": "Q"
+    },
+    "cancel",
+    {
+     "result": {
+      "outcome": {
+       "outcome": "selected",
+       "optionId": "reject_once"
+      }
+     }
+    },
+    {
+     "prompt": "R"
+    }
+   ],
+   "counts": [
+    {
+     "ok": true,
+     "used": null,
+     "cost": null
+    },
+    {
+     "ok": true,
+     "used": null,
+     "cost": null
+    }
+   ]
+  }
+ },
+ "a turn without any output": {
+  "case": {
+   "name": "a turn without any output",
+   "prompts": {
+    "Q": [
+     {
+      "stop": "refusal"
+     }
+    ]
+   },
+   "run": [
+    {
+     "say": "Q"
+    }
+   ]
+  },
+  "ts": {
+   "judged": {},
+   "turns": [
+    {
+     "events": [
+      {
+       "type": "no-response",
+       "model": "p/chat",
+       "stopReason": "refusal"
+      },
+      {
+       "type": "done",
+       "text": "",
+       "model": "p/chat"
+      }
+     ],
+     "taken": []
+    }
+   ],
+   "sent": [
+    {
+     "prompt": "Q"
+    }
+   ],
+   "counts": [
+    {
+     "ok": false,
+     "used": null,
+     "cost": null
+    }
+   ]
+  }
+ },
+ "the prompt is refused before any output": {
+  "case": {
+   "name": "the prompt is refused before any output",
+   "prompts": {
+    "Q": [
+     {
+      "error": "503 overloaded"
+     }
+    ]
+   },
+   "run": [
+    {
+     "say": "Q"
+    }
+   ]
+  },
+  "ts": {
+   "judged": {},
+   "turns": [
+    {
+     "events": [
+      {
+       "type": "no-response",
+       "model": "p/chat",
+       "reason": "503 overloaded (code -32603)"
+      },
+      {
+       "type": "done",
+       "text": "",
+       "model": "p/chat"
+      }
+     ],
+     "taken": []
+    }
+   ],
+   "sent": [
+    {
+     "prompt": "Q"
+    }
+   ],
+   "counts": [
+    {
+     "ok": false,
+     "used": null,
+     "cost": null
+    }
+   ]
+  }
+ },
+ "the prompt fails after output": {
+  "case": {
+   "name": "the prompt fails after output",
+   "prompts": {
+    "Q": [
+     {
+      "chunk": "I "
+     },
+     {
+      "error": "503 overloaded"
+     }
+    ]
+   },
+   "run": [
+    {
+     "say": "Q"
+    }
+   ]
+  },
+  "ts": {
+   "judged": {},
+   "turns": [
+    {
+     "events": [
+      {
+       "type": "token",
+       "text": "I "
+      },
+      {
+       "type": "token",
+       "text": "\n[agent unavailable: 503 overloaded (code -32603)]"
+      },
+      {
+       "type": "done",
+       "text": "I ",
+       "model": "p/chat"
+      }
+     ],
+     "taken": []
+    }
+   ],
+   "sent": [
+    {
+     "prompt": "Q"
+    }
+   ],
+   "counts": [
+    {
+     "ok": false,
+     "used": null,
+     "cost": null
+    }
+   ]
+  }
+ },
+ "the process dies in the middle, with a call open": {
+  "case": {
+   "name": "the process dies in the middle, with a call open",
+   "prompts": {
+    "Q": [
+     {
+      "chunk": "half"
+     },
+     {
+      "update": {
+       "sessionUpdate": "tool_call",
+       "toolCallId": "c1",
+       "title": "x",
+       "kind": "read",
+       "status": "pending"
+      }
+     },
+     {
+      "exit": 1
+     }
+    ]
+   },
+   "run": [
+    {
+     "say": "Q"
+    }
+   ]
+  },
+  "ts": {
+   "judged": {},
+   "turns": [
+    {
+     "events": [
+      {
+       "type": "token",
+       "text": "half"
+      },
+      {
+       "type": "tool",
+       "id": "c1",
+       "name": "read",
+       "detail": "x"
+      },
+      {
+       "type": "token",
+       "text": "\n[agent unavailable: acp: agent process exited (code 1) - last stderr: [fake-acp] ready (mode=steps)]"
+      },
+      {
+       "type": "done",
+       "text": "half",
+       "model": "p/chat"
+      }
+     ],
+     "taken": []
+    }
+   ],
+   "sent": [
+    {
+     "prompt": "Q"
+    }
+   ],
+   "counts": [
+    {
+     "ok": false,
+     "used": null,
+     "cost": null
+    }
+   ]
+  }
+ },
+ "a long silence is reported with the open calls": {
+  "case": {
+   "name": "a long silence is reported with the open calls",
+   "limits": {
+    "slow": 400
+   },
+   "prompts": {
+    "Q": [
+     {
+      "update": {
+       "sessionUpdate": "tool_call",
+       "toolCallId": "c1",
+       "title": "bun test",
+       "kind": "execute",
+       "status": "pending",
+       "rawInput": {
+        "command": "bun test"
+       }
+      }
+     },
+     {
+      "file": "slow"
+     },
+     {
+      "update": {
+       "sessionUpdate": "tool_call_update",
+       "toolCallId": "c1",
+       "status": "completed",
+       "kind": "execute"
+      }
+     },
+     {
+      "chunk": "passed"
+     }
+    ]
+   },
+   "run": [
+    {
+     "say": "Q"
+    }
+   ]
+  },
+  "ts": {
+   "judged": {},
+   "turns": [
+    {
+     "events": [
+      {
+       "type": "tool",
+       "id": "c1",
+       "name": "execute",
+       "detail": "bun test",
+       "input": "bun test"
+      },
+      {
+       "type": "slow",
+       "pending": [
+        "execute: bun test"
+       ]
+      },
+      {
+       "type": "tool-meta",
+       "id": "c1",
+       "name": "execute",
+       "ok": true
+      },
+      {
+       "type": "token",
+       "text": "passed"
+      },
+      {
+       "type": "done",
+       "text": "passed",
+       "model": "p/chat"
+      }
+     ],
+     "taken": []
+    }
+   ],
+   "sent": [
+    {
+     "prompt": "Q"
+    }
+   ],
+   "counts": [
+    {
+     "ok": true,
+     "used": null,
+     "cost": null
+    }
+   ]
+  }
+ }
+}

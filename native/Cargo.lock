@@ -3103,7 +3103,9 @@ dependencies = [
  "jiff",
  "lucid-base",
  "lucid-policy",
+ "lucid-vault",
  "regex",
+ "rustix 1.1.6",
  "serde_json",
  "url",
 ]
@@ -3151,7 +3153,11 @@ dependencies = [
 name = "lucid-session"
 version = "0.1.0"
 dependencies = [
+ "lucid-base",
+ "lucid-models",
+ "lucid-policy",
  "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]

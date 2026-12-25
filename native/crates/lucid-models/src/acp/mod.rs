@@ -35,7 +35,7 @@ use serde_json::{Map, Value};
 use crate::js;
 
 pub use error::{AcpError, RpcError, rpc_error};
-pub use halves::Halves;
+pub use halves::{Halves, PieceJoiner};
 pub use held::{HeldIo, HeldSink, Trim};
 pub use log::acp_log_path;
 
@@ -64,27 +64,31 @@ pub struct AcpSpawn {
     pub args: Vec<String>,
     /// Its working folder.
     pub cwd: PathBuf,
-    /// Variables added to this process's environment, for this child only.
+    /// Variables for this child only.
     pub env: Vec<(String, String)>,
+    /// Whether the child also gets this process's environment, under `env`. False: `env` is all.
+    pub inherit_env: bool,
     /// Windows: start the child without a console window.
     pub windows_hide: bool,
 }
 
 impl AcpSpawn {
-    /// A spawn with no extra environment and no console window.
+    /// A spawn with this process's environment and no console window.
     pub fn new(cmd: impl Into<String>, args: Vec<String>, cwd: impl Into<PathBuf>) -> Self {
         Self {
             cmd: cmd.into(),
             args,
             cwd: cwd.into(),
             env: Vec::new(),
+            inherit_env: true,
             windows_hide: true,
         }
     }
 
     /// The child's whole environment.
     fn full_env(&self) -> Vec<(OsString, OsString)> {
-        let mut env: HashMap<OsString, OsString> = std::env::vars_os().collect();
+        let inherited = self.inherit_env.then(std::env::vars_os);
+        let mut env: HashMap<OsString, OsString> = inherited.into_iter().flatten().collect();
         env.extend(
             self.env
                 .iter()
@@ -101,6 +105,7 @@ impl fmt::Debug for AcpSpawn {
             .field("args", &self.args.len())
             .field("cwd", &self.cwd)
             .field("env", &self.env.iter().map(|(k, _)| k).collect::<Vec<_>>())
+            .field("inherit_env", &self.inherit_env)
             .field("windows_hide", &self.windows_hide)
             .finish()
     }
@@ -243,28 +248,40 @@ impl Pending {
     /// # Errors
     /// [`AcpError`] for each way of getting no result.
     pub fn wait_while(self, mut go_on: impl FnMut() -> bool) -> Result<Value, AcpError> {
-        self.settle(Some(&mut go_on))
+        self.settle(Some(&mut || go_on().then_some(ABORT_POLL)))
     }
 
-    fn settle(self, mut go_on: Option<&mut dyn FnMut() -> bool>) -> Reply {
+    /// As [`wait`](Self::wait), for a caller with clocks of its own: `look` runs on this thread,
+    /// now and again after the time it answers with. A reply, the timeout or the end of the
+    /// connection ends the wait at once.
+    ///
+    /// # Errors
+    /// [`AcpError`] for each way of getting no result.
+    pub fn wait_looking(self, mut look: impl FnMut() -> Duration) -> Result<Value, AcpError> {
+        self.settle(Some(&mut || Some(look())))
+    }
+
+    /// `look` says how long to sleep before it is asked again; None gives up.
+    fn settle(self, mut look: Option<&mut dyn FnMut() -> Option<Duration>>) -> Reply {
         loop {
-            if self.signal.as_ref().is_some_and(AbortSignal::aborted)
-                || go_on.as_mut().is_some_and(|go_on| !go_on())
-            {
+            let next = if self.signal.as_ref().is_some_and(AbortSignal::aborted) {
+                None
+            } else {
+                // Without a look the reply or the death of the connection ends the wait.
+                look.as_mut()
+                    .map_or(Some(Duration::from_secs(3600)), |look| look())
+            };
+            let Some(mut slice) = next else {
                 return self.give_up(AcpError::Canceled {
                     method: self.method.clone(),
                 });
-            }
-            let left = self
-                .deadline
-                .map(|(at, _)| at.saturating_duration_since(Instant::now()));
-            let slice = match (left, self.signal.is_some() || go_on.is_some()) {
-                (Some(left), true) => left.min(ABORT_POLL),
-                (Some(left), false) => left,
-                (None, true) => ABORT_POLL,
-                // Ended by the reply or by the death of the connection.
-                (None, false) => Duration::from_secs(3600),
             };
+            if self.signal.is_some() {
+                slice = slice.min(ABORT_POLL);
+            }
+            if let Some((at, _)) = self.deadline {
+                slice = slice.min(at.saturating_duration_since(Instant::now()));
+            }
             match self.reply.recv_timeout(slice) {
                 Ok(reply) => return reply,
                 Err(RecvTimeoutError::Disconnected) => return Err(self.client.gone()),
@@ -311,9 +328,14 @@ impl fmt::Debug for Responder {
 }
 
 impl Responder {
-    /// Answer with a result.
-    pub fn respond(mut self, result: Value) {
-        self.send("result", result);
+    /// The id omp gave its request, to find it when omp takes it back.
+    pub fn id(&self) -> &Value {
+        &self.id
+    }
+
+    /// Answer with a result. False: the connection is gone and nothing was sent.
+    pub fn respond(mut self, result: Value) -> bool {
+        self.send("result", result)
     }
 
     /// Answer with an error.
@@ -328,16 +350,18 @@ impl Responder {
         self.send("error", Value::Object(error));
     }
 
-    fn send(&mut self, field: &str, value: Value) {
+    fn send(&mut self, field: &str, value: Value) -> bool {
         self.answered = true;
         let mut message = Map::new();
         message.insert("jsonrpc".into(), Value::from("2.0"));
         message.insert("id".into(), self.id.clone());
         message.insert(field.into(), value);
         // A client that is gone or detached answers nothing, so the next engine still will.
-        if self.client.write(&Value::Object(message)) {
+        let sent = self.client.write(&Value::Object(message));
+        if sent {
             (self.client.handlers.on_answered)(&self.id);
         }
+        sent
     }
 }
 
@@ -378,6 +402,8 @@ struct State {
     stopped: bool,
     /// The stdin writer's queue.
     writer: Option<Sender<Vec<u8>>>,
+    /// Wakes the readers of the child's pipes once it goes.
+    alive: Option<pipe::Alive>,
     /// The agent runs under a holder instead of as this process's child.
     held: Option<Arc<dyn HeldIo>>,
     /// `held` closed: it says nothing more, and a reconnect follows.
@@ -417,6 +443,7 @@ impl State {
         }
         self.dead = Some(reason.to_owned());
         self.writer = None;
+        self.alive = None;
         self.reconnecting = None;
         Some(Ended {
             reason: reason.to_owned(),
@@ -690,9 +717,10 @@ impl Inner {
 }
 
 impl AcpClient {
-    /// A client that has started nothing. `log` is where the child's stderr is appended
+    /// A client that has started nothing; everyone else gets one from
+    /// [`Ready::connect`](crate::omp_start::Ready::connect). `log` is where the child's stderr is appended
     /// ([`acp_log_path`]); None writes no log.
-    pub fn new(spawn: AcpSpawn, handlers: Handlers, log: Option<PathBuf>) -> Self {
+    pub(crate) fn new(spawn: AcpSpawn, handlers: Handlers, log: Option<PathBuf>) -> Self {
         Self {
             inner: Arc::new(Inner {
                 handlers,
@@ -848,4 +876,10 @@ impl AcpClient {
             release();
         }
     }
+}
+
+#[cfg(test)]
+mod tests {
+    mod races;
+    mod ts_acp;
 }

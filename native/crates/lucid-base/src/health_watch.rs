@@ -108,7 +108,7 @@ fn system_now_ms() -> f64 {
 pub struct CompactionWatch {
     depth: u32,
     since: f64,
-    clock: Box<dyn Fn() -> f64>,
+    clock: Box<dyn Fn() -> f64 + Send>,
 }
 
 impl fmt::Debug for CompactionWatch {
@@ -122,7 +122,7 @@ impl fmt::Debug for CompactionWatch {
 
 impl CompactionWatch {
     /// A watch reading time from `clock` (epoch ms).
-    pub fn new(clock: impl Fn() -> f64 + 'static) -> Self {
+    pub fn new(clock: impl Fn() -> f64 + Send + 'static) -> Self {
         Self {
             depth: 0,
             since: 0.0,
@@ -237,6 +237,11 @@ impl RecoverMarker {
     /// Take the mark once (the interrupted request).
     pub fn take(&mut self) -> Option<RecoverMark> {
         self.mark.take()
+    }
+
+    /// Whether a mark is set: a recovery is under way.
+    pub fn is_set(&self) -> bool {
+        self.mark.is_some()
     }
 
     /// Drop the mark (a user Stop).

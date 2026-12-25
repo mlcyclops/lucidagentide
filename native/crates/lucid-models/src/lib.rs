@@ -3,6 +3,10 @@
 
 //! `lucid-models`: model and provider records, a port of engine modules under `desktop/` that do not touch omp; `docs/parity/modules.md` lists which top-level `desktop/*.ts` files it replaces (ADR-R001).
 
+// For the tests of `acp`, which name it as everyone else does.
+#[cfg(test)]
+extern crate self as lucid_models;
+
 /// Agent Client Protocol client over an `omp acp` child or a holder (port of `desktop/acp.ts`).
 pub mod acp;
 /// ACP client capability constants (port of `desktop/acp_client_caps.ts`).
@@ -29,6 +33,8 @@ pub mod model_pricing;
 pub mod model_roles;
 /// Which omp binary to run (port of `desktop/omp_bin.ts`).
 pub mod omp_bin;
+/// The one way omp is started: its folder, variables, extensions, settings and sandbox (port of parts of `desktop/omp_bin.ts`, `start_folder.ts` and `acp_backend.ts`).
+pub mod omp_start;
 mod proc;
 /// Tool-result window sized to the chat model (port of `desktop/result_window.ts` and its overlay writer).
 pub mod result_window;

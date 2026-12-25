@@ -78,7 +78,7 @@ pub enum TurnEvent<E> {
 }
 
 /// `Err` = the consumer threw: the observer is removed.
-pub type Observer<E> = Box<dyn FnMut(&TurnEvent<E>) -> Result<(), ()>>;
+pub type Observer<E> = Box<dyn FnMut(&TurnEvent<E>) -> Result<(), ()> + Send>;
 
 /// `id` identifies the observer for `LiveTurn::detach`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -132,7 +132,9 @@ pub struct LiveTurn<E> {
     next_observer: u64,
     /// Insertion-ordered (JS `Map`): a re-set key keeps its slot.
     permissions: Vec<(String, E)>,
-    pending: Option<Box<dyn Fn() -> Vec<PendingView>>>,
+    pending: Option<Box<dyn Fn() -> Vec<PendingView> + Send>>,
+    /// What a window that comes after the end hears before `done`.
+    last_words: Vec<E>,
     end: TurnEnd,
 }
 
@@ -152,7 +154,7 @@ impl<E: TurnEventData> LiveTurn<E> {
     pub fn new(
         prompt: &str,
         session_id: Option<&str>,
-        pending: Box<dyn Fn() -> Vec<PendingView>>,
+        pending: Box<dyn Fn() -> Vec<PendingView> + Send>,
         request_id: Option<&str>,
     ) -> Self {
         LiveTurn {
@@ -167,7 +169,28 @@ impl<E: TurnEventData> LiveTurn<E> {
             next_observer: 0,
             permissions: Vec::new(),
             pending: Some(pending),
+            last_words: Vec::new(),
             end: TurnEnd::default(),
+        }
+    }
+
+    /// The turn `turn_id` of an engine that is gone: over, with the answer as far as it came. A
+    /// window hears `last_words` before `done`.
+    #[must_use]
+    pub fn left_behind(
+        mut self,
+        turn_id: String,
+        started_at: u64,
+        text: String,
+        last_words: Vec<E>,
+    ) -> Self {
+        self.finish(None);
+        Self {
+            turn_id,
+            started_at,
+            text,
+            last_words,
+            ..self
         }
     }
 
@@ -229,7 +252,9 @@ impl<E: TurnEventData> LiveTurn<E> {
             if ok {
                 self.observers.push((id, observer));
             }
-        } else if ok {
+        } else if ok
+            && (self.last_words.iter()).all(|e| observer(&TurnEvent::Live(e.clone())).is_ok())
+        {
             let _ = observer(&TurnEvent::Done {
                 text: self.text.clone(),
                 end: self.end.clone(),
@@ -293,8 +318,7 @@ impl<E: TurnEventData> LiveTurn<E> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::RefCell;
-    use std::rc::Rc;
+    use std::sync::{Arc, Mutex};
 
     #[derive(Clone, Debug, PartialEq)]
     struct Ev(&'static str, Option<&'static str>);
@@ -307,15 +331,15 @@ mod tests {
         }
     }
 
-    fn rec(log: &Rc<RefCell<Vec<String>>>, fail_on: Option<&'static str>) -> Observer<Ev> {
-        let log = Rc::clone(log);
+    fn rec(log: &Arc<Mutex<Vec<String>>>, fail_on: Option<&'static str>) -> Observer<Ev> {
+        let log = Arc::clone(log);
         Box::new(move |e| {
             let tag = match e {
                 TurnEvent::Live(ev) => ev.0.to_string(),
                 TurnEvent::Snapshot(_) => "snap".into(),
                 TurnEvent::Done { .. } => "done".into(),
             };
-            log.borrow_mut().push(tag.clone());
+            log.lock().expect("log").push(tag.clone());
             if Some(tag.as_str()) == fail_on {
                 Err(())
             } else {
@@ -329,13 +353,13 @@ mod tests {
         let mut t: LiveTurn<Ev> = LiveTurn::new("p", None, Box::new(Vec::new), Some("r"));
         assert!(t.matches(None, Some("r")) && !t.matches(None, Some("x")) && t.matches(None, None));
         assert!(snowflake_next() < snowflake_next());
-        let log = Rc::new(RefCell::new(Vec::new()));
+        let log = Arc::new(Mutex::new(Vec::new()));
         let a = t.attach(rec(&log, None));
         t.emit(Ev("permission", Some("p1")));
         t.attach(rec(&log, Some("text")));
-        let late = Rc::new(RefCell::new(Vec::new()));
+        let late = Arc::new(Mutex::new(Vec::new()));
         t.attach(rec(&late, None));
-        assert_eq!(*late.borrow(), ["snap", "permission"]);
+        assert_eq!(*late.lock().expect("log"), ["snap", "permission"]);
         assert_eq!(t.subscriber_count(), 3);
         t.emit(Ev("text", None));
         assert_eq!(t.subscriber_count(), 2);
@@ -343,14 +367,17 @@ mod tests {
         t.finish(None);
         assert_eq!(t.subscriber_count(), 0);
         assert_eq!(
-            *log.borrow(),
+            *log.lock().expect("log"),
             ["snap", "permission", "snap", "permission", "text", "text"]
         );
-        assert_eq!(*late.borrow(), ["snap", "permission", "text", "done"]);
+        assert_eq!(
+            *late.lock().expect("log"),
+            ["snap", "permission", "text", "done"]
+        );
         t.emit(Ev("text", None));
-        let after = Rc::new(RefCell::new(Vec::new()));
+        let after = Arc::new(Mutex::new(Vec::new()));
         let at = t.attach(rec(&after, None));
         assert!(!at.running && t.subscriber_count() == 0);
-        assert_eq!(*after.borrow(), ["snap", "done"]);
+        assert_eq!(*after.lock().expect("log"), ["snap", "done"]);
     }
 }

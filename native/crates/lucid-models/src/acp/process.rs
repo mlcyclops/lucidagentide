@@ -26,6 +26,9 @@ impl Inner {
     /// The child and its pipes; None when this client ended or has its agent already.
     fn spawn_child(&self, spawn: &AcpSpawn) -> std::io::Result<Option<Pipes>> {
         let mut command = Command::new(&spawn.cmd);
+        if !spawn.inherit_env {
+            command.env_clear();
+        }
         command
             .args(&spawn.args)
             .current_dir(&spawn.cwd)
@@ -94,11 +97,14 @@ impl AcpClient {
         };
 
         let (writer, queue) = mpsc::channel();
+        let (alive, ended) = pipe::life()?;
+        let ended_too = ended.clone();
         {
             // Ended meanwhile: without a writer the child's stdin closes.
             let mut state = self.inner.state();
             if state.dead.is_none() {
                 state.writer = Some(writer);
+                state.alive = Some(alive);
             }
         }
         let inner = Arc::clone(&self.inner);
@@ -106,11 +112,12 @@ impl AcpClient {
 
         let inner = Arc::clone(&self.inner);
         let finished = done.clone();
-        thread::spawn(move || read_loop(&inner, stdout, &finished));
+        thread::spawn(move || read_loop(&inner, stdout, &ended, &finished));
         let inner = Arc::clone(&self.inner);
         thread::spawn(move || {
             pipe::pump(
                 stderr,
+                &ended_too,
                 || inner.is_dead(),
                 |chunk| {
                     inner.stderr(chunk);
@@ -239,11 +246,12 @@ impl Drop for HandlerGuard<'_> {
     }
 }
 
-fn read_loop(inner: &Arc<Inner>, stdout: File, done: &Sender<()>) {
+fn read_loop(inner: &Arc<Inner>, stdout: File, ended: &pipe::Ended, done: &Sender<()>) {
     let _guard = HandlerGuard(inner);
     let mut lines = pipe::Lines::default();
     pipe::pump(
         stdout,
+        ended,
         || inner.is_dead(),
         |chunk| {
             inner.started();
@@ -265,6 +273,8 @@ fn read_loop(inner: &Arc<Inner>, stdout: File, done: &Sender<()>) {
 
 /// Settle the connection once the child has exited and its last output was read.
 fn watch(inner: &Inner, drained: &Receiver<()>) {
+    #[cfg(unix)]
+    inner.sleep_until_exit();
     let mut open = 2;
     let status = loop {
         match inner.try_wait() {
@@ -302,6 +312,19 @@ impl Inner {
             Some(child) => child.try_wait(),
             None => Ok(None),
         }
+    }
+
+    /// Without taking the exit from whoever asks for it next. When the system cannot do that, the
+    /// caller looks again and again.
+    #[cfg(unix)]
+    fn sleep_until_exit(&self) {
+        use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
+        let pid = locked(&self.child).as_ref().map(Child::id);
+        let pid = pid.and_then(|id| Pid::from_raw(i32::try_from(id).ok()?));
+        let left = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT;
+        while let Some(pid) = pid
+            && waitid(WaitId::Pid(pid), left).is_err_and(|e| e == rustix::io::Errno::INTR)
+        {}
     }
 
     /// Whether the child exists and has not exited.

@@ -1,0 +1,1061 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! One turn of the chat on an omp that already runs: the text and thinking as they come, the tool
+//! calls, the questions a person answers, Stop, and the end with its counts (port of a part of
+//! `prompt`, `askUser`, `askExec`, `resolvePermission` and `cancel` in `desktop/acp_backend.ts`).
+//!
+//! Make a [`Turns`], give its [`handlers`](Turns::handlers) to the start of omp
+//! ([`lucid_models::omp_start`]), then [`run`](Turns::run) one turn after the other. `run` blocks and reports events on its own thread;
+//! [`answer`](Turns::answer) and [`stop`](Turns::stop) are called from any.
+//!
+//! A tool runs only when a person chose an option that allows it, or the [`Judge`] did, while its
+//! turn runs. Every other end of a question refuses: no answer in time, Stop, the end of the turn,
+//! an answer nobody offered. State and reply change under one lock, so after Stop no approval
+//! leaves.
+//!
+//! A person sees what would run as omp sent it: the tool, every argument, the folder. What omp does
+//! not say is said so, and a request that shows nothing is refused.
+//!
+//! The clocks run on a thread of their own, so a window that hangs keeps no question open and no
+//! omp alive.
+
+mod asked;
+mod event;
+mod inbox;
+mod places;
+mod question;
+mod rule;
+mod text;
+
+use std::collections::{HashMap, HashSet};
+use std::fmt;
+use std::hash::{BuildHasher as _, RandomState};
+use std::ops::ControlFlow;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use lucid_base::step_text::StepTextJoiner;
+use lucid_models::acp::{
+    AcpClient, AcpError, Halves, Handlers, Pending, PieceJoiner, RequestOpts, Responder,
+};
+use lucid_models::omp_start::Omp;
+use serde_json::{Value, json};
+
+pub use event::{TurnEvent, Usage};
+pub use question::{Argument, Choice, Command, Meaning, Question};
+pub use rule::{Network, Policy, Rules};
+pub use text::Text;
+
+use crate::turn_pending::{OpenCalls, pending_snapshot, settle_tool_call, track_tool_call};
+use crate::util::{js_string, slice_utf16};
+use asked::{Announced, Asked};
+use inbox::{Inbox, Item};
+
+/// Open calls named in one [`TurnEvent::Slow`].
+const PENDING_SHOWN: usize = 6;
+/// UTF-16 units of an error in [`TurnEvent::NoResponse`].
+const REASON_SHOWN: usize = 200;
+/// A clock set further than this does not end.
+const FOREVER: Duration = Duration::from_hours(24 * 365);
+/// The clocks of a turn look no more often than this for a limit that is shorter.
+const SHORTEST_SLEEP: Duration = Duration::from_millis(20);
+
+/// Every lock here guards a value that is whole between two statements.
+fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// What omp wants to do, for the rule. Whichever way omp asked, the fields mean the same.
+#[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
+pub struct Request<'a> {
+    /// omp's session.
+    pub session: &'a str,
+    /// The exact name of the tool; None when omp does not say it, or says two.
+    pub tool: Option<&'a str>,
+    /// omp's kind of the tool.
+    pub kind: Option<&'a str>,
+    /// Whether omp announced this call before it asked. Not so for a call another tool makes.
+    pub announced: bool,
+    /// The arguments; None when omp does not give them.
+    pub arguments: Option<&'a Value>,
+    /// The title of the call. THE AGENT MAY HAVE WRITTEN IT: never decide by it.
+    pub agents_title: Option<&'a str>,
+    /// omp's own description of the call. It quotes the arguments.
+    pub description: Option<&'a str>,
+}
+
+impl<'a> Request<'a> {
+    /// A request of `session` about which omp said nothing more.
+    pub fn new(session: &'a str) -> Self {
+        Self {
+            session,
+            tool: None,
+            kind: None,
+            announced: false,
+            arguments: None,
+            agents_title: None,
+            description: None,
+        }
+    }
+}
+
+/// What a person allowed until the end of the turn.
+enum Grant {
+    /// Commands that start only these programs and reach no further than this rank.
+    Programs(HashSet<String>, u8),
+    /// This very call again: its programs cannot be told.
+    Call(Option<Value>),
+}
+
+impl Grant {
+    fn of(command: &Command, arguments: Option<&Value>) -> Self {
+        if command.programs.is_empty() {
+            Self::Call(arguments.cloned())
+        } else {
+            Self::Programs(command.programs.iter().cloned().collect(), command.reach)
+        }
+    }
+
+    fn covers(&self, command: &Command, arguments: Option<&Value>) -> bool {
+        match self {
+            Self::Programs(programs, reach) => {
+                !command.programs.is_empty()
+                    && command.reach <= *reach
+                    && command.programs.iter().all(|p| programs.contains(p))
+            }
+            Self::Call(call) => call.is_some() && call.as_ref() == arguments,
+        }
+    }
+}
+
+/// What the rule says about a request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(clippy::exhaustive_enums, reason = "a new verdict must be handled")]
+pub enum Verdict {
+    /// Allow this call without a question.
+    Allow {
+        /// Why, for the log. Without a reason a person is asked.
+        reason: String,
+    },
+    /// Ask a person, with omp's own options.
+    Ask,
+    /// Ask a person about a command.
+    AskCommand(Command),
+    /// Refuse without a question.
+    Refuse {
+        /// Why, for the log.
+        reason: String,
+    },
+}
+
+/// How a request was decided.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Decided {
+    /// By the rule, for this reason: allowed or refused.
+    Rule(String),
+    /// Allowed earlier in this turn.
+    Turn,
+    /// By a person, with this option.
+    Person(String),
+    /// Refused: nobody answered in time.
+    NoAnswer,
+    /// Refused: Stop.
+    Stopped,
+    /// Refused: the turn ended, or none ran.
+    NoTurn,
+    /// Refused: omp took the question back.
+    TakenBack,
+    /// Refused: nothing that can be shown and answered, for this reason.
+    NotUnderstood(String),
+    /// Not allowed: omp was gone before it could be told.
+    NotDelivered,
+}
+
+/// One decision, for the log.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Decision {
+    /// Whether omp was told that the tool may run.
+    pub allowed: bool,
+    /// How.
+    pub how: Decided,
+    /// What it was about, as a person would see it; None when that could not be shown.
+    pub question: Option<Question>,
+}
+
+/// Decides what needs no person, and keeps what a person decided for good. Called on the thread that
+/// reads omp, so it must not wait. Only a request of the turn that runs gets here.
+pub trait Judge: Send + Sync {
+    /// What to do about `request`.
+    fn judge(&self, request: Request<'_>) -> Verdict;
+    /// A person chose [`Meaning::Program`] or [`Meaning::Everything`] for `command`.
+    fn remember(&self, command: &Command, meaning: Meaning);
+    /// Record a decision.
+    fn record(&self, decision: &Decision);
+}
+
+/// The clocks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(
+    clippy::exhaustive_structs,
+    reason = "tests shorten one over the default"
+)]
+pub struct Limits {
+    /// How long a question waits for a person.
+    pub answer: Duration,
+    /// After how much silence [`TurnEvent::Slow`] is reported, and again.
+    pub slow: Duration,
+    /// How long omp may take to end a turn after Stop. Then its process is ended.
+    pub stop: Duration,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            answer: Duration::from_mins(5),
+            slow: Duration::from_mins(2),
+            stop: Duration::from_secs(30),
+        }
+    }
+}
+
+/// What a turn is made of.
+#[derive(Debug, Clone, PartialEq)]
+#[expect(clippy::exhaustive_structs, reason = "the caller builds it")]
+pub struct Prompt {
+    /// omp's session.
+    pub session: String,
+    /// The blocks of `session/prompt`.
+    pub blocks: Vec<Value>,
+    /// The model the session is on, for the end; empty: not known.
+    pub model: String,
+    /// The folder a relative path of a tool belongs to.
+    pub workspace: String,
+}
+
+/// How a turn ended.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct TurnEnd {
+    /// The whole answer.
+    pub text: String,
+    /// omp's reason.
+    pub stop_reason: Option<String>,
+    /// What failed: [`AcpError::Agent`] when omp said so itself, else the connection.
+    pub error: Option<AcpError>,
+    /// Whether there was output and nothing failed.
+    pub ok: bool,
+    /// The last counts.
+    pub usage: Option<Usage>,
+    /// From the prompt to the first text or thinking.
+    pub first_output: Option<Duration>,
+    /// From the prompt to the end.
+    pub took: Duration,
+}
+
+/// A turn runs already.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct AlreadyRunning;
+
+impl fmt::Display for AlreadyRunning {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("A chat turn is already running")
+    }
+}
+
+impl std::error::Error for AlreadyRunning {}
+
+/// A question that waits.
+struct Parked {
+    question: Question,
+    asked: Asked,
+    responder: Responder,
+    until: Instant,
+}
+
+/// The turn that runs.
+struct Live {
+    client: AcpClient,
+    session: String,
+    workspace: String,
+    inbox: Arc<Inbox>,
+    /// When Stop came.
+    stopped: Option<Instant>,
+    /// omp's reply is in: nothing more belongs to this turn.
+    over: bool,
+    /// Nobody waits for the reply, and it still has to come before another turn.
+    abandoned: bool,
+    /// Since when nothing happened.
+    quiet_since: Instant,
+    parked: Vec<Parked>,
+    /// What was allowed until the end of the turn.
+    grants: Vec<Grant>,
+    calls: OpenCalls,
+    /// The open calls as omp announced them, by their ids.
+    announced: HashMap<String, Announced>,
+    started: Instant,
+    steps: StepTextJoiner,
+    text_halves: PieceJoiner,
+    thought_halves: PieceJoiner,
+}
+
+impl Live {
+    fn send(&mut self, event: TurnEvent) {
+        self.quiet_since = Instant::now();
+        self.inbox.push(Item::Event(event));
+    }
+
+    /// Take the questions `which` names out of the turn, and tell the window.
+    fn withdraw(&mut self, which: impl Fn(&Parked) -> bool) -> Vec<Parked> {
+        let (gone, waiting): (Vec<_>, _) = std::mem::take(&mut self.parked)
+            .into_iter()
+            .partition(which);
+        self.parked = waiting;
+        for parked in &gone {
+            self.send(TurnEvent::QuestionGone(parked.question.id.clone()));
+        }
+        gone
+    }
+
+    /// Ask omp to end the turn. The open questions still have to be refused.
+    fn stop(&mut self) -> Vec<Parked> {
+        self.stopped.get_or_insert_with(Instant::now);
+        let params = json!({ "sessionId": self.session });
+        self.client.notify("session/cancel", Some(params));
+        self.withdraw(|_| true)
+    }
+
+    /// Milliseconds of this turn, the clock of the open calls.
+    fn now(&self) -> f64 {
+        self.started.elapsed().as_secs_f64() * 1000.0
+    }
+
+    fn update(&mut self, update: &Value, halves: Option<Halves>) {
+        let kind = update["sessionUpdate"].as_str().unwrap_or_default();
+        let text = (update["content"]["type"] == "text")
+            .then(|| update["content"]["text"].as_str())
+            .flatten();
+        match (kind, text) {
+            ("agent_message_chunk", Some(text)) => {
+                let text = self.text_halves.push(text, halves);
+                let text = self.steps.text(&text);
+                self.send(TurnEvent::Token(text));
+            }
+            ("agent_thought_chunk", Some(text)) => {
+                let text = self.thought_halves.push(text, halves);
+                self.send(TurnEvent::Thinking(text));
+            }
+            ("tool_call", _) => self.call(update),
+            ("tool_call_update", _) => self.call_update(update),
+            ("usage_update", _) => self.send(TurnEvent::Usage(event::usage(update))),
+            _ => {}
+        }
+    }
+
+    fn call(&mut self, update: &Value) {
+        self.steps.tool();
+        let now = self.now();
+        track_tool_call(&mut self.calls, update, now);
+        if let Some(id) = update["toolCallId"].as_str()
+            && self.calls.contains(id)
+        {
+            self.announced
+                .insert(id.to_owned(), Announced::read(update));
+        }
+        let workspace = &self.workspace;
+        let Some(step) = event::tool_step(update, &|p| resolve(workspace, p)) else {
+            return;
+        };
+        let TurnEvent::Tool { id, name, .. } = &step else {
+            return;
+        };
+        // Arrived finished: no update will end it.
+        let ended =
+            id.clone()
+                .filter(|id| !self.calls.contains(id))
+                .map(|id| TurnEvent::ToolEnded {
+                    id,
+                    name: if update["kind"].is_null() {
+                        "tool".into()
+                    } else {
+                        name.clone()
+                    },
+                    ok: update["status"] == "completed",
+                    elapsed: Duration::ZERO,
+                });
+        self.send(step);
+        if let Some(ended) = ended {
+            self.send(ended);
+        }
+    }
+
+    fn call_update(&mut self, update: &Value) {
+        if let Some(id) = update["toolCallId"].as_str().filter(|id| !id.is_empty()) {
+            let since = self.calls.get(id).map(|call| call.started_at);
+            settle_tool_call(&mut self.calls, update);
+            if let Some(since) = since
+                && !self.calls.contains(id)
+            {
+                self.announced.remove(id);
+                self.send(TurnEvent::ToolEnded {
+                    id: id.to_owned(),
+                    name: event::ended_name(update),
+                    ok: update["status"] == "completed",
+                    elapsed: Duration::try_from_secs_f64((self.now() - since) / 1000.0)
+                        .unwrap_or_default(),
+                });
+            }
+        }
+        if let Some(failed) = event::tool_failed(update) {
+            self.send(failed);
+        }
+    }
+
+    fn allowed_for_turn(&self, command: &Command, arguments: Option<&Value>) -> bool {
+        !command.always_ask && self.grants.iter().any(|g| g.covers(command, arguments))
+    }
+
+    fn take(&mut self, id: &str) -> Option<Parked> {
+        let at = self.parked.iter().position(|p| p.question.id == id)?;
+        Some(self.parked.remove(at))
+    }
+}
+
+/// `absWorkspacePath`: a relative path belongs to the workspace.
+fn resolve(workspace: &str, path: &str) -> String {
+    let b = path.as_bytes();
+    let starts = |p: &str| b.len() >= p.len() && b[..p.len()].eq_ignore_ascii_case(p.as_bytes());
+    let drive =
+        b.len() > 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && matches!(b[2], b'/' | b'\\');
+    let home = b.len() > 1 && b[0] == b'~' && matches!(b[1], b'/' | b'\\');
+    let absolute = ["file://", "http://", "https://", "/", r"\\"]
+        .iter()
+        .any(|p| starts(p));
+    if path.is_empty() || absolute || drive || home {
+        return path.to_owned();
+    }
+    lucid_base::repo_root::join_path(&[workspace, path])
+}
+
+struct Inner {
+    judge: Box<dyn Judge>,
+    limits: Limits,
+    live: Mutex<Option<Live>>,
+}
+
+/// Runs the turns of one omp, one at a time. Clones share them.
+#[derive(Clone)]
+pub struct Turns {
+    inner: Arc<Inner>,
+}
+
+impl fmt::Debug for Turns {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Turns")
+            .field("limits", &self.inner.limits)
+            .field("running", &locked(&self.inner.live).is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+/// An id no other question has, of this engine or of one before it.
+fn next_id() -> String {
+    static ENGINE: LazyLock<u64> = LazyLock::new(|| {
+        // Seeded by the system for each process.
+        RandomState::new().hash_one((std::process::id(), std::time::SystemTime::now()))
+    });
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let number = NEXT.fetch_add(1, Ordering::Relaxed);
+    format!("perm_{:016x}_{number}", *ENGINE)
+}
+
+impl Inner {
+    /// Refuse questions that were taken out of the turn.
+    fn refuse(&self, gone: Vec<Parked>, how: &Decided) {
+        for parked in gone {
+            let reply = parked.asked.refuse(&parked.question);
+            parked.responder.respond(reply);
+            self.judge.record(&Decision {
+                allowed: false,
+                how: how.clone(),
+                question: Some(parked.question),
+            });
+        }
+    }
+
+    /// The running turn, when a message of `session` belongs to it, or why it does not.
+    fn open<'a>(live: &'a mut Option<Live>, session: &str) -> Result<&'a mut Live, Decided> {
+        match live {
+            Some(live) if live.session == session && !live.over => {
+                if live.stopped.is_some() {
+                    Err(Decided::Stopped)
+                } else {
+                    Ok(live)
+                }
+            }
+            _ => Err(Decided::NoTurn),
+        }
+    }
+
+    /// What the rule says, made safe to act on.
+    fn verdict(&self, session: &str, asked: &Asked) -> Verdict {
+        match self.judge.judge(Request {
+            session,
+            tool: asked.tool.as_deref(),
+            kind: asked.kind.as_deref(),
+            announced: asked.announced,
+            arguments: asked.arguments.as_ref(),
+            agents_title: asked.title.as_deref(),
+            description: asked.description.as_deref(),
+        }) {
+            Verdict::Allow { reason } if text::is_blank(&reason) => Verdict::Ask,
+            // A program without a name cannot be allowed by name.
+            Verdict::AskCommand(command)
+                if command.program.as_deref().is_some_and(text::is_blank) =>
+            {
+                Verdict::AskCommand(Command {
+                    program: None,
+                    always_ask: true,
+                    ..command
+                })
+            }
+            other => other,
+        }
+    }
+
+    fn request(&self, method: &str, params: &Value, responder: Responder) {
+        let Some(refusal) = asked::refusal(method) else {
+            responder.fail("this client does not handle that request");
+            return;
+        };
+        let session = params["sessionId"].as_str().unwrap_or_default();
+        let mut twins = Vec::new();
+        let asked = match Self::open(&mut locked(&self.live), session) {
+            Ok(live) => {
+                // omp could not tell which of them an answer is for.
+                twins = live.withdraw(|p| p.responder.id() == responder.id());
+                if twins.is_empty() {
+                    Asked::read(method, params, &live.announced).map_err(Decided::NotUnderstood)
+                } else {
+                    Err(Decided::NotUnderstood("two requests with one id".into()))
+                }
+            }
+            Err(how) => Err(how),
+        };
+        let asked = match asked {
+            Ok(asked) => asked,
+            Err(how) => {
+                responder.respond(refusal);
+                self.refuse(twins, &how);
+                let shown = Asked::read(method, params, &HashMap::new()).ok();
+                self.judge.record(&Decision {
+                    allowed: false,
+                    how,
+                    question: shown.map(|asked| asked.question(None)),
+                });
+                return;
+            }
+        };
+        let verdict = self.verdict(session, &asked);
+        let command = match &verdict {
+            Verdict::AskCommand(command) => Some(command.clone()),
+            _ => None,
+        };
+        let mut question = asked.question(command);
+        let once = asked.allow_once();
+        // An answer that allows has to reach omp as one.
+        let answerable = question
+            .choices
+            .iter()
+            .any(|c| c.meaning != Meaning::Refuse)
+            && (question.command.is_none() || once.is_some());
+
+        let mut slot = locked(&self.live);
+        let (reply, how) = match (Self::open(&mut slot, session), verdict, once) {
+            (Err(how), ..) => (Err(refusal), how),
+            (_, Verdict::Refuse { reason }, _) => (Err(refusal), Decided::Rule(reason)),
+            (_, Verdict::Allow { reason }, Some(once)) => (Ok(once), Decided::Rule(reason)),
+            (Ok(live), Verdict::AskCommand(command), Some(once))
+                if live.allowed_for_turn(&command, asked.arguments.as_ref()) =>
+            {
+                (Ok(once), Decided::Turn)
+            }
+            (Ok(live), Verdict::Ask | Verdict::AskCommand(_), _) if answerable => {
+                question.id = next_id();
+                live.send(TurnEvent::Question(Box::new(question.clone())));
+                live.parked.push(Parked {
+                    question,
+                    asked,
+                    responder,
+                    until: Instant::now() + self.limits.answer,
+                });
+                return;
+            }
+            _ => {
+                let why = "omp offers no way to allow this call only".to_owned();
+                (Err(refusal), Decided::NotUnderstood(why))
+            }
+        };
+        let allows = reply.is_ok();
+        let sent = responder.respond(reply.unwrap_or_else(|refusal| refusal));
+        drop(slot);
+        let how = if allows && !sent {
+            Decided::NotDelivered
+        } else {
+            how
+        };
+        self.judge.record(&Decision {
+            allowed: allows && sent,
+            how,
+            question: Some(question),
+        });
+    }
+
+    /// omp withdrew a request it sent.
+    fn taken_back(&self, request: &Value) {
+        let gone = locked(&self.live)
+            .as_mut()
+            .map(|live| live.withdraw(|p| p.responder.id() == request));
+        self.refuse(gone.unwrap_or_default(), &Decided::TakenBack);
+    }
+
+    /// Refuse the questions nobody answered in time. Then how long the clocks may sleep; None: Stop
+    /// came too long ago.
+    fn tick(&self) -> Option<Duration> {
+        let Limits { answer, stop, .. } = self.limits;
+        // A question or a Stop that comes while the clocks sleep is due a whole limit later, so a
+        // sleep no longer than the shorter limit misses none.
+        let mut sleep = answer.min(stop).max(SHORTEST_SLEEP);
+        let now = Instant::now();
+        let (late, overdue) = {
+            let mut live = locked(&self.live);
+            let Some(live) = live.as_mut() else {
+                return Some(sleep);
+            };
+            let late = live.withdraw(|p| p.until <= now);
+            let stops = live.stopped.map(|at| at + stop);
+            for due in live.parked.iter().map(|p| p.until).chain(stops) {
+                sleep = sleep.min(due.saturating_duration_since(now));
+            }
+            (late, stops.is_some_and(|at| at <= now))
+        };
+        self.refuse(late, &Decided::NoAnswer);
+        (!overdue).then_some(sleep)
+    }
+}
+
+/// Waits for the reply to a prompt and keeps the clocks. It calls no window, so none can hold it up.
+struct Watch {
+    inner: Arc<Inner>,
+    client: AcpClient,
+    inbox: Arc<Inbox>,
+    done: bool,
+}
+
+impl Watch {
+    fn run(mut self, reply: Pending) {
+        let mut ending = false;
+        let reply = reply.wait_looking(|| {
+            if !ending && let Some(sleep) = self.inner.tick() {
+                return sleep;
+            }
+            if !ending {
+                ending = true;
+                // It ends the wait for the reply too; the caller finds a dead client.
+                self.client.stop();
+            }
+            FOREVER
+        });
+        let open = self.close();
+        self.inner.refuse(open, &Decided::NoTurn);
+        self.done = true;
+        self.finish(reply);
+    }
+
+    /// Nothing more belongs to the turn. The questions that were still open have to be refused.
+    fn close(&self) -> Vec<Parked> {
+        let mut live = locked(&self.inner.live);
+        let Some(live) = live.as_mut() else {
+            return Vec::new();
+        };
+        live.over = true;
+        live.withdraw(|_| true)
+    }
+
+    /// The last item: the reader hands on what came before a reply first.
+    fn finish(&self, reply: Result<Value, AcpError>) {
+        self.inbox.push(Item::Reply(reply));
+        let mut slot = locked(&self.inner.live);
+        if slot.as_ref().is_some_and(|live| live.abandoned) {
+            *slot = None;
+        }
+    }
+}
+
+impl Drop for Watch {
+    /// It panicked or never ran: without clocks omp must not go on.
+    fn drop(&mut self) {
+        if !self.done {
+            self.client.stop();
+            // An unanswered question refuses itself.
+            drop(self.close());
+            self.finish(Err(AcpError::Dead("the turn lost its clock".into())));
+        }
+    }
+}
+
+/// Ends the turn that runs, also after a panic of the window.
+struct Running<'a>(&'a Inner);
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        let mut slot = locked(&self.0.live);
+        let Some(live) = slot.as_mut() else { return };
+        if live.over {
+            *slot = None;
+            return;
+        }
+        // What omp still sends must not land in another turn, so this one lasts until its reply.
+        live.abandoned = true;
+        let open = live.stop();
+        drop(slot);
+        self.0.refuse(open, &Decided::NoTurn);
+    }
+}
+
+/// What the running turn adds up.
+struct Tally {
+    model: String,
+    text: String,
+    output: bool,
+    usage: Option<Usage>,
+    sent: Instant,
+    first_output: Option<Duration>,
+}
+
+impl Tally {
+    fn add(&mut self, event: &TurnEvent) {
+        match event {
+            TurnEvent::Token(text) => {
+                self.text.push_str(text);
+                self.output = true;
+            }
+            TurnEvent::Thinking(_) | TurnEvent::Tool { .. } => self.output = true,
+            TurnEvent::Usage(usage) => self.usage = Some(usage.clone()),
+            _ => {}
+        }
+        if matches!(event, TurnEvent::Token(_) | TurnEvent::Thinking(_)) {
+            self.first_output.get_or_insert_with(|| self.sent.elapsed());
+        }
+    }
+
+    /// The last events, and the end.
+    fn end(self, reply: Result<Value, AcpError>, tell: &mut dyn FnMut(TurnEvent)) -> TurnEnd {
+        let (stop_reason, error) = match reply {
+            Ok(result) => {
+                let reason = Some(&result["stopReason"]).filter(|r| !r.is_null());
+                (reason.map(js_string).filter(|r| !r.is_empty()), None)
+            }
+            Err(error) => (None, Some(error)),
+        };
+        let said = error.as_ref().map(ToString::to_string);
+        if !self.output {
+            tell(TurnEvent::NoResponse {
+                model: self.model.clone(),
+                stop_reason: stop_reason.clone(),
+                reason: said
+                    .as_deref()
+                    .map(|e| slice_utf16(e, REASON_SHOWN).to_owned()),
+            });
+        } else if let Some(error) = &said {
+            // Said in the window, and no part of the answer.
+            tell(TurnEvent::Token(format!("\n[agent unavailable: {error}]")));
+        }
+        tell(TurnEvent::Done {
+            text: self.text.clone(),
+            model: self.model,
+        });
+        TurnEnd {
+            ok: self.output && error.is_none(),
+            text: self.text,
+            stop_reason,
+            error,
+            usage: self.usage,
+            first_output: self.first_output,
+            took: self.sent.elapsed(),
+        }
+    }
+}
+
+impl Turns {
+    /// No turn runs yet.
+    pub fn new(judge: Box<dyn Judge>, limits: Limits) -> Self {
+        let limits = Limits {
+            answer: limits.answer.min(FOREVER),
+            slow: limits.slow.clamp(Duration::from_millis(1), FOREVER),
+            stop: limits.stop.min(FOREVER),
+        };
+        Self {
+            inner: Arc::new(Inner {
+                judge,
+                limits,
+                live: Mutex::new(None),
+            }),
+        }
+    }
+
+    /// What the client of this omp has to be made with. An `on_exit` or `on_answered` put in by the
+    /// caller must not call these turns: it may run while they send.
+    pub fn handlers(&self) -> Handlers {
+        let halves = Arc::new(Mutex::new(None));
+        let found = Arc::clone(&halves);
+        let (updates, requests) = (Arc::clone(&self.inner), Arc::clone(&self.inner));
+        Handlers {
+            on_halves: Box::new(move |halves| *locked(&found) = Some(halves)),
+            on_notify: Box::new(move |method, params| {
+                let halves = locked(&halves).take();
+                match method {
+                    "session/update" => {
+                        if let Some(live) = locked(&updates.live).as_mut()
+                            && params["sessionId"].as_str() == Some(&live.session)
+                            && !live.over
+                        {
+                            live.update(&params["update"], halves);
+                        }
+                    }
+                    "$/cancel_request" => updates.taken_back(&params["requestId"]),
+                    _ => {}
+                }
+            }),
+            on_request: Box::new(move |method, params, responder| {
+                requests.request(method, params, responder);
+            }),
+            ..Handlers::default()
+        }
+    }
+
+    /// Run one turn and wait for its end. `observer` hears every event on this thread, the last one
+    /// [`TurnEvent::Done`]; once it breaks it hears nothing more, and the turn goes on. An observer
+    /// that is slow gets several pieces of text as one.
+    ///
+    /// # Errors
+    /// [`AlreadyRunning`], and nothing was sent. After a panic of `observer` the turn runs until
+    /// omp ended it, or was ended.
+    pub fn run(
+        &self,
+        omp: &Omp,
+        prompt: Prompt,
+        mut observer: impl FnMut(&TurnEvent) -> ControlFlow<()>,
+    ) -> Result<TurnEnd, AlreadyRunning> {
+        let inbox = Arc::new(Inbox::default());
+        let sent = Instant::now();
+        let params = json!({ "sessionId": prompt.session, "prompt": prompt.blocks });
+        let reply = {
+            let mut live = locked(&self.inner.live);
+            if live.is_some() {
+                return Err(AlreadyRunning);
+            }
+            *live = Some(Live {
+                client: omp.client().clone(),
+                session: prompt.session.clone(),
+                workspace: prompt.workspace,
+                inbox: Arc::clone(&inbox),
+                stopped: None,
+                over: false,
+                abandoned: false,
+                quiet_since: sent,
+                parked: Vec::new(),
+                grants: Vec::new(),
+                calls: OpenCalls::default(),
+                announced: HashMap::new(),
+                started: sent,
+                steps: StepTextJoiner::new(),
+                text_halves: PieceJoiner::default(),
+                thought_halves: PieceJoiner::default(),
+            });
+            // Under the lock, so that Stop comes before this turn is there or after its prompt.
+            omp.client()
+                .request("session/prompt", Some(params), RequestOpts::default())
+        };
+        let running = Running(&self.inner);
+        let watch = Watch {
+            inner: Arc::clone(&self.inner),
+            client: omp.client().clone(),
+            inbox: Arc::clone(&inbox),
+            done: false,
+        };
+        // Without a thread the watch is dropped, which ends omp and the turn.
+        let _ = thread::Builder::new().spawn(move || watch.run(reply));
+        let mut tally = Tally {
+            model: prompt.model,
+            text: String::new(),
+            output: false,
+            usage: None,
+            sent,
+            first_output: None,
+        };
+        let mut watching = true;
+        let mut tell = |event: TurnEvent| {
+            if watching && observer(&event).is_break() {
+                watching = false;
+            }
+        };
+        let slow = self.inner.limits.slow;
+        let reply = loop {
+            // Reported once per `slow`, counted from the last event.
+            let due = self.quiet().map(|quiet| {
+                let rounds = quiet.as_nanos() / slow.as_nanos() + 1;
+                let due = slow.saturating_mul(u32::try_from(rounds).unwrap_or(u32::MAX));
+                (due, due.saturating_sub(quiet))
+            });
+            match inbox.next(due.map_or(slow, |(_, wait)| wait)) {
+                Some(Item::Reply(reply)) => break reply,
+                Some(Item::Event(event)) => {
+                    tally.add(&event);
+                    tell(event);
+                }
+                None => {
+                    if let (Some((due, _)), Some(quiet)) = (due, self.quiet())
+                        && quiet >= due
+                    {
+                        tell(self.slow(quiet));
+                    }
+                }
+            }
+        };
+        let halves = self.last_halves();
+        drop(running);
+        for event in halves {
+            tally.add(&event);
+            tell(event);
+        }
+        Ok(tally.end(reply, &mut tell))
+    }
+
+    /// How long nothing happened. None while a person thinks, which is no silence, and after Stop.
+    fn quiet(&self) -> Option<Duration> {
+        let live = locked(&self.inner.live);
+        live.as_ref()
+            .filter(|live| live.parked.is_empty() && live.stopped.is_none())
+            .map(|live| live.quiet_since.elapsed())
+    }
+
+    fn slow(&self, waited: Duration) -> TurnEvent {
+        let live = locked(&self.inner.live);
+        let pending = live.as_ref().map(|live| {
+            pending_snapshot(&live.calls, live.now(), PENDING_SHOWN)
+                .into_iter()
+                .map(|p| p.label)
+                .collect()
+        });
+        TurnEvent::Slow {
+            waited,
+            pending: pending.unwrap_or_default(),
+        }
+    }
+
+    /// The questions that wait, for a window that comes later or wants the rest of a text that is
+    /// shown in part.
+    pub fn waiting(&self) -> Vec<Question> {
+        let live = locked(&self.inner.live);
+        live.iter()
+            .flat_map(|live| &live.parked)
+            .map(|p| p.question.clone())
+            .collect()
+    }
+
+    /// A text that ended in half an emoji shows U+FFFD for it.
+    fn last_halves(&self) -> Vec<TurnEvent> {
+        let mut live = locked(&self.inner.live);
+        let Some(live) = live.as_mut() else {
+            return Vec::new();
+        };
+        let thought = live.thought_halves.finish().map(TurnEvent::Thinking);
+        let text = live.text_halves.finish().map(TurnEvent::Token);
+        thought.into_iter().chain(text).collect()
+    }
+
+    /// Give a person's answer to the question `id`; None refuses. False, and nothing is allowed,
+    /// when that question does not wait (any more), does not offer `choice`, or omp is gone.
+    pub fn answer(&self, id: &str, choice: Option<&str>) -> bool {
+        let mut slot = locked(&self.inner.live);
+        let Some(live) = slot.as_mut() else {
+            return false;
+        };
+        // Out of time, even if nobody has said so yet.
+        let waits = |p: &&Parked| p.question.id == id && p.until > Instant::now();
+        let Some(asked) = live.parked.iter().find(waits) else {
+            return false;
+        };
+        let choice = match choice.filter(|c| !c.is_empty()) {
+            None => None,
+            Some(wanted) => match asked.question.choices.iter().find(|c| c.id == wanted) {
+                Some(choice) => Some(choice.clone()),
+                None => return false,
+            },
+        };
+        let Some(parked) = live.take(id) else {
+            return false;
+        };
+        let Parked {
+            question,
+            asked,
+            responder,
+            ..
+        } = parked;
+        let command = question.command.as_ref();
+        let meaning = choice.as_ref().map_or(Meaning::Refuse, |c| c.meaning);
+        let sent = responder.respond(match &choice {
+            Some(choice) => asked.reply(&question, choice),
+            None => asked.refuse(&question),
+        });
+        if sent {
+            live.quiet_since = Instant::now();
+        } else {
+            live.send(TurnEvent::QuestionGone(question.id.clone()));
+        }
+        if let (true, Meaning::Turn, Some(command)) = (sent, meaning, command)
+            && !command.always_ask
+        {
+            live.grants
+                .push(Grant::of(command, asked.arguments.as_ref()));
+        }
+        drop(slot);
+        if let (true, Meaning::Program | Meaning::Everything, Some(command)) =
+            (sent, meaning, command)
+        {
+            self.inner.judge.remember(command, meaning);
+        }
+        let how = if sent {
+            Decided::Person(choice.map(|c| c.id).unwrap_or_default())
+        } else {
+            Decided::NotDelivered
+        };
+        self.inner.judge.record(&Decision {
+            allowed: sent && meaning != Meaning::Refuse,
+            how,
+            question: Some(question),
+        });
+        sent
+    }
+
+    /// Stop the turn: omp ends it, every open question is refused, and so is every later one. The
+    /// turn is over once `run` returns. False when none runs.
+    pub fn stop(&self) -> bool {
+        let refused = {
+            let mut live = locked(&self.inner.live);
+            let Some(live) = live.as_mut().filter(|live| !live.over) else {
+                return false;
+            };
+            live.stop()
+        };
+        self.inner.refuse(refused, &Decided::Stopped);
+        true
+    }
+}
