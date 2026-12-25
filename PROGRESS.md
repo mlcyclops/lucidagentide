@@ -7222,3 +7222,8 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-23):** each Fleet request has an id, and `/api/fleet/answer` answers the request it names; every window shows the open request when it has changed.
 - **stubbed:** nothing.
 - **next:** nothing planned.
+
+## Release cut: v2.8.2-beta.5 (prerelease): scheduled runs with a model, history and report, plugin apps in the browser, Fleet fixes
+- **shipped (2026-12-25):** v2.8.2-beta.5 = 2.8.2-beta.4 plus #1260 (ADR-0860, ADR-0861), #1268 (#1147 ADR-0845, #1149 ADR-0847, #1153 ADR-0846, #1157 ADR-0844, #1164 ADR-0851, #1166 scanner process, #1247 ADR-0862), #1126 (ADR-0840), #908 (ADR-0838), #1023, and the relay and holder dependency updates #1226 and #1227; quiet in What's new; README prerelease links; published by the beta_release dispatch.
+- **stubbed:** no packaged-app pass over the plugin tabs and Preview mute.
+- **next:** that packaged pass on this beta, then the stable cut with the sites, the Tahiti repin and the Intune package.
