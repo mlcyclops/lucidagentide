@@ -7221,3 +7221,6 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-23):** P-POLICY.4 (ADR-0843): one host function and one managed-list check for websites, plugin downloads, image edits and the subprocess proxy; a store file that cannot be read makes every host ask.
 - **stubbed:** IPv6 CIDR blocks on host lists count as unreadable.
 - **next:** the Rust policy port reads the same case file, `desktop/fixtures/policy_cases/network.json`.
+- **shipped (2026-12-23):** P-POLICY.2 (ADR-0841): commands are rated by the words a shell passes, through one reader (`desktop/command_words.ts`) shared with the remote lanes; the ratings are plain data in `desktop/fixtures/policy_cases/`.
+- **stubbed:** none.
+- **next:** the Rust port reads the same case files.

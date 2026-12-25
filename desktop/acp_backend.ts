@@ -107,7 +107,7 @@ import { slashCommandCreateDraft } from "../harness/commands/handoff.ts"; // P-C
 import type { UserCommand } from "../harness/commands/spec.ts";
 import type { SecretRequestView } from "./secret_intake_view.ts"; // P-SECRET-INTAKE.1 (ADR-0476)
 import { gateDenyReason } from "./gate_audit.ts";
-import { type ElicitationAnswer, type ExecChoice, type ExecClass, EXEC_TOOLS, askToolName, classifyCommand, classifyEval, denies, elicitationAnswer, elicitationOptions, execCommand, execStore, execVerdict, recordExec } from "./exec_policy.ts";
+import { type ElicitationAnswer, type ExecChoice, type ExecClass, askToolName, classifyExecAsk, deniedProgram, elicitationAnswer, elicitationOptions, execStore, execVerdict, recordExec, turnScope } from "./exec_policy.ts";
 import { toolFailureCommand, toolFailureDetail, toolFailureReason } from "./tool_failure.ts";
 import { writeShoppingSkillsOverlay } from "./shopping_skills.ts";
 
@@ -933,8 +933,8 @@ class Backend {
   private static readonly AUTO_TICK_MS = 30_000;
   private askActive = false;            // true only during a chat turn (never the util `complete()`)
   // P-EXEC.1 (ADR-0066): the in-memory allow-turn scope — risky programs the user OK'd for the rest of
-  // THIS interactive turn only. NEVER persisted; cleared at every turn boundary. `execTurnAll` is the
-  // compound-command equivalent (no single program to key on).
+  // THIS interactive turn only (as turnScope names them: a program, or one command that has no program key).
+  // NEVER persisted; cleared at every turn boundary. `execTurnAll` is the compound-command equivalent.
   private execTurnPrograms = new Set<string>();
   private execTurnAll = false;
   // P-GOAL.13 (ADR-0067): the active unattended-loop dial (per-command-type Speed↔Risk ceiling) + the
@@ -1510,9 +1510,8 @@ class Backend {
             // P-EXEC.1 (ADR-0066): an exec tool (bash/eval). Classify the command BEFORE the Agent
             // auto-approve — read-only auto-approves, risky gates, a catastrophic set always prompts. A
             // shell command is handled here (not egress), so `curl … | sh` is caught as catastrophic exec.
-            const isEvalTool = /\beval\b/.test(toolName);
-            const cmd = execCommand(tc, toolName);
-            if (isEvalTool || cmd !== null || EXEC_TOOLS.test(toolName)) {
+            const exec = classifyExecAsk(tc, toolName);
+            if (exec) {
               // P-SANDBOX.1 (ADR-0157): managed policy requires runtime isolation this machine cannot
               // provide - exec fail-closes outright (never prompted, never auto-approved), audited.
               if (this.sandboxExecBlock) {
@@ -1520,7 +1519,7 @@ class Backend {
                 this.recordGateDiag({ kind: "exec", tool: toolName.slice(0, 40), decision: "block(sandbox-required)" });
                 return { outcome: { outcome: "cancelled" } };
               }
-              const cls: ExecClass = isEvalTool ? classifyEval() : classifyCommand(cmd ?? toolName);
+              const cls: ExecClass = exec.cls;
               // Interactive = a live chat turn with a UI listener and NOT an unattended loop/automation.
               const interactive = this.askActive && !!this.listener && !this.goalActive && !this.autoRunning;
               const approveOpt = () => { const a = opts.find((o) => /allow/i.test(o.kind ?? o.optionId ?? "")) ?? opts[0]; return a ? { outcome: { outcome: "selected", optionId: a.optionId } } : { outcome: { outcome: "cancelled" } }; };
@@ -1529,19 +1528,19 @@ class Backend {
               // always blocks. A block is recorded for the AAR. Default dial (unset) = safest (T0 only).
               if (this.goalActive && this.loopDial) {
                 // P-AUTO.FULL1 (ADR-0639): even a full-auto (T4) dial never runs a program the org's managed policy denies.
-                const managedDenied = denies(execStore(), cls.key);
+                const managedDenied = deniedProgram(execStore(), cls) !== null;
                 if (!managedDenied && loopVerdict(this.loopDial.shell, cls.tier) === "auto") return approveOpt();
                 this.loopBlocks.push({ iter: this.loopIter, tool: cls.key ?? "shell", tier: cls.tier, reason: managedDenied ? "managed-deny" : cls.alwaysPrompt ? "catastrophic" : "risk-dial" });
                 // P-ENT.2: a loop dial/catastrophic block is a SecurityEvent (fail-safe; never throws).
                 emitSecurityEvent({ category: "loop", type: "loop_block", decision: "block", severity: cls.alwaysPrompt ? "critical" : "high", tool: cls.key ?? "shell", tier: cls.tier, reason: cls.reason, sessionId: this.sessionId ?? undefined });
                 return { outcome: { outcome: "cancelled" } }; // blocked by the dial
               }
-              const turnAllowed = interactive && (this.execTurnAll || (!!cls.key && this.execTurnPrograms.has(cls.key)));
+              const turnAllowed = interactive && (this.execTurnAll || this.execTurnPrograms.has(turnScope(cls, exec.shown) ?? ""));
               const verdict = execVerdict(execStore(), cls, { unattended: !interactive, turnAllowed });
               // P-GATE-DIAG.1: record WHY this exec call gets its outcome (esp. a no-prompt block).
               this.recordGateDiag({ kind: "exec", tool: cls.key ?? toolName, tier: cls.tier, askActive: this.askActive, listener: !!this.listener, goalActive: this.goalActive, autoRunning: this.autoRunning, interactive, verdict, decision: verdict === "allow" ? "allow" : (verdict === "prompt" && interactive) ? "prompt" : "block(no-ui)" });
               if (verdict === "allow") return approveOpt();
-              if (verdict === "prompt" && interactive) return this.askExec(params, opts, cls, isEvalTool ? "eval" : (cmd ?? toolName));
+              if (verdict === "prompt" && interactive) return this.askExec(params, opts, cls, exec.shown);
               // P-ENT.2: an exec call blocked with no human to ask (unattended risky / catastrophic).
               emitSecurityEvent({ category: "exec", type: "exec_decision", decision: "block", severity: cls.alwaysPrompt ? "critical" : "high", tool: cls.key ?? "shell", tier: cls.tier, reason: cls.reason, sessionId: this.sessionId ?? undefined });
               return { outcome: { outcome: "cancelled" } }; // block: unattended risky, catastrophic, or no UI to ask
@@ -1943,11 +1942,6 @@ class Backend {
     this.pendingPerms++;
     // No pinnable program (catastrophic or compound) ⇒ only once / this-turn / deny.
     const limited = cls.alwaysPrompt || !cls.key;
-    this.emit({
-      type: "permission", id, tool: "exec", detail: command, exec: true,
-      program: cls.key ?? undefined, reason: cls.reason, danger: cls.alwaysPrompt,
-      options: limited ? EXEC_OPTIONS_LIMITED : EXEC_OPTIONS_FULL,
-    });
     const allowOpt = opts.find((o) => /allow/i.test(o.kind ?? o.optionId ?? "")) ?? opts[0];
     const denyOpt = opts.find((o) => /(deny|reject|cancel|no)/i.test(o.kind ?? o.optionId ?? ""));
     const approve = () => allowOpt ? { outcome: { outcome: "selected", optionId: allowOpt.optionId } } : { outcome: { outcome: "cancelled" } };
@@ -1967,9 +1961,15 @@ class Backend {
         const denied = !optionId || choice === "deny";
         emitSecurityEvent({ category: "exec", type: "exec_decision", decision: denied ? "block" : "allow", severity: cls.alwaysPrompt ? "critical" : "medium", tool: cls.key ?? "shell", tier: cls.tier, reason: `${denied ? gateDenyReason(optionId) : choice} · ${cls.reason}`, sessionId: this.sessionId ?? undefined });
         if (denied) { settle(block()); return; }
-        if (choice === "allow-turn") { if (cls.key) this.execTurnPrograms.add(cls.key); else this.execTurnAll = true; } // in-memory only
+        if (choice === "allow-turn") { const scope = turnScope(cls, command); if (scope) this.execTurnPrograms.add(scope); else this.execTurnAll = true; } // in-memory only
         else { try { recordExec(cls, choice); } catch { /* best-effort persistence */ } }
         settle(approve());
+      });
+      // Shown last, so an answer given while the listener runs finds the ask it answers.
+      this.emit({
+        type: "permission", id, tool: "exec", detail: command, exec: true,
+        program: cls.key ?? undefined, reason: cls.reason, danger: cls.alwaysPrompt,
+        options: limited ? EXEC_OPTIONS_LIMITED : EXEC_OPTIONS_FULL,
       });
     });
   }
