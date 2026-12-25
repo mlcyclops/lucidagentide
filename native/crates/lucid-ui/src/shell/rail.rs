@@ -110,7 +110,7 @@ const ITEMS: &[Item] = &[
     item(
         "report",
         "Engineering Reports|Generate a role-tailored engineering brief (with podcast audio), and browse every past loop After-Action Report + brief",
-        Press::Later,
+        Press::Open(AreaId::Reports),
     ),
     item(
         "shareLive",
