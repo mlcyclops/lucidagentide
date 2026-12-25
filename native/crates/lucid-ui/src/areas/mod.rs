@@ -1525,6 +1525,7 @@ mod tests {
             "knowledge_flat",
             "repo_git",
             "remote",
+            "reports",
             "preview",
             "ide",
             "onboarding",
