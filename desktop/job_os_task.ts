@@ -170,8 +170,11 @@ export function changeRefusal(job: ScheduledJob, owner: string | undefined): str
 }
 
 /** The reconcile of one install, bound to its `deps`: the policy and the owner in `deps` hold at every place the
- *  engine calls it (its start, the Jobs sheet's switch), so neither can be left out at one of them. */
+ *  engine calls it (its start, the Jobs sheet's switch), so neither can be left out at one of them. `sync` leaves a task
+ *  another install registered as it is when it is asked to register (a changed Agent's folder signs the job again): the
+ *  task names only the job, so it stays right, and a refused registration here would remove it. */
 export function jobOsTasks(deps: OsTaskDeps): { sync: (job: ScheduledJob, action: WakeTaskAction) => OsTaskState; refusal: (job: ScheduledJob) => string | null; reconcile: (jobs: readonly ScheduledJob[], o?: { register?: boolean; launcher?: string | null }) => { jobs: ScheduledJob[]; changed: string[] } } {
-  const sync = (job: ScheduledJob, action: WakeTaskAction): OsTaskState => syncJobOsTask(job, action, deps);
+  const sync = (job: ScheduledJob, action: WakeTaskAction): OsTaskState =>
+    action === "register" && job.osTask && changeRefusal(job, deps.owner) ? job.osTask : syncJobOsTask(job, action, deps);
   return { sync, refusal: (job) => changeRefusal(job, deps.owner), reconcile: (jobs, o = {}) => reconcileJobOsTasks(jobs, { ...o, sync, wake: deps.policy(), owner: deps.owner }) };
 }
