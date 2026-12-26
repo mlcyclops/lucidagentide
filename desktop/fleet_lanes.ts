@@ -295,8 +295,8 @@ export interface LaneSessionRecord {
 }
 
 export interface FleetLaneDeps {
-  /** The gated omp argv for a lane (MUST carry the -e security gate; built by acp_backend). */
-  argv: (cwd: string) => { cmd: string; args: string[] } | Promise<{ cmd: string; args: string[] }>;
+  /** The gated omp argv for a lane (MUST carry the -e security gate; built by acp_backend). `running`: for an agent that runs already. */
+  argv: (cwd: string, running?: boolean) => { cmd: string; args: string[] } | Promise<{ cmd: string; args: string[] }>;
   /** P-SANDBOX.21 (ADR-0826): puts a lane's spawn in the sandbox the main session uses (built by acp_backend).
    *  `copy` is the lane runtime copy a held lane's spawn was mapped onto, else null. Throws to refuse the lane.
    *  Amendment 3: `spawn.env` is the lane's whole environment, without the engine's agent token and with its channel
@@ -714,7 +714,7 @@ export class FleetLaneManager {
       return forget(`its agent exited (code ${link.hello.exited}) while no engine was attached`);
     }
     let plan: { cmd: string; args: string[] };
-    try { plan = await this.#deps.argv(rec.cwd); } catch (e) { await link.kill(); return forget(e instanceof Error ? e.message : String(e)); }
+    try { plan = await this.#deps.argv(rec.cwd, true); } catch (e) { await link.kill(); return forget(e instanceof Error ? e.message : String(e)); }
     const t = this.#deps.now();
     const lane: Lane = {
       id: rec.laneId, name: rec.name, cwd: rec.cwd, model: rec.model, status: "starting", createdAt: rec.createdAt, lastActivityAt: t,
@@ -743,6 +743,8 @@ export class FleetLaneManager {
     for (const obs of this.#observers) this.#attachObserver(obs, lane);
     this.#wire(lane);
     lane.client.reserveIds(rec.lastRequestId);
+    // A record without `started` is from an engine that did not check: the next prompt starts that agent again.
+    if (rec.started && rec.sessionId) lane.client.adoptSession(rec.sessionId);
     const answered = new Set(rec.inFlight?.answered ?? []);
     lane.client.skipRequest = (id) => answered.has(id);
     if (rec.inFlight) {
@@ -785,7 +787,7 @@ export class FleetLaneManager {
     if (!lane) { sink({ type: "error", message: `unknown agent "${laneId}"` }); return; }
     if (lane.busy) { sink({ type: "error", message: "agent is busy - one turn at a time per agent" }); return; }
     if (lane.status === "stopped") { sink({ type: "error", message: "agent is stopped - respawn it to continue" }); return; }
-    if (lane.recovering || lane.status === "error" || lane.client.isDead || !lane.sessionId) {
+    if (lane.recovering || lane.status === "error" || lane.client.isDead || !lane.sessionId || !lane.client.hasStarted(lane.sessionId)) {
       const r = await this.#recover(lane);
       if (!r.ok) { sink({ type: "error", message: r.reason ?? "agent recovery failed" }); return; }
       // Other prompts can be waiting on the same recovery. Only one may take the new connection.
@@ -1585,7 +1587,7 @@ export class FleetLaneManager {
     if (pool) {
       // P-HOLDER.1: the same command, cwd and environment, owned by a holder instead of this process.
       await lane.client.startHeld(async (cmd, args, cwd, env) => {
-        const h = await pool.launch(lane.id, cmd, args, cwd, env, contain ? (spawn, copy) => contain(lane.id, spawn, lane.cwd, copy) : undefined);
+        const h = await pool.launch(lane.id, cmd, args, cwd, env, contain ? (spawn, copy) => contain(lane.id, spawn, lane.cwd, copy) : undefined, lane.cwd);
         if (lane.status === "stopped") {
           await h.link.kill();
           throw new Error("Agent stopped during launch.");
@@ -1761,6 +1763,13 @@ export class FleetLaneManager {
       // minutes is alive, and the harness must not treat it as silent.
       lane.health = onActivity(lane.health, lane.lastActivityAt);
       switch (u?.sessionUpdate) {
+        case "config_option_update": {
+          // omp moved the lane to another model by itself: the card names the one that answers. Before the handshake has
+          // set the lane's model, omp reports its own default.
+          const model = Array.isArray(u.configOptions) ? u.configOptions.find((c: { id?: unknown } | null) => c?.id === "model")?.currentValue : undefined;
+          if (lane.status !== "starting" && typeof model === "string" && model && model !== lane.model) { lane.model = model; this.#saveHeld(lane); }
+          break;
+        }
         case "agent_message_chunk":
           if (u.content?.type === "text") {
             const text = lane.stepText.text(String(u.content.text));
@@ -1936,7 +1945,7 @@ export class FleetLaneManager {
       pool.save({
         v: 1, laneId: lane.id, holderId: lane.held.holderId, endpoint: lane.held.endpoint, token: lane.held.token,
         pid: lane.held.pid, childPid: lane.held.childPid, start: lane.held.start, childStart: lane.held.childStart, channel: lane.held.channel, name: lane.name, cwd: lane.cwd, model: lane.model,
-        sessionId: lane.sessionId, canLoadSession: lane.canLoadSession, turns: lane.turns, transcript: lane.transcript,
+        sessionId: lane.sessionId, started: lane.sessionId !== null && lane.client.hasStarted(lane.sessionId), canLoadSession: lane.canLoadSession, turns: lane.turns, transcript: lane.transcript,
         supervised: lane.supervised, autoApprove: lane.autoApprove, remote: lane.remote, hubSessionId: lane.hubSessionId, createdAt: lane.createdAt,
         consumed: lane.client.consumedOffset, lastRequestId: lane.client.lastRequestId, inFlight: lane.held.inFlight, runtime: lane.held.runtime,
         worktree: lane.worktree,

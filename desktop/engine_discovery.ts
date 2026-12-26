@@ -59,7 +59,18 @@ export function discoveryDir(env: Readonly<Record<string, string | undefined>>):
   return env.LUCID_DATA_ROOT || join(homedir(), ".omp");
 }
 
-/** One file per bound port, so Agent (5319) and Creator (5320) engines coexist without clobbering. */
+/** The engine's own port when a program in front of it listens on `publicPort`: the one PORT names (0 lets the system
+ *  pick one), which must differ; null when it listens on a socket file. `env` then names the public port, for the
+ *  programs the engine starts. */
+export function takeOwnPort(env: Record<string, string | undefined>, publicPort: number, onSocket: boolean): number | null {
+  const own = onSocket ? null : Number(env.PORT);
+  if (!onSocket && !env.PORT) throw new Error("[engine] a public port needs PORT, the engine's own port");
+  if (own === publicPort) throw new Error(`[engine] PORT and the public port are both ${publicPort}; the engine's own port must differ`);
+  env.PORT = String(publicPort);
+  return own;
+}
+
+/** One file per given-out port, so Agent (5319) and Creator (5320) engines coexist without clobbering. */
 export function discoveryPath(dir: string, port: number): string {
   return join(dir, `engine-discovery-${port}.json`);
 }
@@ -70,7 +81,7 @@ export function nonceDir(env: Readonly<Record<string, string | undefined>>): str
   return env.LUCID_DISCOVERY_NONCE_DIR || discoveryDir(env);
 }
 
-/** One nonce record per bound port, named apart from the token file so no reader can confuse the two. */
+/** One nonce record per given-out port, named apart from the token file so no reader can confuse the two. */
 export function noncePath(dir: string, port: number): string {
   return join(dir, `engine-nonce-${port}.json`);
 }
@@ -226,6 +237,13 @@ export async function verifyDiscovery(
  *  or a dir that vanished, is fine - a leftover file fails verifyDiscovery anyway. */
 export function removeDiscovery(path: string): void {
   try { rmSync(path, { force: true }); } catch { /* verification catches leftovers */ }
+}
+
+/** The exit-time removal of a discovery or nonce file: only while it still names this process. Another engine that
+ *  started since under the same given-out port owns the file now. */
+export function removeOwnDiscovery(path: string, pid: number = process.pid): void {
+  try { if (parseObject(readFileSync(path, "utf8"))?.pid !== pid) return; } catch { return; }
+  removeDiscovery(path);
 }
 
 /** Whether a process with this pid exists: signal 0 probes without signaling, and EPERM means it

@@ -1,0 +1,14 @@
+{
+  "pin": "4291",
+  "wrongPin": "0000",
+  "text": "{\"v\":1,\"enc\":\"pin\",\"data\":\"AUGWJ8T5ldmcvw8KMSOvfcTi0uLj6ZNQKCx1QrOQdABg6Yiegw7u+j/Mb/aoHVKYXxmxEShcBKoy0c2NyULB7ofuawEvCHY6f6winqF/HLeoPp+IXT3M8GcfbyVr4xgkAkcA+ARXp/TT9lIYcBr/iRN9PwFwpPAltArGx9TmQa1H0kDHO55KHoBBpqL7uPe/dcJj5ZSNETGop1nyQAZo\"}",
+  "codes": [
+    {
+      "ts": 1700000000000,
+      "roomId": "room",
+      "expiryMs": 1700043200000,
+      "link": "wss://relay/r/room.secret.tok",
+      "edit": true
+    }
+  ]
+}

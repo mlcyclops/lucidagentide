@@ -17,7 +17,7 @@ import { getBrowserRelayInstallRegistryFile } from "@oh-my-pi/pi-utils";
 import { extensionIdForPath as ompExtensionIdForPath } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/extension-files";
 import { writeRelayNativeHost } from "@oh-my-pi/pi-coding-agent/tools/browser/relay/native-host-manifest";
 import {
-  autoRegisterRelayHost, browserManifestFiles, defaultExtensionDir, extensionIdForPath, hostDir, installArgv, installRelayHost,
+  autoRegisterRelayHost, BESIDE, browserManifestFiles, defaultExtensionDir, extensionIdForPath, hostDir, installArgv, installRelayHost,
   launcherGated, launcherText, lucidHostDir, lucidLauncherCommand, manifestText, parseLauncher, parseManifest, parseRegDefault, RelayInstallRefused,
   relayHostStatus, RELAY_HOST_NAME, RELAY_REG_KEY, unpackedExtensionId, type RelayHostDeps, type RunResult,
 } from "./browser_relay_host.ts";
@@ -125,12 +125,12 @@ describe("command building", () => {
   });
 
   test("the gated launcher command is LUCID's bun plus lucid_acp.ts, both absolute and present", () => {
-    const launcher = "/opt/lucid/repo/harness/launcher/lucid_acp.ts";
+    const launcher = "/opt/lucid/repo/harness/launcher/lucid_acp.ts"; // the command is saved, so it names the config in LUCID's code (ADR-0858)
     const present = new Set(["/opt/lucid/runtimes/bun", launcher]);
     const cmd = (over: Partial<Parameters<typeof lucidLauncherCommand>[0]>) => lucidLauncherCommand({ platform: "linux", bunBin: "/opt/lucid/runtimes/bun", launcher, exists: (p) => present.has(p), ...over });
     // ADR-0838: Chrome's host starts the launcher in the panel's project folder, so Bun reads neither its bunfig nor its .env.
-    expect(cmd({})).toEqual(["/opt/lucid/runtimes/bun", "--config=/dev/null", "--no-env-file", launcher]);
-    expect(lucidLauncherCommand({ platform: "win32", bunBin: "C:\\L\\bun.exe", launcher: "C:\\L\\lucid_acp.ts", exists: () => true })).toEqual(["C:\\L\\bun.exe", "--config=NUL", "--no-env-file", "C:\\L\\lucid_acp.ts"]);
+    expect(cmd({})).toEqual(["/opt/lucid/runtimes/bun", "--config=/opt/lucid/repo/harness/omp/empty_bunfig.toml", "--no-env-file", launcher]);
+    expect(lucidLauncherCommand({ platform: "win32", bunBin: "C:\\L\\bun.exe", launcher: "C:\\L\\harness\\launcher\\lucid_acp.ts", exists: () => true })).toEqual(["C:\\L\\bun.exe", "--config=C:\\L\\harness\\omp\\empty_bunfig.toml", "--no-env-file", "C:\\L\\harness\\launcher\\lucid_acp.ts"]);
     expect(cmd({ bunBin: undefined })).toBeNull();
     expect(cmd({ bunBin: "bun" })).toBeNull(); // PATH lookup is exactly what the launcher must not depend on
     expect(cmd({ exists: (p) => p !== launcher })).toBeNull();
@@ -355,6 +355,22 @@ describe("the managed policy gate", () => {
 });
 
 describe("auto registration", () => {
+  test("an install beside the installed LUCID registers no host, repairs none and offers none", async () => {
+    const f = fake();
+    const beside = { ...f.deps, beside: true };
+    expect(await autoRegisterRelayHost(beside, AUTO)).toEqual({ ran: false, reason: "left to the installed LUCID" });
+    await installRelayHost(f.deps, USER); // the installed LUCID did
+    await f.deps.run([f.omp, "browser-relay", "install", "--dir", defaultExtensionDir(f.deps)]); // and the host now needs a repair
+    const [runs, writes] = [f.runs.length, f.writes.length];
+    for (const policy of [USER, AUTO]) {
+      expect((await autoRegisterRelayHost(beside, policy)).ran).toBe(false);
+      await expect(installRelayHost(beside, policy)).rejects.toThrow(BESIDE);
+      expect(await relayHostStatus(beside, policy)).toMatchObject({ supported: false, state: "unsupported", note: BESIDE });
+    }
+    expect([f.runs.length, f.writes.length]).toEqual([runs, writes]);
+    expect((await autoRegisterRelayHost(f.deps, USER)).ran).toBe(true); // the installed LUCID still repairs it
+  });
+
   test("registers once, then is idempotent: no child process and no write the second time", async () => {
     const f = fake();
     const first = await autoRegisterRelayHost(f.deps, AUTO);

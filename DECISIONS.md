@@ -26546,6 +26546,8 @@ Every change tightens: nothing that was refused or parked before runs now. Proof
 
 **Status:** Accepted -- BUILT with P-HOLDER.1 (ADR-0534). The owner asked for it: "lets implement and build the source in rust if needed".
 
+**Superseded in part by ADR-R001 amendment 3 (2026-12-23):** decision point 2, "Nothing in the harness moves to Rust".
+
 **Context.** Invariant 2 fixes the harness as TypeScript and `scanner-sidecar/` as the only Python. A lane holder (ADR-0534) must be a process that outlives the engine, owns an agent's whole process tree (a Windows job object, a POSIX process group) and serves a named pipe or Unix socket, per lane, for as long as the agent runs. A compiled Bun binary would do it at about 60 MB on disk and 30 MB of memory per running lane, and needs FFI for job objects. A Rust binary does it in 0.3 MB on disk and a few MB per lane with the OS APIs directly. herdr-core (Apache-2.0), the design this follows, is Rust for the same reason.
 
 **Decision.**
@@ -30151,6 +30153,351 @@ Three shipped binaries start with an agent-writable working folder:
 
 **Consequences.** Documents with invisible formatting attach instead of failing. The model sees text without zero-width or direction marks, which carry no meaning for it. A homoglyph or private-use finding rated high still blocks, now named in the message.
 
+## ADR-R001 -- The Electron desktop app is replaced by a native Rust app: egui shell, system webview for web content, one Cargo workspace under `native/` (2026-12-21)
+
+**Status:** Proposed. Becomes Accepted when mlcyclops approves PR `staging/rust-integration` into `master`. Alexander Blackwell asked for it on 2026-12-21: "Start a new staging branch for lucidagentide to refactor the entire app into rust."
+
+**Superseded in part by ADR-R001 amendment 3 (2026-12-23):** the scope that keeps the engine in TypeScript (item 1, and the consequence that Bun ships inside the product).
+
+**Numbering.** ADRs written on `staging/rust-integration` use the series `ADR-R001`, `ADR-R002` and so on, as the managed-config decisions use `ADR-A0..`. Master allocates plain numbers every day (0837 and 0838 are in open PRs today), so a plain number picked on a long-lived branch would collide. `harness/adr_numbering.test.ts` is extended to check the R series in the workspace scaffold PR.
+
+**Context.** Measured on `staging/rust-integration` at 83896e85:
+- `desktop/renderer/` is 348 TypeScript modules (160,262 lines, tests excluded) and 11,867 lines of CSS. `app.ts` alone is 23,285 lines. It talks to the engine over loopback HTTP only: 401 distinct `/api/` paths, NDJSON for streams, no WebSocket and no EventSource.
+- The Electron main process is `main.ts` (1,784 lines) plus `preload.ts`, `updater.ts`, `splash.ts`, `runtime.ts` and `attention_notifier.ts`: three windows (app, agent browser, remote spokes admin) and a splash, about 30 `lucid:*` IPC channels (file and folder dialogs, the credential vault through `safeStorage`, open external, reveal path, window controls, updates, the `lucid://` deep link), single-instance lock, crash and GPU watchdogs. It starts the engine as a child process with a per-launch token and nonce and loads the window from it.
+- The engine is `desktop/dev.ts` (8,703 lines, one `Bun.serve` on 127.0.0.1, 461 `/api/` route branches) and 294 more top-level modules (78,332 lines together, with 283 test files). 19 of those modules import `@oh-my-pi/*` and 72 import `../harness/`. 108 modules (15,591 lines) import no other local module.
+- What the UI has to draw, by evidence: a markdown chat transcript with KaTeX math (`markdown.ts`: marked, katex, dompurify); one code editor, Monaco, in the IDE panel (`ide_panel.ts`); web content in sandboxed iframes (preview pane, trainer, plugin tabs, artifact games: `app.ts:826`, `:840`, `:19069`, `viz_artifact_popup.ts:187`) and the agent browser window (`main.ts:1172`); three.js scenes in about 37 `kgw_*` and `viz_*` modules (Knowledge World, Agent Worlds, Visualize); a tiled canvas in the Design editor; microphone capture and audio playback (`dictation_mic.ts`, `audio_clip.ts`); PDF view and write (pdfjs-dist, pdf-lib).
+- There is no terminal emulator in the desktop app: no xterm.js, no PTY. Herd is a terminal program of its own under `plugins/herd` and is not part of this port.
+- The precedent is `TechLead187/tl187-dgx-loader` PR #251 (its ADR-0043 and ADR-0046 to 0048): the same replacement through `staging/rust-integration`, gated by a parity inventory.
+
+Invariants 1 and 4 bind this decision. omp is TypeScript on Bun, the harness runs in its process, and the quarantine gate must run inside omp's runtime. A Rust process cannot host omp without forking it.
+
+**Decision.**
+1. **Scope.** A native Rust app replaces the Electron main process, the preload and the whole renderer. The engine keeps running as the child process it is today, and the Rust app is a client of the same loopback HTTP API with the same per-launch token and nonce. The harness, the hooks, the gate, the tools, the prompt prefix and every engine module that imports `@oh-my-pi/*` or the harness stay TypeScript in the Bun engine (invariants 1, 3, 4, 5 and 6 unchanged). `scanner-sidecar/` stays Python. Engine modules that do not touch omp are ported to Rust library crates, tests first; switching the engine to call them, or moving their routes into a Rust process, is a later ADR per area and not part of this one.
+2. **UI toolkit: egui/eframe 0.38** (MIT or Apache-2.0), wgpu renderer with glow fallback, AccessKit, `egui_kittest` for headless snapshots. It is the toolkit of the dgx-loader port, so the theme, text-field, spell-check, context-menu and snapshot-test code written there carries over.
+3. **Web content: the system webview through `wry` 0.58** (WebView2, WKWebView, WebKitGTK), as child views inside the egui window, and only for surfaces whose content is web content: the preview pane, plugin tabs, the trainer, artifact games, the agent browser window and OAuth pages. No LUCID interface is drawn in a webview. Each child view gets the navigation policy of `desktop/navigation_policy.ts` and the sandbox rules the iframes carry today.
+4. **Editor.** The IDE panel is ported to an egui text editor with `syntect` highlighting. A spike (first wave) measures it against the Monaco features the panel uses and is recorded as ADR-R002; if it falls short, the fallback is Monaco hosted in a child webview for that one panel, which rule 3 then lists as an exception.
+5. **3D scenes.** Knowledge World, Agent Worlds and Visualize are ported to wgpu paint callbacks in the egui window. They are the last wave, and a spike picks the scene layer (raw wgpu or a scene crate) before it starts.
+6. **Terminal panes.** None are needed today. If a terminal pane is added, it is `alacritty_terminal` 0.26 behind an egui widget (`egui_term` 0.1.0 has had no release since 2025-04 and is not used).
+7. **Workspace.** One Cargo workspace at `native/Cargo.toml`, members `native/crates/*` and `native/xtask`, edition 2024, one committed `Cargo.lock`, shared `[workspace.lints]` and `clippy.toml`. `native/lucid-relay` and `native/lucid-holder` are excluded from it and keep their own lock files, profiles and workflows. This amends ADR-0533 item 1 (one crate per folder directly under `native/`) for the app workspace only.
+1. Each open request has an id, a random UUID, new for each request. The status (`pendingApproval.id`) and the `permission` event carry the same one. A remote lane uses the id its request already has.
+2. `POST /api/fleet/answer` takes `{ laneId, askId, allow, scope? }`. An answer counts only when it names the open request, for an allow, a deny and "for this session". Otherwise nothing is answered or remembered, and the reply is `{ ok: false, changed: true, pendingApproval }` with the open request.
+3. Every window sends the id that was painted with the text. On `changed` it shows the open request and "The request has changed. The new one is shown."
+4. Turning full auto on allows the request that is open at that moment, unless managed policy denies it.
+5. An allow through `/api/fleet/answer` counts from 500 ms after the request opened and 500 ms after an answer to that lane was refused with `changed`; earlier it gets the same `changed` reply. A deny counts at once.
+
+   | Crate | Holds | Replaces |
+   | --- | --- | --- |
+   | `lucid-base`, `lucid-attach`, `lucid-policy`, `lucid-vault`, `lucid-models`, `lucid-jobs`, `lucid-workspace`, `lucid-skills`, `lucid-media`, `lucid-session`, `lucid-relay-client`, `lucid-features` | ports of engine modules that do not touch omp (`docs/parity/modules.md`) | top-level `desktop/*.ts` |
+   | `lucid-api` | typed client of the engine HTTP API: request and response types, NDJSON streams, token handling | `renderer/bridge.ts` |
+   | `lucid-shell` | engine start and supervision, single instance, `lucid://` links, dialogs, notifications, open and reveal, window state, crash markers | `main.ts`, `preload.ts`, `splash.ts`, `runtime.ts`, `attention_notifier.ts` |
+   | `lucid-updater` | update check, download, verification, hand-over from electron-updater | `updater.ts` |
+   | `lucid-webview` | `wry` child views with navigation policy and sandbox | iframes, the agent browser window |
+   | `lucid-audio` | microphone capture, playback, WAV for whisper.cpp | `dictation*.ts`, `audio_clip.ts` |
+   | `lucid-scene` | wgpu scenes | `kgw_*`, `viz_*` scene modules |
+   | `lucid-ui-kit` | theme tokens from `styles.css`, shared widgets, markdown and math, the box audit | `ui.ts`, `theme.ts`, `markdown.ts`, `dock.ts`, shared CSS |
+   | `lucid-ui` | one module tree per feature area | the rest of `renderer/` |
+   | `lucid-app` | the binary | Electron |
+   | `xtask` | parity table check, golden fixture export, packaging | |
+
+   Dependencies point one way: `lucid-app` -> `lucid-ui` -> `lucid-ui-kit`, `lucid-api`, `lucid-webview`, `lucid-audio`, `lucid-scene`; `lucid-shell` and `lucid-updater` depend on `lucid-base` only. The engine-module crates never depend on a UI crate.
+8. **Policy.** UI and shell crates hold no security policy: they render what the engine decided, as the renderer does. Trust labels and event names in Rust are generated from, or tested against, `harness/contracts.ts`; they are never redefined by hand.
+9. **User data.** The Rust app reads and writes the same files at the same paths as the Electron app. A credential the Electron app stored with `safeStorage` is read through a migration path decided in the vault unit, or the user signs in again; that choice gets its own ADR.
+10. **Merge gate.** `docs/parity/README.md`. Electron is removed from `master` only when every inventory row is `parity` or `retired`, on Windows, macOS and Linux, at one commit.
+11. **Electron keeps shipping.** `master` keeps releasing the Electron app while the port runs. `staging/rust-integration` takes `master` by merge, never by rebase. Nothing under `desktop/` is edited on staging except by such a merge.
+
+**Amended by ADR-R004 (2026-12-22):** items 10 and 11 now read: the merge gate also accepts `deferred` rows, and after the merge `master` keeps releasing the Electron app next to the Rust app until every deferred row is `parity` or `retired`. Electron is removed only then.
+
+**Amended by ADR-R010 (2026-12-23):** no row reads `deferred` any more, and a `kept` row does not pass the gate. Items 3 and 5 are replaced for the areas ADR-R010 keeps.
+
+**Options considered.**
+
+| Option | License | Screen reader | Web content | Code editor | 3D | Verdict |
+| --- | --- | --- | --- | --- | --- | --- |
+| egui/eframe 0.38 + wry child views | MIT or Apache-2.0 | AccessKit, on by default | system webview where the content is web | to build on `TextEdit` and `syntect` | wgpu callbacks | chosen |
+| gpui 0.3.0 | Apache-2.0 | off in Zed itself | none | Zed's editor and terminal crates are GPL-3.0 and cannot be linked into a BUSL product | own renderer, no callback for foreign wgpu scenes | rejected |
+| iced 0.14 | MIT | none, and no release in 12 months | none | `text_editor` widget | wgpu shader widget | rejected: invariant 12 requires keyboard and focus support |
+| Slint 1.19 | GPL-3.0 or Slint's own terms | yes | none | none | limited | rejected by Alexander Blackwell for its license on 2026-12-09 (dgx-loader ADR-0043) |
+| Tauri 2, renderer kept | MIT or Apache-2.0 | browser | all of it | Monaco stays | three.js stays | rejected: 160,000 lines of TypeScript and the web attack surface stay, and Alexander Blackwell asked for a Rust app |
+| Dioxus 0.7 desktop | MIT or Apache-2.0 | browser | all of it | web | web | rejected: its desktop target draws in a webview, so it is Tauri with a Rust front end |
+| xilem 0.5, floem 0.2, freya 0.5 | permissive | partial | none | none | none | rejected: under 25,000 recent downloads each, no production app of this size |
+
+Numbers carried from the dgx-loader prototypes (its `docs/rust-rewrite/inventory/toolkit-decision.md`, one screen, Linux): egui 195 MB resident with wgpu and a 21 MB stripped binary, against 634 to 654 MB and 283 MB for Electron. They are re-measured for this app in the scaffold PR's smoke launch.
+
+**Proof.** `docs/parity/README.md` states the gate. The counts in Context come from `wc -l`, `grep` and `ls` over `desktop/` at 83896e85; crate versions and licenses from the crates.io API on 2026-12-21.
+
+**Consequences.**
+- Two apps are maintained until the gate passes. A feature that ships on `master` after its inventory row was written adds or changes a row; the inventory is rebuilt against `master` at each merge.
+- Every control is hand-built in egui. Invariants 11 and 12 and the box audit (ADR-0633) apply to the Rust UI and are checked with `egui_kittest` snapshots in place of puppeteer.
+- The engine and Bun still ship inside the product. A Rust-only product would need omp itself in Rust, which invariant 1 rules out.
+- The 3D worlds (about 37 modules) and the editor have no ready-made egui widget. They carry the most risk and are scheduled behind spikes.
+- Linux needs WebKitGTK for web content surfaces; where it is missing those surfaces say so and the rest of the app runs.
+- Rollback before the switch: delete `native/Cargo.toml`, `native/crates/`, `native/xtask/` and their workflow. The Electron app is untouched.
+
+Relates to ADR-0001, ADR-0533, ADR-0260, ADR-0633 and ADR-0617.
+
+## ADR-R002 -- Web content in the Rust app is a `wry` child view placed by egui `EmbeddedView`, on X11 on Linux, hidden while egui draws over it (2026-12-21)
+
+**Status:** Proposed, with ADR-R001. Result of the web content spike (PR #934, `native/crates/lucid-webview`, evidence `docs/parity/evidence/WEBVIEW-*`).
+
+**Context.** ADR-R001 rule 3 shows web content (preview pane, plugin tabs, trainer, artifact games, agent browser) in the system webview. The spike ran eframe 0.38.1 with wry 0.58.2 and WebKitGTK 2.54.5 on Linux, six views at once, one per iframe sandbox the Electron app uses.
+
+**Decision.**
+1. A web view is a `wry` child view (`build_as_child`) whose rectangle comes from an egui `EmbeddedView` widget and is applied in `App::output_hook`. No separate-window fallback: it has the same z-order limit and cannot be positioned on Wayland.
+2. On Linux the app runs on X11. In a Wayland session the launcher sets `GDK_BACKEND=x11` and clears `WAYLAND_DISPLAY`, so eframe and GTK use XWayland. wry 0.58 refuses a Wayland window handle.
+3. A child view always covers egui. While any egui window, popup, menu, tooltip or modal intersects a web view (`EmbeddedViewOutput::egui_paint_areas` is not empty) the view is hidden and the panel shows a placeholder. UI that belongs over web content opens beside it.
+4. The navigation and sandbox rules live in `lucid-webview`, tested against fixtures exported from `desktop/navigation_policy.ts`: only URLs the host announced load, a plugin page may move within its own loopback origin, every new window is denied. This is an exception to ADR-R001 rule 8, which says UI crates hold no policy: the rule that confines untrusted pages has to sit where the view is created.
+5. A view without `allow-same-origin` is incognito. Views with it share one `WebContext` per trust group, as one Electron partition does.
+6. wry and WebKitGTK stay out of the CI workspace build until the runner image has `libwebkit2gtk-4.1-dev`; the host is a standalone Cargo project under the crate's examples.
+
+**Proof.** PR #934: `cargo test -p lucid-webview`, 16 passed; logs and screenshots of the six views, the hide rule, navigation blocks and message passing under Xvfb with openbox.
+
+**Consequences.**
+- Kept and flagged differences from Electron: a view without `allow-same-origin` still has its real origin (no opaque origin; closing this needs a custom scheme per view), and `allow-forms` and `allow-modals` have no WebKitGTK switch and are JavaScript shims behind the navigation gate.
+- Windows (WebView2) and macOS (WKWebView) are untested. The seven checks listed in `docs/parity/evidence/WEBVIEW-ADR.md` must pass on both before any web content row counts as parity there.
+- Linux users on a Wayland-only system without XWayland get no web content surfaces.
+
+Relates to ADR-R001.
+
+## ADR-R003 -- The IDE panel keeps Monaco in a web view; syntect highlights every read-only code view (2026-12-21)
+
+**Status:** Proposed, with ADR-R001. Result of the editor spike (PR #931); this is the fallback ADR-R001 rule 4 named.
+
+**Context.** The IDE panel edits files with Monaco, with TypeScript, JavaScript and JSON completion and diagnostics from language workers (`ide_panel.ts:67-104`). The spike built an egui 0.38 `TextEdit` editor with `syntect` highlighting and an incremental per-line cache. Measured headless in release on r630: frames of 10 to 16 ms at 2,000 lines and 145 to 230 ms at 20,000 lines; plain `TextEdit` alone idles at 113 ms at 20,000 lines, because egui lays out the whole document every frame. It has no find, no multi-cursor and no completion.
+
+**Decision.** The IDE panel's editing surface stays Monaco, hosted in a `lucid-webview` child view for this one panel (the listed exception to ADR-R001 rule 3). Every read-only code view in the native UI (chat snippets, tool output, file previews, diffs) uses the syntect highlighter from `lucid-ui`. A native editor replaces Monaco only when a virtualized widget keeps typing frames under 16 ms at 20,000 lines and covers find and completion through a language server.
+
+**Proof.** PR #931: measurement test and `egui_kittest` snapshots `docs/parity/evidence/IDE-editor-{dark,light}.png`; `cargo deny check` licenses ok for syntect and two-face.
+
+**Consequences.** One web view and the vendored Monaco remain in the Rust app, with the content security policy and worker setup of today. The editor theme lives in two places (Monaco themes and the syntect palette) that must be kept in step. ADR-R002's Linux and untested-OS limits apply to the IDE panel too.
+
+Relates to ADR-R001 and ADR-R002.
+
+## ADR-R004 -- Agent Worlds, visualizations, games and the trainer are deferred until after the merge to master (2026-12-22)
+
+**Status:** Proposed (Alexander Blackwell, 2026-12-22), for mlcyclops to confirm before the merge into `master`. His answers on items 5 to 7, the provider guides and both apps running at once are recorded below (2026-12-22).
+
+**Replaced in part by ADR-R010 (2026-12-23):** items 1, 5 and 6, the port of Worlds in item 7, and that the merge does not wait. These areas are not ported.
+
+**Approval.** Alexander Blackwell (TechLead 187 LLC), 2026-12-22, relayed by the head session: a follow-up ADR on staging marks the WORLDS, VIZ, PLAY and trainer rows deferred, so the merge to `master` does not wait for them. The earlier note in #1024 names the same areas as the ones he put last.
+
+On the open questions of #1033, Alexander Blackwell decided on 2026-12-22 (relayed by the head session):
+- "CONFIRMED: both apps ship after the merge to master; Electron keeps shipping until every deferred row is parity or retired."
+- "CONFIRMED: controls for a deferred view stay visible and open the Electron app on that view. CHANGED for Agent Worlds: the Rust app hides the purchase option until Worlds are ported, so nobody pays there for something it cannot open; worlds a user already owns stay in the library and open in Electron."
+- "CHANGED: the provider plan guides (in the PLAY section, desktop/renderer/guides/*.html) go back into the gate as `missing` and are ported before the merge."
+
+**Context.** The merge gate in `docs/parity/README.md` required every row of `docs/parity/inventory.md` to reach `parity` or `retired`. The WORLDS, VIZ and PLAY sections hold 3,307 of the 10,188 rows, and other sections describe the same areas again (`app.ts` wiring, the arcade in ASK, Trivia Wire settings). None of these rows was ported when this was decided. #1024 added the `deferred (<decision>)` status for this case.
+
+**Decision.**
+1. Every row of the WORLDS (Agent Worlds and Knowledge World), VIZ (Visualize) and PLAY (games and the trainer) sections reads `deferred (ADR-R004)`. The provider plan guides filed under PLAY (`desktop/renderer/guides/*.html`, their links, opening and failure toast: PLAY-011 to PLAY-015 and PLAY-679 to PLAY-833) are not deferred: they stay in the gate and are ported before the merge (Alexander Blackwell, 2026-12-22).
+2. So does every row of another section that is one of these views or exists only inside one: its panels, keys, toasts, settings and the background work only it uses.
+3. Games include the arcade (`desktop/renderer/mascot_game.ts`, `mascot_minigames.ts`, `desktop/arcade_games.ts`, `renderer/games/`: the app's own menu calls it "Games") and Trivia Wire (the app calls it a "status-bar game", it shares the arcade's points, and PLAY already lists it). The composer mascot and its animations are not games.
+4. A row of another section that only opens or links to one of these views from a surface that stays (the Visualize button, the World button, the Games menu entry, the Arcade button, the Trainer rail button, "Open in Visualize") stays in the gate. So do the store rows for restore, library, updates and purchase, except the purchase of Agent Worlds (item 7).
+5. A port of a deferred area starts with a pull request that changes its rows from `deferred (ADR-R004)` to `missing`. From then on they reach `parity` the same way as other rows. Until then the Electron app serves these functions, and it keeps shipping next to the Rust app until every deferred row is `parity` or `retired` (amends ADR-R001 items 10 and 11; Alexander Blackwell, 2026-12-22).
+6. **Alexander Blackwell, 2026-12-22.** In the Rust app a control of item 4 is visible and opens the Electron app on that view. Hiding it was the alternative; a hidden control's row could not reach `parity`. Electron has no such entry today (its `lucid://` handler takes only `lucid://auth`, `desktop/main.ts`), so the port adds one on `master`, and the shell unit picks the mechanism (both apps claim `lucid://`). Without an installed Electron app the control says that the view needs it.
+7. **Changed by Alexander Blackwell, 2026-12-22.** The Rust app hides the purchase of Agent Worlds until Worlds are ported, so nobody pays there for something it cannot open. The paid world cards, the world packs, the Sponsor world picker and the pack purchase confirmation read `deferred (ADR-R004)` (PLUGINS-082 to PLUGINS-084, PLUGINS-086, PLUGINS-087, PLUGINS-154 to PLUGINS-225, PLUGINS-256): they ship with the Worlds port. Buttons and sheets that also sell apps stay in the gate, and the Rust app does not offer them for Worlds. Worlds a user already owns stay in the library and open in the Electron app as in item 6; the rows for the library, install, restore, owned state, world credits already bought and Open stay in the gate.
+8. **Condition of the merge.** Both apps must be able to run at the same time. With #1006 as proposed, starting the Rust app stops the engine of a LUCID that is already open, because both use the same `run-state.json`. That is fixed before the merge to master; the hand-over of items 6 and 7 depends on it.
+
+**Consequences.** The merge to master does not wait for these areas. Users who want them keep the Electron app, so two apps are released, and must run side by side (item 8), until the last deferred row is ported or retired. The rows stay in the inventory, and `cargo xtask parity` counts them under Deferred. Changes to these areas on master still update their rows.
+
+Relates to ADR-R001.
+
+### ADR-R001 amendment 1 -- One engine boundary by imports, the gate stays in the engine, and three corrections (2026-12-21)
+
+**Status:** Proposed, with ADR-R001. Answers the review of PR #914 (comments 5010938957 and 5010938966). ADR-R001's text is unchanged; where this amendment and ADR-R001 disagree, this amendment holds.
+
+**Superseded in part by ADR-R001 amendment 3 (2026-12-23):** the rule that some modules stay in TypeScript. The import rules now only pick the modules that move last.
+
+**Context.** ADR-R001 item 1 keeps in TypeScript "every engine module that imports `@oh-my-pi/*` or the harness". `docs/parity/modules.md` (PR #913) maps many harness importers to crates, and `docs/parity/inventory.md` and `docs/parity/engine-behaviors.md` (PR #921) give a third set. Measured with `tools/parity_engine_boundary.ts` on `staging/rust-integration` at 4875bcd8, over the 342 source modules of `desktop/` (tests, `renderer/`, `build/` and `scripts/` left out):
+
+| Reading | Modules |
+| --- | --- |
+| ADR-R001 Context (top-level modules only, at 83896e85) | 19 import omp, 72 import the harness |
+| A value import from `@oh-my-pi/*` | 21 |
+| Any import of a harness file (value import only) | 82 (75) |
+| Imports omp or the harness, the set item 1 names | 93 |
+| `modules.md` crate tables | 297 mapped, every one to a crate |
+| `engine-behaviors.md` rows cite | 77 modules outside `renderer/` |
+| The value-import closure reaches omp or a boundary harness file | 104 |
+
+The three documents counted different things: item 1 counted any import, including `import type` and pure helpers; `modules.md` counted none; `engine-behaviors.md` counted the modules its rows happen to cite. The closure reading is not workable: 54 of its 104 modules reach omp or a boundary file only through another desktop module, and it would keep `main.ts`, the Electron main process that `lucid-shell` replaces, in the engine because `settings_store.ts` imports one constant (`DEFAULT_RELAY_URL`) from `@oh-my-pi/pi-wire`.
+
+**Decision.**
+1. **One definition.** A module of `desktop/` stays TypeScript in the Bun engine when it:
+   - (a) has a value import from `@oh-my-pi/*`; or
+   - (b) has a value import from a harness module that registers or implements a hook, a custom tool, the quarantine gate, the scanner client, prompt assembly or the DuckDB event log. The boundary harness files are `harness/omp/**`, `harness/hooks/**`, `harness/tools/**`, `harness/security/gate.ts`, `harness/security/scanner_client.ts`, `harness/prompt/**`, `harness/telemetry/**` and `harness/memory/db.ts`, plus every harness file whose own value-import closure reaches one of them or omp; or
+   - (c) is the HTTP router `dev.ts`, or a `*_routes.ts` file with a value import from a module that stays; or
+   - (d) acts on a gate or scanner verdict, or on a trust label, to allow, block or record. These modules get the verdict injected (a `scan` dependency, a `GateDecision` argument, an `import type`), so no import shows them. They are named in `GATE_DECIDERS` in the script and kept by review: `ask_lucid_service.ts`, `ask_lucid_shot.ts`, `automations.ts`, `plugins/restore.ts`, `session_transfer.ts`, `skills_gov.ts`, `skills_scan_log.ts`, `viz_artifact_gate.ts`.
+
+   Desktop modules are judged by their own imports, not by the closure. Everything else is portable, including a module that imports only types or allowlisted helpers from `harness/`. `import type` never counts.
+2. **The harness allowlist.** The harness files portable modules value-import, none of which reaches omp, a hook, a tool, the gate, the scanner client, prompt assembly or the event log: `contracts.ts`, `fs_dirs.ts`, `agent/secret_guard.ts`, `brief/change_graph.ts`, `brief/repo_activity.ts`, `brief/tts_backend.ts`, `creator/**` (18 files), `crypto/fips_crypto.ts`, `kb/pack.ts`, `maintainer/os_schedule.ts`, `memory/eval_metrics_ingest.ts`, `personal/crypto.ts`, `personal/import_adapters.ts`, `personal/protectors.ts`, `personal/unzip.ts`, `plugins/package.ts`, `runs/egress_proxy.ts`, `runs/loc_count.ts`, `runs/mxc_assets.ts`, `runs/sandbox_exec.ts`, `runs/sandbox_mxc.ts`, `voice/resample.ts`, `voice/whistle.ts` (40 files). The script derives the list; `modules.md` prints it in full.
+3. **The gate.** Code that asks the gate or the scanner for a decision, or acts on a trust label to allow or block, is not ported. A Rust crate may carry the decision's result types (generated from or tested against `harness/contracts.ts`) and display them, and never makes, repeats or caches a trust decision.
+4. **The count.** 59 modules stay: 20 by (a), 30 by (b) (`prompt/untrusted.ts` 11, `security/gate.ts` 8, `prompt/assembler.ts` 4, `security/scanner_client.ts` 4, `omp/engine_channel.ts` 3), `dev.ts` by (c), 8 by (d). Every other `*_routes.ts` that wires a staying module already stays by (b). 283 modules are portable. Of the earlier numbers: 55 of the 93 omp or harness importers stay and 38 are portable; 52 of the 297 modules `modules.md` mapped move out of the crate tables, leaving 245; 45 of the 77 modules `engine-behaviors.md` cites stay and 32 are portable. 33 portable modules value-import a module that stays (for example `main.ts`, `workspace.ts`); their port reaches it through the engine HTTP API, not by linking it.
+5. **The check.** `docs/parity/modules.md` lists the staying modules under "Stays in TypeScript", generated by `bun tools/parity_engine_boundary.ts --write`. `bun tools/parity_engine_boundary.ts --check`, and `tools/parity_engine_boundary.test.ts` in `bun test`, fail when the list, the crate tables or their counts disagree with `desktop/`.
+6. **Corrections to ADR-R001.**
+   - Item 4: the editor spike is recorded as ADR-R003, not ADR-R002 (ADR-R002 is web content).
+   - Rule 3: the IDE panel's Monaco editor, hosted in a `lucid-webview` child view by ADR-R003, is the one LUCID interface drawn in a web view. No other LUCID interface is.
+   - Item 2: `lucid-app` ships eframe 0.38 with the `glow` (OpenGL) renderer only, as the workspace sets it in `native/Cargo.toml` on `feat/rust-workspace-scaffold` (#918) and `port/engine-wire` (#1006). The tests render with wgpu: `egui_kittest` takes the `wgpu` and `snapshot` features, and `lucid-ui-kit` makes it optional so the app binary does not carry wgpu. wgpu comes to the app with `lucid-scene`, by that crate's own ADR, which also decides whether glow stays as a fallback. Changing the code to match the old sentence would add wgpu to the binary before any scene needs it, so the text changes instead.
+
+**Open port PRs that contradict this amendment** (each got a comment; none was closed or changed):
+- #916 `lucid-attach`: `viz_artifact_gate.rs` ports `viz_artifact_gate.ts`, which serves or blocks an artifact on the scan verdict (rule d and the gate sentence).
+- #923 `lucid-session`: ports `ailoc_log.ts` and `turn_recovery.ts`, which mint ids with omp's `Snowflake` from `@oh-my-pi/pi-utils` (rule a).
+- #925 `lucid-relay-client`: ports `collab/link.ts`, which takes `ROOM_KEY_BYTES` and `WRITE_TOKEN_BYTES` from `@oh-my-pi/pi-wire` (rule a).
+- #957 and #958 `lucid-ui` skills: `gov.rs` ports `skills_gov.ts`, and `trust_enableable` and `effective_enabled` decide from a trust label whether a skill can be on (rule d and the gate sentence; the UI should show the engine's answer).
+
+The `lucid-api` chain (#929, #930, #937 to #951), `lucid-shell` (#935), `lucid-ui-kit` (#933), the other crate ports (#917, #919, #920, #922, #924, #926, #927, #928, #932) and the other `port/ui-*` PRs carry no module that stays and no trust decision.
+
+**Consequences.** The rule is checked by script, so a module that gains an omp or gate import moves to "Stays in TypeScript" on the next `--write` and the check fails until `modules.md` says so. Rule (d) is the one part a script cannot see; a reviewer adds a module to `GATE_DECIDERS` when it starts acting on a verdict. Rule (a) keeps modules that use omp only for an id or a constant; loosening that for named pure omp exports would be its own amendment.
+
+Relates to ADR-R001, ADR-R002 and ADR-R003.
+
+### ADR-R001 amendment 3 -- The engine moves to Rust too (2026-12-23)
+
+**Status:** Proposed (Alexander Blackwell, 2026-12-23), for mlcyclops to confirm before the merge into `master`.
+
+**Replaced in part by ADR-R010 (2026-12-23):** the areas it keeps in TypeScript are not ported.
+
+**Context.** Alexander Blackwell: "the staging branch thinks that the engine is going to stay typescript, that's not true, that will also be moving to rust." ADR-R001 item 1, amendment 1 and ADR-0533 point 2 say the engine stays TypeScript, and the port was planned and counted that way: engine modules that depend on omp or the gate had no crate and no owner for a port, and what a user can see the engine do was listed outside the merge gate (`docs/parity/engine-behaviors.md`, 1,300 rows).
+
+**Decision.**
+1. **Target.** The whole app is Rust, the engine included: `desktop/dev.ts`, the desktop modules and `harness/` (hooks, custom tools, the gate, prompt assembly, the event log).
+2. **The crates are the engine.** The Rust crates that port engine modules are not a side track next to a TypeScript engine that stays.
+3. **The count.** Engine-only rows are open work: the 1,300 rows of `engine-behaviors.md` count beside the rows of `inventory.md`. A row with nothing on screen is proven by a test, not a picture.
+4. **Owners.** Every `desktop/` module and `harness/` source file (QA scripts and tests aside) has a crate, or is in the list "Moves last" of `docs/parity/modules.md`: the sources that depend on omp, the gate or prompt assembly. `bun tools/parity_engine_boundary.ts --check` and `bun tools/parity_owners.ts` fail otherwise.
+5. **Until the cutover ships** the TypeScript engine keeps running in the app, and the Rust app stays a client of its loopback API.
+6. **omp** stays a dependency that LUCID brings in, with a pinned version, and is not ported (Alexander Blackwell, 2026-12-23), until mlcyclops decides otherwise. The gate probe (`harness/omp/gate_probe`) runs for each new omp version.
+
+**Supersedes.**
+- ADR-R001, as far as its scope keeps the engine in TypeScript.
+- Amendment 1: the rule that some modules stay. Its import rules now only pick the sources that move last, and its point 3 no longer bars porting code that decides on a verdict or a trust label.
+- ADR-0533 decision point 2: "Nothing in the harness moves to Rust". A sidecar still holds no policy.
+
+**Unchanged.** Every invariant of `AGENTS.md` holds for both engines: fail closed; the gate decides in our own process, never behind a network call; the frozen prompt prefix is byte-stable; trust labels are a closed set; events use their exact names; the Python scanner stays the only Python. ADR-R001 item 8 stays: UI and shell crates hold no security policy.
+
+**Not decided.**
+- How the Rust engine works with omp, which is TypeScript and third-party. Invariant 1 rules out a fork, invariant 4 puts the gate in a `pre` hook inside omp's runtime, and ADR-R001 records that a Rust process cannot host omp. A design that cannot keep an invariant as written has to amend it in its own ADR.
+- The order of the cutover: which area the running app switches to Rust first, and when.
+
+Both come from a design note and Alexander Blackwell.
+
+## ADR-R005: UI views are egui native views, no embedded browser
+
+**Date:** 2026-12-22
+**Status:** accepted
+**Relates:** ADR-R001, ADR-R002
+**Replaced in part by:** ADR-R010, which shows the pages it keeps in a web view.
+
+### Context
+
+The port plan says UI views are egui native views (ADR-R002), not embedded browser views, and `lucid-vault`'s port is a pure Rust module with no UI.
+
+### Decision
+
+- **Views are egui native views, not embedded browser views.**
+- **`lucid-vault` is a pure Rust module, no UI.**
+
+## ADR-R008 -- The Unicode scanner is ported to Rust and runs beside the Python one until both agree (2026-12-23)
+
+**Status:** Proposed, for mlcyclops to confirm before the merge into `master`. Reviewers emertins and mlcyclops. **Relates:** ADR-0002, ADR-0533, ADR-R001.
+
+**Context.** The engine moves from TypeScript to Rust in steps, and the scanner is its own step. It is one of the two correctness keystones: a finding it misses and a finding it invents both stop the line. So the Rust scanner does not replace the Python one on the strength of its own tests.
+
+**Decision.**
+1. `native/lucid-scanner` speaks the ADR-0002 contract as `scanner-sidecar/server.py` does: the same requests, replies, finding types, severities and names, and `index` counted in code points. It has no dependencies and its own lock file. Its JSON reader accepts what Python's accepts, half a surrogate pair included.
+2. Its Unicode tables are written from Python by `scanner-sidecar/gen_rust.py`, for Unicode 15.0.0, the version of the CPython the app bundles. A change to the scanner's rules is made in `scanner.py`, then in `scan.rs`, then the files are written again.
+3. `scanner-sidecar/tests/test_rust_parity.py` compares the two byte for byte: the fixtures, the clean texts, every code point from U+0000 to U+10FFFF and a million random texts with a printed seed.
+4. Python decides. With `LUCID_SCANNER_BESIDE=1` (off by default), `ScannerClient` sends each request also to the program built in `native/lucid-scanner`, compares the two replies and records a difference. The answer is always Python's, at Python's time. A dead Python scanner blocks as before.
+5. What the Rust program prints is untrusted. A reply has a size limit, its types and severities come from the closed lists of `harness/contracts.ts`, and it answers a request that is waiting. Anything else ends the program (SIGKILL), and a request after 30 seconds starts it again. It runs in its own folder, and Python's version question runs isolated (`-I`) in the scanner's folder.
+6. A record holds fixed words, numbers and a hash: finding types and counts, the first field that differs with both indexes, the text's length, and an HMAC-SHA-256 of the text whose key is made for each run and never written. One process writes 200 records and then only how many it dropped.
+7. A request may have 64 objects and arrays open at once, itself included, on both sides (`MAX_DEPTH` in `server.py`).
+8. `.github/workflows/scanner.yml` runs the comparison for changes to either scanner, on every base branch. Under CI the client's tests need the built program.
+
+**Differences that are meant.** The words after `invalid-json: ` are each parser's own.
+
+**The Rust scanner decides** after a decision of its own, which shows all of these:
+1. The parity test passes on Linux, macOS and Windows.
+2. Both sides use one named Unicode version on every install, a source checkout included.
+3. Two weeks of daily use with the comparison on, on all three systems, with every `difference` and `unavailable` record explained.
+4. Every installer builds, signs and ships the program, and the packaged tree check requires it.
+5. A Rust scanner that is dead, slow or malformed blocks, proven by the same kill test the Python one has.
+6. A scan's record says which scanner answered it.
+7. The speed of one call, through the client, is measured on all three systems.
+8. Invariant 2 is amended.
+## ADR-R009 -- The machine policy file counts only when an administrator alone can write it (2026-12-23)
+
+**Status:** Proposed. **Relates:** ADR-0068, ADR-0844, ADR-R001.
+
+**Context.** The machine policy file is an administrator's source: it wins over Group Policy for each setting, and over the file `LUCID_MANAGED_CONFIG` names. The engine has to know that an administrator wrote it.
+
+**Decision.**
+1. **Linux and macOS.** The file counts when root owns it and every folder on the way to it, and neither group nor others can write to any of them. A folder that others can write is fine when it has the sticky bit and the entry below it belongs to root. The way goes through every link, so the folders of the link and those of the real path both count.
+2. **Windows.** The file counts when nobody but an administrator can change or replace it. Administrators, SYSTEM or TrustedInstaller own the file and every folder up to the drive. No other account has one of these rights, where Domain Admins and Enterprise Admins may have them too:
+   - on the file: write data, append data, write attributes, write extended attributes, delete, change permissions or take ownership;
+   - on a folder: delete child, delete, change permissions or take ownership. The right to add files or folders does not count, since it replaces nothing that is there. A folder under `C:\ProgramData` that Administrators own passes with the rights it inherits.
+
+   The generic rights count as the rights they stand for. An entry that is only there to be inherited gives nothing on the folder itself; what the file got from it stands in the file's own list. An entry of a kind the engine does not know counts as one for somebody else, and a missing access list as one that lets everybody in. The file and its folders may not be links, junctions or other reparse points, and the file system has to keep access rights. Owner and rights of the file are read from the handle its text is read from. The reason names the file or folder, its owner, the account and what an administrator has to do.
+3. A file that does not pass cannot be used: the strictest settings apply, and the reason names what is wrong. A file that is not there is no policy.
+4. The order of the sources stays as in ADR-0068. The file `LUCID_MANAGED_CONFIG` names belongs to the user and is not checked this way.
+5. A source in which a setting is written twice cannot be used, at every level, compared after the escapes are decoded. In Group Policy only the values of the policy key itself count, and a line under it that cannot be read makes it unusable.
+
+**Proof.** `cargo test -p lucid-policy`: the cases in `native/fixtures/policy_cases/machine_file_owner.json` and `repeated_keys.json`, and on Windows real files: one of the system, one in the user's temp folder, and one in a new folder under `C:\ProgramData`, as it is, with more rights for users, and through a junction.
+
+**Consequences.** Whoever deploys the file sets its rights with it: owner root and mode 0644 in folders with mode 0755, or on Windows a file and a folder that Administrators own. Windows can make the person who creates a file its owner, also when that person is an administrator. That person then also has full control through an entry of their own. A file or folder made by hand may therefore belong to a person and is refused until an administrator hands it over, first the folder and then the file: `icacls <path> /setowner *S-1-5-32-544`, then `icacls <path> /reset`, which gives it the rights it inherits.
+
+### ADR-R001 amendment 2 -- `lucid-design`, a crate for the Design engine (2026-12-23)
+
+**Status:** Proposed, with ADR-R001. Adds one crate to item 7; ADR-R001's text is unchanged.
+
+**Context.** The Design editor's renderer runs `harness/creator/design/*` (document model, tiles, blending, masks, paths, tracing and the encoders, 6,936 lines without tests) besides `desktop/renderer/design_*` (4,778 lines). Item 7 names no crate for that code. A module in `lucid-ui` would put the pixel code and its tests behind an egui build and keep the engine from reusing its document and file checks. The port lead approved a crate of its own on 2026-12-23; `docs/parity/creator-design.md` has the design.
+
+**Decision.**
+1. `native/crates/lucid-design` joins the workspace. It holds the port of `harness/creator/design/*` and of the DOM-free renderer files `design_logic.ts`, `design_tasks.ts`, `design_png.ts` and `design_hyperframes.ts`.
+2. `lucid-ui` depends on `lucid-design`. `lucid-design` depends on no UI crate and not on egui.
+3. The crate makes no trust decision (amendment 1, item 3): it asks neither the gate nor the scanner and reads no trust label. `sniff` and `svg_check` are file format checks, and the engine keeps running its TypeScript checks before it stores anything.
+
+Relates to ADR-R001.
+
+## ADR-R010 -- Five areas are not ported: today's code keeps doing them (2026-12-23)
+
+**Status:** Proposed (Alexander Blackwell, 2026-12-23), for mlcyclops to confirm before the merge into `master`.
+
+**Context.** ADR-R004 put Agent Worlds, visualizations, games and the trainer after the merge to `master`, served until then by the Electron app. ADR-R001 amendment 3 moves the engine to Rust. Alexander Blackwell decided on 2026-12-23, for the work on staging, that some functions stay as they are.
+
+**Decision.** These functions stay, today's code keeps doing them, and nothing of them is ported to Rust:
+1. Agent Worlds, Knowledge World, visualizations, games and the trainer: the existing pages in `lucid-webview`, created on open and destroyed on close.
+2. Creator Studio pages and the bundled guides: the same way.
+3. LUCID's hooks and tools inside omp (`harness/omp/`, `harness/hooks/`, `harness/tools/`) stay TypeScript. The scanner and the gate decision move to Rust.
+4. Terminal launcher and hub (`harness/launcher/`): the existing program.
+5. Test and maintainer code, and the 43 engine sources the port plan counts as not needed.
+
+Nothing already merged is removed.
+
+**Conditions.**
+- a. All functions of the released app stay reachable from the Rust app. A row counts as done only when the page opens from the Rust app, works, and closing it gives the memory back.
+- b. The engine routes of each area are named in `docs/parity/kept-areas.md`. Routes without a Rust owner are served by the old engine, which then starts on demand and stops after the last such page closes. That is the end state: it cannot hold before the front door owns everything else. It is measured.
+- c. The web view keeps today's sandbox and origin rules, has no more rights than the page has today, and passes the same policy checks.
+- d. A trial decides 1 and 2 for each system. A page that is too slow somewhere gets numbers and options, not a port.
+- e. The purchase of Agent Worlds stays hidden until Worlds open in the Rust app on Windows, macOS and Linux.
+
+**Inventory rows.** A row of areas 1 and 2 reads `kept (ADR-R010)`: the function stays with today's code and is not yet reachable from the Rust app under (a). It counts on its own line, neither as missing nor as done, and the merge gate stays open while there is one. A row that meets (a) becomes `parity` and names this ADR. Rows that read `parity` or `partial` stay as they are.
+
+| Area | Rows that are kept |
+| --- | --- |
+| WORLDS, VIZ, PLAY | all; PLAY includes the provider guides and their links |
+| CREATOR | all, except functions outside the Studio and its Design tab, which stay `missing`: Figma import from the composer (199, 201), `DESIGN.md` in turns and in the IDE (202, 203), Office attachments (205, 206, 428), the Creator guidance in prompts (332), the Resources tab of the Inspector and its telemetry (234 to 247, 373 to 376) |
+| every other area | rows that read `deferred (ADR-R004)`; Creator Studio rows filed there (SHELL-397, RUNTIME-362 to 366); in APPA to APPD also the rows that duplicate a kept row (`docs/parity/triage/`) and the Studio and guide rows without a duplicate |
+
+A row that only opens a kept page from a surface that stays (a button, a menu entry, a store card) is still ported (ADR-R004 item 4).
+
+**What this replaces.**
+- ADR-R004 item 1 (rows read `deferred`; the guides are ported before the merge), item 5 (a later port moves them back to `missing`) and item 6 (controls open the Electron app; they open the page in the Rust app). In item 7, Worlds are not ported, and the purchase stays hidden until (e). Items 2 and 3 hold with `kept` in place of `deferred`, items 4 and 8 hold. The merge now waits for these areas.
+- ADR-R001 items 10 and 11 where they speak of `deferred`: no row reads `deferred`, and a `kept` row does not pass the gate. Removing the Electron app removes neither the kept pages nor the engine that serves them; Bun keeps shipping.
+- ADR-R001 items 3 and 5, amendment 1 item 6 and ADR-R005, for areas 1 and 2: these LUCID interfaces are drawn in a web view and their 3D scenes are not ported to wgpu.
+- ADR-R001 amendment 3 items 1, 3 and 4, for the sources of areas 1 to 5: they are not ported. Rows of `engine-behaviors.md` that only these sources serve are not port work; they are not marked yet. Amendment 2: `lucid-design` stays, and the Design editor is not ported further.
+
+**Consequences.** The app ships two user interface stacks and keeps the TypeScript engine for these pages. The route groups `knowledge` and `center` in `engine-owners.json` hold routes of kept pages beside routes to port, so the former need a group of their own before either group changes owner.
+
+Relates to ADR-R001, ADR-R002, ADR-R004 and ADR-R005.
+**Consequences.** A script that posts to `/api/fleet/answer` has to send `askId`. A phone page that was open during the update has to be loaded again, once the new page is published, before it can answer.
 ## ADR-0860: P-SCHED.MODEL1 and P-SCHED.REPORT1, a scheduled Agent runs on the model the user picks, keeps its last 50 runs in view, and can leave an HTML report (2026-12-24)
 
 **Status.** Accepted.
@@ -30211,6 +30558,27 @@ A shim cannot pass Bun flags. `BUN_OPTIONS` can, but every program the agent sta
 **Proof.** `desktop/omp_bin.test.ts`: the launch rule for Windows (bundled and global shims), POSIX links and copies, and every fallback. `harness/launcher/lucid_acp.test.ts` (run on Linux and Windows CI): a Bun-shim omp starts on LUCID's Bun with the flags, and a real Bun run with a planted preload and three dotenv files loads neither, with a control run showing Bun loads both without the flags. `browser_relay_host.test.ts` and `sandbox_exec.test.ts` for the host command and the grant. Manually: the installed omp 19.6.0 answered ACP `initialize` and `session/new` through the new launch in a folder with a planted preload, and the preload did not run (the shim launch ran it).
 
 **Consequences.** omp runs on the Bun LUCID ships rather than whichever `bun` the shim finds on PATH. A project's `.env.local` and `.env.<mode>` files no longer reach omp; its `.env` still does.
+## ADR-0858: P-SEC.STARTFOLDER1, omp starts in a folder of LUCID's own and goes to the workspace afterwards (2026-12-23)
+
+**Status.** Accepted. Follow-up to ADR-0834 and ADR-0838.
+
+**Context.** Bun configures a process from the folder it starts in: `.env*`, `bunfig.toml`, `tsconfig.json` (also from the folder's parents) and `package.json`. omp reads `.env` there too. The workspace's files belong to the user's own programs. What configures omp and LUCID's extensions is LUCID's, the user's shell and the user's `~/.omp`.
+
+**Decision.**
+1. omp starts in the start folder (`desktop/start_folder.ts`): `<data root>/omp-start`, mode 0700, with exactly two files, `tsconfig.json` holding `{}` and an empty `bunfig.toml`. It is checked at every start (a real folder of the user's, nothing else in it) and made again when it differs. When it cannot be made, or a file of LUCID's own that a start needs cannot be used, the start fails and the user sees that reason, not a report that omp is missing. Without the app's data root it lives in the user's configuration directory, never under `~/.omp`.
+2. omp gets the workspace as `--cwd` (built agents: their run folder). omp changes to it before it reads settings, skills, rules, `AGENTS.md`, commands or extensions, so all of these, the session list by folder and relative paths work as before, and `process.cwd()` in LUCID's extensions is the workspace. The path is always absolute: a relative `--cwd` or `LUCID_WORKSPACE` given to `lucid` is taken from the folder the user is in.
+3. Every bun LUCID starts gets that empty file as its config, `--config=<start folder>/bunfig.toml`, on every platform. This replaces the null device of ADR-0838: a real file reads the same in every Bun version and inside every sandbox. Bun does not start when the file is missing. `ompLaunch` adds two more flags: `--tsconfig-override=<start folder>/tsconfig.json`, which also holds for omp's worker threads, and `--preload harness/omp/start_preload.ts`. A missing preload file refuses the start.
+4. The preload carries the same rule to what omp starts for itself once it is in the workspace. omp builds each of those command lines from `process.execPath`, so on Linux and macOS the preload names `harness/omp/omp_bun` there, a shell script beside it that adds the flags and then becomes Bun (`exec`). omp's script gets the flags and the preload (the JS eval kernel, the daemon, services, terminal commands, `git worktree add`, clean-up runs), `-e` the flags (the supervisor of commands omp runs for itself), an install no dotenv files. Anything else starts as given, so a program the agent starts by that path reads the project's files. On Windows the preload adds them itself. A worker thread loads the preload too. Each copy of omp's packages reads the folder's `.env` once, when it loads; `harness/omp/dotenv_read.ts`, the first thing the preload loads, answers that one read as if there were no file. So no variable comes from it at any moment, also not one Bun acts on by itself (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, their lower case forms, `TZ`, `NODE_TLS_REJECT_UNAUTHORIZED`). Names the user set in the shell, in `~/.env` or in `~/.omp` stay, every other read of the file gets it, and an `eval` cell can set any name.
+5. Tools are not touched. `bun run`, `bun test` or any other program the agent starts in the workspace reads the project's files as before, so nothing goes through `BUN_OPTIONS`. A `BUN_OPTIONS` from outside is not passed to a program LUCID starts.
+6. Every start uses the same functions: main chat, lanes with and without the holder, the utility session, built agents, version checks, sign-in and sign-out, the relay host and its sessions, `lucid acp`, `tui` and `rpc`. A LUCID script that has to start in the user's folder (the Herd client, `lucid kb`) gets `bunFlags()`. Both load omp's packages, so both also load `dotenv_read.ts` first. The `lucid` launcher, compiled or not, loads its imports in the start folder (`harness/launcher/launch_env.ts`, its first import) and goes back to the user's folder right after. The folder's `.env` sets nothing for any of them. The commands LUCID saves for Chrome's relay host and for an OS task run later, so they name the empty config file in LUCID's code. `desktop/start_folder_sites.test.ts` fails for a start that uses neither.
+7. Sandboxes start the agent in the start folder and mount it read-only: bubblewrap `--ro-bind` and `--chdir`, Seatbelt a write rule, `lucid-appcontainer --start-folder` with a read grant, MXC `process.cwd` and a read-only path.
+8. The compiled programs keep `--no-compile-autoload-dotenv` and `--no-compile-autoload-bunfig` (ADR-0834); the same test covers every place that compiles one.
+
+**Alternatives.** `BUN_OPTIONS` in omp's environment reaches the agent's shells and would take a project's own `.env` and test preloads from the user. Starting omp in the start folder without `--cwd` leaves `process.cwd()` there, which `omp -p`, the terminal session and LUCID's extensions use as the project. Setting the names back after omp's packages loaded needs a moment that a helper process does not show, and cannot tell the user's own value from the same one in the project.
+
+**Proof.** `make demo-P-SEC.STARTFOLDER1`: the start folder's own rule, what the child of each kind of start sees, a stand-in omp with a worker thread and a helper process, which make requests with each of the ten names above in the workspace's `.env` (a recording proxy, a TLS server nobody signed for, the clock) and with every other variable Bun documents, omp itself starting a key command, a service, its daemon before and after a restart, an `eval` cell, `git worktree add` and an install, the list of places where omp's sources start omp again (a new omp version that changes it fails the test), the launcher and a stand-in Herd client in a project with a `.env`, the sandbox plans, and the scan over all starts. Live on omp 19.6.0 and 19.8.12 with a local stand-in model and a temporary home, compared with the previous build: main chat, utility session, lane, built agent and `lucid tui` got the same `AGENTS.md`, skills, rules, commands, tools, session list, resume and relative paths. Under bubblewrap, main chat, side session, lane and `lucid tui` ran live on both versions. macOS and Windows were not run live.
+
+**Consequences.** A project that set variables for omp itself in its `.env` sets them in the shell, in `~/.omp/agent/.env` or in LUCID's vault instead. JavaScript cells of omp's `eval` tool no longer see the project's `.env`; a cell that needs a value reads it from the file. A project that needs a proxy for omp has the user set it in the shell, in `~/.env` or in `~/.omp/agent/.env`.
 ## ADR-0840: P-POLICY.1, a multi-line command is rated like any other compound command, and host lists apply in every posture (2026-12-23)
 
 **Status.** Accepted.

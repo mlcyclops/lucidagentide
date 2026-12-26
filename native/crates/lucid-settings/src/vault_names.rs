@@ -1,0 +1,416 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! Secrets live in the engine's vault; the file and the messages only name them.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fmt;
+
+use serde_json::{Value, json};
+
+use crate::change::Object;
+
+/// A secret. Its `Debug` output does not show it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Secret(String);
+
+impl Secret {
+    /// Takes the text of a secret.
+    pub fn new(text: impl Into<String>) -> Self {
+        Self(text.into())
+    }
+
+    /// The text.
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for Secret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Secret(..)")
+    }
+}
+
+/// The vault cannot be used; the text says why, without a secret.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{0}")]
+pub struct VaultError(pub String);
+
+/// The engine's vault: folder `lucid-engine-vault` beside the settings file, or `LUCID_ENGINE_VAULT_DIR`.
+pub trait Vault: Send + Sync {
+    /// Every name with its secret. Empty when nothing is stored.
+    ///
+    /// # Errors
+    /// When there is no usable vault or it cannot be decrypted.
+    fn read(&self) -> Result<BTreeMap<String, Secret>, VaultError>;
+
+    /// Stores each secret, or removes the name where there is none, in one step and under the vault's lock for several
+    /// processes. Removing a name that is not there is no error.
+    ///
+    /// Do not call this without [`Self::read`] first: a write to a vault that cannot be read may set it aside and
+    /// start an empty one. When the read fails, write only to store a secret that has just been changed.
+    ///
+    /// # Errors
+    /// When nothing was stored.
+    fn write(&self, changes: &[(String, Option<Secret>)]) -> Result<(), VaultError>;
+}
+
+/// An entry that may have a secret.
+struct Place<'a> {
+    /// Where it is: the list, and which entry with that id.
+    at: (&'a str, String, String, usize),
+    /// Its name in the vault when the entry names none; `None` for an entry without an id.
+    own: Option<String>,
+    /// The field with the secret.
+    field: &'static str,
+    /// The field with the secret's name.
+    named_by: &'static str,
+}
+
+const TURN: &str = "collabTurnCredential";
+const TURN_REF: &str = "collabTurnCredentialRef";
+
+/// The settings with a secret of their own.
+const WITH_SECRETS: [&str; 5] = ["keys", "accounts", "mcpServers", TURN, TURN_REF];
+
+pub(crate) fn may_have_secret(key: &str) -> bool {
+    WITH_SECRETS.contains(&key)
+}
+
+/// Calls `f` with every entry that may have a secret.
+fn each(doc: &mut Object, mut f: impl FnMut(Place<'_>, &mut Object)) {
+    let mut list = |kind: &'static str, group: &str, list: &mut Value| {
+        let mut seen: HashMap<String, usize> = HashMap::new();
+        for entry in list.as_array_mut().into_iter().flatten() {
+            let Value::Object(entry) = entry else {
+                continue;
+            };
+            let id = match entry.get("id") {
+                Some(Value::String(id)) if !id.is_empty() => id.clone(),
+                _ => String::new(),
+            };
+            let nth = seen.entry(id.clone()).or_default();
+            *nth += 1;
+            let (field, named_by) = match kind {
+                "account" => ("key", "keyRef"),
+                _ => ("token", "tokenRef"),
+            };
+            let place = Place {
+                own: (!id.is_empty()).then(|| format!("{kind}:{id}")),
+                at: (kind, group.to_owned(), id, *nth),
+                field,
+                named_by,
+            };
+            f(place, entry);
+        }
+    };
+    if let Some(Value::Object(accounts)) = doc.get_mut("accounts") {
+        for (provider, accounts) in accounts {
+            list("account", provider, accounts);
+        }
+    }
+    if let Some(servers) = doc.get_mut("mcpServers") {
+        list("mcp", "", servers);
+    }
+    let turn = Place {
+        at: ("turn", String::new(), String::new(), 1),
+        own: Some("turn:credential".to_owned()),
+        field: TURN,
+        named_by: TURN_REF,
+    };
+    f(turn, doc);
+}
+
+/// The name of the entry's secret in the vault.
+fn name_of(place: &Place<'_>, entry: &Object) -> Option<String> {
+    let own = place.own.as_ref()?;
+    match entry.get(place.named_by) {
+        None => Some(own.clone()),
+        Some(Value::String(name)) => name
+            .strip_prefix(own.as_str())
+            .is_some_and(|rest| rest.starts_with('@'))
+            .then(|| name.clone()),
+        Some(_) => None,
+    }
+}
+
+fn text(value: Option<&Value>) -> Option<&str> {
+    value
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+}
+
+/// Every name the entries of the file use.
+pub(crate) fn names(file: &Object) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    each(&mut only_secrets(file), |place, entry| {
+        out.extend(name_of(&place, entry));
+    });
+    out
+}
+
+/// A copy of the settings that may have a secret.
+fn only_secrets(file: &Object) -> Object {
+    WITH_SECRETS
+        .iter()
+        .filter_map(|key| Some(((*key).to_owned(), file.get(*key)?.clone())))
+        .collect()
+}
+
+/// Whether the file itself holds a secret that could be in the vault.
+pub(crate) fn has_plain(file: &Object) -> bool {
+    let mut found = file
+        .get("keys")
+        .and_then(Value::as_object)
+        .is_some_and(|keys| keys.values().any(|key| text(Some(key)).is_some()));
+    each(&mut only_secrets(file), |place, entry| {
+        found |= place.own.is_some() && text(entry.get(place.field)).is_some();
+    });
+    found
+}
+
+/// The file with the secrets filled in. The second part says that the vault has nothing under the name of an entry's
+/// secret, which is also so for an entry that never had one.
+pub(crate) fn fill_in(file: &Object, vault: &BTreeMap<String, Secret>) -> (Object, bool) {
+    let mut shown = file.clone();
+    let mut missing = false;
+    each(&mut shown, |place, entry| {
+        // A secret in the file wins.
+        if text(entry.get(place.field)).is_some() {
+            return;
+        }
+        let Some(name) = name_of(&place, entry) else {
+            return;
+        };
+        if let Some(secret) = vault.get(&name) {
+            entry.insert(place.field.to_owned(), json!(secret.expose()));
+        } else {
+            missing = true;
+        }
+    });
+    let mut keys = match file.get("keys") {
+        Some(Value::Object(keys)) => keys.clone(),
+        _ => Object::new(),
+    };
+    for (name, secret) in vault {
+        if let Some(env) = name.strip_prefix("key:")
+            && text(keys.get(env)).is_none()
+        {
+            keys.insert(env.to_owned(), json!(secret.expose()));
+        }
+    }
+    if !keys.is_empty() {
+        shown.insert("keys".to_owned(), Value::Object(keys));
+    }
+    (shown, missing)
+}
+
+/// Settings with their secrets taken out again.
+pub(crate) struct TakenOut {
+    /// What belongs into the file.
+    pub file: Object,
+    /// New secrets of entries, each under a name nothing uses yet.
+    pub entries: Vec<(String, Option<Secret>)>,
+    /// Changed `keys`; `None` for a removed one.
+    pub keys: Vec<(String, Option<Secret>)>,
+}
+
+/// An entry without an id has a secret that cannot be named.
+#[derive(Debug)]
+pub(crate) struct NoId;
+
+/// Takes the secrets out of `now`. `file` is what was loaded and `shown` the same with its secrets: an entry whose
+/// secret did not change keeps the name it had, or the secret itself where the file still holds it.
+pub(crate) fn take_out(now: &Object, file: &Object, shown: &Object) -> Result<TakenOut, NoId> {
+    let mut before: HashMap<_, (Option<String>, Option<Value>, Option<Value>)> = HashMap::new();
+    each(&mut only_secrets(shown), |place, entry| {
+        let secret = text(entry.get(place.field)).map(str::to_owned);
+        before.insert(owned(&place), (secret, None, None));
+    });
+    each(&mut only_secrets(file), |place, entry| {
+        if let Some(old) = before.get_mut(&owned(&place)) {
+            old.1 = entry.get(place.field).cloned();
+            old.2 = entry.get(place.named_by).cloned();
+        }
+    });
+
+    let mut out = now.clone();
+    let mut entries = Vec::new();
+    let mut no_id = false;
+    each(&mut out, |place, entry| {
+        let secret = text(entry.get(place.field)).map(str::to_owned);
+        let mut put = |field: &str, value: Option<Value>| match value {
+            Some(value) => {
+                entry.insert(field.to_owned(), value);
+            }
+            None => {
+                entry.shift_remove(field);
+            }
+        };
+        match (before.remove(&owned(&place)), secret, &place.own) {
+            (Some((old, plain, name)), secret, _) if old == secret => {
+                put(place.field, plain);
+                put(place.named_by, name);
+            }
+            (_, Some(secret), Some(own)) => {
+                let name = format!("{own}@{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
+                put(place.field, None);
+                put(place.named_by, Some(json!(name)));
+                entries.push((name, Some(Secret::new(secret))));
+            }
+            (_, Some(_), None) => no_id = true,
+            (_, None, own) => {
+                put(place.field, None);
+                // The entry has no secret, also when the vault still has one under the entry's own name.
+                put(place.named_by, own.is_some().then(|| json!("")));
+            }
+        }
+    });
+    if no_id {
+        return Err(NoId);
+    }
+    let keys = take_out_keys(&mut out, file, shown);
+    Ok(TakenOut {
+        file: out,
+        entries,
+        keys,
+    })
+}
+
+fn take_out_keys(out: &mut Object, file: &Object, shown: &Object) -> Vec<(String, Option<Secret>)> {
+    let empty = Object::new();
+    let object = |doc: &Object| match doc.get("keys") {
+        Some(Value::Object(keys)) => keys.clone(),
+        _ => empty.clone(),
+    };
+    let (now, old) = (object(out), object(shown));
+    let changed: Vec<(String, Option<Secret>)> = old
+        .keys()
+        .chain(now.keys().filter(|env| !old.contains_key(*env)))
+        .filter(|env| text(old.get(*env)) != text(now.get(*env)))
+        .map(|env| (format!("key:{env}"), text(now.get(env)).map(Secret::new)))
+        .collect();
+    // What the file itself holds stays there, except the keys that changed.
+    let before = object(file);
+    let kept: Object = before
+        .iter()
+        .filter(|(env, _)| !changed.iter().any(|(name, _)| name[4..] == **env))
+        .map(|(env, key)| (env.clone(), key.clone()))
+        .collect();
+    match file.get("keys") {
+        Some(Value::Object(_)) if kept.is_empty() && !before.is_empty() => {
+            out.shift_remove("keys");
+        }
+        Some(Value::Object(_)) => {
+            out.insert("keys".to_owned(), Value::Object(kept));
+        }
+        Some(other) => {
+            out.insert("keys".to_owned(), other.clone());
+        }
+        None => {
+            out.shift_remove("keys");
+        }
+    }
+    changed
+}
+
+/// Takes the secrets out that the file itself holds, where the vault could hold them: each with its name there.
+pub(crate) fn take_plain(file: &mut Object) -> Vec<(String, Option<Secret>)> {
+    let mut out = Vec::new();
+    if let Some(Value::Object(keys)) = file.shift_remove("keys") {
+        for (env, key) in &keys {
+            if let Some(key) = text(Some(key)) {
+                out.push((format!("key:{env}"), Some(Secret::new(key))));
+            }
+        }
+    }
+    each(file, |place, entry| {
+        let Some(own) = &place.own else {
+            return;
+        };
+        if let Some(Value::String(secret)) = entry.shift_remove(place.field)
+            && !secret.is_empty()
+        {
+            let name = name_of(&place, entry).unwrap_or_else(|| {
+                // The entry says it has none, or names another one's, and has one after all.
+                entry.shift_remove(place.named_by);
+                own.clone()
+            });
+            out.push((name, Some(Secret::new(secret))));
+        }
+    });
+    out
+}
+
+/// The settings as a message sees them: without the secrets the file itself holds.
+pub(crate) fn without_plain(file: &Object) -> Object {
+    let mut out = file.clone();
+    out.shift_remove("keys");
+    each(&mut out, |place, entry| {
+        if place.own.is_some() {
+            entry.shift_remove(place.field);
+        }
+    });
+    out
+}
+
+/// Gives the entries of `new` the secrets back that the file held as `old`, where the entry still names the same.
+pub(crate) fn keep_plain(old: &Object, new: &mut Object) {
+    let mut plain = HashMap::new();
+    each(&mut only_secrets(old), |place, entry| {
+        if let Some(secret) = entry.get(place.field) {
+            plain.insert(
+                owned(&place),
+                (secret.clone(), entry.get(place.named_by).cloned()),
+            );
+        }
+    });
+    if plain.is_empty() {
+        return;
+    }
+    each(new, |place, entry| {
+        if let Some((secret, name)) = plain.remove(&owned(&place))
+            && entry.get(place.named_by) == name.as_ref()
+        {
+            entry.insert(place.field.to_owned(), secret);
+        }
+    });
+}
+
+/// Where an entry is, to find it again in another copy.
+fn owned(place: &Place<'_>) -> (String, String, String, usize) {
+    let (kind, group, id, nth) = &place.at;
+    ((*kind).to_owned(), group.clone(), id.clone(), *nth)
+}
+
+/// The settings without the names of their secrets, to compare what a user would call the settings.
+pub(crate) fn without_names(settings: &Object) -> Object {
+    let mut out = settings.clone();
+    each(&mut out, |place, entry| {
+        entry.shift_remove(place.named_by);
+    });
+    out
+}
+
+/// Whether the whole setting is secret.
+pub(crate) fn is_secret_key(key: &str) -> bool {
+    key == "keys" || key == TURN
+}
+
+/// Whether a value of `key`, or of one entry of it, holds a secret.
+pub(crate) fn is_secret(key: &str, entry: Option<&str>, value: &Value) -> bool {
+    let has = |list: &Value, field: &str| match list {
+        Value::Array(list) => list.iter().any(|e| e.get(field).is_some()),
+        other => other.get(field).is_some(),
+    };
+    match key {
+        "accounts" if entry.is_some() => has(value, "key"),
+        "accounts" => match value {
+            Value::Object(providers) => providers.values().any(|list| has(list, "key")),
+            other => has(other, "key"),
+        },
+        "mcpServers" => has(value, "token"),
+        _ => false,
+    }
+}

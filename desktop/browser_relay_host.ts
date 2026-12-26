@@ -28,7 +28,8 @@ import { mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from 
 import path, { type PlatformPath } from "node:path";
 import type { BrowserRelayPolicy } from "./managed_config.ts";
 import { system32Exe } from "./exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
-import { OMP_BUN_ISOLATION } from "./omp_bin.ts"; // ADR-0838
+import { lucidStart } from "./start_folder.ts"; // P-SEC.STARTFOLDER1 (ADR-0858)
+import { bunIsolation } from "./omp_bin.ts"; // ADR-0838
 
 /** The native messaging host name omp registers with Chrome and the extension connects to. */
 export const RELAY_HOST_NAME = "sh.omp.browser";
@@ -56,6 +57,10 @@ export interface RelayHostDeps {
    *  `harness/launcher/lucid_acp.ts`, both absolute (Chrome starts the host with the user's PATH, where LUCID's
    *  bun is not). Null when either cannot be found. */
   hostCommand: () => string[] | null;
+  /** This install runs beside an installed LUCID and is removed by deleting its folder (the packaged Rust app,
+   *  LUCID_JOB_TASK_OWNER). The host is one per user and would name this install's files, so such an install registers
+   *  none, repairs none and offers no install: the status is `unsupported` with `note`. */
+  beside?: boolean;
   /** Run argv to completion with a deadline. Never throws. */
   run: (argv: string[], timeoutMs: number) => Promise<RunResult>;
   readText: (file: string) => Promise<string | null>;
@@ -97,6 +102,8 @@ export interface RelayHostStatus {
   endpoints: string[];
   policy: BrowserRelayPolicy;
   state: RelayHostState;
+  /** With `unsupported`: the sentence to show instead of the platform's. */
+  note?: string;
   /** One plain sentence per thing wrong; empty when ready. */
   problems: string[];
 }
@@ -298,12 +305,16 @@ async function registeredManifests(d: RelayHostDeps): Promise<{ registered: bool
   return { registered: files.length > 0, files };
 }
 
+/** What an install beside the installed LUCID says instead of offering the host. */
+export const BESIDE = "This preview does not install the browser relay. The installed LUCID does.";
+
 /** Everything the Settings card and the install/auto decisions need to know about the relay host. */
 export async function relayHostStatus(d: RelayHostDeps, policy: BrowserRelayPolicy): Promise<RelayHostStatus> {
   const supported = SUPPORTED.includes(d.platform);
   const extensionDir = policy.extensionDir ?? defaultExtensionDir(d);
   const extensionId = await unpackedExtensionId(d, extensionDir);
   const base = { supported, platform: d.platform, hostName: RELAY_HOST_NAME, extensionDir, extensionId, policy };
+  if (d.beside) return { ...base, supported: false, registered: false, manifestPath: null, launcherPath: null, launcherTarget: null, launcherGated: null, allowedExtensionIds: [], extensionIdAllowed: false, extensionInstalled: false, endpoints: [], state: "unsupported", problems: [BESIDE], note: BESIDE };
   if (!supported) {
     return { ...base, registered: false, manifestPath: null, launcherPath: null, launcherTarget: null, launcherGated: null, allowedExtensionIds: [], extensionIdAllowed: false, extensionInstalled: false, endpoints: [], state: "unsupported", problems: [`The Chrome browser relay is not available on ${d.platform}.`] };
   }
@@ -360,13 +371,14 @@ const NO_HOST_COMMAND = "LUCID could not find its bundled bun and gated launcher
 
 /** LUCID's gated launcher as an argv: `bunBin`, the flags that keep Bun from reading the working folder's
  *  bunfig.toml and .env (ADR-0838: Chrome's host and an OS wake task start it in a project folder, whose .env could
- *  name the omp it runs), and `launcher` (harness/launcher/lucid_acp.ts). Null unless both are absolute paths that exist. */
+ *  name the omp it runs), and `launcher` (harness/launcher/lucid_acp.ts). The command is saved and runs later, so its
+ *  config is the empty file in LUCID's code, not the one in the start folder. Null unless both are absolute paths that exist. */
 export function lucidLauncherCommand(
   o: { platform: NodeJS.Platform; bunBin: string | undefined; launcher: string; exists: (p: string) => boolean },
 ): string[] | null {
   const P = pathFor(o.platform);
   if (!o.bunBin || !P.isAbsolute(o.bunBin) || !o.exists(o.bunBin)) return null;
-  return P.isAbsolute(o.launcher) && o.exists(o.launcher) ? [o.bunBin, ...OMP_BUN_ISOLATION(o.platform), o.launcher] : null;
+  return P.isAbsolute(o.launcher) && o.exists(o.launcher) ? [o.bunBin, ...bunIsolation(P.join(P.dirname(o.launcher), "..", "omp", "empty_bunfig.toml")), o.launcher] : null;
 }
 
 /** Where LUCID keeps its own launcher (and, on Windows, its manifest): beside omp's host files, never in place of
@@ -405,6 +417,7 @@ export async function installRelayHost(
   opts: { extensionDir?: string; loadIntoChrome?: boolean } = {},
 ): Promise<RelayInstallResult> {
   if (policy.mode === "off") throw new RelayInstallRefused("Your organization has switched the Chrome browser relay off, so it cannot be installed.");
+  if (d.beside) throw new RelayInstallRefused(BESIDE);
   if (!SUPPORTED.includes(d.platform)) throw new RelayInstallRefused(`The Chrome browser relay is not available on ${d.platform}.`);
   const P = pathFor(d.platform);
   if (opts.extensionDir !== undefined && !P.isAbsolute(opts.extensionDir)) throw new RelayInstallRefused("The extension folder must be an absolute path.");
@@ -466,6 +479,7 @@ async function currentAllowedIds(d: RelayHostDeps): Promise<string[]> {
  *  user's browser); the admin's Chrome policy loads it, or the user does it once. */
 export async function autoRegisterRelayHost(d: RelayHostDeps, policy: BrowserRelayPolicy): Promise<{ ran: boolean; reason: string; result?: RelayInstallResult }> {
   if (policy.mode === "off") return { ran: false, reason: "policy is off" };
+  if (d.beside) return { ran: false, reason: "left to the installed LUCID" };
   if (!SUPPORTED.includes(d.platform)) return { ran: false, reason: `not available on ${d.platform}` };
   const status = await relayHostStatus(d, policy);
   if (status.state === "ready") return { ran: false, reason: "already registered" };
@@ -478,7 +492,7 @@ export async function autoRegisterRelayHost(d: RelayHostDeps, policy: BrowserRel
 
 async function runChild(argv: string[], timeoutMs: number): Promise<RunResult> {
   try {
-    const child = Bun.spawn(argv, { stdin: "ignore", stdout: "pipe", stderr: "pipe", windowsHide: true });
+    const child = Bun.spawn(argv, { ...lucidStart(), stdin: "ignore", stdout: "pipe", stderr: "pipe", windowsHide: true });
     let timedOut = false;
     const timer = setTimeout(() => { timedOut = true; child.kill(); }, timeoutMs);
     try {
@@ -490,8 +504,9 @@ async function runChild(argv: string[], timeoutMs: number): Promise<RunResult> {
   }
 }
 
-export function realRelayHostDeps(o: { home: string; ompBin: () => string; hostCommand: () => string[] | null }): RelayHostDeps {
+export function realRelayHostDeps(o: { home: string; ompBin: () => string; hostCommand: () => string[] | null; beside?: boolean }): RelayHostDeps {
   return {
+    beside: o.beside,
     platform: process.platform,
     home: o.home,
     env: process.env,

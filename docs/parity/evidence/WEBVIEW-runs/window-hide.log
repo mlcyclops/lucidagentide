@@ -1,0 +1,91 @@
+EV 0.000 start
+EV 0.076 gtk backend Some("GdkX11Display")
+EV 0.617 created A build_ms=114 rss_delta_kb=48348
+EV 0.620 created B build_ms=2 rss_delta_kb=40
+EV 0.622 created C build_ms=1 rss_delta_kb=0
+EV 0.625 created D build_ms=2 rss_delta_kb=0
+EV 0.628 created E build_ms=2 rss_delta_kb=24
+EV 0.631 created F build_ms=2 rss_delta_kb=0
+EV 0.631 visible A true Some(Bounds { x: 208, y: 27, w: 220, h: 200 })
+EV 0.631 visible B true Some(Bounds { x: 436, y: 27, w: 220, h: 200 })
+EV 0.631 visible C true Some(Bounds { x: 664, y: 27, w: 220, h: 200 })
+EV 0.631 visible D true Some(Bounds { x: 208, y: 250, w: 220, h: 200 })
+EV 0.631 visible E true Some(Bounds { x: 436, y: 250, w: 220, h: 200 })
+EV 0.631 visible F true Some(Bounds { x: 664, y: 250, w: 220, h: 200 })
+EV 0.962 nav F http://127.0.0.1:8765/page.html?id=F&bg=%238c2b3a -> Allow
+EV 0.962 nav C http://127.0.0.1:8765/page.html?id=C&bg=%232b8c4a&write=1 -> Allow
+EV 0.983 nav D http://127.0.0.1:8765/page.html?id=D&bg=%232b7a8c -> Allow
+EV 1.000 ipc C hello {"id":"C","js":true,"storage":null}
+EV 1.000 nav B http://127.0.0.1:8765/page.html?id=B&bg=%232b6f8c -> Allow
+EV 1.002 nav E http://127.0.0.1:8765/page.html?id=E&bg=%238c6a2b -> Allow
+EV 1.006 ipc D hello {"id":"D","js":true,"storage":"C"}
+EV 1.009 nav A http://127.0.0.1:8765/page.html?id=A&bg=%237a2b8c&write=1 -> Allow
+EV 1.014 ipc F hello {"id":"F","js":true,"storage":"C"}
+EV 1.026 ipc B hello {"id":"B","js":true,"storage":null}
+EV 1.027 ipc E hello {"id":"E","js":true,"storage":null}
+EV 1.036 ipc A hello {"id":"A","js":true,"storage":null}
+EV 1.663 ipc C paint {"id":"C","t":682}
+EV 1.757 ipc B paint {"id":"B","t":740}
+EV 1.769 ipc D paint {"id":"D","t":771}
+EV 1.832 ipc A paint {"id":"A","t":803}
+EV 1.849 ipc F paint {"id":"F","t":849}
+EV 1.891 ipc E paint {"id":"E","t":871}
+EV 3.001 reload readers
+EV 3.003 nav D http://127.0.0.1:8765/page.html?id=D&bg=%232b7a8c -> Allow
+EV 3.004 nav B http://127.0.0.1:8765/page.html?id=B&bg=%232b6f8c -> Allow
+EV 3.015 ipc D hello {"id":"D","js":true,"storage":"C"}
+EV 3.015 ipc B hello {"id":"B","js":true,"storage":null}
+EV 3.024 ipc D paint {"id":"D","t":18}
+EV 3.029 ipc B paint {"id":"B","t":24}
+EV 5.598 egui-text "x"
+EV 5.627 egui-text "xy"
+EV 5.659 egui-text "xyz"
+EV 6.003 probe sent
+EV 6.006 ipc B probe-got {"echo":1,"id":"B"}
+EV 6.006 ipc E probe-got {"echo":1,"id":"E"}
+EV 6.007 ipc A probe-got {"echo":1,"id":"A"}
+EV 6.007 ipc C probe-got {"echo":1,"id":"C"}
+EV 6.007 ipc D probe-got {"echo":1,"id":"D"}
+EV 6.007 ipc F probe-got {"echo":1,"id":"F"}
+EV 6.007 new-window E https://example.com/popup -> Block
+EV 6.008 new-window B https://example.com/popup -> Block
+EV 6.008 new-window C https://example.com/popup -> Block
+EV 6.008 new-window D https://example.com/popup -> Block
+EV 6.008 new-window F https://example.com/popup -> Block
+EV 6.008 new-window A https://example.com/popup -> Block
+EV 6.012 nav E about:blank -> Block
+EV 6.012 ipc E child-alert {"id":"E","value":"undefined"}
+EV 6.012 nav D about:blank -> Block
+EV 6.012 ipc D child-alert {"id":"D","value":"undefined"}
+EV 6.013 nav D https://example.com/form? -> Block
+EV 6.013 nav C about:blank -> Block
+EV 6.013 ipc C child-alert {"id":"C","value":"undefined"}
+EV 6.013 nav C https://example.com/form? -> Block
+EV 6.013 nav F about:blank -> Block
+EV 6.014 ipc F child-alert {"id":"F","value":"undefined"}
+EV 6.014 nav B about:blank -> Block
+EV 6.019 nav A about:blank -> Block
+EV 6.256 nav D https://example.com/away -> Block
+EV 6.257 nav E https://example.com/away -> Block
+EV 6.257 nav C https://example.com/away -> Block
+EV 6.257 nav F https://example.com/away -> Block
+EV 7.513 ipc D still-here {"href":"http://127.0.0.1:8765/page.html?id=D&bg=%232b7a8c","id":"D"}
+EV 7.513 ipc C still-here {"href":"http://127.0.0.1:8765/page.html?id=C&bg=%232b8c4a&write=1","id":"C"}
+EV 7.515 ipc F still-here {"href":"http://127.0.0.1:8765/page.html?id=F&bg=%238c2b3a","id":"F"}
+EV 7.515 ipc E still-here {"href":"http://127.0.0.1:8765/page.html?id=E&bg=%238c6a2b","id":"E"}
+EV 7.713 ipc D alert-returned {"id":"D","value":"undefined"}
+EV 7.713 ipc E alert-returned {"id":"E","value":"undefined"}
+EV 7.713 ipc C alert-returned {"id":"C","value":"undefined"}
+EV 7.713 ipc F alert-returned {"id":"F","value":"undefined"}
+EV 8.003 visible A false None
+EV 8.003 visible B false None
+EV 8.003 visible C false None
+EV 12.002 visible A true Some(Bounds { x: 208, y: 27, w: 220, h: 200 })
+EV 12.003 visible B true Some(Bounds { x: 436, y: 27, w: 220, h: 200 })
+EV 12.003 visible C true Some(Bounds { x: 664, y: 27, w: 220, h: 200 })
+EV 12.502 scroll 220
+EV 12.502 visible A false None
+EV 12.502 visible B false None
+EV 12.502 visible C false None
+EV 24.001 exit rss_kb=223356 views=6
+exit=0

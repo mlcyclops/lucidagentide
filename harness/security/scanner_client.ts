@@ -23,6 +23,7 @@ import type { Finding } from "../contracts.ts";
 // already uses (harness/launcher/lucid_acp.ts imports it too), so this adds no new coupling.
 import { repoAsset } from "../../desktop/repo_root.ts";
 import { programPath } from "../../desktop/exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
+import { ScannerBeside, type BesideOptions, type PythonScanner } from "./scanner_beside.ts"; // ADR-R008
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -48,6 +49,11 @@ const HERE = dirname(fileURLToPath(import.meta.url));
  *  P-SCANLIVE.2 (ADR-0604): the override wins only when it holds `server.py`. See chooseSidecarDir. */
 export function resolveSidecarDir(): SidecarDir {
   return chooseSidecarDir(process.env.LUCID_SCANNER_DIR, repoAsset("scanner-sidecar"), (d) => existsSync(join(d, "server.py")));
+}
+
+/** Where cargo puts the Rust scanner of this install (ADR-R008). */
+export function besideProgram(): string {
+  return repoAsset("native", "lucid-scanner", "target", "release", process.platform === "win32" ? "lucid-scanner.exe" : "lucid-scanner");
 }
 
 /** Which directory the sidecar is spawned from, where that came from, and whether it can run at all. */
@@ -197,12 +203,25 @@ export class ScannerClient {
   #killReason = "";
   #resolveDir: () => SidecarDir;
   #sidecar: SidecarDir | undefined;
+  /** ADR-R008: the Rust scanner, compared and never obeyed. Undefined unless set. */
+  #beside: ScannerBeside | undefined;
+  /** The interpreter and folder the running sidecar was started with. */
+  #python: PythonScanner = { program: "", dir: "" };
 
-  /** `resolveDir` defaults to resolveSidecarDir; injectable so a test can make no directory usable. */
-  constructor(opts: { timeoutMs?: number; onExit?: (e: ScannerExit) => void; resolveDir?: () => SidecarDir } = {}) {
+  /** `resolveDir` defaults to resolveSidecarDir; injectable so a test can make no directory usable.
+   *  `beside` is off unless LUCID_SCANNER_BESIDE is "1"; the program is then the one cargo builds in
+   *  native/lucid-scanner of this install. The variable is a switch and never names a program. */
+  constructor(opts: { timeoutMs?: number; onExit?: (e: ScannerExit) => void; resolveDir?: () => SidecarDir; beside?: BesideOptions } = {}) {
     this.#timeoutMs = opts.timeoutMs ?? 5000;
     this.#onExit = opts.onExit;
     this.#resolveDir = opts.resolveDir ?? resolveSidecarDir;
+    const beside = opts.beside ?? (process.env.LUCID_SCANNER_BESIDE === "1" ? { command: [besideProgram()] } : undefined);
+    if (beside) this.#beside = new ScannerBeside({ timeoutMs: this.#timeoutMs, ...beside });
+  }
+
+  /** True when a second scanner is asked too (ADR-R008). */
+  get comparing(): boolean {
+    return this.#beside !== undefined;
   }
 
   get alive(): boolean {
@@ -239,6 +258,7 @@ export class ScannerClient {
       this.#crash("not started: no Python found (set SCANNER_PYTHON, or create scanner-sidecar/.venv)");
       return;
     }
+    this.#python = { program: py, dir: sidecar.dir };
     const spec = scannerSpawnSpec(py, sidecar.dir, process.env, process.platform);
     const proc = spawn(spec.cmd, spec.args, spec.options);
     this.#proc = proc;
@@ -359,7 +379,7 @@ export class ScannerClient {
     const id = `s${++this.#seq}`;
     const payload = JSON.stringify({ id, text, policy: policy ?? {} }) + "\n";
 
-    return new Promise<ScanResponse>((resolve, reject) => {
+    const answer = new Promise<ScanResponse>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.#pending.delete(id);
         reject(new ScanUnavailableError(`scan timeout after ${this.#timeoutMs}ms`));
@@ -382,6 +402,9 @@ export class ScannerClient {
         }
       });
     });
+    // Not awaited: the caller's answer is Python's, at Python's time.
+    this.#beside?.observe(id, payload, text, answer, this.#python);
+    return answer;
   }
 
   /** Terminal: the sidecar is killed and never respawned by scan(); only an explicit start() revives it. */
@@ -390,5 +413,6 @@ export class ScannerClient {
     this.#crashed = false;
     this.#proc?.kill("SIGKILL");
     this.#proc = undefined;
+    this.#beside?.stop();
   }
 }

@@ -1,0 +1,1 @@
+{"ok":true,"data":{"endpoints":[{"id":"dgx-a","label":"DGX A","url":"http://127.0.0.1:8085","model":"rednote-hilab/dots.tts-soar"}],"active":"","handoffDir":"/home/u/.lucid/voice-handoff","imported":0,"rejects":[{"file":"bad.json","reason":"carries a credential-like field"}]}}

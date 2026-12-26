@@ -19,7 +19,7 @@ import { cryptoInfo, sha256, type CryptoProviderInfo } from "../harness/crypto/f
 import type { CredView } from "./cred_engine_client.ts";
 import { isValidRef } from "./cred_vault.ts";
 import {
-  isEnvName, isSavedHost, metaOf, mutateVault, readVault, VAULT_KINDS, VAULT_SOURCES, vaultStatus as dirVaultStatus,
+  asRead, isEnvName, isSavedHost, metaOf, mutateVault, readVault, VAULT_KINDS, VAULT_SOURCES, vaultStatus as dirVaultStatus,
   type VaultEntryMeta, type VaultKind, type VaultMetaPatch, type VaultRead, type VaultSource, type VaultStatus,
 } from "./engine_vault.ts";
 import { keyVaultDir } from "./settings_store.ts";
@@ -166,10 +166,10 @@ export function vaultGet(ref: string): string | undefined {
   return readVault(keyVaultDir()).entries[ref]?.value;
 }
 
-/** Backup path only (P-VAULT-UI.1): every entry with its value. Throws when the vault is unreadable, so
+/** Backup path only (P-VAULT-UI.1): every entry with its value, as this build reads it. Throws when the vault is unreadable, so
  *  a backup can never silently come out empty. */
 export function vaultExportEntries(): VaultExportEntry[] {
-  return Object.values(readable().entries).map((e) => ({ ...e })).sort((a, b) => a.ref.localeCompare(b.ref));
+  return Object.values(readable().entries).map(asRead).sort((a, b) => a.ref.localeCompare(b.ref));
 }
 
 /** Restore path: merge entries into the vault in one locked write. `newer-wins`: a ref the vault lacks is

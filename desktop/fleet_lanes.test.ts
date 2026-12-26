@@ -150,6 +150,14 @@ test("a model omp refuses in the handshake is a named refusal and leaves no orph
   expect((await live.status()).lanes).toEqual([]);
 }, TIMEOUT);
 
+test("the card names the model that answers when the agent moves to another one by itself", async () => {
+  live = manager();
+  const id = (await live.spawn({ cwd: import.meta.dir, model: "acme/chosen" })).lane!.id;
+  expect((await live.status()).lanes[0]!.model).toBe("acme/chosen");
+  await live.prompt(id, "hello [model acme/fallback]", () => {});
+  expect((await live.status()).lanes[0]!.model).toBe("acme/fallback");
+}, TIMEOUT);
+
 // P-FLEET.L16 (the frozen "Spawning\u2026" button): a filesystem that never answers the directory check
 // (a OneDrive dehydrated placeholder, a dead network drive) must become a NAMED refusal on the stat
 // clock - never a wedge. The old statSync blocked the whole event loop, so no timeout could even run.

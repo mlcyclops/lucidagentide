@@ -1,0 +1,179 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! JS string and number helpers shared by the creator modules.
+
+use lucid_base::json;
+use serde::Serializer;
+use serde_json::Value;
+
+/// TS `parts.join("/")` then collapse runs of `/`.
+pub(crate) fn join(parts: &[&str]) -> String {
+    let joined = parts.join("/");
+    let mut out = String::with_capacity(joined.len());
+    for c in joined.chars() {
+        if c == '/' && out.ends_with('/') {
+            continue;
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// JS `s.slice(0, max)` in UTF-16 units; a surrogate pair split at the boundary drops its dangling half.
+pub(crate) fn slice_utf16(s: &str, max: usize) -> String {
+    prefix_utf16(s, max).to_string()
+}
+
+/// [`slice_utf16`] without the copy.
+pub(crate) fn prefix_utf16(s: &str, max: usize) -> &str {
+    let mut n = 0;
+    for (i, c) in s.char_indices() {
+        n += c.len_utf16();
+        if n > max {
+            return &s[..i];
+        }
+    }
+    s
+}
+
+/// JS `s.slice(-max)` in UTF-16 units; a surrogate pair split at the boundary drops its dangling half.
+pub(crate) fn tail_utf16(s: &str, max: usize) -> &str {
+    let mut n = 0;
+    for (i, c) in s.char_indices().rev() {
+        n += c.len_utf16();
+        if n > max {
+            return &s[i + c.len_utf8()..];
+        }
+    }
+    s
+}
+
+/// `JSON.parse` of a reply's or a file's bytes: invalid UTF-8 replaced and a BOM skipped, the rest as
+/// [`json::from_slice`].
+pub(crate) fn read_json(body: &[u8]) -> Result<Value, json::Error> {
+    let text = String::from_utf8_lossy(body);
+    json::from_slice(text.strip_prefix('\u{feff}').unwrap_or(&text).as_bytes())
+}
+
+/// [`read_json`] where a reply that cannot be read is no reply.
+pub(crate) fn parse_json(body: &[u8]) -> Option<Value> {
+    read_json(body).ok()
+}
+
+/// JS `\s` as regex class members.
+pub(crate) const JS_WS: &str = r"\t\n\x0B\x0C\r \u{a0}\u{1680}\u{2000}-\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}\u{feff}";
+
+/// JS `Math.round`: ties go towards positive infinity.
+pub(crate) fn js_round(x: f64) -> f64 {
+    (x + 0.5).floor()
+}
+
+/// JS `WhiteSpace` + `LineTerminator` (`trim` and regex `\s`): includes U+FEFF, excludes U+0085.
+pub(crate) fn is_js_ws(c: char) -> bool {
+    matches!(
+        c,
+        '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
+            ..='\u{200a}'
+                | '\u{2028}'
+                | '\u{2029}'
+                | '\u{202f}'
+                | '\u{205f}'
+                | '\u{3000}'
+                | '\u{feff}'
+    )
+}
+
+/// JS `s.trim()`.
+pub(crate) fn js_trim(s: &str) -> &str {
+    s.trim_matches(is_js_ws)
+}
+
+/// JS `s.length`.
+pub(crate) fn utf16_len(s: &str) -> usize {
+    s.chars().map(char::len_utf16).sum()
+}
+
+/// JS `Number(x.toFixed(digits))`.
+pub(crate) fn to_fixed(x: f64, digits: u8) -> f64 {
+    lucid_base::number::to_fixed(x, digits.into())
+        .parse()
+        .unwrap_or(x)
+}
+
+/// Serialize a JS number as `JSON.stringify` writes it: no `.0` on a whole number, `null` for NaN and the
+/// infinities.
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's serialize_with passes a reference"
+)]
+pub(crate) fn ser_num<S: Serializer>(x: &f64, s: S) -> Result<S::Ok, S::Error> {
+    serde::Serialize::serialize(&js_num(*x), s)
+}
+
+/// [`ser_num`] for a number that may be `null`.
+#[expect(
+    clippy::ref_option,
+    reason = "serde's serialize_with passes a reference"
+)]
+pub(crate) fn ser_opt_num<S: Serializer>(x: &Option<f64>, s: S) -> Result<S::Ok, S::Error> {
+    match x {
+        Some(v) => ser_num(v, s),
+        None => s.serialize_none(),
+    }
+}
+
+/// A number as a `JSON.parse` of `JSON.stringify` output holds it: whole numbers are integers, NaN and the
+/// infinities are `null`.
+pub(crate) fn js_num(x: f64) -> Value {
+    /// 2^63: every whole `f64` below it converts to `i64` exactly, and JS writes it without an exponent.
+    const I64_END: f64 = 9_223_372_036_854_775_808.0;
+    if x.fract() == 0.0 && x.abs() < I64_END {
+        #[expect(
+            clippy::as_conversions,
+            clippy::cast_possible_truncation,
+            reason = "a whole number that fits i64"
+        )]
+        let whole = x as i64;
+        Value::from(whole)
+    } else {
+        Value::from(x)
+    }
+}
+
+/// JS `String(n)`, for numbers below 1e21.
+pub(crate) fn js_num_string(n: f64) -> String {
+    if n.is_infinite() {
+        let sign = if n < 0.0 { "-" } else { "" };
+        format!("{sign}Infinity")
+    } else {
+        // Adding zero turns -0 into 0.
+        (n + 0.0).to_string()
+    }
+}
+
+/// JS `s.replace(/[^a-zA-Z0-9_-]/g, "-")`: one dash per UTF-16 unit.
+pub(crate) fn safe_name(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+            out.push(c);
+        } else {
+            out.extend(std::iter::repeat_n('-', c.len_utf16()));
+        }
+    }
+    out
+}
+
+/// A JS object's `Object.entries` order: array-index keys ascending, then the rest as written.
+pub(crate) fn js_entries(map: &serde_json::Map<String, Value>) -> Vec<(&String, &Value)> {
+    let index = |k: &str| {
+        k.parse::<u32>()
+            .ok()
+            .filter(|n| *n != u32::MAX && n.to_string() == k)
+    };
+    let mut entries: Vec<_> = map.iter().collect();
+    // Stable: keys that are not indexes keep their order.
+    entries.sort_by_key(|(k, _)| index(k).map_or((true, 0), |n| (false, n)));
+    entries
+}

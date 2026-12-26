@@ -1,0 +1,58 @@
+name: lucid-ui fixtures
+
+# The lucid-ui golden tests compare Rust against values that native/fixtures/lucid-ui/**/gen.ts
+# writes from the TypeScript spec (desktop/**). A TS change alone leaves those tests green, so this
+# job reruns every generator and fails when the committed output no longer matches.
+#
+# Runs on GitHub's runners; fork pull requests do not run it.
+
+on:
+  pull_request:
+    paths: &fixture-paths
+      - "desktop/**"
+      - "native/fixtures/lucid-ui/**"
+      - "native/crates/lucid-ui/**"
+      - ".github/workflows/lucid-ui-fixtures.yml"
+  push:
+    branches: [staging/rust-integration]
+    paths: *fixture-paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lucid-ui-fixtures-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  drift:
+    name: generated fixtures match the TS spec
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The generators format their Rust output with rustfmt.
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: "1.100"
+          components: rustfmt
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - name: rerun generators
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s globstar nullglob
+          for gen in native/fixtures/lucid-ui/**/gen.ts; do
+            echo "::group::$gen"
+            bun "$gen"
+            echo "::endgroup::"
+          done
+      - name: committed output is current
+        shell: bash
+        run: |
+          git status --short
+          git diff --exit-code
+          test -z "$(git status --porcelain --untracked-files=all)"

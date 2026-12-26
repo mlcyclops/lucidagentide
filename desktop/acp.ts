@@ -14,7 +14,11 @@ import { closeSync, constants, fstatSync, ftruncateSync, mkdtempSync, openSync, 
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
+import { GUARD } from "../harness/omp/loaded_marks.ts";
+import { protectionRefusal, refusalIn } from "../harness/omp/protection_refusal.ts"; // pure: this file is also bundled into the VS Code extension
 import { system32Exe } from "./exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
+import { SESSION_START_MS, SessionStart } from "./session_start.ts";
+import { headLength, inWorkspace, lucidStart, startEnv } from "./start_folder.ts"; // P-SEC.STARTFOLDER1 (ADR-0858)
 
 // P-BROWSER.4 (ADR-0415): the `windowsHide` a spawn uses when its caller does not pass one. This module is
 // also bundled into the Node-hosted VS Code extension, so it must not import console_host.ts (bun:ffi):
@@ -76,7 +80,8 @@ export function rpcError(err: unknown): Error & { code?: number; data?: unknown 
   const d = o.data;
   const detail = d === undefined || d === null ? "" : typeof d === "string" ? d : (() => { try { return JSON.stringify(d); } catch { return String(d); } })();
   const msg = detail && !base.includes(detail) ? `${base}: ${detail}` : base;
-  const e = new Error((o.code !== undefined ? `${msg} (code ${o.code})` : msg).slice(0, 500)) as Error & { code?: number; data?: unknown };
+  const refused = refusalIn(msg); // P-GATE.2 (ADR-0853): LUCID's own words, not wrapped in omp's
+  const e = new Error(refused ?? (o.code !== undefined ? `${msg} (code ${o.code})` : msg).slice(0, 500)) as Error & { code?: number; data?: unknown };
   e.code = o.code;
   e.data = d;
   return e;
@@ -156,7 +161,37 @@ export class ACPClient {
   // console when there is one (console_host.ts), so omp sees a console and spawns ITS children, the visible
   // browser above all, without SW_HIDE. Passing `true` keeps the child console-less (CREATE_NO_WINDOW), the
   // AppContainer helper's contract.
-  constructor(private cmd: string, private args: string[], private cwd: string, private env: Record<string, string> = {}, private spawnOpts: { windowsHide?: boolean } = {}) {}
+  // `cwd` is the folder the agent works in. omp itself starts in LUCID's start folder and gets `cwd` by `--cwd`
+  // (P-SEC.STARTFOLDER1, ADR-0858). `spawnOpts.startInCwd`: the program is the compiled `lucid` launcher, which
+  // takes the project from its own working folder and starts omp the same way.
+  // `spawnOpts.starts`: made by the caller when `args` are not omp's own (a container's request file has them).
+  constructor(private cmd: string, private args: string[], private cwd: string, private env: Record<string, string> = {}, private spawnOpts: { windowsHide?: boolean; startInCwd?: boolean; starts?: SessionStart | null } = {}) {
+    this.starts = spawnOpts.starts ?? SessionStart.of(args);
+    if (this.starts) this.env = { ...env, ...this.starts.env };
+    if (!spawnOpts.startInCwd && args[headLength(args)] === "acp") this.args = inWorkspace(args, cwd);
+  }
+
+  /** For an omp that LUCID gives extensions: which of its sessions have reported them (session_start.ts). */
+  private readonly starts: SessionStart | null;
+  /** May `session` get a prompt? */
+  hasStarted(session: string): boolean { return !this.starts || this.starts.isOpen(session); }
+  /** P-HOLDER.1: an engine before this one opened `session` on the agent this client attaches to. */
+  adoptSession(session: string): void { this.starts?.adopt(session); }
+
+  /** Newest stderr text: into the log, the tail for error texts, and on to the owner. */
+  private takeStderr(chunk: string): void {
+    const s = this.starts ? this.starts.read(chunk) : chunk;
+    if (!s) return;
+    this.errTail = (this.errTail + s).slice(-4096);
+    acpLog(s);
+    this.onStderr(s);
+  }
+
+  /** The folder and environment this client's process starts with. */
+  private launch(): { cwd: string; env: Record<string, string | undefined> } {
+    const { cwd, env } = this.spawnOpts.startInCwd ? { cwd: this.cwd, env: startEnv() } : lucidStart();
+    return { cwd, env: startEnv({ ...env, ...this.env }) };
+  }
 
   /** Newest stderr bytes from THIS child (bounded). A non-zero exit quotes the last line so the UI
    *  error names the actual failure instead of a bare exit code. */
@@ -164,15 +199,10 @@ export class ACPClient {
 
   start(): void {
     const windowsHide = this.spawnOpts.windowsHide ?? defaultWindowsHide();
-    this.proc = spawn(this.cmd, this.args, { cwd: this.cwd, stdio: ["pipe", "pipe", "pipe"], windowsHide, env: { ...process.env, ...this.env } });
+    this.proc = spawn(this.cmd, this.args, { ...this.launch(), stdio: ["pipe", "pipe", "pipe"], windowsHide });
     acpLog(`\n[acp spawn ${new Date().toISOString()} cmd=${this.cmd} cwd=${this.cwd}]\n`);
     this.proc.stdout!.on("data", (d) => this.onData(String(d)));
-    this.proc.stderr!.on("data", (d) => {
-      const s = String(d);
-      this.errTail = (this.errTail + s).slice(-4096);
-      acpLog(s);
-      this.onStderr(s);
-    });
+    this.proc.stderr!.on("data", (d) => this.takeStderr(String(d)));
     this.proc.stdin!.on("error", () => { /* EPIPE once the child is gone; the exit handler drains */ });
     // A spawn failure (ENOENT, EACCES) emits "error" and NO "exit". Both must drain `pending`,
     // otherwise every in-flight request stays unsettled forever (the import-hang bug).
@@ -199,7 +229,8 @@ export class ACPClient {
    *  command, arguments, cwd and the full child environment) and returns the attached connection. */
   async startHeld(launch: (cmd: string, args: string[], cwd: string, env: Record<string, string | undefined>) => Promise<HeldIO>): Promise<void> {
     acpLog(`\n[acp held spawn ${new Date().toISOString()} cmd=${this.cmd} cwd=${this.cwd}]\n`);
-    this.attachHeld(await launch(this.cmd, this.args, this.cwd, { ...process.env, ...this.env }));
+    const { cwd, env } = this.launch();
+    this.attachHeld(await launch(this.cmd, this.args, cwd, env));
   }
 
   /** P-HOLDER.1: speak to an agent a holder already runs (a new one, or one a previous engine started). The
@@ -208,12 +239,7 @@ export class ACPClient {
     this.held = io;
     this.heldEnd = io.offset;
     io.onStdout = (chunk, end) => { this.heldEnd = end; this.onData(this.decoder.write(chunk)); };
-    io.onStderr = (chunk) => {
-      const s = chunk.toString("utf8");
-      this.errTail = (this.errTail + s).slice(-4096);
-      acpLog(s);
-      this.onStderr(s);
-    };
+    io.onStderr = (chunk) => this.takeStderr(chunk.toString("utf8"));
     io.onExit = (code) => {
       const hint = code ? this.lastStderrLine() : "";
       this.die(`acp: agent process exited (code ${code})${hint ? ` - last stderr: ${hint}` : ""}`, code);
@@ -302,7 +328,7 @@ export class ACPClient {
     const lines = this.errTail.split("\n");
     for (let i = lines.length - 1; i >= 0; i--) {
       const t = lines[i]!.trim();
-      if (t) return t.slice(0, 200);
+      if (t) return refusalIn(this.errTail) ?? t.slice(0, 200); // P-GATE.2 (ADR-0853): omp ended because of a protecting file
     }
     return "";
   }
@@ -311,6 +337,7 @@ export class ACPClient {
   private die(reason: string, code: number | null): void {
     if (this.dead) return;
     this.dead = reason;
+    this.starts?.end();
     const waiting = [...this.pending.values()];
     this.pending.clear();
     for (const p of waiting) p.cleanup();
@@ -332,6 +359,12 @@ export class ACPClient {
 
   /** True once the child has exited or failed to spawn: the connection can never answer again. */
   get isDead(): boolean { return this.dead !== null; }
+
+  /** Whether the agent still owes an answer to a request of ours. */
+  get isWaiting(): boolean { return this.pending.size > 0; }
+
+  /** When the first prompt of any session was sent to this agent, on both clocks, or null. No tool ran before it. */
+  firstPrompt: { date: number; performance: number } | null = null;
 
   /** P-LIVENESS.1: the spawned child's pid (the root of the agent's process tree), while it runs. */
   get pid(): number | null { return this.dead === null ? (this.held ? this.held.hello.childPid : this.proc?.pid ?? null) : null; }
@@ -373,6 +406,60 @@ export class ACPClient {
   }
 
   request<T = any>(method: string, params?: any, opts: RequestOpts = {}): Promise<T> {
+    const id = typeof params?.sessionId === "string" ? params.sessionId : "";
+    if (this.starts && !this.dead) {
+      if (method === "session/new" || method === "session/fork") return this.openSession(null, method, params, opts);
+      // omp answers for a session it already has without starting its extensions again.
+      if ((method === "session/load" || method === "session/resume") && !this.starts.isOpen(id)) return this.openSession(id, method, params, opts);
+      if (method === "session/prompt" && !this.starts.isOpen(id)) return Promise.reject(new Error("LUCID's agent does not have this session open, so nothing was sent. Open the session again or start a new one."));
+      if (method === "session/close") {
+        const was = this.starts.isOpen(id);
+        this.starts.close(id);
+        const closed = this.send<T>(method, params, opts);
+        closed.catch(() => { if (was) this.starts?.adopt(id); }); // omp still has it
+        return closed;
+      }
+    }
+    return this.send<T>(method, params, opts);
+  }
+
+  /** Open a session and wait until its extensions have reported. Without that there is no session and omp is ended. */
+  private async openSession(known: string | null, method: string, params: any, opts: RequestOpts): Promise<any> {
+    const until = Date.now() + SESSION_START_MS;
+    // The request may take the whole limit: what ends the wait then is the refusal below, which has the name.
+    const sent = this.send<{ sessionId?: unknown; id?: unknown } | null>(method, params, opts.timeoutMs ? { ...opts, timeoutMs: Math.max(opts.timeoutMs, SESSION_START_MS + 5000) } : opts);
+    // The wait for the report ends with this request: one that fails or is cancelled leaves no wait and no session.
+    const dropped = new AbortController();
+    let failed = false;
+    sent.catch(() => {
+      failed = true;
+      dropped.abort();
+      if (known !== null) this.starts?.close(known);
+    });
+    // A loaded session reports before its history is replayed, which may take longer than the limit.
+    const reported = known !== null ? this.starts!.confirm(known, until, dropped.signal).then((r) => (failed ? sent.then(() => r) : r)) : sent.then((r) => {
+      const id = r?.sessionId ?? r?.id;
+      return typeof id === "string" ? this.starts!.confirm(id, until, dropped.signal) : null; // no session: the caller says so
+    });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<string>((resolve) => { if (known === null) timer = setTimeout(() => resolve(protectionRefusal([GUARD], "silent")), SESSION_START_MS); });
+    let refused: string | null;
+    try {
+      refused = await Promise.race([reported, sent.then(() => reported), late]).catch((e: unknown) => {
+        const own = this.dead ? null : refusalIn(e instanceof Error ? e.message : ""); // the guard inside omp said it first
+        if (own === null) throw e;
+        return own;
+      });
+    } finally { clearTimeout(timer); dropped.abort(); }
+    if (refused === null) return sent;
+    const why = this.dead ?? refused;
+    if (!this.dead) console.error(`[acp] ${refused}`);
+    this.die(why, null);
+    void this.stop();
+    throw new Error(why);
+  }
+
+  private send<T = any>(method: string, params?: any, opts: RequestOpts = {}): Promise<T> {
     if (this.dead) return Promise.reject(new Error(this.dead));
     if (!this.proc && !this.held) return Promise.reject(new Error("acp: agent process not started"));
     if (opts.signal?.aborted) return Promise.reject(new Error(`acp: ${method} canceled`));
@@ -397,6 +484,7 @@ export class ACPClient {
       timer.unref?.();
     }
     opts.signal?.addEventListener("abort", onAbort, { once: true });
+    if (method === "session/prompt") this.firstPrompt ??= { date: Date.now(), performance: performance.now() };
     try { this.write({ jsonrpc: "2.0", id, method, params }); }
     catch (e) { this.pending.delete(id); cleanup(); reject(new Error(`acp: ${method} write failed: ${String(e)}`)); }
     return promise;
