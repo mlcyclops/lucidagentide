@@ -20,7 +20,7 @@
 
 import { spawn as nodeSpawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { homedir } from "node:os";
 import { BUILD_POLICY, DELEGATION_POLICY } from "../prompt/assembler.ts";
 import { ScannerClient, ScanUnavailableError } from "../security/scanner_client.ts";
@@ -38,6 +38,7 @@ import { caps } from "../runs/profiles.ts";
 import { managedConfig, managedRequireIsolation } from "../../desktop/managed_config.ts";
 import { resolvedRepo } from "../../desktop/repo_root.ts"; // P-GATE-PATH.1 (ADR-0356): the ONE probed repo root
 import { programPath } from "../../desktop/exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
+import { ompLaunch } from "../../desktop/omp_bin.ts"; // ADR-0838
 
 type Env = Record<string, string | undefined>;
 const EXE = process.platform === "win32" ? ".exe" : "";
@@ -153,6 +154,15 @@ export function resolveOmp(env: Env = process.env, repo: string = repoRoot()): s
   ].filter((c): c is string => !!c);
   for (const c of candidates) if (existsSync(c)) return c;
   return programPath("omp", env);
+}
+
+/** The Bun that runs omp (ADR-0838): LUCID_BUN_BIN, else the install's bundled runtime beside the repo (the compiled
+ *  launcher), else the Bun running this launcher; undefined when there is none (omp then starts through its shim). */
+export function launcherBun(env: Env = process.env, repo: string = repoRoot()): string | undefined {
+  if (env.LUCID_BUN_BIN) return env.LUCID_BUN_BIN;
+  const bundled = join(repo, "..", "runtimes", `bun${EXE}`);
+  if (existsSync(bundled)) return bundled;
+  return /^bun(\.exe)?$/i.test(basename(process.execPath)) ? process.execPath : undefined;
 }
 
 const NO_OMP = "omp is not installed (LUCID looked at LUCID_OMP_BIN, the bundled copy, ~/.bun/bin and the folders on PATH). Install it with: bun add -g @oh-my-pi/pi-coding-agent\n";
@@ -324,7 +334,8 @@ async function execGated(o: { omp: string; args: string[]; cwd: string; env: Env
     proxy = (await (o.proxyStart ?? liveProxyStart)()) ?? undefined;
     if (!proxy) o.err(`[${o.label}] mediated egress proxy unavailable — running network-off (fail-closed, ADR-0166).\n`);
   }
-  const d = wrapForProfile({ argv: [o.omp, ...o.args], caps: profileCaps, ctx: { workspace: o.cwd, proxy }, resolution: o.sandbox });
+  // ADR-0838: omp starts on LUCID's Bun with the project's bunfig.toml and .env unread (omp runs in the project).
+  const d = wrapForProfile({ argv: [...ompLaunch(o.omp, launcherBun(o.env)), ...o.args], caps: profileCaps, ctx: { workspace: o.cwd, proxy }, resolution: o.sandbox });
   if (d.action === "refuse") {
     o.err(`[${o.label}] FAIL-CLOSED: ${d.reason}\n[${o.label}] refusing to start — exec must be runtime-isolated under this org's policy (ADR-0157).\n`);
     return Promise.resolve(1);

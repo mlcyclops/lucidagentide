@@ -19,7 +19,7 @@ import { cryptoInfo, sha256, type CryptoProviderInfo } from "../harness/crypto/f
 import type { CredView } from "./cred_engine_client.ts";
 import { isValidRef } from "./cred_vault.ts";
 import {
-  isEnvName, metaOf, mutateVault, readVault, VAULT_KINDS, VAULT_SOURCES, vaultStatus as dirVaultStatus,
+  isEnvName, isSavedHost, metaOf, mutateVault, readVault, VAULT_KINDS, VAULT_SOURCES, vaultStatus as dirVaultStatus,
   type VaultEntryMeta, type VaultKind, type VaultMetaPatch, type VaultRead, type VaultSource, type VaultStatus,
 } from "./engine_vault.ts";
 import { keyVaultDir } from "./settings_store.ts";
@@ -29,6 +29,8 @@ export type { VaultEntryMeta, VaultKind, VaultSource, VaultStatus } from "./engi
 export interface VaultPutInput {
   ref: string; value: string; kind: VaultKind; label?: string; source: VaultSource;
   scope?: { workspace?: string }; envName?: string; expiresAt?: number; rotationIntervalDays?: number;
+  /** P-FLEET.L21: for a git token, the host (and port) it was saved for. */
+  host?: string;
 }
 export type VaultExportEntry = VaultEntryMeta & { value: string };
 
@@ -88,6 +90,7 @@ export function vaultPut(input: VaultPutInput): VaultEntryMeta {
     label: typeof input.label === "string" && input.label.trim() ? input.label.trim() : undefined,
     scope: input.scope?.workspace ? { workspace: input.scope.workspace } : undefined,
     envName: input.envName,
+    host: isSavedHost(input.host) ? input.host.toLowerCase() : undefined,
     expiresAt: finite(input.expiresAt),
     rotationIntervalDays: finite(input.rotationIntervalDays),
   };
@@ -134,7 +137,8 @@ export function vaultRotate(ref: string, value: string, opts: { expiresAt?: numb
     found = !!current[ref];
     if (!found) return { set: {}, del: [] };
     const expiresAt = finite(opts.expiresAt);
-    return { set: { [ref]: value }, del: [], meta: { [ref]: { rotatedAt: Date.now(), ...(expiresAt !== undefined ? { expiresAt } : {}) } } };
+    const host = current[ref]?.host; // a rotation keeps the host the token was saved for
+    return { set: { [ref]: value }, del: [], meta: { [ref]: { rotatedAt: Date.now(), ...(host ? { host } : {}), ...(expiresAt !== undefined ? { expiresAt } : {}) } } };
   });
   if (!found) return null;
   const stored = entries[ref];

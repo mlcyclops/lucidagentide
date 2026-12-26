@@ -133,6 +133,27 @@ function resolvePython(dir: string): string | null {
   return programPath(process.platform === "win32" ? "python" : "python3");
 }
 
+/** What the scanner's Python inherits: the search path, the home and temp folders, the system root and
+ *  locale on Windows and POSIX, and SCANNER_* settings. Names compare without regard to case (Windows). */
+const SCANNER_ENV = /^(PATH|HOME|USERPROFILE|HOMEDRIVE|HOMEPATH|SYSTEMROOT|WINDIR|TEMP|TMP|TMPDIR|LANG|LC_[A-Z]+|SCANNER_[A-Z0-9_]+)$/i;
+
+/** How the scanner's Python is started. `-E -s`: no PYTHON* variables and no user site folder, so the
+ *  user's Python settings cannot change which modules the scanner loads; `-B`: no __pycache__ beside
+ *  server.py (in a packaged build that folder is the install folder, P-UPDATE.2). Not `-I` or `-P`: they
+ *  drop the script's folder from sys.path, and server.py imports scanner.py from it. The working folder
+ *  is the sidecar folder, never the workspace. */
+export function scannerSpawnSpec(py: string, dir: string, env: NodeJS.ProcessEnv, platform: string): {
+  cmd: string; args: string[]; options: { cwd: string; env: Record<string, string>; stdio: ["pipe", "pipe", "pipe"] };
+} {
+  const own: Record<string, string> = {};
+  for (const [k, v] of Object.entries(env)) {
+    if (v === undefined || !SCANNER_ENV.test(k)) continue;
+    if (platform !== "win32" && /^(USERPROFILE|HOMEDRIVE|HOMEPATH|SYSTEMROOT|WINDIR|TEMP|TMP)$/i.test(k)) continue;
+    own[k] = v;
+  }
+  return { cmd: py, args: ["-E", "-s", "-B", "server.py"], options: { cwd: dir, env: own, stdio: ["pipe", "pipe", "pipe"] } };
+}
+
 interface Pending {
   resolve: (r: ScanResponse) => void;
   reject: (e: unknown) => void;
@@ -218,13 +239,8 @@ export class ScannerClient {
       this.#crash("not started: no Python found (set SCANNER_PYTHON, or create scanner-sidecar/.venv)");
       return;
     }
-    // No __pycache__ beside server.py; in a packaged build that dir is the install folder (P-UPDATE.2). The env
-    // var, not -B, so it also holds when SCANNER_PYTHON is a wrapper script.
-    const proc = spawn(py, ["server.py"], {
-      cwd: sidecar.dir,
-      env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" },
-      stdio: ["pipe", "pipe", "pipe"],
-    });
+    const spec = scannerSpawnSpec(py, sidecar.dir, process.env, process.platform);
+    const proc = spawn(spec.cmd, spec.args, spec.options);
     this.#proc = proc;
     this.#alive = true;
 
@@ -252,6 +268,13 @@ export class ScannerClient {
     };
     proc.on("exit", (code, signal) => die(`exited code=${code} signal=${signal}`));
     proc.on("error", (e) => die(`spawn error: ${String(e)}`));
+    // A pipe that breaks (EPIPE while a scan is written, a closed stream) ends this sidecar: every waiting
+    // scan is refused now and the gate's process carries on; the next scan starts a new sidecar.
+    for (const stream of [proc.stdin, proc.stdout, proc.stderr]) {
+      stream.on("error", (e) => {
+        if (this.#proc === proc) { die(`pipe error: ${String(e)}`); proc.kill("SIGKILL"); }
+      });
+    }
   }
 
   /** No sidecar is running: reject everything in flight, record why, schedule the respawn backoff and
@@ -322,7 +345,7 @@ export class ScannerClient {
     const proc = this.#proc;
     if (!proc) return;
     this.#killReason = `no response within ${this.#timeoutMs}ms, killed`;
-    proc.kill();
+    proc.kill("SIGKILL");
   }
 
   /** Scan text. Resolves with findings on success; REJECTS (fail-closed) on any
@@ -365,7 +388,7 @@ export class ScannerClient {
   stop(): void {
     this.#alive = false;
     this.#crashed = false;
-    this.#proc?.kill();
+    this.#proc?.kill("SIGKILL");
     this.#proc = undefined;
   }
 }

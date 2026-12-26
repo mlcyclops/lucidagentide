@@ -38,7 +38,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { connectorStatus, connectorVersion, runConnectorReply, type ConnectorReply } from "./addon_seam.ts";
-import { isEnvName, VAULT_KINDS, type VaultEntryMeta, type VaultKind } from "./engine_vault.ts";
+import { isEnvName, isSavedHost, VAULT_KINDS, type VaultEntryMeta, type VaultKind } from "./engine_vault.ts";
 import { mayHoldGlobalEnv } from "./env_name_policy.ts";
 import { createUserOnlyDir, wipeAndDelete } from "./secret_fallback.ts";
 import { load, save, type VaultDestination, type VaultDestinationKind } from "./settings_store.ts";
@@ -82,9 +82,10 @@ export function azureSecretName(ref: string): string {
   return `lucid-${mapped}`.slice(0, 127);
 }
 
-/** Contract C tags: { "lucid-ref", "lucid-kind", "lucid-added" (ISO date) }. */
-export function lucidSecretTags(ref: string, kind: string, addedAtMs: number): Record<string, string> {
-  return { "lucid-ref": ref, "lucid-kind": kind, "lucid-added": new Date(addedAtMs).toISOString() };
+/** Contract C tags: { "lucid-ref", "lucid-kind", "lucid-added" (ISO date) }, plus "lucid-host" for a git
+ *  token saved with its host (P-FLEET.L21). */
+export function lucidSecretTags(ref: string, kind: string, addedAtMs: number, host?: string): Record<string, string> {
+  return { "lucid-ref": ref, "lucid-kind": kind, "lucid-added": new Date(addedAtMs).toISOString(), ...(host ? { "lucid-host": host } : {}) };
 }
 
 // ── Validation (non-secret config only) ──────────────────────────────────────────────────────────────
@@ -375,7 +376,7 @@ export async function pushToDestination(id: string, refs?: readonly string[]): P
       continue;
     }
     const e = group[0]!;
-    items.push({ name, value: e.value, tags: lucidSecretTags(e.ref, e.kind, e.addedAt) });
+    items.push({ name, value: e.value, tags: lucidSecretTags(e.ref, e.kind, e.addedAt, e.host) });
     refOfName.set(name, e.ref);
   }
   const skippedNote = skipped.length ? ` (${skipped.length} skipped)` : "";
@@ -416,7 +417,11 @@ export async function pushToDestination(id: string, refs?: readonly string[]): P
 
 /** A LUCID secret at the destination. `local`: missing = not in this vault; older = this vault's copy is
  *  older than the destination's; current = this vault's copy is as new or newer (or no date to compare). */
-export interface DestinationRemoteItem { name: string; ref: string; kind: VaultKind | null; updatedOn: string | null; local: "missing" | "older" | "current" }
+export interface DestinationRemoteItem {
+  name: string; ref: string; kind: VaultKind | null; updatedOn: string | null; local: "missing" | "older" | "current";
+  /** The `lucid-host` tag: the host a git token there was saved for. */
+  host?: string;
+}
 export interface DestinationListResult {
   ok: boolean;
   items: DestinationRemoteItem[];
@@ -450,7 +455,8 @@ export async function listDestination(id: string): Promise<DestinationListResult
     const remoteAt = updatedOn ? Date.parse(updatedOn) : Number.NaN;
     const mine = local.get(ref);
     const state: DestinationRemoteItem["local"] = !mine ? "missing" : Number.isFinite(remoteAt) && remoteAt > mine.updatedAt ? "older" : "current";
-    items.push({ name, ref, kind: VAULT_KINDS.find((k) => k === tags["lucid-kind"]) ?? null, updatedOn, local: state });
+    const host = tags["lucid-host"];
+    items.push({ name, ref, kind: VAULT_KINDS.find((k) => k === tags["lucid-kind"]) ?? null, updatedOn, local: state, ...(isSavedHost(host) ? { host: host.toLowerCase() } : {}) });
   }
   items.sort((a, b) => a.ref.localeCompare(b.ref));
   return { ok: true, items, unmapped, detail };
@@ -516,9 +522,10 @@ export async function pullFromDestination(id: string, refs?: readonly string[]):
     if (prev && vaultGet(c.ref) === value) { unchanged++; continue; }
     const remoteAt = c.updatedOn ? Date.parse(c.updatedOn) : Number.NaN;
     const updatedAt = Number.isFinite(remoteAt) ? remoteAt : now;
-    if (prev) { entries.push({ ...prev, value, updatedAt }); continue; }
+    // The host comes with the pulled value (its `lucid-host` tag), never from the entry here.
+    if (prev) { entries.push({ ...prev, value, updatedAt, host: c.host }); continue; }
     const envName = c.ref.startsWith("key:") && isEnvName(c.ref.slice(4)) ? c.ref.slice(4) : undefined;
-    entries.push({ ref: c.ref, label: c.ref, kind: c.kind ?? "other", source: "destination-pull", addedAt: updatedAt, updatedAt, value, ...(envName ? { envName } : {}) });
+    entries.push({ ref: c.ref, label: c.ref, kind: c.kind ?? "other", source: "destination-pull", addedAt: updatedAt, updatedAt, value, ...(envName ? { envName } : {}), ...(c.host ? { host: c.host } : {}) });
   }
   let counts = { added: 0, updated: 0, skipped: 0 };
   if (entries.length) {

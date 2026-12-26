@@ -65,8 +65,9 @@ function placed(root: string, cwd: string, slug: string, branch: string): Worktr
 }
 
 /** One host git call through host_git.ts. A refusal (the repository's config, see the header) is in `refused` and in
- *  `err`, so every message built from `err` names the key. `writesConfig`: the call rewrites .git/config (`branch -D`). */
-async function git(dir: string, args: string[], o: { writesConfig?: boolean } = {}): Promise<{ ok: boolean; out: string; err: string; refused: string | null }> {
+ *  `err`, so every message built from `err` names the key. `writesConfig`: the call rewrites .git/config (`branch -D`).
+ *  `lazyFetch`: the call may download the files of a partial clone (`worktree add`). */
+async function git(dir: string, args: string[], o: { writesConfig?: boolean; lazyFetch?: boolean } = {}): Promise<{ ok: boolean; out: string; err: string; refused: string | null }> {
   const r = await hostGit(dir, args, { timeoutMs: GIT_TIMEOUT_MS, ...o });
   return { ok: r.ok, out: r.out.trim(), err: r.err, refused: r.refused };
 }
@@ -103,7 +104,7 @@ async function addWorktree(root: string, plan: WorktreePlan): Promise<WorktreeRe
   const head = await git(root, ["rev-parse", "--verify", "--quiet", "HEAD"]);
   if (head.refused) return { ok: false, reason: head.refused };
   if (!head.ok) return { ok: false, code: "no-repo", reason: `the repository at "${root}" has no commits yet, so there is nothing to start a worktree from. Commit once, then spawn again.` };
-  const add = await git(root, ["worktree", "add", "-b", plan.branch, plan.path, "HEAD"]);
+  const add = await git(root, ["worktree", "add", "-b", plan.branch, plan.path, "HEAD"], { lazyFetch: true });
   if (!add.ok) return { ok: false, reason: `git could not create the worktree: ${add.err.split(/\r?\n/).pop() || "unknown error"}` };
   return { ok: true, root, ...plan };
 }
