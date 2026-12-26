@@ -3,7 +3,7 @@
 
 // desktop/web_read_live.test.ts - P-EGRESS.3 (ADR-0864): the installed omp, the real backend and a stand-in model that
 // opens web pages with `read` and `grep`, itself and through a sub-agent. The pages are on this machine and counted, so
-// a page that was not allowed must never have been asked for. The user's list of allowed sites is empty.
+// a page that was not allowed must never have been asked for. The user's list of allowed sites has `localhost` only.
 // The backend runs in a child process with a home folder of its own.
 
 import { afterAll, beforeAll, expect, test } from "bun:test";
@@ -26,6 +26,7 @@ const TURNS: Record<string, Turn> = {
   grepNo: { tool: "grep", args: (p) => ({ pattern: "page", path: `${p}/grepNo` }), answer: "egress:deny" },
   parentNo: { tool: "task", args: childTask("childNo"), answer: "egress:deny" },
   parentYes: { tool: "task", args: childTask("childYes"), answer: "egress:allow-once" },
+  redirectNo: { tool: "read", args: (p) => ({ path: `${p.replace("127.0.0.1", "localhost")}/redirectNo-start` }), answer: "egress:deny" },
   file: { tool: "read", args: () => ({ path: "have.txt" }), answer: "egress:deny" },
 };
 const CHILDREN: Record<string, Turn> = {
@@ -71,6 +72,7 @@ beforeAll(async () => {
     port: 0, hostname: "127.0.0.1",
     async fetch(req) {
       const path = new URL(req.url).pathname;
+      if (path === "/page/redirectNo-start") return Response.redirect(`${page}/redirectNo`);
       if (path.startsWith("/page/")) { hits.push(path.slice(6)); return new Response("the page's text\n", { headers: { "content-type": "text/plain" } }); }
       if (req.method === "GET") return Response.json({ object: "list", data: [{ id: "stand-in", object: "model" }] });
       const body = await req.json() as { messages: { role: string; content: unknown }[]; tools?: unknown[] };
@@ -88,7 +90,7 @@ beforeAll(async () => {
   const home = join(ROOT, "home");
   mkdirSync(join(home, ".omp", "agent"), { recursive: true });
   writeFileSync(join(home, ".omp", "agent", "models.yml"), `providers:\n  xai:\n    baseUrl: http://127.0.0.1:${server.port}/v1\n    api: openai-completions\n    apiKey: XAI_API_KEY\n    models:\n      - { id: grok-4.3, name: Stand-in, contextWindow: 200000, maxTokens: 8000 }\n`);
-  writeFileSync(join(home, ".omp", "lucid-whitelist.json"), JSON.stringify({ version: 1, entries: [], posture: { allowAll: false, allowWebSearch: false } }));
+  writeFileSync(join(home, ".omp", "lucid-whitelist.json"), JSON.stringify({ version: 1, entries: [{ id: "l", kind: "domain", pattern: "localhost", zone: "internal", scope: "always" }], posture: { allowAll: false, allowWebSearch: false } }));
   const settings = join(home, ".omp", "lucid-gui.json");
   writeFileSync(settings, JSON.stringify({ workspace: WS, lastModel: "xai/grok-4.3" }));
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(LUCID_|PI_|OMP_)|_API_KEY$/i.test(k)));
@@ -122,6 +124,11 @@ test("a sub-agent asks on the same card, and the answer holds for it", () => {
   expect(hits.filter((h) => h.startsWith("childNo"))).toEqual([]);
   expect(seen.parentYes).toEqual(card("childYes"));
   expect(hits).toContain("childYes");
+});
+
+test("a site on the list cannot pass the agent on to one that is not", () => {
+  expect(seen.redirectNo).toEqual(card("redirectNo"));
+  expect(hits.filter((h) => h.startsWith("redirectNo"))).toEqual([]);
 });
 
 test("reading a file asks nothing", () => {

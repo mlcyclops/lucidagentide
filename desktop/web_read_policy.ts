@@ -76,7 +76,7 @@ export function parseWebTargets(raw: unknown): WebTarget[] | null {
   const out: WebTarget[] = [];
   for (const t of raw) {
     if (!t || typeof t !== "object" || !("url" in t) || typeof t.url !== "string") return null;
-    out.push({ url: t.url, direct: "direct" in t && t.direct === true });
+    out.push({ url: t.url, direct: "direct" in t && t.direct === true, reader: "reader" in t && t.reader === true });
   }
   return out;
 }

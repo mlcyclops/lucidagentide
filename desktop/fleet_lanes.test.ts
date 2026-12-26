@@ -334,7 +334,7 @@ test("a lane's web read: listed sites go on, others ask on its card, lockdown an
     webReadRule: () => (verdict === "block" ? { verdict, reason: "lockdown" } : { verdict, decision: { verdict: "prompt", via: "host" } }),
   });
   const id = (await live.spawn({ cwd: import.meta.dir })).lane!.id;
-  const read = (url: string) => live!.webRead(id, "read", [{ url, direct: false }]);
+  const read = (url: string) => live!.webRead(id, "read", [{ url, direct: false, reader: true }]);
   const answer = async (allow: boolean) => {
     for (;;) {
       const open = (await live!.status()).lanes[0]!.pendingApproval;
@@ -352,7 +352,7 @@ test("a lane's web read: listed sites go on, others ask on its card, lockdown an
   expect(await yes).toMatchObject({ allow: true });
   verdict = "block";
   expect(await read("https://a.test/2")).toEqual({ allow: false, reason: "lockdown" });
-  expect(await live.webRead("lane-nobody", "read", [{ url: "https://a.test", direct: false }])).toMatchObject({ allow: false });
+  expect(await live.webRead("lane-nobody", "read", [{ url: "https://a.test", direct: false, reader: true }])).toMatchObject({ allow: false });
 }, TIMEOUT);
 
 test("a remote lane's web read waits for a person, also for a site the user listed", async () => {
@@ -361,7 +361,7 @@ test("a remote lane's web read waits for a person, also for a site the user list
     webReadRule: () => ({ verdict: "allow", decision: { verdict: "allow", via: "whitelist" } }),
   });
   const id = (await live.spawn({ cwd: import.meta.dir, supervised: true, remote: { approvalHours: 1, offTask: false } })).lane!.id;
-  const read = live.webRead(id, "read", [{ url: "https://a.test/1", direct: false }]);
+  const read = live.webRead(id, "read", [{ url: "https://a.test/1", direct: false, reader: true }]);
   while (!(await live.status()).lanes[0]!.pendingApproval) await Bun.sleep(20);
   live.stop(id);
   expect(await read).toMatchObject({ allow: false });

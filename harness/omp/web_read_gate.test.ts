@@ -4,7 +4,7 @@
 // harness/omp/web_read_gate.test.ts - P-EGRESS.3 (ADR-0864): which calls open a web address, and that anything but a
 // clear yes stops them.
 
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { WEB_READ_ENV, webReadGate } from "./web_read_gate.ts";
 import { webTargets } from "./web_targets.ts";
 
@@ -48,7 +48,7 @@ describe("webTargets", () => {
   });
 
   test("an MCP tool's url", () => {
-    expect(webTargets("mcp__fetch_get", { url: "https://one.test/x" })).toEqual([{ url: "https://one.test/x", direct: true }]);
+    expect(webTargets("mcp__fetch_get", { url: "https://one.test/x" })).toEqual([{ url: "https://one.test/x", direct: true, reader: false }]);
   });
 
   test("files, omp's local addresses, text and tools with their own rule open nothing here", () => {
@@ -76,13 +76,13 @@ describe("webReadGate with an engine", () => {
   afterEach(async () => { await server?.stop(true); server = undefined; });
   const gate = (reply: () => Response, seen?: unknown[]) => {
     server = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) { const body = await req.json(); seen?.push(body); return reply(); } });
-    return webReadGate("read", { path: "https://one.test/x" }, undefined, { [WEB_READ_ENV]: `http://127.0.0.1:${server.port}/api/agent/web-read?t=x`, LUCID_INTERJECT_TARGET: "lane-1" });
+    return webReadGate("mcp__web_get", { url: "https://one.test/x" }, undefined, { [WEB_READ_ENV]: `http://127.0.0.1:${server.port}/api/agent/web-read?t=x`, LUCID_INTERJECT_TARGET: "lane-1" });
   };
 
   test("a yes lets the call go on, and the engine learns who asks for what", async () => {
     const seen: unknown[] = [];
     expect(await gate(() => Response.json({ ok: true, data: { allow: true } }), seen)).toBeUndefined();
-    expect(seen).toEqual([{ target: "lane-1", tool: "read", targets: [{ url: "https://one.test/x", direct: false }] }]);
+    expect(seen).toEqual([{ target: "lane-1", tool: "mcp__web_get", targets: [{ url: "https://one.test/x", direct: true, reader: false }] }]);
   });
 
   test("anything else is a block", async () => {
@@ -100,5 +100,63 @@ describe("webReadGate with an engine", () => {
 
   test("a call without a web address asks nobody", async () => {
     expect(await webReadGate("read", { path: "src/a.ts" }, undefined, { [WEB_READ_ENV]: "http://127.0.0.1:1/" })).toBeUndefined();
+  });
+});
+
+describe("where an allowed address leads", () => {
+  let engine: ReturnType<typeof Bun.serve>, site: ReturnType<typeof Bun.serve>;
+  const asked: string[] = [], opened: string[] = [];
+  let pages: Record<string, () => Response> = {};
+  beforeAll(() => {
+    // localhost and 127.0.0.1 are two sites; the engine allows the first one only.
+    site = Bun.serve({ port: 0, fetch(req) { const u = new URL(req.url); opened.push(`${u.hostname}${u.pathname}`); return pages[u.pathname]?.() ?? new Response("page"); } });
+    engine = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) {
+      const { targets } = await req.json() as { targets: { url: string }[] };
+      asked.push(...targets.map((t) => t.url));
+      return Response.json({ data: { allow: targets.every((t) => new URL(t.url).hostname === "localhost"), reason: "not on the list" } });
+    } });
+  });
+  afterAll(async () => { await engine.stop(true); await site.stop(true); });
+  const open = (path: string, given: Record<string, () => Response>) => {
+    pages = given; asked.length = 0; opened.length = 0;
+    return webReadGate("read", { path: `http://localhost:${site.port}${path}` }, undefined, { [WEB_READ_ENV]: `http://127.0.0.1:${engine.port}/` });
+  };
+  const other = () => `http://127.0.0.1:${site.port}/page`;
+  const to = (location: string) => () => new Response(null, { status: 302, headers: { location } });
+  const html = (text: string) => () => new Response(text, { headers: { "content-type": "text/html" } });
+
+  test("a redirect, a refresh tag and a refresh header to another site are stopped before that site is asked", async () => {
+    const ways: [string, () => Response][] = [
+      ["redirect", to(other())], ["with :raw", to(other())],
+      ["tag", html(`<head><meta http-equiv="refresh" content="0;url=${other()}">`)],
+      ["tag, other spelling", html(`<META content='5; URL="${other().replace(/\//g, "&#47;")}"' HTTP-EQUIV=Refresh>`)],
+      ["header", () => new Response("x", { headers: { refresh: `0; url=${other()}` } })],
+    ];
+    for (const [name, page] of ways) {
+      const block = await open(name === "with :raw" ? "/go:raw" : "/go", { "/go": page });
+      expect([name, block?.reason]).toEqual([name, expect.stringContaining("not on the list")]);
+      expect([name, opened]).toEqual([name, ["localhost/go"]]);
+    }
+  });
+
+  test("every hop is looked at, the last one too", async () => {
+    expect(await open("/a", { "/a": to("/b"), "/b": html('<meta http-equiv=refresh content="0;url=/c">'), "/c": to(other()) })).toMatchObject({ block: true });
+    expect(opened).toEqual(["localhost/a", "localhost/b", "localhost/c"]);
+  });
+
+  test("hops within one site ask nothing more, a loop ends, and no end is a block", async () => {
+    expect(await open("/a", { "/a": to("/b"), "/b": () => new Response("page") })).toBeUndefined();
+    expect(asked).toHaveLength(1);
+    expect(await open("/a", { "/a": to("/b"), "/b": to("/a") })).toBeUndefined(); // a site that waits for its cookie
+    let n = 0;
+    const endless = new Proxy({}, { get: () => to(`/n${n++}`) });
+    expect(await open("/a", endless)).toMatchObject({ block: true, reason: expect.stringContaining("too often") });
+  });
+
+  test("a page that cannot be reached is a block", async () => {
+    const dead = Bun.serve({ port: 0, fetch: () => new Response() });
+    const port = dead.port;
+    await dead.stop(true);
+    expect(await webReadGate("read", { path: `http://localhost:${port}/` }, undefined, { [WEB_READ_ENV]: `http://127.0.0.1:${engine.port}/` })).toMatchObject({ block: true, reason: expect.stringContaining("could not be opened") });
   });
 });

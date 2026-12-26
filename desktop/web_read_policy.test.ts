@@ -28,7 +28,7 @@ const out = {};
 for (const path of ${JSON.stringify(paths)}) out[path] = (await webReadGate("read", { path }, ctx, {}))?.reason ?? "opened";
 console.log("RESULT" + JSON.stringify(out));`;
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(LUCID_|PI_|OMP_)/i.test(k)));
-  const r = Bun.spawnSync([process.execPath, "-e", code], { env: { ...env, HOME: home, USERPROFILE: home, APPDATA: join(home, "a"), LOCALAPPDATA: join(home, "l"), LUCID_GUI_SETTINGS_FILE: file } });
+  const r = Bun.spawnSync([process.execPath, "-e", `globalThis.fetch = async () => new Response("page"); ${code}`], { env: { ...env, HOME: home, USERPROFILE: home, APPDATA: join(home, "a"), LOCALAPPDATA: join(home, "l"), LUCID_GUI_SETTINGS_FILE: file } });
   const line = r.stdout.toString().split("\n").find((l) => l.startsWith("RESULT"));
   if (!line) throw new Error(r.stderr.toString().slice(-2000));
   return JSON.parse(line.slice(6));
@@ -60,7 +60,7 @@ describe("the rule", () => {
 });
 
 describe("the queue of questions", () => {
-  const t = (url: string): WebTarget => ({ url, direct: false });
+  const t = (url: string): WebTarget => ({ url, direct: false, reader: true });
   const decision = { verdict: "prompt", via: "host" } as const;
   const asks = (): WebRule => ({ verdict: "ask", decision });
 
@@ -101,5 +101,5 @@ describe("the queue of questions", () => {
 
 test("a request body that names no address is refused", () => {
   for (const raw of [undefined, [], [{}], ["https://a.test"], [{ url: 1 }], Array(101).fill({ url: "https://a.test" })]) expect(parseWebTargets(raw)).toBeNull();
-  expect(parseWebTargets([{ url: "https://a.test", direct: "yes" }])).toEqual([{ url: "https://a.test", direct: false }]);
+  expect(parseWebTargets([{ url: "https://a.test", direct: "yes" }])).toEqual([{ url: "https://a.test", direct: false, reader: false }]);
 });

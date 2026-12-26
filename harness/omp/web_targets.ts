@@ -17,6 +17,8 @@ export interface WebTarget {
   /** Only this address is contacted. omp's reader otherwise hands the address of a page it can make nothing of to a
    *  public reader service, one on this machine too; `:raw` turns that off. */
   readonly direct: boolean;
+  /** omp's reader opens it, and follows it wherever it leads (web_hops.ts). */
+  readonly reader: boolean;
 }
 
 /** The arguments that name what a tool opens. Text a tool only writes or searches for is not looked at. */
@@ -64,7 +66,7 @@ export function webTargets(tool: string, input: unknown): WebTarget[] {
   if (!input || typeof input !== "object") return [];
   const args = input as Record<string, unknown>;
   const out = new Map<string, WebTarget>();
-  const add = (url: string, direct: boolean) => { if (!out.has(url) || !direct) out.set(url, { url, direct }); };
+  const add = (url: string, direct: boolean, reader: boolean) => { if (!out.has(url) || !direct) out.set(url, { url, direct, reader }); };
   // A command has rules of its own, but omp's shell opens a code host's addresses like files (`cat pr://7`).
   const named = tool === "bash" ? [args.command] : RULED_TOOLS.has(tool) ? [] : NAMING.flatMap((k) => args[k]);
   for (const text of named) {
@@ -72,14 +74,14 @@ export function webTargets(tool: string, input: unknown): WebTarget[] {
     // A URL parser drops tabs and line breaks, so the host may only be whole without them.
     const forms = /[\t\r\n]/.test(text) ? [text, text.replace(/[\t\r\n]/g, "")] : [text];
     for (const form of forms) {
-      for (const [, scheme, rest] of form.matchAll(FORGE)) add(forgeAddress(scheme!, rest!), true);
+      for (const [, scheme, rest] of form.matchAll(FORGE)) add(forgeAddress(scheme!, rest!), true, false);
       if (tool === "bash") continue;
       const matches = [...form.matchAll(ADDRESS)];
       const found = matches.map((m) => m[0]);
       // `:raw` counts at the end of the whole argument only: a list omp does not split is one address to it.
       const direct = !READER.has(tool) || (found.length === 1 && form.trim() === found[0] && /:raw$/i.test(found[0]));
-      for (const token of found) add(webAddress(token), direct);
-      for (const m of matches) { const url = behindUserName(form, m.index, m[0]); if (url) add(url, false); }
+      for (const token of found) add(webAddress(token), direct, READER.has(tool));
+      for (const m of matches) { const url = behindUserName(form, m.index, m[0]); if (url) add(url, false, READER.has(tool)); }
     }
   }
   return [...out.values()];

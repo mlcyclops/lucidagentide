@@ -9,6 +9,7 @@
 // whatever is not a clear yes stops the call here.
 
 import { engineFetch } from "./engine_channel.ts";
+import { followHops } from "./web_hops.ts";
 import { type WebTarget, webTargets } from "./web_targets.ts";
 
 /** The engine's route. Blank or absent: no engine runs, or it cannot answer while this agent runs. */
@@ -50,12 +51,27 @@ async function decideHere(targets: WebTarget[], ctx: Dialog | undefined): Promis
 export async function webReadGate(tool: string, input: unknown, ctx?: Dialog, env: Record<string, string | undefined> = process.env): Promise<Block | undefined> {
   const targets = webTargets(tool, input);
   if (targets.length === 0) return undefined;
-  let answer: Answer;
-  try {
-    const url = env[WEB_READ_ENV]?.trim();
-    answer = await (url ? askEngine(url, tool, targets, env) : decideHere(targets, ctx));
-  } catch (e) {
-    answer = { allow: false, reason: `LUCID's web rules could not be asked (${e instanceof Error ? e.message : String(e)})` };
+  const url = env[WEB_READ_ENV]?.trim();
+  const decide = async (which: WebTarget[]): Promise<Answer> => {
+    try {
+      return await (url ? askEngine(url, tool, which, env) : decideHere(which, ctx));
+    } catch (e) {
+      return { allow: false, reason: `LUCID's web rules could not be asked (${e instanceof Error ? e.message : String(e)})` };
+    }
+  };
+  let answer = await decide(targets);
+  for (const t of targets) {
+    if (!answer.allow) break;
+    if (!t.reader) continue;
+    try {
+      const stopped = await followHops(t.url, async (next) => {
+        const a = await decide([{ ...t, url: next }]);
+        return a.allow ? null : a.reason || "not allowed";
+      });
+      if (stopped !== null) answer = { allow: false, reason: stopped };
+    } catch (e) {
+      answer = { allow: false, reason: `${t.url.slice(0, 200)} could not be opened (${e instanceof Error ? e.message : String(e)})` };
+    }
   }
   return answer.allow ? undefined : { block: true, reason: `Blocked by LUCID: ${answer.reason || "not allowed"}.` };
 }
