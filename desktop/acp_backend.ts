@@ -930,13 +930,14 @@ class Backend {
   // decision instead of being auto-approved. The composer's 3-way Plan/Ask/Agent is derived from
   // (currentModeId, permissionMode). Fail-closed: no decision (timeout / disconnect) ⇒ deny.
   permissionMode: "auto" | "ask" = "auto";
-  /** P-AUTO.FULL2 (ADR-0865): Agent asks about nothing. Only where Agent runs: Ask and Plan are never full auto. */
+  /** P-AUTO.FULL2 (ADR-0865): Agent asks about nothing. Only where Agent runs: Ask and Plan are never full auto. Neither
+   *  is a scheduled goal: a timer starts it, from a file in the workspace, so the choice made in the chat is not for it. */
   private fullAutoOn = false;
   /** Somebody else speaks in this turn: a guest with the edit link of a shared session. The user's choice to be asked
    *  nothing is not theirs, so the turn asks as Agent does. */
   private guestSpeaks = false;
-  get fullAuto(): boolean { return this.fullAutoOn && !this.guestSpeaks && this.permissionMode === "auto" && this.currentModeId !== "plan"; }
-  /** A guest's words reach the agent now, or with the next turn when none runs. Holds until a turn ends. */
+  get fullAuto(): boolean { return this.fullAutoOn && !this.guestSpeaks && !this.autoOwnsMain && this.permissionMode === "auto" && this.currentModeId !== "plan"; }
+  /** A guest's words reach the agent now, or with the next turn when none runs. Holds until the turn ends, or the goal. */
   guestSpoke(): void {
     // A goal that started in full auto goes on by the dial's defaults (ADR-0866), under the organization's ceiling.
     if (this.fullAuto && this.goalActive && this.loopDial) this.loopDial = this.dialFrom({});
@@ -2435,7 +2436,7 @@ class Backend {
       this.progressTick = null;
       if (this.recoveryTurn === turn) {
       this.writeClaims.endTurn("master"); // P-WAIT.1: the files this turn wrote are free for other workers
-      this.guestSpeaks = false;
+      if (!this.goalActive) this.guestSpeaks = false; // in a goal it holds for every round
       this.openCalls.clear(); // P-STALL.2: pending-call tracking is per-turn
       this.aiLoc.clear();
       this.askActive = false;
@@ -2681,6 +2682,7 @@ class Backend {
         onEvent({ type: "goal-report", path, summary: summarizeLoop(metrics), markdown });
       } catch { /* the report never blocks the loop's completion */ }
       // P-GOAL.13: clear the loop's exec posture so a later interactive turn isn't governed by a stale dial.
+      this.guestSpeaks = false;
       this.loopDial = null; this.loopBlocks = []; this.loopIter = 0;
       // #460 case 1: release the forced-switch waiter. Placed before the `done` emit on purpose: both run
       // in this same synchronous frame, so `done` still reaches the stream before any waiter resumes, and
