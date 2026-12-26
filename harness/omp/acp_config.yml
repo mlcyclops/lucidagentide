@@ -47,6 +47,9 @@ ask:
 # arbitrary internet sites — a real risk in a security/provenance product. The desktop intercepts these
 # permission requests (acp_backend onRequest) and shows the per-website approval dialog; a standing user
 # decision (allow-this-site / danger mode) can still auto-allow without prompting.
+# P-ASK.2 (ADR-0863): omp asks about all of these but bash with a form, not with session/request_permission. The
+# list is RULED_TOOLS in desktop/tool_approval.ts too, and a test keeps the two equal. The master session and lanes
+# also start omp with `--approval-mode always-ask`, so every other writing or running tool asks as well.
 tools:
   approval:
     browser: prompt

@@ -107,7 +107,8 @@ import { slashCommandCreateDraft } from "../harness/commands/handoff.ts"; // P-C
 import type { UserCommand } from "../harness/commands/spec.ts";
 import type { SecretRequestView } from "./secret_intake_view.ts"; // P-SECRET-INTAKE.1 (ADR-0476)
 import { gateDenyReason } from "./gate_audit.ts";
-import { type ElicitationAnswer, type ExecChoice, type ExecClass, EXEC_TOOLS, askToolName, classifyCommand, classifyEval, denies, elicitationAnswer, elicitationOptions, execCommand, execStore, execVerdict, recordExec } from "./exec_policy.ts";
+import { type ElicitationAnswer, type ExecChoice, type ExecClass, EXEC_TOOLS, askToolName, classifyCommand, classifyEval, denies, elicitationOptions, execCommand, execStore, execVerdict, recordExec } from "./exec_policy.ts";
+import { ASK_ALL_ARGS, RULED_TOOLS, planApproval, toolApproval } from "./tool_approval.ts"; // P-ASK.2 (ADR-0863)
 import { toolFailureCommand, toolFailureDetail, toolFailureReason } from "./tool_failure.ts";
 import { writeShoppingSkillsOverlay } from "./shopping_skills.ts";
 
@@ -653,8 +654,15 @@ export async function fleetLaneArgv(workspace: string = currentWorkspace()): Pro
   const artifactToolArgs = existsSync(ARTIFACT_TOOLS_EXT) ? ["-e", ARTIFACT_TOOLS_EXT] : []; // P-CAP.1a (ADR-0589)
   const ownArgs = [...(existsSync(CHECKIN_EXT) ? ["-e", CHECKIN_EXT] : []), ...(existsSync(COMMIT_GATE_EXT) ? ["-e", COMMIT_GATE_EXT] : [])]; // P-OWN.1
   const redactArgs = existsSync(VAULT_REDACT_EXT) ? ["-e", VAULT_REDACT_EXT] : []; // last: see VAULT_REDACT_EXT
-  const argv = [...ompLaunch(ompBin()), "acp", "-e", GATE, ...mcpGateArgs, "-e", ASKSAGE, "-e", AZURE_ENTRA, ...artifactToolArgs, ...interjectArgs, ...ownArgs, ...STREAM_BEAT_ARGS, ...USAGE_CAPTURE_ARGS, ...redactArgs, ...(await ompConfigArgs(workspace)), "--append-system-prompt", `${DELEGATION_POLICY}\n\n${BUILD_POLICY}`];
+  const argv = [...ompLaunch(ompBin()), "acp", "-e", GATE, ...mcpGateArgs, "-e", ASKSAGE, "-e", AZURE_ENTRA, ...artifactToolArgs, ...interjectArgs, ...ownArgs, ...STREAM_BEAT_ARGS, ...USAGE_CAPTURE_ARGS, ...redactArgs, ...(await ompConfigArgs(workspace)), ...ASK_ALL_ARGS, "--append-system-prompt", `${DELEGATION_POLICY}\n\n${BUILD_POLICY}`];
   return { cmd: argv[0]!, args: argv.slice(1) };
+}
+
+/** P-ASK.2 (ADR-0863): a lane's web search, by the rules of the main session's (`session/request_permission` below):
+ *  never from a CUI session under AskSage lockdown, else unasked when the user's settings allow web search. */
+export function laneWebSearch(sessionId: string | null): "allow" | "ask" | "block" {
+  if ((asksageOnly() || managedAsksageOnly()) && sessionMode(sessionId ?? "") === "cui") return "block";
+  return egressPosture().allowWebSearch ? "allow" : "ask";
 }
 
 /** P-INTERJECT.1: the per-child env overlay that routes mid-turn operator notes to ONE omp child.
@@ -1139,23 +1147,27 @@ class Backend {
     try { this.gateDiag.push({ at: Date.now(), ...rec }); if (this.gateDiag.length > 200) this.gateDiag.shift(); } catch { /* never break the gate on a log */ }
   }
 
-  /** P-EXEC.2 (ADR-0110): answer omp's FORM elicitation — its per-tool "Approve/Deny" approval and
-   *  plan-mode approval. omp maps a `select` to a one-property schema `{ value: { enum: [...] } }`; we
-   *  accept the affirmative option (Approve/Allow/Yes/Proceed) because this elicitation is a redundant
-   *  INNER gate that only fires AFTER our authoritative `session/request_permission` gate already
-   *  allowed the call. A non-approval elicitation (a custom question with no affirmative option) gets no
-   *  synthesized answer — declined, matching the pre-capability behavior where such prompts returned no
-   *  value. Surfaced in the gate diagnostics (developer mode) for the Logs panel. */
-  // P-FLEET.L15 (ADR-0338): the option-reading and answer-building moved to `exec_policy` so fleet lanes
-  // share this EXACT logic instead of hand-rolling it. The lane's own version guessed both the options path
-  // and the response shape wrong and therefore denied every gated tool call. What stays here is the only
-  // part that is genuinely backend-specific: the developer-mode gate diagnostic.
-  private answerElicitation(params: unknown): ElicitationAnswer {
-    const opts = elicitationOptions(params);
-    const answer = elicitationAnswer(params);
-    const chosen = answer.action === "accept" ? answer.content?.value : null;
-    this.recordGateDiag({ kind: "elicitation", options: opts.slice(0, 8), decision: chosen ? `accept:${chosen}` : "decline" });
+  /** P-ASK.2 (ADR-0863): answer one of omp's forms. A tool approval goes through the same rules as
+   *  `session/request_permission` (`permit`), a plan approval to the user. Any other form is declined: LUCID has
+   *  no form dialog, and an answer nobody gave must not read as a yes. */
+  private async answerElicitation(params: unknown, permit: (params: unknown) => Promise<unknown>): Promise<ElicitationAnswer> {
+    const call = toolApproval(params);
+    const plan = call ? null : planApproval(params);
+    let answer: ElicitationAnswer = { action: "decline" };
+    if (call) answer = call.answer(await (RULED_TOOLS.has(call.tool) ? permit(call.request) : this.permitByMode(call.request, call.request.options)));
+    else if (plan && this.askActive && this.listener) answer = plan.answer(await this.askUser(plan.request, plan.request.options));
+    this.recordGateDiag({ kind: "elicitation", tool: call?.tool ?? (plan ? "plan" : ""), options: elicitationOptions(params).slice(0, 8), decision: answer.action });
     return answer;
+  }
+
+  /** A call no rule of LUCID's covers: Ask mode asks the user, Agent and Plan mode allow it. In Ask mode a turn
+   *  whose window is gone has nobody to ask, so the call is refused. */
+  private permitByMode(params: any, opts: any[]): Promise<any> {
+    if (this.permissionMode === "ask" && this.askActive) {
+      return this.listener ? this.askUser(params, opts) : Promise.resolve({ outcome: { outcome: "cancelled" } });
+    }
+    const a = opts.find((o) => /allow/i.test(o.kind ?? o.optionId ?? "")) ?? opts[0];
+    return Promise.resolve(a ? { outcome: { outcome: "selected", optionId: a.optionId } } : { outcome: { outcome: "cancelled" } });
   }
 
   // Turn-lifecycle diagnostics (developer mode). Prints to the dev-server console so a hung long
@@ -1309,7 +1321,7 @@ class Backend {
         // user sees the refusal in chat and `this.starting` is cleared for a retry after a repair.
         if (!GATE) throw new Error(gateRefusal());
         // P-BOOTPERF.1 (ADR-pending): probe omp off the event loop; the engine keeps serving meanwhile.
-        const ompArgv = [...ompLaunch(await ompBinAsync()), "acp", "-e", GATE, ...mcpGateArgs, "-e", ASKSAGE, "-e", AZURE_ENTRA, ...previewArgs, ...codegraphArgs, ...knowledgeArgs, ...artifactToolArgs, ...agentBuilderArgs, ...slashCmdArgs, ...fleetArgs, ...sandboxGrantArgs, ...interjectArgs, ...ownArgs, ...browserArgs, ...secretArgs, ...designArgs, ...driftArgs, ...openfilmArgs, ...img2threejsArgs, ...toolMetaArgs, ...judgmentArgs, ...STREAM_BEAT_ARGS, ...USAGE_CAPTURE_ARGS, ...redactArgs, ...(await ompConfigArgs()), "--append-system-prompt", appendedPolicy];
+        const ompArgv = [...ompLaunch(await ompBinAsync()), "acp", "-e", GATE, ...mcpGateArgs, "-e", ASKSAGE, "-e", AZURE_ENTRA, ...previewArgs, ...codegraphArgs, ...knowledgeArgs, ...artifactToolArgs, ...agentBuilderArgs, ...slashCmdArgs, ...fleetArgs, ...sandboxGrantArgs, ...interjectArgs, ...ownArgs, ...browserArgs, ...secretArgs, ...designArgs, ...driftArgs, ...openfilmArgs, ...img2threejsArgs, ...toolMetaArgs, ...judgmentArgs, ...STREAM_BEAT_ARGS, ...USAGE_CAPTURE_ARGS, ...redactArgs, ...(await ompConfigArgs()), ...ASK_ALL_ARGS, "--append-system-prompt", appendedPolicy];
         // P-VAULT-ENV.1 (ADR-0477): this workspace's scoped secrets, under everything the plan sets. The
         // request_secret URL + master-only token and the names the redaction hook hides ride this spawn only.
         // P-INTERJECT.1: the master session drains operator notes addressed to "master".
@@ -1489,15 +1501,9 @@ class Backend {
           }
         };
         acp.onRequest = async (m, params) => {
-          // P-EXEC.2 (ADR-0110): omp (≥16.1) routes its per-tool "Approve/Deny" approval — and plan-mode
-          // approval — through an ACP FORM elicitation (`elicitation/create`), gated on the client
-          // advertising `elicitation.form`. This approval runs as an INNER wrapper, AFTER (and only if)
-          // our `session/request_permission` gate already allowed the call — so it is a redundant second
-          // gate. We advertise the capability (in `initialize`) and answer here: pick the affirmative
-          // option so an already-gated call proceeds. Without this omp's `select()` returned `undefined`,
-          // which its tool wrapper treats as "Tool call denied by user" — silently failing EVERY
-          // bash/eval/edit/delete call with no prompt (the exact "denied without being asked" bug).
-          if (m === "elicitation/create") return this.answerElicitation(params);
+          // P-ASK.2 (ADR-0863): omp sends `session/request_permission` for bash, deletes and moves only. Every
+          // other approval (eval, web search, the browser, a write, an MCP tool, a plan) comes as a form.
+          if (m === "elicitation/create") return this.answerElicitation(params, async (request) => acp.onRequest!("session/request_permission", request));
           if (m === "session/request_permission") {
             const opts: any[] = params?.options ?? [];
             const tc = params?.toolCall ?? params?.tool_call ?? {};
@@ -1541,7 +1547,7 @@ class Backend {
               // P-GATE-DIAG.1: record WHY this exec call gets its outcome (esp. a no-prompt block).
               this.recordGateDiag({ kind: "exec", tool: cls.key ?? toolName, tier: cls.tier, askActive: this.askActive, listener: !!this.listener, goalActive: this.goalActive, autoRunning: this.autoRunning, interactive, verdict, decision: verdict === "allow" ? "allow" : (verdict === "prompt" && interactive) ? "prompt" : "block(no-ui)" });
               if (verdict === "allow") return approveOpt();
-              if (verdict === "prompt" && interactive) return this.askExec(params, opts, cls, isEvalTool ? "eval" : (cmd ?? toolName));
+              if (verdict === "prompt" && interactive) return this.askExec(params, opts, cls, String(params?.detail ?? (isEvalTool ? "eval" : (cmd ?? toolName))));
               // P-ENT.2: an exec call blocked with no human to ask (unattended risky / catastrophic).
               emitSecurityEvent({ category: "exec", type: "exec_decision", decision: "block", severity: cls.alwaysPrompt ? "critical" : "high", tool: cls.key ?? "shell", tier: cls.tier, reason: cls.reason, sessionId: this.sessionId ?? undefined });
               return { outcome: { outcome: "cancelled" } }; // block: unattended risky, catastrophic, or no UI to ask
@@ -1612,11 +1618,7 @@ class Backend {
               emitSecurityEvent({ category: "egress", type: "egress_decision", decision: "block", severity: "medium", tool: localFile ? "egress-local-file" : "egress", reason: `blocked (no UI to ask) · ${target ?? toolName}`.slice(0, 200), sessionId: this.sessionId ?? undefined });
               return { outcome: { outcome: "cancelled" } }; // no UI to ask → block the egress
             }
-            // Ask mode (and only inside a live chat turn): hand the decision to the user.
-            if (this.permissionMode === "ask" && this.askActive && this.listener) return this.askUser(params, opts);
-            // Agent / Plan: auto-approve.
-            const a = opts.find((o) => /allow/i.test(o.kind ?? o.optionId ?? "")) ?? opts[0];
-            return a ? { outcome: { outcome: "selected", optionId: a.optionId } } : { outcome: { outcome: "cancelled" } };
+            return this.permitByMode(params, opts);
           }
           return {};
         };
@@ -1824,7 +1826,7 @@ class Backend {
     this.emit({
       type: "permission", id,
       tool: String(tc.kind ?? tc.title ?? params?.tool ?? "tool"),
-      detail: String(tc.title ?? tc.rawInput?.command ?? ""),
+      detail: String(params?.detail ?? tc.title ?? tc.rawInput?.command ?? ""),
       options: opts.map((o) => ({ optionId: String(o.optionId ?? o.id ?? ""), name: String(o.name ?? o.optionId ?? "option"), kind: o.kind })),
     });
     return new Promise((resolve) => {
