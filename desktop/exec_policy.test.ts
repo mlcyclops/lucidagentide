@@ -20,7 +20,7 @@ const SAFE_CORPUS = [
   "find . -name '*.ts'", "find src -type f -maxdepth 2", "sort names.txt", "sort -n nums.txt",
   "git status", "git diff", "git log --oneline -10", "git show HEAD", "git branch -a",
   "git rev-parse HEAD", "git ls-files", "git blame file.ts", "/usr/bin/cat /etc/hostname",
-  "LANG=C ls -l", "env FOO=bar grep x file",
+  "LANG=C ls -l", "LC_ALL=C grep x file",
   // #616: a destructive command quoted as an ARGUMENT is text, not a command.
   'grep "rm -rf" log.txt', 'echo "rm -rf /"',
 ];
@@ -34,6 +34,8 @@ const RISKY_CORPUS = [
   "git push origin main", "git checkout -b feat", "find . -name '*.log' -delete",
   "find . -exec grep x {} +", "sort -o out.txt in.txt", "echo hi > out.txt", "cat a | wc -l",
   "ls && rm x", "make build", "docker run alpine", "unknownbinary --flag",
+  // A variable set for the command can change what it does; only LANG and LC_* are plain.
+  "env FOO=bar grep x file",
   // #616: the non-recursive forms keep their tiers.
   "rm -r build", "git format-patch -1", "bash -c 'bun test'",
   // P-FLEET.AUTO1 (ADR-0610): a pipe into an interpreter that has its OWN program feeds it data, not code. These

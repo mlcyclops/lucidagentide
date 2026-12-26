@@ -66,12 +66,20 @@ function wholeText(details: string, label: string): Record<string, string> {
   return text && !CUT.test(text) ? { [label.toLowerCase()]: text } : {};
 }
 
+/** The code of an `eval` call, as far as omp shows it: a command in it that always asks is found there (ADR-0841). It is
+ *  the last thing in the text and is read to the end, so nothing before it can hide a part of it. */
+function evalCode(details: string): Record<string, string> {
+  const code = /^(?:Reason: [^\n]*\n)?Language: [^\n]*\nCode:\n([\s\S]+)$/.exec(details)?.[1]?.trim();
+  return code ? { code } : {};
+}
+
 /** The arguments LUCID's rules look at, and only those. One that is missing is left out: the rules then ask. */
 function inputOf(tool: string, details: string): Record<string, string> {
   const pick = (from: Record<string, string>, ...keys: string[]) =>
     Object.fromEntries(keys.flatMap((k) => (from[k] ? [[k, from[k]]] : [])));
   switch (tool) {
     case "bash": return wholeText(details, "Command");
+    case "eval": return evalCode(details);
     case "web_search": return wholeText(details, "Query");
     case "browser": case "web": case "fetch": case "browser_open": return pick(listedArguments(details), "url");
     case "sandbox_grant_dir": return pick(listedArguments(details), "path", "mode", "reason");

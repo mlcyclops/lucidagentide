@@ -57,7 +57,7 @@ import {
   type CurrentPointer, type InstalledPlugin, type InstalledWorldView, type PluginSource,
 } from "./installed.ts";
 import { forgetInstall, readLedger, recordInstall } from "./ledger.ts";
-import { extractHost } from "../egress_policy.ts";
+import { managedHostProblem, normalizeHost } from "../network_whitelist.ts";
 import { managedConfig, type ManagedEgressPolicy, readableEgress } from "../managed_config.ts";
 import { isScannerUnavailable } from "../kb_pack.ts";
 import { kbScanner } from "../kb_store.ts";
@@ -179,11 +179,8 @@ export async function installPluginFromUrl(url: string, expectId: string, deps: 
   }
   const problem = downloadUrlProblem(url);
   if (problem) return fail("download", problem);
-  const host = extractHost(url) ?? "";
-  const ceiling = readableEgress(deps.managedEgress ?? managedConfig().config?.security?.egress);
-  const allowList = (ceiling?.allowedHosts ?? []).map((h) => h.trim().toLowerCase()).filter(Boolean);
-  if ((ceiling?.deniedHosts ?? []).some((h) => h.trim().toLowerCase() === host) || (allowList.length && !allowList.includes(host))) {
-    return fail("download", `your organization's network policy does not allow downloads from ${host}`);
+  if (managedHostProblem(readableEgress(deps.managedEgress ?? managedConfig().config?.security?.egress), url)) {
+    return fail("download", `your organization's network policy does not allow downloads from ${normalizeHost(url) ?? "this address"}`);
   }
   const d = await download(url, deps);
   if (!d.ok) return fail("download", d.reason);

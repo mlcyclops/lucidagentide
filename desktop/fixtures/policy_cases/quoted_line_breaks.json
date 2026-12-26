@@ -1,0 +1,17 @@
+[
+  {"id":"quoted-break-01","command":"git commit -m \"first\n\nsecond\"","shell":"posix","risk":"risky","tier":"T1","key":"git","alwaysPrompt":false},
+  {"id":"quoted-break-02","command":"git commit -m 'first\n\nsecond'","shell":"posix","risk":"risky","tier":"T1","key":"git","alwaysPrompt":false},
+  {"id":"quoted-break-03","command":"git commit -m \"first\r\nsecond\"","shell":"posix","risk":"risky","tier":"T1","key":"git","alwaysPrompt":false},
+  {"id":"quoted-break-04","command":"grep 'a\nb' notes.txt","shell":"posix","risk":"safe","tier":"T0","key":"grep","alwaysPrompt":false},
+  {"id":"quoted-break-05","command":"git commit -m \"first\n$X\"","shell":"posix","risk":"risky","tier":"T3","key":null,"alwaysPrompt":false},
+  {"id":"quoted-break-06","command":"git commit -m \"first\n\\\"second\"","shell":"posix","risk":"risky","tier":"T3","key":null,"alwaysPrompt":false},
+  {"id":"quoted-break-07","command":"git commit -m \"first\n`date`\"","shell":"posix","risk":"risky","tier":"T3","key":null,"alwaysPrompt":false},
+  {"id":"quoted-break-08","command":"git commit -m \"first\nsecond\"\nls","shell":"posix","risk":"risky","tier":"T3","key":null,"alwaysPrompt":false},
+  {"id":"quoted-break-09","command":"git commit -m \"first\nsecond\" && ls","shell":"posix","risk":"risky","tier":"T3","key":null,"alwaysPrompt":false},
+  {"id":"quoted-break-10","command":"git commit -m \"first\nsecond","shell":"posix","risk":"risky","tier":"T3","key":null,"alwaysPrompt":false},
+  {"id":"quoted-break-11","command":"ls\nnpm install x","shell":"posix","risk":"risky","tier":"T3","key":null,"alwaysPrompt":false},
+  {"id":"quoted-break-12","command":"git commit -m \"first\nrm -rf build\"","shell":"posix","risk":"risky","tier":"T4","alwaysPrompt":true},
+  {"id":"quoted-break-13","command":"git commit -m \"first\nsecond\"\nrm -rf build","shell":"posix","risk":"risky","tier":"T4","alwaysPrompt":true},
+  {"id":"quoted-break-14","command":"git commit -m \"first\n\nsecond\"","shell":"windows","risk":"risky","tier":"T3","key":null,"alwaysPrompt":false},
+  {"id":"quoted-break-15","command":"git commit -m 'first\n\nsecond'","shell":"windows","risk":"risky","tier":"T3","key":null,"alwaysPrompt":false}
+]

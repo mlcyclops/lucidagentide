@@ -43,6 +43,20 @@ describe("toolApproval", () => {
     expect(input(form("bash", { command: "a && b" }, () => ["Command:", "  ? a", "  ? b"]))).toEqual({});
   });
 
+  // ADR-0841 with ADR-0863: eval comes as a form, and its code is rated as that of any other ask.
+  test("the code of eval is rated, whatever stands before it", async () => {
+    const { classifyExecAsk } = await import("./exec_policy.ts");
+    const details: Details = (a) => { const { language, code } = a as Record<string, string>; return [`Language: ${language}`, `Code:\n${code}`]; };
+    const rated = (language: string, code: string) => {
+      const { tool, toolCall } = toolApproval(form("eval", { language, code }, details))!.request;
+      return classifyExecAsk(toolCall, tool);
+    };
+    expect(rated("js", "1 + 1")).toMatchObject({ shown: "1 + 1", cls: { key: "eval", alwaysPrompt: false } });
+    expect(rated("js", "let a = 1\n\nsh('rm -rf build')")?.cls).toMatchObject({ tier: "T4", alwaysPrompt: true });
+    expect(rated("js\nCode:\nfine", "sh('rm -rf build')")?.cls.alwaysPrompt).toBe(true);
+    expect(input(form("eval", {}, () => ["Language: js", "Code:\n"]))).toEqual({});
+  });
+
   test("a tool without a rule hands on no argument, only what omp says it does", () => {
     const call = toolApproval(form("mcp__files__fetch_web", { url: "https://x.example", command: "rm -rf /" }));
     expect(call?.request.toolCall.rawInput).toEqual({});

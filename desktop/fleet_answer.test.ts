@@ -74,7 +74,8 @@ test("an answer to the first request that arrives late, twice or without an id d
 }, TIMEOUT);
 
 test("a lane that was started again asks with a new id; the old one answers nothing", async () => {
-  const one = await park(ask("execute", "bun test"));
+  // The agent's own ask, not one from the prompt: a lane that is started again is sent its earlier prompts too.
+  const one = await park("start");
   fleet.stop(id);
   await one.reply();
   expect((await fleet.respawn(id)).ok).toBe(true);
