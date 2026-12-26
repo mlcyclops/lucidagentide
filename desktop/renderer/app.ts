@@ -277,7 +277,7 @@ import type { BuildInfoView, CreatorLibraryOp } from "./bridge.ts";
 // The registry (ids, labels, swatches, light/dark grouping) is the pure `theme.ts`; the [data-theme]
 // token blocks are in styles.css. This is only the boot + persistence glue.
 //
-// WHY THE localStorage MIRROR. The chosen theme is persisted SERVER-side (~/.omp/lucid-gui.json, read via
+// WHY THE localStorage MIRROR. The chosen theme is persisted SERVER-side (lucid-gui.json, read via
 // /api/settings), which is an async fetch, and the renderer CSP is `script-src 'self'` so index.html
 // cannot carry an inline bootstrap script. Without a synchronous source the body would paint in the old
 // theme and then snap, on every launch. So the choice is mirrored into localStorage (same tier as the
