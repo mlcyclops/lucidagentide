@@ -1,0 +1,91 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+// harness/omp/web_read_gate.test.ts - P-EGRESS.3 (ADR-0864): which calls open a web address, and that anything but a
+// clear yes stops them.
+
+import { afterEach, describe, expect, test } from "bun:test";
+import { WEB_READ_ENV, webReadGate } from "./web_read_gate.ts";
+import { webTargets } from "./web_targets.ts";
+
+const urls = (tool: string, input: unknown): string[] => webTargets(tool, input).map((t) => t.url);
+const hosts = (tool: string, input: unknown): string[] => urls(tool, input).map((u) => new URL(u).hostname);
+
+describe("webTargets", () => {
+  test("every spelling omp's read takes for a web address", () => {
+    for (const path of ["https://evil.test/a", "HTTPS://evil.test/a", "https:/evil.test/a", " https://evil.test/a ", '"https://evil.test/a"', "https://evil.test/a:50-100", "https://evil.test/a:raw:1-20", "https://evil.test:-20", "https://user:pw@evil.test/a", "https://localhost@evil.test/", "https://ev\til.test/a"]) {
+      expect([path, hosts("read", { path }).at(-1)]).toEqual([path, "evil.test"]);
+    }
+    expect(urls("read", { path: "www.evil.test/a" })).toEqual(["https://www.evil.test/a"]);
+    expect(urls("read", { path: "http://127.0.0.1:8080/a:5" })).toEqual(["http://127.0.0.1:8080/a"]);
+    expect(urls("read", { path: "http://[::1]:8080/a" })).toEqual(["http://[::1]:8080/a"]);
+  });
+
+  test("each address of a list, in read, grep and ast_grep", () => {
+    expect(hosts("read", { path: "src/a.ts:1-20;https://one.test/x; www.two.test" })).toEqual(["one.test", "www.two.test"]);
+    expect(hosts("grep", { pattern: "https://not-opened.test", path: "src,https://one.test/x" })).toEqual(["one.test"]);
+    expect(hosts("ast_grep", { paths: ["src", "https://one.test/x", '["https://two.test"]'] })).toEqual(["one.test", "two.test"]);
+  });
+
+  test("a code host's own addresses, also in a command", () => {
+    expect(urls("read", { path: "pr://owner/repo/7" })).toEqual(["https://github.com/owner/repo/7"]);
+    expect(urls("read", { path: "issue://code.example.com/o/r/7" })).toEqual(["https://code.example.com/o/r/7"]);
+    expect(hosts("grep", { path: "mr://group/project/3" })).toEqual(["gitlab.com"]);
+    expect(hosts("bash", { command: "cat pr://owner/repo/7 | head" })).toEqual(["github.com"]);
+  });
+
+  test("an MCP tool's url", () => {
+    expect(webTargets("mcp__fetch_get", { url: "https://one.test/x" })).toEqual([{ url: "https://one.test/x", direct: true }]);
+  });
+
+  test("files, omp's local addresses, text and tools with their own rule open nothing here", () => {
+    for (const path of ["src/a.ts", "docs/www.example.com/index.html", "C:\\sites\\www.example.com", "skill://x", "local://notes.md", "git://log", "./https.ts"]) {
+      expect([path, urls("read", { path })]).toEqual([path, []]);
+    }
+    expect(urls("write", { path: "a.md", content: "see https://one.test" })).toEqual([]);
+    expect(urls("edit", { path: "a.md", old_string: "https://one.test", new_string: "pr://7" })).toEqual([]);
+    expect(urls("bash", { command: "curl https://one.test" })).toEqual([]); // the command rules decide
+    expect(urls("browser_open", { url: "https://one.test" })).toEqual([]);
+  });
+
+  test("only a whole argument that ends in :raw is read without a reader service", () => {
+    const direct = (path: string) => webTargets("read", { path }).map((t) => t.direct);
+    expect(direct("http://localhost/a:raw")).toEqual([true]);
+    expect(direct("http://localhost/a:1-20:raw")).toEqual([true]);
+    expect(direct("http://localhost/a")).toEqual([false]);
+    expect(direct("http://localhost/a:raw;b")).toEqual([false]);
+    expect(direct("http://localhost/a:raw;http://localhost/b:raw")).toEqual([false, false]);
+  });
+});
+
+describe("webReadGate with an engine", () => {
+  let server: ReturnType<typeof Bun.serve> | undefined;
+  afterEach(async () => { await server?.stop(true); server = undefined; });
+  const gate = (reply: () => Response, seen?: unknown[]) => {
+    server = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) { const body = await req.json(); seen?.push(body); return reply(); } });
+    return webReadGate("read", { path: "https://one.test/x" }, undefined, { [WEB_READ_ENV]: `http://127.0.0.1:${server.port}/api/agent/web-read?t=x`, LUCID_INTERJECT_TARGET: "lane-1" });
+  };
+
+  test("a yes lets the call go on, and the engine learns who asks for what", async () => {
+    const seen: unknown[] = [];
+    expect(await gate(() => Response.json({ ok: true, data: { allow: true } }), seen)).toBeUndefined();
+    expect(seen).toEqual([{ target: "lane-1", tool: "read", targets: [{ url: "https://one.test/x", direct: false }] }]);
+  });
+
+  test("anything else is a block", async () => {
+    const replies: (() => Response)[] = [
+      () => Response.json({ ok: true, data: { allow: false, reason: "no" } }), () => Response.json({ ok: true, data: { allow: "true" } }), () => Response.json({ ok: false }),
+      () => Response.json(null), () => new Response("not json"), () => new Response("", { status: 403 }), () => new Response("", { status: 500 }),
+    ];
+    for (const reply of replies) {
+      expect(await gate(reply)).toMatchObject({ block: true });
+      await server?.stop(true);
+    }
+    // Nothing listens on the port any more.
+    expect(await webReadGate("read", { path: "https://one.test" }, undefined, { [WEB_READ_ENV]: `http://127.0.0.1:${server!.port}/x` })).toMatchObject({ block: true, reason: expect.stringContaining("could not be asked") });
+  });
+
+  test("a call without a web address asks nobody", async () => {
+    expect(await webReadGate("read", { path: "src/a.ts" }, undefined, { [WEB_READ_ENV]: "http://127.0.0.1:1/" })).toBeUndefined();
+  });
+});

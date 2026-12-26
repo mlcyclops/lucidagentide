@@ -30365,3 +30365,22 @@ A shim cannot pass Bun flags. `BUN_OPTIONS` can, but every program the agent sta
 **Proof.** `make demo-P-ASK.2`: `ask_mode_live.test.ts` runs the installed omp and the real backend with an offline model (nothing is written or run before the answer, a no leaves the disk as it was, a yes runs the call once; all three tests fail on the code before this change); `tool_approval.test.ts` reads forms written by omp's own prompt builder, also ones made to mislead; `demo_p_ask_2.mjs` presses the buttons of the real cards.
 
 **Consequences.** Ask mode asks for each write and edit, and `eval` asks in Agent mode too, as ADR-0066 says; "Always allow this program" ends that for `eval`. Unattended runs block `eval` as they block a risky command, unless the user or the loop's dial allows it. A sub-agent has nobody to ask: omp refuses it `bash` and `eval` as before, and lets it write once the user has allowed the `task` call.
+
+## ADR-0864: P-EGRESS.3, a web address given as a path goes through the website rules (2026-12-25)
+
+**Status:** accepted. Extends ADR-0062, ADR-0218 and ADR-0863.
+
+**Context.** omp's `read`, `grep` and `ast_grep` open a web address wherever they take a path, and `read` opens an issue or a pull request of a code host as `pr://` or `issue://`. omp classes all of it as reading and asks nobody, so the website card (ADR-0062), the list of allowed sites and the CUI lockdown (ADR-0218) did not see these calls. `tools.approval.read: prompt` is no way out: it would ask for every file, and a sub-agent has no dialog, so omp would refuse it every file.
+
+**Decision.**
+1. The security gate (`security_extension.ts`) holds a call that names a web address until LUCID's rules said yes. The gate is part of every omp LUCID starts, a start without it is refused, and omp binds a parent's hooks to each of its sub-agents, so no agent is outside the rule. `harness/omp/web_targets.ts` finds the addresses: in the arguments that name what a tool opens (`path`, `paths`, `url`, `urls`, `uri`), alone or in a list, in every spelling omp takes.
+2. The engine decides (`POST /api/agent/web-read`), by the code and the standing choices of the browser. What they leave open is asked on the website card of the chat, or on the card of the lane the call belongs to, for a sub-agent as well. A remote lane's pairing decides about each address.
+3. The block is made in omp's process and needs no answer: an engine that is gone, slow or answers anything but a yes is a block (invariants 3 and 4).
+4. Without an engine (an editor, the terminal, a built agent) the gate reads the same rules itself. What they leave open goes to omp's own dialog, and is a block where there is none.
+5. Under CUI lockdown a CUI session opens nothing public. A page on this machine or an enclave host is read with `:raw` only: omp's reader otherwise hands the address of a page it can make nothing of to a public reader service.
+6. Questions come one at a time, and each is checked again when its turn comes, so "Always allow this site" answers those behind it. "Allow once" holds for that address until the turn ends, so the next lines of a page do not ask again.
+7. omp may wait 330 seconds for a hook (`extensionHandlers.toolCallTimeoutMs`, 30 before), as a card stays open for 5 minutes. The scanner keeps its own 5 seconds.
+
+**Proof.** `make demo-P-EGRESS.3`: `web_read_live.test.ts` runs the installed omp and the real backend with an offline model and counts what reaches the pages (a page that was not allowed is never asked for, by the agent, by `grep` or by a sub-agent; with the rule taken out of the gate its three tests about pages fail); `web_read_gate.test.ts` has the spellings and every answer that is not a yes; `web_read_policy.test.ts` the lockdown and the queue; `demo_p_egress_3.mjs` presses the buttons on the real engine, with a lane.
+
+**Consequences.** With the default setting (all sites but foreign ones allowed) ordinary pages open as before. Who keeps a list of allowed sites is now asked for pages the agent reads, not only for those it browses to. A tool of an MCP server that takes a `url` falls under the same rule.

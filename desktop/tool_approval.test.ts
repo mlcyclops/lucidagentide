@@ -8,7 +8,8 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { formatApprovalPrompt } from "@oh-my-pi/pi-coding-agent/tools/approval";
-import { ALLOWED_ONCE, RULED_TOOLS, planApproval, remoteRequest, shownPart, toolApproval } from "./tool_approval.ts";
+import { RULED_TOOLS } from "../harness/omp/web_targets.ts";
+import { ALLOWED_ONCE, planApproval, remoteRequest, shownPart, toolApproval } from "./tool_approval.ts";
 
 type Details = (args: unknown) => string | string[] | undefined;
 const form = (name: string, args: unknown, details?: Details, options = ["Approve", "Deny"]): unknown => ({

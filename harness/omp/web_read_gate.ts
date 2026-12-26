@@ -1,0 +1,61 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+// harness/omp/web_read_gate.ts - P-EGRESS.3 (ADR-0864): no tool call opens a web address before LUCID's rules said yes.
+//
+// Part of the security gate (security_extension.ts), so it stands in every omp LUCID starts and in every sub-agent of
+// it: omp binds the parent's hooks to each child, and a child has no dialog of its own to ask with. The engine decides
+// and shows the card in the chat or on the lane that owns the call. The block itself needs no answer from anywhere:
+// whatever is not a clear yes stops the call here.
+
+import { engineFetch } from "./engine_channel.ts";
+import { type WebTarget, webTargets } from "./web_targets.ts";
+
+/** The engine's route. Blank or absent: no engine runs, or it cannot answer while this agent runs. */
+export const WEB_READ_ENV = "LUCID_WEB_READ_URL";
+/** Longer than the engine leaves a card open (5 minutes), shorter than omp waits for a hook (acp_config.yml). */
+const ANSWER_MS = 320_000;
+
+export interface Block { block: true; reason: string }
+interface Answer { allow: boolean; reason: string }
+export interface Dialog { hasUI?: boolean; ui?: { confirm?(title: string, message: string): Promise<boolean> } }
+
+async function askEngine(url: string, tool: string, targets: WebTarget[], env: Record<string, string | undefined>): Promise<Answer> {
+  const init: RequestInit & { timeout: false } = {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ target: env.LUCID_INTERJECT_TARGET?.trim() ?? "", tool, targets }),
+    signal: AbortSignal.timeout(ANSWER_MS), timeout: false, // Bun ends a silent request after 5 minutes by itself
+  };
+  const res = await engineFetch(url, init, env);
+  if (!res.ok) throw new Error(`the LUCID engine responded ${res.status}`);
+  const body = await res.json() as { data?: { allow?: unknown; reason?: unknown } } | null;
+  return { allow: body?.data?.allow === true, reason: typeof body?.data?.reason === "string" ? body.data.reason : "" };
+}
+
+/** Without an engine: the same rules, read here. What they leave to a person goes to omp's own dialog, if it has one. */
+async function decideHere(targets: WebTarget[], ctx: Dialog | undefined): Promise<Answer> {
+  // Not a static import: it reads the settings when it loads, and a failure there must block one call, not keep the
+  // security gate from loading.
+  const { webReadRule } = await import("../../desktop/web_read_policy.ts");
+  for (const t of targets) {
+    const rule = webReadRule(t, null, { project: process.cwd() });
+    if (rule.verdict === "allow") continue;
+    if (rule.verdict === "block") return { allow: false, reason: rule.reason };
+    const yes = ctx?.hasUI === true && (await ctx.ui?.confirm?.("Open a website?", t.url)) === true;
+    if (!yes) return { allow: false, reason: `${t.url.slice(0, 200)} is not on the user's list of allowed sites, and nobody allowed it` };
+  }
+  return { allow: true, reason: "" };
+}
+
+/** The block for a tool call that names a web address LUCID does not let through, else undefined. */
+export async function webReadGate(tool: string, input: unknown, ctx?: Dialog, env: Record<string, string | undefined> = process.env): Promise<Block | undefined> {
+  const targets = webTargets(tool, input);
+  if (targets.length === 0) return undefined;
+  let answer: Answer;
+  try {
+    const url = env[WEB_READ_ENV]?.trim();
+    answer = await (url ? askEngine(url, tool, targets, env) : decideHere(targets, ctx));
+  } catch (e) {
+    answer = { allow: false, reason: `LUCID's web rules could not be asked (${e instanceof Error ? e.message : String(e)})` };
+  }
+  return answer.allow ? undefined : { block: true, reason: `Blocked by LUCID: ${answer.reason || "not allowed"}.` };
+}

@@ -7232,3 +7232,8 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-25):** Ask mode asks before every write, edit and run, `eval`, web and folder requests reach their own rules in every mode and in Fleet lanes, and a form LUCID does not know is declined; `make demo-P-ASK.2`.
 - **stubbed:** nothing.
 - **next:** the Rust chat's own rules (#1197) take the same form.
+
+## P-EGRESS.3: a web address given as a path goes through the website rules (ADR-0864)
+- **shipped (2026-12-25):** pages, issues and pull requests the agent opens with `read` or `grep` follow the list of allowed sites and the CUI lockdown, for sub-agents, lanes and built agents too, and the question shows on the website card; `make demo-P-EGRESS.3`.
+- **stubbed:** nothing.
+- **next:** nothing planned.
