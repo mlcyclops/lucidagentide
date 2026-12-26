@@ -92,6 +92,9 @@ impl Engine for FakeEngine {
                 Some(r#"{"ok":true,"data":{}}"#)
             }
             (Method::Post, "/api/jobs") => Some(r#"{"ok":true,"data":{"cron":"0 9 * * *"}}"#),
+            (Method::Post, "/api/agent/trust") => {
+                Some(r#"{"ok":true,"data":{"trustLabel":"trusted"}}"#)
+            }
             (Method::Post, _) => Some(r#"{"ok":true,"data":{}}"#),
             _ => None,
         };
@@ -496,6 +499,20 @@ fn a_template_without_a_trust_label_is_untrusted() {
     assert!(
         h.query_by_label("untrusted").is_some(),
         "the banner is back"
+    );
+}
+
+#[test]
+fn a_late_approval_of_another_agent_leaves_the_shown_one_untrusted() {
+    let (mut h, _) = harness("lucid-dark", WIDE, Agents::Up);
+    hold(&h, "/api/agent/trust");
+    h.get_by_label("Approve after review").click();
+    h.run();
+    use_template(&mut h);
+    release(&mut h);
+    assert!(
+        h.query_by_label("untrusted").is_some(),
+        "the template was never approved"
     );
 }
 

@@ -8,13 +8,14 @@ use std::cell::RefCell;
 use std::fmt;
 use std::rc::Rc;
 
-use egui::Vec2;
 use egui::accesskit::{Role, Toggled};
+use egui::{Key, Modifiers, Vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use lucid_ui::areas::{AreaId, Engine, EngineCall, EngineError, EngineReply, Method};
 use lucid_ui::shell::{MIN_SIZE, Nav, Shell};
 use lucid_ui_kit::audit::audit_harness;
+use serde_json::json;
 
 const WIDE: Vec2 = Vec2::new(1320.0, 860.0);
 const NARROW: Vec2 = Vec2::new(MIN_SIZE[0], MIN_SIZE[1]);
@@ -23,16 +24,30 @@ const CHAT_FLOOR: f32 = 526.0;
 
 const SAVED: &str = r#"{"ok":true,"data":{"saved":true}}"#;
 
-/// A workspace with no saved agent. Records the `/api/agent` calls; a save waits while `hold`.
+/// A workspace with no saved agent unless `listed`. Records the `/api/agent` calls; a save waits
+/// while `hold`, a run always does.
 #[derive(Clone, Default)]
 struct Fake(Rc<RefCell<Seen>>);
 
 #[derive(Default)]
 struct Seen {
     lists: usize,
+    /// The id, also its name, and the trust label of the saved agent.
+    listed: Option<(&'static str, &'static str)>,
+    load_fails: bool,
     saves: Vec<serde_json::Value>,
     hold: bool,
     held: Vec<EngineReply>,
+}
+
+/// The saved agent `id`.
+fn saved_agent(id: &str) -> serde_json::Value {
+    json!({
+        "spec_id": id, "spec_version": 2, "name": id, "mode": "built-agent",
+        "selfEdit": "individual", "created_at": 1, "updated_at": 1,
+        "nodes": [{ "id": "n", "kind": "prompt", "label": "Start", "prompt": "" }],
+        "edges": [], "tools": [], "egress": [],
+    })
 }
 
 impl fmt::Debug for Fake {
@@ -45,8 +60,26 @@ impl Engine for Fake {
     fn call(&self, call: EngineCall, reply: EngineReply) {
         let answer = match (call.method, call.path.as_str()) {
             (Method::Get, "/api/agent") => {
-                self.0.borrow_mut().lists += 1;
-                Ok(r#"{"ok":true,"data":{"specs":[]}}"#.to_owned())
+                let mut seen = self.0.borrow_mut();
+                seen.lists += 1;
+                let specs: Vec<_> = seen
+                    .listed
+                    .iter()
+                    .map(|(id, label)| json!({ "spec_id": id, "name": id, "trust_label": label }))
+                    .collect();
+                Ok(json!({ "ok": true, "data": { "specs": specs } }).to_string())
+            }
+            (Method::Get, path) if path.starts_with("/api/agent?id=") => {
+                if self.0.borrow().load_fails {
+                    Err(EngineError::Failed("disk".into()))
+                } else {
+                    let id = path.trim_start_matches("/api/agent?id=");
+                    Ok(json!({ "ok": true, "data": { "spec": saved_agent(id) } }).to_string())
+                }
+            }
+            (Method::Post, "/api/agent/run") => {
+                self.0.borrow_mut().held.push(reply);
+                return;
             }
             (Method::Post, "/api/agent") => {
                 let mut seen = self.0.borrow_mut();
@@ -176,6 +209,120 @@ fn a_save_answered_after_it_closed_is_reported() {
     }
     h.run_steps(6);
     assert!(said(&h));
+}
+
+/// One agent is listed and fails to load; the retry finds another. The label is the shown one's.
+#[test]
+fn a_retry_that_brings_another_agent_brings_its_own_trust() {
+    for (first, second, flagged) in [
+        (("alpha", "quarantined"), ("beta", "trusted"), false),
+        (("alpha", "trusted"), ("beta", "quarantined"), true),
+    ] {
+        let (mut h, engine) = shell(WIDE);
+        {
+            let mut seen = engine.0.borrow_mut();
+            seen.listed = Some(first);
+            seen.load_fails = true;
+        }
+        press(&mut h, "Agent Builder");
+        let label = |h: &App| h.query_all_by_label("quarantined").count() > 0;
+        assert!(!label(&h), "no agent is shown yet");
+        {
+            let mut seen = engine.0.borrow_mut();
+            seen.listed = Some(second);
+            seen.load_fails = false;
+        }
+        press(&mut h, "Try again");
+        assert_eq!(agent_name(&h).as_deref(), Some("beta"));
+        assert_eq!(label(&h), flagged, "{second:?}");
+    }
+}
+
+/// Starts a run and leaves it waiting for its answer.
+fn start_run(h: &mut App) {
+    press(h, "Agent Builder");
+    press(h, "Run");
+    h.get_by_role_and_label(Role::MultilineTextInput, "Task for the agent")
+        .set_text_value_accesskit("Triage today");
+    h.run_steps(6);
+    press(h, "Run agent");
+}
+
+fn answer(h: &mut App, engine: &Fake, with: &Result<String, EngineError>) {
+    let held = std::mem::take(&mut engine.0.borrow_mut().held);
+    assert_eq!(held.len(), 1, "one run");
+    for reply in held {
+        reply(with.clone());
+    }
+    h.run_steps(6);
+}
+
+#[test]
+fn a_run_answered_after_it_closed_is_reported() {
+    let ok = |data: serde_json::Value| Ok(json!({ "ok": true, "data": data }).to_string());
+    for (with, title) in [
+        (ok(json!({ "output": "3 issues" })), "Run finished"),
+        (
+            ok(json!({ "paused": { "runId": "r", "label": "Page on-call" } })),
+            "Waiting for your approval",
+        ),
+        (
+            Ok(r#"{"ok":false,"data":{"blocked":true,"reason":"untrusted"}}"#.to_owned()),
+            "Run blocked",
+        ),
+        (ok(json!({ "error": "omp exited 1" })), "Run failed"),
+        (Err(EngineError::Failed("gone".into())), "Run failed"),
+    ] {
+        let (mut h, engine) = shell(WIDE);
+        start_run(&mut h);
+        press(&mut h, "Close Agent Builder");
+        let said = |h: &App| h.query_all_by_label_contains(title).count() > 0;
+        assert!(!said(&h), "{title}");
+        answer(&mut h, &engine, &with);
+        assert!(said(&h), "{title}");
+    }
+}
+
+#[test]
+fn a_run_answered_in_sight_raises_no_toast() {
+    let (mut h, engine) = shell(WIDE);
+    start_run(&mut h);
+    let with = Ok(r#"{"ok":true,"data":{"output":"3 issues"}}"#.to_owned());
+    answer(&mut h, &engine, &with);
+    h.get_by_label("3 issues");
+    assert_eq!(h.query_all_by_label_contains("Run finished").count(), 0);
+}
+
+/// In the smallest window the dock reaches over most of the panel, which lies in front of it, also
+/// after a press on the dock.
+#[test]
+fn it_lies_over_the_fleet_dock() {
+    let (mut h, _) = shell(NARROW);
+    let nav = h.state().nav().open(AreaId::Fleet);
+    h.state_mut().set_nav(nav);
+    h.run_steps(6);
+    press(&mut h, "Agent Builder");
+    h.get_by_label("LUCID Fleet").click();
+    h.run_steps(6);
+    assert_eq!(h.state().nav().dock(), Some(AreaId::Fleet));
+    press(&mut h, "Step Start");
+    h.get_by_label("Delete node");
+}
+
+/// Search presses the rail button, so picking the entry again closes the panel.
+#[test]
+fn search_opens_it_and_closes_it() {
+    let (mut h, _) = shell(WIDE);
+    for want in [AreaId::AgentBuilder, AreaId::Chat] {
+        h.key_press_modifiers(Modifiers::COMMAND, Key::K);
+        h.run_steps(3);
+        h.get_by_label("Search views, settings, sessions, agents and commands")
+            .type_text("Agent Builder");
+        h.run_steps(3);
+        h.key_press(Key::Enter);
+        h.run_steps(6);
+        assert_eq!(h.state().nav().main(), want);
+    }
 }
 
 /// One builder, one state: what the rail's panel holds is what the Fleet's menu opens.

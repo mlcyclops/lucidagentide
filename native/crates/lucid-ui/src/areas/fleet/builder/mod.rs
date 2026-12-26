@@ -52,7 +52,8 @@ enum Key2 {
     N8n,
     N8nPush,
     Automation,
-    Approve,
+    /// An approval, tagged with the agent it is for (`agent_seq`).
+    Approve(u64),
     Whitelist,
     Jobs,
     JobCreate,
@@ -128,6 +129,17 @@ enum Tab {
     AgentSchedule,
 }
 
+/// Whether the Run flyout has shown the last run answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum RunNews {
+    #[default]
+    Seen,
+    Unseen,
+}
+
+/// The label and reason of an agent that is not trusted; `None` is a trusted one.
+type Trust = Option<(String, String)>;
+
 /// The area: its state lives as long as the window, so a draft outlives the panel.
 #[derive(Debug, Default)]
 struct Builder {
@@ -135,7 +147,10 @@ struct Builder {
     asked: bool,
     spec: Option<Value>,
     load_error: Option<String>,
-    trust: Option<(String, String)>,
+    /// Of the agent in `spec`, and set only together with it (`set_spec`).
+    trust: Trust,
+    /// The id and trust of the listed agent being loaded, until it is the one shown.
+    listed: Option<(String, Trust)>,
     errors: Vec<String>,
     side: Side,
     connect: Connect,
@@ -145,6 +160,7 @@ struct Builder {
     side_data: Option<Result<Value, String>>,
     run_task: String,
     run_out: Option<Result<Value, String>>,
+    run_news: RunNews,
     sched_task: String,
     sched_cadence: Cadence,
     sched_value: String,
@@ -155,6 +171,8 @@ struct Builder {
     baseline: Option<Value>,
     /// Which run a result must belong to; moves on every agent switch.
     run_seq: u64,
+    /// Which agent an approval must belong to; moves when another agent is shown.
+    agent_seq: u64,
     /// An automation to create once the save before it succeeds.
     sched_pending: Option<Value>,
     /// A text field had focus last frame.
@@ -201,6 +219,10 @@ impl Area for Builder {
 
     /// A save, a schedule that waits for it or a run finishes with the panel closed.
     fn background(&mut self, ctx: &AreaCtx<'_>) {
+        // It landed on an earlier frame and that frame did not show it.
+        if std::mem::take(&mut self.run_news) == RunNews::Unseen {
+            self.report_run(ctx);
+        }
         if !self.busy.is_empty() {
             self.land(ctx);
         }
@@ -278,7 +300,7 @@ impl Builder {
             | Key2::History
             | Key2::Templates
             | Key2::Run(_)
-            | Key2::Approve => self.land_state(ctx, key, r),
+            | Key2::Approve(_) => self.land_state(ctx, key, r),
             _ => self.land_toast(ctx, key, r),
         }
     }
@@ -291,13 +313,14 @@ impl Builder {
                 Ok(d) => match list(&d, "specs").first() {
                     Some(first) => {
                         let label = text(first, "trust_label");
-                        if !label.is_empty() && label != "trusted" {
+                        let trust = (!label.is_empty() && label != "trusted").then(|| {
                             let why = Some(text(first, "trust_reason"))
                                 .filter(|w| !w.is_empty())
                                 .unwrap_or("imported agent, review before running");
-                            self.trust = Some((label.to_owned(), why.to_owned()));
-                        }
+                            (label.to_owned(), why.to_owned())
+                        });
                         let id = text(first, "spec_id").to_owned();
+                        self.listed = Some((id.clone(), trust));
                         self.call(
                             ctx,
                             Key2::Load,
@@ -309,15 +332,13 @@ impl Builder {
                 Err(e) => self.load_error = Some(e),
             },
             Key2::Load => match r.map(|d| d.get("spec").cloned().filter(Value::is_object)) {
-                Ok(Some(s)) => {
-                    if self.trust.as_ref().is_some()
-                        && self.spec_id() != text(&s, "spec_id")
-                        && self.spec.is_some()
-                    {
-                        self.trust = None;
+                // The trust was listed for one id: an answer with another id has no known trust.
+                Ok(Some(s)) => match self.listed.take() {
+                    Some((id, trust)) if id == text(&s, "spec_id") => self.set_spec(s, trust),
+                    _ => {
+                        self.load_error = Some("The engine answered with another agent.".into());
                     }
-                    self.set_spec(s);
-                }
+                },
                 Ok(None) => self.fresh(),
                 Err(e) => self.load_error = Some(e),
             },
@@ -326,14 +347,18 @@ impl Builder {
             }
             Key2::Restore => match r.map(|d| d.get("spec").cloned().filter(Value::is_object)) {
                 Ok(Some(s)) => {
-                    self.set_spec(s);
                     toast(
                         ctx,
                         Good,
                         "Revision restored",
                         "Saved as a new revision; nothing is lost.",
                     );
-                    self.open_side(ctx, Side::History);
+                    // A restore keeps the agent's trust. Another agent shown by now stays.
+                    if self.spec_id() == text(&s, "spec_id") {
+                        let trust = self.trust.take();
+                        self.set_spec(s, trust);
+                        self.open_side(ctx, Side::History);
+                    }
                 }
                 Ok(None) | Err(_) => toast(
                     ctx,
@@ -344,32 +369,42 @@ impl Builder {
             },
             Key2::TemplateUse => match r {
                 Ok(d) => {
-                    if let Some(s) = d.get("spec").cloned().filter(Value::is_object) {
-                        self.set_spec(s);
-                    }
+                    let Some(s) = d.get("spec").cloned().filter(Value::is_object) else {
+                        toast(ctx, Danger, "Template failed", "The engine sent no agent.");
+                        return;
+                    };
                     // `gatedAgentImport` answers `trustLabel` and `reason`; no label is untrusted.
                     let label = Some(text(&d, "trustLabel"))
                         .filter(|l| !l.is_empty())
                         .unwrap_or("untrusted");
-                    self.trust = (label != "trusted")
+                    let trust = (label != "trusted")
                         .then(|| (label.to_owned(), text(&d, "reason").to_owned()));
+                    self.set_spec(s, trust);
                     self.side = Side::None;
                     toast(ctx, Good, "Template loaded", "Review it before running.");
                 }
                 Err(e) => toast(ctx, Danger, "Template failed", e),
             },
             // A reply for an earlier run, or for an agent no longer shown, is dropped.
-            Key2::Run(seq) if seq == self.run_seq => self.run_out = Some(r),
-            Key2::Approve => match r {
-                Ok(_) => {
-                    self.trust = None;
-                    toast(
-                        ctx,
-                        Good,
-                        "Agent approved",
-                        "Marked trusted after your review.",
-                    );
+            Key2::Run(seq) if seq == self.run_seq => {
+                self.run_out = Some(r);
+                self.run_news = RunNews::Unseen;
+                // The next frame's `background` reports it if this frame does not show it.
+                if let Some(egui) = &self.repaint {
+                    egui.request_repaint();
                 }
+            }
+            Key2::Approve(seq) => match r {
+                Ok(d) if text(&d, "trustLabel") == "trusted" => {
+                    let said = if seq == self.agent_seq {
+                        self.trust = None;
+                        "Marked trusted after your review."
+                    } else {
+                        "The agent you reviewed before is marked trusted."
+                    };
+                    toast(ctx, Good, "Agent approved", said);
+                }
+                Ok(_) => toast(ctx, Danger, "Couldn't approve", "approval was refused"),
                 Err(e) => toast(ctx, Danger, "Couldn't approve", e),
             },
             _ => {}
@@ -482,8 +517,48 @@ impl Builder {
         }
     }
 
-    /// Shows another agent: an earlier run's result no longer applies to it.
-    fn set_spec(&mut self, s: Value) {
+    /// Says how a run ended, or what it asks, when the Run flyout was not there to show it.
+    fn report_run(&self, ctx: &AreaCtx<'_>) {
+        use ToastTone::{Danger, Ok as Good, Warn};
+        let Some(out) = &self.run_out else { return };
+        let name = self.spec.as_ref().map_or("", |sp| text(sp, "name"));
+        // The order of `run_result`.
+        let (tone, title, said) = match out {
+            Ok(d) if d.get("paused").is_some_and(Value::is_object) => (
+                Warn,
+                "Waiting for your approval",
+                format!(
+                    "{}. Open Run in the Agent Builder to approve or deny.",
+                    text(&d["paused"], "label")
+                ),
+            ),
+            Ok(d) if d.get("blocked").and_then(Value::as_bool) == Some(true) => {
+                (Danger, "Run blocked", text(d, "reason").to_owned())
+            }
+            Ok(d) if !text(d, "error").is_empty() => {
+                (Danger, "Run failed", text(d, "error").to_owned())
+            }
+            Ok(d) if text(d, "output").is_empty() => (
+                Good,
+                "Run finished",
+                "(the agent produced no output)".to_owned(),
+            ),
+            Ok(_) => (
+                Good,
+                "Run finished",
+                "Open Run in the Agent Builder to read its output.".to_owned(),
+            ),
+            Err(e) => (Danger, "Run failed", e.clone()),
+        };
+        toast(ctx, tone, title, format!("\"{name}\": {said}"));
+    }
+
+    /// Shows an agent with its own trust: what belonged to the one before no longer applies.
+    fn set_spec(&mut self, s: Value, trust: Trust) {
+        if self.spec_id() != text(&s, "spec_id") {
+            self.agent_seq += 1;
+        }
+        self.trust = trust;
         self.run_seq += 1;
         self.run_out = None;
         self.baseline = Some(s.clone());
@@ -502,12 +577,11 @@ impl Builder {
         self.baseline = Some(sp.clone());
     }
 
-    /// A new local agent: another agent's trust label does not apply to it.
+    /// A new agent, made here and so trusted.
     fn fresh(&mut self) {
-        self.trust = None;
         self.nonce += 1;
         let s = spec::new_spec("New agent", now_ms(), self.nonce);
-        self.set_spec(s);
+        self.set_spec(s, None);
     }
 
     fn open_side(&mut self, ctx: &AreaCtx<'_>, side: Side) {
@@ -735,7 +809,7 @@ impl Builder {
                         let b = tooltip(ui.button("Approve after review"), "Approve|Mark this agent trusted so it can run. Only approve after reviewing every step, tool, connection, and credential it declares.");
                         if b.clicked() {
                             let id = self.spec_id();
-                            self.post(ctx, Key2::Approve, "/api/agent/trust", &json!({ "id": id }));
+                            self.post(ctx, Key2::Approve(self.agent_seq), "/api/agent/trust", &json!({ "id": id }));
                         }
                     }
                 });
@@ -1479,6 +1553,7 @@ impl Builder {
             );
         }
         self.run_result(ui, p, ctx);
+        self.run_news = RunNews::Seen;
     }
 }
 
