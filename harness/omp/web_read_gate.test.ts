@@ -180,8 +180,15 @@ describe("callGate (P-AUTO.FULL2)", () => {
   });
 
   test("what omp asks about itself, and files, are not asked about twice", async () => {
-    for (const [tool, ctx] of [["bash", main], ["eval", main], ["browser_open", main], ["read", sub], ["write", sub], ["sandbox_grant_dir", sub]] as const) {
+    for (const [tool, ctx] of [["bash", main], ["eval", main], ["browser_open", main], ["read", sub], ["write", sub], ["write", main], ["sandbox_grant_dir", sub]] as const) {
       expect([tool, await asking({}, tool, ctx)]).toEqual([tool, { block: undefined, seen: [] }]);
+    }
+  });
+
+  test("a sub-agent's edit and its own sub-agents are asked about for the main session only, which alone runs a goal", async () => {
+    for (const tool of ["write", "edit", "ast_edit", "task"]) {
+      expect((await asking({ data: { allow: true } }, tool, sub, { LUCID_INTERJECT_TARGET: "master" })).seen).toHaveLength(1);
+      expect((await asking({}, tool, main, { LUCID_INTERJECT_TARGET: "master" })).seen).toEqual([]);
     }
   });
 

@@ -22,6 +22,7 @@
 // clean -f / push --force) prompts despite a standing program allow or this-turn scope. Full auto (danger mode;
 // a T4 loop dial; Fleet full auto-mode) runs it too: P-AUTO.FULL1 (ADR-0639). Only managed policy stops full auto.
 
+import type { DialRow } from "./goal_dial.ts"; // P-GOAL.DIAL2 (ADR-0866)
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -357,23 +358,13 @@ export function classifyEval(): ExecClass {
 // ── the unattended loop dial (ADR-0067) ──────────────────────────────────────────────────────────────
 // The /goal loop runs with no human to prompt, so risk awareness becomes a STANDING posture: a per-
 // command-TYPE ceiling. A command auto-runs in the loop IFF its classified tier ≤ that type's dial AND
-// it isn't catastrophic (T4 always blocks). An UNCONFIGURED dial defaults to the SAFEST posture (T0).
+// it isn't catastrophic (T4 runs at a T4 dial only). A row the user did not set stands at DIAL_DEFAULT (goal_dial.ts).
 
 /** Command/tool TYPES the dial matrix exposes (the normalizeToolName classes that can mutate/reach out).
  *  read + search are fixed T0 (no dial row). */
-export type DialType = "shell" | "edit" | "delete" | "web-fetch" | "web-search" | "subagent";
+export type DialType = DialRow;
 export const DIAL_TYPES: DialType[] = ["shell", "edit", "delete", "web-fetch", "web-search", "subagent"];
 export type LoopDial = Partial<Record<DialType, RiskTier>>;
-
-/** The intrinsic tier of a non-shell tool TYPE (shell's tier is per-command from the classifier). */
-export const TOOL_TYPE_TIER: Record<DialType, RiskTier> = {
-  shell: "T2",        // (only used as a fallback; real shell calls carry a per-command tier)
-  edit: "T1",         // local-mutate
-  delete: "T3",       // destructive
-  "web-fetch": "T2",  // reach-out
-  "web-search": "T2", // reach-out
-  subagent: "T2",     // spawns more agent work
-};
 
 /** Pure loop decision: may a command of `tier` auto-run under a dial set to `dialMax`? Auto iff tier ≤ dialMax,
  *  so T4 (catastrophic) runs only under a T4 "full auto" dial. An absent dial defaults to T0 (the safest,

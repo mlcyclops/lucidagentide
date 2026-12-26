@@ -30403,3 +30403,21 @@ A shim cannot pass Bun flags. `BUN_OPTIONS` can, but every program the agent sta
 **Proof.** `make demo-P-AUTO.FULL2`: `full_auto_live.test.ts` runs the installed omp, the real backend and the real lane manager with an offline model, and looks at the disk and the pages: `rm -rf`, `eval`, a write and a page that is on no list, by the agent and by a sub-agent, in the main chat and in a lane, all ran and no card was shown; with the gate's route taken out the sub-agents' four calls fail. `demo_p_auto_full2.mjs` drives the picker, the risk note, the badge and a restart in a real browser.
 
 **Consequences.** In full auto the agent can delete files, push and open any site with nobody looking; that is what the risk note says. Outside of full auto a sub-agent can now run commands, so its risky ones show cards that were refusals before.
+
+## ADR-0866: P-GOAL.DIAL2, every row of the /goal dial holds (2026-12-25)
+
+**Status:** accepted. Completes ADR-0067.
+
+**Context.** The `/goal` setup sheet has a dial with six rows. Only Shell was applied; Edit files, Delete, Web fetch, Web search and Subagents could be moved and were written into the report, but no call was held back by them. Each row stood at T0 until the user moved it, so applying them as they stood would have left a goal unable to write a file.
+
+**Decision.**
+1. A call is held back when its row stands below the call's tier: an edit is T1, a web page, a search and a sub-agent T2, a delete T3. Shell commands keep their own tier. It is a block, not a question: nobody sits in front of a goal. The report lists it.
+2. A row the user did not move stands where a goal can do its work: Edit T1, Web fetch, Web search and Subagents T2, as goals have worked so far. Shell stays at T0, and Delete is T0 as well, so an edit that removes a file is now blocked until the user allows it, like `rm` before. `desktop/goal_dial.ts` has the defaults, for the engine and the sheet alike.
+3. The dial holds for the sub-agents of a goal: the security gate asks the engine about their edits and their own sub-agents (`harness/omp/call_gate.ts`). For the main session outside of a goal the answer is yes at once; a lane runs no goal and does not ask.
+4. The organization's ceiling (`security.loop.maxAutoTier`) caps every row, as ADR-0068 says. At T1 a goal now neither opens pages nor delegates.
+5. A row that allows web pages does not open a site that is not on the user's list: the website rules (ADR-0062, ADR-0864) still decide.
+6. The sheet says for each row but Shell whether its calls are allowed or blocked. In full auto (ADR-0865) every row stands at T4 and cannot be moved.
+
+**Proof.** `make demo-P-GOAL.DIAL2`: `full_auto_live.test.ts` runs ten goals with the installed omp and an offline model and looks at the disk and the pages (the defaults, rows turned down, for the agent and for a sub-agent, and full auto); `demo_p_goal_dial2.mjs` moves the rows in a real browser.
+
+**Consequences.** A user who had moved one of these rows below its default gets what the row says from now on. A tool of an MCP server falls under no row.

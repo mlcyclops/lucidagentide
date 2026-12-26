@@ -168,6 +168,7 @@ import { hostedAnswerToKeep, startP2PHost, stopP2PHost, p2pHostActive, p2pHostSt
 import type { CollabOptions } from "../collab/frames.ts"; // P-COLLAB.14 (ADR-0228): edit-guest model+folder pickers
 import { loadDockState, saveDockState, clampToViewport, snapDecision, participantSummary, isCollapsed, orderBindAddresses, redactShareSnapshot, classifyInviteLink, defaultShape, JOIN_DOCK_KEY, type DockShape, type DockState, type DockStorage, type ShareSnapshot } from "./share_dock.ts"; // P-SHARE.1/2/3 + P-COLLAB.20 (ADR-0242) + P-VOICE.4 (ADR-0248): the floating Share / Join / Voice docks
 import { dockHoldsFocus, showDock } from "./share_dock_dom.ts"; // #806: dock stacking (DOM half)
+import { DIAL_DEFAULT, ROW_TIER } from "../goal_dial.ts"; // P-GOAL.DIAL2 (ADR-0866)
 import { autoRiskModal, closeFleetGrid, fleetGridState, initFleetGrid, minimizeFleetGrid, mountFleetPill, openFleetGrid, paintLanePreview, pushToNewLane, revealFleetLane } from "./fleet_grid.ts"; // P-FLEET.L1/L2: local engine lanes as a movable fleet grid; P-PUSH.PAR1: Push now spawns a worktree lane
 import { forgetLaneReviewNotes, initLaneReview, openLaneReview, pruneLaneReviewNotes } from "./lane_review_panel.ts"; // P-DIFFNOTE.1 (ADR-0782): Review changes on a lane, line notes sent as one prompt
 import { closeFleetOrbit, fleetHome, fleetOrbitShown, initFleetOrbit, noteSpokeAsk, openFleetOrbit, paintSpokePreview, renderSpokeBanner } from "./fleet_orbit.ts"; // P-FLEET.L17: the hub-and-spoke Fleet Orbit view + the spoke takeover banner
@@ -16462,9 +16463,9 @@ function openGoalForm(): void {
         </div>
         <div class="goal-ckr-why" id="goalCkrWhy"></div>
         <details class="goal-dial" id="goalDial">
-          <summary>${icon("shield", 13)} Speed vs risk <span class="goal-opt">per-command auto-run ceiling for this unattended run</span> ${goalInfoDot("Speed ↔ risk dial|The loop runs with no human to ask, so you set a STANDING posture per command type: how risky a command may be before it auto-runs. Slide left (green) for the safest, most-blocking run; right (red) to let more through. Anything past the dial is BLOCKED and logged in the After-Action Report. Catastrophic commands (rm -rf, sudo, pipe-to-shell…) run only with the dial at T4, full auto; your organization's policy can still block them.")}</summary>
+          <summary>${icon("shield", 13)} Speed vs risk <span class="goal-opt">per-command auto-run ceiling for this unattended run</span> ${goalInfoDot("Speed ↔ risk dial|The loop runs with no human to ask, so you set a STANDING posture per command type: how risky a command may be before it auto-runs. Slide left (green) for the safest, most-blocking run; right (red) to let more through. Anything past the dial is BLOCKED and logged in the After-Action Report, for its sub-agents too. Catastrophic commands (rm -rf, sudo, pipe-to-shell…) run only with the dial at T4, full auto; your organization's policy can still block them.")}</summary>
           <div class="goal-dial-grid" id="goalDialGrid"></div>
-          <div class="goal-dial-foot">${icon("info", 11)} Catastrophic commands (rm -rf, sudo, pipe-to-shell…) run only at T4, full auto. Default is the safest (T0) posture.</div>
+          <div class="goal-dial-foot">${icon("info", 11)} <span id="goalDialFoot">${state.uiMode === "auto" ? "Full auto is on, so this goal runs with every row at T4." : "Until you move a row, the goal may edit files, use the web and delegate, but runs read-only commands only and deletes nothing. Catastrophic commands (rm -rf, sudo, pipe-to-shell) run only at T4, full auto."}</span></div>
         </details>
       </section>
       <section class="goal-step" data-step="5">
@@ -17673,18 +17674,23 @@ function loadGoalDial(): GoalDial {
   try { const v = JSON.parse(localStorage.getItem("lucid.goalDial") || "{}"); return v && typeof v === "object" ? v : {}; } catch { return {}; }
 }
 /** Build the slider matrix into #goalDialGrid and return a reader for the current dial. Persists to
- *  localStorage so the user's posture sticks across runs. Default = T0 (the safest, most-blocking). */
+ *  localStorage so the user's posture sticks across runs. A row never moved stands at DIAL_DEFAULT; in full auto every
+ *  row stands at T4 and cannot be moved (ADR-0865). */
 function buildGoalDial(ov: HTMLElement): () => GoalDial {
   const dial = loadGoalDial();
   const grid = $("#goalDialGrid", ov) as HTMLElement | null;
   if (!grid) return () => ({});
-  const tierOf = (k: keyof NonNullable<GoalDial>) => (dial[k] ?? "T0") as typeof GOAL_DIAL_TIERS[number];
+  const auto = state.uiMode === "auto";
+  const tierOf = (k: keyof NonNullable<GoalDial>) => auto ? "T4" as const : dial[k] ?? DIAL_DEFAULT[k];
+  // Only a shell command has a tier of its own. Every other row is one kind of call, so its stop means yes or no.
+  const labelOf = (k: keyof NonNullable<GoalDial>, i: number) =>
+    k === "shell" || i === GOAL_DIAL_MAX ? GOAL_DIAL_TIER_LABEL[GOAL_DIAL_TIERS[i]!] : i >= GOAL_DIAL_TIERS.indexOf(ROW_TIER[k]) ? "allowed" : "blocked";
   grid.innerHTML = GOAL_DIAL_ROWS.map(([k, label]) => {
     const idx = Math.max(0, GOAL_DIAL_TIERS.indexOf(tierOf(k)));
     return `<div class="goal-dial-row">
       <span class="goal-dial-name">${esc(label)}</span>
-      <input type="range" class="goal-dial-slider" min="0" max="${GOAL_DIAL_MAX}" step="1" value="${idx}" data-dk="${esc(String(k))}" style="--dial:${idx / GOAL_DIAL_MAX}" aria-label="${esc(label)} auto-run ceiling"/>
-      <span class="goal-dial-tier" data-dt="${esc(String(k))}">${GOAL_DIAL_TIERS[idx]}<i>${GOAL_DIAL_TIER_LABEL[GOAL_DIAL_TIERS[idx]!]}</i></span>
+      <input type="range" class="goal-dial-slider" min="0" max="${GOAL_DIAL_MAX}" step="1" value="${idx}" data-dk="${esc(String(k))}" style="--dial:${idx / GOAL_DIAL_MAX}" aria-label="${esc(label)} auto-run ceiling"${auto ? " disabled" : ""}/>
+      <span class="goal-dial-tier" data-dt="${esc(String(k))}">${GOAL_DIAL_TIERS[idx]}<i>${labelOf(k, idx)}</i></span>
     </div>`;
   }).join("");
   grid.addEventListener("input", (e) => {
@@ -17696,7 +17702,7 @@ function buildGoalDial(ov: HTMLElement): () => GoalDial {
     try { localStorage.setItem("lucid.goalDial", JSON.stringify(dial)); } catch { /* private mode */ }
     s.style.setProperty("--dial", String(Number(s.value) / GOAL_DIAL_MAX));
     const badge = $(`[data-dt="${k}"]`, ov) as HTMLElement | null;
-    if (badge) badge.innerHTML = `${tier}<i>${GOAL_DIAL_TIER_LABEL[tier]}</i>`;
+    if (badge) badge.innerHTML = `${tier}<i>${labelOf(k, Number(s.value))}</i>`;
   });
   return () => ({ ...dial });
 }

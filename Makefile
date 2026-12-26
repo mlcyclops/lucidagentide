@@ -2431,6 +2431,11 @@ demo-P-AUTO.FULL2: ## P-AUTO.FULL2 (ADR-0865): full auto for the main chat, and 
 	$(BUN) test $(TEST_IGNORES) desktop/full_auto_live.test.ts harness/omp/web_read_gate.test.ts desktop/build_flavor.test.ts desktop/egress_policy.test.ts desktop/fleet_lanes.test.ts desktop/lane_channel.test.ts harness/adr_numbering.test.ts
 	@if [ -n "$$CHROME_PATH" ]; then $(BUN) desktop/scripts/demo_p_auto_full2.mjs; else echo "demo-P-AUTO.FULL2: set CHROME_PATH to a Chromium to run the real-UI proof"; fi
 
+.PHONY: demo-P-GOAL.DIAL2
+demo-P-GOAL.DIAL2: ## P-GOAL.DIAL2 (ADR-0866): every row of the /goal dial holds. The installed omp with an offline model runs goals: the default writes files and delegates but removes nothing, a row turned down stops its calls, a sub-agent's too, and a goal started in full auto runs everything. Real-UI proof (the setup sheet's dial, wide and narrow, both themes, own engine): CHROME_PATH=<a Chromium> after `cd desktop && bun run build-renderer`
+	$(BUN) test $(TEST_IGNORES) desktop/full_auto_live.test.ts desktop/goal_dial.test.ts desktop/exec_policy.test.ts desktop/loop_report.test.ts harness/omp/web_read_gate.test.ts harness/adr_numbering.test.ts
+	@if [ -n "$$CHROME_PATH" ]; then $(BUN) desktop/scripts/demo_p_goal_dial2.mjs; else echo "demo-P-GOAL.DIAL2: set CHROME_PATH to a Chromium to run the real-UI proof"; fi
+
 .PHONY: demo-P-FLEET.ASK1
 demo-P-FLEET.ASK1: ## P-FLEET.ASK1 (ADR-0862): an answer to a Fleet request names the request, an allow counts 500 ms after it opened, and every window sends the id it painted. Needs `bun run build-holder` (Rust). Real-UI proof (every window, wide and narrow, both themes, spacing audited, own engine): CHROME_PATH=<a Chromium> after `cd desktop && bun run build-renderer`
 	cd desktop && $(BUN) run build-holder
