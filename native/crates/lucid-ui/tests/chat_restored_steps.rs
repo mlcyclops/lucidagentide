@@ -205,3 +205,48 @@ fn a_session_opened_again_shows_its_steps_before_the_engine_answers() {
     assert!(has(&h, "answer one"));
     assert_eq!(restored(&h), 1);
 }
+
+/// Session `s1` with `page`, opened while its turn still runs a command.
+fn opened_running(page: &str) -> Harness<'static, Chat> {
+    let status = json!({"ok": true,
+        "data": {"running": true, "sessionId": "s1", "turnId": "t9", "startedAt": 0}});
+    let snapshot = json!({"type": "turn-snapshot", "snapshot": {"turnId": "t9", "running": true,
+        "sessionId": "s1", "startedAt": 0, "pending": [], "text": "so far", "prompt": "now"}});
+    let tool = json!({"type": "tool", "id": "c1", "name": "bash", "detail": "cargo test"});
+    let engine = Fake::default()
+        .on(PAGE, Ok(page))
+        .on("/api/chat/status", Ok(&status.to_string()))
+        .on("/api/chat/attach", Ok(&format!("{snapshot}\n{tool}")));
+    let mut h = chat(&engine);
+    open(&mut h, "s1");
+    h
+}
+
+#[test]
+fn a_running_turn_shows_only_its_live_steps() {
+    const OLDER: &str = "2 steps \u{b7} restored";
+    let steps = json!([tools(1, &["read", "grep"]), tools(2, &["edit"])]);
+    let live = |h: &Harness<'static, Chat>| {
+        h.query_all_by_role_and_label(Role::DisclosureTriangle, "cargo test")
+            .count()
+    };
+
+    // With and without a part of the answer in the transcript.
+    let mut messages = vec![ask("before", 1), answer("done before"), ask("now", 2)];
+    for _ in 0..2 {
+        let h = opened_running(&page(&json!(messages), messages.len(), &steps));
+        assert!(has(&h, "so far"), "the live turn");
+        assert_eq!(live(&h), 1);
+        assert_eq!(restored(&h), 1, "the older turn's only");
+        assert!(top(&h, "before") < top(&h, OLDER));
+        assert!(top(&h, OLDER) < top(&h, "done before"));
+        messages.push(answer("part"));
+    }
+
+    // Its prompt is not in the transcript yet: the turn before stays whole.
+    let messages = json!([ask("before", 1), answer("done before")]);
+    let h = opened_running(&page(&messages, 2, &steps));
+    assert_eq!(live(&h), 1);
+    assert_eq!(restored(&h), 1);
+    assert!(has(&h, OLDER) && has(&h, "done before"));
+}

@@ -200,23 +200,71 @@ pub fn steps_ui(ui: &mut Ui, id: Id, steps: &[ToolStep], phase: TurnPhase, took_
         id,
         head: &head,
         phase,
-        least: 0.0,
+        width: rows_width(ui, &drawn),
     };
     window_ui(ui, &frame, steps, &drawn, |_| {});
 }
 
 /// The step window of a restored turn (`restoredTurnHtml`): collapsed under `head`, a row per call with
 /// what was recorded of it, then the calls that failed. `id` must be unique to the turn.
+///
+/// The rows exist only while the window is open. `measured` keeps how wide they want to be, and the
+/// pixels per point that was measured at: the closed window is that wide too.
 pub(in super::super) fn restored_ui(
     ui: &mut Ui,
     id: Id,
     head: &str,
     steps: &[ToolStep],
     fails: &[ToolFailEntry],
+    measured: &mut Option<(f32, f32)>,
 ) {
+    /// More than the head's height.
+    const HEAD_ROOM: f32 = 48.0;
     let pad = egui::vec2(11.0, 8.0);
+    let open = is_open(ui, id, Open::No) == Open::Yes;
+    let place =
+        egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), HEAD_ROOM));
+    let ppp = ui.ctx().pixels_per_point();
+    let known = measured
+        .filter(|(at, _)| at.to_bits() == ppp.to_bits())
+        .map(|(_, width)| width);
+    // A closed window that is out of sight is measured when it comes into view.
+    let measure = known.is_none() && (open || ui.is_rect_visible(place));
+    let drawn = if open || measure {
+        restored_rows(ui, id, steps)
+    } else {
+        Vec::new()
+    };
+    if measure {
+        let mut width = rows_width(ui, &drawn);
+        if !fails.is_empty() {
+            width = width.max(list_width(ui, fails) + pad.x * 2.0);
+        }
+        *measured = Some((ppp, width));
+    }
+    let frame = Frame {
+        id,
+        head,
+        phase: TurnPhase::Settled,
+        width: measured.map_or(0.0, |(_, width)| width),
+    };
+    window_ui(ui, &frame, steps, &drawn, |ui| {
+        if fails.is_empty() {
+            return;
+        }
+        if !steps.is_empty() {
+            rule(ui);
+        }
+        padded(ui, pad, |ui| {
+            list_ui(ui, id.with("fails"), RESTORED_FAILS_TITLE, fails);
+        });
+    });
+}
+
+/// A row per restored call.
+fn restored_rows<'a>(ui: &Ui, id: Id, steps: &'a [ToolStep]) -> Vec<Drawn<'a>> {
     let l = look(ui.ctx());
-    let drawn: Vec<Drawn<'_>> = steps
+    steps
         .iter()
         .enumerate()
         .map(|(index, s)| {
@@ -253,29 +301,12 @@ pub(in super::super) fn restored_ui(
                 doing: detail,
             }
         })
-        .collect();
-    let least = if fails.is_empty() {
-        0.0
-    } else {
-        list_width(ui, fails) + pad.x * 2.0
-    };
-    let frame = Frame {
-        id,
-        head,
-        phase: TurnPhase::Settled,
-        least,
-    };
-    window_ui(ui, &frame, steps, &drawn, |ui| {
-        if fails.is_empty() {
-            return;
-        }
-        if !steps.is_empty() {
-            rule(ui);
-        }
-        padded(ui, pad, |ui| {
-            list_ui(ui, id.with("fails"), RESTORED_FAILS_TITLE, fails);
-        });
-    });
+        .collect()
+}
+
+/// The width the widest of `drawn` wants.
+fn rows_width(ui: &Ui, drawn: &[Drawn<'_>]) -> f32 {
+    drawn.iter().map(|d| d.row.width(ui)).fold(0.0, f32::max)
 }
 
 /// The box around a turn's step rows.
@@ -283,8 +314,8 @@ struct Frame<'a> {
     id: Id,
     head: &'a str,
     phase: TurnPhase,
-    /// The width its body wants besides the rows' own.
-    least: f32,
+    /// The width its body wants, open or not.
+    width: f32,
 }
 
 /// Draws `drawn` in the folding window `frame`, and `tail` under the rows.
@@ -298,10 +329,6 @@ fn window_ui(
     let l = look(ui.ctx());
     let (id, head) = (frame.id, frame.head);
     let live = frame.phase == TurnPhase::Live;
-    let width = drawn
-        .iter()
-        .map(|d| d.row.width(ui))
-        .fold(frame.least, f32::max);
     let open = is_open(ui, id, if live { Open::Yes } else { Open::No });
     let count = steps.len().to_string();
     let window = Fold::new(
@@ -316,7 +343,7 @@ fn window_ui(
         }],
     )
     .count(live.then_some(count.as_str()))
-    .body_width(width)
+    .body_width(frame.width)
     .max_height(ui.ctx().content_rect().height() * 0.7);
     let window = if live { window.follow() } else { window };
     let pressed = window.show(ui, open, |ui| {

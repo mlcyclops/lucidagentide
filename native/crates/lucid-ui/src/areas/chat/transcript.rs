@@ -271,6 +271,8 @@ pub struct RestoredSteps {
     head: Option<String>,
     tools: Vec<ToolStep>,
     fails: Vec<ToolFailEntry>,
+    /// The pixels per point and the width the step window was measured at.
+    measured: Option<(f32, f32)>,
 }
 
 impl RestoredSteps {
@@ -285,6 +287,7 @@ impl RestoredSteps {
                 .collect(),
             thinking: turn.thinking,
             fails: turn.fails,
+            measured: None,
         }
     }
 
@@ -295,7 +298,8 @@ impl RestoredSteps {
         }
         ui.add_space(8.0);
         if let Some(head) = &self.head {
-            restored_ui(ui, id.with("steps"), head, &self.tools, &self.fails);
+            let (tools, fails) = (&self.tools, &self.fails);
+            restored_ui(ui, id.with("steps"), head, tools, fails, &mut self.measured);
             ui.add_space(2.0);
         }
     }
@@ -451,11 +455,17 @@ impl Transcript {
     }
 
     /// Opens the live turn of an adopted stream and returns its index. Saved answers to the
-    /// last prompt go: the turn's snapshot carries the whole answer (`priorTurnContext`).
+    /// last prompt go: the turn's snapshot carries the whole answer (`priorTurnContext`). So does the
+    /// restored activity of that turn, which the live turn stands for; older turns keep theirs.
     pub fn resume_live(&mut self) -> usize {
         self.settle();
-        while matches!(self.entries.last(), Some(Entry::Assistant(_))) {
-            self.entries.pop();
+        // Activity at the very end is the running turn's. When its prompt is not in the transcript yet,
+        // the answer above belongs to the turn before.
+        if !self.pop_restored_steps() {
+            while matches!(self.entries.last(), Some(Entry::Assistant(_))) {
+                self.entries.pop();
+            }
+            self.pop_restored_steps();
         }
         let at = self.entries.len();
         self.live = Some(at);
@@ -464,6 +474,15 @@ impl Transcript {
             ..AssistantTurn::default()
         }));
         at
+    }
+
+    /// Takes away restored activity that ends the thread; false when something else does.
+    fn pop_restored_steps(&mut self) -> bool {
+        let ends = matches!(self.entries.last(), Some(Entry::Restored(_)));
+        if ends {
+            self.entries.pop();
+        }
+        ends
     }
 
     /// Adds a notice after everything so far.
