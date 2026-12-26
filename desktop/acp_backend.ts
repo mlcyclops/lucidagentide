@@ -931,12 +931,12 @@ class Backend {
   permissionMode: "auto" | "ask" = "auto";
   /** P-AUTO.FULL2 (ADR-0865): Agent asks about nothing. Only where Agent runs: Ask and Plan are never full auto. */
   private fullAutoOn = false;
-  /** Somebody else speaks in this turn: a guest with the edit link of a shared session. The user's choice to be asked
-   *  nothing is not theirs, so the turn asks as Agent does. */
+  /** The words of this turn came over the edit link of a shared session, and the user turned full auto off for those
+   *  (Share, `guestFullAuto`): the turn asks as Agent does. */
   private guestSpeaks = false;
   get fullAuto(): boolean { return this.fullAutoOn && !this.guestSpeaks && this.permissionMode === "auto" && this.currentModeId !== "plan"; }
-  /** A guest's words reach the agent now, or with the next turn when none runs. Holds until a turn ends. */
-  guestSpoke(): void { this.guestSpeaks = true; }
+  /** Words from an edit link reach the agent now, or with the next turn when none runs. Holds until a turn ends. */
+  guestSpoke(): void { if (loadSettings().guestFullAuto === false) this.guestSpeaks = true; }
   /** dev.ts: the choice of the last run. */
   restoreFullAuto(on: boolean): void { this.fullAutoOn = on; }
   // CREATOR-0: true only after setUiMode("creator") in a Creator build. It selects the Creator workspace

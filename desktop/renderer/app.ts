@@ -358,7 +358,7 @@ const state = {
   configCached: false, // P-IDE.1d: current config came from the local cache; live refresh pending
   configWarming: false, // P-IDE.1d: a warm cycle is in flight (session still starting); picker shows the spinner
   uiMode: "agent" as UiModeId, // P-ACP.2/3 + CREATOR-0: composer mode (derived from backend)
-  fullAuto: { allowed: true, accepted: false }, // P-AUTO.FULL2: may it be chosen, was its risk accepted
+  fullAuto: { allowed: true, accepted: false, guests: true }, // P-AUTO.FULL2: may it be chosen, was its risk accepted, do edit links follow it
   // CREATOR-0 (ADR-0279): this build's identity. Null until /api/build-info answers, and the ONLY thing
   // that may reveal a Creator surface - never a persisted setting, never a role.
   buildInfo: null as BuildInfoView | null,
@@ -18095,6 +18095,11 @@ const RELAY_GLYPH = `<svg class="relay-glyph" viewBox="0 0 24 24" width="22" hei
   + `<path class="rg-w1" d="M8.2 8.2a5.4 5.4 0 0 0 0 7.6M15.8 8.2a5.4 5.4 0 0 1 0 7.6"/>`
   + `<path class="rg-w2" d="M5.1 5.1a9.8 9.8 0 0 0 0 13.8M18.9 5.1a9.8 9.8 0 0 1 0 13.8"/></svg>`;
 
+/** P-AUTO.FULL2 (ADR-0865): whether prompts from an edit link run in the main chat's full auto. On, so the user's own
+ *  phone is not stopped by a card it cannot answer; the words say what that means for anybody else with the link. */
+function guestAutoHtml(): string {
+  return `<label class="share-check"><input type="checkbox" id="shareGuestAuto" ${state.fullAuto.guests ? "checked" : ""} /> <span><b>Prompts from the edit link follow my full auto</b> - while this chat is in full auto, they run without asking, from your phone too. <b>Anyone with that link can then run commands on this computer.</b> Off, each risky step waits for you at this desk.</span></label>`;
+}
 function shareBodyHtml(st: CollabShareStatus | null, p2p?: CollabP2PConfig | null, auth?: { gated: boolean; signedIn: boolean; email?: string }, collapsed: Record<string, boolean> = {}, ui?: { allowEdit: boolean; preferDirect: boolean }): string {
   if (!st) return `<div class="share-err">${icon("info", 14)} Couldn't reach the backend. Is the GUI server running?</div>`;
   if (st.active) {
@@ -18140,7 +18145,7 @@ function shareBodyHtml(st: CollabShareStatus | null, p2p?: CollabP2PConfig | nul
         <p class="share-hint">${hint}</p>
         ${v.showQr ? qrOf(v.phoneLink, v.phoneReach === "lan" ? "lan" : "public") : ""}`, collapsed);
     };
-    const editHint = "Send this to someone who should DRIVE this session - every prompt still runs here, through <b>your</b> approvals + security gate. The room key rides the link end-to-end; the relay never reads it.";
+    const editHint = "Send this to someone who should DRIVE this session - every prompt still runs here, through your security gate, and outside of full auto your approvals. The room key rides the link end-to-end; the relay never reads it.";
     const viewHint = st.allowEdit
       ? "Send this to someone who should only WATCH. Same room, same end-to-end key path - but no write token, so this link can never drive. Stop + reshare to rotate."
       : "Send this to someone running LUCID. It carries the room key end-to-end - the relay can never read the session. Anyone with the link can watch; stop + reshare to rotate.";
@@ -18150,6 +18155,7 @@ function shareBodyHtml(st: CollabShareStatus | null, p2p?: CollabP2PConfig | nul
       : inviteSec("sec-invite", "Invite link + QR", "View-only invite link", st.viewLink ?? "", st.browserLink || st.browserViewLink || "", viewHint, "shareViewLink");
     return `<div class="share-live-head"><span class="share-live-dot"></span> Live · ${esc(st.relayLabel ?? src)}${st.direct ? ` <span class="share-peer-tag direct">direct P2P</span>` : ""}${st.allowEdit ? ` <span class="share-peer-tag edit">can edit</span>` : ""}</div>`
       + inviteSections
+      + (st.allowEdit ? dockSec("sec-guest-auto", "Full auto", true, guestAutoHtml(), collapsed) : "")
       + dockSec("sec-participants", "Participants", true, `<ul class="share-peers" id="shareParticipants">${roster}</ul>`, collapsed)
       + `<div class="dock-foot"><button class="btn-mini danger" data-share-stop>${icon("close", 12)} Stop sharing</button></div>`;
   }
@@ -18187,6 +18193,7 @@ function shareBodyHtml(st: CollabShareStatus | null, p2p?: CollabP2PConfig | nul
     + dockSec("sec-options", "Sharing options", true, `
     <p class="share-hint">Starting a share opens an end-to-end-encrypted room and broadcasts this session live. You can stop any time.</p>
     <label class="share-check"><input type="checkbox" id="shareAllowEdit" ${allowEditChecked ? "checked" : ""} /> <span><b>Let a guest drive this session</b> (edit) - their prompts run here, through <b>your</b> approvals + security gate. Otherwise guests are view-only.</span></label>
+    ${guestAutoHtml()}
     <label class="share-check"><input type="checkbox" id="sharePreferP2P" ${preferDirect ? "checked" : ""} /> <span><b>Prefer a direct connection (WebRTC)</b> - the relay only helps you connect, then session data flows <b>peer-to-peer</b>. Falls back to the relay automatically if a direct link can't be formed.</span></label>
     <details class="share-ice" ${preferDirect ? "open" : ""}>
       <summary>STUN/TURN servers (help connect across networks / NAT)</summary>
@@ -18288,8 +18295,8 @@ function stopRelayTokenPush(): void {
 // P-COLLAB.15: set by runGuestPromptLocally so the NEXT send() attributes the broadcast to the guest author.
 let nextTurnFrom: string | null = null;
 /** P-AUTO.FULL2 (ADR-0865): what guests asked for, by its text, and who. A prompt can wait in the queue, for the
- *  network or for a retry, and it is still the guest's when it goes out: full auto is not for them. Edited by the
- *  user, it is the user's. At most 50, the oldest go first. */
+ *  network or for a retry, and it is still the guest's when it goes out: the user may have full auto off for them
+ *  (Share). Edited by the user, it is the user's. At most 50, the oldest go first. */
 const guestPrompts = new Map<string, string>();
 function runGuestPromptLocally(text: string, from: string, images?: string[]): void {
   const imgN = images?.length ?? 0;
@@ -18593,6 +18600,13 @@ function openSharePanel(): void {
   ov.addEventListener("change", async (ev) => {
     const t = ev.target as HTMLElement;
     if (t.id === "reconnEnable") { setReconnEnabled((t as HTMLInputElement).checked); return; } // P-REMOTE.10b
+    if (t.id === "shareGuestAuto") {
+      const on = (t as HTMLInputElement).checked;
+      const now = await bridge.setGuestFullAuto(on).catch(() => null);
+      if (now) state.fullAuto = now;
+      else { (t as HTMLInputElement).checked = !on; showToast({ tone: "warn", title: "Not saved", desc: "The engine did not answer, so the switch stands as it was.", timeout: 4000 }); }
+      return;
+    }
     if (t.id === "shareAllowEdit") { allowEditPref = (t as HTMLInputElement).checked; return; } // P-SHARE.2: survive re-render
     if (t.id === "sharePreferP2P") { preferP2PPref = (t as HTMLInputElement).checked; return; } // P-SHARE.2: survive re-render
     if (t.id === "shareServeHostSel") {

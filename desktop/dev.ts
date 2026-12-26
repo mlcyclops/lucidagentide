@@ -682,7 +682,7 @@ import { apiAuthorized, isAllowedRequest, reqShape, tokenValid } from "./origin_
 
 /** P-AUTO.FULL2 (ADR-0865): the organization may forbid "allow everything" for commands or for sites; full auto is both. */
 const fullAutoAllowed = (): boolean => dangerModeAllowed("exec") && dangerModeAllowed("egress");
-const fullAutoView = (): { allowed: boolean; accepted: boolean } => ({ allowed: fullAutoAllowed(), accepted: !!loadSettings().fleetAutoRiskAcceptedAt });
+const fullAutoView = (): { allowed: boolean; accepted: boolean; guests: boolean } => ({ allowed: fullAutoAllowed(), accepted: !!loadSettings().fleetAutoRiskAcceptedAt, guests: loadSettings().guestFullAuto !== false });
 
 /** Sanitize an untrusted /api/goal `dial` payload into a LoopDial — only known command types + valid
  *  risk tiers survive; everything else is dropped (the backend clamps it by the managed ceiling anyway). */
@@ -7303,6 +7303,12 @@ return Bun.serve({
           saveSettings(s);
         }
         return json({ ok: true, data: { ...modes, fullAuto: fullAutoView() } });
+      }
+      // P-AUTO.FULL2 (ADR-0865): Share's switch, whether prompts from an edit link follow the main chat's full auto.
+      if (p === "/api/collab/guest-auto" && req.method === "POST") {
+        const b = await readBody<{ on?: unknown }>(req);
+        const s = loadSettings(); s.guestFullAuto = b.on === true; saveSettings(s);
+        return json({ ok: true, data: fullAutoView() });
       }
       // P-ACP.3: the renderer's answer to a forwarded tool-permission request (Ask mode). optionId
       // empty/absent ⇒ deny (fail-closed).

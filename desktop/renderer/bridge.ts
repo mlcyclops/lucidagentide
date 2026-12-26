@@ -585,8 +585,9 @@ export interface EvalReportTurn {
 }
 export interface EvalReportResult { kind: string; id: string; rel: string | null; title: string }
 export interface ModeOption { id: string; name: string; description?: string }
-/** `fullAuto` (P-AUTO.FULL2): may it be chosen here, and was its risk accepted before. */
-export interface ModeState { available: ModeOption[]; current: string; ui?: UiModeId; permissionMode?: "auto" | "ask"; fullAuto?: { allowed: boolean; accepted: boolean } }
+/** `fullAuto` (P-AUTO.FULL2): may it be chosen here, was its risk accepted before, and do prompts from an edit link follow it. */
+export interface ModeState { available: ModeOption[]; current: string; ui?: UiModeId; permissionMode?: "auto" | "ask"; fullAuto?: FullAutoState }
+export interface FullAutoState { allowed: boolean; accepted: boolean; guests: boolean }
 export type UiModeId = "agent" | "auto" | "creator" | "ask" | "plan";
 export interface OmpCommand { name: string; description?: string; hint?: string }
 export interface SessionInfo { id: string; title: string; model: string; updatedAt: number; turns: number; kind?: "chat" | "kg-ingest"; live?: SessionLive; spoke?: string; archived?: true; imported?: true }
@@ -1296,6 +1297,7 @@ export interface LucidBridge {
   // P-ACP.3: the composer's Plan/Ask/Agent + answering a forwarded permission request.
   // CREATOR-0: `creator` is offered only in a Creator build; the backend folds it to `agent` elsewhere.
   setUiMode(uiMode: UiModeId, acceptRisk?: boolean): Promise<ModeState | null>;
+  setGuestFullAuto(on: boolean): Promise<FullAutoState | null>;
   respondPermission(id: string, optionId: string | null): Promise<unknown>;
   // P-ACP.4: Stop the in-flight turn (interrupt reply + tool calls).
   cancelChat(): Promise<unknown>;
@@ -2449,6 +2451,7 @@ export const bridge: LucidBridge = {
   lastModel: async () => (await getData("/api/model/last")) ?? "", // P-MODEL.2
   modes: () => getData("/api/modes"),
   setMode: (modeId) => post("/api/modes", { modeId }),
+  setGuestFullAuto: (on) => post("/api/collab/guest-auto", { on }),
   setUiMode: (uiMode, acceptRisk) => post("/api/uimode", { uiMode, ...(acceptRisk ? { acceptRisk } : {}) }),
   respondPermission: (id, optionId) => post("/api/chat/permission", { id, optionId }),
   cancelChat: async () => {

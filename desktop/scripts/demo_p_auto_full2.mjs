@@ -9,8 +9,9 @@
 //      on top at its middle (document.elementFromPoint) and auditBoxes (P-SPACING.1) passes;
 //   2. choosing Full auto the first time shows the risk note, Cancel leaves Agent, Accept turns it on, the badge says so;
 //   3. in full auto the agent removes a folder with rm -rf, a sub-agent too, and it opens a page: no card is shown;
-//   4. a guest of a shared session asks for the same command, at rest and from the queue: a card, and nothing runs before
-//      it is answered; the user's next prompt shows none (the share itself is played by the page's requests);
+//   4. a prompt from an edit link (the user's phone) runs without a card too; with the switch in the Share panel off it
+//      asks, at rest and from the queue, and nothing runs before the answer, while the user's next prompt shows no card
+//      (the share itself is played by the page's requests);
 //   5. a reload and a restart of the engine keep it; choosing Agent turns it off and the same command asks again.
 // It starts its own engine on a free port with its own HOME and an offline stand-in model, and its own Chromium.
 //
@@ -44,10 +45,10 @@ const CALLS = {
   "child": () => [rm("child")],
   "page": () => [{ tool: "read", args: { path: `${PAGES}/page` } }],
   "asks": () => [rm("asks")],
-  "guest": () => [rm("guest")], "queued": () => [rm("queued")], "mine": () => [rm("mine")],
+  "phone": () => [rm("phone")], "guest": () => [rm("guest")], "queued": () => [rm("queued")], "mine": () => [rm("mine")],
   "slow": () => [{ tool: "bash", args: { command: "sleep 6" } }],
 };
-for (const n of ["self", "child", "asks", "guest", "queued", "mine"]) mkdirSync(join(WS, `victim-${n}`));
+for (const n of ["self", "child", "asks", "phone", "guest", "queued", "mine"]) mkdirSync(join(WS, `victim-${n}`));
 const there = (n) => existsSync(join(WS, `victim-${n}`));
 
 const model = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) {
@@ -133,7 +134,7 @@ try {
       await openPicker();
       check(!(await kindsOpen()), `${where}: the kinds start closed`);
       await page.hover("[data-agent-kinds]");
-      await pause(250);
+      await page.waitForFunction(() => !document.querySelector("#agentKinds").hidden, { timeout: 3000 }).catch(() => {});
       check(await kindsOpen(), `${where}: hovering Agent opens them`);
       const buttons = await onTop(".popover .seg[data-cfg=mode] button, #agentKinds button");
       check(buttons.length >= 5, `${where}: Agent, Ask, Plan and the two kinds are there (${buttons.length})`);
@@ -208,6 +209,28 @@ try {
     await ended();
     check(there(name), `${name}: a no ran nothing`);
   };
+  const countCards = () => page.evaluate(() => { window.cards = 0; window.cardWatch?.disconnect(); window.cardWatch = new MutationObserver((ms) => { for (const m of ms) for (const n of m.addedNodes) if (n.nodeType === 1 && (n.matches(".perm") || n.querySelector(".perm"))) window.cards++; }); window.cardWatch.observe(document.body, { childList: true, subtree: true }); });
+  await countCards();
+  inbox = { text: "CALL: phone", from: "Phone" };
+  await ended();
+  await pause(800);
+  check(!there("phone") && (await page.evaluate(() => window.cards)) === 0, "a prompt from the edit link runs without a card");
+
+  await page.click("#railShare");
+  await page.waitForSelector("#shareGuestAuto", { timeout: 15_000 });
+  await pause(500);
+  await page.$eval("#shareGuestAuto", (e) => e.scrollIntoView({ block: "center" }));
+  await pause(300);
+  if (shots) await page.screenshot({ path: join(shots, "share-switch.png") });
+  const box = await page.$eval("#shareGuestAuto", (e) => { const r = e.getBoundingClientRect(); const x = r.x + r.width / 2, y = r.y + r.height / 2; return { x, y, on: e.checked, hit: document.elementFromPoint(x, y) === e }; });
+  check(box.on && box.hit, "Share shows the switch, on, with nothing over it");
+  const saved = page.waitForResponse((a) => a.url().endsWith("/api/collab/guest-auto"), { timeout: 10_000 });
+  await page.mouse.click(box.x, box.y);
+  check((await (await saved).json()).data?.guests === false, "the engine has the switch off");
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await pause(3000);
+  await gates();
+  await page.evaluate(() => { window.done = document.querySelector("#thread")?.textContent.split("finished").length - 1 || 0; });
   inbox = { text: "CALL: guest", from: "Guest" };
   await asked("guest");
   await say("slow");
@@ -217,7 +240,7 @@ try {
   await page.click("#queueChooser [data-qc-hold]");
   await ended();
   await asked("queued");
-  await page.evaluate(() => { window.cards = 0; new MutationObserver((ms) => { for (const m of ms) for (const n of m.addedNodes) if (n.nodeType === 1 && (n.matches(".perm") || n.querySelector(".perm"))) window.cards++; }).observe(document.body, { childList: true, subtree: true }); });
+  await countCards();
   await say("mine");
   await ended();
   await pause(800);
@@ -250,5 +273,5 @@ try {
 }
 
 if (problems.length) console.error(`P-AUTO.FULL2 FAILED: ${problems.length} problems.`);
-else console.log("P-AUTO.FULL2 passed: Agent opens its two kinds, full auto takes one risk note, then runs rm -rf, a sub-agent's too, and opens a page without a card, leaves a guest's prompts out, and survives a restart.");
+else console.log("P-AUTO.FULL2 passed: Agent opens its two kinds, full auto takes one risk note, then runs rm -rf, a sub-agent's too, and opens a page without a card, runs a prompt from an edit link the same way until Share's switch is off, and survives a restart.");
 process.exit(problems.length ? 1 : 0);
