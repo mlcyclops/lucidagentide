@@ -15,20 +15,24 @@ import { parseWebTargets, WebReads, type WebRule } from "./web_read_policy.ts";
 const ROOT = mkdtempSync(join(tmpdir(), "lucid-web-rule-"));
 afterAll(() => { rmSync(ROOT, { recursive: true, force: true, maxRetries: 5 }); });
 
+/** Runs the gate on GATE_INPUT. The pages are not real: what counts is whether the gate would open them. */
+const GATE_RUN = `
+globalThis.fetch = async () => new Response("page");
+const { webReadGate } = await import("../harness/omp/web_read_gate.ts");
+const { paths, dialog } = JSON.parse(process.env.GATE_INPUT);
+const ctx = dialog === null ? undefined : { hasUI: true, ui: { confirm: async () => dialog } };
+const out = {};
+for (const path of paths) out[path] = (await webReadGate("read", { path }, ctx, {}))?.reason ?? "opened";
+console.log("RESULT" + JSON.stringify(out));`;
+
 /** What the gate says without an engine (an editor, the terminal, a built agent), for `paths` given to `read`. */
 function gateHere(name: string, settings: object, whitelist: object, paths: string[], dialog?: boolean): Record<string, string> {
   const home = join(ROOT, name), file = join(home, ".omp", "lucid-gui.json");
   mkdirSync(join(home, ".omp"), { recursive: true });
   writeFileSync(file, JSON.stringify(settings));
   writeFileSync(join(home, ".omp", "lucid-whitelist.json"), JSON.stringify(whitelist));
-  const code = `
-const { webReadGate } = await import(${JSON.stringify(join(import.meta.dir, "..", "harness", "omp", "web_read_gate.ts"))});
-const ctx = ${dialog === undefined ? "undefined" : `{ hasUI: true, ui: { confirm: async () => ${dialog} } }`};
-const out = {};
-for (const path of ${JSON.stringify(paths)}) out[path] = (await webReadGate("read", { path }, ctx, {}))?.reason ?? "opened";
-console.log("RESULT" + JSON.stringify(out));`;
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(LUCID_|PI_|OMP_)/i.test(k)));
-  const r = Bun.spawnSync([process.execPath, "-e", `globalThis.fetch = async () => new Response("page"); ${code}`], { env: { ...env, HOME: home, USERPROFILE: home, APPDATA: join(home, "a"), LOCALAPPDATA: join(home, "l"), LUCID_GUI_SETTINGS_FILE: file } });
+  const r = Bun.spawnSync([process.execPath, "-e", GATE_RUN], { cwd: import.meta.dir, env: { ...env, GATE_INPUT: JSON.stringify({ paths, dialog: dialog ?? null }), HOME: home, USERPROFILE: home, APPDATA: join(home, "a"), LOCALAPPDATA: join(home, "l"), LUCID_GUI_SETTINGS_FILE: file } });
   const line = r.stdout.toString().split("\n").find((l) => l.startsWith("RESULT"));
   if (!line) throw new Error(r.stderr.toString().slice(-2000));
   return JSON.parse(line.slice(6));
