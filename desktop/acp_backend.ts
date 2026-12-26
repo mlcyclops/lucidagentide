@@ -930,9 +930,10 @@ class Backend {
   // decision instead of being auto-approved. The composer's 3-way Plan/Ask/Agent is derived from
   // (currentModeId, permissionMode). Fail-closed: no decision (timeout / disconnect) ⇒ deny.
   permissionMode: "auto" | "ask" = "auto";
-  /** P-AUTO.FULL2 (ADR-0865): Agent asks about nothing. Only where Agent runs: Ask and Plan are never full auto. */
+  /** P-AUTO.FULL2 (ADR-0865): Agent asks about nothing. Only where Agent runs: Ask and Plan are never full auto. Neither
+   *  is a scheduled goal: a timer starts it, from a file in the workspace, so the choice made in the chat is not for it. */
   private fullAutoOn = false;
-  get fullAuto(): boolean { return this.fullAutoOn && this.permissionMode === "auto" && this.currentModeId !== "plan"; }
+  get fullAuto(): boolean { return this.fullAutoOn && this.permissionMode === "auto" && this.currentModeId !== "plan" && !this.autoOwnsMain; }
   /** dev.ts: the choice of the last run. */
   restoreFullAuto(on: boolean): void { this.fullAutoOn = on; }
   // CREATOR-0: true only after setUiMode("creator") in a Creator build. It selects the Creator workspace

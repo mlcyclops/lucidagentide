@@ -50,8 +50,11 @@ const GOALS: Record<string, [LoopDial, "self" | "sub", Kind, boolean]> = {
   goal_nosub_write: [{ subagent: "T1" }, "sub", "write", false],
   goal_auto_rm: [{ shell: "T0" }, "self", "rm", true], // started in full auto: the rows do not count
   goal_auto_sub_eval: [{ shell: "T0" }, "sub", "eval", true],
+  goal_scheduled_rm: [{}, "self", "rm", false], // the chat is in full auto, but a timer started the goal
+  goal_scheduled_page: [{}, "self", "page", false],
+  goal_scheduled_write: [{}, "self", "write", true],
 };
-for (const [name, [dial, who, kind]] of Object.entries(GOALS)) TURNS[name] = { where: "goal", who, how: name.includes("_auto_") ? "auto" : "no", kind, dial };
+for (const [name, [dial, who, kind]] of Object.entries(GOALS)) TURNS[name] = { where: "goal", who, how: /_(auto|scheduled)_/.test(name) ? "auto" : "no", kind, dial };
 
 const run = (): string => `
 const { writeFileSync } = await import("node:fs");
@@ -59,6 +62,7 @@ const at = (f) => import(${JSON.stringify(import.meta.dir)} + "/" + f);
 const { backend, fleetLaneArgv, interjectChildEnv, laneWebSearch } = await at("acp_backend.ts");
 const { FleetLaneManager } = await at("fleet_lanes.ts");
 const { parseWebTargets } = await at("web_read_policy.ts");
+const { createAutomation } = await at("automations.ts");
 let fleet;
 // The two routes of dev.ts, which starts far more than this test needs.
 const engine = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, async fetch(req) {
@@ -80,7 +84,10 @@ try {
     const cards = seen[name] = [];
     if (turn.where === "goal") {
       await backend.setUiMode(turn.how === "auto" ? "auto" : "agent");
-      await backend.runGoal({ goal: "turn " + name, condition: "it is done", maxIters: 1, dial: turn.dial }, (e) => {
+      if (name.includes("_scheduled_")) {
+        createAutomation(process.cwd(), { goal: "turn " + name, condition: "it is done", maxIters: 1, cadence: { kind: "interval", everyMin: 5 } }, name, Date.now());
+        if (!(await backend.runAutomation(name)).ran) throw new Error(name + " did not run");
+      } else await backend.runGoal({ goal: "turn " + name, condition: "it is done", maxIters: 1, dial: turn.dial }, (e) => {
         if (e.type !== "permission") return;
         cards.push(e.detail);
         setTimeout(() => backend.resolvePermission(e.id, null), 0);
