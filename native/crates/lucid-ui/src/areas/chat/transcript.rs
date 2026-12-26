@@ -26,12 +26,14 @@ use super::cull::Cull;
 use super::events::ChatEvent;
 use super::images::ChatImage;
 use super::judgment::JudgmentReport;
+use super::steps::{RestoredTurn, restored_thinking_label, restored_tools_label};
 use super::toolfail::ToolFailEntry;
+use super::turn_end::Reasoning;
 use super::views::answer::{Part, build_parts, parts_ui};
 use super::views::common::{block_row, event_row, named};
 use super::views::images::{Download, accept, card_title, decode_base64, images_ui};
 use super::views::judgment::{TurnPhase, judgment_ui, parse_report};
-use super::views::steps::steps_ui;
+use super::views::steps::{restored_ui, steps_ui};
 use super::views::subagent::{Delegation, RunView, card_ui};
 use super::views::toolfail::toolfail_ui;
 
@@ -254,6 +256,53 @@ pub enum Entry {
     },
     /// A delegation card.
     Delegation(Delegation),
+    /// What the agent did in a turn of a reopened session.
+    Restored(RestoredSteps),
+}
+
+/// The recorded activity of one turn of a reopened session: its thinking, its calls and the ones that
+/// failed, each collapsed (`steps_restore.ts`).
+#[derive(Debug)]
+pub struct RestoredSteps {
+    thinking: String,
+    /// The block over `thinking`; `None` without any.
+    reasoning: Option<Reasoning>,
+    /// The head of the step window; `None` when no call was made.
+    head: Option<String>,
+    tools: Vec<ToolStep>,
+    fails: Vec<ToolFailEntry>,
+    /// The pixels per point and the width the step window was measured at.
+    measured: Option<(f32, f32)>,
+}
+
+impl RestoredSteps {
+    fn new(turn: RestoredTurn) -> Self {
+        Self {
+            reasoning: restored_thinking_label(&turn).map(Reasoning::restored),
+            head: restored_tools_label(&turn),
+            tools: turn
+                .tools
+                .iter()
+                .map(|t| ToolStep::new(None, &t.name, &t.detail, None, None))
+                .collect(),
+            thinking: turn.thinking,
+            fails: turn.fails,
+            measured: None,
+        }
+    }
+
+    fn ui(&mut self, ui: &mut Ui, id: Id) {
+        if let Some(reasoning) = &mut self.reasoning {
+            ui.add_space(2.0);
+            reasoning.ui(ui, &self.thinking, id);
+        }
+        ui.add_space(8.0);
+        if let Some(head) = &self.head {
+            let (tools, fails) = (&self.tools, &self.fails);
+            restored_ui(ui, id.with("steps"), head, tools, fails, &mut self.measured);
+            ui.add_space(2.0);
+        }
+    }
 }
 
 /// Numbers the conversations of a run.
@@ -385,6 +434,11 @@ impl Transcript {
         });
     }
 
+    /// Adds what the agent did in a turn of a saved transcript, under everything so far.
+    pub fn push_restored_steps(&mut self, turn: RestoredTurn) {
+        self.entries.push(Entry::Restored(RestoredSteps::new(turn)));
+    }
+
     /// Signs the user's messages with `name` ("You" until the profile has one).
     pub fn set_asker(&mut self, name: &str) {
         name.clone_into(&mut self.asker);
@@ -401,11 +455,17 @@ impl Transcript {
     }
 
     /// Opens the live turn of an adopted stream and returns its index. Saved answers to the
-    /// last prompt go: the turn's snapshot carries the whole answer (`priorTurnContext`).
+    /// last prompt go: the turn's snapshot carries the whole answer (`priorTurnContext`). So does the
+    /// restored activity of that turn, which the live turn stands for; older turns keep theirs.
     pub fn resume_live(&mut self) -> usize {
         self.settle();
-        while matches!(self.entries.last(), Some(Entry::Assistant(_))) {
-            self.entries.pop();
+        // Activity at the very end is the running turn's. When its prompt is not in the transcript yet,
+        // the answer above belongs to the turn before.
+        if !self.pop_restored_steps() {
+            while matches!(self.entries.last(), Some(Entry::Assistant(_))) {
+                self.entries.pop();
+            }
+            self.pop_restored_steps();
         }
         let at = self.entries.len();
         self.live = Some(at);
@@ -414,6 +474,15 @@ impl Transcript {
             ..AssistantTurn::default()
         }));
         at
+    }
+
+    /// Takes away restored activity that ends the thread; false when something else does.
+    fn pop_restored_steps(&mut self) -> bool {
+        let ends = matches!(self.entries.last(), Some(Entry::Restored(_)));
+        if ends {
+            self.entries.pop();
+        }
+        ends
     }
 
     /// Adds a notice after everything so far.
@@ -804,6 +873,10 @@ fn words(e: &Entry) -> String {
         }
         Entry::Images { title, .. } => title.clone(),
         Entry::Delegation(d) => d.title.clone(),
+        Entry::Restored(r) => {
+            let heads = r.reasoning.as_ref().map(Reasoning::head).into_iter();
+            heads.chain(r.head.clone()).collect::<Vec<_>>().join("\n")
+        }
     }
 }
 
@@ -859,6 +932,7 @@ fn entry_ui(
         Entry::ToolFails(g) => toolfail_ui(ui, id, g),
         Entry::Images { title, images } => return images_ui(ui, title, images),
         Entry::Delegation(d) => card_ui(ui, id, d, now),
+        Entry::Restored(r) => r.ui(ui, id),
     }
     None
 }

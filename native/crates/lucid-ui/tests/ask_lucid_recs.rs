@@ -582,6 +582,29 @@ fn a_chip_replaced_between_press_and_release_is_not_clicked() {
 }
 
 #[test]
+fn chips_take_new_rows_and_nothing_leaves_a_narrow_panel() {
+    let h = harness_with(theme::lucid_dark(), NARROW);
+    let edge = NARROW.x;
+    let mut rows: Vec<f32> = Vec::new();
+    for label in [
+        "What is api waiting on?",
+        "Why did an agent fail?",
+        "What is blocking the orbit goal?",
+        "Something else",
+    ] {
+        let rect = h.get_by_role_and_label(Role::Button, label).rect();
+        assert!(rect.min.x >= 0.0 && rect.max.x <= edge, "{label}: {rect:?}");
+        assert!(rect.width() > 60.0, "{label} is squeezed: {rect:?}");
+        rows.push(rect.min.y);
+    }
+    rows.dedup();
+    assert!(rows.len() > 1, "one row holds all chips: {rows:?}");
+    // The row under them kept its width too: "Ask" is reachable.
+    let ask = h.get_by_role_and_label(Role::Button, "Ask").rect();
+    assert!(ask.max.x <= edge, "Ask ends at {}", ask.max.x);
+}
+
+#[test]
 fn a_pipe_in_a_question_stays_in_the_tooltip_body() {
     let mut h = harness();
     h.state_mut()

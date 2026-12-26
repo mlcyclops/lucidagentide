@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! The Agent Builder (`desktop/renderer/agent_builder.ts` and its `app.ts` wiring) and the
-//! "Schedule this Agent" form (`agent_schedule.ts`, `agents_rail.ts` schedHtml), opened from the
-//! Fleet header. `flow` holds the LUCID Agent role rules (`agent_flow.ts`).
+//! "Schedule this Agent" form (`agent_schedule.ts`, `agents_rail.ts` schedHtml). It is an area of
+//! its own, the side panel beside the chat (`#agentBuilder`): the rail and the Fleet's More menu
+//! open the same one, and its draft stays while it is closed. `flow` holds the LUCID Agent role
+//! rules (`agent_flow.ts`).
 //!
 //! Every read and write goes through the engine exactly as the renderer's bridge sends it; the
 //! engine re-validates and decides trust, this screen only shows what it answered.
@@ -15,14 +17,17 @@ pub mod spec;
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use egui::{Button, Color32, Frame, Key, Label, Margin, RichText, ScrollArea, TextEdit, Ui, vec2};
+use egui::{
+    Button, Color32, Frame, Key, Label, Margin, Modifiers, RichText, ScrollArea, Stroke, TextEdit,
+    Ui, vec2,
+};
 use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::widgets::{
     ToastOpts, ToastTone, icon_button, one_line_label, text_field, tooltip,
 };
 use serde_json::{Value, json};
 
-use super::super::{AreaCtx, AreaId, EngineCall};
+use super::super::{Area, AreaCtx, AreaId, EngineCall};
 use crate::areas::settings::form::clicked_once;
 use spec::{list, text};
 
@@ -47,7 +52,8 @@ enum Key2 {
     N8n,
     N8nPush,
     Automation,
-    Approve,
+    /// An approval, tagged with the agent it is for (`agent_seq`).
+    Approve(u64),
     Whitelist,
     Jobs,
     JobCreate,
@@ -102,15 +108,10 @@ enum Connect {
     From(String),
 }
 
-/// Whether the panel shows (`#agentBuilder` hidden or not).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-enum Shown {
-    #[default]
-    Closed,
-    Open,
-    /// Closed this frame; the header button takes focus back next frame.
-    Closing,
-}
+/// `.ab-side`: the flyout's width.
+const SIDE_W: f32 = 280.0;
+/// What the flyout leaves the canvas in the narrowest panel.
+const CANVAS_KEEP: f32 = 120.0;
 
 /// The builder Schedule flyout's cadence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -120,7 +121,7 @@ enum Cadence {
     Daily,
 }
 
-/// The two screens behind the header button.
+/// The panel's two screens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum Tab {
     #[default]
@@ -128,16 +129,28 @@ enum Tab {
     AgentSchedule,
 }
 
-/// The Builder's state, kept on the Fleet area.
+/// Whether the Run flyout has shown the last run answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum RunNews {
+    #[default]
+    Seen,
+    Unseen,
+}
+
+/// The label and reason of an agent that is not trusted; `None` is a trusted one.
+type Trust = Option<(String, String)>;
+
+/// The area: its state lives as long as the window, so a draft outlives the panel.
 #[derive(Debug, Default)]
-pub(super) struct Builder {
-    /// The panel shows instead of the grid.
-    shown: Shown,
+struct Builder {
     tab: Tab,
     asked: bool,
     spec: Option<Value>,
     load_error: Option<String>,
-    trust: Option<(String, String)>,
+    /// Of the agent in `spec`, and set only together with it (`set_spec`).
+    trust: Trust,
+    /// The id and trust of the listed agent being loaded, until it is the one shown.
+    listed: Option<(String, Trust)>,
     errors: Vec<String>,
     side: Side,
     connect: Connect,
@@ -147,6 +160,7 @@ pub(super) struct Builder {
     side_data: Option<Result<Value, String>>,
     run_task: String,
     run_out: Option<Result<Value, String>>,
+    run_news: RunNews,
     sched_task: String,
     sched_cadence: Cadence,
     sched_value: String,
@@ -157,6 +171,8 @@ pub(super) struct Builder {
     baseline: Option<Value>,
     /// Which run a result must belong to; moves on every agent switch.
     run_seq: u64,
+    /// Which agent an approval must belong to; moves when another agent is shown.
+    agent_seq: u64,
     /// An automation to create once the save before it succeeds.
     sched_pending: Option<Value>,
     /// A text field had focus last frame.
@@ -173,6 +189,14 @@ fn c(p: &Palette, token: &str) -> Color32 {
     p.color(token).unwrap_or(Color32::GRAY)
 }
 
+/// The box of `.ab-trust` and `.ab-errs`, edged in `tone`.
+fn banner(p: &Palette, tone: &str) -> Frame {
+    Frame::new()
+        .stroke(Stroke::new(1.0, c(p, tone).gamma_multiply(0.45)))
+        .corner_radius(6)
+        .inner_margin(Margin::symmetric(10, 7))
+}
+
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -183,32 +207,33 @@ fn toast(ctx: &AreaCtx<'_>, tone: ToastTone, title: &str, desc: impl Into<String
     ctx.toast(ToastOpts::new(title, desc).tone(tone));
 }
 
+/// Creates this area.
+pub fn area() -> Box<dyn Area> {
+    Box::new(Builder::default())
+}
+
+impl Area for Builder {
+    fn id(&self) -> AreaId {
+        AreaId::AgentBuilder
+    }
+
+    /// A save, a schedule that waits for it or a run finishes with the panel closed.
+    fn background(&mut self, ctx: &AreaCtx<'_>) {
+        // It landed on an earlier frame and that frame did not show it.
+        if std::mem::take(&mut self.run_news) == RunNews::Unseen {
+            self.report_run(ctx);
+        }
+        if !self.busy.is_empty() {
+            self.land(ctx);
+        }
+    }
+
+    fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+        self.draw(ui, ctx);
+    }
+}
+
 impl Builder {
-    /// Its row in the Fleet's More menu (`#agentBuilder` in the old rail). True when picked.
-    pub(super) fn menu_item(&mut self, ui: &mut Ui) -> bool {
-        let r = super::dock::menu_row(ui, "spark", "Agent Builder", false);
-        let tip =
-            "Agent Builder|Build a reusable agent workflow, schedule an Agent, run and share it";
-        let picked = tooltip(r, tip).clicked();
-        if picked {
-            self.shown = Shown::Open;
-        }
-        picked
-    }
-
-    /// Gives the focus back to `opener` once the panel closed.
-    pub(super) fn return_focus(&mut self, opener: &egui::Response) {
-        if self.shown == Shown::Closing {
-            opener.request_focus();
-            self.shown = Shown::Closed;
-        }
-    }
-
-    /// The panel shows instead of the grid.
-    pub(super) fn is_open(&self) -> bool {
-        self.shown == Shown::Open
-    }
-
     fn call(&mut self, ctx: &AreaCtx<'_>, key: Key2, call: EngineCall) {
         self.busy.push(key);
         let inbox = Arc::clone(&self.inbox);
@@ -235,7 +260,7 @@ impl Builder {
         }
     }
 
-    fn id(&mut self, pre: &str) -> String {
+    fn new_id(&mut self, pre: &str) -> String {
         self.nonce += 1;
         format!("{pre}_{:x}{:x}", now_ms(), self.nonce)
     }
@@ -275,7 +300,7 @@ impl Builder {
             | Key2::History
             | Key2::Templates
             | Key2::Run(_)
-            | Key2::Approve => self.land_state(ctx, key, r),
+            | Key2::Approve(_) => self.land_state(ctx, key, r),
             _ => self.land_toast(ctx, key, r),
         }
     }
@@ -288,13 +313,14 @@ impl Builder {
                 Ok(d) => match list(&d, "specs").first() {
                     Some(first) => {
                         let label = text(first, "trust_label");
-                        if !label.is_empty() && label != "trusted" {
+                        let trust = (!label.is_empty() && label != "trusted").then(|| {
                             let why = Some(text(first, "trust_reason"))
                                 .filter(|w| !w.is_empty())
                                 .unwrap_or("imported agent, review before running");
-                            self.trust = Some((label.to_owned(), why.to_owned()));
-                        }
+                            (label.to_owned(), why.to_owned())
+                        });
                         let id = text(first, "spec_id").to_owned();
+                        self.listed = Some((id.clone(), trust));
                         self.call(
                             ctx,
                             Key2::Load,
@@ -306,15 +332,13 @@ impl Builder {
                 Err(e) => self.load_error = Some(e),
             },
             Key2::Load => match r.map(|d| d.get("spec").cloned().filter(Value::is_object)) {
-                Ok(Some(s)) => {
-                    if self.trust.as_ref().is_some()
-                        && self.spec_id() != text(&s, "spec_id")
-                        && self.spec.is_some()
-                    {
-                        self.trust = None;
+                // The trust was listed for one id: an answer with another id has no known trust.
+                Ok(Some(s)) => match self.listed.take() {
+                    Some((id, trust)) if id == text(&s, "spec_id") => self.set_spec(s, trust),
+                    _ => {
+                        self.load_error = Some("The engine answered with another agent.".into());
                     }
-                    self.set_spec(s);
-                }
+                },
                 Ok(None) => self.fresh(),
                 Err(e) => self.load_error = Some(e),
             },
@@ -323,14 +347,18 @@ impl Builder {
             }
             Key2::Restore => match r.map(|d| d.get("spec").cloned().filter(Value::is_object)) {
                 Ok(Some(s)) => {
-                    self.set_spec(s);
                     toast(
                         ctx,
                         Good,
                         "Revision restored",
                         "Saved as a new revision; nothing is lost.",
                     );
-                    self.open_side(ctx, Side::History);
+                    // A restore keeps the agent's trust. Another agent shown by now stays.
+                    if self.spec_id() == text(&s, "spec_id") {
+                        let trust = self.trust.take();
+                        self.set_spec(s, trust);
+                        self.open_side(ctx, Side::History);
+                    }
                 }
                 Ok(None) | Err(_) => toast(
                     ctx,
@@ -341,32 +369,42 @@ impl Builder {
             },
             Key2::TemplateUse => match r {
                 Ok(d) => {
-                    if let Some(s) = d.get("spec").cloned().filter(Value::is_object) {
-                        self.set_spec(s);
-                    }
+                    let Some(s) = d.get("spec").cloned().filter(Value::is_object) else {
+                        toast(ctx, Danger, "Template failed", "The engine sent no agent.");
+                        return;
+                    };
                     // `gatedAgentImport` answers `trustLabel` and `reason`; no label is untrusted.
                     let label = Some(text(&d, "trustLabel"))
                         .filter(|l| !l.is_empty())
                         .unwrap_or("untrusted");
-                    self.trust = (label != "trusted")
+                    let trust = (label != "trusted")
                         .then(|| (label.to_owned(), text(&d, "reason").to_owned()));
+                    self.set_spec(s, trust);
                     self.side = Side::None;
                     toast(ctx, Good, "Template loaded", "Review it before running.");
                 }
                 Err(e) => toast(ctx, Danger, "Template failed", e),
             },
             // A reply for an earlier run, or for an agent no longer shown, is dropped.
-            Key2::Run(seq) if seq == self.run_seq => self.run_out = Some(r),
-            Key2::Approve => match r {
-                Ok(_) => {
-                    self.trust = None;
-                    toast(
-                        ctx,
-                        Good,
-                        "Agent approved",
-                        "Marked trusted after your review.",
-                    );
+            Key2::Run(seq) if seq == self.run_seq => {
+                self.run_out = Some(r);
+                self.run_news = RunNews::Unseen;
+                // The next frame's `background` reports it if this frame does not show it.
+                if let Some(egui) = &self.repaint {
+                    egui.request_repaint();
                 }
+            }
+            Key2::Approve(seq) => match r {
+                Ok(d) if text(&d, "trustLabel") == "trusted" => {
+                    let said = if seq == self.agent_seq {
+                        self.trust = None;
+                        "Marked trusted after your review."
+                    } else {
+                        "The agent you reviewed before is marked trusted."
+                    };
+                    toast(ctx, Good, "Agent approved", said);
+                }
+                Ok(_) => toast(ctx, Danger, "Couldn't approve", "approval was refused"),
                 Err(e) => toast(ctx, Danger, "Couldn't approve", e),
             },
             _ => {}
@@ -479,8 +517,48 @@ impl Builder {
         }
     }
 
-    /// Shows another agent: an earlier run's result no longer applies to it.
-    fn set_spec(&mut self, s: Value) {
+    /// Says how a run ended, or what it asks, when the Run flyout was not there to show it.
+    fn report_run(&self, ctx: &AreaCtx<'_>) {
+        use ToastTone::{Danger, Ok as Good, Warn};
+        let Some(out) = &self.run_out else { return };
+        let name = self.spec.as_ref().map_or("", |sp| text(sp, "name"));
+        // The order of `run_result`.
+        let (tone, title, said) = match out {
+            Ok(d) if d.get("paused").is_some_and(Value::is_object) => (
+                Warn,
+                "Waiting for your approval",
+                format!(
+                    "{}. Open Run in the Agent Builder to approve or deny.",
+                    text(&d["paused"], "label")
+                ),
+            ),
+            Ok(d) if d.get("blocked").and_then(Value::as_bool) == Some(true) => {
+                (Danger, "Run blocked", text(d, "reason").to_owned())
+            }
+            Ok(d) if !text(d, "error").is_empty() => {
+                (Danger, "Run failed", text(d, "error").to_owned())
+            }
+            Ok(d) if text(d, "output").is_empty() => (
+                Good,
+                "Run finished",
+                "(the agent produced no output)".to_owned(),
+            ),
+            Ok(_) => (
+                Good,
+                "Run finished",
+                "Open Run in the Agent Builder to read its output.".to_owned(),
+            ),
+            Err(e) => (Danger, "Run failed", e.clone()),
+        };
+        toast(ctx, tone, title, format!("\"{name}\": {said}"));
+    }
+
+    /// Shows an agent with its own trust: what belonged to the one before no longer applies.
+    fn set_spec(&mut self, s: Value, trust: Trust) {
+        if self.spec_id() != text(&s, "spec_id") {
+            self.agent_seq += 1;
+        }
+        self.trust = trust;
         self.run_seq += 1;
         self.run_out = None;
         self.baseline = Some(s.clone());
@@ -499,10 +577,11 @@ impl Builder {
         self.baseline = Some(sp.clone());
     }
 
+    /// A new agent, made here and so trusted.
     fn fresh(&mut self) {
         self.nonce += 1;
         let s = spec::new_spec("New agent", now_ms(), self.nonce);
-        self.set_spec(s);
+        self.set_spec(s, None);
     }
 
     fn open_side(&mut self, ctx: &AreaCtx<'_>, side: Side) {
@@ -567,7 +646,7 @@ impl Builder {
         let body = json!({ "spec": s });
         match act {
             Act::Add(kind) => {
-                let id = self.id("n");
+                let id = self.new_id("n");
                 if let Some(sp) = self.spec.as_mut() {
                     let id = spec::add_node(sp, kind, id);
                     self.side = Side::Node(id);
@@ -611,8 +690,9 @@ impl Builder {
         }
     }
 
-    /// Draws the panel; Esc (with no flyout open) or Back sets `open` to false.
-    pub(super) fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+    /// Draws the panel under the shell's head, which has the title and the close button. Esc closes
+    /// the More menu, then the flyout, never the panel.
+    fn draw(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         self.repaint = Some(ui.ctx().clone());
         self.touch();
         self.land(ctx);
@@ -624,29 +704,23 @@ impl Builder {
         let p = ctx.palette();
         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
         // A dropdown closes itself on Esc, and a focused text field takes Esc to drop focus, so
-        // neither may also close a layer here.
-        let esc = ui.input(|i| i.key_pressed(Key::Escape))
+        // neither may also close a layer here. The key is taken only when it closes something: the
+        // conversation beside the panel uses it too.
+        let esc = self.tab == Tab::Builder
+            && (self.more_open || self.side != Side::None)
             && !egui::Popup::is_any_open(ui.ctx())
-            && !self.text_focus;
+            && !self.text_focus
+            && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
         // egui drops focus at the start of the frame Esc arrives in, so read last frame's.
         self.text_focus = ui.ctx().text_edit_focused();
         if esc {
             if self.more_open {
                 self.more_open = false;
-            } else if self.side != Side::None {
-                self.side = Side::None;
             } else {
-                self.shown = Shown::Closing;
-                return;
+                self.side = Side::None;
             }
         }
         ui.horizontal(|ui| {
-            if icon_button(ui, "\u{ab}", "Back to the Fleet grid").clicked() {
-                self.shown = Shown::Closing;
-            }
-            ui.add(
-                Label::new(RichText::new("Agent Builder").strong().size(14.0)).selectable(false),
-            );
             for (t, label) in [
                 (Tab::Builder, "Workflow"),
                 (Tab::AgentSchedule, "Schedule this Agent"),
@@ -658,7 +732,12 @@ impl Builder {
         });
         ui.separator();
         if self.tab == Tab::AgentSchedule {
-            for (key, call) in self.form.ui(ui, p, now_ms()) {
+            let calls = ScrollArea::vertical()
+                .id_salt("ab-schedule")
+                .auto_shrink([false, false])
+                .show(ui, |ui| self.form.ui(ui, p, now_ms()))
+                .inner;
+            for (key, call) in calls {
                 self.call(ctx, key, call);
             }
             return;
@@ -667,8 +746,20 @@ impl Builder {
             match &self.load_error {
                 Some(e) => {
                     ui.colored_label(c(p, "red"), format!("Couldn't load your agents: {e}"));
-                    if ui.button("Start a new agent").clicked() {
+                    let (again, new) = ui
+                        .horizontal(|ui| {
+                            (
+                                ui.button("Try again").clicked(),
+                                ui.button("Start a new agent").clicked(),
+                            )
+                        })
+                        .inner;
+                    if new {
                         self.fresh();
+                    } else if again {
+                        self.load_error = None;
+                        self.asked = false;
+                        ui.ctx().request_repaint();
                     }
                 }
                 None => {
@@ -679,11 +770,7 @@ impl Builder {
         };
         self.toolbar(ui, ctx);
         self.banners(ui, p, ctx);
-        let side_w = if ui.available_width() > 1000.0 {
-            340.0
-        } else {
-            280.0
-        };
+        let side_w = SIDE_W.min(ui.available_width() - CANVAS_KEEP);
         if self.side != Side::None {
             egui::Panel::right("ab-side")
                 .resizable(false)
@@ -707,16 +794,22 @@ impl Builder {
     /// The trust banner and the errors banner.
     fn banners(&mut self, ui: &mut Ui, p: &Palette, ctx: &AreaCtx<'_>) {
         if let Some((label, why)) = self.trust.clone() {
-            Frame::new().fill(c(p, "bg-2")).inner_margin(Margin::same(6)).show(ui, |ui| {
+            // `.ab-trust-<label>`.
+            let tone = match label.as_str() {
+                "quarantined" => "red",
+                "suspicious" => "amber",
+                _ => "blue",
+            };
+            banner(p, tone).fill(c(p, &format!("{tone}-dim"))).show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(&label).strong().color(c(p, if label == "quarantined" { "red" } else { "amber" })));
+                    ui.label(RichText::new(&label).strong().color(c(p, &format!("{tone}-txt"))));
                     let room = ui.available_width() - if label == "quarantined" { 0.0 } else { 170.0 };
                     ui.allocate_ui(vec2(room.max(60.0), 24.0), |ui| one_line_label(ui, &why));
                     if label != "quarantined" {
                         let b = tooltip(ui.button("Approve after review"), "Approve|Mark this agent trusted so it can run. Only approve after reviewing every step, tool, connection, and credential it declares.");
                         if b.clicked() {
                             let id = self.spec_id();
-                            self.post(ctx, Key2::Approve, "/api/agent/trust", &json!({ "id": id }));
+                            self.post(ctx, Key2::Approve(self.agent_seq), "/api/agent/trust", &json!({ "id": id }));
                         }
                     }
                 });
@@ -729,11 +822,17 @@ impl Builder {
                 if n > 1 { "s" } else { "" },
                 self.errors.join("; ")
             );
-            ui.add(
-                Label::new(RichText::new(msg).color(c(p, "red")))
-                    .truncate()
-                    .show_tooltip_when_elided(true),
-            );
+            // `.ab-errs`.
+            banner(p, "red")
+                .fill(c(p, "red").gamma_multiply(0.16))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.add(
+                        Label::new(RichText::new(msg).color(c(p, "red-txt-2")))
+                            .truncate()
+                            .show_tooltip_when_elided(true),
+                    );
+                });
         }
     }
 
@@ -1454,6 +1553,7 @@ impl Builder {
             );
         }
         self.run_result(ui, p, ctx);
+        self.run_news = RunNews::Seen;
     }
 }
 

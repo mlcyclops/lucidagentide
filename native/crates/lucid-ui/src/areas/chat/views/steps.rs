@@ -16,12 +16,15 @@ use lucid_ui_kit::type_scale::{CODE_SMALL, LABEL, SMALL};
 
 use super::super::answer::phase_icon;
 use super::super::steps::{
-    FateInput, QUICK_MS, StepFate, ToolCall, describe_tool, fold_summary, step_fate, step_key,
+    FateInput, QUICK_MS, RESTORED_FAILS_TITLE, StepFate, ToolCall, describe_tool, fold_summary,
+    step_fate, step_key,
 };
 use super::super::subagent::human_ms;
+use super::super::toolfail::ToolFailEntry;
 use super::super::transcript::ToolStep;
 use super::common::{FoldRow, HEAD, ROW, RowState, flip, is_open, padded, tool_code};
 use super::judgment::TurnPhase;
+use super::toolfail::{list_ui, list_width};
 use lucid_base::number::to_fixed;
 
 /// One row of the window.
@@ -162,7 +165,6 @@ pub fn steps_ui(ui: &mut Ui, id: Id, steps: &[ToolStep], phase: TurnPhase, took_
     let Some(last) = steps.last() else {
         return;
     };
-    let l = look(ui.ctx());
     let live = phase == TurnPhase::Live;
     let id = id.with(live);
     let head = if live {
@@ -194,26 +196,158 @@ pub fn steps_ui(ui: &mut Ui, id: Id, steps: &[ToolStep], phase: TurnPhase, took_
         })
         .collect();
     let drawn = draw_list(ui, id, steps, &lines, &ran, phase);
-    let width = drawn.iter().map(|d| d.row.width(ui)).fold(0.0, f32::max);
+    let frame = Frame {
+        id,
+        head: &head,
+        phase,
+        width: rows_width(ui, &drawn),
+    };
+    window_ui(ui, &frame, steps, &drawn, |_| {});
+}
+
+/// The step window of a restored turn (`restoredTurnHtml`): collapsed under `head`, a row per call with
+/// what was recorded of it, then the calls that failed. `id` must be unique to the turn.
+///
+/// The rows exist only while the window is open. `measured` keeps how wide they want to be, and the
+/// pixels per point that was measured at: the closed window is that wide too.
+pub(in super::super) fn restored_ui(
+    ui: &mut Ui,
+    id: Id,
+    head: &str,
+    steps: &[ToolStep],
+    fails: &[ToolFailEntry],
+    measured: &mut Option<(f32, f32)>,
+) {
+    /// More than the head's height.
+    const HEAD_ROOM: f32 = 48.0;
+    let pad = egui::vec2(11.0, 8.0);
+    let open = is_open(ui, id, Open::No) == Open::Yes;
+    let place =
+        egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), HEAD_ROOM));
+    let ppp = ui.ctx().pixels_per_point();
+    let known = measured
+        .filter(|(at, _)| at.to_bits() == ppp.to_bits())
+        .map(|(_, width)| width);
+    // A closed window that is out of sight is measured when it comes into view.
+    let measure = known.is_none() && (open || ui.is_rect_visible(place));
+    let drawn = if open || measure {
+        restored_rows(ui, id, steps)
+    } else {
+        Vec::new()
+    };
+    if measure {
+        let mut width = rows_width(ui, &drawn);
+        if !fails.is_empty() {
+            width = width.max(list_width(ui, fails) + pad.x * 2.0);
+        }
+        *measured = Some((ppp, width));
+    }
+    let frame = Frame {
+        id,
+        head,
+        phase: TurnPhase::Settled,
+        width: measured.map_or(0.0, |(_, width)| width),
+    };
+    window_ui(ui, &frame, steps, &drawn, |ui| {
+        if fails.is_empty() {
+            return;
+        }
+        if !steps.is_empty() {
+            rule(ui);
+        }
+        padded(ui, pad, |ui| {
+            list_ui(ui, id.with("fails"), RESTORED_FAILS_TITLE, fails);
+        });
+    });
+}
+
+/// A row per restored call.
+fn restored_rows<'a>(ui: &Ui, id: Id, steps: &'a [ToolStep]) -> Vec<Drawn<'a>> {
+    let l = look(ui.ctx());
+    steps
+        .iter()
+        .enumerate()
+        .map(|(index, s)| {
+            let id = id.with(("row", index));
+            let (tool, detail) = (s.label(), s.detail.as_str());
+            let name = if detail.is_empty() {
+                tool.to_owned()
+            } else {
+                format!("{tool} \u{b7} {detail}")
+            };
+            Drawn {
+                row: FoldRow {
+                    id,
+                    name,
+                    icon: "spark",
+                    runs: vec![
+                        Run {
+                            text: tool,
+                            style: ROW.weight(600.0),
+                            color: l.cyan,
+                        },
+                        Run {
+                            text: detail,
+                            style: ROW,
+                            color: l.txt_3,
+                        },
+                    ],
+                    // Its outcome was not recorded.
+                    state: None,
+                    indent: 0.0,
+                    open: is_open(ui, id, Open::No),
+                },
+                index: Some(index),
+                doing: detail,
+            }
+        })
+        .collect()
+}
+
+/// The width the widest of `drawn` wants.
+fn rows_width(ui: &Ui, drawn: &[Drawn<'_>]) -> f32 {
+    drawn.iter().map(|d| d.row.width(ui)).fold(0.0, f32::max)
+}
+
+/// The box around a turn's step rows.
+struct Frame<'a> {
+    id: Id,
+    head: &'a str,
+    phase: TurnPhase,
+    /// The width its body wants, open or not.
+    width: f32,
+}
+
+/// Draws `drawn` in the folding window `frame`, and `tail` under the rows.
+fn window_ui(
+    ui: &mut Ui,
+    frame: &Frame<'_>,
+    steps: &[ToolStep],
+    drawn: &[Drawn<'_>],
+    tail: impl FnOnce(&mut Ui),
+) {
+    let l = look(ui.ctx());
+    let (id, head) = (frame.id, frame.head);
+    let live = frame.phase == TurnPhase::Live;
     let open = is_open(ui, id, if live { Open::Yes } else { Open::No });
     let count = steps.len().to_string();
     let window = Fold::new(
         id,
-        &head,
+        head,
         Lead::Icon("spark"),
         if live { l.accent_2 } else { l.green },
         vec![Run {
-            text: &head,
+            text: head,
             style: HEAD,
             color: if live { l.txt_2 } else { l.txt_3 },
         }],
     )
     .count(live.then_some(count.as_str()))
-    .body_width(width)
+    .body_width(frame.width)
     .max_height(ui.ctx().content_rect().height() * 0.7);
     let window = if live { window.follow() } else { window };
     let pressed = window.show(ui, open, |ui| {
-        for d in &drawn {
+        for d in drawn {
             step(
                 ui,
                 &d.row,
@@ -221,6 +355,7 @@ pub fn steps_ui(ui: &mut Ui, id: Id, steps: &[ToolStep], phase: TurnPhase, took_
                 d.doing,
             );
         }
+        tail(ui);
     });
     if pressed {
         flip(ui, id, open);
@@ -348,7 +483,10 @@ fn step(ui: &mut Ui, row: &FoldRow<'_>, step: Option<&ToolStep>, doing: &str) {
     let top = ui.cursor().min;
     let width = ui.available_width();
     padded(ui, egui::vec2(12.0, 6.0), |ui| {
-        SMALL.label(ui, doing, l.txt_3);
+        // A restored call may have no detail.
+        if !doing.is_empty() {
+            SMALL.label(ui, doing, l.txt_3);
+        }
         CODE_SMALL.label(ui, &format!("Tool: {}", s.label()), l.txt_4);
     });
     if let Some(args) = s.input.as_deref().map(str::trim).filter(|a| !a.is_empty()) {

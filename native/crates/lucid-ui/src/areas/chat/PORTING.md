@@ -209,8 +209,8 @@ means the logic is ported and tested but no view uses it yet. CHAT-025 to CHAT-0
 
 - CHAT-131: done, chat/steps.rs::adopt_turn (model; reopening a session mid-turn needs session restore)
 - CHAT-132: done, chat/steps.rs::reprobe (model)
-- CHAT-133: done, chat/steps.rs::restored_labels, chat/steps.rs::steps_summary_counts (model; no session resume view yet)
-- CHAT-134: done, chat/steps.rs::restored_labels, chat/steps.rs::steps_summary_counts (model; no session resume view yet)
+- CHAT-133: done, tests/chat_restored_steps.rs::each_turn_shows_its_activity_collapsed_under_its_prompt
+- CHAT-134: done, tests/chat_restored_steps.rs::each_turn_shows_its_activity_collapsed_under_its_prompt
 - CHAT-135: done, tests/chat_views.rs::step_window_folds_short_calls
 - CHAT-136: done, tests/chat_views.rs::step_window_folds_short_calls
 - CHAT-137: done, tests/chat_views.rs::step_window_folds_short_calls
