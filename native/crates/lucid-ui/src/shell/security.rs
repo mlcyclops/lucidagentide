@@ -16,8 +16,8 @@ use std::collections::BTreeMap;
 
 use crate::areas::settings::form::clicked_once;
 use egui::{
-    Align, Color32, CornerRadius, Frame, Id, Label, Layout, Margin, RichText, Sense, Stroke,
-    StrokeKind, Ui, vec2,
+    Align, Color32, CornerRadius, Frame, Id, Label, Layout, Margin, Response, RichText, Sense,
+    Stroke, StrokeKind, Ui, vec2,
 };
 use lucid_ui_kit::paint::{alpha, mix};
 use lucid_ui_kit::parts::{
@@ -26,7 +26,7 @@ use lucid_ui_kit::parts::{
 };
 use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::widgets::format::{load_color, pct};
-use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone, tooltip};
 use serde_json::{Value, json};
 
 use super::paint::color;
@@ -150,8 +150,12 @@ fn age(at: &str) -> String {
 }
 
 /// One line, cut with an ellipsis (the whole text on hover).
-fn cut(ui: &mut Ui, t: RichText) {
-    ui.add(Label::new(t).truncate().show_tooltip_when_elided(true));
+pub(super) fn cut(ui: &mut Ui, t: RichText) {
+    cut_label(ui, t);
+}
+
+fn cut_label(ui: &mut Ui, t: RichText) -> Response {
+    ui.add(Label::new(t).truncate().show_tooltip_when_elided(true))
 }
 
 /// What a live-block button of this frame asked for.
@@ -913,48 +917,86 @@ fn gauge(ui: &mut Ui, p: &Palette, blocked: f64, promoted: f64) {
                     .strong()
                     .color(ink),
             );
-            let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 13.0), Sense::hover());
-            ui.painter().rect_filled(bar, 7, color(p, "bg-sunk"));
-            if percent > 0 {
-                let w = bar.width() * f32::from(percent) / 100.0;
-                let fill = egui::Rect::from_min_size(bar.min, vec2(w, bar.height()));
-                ui.painter().rect_filled(fill, 7, ink);
-            }
+            bar(ui, p, percent, ink);
         });
     });
 }
 
+/// `.gbar`: the room left, filled to `percent`.
+pub(super) fn bar(ui: &mut Ui, p: &Palette, percent: u8, ink: Color32) {
+    let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 13.0), Sense::hover());
+    ui.painter().rect_filled(bar, 7, color(p, "bg-sunk"));
+    if percent > 0 {
+        let w = bar.width() * f32::from(percent) / 100.0;
+        let fill = egui::Rect::from_min_size(bar.min, vec2(w, bar.height()));
+        ui.painter().rect_filled(fill, 7, ink);
+    }
+}
+
 /// How wide a column of [`table`] is.
 #[derive(Debug, Clone, Copy)]
-enum Width {
+pub(super) enum Width {
     Fixed(f32),
     /// An equal share of what is left.
     Flex,
+    /// This many shares of what is left.
+    Share(f32),
+}
+
+/// How the cells of a column are drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Cell {
+    Text,
+    /// In the mono font.
+    Mono,
+    Pill,
+    /// A figure at the right edge, in this token's color.
+    Figure(&'static str),
+    /// `+added -removed` at the right edge, green and red.
+    Diff,
 }
 
 /// A column of [`table`] (`Col`, dom.ts).
 #[derive(Debug, Clone, Copy)]
-struct Col {
+pub(super) struct Col {
     key: &'static str,
     label: &'static str,
     width: Width,
-    pill: bool,
+    cell: Cell,
+    /// The key of the row's tip for this cell.
+    tip: Option<&'static str>,
 }
 
 impl Col {
-    fn new(key: &'static str, label: &'static str, width: Width) -> Self {
+    pub(super) fn new(key: &'static str, label: &'static str, width: Width) -> Self {
         Self {
             key,
             label,
             width,
-            pill: false,
+            cell: Cell::Text,
+            tip: None,
         }
     }
 
-    fn pill(key: &'static str, label: &'static str, width: f32) -> Self {
+    pub(super) fn pill(key: &'static str, label: &'static str, width: f32) -> Self {
+        Self::new(key, label, Width::Fixed(width)).cell(Cell::Pill)
+    }
+
+    pub(super) fn cell(self, cell: Cell) -> Self {
+        Self { cell, ..self }
+    }
+
+    pub(super) fn tip(self, key: &'static str) -> Self {
         Self {
-            pill: true,
-            ..Self::new(key, label, Width::Fixed(width))
+            tip: Some(key),
+            ..self
+        }
+    }
+
+    fn layout(&self) -> Layout {
+        match self.cell {
+            Cell::Figure(_) | Cell::Diff => Layout::right_to_left(Align::Center),
+            Cell::Text | Cell::Mono | Cell::Pill => Layout::left_to_right(Align::Center),
         }
     }
 }
@@ -970,6 +1012,7 @@ fn widths(all: f32, cols: &[Col], action: f32) -> (f32, f32) {
     let (fixed, flex) = cols.iter().fold((0.0, 0.0), |(w, n), c| match c.width {
         Width::Fixed(x) => (w + x, n),
         Width::Flex => (w, n + 1.0),
+        Width::Share(x) => (w, n + x),
     });
     let gaps = CELL_GAP * f32::from(u8::try_from(cols.len()).unwrap_or(u8::MAX));
     let share = |action: f32| (all - fixed - action - gaps) / f32::max(flex, 1.0);
@@ -990,9 +1033,9 @@ fn cells(ui: &mut Ui, cols: &[Col], action: f32, mut cell: impl FnMut(&mut Ui, O
             let w = match c.width {
                 Width::Fixed(x) => x,
                 Width::Flex => share,
+                Width::Share(x) => share * x,
             };
-            let layout = Layout::left_to_right(Align::Center);
-            ui.allocate_ui_with_layout(vec2(w, 18.0), layout, |ui| {
+            ui.allocate_ui_with_layout(vec2(w, 18.0), c.layout(), |ui| {
                 ui.set_width(w);
                 cell(ui, Some(c));
             });
@@ -1016,7 +1059,7 @@ fn header(ui: &mut Ui, p: &Palette, cols: &[Col], action: f32) {
     rule(ui, color(p, "line-strong"));
 }
 
-fn rule(ui: &mut Ui, ink: Color32) {
+pub(super) fn rule(ui: &mut Ui, ink: Color32) {
     let (at, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
     ui.painter().rect_filled(at, 0, ink);
 }
@@ -1037,12 +1080,33 @@ fn record(
             return;
         };
         let v = text(row, c.key);
-        if c.pill {
-            if !v.is_empty() {
-                pill(ui, &v, tone(&v));
+        let line = |ui: &mut Ui, v: &str, token: &str| {
+            cut_label(ui, RichText::new(v).size(11.5).color(color(p, token)))
+        };
+        let shown = match c.cell {
+            Cell::Pill => {
+                if !v.is_empty() {
+                    pill(ui, &v, tone(&v));
+                }
+                return;
             }
-        } else {
-            cut(ui, RichText::new(v).size(11.5).color(color(p, "txt-2")));
+            Cell::Text => line(ui, &v, "txt-2"),
+            Cell::Mono => cut_label(
+                ui,
+                RichText::new(v)
+                    .monospace()
+                    .size(11.5)
+                    .color(color(p, "txt-2")),
+            ),
+            Cell::Figure(token) => line(ui, &v, token),
+            Cell::Diff => {
+                let (added, removed) = v.split_once(' ').unwrap_or((&v, ""));
+                line(ui, removed, "red");
+                line(ui, added, "green")
+            }
+        };
+        if let Some(key) = c.tip {
+            tooltip(shown, &text(row, key));
         }
     });
     if below {
@@ -1054,7 +1118,7 @@ fn record(
 }
 
 /// Read-only rows under their header.
-fn table(ui: &mut Ui, p: &Palette, cols: &[Col], rows: &[&Value], empty: &str) {
+pub(super) fn table(ui: &mut Ui, p: &Palette, cols: &[Col], rows: &[&Value], empty: &str) {
     if rows.is_empty() {
         empty_state(ui, empty);
         return;

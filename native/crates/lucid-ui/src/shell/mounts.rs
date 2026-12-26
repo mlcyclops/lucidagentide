@@ -11,6 +11,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use egui::{Rect, Ui};
 use serde_json::Value as Json;
 
+use super::memory::MemoryPanel;
 use super::security::SecurityPanel;
 use crate::areas::jobs::about::{
     AboutPanel, UpdateCard, UpdateState, WhatsNewDecision, WhatsNewInput,
@@ -61,6 +62,7 @@ pub(super) struct Mounts {
     pub(super) card: UpdateCard,
     pub(super) recovery: RecoverySupervisor,
     pub(super) security: SecurityPanel,
+    pub(super) memory: MemoryPanel,
     reveal: Option<Reveal>,
     /// The engine restart a run waits for.
     restart: Option<(RunId, RelaunchTicket)>,
@@ -79,6 +81,7 @@ impl fmt::Debug for Mounts {
             .field("card", &self.card)
             .field("recovery", &self.recovery)
             .field("security", &self.security)
+            .field("memory", &self.memory)
             .finish_non_exhaustive()
     }
 }
@@ -91,6 +94,7 @@ impl Default for Mounts {
             card: UpdateCard::new(),
             recovery: RecoverySupervisor::new(),
             security: SecurityPanel::default(),
+            memory: MemoryPanel::default(),
             reveal: None,
             restart: None,
             was_active: false,

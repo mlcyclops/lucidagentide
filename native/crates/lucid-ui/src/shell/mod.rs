@@ -9,6 +9,7 @@
 
 mod frame;
 mod inspector;
+mod memory;
 mod mounts;
 mod nav;
 mod omp_needed;
