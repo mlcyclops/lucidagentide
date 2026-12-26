@@ -58,6 +58,14 @@ export function snapshotState(job: ScheduledJob): SnapshotState {
   return job.armedSnapshot === armSnapshot(job) ? "ok" : "edited";
 }
 
+/** Whether a Jobs-sheet edit signs `current` again: only when the job stays armed, is not suspended, and its stored
+ *  snapshot is the one this engine signed. A disarm never reads the key, so it works while the vault cannot be read.
+ *  Throws (the key is unavailable) only for an edit that keeps the job armed. */
+export function editResigns(current: ScheduledJob, staysArmed: boolean): boolean {
+  if (!staysArmed || !current.armed || current.suspended) return false;
+  return snapshotState(current) === "ok";
+}
+
 /** An HMAC-SHA-256, under the engine's arm key (kept outside the job store), of everything that decides what an
  *  unattended run does. A writer of the job store cannot recompute it after editing the job. */
 export function armSnapshot(job: ScheduledJob): string {
