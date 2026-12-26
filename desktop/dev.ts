@@ -172,6 +172,7 @@ import { cloneRepo, cloneWithToken, type CloneResult, CLONE_ROOT, generalTokenHo
 import { FOLDER_MODES, FolderChanges, readFolderJournal, recoverFolderChange, writeFolderJournal, type FolderRunDeps } from "./agent_folder.ts"; // P-AGENT.FOLDER1 (ADR-0806)
 import { ompSessionDirName } from "./session_transfer.ts"; // P-AGENT.FOLDER1: a moved folder's chats go where omp keeps the new folder's
 import { ghToken, githubRepoChoices, localRepoChoices, observeToolCall, peekRepoContext, repoContext, type RepoChoiceSource } from "./repo_probe.ts"; // P-REPO.1 (ADR-0406)
+import { parseWebTargets } from "./web_read_policy.ts"; // P-EGRESS.3 (ADR-0864)
 import { egressAllowAllManaged, egressDecision, egressDecisionDetailed, egressPosture } from "./egress_policy.ts"; // P-PREVIEW.3b + P-NETWL.5; P-ASKLUCID.9: image edits
 import { loadWhitelist, removeEntry, saveWhitelist, setPosture, upsertEntry, type WhitelistEntry } from "./network_whitelist.ts"; // P-NETWL.2/.5: whitelist CRUD + posture
 import { probePreviewFile, readPreviewFile, toFsPath } from "./preview_file.ts";
@@ -1901,6 +1902,7 @@ const QUERY_TOKEN_ROUTES: ReadonlySet<string> = new Set([
   "/api/checkout/write",     // P-WAIT.1: the checkout gate hook claims a write's file (waits only on the same file)
   "/api/tool/meta",          // P-EVAL.4 (ADR-0318): the tool_meta extension reports real tool names
   "/api/agent/beat",         // P-HEALTH.3: the stream_beat extension says a tool call is still being written
+  "/api/agent/web-read",     // P-EGRESS.3 (ADR-0864): the security gate asks before a tool opens a web address
   "/api/usage/limits/report", // P-USAGE.1 (ADR-0790): the usage_capture extension forwards rate-limit headers
   "/api/judgment/trace",     // P-JEV.2 (ADR-0377): the judgment extension reports each typed judgment
   "/api/kg/recall", "/api/kg/retain", // P-KG.3: the memory_recall / memory_retain tools
@@ -4291,6 +4293,16 @@ return Bun.serve({
       // P-JEV.5 (ADR-0416): a FAILED judgment by a local model counts against it; from the second failure the
       // model is banned (left out of the chain at the next spawn; the child skips it at once). P-JEV.6
       // (ADR-0421): a judge whose account says the model does not exist is banned from that one answer.
+      // P-EGRESS.3 (ADR-0864): `target` is "master" or the lane that asks; any other omp has nobody to ask.
+      if (p === "/api/agent/web-read" && req.method === "POST") {
+        srv.timeout(req, 0); // open until the user answered
+        const b = await readBody<{ target?: unknown; tool?: unknown; targets?: unknown }>(req);
+        const target = String(b.target ?? ""), tool = String(b.tool ?? "read").slice(0, 80);
+        const targets = parseWebTargets(b.targets);
+        if (!targets) return json({ ok: false, error: "no web address given" });
+        const lane = target !== "" && target !== "master";
+        return json({ ok: true, data: await (lane ? fleet.webRead(target, tool, targets, req.signal) : backend.webRead(tool, targets, target === "master", req.signal)) });
+      }
       if (p === "/api/judgment/trace" && req.method === "POST") {
         const report = parseJudgmentReport(await readBody<unknown>(req));
         if (report?.error) {
@@ -8606,6 +8618,7 @@ process.env.LUCID_TOOL_META_URL = `http://127.0.0.1:${server.port}/api/tool/meta
 // P-HEALTH.3: stream_beat_extension (master and lanes) POSTs { session } here while a tool call streams.
 process.env.LUCID_STREAM_BEAT_URL = `http://127.0.0.1:${server.port}/api/agent/beat?t=${AGENT_TOKEN}`;
 // P-USAGE.1 (ADR-0790): usage_capture_extension (master and lanes) POSTs each response's rate-limit headers here.
+process.env.LUCID_WEB_READ_URL = `http://127.0.0.1:${server.port}/api/agent/web-read?t=${AGENT_TOKEN}`; // P-EGRESS.3: harness/omp/web_read_gate.ts
 process.env.LUCID_USAGE_REPORT_URL = `http://127.0.0.1:${server.port}/api/usage/limits/report?t=${AGENT_TOKEN}`;
 process.env.LUCID_JUDGMENT_URL = `http://127.0.0.1:${server.port}/api/judgment/trace?t=${AGENT_TOKEN}`;
 // P-KG.3: the agent's memory_recall / memory_retain tools reach the UNLOCKED personal knowledge graph

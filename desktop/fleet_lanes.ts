@@ -36,7 +36,9 @@ import { ACP_INTERACTIVE_CLIENT_CAPS } from "./acp_client_caps.ts";
 // P-FLEET.L15 (ADR-0338): the SHARED answerer for omp's form elicitation. The lane used to hand-roll this
 // and got both the options path and the response shape wrong, denying every gated tool call.
 import { execFloor, execManagedDeny, execStore } from "./exec_policy.ts";
-import { ALLOWED_ONCE, RULED_TOOLS, remoteRequest, shownPart, toolApproval } from "./tool_approval.ts"; // P-ASK.2 (ADR-0863)
+import { RULED_TOOLS, type WebTarget } from "../harness/omp/web_targets.ts";
+import { ALLOWED_ONCE, remoteRequest, shownPart, toolApproval } from "./tool_approval.ts"; // P-ASK.2 (ADR-0863)
+import { type WebAnswer, WebReads, webReadRule, type WebRule } from "./web_read_policy.ts"; // P-EGRESS.3 (ADR-0864)
 import { askDigest, canonical, classifyAsk, MAX_REMOTE_INPUT, type RemoteAsk } from "./controller/remote_policy.ts";
 import { FLEET_PRESSURE_PCT, FLEET_SUSTAIN_MS, laneAdmission, pressureOf, pushSample, type LaneAdmission, type PressureSample } from "./fleet_resources.ts";
 import { sampleSystem, type SystemSnapshot } from "./system_profile.ts";
@@ -359,6 +361,8 @@ export interface FleetLaneDeps {
   /** P-ASK.2 (ADR-0863): the user's web search setting and the CUI lockdown, as the main session applies them. Absent:
    *  every search asks. */
   webSearch?: (sessionId: string | null) => "allow" | "ask" | "block";
+  /** P-EGRESS.3 (ADR-0864): the rule for a web address a lane wants to open. Default: the user's own (webReadRule). */
+  webReadRule?: typeof webReadRule;
   /** P-CTRL-REMOTE.1 (ADR-0531): does `action` belong to the lane's assignment? Asked before a T0/T1 action
    *  runs on its own in a remote lane whose pairing turned the check on. Tighten only: anything but "on"
    *  (including a missing checker or a failure) sends the action to a remote human instead. */
@@ -444,6 +448,7 @@ interface Lane {
   supervised: boolean;
   /** P-FLEET.L6: ask kinds the user granted for this lane's lifetime via scope "session". */
   sessionAllow: Set<string>;
+  webReads: WebReads;
   /** A prompt turn is in flight (one at a time per lane). */
   busy: boolean;
   // -- P-HEALTH.1 self-watch state -------------------------------------------------------------------
@@ -535,7 +540,7 @@ export class FleetLaneManager {
   /** LH-04: lane ids whose holder is alive but did not answer a reattach, with why. Its agent may still run, so no
    *  lane is started under such an id until a reattach reaches the holder or finds it gone. */
   readonly #unreached = new Map<string, string>();
-  readonly #deps: Required<Pick<FleetLaneDeps, "argv" | "masterModel">> & Pick<FleetLaneDeps, "contain" | "recordLaneSession" | "env" | "interject" | "carriedNotes" | "onWrite" | "preface" | "repo" | "offTask" | "webSearch" | "remoteAudit"> & { masterSessionId?: () => string | null; sample: () => Promise<SystemSnapshot>; statDir: (path: string) => Promise<boolean>; statDirMs?: number; now: () => number };
+  readonly #deps: Required<Pick<FleetLaneDeps, "argv" | "masterModel">> & Pick<FleetLaneDeps, "contain" | "recordLaneSession" | "env" | "interject" | "carriedNotes" | "onWrite" | "preface" | "repo" | "offTask" | "webSearch" | "webReadRule" | "remoteAudit"> & { masterSessionId?: () => string | null; sample: () => Promise<SystemSnapshot>; statDir: (path: string) => Promise<boolean>; statDirMs?: number; now: () => number };
   /** The rolling pressure window admission reads. Fed by #sampler (and by any status poll that arrives
    *  between ticks), trimmed by pushSample - never a full session's history. */
   #history: PressureSample[] = [];
@@ -554,7 +559,7 @@ export class FleetLaneManager {
     this.#mono = deps.tick ?? (() => performance.now());
     this.#durations = deps.history ?? new DurationHistory();
     if (deps.maxLanes) this.#maxLanes = deps.maxLanes;
-    this.#deps = { argv: deps.argv, masterModel: deps.masterModel, ...(deps.contain ? { contain: deps.contain } : {}), ...(deps.masterSessionId ? { masterSessionId: deps.masterSessionId } : {}), sample: deps.sample ?? (() => sampleSystem()), statDir: deps.statDir ?? (async (p) => (await stat(p)).isDirectory()), ...(deps.statDirMs ? { statDirMs: deps.statDirMs } : {}), now: deps.now ?? Date.now, ...(deps.recordLaneSession ? { recordLaneSession: deps.recordLaneSession } : {}), ...(deps.env ? { env: deps.env } : {}), ...(deps.interject ? { interject: deps.interject } : {}), ...(deps.carriedNotes ? { carriedNotes: deps.carriedNotes } : {}), ...(deps.onWrite ? { onWrite: deps.onWrite } : {}), ...(deps.preface ? { preface: deps.preface } : {}), ...(deps.repo ? { repo: deps.repo } : {}), ...(deps.offTask ? { offTask: deps.offTask } : {}), ...(deps.webSearch ? { webSearch: deps.webSearch } : {}), ...(deps.remoteAudit ? { remoteAudit: deps.remoteAudit } : {}) };
+    this.#deps = { argv: deps.argv, masterModel: deps.masterModel, ...(deps.contain ? { contain: deps.contain } : {}), ...(deps.masterSessionId ? { masterSessionId: deps.masterSessionId } : {}), sample: deps.sample ?? (() => sampleSystem()), statDir: deps.statDir ?? (async (p) => (await stat(p)).isDirectory()), ...(deps.statDirMs ? { statDirMs: deps.statDirMs } : {}), now: deps.now ?? Date.now, ...(deps.recordLaneSession ? { recordLaneSession: deps.recordLaneSession } : {}), ...(deps.env ? { env: deps.env } : {}), ...(deps.interject ? { interject: deps.interject } : {}), ...(deps.carriedNotes ? { carriedNotes: deps.carriedNotes } : {}), ...(deps.onWrite ? { onWrite: deps.onWrite } : {}), ...(deps.preface ? { preface: deps.preface } : {}), ...(deps.repo ? { repo: deps.repo } : {}), ...(deps.offTask ? { offTask: deps.offTask } : {}), ...(deps.webSearch ? { webSearch: deps.webSearch } : {}), ...(deps.webReadRule ? { webReadRule: deps.webReadRule } : {}), ...(deps.remoteAudit ? { remoteAudit: deps.remoteAudit } : {}) };
   }
 
   /** P-SWITCH.3 (ADR-0410): the hub right now. A throwing or absent dep is a nameless hub, never a crash. */
@@ -632,7 +637,7 @@ export class FleetLaneManager {
       autoApprove: opts.supervised ? false : this.#autoDefault,
       supervised: opts.supervised === true,
       remote: opts.supervised && opts.remote ? { approvalMs: opts.remote.approvalHours * 3_600_000, offTask: opts.remote.offTask } : null,
-      sessionAllow: new Set(),
+      sessionAllow: new Set(), webReads: new WebReads(),
       busy: false,
       openCalls: new Map(),
       health: newEpisode(t), compaction: new CompactionWatch(),
@@ -729,7 +734,7 @@ export class FleetLaneManager {
       // Auto only when the lane had it on AND this engine's fleet default is on: the open ask a replay brings back
       // reaches a human unless both said otherwise (a record without the field counts as off).
       autoApprove: !rec.supervised && rec.autoApprove === true && this.#autoDefault, supervised: rec.supervised, remote: rec.remote,
-      sessionAllow: new Set(), busy: false, openCalls: new Map(), health: newEpisode(t), compaction: new CompactionWatch(), lastHealth: null, lastUsage: null,
+      sessionAllow: new Set(), webReads: new WebReads(), busy: false, openCalls: new Map(), health: newEpisode(t), compaction: new CompactionWatch(), lastHealth: null, lastUsage: null,
       promoted: false, transcript: [], liveText: "", stepText: new StepTextJoiner(), liveTools: [], liveThinking: "",
       liveToolRecords: [], lastPrompt: null, lastImages: [], turnStartedAt: null, stepsDone: 0, waiting: null,
       pulse: new PulseTracker(), canLoadSession: rec.canLoadSession, resumeContext: null, respawns: 0, queue: [], stageIds: [],
@@ -827,6 +832,7 @@ export class FleetLaneManager {
    *  already has them in its recovered transcript). */
   #openTurn(lane: Lane, text: string, images: LaneImage[], sink: (e: LaneEvent) => void, recordUser: boolean): void {
     lane.busy = true;
+    lane.webReads.clear();
     lane.sinks.add(sink);
     lane.lastPrompt = text;
     lane.lastImages = images;
@@ -1425,6 +1431,25 @@ export class FleetLaneManager {
   /** LH-04: why the holder of `laneId` did not answer its reattach while it is still alive, or null. Such a lane is
    *  neither started again nor retired by this engine: its agent may still run in the lane's folder. */
   unreachedHolder(laneId: string): string | null { return this.#unreached.get(laneId) ?? null; }
+
+  /** P-EGRESS.3 (ADR-0864): a lane's omp, or a sub-agent of it, wants to open web addresses. What the user allowed
+   *  before goes on, the rest is asked like any other call of the lane. A remote lane's pairing decides about each. */
+  webRead(laneId: string, tool: string, targets: readonly WebTarget[], signal?: AbortSignal): Promise<WebAnswer> {
+    const lane = this.#lanes.get(laneId);
+    if (!lane) return Promise.resolve({ allow: false, reason: "LUCID does not know this lane" });
+    const rule = (t: WebTarget): WebRule => {
+      const r = (this.#deps.webReadRule ?? webReadRule)(t, lane.sessionId, { project: lane.cwd });
+      if (r.verdict === "block") this.#emit(lane, { type: "policy", verdict: "blocked", summary: shownPart(`${tool}: ${t.url}`, 300), tier: "T2", reason: r.reason });
+      return r.verdict === "allow" && lane.remote ? { ...r, verdict: "ask" } : r;
+    };
+    return lane.webReads.decide(targets, rule, async (t) => {
+      const allow = { optionId: "allow", kind: "allow_once" };
+      const reply = await lane.client.onRequest("session/request_permission", {
+        tool, detail: `Open ${t.url}`, toolCall: { kind: "fetch", rawInput: { url: t.url } }, options: [allow, { optionId: "reject", kind: "reject_once" }],
+      }) as { outcome?: { outcome?: string; optionId?: string } } | undefined;
+      return reply?.outcome?.outcome === "selected" && reply.outcome.optionId === allow.optionId;
+    }, signal);
+  }
 
   laneRunning(laneId: string): boolean | null {
     const lane = this.#lanes.get(laneId);
