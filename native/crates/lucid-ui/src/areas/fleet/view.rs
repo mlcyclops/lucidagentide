@@ -343,7 +343,7 @@ fn body(ui: &mut Ui, p: &Palette, f: &mut Fleet, live: &[LiveAgent]) {
             // A starting lane's spin-up walker walks along the top of its composer, never on it.
             if let Some(y) = ui.data(|d| d.get_temp::<f32>(compose_top(&lane.id))) {
                 let over = r.response.rect.with_max_y(y);
-                spinups.draw(ui, p, &lane.id, over, now.1 * 1000.0);
+                spinups.draw(ui, p, lane, over, now.1 * 1000.0);
             }
             r.inner
         };

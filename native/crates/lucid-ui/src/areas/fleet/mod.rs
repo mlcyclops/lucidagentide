@@ -12,7 +12,7 @@
 mod actions;
 pub mod activate;
 mod agents;
-pub(crate) use agents::{Purpose, purpose_of};
+pub(crate) use agents::{Purpose, Theme, purpose_of, theme_palette};
 mod allowed;
 pub mod builder;
 mod card_models;
@@ -35,8 +35,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use egui::Ui;
+use lucid_ui_kit::look::reduced_motion;
 
 use super::providers::ModelsRefreshed;
+use super::settings::security::perf_tier::{PerfTier, tier_of};
 use super::{Area, AreaCtx, AreaId, EngineCall, ShellEvent};
 use model::boards::{BoardsView, EVERYTHING, find_board};
 use wire::FleetStatus;
@@ -271,6 +273,8 @@ impl Area for FleetArea {
             }
             self.fleet.spinups.sync(&st.lanes, now * 1000.0);
         }
+        self.fleet.spinups.calm =
+            reduced_motion(ui.ctx()) || tier_of(ctx.prefs()) == PerfTier::Minimal;
         ui.ctx().request_repaint_after(POLL);
         if let Some(st) = self.fleet.last.as_ref().filter(|s| !s.restoring) {
             self.review
