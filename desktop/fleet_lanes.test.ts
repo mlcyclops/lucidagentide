@@ -326,6 +326,47 @@ test("a remote lane sends a write to a person, never through on its own", async 
   expect((await approvalForm("write", { remote: true })).asked).toEqual(["tool:write: Details of write"]);
 }, TIMEOUT);
 
+// P-EGRESS.3 (ADR-0864): what the security gate of a lane's omp, or of a sub-agent of it, asks before opening an address.
+test("a lane's web read: listed sites go on, others ask on its card, lockdown and an unknown lane are a no", async () => {
+  let verdict: "allow" | "ask" | "block" = "allow";
+  live = new FleetLaneManager({
+    argv: () => ({ cmd: "bun", args: [FAKE] }), masterModel: () => "m", sample: async () => healthy,
+    webReadRule: () => (verdict === "block" ? { verdict, reason: "lockdown" } : { verdict, decision: { verdict: "prompt", via: "host" } }),
+  });
+  const id = (await live.spawn({ cwd: import.meta.dir })).lane!.id;
+  const read = (url: string) => live!.webRead(id, "read", [{ url, direct: false, reader: true }]);
+  const answer = async (allow: boolean) => {
+    for (;;) {
+      const open = (await live!.status()).lanes[0]!.pendingApproval;
+      if (open && live!.answer(id, open.id, allow).ok) return open.summary; // an allow counts from 500 ms on
+      await Bun.sleep(50);
+    }
+  };
+  expect(await read("https://a.test/1")).toMatchObject({ allow: true });
+  verdict = "ask";
+  const no = read("https://a.test/1");
+  expect(await answer(false)).toBe("Open https://a.test/1");
+  expect(await no).toMatchObject({ allow: false });
+  const yes = read("https://a.test/2");
+  await answer(true);
+  expect(await yes).toMatchObject({ allow: true });
+  verdict = "block";
+  expect(await read("https://a.test/2")).toEqual({ allow: false, reason: "lockdown" });
+  expect(await live.webRead("lane-nobody", "read", [{ url: "https://a.test", direct: false, reader: true }])).toMatchObject({ allow: false });
+}, TIMEOUT);
+
+test("a remote lane's web read waits for a person, also for a site the user listed", async () => {
+  live = new FleetLaneManager({
+    argv: () => ({ cmd: "bun", args: [FAKE] }), masterModel: () => "m", sample: async () => healthy,
+    webReadRule: () => ({ verdict: "allow", decision: { verdict: "allow", via: "whitelist" } }),
+  });
+  const id = (await live.spawn({ cwd: import.meta.dir, supervised: true, remote: { approvalHours: 1, offTask: false } })).lane!.id;
+  const read = live.webRead(id, "read", [{ url: "https://a.test/1", direct: false, reader: true }]);
+  while (!(await live.status()).lanes[0]!.pendingApproval) await Bun.sleep(20);
+  live.stop(id);
+  expect(await read).toMatchObject({ allow: false });
+}, TIMEOUT);
+
 test("a long request says it is cut on a lane's card, and a remote lane says why it was refused", async () => {
   process.env.FAKE_ACP_LONG_FORM = "1";
   try {

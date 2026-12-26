@@ -46,7 +46,7 @@ import { isLearnableAssistantText } from "./thinking_governance.ts";
 import { recordBlock } from "./security_log.ts";
 import { bunProbeVerdict, OMP_PROBE_TIMEOUT_MS, ompEntryOf, ompHeadLength, ompLaunch, type OmpResolution, resolveOmpBin, resolveOmpBinAsync } from "./omp_bin.ts"; // one probed omp resolver, shared with dev.ts + agent_run.ts
 import { gatePath, gateRefusal, repoAsset, resolvedRepo } from "./repo_root.ts"; // P-GATE-PATH.1 (ADR-0356): one probed repo root, never import.meta.dir
-import { activeAccountId, addModelsSeen, asksageOnly, attribution, checkerModel, chosenModel, localProviderPrefixes, judgeFailures, judgmentOverlayFile, judgmentProvider, lastModel, listLocalProviders, load as loadSettings, mcpServersForAcp, modelRolesOverlayFile, modelsSeen, perCallModelOverlayFile, perCallModelSetting, resultWindowOverlayFile, resultWindowSetting, sessionMode, setCheckerModel, setLastModel, voiceSettings } from "./settings_store.ts";
+import { activeAccountId, addModelsSeen, asksageOnly, attribution, checkerModel, chosenModel, localProviderPrefixes, judgeFailures, judgmentOverlayFile, judgmentProvider, lastModel, listLocalProviders, load as loadSettings, mcpServersForAcp, modelRolesOverlayFile, modelsSeen, perCallModelOverlayFile, perCallModelSetting, resultWindowOverlayFile, resultWindowSetting, setCheckerModel, setLastModel, voiceSettings } from "./settings_store.ts";
 import { heavyRoleModel, writeModelRolesOverlay } from "./model_roles.ts"; // P-MODEL.8 (ADR-0448)
 import { chatModelContextWindow, resolveResultWindow, spillFromRawOutput, type ResultSpill } from "./result_window.ts"; // P-CTX.2b (ADR-0579)
 import { writeResultWindowOverlay } from "./result_window_overlay.ts";
@@ -68,7 +68,7 @@ import { dataRootRefusal, userTurnedSandboxOff } from "./sandbox_control.ts"; //
 import { approveFolder, managedPolicyFolderPlan, verifiedMxcFolders, type GrantMode } from "./sandbox_grants.ts"; // P-SANDBOX.8: user-approved directory grants
 import { caps, type ProfileCaps } from "../harness/runs/profiles.ts";
 import { recommendCheckerModel, resolveCheckerModel, resolveGovernedModel, withSeenModels, type ModelOption, type ModelResolution } from "./checker_model.ts";
-import { enclaveHostSet, enclaveProviderSet, isAsksageRouted, isLockdownRoutable, lockdownEgressExempt, LOCKDOWN_SWITCH_FAILED_ERROR } from "./lockdown_route.ts"; // CUI lockdown: AskSage + DGX enclave routes
+import { enclaveProviderSet, isAsksageRouted, isLockdownRoutable, LOCKDOWN_SWITCH_FAILED_ERROR } from "./lockdown_route.ts"; // CUI lockdown: AskSage + DGX enclave routes
 import { resolveStartupModel } from "./startup_model.ts"; // P-MODEL.1 (ADR-0250): fresh-session picker default
 import { isLocalModel, providerAllowedOnPlatform, providerPrefixOf } from "./renderer/model_families.ts"; // P-MODEL.6: platform-bound providers
 import { GATEWAY, MAJORS, OTHERS, providerAuth, typesafeKeySet, type ProviderAuth } from "./auth_status.ts";
@@ -98,7 +98,7 @@ import { assessReadiness, maturedGoalFrom, mergeMatured, parsePreflightJson, typ
 import { type Automation, agentAutomationGate, listAutomations, nextDueAutomation, updateAutomation } from "./automations.ts";
 import { loadSpecFile, loadSpecTrust } from "../harness/agent/file_store.ts"; // P-AGENT.14: scheduled agent runs
 import { startAgentRun } from "./agent_run.ts"; // P-AGENT.14: same gated pipeline as the Builder's Run
-import { type EgressChoice, egressDecisionDetailed, egressPosture, extractHost, isLocalFileTarget, recordEgress } from "./egress_policy.ts";
+import { type EgressChoice, type EgressDecision, egressDecisionDetailed, egressPosture, extractHost, isLocalFileTarget, recordEgress } from "./egress_policy.ts";
 import { withinCallBudget } from "./network_whitelist.ts";
 import { normalizePreviewPath, previewOpenPath, previewablePath } from "./preview_resolve.ts";
 import { agentBuilderOpenSpec } from "../harness/agent/handoff.ts"; // P-AGENT.8.2: chat -> Agent Builder handoff
@@ -108,7 +108,9 @@ import type { UserCommand } from "../harness/commands/spec.ts";
 import type { SecretRequestView } from "./secret_intake_view.ts"; // P-SECRET-INTAKE.1 (ADR-0476)
 import { gateDenyReason } from "./gate_audit.ts";
 import { type ElicitationAnswer, type ExecChoice, type ExecClass, EXEC_TOOLS, askToolName, classifyCommand, classifyEval, denies, elicitationOptions, execCommand, execStore, execVerdict, recordExec } from "./exec_policy.ts";
-import { ASK_ALL_ARGS, RULED_TOOLS, planApproval, toolApproval } from "./tool_approval.ts"; // P-ASK.2 (ADR-0863)
+import { RULED_TOOLS, type WebTarget } from "../harness/omp/web_targets.ts";
+import { ASK_ALL_ARGS, planApproval, toolApproval } from "./tool_approval.ts"; // P-ASK.2 (ADR-0863)
+import { cuiLocked, lockdownBlocks, type WebAnswer, WebReads, webReadRule, type WebRule } from "./web_read_policy.ts"; // P-EGRESS.3 (ADR-0864)
 import { toolFailureCommand, toolFailureDetail, toolFailureReason } from "./tool_failure.ts";
 import { writeShoppingSkillsOverlay } from "./shopping_skills.ts";
 
@@ -661,7 +663,7 @@ export async function fleetLaneArgv(workspace: string = currentWorkspace()): Pro
 /** P-ASK.2 (ADR-0863): a lane's web search, by the rules of the main session's (`session/request_permission` below):
  *  never from a CUI session under AskSage lockdown, else unasked when the user's settings allow web search. */
 export function laneWebSearch(sessionId: string | null): "allow" | "ask" | "block" {
-  if ((asksageOnly() || managedAsksageOnly()) && sessionMode(sessionId ?? "") === "cui") return "block";
+  if (cuiLocked(sessionId)) return "block";
   return egressPosture().allowWebSearch ? "allow" : "ask";
 }
 
@@ -1575,8 +1577,7 @@ class Backend {
               // to the normal whitelist/approval posture. Never for a
               // web_search call: that goes to omp's public search providers whatever URL it carries.
               const isWebSearch = toolName.includes("web_search") || toolName.includes("web-search");
-              if (this.asksageLocked() && sessionMode(this.sessionId ?? "") === "cui" && !localFile
-                && (isWebSearch || !lockdownEgressExempt(target, enclaveHostSet(listLocalProviders(), managedAsksageOnly())))) {
+              if (!localFile && (isWebSearch ? cuiLocked(this.sessionId) : lockdownBlocks(target, this.sessionId))) {
                 this.recordGateDiag({ kind: "egress", tool: toolName.slice(0, 40), target: (target ?? "").slice(0, 80), localFile: false, askActive: this.askActive, listener: !!this.listener, goalActive: this.goalActive, autoRunning: this.autoRunning, decision: "block(asksage-lockdown-cui)" });
                 emitSecurityEvent({ category: "egress", type: "egress_decision", decision: "block", severity: "high", tool: "egress-lockdown-cui", reason: `public web egress blocked: CUI session under AskSage lockdown · ${target ?? toolName}`.slice(0, 200), sessionId: this.sessionId ?? undefined });
                 return { outcome: { outcome: "cancelled" } };
@@ -1595,17 +1596,7 @@ class Backend {
               const d = !localFile && !!target
                 ? egressDecisionDetailed(target, { project: currentWorkspace(), loop: inLoop })
                 : { verdict: "prompt" as const, via: "host" as const };
-              let standingAllow = d.verdict === "allow";
-              if (standingAllow && d.via === "whitelist" && inLoop && d.entry?.callBudget != null) {
-                const host = extractHost(target!) ?? target!;
-                const used = this.loopHostCalls.get(host) ?? 0;
-                if (!withinCallBudget(used, d.entry.callBudget)) {
-                  standingAllow = false; // budget exhausted this loop → no longer auto-allowed
-                  this.loopBlocks.push({ iter: this.loopIter, tool: "egress", tier: "T2", reason: "call-budget" });
-                } else {
-                  this.loopHostCalls.set(host, used + 1);
-                }
-              }
+              const standingAllow = this.standingEgress(d, target ?? "");
               // P-GATE-DIAG.1: record WHY this egress call gets its outcome (esp. a no-prompt block).
               this.recordGateDiag({ kind: "egress", tool: toolName.slice(0, 40), target: (target ?? "").slice(0, 80), localFile, askActive: this.askActive, listener: !!this.listener, goalActive: this.goalActive, autoRunning: this.autoRunning, decision: standingAllow ? "allow(standing)" : (this.askActive && this.listener) ? "prompt" : "block(no-ui)" });
               if (standingAllow) {
@@ -1869,6 +1860,45 @@ class Backend {
         settle(approve());
       });
     });
+  }
+  /** P-NETWL.3 (ADR-0106): whether `d` allows the call without asking. In a goal loop a whitelist entry may carry a
+   *  call budget; once its host has used it up the entry no longer allows on its own. */
+  private standingEgress(d: Pick<EgressDecision, "verdict" | "via" | "entry">, target: string): boolean {
+    if (d.verdict !== "allow") return false;
+    if (d.via !== "whitelist" || !this.goalActive || d.entry?.callBudget == null) return true;
+    const host = extractHost(target) ?? target;
+    const used = this.loopHostCalls.get(host) ?? 0;
+    if (!withinCallBudget(used, d.entry.callBudget)) {
+      this.loopBlocks.push({ iter: this.loopIter, tool: "egress", tier: "T2", reason: "call-budget" });
+      return false;
+    }
+    this.loopHostCalls.set(host, used + 1);
+    return true;
+  }
+
+  private readonly webReads = new WebReads();
+  /** P-EGRESS.3 (ADR-0864): the omp process of the main session, or one of its sub-agents, wants to open web addresses
+   *  with `tool`. The browser's rules and the browser's card decide. `mine` is false for an omp without a chat of its
+   *  own: nobody can be asked for it, and lockdown counts it as a CUI session. */
+  webRead(tool: string, targets: readonly WebTarget[], mine: boolean, signal?: AbortSignal): Promise<WebAnswer> {
+    const audit = (reason: string, severity: "high" | "medium") => emitSecurityEvent({ category: "egress", type: "egress_decision", decision: "block", severity, tool: "web-read", reason: reason.slice(0, 200), sessionId: this.sessionId ?? undefined });
+    const diag = (t: WebTarget, decision: string) => this.recordGateDiag({ kind: "egress", tool: tool.slice(0, 40), target: t.url.slice(0, 80), localFile: false, askActive: this.askActive, listener: !!this.listener, goalActive: this.goalActive, autoRunning: this.autoRunning, decision });
+    const rule = (t: WebTarget): WebRule => {
+      const r = webReadRule(t, mine ? this.sessionId : null, { project: currentWorkspace(), loop: this.goalActive });
+      if (r.verdict === "block") { diag(t, "block(rule)"); audit(`${t.url}: ${r.reason}`, "high"); }
+      if (r.verdict !== "allow") return r;
+      if (!this.standingEgress(r.decision, t.url)) return { ...r, verdict: "ask" };
+      diag(t, "allow(standing)");
+      return r;
+    };
+    return this.webReads.decide(targets, rule, async (t) => {
+      const person = mine && this.askActive && !!this.listener;
+      diag(t, person ? "prompt" : "block(no-ui)");
+      if (!person) { audit(`blocked (no UI to ask): ${t.url}`, "medium"); return false; }
+      const allow = { optionId: "allow", kind: "allow_once" };
+      const reply = await this.askEgress({ toolCall: { kind: tool } }, [allow, { optionId: "reject", kind: "reject_once" }], t.url);
+      return reply?.outcome?.outcome === "selected" && reply.outcome.optionId === allow.optionId;
+    }, signal);
   }
   /** P-SANDBOX.8: forward a `sandbox_grant_dir` request as the directory-grant dialog. On the user's
    *  "Grant until revoked", park the approved {path,mode} in the desktop engine's ONE-SHOT pending slot
@@ -2224,6 +2254,7 @@ class Backend {
     this.recoverMark.clear(); // P-HEALTH.2: a new run never inherits a previous run's recovery marker
     this.askActive = true; // permission requests in THIS turn may be forwarded to the UI (Ask mode)
     this.execTurnPrograms.clear(); this.execTurnAll = false; // P-EXEC.1: allow-turn scope is per-turn
+    this.webReads.clear(); // P-EGRESS.3: "Allow once" lasts for the turn it was given in
     this.chatGate.begin(); // P-KG-INGEST.3: a chat turn is live → background extraction should yield to it
     this.turnDiag(`prompt.start session=${this.sessionId}`);
     try {

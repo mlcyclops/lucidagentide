@@ -15,11 +15,6 @@
 
 import { elicitationOptions, type ElicitationAnswer } from "./exec_policy.ts";
 
-/** The tools LUCID has its own rule for in every mode: a command, a website, a folder grant. `acp_config.yml` makes
- *  omp ask about each of them (`tools.approval`); a test keeps the two lists equal. Any other tool omp asks about
- *  only changes something, and there the mode decides (Ask asks, Agent goes on). */
-export const RULED_TOOLS: ReadonlySet<string> = new Set(["bash", "eval", "browser", "web_search", "web", "fetch", "browser_open", "sandbox_grant_dir"]);
-
 /** omp's arguments for its approval mode: it asks about every tool that can write or run something, by its own
  *  classes, so a new tool or an MCP server's is asked about without being on a list here. */
 export const ASK_ALL_ARGS: readonly string[] = ["--approval-mode", "always-ask"];
