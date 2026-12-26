@@ -80,7 +80,8 @@ import { providerForModel } from "./renderer/budget_gate.ts"; // DOM-free (see i
 import { parseGoalVerdict } from "./goal_verdict.ts";
 import { appendGoalIteration, appendRunLog, finishGoalMemory, type GoalMemory, loopIdOf, readRunLog, resumeGoalMemory, saveGoalReport, savePreflightReport, startGoalMemory } from "./goal_memory.ts";
 import { extractUrls, type IterStat, type LocStat, type LoopBlock, type LoopMetrics, type LoopOutcome, normalizeToolName, parseNumstat, renderLoopReport, stallSignature, summarizeLoop } from "./loop_report.ts";
-import { type LoopDial, clampDialRow, loopVerdict } from "./exec_policy.ts";
+import { DIAL_TYPES, type DialType, type LoopDial, clampDialRow, loopVerdict } from "./exec_policy.ts";
+import { DIAL_DEFAULT, dialRow, ROW_TIER } from "./goal_dial.ts"; // P-GOAL.DIAL2 (ADR-0866)
 import { type PendingCall, type PendingView, parseTaskCall, pendingSnapshot, settleToolCall, trackToolCall } from "./turn_pending.ts"; // P-STALL.2 (ADR-0263)
 import { CompactionWatch, HEALTH_DEFAULTS, HEALTH_PROBE_NOTE, RecoverMarker, RESUME_MAX_PER_RUN, buildResumeNote, healthVerdict, newEpisode, onActivity, onProbe, onRecover, resumeVerdict, type HealthAction, type HealthEpisode, type HealthInput, type HealthVerdict } from "./health_watch.ts"; // P-HEALTH.1; P-HEALTH.2 resume
 import { addInterject } from "./interject_store.ts"; // P-HEALTH.1: the probe rides the operator-note path
@@ -1175,11 +1176,25 @@ class Backend {
   /** A call no rule of LUCID's covers: Ask mode asks the user, Agent and Plan mode allow it. In Ask mode a turn
    *  whose window is gone has nobody to ask, so the call is refused. */
   private permitByMode(params: any, opts: any[]): Promise<any> {
+    const tc = params?.toolCall ?? params?.tool_call ?? {};
+    const row = dialRow(String(params?.tool ?? tc.kind ?? ""), String(tc.title ?? ""), tc.rawInput) ?? dialRow(String(tc.kind ?? ""), String(tc.title ?? ""), tc.rawInput);
+    if (row && this.dialStops(row, String(params?.tool ?? tc.kind ?? row))) return Promise.resolve({ outcome: { outcome: "cancelled" } });
     if (this.permissionMode === "ask" && this.askActive) {
       return this.listener ? this.askUser(params, opts) : Promise.resolve({ outcome: { outcome: "cancelled" } });
     }
     const a = opts.find((o) => /allow/i.test(o.kind ?? o.optionId ?? "")) ?? opts[0];
     return Promise.resolve(a ? { outcome: { outcome: "selected", optionId: a.optionId } } : { outcome: { outcome: "cancelled" } });
+  }
+
+  /** P-GOAL.DIAL2 (ADR-0866): whether the running /goal's dial keeps `tool` from running; the report lists the block.
+   *  False outside of a goal. A shell command is decided by its own tier, not here. */
+  private dialStops(row: DialType, tool: string): boolean {
+    if (!this.goalActive || !this.loopDial || row === "shell") return false;
+    const tier = ROW_TIER[row];
+    if (loopVerdict(this.loopDial[row], tier) === "auto") return false;
+    this.loopBlocks.push({ iter: this.loopIter, tool: tool.slice(0, 40), tier, reason: "risk-dial" });
+    emitSecurityEvent({ category: "loop", type: "loop_block", decision: "block", severity: tier === "T3" ? "high" : "medium", tool: tool.slice(0, 40), tier, reason: `the /goal dial for ${row} is at ${this.loopDial[row] ?? "T0"}`, sessionId: this.sessionId ?? undefined });
+    return true;
   }
 
   // Turn-lifecycle diagnostics (developer mode). Prints to the dev-server console so a hung long
@@ -1543,8 +1558,7 @@ class Backend {
               const interactive = this.askActive && !!this.listener && !this.goalActive && !this.autoRunning;
               const approveOpt = () => { const a = opts.find((o) => /allow/i.test(o.kind ?? o.optionId ?? "")) ?? opts[0]; return a ? { outcome: { outcome: "selected", optionId: a.optionId } } : { outcome: { outcome: "cancelled" } }; };
               // P-GOAL.13 (ADR-0067): an unattended /goal loop is governed by the per-command-type DIAL,
-              // not the interactive allowlist — a command auto-runs iff its tier ≤ the shell dial; T4
-              // always blocks. A block is recorded for the AAR. Default dial (unset) = safest (T0 only).
+              // not the interactive allowlist — a command auto-runs iff its tier ≤ the shell dial. A block is recorded for the AAR.
               if (this.goalActive && this.loopDial) {
                 // P-AUTO.FULL1 (ADR-0639): even a full-auto (T4) dial never runs a program the org's managed policy denies.
                 const managedDenied = denies(execStore(), cls.key);
@@ -1594,6 +1608,7 @@ class Backend {
                 emitSecurityEvent({ category: "egress", type: "egress_decision", decision: "block", severity: "high", tool: "egress-lockdown-cui", reason: `public web egress blocked: CUI session under AskSage lockdown · ${target ?? toolName}`.slice(0, 200), sessionId: this.sessionId ?? undefined });
                 return { outcome: { outcome: "cancelled" } };
               }
+              if (this.dialStops(isWebSearch ? "web-search" : "web-fetch", toolName)) return { outcome: { outcome: "cancelled" } };
               if (this.fullAuto && fullAutoEgress(localFile || isWebSearch ? null : target, managedConfig().config?.security?.egress)) {
                 this.recordGateDiag({ kind: "egress", tool: toolName.slice(0, 40), target: (target ?? "").slice(0, 80), localFile, askActive: this.askActive, listener: !!this.listener, goalActive: this.goalActive, autoRunning: this.autoRunning, decision: "allow(full-auto)" });
                 const a = opts.find((o) => /allow/i.test(o.kind ?? o.optionId ?? "")) ?? opts[0];
@@ -1906,6 +1921,7 @@ class Backend {
       const r = webReadRule(t, mine ? this.sessionId : null, { project: currentWorkspace(), loop: this.goalActive });
       if (r.verdict === "block") { diag(t, "block(rule)"); audit(`${t.url}: ${r.reason}`, "high"); }
       if (r.verdict === "block") return r;
+      if (this.dialStops("web-fetch", tool)) return { verdict: "block", reason: "this goal may not open web pages (its dial for Web fetch)" };
       if (this.fullAuto && fullAutoEgress(t.url, managedConfig().config?.security?.egress)) { diag(t, "allow(full-auto)"); return { ...r, verdict: "allow" }; }
       if (r.verdict === "ask") return r;
       if (!this.standingEgress(r.decision, t.url)) return { ...r, verdict: "ask" };
@@ -1925,6 +1941,12 @@ class Backend {
   /** P-AUTO.FULL2 (ADR-0865): a call of a sub-agent of the main session, or a web search, that omp does not ask about.
    *  Decided as if omp had asked. An omp that is not the main session (`mine` false) has nobody to ask: no. */
   async approveCall(tool: string, input: unknown, mine: boolean): Promise<WebAnswer> {
+    // P-GOAL.DIAL2 (ADR-0866): a sub-agent's edit is asked about for the dial only. Its parent's `task` call was the
+    // moment to say no, in Ask mode too.
+    const row = dialRow(tool, "", input);
+    if (mine && (row === "edit" || row === "delete" || row === "subagent")) {
+      return this.dialStops(row, tool) ? { allow: false, reason: `this goal may not do that (its dial for ${row})` } : { allow: true, reason: "" };
+    }
     const ask = mine ? this.acp?.onRequest : undefined;
     const allow = !!ask && isAllowed(await ask("session/request_permission", questionAbout(tool, input)));
     return { allow, reason: allow ? "" : `this ${tool} call was not allowed. Go on without it, or ask the user` };
@@ -2493,11 +2515,12 @@ class Backend {
     let settleGoal: () => void = () => {};
     this.goalSettled = new Promise<void>((r) => { settleGoal = r; });
     // P-GOAL.13 (ADR-0067): the loop's exec policy is the per-command-type DIAL, clamped by the managed
-    // loop ceiling (ADR-0068, tighten-only). An unset dial defaults to the safest posture (T0 only).
+    // loop ceiling (ADR-0068, tighten-only). A row the user did not set stands at DIAL_DEFAULT (goal_dial.ts).
     const loopMax = managedConfig().config?.security?.loop?.maxAutoTier;
     // P-AUTO.FULL2 (ADR-0865): a goal started in full auto runs in full auto; the organization's ceiling still caps it.
-    const rawDial: LoopDial = this.fullAuto ? { shell: "T4", edit: "T4", delete: "T4", "web-fetch": "T4", "web-search": "T4", subagent: "T4" } : opts.dial ?? {};
-    this.loopDial = { shell: clampDialRow(rawDial.shell, loopMax), edit: clampDialRow(rawDial.edit, loopMax), delete: clampDialRow(rawDial.delete, loopMax), "web-fetch": clampDialRow(rawDial["web-fetch"], loopMax), "web-search": clampDialRow(rawDial["web-search"], loopMax), subagent: clampDialRow(rawDial.subagent, loopMax) };
+    const dial: LoopDial = {};
+    for (const row of DIAL_TYPES) dial[row] = clampDialRow(this.fullAuto ? "T4" : opts.dial?.[row] ?? DIAL_DEFAULT[row], loopMax);
+    this.loopDial = dial;
     this.loopBlocks = []; this.loopIter = 0; this.loopHostCalls.clear();
     // P-GOAL.3/4: durable on-disk memory (best-effort). `resume` continues an existing loop-memory file
     // and injects its prior progress; otherwise start a fresh record.

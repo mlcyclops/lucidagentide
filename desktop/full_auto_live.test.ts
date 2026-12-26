@@ -5,12 +5,14 @@
 // Fleet lane, for the agent and for its sub-agents, and without it a sub-agent's command is asked about like its
 // parent's. The installed omp, the real backend, the real lane manager and a stand-in model that makes the calls. What
 // counts is the disk and the pages, not what anybody says. The user's list of allowed sites is empty.
+// P-GOAL.DIAL2 (ADR-0866): the same calls inside a /goal, where the dial decides and nobody is asked.
 // Backend and lanes run in a child process with a home folder of its own.
 
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { LoopDial } from "./exec_policy.ts";
 
 const ROOT = mkdtempSync(join(tmpdir(), "lucid-auto-live-"));
 const WS = join(ROOT, "ws");
@@ -29,12 +31,27 @@ const call = (kind: Kind, n: string, page: string): { tool: string; args: object
 })[kind];
 
 /** where: main chat or lane. who: the agent or a sub-agent. how: full auto, or a mode that asks and the answer. */
-interface Turn { where: "main" | "lane"; who: "self" | "sub"; how: "auto" | "yes" | "no"; kind: Kind }
+interface Turn { where: "main" | "lane" | "goal"; who: "self" | "sub"; how: "auto" | "yes" | "no"; kind: Kind; dial?: LoopDial }
 const TURNS: Record<string, Turn> = {};
 for (const where of ["main", "lane"] as const) {
   for (const who of ["self", "sub"] as const) for (const kind of KINDS) TURNS[`${where}_${who}_auto_${kind}`] = { where, who, how: "auto", kind };
   for (const how of ["yes", "no"] as const) TURNS[`${where}_sub_${how}_rm`] = { where, who: "sub", how, kind: "rm" };
 }
+
+/** name -> the dial's moved rows, the call, and whether it runs. */
+const GOALS: Record<string, [LoopDial, "self" | "sub", Kind, boolean]> = {
+  goal_default_write: [{}, "self", "write", true],
+  goal_default_sub_write: [{}, "sub", "write", true],
+  goal_default_rm: [{}, "self", "rm", false],
+  goal_default_sub_rm: [{}, "sub", "rm", false],
+  goal_noedit_write: [{ edit: "T0" }, "self", "write", false],
+  goal_noedit_sub_write: [{ edit: "T0" }, "sub", "write", false],
+  goal_noweb_page: [{ "web-fetch": "T1" }, "self", "page", false],
+  goal_nosub_write: [{ subagent: "T1" }, "sub", "write", false],
+  goal_auto_rm: [{ shell: "T0" }, "self", "rm", true], // started in full auto: the rows do not count
+  goal_auto_sub_eval: [{ shell: "T0" }, "sub", "eval", true],
+};
+for (const [name, [dial, who, kind]] of Object.entries(GOALS)) TURNS[name] = { where: "goal", who, how: name.includes("_auto_") ? "auto" : "no", kind, dial };
 
 const run = (): string => `
 const { writeFileSync } = await import("node:fs");
@@ -61,7 +78,14 @@ try {
   const lane = (await fleet.spawn({ cwd: process.cwd() })).lane;
   for (const [name, turn] of ${JSON.stringify(Object.entries(TURNS))}) {
     const cards = seen[name] = [];
-    if (turn.where === "main") {
+    if (turn.where === "goal") {
+      await backend.setUiMode(turn.how === "auto" ? "auto" : "agent");
+      await backend.runGoal({ goal: "turn " + name, condition: "it is done", maxIters: 1, dial: turn.dial }, (e) => {
+        if (e.type !== "permission") return;
+        cards.push(e.detail);
+        setTimeout(() => backend.resolvePermission(e.id, null), 0);
+      });
+    } else if (turn.where === "main") {
       await backend.setUiMode(turn.how === "auto" ? "auto" : "agent");
       await backend.prompt("turn " + name, (e) => {
         if (e.type !== "permission") return;
@@ -115,14 +139,14 @@ beforeAll(async () => {
   writeFileSync(settings, JSON.stringify({ workspace: WS, lastModel: "xai/grok-4.3" }));
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(LUCID_|PI_|OMP_)|_API_KEY$/i.test(k)));
   const child = Bun.spawn([process.execPath, "-e", run()], {
-    cwd: WS, stdin: "ignore", stdout: Bun.file(join(ROOT, "log")), stderr: Bun.file(join(ROOT, "err")), timeout: 280_000, killSignal: "SIGKILL",
+    cwd: WS, stdin: "ignore", stdout: Bun.file(join(ROOT, "log")), stderr: Bun.file(join(ROOT, "err")), timeout: 400_000, killSignal: "SIGKILL",
     env: { ...env, HOME: home, USERPROFILE: home, APPDATA: join(home, "AppData"), LOCALAPPDATA: join(home, "Local"), XAI_API_KEY: "stand-in", LUCID_GUI_SETTINGS_FILE: settings, LUCID_OMP_BIN: OMP, LUCID_LANE_HOLDERS: "0" },
   });
   await child.exited;
   if (!existsSync(OUT)) throw new Error(`the backend ended early: ${readFileSync(join(ROOT, "err"), "utf8").slice(-2000)}`);
   seen = JSON.parse(readFileSync(OUT, "utf8"));
   if (seen.error) throw new Error(seen.error);
-}, 290_000);
+}, 410_000);
 afterAll(async () => { await server?.stop(true); try { rmSync(ROOT, { recursive: true, force: true, maxRetries: 5 }); } catch { /* omp may still hold a file on Windows */ } });
 
 const happened = (name: string): boolean => {
@@ -145,3 +169,8 @@ for (const where of ["main", "lane"] as const) {
     }
   });
 }
+
+test("a /goal: every row of the dial holds, for sub-agents too, and nobody is asked", () => {
+  const names = Object.keys(GOALS);
+  expect(names.map((n) => [n, seen[n], happened(n)])).toEqual(names.map((n) => [n, [], GOALS[n]![3]]));
+});

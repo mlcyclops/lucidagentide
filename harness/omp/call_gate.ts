@@ -11,13 +11,18 @@
 import { askEngine, type Block, engineRoute, type Env } from "./engine_answer.ts";
 import { RULED_TOOLS } from "./web_targets.ts";
 
+/** P-GOAL.DIAL2 (ADR-0866): what else a /goal's dial decides about. omp lets a sub-agent do these unasked. Only the main
+ *  session runs a goal, so only its sub-agents ask. */
+const DIALED: ReadonlySet<string> = new Set(["write", "edit", "ast_edit", "task"]);
+
 /** The engine's route. The engine passes acp_desktop.yml only together with it (acp_backend.ts askingArgs). */
 export const TOOL_APPROVAL_ENV = "LUCID_TOOL_APPROVAL_URL";
 
 export async function callGate(tool: string, input: unknown, ctx?: { agent?: { kind?: string } }, env: Env = process.env): Promise<Block | undefined> {
   const url = engineRoute(TOOL_APPROVAL_ENV, env);
   // A folder grant is for the main agent only: acp_desktop.yml leaves omp's question on, so omp refuses a sub-agent.
-  if (!url || !RULED_TOOLS.has(tool) || tool === "sandbox_grant_dir") return undefined;
+  const dialed = DIALED.has(tool) && env.LUCID_INTERJECT_TARGET?.trim() === "master";
+  if (!url || !(dialed || RULED_TOOLS.has(tool)) || tool === "sandbox_grant_dir") return undefined;
   if (tool !== "web_search" && ctx?.agent?.kind === "main") return undefined; // omp asks
   try {
     const answer = await askEngine(url, { tool, input }, env);
