@@ -3,7 +3,7 @@
 
 // desktop/claude_releases.test.ts
 //
-// P-MODEL.13 (ADR-0837): the Claude release table and its inheritance rule. The point of the table is that
+// P-MODEL.13 (ADR-0867): the Claude release table and its inheritance rule. The point of the table is that
 // the NEXT release works before anyone edits it, so most cases here are ids no row names yet.
 
 import { describe, expect, test } from "bun:test";

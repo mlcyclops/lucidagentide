@@ -113,7 +113,7 @@
 //     `deepseek-v4.1-flash-abliterated` and `amazon-ergo-1.0-value`: both DeepSeek ids match `isChinaModel`
 //     and sit behind the ACKNOWLEDGE, never a default; Amazon Ergo is U.S.-origin. No provider-level gate.
 //
-// 19.6.0 -> 19.8.7 (P-MODEL.13, ADR-0837, Claude Opus 5.6 and Sonnet 5.6) ADDED three, REMOVED one, reviewed
+// 19.6.0 -> 19.8.7 (P-MODEL.13, ADR-0867, Claude Opus 5.6 and Sonnet 5.6) ADDED three, REMOVED one, reviewed
 // 2026-12-21:
 //   None of the three has a LUCID provider card (desktop/auth_status.ts), so LUCID offers no sign-in for them;
 //   their models list only when the user sets the key outside LUCID. None is an AskSage or enclave route, and

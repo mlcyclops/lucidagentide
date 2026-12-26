@@ -22,7 +22,7 @@ import { claudeReleaseFor } from "../desktop/claude_releases.ts";
 // AskSage gateway models, so this map is the source of truth for the denominator.
 export const CTX_WINDOW: Record<string, number> = {
   // P-MODEL.2: keep in sync with desktop/renderer/app.ts MODEL_CTX (that comment points here too).
-  // P-MODEL.13 (ADR-0837): Claude 5.x windows come from desktop/claude_releases.ts (see ctxWindow), so a newer
+  // P-MODEL.13 (ADR-0867): Claude 5.x windows come from desktop/claude_releases.ts (see ctxWindow), so a newer
   // Claude release is not read against the 200K default; only the older Claude ids are listed here.
   "gpt-6-astra": 1_000_000, "claude-opus-4-8": 1_000_000, "claude-opus-4-7": 1_000_000,
   "claude-opus-4-6": 1_000_000, "claude-sonnet-4-6": 1_000_000, "claude-sonnet-4-5": 1_000_000,

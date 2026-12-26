@@ -26,7 +26,7 @@ const TABLE: Row[] = [
   [/nano/, { inPerM: 0.05, outPerM: 0.40 }],
   [/lite/, { inPerM: 0.10, outPerM: 0.40 }],
   [/\bmini\b/, { inPerM: 0.25, outPerM: 2.00 }], // \b so it never matches the "mini" inside "geMINI"
-  // P-MODEL.13 (ADR-0837): every Claude 5.x price (Opus 5 to 5.6, Sonnet 5.5 and 5.6, Haiku 5.5, Fable and
+  // P-MODEL.13 (ADR-0867): every Claude 5.x price (Opus 5 to 5.6, Sonnet 5.5 and 5.6, Haiku 5.5, Fable and
   // Mythos 5 to 5.2) comes from the release table in claude_releases.ts, on every route spelling. A release
   // newer than the table is estimated at its line's newest row (Opus 5.7 at Opus 5.6's $4/$20) instead of
   // dropping to the older generic row below; metered usage replaces the estimate after its first run. Ids

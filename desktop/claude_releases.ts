@@ -3,7 +3,7 @@
 
 // desktop/claude_releases.ts
 //
-// P-MODEL.13 (ADR-0837): the ONE table of Claude releases LUCID has reviewed, and the rule that lets the
+// P-MODEL.13 (ADR-0867): the ONE table of Claude releases LUCID has reviewed, and the rule that lets the
 // next release work before anyone edits it. Anthropic names every model `claude-<line>-<major>[-<minor>]`
 // (Models overview, 2026-12-21: `claude-opus-5-6`, `claude-sonnet-5-6`, `claude-haiku-5-5`), and omp lists a
 // new one the day it ships: its Anthropic provider reads models.dev and, with a credential, Anthropic's own

@@ -436,7 +436,7 @@ const shortModelId = (v: string) => v.replace(/^anthropic\//, "").replace(/^asks
 const MODEL_CTX: Record<string, number> = {
   // P-MODEL.12 (ADR-0828): GPT-6.3 Astra's window depends on the route; keep in sync with tools/session_metrics.ts.
   "openai-codex/gpt-6.3-astra": 922_000, "openai/gpt-6.3-astra": 272_000,
-  // P-MODEL.13 (ADR-0837): Claude 5.x windows (Opus 5 and newer, Sonnet 5.5 and newer, Haiku 5.5, Fable and
+  // P-MODEL.13 (ADR-0867): Claude 5.x windows (Opus 5 and newer, Sonnet 5.5 and newer, Haiku 5.5, Fable and
   // Mythos 5 and newer) come from the release table in claude_releases.ts through modelCtx below, so a newer
   // release gets its line's window without an entry here. These are the older Claude ids the table does not cover.
   // GPT-6 (astra) ships at 1M, the first OpenAI generation to match Claude's window, so it must not inherit the
@@ -22381,7 +22381,7 @@ const MODEL_INFO: Record<string, ModelInfo> = {
   // P-MODEL.2: Opus 5.5 (2026-09-22) opens the Claude 5.5 family. Anthropic's own framing: Fable-5.1-level
   // results on most work at 40% lower running cost than Opus 5 ($4/$20 per Mtok), with adaptive thinking
   // always on, and their new agentic-coding lead (Terminal-Bench 4.0 66.4% at xhigh, GDPval-AA v2.1 1846).
-  // P-MODEL.13 (ADR-0837): Opus 5.6 and Sonnet 5.6 (2026-12-21, omp 19.8.7 catalog) keep the 5.5 prices
+  // P-MODEL.13 (ADR-0867): Opus 5.6 and Sonnet 5.6 (2026-12-21, omp 19.8.7 catalog) keep the 5.5 prices
   // ($4/$20 and $2/$10 per Mtok), 1M context, 128K output, adaptive thinking always on, default effort medium.
   // Anthropic's framing: Opus 5.6 for long-running agentic coding and knowledge work, and its first pick for
   // most workloads; Sonnet 5.6 the best combination of speed and intelligence. Cache reads bill at 5% of input.
@@ -22508,7 +22508,7 @@ function inferModelInfo(value: string): ModelInfo {
   const best = fam === "gpt-o" ? "Step-by-step reasoning, math, logic." : small ? "Quick edits, lookups, high-volume tasks." : big ? "Hard bugs, architecture, complex reasoning." : "Everyday coding and analysis.";
   return { exp, iq, eff, best, ctx };
 }
-// P-MODEL.13 (ADR-0837): the curated Claude cards by line and version. Another route's spelling of a rated
+// P-MODEL.13 (ADR-0867): the curated Claude cards by line and version. Another route's spelling of a rated
 // release (`amazon-bedrock/global.anthropic.claude-opus-5-6`) gets that release's card, and a release with no
 // card (the next Opus) borrows its line's newest earlier card, saying so, instead of the generic inferred one.
 const CLAUDE_CARDS: (ClaudeVersion & { key: string })[] = Object.keys(MODEL_INFO).flatMap((key) => {

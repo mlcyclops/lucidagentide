@@ -30151,7 +30151,7 @@ Three shipped binaries start with an agent-writable working folder:
 
 **Consequences.** Documents with invisible formatting attach instead of failing. The model sees text without zero-width or direction marks, which carry no meaning for it. A homoglyph or private-use finding rated high still blocks, now named in the message.
 
-## ADR-0837: P-MODEL.13, Claude Opus 5.6 and Sonnet 5.6 on omp 19.8.7, and the next Claude release works without a LUCID change (2026-12-21)
+## ADR-0867: P-MODEL.13, Claude Opus 5.6 and Sonnet 5.6 on omp 19.8.7, and the next Claude release works without a LUCID change (2026-12-21)
 
 **Status.** Accepted.
 

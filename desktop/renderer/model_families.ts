@@ -322,7 +322,7 @@ export function topModel<T extends { value: string }>(models: readonly T[], acce
  *  -tts, -live), which is why preferredDefaultModel exempts it from the small-model guard. */
 export const GEMINI_DEFAULT = /gemini-3[-.]8-flash(?![\w.-])/;
 
-/** P-MODEL.13 (ADR-0837): a DEFAULT_MODEL_PREFERENCE entry for whole Claude lines at major 5 and newer:
+/** P-MODEL.13 (ADR-0867): a DEFAULT_MODEL_PREFERENCE entry for whole Claude lines at major 5 and newer:
  *  `claude-<line>-<major>` with an optional `[-.]<minor>`, end-anchored like every entry, so `-mini`,
  *  `-fast`, dated snapshots and `-1m` variants never match. Opus 4.x stays below the GPT-6 entries through
  *  its own entry; this floor is what keeps it there. */
@@ -339,7 +339,7 @@ function claudeLinesFrom5(...lines: string[]): RegExp {
  *  deliberate exception, GEMINI_DEFAULT. Google sits below every Claude/GPT flagship, so a Gemini default
  *  only applies when no curated Anthropic/OpenAI model is on offer. */
 export const DEFAULT_MODEL_PREFERENCE: readonly RegExp[] = [
-  // P-MODEL.13 (ADR-0837): a Claude entry names a LINE from a floor version up, not one release. Every
+  // P-MODEL.13 (ADR-0867): a Claude entry names a LINE from a floor version up, not one release. Every
   // survivor of one entry is ranked by cmpModelsByLevel, whose version tiebreak puts the newest first, so
   // Opus 5.6 (2026-12-21) outranks Opus 5.5 and Opus 5, and the next Opus outranks 5.6 the day omp lists
   // it, with no edit here. The cross-family order of the entries is still the deliberate decision P-MODEL.2
