@@ -279,6 +279,53 @@ test("a permission ask lands needs-approval and DENY resolves it fail-closed", a
   expect(events.some((e) => e.type === "permission")).toBe(true);
 }, TIMEOUT);
 
+// P-ASK.2 (ADR-0863): omp's approval form, for every tool it does not ask about with session/request_permission.
+async function approvalForm(tool: string, opts: { allow?: boolean; auto?: boolean; remote?: boolean; webSearch?: "allow" | "ask" | "block" } = {}): Promise<{ asked: string[]; reply: string }> {
+  live = new FleetLaneManager({
+    argv: () => ({ cmd: "bun", args: [FAKE] }), masterModel: () => "m", sample: async () => healthy,
+    ...(opts.webSearch ? { webSearch: () => opts.webSearch! } : {}),
+  });
+  const id = (await live.spawn({ cwd: import.meta.dir, ...(opts.remote ? { supervised: true, remote: { approvalHours: 1, offTask: false } } : {}) })).lane!.id;
+  if (opts.auto) live.setAuto(id, true);
+  const asked: string[] = [];
+  let reply = "";
+  await live.prompt(id, `[approve ${tool}]`, (e) => {
+    if (e.type === "token") reply += e.text;
+    if (e.type !== "permission") return;
+    asked.push(`${e.kind}: ${e.summary}`);
+    if (opts.remote) live!.stop(id); else setTimeout(() => live!.answer(id, e.id, opts.allow === true), 600); // an allow counts from 500 ms on
+  });
+  return { asked, reply };
+}
+
+test("a lane asks before eval, and what the user answers is what omp gets", async () => {
+  const no = await approvalForm("eval");
+  expect(no.asked).toEqual(["eval: Details of eval"]);
+  expect(no.reply).toContain("decline");
+  live?.stopAll();
+  const yes = await approvalForm("eval", { allow: true });
+  expect(yes.asked).toHaveLength(1);
+  expect(yes.reply).toContain('"value":"Approve"');
+}, TIMEOUT);
+
+test("a lane works like Agent mode: a write goes on, and full auto runs eval too", async () => {
+  expect(await approvalForm("write")).toMatchObject({ asked: [], reply: expect.stringContaining('"value":"Approve"') });
+  live?.stopAll();
+  expect(await approvalForm("eval", { auto: true })).toMatchObject({ asked: [], reply: expect.stringContaining('"value":"Approve"') });
+}, TIMEOUT);
+
+test("a lane's web search follows the main session's rules", async () => {
+  expect(await approvalForm("web_search", { webSearch: "allow" })).toMatchObject({ asked: [], reply: expect.stringContaining("Approve") });
+  live?.stopAll();
+  expect(await approvalForm("web_search", { webSearch: "block", auto: true })).toMatchObject({ asked: [], reply: expect.stringContaining("decline") });
+  live?.stopAll();
+  expect((await approvalForm("web_search")).asked).toHaveLength(1);
+}, TIMEOUT);
+
+test("a remote lane sends a write to a person, never through on its own", async () => {
+  expect((await approvalForm("write", { remote: true })).asked).toEqual(["tool:write: Details of write"]);
+}, TIMEOUT);
+
 test("stop kills the lane and dies as a deny for any open ask; stopped lanes refuse prompts", async () => {
   live = manager();
   const r = await live.spawn({ cwd: import.meta.dir });

@@ -18,6 +18,9 @@
 //     (`fleet_lanes`) answer it, and P-FLEET.L6 auto-approve / session grants resolve it with no human.
 //     This is the gate whose "session-approved" chip the user could see in the transcript.
 //
+//   (P-ASK.2, ADR-0863, since: for every tool but bash, deletes and moves, gate 2 is the ONLY one that asks, so its
+//   form is answered by LUCID's rules and the user, in tool_approval.ts, and never with a yes of our own.)
+//
 //   GATE 2, omp's: `ExtensionToolWrapper`. `harness/omp/acp_config.yml` sets `tools.approval.bash: prompt`
 //     (P-EXEC.1, ADR-0066) and omp honors per-tool overrides in EVERY approval mode including its default
 //     `yolo`, so bash and eval ALWAYS reach gate 2. Under ACP there is no TUI to prompt in, so omp asks the

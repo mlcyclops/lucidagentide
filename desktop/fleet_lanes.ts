@@ -35,7 +35,8 @@ import { isEngineWorktree, type EngineWorktree, type LaneGitScope } from "./git_
 import { ACP_INTERACTIVE_CLIENT_CAPS } from "./acp_client_caps.ts";
 // P-FLEET.L15 (ADR-0338): the SHARED answerer for omp's form elicitation. The lane used to hand-roll this
 // and got both the options path and the response shape wrong, denying every gated tool call.
-import { elicitationAnswer, execFloor, execManagedDeny, execStore } from "./exec_policy.ts";
+import { execFloor, execManagedDeny, execStore } from "./exec_policy.ts";
+import { ALLOWED_ONCE, RULED_TOOLS, remoteRequest, toolApproval } from "./tool_approval.ts"; // P-ASK.2 (ADR-0863)
 import { askDigest, canonical, classifyAsk, MAX_REMOTE_INPUT, type RemoteAsk } from "./controller/remote_policy.ts";
 import { FLEET_PRESSURE_PCT, FLEET_SUSTAIN_MS, laneAdmission, pressureOf, pushSample, type LaneAdmission, type PressureSample } from "./fleet_resources.ts";
 import { sampleSystem, type SystemSnapshot } from "./system_profile.ts";
@@ -355,6 +356,9 @@ export interface FleetLaneDeps {
   /** P-REPO.1 (ADR-0406): the repo tracker (repo_probe.ts). `observe` sees every tool_call, `peek` is a
    *  synchronous cached read for the status view. Optional: without it a lane simply reports no repo. */
   repo?: RepoTracker;
+  /** P-ASK.2 (ADR-0863): the user's web search setting and the CUI lockdown, as the main session applies them. Absent:
+   *  every search asks. */
+  webSearch?: (sessionId: string | null) => "allow" | "ask" | "block";
   /** P-CTRL-REMOTE.1 (ADR-0531): does `action` belong to the lane's assignment? Asked before a T0/T1 action
    *  runs on its own in a remote lane whose pairing turned the check on. Tighten only: anything but "on"
    *  (including a missing checker or a failure) sends the action to a remote human instead. */
@@ -531,7 +535,7 @@ export class FleetLaneManager {
   /** LH-04: lane ids whose holder is alive but did not answer a reattach, with why. Its agent may still run, so no
    *  lane is started under such an id until a reattach reaches the holder or finds it gone. */
   readonly #unreached = new Map<string, string>();
-  readonly #deps: Required<Pick<FleetLaneDeps, "argv" | "masterModel">> & Pick<FleetLaneDeps, "contain" | "recordLaneSession" | "env" | "interject" | "carriedNotes" | "onWrite" | "preface" | "repo" | "offTask" | "remoteAudit"> & { masterSessionId?: () => string | null; sample: () => Promise<SystemSnapshot>; statDir: (path: string) => Promise<boolean>; statDirMs?: number; now: () => number };
+  readonly #deps: Required<Pick<FleetLaneDeps, "argv" | "masterModel">> & Pick<FleetLaneDeps, "contain" | "recordLaneSession" | "env" | "interject" | "carriedNotes" | "onWrite" | "preface" | "repo" | "offTask" | "webSearch" | "remoteAudit"> & { masterSessionId?: () => string | null; sample: () => Promise<SystemSnapshot>; statDir: (path: string) => Promise<boolean>; statDirMs?: number; now: () => number };
   /** The rolling pressure window admission reads. Fed by #sampler (and by any status poll that arrives
    *  between ticks), trimmed by pushSample - never a full session's history. */
   #history: PressureSample[] = [];
@@ -550,7 +554,7 @@ export class FleetLaneManager {
     this.#mono = deps.tick ?? (() => performance.now());
     this.#durations = deps.history ?? new DurationHistory();
     if (deps.maxLanes) this.#maxLanes = deps.maxLanes;
-    this.#deps = { argv: deps.argv, masterModel: deps.masterModel, ...(deps.contain ? { contain: deps.contain } : {}), ...(deps.masterSessionId ? { masterSessionId: deps.masterSessionId } : {}), sample: deps.sample ?? (() => sampleSystem()), statDir: deps.statDir ?? (async (p) => (await stat(p)).isDirectory()), ...(deps.statDirMs ? { statDirMs: deps.statDirMs } : {}), now: deps.now ?? Date.now, ...(deps.recordLaneSession ? { recordLaneSession: deps.recordLaneSession } : {}), ...(deps.env ? { env: deps.env } : {}), ...(deps.interject ? { interject: deps.interject } : {}), ...(deps.carriedNotes ? { carriedNotes: deps.carriedNotes } : {}), ...(deps.onWrite ? { onWrite: deps.onWrite } : {}), ...(deps.preface ? { preface: deps.preface } : {}), ...(deps.repo ? { repo: deps.repo } : {}), ...(deps.offTask ? { offTask: deps.offTask } : {}), ...(deps.remoteAudit ? { remoteAudit: deps.remoteAudit } : {}) };
+    this.#deps = { argv: deps.argv, masterModel: deps.masterModel, ...(deps.contain ? { contain: deps.contain } : {}), ...(deps.masterSessionId ? { masterSessionId: deps.masterSessionId } : {}), sample: deps.sample ?? (() => sampleSystem()), statDir: deps.statDir ?? (async (p) => (await stat(p)).isDirectory()), ...(deps.statDirMs ? { statDirMs: deps.statDirMs } : {}), now: deps.now ?? Date.now, ...(deps.recordLaneSession ? { recordLaneSession: deps.recordLaneSession } : {}), ...(deps.env ? { env: deps.env } : {}), ...(deps.interject ? { interject: deps.interject } : {}), ...(deps.carriedNotes ? { carriedNotes: deps.carriedNotes } : {}), ...(deps.onWrite ? { onWrite: deps.onWrite } : {}), ...(deps.preface ? { preface: deps.preface } : {}), ...(deps.repo ? { repo: deps.repo } : {}), ...(deps.offTask ? { offTask: deps.offTask } : {}), ...(deps.webSearch ? { webSearch: deps.webSearch } : {}), ...(deps.remoteAudit ? { remoteAudit: deps.remoteAudit } : {}) };
   }
 
   /** P-SWITCH.3 (ADR-0410): the hub right now. A throwing or absent dep is a nameless hub, never a crash. */
@@ -1613,7 +1617,7 @@ export class FleetLaneManager {
       // There are TWO approval gates in front of a tool call, and answering one is not enough:
       //   1. ACP `session/request_permission` - ours. The lane answers it below, and P-FLEET.L6
       //      auto-approve / session grants resolve it without a human.
-      //   2. omp's own `ExtensionToolWrapper` - an INNER gate. `acp_config.yml` sets
+      //   2. omp's own `ExtensionToolWrapper`: the only gate that asks for a tool without the first (P-ASK.2). `acp_config.yml` sets
       //      `tools.approval.bash: prompt` (P-EXEC.1, ADR-0066) and omp honors per-tool overrides in
       //      EVERY approval mode, including its default `yolo`. So bash ALWAYS reaches gate 2.
       //
@@ -1877,7 +1881,7 @@ export class FleetLaneManager {
       if (method === "session/request_permission") {
         const opts: { optionId?: string; kind?: string }[] = params?.options ?? [];
         const tc = params?.toolCall ?? params?.tool_call ?? {};
-        const summary = String(tc.title ?? tc.kind ?? params?.tool ?? "a privileged action").slice(0, 300);
+        const summary = String(params?.detail ?? tc.title ?? tc.kind ?? params?.tool ?? "a privileged action").slice(0, 300);
         const kind = String(tc.kind ?? params?.tool ?? "action").slice(0, 80);
         const pick = () => {
           const a = opts.find((o) => /allow/i.test(o.kind ?? o.optionId ?? "")) ?? opts[0];
@@ -1901,17 +1905,19 @@ export class FleetLaneManager {
         if (!allow) return { outcome: { outcome: "cancelled" } };
         return pick();
       }
-      // omp's redundant INNER elicitation gate: it only fires AFTER the permission ask above was allowed,
-      // so accept the affirmative option; a custom question gets no synthesized answer.
-      //
-      // P-FLEET.L15 (ADR-0338): this now calls the SHARED answerer. The hand-rolled version it replaces
-      // read the options from `params.options ?? params.schema.options` and answered with a bare
-      // `{ value }`. Both were wrong: omp puts the choices in the form schema at
-      // `requestedSchema.properties.value.enum`, and wants `{ action: "accept", content: { value } }`. So it
-      // found no options, returned `{}`, and omp read that as "denied by user" -- for EVERY bash and eval
-      // call, with no prompt shown to anyone. ADR-0337 made omp start asking the lane; this makes the
-      // lane's answer mean something.
-      if (method === "elicitation/create") return elicitationAnswer(params);
+      // P-ASK.2 (ADR-0863): every approval that is not bash, a delete or a move comes as a form. A lane works like
+      // Agent mode: what only changes something goes on, a tool with a rule (eval, web search) asks as above. A
+      // remote lane's pairing decides about each call. A form that is no tool approval is declined.
+      if (method === "elicitation/create") {
+        const call = toolApproval(params);
+        if (!call) return { action: "decline" };
+        // A remote person sees the whole action or it does not run (as with MAX_REMOTE_INPUT).
+        if (lane.remote) return call.cut ? { action: "decline" } : call.answer(await lane.client.onRequest("session/request_permission", remoteRequest(call)));
+        const search = call.tool === "web_search" ? this.#deps.webSearch?.(lane.sessionId) ?? "ask" : "ask";
+        if (search === "block") return { action: "decline" };
+        if (search === "allow" || !RULED_TOOLS.has(call.tool)) return call.answer(ALLOWED_ONCE);
+        return call.answer(await lane.client.onRequest("session/request_permission", call.request));
+      }
       return {};
     };
     lane.client.onExit = () => {

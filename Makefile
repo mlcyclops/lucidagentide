@@ -2416,6 +2416,11 @@ demo-P-REPORT.12: ## P-REPORT.12 (ADR-0851): every git LUCID starts on a reposit
 	node --check desktop/scripts/demo_p_report_12.mjs
 	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_report_12.mjs; else echo "demo-P-REPORT.12: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
 
+.PHONY: demo-P-ASK.2
+demo-P-ASK.2: ## P-ASK.2 (ADR-0863): every approval omp asks for goes through LUCID's rules. The installed omp with an offline model: in Ask mode write, edit and eval wait for the user, in Agent mode eval does. Real-UI proof (cards with a long text, wide and narrow, both themes, spacing audited, own engine): CHROME_PATH=<a Chromium> after `cd desktop && bun run build-renderer`
+	$(BUN) test $(TEST_IGNORES) desktop/tool_approval.test.ts desktop/ask_mode_live.test.ts desktop/fleet_lanes.test.ts desktop/acp_client_caps.test.ts desktop/exec_policy.test.ts harness/adr_numbering.test.ts
+	@if [ -n "$$CHROME_PATH" ]; then $(BUN) desktop/scripts/demo_p_ask_2.mjs; else echo "demo-P-ASK.2: set CHROME_PATH to a Chromium to run the real-UI proof"; fi
+
 .PHONY: demo-P-FLEET.ASK1
 demo-P-FLEET.ASK1: ## P-FLEET.ASK1 (ADR-0862): an answer to a Fleet request names the request, an allow counts 500 ms after it opened, and every window sends the id it painted. Needs `bun run build-holder` (Rust). Real-UI proof (every window, wide and narrow, both themes, spacing audited, own engine): CHROME_PATH=<a Chromium> after `cd desktop && bun run build-renderer`
 	cd desktop && $(BUN) run build-holder
