@@ -10,6 +10,8 @@
 /** Sites one address may lead to, each asked about. */
 const MAX_SITES = 10;
 const TIMEOUT_MS = 20_000; // as omp's reader
+/** The reads that get the page itself. omp's reader goes on without any other (a text version, `llms.txt`). */
+const PAGE_READS: Readonly<Record<string, true>> = { page: true, "ua-retry": true, refresh: true };
 
 /** `example.com` and `www.example.com` are one site to a person. */
 const siteOf = (url: string): string => new URL(url).hostname.toLowerCase().replace(/^www\./, "");
@@ -33,7 +35,7 @@ async function firstOutside(start: string, sites: ReadonlySet<string>): Promise<
     if (!step.url) throw new Error("omp's reader named no address");
     const response = await http.request({ ...step, url: step.url, timeoutMs: TIMEOUT_MS });
     if (outside !== null) return outside;
-    if (response.status === 0) throw new Error(response.error ?? "no answer");
+    if (response.status === 0 && Object.hasOwn(PAGE_READS, step.purpose ?? "page")) throw new Error(response.error ?? "no answer");
     step = await reader.resolve(response);
   }
   return null;

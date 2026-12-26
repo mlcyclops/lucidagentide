@@ -5,7 +5,9 @@
 // clear yes stops them.
 
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { type AddressInfo, createServer } from "node:net";
 import { WEB_READ_ENV, webReadGate } from "./web_read_gate.ts";
+import { followHops } from "./web_hops.ts";
 import { webTargets } from "./web_targets.ts";
 
 const urls = (tool: string, input: unknown): string[] => webTargets(tool, input).map((t) => t.url);
@@ -170,6 +172,23 @@ describe("where an allowed address leads", () => {
     let n = 0;
     const endless = new Proxy({}, { get: () => to(`/n${n++}`) });
     expect(await open("/a", endless)).toMatchObject({ block: true, reason: expect.stringContaining("Too many HTTP redirects") });
+  });
+
+  test("a page with no text opens, though the site has no text version to offer", async () => {
+    const reads: string[] = [];
+    const bare = createServer((c) => {
+      c.on("error", () => {});
+      c.once("data", (d) => {
+        const path = String(d).split(" ")[1]!;
+        reads.push(path);
+        if (path !== "/p") { c.destroy(); return; }
+        c.end("HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: 26\r\nconnection: close\r\n\r\n<html><body></body></html>");
+      });
+    });
+    await new Promise<void>((done) => bare.listen(0, "127.0.0.1", done));
+    expect(await followHops(`http://127.0.0.1:${(bare.address() as AddressInfo).port}/p`, async () => "not on the list")).toBeNull();
+    expect(reads.some((p) => p !== "/p")).toBe(true); // the reader did look for one
+    bare.close();
   });
 
   test("a page that cannot be reached is a block", async () => {
