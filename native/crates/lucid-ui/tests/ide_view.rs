@@ -293,7 +293,12 @@ fn colors_follow_the_app_theme_while_open() {
 
 #[test]
 fn other_right_edge_surfaces_close_it_and_it_closes_them() {
-    for id in [AreaId::Settings, AreaId::KnowledgeFlat, AreaId::Preview] {
+    for id in [
+        AreaId::Settings,
+        AreaId::KnowledgeFlat,
+        AreaId::Preview,
+        AreaId::AgentBuilder,
+    ] {
         let mut h = opened("lucid-dark", WIDE);
         h.state_mut().set_nav(Nav::default().open(id));
         h.run();
@@ -307,6 +312,18 @@ fn other_right_edge_surfaces_close_it_and_it_closes_them() {
     h.key_press(Key::Escape);
     h.run();
     assert!(h.state().main_rect().is_some());
+}
+
+#[test]
+fn opening_it_closes_the_agent_builder() {
+    let mut h = chat("lucid-dark", WIDE, Shared::default());
+    h.state_mut()
+        .set_nav(Nav::default().open(AreaId::AgentBuilder));
+    h.run();
+    h.run();
+    view(&mut h);
+    assert!(is_open(&h));
+    assert_eq!(h.state().nav().main(), AreaId::Chat);
 }
 
 #[test]
