@@ -96,7 +96,7 @@ const on = (name: string): boolean => existsSync(at(name));
 test("Ask mode: a write, an edit and eval wait for the user, and a no means nothing ran", () => {
   expect(seen.askWriteDenied!.cards).toMatchObject([{ tool: "write", detail: expect.stringContaining("w1.txt") }]);
   expect(on("w1.txt")).toBe(false);
-  expect(seen.askEditDenied!.cards).toMatchObject([{ tool: "edit", detail: expect.stringContaining("have.txt") }]);
+  expect(seen.askEditDenied!.cards).toMatchObject([{ tool: "edit", detail: expect.stringMatching(/have\.txt\n.*Open the step above to read it\.$/) }]);
   expect(readFileSync(at("have.txt"), "utf8")).toBe("old text\n");
   expect(seen.askEvalDenied!.cards).toMatchObject([{ exec: true, detail: expect.stringContaining("e1.txt") }]);
   expect(on("e1.txt")).toBe(false);

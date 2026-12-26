@@ -25,6 +25,8 @@ export const RULED_TOOLS: ReadonlySet<string> = new Set(["bash", "eval", "browse
 export const ASK_ALL_ARGS: readonly string[] = ["--approval-mode", "always-ask"];
 
 const ALLOW = "allow", REJECT = "reject";
+/** omp's prompt for an edit names the file only. The step the call opened in the conversation has the change. */
+const EDIT_NOTE = "The change is not repeated here. Open the step above to read it.";
 /** omp's mark where it left out the rest of a long argument. */
 const CUT = /\[\u2026\d+ch elided\u2026\]/;
 
@@ -89,7 +91,7 @@ export function toolApproval(params: unknown): ToolApproval | null {
   return {
     tool, details, cut: CUT.test(details),
     request: {
-      tool, detail: details || tool,
+      tool, detail: tool === "edit" ? `${details}\n${EDIT_NOTE}` : details || tool,
       toolCall: { kind: tool, rawInput: inputOf(tool, details) },
       options: [{ optionId: ALLOW, kind: "allow_once", name: "Allow once" }, { optionId: REJECT, kind: "reject_once", name: "Reject" }],
     },
@@ -102,6 +104,15 @@ export function toolApproval(params: unknown): ToolApproval | null {
  *  with the whole prompt before them. */
 export function remoteRequest(call: ToolApproval): unknown {
   return { ...call.request, toolCall: { kind: `tool:${call.tool}`, rawInput: { tool: call.tool, details: call.details } } };
+}
+
+/** `text` in at most `max` characters. One that is cut says so and by how much: what is left out may be the part that
+ *  matters to the person who answers. */
+export function shownPart(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const mark = (left: number): string => ` \u2026 (${left} more characters, not shown here)`;
+  const keep = max - mark(text.length).length;
+  return text.slice(0, keep) + mark(text.length - keep);
 }
 
 /** omp's plan form ("Approve and execute" / "Refine plan"): the plan's text, and how to answer it. */

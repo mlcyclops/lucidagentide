@@ -30360,6 +30360,7 @@ A shim cannot pass Bun flags. `BUN_OPTIONS` can, but every program the agent sta
 5. In Ask mode a turn whose window is gone refuses the call instead of allowing it.
 6. A Fleet lane works like Agent mode: a write goes on, `eval` asks unless the lane is on full auto or the user allowed it for the session. Web search in a lane follows the user's web search setting and the lockdown. A remote lane's pairing decides by kind and path, neither of which is safe to take from a text, so a person decides about each of these calls, and one omp shows only in part is refused.
 7. The text of a request scrolls inside its card, so a long one leaves the buttons in reach.
+8. A person is told what a card leaves out: a lane's small card counts the characters it does not show, the card of an edit points to the step with the change (omp's text names the file only), and a remote lane says why a call that is too long to show was refused.
 
 **Proof.** `make demo-P-ASK.2`: `ask_mode_live.test.ts` runs the installed omp and the real backend with an offline model (nothing is written or run before the answer, a no leaves the disk as it was, a yes runs the call once; all three tests fail on the code before this change); `tool_approval.test.ts` reads forms written by omp's own prompt builder, also ones made to mislead; `demo_p_ask_2.mjs` presses the buttons of the real cards.
 

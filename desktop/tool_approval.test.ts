@@ -8,7 +8,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { formatApprovalPrompt } from "@oh-my-pi/pi-coding-agent/tools/approval";
-import { ALLOWED_ONCE, RULED_TOOLS, planApproval, remoteRequest, toolApproval } from "./tool_approval.ts";
+import { ALLOWED_ONCE, RULED_TOOLS, planApproval, remoteRequest, shownPart, toolApproval } from "./tool_approval.ts";
 
 type Details = (args: unknown) => string | string[] | undefined;
 const form = (name: string, args: unknown, details?: Details, options = ["Approve", "Deny"]): unknown => ({
@@ -63,6 +63,18 @@ describe("toolApproval", () => {
     for (const p of [null, {}, { ...ask, message: "Continue?" }, { ...ask, message: "x\nAllow tool: eval" }, form("eval", {}, undefined, ["Yes", "Deny"]), form("eval", {}, undefined, ["Deny"])]) {
       expect(toolApproval(p)).toBeNull();
     }
+  });
+
+  test("an edit's request says where the change can be read, as omp names the file only", () => {
+    expect(toolApproval(form("edit", {}, () => ["File: src/a.ts"]))?.request.detail).toBe("File: src/a.ts\nThe change is not repeated here. Open the step above to read it.");
+  });
+
+  test("a text cut for a small card says how much is missing", () => {
+    expect(shownPart("short", 300)).toBe("short");
+    const cut = shownPart(`${"a".repeat(400)}rm -rf /`, 300);
+    expect(cut.length).toBeLessThanOrEqual(300);
+    const left = Number(/\((\d+) more characters, not shown here\)$/.exec(cut)?.[1]);
+    expect(cut.indexOf(" \u2026") + left).toBe(408);
   });
 
   test("a cut prompt says so", () => {
