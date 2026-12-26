@@ -21,6 +21,19 @@ describe("webTargets", () => {
     expect(urls("read", { path: "http://[::1]:8080/a" })).toEqual(["http://[::1]:8080/a"]);
   });
 
+  // omp reads the whole argument as one address: what stands before the "@" is a user name, whatever is in it.
+  test("a host behind a user name is found, also past a character that ends an address in a list", () => {
+    for (const c of ["'", ",", " ", '"', "`", "{", "|", "<", ">", ";", "', "]) {
+      const path = `https://docs.example.com${c}@evil.test/a:raw`;
+      expect(new URL(path).hostname).toBe("evil.test");
+      expect([path, hosts("read", { path })]).toEqual([path, ["docs.example.com", "evil.test"]]);
+      expect([path, webTargets("read", { path }).at(-1)?.direct]).toEqual([path, false]);
+    }
+    expect(hosts("read", { path: "www.example.com,x@y@evil.test?a@b" })).toEqual(["www.example.com", "evil.test"]);
+    expect(hosts("read", { path: "https://one.test/@x,y@z;https://two.test" })).toEqual(["one.test", "two.test"]);
+    expect(hosts("read", { path: "https://user:pw@one.test/a" })).toEqual(["one.test"]);
+  });
+
   test("each address of a list, in read, grep and ast_grep", () => {
     expect(hosts("read", { path: "src/a.ts:1-20;https://one.test/x; www.two.test" })).toEqual(["one.test", "www.two.test"]);
     expect(hosts("grep", { pattern: "https://not-opened.test", path: "src,https://one.test/x" })).toEqual(["one.test"]);
