@@ -14,7 +14,7 @@ import { managedAsksageOnly } from "./managed_config.ts";
 import { asksageOnly, listLocalProviders, sessionMode } from "./settings_store.ts";
 
 export type WebRule = { verdict: "allow" | "ask"; decision: EgressDecision } | { verdict: "block"; reason: string };
-export interface WebAnswer { allow: boolean; reason: string }
+export interface WebAnswer { allow: boolean; reason: string; /** Every site is open: it does not matter where this one leads. */ anySite?: boolean }
 
 /** CUI lockdown is on and this session is not marked as a search session (an unknown one counts as CUI). */
 export function cuiLocked(sessionId: string | null): boolean {

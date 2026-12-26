@@ -2426,6 +2426,11 @@ demo-P-EGRESS.3: ## P-EGRESS.3 (ADR-0864): a web address given as a path goes th
 	$(BUN) test $(TEST_IGNORES) harness/omp/web_read_gate.test.ts desktop/web_read_policy.test.ts desktop/web_read_live.test.ts desktop/fleet_lanes.test.ts desktop/lane_channel.test.ts desktop/tool_approval.test.ts desktop/egress_policy.test.ts harness/adr_numbering.test.ts
 	@if [ -n "$$CHROME_PATH" ]; then $(BUN) desktop/scripts/demo_p_egress_3.mjs; else echo "demo-P-EGRESS.3: set CHROME_PATH to a Chromium to run the real-UI proof"; fi
 
+.PHONY: demo-P-AUTO.FULL2
+demo-P-AUTO.FULL2: ## P-AUTO.FULL2 (ADR-0865): full auto for the main chat, and full auto for sub-agents too. The installed omp with an offline model, main chat and Fleet lane: rm -rf, eval, a write and a page run without a card, a sub-agent's too; without full auto a sub-agent's command asks like its parent's. Real-UI proof (Agent's two kinds, risk note, badge, restart, wide and narrow, both themes, spacing audited, own engine): CHROME_PATH=<a Chromium> after `cd desktop && bun run build-renderer`
+	$(BUN) test $(TEST_IGNORES) desktop/full_auto_live.test.ts harness/omp/web_read_gate.test.ts desktop/build_flavor.test.ts desktop/egress_policy.test.ts desktop/fleet_lanes.test.ts desktop/lane_channel.test.ts harness/adr_numbering.test.ts
+	@if [ -n "$$CHROME_PATH" ]; then $(BUN) desktop/scripts/demo_p_auto_full2.mjs; else echo "demo-P-AUTO.FULL2: set CHROME_PATH to a Chromium to run the real-UI proof"; fi
+
 .PHONY: demo-P-FLEET.ASK1
 demo-P-FLEET.ASK1: ## P-FLEET.ASK1 (ADR-0862): an answer to a Fleet request names the request, an allow counts 500 ms after it opened, and every window sends the id it painted. Needs `bun run build-holder` (Rust). Real-UI proof (every window, wide and narrow, both themes, spacing audited, own engine): CHROME_PATH=<a Chromium> after `cd desktop && bun run build-renderer`
 	cd desktop && $(BUN) run build-holder

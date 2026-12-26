@@ -3116,6 +3116,25 @@ body.resizing .sidebar,body.resizing .inspector{transition:none}
 .seg button:hover{color:var(--txt-2)}
 .seg button.on{background:var(--bg-4);color:var(--txt);box-shadow:0 1px 0 rgb(var(--sh-rgb) / .3)}
 .seg button.on.acc{color:var(--accent-2)}
+/* P-AUTO.FULL2: Agent's two kinds, under the mode row (in the flow, so the scrolling popover never clips them) */
+.seg button[data-agent-kinds]{display:flex;align-items:center;justify-content:center;gap:4px;flex:1.4;white-space:nowrap}
+.seg button[data-agent-kinds] .ic{flex:none;transition:transform var(--t)}
+.seg button[data-agent-kinds][aria-expanded=true] .ic{transform:rotate(90deg)}
+.mode-kinds{display:flex;flex-direction:column;gap:6px;margin-top:6px}
+.mode-kinds[hidden]{display:none}
+.mode-kinds button{display:flex;align-items:flex-start;gap:9px;width:100%;text-align:left;background:var(--bg-2);border:1px solid var(--line);
+  border-radius:8px;padding:9px 10px;color:var(--txt-2);font:inherit;font-size:13px;cursor:pointer;transition:border-color var(--t),color var(--t)}
+.mode-kinds button:hover:not(:disabled){border-color:var(--line-strong);color:var(--txt)}
+.mode-kinds button[aria-checked=true]{border-color:var(--accent-2);color:var(--txt)}
+.mode-kinds button:focus-visible{outline:2px solid var(--accent-2);outline-offset:1px}
+.mode-kinds button:disabled{opacity:.55;cursor:default}
+.mode-kind-ic{flex:none;line-height:1.4}
+.mode-kinds [data-val=auto] .mode-kind-ic{color:var(--amber-txt)}
+.mode-kind-tx{min-width:0}
+.mode-kind-tx b,.mode-kind-tx small{display:block}
+.mode-kind-tx b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mode-kind-tx small{margin-top:2px;font-size:11.5px;line-height:1.45;color:var(--txt-3)}
+.model-badge .mb-auto{display:inline-flex;flex:none;color:var(--amber-txt)}
 
 /* ───────────────────────── toast / popover ───────────────────────── */
 /* P-OVERLAP.1 (#675): LAYER 310, above every modal scrim (.modal-ov 200 with the Provider Hub, Settings 97/98, Ask

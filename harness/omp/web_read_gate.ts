@@ -8,29 +8,14 @@
 // and shows the card in the chat or on the lane that owns the call. The block itself needs no answer from anywhere:
 // whatever is not a clear yes stops the call here.
 
-import { engineFetch } from "./engine_channel.ts";
+import { type Answer, askEngine, type Block, engineRoute, type Env } from "./engine_answer.ts";
 import { followHops } from "./web_hops.ts";
 import { type WebTarget, webTargets } from "./web_targets.ts";
 
 /** The engine's route. Blank or absent: no engine runs, or it cannot answer while this agent runs. */
 export const WEB_READ_ENV = "LUCID_WEB_READ_URL";
-/** Longer than the engine leaves a card open (5 minutes), shorter than omp waits for a hook (acp_config.yml). */
-const ANSWER_MS = 320_000;
 
-export interface Block { block: true; reason: string }
-interface Answer { allow: boolean; reason: string }
 export interface Dialog { hasUI?: boolean; ui?: { confirm?(title: string, message: string): Promise<boolean> } }
-
-async function askEngine(url: string, tool: string, targets: WebTarget[], env: Record<string, string | undefined>): Promise<Answer> {
-  const init: RequestInit & { timeout: false } = {
-    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ target: env.LUCID_INTERJECT_TARGET?.trim() ?? "", tool, targets }),
-    signal: AbortSignal.timeout(ANSWER_MS), timeout: false, // Bun ends a silent request after 5 minutes by itself
-  };
-  const res = await engineFetch(url, init, env);
-  if (!res.ok) throw new Error(`the LUCID engine responded ${res.status}`);
-  const body = await res.json() as { data?: { allow?: unknown; reason?: unknown } } | null;
-  return { allow: body?.data?.allow === true, reason: typeof body?.data?.reason === "string" ? body.data.reason : "" };
-}
 
 /** Without an engine: the same rules, read here. What they leave to a person goes to omp's own dialog, if it has one. */
 async function decideHere(targets: WebTarget[], ctx: Dialog | undefined): Promise<Answer> {
@@ -40,37 +25,37 @@ async function decideHere(targets: WebTarget[], ctx: Dialog | undefined): Promis
   for (const t of targets) {
     const rule = webReadRule(t, null, { project: process.cwd() });
     if (rule.verdict === "allow") continue;
-    if (rule.verdict === "block") return { allow: false, reason: rule.reason };
+    if (rule.verdict === "block") return { allow: false, reason: rule.reason, anySite: false };
     const yes = ctx?.hasUI === true && (await ctx.ui?.confirm?.("Open a website?", t.url)) === true;
-    if (!yes) return { allow: false, reason: `${t.url.slice(0, 200)} is not on the user's list of allowed sites, and nobody allowed it` };
+    if (!yes) return { allow: false, reason: `${t.url.slice(0, 200)} is not on the user's list of allowed sites, and nobody allowed it`, anySite: false };
   }
-  return { allow: true, reason: "" };
+  return { allow: true, reason: "", anySite: false };
 }
 
 /** The block for a tool call that names a web address LUCID does not let through, else undefined. */
-export async function webReadGate(tool: string, input: unknown, ctx?: Dialog, env: Record<string, string | undefined> = process.env): Promise<Block | undefined> {
+export async function webReadGate(tool: string, input: unknown, ctx?: Dialog, env: Env = process.env): Promise<Block | undefined> {
   const targets = webTargets(tool, input);
   if (targets.length === 0) return undefined;
-  const url = env[WEB_READ_ENV]?.trim();
+  const url = engineRoute(WEB_READ_ENV, env);
   const decide = async (which: WebTarget[]): Promise<Answer> => {
     try {
-      return await (url ? askEngine(url, tool, which, env) : decideHere(which, ctx));
+      return await (url ? askEngine(url, { tool, targets: which }, env) : decideHere(which, ctx));
     } catch (e) {
-      return { allow: false, reason: `LUCID's web rules could not be asked (${e instanceof Error ? e.message : String(e)})` };
+      return { allow: false, reason: `LUCID's web rules could not be asked (${e instanceof Error ? e.message : String(e)})`, anySite: false };
     }
   };
   let answer = await decide(targets);
   for (const t of targets) {
-    if (!answer.allow) break;
+    if (!answer.allow || answer.anySite) break; // any site: it does not matter where this one leads
     if (!t.reader) continue;
     try {
       const stopped = await followHops(t.url, async (next) => {
         const a = await decide([{ ...t, url: next }]);
         return a.allow ? null : a.reason || "not allowed";
       });
-      if (stopped !== null) answer = { allow: false, reason: stopped };
+      if (stopped !== null) answer = { allow: false, reason: stopped, anySite: false };
     } catch (e) {
-      answer = { allow: false, reason: `${t.url.slice(0, 200)} could not be opened (${e instanceof Error ? e.message : String(e)})` };
+      answer = { allow: false, reason: `${t.url.slice(0, 200)} could not be opened (${e instanceof Error ? e.message : String(e)})`, anySite: false };
     }
   }
   return answer.allow ? undefined : { block: true, reason: `Blocked by LUCID: ${answer.reason || "not allowed"}.` };
