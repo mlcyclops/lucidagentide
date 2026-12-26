@@ -51,6 +51,24 @@ test("bad rows are reported", () => {
     expect(e).toContain(want);
 });
 
+const hrow = (id: string, loc: string) =>
+  `| ${id} | Blocks a prompt the scanner cannot check | Background, send a prompt, ${loc}; test: no test | | missing | no | no | no |`;
+const hdoc = (parts: [string, string[]][]) =>
+  `# t\n\n${parts.map(([f, rows]) => `## HARNESS ${f} (${rows.length} rows)\n\n${HEADER}\n|---|---|---|---|---|---|---|---|\n${rows.join("\n")}\n`).join("\n")}`;
+const gate = "`harness/contracts.ts:1`";
+
+test("HARNESS rows are grouped by folder, cite harness/, and number once across folders", () => {
+  const ok = checkInventory(hdoc([["security", [hrow("HARNESS-001", gate)]], ["hooks", [hrow("HARNESS-002", gate)]]]), root);
+  expect(ok.errors).toEqual([]);
+  expect(ok.perArea).toEqual([["HARNESS security", 1], ["HARNESS hooks", 1]]);
+  const e = checkInventory(
+    hdoc([["security", [hrow("HARNESS-002", gate)]], ["hooks", [hrow("HARNESS-002", gate), hrow("HARNESS-003", "`desktop/main.ts:1`")]], ["hooks", []]]),
+    root,
+  ).errors.join("\n");
+  for (const want of ["HARNESS-002: duplicate id", "HARNESS hooks: duplicate section", "HARNESS-003: location needs a `harness/<file>:<line>` reference"])
+    expect(e).toContain(want);
+});
+
 test("a stored totals line is refused", () => {
   expect(checkInventory(doc([good], "Rows: 1. Parity: 0. Partial: 0. Missing: 1. Retired: 0."), root).errors).toEqual([
     "remove the stored totals line: this check counts the rows",
