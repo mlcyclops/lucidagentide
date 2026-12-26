@@ -1558,7 +1558,7 @@ class Backend {
               const interactive = this.askActive && !!this.listener && !this.goalActive && !this.autoRunning;
               const approveOpt = () => { const a = opts.find((o) => /allow/i.test(o.kind ?? o.optionId ?? "")) ?? opts[0]; return a ? { outcome: { outcome: "selected", optionId: a.optionId } } : { outcome: { outcome: "cancelled" } }; };
               // P-GOAL.13 (ADR-0067): an unattended /goal loop is governed by the per-command-type DIAL,
-              // not the interactive allowlist — a command auto-runs iff its tier ≤ the shell dial. A block is recorded for the AAR.
+              // not the interactive allowlist: a command auto-runs iff its tier ≤ the shell dial. A block is recorded for the AAR.
               if (this.goalActive && this.loopDial) {
                 // P-AUTO.FULL1 (ADR-0639): even a full-auto (T4) dial never runs a program the org's managed policy denies.
                 const managedDenied = denies(execStore(), cls.key);
