@@ -96,7 +96,7 @@ import { aggregateRuns, type LoopRunRecord, type RunStats, summarizeRunStats, to
 import { addTurnSpend, type LoopSpend, newLoopSpend, normalizeBudget, overBudget } from "./loop_budget.ts";
 import { formatSpend } from "./loop_report.ts";
 import { assessReadiness, maturedGoalFrom, mergeMatured, parsePreflightJson, type PreflightSpec, preflightSystemPrompt, preflightUserPrompt, type ReadinessReport, relevantPriorRuns, renderLoopDesign, successCriteria, summarizePriorRuns } from "./loop_preflight.ts";
-import { type Automation, agentAutomationGate, listAutomations, nextDueAutomation, updateAutomation } from "./automations.ts";
+import { type Automation, agentAutomationGate, automationDigest, listAutomations, nextDueAutomation, updateAutomation } from "./automations.ts";
 import { loadSpecFile, loadSpecTrust } from "../harness/agent/file_store.ts"; // P-AGENT.14: scheduled agent runs
 import { startAgentRun } from "./agent_run.ts"; // P-AGENT.14: same gated pipeline as the Builder's Run
 import { type EgressChoice, type EgressDecision, egressDecisionDetailed, fullAutoEgress, egressPosture, extractHost, isLocalFileTarget, recordEgress } from "./egress_policy.ts";
@@ -930,15 +930,20 @@ class Backend {
   // decision instead of being auto-approved. The composer's 3-way Plan/Ask/Agent is derived from
   // (currentModeId, permissionMode). Fail-closed: no decision (timeout / disconnect) ⇒ deny.
   permissionMode: "auto" | "ask" = "auto";
-  /** P-AUTO.FULL2 (ADR-0865): Agent asks about nothing. Only where Agent runs: Ask and Plan are never full auto. Neither
-   *  is a scheduled goal: a timer starts it, from a file in the workspace, so the choice made in the chat is not for it. */
+  /** P-AUTO.FULL2 (ADR-0865): Agent asks about nothing. Only where Agent runs: Ask and Plan are never full auto. A
+   *  scheduled goal goes by its own switch instead: a timer starts it, from a file in the workspace, so the choice made
+   *  in the chat is not for it. */
   private fullAutoOn = false;
-  /** Somebody else speaks in this turn: a guest with the edit link of a shared session. The user's choice to be asked
-   *  nothing is not theirs, so the turn asks as Agent does. */
+  private scheduleFullAuto = false;
+  /** The words of this turn came over the edit link of a shared session, and the user turned full auto off for those
+   *  (Share, `guestFullAuto`): the turn asks as Agent does. */
   private guestSpeaks = false;
-  get fullAuto(): boolean { return this.fullAutoOn && !this.guestSpeaks && !this.autoOwnsMain && this.permissionMode === "auto" && this.currentModeId !== "plan"; }
-  /** A guest's words reach the agent now, or with the next turn when none runs. Holds until the turn ends, or the goal. */
+  get fullAuto(): boolean {
+    return (this.autoOwnsMain ? this.scheduleFullAuto : this.fullAutoOn) && !this.guestSpeaks && this.permissionMode === "auto" && this.currentModeId !== "plan";
+  }
+  /** Words from an edit link reach the agent now, or with the next turn when none runs. Holds until the turn ends, or the goal. */
   guestSpoke(): void {
+    if (loadSettings().guestFullAuto !== false) return;
     // A goal that started in full auto goes on by the dial's defaults (ADR-0866), under the organization's ceiling.
     if (this.fullAuto && this.goalActive && this.loopDial) this.loopDial = this.dialFrom({});
     this.guestSpeaks = true;
@@ -989,7 +994,10 @@ class Backend {
   private openCalls = new Map<string, PendingCall>();
   /** The current turn's assistant text across its tool steps; reset at each turn start. */
   private stepText = new StepTextJoiner();
-  private static readonly PERM_MS = 300_000; // 5 min to decide, then fail-closed (deny)
+  /** How long a question waits before it is a no: 5 min, and no time at all in a goal the timer started (ADR-0865):
+   *  nobody sees its card, so waiting would only hold the run up. */
+  private get permMs(): number { return this.unattended ? 0 : 300_000; }
+  private unattended = false;
   // -- P-PROGRESS.1: progress and the estimate; P-WAIT.1: the file-scoped write claims ---------------------
   /** Turn and tool lengths behind the estimate. dev.ts hands in the instance shared with the fleet lanes
    *  (seeded from the latency ledger); a backend built without one keeps its own. */
@@ -1873,7 +1881,7 @@ class Backend {
     });
     return new Promise((resolve) => {
       const settle = (outcome: any) => { clearTimeout(t); this.permPending.delete(id); this.recoveryTurn?.resolvePermission(id); this.pendingPerms = Math.max(0, this.pendingPerms - 1); resolve(outcome); };
-      const t = setTimeout(() => settle({ outcome: { outcome: "cancelled" } }), Backend.PERM_MS); // fail-closed
+      const t = setTimeout(() => settle({ outcome: { outcome: "cancelled" } }), this.permMs); // fail-closed
       this.permPending.set(id, (optionId) => settle(optionId ? { outcome: { outcome: "selected", optionId } } : { outcome: { outcome: "cancelled" } }));
     });
   }
@@ -1898,7 +1906,7 @@ class Backend {
       const t = setTimeout(() => {
         emitSecurityEvent({ category: "egress", type: "egress_decision", decision: "block", severity: "medium", tool: localFile ? "egress-local-file" : "egress", reason: `${gateDenyReason(null, true)} · ${target}`.slice(0, 200), sessionId: this.sessionId ?? undefined });
         settle(block());
-      }, Backend.PERM_MS);
+      }, this.permMs);
       this.permPending.set(id, (optionId) => {
         const choice = String(optionId ?? "").replace(/^egress:/, "") as EgressChoice;
         const denied = !optionId || choice === "deny";
@@ -2023,7 +2031,7 @@ class Backend {
     const t = setTimeout(() => {
       emitSecurityEvent({ category: "approval", type: "sandbox_grant", decision: "block", severity: "medium", tool: "sandbox_grant_dir", reason: `${gateDenyReason(null, true)} · ${modeWord} ${dirPath}`.slice(0, 200), sessionId: this.sessionId ?? undefined });
       settle(block());
-    }, Backend.PERM_MS);
+    }, this.permMs);
     this.permPending.set(id, (optionId) => {
       const granted = optionId === "grant:allow";
       emitSecurityEvent({ category: "approval", type: "sandbox_grant", decision: granted ? "allow" : "block", severity: "medium", tool: "sandbox_grant_dir", reason: `${granted ? "grant until revoked" : gateDenyReason(optionId)} · ${modeWord} ${dirPath}`.slice(0, 200), sessionId: this.sessionId ?? undefined });
@@ -2059,7 +2067,7 @@ class Backend {
       const t = setTimeout(() => {
         emitSecurityEvent({ category: "exec", type: "exec_decision", decision: "block", severity: cls.alwaysPrompt ? "critical" : "high", tool: cls.key ?? "shell", tier: cls.tier, reason: `${gateDenyReason(null, true)} · ${cls.reason}`, sessionId: this.sessionId ?? undefined });
         settle(block());
-      }, Backend.PERM_MS);
+      }, this.permMs);
       this.permPending.set(id, (optionId) => {
         const choice = String(optionId ?? "").replace(/^exec:/, "") as ExecChoice;
         // P-ENT.2 (ADR-0069): record the human's exec decision as a SecurityEvent (fail-safe). P-ENT.4: the
@@ -2804,6 +2812,8 @@ class Backend {
     const a: Automation | undefined = listAutomations(ws).find((x) => x.id === id);
     if (!a) return { ran: false };
     this.autoRunning = true;
+    this.scheduleFullAuto = dangerModeAllowed("exec") && dangerModeAllowed("egress") && !!loadSettings().autoSchedules?.includes(automationDigest(ws, a));
+    this.unattended = a.kind !== "agent" && !onEvent;
     this.autoOwnsMain = a.kind !== "agent"; // agent runs live in startAgentRun's child, never Main's session
     // Stamp lastRunAt up-front so a slow run can't be re-fired by the next tick before it finishes.
     updateAutomation(ws, id, { lastRunAt: Date.now() });
@@ -2856,6 +2866,7 @@ class Backend {
     } finally {
       this.autoRunning = false;
       this.autoOwnsMain = false;
+      this.unattended = false;
       updateAutomation(ws, id, { lastRunAt: Date.now(), lastResult: result.slice(0, 200) });
     }
     return { ran: true, result };

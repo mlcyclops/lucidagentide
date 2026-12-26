@@ -9,6 +9,7 @@
 //   2. moving a row with the keyboard changes its words, and the choice is there the next time the sheet opens;
 //   3. every slider is on top at its middle (document.elementFromPoint);
 //   4. in full auto every row stands at T4 and cannot be moved, and the sheet says why.
+//   5. a schedule has a full auto of its own: off when saved in Agent, on when saved in full auto, one click changes it.
 // It starts its own engine on a free port with its own HOME and an offline stand-in model, and its own Chromium.
 //
 // Run: CHROME_PATH=<a Chromium, not your own Chrome> bun desktop/scripts/demo_p_goal_dial2.mjs
@@ -144,6 +145,48 @@ try {
   await shut();
   console.log("  dial: checked");
 
+  // A schedule has a full auto of its own: off when it is saved in Agent, one click turns it on, for this schedule only.
+  const save = async (goal) => {
+    await page.$eval("#goalGoal", (t) => { t.value = ""; });
+    await page.type("#goalGoal", goal);
+    await page.select("#goalCadKind", "interval");
+    await page.waitForFunction(() => document.querySelector("#goalAutoRow").getBoundingClientRect().height > 0, { timeout: 5_000 }).catch(() => check(false, "a cadence shows the schedule's full auto"));
+    const on = await page.$eval("#goalAutoOn", (c) => c.checked);
+    await page.$eval("#goalSave", (b) => b.scrollIntoView({ block: "center" }));
+    await page.click("#goalSave");
+    await page.waitForFunction((g) => [...document.querySelectorAll(".goal-auto .ga-goal")].some((x) => x.textContent === g), { timeout: 10_000 }, goal);
+    return on;
+  };
+  const autoOf = (goal) => page.$$eval(".goal-auto", (rs, g) => rs.find((x) => x.querySelector(".ga-goal").textContent === g)?.querySelector(".ga-auto")?.getAttribute("aria-pressed"), goal);
+  const stored = () => (JSON.parse(readFileSync(SETTINGS, "utf8")).autoSchedules ?? []).length;
+  const press = async (goal) => {
+    const row = await page.evaluateHandle((g) => [...document.querySelectorAll(".goal-auto")].find((x) => x.querySelector(".ga-goal").textContent === g).querySelector(".ga-auto"), goal);
+    const at = await row.asElement().evaluate((b) => { b.scrollIntoView({ block: "center" }); const q = b.getBoundingClientRect(), x = q.x + q.width / 2, y = q.y + q.height / 2; return { x, y, hit: document.elementFromPoint(x, y) === b }; });
+    check(at.hit, "the schedule's switch is on top");
+    await page.mouse.click(at.x, at.y);
+    await pause(800);
+  };
+  await open();
+  check((await save("nightly one")) === false, "in Agent a new schedule is not in full auto");
+  await save("nightly two");
+  check((await autoOf("nightly one")) === "false" && (await autoOf("nightly two")) === "false" && stored() === 0, "both start with it off");
+  await press("nightly one");
+  check((await autoOf("nightly one")) === "true" && (await autoOf("nightly two")) === "false" && stored() === 1, "one click puts this one in full auto, not the other");
+  for (const [size, width] of SIZES) for (const theme of THEMES) {
+    await page.setViewport({ width, height: 900 });
+    await page.evaluate((v) => { document.documentElement.dataset.theme = v; }, `lucid-${theme}`);
+    await page.$eval(".goal-auto", (e) => e.scrollIntoView({ block: "center" }));
+    const cut = await page.$$eval(".goal-auto, .ga-auto", (els) => els.filter((e) => e.scrollWidth > e.clientWidth + 1).length);
+    check(cut === 0, `${size} ${theme}: nothing in the schedules is cut off`);
+    await pause(200);
+    if (shots) await page.screenshot({ path: join(shots, `schedules-${size}-${theme}.png`) });
+  }
+  await page.setViewport({ width: 1440, height: 900 });
+  await press("nightly one");
+  check((await autoOf("nightly one")) === "false" && stored() === 0, "a second click takes it back");
+  await shut();
+  console.log("  schedules: checked");
+
   const set = await (await fetch(`${base}/api/uimode`, { method: "POST", headers: { "x-lucid-token": await page.$eval("meta[name=lucid-token]", (m) => m.content), "content-type": "application/json", origin: base }, body: JSON.stringify({ uiMode: "auto" }) })).json();
   check(set.data?.ui === "auto", "full auto is on");
   await page.reload({ waitUntil: "domcontentloaded" });
@@ -155,6 +198,7 @@ try {
   check(await page.$$eval(".goal-dial-slider", (ss) => ss.every((s) => s.disabled)), "full auto: no row can be moved");
   check((await page.$eval("#goalDialFoot", (f) => f.textContent)).includes("Full auto is on"), "full auto: the sheet says why");
   if (shots) await page.screenshot({ path: join(shots, "dial-full-auto.png") });
+  check((await save("nightly three")) === true && (await autoOf("nightly three")) === "true" && stored() === 1, "a schedule saved in full auto is in full auto");
   console.log("  full auto: checked");
 } finally {
   await browser?.close().catch(() => {});
@@ -165,5 +209,5 @@ try {
 }
 
 if (problems.length) console.error(`P-GOAL.DIAL2 FAILED: ${problems.length} problems.`);
-else console.log("P-GOAL.DIAL2 passed: each row stands at its default and says what it does, a moved row stays, and full auto sets them all.");
+else console.log("P-GOAL.DIAL2 passed: each row stands at its default and says what it does, a moved row stays, a schedule has a full auto of its own, and full auto sets every row.");
 process.exit(problems.length ? 1 : 0);

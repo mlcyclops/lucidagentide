@@ -359,7 +359,7 @@ const state = {
   configCached: false, // P-IDE.1d: current config came from the local cache; live refresh pending
   configWarming: false, // P-IDE.1d: a warm cycle is in flight (session still starting); picker shows the spinner
   uiMode: "agent" as UiModeId, // P-ACP.2/3 + CREATOR-0: composer mode (derived from backend)
-  fullAuto: { allowed: true, accepted: false }, // P-AUTO.FULL2: may it be chosen, was its risk accepted
+  fullAuto: { allowed: true, accepted: false, guests: true }, // P-AUTO.FULL2: may it be chosen, was its risk accepted, do edit links follow it
   // CREATOR-0 (ADR-0279): this build's identity. Null until /api/build-info answers, and the ONLY thing
   // that may reveal a Creator surface - never a persisted setting, never a role.
   buildInfo: null as BuildInfoView | null,
@@ -16482,6 +16482,7 @@ function openGoalForm(): void {
           <span id="goalCadInterval" hidden><input id="goalCadEvery" class="prov-key goal-cadn" type="number" min="1" value="60" /><select id="goalCadUnit" class="prov-key goal-cadu"><option value="min">minutes</option><option value="hour">hours</option></select></span>
           <input id="goalCadTime" class="prov-key goal-cadt" type="time" value="09:00" hidden />
         </div>
+        <label class="share-check goal-auto-check" id="goalAutoRow" hidden><input type="checkbox" id="goalAutoOn" ${state.uiMode === "auto" ? "checked" : ""} /> <span><b>Run it in full auto</b> - each run uses every tool without asking, while nobody is at the desk. Off, it keeps to the limits a /goal has by default.</span></label>
         <details class="goal-eu">
           <summary>${icon("spark", 13)} Engineering Update <span class="goal-opt">exec brief + podcast · from your repo logs</span> ${goalInfoDot("Engineering Update (repo brief + podcast)|A curated executive brief and two-host podcast built from this repo's DECISIONS.md + PROGRESS.md - NOT the loop's After-Action Report (that appears in chat after a loop finishes). Pick an audio provider to turn the script into a downloadable WAV: Local TTS (Kokoro, air-gap, no key) or ChatGPT/OpenAI TTS (uses your OpenAI key). 'Script only' just writes the two-host script.")}</summary>
           <div class="goal-eu-body">
@@ -16573,6 +16574,7 @@ function openGoalForm(): void {
     const k = kindSel.value;
     ($("#goalCadInterval", ov) as HTMLElement).hidden = k !== "interval";
     ($("#goalCadTime", ov) as HTMLElement).hidden = k !== "daily";
+    ($("#goalAutoRow", ov) as HTMLElement).hidden = k === "off" || !state.fullAuto.allowed;
     render();
   };
   kindSel.addEventListener("change", syncCadence);
@@ -16671,14 +16673,18 @@ function openGoalForm(): void {
     close();
     void runGoalLoop({ goal, condition: command || goal, command: command || undefined, maxIters, budgetUsd, criteria, dial });
   });
-  $("#goalSave", ov)?.addEventListener("click", async () => {
+  $("#goalSave", ov)?.addEventListener("click", () => {
     const { goal, command, maxIters } = readSpec();
     if (!goal) { showToast({ tone: "warn", title: "Add a goal", desc: "An automation needs a goal to pursue.", timeout: 2400 }); return; }
     const cadence = readCadence();
     if (!cadence) return;
-    const a = await bridge.automationCreate({ goal, command: command || undefined, condition: command || goal, maxIters, cadence });
-    if (a) { showToast({ tone: "ok", title: "Automation saved", desc: "It's disabled until you enable it below.", timeout: 2600 }); void renderAutomations(ov, close); }
-    else showToast({ tone: "warn", title: "Could not save", desc: "Check the goal and schedule.", timeout: 2600 });
+    const fullAuto = state.fullAuto.allowed && ($("#goalAutoOn", ov) as HTMLInputElement).checked;
+    const save = async () => {
+      const a = await bridge.automationCreate({ goal, command: command || undefined, condition: command || goal, maxIters, cadence, fullAuto, acceptRisk: fullAuto });
+      if (a) { showToast({ tone: "ok", title: "Automation saved", desc: "It's disabled until you enable it below.", timeout: 2600 }); void renderAutomations(ov, close); }
+      else showToast({ tone: "warn", title: "Could not save", desc: "Check the goal and schedule.", timeout: 2600 });
+    };
+    if (fullAuto) withAutoRisk(() => void save()); else void save();
   });
   ($("#goalGoal", ov) as HTMLTextAreaElement)?.focus();
   // P-GOAL.4: offer to resume any loop that stopped without meeting its condition.
@@ -17634,6 +17640,15 @@ async function openPreflight(goalOv: HTMLElement): Promise<void> {
   });
 }
 
+/** P-AUTO.FULL2 (ADR-0865): the risk note of full auto, once for everything; after that `then` runs at once. */
+function withAutoRisk(then: () => void): void {
+  if (state.fullAuto.accepted) { then(); return; }
+  autoRiskModal((allLanes) => {
+    state.fullAuto = { ...state.fullAuto, accepted: true };
+    then();
+    if (allLanes) void bridge.fleetAuto({ on: true, acceptRisk: true }).catch(() => { /* Fleet shows its own state */ });
+  });
+}
 async function renderAutomations(ov: HTMLElement, close: () => void): Promise<void> {
   const sec = $("#goalAutoSec", ov); if (!sec) return;
   const list = await bridge.automations();
@@ -17647,6 +17662,7 @@ async function renderAutomations(ov: HTMLElement, close: () => void): Promise<vo
         <div class="ga-goal">${esc(a.goal.slice(0, 80))}</div>
         <div class="ga-meta">${icon("refresh", 10)} ${esc(cadLabel(a.cadence))}${a.lastResult ? ` · last: ${esc(a.lastResult.slice(0, 60))}` : " · not run yet"}</div>
       </div>
+      ${a.kind === "agent" || !state.fullAuto.allowed ? "" : `<button class="ga-auto" aria-pressed="${!!a.fullAuto}" data-tip="${a.fullAuto ? "Full auto is on|Each run uses every tool without asking. Click to put it back to the limits a /goal has by default." : "Full auto is off|Each run keeps to the limits a /goal has by default. Click to let it use every tool without asking."}">Full auto</button>`}
       <button class="ga-run" aria-label="Run now" data-tip="Run now">${icon("bolt", 12)}</button>
       <button class="ga-del" aria-label="Delete" data-tip="Delete">${icon("trash", 12)}</button>
     </div>`).join("");
@@ -17654,6 +17670,13 @@ async function renderAutomations(ov: HTMLElement, close: () => void): Promise<vo
     const id = (row as HTMLElement).dataset.id!;
     const a = list.find((x) => x.id === id)!;
     $(".ga-toggle", row as HTMLElement)?.addEventListener("click", async () => { await bridge.automationEnable(id, !a.enabled); void renderAutomations(ov, close); });
+    $(".ga-auto", row as HTMLElement)?.addEventListener("click", () => {
+      const set = async () => {
+        if (!(await bridge.automationFullAuto(id, !a.fullAuto, true))) showToast({ tone: "warn", title: "Not changed", desc: "The schedule keeps its setting.", timeout: 3000 });
+        void renderAutomations(ov, close);
+      };
+      if (a.fullAuto) void set(); else withAutoRisk(() => void set());
+    });
     $(".ga-del", row as HTMLElement)?.addEventListener("click", async () => { await bridge.automationDelete(id); void renderAutomations(ov, close); });
     $(".ga-run", row as HTMLElement)?.addEventListener("click", () => {
       close();
@@ -18101,6 +18124,11 @@ const RELAY_GLYPH = `<svg class="relay-glyph" viewBox="0 0 24 24" width="22" hei
   + `<path class="rg-w1" d="M8.2 8.2a5.4 5.4 0 0 0 0 7.6M15.8 8.2a5.4 5.4 0 0 1 0 7.6"/>`
   + `<path class="rg-w2" d="M5.1 5.1a9.8 9.8 0 0 0 0 13.8M18.9 5.1a9.8 9.8 0 0 1 0 13.8"/></svg>`;
 
+/** P-AUTO.FULL2 (ADR-0865): whether prompts from an edit link run in the main chat's full auto. On, so the user's own
+ *  phone is not stopped by a card it cannot answer; the words say what that means for anybody else with the link. */
+function guestAutoHtml(): string {
+  return `<label class="share-check"><input type="checkbox" id="shareGuestAuto" ${state.fullAuto.guests ? "checked" : ""} /> <span><b>Prompts from the edit link follow my full auto</b> - while this chat is in full auto, they run without asking, from your phone too. <b>Anyone with that link can then run commands on this computer.</b> Off, each risky step waits for you at this desk.</span></label>`;
+}
 function shareBodyHtml(st: CollabShareStatus | null, p2p?: CollabP2PConfig | null, auth?: { gated: boolean; signedIn: boolean; email?: string }, collapsed: Record<string, boolean> = {}, ui?: { allowEdit: boolean; preferDirect: boolean }): string {
   if (!st) return `<div class="share-err">${icon("info", 14)} Couldn't reach the backend. Is the GUI server running?</div>`;
   if (st.active) {
@@ -18146,7 +18174,7 @@ function shareBodyHtml(st: CollabShareStatus | null, p2p?: CollabP2PConfig | nul
         <p class="share-hint">${hint}</p>
         ${v.showQr ? qrOf(v.phoneLink, v.phoneReach === "lan" ? "lan" : "public") : ""}`, collapsed);
     };
-    const editHint = "Send this to someone who should DRIVE this session - every prompt still runs here, through <b>your</b> approvals + security gate. The room key rides the link end-to-end; the relay never reads it.";
+    const editHint = "Send this to someone who should DRIVE this session - every prompt still runs here, through your security gate, and outside of full auto your approvals. The room key rides the link end-to-end; the relay never reads it.";
     const viewHint = st.allowEdit
       ? "Send this to someone who should only WATCH. Same room, same end-to-end key path - but no write token, so this link can never drive. Stop + reshare to rotate."
       : "Send this to someone running LUCID. It carries the room key end-to-end - the relay can never read the session. Anyone with the link can watch; stop + reshare to rotate.";
@@ -18156,6 +18184,7 @@ function shareBodyHtml(st: CollabShareStatus | null, p2p?: CollabP2PConfig | nul
       : inviteSec("sec-invite", "Invite link + QR", "View-only invite link", st.viewLink ?? "", st.browserLink || st.browserViewLink || "", viewHint, "shareViewLink");
     return `<div class="share-live-head"><span class="share-live-dot"></span> Live · ${esc(st.relayLabel ?? src)}${st.direct ? ` <span class="share-peer-tag direct">direct P2P</span>` : ""}${st.allowEdit ? ` <span class="share-peer-tag edit">can edit</span>` : ""}</div>`
       + inviteSections
+      + (st.allowEdit ? dockSec("sec-guest-auto", "Full auto", true, guestAutoHtml(), collapsed) : "")
       + dockSec("sec-participants", "Participants", true, `<ul class="share-peers" id="shareParticipants">${roster}</ul>`, collapsed)
       + `<div class="dock-foot"><button class="btn-mini danger" data-share-stop>${icon("close", 12)} Stop sharing</button></div>`;
   }
@@ -18193,6 +18222,7 @@ function shareBodyHtml(st: CollabShareStatus | null, p2p?: CollabP2PConfig | nul
     + dockSec("sec-options", "Sharing options", true, `
     <p class="share-hint">Starting a share opens an end-to-end-encrypted room and broadcasts this session live. You can stop any time.</p>
     <label class="share-check"><input type="checkbox" id="shareAllowEdit" ${allowEditChecked ? "checked" : ""} /> <span><b>Let a guest drive this session</b> (edit) - their prompts run here, through <b>your</b> approvals + security gate. Otherwise guests are view-only.</span></label>
+    ${guestAutoHtml()}
     <label class="share-check"><input type="checkbox" id="sharePreferP2P" ${preferDirect ? "checked" : ""} /> <span><b>Prefer a direct connection (WebRTC)</b> - the relay only helps you connect, then session data flows <b>peer-to-peer</b>. Falls back to the relay automatically if a direct link can't be formed.</span></label>
     <details class="share-ice" ${preferDirect ? "open" : ""}>
       <summary>STUN/TURN servers (help connect across networks / NAT)</summary>
@@ -18294,8 +18324,8 @@ function stopRelayTokenPush(): void {
 // P-COLLAB.15: set by runGuestPromptLocally so the NEXT send() attributes the broadcast to the guest author.
 let nextTurnFrom: string | null = null;
 /** P-AUTO.FULL2 (ADR-0865): what guests asked for, by its text, and who. A prompt can wait in the queue, for the
- *  network or for a retry, and it is still the guest's when it goes out: full auto is not for them. Edited by the
- *  user, it is the user's. At most 50, the oldest go first. */
+ *  network or for a retry, and it is still the guest's when it goes out: the user may have full auto off for them
+ *  (Share). Edited by the user, it is the user's. At most 50, the oldest go first. */
 const guestPrompts = new Map<string, string>();
 function runGuestPromptLocally(text: string, from: string, images?: string[]): void {
   const imgN = images?.length ?? 0;
@@ -18599,6 +18629,13 @@ function openSharePanel(): void {
   ov.addEventListener("change", async (ev) => {
     const t = ev.target as HTMLElement;
     if (t.id === "reconnEnable") { setReconnEnabled((t as HTMLInputElement).checked); return; } // P-REMOTE.10b
+    if (t.id === "shareGuestAuto") {
+      const on = (t as HTMLInputElement).checked;
+      const now = await bridge.setGuestFullAuto(on).catch(() => null);
+      if (now) state.fullAuto = now;
+      else { (t as HTMLInputElement).checked = !on; showToast({ tone: "warn", title: "Not saved", desc: "The engine did not answer, so the switch stands as it was.", timeout: 4000 }); }
+      return;
+    }
     if (t.id === "shareAllowEdit") { allowEditPref = (t as HTMLInputElement).checked; return; } // P-SHARE.2: survive re-render
     if (t.id === "sharePreferP2P") { preferP2PPref = (t as HTMLInputElement).checked; return; } // P-SHARE.2: survive re-render
     if (t.id === "shareServeHostSel") {
@@ -22104,11 +22141,7 @@ async function applyConfig(configId: string, value: string, opts: { system?: boo
     const before = state.uiMode;
     if (ui === "auto" && !state.fullAuto.accepted) {
       // P-AUTO.FULL2: the same risk note as Fleet's full auto-mode, the first time only.
-      autoRiskModal((allLanes) => {
-        state.fullAuto = { ...state.fullAuto, accepted: true };
-        void applyConfig("mode", "auto");
-        if (allLanes) void bridge.fleetAuto({ on: true, acceptRisk: true }).catch(() => { /* Fleet shows its own state */ });
-      });
+      withAutoRisk(() => void applyConfig("mode", "auto"));
       return;
     }
     state.uiMode = ui; // optimistic

@@ -37,6 +37,7 @@ for (const where of ["main", "lane"] as const) {
   for (const who of ["self", "sub"] as const) for (const kind of KINDS) TURNS[`${where}_${who}_auto_${kind}`] = { where, who, how: "auto", kind };
   if (where === "main") {
     for (const by of ["guest", "note"] as const) TURNS[`main_${by}_rm`] = { where, who: "self", how: "auto", kind: "rm", by };
+    TURNS.main_guest_auto_rm = { where, who: "self", how: "auto", kind: "rm" }; // the user left the switch of Share on
     TURNS.main_self_auto_after = { where, who: "self", how: "auto", kind: "rm" }; // the user again, right after a guest
   }
   for (const how of ["yes", "no"] as const) TURNS[`${where}_sub_${how}_rm`] = { where, who: "sub", how, kind: "rm" };
@@ -58,6 +59,9 @@ const GOALS: Record<string, [LoopDial, "self" | "sub", Kind, boolean]> = {
   goal_scheduled_rm: [{}, "self", "rm", false], // the chat is in full auto, but a timer started the goal
   goal_scheduled_page: [{}, "self", "page", false],
   goal_scheduled_write: [{}, "self", "write", true],
+  goal_scheduled_chosen_rm: [{}, "self", "rm", true], // the user put this schedule in full auto
+  goal_scheduled_chosen_sub_eval: [{}, "sub", "eval", true],
+  goal_scheduled_changed_rm: [{}, "self", "rm", false], // and so this one, but its text in the file is another now
 };
 for (const [name, [dial, who, kind]] of Object.entries(GOALS)) TURNS[name] = { where: "goal", who, how: /_(auto|scheduled)_/.test(name) ? "auto" : "no", kind, dial };
 
@@ -67,7 +71,8 @@ const at = (f) => import(${JSON.stringify(import.meta.dir)} + "/" + f);
 const { backend, fleetLaneArgv, interjectChildEnv, laneWebSearch } = await at("acp_backend.ts");
 const { FleetLaneManager } = await at("fleet_lanes.ts");
 const { parseWebTargets } = await at("web_read_policy.ts");
-const { createAutomation } = await at("automations.ts");
+const { automationDigest, createAutomation, listAutomations, updateAutomation } = await at("automations.ts");
+const { load: loadSettings, save: saveSettings } = await at("settings_store.ts");
 let fleet;
 // The two routes of dev.ts, which starts far more than this test needs.
 const engine = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, async fetch(req) {
@@ -88,9 +93,13 @@ try {
   for (const [name, turn] of ${JSON.stringify(Object.entries(TURNS))}) {
     const cards = seen[name] = [];
     if (turn.where === "goal") {
-      await backend.setUiMode(turn.how === "auto" ? "auto" : "agent");
+      await backend.setUiMode(turn.how === "auto" && !name.includes("_chosen_") ? "auto" : "agent");
+      saveSettings({ ...loadSettings(), guestFullAuto: !name.includes("_guest_") });
       if (name.includes("_scheduled_")) {
         createAutomation(process.cwd(), { goal: "turn " + name, condition: "it is done", maxIters: 1, cadence: { kind: "interval", everyMin: 5 } }, name, Date.now());
+        const made = listAutomations(process.cwd()).find((a) => a.id === name);
+        if (/_(chosen|changed)_/.test(name)) saveSettings({ ...loadSettings(), autoSchedules: [automationDigest(process.cwd(), made)] });
+        if (name.includes("_changed_")) updateAutomation(process.cwd(), name, { condition: "it is done, or not" });
         if (!(await backend.runAutomation(name)).ran) throw new Error(name + " did not run");
       } else await backend.runGoal({ goal: "turn " + name, condition: "it is done", maxIters: 1, dial: turn.dial }, (e) => {
         if (name.includes("_guest_") && e.type === "goal-iter") backend.guestSpoke();
@@ -100,12 +109,13 @@ try {
       });
     } else if (turn.where === "main") {
       await backend.setUiMode(turn.how === "auto" ? "auto" : "agent");
+      saveSettings({ ...loadSettings(), guestFullAuto: !turn.by });
       if (turn.by === "note") backend.guestSpoke();
       await backend.prompt("turn " + name, (e) => {
         if (e.type !== "permission") return;
         cards.push(e.detail);
         setTimeout(() => backend.resolvePermission(e.id, turn.how === "yes" ? "exec:allow-once" : "exec:deny"), 0);
-      }, undefined, { guest: turn.by === "guest" });
+      }, undefined, { guest: name.includes("_guest_") });
     } else {
       fleet.setAuto(lane.id, turn.how === "auto");
       await fleet.prompt(lane.id, "turn " + name, (e) => {
@@ -176,7 +186,7 @@ const happened = (name: string): boolean => {
 for (const where of ["main", "lane"] as const) {
   test(`full auto in the ${where === "main" ? "main chat" : "Fleet"}: no card, and every call ran, a sub-agent's too`, () => {
     const names = Object.keys(TURNS).filter((n) => n.startsWith(`${where}_`) && TURNS[n]!.how === "auto" && !TURNS[n]!.by);
-    expect(names).toHaveLength(where === "main" ? 9 : 8);
+    expect(names).toHaveLength(where === "main" ? 10 : 8);
     expect(names.map((n) => [n, seen[n], happened(n)])).toEqual(names.map((n) => [n, [], true]));
   });
 
@@ -194,7 +204,7 @@ test("a /goal: every row of the dial holds, for sub-agents too, and nobody is as
   expect(names.map((n) => [n, seen[n], happened(n)])).toEqual(names.map((n) => [n, [], GOALS[n]![3]]));
 });
 
-test("a guest of a shared session is not in the user's full auto", () => {
+test("with the switch of Share off, a guest of a shared session is not in the user's full auto", () => {
   for (const by of ["guest", "note"] as const) {
     const name = `main_${by}_rm`;
     expect(seen[name]).toEqual([`rm -rf victim-${name}`]);

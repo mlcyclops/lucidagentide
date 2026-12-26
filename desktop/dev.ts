@@ -641,7 +641,7 @@ import { recordBlock } from "./security_log.ts"
 import { importSkill } from "./skills_import.ts";
 import { createUserCommand, deleteUserCommand, listUserCommands } from "./user_commands.ts"; // P-CMD.1
 import { archiveGoalReport, deleteGoalReport, listResumableLoops, listGoalReports, readGoalReport, recoverHalfMoves, restoreGoalReport } from "./goal_memory.ts";
-import { createAutomation, deleteAutomation, listAutomations, normalizeCadence, updateAutomation } from "./automations.ts";
+import { type Automation, automationDigest, createAutomation, deleteAutomation, listAutomations, normalizeCadence, updateAutomation } from "./automations.ts";
 import { currentWorkspace } from "./workspace.ts";
 import { profileWorkspace, scaffoldAgentsFramework } from "./workspace_setup.ts"; // P-WSSETUP: .agents framework offer
 
@@ -682,7 +682,22 @@ import { apiAuthorized, isAllowedRequest, reqShape, tokenValid } from "./origin_
 
 /** P-AUTO.FULL2 (ADR-0865): the organization may forbid "allow everything" for commands or for sites; full auto is both. */
 const fullAutoAllowed = (): boolean => dangerModeAllowed("exec") && dangerModeAllowed("egress");
-const fullAutoView = (): { allowed: boolean; accepted: boolean } => ({ allowed: fullAutoAllowed(), accepted: !!loadSettings().fleetAutoRiskAcceptedAt });
+/** P-AUTO.FULL2 (ADR-0865): a scheduled goal's own full auto, chosen by the user and kept in the user's settings. */
+const scheduleView = (a: Automation): Automation & { fullAuto: boolean } =>
+  ({ ...a, fullAuto: a.kind !== "agent" && fullAutoAllowed() && !!loadSettings().autoSchedules?.includes(automationDigest(currentWorkspace(), a)) });
+const setScheduleFullAuto = (a: Automation, on: boolean, acceptRisk: boolean): string | null => {
+  const s = loadSettings(), digest = automationDigest(currentWorkspace(), a);
+  if (on) {
+    if (a.kind === "agent") return "a built agent has no full auto of its own";
+    if (!fullAutoAllowed()) return "your organization turned full auto off";
+    if (!s.fleetAutoRiskAcceptedAt && !acceptRisk) return "full auto needs an explicit risk acceptance first";
+    s.fleetAutoRiskAcceptedAt ??= Date.now();
+  }
+  s.autoSchedules = [...(s.autoSchedules ?? []).filter((d) => d !== digest), ...(on ? [digest] : [])];
+  saveSettings(s);
+  return null;
+};
+const fullAutoView = (): { allowed: boolean; accepted: boolean; guests: boolean } => ({ allowed: fullAutoAllowed(), accepted: !!loadSettings().fleetAutoRiskAcceptedAt, guests: loadSettings().guestFullAuto !== false });
 
 /** Sanitize an untrusted /api/goal `dial` payload into a LoopDial — only known command types + valid
  *  risk tiers survive; everything else is dropped (the backend clamps it by the managed ceiling anyway). */
@@ -7304,6 +7319,12 @@ return Bun.serve({
         }
         return json({ ok: true, data: { ...modes, fullAuto: fullAutoView() } });
       }
+      // P-AUTO.FULL2 (ADR-0865): Share's switch, whether prompts from an edit link follow the main chat's full auto.
+      if (p === "/api/collab/guest-auto" && req.method === "POST") {
+        const b = await readBody<{ on?: unknown }>(req);
+        const s = loadSettings(); s.guestFullAuto = b.on === true; saveSettings(s);
+        return json({ ok: true, data: fullAutoView() });
+      }
       // P-ACP.3: the renderer's answer to a forwarded tool-permission request (Ask mode). optionId
       // empty/absent ⇒ deny (fail-closed).
       if (p === "/api/chat/permission" && req.method === "POST") {
@@ -8483,9 +8504,9 @@ return Bun.serve({
 
       // P-GOAL.5 (ADR-0047): scheduled AUTOMATIONS — saved /goal specs the in-process scheduler runs on a
       // cadence (interval or daily) while the app is open. Created DISABLED; the user arms each explicitly.
-      if (p === "/api/automations" && req.method === "GET") return json({ ok: true, data: listAutomations(currentWorkspace()) });
+      if (p === "/api/automations" && req.method === "GET") return json({ ok: true, data: listAutomations(currentWorkspace()).map(scheduleView) });
       if (p === "/api/automations" && req.method === "POST") {
-        const b = await readBody<{ goal?: unknown; condition?: unknown; command?: unknown; maxIters?: unknown; cadence?: unknown; kind?: unknown; agentSpecId?: unknown; agentPrompt?: unknown; agentModel?: unknown }>(req);
+        const b = await readBody<{ goal?: unknown; condition?: unknown; command?: unknown; maxIters?: unknown; cadence?: unknown; kind?: unknown; agentSpecId?: unknown; agentPrompt?: unknown; agentModel?: unknown; fullAuto?: unknown; acceptRisk?: unknown }>(req);
         const cadence = normalizeCadence(b.cadence);
         if (!cadence) return json({ ok: false, error: "invalid cadence" });
         const a = createAutomation(currentWorkspace(),
@@ -8498,15 +8519,26 @@ return Bun.serve({
             agentModel: b.agentModel ? String(b.agentModel) : undefined,
           },
           Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36), Date.now());
-        return a ? json({ ok: true, data: a }) : json({ ok: false, error: "could not create (check the goal/agent fields)" });
+        if (!a) return json({ ok: false, error: "could not create (check the goal/agent fields)" });
+        if (b.fullAuto === true) setScheduleFullAuto(a, true, b.acceptRisk === true); // refused: the answer shows it off
+        return json({ ok: true, data: scheduleView(a) });
+      }
+      if (p === "/api/automations/full-auto" && req.method === "POST") {
+        const b = await readBody<{ id?: unknown; on?: unknown; acceptRisk?: unknown }>(req);
+        const a = listAutomations(currentWorkspace()).find((x) => x.id === String(b.id ?? ""));
+        if (!a) return json({ ok: false, error: "not found" });
+        const refused = setScheduleFullAuto(a, b.on === true, b.acceptRisk === true);
+        return refused ? json({ ok: false, error: refused }) : json({ ok: true, data: scheduleView(a) });
       }
       if (p === "/api/automations/enable" && req.method === "POST") {
         const b = await readBody<{ id?: unknown; enabled?: unknown }>(req);
         const a = updateAutomation(currentWorkspace(), String(b.id ?? ""), { enabled: !!b.enabled });
-        return a ? json({ ok: true, data: a }) : json({ ok: false, error: "not found" });
+        return a ? json({ ok: true, data: scheduleView(a) }) : json({ ok: false, error: "not found" });
       }
       if (p === "/api/automations/delete" && req.method === "POST") {
         const b = await readBody<{ id?: unknown }>(req);
+        const gone = listAutomations(currentWorkspace()).find((x) => x.id === String(b.id ?? ""));
+        if (gone && scheduleView(gone).fullAuto) setScheduleFullAuto(gone, false, false);
         return json({ ok: deleteAutomation(currentWorkspace(), String(b.id ?? "")), data: { deleted: true } });
       }
       if (p === "/api/automations/run" && req.method === "POST") {

@@ -2346,6 +2346,10 @@ body.resizing .sidebar,body.resizing .inspector{transition:none}
 .goal-auto.on .ga-toggle{background:color-mix(in srgb,var(--green) 30%,transparent);border-color:color-mix(in srgb,var(--green) 50%,var(--line))}
 .goal-auto.on .ga-toggle::after{transform:translateX(13px);background:var(--green)}
 .ga-run,.ga-del{flex:none;width:26px;height:26px;display:grid;place-items:center;border:1px solid var(--line);border-radius:7px;background:var(--bg-1);color:var(--txt-3);cursor:pointer;transition:background var(--t),color var(--t),border-color var(--t)}
+.ga-auto{flex:none;height:26px;padding:0 9px;border:1px solid var(--line);border-radius:7px;background:var(--bg-1);color:var(--txt-3);font-size:11px;white-space:nowrap;cursor:pointer}
+.ga-auto:hover{color:var(--txt);border-color:var(--txt-4)}
+.ga-auto[aria-pressed="true"]{color:var(--amber-txt);border-color:color-mix(in srgb,var(--amber) 50%,var(--line));background:color-mix(in srgb,var(--amber) 10%,var(--bg-1))}
+.goal-auto-check{margin-top:10px}
 .ga-run:hover{color:var(--accent-2);border-color:color-mix(in srgb,var(--accent) 40%,var(--line))}
 .ga-del:hover{color:var(--red);border-color:color-mix(in srgb,var(--red) 40%,var(--line))}
 .goal-loop{display:flex;flex-direction:column;gap:10px}

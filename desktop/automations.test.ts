@@ -11,9 +11,17 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { agentAutomationGate, cadenceLabel, createAutomation, deleteAutomation, isDue, listAutomations, nextDueAutomation, normalizeCadence, updateAutomation, type Automation } from "./automations.ts";
+import { agentAutomationGate, automationDigest, cadenceLabel, createAutomation, deleteAutomation, isDue, listAutomations, nextDueAutomation, normalizeCadence, updateAutomation, type Automation } from "./automations.ts";
 
 const ws = () => mkdtempSync(join(homedir(), ".lucid-autom-"));
+
+test("the user's full auto for a schedule holds for this schedule only, and not after its text or time changed", () => {
+  const a: Automation = { id: "a", goal: "g", condition: "c", maxIters: 6, cadence: { kind: "interval", everyMin: 60 }, enabled: false, createdAt: 1 };
+  const same = automationDigest("/w", a);
+  expect(automationDigest("/w", { ...a, enabled: true, lastRunAt: 5, lastResult: "ok" })).toBe(same);
+  const others = [{ id: "b" }, { goal: "h" }, { condition: "d" }, { command: "x" }, { maxIters: 7 }, { cadence: { kind: "interval", everyMin: 1 } }, { cadence: { kind: "daily", hhmm: "09:00" } }] as Partial<Automation>[];
+  expect(new Set([same, automationDigest("/v", a), ...others.map((o) => automationDigest("/w", { ...a, ...o }))]).size).toBe(others.length + 2);
+});
 
 describe("automations store", () => {
   test("create writes a DISABLED automation under .omp/automations.json; list reads it back", () => {

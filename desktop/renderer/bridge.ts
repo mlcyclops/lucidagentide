@@ -585,8 +585,9 @@ export interface EvalReportTurn {
 }
 export interface EvalReportResult { kind: string; id: string; rel: string | null; title: string }
 export interface ModeOption { id: string; name: string; description?: string }
-/** `fullAuto` (P-AUTO.FULL2): may it be chosen here, and was its risk accepted before. */
-export interface ModeState { available: ModeOption[]; current: string; ui?: UiModeId; permissionMode?: "auto" | "ask"; fullAuto?: { allowed: boolean; accepted: boolean } }
+/** `fullAuto` (P-AUTO.FULL2): may it be chosen here, was its risk accepted before, and do prompts from an edit link follow it. */
+export interface ModeState { available: ModeOption[]; current: string; ui?: UiModeId; permissionMode?: "auto" | "ask"; fullAuto?: FullAutoState }
+export interface FullAutoState { allowed: boolean; accepted: boolean; guests: boolean }
 export type UiModeId = "agent" | "auto" | "creator" | "ask" | "plan";
 export interface OmpCommand { name: string; description?: string; hint?: string }
 export interface SessionInfo { id: string; title: string; model: string; updatedAt: number; turns: number; kind?: "chat" | "kg-ingest"; live?: SessionLive; spoke?: string; archived?: true; imported?: true }
@@ -869,10 +870,12 @@ export interface Automation {
   id: string; goal: string; condition: string; command?: string; maxIters: number;
   cadence: Cadence; enabled: boolean; createdAt: number; lastRunAt?: number; lastResult?: string;
   kind?: "goal" | "agent"; agentSpecId?: string; agentPrompt?: string; agentModel?: string; // P-AGENT.14
+  fullAuto?: boolean; // P-AUTO.FULL2: the user put this schedule in full auto
 }
 export interface AutomationSpec {
   goal: string; condition?: string; command?: string; maxIters?: number; cadence: Cadence;
   kind?: "goal" | "agent"; agentSpecId?: string; agentPrompt?: string; agentModel?: string; // P-AGENT.14
+  fullAuto?: boolean; acceptRisk?: boolean; // P-AUTO.FULL2
 }
 // P-GOAL.6: the /goal checker-model picker state.
 export interface ModelOption { value: string; name?: string; description?: string }
@@ -1273,6 +1276,7 @@ export interface LucidBridge {
   automations(): Promise<Automation[] | null>;
   automationCreate(spec: AutomationSpec): Promise<Automation | null>;
   automationEnable(id: string, enabled: boolean): Promise<Automation | null>;
+  automationFullAuto(id: string, on: boolean, acceptRisk: boolean): Promise<Automation | null>;
   automationDelete(id: string): Promise<unknown>;
   automationRun(id: string, onEvent: (e: ChatEvent) => void): Promise<void>;
   // P-GOAL.6 (ADR-0048): the loop's checker-model picker (auto recommendation + override).
@@ -1296,6 +1300,7 @@ export interface LucidBridge {
   // P-ACP.3: the composer's Plan/Ask/Agent + answering a forwarded permission request.
   // CREATOR-0: `creator` is offered only in a Creator build; the backend folds it to `agent` elsewhere.
   setUiMode(uiMode: UiModeId, acceptRisk?: boolean): Promise<ModeState | null>;
+  setGuestFullAuto(on: boolean): Promise<FullAutoState | null>;
   respondPermission(id: string, optionId: string | null): Promise<unknown>;
   // P-ACP.4: Stop the in-flight turn (interrupt reply + tool calls).
   cancelChat(): Promise<unknown>;
@@ -2437,6 +2442,7 @@ export const bridge: LucidBridge = {
   automations: () => getData("/api/automations"),
   automationCreate: (spec) => post("/api/automations", spec),
   automationEnable: (id, enabled) => post("/api/automations/enable", { id, enabled }),
+  automationFullAuto: (id, on, acceptRisk) => post("/api/automations/full-auto", { id, on, acceptRisk }),
   automationDelete: (id) => post("/api/automations/delete", { id }),
   automationRun: (id, onEvent) => streamNdjson("/api/automations/run", { id }, onEvent),
   checkerModel: () => getData("/api/checker-model"),
@@ -2449,6 +2455,7 @@ export const bridge: LucidBridge = {
   lastModel: async () => (await getData("/api/model/last")) ?? "", // P-MODEL.2
   modes: () => getData("/api/modes"),
   setMode: (modeId) => post("/api/modes", { modeId }),
+  setGuestFullAuto: (on) => post("/api/collab/guest-auto", { on }),
   setUiMode: (uiMode, acceptRisk) => post("/api/uimode", { uiMode, ...(acceptRisk ? { acceptRisk } : {}) }),
   respondPermission: (id, optionId) => post("/api/chat/permission", { id, optionId }),
   cancelChat: async () => {
