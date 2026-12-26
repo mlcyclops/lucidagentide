@@ -94,7 +94,7 @@ function requestApprovalForm(sessionId: string, tool: string): Promise<unknown> 
   const id = nextId++;
   const { promise, resolve } = Promise.withResolvers<unknown>();
   pending.set(id, resolve);
-  write({ jsonrpc: "2.0", id, method: "elicitation/create", params: { mode: "form", sessionId, message: `Allow tool: ${tool}\nDetails of ${tool}`, requestedSchema: { type: "object", properties: { value: { type: "string", enum: ["Approve", "Deny"] } }, required: ["value"] } } });
+  write({ jsonrpc: "2.0", id, method: "elicitation/create", params: { mode: "form", sessionId, message: `Allow tool: ${tool}\nDetails of ${tool}${process.env.FAKE_ACP_LONG_FORM ? ` ${"x".repeat(2000)}[\u2026500ch elided\u2026]` : ""}`, requestedSchema: { type: "object", properties: { value: { type: "string", enum: ["Approve", "Deny"] } }, required: ["value"] } } });
   return promise;
 }
 

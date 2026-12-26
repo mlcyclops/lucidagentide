@@ -36,7 +36,7 @@ import { ACP_INTERACTIVE_CLIENT_CAPS } from "./acp_client_caps.ts";
 // P-FLEET.L15 (ADR-0338): the SHARED answerer for omp's form elicitation. The lane used to hand-roll this
 // and got both the options path and the response shape wrong, denying every gated tool call.
 import { execFloor, execManagedDeny, execStore } from "./exec_policy.ts";
-import { ALLOWED_ONCE, RULED_TOOLS, remoteRequest, toolApproval } from "./tool_approval.ts"; // P-ASK.2 (ADR-0863)
+import { ALLOWED_ONCE, RULED_TOOLS, remoteRequest, shownPart, toolApproval } from "./tool_approval.ts"; // P-ASK.2 (ADR-0863)
 import { askDigest, canonical, classifyAsk, MAX_REMOTE_INPUT, type RemoteAsk } from "./controller/remote_policy.ts";
 import { FLEET_PRESSURE_PCT, FLEET_SUSTAIN_MS, laneAdmission, pressureOf, pushSample, type LaneAdmission, type PressureSample } from "./fleet_resources.ts";
 import { sampleSystem, type SystemSnapshot } from "./system_profile.ts";
@@ -1881,7 +1881,7 @@ export class FleetLaneManager {
       if (method === "session/request_permission") {
         const opts: { optionId?: string; kind?: string }[] = params?.options ?? [];
         const tc = params?.toolCall ?? params?.tool_call ?? {};
-        const summary = String(params?.detail ?? tc.title ?? tc.kind ?? params?.tool ?? "a privileged action").slice(0, 300);
+        const summary = shownPart(String(params?.detail ?? tc.title ?? tc.kind ?? params?.tool ?? "a privileged action"), 300);
         const kind = String(tc.kind ?? params?.tool ?? "action").slice(0, 80);
         const pick = () => {
           const a = opts.find((o) => /allow/i.test(o.kind ?? o.optionId ?? "")) ?? opts[0];
@@ -1901,7 +1901,7 @@ export class FleetLaneManager {
           this.#emit(lane, { type: "auto-approved", summary, mode: lane.autoApprove ? "auto" : "session" });
           return pick();
         }
-        const allow = await this.#askUser(lane, floor ? `${summary} (always asks: ${floor})`.slice(0, 300) : summary, kind, undefined, managed !== null);
+        const allow = await this.#askUser(lane, floor ? `${shownPart(summary, 200)} (always asks: ${floor})`.slice(0, 300) : summary, kind, undefined, managed !== null);
         if (!allow) return { outcome: { outcome: "cancelled" } };
         return pick();
       }
@@ -1912,7 +1912,11 @@ export class FleetLaneManager {
         const call = toolApproval(params);
         if (!call) return { action: "decline" };
         // A remote person sees the whole action or it does not run (as with MAX_REMOTE_INPUT).
-        if (lane.remote) return call.cut ? { action: "decline" } : call.answer(await lane.client.onRequest("session/request_permission", remoteRequest(call)));
+        if (lane.remote && call.cut) {
+          this.#emit(lane, { type: "policy", verdict: "blocked", summary: shownPart(`${call.tool}: ${call.details}`, 300), tier: "T2", reason: "too large to show for a remote decision" });
+          return { action: "decline" };
+        }
+        if (lane.remote) return call.answer(await lane.client.onRequest("session/request_permission", remoteRequest(call)));
         const search = call.tool === "web_search" ? this.#deps.webSearch?.(lane.sessionId) ?? "ask" : "ask";
         if (search === "block") return { action: "decline" };
         if (search === "allow" || !RULED_TOOLS.has(call.tool)) return call.answer(ALLOWED_ONCE);

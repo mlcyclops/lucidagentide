@@ -326,6 +326,20 @@ test("a remote lane sends a write to a person, never through on its own", async 
   expect((await approvalForm("write", { remote: true })).asked).toEqual(["tool:write: Details of write"]);
 }, TIMEOUT);
 
+test("a long request says it is cut on a lane's card, and a remote lane says why it was refused", async () => {
+  process.env.FAKE_ACP_LONG_FORM = "1";
+  try {
+    expect((await approvalForm("eval")).asked[0]).toMatch(/more characters, not shown here\)$/);
+    live?.stopAll();
+    const said: LaneEvent[] = [];
+    live = manager();
+    const id = (await live.spawn({ cwd: import.meta.dir, supervised: true, remote: { approvalHours: 1, offTask: false } })).lane!.id;
+    await live.prompt(id, "[approve write]", (e) => said.push(e));
+    expect(said.filter((e) => e.type === "permission")).toEqual([]);
+    expect(said).toContainEqual(expect.objectContaining({ type: "policy", verdict: "blocked", reason: "too large to show for a remote decision" }));
+  } finally { delete process.env.FAKE_ACP_LONG_FORM; }
+}, TIMEOUT);
+
 test("stop kills the lane and dies as a deny for any open ask; stopped lanes refuse prompts", async () => {
   live = manager();
   const r = await live.spawn({ cwd: import.meta.dir });
