@@ -4,17 +4,22 @@
 //! What the windows of a turn share: their mono text styles, their folded state and small rows.
 
 use std::ops::Range;
+use std::sync::Arc;
 
+use egui::text::LayoutJob;
 use egui::{
-    Color32, Id, Label, Rect, Response, Role, ScrollArea, Sense, Ui, Vec2, WidgetInfo, pos2, vec2,
+    Color32, Id, Label, Rect, Response, RichText, Role, ScrollArea, Sense, Ui, Vec2, WidgetInfo,
+    pos2, vec2,
 };
 use lucid_ui_kit::look::{Part, look};
 use lucid_ui_kit::paint::{alpha, hairline, paint_icon};
+use lucid_ui_kit::parts::Button;
 use lucid_ui_kit::parts::thread::{Open, Run, boxed, chevron, turned};
 use lucid_ui_kit::type_scale::{self, TypeStyle};
 use lucid_ui_kit::widgets::linediff::{DiffKind, PatchLineType, line_diff, patch_line_type};
 
 use super::super::answer::ChipCode;
+use crate::areas::ide::highlight::colorize;
 use crate::areas::settings::form::clicked_once;
 use lucid_ui_kit::widgets::tooltip;
 
@@ -251,6 +256,13 @@ pub(in super::super) fn padded<R>(ui: &mut Ui, pad: Vec2, add: impl FnOnce(&mut 
 /// The code a call wrote or changed (`renderToolCode`): plain text, or lines marked added and removed.
 pub(super) fn tool_code(ui: &mut Ui, id: Id, code: &ChipCode) {
     let l = look(ui.ctx());
+    code_bar(ui, code);
+    if code.patch.is_none()
+        && let Some(content) = &code.content
+    {
+        let job = colorized(ui, id, code.path.as_deref().unwrap_or_default(), content);
+        return code_body(ui, id, job);
+    }
     let mut text = String::new();
     let mut marks: Vec<(Range<usize>, PatchLineType)> = Vec::new();
     let mut push = |sign: &str, line: &str, kind| {
@@ -263,10 +275,6 @@ pub(super) fn tool_code(ui: &mut Ui, id: Id, code: &ChipCode) {
     if let Some(p) = &code.patch {
         for line in p.lines() {
             push("", line, patch_line_type(line));
-        }
-    } else if let Some(c) = &code.content {
-        for line in c.lines() {
-            push("", line, PatchLineType::Ctx);
         }
     } else {
         let (old, new) = (
@@ -281,7 +289,7 @@ pub(super) fn tool_code(ui: &mut Ui, id: Id, code: &ChipCode) {
             }
         }
     }
-    let mut job = egui::text::LayoutJob::default();
+    let mut job = LayoutJob::default();
     job.wrap.max_width = f32::INFINITY;
     for (at, kind) in marks {
         let (ink, ground) = match kind {
@@ -294,12 +302,96 @@ pub(super) fn tool_code(ui: &mut Ui, id: Id, code: &ChipCode) {
         f.background = ground;
         job.append(&text[at], 0.0, f);
     }
+    code_body(ui, id, Arc::new(job));
+}
+
+fn code_body(ui: &mut Ui, id: Id, job: Arc<LayoutJob>) {
     ScrollArea::horizontal()
         .id_salt(id)
         .auto_shrink([false, true])
         .show(ui, |ui| {
             padded(ui, vec2(12.0, 6.0), |ui| ui.add(Label::new(job).extend()));
         });
+}
+
+/// Where a press on "Open in editor" waits for the conversation's part to read it.
+pub(in super::super) fn open_in_editor_id() -> Id {
+    Id::unique("lucid-open-in-editor")
+}
+
+/// `.tc-bar`: the file's name and "Open in editor".
+fn code_bar(ui: &mut Ui, code: &ChipCode) {
+    let l = look(ui.ctx());
+    let path = code.path.as_deref().unwrap_or_default();
+    let name = match path.rsplit(['/', '\\']).next() {
+        Some("") | None => "code",
+        Some(n) => n,
+    };
+    padded(ui, vec2(10.0, 5.0), |ui| {
+        ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let open = ui.add(
+                    Button::new("Open in editor")
+                        .icon("arrowRight")
+                        .tip("Open in the editor for full context"),
+                );
+                if open.clicked() {
+                    let what = (code.path.clone(), code.content.clone(), patch_of(code));
+                    ui.data_mut(|d| d.insert_temp(open_in_editor_id(), what));
+                    ui.ctx().request_repaint();
+                }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(
+                        Label::new(RichText::new(name).monospace().size(11.0).color(l.txt_3))
+                            .truncate(),
+                    );
+                });
+            });
+        });
+    });
+    ui.add(egui::Separator::default().spacing(0.0));
+}
+
+/// The patch to fall back to in the editor; an old and new pair becomes one.
+fn patch_of(code: &ChipCode) -> Option<String> {
+    if code.patch.is_some() || code.content.is_some() {
+        return code.patch.clone();
+    }
+    let old = code.old_text.as_deref()?;
+    let new = code.new_text.as_deref().unwrap_or_default();
+    let mut out = String::new();
+    for r in line_diff(old, new) {
+        out.push(match r.kind {
+            DiffKind::Add => '+',
+            DiffKind::Del => '-',
+            DiffKind::Ctx => ' ',
+        });
+        out.push_str(r.text);
+        out.push('\n');
+    }
+    Some(out)
+}
+
+/// Written content in the file's syntax colors (`colorizeCode`), colored once per text and theme.
+fn colorized(ui: &Ui, id: Id, path: &str, content: &str) -> Arc<LayoutJob> {
+    type Kept = ((usize, bool), Arc<LayoutJob>);
+    let key = (content.len(), ui.visuals().dark_mode);
+    let id = id.with("colorized");
+    if let Some((k, job)) = ui.data(|d| d.get_temp::<Kept>(id))
+        && k == key
+    {
+        return job;
+    }
+    let style = CODE.format(ui.ctx(), Color32::PLACEHOLDER);
+    let text = content.strip_suffix('\n').unwrap_or(content);
+    let mut job = colorize(path, ui.visuals(), text, &style.font_id);
+    for s in &mut job.sections {
+        s.format.line_height = style.line_height;
+        s.format.extra_letter_spacing = style.extra_letter_spacing;
+    }
+    let job = Arc::new(job);
+    ui.data_mut(|d| d.insert_temp::<Kept>(id, (key, Arc::clone(&job))));
+    job
 }
 
 /// `.evt`: a glyph and what happened, in a box as wide as it needs; true when `dismiss` was pressed.

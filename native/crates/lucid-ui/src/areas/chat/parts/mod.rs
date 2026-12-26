@@ -46,6 +46,7 @@ use super::ChatArea;
 use super::events::ChatEvent;
 use crate::areas::{AreaCtx, ShellEvent};
 
+mod open_in_editor;
 mod palette;
 pub(crate) mod retry_released;
 pub(crate) mod send_to_chat;
@@ -57,6 +58,7 @@ pub(super) fn all() -> Vec<Box<dyn ChatPart>> {
     vec![
         Box::new(palette::Part::default()),
         Box::new(retry_released::Part::default()),
+        Box::new(open_in_editor::Part::default()),
         Box::new(send_to_chat::Part::default()),
         Box::new(slash_commands::Part::default()),
         Box::new(view_code::Part),
