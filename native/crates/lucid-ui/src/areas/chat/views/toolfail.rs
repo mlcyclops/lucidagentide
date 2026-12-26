@@ -13,7 +13,7 @@ use lucid_ui_kit::type_scale::{CAPTION, LABEL, MICRO, NOTE, TypeStyle};
 use lucid_ui_kit::widgets::tooltip;
 
 use super::super::toolfail::{GroupState, TOOL_CALL_ACTIONS, ToolFailEntry, group_tooltip};
-use super::common::{caps, flip, is_open, named};
+use super::common::{caps, flip, is_open, named, text_width};
 
 /// `.tf-count`: 10.5px bold mono, one line high.
 const COUNT: TypeStyle = MICRO.weight(700.0).line(1.0).spacing(0.0).mono();
@@ -87,23 +87,43 @@ pub fn toolfail_ui(ui: &mut Ui, id: Id, entries: &[ToolFailEntry]) {
             left: 11.0,
         };
         boxed(ui, &frame, Some(l.red), |ui| {
-            caps(ui, TITLE, TOOL_CALL_ACTIONS, l.txt_3);
-            ui.add_space(2.0);
-            for (i, e) in entries.iter().enumerate() {
-                let rule = ui.painter().add(Shape::Noop);
-                let top = ui.cursor().min;
-                if i > 0 {
-                    ui.add_space(1.0);
-                }
-                row(ui, id.with(i), e);
-                if i > 0 {
-                    let line = Rect::from_min_size(top, vec2(ui.min_rect().width(), 1.0));
-                    ui.painter()
-                        .set(rule, Shape::rect_filled(line, 0.0, l.line_soft));
-                }
-            }
+            list_ui(ui, id, TOOL_CALL_ACTIONS, entries);
         });
     });
+}
+
+/// The failed calls under `title`, a hairline between them. `id` must be unique to the list.
+pub(super) fn list_ui(ui: &mut Ui, id: Id, title: &str, entries: &[ToolFailEntry]) {
+    let l = look(ui.ctx());
+    caps(ui, TITLE, title, l.txt_3);
+    ui.add_space(2.0);
+    for (i, e) in entries.iter().enumerate() {
+        let rule = ui.painter().add(Shape::Noop);
+        let top = ui.cursor().min;
+        if i > 0 {
+            ui.add_space(1.0);
+        }
+        row(ui, id.with(i), e);
+        if i > 0 {
+            let line = Rect::from_min_size(top, vec2(ui.min_rect().width(), 1.0));
+            ui.painter()
+                .set(rule, Shape::rect_filled(line, 0.0, l.line_soft));
+        }
+    }
+}
+
+/// The width [`list_ui`] wants for the reasons and commands of `entries`; a long error wraps.
+pub(super) fn list_width(ui: &Ui, entries: &[ToolFailEntry]) -> f32 {
+    entries
+        .iter()
+        .map(|e| {
+            let tool = text_width(ui, NOTE.weight(700.0), &e.tool);
+            let head = 12.0 + 7.0 + tool + 7.0 + text_width(ui, NOTE, &e.reason);
+            e.command_line()
+                .map_or(head, |cmd| head.max(text_width(ui, LABEL.mono(), &cmd)))
+        })
+        .fold(0.0, f32::max)
+        .ceil()
 }
 
 /// `.tf-row`: the tool and why, the command, the error in full.
