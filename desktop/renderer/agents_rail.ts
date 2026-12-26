@@ -27,7 +27,7 @@ import type { AgentFolderView, FleetStatusView } from "./bridge.ts";
 import type { FolderChangeRequest, FolderMode, FolderProgress } from "../agent_folder.ts"; // P-AGENT.FOLDER1: types only
 import type { KgwReply } from "../kgw_draft.ts";
 import type { ToastOpts } from "./ui.ts";
-import type { JobsData, JobView } from "./jobs_view.ts";
+import { modelOptionsHtml, runListHtml, runState, type JobsData, type JobView, type ModelChoice } from "./jobs_view.ts";
 import { agentJobs, DAY_NAMES, defaultTime, describeSchedule, fmtWhen, isoDay, jobName, nextRun, ONCE_MAX_DAYS, PROMPT_MAX, REPEATS, scheduleCron, scheduleSummary, type Repeat } from "./agent_schedule.ts";
 
 export const DRAG_SLOP = 4;
@@ -188,7 +188,13 @@ export interface AgentsRailDeps {
     update(id: string, patch: Record<string, unknown>): Promise<JobView | null>;
     remove(id: string): Promise<unknown>;
     changed(): void;
+    /** P-SCHED.REPORT1: handle a click on a run's report buttons (jobs_view runListHtml); true when it was one. */
+    fileAction(t: HTMLElement): boolean;
+    /** Whether the desktop shell can open a report file. */
+    canOpen(): boolean;
   };
+  /** P-SCHED.MODEL1: the models a schedule can pick, and the one the main composer uses now. */
+  models: { options(): ModelChoice[]; current(): string };
   perfTier(): PerfTier;
   storage?: KV;
 }
@@ -751,6 +757,9 @@ export function mountAgentsRail(d: AgentsRailDeps): AgentsRail {
   let cur: Cur | null = null;
   /** P-SCHED.AGENT1: the engine's jobs as last read (refreshed when a module opens). */
   let jobsCache: JobView[] = [];
+  let jobsRunning: string[] = [];
+  /** P-SCHED.REPORT1: the schedule whose runs are unfolded; all are folded when the form opens. */
+  let runsOpen: string | null = null;
   let tOpen = 0, tClose = 0;
 
   function whereLine(id: string): string {
@@ -776,8 +785,6 @@ export function mountAgentsRail(d: AgentsRailDeps): AgentsRail {
       + `<div class="agr-sw" role="group" aria-label="Color presets">${sw}</div></div>`
       + `<div class="cfg-sec agr-acts">`
       + `<button class="ctx-it" type="button" data-act="rename">${agrIcon("pencil", 15)}<span class="agr-nm">Rename</span></button>`
-      // P-AGENT.FOLDER1: point the Agent at another folder, or copy or move its folder there.
-      + `<button class="ctx-it" type="button" data-act="folder">${agrIcon("folder", 15)}<span class="agr-nm">Change folder</span></button>`
       + `<button class="ctx-it" type="button" data-act="activate" aria-expanded="${expanded}">${agrIcon("play", 15)}<span class="agr-nm">Activate</span>${agrIcon("chev", 14, "agr-chev")}</button>`
       + `<div class="agr-sub${expanded ? " open" : ""}" role="group" aria-label="Activate">`
       + go("takeover", "chat", "Take over main composer", "Main moves to this folder")
@@ -786,7 +793,10 @@ export function mountAgentsRail(d: AgentsRailDeps): AgentsRail {
       // P-SCHED.AGENT1: run this Agent later, or on a repeat, with instructions (the engine's scheduled jobs).
       + `<button class="ctx-it" type="button" data-act="schedule"><span class="agr-ic">${agrIcon("clock", 15)}</span>`
       + `<span class="agr-tx"><b>Schedule this Agent</b><i data-sched-sum>${esc(scheduleSummary(agentJobs(jobsCache, a.path), Date.now()))}</i></span></button>`
-      + `</div><div class="agr-rm" data-agr-rm>${removeButton()}</div>`
+      + `</div>`
+      // P-AGENT.FOLDER1: point the Agent at another folder, or copy or move its folder there. Below Activate, the action used most.
+      + `<button class="ctx-it" type="button" data-act="folder">${agrIcon("folder", 15)}<span class="agr-nm">Change folder</span></button>`
+      + `<div class="agr-rm" data-agr-rm>${removeButton()}</div>`
       + `<div class="agr-msg" data-ap-msg role="status" hidden></div></div>`;
   }
   const removeButton = (): string => `<button class="ctx-it" type="button" data-act="remove">${agrIcon("trash", 15)}<span class="agr-nm">Remove from rail</span></button>`;
@@ -944,12 +954,13 @@ export function mountAgentsRail(d: AgentsRailDeps): AgentsRail {
   // time of day, and the instructions or goal. Saving writes one engine scheduled job that targets this Agent's folder
   // (the engine wakes or starts a lane there at that time); the Agent's existing schedules are listed above the form,
   // each with pause / resume and delete. The Jobs tile on the metrics rail shows them all.
-  interface SchedDraft { repeat: Repeat; time: string; date: string; days: number[]; dom: number; prompt: string; auto: boolean }
+  interface SchedDraft { repeat: Repeat; time: string; date: string; days: number[]; dom: number; prompt: string; auto: boolean; model: string; report: boolean }
   let sched: SchedDraft | null = null;
   async function loadJobs(): Promise<void> {
     const data = await d.jobs.list().catch(() => null);
     if (!data) return;
     jobsCache = data.jobs;
+    jobsRunning = data.running;
     const a = cur ? agentById(cur.id) : undefined;
     if (!a) return;
     const sum = pop.querySelector<HTMLElement>("[data-sched-sum]");
@@ -980,6 +991,8 @@ export function mountAgentsRail(d: AgentsRailDeps): AgentsRail {
       + `<div data-sched-fields>${schedFields(s)}</div>`
       + `<label class="agr-field"><span>Time of day</span><input type="time" data-sched-time value="${esc(s.time)}"></label>`
       + `<label class="agr-field"><span>Instructions or goal</span><textarea data-sched-prompt rows="4" maxlength="${PROMPT_MAX}" placeholder="What should it do, and what counts as done?">${esc(s.prompt)}</textarea></label>`
+      + `<label class="agr-field"><span>Model</span><select data-sched-model>${modelOptionsHtml(d.models.options(), s.model)}</select></label>`
+      + `<label class="agr-check"><input type="checkbox" data-sched-report${s.report ? " checked" : ""}><span>Write an HTML report of each run and open it in the browser</span></label>`
       + `<label class="agr-check"><input type="checkbox" data-sched-auto${s.auto ? " checked" : ""}><span>Approve its tool calls on its own during the run</span></label>`
       + `<p class="agr-sched-note" data-sched-note></p>`
       + `<div class="agr-add-row"><button class="btn-mini" type="button" data-act="sched-back">${agrIcon("back", 13)}Back</button>`
@@ -994,10 +1007,16 @@ export function mountAgentsRail(d: AgentsRailDeps): AgentsRail {
     box.innerHTML = mine.map((j) => {
       const live = j.armed && !j.suspended;
       const when = j.suspended ? j.suspended : live && j.nextFireAt ? `Next ${fmtWhen(j.nextFireAt)}` : j.once && !j.armed && j.lastRunAt ? `${j.lastOutcome === "cancelled" ? "Missed (LUCID was closed)" : "Ran"} ${fmtWhen(j.lastRunAt)}` : "Paused";
-      return `<div class="agr-sj${live ? "" : " off"}" data-sj="${esc(j.id)}"><div class="agr-sj-tx">`
-        + `<b title="${esc(j.prompt)}">${esc(describeSchedule(j.cron, j.once === true, now))}</b><i title="${esc(when)}">${esc(when)}</i></div>`
+      const running = jobsRunning.includes(j.id);
+      const last = j.history[0];
+      const open = runsOpen === j.id;
+      return `<div class="agr-sj-w"><div class="agr-sj${live ? "" : " off"}" data-sj="${esc(j.id)}"><div class="agr-sj-tx">`
+        + `<b title="${esc(`${j.prompt}${j.model ? `\n\nModel: ${j.model}` : ""}`)}">${esc(describeSchedule(j.cron, j.once === true, now))}</b><i title="${esc(when)}">${esc(when)}</i></div>`
         + (j.once && !j.armed && j.lastRunAt ? "" : `<button type="button" class="agr-sj-b" data-sj-toggle="${esc(j.id)}" aria-label="${live ? "Pause" : "Resume"} this schedule" title="${live ? "Pause" : "Resume"}">${agrIcon(live ? "pause" : "play", 13)}</button>`)
-        + `<button type="button" class="agr-sj-b" data-sj-del="${esc(j.id)}" aria-label="Delete this schedule" title="Delete">${agrIcon("trash", 13)}</button></div>`;
+        + `<button type="button" class="agr-sj-b" data-sj-del="${esc(j.id)}" aria-label="Delete this schedule" title="Delete">${agrIcon("trash", 13)}</button></div>`
+        + (last ? `<button type="button" class="agr-sj-runs" data-sj-runs="${esc(j.id)}" aria-expanded="${open}"><span>${esc(`Last run ${fmtWhen(last.startedAt)}: ${runState(last, running).word}`)}</span>${agrIcon("chev", 12, "agr-chev")}</button>`
+          + (open ? `<div class="agr-sj-hist" role="group" aria-label="Last ${j.history.length} runs">${runListHtml(j, running, d.jobs.canOpen())}</div>` : "") : "")
+        + `</div>`;
     }).join("");
     box.hidden = !mine.length;
     place();
@@ -1017,7 +1036,8 @@ export function mountAgentsRail(d: AgentsRailDeps): AgentsRail {
     const a = agentById(cur.id);
     if (!a) return;
     const now = Date.now();
-    sched ??= { repeat: "daily", time: defaultTime(now), date: isoDay(now, 1), days: [1, 2, 3, 4, 5], dom: Math.min(28, new Date(now).getDate()), prompt: "", auto: false };
+    sched ??= { repeat: "daily", time: defaultTime(now), date: isoDay(now, 1), days: [1, 2, 3, 4, 5], dom: Math.min(28, new Date(now).getDate()), prompt: "", auto: false, model: d.models.current(), report: false };
+    runsOpen = null;
     cur.locked = true; // a form is open: hovering away must not close it
     pop.innerHTML = schedHtml(a, names().get(a.id) ?? a.path);
     paintSchedList(a);
@@ -1047,7 +1067,7 @@ export function mountAgentsRail(d: AgentsRailDeps): AgentsRail {
     const name = names().get(a.id) ?? a.path;
     const save = pop.querySelector<HTMLButtonElement>('[data-act="sched-save"]');
     if (save) save.disabled = true;
-    const job = await d.jobs.create({ name: jobName(name, prompt), prompt, target: { name, cwd: a.path }, cron: c.cron, once: c.once, armed: true, autoApprove: sched.auto, missed: "run-once" }).catch(() => null);
+    const job = await d.jobs.create({ name: jobName(name, prompt), prompt, target: { name, cwd: a.path }, cron: c.cron, once: c.once, armed: true, autoApprove: sched.auto, missed: "run-once", model: sched.model, report: sched.report }).catch(() => null);
     if (save) save.disabled = false;
     if (!job) { showMsg("The engine did not accept that schedule. Check the time and try again."); return; }
     sched.prompt = "";
@@ -1263,6 +1283,14 @@ export function mountAgentsRail(d: AgentsRailDeps): AgentsRail {
         paintSchedNote();
         return;
       }
+      if (ds.sjRuns) {
+        runsOpen = runsOpen === ds.sjRuns ? null : ds.sjRuns;
+        const a = cur ? agentById(cur.id) : undefined;
+        if (a) paintSchedList(a);
+        [...pop.querySelectorAll<HTMLElement>("[data-sj-runs]")].find((x) => x.dataset.sjRuns === ds.sjRuns)?.focus({ preventScroll: true });
+        return;
+      }
+      if (d.jobs.fileAction(b)) return;
       if (ds.sjToggle || ds.sjDel) {
         const id = ds.sjToggle ?? ds.sjDel ?? "";
         const j = jobsCache.find((x) => x.id === id);
@@ -1328,6 +1356,8 @@ export function mountAgentsRail(d: AgentsRailDeps): AgentsRail {
       else if (t.matches("[data-sched-date]")) sched.date = t.value;
       else if (t.matches("[data-sched-dom]")) sched.dom = Number(t.value);
       else if (t.matches("[data-sched-prompt]")) { sched.prompt = t.value; return; }
+      else if (t.matches("[data-sched-model]")) { sched.model = t.value; return; }
+      else if (t instanceof HTMLInputElement && t.matches("[data-sched-report]")) { sched.report = t.checked; return; }
       else if (t instanceof HTMLInputElement && t.matches("[data-sched-auto]")) { sched.auto = t.checked; return; }
       else return;
       paintSchedNote();

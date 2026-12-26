@@ -19,6 +19,7 @@ pub mod local_presets;
 pub mod local_ui;
 pub mod mcp_catalog;
 pub mod mcp_ui;
+mod mode;
 pub mod model_info;
 pub mod picker;
 pub mod picker_families;

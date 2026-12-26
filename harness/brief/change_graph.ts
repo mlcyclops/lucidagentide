@@ -251,8 +251,9 @@ export function schemaSvg(changes: StoreChange[]): string {
 // ── report annexes (markdown: heading + table + copyable Mermaid; page-broken in print) ──────────────
 /** Annex A + B markdown: the change table + Mermaid (marked for the styled SVG swap), then the schema map.
  *  Each annex is prefixed with an HTML page-break marker the print CSS honors. */
-export function renderAnnexes(g: ChangeGraph, schema: StoreChange[]): string {
+export function renderAnnexes(g: ChangeGraph, schema: StoreChange[], notRead?: string): string {
   const out: string[] = [];
+  if (notRead) return ["## Annex A - Application dependency graph", "", `_${notRead}_`, "", "## Annex B - Data schema changes", "", `_${notRead}_`, ""].join("\n");
   out.push("## Annex A - Application dependency graph", "");
   out.push(`_Change-annotated module graph over ${g.range}. Green = net lines added, red = net removed. Total **+${g.totalAdded} / -${g.totalRemoved}** across **${g.totalFiles}** files. The Mermaid below is copyable (importable into draw.io)._`, "");
   if (g.modules.length) {

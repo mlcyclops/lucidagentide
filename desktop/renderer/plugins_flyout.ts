@@ -111,6 +111,11 @@ function shotHtml(id: string, name: string, m: PluginMedia): string {
 
 export interface CardNote { tone: "info" | "ok" | "danger"; text: string }
 
+/** P-PLUGINS.BROWSER1: run an installed app in the OS browser instead of a Preview tab. */
+function browserButton(id: string): string {
+  return `<button type="button" class="plg-lic" data-plg-browser="${esc(id)}" data-tip="${esc(tipValue("Open in your browser", "Run this app full size in your default browser instead of a Preview tab."))}">Open in browser</button>`;
+}
+
 /** The footer of a premium card: meta line, the one state button, and the status note. Re-rendered alone on
  *  every state change so the card's loop keeps playing. An installed world also offers Export (ADR-0648) when
  *  `canExport`: its original signed package, to install offline on another machine. */
@@ -124,7 +129,7 @@ export function premiumFootHtml(p: PremiumPlugin, a: CardAction, installed: bool
   const disabled = a.kind === "installing" || a.kind === "access-pending" || a.kind === "coming-soon" || a.kind === "owned" ? " disabled" : "";
   const busy = a.kind === "installing" ? ` aria-busy="true"` : "";
   const ext = a.kind === "visit" ? icon("arrowRight", 13) : "";
-  return `<div class="plg-foot">${meta}${exportBtn}<button type="button" class="plg-act" data-kind="${a.kind}" data-plg-act="${esc(p.id)}"${disabled}${busy}>${esc(cardActionLabel(a))}${ext}</button></div>`
+  return `<div class="plg-foot">${meta}${exportBtn}${a.kind === "open" ? browserButton(p.id) : ""}<button type="button" class="plg-act" data-kind="${a.kind}" data-plg-act="${esc(p.id)}"${disabled}${busy}>${esc(cardActionLabel(a))}${ext}</button></div>`
     + (note ? `<p class="plg-note" data-tone="${note.tone}" role="status">${esc(note.text)}</p>` : "");
 }
 
@@ -314,7 +319,7 @@ export function installedFootHtml(p: InstalledPluginView, note: CardNote | null,
   }
   const state = p.state === "running" ? "Running" : p.state === "starting" ? "Starting" : p.state === "error" ? "Stopped with an error" : "Not running";
   const remove = p.source === "private" ? `<button type="button" class="plg-lic" data-plg-iremove="${esc(p.id)}">Remove</button>` : "";
-  return `<div class="plg-foot"><span class="plg-meta">${esc(state)}</span>${remove}<button type="button" class="plg-act" data-kind="open" data-plg-iopen="${esc(p.id)}">Open</button></div>` + noteHtml;
+  return `<div class="plg-foot"><span class="plg-meta">${esc(state)}</span>${remove}${p.kind !== "daemon" && p.id !== "remote-spokes" ? browserButton(p.id) : ""}<button type="button" class="plg-act" data-kind="open" data-plg-iopen="${esc(p.id)}">Open</button></div>` + noteHtml;
 }
 
 export function installedCardHtml(p: InstalledPluginView, note: CardNote | null, canExport = false): string {
@@ -425,6 +430,8 @@ export interface PluginsFlyoutDeps {
   openExternal: (url: string) => void;
   /** Show a running plugin in its own Preview tab. */
   openPluginTab: (id: string, name: string, url: string) => void;
+  /** P-PLUGINS.BROWSER1: show a running plugin in the OS default browser. */
+  openPluginInBrowser: (id: string, name: string, url: string) => void;
   /** ADR-0648: open the Visualize view on this installed world (app.ts wires it; absent: the card says how). */
   openWorld?: (id: string) => void;
   /** ADR-0648: install a signed world package file (bridge.worldImport); absent hides Import world file. */
@@ -803,6 +810,11 @@ export function createPluginsFlyout(deps: PluginsFlyoutDeps): PluginsFlyout {
       if (p?.kind === "world") openWorld(p); else if (a && p) void openAddon(a); else if (p) void openPlugin(p);
       return;
     }
+    if ((el = hit("[data-plg-browser]"))) {
+      const p = installed.get(el.dataset.plgBrowser!);
+      if (p) void openPlugin(p, "browser");
+      return;
+    }
     if ((el = hit("[data-plg-iremove]"))) { const p = installed.get(el.dataset.plgIremove!); if (p?.source === "private") showSheet(removeSheetHtml(p)); return; }
     if ((el = hit("[data-plg-remove-go]"))) { void removePrivate(el.dataset.plgRemoveGo!); return; }
     if ((el = hit("[data-plg-addon]"))) { void actAddon(el.dataset.plgAddon!); return; }
@@ -1061,7 +1073,7 @@ export function createPluginsFlyout(deps: PluginsFlyoutDeps): PluginsFlyout {
       setNote(p.id, { tone: "ok", text: `Installed version ${r.version}.` });
       if (quiet) return true;
       if (isWorldPlugin(p)) deps.toast({ tone: "ok", title: `${p.name} is installed`, desc: "Pick it in the Visualize view's style picker.", timeout: 6000, actions: [{ label: "Open in Visualize", kind: "ok", run: () => openWorld(p) }] });
-      else deps.toast({ tone: "ok", title: `${p.name} is installed`, desc: "It runs on this machine. Open it in a Preview tab.", timeout: 6000, actions: [{ label: "Open", kind: "ok", run: () => void openPlugin(p) }] });
+      else deps.toast({ tone: "ok", title: `${p.name} is installed`, desc: "It runs on this machine. Open it in a Preview tab or in your browser.", timeout: 8000, actions: [{ label: "Open", kind: "ok", run: () => void openPlugin(p) }, { label: "Open in browser", run: () => void openPlugin(p, "browser") }] });
       return true;
     } finally {
       busy.delete(p.id);
@@ -1071,11 +1083,12 @@ export function createPluginsFlyout(deps: PluginsFlyoutDeps): PluginsFlyout {
 
   /** Start any installed plugin (store or private) through the runtime and show it in its plugin Preview tab:
    *  the one sanctioned way a plugin's loopback URL reaches the Preview panel. */
-  async function openPlugin(p: { id: string; name: string }): Promise<void> {
+  async function openPlugin(p: { id: string; name: string }, where: "preview" | "browser" = "preview"): Promise<void> {
     setNote(p.id, { tone: "info", text: `Starting ${p.name}.` });
     const r = await deps.start(p.id).catch(() => null);
     if (r?.ok) {
       setNote(p.id, null);
+      if (where === "browser") { deps.openPluginInBrowser(p.id, p.name, r.url); return; }
       deps.openPluginTab(p.id, p.name, r.url);
       close();
       return;

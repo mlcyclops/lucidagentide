@@ -185,22 +185,23 @@ describe("host git on an agent-writable repository", () => {
     } finally { rmSync(s.base, { recursive: true, force: true }); }
   }, 60_000);
 
-  test("a repository whose config defines a smudge filter, or turns on per-worktree config, gets no worktree; the key is named and the filter never runs", async () => {
+  test("a repository whose config defines a smudge filter, in the shared file or in its own per-worktree file, gets no worktree; the key is named and the filter never runs", async () => {
     const s = scratch();
     try {
       s.git(s.repo, "config", "filter.x.smudge", `sh "${fwd(s.script)}"`);
       const r = await createLaneWorktree(s.repo, "smudged");
       expect(r.ok).toBe(false);
-      if (!r.ok) { expect(r.reason).toContain(`"filter.x.smudge"`); expect(r.code).toBeUndefined(); }
+      if (!r.ok) { expect(r.reason).toContain(`"filter.<...>.smudge"`); expect(r.code).toBeUndefined(); }
       expect(existsSync(join(dirname(s.repo), `${basename(s.repo)}.lucid-worktrees`))).toBe(false);
       expect(existsSync(s.marker)).toBe(false);
       s.git(s.repo, "worktree", "add", "-q", "-b", "plain", join(s.base, "plain"), "HEAD");
       expect(existsSync(s.marker)).toBe(true); // the filter is real
 
       s.git(s.repo, "config", "--unset", "filter.x.smudge");
-      s.git(s.repo, "config", "extensions.worktreeConfig", "true"); // config.worktree files would join the config git reads
+      s.git(s.repo, "config", "extensions.worktreeConfig", "true");
+      s.git(s.repo, "config", "--worktree", "filter.x.smudge", `sh "${fwd(s.script)}"`);
       const wc = await createLaneWorktree(s.repo, "per-worktree");
-      expect(!wc.ok && wc.reason).toContain(`"extensions.worktreeconfig"`);
+      expect(!wc.ok && wc.reason).toContain(`"filter.<...>.smudge"`);
     } finally { rmSync(s.base, { recursive: true, force: true }); }
   }, 60_000);
 });

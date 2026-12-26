@@ -27,7 +27,7 @@
 import { join } from "node:path";
 import { FleetLaneManager } from "../../desktop/fleet_lanes.ts";
 import { FLEET_PRESSURE_PCT, FLEET_SUSTAIN_MS, hotMs, laneAdmission, pressureOf, pushSample, type PressureSample } from "../../desktop/fleet_resources.ts";
-import { cloneArgv, cloneErrorHint, hostTokenForUrl } from "../../desktop/workspace.ts";
+import { cloneCommand, cloneErrorHint, hostTokenForUrl } from "../../desktop/workspace.ts";
 import { gitAuthHint, gitCredRef, gitEnvNameFromRef, gitTokenEnvName, parseGitRemote, providerLabel } from "../../desktop/git_url.ts";
 import { isValidRef } from "../../desktop/cred_vault.ts";
 import type { SystemSnapshot } from "../../desktop/system_profile.ts";
@@ -167,9 +167,10 @@ console.log("6) a saved token is scoped to its host, rides a header, and is reda
   if (hostTokenForUrl("https://dev.azure.com/o/p/_git/r", { AZURE_DEVOPS_EXT_PAT: "az" }) !== "az") fail("Azure DevOps PAT vars must be understood");
   if (hostTokenForUrl("git@github.com:a/b.git", gh) !== null) fail("an ssh remote takes keys, so it must never be handed a token");
 
-  const argv = cloneArgv("https://github.com/a/b.git", "/dst", "tok-abc");
-  if (argv[0] !== "-c" || !argv[1]!.startsWith("http.extraHeader=Authorization: Basic ")) fail("the token must ride a per-command header");
-  if (argv.some((a) => a.includes("tok-abc"))) fail("the raw token must never appear in argv beyond the base64 header");
+  const cmd = cloneCommand("https://github.com/a/b.git", "/dst", "tok-abc", {});
+  const argv = cmd.argv;
+  if (cmd.env.GIT_CONFIG_KEY_0 !== "http.https://github.com/.extraHeader" || !cmd.env.GIT_CONFIG_VALUE_0?.startsWith("Authorization: Basic ")) fail("the token must ride a per-command header in git's environment");
+  if (argv.some((a) => a.includes("tok-abc") || a.includes("Authorization"))) fail("the token must never appear in argv");
   if (argv.join(" ").includes("tok-abc@github.com")) fail("the token must never be embedded in the URL - that persists into .git/config");
   const hint = cloneErrorHint("fatal: Authentication failed for 'https://github.com/x/y.git'", true);
   if (/tok-abc/.test(hint)) fail("an error must never echo a token");
