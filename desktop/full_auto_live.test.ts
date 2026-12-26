@@ -29,10 +29,14 @@ const call = (kind: Kind, n: string, page: string): { tool: string; args: object
 })[kind];
 
 /** where: main chat or lane. who: the agent or a sub-agent. how: full auto, or a mode that asks and the answer. */
-interface Turn { where: "main" | "lane"; who: "self" | "sub"; how: "auto" | "yes" | "no"; kind: Kind }
+interface Turn { where: "main" | "lane"; who: "self" | "sub"; how: "auto" | "yes" | "no"; kind: Kind; /** a guest of a shared session speaks: the prompt is theirs, or a note before it */ by?: "guest" | "note" }
 const TURNS: Record<string, Turn> = {};
 for (const where of ["main", "lane"] as const) {
   for (const who of ["self", "sub"] as const) for (const kind of KINDS) TURNS[`${where}_${who}_auto_${kind}`] = { where, who, how: "auto", kind };
+  if (where === "main") {
+    for (const by of ["guest", "note"] as const) TURNS[`main_${by}_rm`] = { where, who: "self", how: "auto", kind: "rm", by };
+    TURNS.main_self_auto_after = { where, who: "self", how: "auto", kind: "rm" }; // the user again, right after a guest
+  }
   for (const how of ["yes", "no"] as const) TURNS[`${where}_sub_${how}_rm`] = { where, who: "sub", how, kind: "rm" };
 }
 
@@ -63,11 +67,12 @@ try {
     const cards = seen[name] = [];
     if (turn.where === "main") {
       await backend.setUiMode(turn.how === "auto" ? "auto" : "agent");
+      if (turn.by === "note") backend.guestSpoke();
       await backend.prompt("turn " + name, (e) => {
         if (e.type !== "permission") return;
         cards.push(e.detail);
         setTimeout(() => backend.resolvePermission(e.id, turn.how === "yes" ? "exec:allow-once" : "exec:deny"), 0);
-      });
+      }, undefined, { guest: turn.by === "guest" });
     } else {
       fleet.setAuto(lane.id, turn.how === "auto");
       await fleet.prompt(lane.id, "turn " + name, (e) => {
@@ -77,6 +82,11 @@ try {
       });
     }
   }
+  // The session does not take the mode: full auto must not be on behind a window that shows Agent.
+  await backend.setUiMode("agent");
+  backend.ensureSession = () => Promise.reject(new Error("no session"));
+  await backend.setUiMode("auto").catch(() => {});
+  seen.refused = [String(backend.fullAuto)];
 } catch (e) { seen.error = String(e && e.stack || e); }
 writeFileSync(${JSON.stringify(OUT)}, JSON.stringify(seen));
 process.exit(0);`;
@@ -132,8 +142,8 @@ const happened = (name: string): boolean => {
 
 for (const where of ["main", "lane"] as const) {
   test(`full auto in the ${where === "main" ? "main chat" : "Fleet"}: no card, and every call ran, a sub-agent's too`, () => {
-    const names = Object.keys(TURNS).filter((n) => n.startsWith(`${where}_`) && TURNS[n]!.how === "auto");
-    expect(names).toHaveLength(8);
+    const names = Object.keys(TURNS).filter((n) => n.startsWith(`${where}_`) && TURNS[n]!.how === "auto" && !TURNS[n]!.by);
+    expect(names).toHaveLength(where === "main" ? 9 : 8);
     expect(names.map((n) => [n, seen[n], happened(n)])).toEqual(names.map((n) => [n, [], true]));
   });
 
@@ -145,3 +155,15 @@ for (const where of ["main", "lane"] as const) {
     }
   });
 }
+
+test("a guest of a shared session is not in the user's full auto", () => {
+  for (const by of ["guest", "note"] as const) {
+    const name = `main_${by}_rm`;
+    expect(seen[name]).toEqual([`rm -rf victim-${name}`]);
+    expect([name, happened(name)]).toEqual([name, false]);
+  }
+});
+
+test("full auto is on only once the session took it", () => {
+  expect(seen.refused).toEqual(["false"]);
+});

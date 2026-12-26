@@ -1905,7 +1905,7 @@ export interface LucidBridge {
   // limit, and the 8-note-per-target cap). ADR-0414: `live` marks the user's own push, which the engine
   // refuses as `idle` when the turn is not running. Never rejects: a refusal resolves with the engine's
   // typed code + reason, and a transport failure with code "unreachable", so the caller can say which.
-  interject(target: string, text: string, opts?: { live?: boolean }): Promise<InterjectResult>;
+  interject(target: string, text: string, opts?: { live?: boolean; guest?: boolean }): Promise<InterjectResult>;
   /** P-LIVENESS.1 (ADR-0418): end only the processes the open call of `target` ("master" or a laneId)
    *  started; the agent gets a note and the turn continues. Null on transport failure. */
   stopCall(target: string): Promise<{ ok: boolean; stopped: string[]; reason: string } | null>;
@@ -3203,7 +3203,7 @@ export const bridge: LucidBridge = {
   // ADR-0414: NOT `post()`, which keeps only `data` and so turned every refusal into the same null.
   interject: async (target, text, opts) => {
     try {
-      const r = await fetch("/api/interject", { method: "POST", headers: authHeaders({ "content-type": "application/json" }), body: JSON.stringify({ target, text, ...(opts?.live ? { live: true } : {}) }) });
+      const r = await fetch("/api/interject", { method: "POST", headers: authHeaders({ "content-type": "application/json" }), body: JSON.stringify({ target, text, ...(opts?.live ? { live: true } : {}), ...(opts?.guest ? { guest: true } : {}) }) });
       const j = await r.json() as { ok?: unknown; code?: unknown; error?: unknown; data?: { pending?: unknown } };
       if (j?.ok === true) return { ok: true, pending: Number(j.data?.pending) || 0 };
       const reason = typeof j?.error === "string" && j.error ? j.error : "the engine refused the note";
