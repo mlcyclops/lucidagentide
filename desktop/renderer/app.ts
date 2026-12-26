@@ -101,7 +101,7 @@ import { closeKgw, initKgw, openKgw } from "./kgw_view.ts"; // P-WORLDS.KG1 (ADR
 import { initViz, isOpen as vizIsOpen, openVizAgent, openVizWorld, paintVizPreview, setPendingWorldRestores, setVizPreviewCover, toggleViz } from "./viz_view.ts"; // P-VIZ.1 (ADR-0622): the Visualize overlay; P-WORLDS.1 (ADR-0648); P-WORLDS.HEAL1; P-PREVIEW.CHIP1
 import { kgDataMenuHtml, kgPickerHtml, kgPickerRowsHtml, kgViewActive, kgViewLabel, kgViewsMenuHtml, type KgListItem } from "./kg_header.ts"; // P-KGUI.1/.2 (ADR-0184/0185) + P-KGPACK.2 (ADR-0205)
 import { slowPhaseLabel, slowToastCopy, snapshotPhaseLabel, STARTING_AGENT_PHASE } from "./stall_notice.ts"; // P-STALL.1/P-STALL.2 (ADR-0186/0263)
-import { addQueued, canSteer, editQueued, nextHold, parallelPushNotice, parallelPushRefusal, pushNowRoute, pushRecovery, type PushSource, type QueuedItem } from "./queue_model.ts"; // P-INTERJECT.2: the composer's staged-prompt queue (pure, testable); ADR-0414: refused-push recovery; P-PUSH.PAR1: Push now in a parallel worktree lane
+import { addQueued, canSteer, editQueued, laneDrainReady, leaveStack, newStageId, nextHold, parallelPushNotice, parallelPushRefusal, pushNowRoute, pushRecovery, type PushSource, type QueuedItem } from "./queue_model.ts"; // P-INTERJECT.2: the composer's staged-prompt queue (pure, testable); ADR-0414: refused-push recovery; P-PUSH.PAR1: Push now in a parallel worktree lane
 import { delegationSettled, filterRunsForBatch, mergeRunSamples, runEta, type RunSample, type TimedRun } from "./subagent_filter.ts"; // P-TASK.5a: scope each delegation card to ITS batch's runs
 import { guardBlockedHtml, resourcePanelBodyHtml, resourcePanelHtml, type SystemStatusView } from "./system_guard.ts"; // P-SYSRES.1 (ADR-0182)
 import type { CollabP2PConfig, CollabRelay, CollabRelayServeStatus, KbGraphView, KbPackImportView, PersonalGraphData } from "./bridge.ts";
@@ -2354,6 +2354,7 @@ function renderNoResponseNotice(container: HTMLElement, model: string, stopReaso
     const cause = classifyTurnFailure({ reason, view: ns.view, browserOnline: ns.browserOnline });
     if (cause !== "model") { showNetStandby(container, cause, { model, stopReason, reason, limitPrompt }); return; }
   }
+  const last = state.lastPrompt; // the prompt this card is about; leaving the chat clears the field
   const opts = ((state.config.find((c) => c.id === "model")?.options ?? []) as { value: string; name?: string }[])
     .map((o) => ({ value: String(o.value), name: String(o.name ?? o.value) }));
   const provider = providerLabelOf(model);
@@ -2395,7 +2396,6 @@ function renderNoResponseNotice(container: HTMLElement, model: string, stopReaso
   container.querySelectorAll("[data-noresp-switch]").forEach((b) => b.addEventListener("click", async () => {
     const v = (b as HTMLElement).dataset.norespSwitch!;
     await applyConfig("model", v, { system: true }); // no-response fallback switch (system, not the user's sticky pick)
-    const last = state.lastPrompt;
     const ta = $("#input") as HTMLTextAreaElement | null;
     if (last && ta) { ta.value = last; autosize(ta); setSendEnabled(); void send(); } // re-send the same prompt
   }));
@@ -2547,6 +2547,8 @@ function leaveTurnView(): number {
   bridge.detachChat();
   setRecoveryChecking(false);
   state.streaming = false;
+  stackReturned = false;
+  state.lastPrompt = ""; // it belongs to the chat that is left: Approve & retry must not send it in another one
   goalLoopRunning = false;
   $("#turnReconnect")?.remove();
   hideQuietReconnect(); // or a dead probe's button outlives the view that offered it
@@ -2832,6 +2834,7 @@ async function renderChatTurn(text: string, connect: (onEvent: (e: ChatEvent) =>
   // means the engine refused the send ("A chat turn is already running") and no turn exists.
   let sawSnapshot = false, refused = false;
   state.streaming = true; state.streamStartedAt = Date.now(); setSendEnabled();
+  renderQueued(); // a stack that came back with the composer says "Push now" while this turn runs
 
   const node = addMessage("assistant", "");
   const textEl = $(".text", node) as HTMLElement;
@@ -3608,6 +3611,7 @@ async function pushStagedToLane(item: QueuedItem, src: PushSource): Promise<void
     });
     if (r.ok) {
       state.queuedItems = state.queuedItems.filter((q) => q !== item);
+      for (const s of parkedStacks.values()) s.items = s.items.filter((q) => q !== item); // the composer may have left meanwhile
       const n = parallelPushNotice(src, r.name, { busy: true, branch: r.branch });
       showToast({ tone: "info", title: n.title, desc: n.desc, timeout: 9000 });
       addNoteChip(`Running in parallel in ${r.name} (branch ${r.branch}): ${item.text}`);
@@ -3852,6 +3856,68 @@ function swapAttachments(from: ComposerTarget, to: ComposerTarget): void {
   if (files.length) parkedFiles.set(spotKey(from), files);
   composerTray?.restore(parkedFiles.get(spotKey(to)) ?? []);
   parkedFiles.delete(spotKey(to));
+}
+/** Staged prompts belong to the target they were staged on, like its images. `text`: what the open hold-or-push
+ *  chooser held. One stack for every target sent a prompt staged on one agent to the next one. */
+const parkedStacks = new Map<string, { items: QueuedItem[]; stopped: boolean; text: string | null }>();
+/** Main's stack came back with the composer: a prompt in it still runs next if Main's turn ended meanwhile
+ *  (recoverMasterTurn). Cleared by the next view change. */
+let stackReturned = false;
+function swapStack(from: ComposerTarget, to: ComposerTarget): void {
+  const { hand, keep } = leaveStack(state.queuedItems, { lane: isLaneTarget(from), stopped: stopHoldsQueue, pushing: (q) => pushingItems.has(q) });
+  const text = $("#queueChooser .qc-text")?.textContent ?? null;
+  closeQueueChooser();
+  if (keep.length || text) parkedStacks.set(spotKey(from), { items: keep, stopped: stopHoldsQueue, text });
+  const back = parkedStacks.get(spotKey(to));
+  parkedStacks.delete(spotKey(to));
+  state.queuedItems = back?.items ?? [];
+  stopHoldsQueue = back?.stopped ?? false;
+  restageBefore = null;
+  renderQueued();
+  if (back?.text) openQueueChooser(back.text);
+  if (isLaneTarget(from) && hand.length) void handToLane(from, hand);
+}
+/** Agents with prompts handed over below, and whether a drain started here still runs. The Fleet dock runs an agent's
+ *  queue while it is open or minimized; the Orbit closes it, so without one the queue is run from here. */
+const handedLanes = new Map<string, boolean>();
+let handedTimer: number | null = null, handedAsking = false;
+async function drainHanded(): Promise<void> {
+  if (handedAsking || fleetGridState() !== "none") return;
+  handedAsking = true;
+  const st = await bridge.fleetStatus().catch(() => null).finally(() => { handedAsking = false; });
+  if (!st || st.restoring || fleetGridState() !== "none") return;
+  for (const [id, running] of handedLanes) {
+    const lane = st.lanes.find((l) => l.id === id);
+    if (!lane?.queued.length) { if (!running) handedLanes.delete(id); continue; }
+    if (!laneDrainReady({ streaming: running, queued: lane.queued.length, status: lane.status, pushing: false })) continue;
+    handedLanes.set(id, true);
+    // The turn shows through the agent's own watch and card. A refusal leaves the prompt in the queue for the next look.
+    void bridge.fleetDrain(id, () => {}).catch(() => {}).finally(() => handedLanes.set(id, false));
+  }
+  if (!handedLanes.size && handedTimer != null) { window.clearInterval(handedTimer); handedTimer = null; }
+}
+/** One stage id per prompt, so that handing it over again after a lost answer stages nothing twice. */
+const handIds = new WeakMap<QueuedItem, string>();
+/** The prompts staged on an agent the composer has left go into that agent's own queue: they show on its card and
+ *  run there. What the engine refuses comes back with the agent (ADR-0414: nothing is dropped). */
+async function handToLane(lane: Extract<ComposerTarget, { kind: "lane" }>, items: QueuedItem[]): Promise<void> {
+  for (const [i, item] of items.entries()) {
+    const id = handIds.get(item) ?? newStageId();
+    handIds.set(item, id);
+    const images = promptImageBlocks(item.atts ?? []).map((b) => ({ data: b.data, mimeType: b.mimeType }));
+    const files = (queuedFiles.get(item) ?? []).map((a) => a.id);
+    const r = await bridge.fleetQueueAdd(lane.laneId, item.text, images, files, id).catch(() => null);
+    if (r?.ok) { if (!handedLanes.has(lane.laneId)) handedLanes.set(lane.laneId, false); handedTimer ??= window.setInterval(() => void drainHanded(), 2500); continue; }
+    const left = items.slice(i);
+    if (sameTarget(state.composerTarget, lane)) { state.queuedItems = [...left, ...state.queuedItems]; renderQueued(); }
+    else {
+      const parked = parkedStacks.get(spotKey(lane)) ?? { items: [], stopped: false, text: null };
+      parkedStacks.set(spotKey(lane), { ...parked, items: [...left, ...parked.items] });
+    }
+    showToast({ tone: "warn", title: `Not staged on ${lane.name}`, desc: `${r?.reason ?? "The engine did not answer"}. ${left.length === 1 ? "The prompt is" : `${left.length} prompts are`} kept and shown again when you open this agent in the composer.`, actions: [{ label: "Copy", run: () => void copyToClipboard(left.map((q) => q.text).join("\n\n")) }, { label: "OK" }], timeout: 0 });
+    return;
+  }
+  showToast({ tone: "info", title: `Staged on ${lane.name}`, desc: `${items.length === 1 ? "The prompt stays" : `${items.length} prompts stay`} with this agent and ${items.length === 1 ? "runs" : "run"} there when its turn ends. The Fleet card shows ${items.length === 1 ? "it" : "them"}.`, timeout: 5000 });
 }
 function msgBoxes(): MsgBox[] {
   const c = $("#chat");
@@ -4173,6 +4239,8 @@ async function promoteLane(laneId: string): Promise<void> {
   // The engine sends `live` whenever the lane is busy, EMPTY while it thinks or waits on a long tool call;
   // an empty snapshot is still a running turn, so the bubble and its status line show either way.
   setLaneTurnLive(lane.status === "working" || lane.status === "needs-approval" || !!r.live);
+  swapStack(MASTER_TARGET, target);
+  if (lane.queued.length) addNoteChip(`${lane.queued.length} staged prompt${lane.queued.length === 1 ? " waits" : "s wait"} on this agent's Fleet card.`);
   if (laneTurnLive) {
     const live = showLaneWorking(lane.status);
     if (r.live?.thinking) {
@@ -4217,13 +4285,6 @@ function demoteLane(): void {
   laneWatch = null;
   laneOwnedTail = false;
   setLaneTurnLive(false);
-  closeQueueChooser(); // a chooser for the lane's turn must not stage text into the master's queue
-  // A prompt held for the lane's next turn would otherwise fire at the MASTER's next settle.
-  const held = nextHold(state.queuedItems);
-  if (held.item) {
-    state.queuedItems = state.queuedItems.filter((q) => q.mode !== "hold"); renderQueued();
-    showToast({ tone: "warn", title: "Staged prompt not sent", desc: "It was waiting for the agent's turn to end. It is back in the composer; reattach the agent to send it there.", timeout: 7000 });
-  }
   // Leaving mid-turn: freeze the half-written bubble rather than stranding it in a "running" state that
   // no further event will ever settle.
   settleLaneWatchNode();
@@ -4239,10 +4300,9 @@ function demoteLane(): void {
     showToast({ tone: "warn", title: "The agent still shows as attached", desc: "The composer is back on the main chat, but the fleet did not confirm the release. It will reconcile on the next fleet poll.", actions: [{ label: "OK" }], timeout: 6000 });
   }).catch(() => { /* best-effort: fleetDemote is idempotent and the next poll reconciles */ });
   swapAttachments(was, MASTER_TARGET);
-  // P-QUEUE-IMG.1 (ADR-0469): the held prompt comes back WITH its own images, after the swap, so they land
-  // in the composer the user is now looking at instead of being parked under the lane.
-  if (held.item && !composerHasDraft()) loadComposer(held.item);
   state.composerTarget = MASTER_TARGET;
+  swapStack(was, MASTER_TARGET);
+  stackReturned = state.queuedItems.length > 0;
   state.liveUsage = null; // P-FLEET.L17: the lane's samples leave with it; the master's next turn refills.
   // Restore BEFORE the notice: renderThread clears the thread, so a notice appended first would be wiped.
   renderThread(parkedMasterThread);
@@ -14059,7 +14119,9 @@ async function recoverMasterTurn(): Promise<void> {
       setRecoveryChecking(false); state.streaming = false; $("#turnReconnect")?.remove(); hideQuietReconnect(); setSendEnabled();
       // Unless the composer just came back from a lane it left mid-turn: that turn ended unobserved, so
       // the parked thread ends on a bubble nothing will ever settle. Show the session as it really is.
+      const replayed = masterThreadStale && !!status; // that stream's own end releases the staged prompt
       if (masterThreadStale) await settleMasterAfterReturn(status, owner);
+      if (stackReturned && !replayed && owner === turnViewEpoch) { stackReturned = false; releaseHeldPrompt(); }
       return;
     }
     masterThreadStale = false; // the adopted stream re-renders the thread from the session itself
@@ -21212,14 +21274,17 @@ function wire(): void {
         const r = await bridge.securityApprove(id);
         if (!r) { showToast({ title: "Already handled", desc: "That block was already released.", actions: [{ label: "OK" }], timeout: 3000 }); return; }
         await refresh(); // drop it from the live-block list + counts + badge
-        const retry = state.lastPrompt.trim();
+        const retry = state.streaming ? "" : state.lastPrompt.trim();
+        const drafting = composerHasDraft();
         showToast({
           title: "Released · audited",
-          desc: retry ? "Re-sending your last message so the agent can try again." : "Block released and recorded in the audit log.",
+          desc: !retry ? "Block released and recorded in the audit log."
+            : drafting ? "Block released and recorded in the audit log. Your draft is unchanged; send your message again when you are ready."
+            : "Re-sending your last message so the agent can try again.",
           meta: `tool=${r.tool} · approved`,
           actions: [{ label: "OK" }], timeout: 4500,
         });
-        if (retry && !state.streaming) { const ta = $("#input") as HTMLTextAreaElement; ta.value = retry; void send(); }
+        if (retry && !drafting) { const ta = $("#input") as HTMLTextAreaElement; ta.value = retry; void send(); }
       })();
       return;
     }
