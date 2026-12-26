@@ -30385,3 +30385,21 @@ A shim cannot pass Bun flags. `BUN_OPTIONS` can, but every program the agent sta
 **Proof.** `make demo-P-EGRESS.3`: `web_read_live.test.ts` runs the installed omp and the real backend with an offline model and counts what reaches the pages (a page that was not allowed is never asked for, by the agent, by `grep` or by a sub-agent; with the rule taken out of the gate its three tests about pages fail); `web_read_gate.test.ts` has the spellings and every answer that is not a yes; `web_read_policy.test.ts` the lockdown and the queue; `demo_p_egress_3.mjs` presses the buttons on the real engine, with a lane.
 
 **Consequences.** With the default setting (all sites but foreign ones allowed) ordinary pages open as before. Who keeps a list of allowed sites is now asked for pages the agent reads, not only for those it browses to. A tool of an MCP server that takes a `url` falls under the same rule.
+
+## ADR-0865: P-AUTO.FULL2, Agent can run in full auto, and full auto covers sub-agents (2026-12-25)
+
+**Status:** accepted. Extends ADR-0611 and ADR-0639, builds on ADR-0863 and ADR-0864.
+
+**Context.** A person who gets a card for every step stops reading them, and then the cards protect nothing. Fleet has a full auto-mode for that (ADR-0611), but the main chat had none: the user had to find "Always allow every command" on one card and "Always allow every site" on another. And full auto was not full: omp asks its client before a command, `eval` and the browser, a sub-agent has no client, and so omp refused it each of these calls, in full auto-mode too. The agent only read "no interactive UI available".
+
+**Decision.**
+1. The mode picker's Agent opens two kinds, on hover, on click and by keyboard: **Agent**, as before, and **Full auto**, which asks about nothing. It is a mode of its own (`auto` in `UiMode`), so Ask and Plan are never full auto. A bolt on the model badge shows it. The choice is kept over a restart.
+2. The first time shows the risk note of Fleet's full auto-mode, with its "all agents" choice; one acceptance covers both (`fleetAutoRiskAcceptedAt`).
+3. Full auto stops for nothing a person set: not for the catastrophic commands, not for sites on "ask every time". It stops for the organization's policy (denied programs and hosts, a list of allowed hosts, `disableDangerMode`, which turns the choice off), for the CUI lockdown, for the security gate's scan, and for a folder grant, which would outlive it.
+4. A `/goal` started in full auto runs at the dial's top stop in every row, under the organization's ceiling.
+5. LUCID decides a sub-agent's calls. `acp_desktop.yml` turns omp's question off for the main session and lanes: omp still asks for the main agent, by its approval mode, and the security gate asks the engine for a sub-agent (`harness/omp/call_gate.ts`, `POST /api/agent/tool-approval`). The engine decides by the code that decides for the parent, with the call's real arguments: a harmless command goes on, a risky one asks on the parent's card, full auto answers it. A web search is only reading to omp, so it is asked about there for every agent.
+6. The question goes off only together with the gate's route, and the gate blocks unless it gets a yes (invariants 3 and 4). An omp the engine did not start keeps omp's own questions.
+
+**Proof.** `make demo-P-AUTO.FULL2`: `full_auto_live.test.ts` runs the installed omp, the real backend and the real lane manager with an offline model, and looks at the disk and the pages: `rm -rf`, `eval`, a write and a page that is on no list, by the agent and by a sub-agent, in the main chat and in a lane, all ran and no card was shown; with the gate's route taken out the sub-agents' four calls fail. `demo_p_auto_full2.mjs` drives the picker, the risk note, the badge and a restart in a real browser.
+
+**Consequences.** In full auto the agent can delete files, push and open any site with nobody looking; that is what the risk note says. Outside of full auto a sub-agent can now run commands, so its risky ones show cards that were refusals before.

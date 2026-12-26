@@ -677,8 +677,12 @@ import { pickFolderNative } from "./native_dialog.ts"; // P-FS.2 (ADR-0265): rea
 import { DIAL_TYPES, type LoopDial } from "./exec_policy.ts";
 import { audit } from "./audit_export.ts";
 import { handleComplianceRoutes } from "./compliance_routes.ts"; // P-COMPLY.1 (ADR-0479)
-import { isRiskTier, managedWorkspaceRoots } from "./managed_config.ts";
+import { dangerModeAllowed, isRiskTier, managedWorkspaceRoots } from "./managed_config.ts";
 import { apiAuthorized, isAllowedRequest, reqShape, tokenValid } from "./origin_guard.ts";
+
+/** P-AUTO.FULL2 (ADR-0865): the organization may forbid "allow everything" for commands or for sites; full auto is both. */
+const fullAutoAllowed = (): boolean => dangerModeAllowed("exec") && dangerModeAllowed("egress");
+const fullAutoView = (): { allowed: boolean; accepted: boolean } => ({ allowed: fullAutoAllowed(), accepted: !!loadSettings().fleetAutoRiskAcceptedAt });
 
 /** Sanitize an untrusted /api/goal `dial` payload into a LoopDial — only known command types + valid
  *  risk tiers survive; everything else is dropped (the backend clamps it by the managed ceiling anyway). */
@@ -1903,6 +1907,7 @@ const QUERY_TOKEN_ROUTES: ReadonlySet<string> = new Set([
   "/api/tool/meta",          // P-EVAL.4 (ADR-0318): the tool_meta extension reports real tool names
   "/api/agent/beat",         // P-HEALTH.3: the stream_beat extension says a tool call is still being written
   "/api/agent/web-read",     // P-EGRESS.3 (ADR-0864): the security gate asks before a tool opens a web address
+  "/api/agent/tool-approval", // P-AUTO.FULL2 (ADR-0865): the security gate asks for a sub-agent's command
   "/api/usage/limits/report", // P-USAGE.1 (ADR-0790): the usage_capture extension forwards rate-limit headers
   "/api/judgment/trace",     // P-JEV.2 (ADR-0377): the judgment extension reports each typed judgment
   "/api/kg/recall", "/api/kg/retain", // P-KG.3: the memory_recall / memory_retain tools
@@ -1985,6 +1990,7 @@ const fleet: FleetLaneManager = new FleetLaneManager({
 // P-FLEET.L6: NEW lanes inherit the persisted full-auto default. The risk-ack gate lives in the
 // /api/fleet/auto route; by the time this flag is true, the user already accepted the warning once.
 fleet.setAutoDefault(!!loadSettings().fleetAutoApprove);
+backend.restoreFullAuto(loadSettings().mainFullAuto === true && fullAutoAllowed()); // P-AUTO.FULL2 (ADR-0865)
 // P-FLEET-BOARDS.1 (ADR-0601): boards live in the engine, in fleet-boards.json under the data root, so every
 // window of this engine shows the same boards.
 const fleetBoards = openBoards(process.env.LUCID_DATA_ROOT || join(homedir(), ".omp"));
@@ -4302,6 +4308,14 @@ return Bun.serve({
         if (!targets) return json({ ok: false, error: "no web address given" });
         const lane = target !== "" && target !== "master";
         return json({ ok: true, data: await (lane ? fleet.webRead(target, tool, targets, req.signal) : backend.webRead(tool, targets, target === "master", req.signal)) });
+      }
+      // P-AUTO.FULL2 (ADR-0865): what omp cannot ask about itself: a sub-agent's command, and every web search.
+      if (p === "/api/agent/tool-approval" && req.method === "POST") {
+        srv.timeout(req, 0); // open until the user answered
+        const b = await readBody<{ target?: unknown; tool?: unknown; input?: unknown }>(req);
+        const target = String(b.target ?? ""), tool = String(b.tool ?? "").slice(0, 80);
+        const lane = target !== "" && target !== "master";
+        return json({ ok: true, data: await (lane ? fleet.approveCall(target, tool, b.input) : backend.approveCall(tool, b.input, target === "master")) });
       }
       if (p === "/api/judgment/trace" && req.method === "POST") {
         const report = parseJudgmentReport(await readBody<unknown>(req));
@@ -7263,15 +7277,23 @@ return Bun.serve({
       // POST {modeId} switches via session/set_mode.
       if (p === "/api/modes") {
         if (req.method === "POST") { const b = await readBody<{ modeId?: unknown }>(req); return json({ ok: true, data: await backend.setMode(String(b.modeId ?? "default")) }); }
-        return json({ ok: true, data: await backend.getModes() });
+        return json({ ok: true, data: { ...await backend.getModes(), fullAuto: fullAutoView() } });
       }
       // P-ACP.3: the composer's 3-way Plan/Ask/Agent. Ask = omp `default` + per-tool approval prompts.
       if (p === "/api/uimode" && req.method === "POST") {
-        const b = await readBody<{ uiMode?: unknown }>(req);
+        const b = await readBody<{ uiMode?: unknown; acceptRisk?: unknown }>(req);
         // CREATOR-0 (ADR-0279): `creator` is accepted only in a Creator build; anywhere else it folds to
         // `agent`, so a forged POST cannot light up a surface this build does not ship.
         const m: UiMode = normalizeUiMode(b.uiMode, BUILD.creatorBuild);
-        return json({ ok: true, data: await backend.setUiMode(m) });
+        // P-AUTO.FULL2 (ADR-0865): full auto needs the risk accepted once, the acceptance Fleet's full auto-mode asks for.
+        const s = loadSettings();
+        if (m === "auto") {
+          if (!fullAutoAllowed()) return json({ ok: false, error: "your organization turned full auto off" });
+          if (!s.fleetAutoRiskAcceptedAt && b.acceptRisk !== true) return json({ ok: false, error: "full auto needs an explicit risk acceptance first" });
+          s.fleetAutoRiskAcceptedAt ??= Date.now();
+        }
+        if ((s.mainFullAuto === true) !== (m === "auto") || m === "auto") { s.mainFullAuto = m === "auto"; saveSettings(s); }
+        return json({ ok: true, data: { ...await backend.setUiMode(m), fullAuto: fullAutoView() } });
       }
       // P-ACP.3: the renderer's answer to a forwarded tool-permission request (Ask mode). optionId
       // empty/absent ⇒ deny (fail-closed).
@@ -8619,6 +8641,7 @@ process.env.LUCID_TOOL_META_URL = `http://127.0.0.1:${server.port}/api/tool/meta
 process.env.LUCID_STREAM_BEAT_URL = `http://127.0.0.1:${server.port}/api/agent/beat?t=${AGENT_TOKEN}`;
 // P-USAGE.1 (ADR-0790): usage_capture_extension (master and lanes) POSTs each response's rate-limit headers here.
 process.env.LUCID_WEB_READ_URL = `http://127.0.0.1:${server.port}/api/agent/web-read?t=${AGENT_TOKEN}`; // P-EGRESS.3: harness/omp/web_read_gate.ts
+process.env.LUCID_TOOL_APPROVAL_URL = `http://127.0.0.1:${server.port}/api/agent/tool-approval?t=${AGENT_TOKEN}`; // P-AUTO.FULL2: harness/omp/call_gate.ts
 process.env.LUCID_USAGE_REPORT_URL = `http://127.0.0.1:${server.port}/api/usage/limits/report?t=${AGENT_TOKEN}`;
 process.env.LUCID_JUDGMENT_URL = `http://127.0.0.1:${server.port}/api/judgment/trace?t=${AGENT_TOKEN}`;
 // P-KG.3: the agent's memory_recall / memory_retain tools reach the UNLOCKED personal knowledge graph

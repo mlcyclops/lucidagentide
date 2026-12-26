@@ -5,8 +5,9 @@
 // clear yes stops them.
 
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { callGate, TOOL_APPROVAL_ENV } from "./call_gate.ts";
 import { WEB_READ_ENV, webReadGate } from "./web_read_gate.ts";
-import { webTargets } from "./web_targets.ts";
+import { RULED_TOOLS, webTargets } from "./web_targets.ts";
 
 const urls = (tool: string, input: unknown): string[] => webTargets(tool, input).map((t) => t.url);
 const hosts = (tool: string, input: unknown): string[] => urls(tool, input).map((u) => new URL(u).hostname);
@@ -95,7 +96,7 @@ describe("webReadGate with an engine", () => {
       await server?.stop(true);
     }
     // Nothing listens on the port any more.
-    expect(await webReadGate("read", { path: "https://one.test" }, undefined, { [WEB_READ_ENV]: `http://127.0.0.1:${server!.port}/x` })).toMatchObject({ block: true, reason: expect.stringContaining("could not be asked") });
+    expect(await webReadGate("read", { path: "https://one.test" }, undefined, { [WEB_READ_ENV]: `http://127.0.0.1:${server!.port}/x`, LUCID_INTERJECT_TARGET: "master" })).toMatchObject({ block: true, reason: expect.stringContaining("could not be asked") });
   });
 
   test("a call without a web address asks nobody", async () => {
@@ -119,7 +120,7 @@ describe("where an allowed address leads", () => {
   afterAll(async () => { await engine.stop(true); await site.stop(true); });
   const open = (path: string, given: Record<string, () => Response>) => {
     pages = given; asked.length = 0; opened.length = 0;
-    return webReadGate("read", { path: `http://localhost:${site.port}${path}` }, undefined, { [WEB_READ_ENV]: `http://127.0.0.1:${engine.port}/` });
+    return webReadGate("read", { path: `http://localhost:${site.port}${path}` }, undefined, { [WEB_READ_ENV]: `http://127.0.0.1:${engine.port}/`, LUCID_INTERJECT_TARGET: "master" });
   };
   const other = () => `http://127.0.0.1:${site.port}/page`;
   const to = (location: string) => () => new Response(null, { status: 302, headers: { location } });
@@ -157,6 +158,45 @@ describe("where an allowed address leads", () => {
     const dead = Bun.serve({ port: 0, fetch: () => new Response() });
     const port = dead.port;
     await dead.stop(true);
-    expect(await webReadGate("read", { path: `http://localhost:${port}/` }, undefined, { [WEB_READ_ENV]: `http://127.0.0.1:${engine.port}/` })).toMatchObject({ block: true, reason: expect.stringContaining("could not be opened") });
+    expect(await webReadGate("read", { path: `http://localhost:${port}/` }, undefined, { [WEB_READ_ENV]: `http://127.0.0.1:${engine.port}/`, LUCID_INTERJECT_TARGET: "master" })).toMatchObject({ block: true, reason: expect.stringContaining("could not be opened") });
   });
+});
+
+describe("callGate (P-AUTO.FULL2)", () => {
+  const main = { agent: { kind: "main" } }, sub = { agent: { kind: "sub" } };
+  const asking = async (reply: unknown, tool: string, ctx: object | undefined, env: Record<string, string> = {}) => {
+    const seen: unknown[] = [];
+    const server = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) { seen.push(await req.json()); return Response.json(reply); } });
+    const block = await callGate(tool, { command: "ls" }, ctx, { [TOOL_APPROVAL_ENV]: `http://127.0.0.1:${server.port}/`, LUCID_INTERJECT_TARGET: "lane-1", ...env });
+    await server.stop(true);
+    return { block, seen };
+  };
+
+  test("a sub-agent's command and every web search go to the engine, with what they run", async () => {
+    const yes = { data: { allow: true } };
+    expect(await asking(yes, "bash", sub)).toEqual({ block: undefined, seen: [{ target: "lane-1", tool: "bash", input: { command: "ls" } }] });
+    expect((await asking(yes, "web_search", main)).seen).toHaveLength(1);
+    expect((await asking(yes, "bash", undefined)).seen).toHaveLength(1); // an agent of no known kind is not waved through
+  });
+
+  test("what omp asks about itself, and files, are not asked about twice", async () => {
+    for (const [tool, ctx] of [["bash", main], ["eval", main], ["browser_open", main], ["read", sub], ["write", sub], ["sandbox_grant_dir", sub]] as const) {
+      expect([tool, await asking({}, tool, ctx)]).toEqual([tool, { block: undefined, seen: [] }]);
+    }
+  });
+
+  test("anything but a yes is a block, an engine that is gone too", async () => {
+    for (const reply of [{ data: { allow: false } }, { data: {} }, null, "yes"]) expect((await asking(reply, "bash", sub)).block).toMatchObject({ block: true });
+    expect(await callGate("bash", {}, sub, { [TOOL_APPROVAL_ENV]: "http://127.0.0.1:1/", LUCID_INTERJECT_TARGET: "master" })).toMatchObject({ block: true });
+  });
+
+  test("an omp a person started in LUCID's terminal is left to omp's own questions", async () => {
+    expect(await asking({}, "web_search", main, { LUCID_INTERJECT_TARGET: "" })).toEqual({ block: undefined, seen: [] });
+  });
+});
+
+test("acp_desktop.yml turns off exactly the questions the gate asks instead", async () => {
+  const config = Bun.YAML.parse(await Bun.file(new URL("./acp_desktop.yml", import.meta.url)).text()) as { tools: { approval: Record<string, string> } };
+  const instead = [...RULED_TOOLS].filter((t) => t !== "sandbox_grant_dir" && t !== "web" && t !== "fetch"); // omp 19 has no tool `web` or `fetch`
+  expect(Object.keys(config.tools.approval).sort()).toEqual(instead.sort());
 });

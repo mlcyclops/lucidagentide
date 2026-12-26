@@ -8,7 +8,7 @@
 // agent turn. Same renderer in Electron (real omp ACP via window.lucid) and in
 // the browser dev server (simulated). Pure DOM, no framework.
 
-import { bridge, saveNativeSkillOverrides, type AccountsSnapshot, type ArchivePolicyView, type AgentRunReply, type KgDeviceStatus, type McpCatalogTool, type ChatEvent, type CollabShareStatus, type ConfigOption, type EvalReportTurn, type GoalDial, type LaneEvent, type LaneView, type MemorySnapshot, type OmpCommand, type ProviderAuth, type RestoredTurn, type SecuritySnapshot, type SessionInfo, type SessionList, type SessionSearch, type SignInCopy, type SkillInspectView, type SkillView, type UserRole, type WorkspaceInfo, type WhisperStatusView, type WhisperTierView } from "./bridge.ts";
+import { bridge, saveNativeSkillOverrides, type UiModeId, type AccountsSnapshot, type ArchivePolicyView, type AgentRunReply, type KgDeviceStatus, type McpCatalogTool, type ChatEvent, type CollabShareStatus, type ConfigOption, type EvalReportTurn, type GoalDial, type LaneEvent, type LaneView, type MemorySnapshot, type OmpCommand, type ProviderAuth, type RestoredTurn, type SecuritySnapshot, type SessionInfo, type SessionList, type SessionSearch, type SignInCopy, type SkillInspectView, type SkillView, type UserRole, type WorkspaceInfo, type WhisperStatusView, type WhisperTierView } from "./bridge.ts";
 import type { TurnStatus } from "./chat_events.ts";
 import { currentSwitchPreflight, liveBadge, planSessionSwitch, spokeNameFor, switchOutcome, switchSheetCopy } from "./session_switch.ts"; // P-SWITCH.1 (ADR-0403), P-SWITCH.2 (ADR-0404)
 import { markTerms } from "./session_search.ts"; // P-SESS-SEARCH.1 (ADR-0515)
@@ -357,7 +357,8 @@ const state = {
   config: [] as ConfigOption[],
   configCached: false, // P-IDE.1d: current config came from the local cache; live refresh pending
   configWarming: false, // P-IDE.1d: a warm cycle is in flight (session still starting); picker shows the spinner
-  uiMode: "agent" as "agent" | "creator" | "ask" | "plan", // P-ACP.2/3 + CREATOR-0: composer mode (derived from backend)
+  uiMode: "agent" as UiModeId, // P-ACP.2/3 + CREATOR-0: composer mode (derived from backend)
+  fullAuto: { allowed: true, accepted: false }, // P-AUTO.FULL2: may it be chosen, was its risk accepted
   // CREATOR-0 (ADR-0279): this build's identity. Null until /api/build-info answers, and the ONLY thing
   // that may reveal a Creator surface - never a persisted setting, never a role.
   buildInfo: null as BuildInfoView | null,
@@ -6214,7 +6215,7 @@ async function enterAgentFlow(): Promise<void> {
   agentPrior = { model: state.model, uiMode: state.uiMode, autoSpeak: !!state.voice?.ttsAutoSpeak, conversation: !!state.voice?.ttsConversation };
   conversationArmed = false;
   lastSpokenGap = "";
-  if (state.uiMode !== "agent") void applyConfig("mode", "agent"); // full agent mode for the hands-free session
+  if (state.uiMode !== "agent" && state.uiMode !== "auto") void applyConfig("mode", "agent"); // full agent mode for the hands-free session
   await applyAgentTier().catch(() => {}); // Failed confirmation is surfaced by applyConfig; keep the previous model.
   if (!agentPrior || state.userRole !== "lucid-agent") return;
   await agentFlowStep();
@@ -15545,6 +15546,15 @@ function updateComposerTools(): void {
       pBtn.setAttribute("data-tip", "AskSage persona|Server-supplied role guidance - scanned before use");
     }
   }
+  // P-AUTO.FULL2: full auto shows on the badge that opens its switch.
+  const badge = $("#modelBadge");
+  if (badge) {
+    const on = state.uiMode === "auto";
+    badge.classList.toggle("full-auto", on);
+    badge.setAttribute("data-tip", on ? "Full auto is on|The agent never asks. Click to change the model, mode or thinking." : "Model \u00b7 mode \u00b7 thinking|Click to choose");
+    if (!on) badge.querySelector(".mb-auto")?.remove();
+    else if (!badge.querySelector(".mb-auto")) badge.prepend(el(`<span class="mb-auto" role="img" aria-label="Full auto is on">${icon("bolt", 12)}</span>`));
+  }
   updateDatasetButton(); // ADR-0219: datasets chip visibility + count
   renderSessionMode();   // ADR-0219: CUI/Search toggle + violet banner (lockdown-gated)
 }
@@ -21829,6 +21839,7 @@ async function syncMode(): Promise<void> {
   const m = await bridge.modes();
   if (!m) return;
   if (m.ui) state.uiMode = m.ui;
+  if (m.fullAuto) state.fullAuto = m.fullAuto;
   updateComposerTools();
 }
 
@@ -22072,12 +22083,26 @@ async function applyConfig(configId: string, value: string, opts: { system?: boo
     // CREATOR-0: `creator` is only reachable in a Creator build; anywhere else it folds to `agent`, and
     // the backend re-normalizes independently (a forged POST cannot open a surface this build lacks).
     const creatorBuild = !!state.buildInfo?.creatorBuild;
-    const ui = value === "ask" || value === "plan" ? value : value === "creator" && creatorBuild ? "creator" : "agent";
+    const ui = value === "ask" || value === "plan" || value === "auto" ? value : value === "creator" && creatorBuild ? "creator" : "agent";
+    const before = state.uiMode;
+    if (ui === "auto" && !state.fullAuto.accepted) {
+      // P-AUTO.FULL2: the same risk note as Fleet's full auto-mode, the first time only.
+      autoRiskModal((allLanes) => {
+        state.fullAuto = { ...state.fullAuto, accepted: true };
+        void applyConfig("mode", "auto");
+        if (allLanes) void bridge.fleetAuto({ on: true, acceptRisk: true }).catch(() => { /* Fleet shows its own state */ });
+      });
+      return;
+    }
     state.uiMode = ui; // optimistic
-    try { const m = await bridge.setUiMode(ui); if (m?.ui) state.uiMode = m.ui; } catch { /* keep optimistic */ }
+    try {
+      const m = await bridge.setUiMode(ui, ui === "auto");
+      if (m?.ui) state.uiMode = m.ui;
+      else if (ui === "auto") state.uiMode = before; // refused: never show full auto that is not on
+    } catch { if (ui === "auto") state.uiMode = before; /* else keep optimistic */ }
     updateComposerTools();
     if (state.uiMode === "creator") openCreatorStudio();
-    showToast({ title: `Mode \u2192 ${modeUiOptions(creatorBuild).find((o) => o.value === state.uiMode)?.name ?? state.uiMode}`, desc: MODE_DESC[state.uiMode] ?? "Applied to the active session.", actions: [{ label: "OK" }], timeout: 2400 });
+    showToast({ title: `Mode \u2192 ${modeUiOptions(creatorBuild).find((o) => o.value === state.uiMode)?.name ?? (state.uiMode === "auto" ? "Full auto" : state.uiMode)}`, desc: MODE_DESC[state.uiMode] ?? "Applied to the active session.", actions: [{ label: "OK" }], timeout: 2400 });
     return;
   }
   const opt = state.config.find((c) => c.id === configId);
@@ -22552,7 +22577,7 @@ const THINK_DESC: Record<string, string> = {
 };
 // P-ACP.2/3: the composer's 3-way edit mode (Claude-Code-style). "Ask" is a client posture, not an
 // omp mode - see acp_backend.setUiMode. Order: Agent (autonomous) · Ask (approve each) · Plan (read-only).
-type UiModeOption = { value: "agent" | "creator" | "ask" | "plan"; name: string };
+type UiModeOption = { value: UiModeId; name: string };
 const MODE_UI_OPTS: UiModeOption[] = [
   { value: "agent", name: "Agent" }, { value: "ask", name: "Ask" }, { value: "plan", name: "Plan" },
 ];
@@ -22562,8 +22587,11 @@ const CREATOR_MODE_OPT: UiModeOption = { value: "creator", name: "Creator" };
 function modeUiOptions(creatorBuild: boolean): UiModeOption[] {
   return creatorBuild ? [MODE_UI_OPTS[0]!, CREATOR_MODE_OPT, ...MODE_UI_OPTS.slice(1)] : MODE_UI_OPTS;
 }
+/** P-AUTO.FULL2 (ADR-0865): the two ways Agent works. */
+const AGENT_KINDS: readonly UiModeId[] = ["agent", "auto"];
 const MODE_DESC: Record<string, string> = {
-  agent: "Edits files and runs tools autonomously.",
+  agent: "Works on its own and asks before a risky command or a new site.",
+  auto: "Never asks. Runs every command and opens every site; only CUI lockdown and your organization's policy stop it.",
   creator: "Agent autonomy plus the Creator studio, integrations, and live resource limits.",
   ask: "Asks you to approve each tool call before it runs.",
   plan: "Read-only - drafts a plan, makes no changes.",
@@ -22986,8 +23014,13 @@ function openConfigPopover(anchor: HTMLElement): void {
       <div class="cfg-list" id="cfgModelList"></div>
       <button class="cfg-provhub" id="cfgAddProv" type="button" data-tip="Connect a provider|Open the Provider Hub - sign in (OAuth) or paste a key. New providers' models show up here." data-tip-side="top">${icon("plug", 13)} Add or manage providers</button></div>` : "";
   const modeSec = `<div class="cfg-sec"><div class="cfg-lbl">Mode</div>
-      <div class="seg" data-cfg="mode">${modeUiOptions(!!state.buildInfo?.creatorBuild).map((o) =>
-        `<button class="${o.value === state.uiMode ? "on" : ""}" data-val="${esc(o.value)}" data-tip="${esc(o.name)}|${esc(MODE_DESC[o.value] ?? "")}" data-tip-side="top">${esc(o.name)}</button>`).join("")}</div></div>`;
+      <div class="mode-pick"><div class="seg" data-cfg="mode">${modeUiOptions(!!state.buildInfo?.creatorBuild).map((o) => o.value === "agent"
+        ? `<button class="${AGENT_KINDS.includes(state.uiMode) ? "on" : ""}" data-agent-kinds aria-haspopup="menu" aria-expanded="false" aria-controls="agentKinds"><span>${state.uiMode === "auto" ? "Full auto" : "Agent"}</span>${icon("chevron", 11)}</button>`
+        : `<button class="${o.value === state.uiMode ? "on" : ""}" data-val="${esc(o.value)}" data-tip="${esc(o.name)}|${esc(MODE_DESC[o.value] ?? "")}" data-tip-side="top">${esc(o.name)}</button>`).join("")}</div>
+      <div class="mode-kinds" id="agentKinds" role="menu" aria-label="How Agent works" hidden>${AGENT_KINDS.map((k) => {
+        const off = k === "auto" && !state.fullAuto.allowed;
+        return `<button role="menuitemradio" aria-checked="${k === state.uiMode}" data-val="${k}"${off ? " disabled" : ""}><span class="mode-kind-ic">${icon(k === "auto" ? "bolt" : "spark", 14)}</span><span class="mode-kind-tx"><b>${k === "auto" ? "Full auto" : "Agent"}</b><small>${off ? "Your organization turned full auto off." : esc(MODE_DESC[k] ?? "")}</small></span></button>`;
+      }).join("")}</div></div></div>`;
   const thinkCur = think?.options.find((o) => o.value === think.currentValue);
   const thinkSec = think ? `<div class="cfg-sec"><div class="cfg-lbl">Thinking</div>
       <div class="cfg-dd" data-dd="thinking">
@@ -23073,6 +23106,24 @@ function openConfigPopover(anchor: HTMLElement): void {
     for (const c of modeEl.children) c.classList.toggle("on", c === b);
     applyConfig("mode", b.dataset.val!);
   });
+  // P-AUTO.FULL2 (ADR-0865): Agent opens its two kinds, on hover and on click (touch, keyboard). A click keeps them open.
+  const pick = $(".mode-pick", node), kindsBtn = $("[data-agent-kinds]", node), kinds = $("#agentKinds", node) as HTMLElement | null;
+  if (pick && kindsBtn && kinds) {
+    let pinned = false;
+    const show = (on: boolean) => { kinds.hidden = !on; kindsBtn.setAttribute("aria-expanded", String(on)); };
+    kindsBtn.addEventListener("pointerenter", (e) => { if ((e as PointerEvent).pointerType === "mouse") show(true); });
+    pick.addEventListener("pointerleave", (e) => { if ((e as PointerEvent).pointerType === "mouse" && !pinned) show(false); });
+    kindsBtn.addEventListener("click", () => {
+      pinned = !pinned; show(pinned);
+      if (pinned) (kinds.querySelector("[aria-checked=true]") ?? kinds.querySelector("button"))?.scrollIntoView({ block: "nearest" });
+    });
+    kinds.addEventListener("click", (e) => {
+      const b = (e.target as HTMLElement).closest("[data-val]") as HTMLElement | null;
+      if (!b) return;
+      close();
+      void applyConfig("mode", b.dataset.val!);
+    });
+  }
   // thinking dropdown
   const dd = $(".cfg-dd[data-dd='thinking']", node) as HTMLElement | null;
   if (dd && think) {

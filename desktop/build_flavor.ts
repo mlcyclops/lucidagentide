@@ -22,8 +22,8 @@ export const BUILD_FLAVORS: readonly BuildFlavor[] = ["agent", "creator"] as con
 /** The composer's execution mode. `creator` exists ONLY in a Creator build; its security posture is
  *  byte-identical to `agent` (see uiModePosture) - it changes which WORKSPACE surfaces are live, never
  *  what the gate does. */
-export type UiMode = "agent" | "creator" | "ask" | "plan";
-export const UI_MODES: readonly UiMode[] = ["agent", "creator", "ask", "plan"] as const;
+export type UiMode = "agent" | "auto" | "creator" | "ask" | "plan";
+export const UI_MODES: readonly UiMode[] = ["agent", "auto", "creator", "ask", "plan"] as const;
 
 /** Which Creator surfaces this build carries. Absent, not disabled: a standard build never renders them. */
 export interface BuildFeatures {
@@ -127,6 +127,7 @@ export function normalizeUiMode(raw: unknown, creatorBuild: boolean): UiMode {
   const v = typeof raw === "string" ? raw.trim().toLowerCase() : "";
   if (v === "plan") return "plan";
   if (v === "ask") return "ask";
+  if (v === "auto") return "auto";
   if (v === "creator") return creatorBuild ? "creator" : "agent";
   return "agent";
 }
@@ -137,10 +138,13 @@ export function normalizeUiMode(raw: unknown, creatorBuild: boolean): UiMode {
 export interface UiModePosture {
   readonly ompMode: "default" | "plan";
   readonly permissionMode: "auto" | "ask";
+  /** P-AUTO.FULL2 (ADR-0865): Agent that asks about nothing at all, as a Fleet lane in full auto-mode. */
+  readonly fullAuto?: true;
 }
 export function uiModePosture(mode: UiMode): UiModePosture {
   if (mode === "plan") return { ompMode: "plan", permissionMode: "auto" };
   if (mode === "ask") return { ompMode: "default", permissionMode: "ask" };
+  if (mode === "auto") return { ompMode: "default", permissionMode: "auto", fullAuto: true };
   return { ompMode: "default", permissionMode: "auto" };
 }
 

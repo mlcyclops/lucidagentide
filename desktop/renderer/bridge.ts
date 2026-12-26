@@ -585,7 +585,9 @@ export interface EvalReportTurn {
 }
 export interface EvalReportResult { kind: string; id: string; rel: string | null; title: string }
 export interface ModeOption { id: string; name: string; description?: string }
-export interface ModeState { available: ModeOption[]; current: string; ui?: "agent" | "creator" | "ask" | "plan"; permissionMode?: "auto" | "ask" }
+/** `fullAuto` (P-AUTO.FULL2): may it be chosen here, and was its risk accepted before. */
+export interface ModeState { available: ModeOption[]; current: string; ui?: UiModeId; permissionMode?: "auto" | "ask"; fullAuto?: { allowed: boolean; accepted: boolean } }
+export type UiModeId = "agent" | "auto" | "creator" | "ask" | "plan";
 export interface OmpCommand { name: string; description?: string; hint?: string }
 export interface SessionInfo { id: string; title: string; model: string; updatedAt: number; turns: number; kind?: "chat" | "kg-ingest"; live?: SessionLive; spoke?: string; archived?: true; imported?: true }
 /** P-SESSXFER.1 (ADR-0682): mirrors desktop/session_transfer.ts and session_transfer_routes.ts. */
@@ -1293,7 +1295,7 @@ export interface LucidBridge {
   setMode(modeId: string): Promise<ModeState | null>;
   // P-ACP.3: the composer's Plan/Ask/Agent + answering a forwarded permission request.
   // CREATOR-0: `creator` is offered only in a Creator build; the backend folds it to `agent` elsewhere.
-  setUiMode(uiMode: "agent" | "creator" | "ask" | "plan"): Promise<ModeState | null>;
+  setUiMode(uiMode: UiModeId, acceptRisk?: boolean): Promise<ModeState | null>;
   respondPermission(id: string, optionId: string | null): Promise<unknown>;
   // P-ACP.4: Stop the in-flight turn (interrupt reply + tool calls).
   cancelChat(): Promise<unknown>;
@@ -2447,7 +2449,7 @@ export const bridge: LucidBridge = {
   lastModel: async () => (await getData("/api/model/last")) ?? "", // P-MODEL.2
   modes: () => getData("/api/modes"),
   setMode: (modeId) => post("/api/modes", { modeId }),
-  setUiMode: (uiMode) => post("/api/uimode", { uiMode }),
+  setUiMode: (uiMode, acceptRisk) => post("/api/uimode", { uiMode, ...(acceptRisk ? { acceptRisk } : {}) }),
   respondPermission: (id, optionId) => post("/api/chat/permission", { id, optionId }),
   cancelChat: async () => {
     chatAbort?.abort();
