@@ -28,9 +28,7 @@ use super::activate::takeover::{
 };
 use super::wire::FleetStatus;
 use crate::areas::lucid_art::Suit;
-use crate::areas::settings::security::perf_tier::{
-    PERF_KEY, PerfMode, PerfTier, normalize_perf_mode,
-};
+use crate::areas::settings::security::perf_tier::{PerfTier, base_tier, tier_of};
 use lucid_ui_kit::look::reduced_motion;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 use store::{AgentRecord, AgentsDoc, LaneLike, LaneMemo, Relocate, RemovedAgent};
@@ -41,25 +39,36 @@ pub(super) use store::norm_folder;
 pub(crate) use art::theme_palette;
 pub(crate) use store::{Purpose, Theme};
 
-/// The Agent of `folder` on the rail.
-fn agent_of(ctx: &Context, folder: &str) -> Option<AgentRecord> {
+/// The Agents the rail keeps.
+fn stored_agents(ctx: &Context) -> Vec<AgentRecord> {
     let raw = ctx.data_mut(|d| d.get_persisted::<String>(Id::unique(store::AGENTS_KEY)));
-    let id = store::norm_folder(folder);
-    store::load_doc(raw.as_deref())
-        .agents
-        .into_iter()
-        .find(|a| a.id == id)
+    store::load_doc(raw.as_deref()).agents
 }
 
 /// What the Agents rail was told `folder` is for (`purposeOf`).
 pub(crate) fn purpose_of(ctx: &Context, folder: &str) -> Option<Purpose> {
-    agent_of(ctx, folder)?.purpose
+    let id = store::norm_folder(folder);
+    let agent = stored_agents(ctx).into_iter().find(|a| a.id == id)?;
+    agent.purpose
 }
 
-/// The colors `folder`'s Agent wears on the rail, else the brand's.
+/// The colors of the Agent of `folder`, else of its main checkout's, else that checkout's default theme; the brand's
+/// with no folder (`paletteFor`).
 pub(super) fn suit_of(ctx: &Context, folder: &str) -> Suit {
-    agent_of(ctx, folder)
-        .map_or_else(|| theme_palette(Theme::Lucid), |a| art::palette_of(&a))
+    if folder.is_empty() {
+        return theme_palette(Theme::Lucid).suit();
+    }
+    let ids = store::lane_folder_ids(folder);
+    let agents = stored_agents(ctx);
+    ids.iter()
+        .find_map(|id| agents.iter().find(|a| a.id == *id))
+        .map_or_else(
+            || {
+                let main = ids.last().map_or("", String::as_str);
+                theme_palette(store::default_theme(main))
+            },
+            art::palette_of,
+        )
         .suit()
 }
 
@@ -299,9 +308,10 @@ impl Agents {
         }
         self.land(ui.ctx(), ctx, status, now);
         crate::shell::signals::set_agents_view(ui.ctx(), self.shown);
-        self.motion.still = reduced_motion(ui.ctx())
-            || normalize_perf_mode(ctx.prefs().get(PERF_KEY).as_deref())
-                == PerfMode::Fixed(PerfTier::Minimal);
+        let tier = tier_of(ctx.prefs());
+        let reduced = reduced_motion(ui.ctx());
+        self.motion.still = reduced || tier == PerfTier::Minimal;
+        self.motion.glances = !reduced && base_tier(tier) == PerfTier::Full;
         view::draw(ui, ctx, self, now);
     }
 
@@ -995,6 +1005,72 @@ mod tests {
             let after = view_after(Some(view), RoleStep::Done);
             assert_eq!(after, (agents, Some(view.to_owned())));
         }
+    }
+
+    #[test]
+    fn a_worktree_lane_wears_its_main_checkouts_colors() {
+        let lane = "/w/repo.lucid-worktrees/api-1";
+        let suit = |t: Theme| theme_palette(t).suit();
+        let ctx = Context::default();
+        let keep = |agents: Json| {
+            let doc = serde_json::json!({ "v": 1, "agents": agents }).to_string();
+            ctx.data_mut(|d| d.insert_persisted(Id::unique(store::AGENTS_KEY), doc));
+        };
+        let main = serde_json::json!({ "path": "/w/repo", "theme": "orchid" });
+        keep(serde_json::json!([main]));
+        assert_eq!(suit_of(&ctx, lane), suit(Theme::Orchid));
+        // A record of its own comes first.
+        keep(serde_json::json!([main, { "path": lane, "theme": "solar" }]));
+        assert_eq!(suit_of(&ctx, lane), suit(Theme::Solar));
+        // Without any record: the main checkout's default theme.
+        keep(serde_json::json!([]));
+        assert_eq!(suit_of(&ctx, lane), suit(store::default_theme("/w/repo")));
+        assert_eq!(suit_of(&ctx, ""), suit(Theme::Lucid));
+    }
+
+    /// Whether the rail's one idle Agent glances within two minutes in performance mode `mode`.
+    fn glances_in(mode: &str) -> bool {
+        use crate::areas::lucid_art::Doing;
+        use crate::areas::{MemPrefs, NoEngine, Requests};
+        let prefs = MemPrefs::from_entries([("lucid.perfMode".to_owned(), mode.to_owned())].into());
+        let doc = r#"{"v":1,"agents":[{"path":"/w/a","theme":"lucid"}]}"#;
+        let rail = Agents {
+            loaded: true,
+            shown: true,
+            doc: store::load_doc(Some(doc)),
+            ..Agents::default()
+        };
+        let palette = lucid_ui_kit::theme::palette("lucid-dark").expect("theme");
+        let mut h = egui_kittest::Harness::builder()
+            .with_step_dt(0.25)
+            .build_ui_state(
+                |ui, (rail, seen): &mut (Agents, bool)| {
+                    if !lucid_ui_kit::look::enabled(ui.ctx()) {
+                        // The fonts are there from the next frame on.
+                        lucid_ui_kit::theme::apply(ui.ctx(), palette);
+                        // The harness starts with reduced motion.
+                        ui.ctx().all_styles_mut(|s| s.animation_time = 0.1);
+                        return;
+                    }
+                    let requests = Requests::default();
+                    let ctx = AreaCtx::new(palette, &requests, &NoEngine).with_prefs(&prefs);
+                    rail.ui(ui, &ctx, None);
+                    let now = ui.input(|i| i.time);
+                    let doing = rail.motion.doing("/w/a", art::ArtState::Idle, None, now);
+                    *seen |= matches!(doing, Doing::Glance(_));
+                },
+                (rail, false),
+            );
+        h.run_steps(480);
+        h.state().1
+    }
+
+    #[test]
+    fn glances_need_the_full_performance_tier() {
+        assert!(glances_in("full"));
+        assert!(glances_in("cinematic"), "full outside Visualize");
+        assert!(!glances_in("reduced"));
+        assert!(!glances_in("minimal"));
     }
 
     #[test]

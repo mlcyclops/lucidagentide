@@ -26,6 +26,8 @@ enum Eyes {
 pub(super) struct Motion {
     /// Nothing moves: reduced motion, or the performance mode "minimal".
     pub(super) still: bool,
+    /// Glances may start: the full performance tier, without reduced motion.
+    pub(super) glances: bool,
     /// The one who glances, and since when.
     glance: Option<(String, f64)>,
     /// When the next glance starts.

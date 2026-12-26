@@ -207,6 +207,8 @@ struct Walker {
 #[derive(Debug, Default)]
 pub(crate) struct Spinups {
     walkers: HashMap<String, Walker>,
+    /// They stand still: reduced motion, or the performance tier "minimal" (`calm`).
+    pub(crate) calm: bool,
 }
 
 impl Spinups {
@@ -258,12 +260,20 @@ impl Spinups {
             return;
         };
         let suit = suit_of(ui.ctx(), &lane.cwd);
-        ui.ctx().request_repaint_after(Duration::from_millis(100));
+        // Calm, only his end is worth a frame; his lines go on with the area's own polls.
+        let next = match w.phase {
+            _ if !self.calm => Some(100.0),
+            Phase::Start => None,
+            Phase::Ready(at) => Some(at + READY_MS + FADE_MS - now),
+            Phase::Out(at) => Some(at + FADE_MS - now),
+        };
+        if let Some(ms) = next {
+            ui.ctx()
+                .request_repaint_after(Duration::from_secs_f64(ms.max(0.0) / 1000.0));
+        }
         let shown = w.shown(now);
         let mut painter = ui.painter_at(card);
         painter.set_opacity(shown.opacity);
-        // Reduced motion (egui's animation time off) stands him still, as perf tier minimal does.
-        let calm = ui.style().animation_time <= 0.0;
         let track = card.width();
         let bubble_w = bubble_width_for(f64::from(track));
         let tr = walk_track(
@@ -272,19 +282,19 @@ impl Spinups {
             f64::from(WALKER_H * WALKER_RATIO),
             WALK_SPEED,
         );
-        let along = if calm || tr.run <= 0.0 {
-            tr.inset + tr.run / 2.0
-        } else {
-            let phase = ((now - w.started) / 1000.0 / tr.dur).rem_euclid(1.0);
+        // `.spw-calm` and `.spw-still`: mid-track, never turning around.
+        let walks = !self.calm && tr.run > 0.0;
+        let phase = ((now - w.started) / 1000.0 / tr.dur).rem_euclid(1.0);
+        let along = if walks {
             tr.inset + tr.run * (1.0 - (2.0 * phase - 1.0).abs())
+        } else {
+            tr.inset + tr.run / 2.0
         };
         // `spwFace`: out to the right, back to the left; ready, he stands and hops.
-        let right = ((now - w.started) / 1000.0 / tr.dur).rem_euclid(1.0) < 0.5;
-        let marching = !calm && w.phase == Phase::Start;
-        let feet = pos2(
-            card.left() + px(along),
-            card.bottom() - FLOOR_PAD - shown.hop,
-        );
+        let right = walks && phase < 0.5;
+        let marching = !self.calm && w.phase == Phase::Start;
+        let hop = if self.calm { 0.0 } else { shown.hop };
+        let feet = pos2(card.left() + px(along), card.bottom() - FLOOR_PAD - hop);
         let body = Rect::from_min_size(
             feet - vec2(WALKER_H * WALKER_RATIO / 2.0, WALKER_H),
             vec2(WALKER_H * WALKER_RATIO, WALKER_H),
@@ -538,6 +548,71 @@ mod tests {
         s.sync(&[lane("c", "starting")], 0.0);
         s.sync(&[], 10.0);
         assert!(s.walkers.is_empty(), "a gone card drops its walker");
+    }
+
+    /// What one frame showed of the walker of lane `a`.
+    struct Frame {
+        /// Where his picture is.
+        at: Vec<Rect>,
+        /// His picture is another one than the frame before.
+        redrawn: bool,
+        /// When the next frame is due.
+        next: Duration,
+    }
+
+    fn frame(ctx: &egui::Context, s: &Spinups, now: f64) -> Frame {
+        let palette = lucid_ui_kit::theme::palette("lucid-dark").expect("theme");
+        let card = Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 300.0));
+        let input = egui::RawInput {
+            screen_rect: Some(card.expand(100.0)),
+            ..egui::RawInput::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            s.draw(ui, palette, &lane("a", "starting"), card, now);
+        });
+        // Text is drawn from egui's own texture, a figure from one of its own.
+        let font = egui::TextureId::default();
+        let at = out
+            .shapes
+            .iter()
+            .filter(|c| matches!(&c.shape, egui::Shape::Mesh(m) if m.texture_id != font))
+            .map(|c| c.shape.visual_bounding_rect())
+            .collect();
+        let redrawn = out.textures_delta.set.keys().any(|id| *id != font);
+        out.textures_delta.clear();
+        let next = out.viewport_output.values().map(|v| v.repaint_delay).min();
+        Frame {
+            at,
+            redrawn,
+            next: next.expect("a viewport"),
+        }
+    }
+
+    #[test]
+    fn a_calm_walker_stands_and_asks_for_no_frame() {
+        let ctx = egui::Context::default();
+        let mut s = Spinups {
+            calm: true,
+            ..Spinups::default()
+        };
+        s.sync(&[lane("a", "starting")], 0.0);
+        // egui itself asks for more frames at first.
+        for _ in 0..3 {
+            frame(&ctx, &s, 0.0);
+        }
+        let first = frame(&ctx, &s, 0.0);
+        assert_eq!(first.at.len(), 1);
+        // A walk there and back takes 11.75 s on this card.
+        for now in [700.0, 2500.0, 6500.0, 11_000.0] {
+            let f = frame(&ctx, &s, now);
+            assert_eq!(f.at, first.at, "at {now}");
+            assert!(!f.redrawn, "another pose at {now}");
+            assert_eq!(f.next, Duration::MAX, "at {now}");
+        }
+        s.calm = false;
+        let walking = frame(&ctx, &s, 2500.0);
+        assert_ne!(walking.at, first.at);
+        assert!(walking.redrawn && walking.next < Duration::from_secs(1));
     }
 
     #[test]

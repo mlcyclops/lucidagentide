@@ -15,7 +15,7 @@ use egui_kittest::{Harness, SnapshotOptions};
 use lucid_ui::areas::fleet::activate::folder::{FolderForm, FolderMode, FolderOutcome};
 use lucid_ui::areas::fleet::activate::takeover::{BusyChoice, busy_sheet};
 use lucid_ui::areas::{
-    Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, Method, Requests, fleet,
+    Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, MemPrefs, Method, Requests, fleet,
 };
 use lucid_ui_kit::audit::audit_harness;
 use lucid_ui_kit::theme::{self, Palette};
@@ -107,6 +107,7 @@ fn clock() -> f64 {
 struct State {
     screen: Screen,
     engine: FakeEngine,
+    prefs: MemPrefs,
     palette: &'static Palette,
     applied: bool,
 }
@@ -121,6 +122,7 @@ fn harness(
     let state = State {
         screen,
         engine,
+        prefs: MemPrefs::default(),
         palette,
         applied: false,
     };
@@ -136,7 +138,7 @@ fn harness(
                 theme::apply(ui.ctx(), s.palette);
                 s.applied = true;
             }
-            let ctx = AreaCtx::new(s.palette, &requests, &s.engine);
+            let ctx = AreaCtx::new(s.palette, &requests, &s.engine).with_prefs(&s.prefs);
             egui::Frame::new()
                 .fill(s.palette.color("bg-1").unwrap_or_default())
                 .inner_margin(12)
@@ -245,6 +247,48 @@ evidence! {
     folder_form_lucid_dark_narrow: form("lucid-dark", "narrow");
     folder_form_lucid_light_wide: form("lucid-light", "wide");
     folder_form_lucid_light_narrow: form("lucid-light", "narrow");
+}
+
+/// Where every picture is, the walkers' and the icons'.
+fn pictures(h: &Harness<'static, State>) -> Vec<egui::Rect> {
+    fn walk(shape: &egui::Shape, out: &mut Vec<egui::Rect>) {
+        match shape {
+            egui::Shape::Mesh(m) if m.texture_id != egui::TextureId::default() => {
+                out.push(shape.visual_bounding_rect());
+            }
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    for c in &h.output().shapes {
+        walk(&c.shape, &mut out);
+    }
+    out
+}
+
+#[test]
+fn walkers_stand_still_in_performance_mode_minimal() {
+    let mut h = harness(
+        "lucid-dark",
+        WIDE,
+        Screen::Grid(fleet::area_at(clock)),
+        FakeEngine::default(),
+    );
+    // The harness starts with reduced motion.
+    h.ctx.all_styles_mut(|s| s.animation_time = 0.1);
+    h.run_steps(4);
+    let walking = pictures(&h);
+    h.run_steps(4);
+    assert_ne!(pictures(&h), walking, "they walk");
+    h.state_mut().prefs =
+        MemPrefs::from_entries([("lucid.perfMode".to_owned(), "minimal".to_owned())].into());
+    h.run_steps(4);
+    let standing = pictures(&h);
+    for _ in 0..10 {
+        h.run_steps(4);
+        assert_eq!(pictures(&h), standing);
+    }
 }
 
 #[test]

@@ -327,25 +327,29 @@ pub(crate) enum Doing {
 /// moves. Asks for the next frame when there is one.
 fn pose(p: &Painter, who: &Lucid<'_>) -> Pose {
     let still = who.still;
-    let base = |work: bool| if work { Pose::WORK_STILL } else { Pose::IDLE };
-    match who.doing {
-        Doing::Idle | Doing::Glance(_) if still => Pose::IDLE,
-        Doing::Work if still => Pose::WORK_STILL,
-        Doing::Around { work, .. } if still => base(work),
-        Doing::Idle => Pose::IDLE,
-        Doing::Work => {
+    // The eyes that follow a tile leave the rest as it is: at work the hands go on.
+    let base = |work: bool| match (work, still) {
+        (false, _) => Pose::IDLE,
+        (true, true) => Pose::WORK_STILL,
+        (true, false) => {
             next_step(p, STEP_FPS);
             Pose::work(stepped(who.t, STEP_FPS))
         }
-        Doing::Glance(since) => {
+    };
+    match who.doing {
+        Doing::Glance(since) if !still => {
             next_step(p, SMOOTH_FPS);
             Pose::glance(stepped(since, SMOOTH_FPS))
         }
+        Doing::Idle | Doing::Glance(_) => base(false),
+        Doing::Work => base(true),
         Doing::Watch { up, work } => Pose {
             open: true,
+            lids: 1.0,
             gaze: (0.0, if up { -0.8 } else { 0.8 }),
             ..base(work)
         },
+        Doing::Around { work, .. } if still => base(work),
         Doing::Around { since, work } => {
             next_step(p, SMOOTH_FPS);
             base(work).around(stepped(since, SMOOTH_FPS))
@@ -873,32 +877,62 @@ mod tests {
     }
 
     #[test]
-    fn a_glance_opens_the_eyes_and_a_watcher_looks_where_the_tile_is() {
+    fn someone_at_work_types_on_while_the_eyes_follow_a_tile() {
+        for t in [0.3, 1.7] {
+            let typing = at(Doing::Work, t);
+            let (up, work) = (true, true);
+            for doing in [
+                Doing::Watch { up, work },
+                Doing::Around { since: 0.5, work },
+            ] {
+                let seen = at(doing, t);
+                assert_ne!(seen.gaze, typing.gaze);
+                let (gaze, lids) = (typing.gaze, typing.lids);
+                assert_eq!(Pose { lids, gaze, ..seen }, typing);
+            }
+        }
+    }
+
+    fn pose_of(who: &Lucid<'_>) -> Pose {
         let p = Painter::new(
             egui::Context::default(),
             egui::LayerId::background(),
             Rect::EVERYTHING,
         );
-        let at = |doing, t, still| {
-            pose(
-                &p,
-                &Lucid {
-                    id: Id::unique("test"),
-                    suit: &SUIT,
-                    doing,
-                    t,
-                    still,
-                },
-            )
-        };
-        let left = at(Doing::Glance(0.2 * GLANCE_S), 0.0, false);
+        pose(&p, who)
+    }
+
+    /// A figure at `t` seconds on its clock.
+    fn figure(doing: Doing, t: f64) -> Lucid<'static> {
+        Lucid {
+            id: Id::unique("test"),
+            suit: &SUIT,
+            doing,
+            t,
+            still: false,
+        }
+    }
+
+    fn at(doing: Doing, t: f64) -> Pose {
+        pose_of(&figure(doing, t))
+    }
+
+    #[test]
+    fn a_glance_opens_the_eyes_and_a_watcher_looks_where_the_tile_is() {
+        let left = at(Doing::Glance(0.2 * GLANCE_S), 0.0);
         assert!(left.open && near(left.gaze.0, -1.0) && near(left.head.0, -5.0));
-        let watch = |up| at(Doing::Watch { up, work: false }, 0.0, false).gaze.1;
+        let watch = |up| at(Doing::Watch { up, work: false }, 0.0).gaze.1;
         assert!(watch(true) < 0.0 && watch(false) > 0.0);
         // Reduced motion: the state shows, whatever the clock says.
+        let still = |doing, t| {
+            pose_of(&Lucid {
+                still: true,
+                ..figure(doing, t)
+            })
+        };
         for t in [0.3, 1.7] {
-            assert_eq!(at(Doing::Work, t, true), Pose::WORK_STILL);
-            assert_eq!(at(Doing::Glance(t), t, true), Pose::IDLE);
+            assert_eq!(still(Doing::Work, t), Pose::WORK_STILL);
+            assert_eq!(still(Doing::Glance(t), t), Pose::IDLE);
         }
     }
 

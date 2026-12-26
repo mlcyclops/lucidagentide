@@ -21,9 +21,7 @@ use serde_json::{Value, json};
 
 use self::canvas::{Canvas, CanvasEvent, Marks};
 use super::settings::fetch::Call;
-use super::settings::security::perf_tier::{
-    CapNode, PERF_KEY, PerfSignals, Power, cap_graph, graph_opts, normalize_perf_mode, resolve_tier,
-};
+use super::settings::security::perf_tier::{CapNode, cap_graph, graph_opts, tier_of};
 use super::settings::security::system_guard::{
     GuardAction, SystemStatus, guard_blocked_ui, resource_panel_ui, system_status,
 };
@@ -306,20 +304,7 @@ impl Knowledge {
 
     /// Lays the shown graph out again, capped for the performance tier, keeping positions.
     fn remount(&mut self, ctx: &AreaCtx<'_>) {
-        let cores = std::thread::available_parallelism()
-            .ok()
-            .and_then(|n| u32::try_from(n.get()).ok())
-            .map(f64::from);
-        let tier = resolve_tier(
-            normalize_perf_mode(ctx.prefs().get(PERF_KEY).as_deref()),
-            &PerfSignals {
-                power: Power::Ac,
-                cores,
-                reduced_motion: false,
-                gpu: None,
-            },
-        );
-        let knobs = graph_opts(tier);
+        let knobs = graph_opts(tier_of(ctx.prefs()));
         let graph = &self.shown.graph;
         let nodes: Vec<CapNode> = graph
             .nodes

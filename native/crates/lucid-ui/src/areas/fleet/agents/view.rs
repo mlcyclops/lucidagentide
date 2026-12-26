@@ -520,8 +520,8 @@ fn tiles(ui: &mut Ui, s: &mut Agents, now: f64) {
         .map(|a| a.id.as_str())
         .filter(|id| !s.working.contains(*id))
         .collect();
-    s.motion
-        .tick(now, if s.drag.is_none() { &idle } else { &[] });
+    let may_glance = s.motion.glances && s.drag.is_none();
+    s.motion.tick(now, if may_glance { &idle } else { &[] });
     let sliding = Sliding::now(ui, s, ui.cursor().top());
     let mut top = None;
     for (i, a) in agents.iter().enumerate() {
