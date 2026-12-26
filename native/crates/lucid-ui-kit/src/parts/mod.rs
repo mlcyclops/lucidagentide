@@ -29,7 +29,7 @@ pub(crate) use input::frame_field;
 pub use input::{SearchInput, TextInput};
 pub use menu::{context_menu, menu_item, menu_surface, tip};
 pub use row::{ListRow, RowKind};
-pub use segmented::{Tab, segmented, tab_strip};
+pub use segmented::{Tab, segmented, segmented_tips, tab_strip};
 pub use settle::{SETTLE_SECS, Settling, settling};
 pub use surface::{
     NoteTone, card, card_dashed, dashed, empty_state, note, section, section_sub, surface,

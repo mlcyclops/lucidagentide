@@ -85,7 +85,7 @@ import { enforceOneActiveOauth } from "./auth_vault.ts"; // P-ACCT.2 (ADR-0831):
 import { matchesUsageLimitText } from "@oh-my-pi/pi-ai/error";
 import { providerForModel } from "./renderer/budget_gate.ts"; // DOM-free (see its header note)
 import { parseGoalVerdict } from "./goal_verdict.ts";
-import { appendGoalIteration, appendRunLog, finishGoalMemory, type GoalMemory, readRunLog, resumeGoalMemory, saveGoalReport, savePreflightReport, startGoalMemory } from "./goal_memory.ts";
+import { appendGoalIteration, appendRunLog, finishGoalMemory, type GoalMemory, loopIdOf, readRunLog, resumeGoalMemory, saveGoalReport, savePreflightReport, startGoalMemory } from "./goal_memory.ts";
 import { extractUrls, type IterStat, type LocStat, type LoopBlock, type LoopMetrics, type LoopOutcome, normalizeToolName, parseNumstat, renderLoopReport, stallSignature, summarizeLoop } from "./loop_report.ts";
 import { type LoopDial, clampDialRow, loopVerdict } from "./exec_policy.ts";
 import { type PendingCall, type PendingView, parseTaskCall, pendingSnapshot, settleToolCall, trackToolCall } from "./turn_pending.ts"; // P-STALL.2 (ADR-0263)
@@ -102,7 +102,6 @@ import { aggregateRuns, type LoopRunRecord, type RunStats, summarizeRunStats, to
 import { addTurnSpend, type LoopSpend, newLoopSpend, normalizeBudget, overBudget } from "./loop_budget.ts";
 import { formatSpend } from "./loop_report.ts";
 import { assessReadiness, maturedGoalFrom, mergeMatured, parsePreflightJson, type PreflightSpec, preflightSystemPrompt, preflightUserPrompt, type ReadinessReport, relevantPriorRuns, renderLoopDesign, successCriteria, summarizePriorRuns } from "./loop_preflight.ts";
-import { execFileSync } from "node:child_process";
 import { type Automation, agentAutomationGate, listAutomations, nextDueAutomation, updateAutomation } from "./automations.ts";
 import { loadSpecFile, loadSpecTrust } from "../harness/agent/file_store.ts"; // P-AGENT.14: scheduled agent runs
 import { startAgentRun } from "./agent_run.ts"; // P-AGENT.14: same gated pipeline as the Builder's Run
@@ -115,7 +114,7 @@ import { slashCommandCreateDraft } from "../harness/commands/handoff.ts"; // P-C
 import type { UserCommand } from "../harness/commands/spec.ts";
 import type { SecretRequestView } from "./secret_intake_view.ts"; // P-SECRET-INTAKE.1 (ADR-0476)
 import { gateDenyReason } from "./gate_audit.ts";
-import { type ElicitationAnswer, type ExecChoice, type ExecClass, EXEC_TOOLS, askToolName, classifyCommand, classifyEval, elicitationAnswer, elicitationOptions, execCommand, execStore, execVerdict, recordExec } from "./exec_policy.ts";
+import { type ElicitationAnswer, type ExecChoice, type ExecClass, EXEC_TOOLS, askToolName, classifyCommand, classifyEval, denies, elicitationAnswer, elicitationOptions, execCommand, execStore, execVerdict, recordExec } from "./exec_policy.ts";
 import { toolFailureCommand, toolFailureDetail, toolFailureReason } from "./tool_failure.ts";
 import { writeShoppingSkillsOverlay } from "./shopping_skills.ts";
 
@@ -1617,7 +1616,7 @@ class Backend {
               // always blocks. A block is recorded for the AAR. Default dial (unset) = safest (T0 only).
               if (this.goalActive && this.loopDial) {
                 // P-AUTO.FULL1 (ADR-0639): even a full-auto (T4) dial never runs a program the org's managed policy denies.
-                const managedDenied = !!cls.key && (execStore().denyPrograms ?? []).includes(cls.key);
+                const managedDenied = denies(execStore(), cls.key);
                 if (!managedDenied && loopVerdict(this.loopDial.shell, cls.tier) === "auto") return approveOpt();
                 this.loopBlocks.push({ iter: this.loopIter, tool: cls.key ?? "shell", tier: cls.tier, reason: managedDenied ? "managed-deny" : cls.alwaysPrompt ? "catastrophic" : "risk-dial" });
                 // P-ENT.2: a loop dial/catastrophic block is a SecurityEvent (fail-safe; never throws).
@@ -2621,7 +2620,7 @@ class Backend {
     const resumed = opts.resume ? resumeGoalMemory(currentWorkspace(), opts.resume) : null;
     // P-GOAL.9: a stable id shared by the memory file and the After-Action Report (same `<id>-<slug>`
     // stem). When resuming, reuse the existing file's id so the report lands beside it.
-    const loopId = resumed ? (resumed.mem.rel.split("/").pop()?.split("-")[0] || Date.now().toString(36)) : Date.now().toString(36);
+    const loopId = resumed ? (loopIdOf(resumed.mem.rel) || Date.now().toString(36)) : Date.now().toString(36);
     const mem: GoalMemory | null = resumed ? resumed.mem : startGoalMemory(currentWorkspace(), loopId, { goal, condition, command });
     if (mem) onEvent({ type: "goal-memory", path: mem.rel });
     const memNote = mem ? ` Your durable progress memory is the file ${mem.rel} (it records what's done across iterations).` : "";
@@ -2637,7 +2636,7 @@ class Backend {
     const perIteration: IterStat[] = [];
     // LOC: pin a baseline COMMIT now; at the end, diff the tree against it (captures committed-since +
     // uncommitted) and subtract any changes that were already present at start. Best-effort, git-only.
-    const startRef = this.gitHead();
+    const startRef = await this.gitHead();
     const startDiff = startRef ? await this.gitDiffVs(startRef) : null;
     let terminalOutcome: LoopOutcome = "stopped";
     let terminalReason = `stopped: hit the ${maxIters}-iteration cap without meeting the condition`;
@@ -2771,9 +2770,9 @@ class Backend {
 
   /** P-GOAL.9: the current HEAD commit, or null when the workspace isn't a git repo / git is absent.
    *  Best-effort and quick (5s cap); a missing baseline just means the report shows "LOC n/a". */
-  private gitHead(): string | null {
-    try { return execFileSync(gitExe(), ["rev-parse", "HEAD"], { cwd: currentWorkspace(), encoding: "utf8", timeout: 5_000, stdio: ["ignore", "pipe", "ignore"] }).trim() || null; }
-    catch { return null; }
+  private async gitHead(): Promise<string | null> {
+    const r = await hostGit(currentWorkspace(), ["rev-parse", "HEAD"], { timeoutMs: 5_000 });
+    return r.ok ? r.out.trim() || null : null;
   }
   /** P-GOAL.9: parsed `git diff --numstat <ref>` for the working tree vs `ref` (tracked changes,
    *  staged + unstaged + committed-since). Null on any git failure or refusal: LOC tracking is best-effort.
@@ -2816,14 +2815,16 @@ class Backend {
   }
 
   /** P-GOAL.12 (ADR-0057): the branches + worktrees the Pre-Flight Audit offers as loop scope. Best-effort. */
-  private gitLines(args: string[]): string[] {
-    try { return execFileSync(gitExe(), args, { cwd: currentWorkspace(), encoding: "utf8", timeout: 5_000, maxBuffer: 2 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] }).split("\n").map((s) => s.trim()).filter(Boolean); }
-    catch { return []; }
+  private async gitLines(args: string[]): Promise<string[]> {
+    const r = await hostGit(currentWorkspace(), args, { timeoutMs: 5_000, cap: 2 * 1024 * 1024 });
+    return r.ok && !r.capped ? r.out.split("\n").map((s) => s.trim()).filter(Boolean) : [];
   }
-  loopScopes(): { current: string; branches: string[]; worktrees: string[] } {
-    const current = this.gitLines(["rev-parse", "--abbrev-ref", "HEAD"])[0] ?? "";
-    const branches = this.gitLines(["branch", "--format=%(refname:short)"]);
-    const worktrees = this.gitLines(["worktree", "list", "--porcelain"]).filter((l) => l.startsWith("worktree ")).map((l) => l.slice(9).trim());
+  async loopScopes(): Promise<{ current: string; branches: string[]; worktrees: string[] }> {
+    const [head, branches, listed] = await Promise.all([
+      this.gitLines(["rev-parse", "--abbrev-ref", "HEAD"]), this.gitLines(["branch", "--format=%(refname:short)"]), this.gitLines(["worktree", "list", "--porcelain"]),
+    ]);
+    const current = head[0] ?? "";
+    const worktrees = listed.filter((l) => l.startsWith("worktree ")).map((l) => l.slice(9).trim());
     return { current, branches, worktrees };
   }
 

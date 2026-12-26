@@ -1,0 +1,16 @@
+{
+  "id": "scheduled-report",
+  "title": "A scheduled run's closing message with its report block (P-SCHED.REPORT1)",
+  "prompt": "This is a scheduled, unattended run and the user wants a report of it",
+  "keywords": [
+    "This is a scheduled, unattended run and the user wants a report of it"
+  ],
+  "side": true,
+  "steps": [
+    {
+      "type": "say",
+      "ms": 300,
+      "text": "Both repositories are checked.\n\n```lucid-report\n{\"headline\":\"Two repositories checked, one fix is ready for your OK\",\"summary\":\"One flaky test fixed, one upgrade needs a decision.\",\"stats\":[{\"label\":\"Repositories checked\",\"value\":\"2\"}],\"attention\":[{\"title\":\"Upgrade the parser to 3.0?\",\"detail\":\"It drops Node 18.\",\"severity\":\"medium\"}],\"done\":[{\"title\":\"Fixed the flaky health test\"}],\"tables\":[{\"title\":\"Checks\",\"columns\":[\"Repository\",\"Result\"],\"rows\":[[\"sample-platform\",\"pass\"],[\"sample-console\",\"pass\"]]}],\"charts\":[{\"title\":\"Test time\",\"type\":\"bar\",\"unit\":\"s\",\"data\":[{\"label\":\"sample-platform\",\"value\":12.4},{\"label\":\"sample-console\",\"value\":4.1}]}],\"diagrams\":[{\"heading\":\"How the check runs\",\"spec\":{\"nodes\":[{\"id\":\"r\",\"title\":\"Repository\"},{\"id\":\"t\",\"title\":\"Tests\"}],\"edges\":[[\"r\",\"t\"]]}}]}\n```\n"
+    }
+  ]
+}
