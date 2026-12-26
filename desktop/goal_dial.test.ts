@@ -18,6 +18,9 @@ test("an edit that removes a file is a delete, however it is asked about", () =>
   expect(dialRow("edit", "Delete src/a.ts")).toBe("delete");
   expect(dialRow("edit", "", { path: "a.ts", op: "delete" })).toBe("delete");
   expect(dialRow("edit", "", { edits: [{ op: "replace" }, { op: "delete" }] })).toBe("delete");
+  expect(dialRow("edit", "", { input: "*** Begin Patch\n*** Delete File: a.ts\n*** End Patch" })).toBe("delete");
+  expect(dialRow("edit", "", { input: "[a.ts#1a2b]\nREM\n" })).toBe("delete");
+  expect(dialRow("edit", "", { input: "*** Begin Patch\n*** Update File: a.bat\n+REM a note\n*** End Patch" })).toBe("edit");
   expect(dialRow("write", "", { path: "Delete me.txt", content: '{"op":"delete"}' })).toBe("edit");
 });
 

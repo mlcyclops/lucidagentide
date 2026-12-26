@@ -9,7 +9,9 @@
 //      on top at its middle (document.elementFromPoint) and auditBoxes (P-SPACING.1) passes;
 //   2. choosing Full auto the first time shows the risk note, Cancel leaves Agent, Accept turns it on, the badge says so;
 //   3. in full auto the agent removes a folder with rm -rf, a sub-agent too, and it opens a page: no card is shown;
-//   4. a reload and a restart of the engine keep it; choosing Agent turns it off and the same command asks again.
+//   4. a guest of a shared session asks for the same command, at rest and from the queue: a card, and nothing runs before
+//      it is answered; the user's next prompt shows none (the share itself is played by the page's requests);
+//   5. a reload and a restart of the engine keep it; choosing Agent turns it off and the same command asks again.
 // It starts its own engine on a free port with its own HOME and an offline stand-in model, and its own Chromium.
 //
 // Run: CHROME_PATH=<a Chromium, not your own Chrome> bun desktop/scripts/demo_p_auto_full2.mjs
@@ -42,8 +44,10 @@ const CALLS = {
   "child": () => [rm("child")],
   "page": () => [{ tool: "read", args: { path: `${PAGES}/page` } }],
   "asks": () => [rm("asks")],
+  "guest": () => [rm("guest")], "queued": () => [rm("queued")], "mine": () => [rm("mine")],
+  "slow": () => [{ tool: "bash", args: { command: "sleep 6" } }],
 };
-for (const n of ["self", "child", "asks"]) mkdirSync(join(WS, `victim-${n}`));
+for (const n of ["self", "child", "asks", "guest", "queued", "mine"]) mkdirSync(join(WS, `victim-${n}`));
 const there = (n) => existsSync(join(WS, `victim-${n}`));
 
 const model = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) {
@@ -182,6 +186,46 @@ try {
   if (shots) await page.screenshot({ path: join(shots, "full-auto.png") });
   console.log("  full auto: checked");
 
+  let inbox = null;
+  await page.setRequestInterception(true);
+  page.on("request", (q) => {
+    const path = new URL(q.url()).pathname;
+    const answer = (data) => q.respond({ contentType: "application/json", body: JSON.stringify({ ok: true, data }) });
+    if (path === "/api/collab/status") return answer({ active: true, allowEdit: true, participants: [], roomId: "demo" });
+    if (path === "/api/collab/guest-inbox") { const prompt = inbox; inbox = null; return answer({ prompt, abort: false, model: null, workspace: null }); }
+    return q.continue();
+  });
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await pause(3000);
+  await gates();
+  await page.evaluate(() => { window.done = document.querySelector("#thread")?.textContent.split("finished").length - 1 || 0; });
+  const asked = async (name) => {
+    await page.waitForSelector(".perm[data-streaming] .perm-btn", { timeout: 60_000 }).catch(() => check(false, `${name}: a guest's command asks`));
+    check(there(name), `${name}: nothing ran before the answer`);
+    if (shots) await page.screenshot({ path: join(shots, `${name}.png`) });
+    const block = await page.evaluateHandle(() => [...document.querySelectorAll(".perm[data-streaming] .perm-btn")].find((b) => b.textContent.trim() === "Block"));
+    await block.asElement()?.click();
+    await ended();
+    check(there(name), `${name}: a no ran nothing`);
+  };
+  inbox = { text: "CALL: guest", from: "Guest" };
+  await asked("guest");
+  await say("slow");
+  await pause(1500);
+  inbox = { text: "CALL: queued", from: "Guest" };
+  await page.waitForSelector("#queueChooser [data-qc-hold]", { timeout: 20_000 });
+  await page.click("#queueChooser [data-qc-hold]");
+  await ended();
+  await asked("queued");
+  await page.evaluate(() => { window.cards = 0; new MutationObserver((ms) => { for (const m of ms) for (const n of m.addedNodes) if (n.nodeType === 1 && (n.matches(".perm") || n.querySelector(".perm"))) window.cards++; }).observe(document.body, { childList: true, subtree: true }); });
+  await say("mine");
+  await ended();
+  await pause(800);
+  check(!there("mine") && (await page.evaluate(() => window.cards)) === 0, "the user's next prompt is in full auto again");
+  await page.setRequestInterception(false);
+  page.removeAllListeners("request");
+  console.log("  guest: checked");
+
   engine.kill();
   await engine.exited;
   engine = startEngine();
@@ -206,5 +250,5 @@ try {
 }
 
 if (problems.length) console.error(`P-AUTO.FULL2 FAILED: ${problems.length} problems.`);
-else console.log("P-AUTO.FULL2 passed: Agent opens its two kinds, full auto takes one risk note, then runs rm -rf, a sub-agent's too, and opens a page without a card, and survives a restart.");
+else console.log("P-AUTO.FULL2 passed: Agent opens its two kinds, full auto takes one risk note, then runs rm -rf, a sub-agent's too, and opens a page without a card, leaves a guest's prompts out, and survives a restart.");
 process.exit(problems.length ? 1 : 0);

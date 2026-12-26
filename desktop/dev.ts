@@ -991,7 +991,10 @@ const collabManager = new CollabManager({
   onGuestFleetAnswer: (laneId, askId, allow, scope) => (fleet.answer(laneId, askId, allow, scope).changed ? ASK_CHANGED : undefined),
   // Target is "master" or a laneId; the store trims/caps the note (8 per target, 4000 chars). Delivery
   // to the omp child lands OUTSIDE untrusted-content delimiters, marked operator-origin (AGENTS.md #5).
-  onGuestInterject: (target, text) => { addInterject(String(target).slice(0, 64), String(text)); },
+  onGuestInterject: (target, text) => {
+    if (target === "master") backend.guestSpoke(); // P-AUTO.FULL2 (ADR-0865): before the note can reach the agent
+    addInterject(String(target).slice(0, 64), String(text));
+  },
   // P-PWA-FOCUS.1: catch-up for a guest that taps a lane - the host answers its `watch` with the lane's
   // conversation so far, so the phone opens a populated transcript instead of an empty pane awaiting the
   // next token. The lane manager already returns a COPY; the explicit per-turn map is the deliberate part.
@@ -7286,14 +7289,20 @@ return Bun.serve({
         // `agent`, so a forged POST cannot light up a surface this build does not ship.
         const m: UiMode = normalizeUiMode(b.uiMode, BUILD.creatorBuild);
         // P-AUTO.FULL2 (ADR-0865): full auto needs the risk accepted once, the acceptance Fleet's full auto-mode asks for.
-        const s = loadSettings();
         if (m === "auto") {
           if (!fullAutoAllowed()) return json({ ok: false, error: "your organization turned full auto off" });
-          if (!s.fleetAutoRiskAcceptedAt && b.acceptRisk !== true) return json({ ok: false, error: "full auto needs an explicit risk acceptance first" });
-          s.fleetAutoRiskAcceptedAt ??= Date.now();
+          if (!loadSettings().fleetAutoRiskAcceptedAt && b.acceptRisk !== true) return json({ ok: false, error: "full auto needs an explicit risk acceptance first" });
+        } else if (loadSettings().mainFullAuto) {
+          const s = loadSettings(); s.mainFullAuto = false; saveSettings(s); // off is kept before the session answers, on after
         }
-        if ((s.mainFullAuto === true) !== (m === "auto") || m === "auto") { s.mainFullAuto = m === "auto"; saveSettings(s); }
-        return json({ ok: true, data: { ...await backend.setUiMode(m), fullAuto: fullAutoView() } });
+        const modes = await backend.setUiMode(m);
+        if (m === "auto") {
+          const s = loadSettings();
+          s.mainFullAuto = true;
+          s.fleetAutoRiskAcceptedAt ??= Date.now();
+          saveSettings(s);
+        }
+        return json({ ok: true, data: { ...modes, fullAuto: fullAutoView() } });
       }
       // P-ACP.3: the renderer's answer to a forwarded tool-permission request (Ask mode). optionId
       // empty/absent ⇒ deny (fail-closed).
@@ -8082,9 +8091,10 @@ return Bun.serve({
       // is not running, because a push parked on an idle target is read by nothing until some later turn.
       // Every refusal carries `code` + `error`; the renderer shows the reason and keeps the text.
       if (p === "/api/interject" && req.method === "POST") {
-        const b = await readBody<{ target?: unknown; text?: unknown; live?: unknown }>(req);
+        const b = await readBody<{ target?: unknown; text?: unknown; live?: unknown; guest?: unknown }>(req);
         const target = String(b.target ?? "").trim();
         const running = target === "master" ? backend.turnStatus()?.running === true : fleet.laneRunning(target);
+        if (b.guest === true && target === "master" && running) backend.guestSpoke(); // P-AUTO.FULL2 (ADR-0865)
         const r = addInterject(target, String(b.text ?? ""), { running, live: b.live === true });
         return r.ok ? json({ ok: true, data: { pending: pendingInterjectCount(target) } }) : json({ ok: false, code: r.code, error: r.reason });
       }
@@ -8219,7 +8229,7 @@ return Bun.serve({
         // interject store (delivered into the turn at its next tool boundary). Attach BEFORE queueing:
         // if the turn ended in the race, fall through to a normal prompt and no orphan note is left.
         const runPrompt = async (emit: (e: unknown) => void, connectionAbort: AbortSignal) => {
-          const execution = backend.prompt(modelPrompt, emit, imgs, { signal: connectionAbort, prompt, requestId });
+          const execution = backend.prompt(modelPrompt, emit, imgs, { signal: connectionAbort, prompt, requestId, guest: turnFrom !== undefined });
           // Sharing observes execution independently of the originating browser connection.
           const shared = collabManager.active ? backend.attachTurn((event) => {
             try { collabManager.tapEvent(event as unknown as Parameters<typeof collabManager.tapEvent>[0]); } catch { /* non-fatal */ }
@@ -8241,6 +8251,7 @@ return Bun.serve({
           return ndjsonStream("chat-interject", async (emit, connectionAbort) => {
             const attachment = backend.attachTurn(emit, activeTurn.turnId, connectionAbort);
             if (!attachment.attached || !attachment.running) { attachment.detach(); await runPrompt(emit, connectionAbort); return; }
+            if (noteText && turnFrom !== undefined) backend.guestSpoke(); // P-AUTO.FULL2 (ADR-0865)
             if (noteText) addInterject("master", noteText);
             try { await attachment.ended; } finally { attachment.detach(); }
           }, req.signal);

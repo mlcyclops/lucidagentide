@@ -2704,6 +2704,7 @@ async function resyncFromSession(): Promise<boolean> {
 }
 
 async function send(): Promise<void> {
+  const givenFrom = nextTurnFrom; nextTurnFrom = null; // for this send only: it must not stick to the user's next prompt
   if (agentTierApplying) { showToast({ title: "Confirming model change", desc: "Wait a moment for the engine to confirm the model before sending.", timeout: 2500 }); return; }
   const ta = $("#input") as HTMLTextAreaElement;
   const text = ta.value.trim();
@@ -2795,7 +2796,7 @@ async function send(): Promise<void> {
   const withFiles = fileIds.length ? fileIds : undefined;
   addMessage("user", text, atts, sentFiles);
   jumpToEnd(); // P-SCROLL.1: a prompt you just sent is always in view, and its reply follows
-  const turnFrom = nextTurnFrom; nextTurnFrom = null;
+  const turnFrom = givenFrom ?? guestPrompts.get(text) ?? null;
   p2pTeeUserTurn(sendText, turnFrom ?? undefined);
   const p2pShare = p2pHostActive() ? accessCounts(p2pHostStatus()?.participants ?? []) : undefined;
   const lane = isLaneTarget(state.composerTarget) ? state.composerTarget : null;
@@ -3756,7 +3757,7 @@ function releaseHeldPrompt(): void {
  *  next prompt (the turn had ended), staged at `at` (its old slot in the stack), or back in the input. */
 async function pushMidTurn(text: string, at = state.queuedItems.length): Promise<void> {
   const laneId = isLaneTarget(state.composerTarget) ? state.composerTarget.laneId : null;
-  const r = await bridge.interject(laneId ?? "master", text, { live: true });
+  const r = await bridge.interject(laneId ?? "master", text, { live: true, guest: guestPrompts.has(text) });
   if (r.ok) { addNoteChip(`Pushed mid-turn: ${text}`); return; }
   // The engine is the authority on whether the lane's turn runs. A missed `done` on the watch left this
   // flag set, and a send() with it set would open the chooser again for a turn that no longer exists.
@@ -18292,6 +18293,10 @@ function stopRelayTokenPush(): void {
 // the host's own. Shared by the relay inbox poller (P-COLLAB.13) AND the direct-P2P host callback (P-COLLAB.17).
 // P-COLLAB.15: set by runGuestPromptLocally so the NEXT send() attributes the broadcast to the guest author.
 let nextTurnFrom: string | null = null;
+/** P-AUTO.FULL2 (ADR-0865): what guests asked for, by its text, and who. A prompt can wait in the queue, for the
+ *  network or for a retry, and it is still the guest's when it goes out: full auto is not for them. Edited by the
+ *  user, it is the user's. At most 50, the oldest go first. */
+const guestPrompts = new Map<string, string>();
 function runGuestPromptLocally(text: string, from: string, images?: string[]): void {
   const imgN = images?.length ?? 0;
   showToast({ title: `Running ${from}'s prompt`, desc: text.slice(0, 90) || `${imgN} image${imgN === 1 ? "" : "s"}`, timeout: 4000 });
@@ -18305,6 +18310,12 @@ function runGuestPromptLocally(text: string, from: string, images?: string[]): v
   }
   const ta = $("#input") as HTMLTextAreaElement | null;
   // If a turn is already running, send() queues it - the guest's turn runs after the current one.
+  const said = text.trim();
+  if (said) {
+    guestPrompts.delete(said);
+    guestPrompts.set(said, from);
+    if (guestPrompts.size > 50) guestPrompts.delete(guestPrompts.keys().next().value!);
+  }
   if (ta) { nextTurnFrom = from; ta.value = text; autosize(ta); void send(); }
 }
 

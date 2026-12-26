@@ -23,7 +23,11 @@ const ROW_OF_TOOL: Readonly<Record<string, DialRow>> = {
   web_search: "web-search", browser: "web-fetch", browser_open: "web-fetch", web: "web-fetch", fetch: "web-fetch",
 };
 
-const deletes = (v: unknown): boolean => !!v && typeof v === "object" && (("op" in v && v.op === "delete") || ("edits" in v && Array.isArray(v.edits) && v.edits.some(deletes)));
+/** omp's ways to write "remove this file" in an edit: `op` of a patch, a line of apply_patch, a line of a hashline edit.
+ *  LUCID sets the `replace` form, which has none; a user may set another one for a model. */
+const DELETE_LINE = /^(?:\*\*\* Delete File: .+|REM)\s*$/m;
+const deletes = (v: unknown): boolean => !!v && typeof v === "object" && (("op" in v && v.op === "delete")
+  || ("edits" in v && Array.isArray(v.edits) && v.edits.some(deletes)) || ("input" in v && typeof v.input === "string" && DELETE_LINE.test(v.input)));
 
 /** The row a tool call falls under, or null when none covers it (reading, a tool of an MCP server). An edit that removes
  *  a file is a delete: `title` is omp's name for the request, `input` what the tool runs with. */

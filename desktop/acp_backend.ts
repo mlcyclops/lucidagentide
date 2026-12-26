@@ -932,7 +932,20 @@ class Backend {
   permissionMode: "auto" | "ask" = "auto";
   /** P-AUTO.FULL2 (ADR-0865): Agent asks about nothing. Only where Agent runs: Ask and Plan are never full auto. */
   private fullAutoOn = false;
-  get fullAuto(): boolean { return this.fullAutoOn && this.permissionMode === "auto" && this.currentModeId !== "plan"; }
+  /** Somebody else speaks in this turn: a guest with the edit link of a shared session. The user's choice to be asked
+   *  nothing is not theirs, so the turn asks as Agent does. */
+  private guestSpeaks = false;
+  get fullAuto(): boolean { return this.fullAutoOn && !this.guestSpeaks && this.permissionMode === "auto" && this.currentModeId !== "plan"; }
+  /** A guest's words reach the agent now, or with the next turn when none runs. Holds until a turn ends. */
+  guestSpoke(): void {
+    // A goal that started in full auto goes on by the dial's defaults (ADR-0866), under the organization's ceiling.
+    if (this.fullAuto && this.goalActive && this.loopDial) this.loopDial = this.dialFrom({});
+    this.guestSpeaks = true;
+  }
+  private dialFrom(set: LoopDial): LoopDial {
+    const max = managedConfig().config?.security?.loop?.maxAutoTier;
+    return Object.fromEntries(DIAL_TYPES.map((row) => [row, clampDialRow(set[row] ?? DIAL_DEFAULT[row], max)]));
+  }
   /** dev.ts: the choice of the last run. */
   restoreFullAuto(on: boolean): void { this.fullAutoOn = on; }
   // CREATOR-0: true only after setUiMode("creator") in a Creator build. It selects the Creator workspace
@@ -1837,8 +1850,11 @@ class Backend {
     const posture = uiModePosture(mode);
     this.creatorModeActive = mode === "creator";
     this.permissionMode = posture.permissionMode;
-    this.fullAutoOn = posture.fullAuto === true;
+    // Off at once, on only when the session took the mode: a failure must not leave full auto on behind a window that
+    // says Agent.
+    if (!posture.fullAuto) this.fullAutoOn = false;
     await this.setMode(posture.ompMode);
+    this.fullAutoOn = posture.fullAuto === true;
     return { available: this.availableModes, current: this.currentModeId, ui: this.uiMode(), permissionMode: this.permissionMode };
   }
 
@@ -2235,8 +2251,9 @@ class Backend {
    *  assistant reply so the personalization distiller can learn from the turn (P9.2).
    *  P-STALL.2 (ADR-0263): the turn waits as long as the work takes - no time cutoff. Stop ends it, and
    *  a dead omp child rejects the in-flight request (ACPClient drains pending on exit). */
-  async prompt(text: string, onEventRaw: (e: ChatEvent) => void, images?: { data: string; mimeType: string }[], options?: { signal?: AbortSignal; prompt?: string; requestId?: string }): Promise<void> {
+  async prompt(text: string, onEventRaw: (e: ChatEvent) => void, images?: { data: string; mimeType: string }[], options?: { signal?: AbortSignal; prompt?: string; requestId?: string; guest?: boolean }): Promise<void> {
     if (this.recoveryTurn?.running || this.listener) throw new Error(TURN_ALREADY_RUNNING);
+    if (options?.guest) this.guestSpoke();
     const turn = new LiveTurn<ChatEvent>(options?.prompt ?? text, this.sessionId, () => pendingSnapshot(this.openCalls, Date.now()), options?.requestId);
     this.recoveryTurn = turn;
     this.openCalls.clear();
@@ -2418,6 +2435,7 @@ class Backend {
       this.progressTick = null;
       if (this.recoveryTurn === turn) {
       this.writeClaims.endTurn("master"); // P-WAIT.1: the files this turn wrote are free for other workers
+      this.guestSpeaks = false;
       this.openCalls.clear(); // P-STALL.2: pending-call tracking is per-turn
       this.aiLoc.clear();
       this.askActive = false;
@@ -2516,11 +2534,8 @@ class Backend {
     this.goalSettled = new Promise<void>((r) => { settleGoal = r; });
     // P-GOAL.13 (ADR-0067): the loop's exec policy is the per-command-type DIAL, clamped by the managed
     // loop ceiling (ADR-0068, tighten-only). A row the user did not set stands at DIAL_DEFAULT (goal_dial.ts).
-    const loopMax = managedConfig().config?.security?.loop?.maxAutoTier;
     // P-AUTO.FULL2 (ADR-0865): a goal started in full auto runs in full auto; the organization's ceiling still caps it.
-    const dial: LoopDial = {};
-    for (const row of DIAL_TYPES) dial[row] = clampDialRow(this.fullAuto ? "T4" : opts.dial?.[row] ?? DIAL_DEFAULT[row], loopMax);
-    this.loopDial = dial;
+    this.loopDial = this.dialFrom(this.fullAuto ? Object.fromEntries(DIAL_TYPES.map((row) => [row, "T4"])) : opts.dial ?? {});
     this.loopBlocks = []; this.loopIter = 0; this.loopHostCalls.clear();
     // P-GOAL.3/4: durable on-disk memory (best-effort). `resume` continues an existing loop-memory file
     // and injects its prior progress; otherwise start a fresh record.
