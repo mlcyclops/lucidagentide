@@ -4,15 +4,18 @@
 // desktop/tool_approval.ts - P-ASK.2 (ADR-0863): omp's approval prompt as a permission request.
 //
 // omp asks before a tool call on two routes, and a call normally takes one of them:
-//   1. `session/request_permission`, for `bash` and for edits that delete or move a file.
-//   2. a form (`elicitation/create`) with the choices "Approve" and "Deny", for every other call its approval
-//      settings ask about: `tools.approval.<tool>: prompt`, and every writing or running tool in `always-ask` mode.
-// Route 2 was answered "Approve" unread, on the belief that route 1 had asked before. This module reads the form, so
-// that the same rules decide both routes.
+//   1. for `bash` and for edits that delete or move a file: `session/request_permission` with a title and a kind.
+//   2. for every other call its approval settings ask about (`tools.approval.<tool>: prompt`, and every writing or
+//      running tool in `always-ask` mode): since omp 19.7 a `session/request_permission` on the step that is already
+//      in the conversation, with the arguments and the step's id but NOT the tool's name (`cardApproval`). Before, and
+//      still for a client without permission requests, a form (`elicitation/create`, `toolApproval`).
+// Both forms of route 2 become one ToolApproval, so that the same rules decide every call.
 //
-// The form names the tool on its first line and lists what will run under it. omp writes it from the arguments the
-// call runs with, so it is read instead of an earlier `tool_call` update, which is not tied to the form by an id.
+// A request on a step says only what changed since it was announced (ACP), so the name is read from that announcement
+// (`AnnouncedTools`). A call that is no step of the conversation comes with omp's prompt text, which names the tool on
+// its first line. A call without a name is one nobody may let through unread: it goes by the rules for a command.
 
+import { RULED_TOOLS } from "../harness/omp/web_targets.ts";
 import { elicitationOptions, type ElicitationAnswer } from "./exec_policy.ts";
 
 /** omp's arguments for its approval mode: it asks about every tool that can write or run something, by its own
@@ -20,6 +23,7 @@ import { elicitationOptions, type ElicitationAnswer } from "./exec_policy.ts";
 export const ASK_ALL_ARGS: readonly string[] = ["--approval-mode", "always-ask"];
 
 const ALLOW = "allow", REJECT = "reject";
+const ONCE = [{ optionId: ALLOW, kind: "allow_once", name: "Allow once" }, { optionId: REJECT, kind: "reject_once", name: "Reject" }];
 /** omp's prompt for an edit names the file only. The step the call opened in the conversation has the change. */
 const EDIT_NOTE = "The change is not repeated here. Open the step above to read it.";
 /** omp's mark where it left out the rest of a long argument. */
@@ -30,17 +34,69 @@ export interface ToolApproval {
   readonly tool: string;
   /** What the call will do, in omp's words. */
   readonly details: string;
-  /** omp left part of a long argument out of `details`. */
+  /** Part of a long argument is left out of `details`. */
   readonly cut: boolean;
+  /** One of LUCID's rules decides about the tool, not the mode alone. */
+  readonly ruled: boolean;
   /** The same question in the shape of `session/request_permission`. */
   readonly request: {
     readonly tool: string;
     readonly detail: string;
-    readonly toolCall: { readonly kind: string; readonly rawInput: Record<string, string> };
+    readonly toolCall: { readonly kind: string; readonly rawInput: Record<string, unknown> };
     readonly options: { readonly optionId: string; readonly kind: string; readonly name: string }[];
   };
-  /** omp's form, answered as `reply` (the answer to `request`) says. Only the allow option approves. */
-  answer(reply: unknown): ElicitationAnswer;
+  /** omp's question, answered as `reply` (the answer to `request`) says. Only the allow option approves, for this one
+   *  call: omp's "always allow in this session" would take later calls away from LUCID's rules. */
+  answer(reply: unknown): ElicitationAnswer | PermissionAnswer;
+}
+export type PermissionAnswer = { outcome: { outcome: "selected"; optionId: string } | { outcome: "cancelled" } };
+
+/** The names of the tool calls omp announced (`tool_call`), by their id. */
+export class AnnouncedTools {
+  #names = new Map<string, string>();
+  note(update: unknown): void {
+    const u = record(update);
+    if (u.sessionUpdate !== "tool_call" || typeof u.toolCallId !== "string") return;
+    this.#names.delete(u.toolCallId);
+    if (typeof u.name === "string" && u.name) this.#names.set(u.toolCallId, u.name);
+    if (this.#names.size > 500) this.#names.delete(this.#names.keys().next().value!);
+  }
+  name(id: unknown): string | undefined { return typeof id === "string" ? this.#names.get(id) : undefined; }
+}
+const record = (v: unknown): Record<string, unknown> => (v && typeof v === "object" ? v as Record<string, unknown> : {});
+/** What a call without a name goes by: a command LUCID cannot read, so it asks. */
+const UNNAMED = "execute";
+/** More than this of a call's arguments is not shown on a card. */
+const DETAILS_MAX = 20_000;
+
+/** The arguments of a call as a person reads them: a single command, code, query or address alone, else one per line. */
+function argumentText(tool: string, args: Record<string, unknown>): string {
+  const alone = tool === "write" || tool === "edit" ? undefined : [args.command, args.code, args.query, args.url].find((v) => typeof v === "string" && v.trim() !== "");
+  if (typeof alone === "string") return alone;
+  return Object.entries(args).map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`).join("\n");
+}
+
+/** PURE: omp's permission card for one tool call of route 2, or null when `params` is anything else (route 1, which
+ *  names what it does itself). */
+export function cardApproval(params: unknown, announced: AnnouncedTools): ToolApproval | null {
+  const p = record(params), tc = record(p.toolCall);
+  if (typeof tc.toolCallId !== "string") return null;
+  const own = tc.kind === "other" && Array.isArray(tc.content) ? record(record(tc.content[0]).content).text : undefined;
+  const written = typeof own === "string" ? /^Allow tool: (\S+)(?:\n|$)/.exec(own)?.[1] : undefined;
+  if (!written && (tc.title !== undefined || tc.kind !== undefined)) return null;
+  const tool = written ?? announced.name(tc.toolCallId) ?? UNNAMED;
+  const args = record(tc.rawInput), text = argumentText(tool, args);
+  const options = (Array.isArray(p.options) ? p.options : []).map(record);
+  const once = (kind: string): string | undefined => {
+    const id = options.find((o) => o.kind === kind)?.optionId;
+    return typeof id === "string" ? id : undefined;
+  };
+  const pick = (id: string | undefined): PermissionAnswer => ({ outcome: id === undefined ? { outcome: "cancelled" } : { outcome: "selected", optionId: id } });
+  return {
+    tool, details: shownPart(text, DETAILS_MAX), cut: text.length > DETAILS_MAX, ruled: tool === UNNAMED || RULED_TOOLS.has(tool),
+    request: { tool, detail: shownPart(text, DETAILS_MAX) || tool, toolCall: { kind: tool, rawInput: args }, options: ONCE },
+    answer: (reply) => pick(once(isAllowed(reply) ? "allow_once" : "reject_once")),
+  };
 }
 
 const messageOf = (params: unknown): string =>
@@ -84,13 +140,13 @@ export function toolApproval(params: unknown): ToolApproval | null {
   if (!tool || !approve) return null;
   const details = rest ?? "";
   return {
-    tool, details, cut: CUT.test(details),
+    tool, details, cut: CUT.test(details), ruled: RULED_TOOLS.has(tool),
     request: {
       tool, detail: tool === "edit" ? `${details}\n${EDIT_NOTE}` : details || tool,
       toolCall: { kind: tool, rawInput: inputOf(tool, details) },
-      options: [{ optionId: ALLOW, kind: "allow_once", name: "Allow once" }, { optionId: REJECT, kind: "reject_once", name: "Reject" }],
+      options: ONCE,
     },
-    answer: (reply) => (allowed(reply) ? { action: "accept", content: { value: approve } } : { action: "decline" }),
+    answer: (reply) => (isAllowed(reply) ? { action: "accept", content: { value: approve } } : { action: "decline" }),
   };
 }
 
@@ -121,14 +177,15 @@ export function planApproval(params: unknown): { text: string; request: ToolAppr
       tool: "plan", detail: text, toolCall: { kind: "plan", rawInput: {} },
       options: [{ optionId: ALLOW, kind: "allow_once", name: "Approve and start" }, { optionId: REJECT, kind: "reject_once", name: "Keep planning" }],
     },
-    answer: (reply) => (allowed(reply) ? { action: "accept", content: { value: approve } } : { action: "decline" }),
+    answer: (reply) => (isAllowed(reply) ? { action: "accept", content: { value: approve } } : { action: "decline" }),
   };
 }
 
 /** The reply that approves a `request` of this module. */
 export const ALLOWED_ONCE = { outcome: { outcome: "selected", optionId: ALLOW } } as const;
 
-function allowed(reply: unknown): boolean {
+/** Whether `reply` is a person's or a rule's yes to a `request` of this module. */
+export function isAllowed(reply: unknown): boolean {
   const outcome = reply && typeof reply === "object" && "outcome" in reply ? reply.outcome : null;
   return !!outcome && typeof outcome === "object" && "outcome" in outcome && outcome.outcome === "selected"
     && "optionId" in outcome && outcome.optionId === ALLOW;

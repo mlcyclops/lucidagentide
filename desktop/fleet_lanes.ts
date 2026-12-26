@@ -36,8 +36,8 @@ import { ACP_INTERACTIVE_CLIENT_CAPS } from "./acp_client_caps.ts";
 // P-FLEET.L15 (ADR-0338): the SHARED answerer for omp's form elicitation. The lane used to hand-roll this
 // and got both the options path and the response shape wrong, denying every gated tool call.
 import { execFloor, execManagedDeny, execStore } from "./exec_policy.ts";
-import { RULED_TOOLS, type WebTarget } from "../harness/omp/web_targets.ts";
-import { ALLOWED_ONCE, remoteRequest, shownPart, toolApproval } from "./tool_approval.ts"; // P-ASK.2 (ADR-0863)
+import { type WebTarget } from "../harness/omp/web_targets.ts";
+import { ALLOWED_ONCE, AnnouncedTools, cardApproval, remoteRequest, shownPart, toolApproval } from "./tool_approval.ts"; // P-ASK.2 (ADR-0863)
 import { type WebAnswer, WebReads, webReadRule, type WebRule } from "./web_read_policy.ts"; // P-EGRESS.3 (ADR-0864)
 import { askDigest, canonical, classifyAsk, MAX_REMOTE_INPUT, type RemoteAsk } from "./controller/remote_policy.ts";
 import { FLEET_PRESSURE_PCT, FLEET_SUSTAIN_MS, laneAdmission, pressureOf, pushSample, type LaneAdmission, type PressureSample } from "./fleet_resources.ts";
@@ -1772,6 +1772,7 @@ export class FleetLaneManager {
 
   #wire(lane: Lane): void {
     const client = lane.client;
+    const announced = new AnnouncedTools(); // omp's permission cards name a tool by its call's id only (ADR-0867)
     client.onNotify = (method, params) => {
       // session/load replays old messages. Never stream them into the interrupted turn.
       if (lane.client !== client || client.isDead || lane.recovering) return;
@@ -1784,6 +1785,7 @@ export class FleetLaneManager {
         return;
       }
       const u = params?.update ?? params;
+      announced.note(u);
       lane.lastActivityAt = this.#deps.now();
       // P-HEALTH.1: real traffic ends the stall episode and restores the probe/recover budget. Doing this
       // on EVERY update (not just tokens) is deliberate: a turn that only makes tool calls for ten
@@ -1903,7 +1905,8 @@ export class FleetLaneManager {
       // FAIL-CLOSED approvals: every ask goes to the human in the mini window; silence is a DENY.
       // P-FLEET.L6: full auto-mode and standing "session" grants answer WITHOUT the human - the in-omp
       // security gate (invariant 4) still scans every tool call either way; auto removes only the ask.
-      if (method === "session/request_permission") {
+      const card = method === "session/request_permission" ? cardApproval(params, announced) : null;
+      if (method === "session/request_permission" && !card) {
         const opts: { optionId?: string; kind?: string }[] = params?.options ?? [];
         const tc = params?.toolCall ?? params?.tool_call ?? {};
         const summary = shownPart(String(params?.detail ?? tc.title ?? tc.kind ?? params?.tool ?? "a privileged action"), 300);
@@ -1930,21 +1933,21 @@ export class FleetLaneManager {
         if (!allow) return { outcome: { outcome: "cancelled" } };
         return pick();
       }
-      // P-ASK.2 (ADR-0863): every approval that is not bash, a delete or a move comes as a form. A lane works like
+      // P-ASK.2 (ADR-0863): every approval that is not bash, a delete or a move (tool_approval.ts). A lane works like
       // Agent mode: what only changes something goes on, a tool with a rule (eval, web search) asks as above. A
       // remote lane's pairing decides about each call. A form that is no tool approval is declined.
-      if (method === "elicitation/create") {
-        const call = toolApproval(params);
+      if (card || method === "elicitation/create") {
+        const call = card ?? toolApproval(params);
         if (!call) return { action: "decline" };
         // A remote person sees the whole action or it does not run (as with MAX_REMOTE_INPUT).
         if (lane.remote && call.cut) {
           this.#emit(lane, { type: "policy", verdict: "blocked", summary: shownPart(`${call.tool}: ${call.details}`, 300), tier: "T2", reason: "too large to show for a remote decision" });
-          return { action: "decline" };
+          return call.answer(null);
         }
         if (lane.remote) return call.answer(await lane.client.onRequest("session/request_permission", remoteRequest(call)));
         const search = call.tool === "web_search" ? this.#deps.webSearch?.(lane.sessionId) ?? "ask" : "ask";
-        if (search === "block") return { action: "decline" };
-        if (search === "allow" || !RULED_TOOLS.has(call.tool)) return call.answer(ALLOWED_ONCE);
+        if (search === "block") return call.answer(null);
+        if (search === "allow" || !call.ruled) return call.answer(ALLOWED_ONCE);
         return call.answer(await lane.client.onRequest("session/request_permission", call.request));
       }
       return {};

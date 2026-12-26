@@ -131,7 +131,7 @@ describe("where an allowed address leads", () => {
     const ways: [string, () => Response][] = [
       ["redirect", to(other())], ["with :raw", to(other())],
       ["tag", html(`<head><meta http-equiv="refresh" content="0;url=${other()}">`)],
-      ["tag, other spelling", html(`<META content='5; URL="${other().replace(/\//g, "&#47;")}"' HTTP-EQUIV=Refresh>`)],
+      ["tag, other spelling", html(`<META content='0; URL="${other().replace(/\//g, "&#47;")}"' HTTP-EQUIV=Refresh>`)],
       ["header", () => new Response("x", { headers: { refresh: `0; url=${other()}` } })],
     ];
     for (const [name, page] of ways) {
@@ -139,6 +139,11 @@ describe("where an allowed address leads", () => {
       expect([name, block?.reason]).toEqual([name, expect.stringContaining("not on the list")]);
       expect([name, opened]).toEqual([name, ["localhost/go"]]);
     }
+  });
+
+  test("a page that would send the reader to another site after a while is read, and that site is not", async () => {
+    expect(await open("/go", { "/go": html(`<meta http-equiv="refresh" content="5;url=${other()}">`) })).toBeUndefined(); // as omp's reader does since 19.7
+    expect(opened.filter((o) => !o.startsWith("localhost"))).toEqual([]);
   });
 
   test("every hop is looked at, the last one too", async () => {

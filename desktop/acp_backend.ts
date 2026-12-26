@@ -108,8 +108,8 @@ import type { UserCommand } from "../harness/commands/spec.ts";
 import type { SecretRequestView } from "./secret_intake_view.ts"; // P-SECRET-INTAKE.1 (ADR-0476)
 import { gateDenyReason } from "./gate_audit.ts";
 import { type ElicitationAnswer, type ExecChoice, type ExecClass, EXEC_TOOLS, askToolName, classifyCommand, classifyEval, denies, elicitationOptions, execCommand, execStore, execVerdict, recordExec } from "./exec_policy.ts";
-import { RULED_TOOLS, type WebTarget } from "../harness/omp/web_targets.ts";
-import { ASK_ALL_ARGS, planApproval, toolApproval } from "./tool_approval.ts"; // P-ASK.2 (ADR-0863)
+import { type WebTarget } from "../harness/omp/web_targets.ts";
+import { AnnouncedTools, ASK_ALL_ARGS, cardApproval, isAllowed, planApproval, type ToolApproval, toolApproval } from "./tool_approval.ts"; // P-ASK.2 (ADR-0863)
 import { cuiLocked, lockdownBlocks, type WebAnswer, WebReads, webReadRule, type WebRule } from "./web_read_policy.ts"; // P-EGRESS.3 (ADR-0864)
 import { toolFailureCommand, toolFailureDetail, toolFailureReason } from "./tool_failure.ts";
 import { writeShoppingSkillsOverlay } from "./shopping_skills.ts";
@@ -1149,16 +1149,24 @@ class Backend {
     try { this.gateDiag.push({ at: Date.now(), ...rec }); if (this.gateDiag.length > 200) this.gateDiag.shift(); } catch { /* never break the gate on a log */ }
   }
 
+  /** The tools of the calls omp announced: its permission cards name them by the call's id only (ADR-0867). */
+  private readonly announced = new AnnouncedTools();
+  /** P-ASK.2 (ADR-0863): a tool approval, by LUCID's rules (`permit`) or, for a tool without one, by the mode. */
+  private async answerTool(call: ToolApproval, permit: (params: unknown) => Promise<unknown>): Promise<unknown> {
+    const reply = await (call.ruled ? permit(call.request) : this.permitByMode(call.request, call.request.options));
+    this.recordGateDiag({ kind: "tool-approval", tool: call.tool, decision: isAllowed(reply) ? "allow" : "deny" });
+    return call.answer(reply);
+  }
   /** P-ASK.2 (ADR-0863): answer one of omp's forms. A tool approval goes through the same rules as
    *  `session/request_permission` (`permit`), a plan approval to the user. Any other form is declined: LUCID has
    *  no form dialog, and an answer nobody gave must not read as a yes. */
-  private async answerElicitation(params: unknown, permit: (params: unknown) => Promise<unknown>): Promise<ElicitationAnswer> {
+  private async answerElicitation(params: unknown, permit: (params: unknown) => Promise<unknown>): Promise<unknown> {
     const call = toolApproval(params);
-    const plan = call ? null : planApproval(params);
+    if (call) return this.answerTool(call, permit);
+    const plan = planApproval(params);
     let answer: ElicitationAnswer = { action: "decline" };
-    if (call) answer = call.answer(await (RULED_TOOLS.has(call.tool) ? permit(call.request) : this.permitByMode(call.request, call.request.options)));
-    else if (plan && this.askActive && this.listener) answer = plan.answer(await this.askUser(plan.request, plan.request.options));
-    this.recordGateDiag({ kind: "elicitation", tool: call?.tool ?? (plan ? "plan" : ""), options: elicitationOptions(params).slice(0, 8), decision: answer.action });
+    if (plan && this.askActive && this.listener) answer = plan.answer(await this.askUser(plan.request, plan.request.options));
+    this.recordGateDiag({ kind: "elicitation", tool: plan ? "plan" : "", options: elicitationOptions(params).slice(0, 8), decision: answer.action });
     return answer;
   }
 
@@ -1350,6 +1358,7 @@ class Backend {
             return;
           }
           const u = params?.update ?? params;
+          this.announced.note(u);
           // P-LOC.5: exclude history and shared utility sessions, whose model is not Main's.
           const notificationSessionId = typeof params?.sessionId === "string" ? params.sessionId : this.sessionId;
           if (!this.replaying && this.sessionId && notificationSessionId === this.sessionId &&
@@ -1503,8 +1512,10 @@ class Backend {
           }
         };
         acp.onRequest = async (m, params) => {
-          // P-ASK.2 (ADR-0863): omp sends `session/request_permission` for bash, deletes and moves only. Every
-          // other approval (eval, web search, the browser, a write, an MCP tool, a plan) comes as a form.
+          // P-ASK.2 (ADR-0863): bash, deletes and moves say what they do themselves. Every other approval (eval, web
+          // search, the browser, a write, an MCP tool) is read by tool_approval.ts first; a plan comes as a form.
+          const card = m === "session/request_permission" ? cardApproval(params, this.announced) : null;
+          if (card) return this.answerTool(card, async (request) => acp.onRequest!("session/request_permission", request));
           if (m === "elicitation/create") return this.answerElicitation(params, async (request) => acp.onRequest!("session/request_permission", request));
           if (m === "session/request_permission") {
             const opts: any[] = params?.options ?? [];
