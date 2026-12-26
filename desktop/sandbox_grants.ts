@@ -45,6 +45,9 @@ export interface SandboxGrant {
   /** ADR-0827: imported from the pre-0827 store in ~/.omp, which the agent could write. Listed and revocable,
    *  never launched; the user's Add folder or grant flow replaces it with a confirmed row. */
   unconfirmed?: true;
+  /** ADR-0827: an unconfirmed row for a folder LUCID no longer grants (refuseGrantPath: too broad, or it holds or
+   *  sits inside the engine data root). Kept so its folder's Windows permission can still be revoked. */
+  revokeOnly?: true;
 }
 
 /** The one-shot approved-pending slot acp_backend fills on the user's allow, consumed by the endpoint. */
@@ -252,11 +255,22 @@ export function revokeGrantAce(helper: string, path: string): { ok: boolean; det
   return { ok: false, detail: r.stderr || `helper exit ${r.code}` };
 }
 
+/** Whether the container SID holds an explicit ACE on `path` (helper `--check-acl`: 0 present, 1 absent, else the
+ *  check failed). A folder that no longer exists carries no ACE. */
+export function grantAceState(helper: string, path: string): "present" | "absent" | "unknown" {
+  if (!existsSync(path)) return "absent";
+  const code = runHelper(helper, ["--check-acl", path]).code;
+  return code === 0 ? "present" : code === 1 ? "absent" : "unknown";
+}
+
 /** The Security panel's Revoke, for a confirmed or an unconfirmed row alike: the Windows ACL first (an unconfirmed
  *  row's folder can still carry a live ACE), and the row leaves the list only when that succeeded (an ACE that
- *  persists while the panel forgets it would be invisible standing access). No engine store: no row to drop. */
-export function revokeSavedGrant(path: string, revokeAce: (path: string) => { ok: boolean; detail: string }, file: string | null = grantsFile()): { ok: boolean; detail: string } {
-  const r = revokeAce(path);
+ *  persists while the panel forgets it would be invisible standing access). When the folder is gone or the helper
+ *  says it carries no ACE, there is nothing to revoke and no DACL is rewritten (an imported row can name a whole
+ *  drive, where a rewrite would walk every folder on it); "unknown" revokes as before. No engine store: no row. */
+export function revokeSavedGrant(path: string, revokeAce: (path: string) => { ok: boolean; detail: string }, file: string | null = grantsFile(),
+  aceState: (path: string) => "present" | "absent" | "unknown" = () => "unknown"): { ok: boolean; detail: string } {
+  const r = aceState(path) === "absent" ? { ok: true, detail: "no Windows permission was left on this folder" } : revokeAce(path);
   if (r.ok && file) saveGrants(removeGrant(loadGrants(file), path), file);
   return r;
 }
@@ -266,13 +280,20 @@ export function revokeSavedGrant(path: string, revokeAce: (path: string) => { ok
  *  the launch path, so a long list would delay every agent start. */
 export const MXC_FOLDER_CHECKS_MAX = 16;
 
-/** A saved row's folder as a literal local path (separators folded, no trailing slash), or null when the row is
- *  malformed, too broad (refuseGrantPath) or not literal (`..`, a device or stream name, a control character). */
-function literalGrantPath(row: SandboxGrant, home: string, dataRoot: string | null): string | null {
+/** A saved row's folder as a literal path (separators folded, no trailing slash), or null when the row is malformed
+ *  or not literal (`..`, a device or stream name, a control character). Breadth is not checked here. */
+function literalPath(row: SandboxGrant): string | null {
   if (typeof row?.path !== "string" || (row.mode !== "rx" && row.mode !== "rw")) return null;
-  const path = row.path.replace(/\//g, "\\").replace(/\\+$/, "");
-  if (refuseGrantPath(path, home, dataRoot) || win32.normalize(path) !== path || /[\x00-\x1f:*?"<>|]/.test(path.slice(2))) return null;
+  const trimmed = row.path.replace(/\//g, "\\").replace(/\\+$/, "");
+  const path = /^[a-z]:$/i.test(trimmed) ? `${trimmed}\\` : trimmed; // a drive root keeps its backslash ("C:" is relative)
+  if (!path || win32.normalize(path) !== path || /[\x00-\x1f:*?"<>|]/.test(path.slice(2))) return null;
   return path;
+}
+
+/** literalPath, and null as well when the folder is too broad or touches the data root (refuseGrantPath). */
+function literalGrantPath(row: SandboxGrant, home: string, dataRoot: string | null): string | null {
+  const path = literalPath(row);
+  return path && !refuseGrantPath(path, home, dataRoot) ? path : null;
 }
 
 /** ADR-0827. `grants` come from the engine store (loadGrants), which the contained agent cannot write; each
@@ -286,12 +307,13 @@ export function mxcFolderPlan(policy: PolicyFolderPlan, grants: readonly Sandbox
   const readers = policy.grantRx.map(p => normalizeGrantPath(p) + "\\");
   let checks = 0;
   for (const row of grants) {
-    const path = literalGrantPath(row, home, dataRoot);
-    if (!path) continue;
     if (row.unconfirmed) {
-      plan.skipped.push({ entry: path, why: "not confirmed: add the folder again in Security to use it" });
+      const entry = literalPath(row);
+      if (entry) plan.skipped.push({ entry, why: row.revokeOnly ? "not confirmed, and LUCID no longer grants this folder: revoke it in Security" : "not confirmed: add the folder again in Security to use it" });
       continue;
     }
+    const path = literalGrantPath(row, home, dataRoot);
+    if (!path) continue;
     const key = normalizeGrantPath(path);
     if (seen.has(key)) continue;
     seen.add(key); // newest first; never fall through to an older, broader permission
@@ -313,14 +335,20 @@ export function mxcFolderPlan(policy: PolicyFolderPlan, grants: readonly Sandbox
 /** The reason an imported row carries (the old file's own reason and date are the agent's to write). */
 export const UNCONFIRMED_GRANT_REASON = "found in the old grant list in ~/.omp, which the agent could edit";
 
+/** At most this many rows are imported from the old list. Far above what a person grants by hand; a longer list was
+ *  written by the agent, and the rows past it are logged by path so a live permission can still be found. */
+export const LEGACY_GRANT_IMPORT_MAX = 256;
+
 /**
  * ADR-0827: import the pre-0827 store in ~/.omp into the engine store, then delete it. Its rows are unauthenticated
- * (the agent can write the file, and an ACE on a former helper workspace proves nothing), so every well-formed row
- * that refuseGrantPath allows becomes an `unconfirmed` row: listed in Security and revocable (its folder may still
- * carry a live ACE), never launched until the user adds the folder again, which saves a confirmed row. No helper
- * runs and no row is dropped for a cap; the old reason and date are not kept. A folder the engine store already
- * lists keeps its row. Should the delete fail, a later import is harmless: unconfirmed rows never launch.
- * Never throws (boot calls it); returns how many rows were imported.
+ * (the agent can write the file, and an ACE on a former helper workspace proves nothing), so every well-formed,
+ * literal row becomes an `unconfirmed` row: listed in Security and revocable (its folder may still carry a live
+ * ACE), never launched until the user adds the folder again, which saves a confirmed row. A row for a folder LUCID
+ * no longer grants (refuseGrantPath: a whole drive, the home folder or a parent of it, the data root) is imported
+ * too, as `revokeOnly`: an older build may have granted it, and dropping the row while the old file is deleted would
+ * leave its ACE with nothing to revoke. No helper runs; the old reason and date are not kept. A folder the engine
+ * store already lists keeps its row. Should the delete fail, a later import is harmless: unconfirmed rows never
+ * launch. Never throws (boot calls it); returns how many rows were imported.
  */
 export function migrateLegacyGrants(file: string | null = grantsFile(), legacy: string | null = legacyGrantsFile(),
   home: string = homedir(), dataRoot: string | null = engineDataRoot(), now: Date = new Date()): number {
@@ -329,11 +357,14 @@ export function migrateLegacyGrants(file: string | null = grantsFile(), legacy: 
   const seen = new Set(store.grants.map(g => normalizeGrantPath(g.path)));
   const candidates = loadGrants(legacy).grants;
   const imported: SandboxGrant[] = [];
+  const over: string[] = [];
   for (const row of candidates) {
-    const path = literalGrantPath(row, home, dataRoot);
+    const path = literalPath(row);
     if (!path || seen.has(normalizeGrantPath(path))) continue;
     seen.add(normalizeGrantPath(path)); // newest first: one row per folder
-    imported.push({ path, mode: row.mode, grantedAt: now.toISOString(), reason: UNCONFIRMED_GRANT_REASON, unconfirmed: true });
+    if (imported.length >= LEGACY_GRANT_IMPORT_MAX) { over.push(path); continue; }
+    imported.push({ path, mode: row.mode, grantedAt: now.toISOString(), reason: UNCONFIRMED_GRANT_REASON, unconfirmed: true,
+      ...(refuseGrantPath(path, home, dataRoot) ? { revokeOnly: true as const } : {}) });
   }
   try {
     if (imported.length) saveGrants({ grants: [...store.grants, ...imported] }, file);
@@ -342,6 +373,7 @@ export function migrateLegacyGrants(file: string | null = grantsFile(), legacy: 
     return 0;
   }
   console.error(`[sandbox] imported ${imported.length} of ${candidates.length} saved folder grants from ~/.omp as unconfirmed; add a folder again in Security to use it (ADR-0827)`);
+  if (over.length) console.error(`[sandbox] the old grant list had more than ${LEGACY_GRANT_IMPORT_MAX} folders; not imported (any Windows permission on them stays until removed by hand): ${over.join("; ").slice(0, 4000)} (ADR-0827)`);
   try { rmSync(legacy, { force: true }); }
   catch (e) { console.error(`[sandbox] could not delete ${legacy}: ${(e as Error).message}; a later import adds only unconfirmed rows (ADR-0827)`); }
   return imported.length;
