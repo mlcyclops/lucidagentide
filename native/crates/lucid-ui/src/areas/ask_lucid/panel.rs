@@ -492,6 +492,7 @@ impl AskLucid {
             .frame(Frame::new().inner_margin(Margin::symmetric(0, 8)))
             .show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.y = 6.0;
                     let brief = tooltip(
                         button(ui, "Brief me"),
                         "What needs you, what is running, what finished, and what Lucid would do next",
