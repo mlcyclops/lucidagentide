@@ -144,13 +144,32 @@ describe("where an allowed address leads", () => {
     expect(opened).toEqual(["localhost/a", "localhost/b", "localhost/c"]);
   });
 
-  test("hops within one site ask nothing more, a loop ends, and no end is a block", async () => {
+  test("each spelling omp's reader follows is seen, whatever the page says it is", async () => {
+    const tag = (content: string) => `<meta http-equiv="refresh" content="${content}">`, u = other();
+    const as = (text: string, type: string) => () => new Response(text, { headers: { "content-type": type } });
+    const ways: Record<string, () => Response> = {
+      "text after the address": html(tag(`0;url='${u}' x`)), "open quote": html(tag(`0;url='${u}`)),
+      "written-out signs": html(tag(`0;url&equals;${u.replaceAll(".", "&period;")}`)), "a tab in it": html(tag(`0;url=${u.replace("http", "ht&Tab;tp")}`)),
+      "a base": html(`<base href="${new URL("/", u)}">${tag("0;url=page")}`), "another content before": html(`<meta x-content="0;url=/ok" http-equiv=refresh content="0;url=${u}">`),
+      "plain text": as(tag(`0;url=${u}`), "text/plain"), "bytes": as(tag(`0;url=${u}`), "application/octet-stream"),
+      "far down": html(`<!--${"x".repeat(1_500_000)}-->${tag(`0;url=${u}`)}`),
+    };
+    for (const [name, page] of Object.entries(ways)) {
+      expect([name, (await open("/go", { "/go": page }))?.reason]).toEqual([name, expect.stringContaining("not on the list")]);
+      expect([name, opened.filter((o) => !o.startsWith("localhost"))]).toEqual([name, []]);
+    }
+  });
+
+  test("hops within one site ask nothing more, and no end is a block", async () => {
     expect(await open("/a", { "/a": to("/b"), "/b": () => new Response("page") })).toBeUndefined();
     expect(asked).toHaveLength(1);
-    expect(await open("/a", { "/a": to("/b"), "/b": to("/a") })).toBeUndefined(); // a site that waits for its cookie
+    // A site that sends its reader round until the cookie is there.
+    let round = 0;
+    const cookie = () => new Response(null, { status: 302, headers: { location: "/a", "set-cookie": "ok=1; Path=/" } });
+    expect(await open("/a", { "/a": () => (round++ ? new Response("page") : to("/b")()), "/b": cookie })).toBeUndefined();
     let n = 0;
     const endless = new Proxy({}, { get: () => to(`/n${n++}`) });
-    expect(await open("/a", endless)).toMatchObject({ block: true, reason: expect.stringContaining("too often") });
+    expect(await open("/a", endless)).toMatchObject({ block: true, reason: expect.stringContaining("Too many HTTP redirects") });
   });
 
   test("a page that cannot be reached is a block", async () => {
