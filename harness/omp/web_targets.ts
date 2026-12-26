@@ -40,6 +40,18 @@ function webAddress(token: string): string {
   return url;
 }
 
+/** omp takes a whole argument as one address, also with a character that ends an address in a list. When such a character
+ *  stands before an `@`, all up to the `@` is a user name and the host comes after it: `https://a.example'@b.example/`
+ *  opens b.example. `token` is what was found at `at` in `text`; the address behind the `@`, or null. */
+function behindUserName(text: string, at: number, token: string): string | null {
+  const start = at + /^(?:https?:[\\/]*)?/i.exec(token)![0].length;
+  const authority = /^[^\\/?#]*/.exec(text.slice(start))![0];
+  if (start + authority.length <= at + token.length || !authority.includes("@")) return null;
+  const host = start + authority.lastIndexOf("@") + 1;
+  const rest = new RegExp(`^${REST}`).exec(text.slice(host))![0];
+  return webAddress(`${/^http:/i.test(token) ? "http" : "https"}://${rest}`);
+}
+
 function forgeAddress(scheme: string, rest: string): string {
   const [first = "", ...more] = rest.split("/");
   const named = first.includes(".");
@@ -62,10 +74,12 @@ export function webTargets(tool: string, input: unknown): WebTarget[] {
     for (const form of forms) {
       for (const [, scheme, rest] of form.matchAll(FORGE)) add(forgeAddress(scheme!, rest!), true);
       if (tool === "bash") continue;
-      const found = form.match(ADDRESS) ?? [];
+      const matches = [...form.matchAll(ADDRESS)];
+      const found = matches.map((m) => m[0]);
       // `:raw` counts at the end of the whole argument only: a list omp does not split is one address to it.
       const direct = !READER.has(tool) || (found.length === 1 && form.trim() === found[0] && /:raw$/i.test(found[0]));
       for (const token of found) add(webAddress(token), direct);
+      for (const m of matches) { const url = behindUserName(form, m.index, m[0]); if (url) add(url, false); }
     }
   }
   return [...out.values()];
