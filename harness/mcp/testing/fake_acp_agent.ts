@@ -88,6 +88,16 @@ function requestPermission(sessionId: string, toolCall: unknown = { title: "rm -
   return promise;
 }
 
+/** P-ASK.2: omp's approval form for one tool, as it sends it for every tool it does not ask about with
+ *  session/request_permission. */
+function requestApprovalForm(sessionId: string, tool: string): Promise<unknown> {
+  const id = nextId++;
+  const { promise, resolve } = Promise.withResolvers<unknown>();
+  pending.set(id, resolve);
+  write({ jsonrpc: "2.0", id, method: "elicitation/create", params: { mode: "form", sessionId, message: `Allow tool: ${tool}\nDetails of ${tool}`, requestedSchema: { type: "object", properties: { value: { type: "string", enum: ["Approve", "Deny"] } }, required: ["value"] } } });
+  return promise;
+}
+
 /** P-ENDPOINT.1: "[drain]" makes the lane's interject drain call back to the engine exactly as interject_extension
  *  does (engineFetch, the URL and target the engine handed over), and reports how it went: the HTTP status, or the
  *  error's name when no engine answered or the answer was unproven. */
@@ -291,7 +301,9 @@ async function handle(line: string): Promise<void> {
     // P-CTRL-REMOTE.1: "[ask <toolCall JSON>]" in the prompt asks permission for exactly that tool call, in any
     // mode, and the reply reports the outcome - so a test chooses the kind, title, rawInput and locations. Several
     // asks, one per line, are asked in order within the one turn; the reply reports the last outcome.
-    let outcome = MODE === "permission" && !/\[ask \{/.test(promptText) ? await requestPermission(sessionId) : undefined;
+    const form = /\[approve (\S+)\]/.exec(promptText);
+    let outcome = form ? await requestApprovalForm(sessionId, form[1]!)
+      : MODE === "permission" && !/\[ask \{/.test(promptText) ? await requestPermission(sessionId) : undefined;
     for (const scripted of promptText.matchAll(/\[ask (\{.*\})\]/g)) outcome = await requestPermission(sessionId, JSON.parse(scripted[1]!));
     // P-HOLDER.1: "[then Ns]" waits N seconds AFTER the ask was answered, so a test can let the engine go between
     // the answer and the reply.

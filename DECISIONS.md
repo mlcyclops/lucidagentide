@@ -30385,3 +30385,22 @@ A shim cannot pass Bun flags. `BUN_OPTIONS` can, but every program the agent sta
 **Proof.** `desktop/fixtures/policy_cases/` holds the ratings as plain data that a port can read. `make demo-P-POLICY.2` runs them, `make demo-P-EXEC.1`, `make demo-P-GOAL.13`. One test compares the reader with a real `sh`.
 
 **Consequences.** Eight everyday commands of the 251 in `ordinary_commands.json` now ask: `git config` with a value, `git stash`, `git fetch` with `--depth`, and `env` with a variable outside the list. For the commands in the case files the remote lanes keep their answers or get stricter.
+
+## ADR-0863: P-ASK.2, every approval omp asks for goes through LUCID's rules (2026-12-25)
+
+**Status:** accepted. Corrects ADR-0110 and ADR-0338.
+
+**Context.** omp asks its client before a tool call on two routes: `session/request_permission`, and a form (`elicitation/create`) with "Approve" and "Deny". ADR-0110 took the form for a second question after the first and answered it "Approve". With the omp LUCID pins, a call takes one route or the other: the first is for `bash` and for edits that delete or move a file, everything else omp is told to ask about comes as a form. So the rules of ADR-0062 (websites), ADR-0066 (`eval`), ADR-0218 (web access under lockdown) and P-SANDBOX.8 (folder grants) were not applied to those calls, and Ask mode did not ask about a write or a plain edit, which omp was not told to ask about at all.
+
+**Decision.**
+1. The master session and Fleet lanes start omp with `--approval-mode always-ask`. omp then asks about every tool that can write or run something, by its own classes. A new tool or one of an MCP server is asked about without being on a list of LUCID's.
+2. `desktop/tool_approval.ts` reads omp's form as a permission request. The tools LUCID has a rule for (`RULED_TOOLS`, the same list as `tools.approval` in `acp_config.yml`) go through the code that decides `session/request_permission`. For any other tool the mode decides: Ask asks the user, Agent and Plan go on without a card.
+3. The rules read an argument only where omp's text of it cannot be mistaken for another one. A command or a search is read whole or not at all; an argument that is cut or missing is treated as unknown, and the user is asked. The code of `eval` is rated by ADR-0841 as far as omp shows it (its first 2,000 characters).
+4. The plan form ("Approve and execute") goes to the user. Any other form is declined, as LUCID has no form dialog.
+5. In Ask mode a turn whose window is gone refuses the call instead of allowing it.
+6. A Fleet lane works like Agent mode: a write goes on, `eval` asks unless the lane is on full auto or the user allowed it for the session. Web search in a lane follows the user's web search setting and the lockdown. A remote lane's pairing decides by kind and path, neither of which is safe to take from a text, so a person decides about each of these calls, and one omp shows only in part is refused.
+7. The text of a request scrolls inside its card, so a long one leaves the buttons in reach.
+
+**Proof.** `make demo-P-ASK.2`: `ask_mode_live.test.ts` runs the installed omp and the real backend with an offline model (nothing is written or run before the answer, a no leaves the disk as it was, a yes runs the call once; all three tests fail on the code before this change); `tool_approval.test.ts` reads forms written by omp's own prompt builder, also ones made to mislead; `demo_p_ask_2.mjs` presses the buttons of the real cards.
+
+**Consequences.** Ask mode asks for each write and edit, and `eval` asks in Agent mode too, as ADR-0066 says; "Always allow this program" ends that for `eval`. Unattended runs block `eval` as they block a risky command, unless the user or the loop's dial allows it. A sub-agent has nobody to ask: omp refuses it `bash` and `eval` as before, and lets it write once the user has allowed the `task` call.

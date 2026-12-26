@@ -7233,3 +7233,8 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-25):** v2.8.2-beta.5 = 2.8.2-beta.4 plus #1260 (ADR-0860, ADR-0861), #1268 (#1147 ADR-0845, #1149 ADR-0847, #1153 ADR-0846, #1157 ADR-0844, #1164 ADR-0851, #1166 scanner process, #1247 ADR-0862), #1126 (ADR-0840), #908 (ADR-0838), #1023, and the relay and holder dependency updates #1226 and #1227; quiet in What's new; README prerelease links; published by the beta_release dispatch.
 - **stubbed:** no packaged-app pass over the plugin tabs and Preview mute.
 - **next:** that packaged pass on this beta, then the stable cut with the sites, the Tahiti repin and the Intune package.
+
+## P-ASK.2: every approval omp asks for goes through LUCID's rules (ADR-0863)
+- **shipped (2026-12-25):** Ask mode asks before every write, edit and run, `eval`, web and folder requests reach their own rules in every mode and in Fleet lanes, and a form LUCID does not know is declined; `make demo-P-ASK.2`.
+- **stubbed:** nothing.
+- **next:** the Rust chat's own rules (#1197) take the same form.

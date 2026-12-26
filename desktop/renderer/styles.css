@@ -1701,6 +1701,10 @@ body.resizing .sidebar,body.resizing .inspector{transition:none}
 .perm-head{display:flex;align-items:center;gap:8px;padding:9px 12px 4px;color:var(--accent-2);font-weight:600}
 .perm-head .ic{flex:none}
 .perm-body{padding:0 12px 9px;color:var(--txt-2);white-space:pre-wrap;word-break:break-word}
+/* P-ASK.2: a request can carry a whole file or script. It scrolls, so the buttons under it stay in reach. */
+.perm-body,.perm-exec .perm-url{max-height:min(30vh,240px);overflow:auto}
+.perm-body{padding-bottom:0;margin-bottom:9px}
+.perm-exec .perm-url{white-space:pre-wrap}
 .perm-body b{color:var(--cyan)}
 .perm-d{color:var(--txt-3)}
 .perm-actions{display:flex;gap:7px;padding:0 12px 11px;flex-wrap:wrap}
@@ -1745,7 +1749,7 @@ body.resizing .sidebar,body.resizing .inspector{transition:none}
 /* P-EXEC.3: the command buttons stack (Copy on top, TLDR under it) so TLDR sits under Copy with tight
    padding; the explanation drops in below the command row. */
 .perm-exec .perm-egress-target{align-items:flex-start}
-.perm-cmd-btns{flex:none;display:flex;flex-direction:column;gap:4px;align-items:stretch}
+.perm-cmd-btns{flex:none;display:flex;flex-direction:column;gap:6px;align-items:stretch}
 .perm-cmd-btns .perm-copy{justify-content:center;padding:3px 6px}
 .perm-tldr{flex:none;font-family:inherit;font-size:10px;font-weight:700;letter-spacing:.04em;color:var(--txt-3);
   border:1px solid var(--line);background:var(--bg-1);border-radius:6px;padding:2px 6px;cursor:pointer;

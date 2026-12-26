@@ -1191,19 +1191,9 @@ export function classifyExecAsk(toolCall: unknown, toolName: string): { cls: Exe
   return shown === null ? null : { cls: classifyCommand(shown), shown };
 }
 
-/** P-EXEC.2 (ADR-0110): omp (≥16.1) delivers its per-tool "Approve/Deny" approval — and plan-mode
- *  approval — as an ACP FORM elicitation whose single `value` property carries the option strings. Pick
- *  the affirmative option to ACCEPT (this elicitation is a redundant INNER gate that only fires after our
- *  own `session/request_permission` gate already allowed the call), or null to DECLINE — a custom
- *  question with no affirmative option must NOT be auto-answered. Pure; matches whole words only so a
- *  "Deny"-only set never counts as approval. */
-export function elicitationApproval(options: readonly unknown[]): string | null {
-  const opts = (options ?? []).filter((v): v is string => typeof v === "string");
-  return opts.find((v) => /\b(approve|allow|yes|proceed|accept)\b/i.test(v)) ?? null;
-}
-
 /** P-FLEET.L15 (ADR-0338): the ACP response to omp's form elicitation.
- *  `decline` is the fail-closed default: omp reads anything that is not an explicit accept as a denial. */
+ *  `decline` is the fail-closed default: omp reads anything that is not an explicit accept as a denial, and so is a
+ *  reply of another shape (a bare `{ value }`, `{}`), with no prompt shown anywhere. Who may approve: tool_approval.ts. */
 export interface ElicitationAnswer { action: "accept" | "decline"; content?: { value: string } }
 
 /** The option strings omp offered, read from the ONE place it actually puts them.
@@ -1224,20 +1214,6 @@ export function elicitationOptions(params: unknown): string[] {
   if (!value || typeof value !== "object" || !("enum" in value)) return [];
   const list = value.enum;
   return Array.isArray(list) ? list.filter((v): v is string => typeof v === "string") : [];
-}
-
-/** Answer omp's form elicitation by accepting the affirmative option.
- *
- *  This is a REDUNDANT inner gate: it only fires after our authoritative `session/request_permission` gate
- *  already allowed the call, so accepting here re-states a decision a human or an explicit auto-approve
- *  policy already made. A form with no affirmative option is a custom question rather than an approval, and
- *  gets `decline` instead of a synthesized answer, which matches the pre-capability behavior.
- *
- *  The RESPONSE SHAPE is load-bearing too: omp wants `{ action: "accept", content: { value } }`. Returning
- *  a bare `{ value }`, or `{}`, is read as "denied by user" with no prompt shown anywhere. */
-export function elicitationAnswer(params: unknown): ElicitationAnswer {
-  const approve = elicitationApproval(elicitationOptions(params));
-  return approve ? { action: "accept", content: { value: approve } } : { action: "decline" };
 }
 
 /** Pure update: fold a user's choice into the store. Returns a NEW store (never mutates). allow-once /

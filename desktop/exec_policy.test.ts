@@ -7,7 +7,7 @@
 
 import { describe, expect, test } from "bun:test";
 import {
-  applyExecChoice, classifyCommand, classifyEval, clampDialRow, clampExec, elicitationAnswer, elicitationApproval, elicitationOptions, execFloor, execManagedDeny, execVerdict,
+  applyExecChoice, classifyCommand, classifyEval, clampDialRow, clampExec, elicitationOptions, execFloor, execManagedDeny, execVerdict,
   loopVerdict, type ExecStore, type RiskTier,
 } from "./exec_policy.ts";
 
@@ -457,36 +457,6 @@ describe("clampDialRow — managed loop ceiling, tighten-only", () => {
   });
 });
 
-// ── P-EXEC.2 (ADR-0110): the FORM-elicitation approval picker ────────────────────────────────────────
-// omp routes its per-tool "Approve/Deny" approval (and plan-mode approval) through an ACP form
-// elicitation; elicitationApproval picks the affirmative option to accept, or null to decline.
-describe("elicitationApproval (omp form-elicitation approve/deny)", () => {
-  test("accepts a tool-approval select", () => {
-    expect(elicitationApproval(["Approve", "Deny"])).toBe("Approve");
-  });
-  test("accepts plan-mode approval", () => {
-    expect(elicitationApproval(["Approve and execute", "Keep planning", "Cancel"])).toBe("Approve and execute");
-  });
-  test("matches other affirmatives case-insensitively", () => {
-    expect(elicitationApproval(["Allow"])).toBe("Allow");
-    expect(elicitationApproval(["yes", "no"])).toBe("yes");
-    expect(elicitationApproval(["Proceed anyway", "Abort"])).toBe("Proceed anyway");
-  });
-  test("declines (null) when there is NO affirmative option — a custom question", () => {
-    expect(elicitationApproval(["Deny"])).toBeNull();          // a deny-only set is never approval
-    expect(elicitationApproval(["Red", "Green", "Blue"])).toBeNull();
-    expect(elicitationApproval([])).toBeNull();
-  });
-  test("matches whole words only — 'disallow'/'yesterday' are not approval", () => {
-    expect(elicitationApproval(["disallowed"])).toBeNull();
-    expect(elicitationApproval(["yesterday"])).toBeNull();
-  });
-  test("fail-safe on junk input (non-strings, non-array)", () => {
-    expect(elicitationApproval([1, null, {}, "Deny"] as unknown[])).toBeNull();
-    expect(elicitationApproval([1, "Approve"] as unknown[])).toBe("Approve");
-  });
-});
-
 // P-FLEET.L15 (ADR-0338): the WIRE SHAPE, pinned. A fleet lane hand-rolled this and guessed both halves
 // wrong, which denied every bash and eval call for as long as it shipped, with no prompt shown to anyone.
 // These tests exist so the shape is documented by assertion rather than by whoever reads omp's source next.
@@ -522,42 +492,6 @@ describe("elicitationOptions (where omp actually puts the choices)", () => {
     ]) {
       expect(elicitationOptions(bad)).toEqual([]);
     }
-  });
-});
-
-describe("elicitationAnswer (the response shape omp requires)", () => {
-  const real = (...vals: string[]) => ({ requestedSchema: { properties: { value: { enum: vals } } } });
-
-  test("an approval form is ACCEPTED with the chosen value nested under content", () => {
-    // A bare `{ value }` or a `{}` is read by omp as "denied by user" with no prompt anywhere. The nesting
-    // is the difference between a lane that runs commands and a lane that cannot.
-    expect(elicitationAnswer(real("Approve", "Deny"))).toEqual({ action: "accept", content: { value: "Approve" } });
-  });
-
-  test("a form with no affirmative option DECLINES rather than synthesizing an answer", () => {
-    // A custom question is not an approval, so we do not invent a choice for the user.
-    expect(elicitationAnswer(real("Red", "Green"))).toEqual({ action: "decline" });
-    expect(elicitationAnswer(real("Deny"))).toEqual({ action: "decline" });
-  });
-
-  test("THE BUG, end to end: the shape the lane used to receive now still declines cleanly", () => {
-    // Proves the failure was in the READ, not in omp: fed the lane's guessed shape, the shared answerer
-    // declines explicitly (a valid ACP response) rather than returning `{}` (which omp treats as denial
-    // but which is also not a well-formed answer).
-    expect(elicitationAnswer({ options: ["Approve", "Deny"] })).toEqual({ action: "decline" });
-  });
-
-  test("garbage declines, never throws and never accepts", () => {
-    for (const bad of [null, undefined, 0, "", [], true, {}]) {
-      expect(elicitationAnswer(bad)).toEqual({ action: "decline" });
-    }
-  });
-
-  test("the accepted value is one of the offered options, never a fabricated string", () => {
-    const offered = ["Approve and run", "Deny"];
-    const a = elicitationAnswer(real(...offered));
-    expect(a.action).toBe("accept");
-    expect(offered).toContain(a.content?.value);
   });
 });
 
