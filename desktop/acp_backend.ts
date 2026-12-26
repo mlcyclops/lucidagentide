@@ -44,9 +44,9 @@ import { recordLatency } from "./latency_log.ts"; // P-EVAL.2 (ADR-0187): per-tu
 import { beginStepTurn, endStepTurn, noteStepEvent } from "./session_steps.ts"; // P-RESUME.1 (ADR-0171)
 import { isLearnableAssistantText } from "./thinking_governance.ts";
 import { recordBlock } from "./security_log.ts";
-import { bunProbeVerdict, OMP_PROBE_TIMEOUT_MS, type OmpResolution, resolveOmpBin, resolveOmpBinAsync } from "./omp_bin.ts"; // one probed omp resolver, shared with dev.ts + agent_run.ts
+import { bunProbeVerdict, OMP_PROBE_TIMEOUT_MS, ompEntryOf, ompHeadLength, ompLaunch, type OmpResolution, resolveOmpBin, resolveOmpBinAsync } from "./omp_bin.ts"; // one probed omp resolver, shared with dev.ts + agent_run.ts
 import { gatePath, gateRefusal, repoAsset, resolvedRepo } from "./repo_root.ts"; // P-GATE-PATH.1 (ADR-0356): one probed repo root, never import.meta.dir
-import { activeAccountId, addModelsSeen, asksageOnly, attribution, checkerModel, chosenModel, localProviderPrefixes, judgeFailures, judgmentOverlayFile, judgmentProvider, lastModel, listLocalProviders, load as loadSettings, mcpServersForAcp, modelRolesOverlayFile, modelsSeen, perCallModelOverlayFile, perCallModelSetting, resultWindowOverlayFile, resultWindowSetting, sessionMode, setCheckerModel, setLastModel, voiceSettings } from "./settings_store.ts";
+import { activeAccountId, addModelsSeen, asksageOnly, attribution, checkerModel, chosenModel, localProviderPrefixes, judgeFailures, judgmentOverlayFile, judgmentProvider, lastModel, listLocalProviders, load as loadSettings, mcpServersForAcp, modelRolesOverlayFile, modelsSeen, perCallModelOverlayFile, perCallModelSetting, resultWindowOverlayFile, resultWindowSetting, setCheckerModel, setLastModel, voiceSettings } from "./settings_store.ts";
 import { heavyRoleModel, writeModelRolesOverlay } from "./model_roles.ts"; // P-MODEL.8 (ADR-0448)
 import { chatModelContextWindow, resolveResultWindow, spillFromRawOutput, type ResultSpill } from "./result_window.ts"; // P-CTX.2b (ADR-0579)
 import { writeResultWindowOverlay } from "./result_window_overlay.ts";
@@ -56,7 +56,7 @@ import { bannedJudges, judgeBanEnv } from "../harness/judgment/judge_bans.ts"; /
 import type { JudgmentReport } from "../harness/judgment/trace.ts"; // P-JEV.2 (ADR-0377): the per-turn judgment trace
 import { managedAsksageOnly, managedConfig, managedRequireIsolation, managedSandboxFoldersLocked, managedSandboxLocksOn, modelAllowed } from "./managed_config.ts";
 import { hostGit } from "./host_git.ts";
-import { appContainerRuntimeGrants, carriedAgentEnv, laneContainmentRefusal, lanePosture, windowsCommandLineVerdict, discoverGitRoot, gitCmdDir, gitExe, loopbackExempted, parseOmpShellPath, prependPathOverlay, resolveBackend, runtimeProbeVerdict, sandboxDisclosure, wrapForProfile, type BackendResolution, type SandboxCtx, type SandboxDecision, type SandboxFallback, type SandboxPlan, type SandboxProxy } from "../harness/runs/sandbox_exec.ts"; // P-SANDBOX.1 (ADR-0157)
+import { appContainerRuntimeGrants, carriedAgentEnv, laneContainmentRefusal, lanePosture, windowsCommandLineVerdict, discoverGitRoot, gitCmdDir, loopbackExempted, parseOmpShellPath, prependPathOverlay, resolveBackend, runtimeProbeVerdict, sandboxDisclosure, wrapForProfile, type BackendResolution, type SandboxCtx, type SandboxDecision, type SandboxFallback, type SandboxPlan, type SandboxProxy } from "../harness/runs/sandbox_exec.ts"; // P-SANDBOX.1 (ADR-0157)
 import { mxcRequestFileOf, type MxcHost } from "../harness/runs/sandbox_mxc.ts"; // P-MXC.1 (ADR-0441)
 import type { HeldSpawn } from "./lane_holder.ts"; // P-SANDBOX.21 (ADR-0826)
 import { mxcHost, mxcOffer, releaseMxcRequest } from "./mxc_runtime.ts"; // P-MXC.1 (ADR-0441): the staged, verified MXC executor
@@ -68,7 +68,7 @@ import { dataRootRefusal, userTurnedSandboxOff } from "./sandbox_control.ts"; //
 import { approveFolder, managedPolicyFolderPlan, verifiedMxcFolders, type GrantMode } from "./sandbox_grants.ts"; // P-SANDBOX.8: user-approved directory grants
 import { caps, type ProfileCaps } from "../harness/runs/profiles.ts";
 import { recommendCheckerModel, resolveCheckerModel, resolveGovernedModel, withSeenModels, type ModelOption, type ModelResolution } from "./checker_model.ts";
-import { enclaveHostSet, enclaveProviderSet, isAsksageRouted, isLockdownRoutable, lockdownEgressExempt, LOCKDOWN_SWITCH_FAILED_ERROR } from "./lockdown_route.ts"; // CUI lockdown: AskSage + DGX enclave routes
+import { enclaveProviderSet, isAsksageRouted, isLockdownRoutable, LOCKDOWN_SWITCH_FAILED_ERROR } from "./lockdown_route.ts"; // CUI lockdown: AskSage + DGX enclave routes
 import { resolveStartupModel } from "./startup_model.ts"; // P-MODEL.1 (ADR-0250): fresh-session picker default
 import { isLocalModel, providerAllowedOnPlatform, providerPrefixOf } from "./renderer/model_families.ts"; // P-MODEL.6: platform-bound providers
 import { GATEWAY, MAJORS, OTHERS, providerAuth, typesafeKeySet, type ProviderAuth } from "./auth_status.ts";
@@ -78,7 +78,7 @@ import { enforceOneActiveOauth } from "./auth_vault.ts"; // P-ACCT.2 (ADR-0831):
 import { matchesUsageLimitText } from "@oh-my-pi/pi-ai/error";
 import { providerForModel } from "./renderer/budget_gate.ts"; // DOM-free (see its header note)
 import { parseGoalVerdict } from "./goal_verdict.ts";
-import { appendGoalIteration, appendRunLog, finishGoalMemory, type GoalMemory, readRunLog, resumeGoalMemory, saveGoalReport, savePreflightReport, startGoalMemory } from "./goal_memory.ts";
+import { appendGoalIteration, appendRunLog, finishGoalMemory, type GoalMemory, loopIdOf, readRunLog, resumeGoalMemory, saveGoalReport, savePreflightReport, startGoalMemory } from "./goal_memory.ts";
 import { extractUrls, type IterStat, type LocStat, type LoopBlock, type LoopMetrics, type LoopOutcome, normalizeToolName, parseNumstat, renderLoopReport, stallSignature, summarizeLoop } from "./loop_report.ts";
 import { type LoopDial, clampDialRow, loopVerdict } from "./exec_policy.ts";
 import { type PendingCall, type PendingView, parseTaskCall, pendingSnapshot, settleToolCall, trackToolCall } from "./turn_pending.ts"; // P-STALL.2 (ADR-0263)
@@ -95,11 +95,10 @@ import { aggregateRuns, type LoopRunRecord, type RunStats, summarizeRunStats, to
 import { addTurnSpend, type LoopSpend, newLoopSpend, normalizeBudget, overBudget } from "./loop_budget.ts";
 import { formatSpend } from "./loop_report.ts";
 import { assessReadiness, maturedGoalFrom, mergeMatured, parsePreflightJson, type PreflightSpec, preflightSystemPrompt, preflightUserPrompt, type ReadinessReport, relevantPriorRuns, renderLoopDesign, successCriteria, summarizePriorRuns } from "./loop_preflight.ts";
-import { execFileSync } from "node:child_process";
 import { type Automation, agentAutomationGate, listAutomations, nextDueAutomation, updateAutomation } from "./automations.ts";
 import { loadSpecFile, loadSpecTrust } from "../harness/agent/file_store.ts"; // P-AGENT.14: scheduled agent runs
 import { startAgentRun } from "./agent_run.ts"; // P-AGENT.14: same gated pipeline as the Builder's Run
-import { type EgressChoice, egressDecisionDetailed, egressPosture, extractHost, isLocalFileTarget, recordEgress } from "./egress_policy.ts";
+import { type EgressChoice, type EgressDecision, egressDecisionDetailed, egressPosture, extractHost, isLocalFileTarget, recordEgress } from "./egress_policy.ts";
 import { withinCallBudget } from "./network_whitelist.ts";
 import { normalizePreviewPath, previewOpenPath, previewablePath } from "./preview_resolve.ts";
 import { agentBuilderOpenSpec } from "../harness/agent/handoff.ts"; // P-AGENT.8.2: chat -> Agent Builder handoff
@@ -108,7 +107,10 @@ import { slashCommandCreateDraft } from "../harness/commands/handoff.ts"; // P-C
 import type { UserCommand } from "../harness/commands/spec.ts";
 import type { SecretRequestView } from "./secret_intake_view.ts"; // P-SECRET-INTAKE.1 (ADR-0476)
 import { gateDenyReason } from "./gate_audit.ts";
-import { type ElicitationAnswer, type ExecChoice, type ExecClass, EXEC_TOOLS, askToolName, classifyCommand, classifyEval, elicitationAnswer, elicitationOptions, execCommand, execStore, execVerdict, recordExec } from "./exec_policy.ts";
+import { type ElicitationAnswer, type ExecChoice, type ExecClass, EXEC_TOOLS, askToolName, classifyCommand, classifyEval, denies, elicitationOptions, execCommand, execStore, execVerdict, recordExec } from "./exec_policy.ts";
+import { RULED_TOOLS, type WebTarget } from "../harness/omp/web_targets.ts";
+import { ASK_ALL_ARGS, planApproval, toolApproval } from "./tool_approval.ts"; // P-ASK.2 (ADR-0863)
+import { cuiLocked, lockdownBlocks, type WebAnswer, WebReads, webReadRule, type WebRule } from "./web_read_policy.ts"; // P-EGRESS.3 (ADR-0864)
 import { toolFailureCommand, toolFailureDetail, toolFailureReason } from "./tool_failure.ts";
 import { writeShoppingSkillsOverlay } from "./shopping_skills.ts";
 
@@ -545,14 +547,14 @@ function agentSandboxCtx(res: Extract<BackendResolution, { ok: true }>, ompBin: 
 }
 
 /** P-SANDBOX.10 (ADR-0387) + P-SANDBOX.21 (ADR-0826): did the real runtime start through `plan`'s wrap? The
- *  probe runs `<omp> --version` through the same wrap; and on Windows the real spawn must also fit in a command
- *  line, which the short probe does not show. */
-async function containedRuntimeVerdict(backend: Extract<BackendResolution, { ok: true }>["backend"], plan: { cmd: string; args: string[] }, ompBin: string, profileCaps: ProfileCaps, ctx: SandboxCtx & { userFolders?: string[] }): Promise<ReturnType<typeof runtimeProbeVerdict>> {
+ *  probe runs `<omp> --version` through the same wrap (`ompHead`: the argv that starts omp, ADR-0838); and on
+ *  Windows the real spawn must also fit in a command line, which the short probe does not show. */
+async function containedRuntimeVerdict(backend: Extract<BackendResolution, { ok: true }>["backend"], plan: { cmd: string; args: string[] }, ompHead: string[], profileCaps: ProfileCaps, ctx: SandboxCtx & { userFolders?: string[] }): Promise<ReturnType<typeof runtimeProbeVerdict>> {
   if (process.platform === "win32") {
     const fits = windowsCommandLineVerdict([plan.cmd, ...plan.args]);
     if (!fits.ok) return fits;
   }
-  return appContainerRuntimeProbe(JSON.stringify([plan.cmd, backend.name, ompBin, profileCaps, ctx]), () => backend.wrap([ompBin, "--version"], profileCaps, ctx), !ctx.userFolders?.length);
+  return appContainerRuntimeProbe(JSON.stringify([plan.cmd, backend.name, ompHead, profileCaps, ctx]), () => backend.wrap([...ompHead, "--version"], profileCaps, ctx), !ctx.userFolders?.length);
 }
 
 /** P-SANDBOX.21 (ADR-0826): a fleet lane's omp spawn, contained the way the main session's is. `copy` is the lane
@@ -577,13 +579,14 @@ export async function containLaneSpawn(laneId: string, spawn: HeldSpawn, cwd: st
   const roots: AgentRuntimeRoots = copy
     ? { repoRoot: join(copy, "repo"), bunBin: join(copy, "runtimes", process.platform === "win32" ? "bun.exe" : "bun"), env: spawn.env }
     : { repoRoot: resolvedRepo().root, bunBin: process.env.LUCID_BUN_BIN, env: spawn.env };
-  const ctx = agentSandboxCtx(res, spawn.cmd, cwd, proxy, roots);
-  const d = wrapForProfile({ argv: [spawn.cmd, ...spawn.args], caps: profileCaps, ctx, resolution: res });
+  const argv = [spawn.cmd, ...spawn.args];
+  const ctx = agentSandboxCtx(res, ompEntryOf(argv, process.platform), cwd, proxy, roots);
+  const d = wrapForProfile({ argv, caps: profileCaps, ctx, resolution: res });
   if (d.action === "refuse") throw new Error(`agent "${laneId}" was not started: ${d.reason}`);
   const runtime = res.backend.name;
   const request = runtime === "mxc" ? mxcRequestFileOf(d.plan.args) : null;
   if (runtime === "appcontainer" || runtime === "mxc") {
-    const verdict = await containedRuntimeVerdict(res.backend, d.plan, spawn.cmd, profileCaps, ctx);
+    const verdict = await containedRuntimeVerdict(res.backend, d.plan, argv.slice(0, ompHeadLength(argv, process.platform)), profileCaps, ctx);
     if (!verdict.ok) {
       releaseMxcRequest(request);
       if (ctx.userFolders?.length) throw new Error(`agent "${laneId}" was not started: ${folderGrantRefusal(ctx.userFolders, verdict.reason, process.platform, new Date().toISOString()).execBlocked}`);
@@ -653,8 +656,15 @@ export async function fleetLaneArgv(workspace: string = currentWorkspace()): Pro
   const artifactToolArgs = existsSync(ARTIFACT_TOOLS_EXT) ? ["-e", ARTIFACT_TOOLS_EXT] : []; // P-CAP.1a (ADR-0589)
   const ownArgs = [...(existsSync(CHECKIN_EXT) ? ["-e", CHECKIN_EXT] : []), ...(existsSync(COMMIT_GATE_EXT) ? ["-e", COMMIT_GATE_EXT] : [])]; // P-OWN.1
   const redactArgs = existsSync(VAULT_REDACT_EXT) ? ["-e", VAULT_REDACT_EXT] : []; // last: see VAULT_REDACT_EXT
-  const argv = [ompBin(), "acp", "-e", GATE, ...mcpGateArgs, "-e", ASKSAGE, "-e", AZURE_ENTRA, ...artifactToolArgs, ...interjectArgs, ...ownArgs, ...STREAM_BEAT_ARGS, ...USAGE_CAPTURE_ARGS, ...redactArgs, ...(await ompConfigArgs(workspace)), "--append-system-prompt", `${DELEGATION_POLICY}\n\n${BUILD_POLICY}`];
+  const argv = [...ompLaunch(ompBin()), "acp", "-e", GATE, ...mcpGateArgs, "-e", ASKSAGE, "-e", AZURE_ENTRA, ...artifactToolArgs, ...interjectArgs, ...ownArgs, ...STREAM_BEAT_ARGS, ...USAGE_CAPTURE_ARGS, ...redactArgs, ...(await ompConfigArgs(workspace)), ...ASK_ALL_ARGS, "--append-system-prompt", `${DELEGATION_POLICY}\n\n${BUILD_POLICY}`];
   return { cmd: argv[0]!, args: argv.slice(1) };
+}
+
+/** P-ASK.2 (ADR-0863): a lane's web search, by the rules of the main session's (`session/request_permission` below):
+ *  never from a CUI session under AskSage lockdown, else unasked when the user's settings allow web search. */
+export function laneWebSearch(sessionId: string | null): "allow" | "ask" | "block" {
+  if (cuiLocked(sessionId)) return "block";
+  return egressPosture().allowWebSearch ? "allow" : "ask";
 }
 
 /** P-INTERJECT.1: the per-child env overlay that routes mid-turn operator notes to ONE omp child.
@@ -1139,23 +1149,27 @@ class Backend {
     try { this.gateDiag.push({ at: Date.now(), ...rec }); if (this.gateDiag.length > 200) this.gateDiag.shift(); } catch { /* never break the gate on a log */ }
   }
 
-  /** P-EXEC.2 (ADR-0110): answer omp's FORM elicitation — its per-tool "Approve/Deny" approval and
-   *  plan-mode approval. omp maps a `select` to a one-property schema `{ value: { enum: [...] } }`; we
-   *  accept the affirmative option (Approve/Allow/Yes/Proceed) because this elicitation is a redundant
-   *  INNER gate that only fires AFTER our authoritative `session/request_permission` gate already
-   *  allowed the call. A non-approval elicitation (a custom question with no affirmative option) gets no
-   *  synthesized answer — declined, matching the pre-capability behavior where such prompts returned no
-   *  value. Surfaced in the gate diagnostics (developer mode) for the Logs panel. */
-  // P-FLEET.L15 (ADR-0338): the option-reading and answer-building moved to `exec_policy` so fleet lanes
-  // share this EXACT logic instead of hand-rolling it. The lane's own version guessed both the options path
-  // and the response shape wrong and therefore denied every gated tool call. What stays here is the only
-  // part that is genuinely backend-specific: the developer-mode gate diagnostic.
-  private answerElicitation(params: unknown): ElicitationAnswer {
-    const opts = elicitationOptions(params);
-    const answer = elicitationAnswer(params);
-    const chosen = answer.action === "accept" ? answer.content?.value : null;
-    this.recordGateDiag({ kind: "elicitation", options: opts.slice(0, 8), decision: chosen ? `accept:${chosen}` : "decline" });
+  /** P-ASK.2 (ADR-0863): answer one of omp's forms. A tool approval goes through the same rules as
+   *  `session/request_permission` (`permit`), a plan approval to the user. Any other form is declined: LUCID has
+   *  no form dialog, and an answer nobody gave must not read as a yes. */
+  private async answerElicitation(params: unknown, permit: (params: unknown) => Promise<unknown>): Promise<ElicitationAnswer> {
+    const call = toolApproval(params);
+    const plan = call ? null : planApproval(params);
+    let answer: ElicitationAnswer = { action: "decline" };
+    if (call) answer = call.answer(await (RULED_TOOLS.has(call.tool) ? permit(call.request) : this.permitByMode(call.request, call.request.options)));
+    else if (plan && this.askActive && this.listener) answer = plan.answer(await this.askUser(plan.request, plan.request.options));
+    this.recordGateDiag({ kind: "elicitation", tool: call?.tool ?? (plan ? "plan" : ""), options: elicitationOptions(params).slice(0, 8), decision: answer.action });
     return answer;
+  }
+
+  /** A call no rule of LUCID's covers: Ask mode asks the user, Agent and Plan mode allow it. In Ask mode a turn
+   *  whose window is gone has nobody to ask, so the call is refused. */
+  private permitByMode(params: any, opts: any[]): Promise<any> {
+    if (this.permissionMode === "ask" && this.askActive) {
+      return this.listener ? this.askUser(params, opts) : Promise.resolve({ outcome: { outcome: "cancelled" } });
+    }
+    const a = opts.find((o) => /allow/i.test(o.kind ?? o.optionId ?? "")) ?? opts[0];
+    return Promise.resolve(a ? { outcome: { outcome: "selected", optionId: a.optionId } } : { outcome: { outcome: "cancelled" } });
   }
 
   // Turn-lifecycle diagnostics (developer mode). Prints to the dev-server console so a hung long
@@ -1196,7 +1210,7 @@ class Backend {
     const proxy = res.backend.isolates && profileCaps.canNetwork ? await agentEgressProxy() : undefined;
     let ctx: SandboxCtx & { userFolders?: string[] };
     try {
-      ctx = agentSandboxCtx(res, argv[0]!, currentWorkspace(), proxy, { repoRoot: resolvedRepo().root, bunBin: process.env.LUCID_BUN_BIN, env: { ...process.env, ...childEnv } });
+      ctx = agentSandboxCtx(res, ompEntryOf(argv, process.platform), currentWorkspace(), proxy, { repoRoot: resolvedRepo().root, bunBin: process.env.LUCID_BUN_BIN, env: { ...process.env, ...childEnv } });
     } catch (e) {
       // ADR-0827: the panel shows why the agent cannot start (the data root refusal), not the previous posture.
       this.sandboxExecBlock = (e as Error).message;
@@ -1215,7 +1229,7 @@ class Backend {
     // the disclosed passthrough (or blocks exec under managed require-isolation), with the reason logged. P-SANDBOX.21
     // (ADR-0826 amendment 3): fleet lanes follow the posture recorded here (containLaneSpawn, lanePosture).
     if (res.backend.name === "appcontainer" || res.backend.name === "mxc") {
-      const verdict = await containedRuntimeVerdict(res.backend, d.plan, argv[0]!, profileCaps, ctx);
+      const verdict = await containedRuntimeVerdict(res.backend, d.plan, argv.slice(0, ompHeadLength(argv, process.platform)), profileCaps, ctx);
       if (!verdict.ok) {
         releaseMxcRequest(mxcRequestFileOf(d.plan.args)); // ADR-0826 amendment 2: this plan is not spawned
         if (ctx.userFolders?.length) {
@@ -1309,7 +1323,7 @@ class Backend {
         // user sees the refusal in chat and `this.starting` is cleared for a retry after a repair.
         if (!GATE) throw new Error(gateRefusal());
         // P-BOOTPERF.1 (ADR-pending): probe omp off the event loop; the engine keeps serving meanwhile.
-        const ompArgv = [await ompBinAsync(), "acp", "-e", GATE, ...mcpGateArgs, "-e", ASKSAGE, "-e", AZURE_ENTRA, ...previewArgs, ...codegraphArgs, ...knowledgeArgs, ...artifactToolArgs, ...agentBuilderArgs, ...slashCmdArgs, ...fleetArgs, ...sandboxGrantArgs, ...interjectArgs, ...ownArgs, ...browserArgs, ...secretArgs, ...designArgs, ...driftArgs, ...openfilmArgs, ...img2threejsArgs, ...toolMetaArgs, ...judgmentArgs, ...STREAM_BEAT_ARGS, ...USAGE_CAPTURE_ARGS, ...redactArgs, ...(await ompConfigArgs()), "--append-system-prompt", appendedPolicy];
+        const ompArgv = [...ompLaunch(await ompBinAsync()), "acp", "-e", GATE, ...mcpGateArgs, "-e", ASKSAGE, "-e", AZURE_ENTRA, ...previewArgs, ...codegraphArgs, ...knowledgeArgs, ...artifactToolArgs, ...agentBuilderArgs, ...slashCmdArgs, ...fleetArgs, ...sandboxGrantArgs, ...interjectArgs, ...ownArgs, ...browserArgs, ...secretArgs, ...designArgs, ...driftArgs, ...openfilmArgs, ...img2threejsArgs, ...toolMetaArgs, ...judgmentArgs, ...STREAM_BEAT_ARGS, ...USAGE_CAPTURE_ARGS, ...redactArgs, ...(await ompConfigArgs()), ...ASK_ALL_ARGS, "--append-system-prompt", appendedPolicy];
         // P-VAULT-ENV.1 (ADR-0477): this workspace's scoped secrets, under everything the plan sets. The
         // request_secret URL + master-only token and the names the redaction hook hides ride this spawn only.
         // P-INTERJECT.1: the master session drains operator notes addressed to "master".
@@ -1489,15 +1503,9 @@ class Backend {
           }
         };
         acp.onRequest = async (m, params) => {
-          // P-EXEC.2 (ADR-0110): omp (≥16.1) routes its per-tool "Approve/Deny" approval — and plan-mode
-          // approval — through an ACP FORM elicitation (`elicitation/create`), gated on the client
-          // advertising `elicitation.form`. This approval runs as an INNER wrapper, AFTER (and only if)
-          // our `session/request_permission` gate already allowed the call — so it is a redundant second
-          // gate. We advertise the capability (in `initialize`) and answer here: pick the affirmative
-          // option so an already-gated call proceeds. Without this omp's `select()` returned `undefined`,
-          // which its tool wrapper treats as "Tool call denied by user" — silently failing EVERY
-          // bash/eval/edit/delete call with no prompt (the exact "denied without being asked" bug).
-          if (m === "elicitation/create") return this.answerElicitation(params);
+          // P-ASK.2 (ADR-0863): omp sends `session/request_permission` for bash, deletes and moves only. Every
+          // other approval (eval, web search, the browser, a write, an MCP tool, a plan) comes as a form.
+          if (m === "elicitation/create") return this.answerElicitation(params, async (request) => acp.onRequest!("session/request_permission", request));
           if (m === "session/request_permission") {
             const opts: any[] = params?.options ?? [];
             const tc = params?.toolCall ?? params?.tool_call ?? {};
@@ -1529,7 +1537,7 @@ class Backend {
               // always blocks. A block is recorded for the AAR. Default dial (unset) = safest (T0 only).
               if (this.goalActive && this.loopDial) {
                 // P-AUTO.FULL1 (ADR-0639): even a full-auto (T4) dial never runs a program the org's managed policy denies.
-                const managedDenied = !!cls.key && (execStore().denyPrograms ?? []).includes(cls.key);
+                const managedDenied = denies(execStore(), cls.key);
                 if (!managedDenied && loopVerdict(this.loopDial.shell, cls.tier) === "auto") return approveOpt();
                 this.loopBlocks.push({ iter: this.loopIter, tool: cls.key ?? "shell", tier: cls.tier, reason: managedDenied ? "managed-deny" : cls.alwaysPrompt ? "catastrophic" : "risk-dial" });
                 // P-ENT.2: a loop dial/catastrophic block is a SecurityEvent (fail-safe; never throws).
@@ -1541,7 +1549,7 @@ class Backend {
               // P-GATE-DIAG.1: record WHY this exec call gets its outcome (esp. a no-prompt block).
               this.recordGateDiag({ kind: "exec", tool: cls.key ?? toolName, tier: cls.tier, askActive: this.askActive, listener: !!this.listener, goalActive: this.goalActive, autoRunning: this.autoRunning, interactive, verdict, decision: verdict === "allow" ? "allow" : (verdict === "prompt" && interactive) ? "prompt" : "block(no-ui)" });
               if (verdict === "allow") return approveOpt();
-              if (verdict === "prompt" && interactive) return this.askExec(params, opts, cls, isEvalTool ? "eval" : (cmd ?? toolName));
+              if (verdict === "prompt" && interactive) return this.askExec(params, opts, cls, String(params?.detail ?? (isEvalTool ? "eval" : (cmd ?? toolName))));
               // P-ENT.2: an exec call blocked with no human to ask (unattended risky / catastrophic).
               emitSecurityEvent({ category: "exec", type: "exec_decision", decision: "block", severity: cls.alwaysPrompt ? "critical" : "high", tool: cls.key ?? "shell", tier: cls.tier, reason: cls.reason, sessionId: this.sessionId ?? undefined });
               return { outcome: { outcome: "cancelled" } }; // block: unattended risky, catastrophic, or no UI to ask
@@ -1569,8 +1577,7 @@ class Backend {
               // to the normal whitelist/approval posture. Never for a
               // web_search call: that goes to omp's public search providers whatever URL it carries.
               const isWebSearch = toolName.includes("web_search") || toolName.includes("web-search");
-              if (this.asksageLocked() && sessionMode(this.sessionId ?? "") === "cui" && !localFile
-                && (isWebSearch || !lockdownEgressExempt(target, enclaveHostSet(listLocalProviders(), managedAsksageOnly())))) {
+              if (!localFile && (isWebSearch ? cuiLocked(this.sessionId) : lockdownBlocks(target, this.sessionId))) {
                 this.recordGateDiag({ kind: "egress", tool: toolName.slice(0, 40), target: (target ?? "").slice(0, 80), localFile: false, askActive: this.askActive, listener: !!this.listener, goalActive: this.goalActive, autoRunning: this.autoRunning, decision: "block(asksage-lockdown-cui)" });
                 emitSecurityEvent({ category: "egress", type: "egress_decision", decision: "block", severity: "high", tool: "egress-lockdown-cui", reason: `public web egress blocked: CUI session under AskSage lockdown · ${target ?? toolName}`.slice(0, 200), sessionId: this.sessionId ?? undefined });
                 return { outcome: { outcome: "cancelled" } };
@@ -1589,17 +1596,7 @@ class Backend {
               const d = !localFile && !!target
                 ? egressDecisionDetailed(target, { project: currentWorkspace(), loop: inLoop })
                 : { verdict: "prompt" as const, via: "host" as const };
-              let standingAllow = d.verdict === "allow";
-              if (standingAllow && d.via === "whitelist" && inLoop && d.entry?.callBudget != null) {
-                const host = extractHost(target!) ?? target!;
-                const used = this.loopHostCalls.get(host) ?? 0;
-                if (!withinCallBudget(used, d.entry.callBudget)) {
-                  standingAllow = false; // budget exhausted this loop → no longer auto-allowed
-                  this.loopBlocks.push({ iter: this.loopIter, tool: "egress", tier: "T2", reason: "call-budget" });
-                } else {
-                  this.loopHostCalls.set(host, used + 1);
-                }
-              }
+              const standingAllow = this.standingEgress(d, target ?? "");
               // P-GATE-DIAG.1: record WHY this egress call gets its outcome (esp. a no-prompt block).
               this.recordGateDiag({ kind: "egress", tool: toolName.slice(0, 40), target: (target ?? "").slice(0, 80), localFile, askActive: this.askActive, listener: !!this.listener, goalActive: this.goalActive, autoRunning: this.autoRunning, decision: standingAllow ? "allow(standing)" : (this.askActive && this.listener) ? "prompt" : "block(no-ui)" });
               if (standingAllow) {
@@ -1612,11 +1609,7 @@ class Backend {
               emitSecurityEvent({ category: "egress", type: "egress_decision", decision: "block", severity: "medium", tool: localFile ? "egress-local-file" : "egress", reason: `blocked (no UI to ask) · ${target ?? toolName}`.slice(0, 200), sessionId: this.sessionId ?? undefined });
               return { outcome: { outcome: "cancelled" } }; // no UI to ask → block the egress
             }
-            // Ask mode (and only inside a live chat turn): hand the decision to the user.
-            if (this.permissionMode === "ask" && this.askActive && this.listener) return this.askUser(params, opts);
-            // Agent / Plan: auto-approve.
-            const a = opts.find((o) => /allow/i.test(o.kind ?? o.optionId ?? "")) ?? opts[0];
-            return a ? { outcome: { outcome: "selected", optionId: a.optionId } } : { outcome: { outcome: "cancelled" } };
+            return this.permitByMode(params, opts);
           }
           return {};
         };
@@ -1824,7 +1817,7 @@ class Backend {
     this.emit({
       type: "permission", id,
       tool: String(tc.kind ?? tc.title ?? params?.tool ?? "tool"),
-      detail: String(tc.title ?? tc.rawInput?.command ?? ""),
+      detail: String(params?.detail ?? tc.title ?? tc.rawInput?.command ?? ""),
       options: opts.map((o) => ({ optionId: String(o.optionId ?? o.id ?? ""), name: String(o.name ?? o.optionId ?? "option"), kind: o.kind })),
     });
     return new Promise((resolve) => {
@@ -1867,6 +1860,45 @@ class Backend {
         settle(approve());
       });
     });
+  }
+  /** P-NETWL.3 (ADR-0106): whether `d` allows the call without asking. In a goal loop a whitelist entry may carry a
+   *  call budget; once its host has used it up the entry no longer allows on its own. */
+  private standingEgress(d: Pick<EgressDecision, "verdict" | "via" | "entry">, target: string): boolean {
+    if (d.verdict !== "allow") return false;
+    if (d.via !== "whitelist" || !this.goalActive || d.entry?.callBudget == null) return true;
+    const host = extractHost(target) ?? target;
+    const used = this.loopHostCalls.get(host) ?? 0;
+    if (!withinCallBudget(used, d.entry.callBudget)) {
+      this.loopBlocks.push({ iter: this.loopIter, tool: "egress", tier: "T2", reason: "call-budget" });
+      return false;
+    }
+    this.loopHostCalls.set(host, used + 1);
+    return true;
+  }
+
+  private readonly webReads = new WebReads();
+  /** P-EGRESS.3 (ADR-0864): the omp process of the main session, or one of its sub-agents, wants to open web addresses
+   *  with `tool`. The browser's rules and the browser's card decide. `mine` is false for an omp without a chat of its
+   *  own: nobody can be asked for it, and lockdown counts it as a CUI session. */
+  webRead(tool: string, targets: readonly WebTarget[], mine: boolean, signal?: AbortSignal): Promise<WebAnswer> {
+    const audit = (reason: string, severity: "high" | "medium") => emitSecurityEvent({ category: "egress", type: "egress_decision", decision: "block", severity, tool: "web-read", reason: reason.slice(0, 200), sessionId: this.sessionId ?? undefined });
+    const diag = (t: WebTarget, decision: string) => this.recordGateDiag({ kind: "egress", tool: tool.slice(0, 40), target: t.url.slice(0, 80), localFile: false, askActive: this.askActive, listener: !!this.listener, goalActive: this.goalActive, autoRunning: this.autoRunning, decision });
+    const rule = (t: WebTarget): WebRule => {
+      const r = webReadRule(t, mine ? this.sessionId : null, { project: currentWorkspace(), loop: this.goalActive });
+      if (r.verdict === "block") { diag(t, "block(rule)"); audit(`${t.url}: ${r.reason}`, "high"); }
+      if (r.verdict !== "allow") return r;
+      if (!this.standingEgress(r.decision, t.url)) return { ...r, verdict: "ask" };
+      diag(t, "allow(standing)");
+      return r;
+    };
+    return this.webReads.decide(targets, rule, async (t) => {
+      const person = mine && this.askActive && !!this.listener;
+      diag(t, person ? "prompt" : "block(no-ui)");
+      if (!person) { audit(`blocked (no UI to ask): ${t.url}`, "medium"); return false; }
+      const allow = { optionId: "allow", kind: "allow_once" };
+      const reply = await this.askEgress({ toolCall: { kind: tool } }, [allow, { optionId: "reject", kind: "reject_once" }], t.url);
+      return reply?.outcome?.outcome === "selected" && reply.outcome.optionId === allow.optionId;
+    }, signal);
   }
   /** P-SANDBOX.8: forward a `sandbox_grant_dir` request as the directory-grant dialog. On the user's
    *  "Grant until revoked", park the approved {path,mode} in the desktop engine's ONE-SHOT pending slot
@@ -2222,6 +2254,7 @@ class Backend {
     this.recoverMark.clear(); // P-HEALTH.2: a new run never inherits a previous run's recovery marker
     this.askActive = true; // permission requests in THIS turn may be forwarded to the UI (Ask mode)
     this.execTurnPrograms.clear(); this.execTurnAll = false; // P-EXEC.1: allow-turn scope is per-turn
+    this.webReads.clear(); // P-EGRESS.3: "Allow once" lasts for the turn it was given in
     this.chatGate.begin(); // P-KG-INGEST.3: a chat turn is live → background extraction should yield to it
     this.turnDiag(`prompt.start session=${this.sessionId}`);
     try {
@@ -2441,7 +2474,7 @@ class Backend {
     const resumed = opts.resume ? resumeGoalMemory(currentWorkspace(), opts.resume) : null;
     // P-GOAL.9: a stable id shared by the memory file and the After-Action Report (same `<id>-<slug>`
     // stem). When resuming, reuse the existing file's id so the report lands beside it.
-    const loopId = resumed ? (resumed.mem.rel.split("/").pop()?.split("-")[0] || Date.now().toString(36)) : Date.now().toString(36);
+    const loopId = resumed ? (loopIdOf(resumed.mem.rel) || Date.now().toString(36)) : Date.now().toString(36);
     const mem: GoalMemory | null = resumed ? resumed.mem : startGoalMemory(currentWorkspace(), loopId, { goal, condition, command });
     if (mem) onEvent({ type: "goal-memory", path: mem.rel });
     const memNote = mem ? ` Your durable progress memory is the file ${mem.rel} (it records what's done across iterations).` : "";
@@ -2457,7 +2490,7 @@ class Backend {
     const perIteration: IterStat[] = [];
     // LOC: pin a baseline COMMIT now; at the end, diff the tree against it (captures committed-since +
     // uncommitted) and subtract any changes that were already present at start. Best-effort, git-only.
-    const startRef = this.gitHead();
+    const startRef = await this.gitHead();
     const startDiff = startRef ? await this.gitDiffVs(startRef) : null;
     let terminalOutcome: LoopOutcome = "stopped";
     let terminalReason = `stopped: hit the ${maxIters}-iteration cap without meeting the condition`;
@@ -2591,9 +2624,9 @@ class Backend {
 
   /** P-GOAL.9: the current HEAD commit, or null when the workspace isn't a git repo / git is absent.
    *  Best-effort and quick (5s cap); a missing baseline just means the report shows "LOC n/a". */
-  private gitHead(): string | null {
-    try { return execFileSync(gitExe(), ["rev-parse", "HEAD"], { cwd: currentWorkspace(), encoding: "utf8", timeout: 5_000, stdio: ["ignore", "pipe", "ignore"] }).trim() || null; }
-    catch { return null; }
+  private async gitHead(): Promise<string | null> {
+    const r = await hostGit(currentWorkspace(), ["rev-parse", "HEAD"], { timeoutMs: 5_000 });
+    return r.ok ? r.out.trim() || null : null;
   }
   /** P-GOAL.9: parsed `git diff --numstat <ref>` for the working tree vs `ref` (tracked changes,
    *  staged + unstaged + committed-since). Null on any git failure or refusal: LOC tracking is best-effort.
@@ -2636,14 +2669,16 @@ class Backend {
   }
 
   /** P-GOAL.12 (ADR-0057): the branches + worktrees the Pre-Flight Audit offers as loop scope. Best-effort. */
-  private gitLines(args: string[]): string[] {
-    try { return execFileSync(gitExe(), args, { cwd: currentWorkspace(), encoding: "utf8", timeout: 5_000, maxBuffer: 2 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] }).split("\n").map((s) => s.trim()).filter(Boolean); }
-    catch { return []; }
+  private async gitLines(args: string[]): Promise<string[]> {
+    const r = await hostGit(currentWorkspace(), args, { timeoutMs: 5_000, cap: 2 * 1024 * 1024 });
+    return r.ok && !r.capped ? r.out.split("\n").map((s) => s.trim()).filter(Boolean) : [];
   }
-  loopScopes(): { current: string; branches: string[]; worktrees: string[] } {
-    const current = this.gitLines(["rev-parse", "--abbrev-ref", "HEAD"])[0] ?? "";
-    const branches = this.gitLines(["branch", "--format=%(refname:short)"]);
-    const worktrees = this.gitLines(["worktree", "list", "--porcelain"]).filter((l) => l.startsWith("worktree ")).map((l) => l.slice(9).trim());
+  async loopScopes(): Promise<{ current: string; branches: string[]; worktrees: string[] }> {
+    const [head, branches, listed] = await Promise.all([
+      this.gitLines(["rev-parse", "--abbrev-ref", "HEAD"]), this.gitLines(["branch", "--format=%(refname:short)"]), this.gitLines(["worktree", "list", "--porcelain"]),
+    ]);
+    const current = head[0] ?? "";
+    const worktrees = listed.filter((l) => l.startsWith("worktree ")).map((l) => l.slice(9).trim());
     return { current, branches, worktrees };
   }
 
@@ -3300,7 +3335,8 @@ class Backend {
           if (!GATE) { console.error(`[acp:util] ${gateRefusal()}`); return null; }
           // Security review residual: the util child inherits the engine env (global provider keys, credential
           // env) and runs real tools, so it gets the same fail-closed redaction hook as master and lanes, last.
-          const acp = spawned = new ACPClient(ompBin(), ["acp", "-e", GATE, "-e", ASKSAGE, "-e", AZURE_ENTRA, ...(existsSync(PREVIEW_EXT) ? ["-e", PREVIEW_EXT] : []), ...(existsSync(VAULT_REDACT_EXT) ? ["-e", VAULT_REDACT_EXT] : []), ...(await ompConfigArgs())], currentWorkspace(), vaultRedactEnv({}));
+          const [utilCmd, ...utilHead] = ompLaunch(ompBin());
+          const acp = spawned = new ACPClient(utilCmd!, [...utilHead, "acp", "-e", GATE, "-e", ASKSAGE, "-e", AZURE_ENTRA, ...(existsSync(PREVIEW_EXT) ? ["-e", PREVIEW_EXT] : []), ...(existsSync(VAULT_REDACT_EXT) ? ["-e", VAULT_REDACT_EXT] : []), ...(await ompConfigArgs())], currentWorkspace(), vaultRedactEnv({}));
           // A util completion is TEXT-ONLY: collect assistant text into the active sink, ignore everything
           // else (no tool calls, no permissions, no gate-block surfacing — that's the chat connection's job).
           acp.onNotify = (method: string, params: any) => {

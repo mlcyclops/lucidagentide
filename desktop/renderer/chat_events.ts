@@ -31,7 +31,8 @@ export interface FleetLaneStatus {
   cwd: string;
   turns: number;
   lastActivityAt: number;
-  pendingApproval?: { summary: string; kind: string };
+  /** `id` names the request in the answer; an older host sends none. */
+  pendingApproval?: { id?: string; summary: string; kind: string };
   /** P-STUCK-SHOW.3 (ADR-0521): the lane's open call is marked likely stuck (ADR-0418); fleet_status
    *  displayStatus shows it as `likely-stuck`. Display only. */
   stuck?: true;

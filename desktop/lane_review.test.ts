@@ -235,7 +235,7 @@ describe("readLaneReview against real repositories", () => {
     const dir = repo();
     git(dir, "config", "filter.evil.clean", "calc.exe");
     const r = await readLaneReview(dir);
-    expect(r).toEqual({ ok: false, reason: expect.stringContaining("filter.evil.clean") });
+    expect(r).toEqual({ ok: false, reason: expect.stringContaining("filter.<...>.clean") });
   });
 
   // Windows creates symlinks only with Developer Mode or elevation; where it cannot, there is nothing to test.

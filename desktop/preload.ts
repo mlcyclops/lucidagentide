@@ -36,7 +36,7 @@ contextBridge.exposeInMainWorld("lucid", {
   saveEditedImageAs: (path: string): Promise<string | { error: string } | null> => ipcRenderer.invoke("lucid:saveEditedImageAs", path),
   // P-NETWL.1 (ADR-0106): OS-encrypted credential vault (safeStorage). Store/list/delete only; a plaintext
   // secret never comes back to the renderer (decrypt is main-process-only).
-  credStore: (input: { ref?: string; kind: string; secret: string; label?: string }) => ipcRenderer.invoke("lucid:credStore", input),
+  credStore: (input: { ref?: string; kind: string; secret: string; label?: string; host?: string }) => ipcRenderer.invoke("lucid:credStore", input),
   credStoreFile: (input: { kind: string; label?: string; expiresAt?: number; rotationIntervalDays?: number }) => ipcRenderer.invoke("lucid:credStoreFile", input),
   credRotate: (input: { ref: string; secret: string; expiresAt?: number }) => ipcRenderer.invoke("lucid:credRotate", input),
   credRotateFile: (input: { ref: string }) => ipcRenderer.invoke("lucid:credRotateFile", input),
@@ -56,6 +56,8 @@ contextBridge.exposeInMainWorld("lucid", {
   // Open an external http(s) URL in the OS default browser (OAuth sign-in) — reliable path that doesn't
   // depend on the renderer's window.open reaching setWindowOpenHandler.
   openExternal: (url: string): Promise<boolean> => ipcRenderer.invoke("lucid:openExternal", url),
+  // P-PREVIEW.MUTE1 (ADR-0861): the Preview panel's mute, for the frames the renderer cannot reach (plugin apps, sites).
+  mutePreview: (on: boolean): Promise<void> => ipcRenderer.invoke("lucid:mutePreview", on),
   // P-RS-WINDOW.1 (ADR-0543): open (or bring forward) the Remote Spokes admin window at a freshly minted panel URL.
   openRemoteSpokesAdmin: (url: string): Promise<boolean> => ipcRenderer.invoke("lucid:openRemoteSpokesAdmin", url),
   revealPath: (path: string): Promise<boolean> => ipcRenderer.invoke("lucid:revealPath", path),

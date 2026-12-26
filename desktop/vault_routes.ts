@@ -182,7 +182,7 @@ function mainRoute(req: Request, p: string, b: Record<string, unknown>): Respons
     const ref = str(b.ref) || mintCredRef(kind);
     if (!isValidRef(ref)) return fail(400, "invalid-ref");
     try {
-      const meta = vaultPut({ ref, value: secret, kind, label: str(b.label) || undefined, source: "typed", expiresAt: num(b.expiresAt), rotationIntervalDays: num(b.rotationIntervalDays) });
+      const meta = vaultPut({ ref, value: secret, kind, label: str(b.label) || undefined, host: str(b.host) || undefined, source: "typed", expiresAt: num(b.expiresAt), rotationIntervalDays: num(b.rotationIntervalDays) });
       afterWrite(ref);
       return ok(credViewOf(meta));
     } catch (e) { return fail(500, errText(e)); }

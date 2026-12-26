@@ -9,7 +9,7 @@
 // is exercised by hand, matching how cred_vault.ts keeps its side-effecting edges out of the unit tests.
 
 import { describe, expect, test } from "bun:test";
-import { CLONE_ROOT, cloneArgv, cloneErrorHint, hostTokenForUrl, repoNameFromUrl, resolveCloneToken } from "./workspace.ts";
+import { CLONE_ROOT, cloneCommand, cloneErrorHint, hostTokenForUrl, repoNameFromUrl, resolveCloneToken } from "./workspace.ts";
 import { gitTokenEnvName } from "./git_url.ts";
 
 describe("repoNameFromUrl", () => {
@@ -31,7 +31,7 @@ describe("hostTokenForUrl", () => {
   const env = { GITHUB_TOKEN: "ght", GH_TOKEN: "gh2", GITLAB_TOKEN: "glt", LUCID_GITHUB_TOKEN: "lgt" };
   test("picks the github token for github hosts (https only)", () => {
     expect(hostTokenForUrl("https://github.com/a/b.git", env)).toBe("ght");
-    expect(hostTokenForUrl("https://api.github.com/a/b.git", env)).toBe("ght");
+    expect(hostTokenForUrl("https://api.github.com/a/b.git", env)).toBeNull(); // P-FLEET.L21: the public host by exact name only
   });
   test("prefers GITHUB_TOKEN, then GH_TOKEN, then LUCID_GITHUB_TOKEN", () => {
     expect(hostTokenForUrl("https://github.com/a/b", { GH_TOKEN: "gh2", LUCID_GITHUB_TOKEN: "lgt" })).toBe("gh2");
@@ -89,18 +89,16 @@ describe("resolveCloneToken (ADR-0216)", () => {
   });
 });
 
-describe("cloneArgv", () => {
+describe("cloneCommand", () => {
   test("no token → plain clone", () => {
-    expect(cloneArgv("https://github.com/a/b.git", "/dst", null)).toEqual(["clone", "https://github.com/a/b.git", "/dst"]);
+    expect(cloneCommand("https://github.com/a/b.git", "/dst", null, {})).toEqual({ argv: ["clone", "https://github.com/a/b.git", "/dst"], env: {} });
   });
-  test("token → per-command http.extraHeader BEFORE the subcommand, Basic x-access-token", () => {
-    const argv = cloneArgv("https://github.com/a/b.git", "/dst", "tok123");
-    expect(argv[0]).toBe("-c");
+  test("token → http.<origin>.extraHeader through the environment, Basic x-access-token, argv unchanged", () => {
+    const c = cloneCommand("https://github.com/a/b.git", "/dst", "tok123", {});
     const basic = Buffer.from("x-access-token:tok123").toString("base64");
-    expect(argv[1]).toBe(`http.extraHeader=Authorization: Basic ${basic}`);
-    expect(argv.slice(2)).toEqual(["clone", "https://github.com/a/b.git", "/dst"]);
-    // the raw token must NOT appear in the URL (which would persist into .git/config)
-    expect(argv).not.toContain("https://tok123@github.com/a/b.git");
+    expect(c.env.GIT_CONFIG_KEY_0).toBe("http.https://github.com/.extraHeader");
+    expect(c.env.GIT_CONFIG_VALUE_0).toBe(`Authorization: Basic ${basic}`);
+    expect(c.argv).toEqual(["clone", "https://github.com/a/b.git", "/dst"]);
   });
 });
 
