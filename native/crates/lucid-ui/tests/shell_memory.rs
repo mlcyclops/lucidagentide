@@ -454,6 +454,56 @@ fn the_ledger_is_read_on_the_beat_and_only_while_the_tab_shows() {
     );
 }
 
+#[test]
+fn one_model_over_two_routes_is_two_different_rows() {
+    let option = |id: &str, name: &str| json!({ "value": id, "name": name });
+    let config = json!([{ "id": "model", "currentValue": "anthropic/claude-opus-5-6", "options": [
+        option("anthropic/claude-opus-5-6", "Claude Opus 5.6"),
+        option("openai/gpt-6", "GPT-6"),
+        option("openai-codex/gpt-6", "GPT-6"),
+    ]}]);
+    let mut routes = ledger();
+    routes["models"][1]["model"] = json!("openai/gpt-6");
+    routes["models"][2]["model"] = json!("openai-codex/gpt-6");
+    let engine = serving(&memory(), &routes).get("/api/config", &ok(&config));
+    let (mut h, _) = harness(engine);
+    press(&mut h, "Cost & savings ledger (2)");
+    all_shown(&h, &["openai/gpt-6", "openai-codex/gpt-6"]);
+    assert!(!shown(&h, "GPT-6"), "the list has one name for both");
+}
+
+#[test]
+fn a_snapshot_on_its_way_lands_after_a_refresh() {
+    let engine = serving(&memory(), &ledger())
+        .get("/api/budget", &ok(&json!([budget("Claude 5 Hour", 0.75)])))
+        .holding(Method::Get, "/api/memory");
+    let (mut h, engine) = harness(engine);
+    engine.release();
+    h.run_steps(2);
+    press(&mut h, "Provider budget (2)");
+    // Until the next beat asks for the snapshot again.
+    for _ in 0..400 {
+        if engine.waiting() > 0 {
+            break;
+        }
+        h.run_steps(1);
+    }
+    assert_eq!(engine.waiting(), 1, "the next snapshot is out");
+
+    press(&mut h, "Refresh");
+    let refreshed = "Cached used: 75% \u{b7} Estimated remaining: about 25%";
+    all_shown(&h, &[refreshed]);
+    assert_eq!(engine.waiting(), 1, "and nothing asked for another");
+
+    engine.release();
+    h.run_steps(2);
+    all_shown(
+        &h,
+        &["Cached used: 25% \u{b7} Estimated remaining: about 75%"],
+    );
+    assert!(!shown(&h, refreshed), "the snapshot that landed is shown");
+}
+
 fn still(theme: &str, size: Vec2, tag: &str) {
     let name = format!("APPA-508-after-{theme}-{tag}");
     let (mut h, _) = harness_at(theme, size, serving(&memory(), &ledger()), FRAME);

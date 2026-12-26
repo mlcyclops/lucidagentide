@@ -329,16 +329,14 @@ impl Frame {
             .to_owned()
     }
 
-    /// Puts freshly read budgets into the memory snapshot (`state.memory.budgets = budgets`).
+    /// Puts freshly read budgets into the memory snapshot (`state.memory.budgets = budgets`). A
+    /// snapshot already on its way still lands.
     pub(super) fn set_budgets(&mut self, budgets: Value) {
-        let Load::Ready(v) = self.memory.state() else {
-            return;
-        };
-        let mut v = v.clone();
-        if let Some(d) = v.get_mut("data").and_then(Value::as_object_mut) {
-            d.insert("budgets".to_owned(), budgets);
-            self.memory.set(v);
-        }
+        self.memory.amend(|v| {
+            if let Some(d) = v.get_mut("data").and_then(Value::as_object_mut) {
+                d.insert("budgets".to_owned(), budgets);
+            }
+        });
     }
 
     /// The metric tiles of the collapsed inspector (`renderMetricsRail`).

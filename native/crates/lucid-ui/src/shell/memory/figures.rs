@@ -9,6 +9,8 @@ use egui::{Pos2, Vec2, pos2};
 use lucid_ui_kit::widgets::format::{fmt_num, fmt_usd, pct};
 use serde_json::{Value, json};
 
+use crate::areas::providers::picker::clean_model_name;
+
 /// Stands for a figure the reply does not hold.
 pub(super) const UNKNOWN: &str = "?";
 
@@ -84,14 +86,16 @@ pub(super) fn ledger_foot(ledger: &Value, models: usize) -> (String, Option<Stri
     (text, local)
 }
 
-/// `toRow`: one model of the ledger, named `label`.
-pub(super) fn ledger_row(model: &Value, label: &str) -> Value {
+/// `toRow`: one model of the ledger. It is named by its id, route included, and not as in the
+/// model list: there one model over two providers has one name.
+pub(super) fn ledger_row(model: &Value) -> Value {
+    let id = model.get("model").and_then(Value::as_str);
     let saved = match num(model, "savings") {
         Some(s) if s <= 0.0 => "-".to_owned(),
         s => usd(s),
     };
     json!({
-        "model": label,
+        "model": id.map_or(UNKNOWN, |id| clean_model_name(pretty_model(id))),
         "turns": plain(num(model, "turns")),
         "tokens": short(num(&model["tokens"], "total")),
         "cost": usd(num(&model["cost"], "total")),
@@ -220,12 +224,12 @@ mod tests {
             )
         );
         let row = json!({
-            "turns": 7, "tokens": { "total": 1250 }, "cost": { "total": 0.434 },
-            "savings": 0, "cacheHitRate": 0.665,
+            "model": "anthropic/opus \u{b7} Gov", "turns": 7, "tokens": { "total": 1250 },
+            "cost": { "total": 0.434 }, "savings": 0, "cacheHitRate": 0.665,
         });
         assert_eq!(
-            ledger_row(&row, "GPT"),
-            json!({ "model": "GPT", "turns": "7", "tokens": "1.3k", "cost": "$0.43", "saved": "-", "cache": "67%" })
+            ledger_row(&row),
+            json!({ "model": "opus", "turns": "7", "tokens": "1.3k", "cost": "$0.43", "saved": "-", "cache": "67%" })
         );
     }
 
@@ -239,8 +243,8 @@ mod tests {
 
     #[test]
     fn a_figure_that_was_not_sent_is_unknown_not_zero() {
-        let row = ledger_row(&json!({}), "m");
-        for key in ["turns", "tokens", "cost", "saved", "cache"] {
+        let row = ledger_row(&json!({}));
+        for key in ["model", "turns", "tokens", "cost", "saved", "cache"] {
             assert_eq!(row[key], UNKNOWN, "{key}");
         }
         assert_eq!(saved_share(&json!({ "cost": 1.0 })), None);

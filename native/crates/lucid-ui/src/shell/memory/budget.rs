@@ -165,7 +165,7 @@ impl BudgetBox {
         wanted: Wanted,
         reply: &Result<Value, String>,
     ) {
-        // The reply holds the engine's whole settings: only the switch is read from it.
+        // What `switch_only` left of the reply.
         let now = match (refusal(reply), reply) {
             (None, Ok(v)) => Wanted::of(&v["data"]["rateLimitProbe"]),
             _ => None,
@@ -282,7 +282,8 @@ impl BudgetBox {
             if pressed {
                 self.wanted = Some(if on { Wanted::On } else { Wanted::Off });
                 let body = json!({ "enabled": on }).to_string();
-                self.switch.send(ctx, EngineCall::post(LIMITS, body));
+                let ask = EngineCall::post(LIMITS, body);
+                self.switch.send_keeping(ctx, ask, switch_only);
                 ui.ctx().request_repaint();
             }
             let info = IconButton::new("info", PROBE_TIP)
@@ -328,6 +329,16 @@ fn live_limit(ui: &mut Ui, p: &Palette, limit: &Value, now_ms: f64) {
     let text = format!("{left} left \u{b7} resets {resets}");
     let text = RichText::new(text).monospace().size(11.5);
     cut(ui, text.color(color(p, "txt-4")));
+}
+
+/// The answer to the probe switch holds the engine's whole settings, keys included: this takes
+/// whether it worked, why not, and the switch, and nothing else is kept.
+fn switch_only(reply: &Value) -> Value {
+    json!({
+        "ok": reply["ok"].as_bool(),
+        "error": reply["error"].as_str(),
+        "data": { "rateLimitProbe": reply["data"]["rateLimitProbe"].as_bool() },
+    })
 }
 
 /// The reports in the snapshot, or that they could not be read; `None` when there are none.

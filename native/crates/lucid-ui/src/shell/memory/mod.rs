@@ -147,7 +147,7 @@ impl MemoryPanel {
             own.poll(ctx);
         }
 
-        let ledger = self.ledger(ui, ctx, frame);
+        let ledger = self.ledger(ui, ctx);
         match read(frame.memory.state()) {
             Read::Waiting => cut(ui, RichText::new("Reading the current state")),
             Read::Failed(why) => unknown(ui, "Memory state is unknown.", why),
@@ -162,7 +162,7 @@ impl MemoryPanel {
     }
 
     /// The ledger over all sessions: its card and top model, the other models folded away.
-    fn ledger(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, frame: &Frame) -> Ledger {
+    fn ledger(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) -> Ledger {
         let p = ctx.palette();
         let ledger = match read(self.ledger.state()) {
             Read::Waiting => {
@@ -184,10 +184,7 @@ impl MemoryPanel {
         if models.is_empty() {
             return Ledger::Nothing;
         }
-        let rows: Vec<_> = models
-            .iter()
-            .map(|m| ledger_row(m, &frame.model_label(s(m, "model"))))
-            .collect();
+        let rows: Vec<_> = models.iter().map(ledger_row).collect();
         let (first, rest) = rows.split_at(1);
         ledger_card(ui, p, ledger, &read(self.activity.state()));
         ui.add_space(4.0);
