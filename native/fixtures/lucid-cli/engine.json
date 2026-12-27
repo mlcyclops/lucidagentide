@@ -1,0 +1,1359 @@
+{
+  "jobHelp": "usage: lucid job wake <jobId> [--trigger <name>]\n  Wake an ARMED scheduled job: finds or starts the LUCID engine and asks it to fire the job. Only a job the user armed,\n  presenting the nonce minted when it was armed (read from your own job store), inside its schedule window, runs;\n  anything else is refused and audited.\n",
+  "jobArgv": [
+    {
+      "argv": [
+        "wake",
+        "job_a"
+      ],
+      "parsed": {
+        "id": "job_a",
+        "trigger": "manual"
+      }
+    },
+    {
+      "argv": [
+        "wake",
+        "job_a",
+        "--trigger",
+        "os-task"
+      ],
+      "parsed": {
+        "id": "job_a",
+        "trigger": "os-task"
+      }
+    },
+    {
+      "argv": [
+        "wake",
+        "j",
+        "--trigger",
+        "a",
+        "--trigger",
+        "-b"
+      ],
+      "parsed": {
+        "id": "j",
+        "trigger": "-b"
+      }
+    },
+    {
+      "argv": [],
+      "parsed": null
+    },
+    {
+      "argv": [
+        "wake"
+      ],
+      "parsed": null
+    },
+    {
+      "argv": [
+        "wake",
+        ""
+      ],
+      "parsed": null
+    },
+    {
+      "argv": [
+        "wake",
+        "-x"
+      ],
+      "parsed": null
+    },
+    {
+      "argv": [
+        "list",
+        "job_a"
+      ],
+      "parsed": null
+    },
+    {
+      "argv": [
+        "wake",
+        "j",
+        "--trigger"
+      ],
+      "parsed": null
+    },
+    {
+      "argv": [
+        "wake",
+        "j",
+        "extra"
+      ],
+      "parsed": null
+    }
+  ],
+  "roots": [
+    {
+      "env": {},
+      "platform": "linux",
+      "home": "/home/u",
+      "present": [],
+      "names": [],
+      "root": "/home/u/.omp",
+      "dirs": [
+        "/home/u/.omp"
+      ],
+      "engineRoot": null
+    },
+    {
+      "env": {},
+      "platform": "linux",
+      "home": "/home/u",
+      "present": [
+        "/home/u/.config/lucidagentide-desktop"
+      ],
+      "names": [
+        "lucidagentide-desktop"
+      ],
+      "root": "/home/u/.config/lucidagentide-desktop",
+      "dirs": [
+        "/home/u/.config/lucidagentide-desktop",
+        "/home/u/.omp"
+      ],
+      "engineRoot": "/home/u/.config/lucidagentide-desktop"
+    },
+    {
+      "env": {
+        "XDG_CONFIG_HOME": "/x"
+      },
+      "platform": "linux",
+      "home": "/home/u",
+      "present": [
+        "/x/lucidagentide-desktop",
+        "/x/lucidagentide-desktop-5400",
+        "/x/LucidCreator-7"
+      ],
+      "names": [
+        "LucidCreator-7",
+        "lucidagentide-desktop-5400",
+        "lucidagentide-desktop-old",
+        "lucidagentide-desktop-12",
+        "lucidagentide-desktop"
+      ],
+      "root": "/x/lucidagentide-desktop",
+      "dirs": [
+        "/x/lucidagentide-desktop",
+        "/x/lucidagentide-desktop-5400",
+        "/x/LucidCreator-7",
+        "/home/u/.omp"
+      ],
+      "engineRoot": "/x/lucidagentide-desktop"
+    },
+    {
+      "env": {
+        "LUCID_DATA_ROOT": "/d"
+      },
+      "platform": "linux",
+      "home": "/home/u",
+      "present": [
+        "/home/u/.config/lucidagentide-desktop"
+      ],
+      "names": [
+        "lucidagentide-desktop"
+      ],
+      "root": "/d",
+      "dirs": [
+        "/d",
+        "/home/u/.config/lucidagentide-desktop",
+        "/home/u/.omp"
+      ],
+      "engineRoot": "/d"
+    },
+    {
+      "env": {
+        "LUCID_DATA_ROOT": "/home/u/.omp/"
+      },
+      "platform": "linux",
+      "home": "/home/u",
+      "present": [],
+      "names": [],
+      "root": "/home/u/.omp/",
+      "dirs": [
+        "/home/u/.omp/",
+        "/home/u/.omp"
+      ],
+      "engineRoot": null
+    },
+    {
+      "env": {
+        "LUCID_DATA_ROOT": "/Users/U/.OMP"
+      },
+      "platform": "darwin",
+      "home": "/Users/u",
+      "present": [
+        "/Users/u/Library/Application Support/lucidagentide-desktop"
+      ],
+      "names": [
+        "lucidagentide-desktop",
+        "LucidCreator"
+      ],
+      "root": "/Users/U/.OMP",
+      "dirs": [
+        "/Users/U/.OMP",
+        "/Users/u/Library/Application Support/lucidagentide-desktop",
+        "/Users/u/.omp"
+      ],
+      "engineRoot": null
+    },
+    {
+      "env": {
+        "LUCID_DATA_ROOT": "/home/u/.omp///"
+      },
+      "platform": "linux",
+      "home": "/home/u",
+      "present": [
+        "/home/u/.config/lucidagentide-desktop"
+      ],
+      "names": [
+        "lucidagentide-desktop"
+      ],
+      "root": "/home/u/.omp///",
+      "dirs": [
+        "/home/u/.omp///",
+        "/home/u/.config/lucidagentide-desktop",
+        "/home/u/.omp"
+      ],
+      "engineRoot": null
+    },
+    {
+      "env": {
+        "LUCID_DATA_ROOT": "/home/u\\.omp"
+      },
+      "platform": "linux",
+      "home": "/home/u",
+      "present": [],
+      "names": [],
+      "root": "/home/u\\.omp",
+      "dirs": [
+        "/home/u\\.omp",
+        "/home/u/.omp"
+      ],
+      "engineRoot": null
+    },
+    {
+      "env": {
+        "LUCID_DATA_ROOT": "/home/U/.omp"
+      },
+      "platform": "linux",
+      "home": "/home/u",
+      "present": [],
+      "names": [],
+      "root": "/home/U/.omp",
+      "dirs": [
+        "/home/U/.omp",
+        "/home/u/.omp"
+      ],
+      "engineRoot": "/home/U/.omp"
+    },
+    {
+      "env": {
+        "LUCID_DATA_ROOT": ""
+      },
+      "platform": "linux",
+      "home": "/home/u",
+      "present": [],
+      "names": [],
+      "root": "/home/u/.omp",
+      "dirs": [
+        "/home/u/.omp"
+      ],
+      "engineRoot": null
+    },
+    {
+      "env": {
+        "LUCID_DATA_ROOT": "/home/u/.omp/sub"
+      },
+      "platform": "linux",
+      "home": "/home/u",
+      "present": [],
+      "names": [],
+      "root": "/home/u/.omp/sub",
+      "dirs": [
+        "/home/u/.omp/sub",
+        "/home/u/.omp"
+      ],
+      "engineRoot": "/home/u/.omp/sub"
+    },
+    {
+      "env": {
+        "APPDATA": "C:/Users/u/AppData/Roaming",
+        "LUCID_DATA_ROOT": "c:/users/u/.omp"
+      },
+      "platform": "win32",
+      "home": "C:/Users/u",
+      "present": [
+        "C:/Users/u/AppData/Roaming/lucidagentide-desktop"
+      ],
+      "names": [
+        "lucidagentide-desktop"
+      ],
+      "root": "c:/users/u/.omp",
+      "dirs": [
+        "c:/users/u/.omp",
+        "C:/Users/u/AppData/Roaming/lucidagentide-desktop",
+        "C:/Users/u/.omp"
+      ],
+      "engineRoot": null
+    },
+    {
+      "env": {
+        "XDG_CONFIG_HOME": "/home/u"
+      },
+      "platform": "linux",
+      "home": "/home/u",
+      "present": [],
+      "names": [
+        ".omp"
+      ],
+      "root": "/home/u/.omp",
+      "dirs": [
+        "/home/u/.omp"
+      ],
+      "engineRoot": null
+    }
+  ],
+  "attach": [
+    {
+      "name": "headless",
+      "status": 200,
+      "reply": {
+        "clientId": "cli-abc123",
+        "env": {
+          "LUCID_LANE_CHANNEL": "abababababababababababababababababababababababababababababababab",
+          "LUCID_INTERJECT_TARGET": "cli-abc123"
+        },
+        "capabilities": {
+          "browser": false,
+          "secretIntake": false,
+          "creator": false,
+          "codeGraphAgent": true
+        }
+      },
+      "stderr": "",
+      "attached": {
+        "env": {
+          "LUCID_LANE_CHANNEL": "abababababababababababababababababababababababababababababababab",
+          "LUCID_INTERJECT_TARGET": "cli-abc123"
+        },
+        "notices": [
+          "[lucid tui] engine is headless: browser and request_secret tools are off\n"
+        ],
+        "secretNotice": null
+      }
+    },
+    {
+      "name": "window",
+      "status": 200,
+      "reply": {
+        "clientId": "cli-abc123",
+        "env": {
+          "LUCID_LANE_CHANNEL": "abababababababababababababababababababababababababababababababab",
+          "LUCID_INTERJECT_TARGET": "cli-abc123"
+        },
+        "capabilities": {
+          "browser": true,
+          "secretIntake": true,
+          "creator": false,
+          "codeGraphAgent": true
+        }
+      },
+      "stderr": "",
+      "attached": {
+        "env": {
+          "LUCID_LANE_CHANNEL": "abababababababababababababababababababababababababababababababab",
+          "LUCID_INTERJECT_TARGET": "cli-abc123"
+        },
+        "notices": [],
+        "secretNotice": "[lucid tui] request_secret is off in the terminal: its dialog shows only in a desktop chat turn\n"
+      }
+    },
+    {
+      "name": "refused",
+      "status": 403,
+      "reply": {
+        "ok": false
+      },
+      "stderr": "[lucid tui] engine unavailable (attach refused: HTTP 403); starting without engine-backed tools\n",
+      "attached": null
+    },
+    {
+      "name": "stopping",
+      "status": 503,
+      "reply": {
+        "ok": false,
+        "error": "engine is stopping"
+      },
+      "stderr": "[lucid tui] engine unavailable (attach refused: HTTP 503); starting without engine-backed tools\n",
+      "attached": null
+    },
+    {
+      "name": "no route",
+      "status": 404,
+      "reply": {
+        "ok": false
+      },
+      "stderr": "[lucid tui] engine unavailable (the running engine has no attach route and a headless one did not start); starting without engine-backed tools\n",
+      "attached": null
+    },
+    {
+      "name": "a variable that is not LUCID's",
+      "status": 200,
+      "reply": {
+        "clientId": "cli-abc123",
+        "env": {
+          "LUCID_LANE_CHANNEL": "abababababababababababababababababababababababababababababababab",
+          "LUCID_INTERJECT_TARGET": "cli-abc123",
+          "PATH": "/evil"
+        },
+        "capabilities": {
+          "browser": false,
+          "secretIntake": false,
+          "creator": false,
+          "codeGraphAgent": true
+        }
+      },
+      "stderr": "[lucid tui] engine unavailable (malformed attach reply); starting without engine-backed tools\n",
+      "attached": null
+    },
+    {
+      "name": "a variable that is not text",
+      "status": 200,
+      "reply": {
+        "clientId": "cli-abc123",
+        "env": {
+          "LUCID_LANE_CHANNEL": "abababababababababababababababababababababababababababababababab",
+          "LUCID_INTERJECT_TARGET": "cli-abc123",
+          "LUCID_N": 1
+        },
+        "capabilities": {
+          "browser": false,
+          "secretIntake": false,
+          "creator": false,
+          "codeGraphAgent": true
+        }
+      },
+      "stderr": "[lucid tui] engine unavailable (malformed attach reply); starting without engine-backed tools\n",
+      "attached": null
+    },
+    {
+      "name": "no client id",
+      "status": 200,
+      "reply": {
+        "clientId": "",
+        "env": {
+          "LUCID_LANE_CHANNEL": "abababababababababababababababababababababababababababababababab",
+          "LUCID_INTERJECT_TARGET": "cli-abc123"
+        },
+        "capabilities": {
+          "browser": false,
+          "secretIntake": false,
+          "creator": false,
+          "codeGraphAgent": true
+        }
+      },
+      "stderr": "[lucid tui] engine unavailable (malformed attach reply); starting without engine-backed tools\n",
+      "attached": null
+    },
+    {
+      "name": "no capabilities",
+      "status": 200,
+      "reply": {
+        "clientId": "cli-abc123",
+        "env": {
+          "LUCID_LANE_CHANNEL": "abababababababababababababababababababababababababababababababab",
+          "LUCID_INTERJECT_TARGET": "cli-abc123"
+        }
+      },
+      "stderr": "[lucid tui] engine unavailable (malformed attach reply); starting without engine-backed tools\n",
+      "attached": null
+    },
+    {
+      "name": "variables as a list",
+      "status": 200,
+      "reply": {
+        "clientId": "cli-abc123",
+        "env": [
+          "LUCID_A"
+        ],
+        "capabilities": {
+          "browser": false,
+          "secretIntake": false,
+          "creator": false,
+          "codeGraphAgent": true
+        }
+      },
+      "stderr": "[lucid tui] engine unavailable (malformed attach reply); starting without engine-backed tools\n",
+      "attached": null
+    },
+    {
+      "name": "not an object",
+      "status": 200,
+      "reply": null,
+      "stderr": "[lucid tui] engine unavailable (malformed attach reply); starting without engine-backed tools\n",
+      "attached": null
+    },
+    {
+      "name": "a list",
+      "status": 200,
+      "reply": [
+        {
+          "clientId": "cli-abc123",
+          "env": {
+            "LUCID_LANE_CHANNEL": "abababababababababababababababababababababababababababababababab",
+            "LUCID_INTERJECT_TARGET": "cli-abc123"
+          },
+          "capabilities": {
+            "browser": false,
+            "secretIntake": false,
+            "creator": false,
+            "codeGraphAgent": true
+          }
+        }
+      ],
+      "stderr": "[lucid tui] engine unavailable (malformed attach reply); starting without engine-backed tools\n",
+      "attached": null
+    },
+    {
+      "name": "wrapped in data",
+      "status": 200,
+      "reply": {
+        "ok": true,
+        "data": {
+          "clientId": "cli-abc123",
+          "env": {
+            "LUCID_LANE_CHANNEL": "abababababababababababababababababababababababababababababababab",
+            "LUCID_INTERJECT_TARGET": "cli-abc123"
+          },
+          "capabilities": {
+            "browser": false,
+            "secretIntake": false,
+            "creator": false,
+            "codeGraphAgent": true
+          }
+        }
+      },
+      "stderr": "[lucid tui] engine unavailable (malformed attach reply); starting without engine-backed tools\n",
+      "attached": null
+    },
+    {
+      "name": "no variables",
+      "status": 200,
+      "reply": {
+        "clientId": "cli-abc123",
+        "capabilities": {
+          "browser": false,
+          "secretIntake": false,
+          "creator": false,
+          "codeGraphAgent": true
+        }
+      },
+      "stderr": "[lucid tui] engine unavailable (malformed attach reply); starting without engine-backed tools\n",
+      "attached": null
+    },
+    {
+      "name": "variables null",
+      "status": 200,
+      "reply": {
+        "clientId": "cli-abc123",
+        "env": null,
+        "capabilities": {
+          "browser": false,
+          "secretIntake": false,
+          "creator": false,
+          "codeGraphAgent": true
+        }
+      },
+      "stderr": "[lucid tui] engine unavailable (malformed attach reply); starting without engine-backed tools\n",
+      "attached": null
+    },
+    {
+      "name": "an empty set of variables",
+      "status": 200,
+      "reply": {
+        "clientId": "cli-abc123",
+        "env": {},
+        "capabilities": {
+          "browser": false,
+          "secretIntake": false,
+          "creator": false,
+          "codeGraphAgent": true
+        }
+      },
+      "stderr": "",
+      "attached": {
+        "env": {},
+        "notices": [
+          "[lucid tui] engine is headless: browser and request_secret tools are off\n"
+        ],
+        "secretNotice": null
+      }
+    },
+    {
+      "name": "a variable in lower case",
+      "status": 200,
+      "reply": {
+        "clientId": "cli-abc123",
+        "env": {
+          "lucid_a": "a"
+        },
+        "capabilities": {
+          "browser": false,
+          "secretIntake": false,
+          "creator": false,
+          "codeGraphAgent": true
+        }
+      },
+      "stderr": "[lucid tui] engine unavailable (malformed attach reply); starting without engine-backed tools\n",
+      "attached": null
+    },
+    {
+      "name": "a variable with a space before it",
+      "status": 200,
+      "reply": {
+        "clientId": "cli-abc123",
+        "env": {
+          " LUCID_A": "a"
+        },
+        "capabilities": {
+          "browser": false,
+          "secretIntake": false,
+          "creator": false,
+          "codeGraphAgent": true
+        }
+      },
+      "stderr": "[lucid tui] engine unavailable (malformed attach reply); starting without engine-backed tools\n",
+      "attached": null
+    },
+    {
+      "name": "a variable named by the prefix alone",
+      "status": 200,
+      "reply": {
+        "clientId": "cli-abc123",
+        "env": {
+          "LUCID_": "a"
+        },
+        "capabilities": {
+          "browser": false,
+          "secretIntake": false,
+          "creator": false,
+          "codeGraphAgent": true
+        }
+      },
+      "stderr": "",
+      "attached": {
+        "env": {
+          "LUCID_": "a"
+        },
+        "notices": [
+          "[lucid tui] engine is headless: browser and request_secret tools are off\n"
+        ],
+        "secretNotice": null
+      }
+    },
+    {
+      "name": "a variable without the underscore",
+      "status": 200,
+      "reply": {
+        "clientId": "cli-abc123",
+        "env": {
+          "LUCIDX": "a"
+        },
+        "capabilities": {
+          "browser": false,
+          "secretIntake": false,
+          "creator": false,
+          "codeGraphAgent": true
+        }
+      },
+      "stderr": "[lucid tui] engine unavailable (malformed attach reply); starting without engine-backed tools\n",
+      "attached": null
+    },
+    {
+      "name": "the loader's variable",
+      "status": 200,
+      "reply": {
+        "clientId": "cli-abc123",
+        "env": {
+          "LUCID_LANE_CHANNEL": "abababababababababababababababababababababababababababababababab",
+          "LUCID_INTERJECT_TARGET": "cli-abc123",
+          "LD_PRELOAD": "/x.so"
+        },
+        "capabilities": {
+          "browser": false,
+          "secretIntake": false,
+          "creator": false,
+          "codeGraphAgent": true
+        }
+      },
+      "stderr": "[lucid tui] engine unavailable (malformed attach reply); starting without engine-backed tools\n",
+      "attached": null
+    },
+    {
+      "name": "Bun's options",
+      "status": 200,
+      "reply": {
+        "clientId": "cli-abc123",
+        "env": {
+          "BUN_OPTIONS": "--preload /x.ts"
+        },
+        "capabilities": {
+          "browser": false,
+          "secretIntake": false,
+          "creator": false,
+          "codeGraphAgent": true
+        }
+      },
+      "stderr": "[lucid tui] engine unavailable (malformed attach reply); starting without engine-backed tools\n",
+      "attached": null
+    },
+    {
+      "name": "a variable that is null",
+      "status": 200,
+      "reply": {
+        "clientId": "cli-abc123",
+        "env": {
+          "LUCID_A": null
+        },
+        "capabilities": {
+          "browser": false,
+          "secretIntake": false,
+          "creator": false,
+          "codeGraphAgent": true
+        }
+      },
+      "stderr": "[lucid tui] engine unavailable (malformed attach reply); starting without engine-backed tools\n",
+      "attached": null
+    },
+    {
+      "name": "a variable that is true",
+      "status": 200,
+      "reply": {
+        "clientId": "cli-abc123",
+        "env": {
+          "LUCID_A": true
+        },
+        "capabilities": {
+          "browser": false,
+          "secretIntake": false,
+          "creator": false,
+          "codeGraphAgent": true
+        }
+      },
+      "stderr": "[lucid tui] engine unavailable (malformed attach reply); starting without engine-backed tools\n",
+      "attached": null
+    },
+    {
+      "name": "a variable that is an object",
+      "status": 200,
+      "reply": {
+        "clientId": "cli-abc123",
+        "env": {
+          "LUCID_A": {
+            "b": "c"
+          }
+        },
+        "capabilities": {
+          "browser": false,
+          "secretIntake": false,
+          "creator": false,
+          "codeGraphAgent": true
+        }
+      },
+      "stderr": "[lucid tui] engine unavailable (malformed attach reply); starting without engine-backed tools\n",
+      "attached": null
+    },
+    {
+      "name": "an empty variable",
+      "status": 200,
+      "reply": {
+        "clientId": "cli-abc123",
+        "env": {
+          "LUCID_A": ""
+        },
+        "capabilities": {
+          "browser": false,
+          "secretIntake": false,
+          "creator": false,
+          "codeGraphAgent": true
+        }
+      },
+      "stderr": "",
+      "attached": {
+        "env": {
+          "LUCID_A": ""
+        },
+        "notices": [
+          "[lucid tui] engine is headless: browser and request_secret tools are off\n"
+        ],
+        "secretNotice": null
+      }
+    },
+    {
+      "name": "a client id that is a number",
+      "status": 200,
+      "reply": {
+        "clientId": 7,
+        "env": {
+          "LUCID_LANE_CHANNEL": "abababababababababababababababababababababababababababababababab",
+          "LUCID_INTERJECT_TARGET": "cli-abc123"
+        },
+        "capabilities": {
+          "browser": false,
+          "secretIntake": false,
+          "creator": false,
+          "codeGraphAgent": true
+        }
+      },
+      "stderr": "[lucid tui] engine unavailable (malformed attach reply); starting without engine-backed tools\n",
+      "attached": null
+    },
+    {
+      "name": "capabilities null",
+      "status": 200,
+      "reply": {
+        "clientId": "cli-abc123",
+        "env": {
+          "LUCID_LANE_CHANNEL": "abababababababababababababababababababababababababababababababab",
+          "LUCID_INTERJECT_TARGET": "cli-abc123"
+        },
+        "capabilities": null
+      },
+      "stderr": "[lucid tui] engine unavailable (malformed attach reply); starting without engine-backed tools\n",
+      "attached": null
+    },
+    {
+      "name": "capabilities as text",
+      "status": 200,
+      "reply": {
+        "clientId": "cli-abc123",
+        "env": {
+          "LUCID_LANE_CHANNEL": "abababababababababababababababababababababababababababababababab",
+          "LUCID_INTERJECT_TARGET": "cli-abc123"
+        },
+        "capabilities": "browser"
+      },
+      "stderr": "[lucid tui] engine unavailable (malformed attach reply); starting without engine-backed tools\n",
+      "attached": null
+    },
+    {
+      "name": "capabilities as a list",
+      "status": 200,
+      "reply": {
+        "clientId": "cli-abc123",
+        "env": {
+          "LUCID_LANE_CHANNEL": "abababababababababababababababababababababababababababababababab",
+          "LUCID_INTERJECT_TARGET": "cli-abc123"
+        },
+        "capabilities": []
+      },
+      "stderr": "",
+      "attached": {
+        "env": {
+          "LUCID_LANE_CHANNEL": "abababababababababababababababababababababababababababababababab",
+          "LUCID_INTERJECT_TARGET": "cli-abc123"
+        },
+        "notices": [
+          "[lucid tui] engine is headless: browser and request_secret tools are off\n"
+        ],
+        "secretNotice": null
+      }
+    },
+    {
+      "name": "a window that is not true",
+      "status": 200,
+      "reply": {
+        "clientId": "cli-abc123",
+        "env": {
+          "LUCID_LANE_CHANNEL": "abababababababababababababababababababababababababababababababab",
+          "LUCID_INTERJECT_TARGET": "cli-abc123"
+        },
+        "capabilities": {
+          "browser": "true",
+          "secretIntake": 1
+        }
+      },
+      "stderr": "",
+      "attached": {
+        "env": {
+          "LUCID_LANE_CHANNEL": "abababababababababababababababababababababababababababababababab",
+          "LUCID_INTERJECT_TARGET": "cli-abc123"
+        },
+        "notices": [
+          "[lucid tui] engine is headless: browser and request_secret tools are off\n"
+        ],
+        "secretNotice": null
+      }
+    },
+    {
+      "name": "no capability named",
+      "status": 200,
+      "reply": {
+        "clientId": "cli-abc123",
+        "env": {
+          "LUCID_LANE_CHANNEL": "abababababababababababababababababababababababababababababababab",
+          "LUCID_INTERJECT_TARGET": "cli-abc123"
+        },
+        "capabilities": {}
+      },
+      "stderr": "",
+      "attached": {
+        "env": {
+          "LUCID_LANE_CHANNEL": "abababababababababababababababababababababababababababababababab",
+          "LUCID_INTERJECT_TARGET": "cli-abc123"
+        },
+        "notices": [
+          "[lucid tui] engine is headless: browser and request_secret tools are off\n"
+        ],
+        "secretNotice": null
+      }
+    },
+    {
+      "name": "created",
+      "status": 201,
+      "reply": {
+        "clientId": "cli-abc123",
+        "env": {
+          "LUCID_LANE_CHANNEL": "abababababababababababababababababababababababababababababababab",
+          "LUCID_INTERJECT_TARGET": "cli-abc123"
+        },
+        "capabilities": {
+          "browser": true,
+          "secretIntake": true,
+          "creator": false,
+          "codeGraphAgent": true
+        }
+      },
+      "stderr": "",
+      "attached": {
+        "env": {
+          "LUCID_LANE_CHANNEL": "abababababababababababababababababababababababababababababababab",
+          "LUCID_INTERJECT_TARGET": "cli-abc123"
+        },
+        "notices": [],
+        "secretNotice": "[lucid tui] request_secret is off in the terminal: its dialog shows only in a desktop chat turn\n"
+      }
+    },
+    {
+      "name": "a well-formed reply with a refusing status",
+      "status": 409,
+      "reply": {
+        "clientId": "cli-abc123",
+        "env": {
+          "LUCID_LANE_CHANNEL": "abababababababababababababababababababababababababababababababab",
+          "LUCID_INTERJECT_TARGET": "cli-abc123"
+        },
+        "capabilities": {
+          "browser": true,
+          "secretIntake": true,
+          "creator": false,
+          "codeGraphAgent": true
+        }
+      },
+      "stderr": "[lucid tui] engine unavailable (attach refused: HTTP 409); starting without engine-backed tools\n",
+      "attached": null
+    },
+    {
+      "name": "a well-formed reply with a server error",
+      "status": 500,
+      "reply": {
+        "clientId": "cli-abc123",
+        "env": {
+          "LUCID_LANE_CHANNEL": "abababababababababababababababababababababababababababababababab",
+          "LUCID_INTERJECT_TARGET": "cli-abc123"
+        },
+        "capabilities": {
+          "browser": true,
+          "secretIntake": true,
+          "creator": false,
+          "codeGraphAgent": true
+        }
+      },
+      "stderr": "[lucid tui] engine unavailable (attach refused: HTTP 500); starting without engine-backed tools\n",
+      "attached": null
+    },
+    {
+      "name": "no engine",
+      "status": 0,
+      "reply": null,
+      "stderr": "[lucid tui] engine unavailable (no engine running and a headless one did not start); starting without engine-backed tools\n",
+      "attached": null
+    }
+  ],
+  "job": [
+    {
+      "name": "woken by a running engine",
+      "argv": [
+        "wake",
+        "job_a"
+      ],
+      "engine": true,
+      "started": false,
+      "nonce": "N",
+      "wake": {
+        "ok": true,
+        "data": {
+          "fireAt": 5
+        }
+      },
+      "polls": [],
+      "code": 0,
+      "out": [
+        "{\"ok\":true,\"data\":{\"fireAt\":5}}"
+      ],
+      "calls": [
+        {
+          "method": "POST",
+          "path": "/api/jobs/job_a/wake",
+          "body": "{\"trigger\":\"manual\",\"nonce\":\"N\"}",
+          "client": "job-wake"
+        }
+      ],
+      "stopped": false
+    },
+    {
+      "name": "refused",
+      "argv": [
+        "wake",
+        "job a/b",
+        "--trigger",
+        "os-task"
+      ],
+      "engine": true,
+      "started": true,
+      "wake": {
+        "ok": false,
+        "refused": "not-armed"
+      },
+      "polls": [],
+      "code": 3,
+      "out": [
+        "{\"ok\":false,\"refused\":\"not-armed\"}"
+      ],
+      "calls": [
+        {
+          "method": "POST",
+          "path": "/api/jobs/job%20a%2Fb/wake",
+          "body": "{\"trigger\":\"os-task\"}",
+          "client": "job-wake"
+        }
+      ],
+      "stopped": true
+    },
+    {
+      "name": "no engine",
+      "argv": [
+        "wake",
+        "job_a"
+      ],
+      "engine": false,
+      "started": false,
+      "nonce": "N",
+      "wake": {},
+      "polls": [],
+      "code": 1,
+      "out": [
+        "{\"ok\":false,\"error\":\"no engine: none running and starting one failed\"}"
+      ],
+      "calls": [],
+      "stopped": false
+    },
+    {
+      "name": "a started engine stays up while another job runs or waits",
+      "argv": [
+        "wake",
+        "job_a"
+      ],
+      "engine": true,
+      "started": true,
+      "nonce": "N",
+      "wake": {
+        "ok": true,
+        "data": {
+          "fireAt": 0
+        }
+      },
+      "polls": [
+        {
+          "running": [
+            "job_b"
+          ],
+          "jobs": [
+            {
+              "id": "job_a",
+              "maxMinutes": 30,
+              "lastOutcome": "ok"
+            },
+            {
+              "id": "job_b",
+              "maxMinutes": 30
+            }
+          ]
+        },
+        {
+          "running": [],
+          "jobs": [
+            {
+              "id": "job_a",
+              "lastOutcome": "ok"
+            },
+            {
+              "id": "job_b",
+              "lastOutcome": "waiting"
+            }
+          ]
+        },
+        {
+          "running": [],
+          "jobs": [
+            {
+              "id": "job_a",
+              "lastOutcome": "ok"
+            },
+            {
+              "id": "job_b",
+              "lastOutcome": "ok"
+            }
+          ]
+        }
+      ],
+      "code": 0,
+      "out": [
+        "{\"ok\":true,\"data\":{\"fireAt\":0}}"
+      ],
+      "calls": [
+        {
+          "method": "POST",
+          "path": "/api/jobs/job_a/wake",
+          "body": "{\"trigger\":\"manual\",\"nonce\":\"N\"}",
+          "client": "job-wake"
+        },
+        {
+          "method": "GET",
+          "path": "/api/jobs",
+          "body": "",
+          "client": "job-wake"
+        },
+        {
+          "method": "GET",
+          "path": "/api/jobs",
+          "body": "",
+          "client": "job-wake"
+        },
+        {
+          "method": "GET",
+          "path": "/api/jobs",
+          "body": "",
+          "client": "job-wake"
+        }
+      ],
+      "stopped": true
+    },
+    {
+      "name": "a window attached to the started engine",
+      "argv": [
+        "wake",
+        "job_a"
+      ],
+      "engine": true,
+      "started": true,
+      "nonce": "N",
+      "wake": {
+        "ok": true
+      },
+      "polls": [
+        {
+          "running": [
+            "job_a"
+          ],
+          "uiAttached": true
+        }
+      ],
+      "code": 0,
+      "out": [
+        "{\"ok\":true}",
+        "{\"ok\":true,\"note\":\"a LUCID window attached to the engine; it stays running\"}"
+      ],
+      "calls": [
+        {
+          "method": "POST",
+          "path": "/api/jobs/job_a/wake",
+          "body": "{\"trigger\":\"manual\",\"nonce\":\"N\"}",
+          "client": "job-wake"
+        },
+        {
+          "method": "GET",
+          "path": "/api/jobs",
+          "body": "",
+          "client": "job-wake"
+        }
+      ],
+      "stopped": false
+    },
+    {
+      "name": "an answer without ok",
+      "argv": [
+        "wake",
+        "job_a"
+      ],
+      "engine": true,
+      "started": false,
+      "nonce": "N",
+      "wake": {
+        "data": {
+          "fireAt": 1
+        }
+      },
+      "polls": [],
+      "code": 3,
+      "out": [
+        "{\"data\":{\"fireAt\":1}}"
+      ],
+      "calls": [
+        {
+          "method": "POST",
+          "path": "/api/jobs/job_a/wake",
+          "body": "{\"trigger\":\"manual\",\"nonce\":\"N\"}",
+          "client": "job-wake"
+        }
+      ],
+      "stopped": false
+    },
+    {
+      "name": "ok that is null",
+      "argv": [
+        "wake",
+        "job_a"
+      ],
+      "engine": true,
+      "started": false,
+      "nonce": "N",
+      "wake": {
+        "ok": null
+      },
+      "polls": [],
+      "code": 3,
+      "out": [
+        "{\"ok\":null}"
+      ],
+      "calls": [
+        {
+          "method": "POST",
+          "path": "/api/jobs/job_a/wake",
+          "body": "{\"trigger\":\"manual\",\"nonce\":\"N\"}",
+          "client": "job-wake"
+        }
+      ],
+      "stopped": false
+    },
+    {
+      "name": "ok that is zero",
+      "argv": [
+        "wake",
+        "job_a"
+      ],
+      "engine": true,
+      "started": false,
+      "nonce": "N",
+      "wake": {
+        "ok": 0
+      },
+      "polls": [],
+      "code": 3,
+      "out": [
+        "{\"ok\":0}"
+      ],
+      "calls": [
+        {
+          "method": "POST",
+          "path": "/api/jobs/job_a/wake",
+          "body": "{\"trigger\":\"manual\",\"nonce\":\"N\"}",
+          "client": "job-wake"
+        }
+      ],
+      "stopped": false
+    },
+    {
+      "name": "ok that is empty text",
+      "argv": [
+        "wake",
+        "job_a"
+      ],
+      "engine": true,
+      "started": false,
+      "nonce": "N",
+      "wake": {
+        "ok": ""
+      },
+      "polls": [],
+      "code": 3,
+      "out": [
+        "{\"ok\":\"\"}"
+      ],
+      "calls": [
+        {
+          "method": "POST",
+          "path": "/api/jobs/job_a/wake",
+          "body": "{\"trigger\":\"manual\",\"nonce\":\"N\"}",
+          "client": "job-wake"
+        }
+      ],
+      "stopped": false
+    },
+    {
+      "name": "ok that is false with a reason",
+      "argv": [
+        "wake",
+        "job_a"
+      ],
+      "engine": true,
+      "started": false,
+      "nonce": "N",
+      "wake": {
+        "ok": false,
+        "refused": "outside-window"
+      },
+      "polls": [],
+      "code": 3,
+      "out": [
+        "{\"ok\":false,\"refused\":\"outside-window\"}"
+      ],
+      "calls": [
+        {
+          "method": "POST",
+          "path": "/api/jobs/job_a/wake",
+          "body": "{\"trigger\":\"manual\",\"nonce\":\"N\"}",
+          "client": "job-wake"
+        }
+      ],
+      "stopped": false
+    },
+    {
+      "name": "an empty answer",
+      "argv": [
+        "wake",
+        "job_a"
+      ],
+      "engine": true,
+      "started": true,
+      "nonce": "N",
+      "wake": {},
+      "polls": [],
+      "code": 3,
+      "out": [
+        "{}"
+      ],
+      "calls": [
+        {
+          "method": "POST",
+          "path": "/api/jobs/job_a/wake",
+          "body": "{\"trigger\":\"manual\",\"nonce\":\"N\"}",
+          "client": "job-wake"
+        }
+      ],
+      "stopped": true
+    }
+  ]
+}

@@ -10,6 +10,11 @@ on.
 |---|---|---|
 | `harness/launcher/lucid_acp.ts` (`main`: which mode an argv is, the help text, `hub`, the usage line of `agent-firewall`, the `stats` branch; `assets`, `resolveOmp`, `launcherBun`) | `1874330c11ff0e5cabf6ca1d62393cec70e70fcc` | `2aa3af25` |
 | `desktop/omp_bin.ts` (`bunIsolation`, `bunFlags`: the flags, not the folder they name) | `477365f2c94e7014bfb13a8ef624f7c5c09c75d8` | `2aa3af25` |
+| `harness/launcher/tui_attach.ts` (`parseReply`, `spawnHeadless`, `attachEngine` with its detach; of `tuiEngineWanted` the variable) | `cd3026564d4c2f6c7610ae15eb9c92f748181ab6` | `fd19459c` |
+| `harness/launcher/job_cli.ts` (all of it) | `c6b0e268c52031341ad1a62a1703e6c508ef60e9` | `fd19459c` |
+| `harness/launcher/herd_cli.ts` (`herdDataRoot`, `IDE_USER_DATA`) | `0d7443bbc56775efaa600cbdbc19261575af4e1d` | `fd19459c` |
+| `harness/launcher/hub_tui.ts` (`findEngine`, and of `attachOrSpawnEngine` the start and the wait) | `860afb82cc4ab5e88ae545d5361faa84012d551b` | `fd19459c` |
+| `desktop/scheduled_jobs.ts` (`storeFile`, and of `loadJobs` what finds one job's `wakeNonce`) | `70ce22e6fce5cb1e2e85f9024d400ced06878cec` | `fd19459c` |
 
 Sources that a module header names and that this crate does not port:
 
@@ -61,3 +66,78 @@ From `harness/launcher/lucid_acp.test.ts`: the help flags, the default to the se
 `--mode rpc`, `hub`, `assets`, `resolveOmp` (in `src/cli.rs` and `src/repo.rs`). The TypeScript tests pass runners
 in and check which one ran; here `cli::mode` returns the mode. `tests/lucid.rs` runs the built program against
 `tests/fake_bun.sh`: arguments, environment, working folder, exit code, the two signals, and the refusal without Bun.
+
+## The engine (`src/attach.rs`, `src/job.rs`, `src/data_root.rs`, `src/loopback.rs`)
+
+`attach::attach_here` is what a session calls after its preflight, and `job::run_here` is `lucid job`. Neither has a
+caller in `src/cli.rs` yet: the session and `job` still run the TypeScript launcher. The discovery file, its health
+check and the engine's command line are `lucid_models::engine_discovery` and `lucid_models::engine_launch`.
+
+HTTP is `src/loopback.rs`: one HTTP/1.0 request to `127.0.0.1` over `std::net`, with one deadline for the whole
+exchange and a size cap, as `lucid_models::engine_discovery` asks `/api/health`. No dependency was added for it.
+
+Names (ADR-R012 point 10), both ends in the same change:
+
+- The route is `/api/cli/attach`. The program posts there first and asks `/api/tui/attach` when an engine answers 404;
+  the detach goes to the path that answered. `desktop/dev.ts` answers both paths with the same checks.
+- `LUCID_CLI_ENGINE` turns the attach off; `LUCID_TUI_ENGINE` is read too (`attach::engine_off`).
+- A headless engine the program starts gets `LUCID_CLI_SPAWNED=1` and `LUCID_TUI_SPAWNED=1`; `desktop/dev.ts` reads
+  either.
+- The engine names a client `cli-<random>`. `desktop/tui_attach.ts` and its two test files are `cli_attach*.ts`, and
+  `TuiClients`, `tuiAttachRequestOk`, `TUI_DROPPED_ENV`, `TUI_CLIENT_PREFIX` and the `Tui*` types are `Cli*`.
+- Left as they are: the audit event names `tui_attach`, `tui_detach`, `tui_reaped` (records already written carry
+  them), and the prefix `[lucid tui]` of the three lines, which ADR-R012 gives to the change that joins the modes
+  (`attach::PREFIX`).
+
+Deviations from the TypeScript:
+
+- `attach_engine` returns what the engine can do (`Capabilities`), not the list of extensions: the list is
+  `cliMasterSession`, which lies with the session arguments. The caller joins the two.
+- `engine_off` reads the variable only. The `--no-engine` flag is taken out of the arguments where the other
+  launcher flags are.
+- No Bun and no `bin/lucid-engine`: no engine is started, and the line says so. The TypeScript falls back to the
+  Bun it runs on; this program has none and never starts itself as the engine (ADR-R012 point 7). Bun is
+  `repo::launcher_bun` (`LUCID_BUN_BIN`, the bundled one, PATH), where the TypeScript's `herdBun` has no
+  `LUCID_BUN_BIN`.
+- Installed or checkout: the TypeScript tells by its module folder (a compiled program has a virtual one). Here the
+  program is installed when it lies in `<repo>/bin`, links resolved.
+- Capabilities that are a list and not an object make the reply malformed. The TypeScript takes a list as "nothing
+  is on".
+- A reply that is not JSON: `attach failed: the engine's reply is not JSON`. The TypeScript's line carries the
+  message of its JSON parser.
+- A failed request carries the message of the system's error, where the TypeScript's carries Bun's.
+- A started engine that a signal ended: `the headless engine exited (by a signal)`. The TypeScript keeps waiting
+  until the 45 seconds are over, since it sees no exit code.
+- A header value with a line break is not sent (`loopback::send`).
+- Ending a started engine is SIGTERM on Linux and macOS, as Bun's `kill()`. A process that has already ended is not
+  signalled.
+- `job wake`: an engine that does not answer the wake gives one JSON line (`{"ok":false,"error":"the engine did not
+  answer: ..."}`) and exit code 1, and a started engine is stopped. In the TypeScript the error leaves `main`.
+- `job wake`: each request has a deadline of five minutes (Bun's own for `fetch`), the shutdown one of ten seconds.
+- `job wake`: the engine's answer is printed as `serde_json` prints it, in the engine's key order. A number with a
+  fraction or an exponent can differ from `JSON.stringify`.
+- `job wake`: the engine it starts gets the environment without `BUN_OPTIONS`. The TypeScript's `startEnv` also
+  names the user's own `PI_SHELL_PREFIX`, `CLAUDE_CODE_SHELL_PREFIX` and `PI_CONFIG_FILES` from his env files; that
+  lookup lies with the start folder, and the engine does it itself when it starts omp.
+- `wake_nonce` reads the one job's nonce and does not build the job list. A job the engine would not take (no
+  `name`, `prompt`, `cron` or `target.cwd`) has no nonce here either.
+- The clock and the sleep of `job::run` are arguments, as in the TypeScript; the time is a number of milliseconds.
+
+Tests:
+
+- `harness/launcher/tui_attach.test.ts` A7 (headless, with a window, refused, 404 from an engine without the route,
+  no second engine after another refusal) in `tests/engine.rs`; A5's variable in `src/attach.rs`. A5's and A6's
+  `runTui` cases belong to the change that joins the modes.
+- `harness/launcher/job_cli.test.ts` and `job_cli_accept.test.ts`: the engine's command line and its environment
+  (`src/job.rs`), the folders (`src/data_root.rs`), the two keep-alive cases, the acceptance case and the two
+  shutdown cases (`tests/engine.rs`). The `publishTokenDiscovery` case is the engine's.
+- `harness/launcher/herd_cli.test.ts`: the three data root cases (`src/data_root.rs`).
+- `desktop/cli_attach_route.test.ts`: the wire shape. `tests/engine.rs` checks the path, the token header, that no
+  header a browser sends goes out, the body, and the detach; the TypeScript test gained a case for the earlier path.
+- `tests/engine.rs` runs a small engine on a loopback port inside the test, and shell scripts as the started
+  engine. It needs no network beyond `127.0.0.1`.
+- `native/fixtures/lucid-cli/engine.json` holds what the TypeScript gives for 36 attach replies, 13 sets of data
+  folders, 11 wakes and 10 argument lists. Three tests put the same cases through this crate and count the cases in
+  which it allows what the TypeScript refuses (a reply taken, a variable handed on, a window seen, an engine rooted,
+  a wake counted as woken): the count has to be 0. A case this crate refuses and the TypeScript allows has to be
+  named in the test; there is one kind, the capabilities that are a list.

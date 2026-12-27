@@ -7,7 +7,11 @@
 //! the TypeScript launcher on Bun ([`delegate`]) with the same argv, environment, working folder and terminal,
 //! so the program is whole while its modes are ported one by one.
 
+pub mod attach;
 pub mod cli;
+pub mod data_root;
 pub mod delegate;
+pub mod job;
+mod loopback;
 pub mod repo;
 pub mod stats;

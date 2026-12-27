@@ -541,6 +541,7 @@ Harness files that the other desktop modules import (the allowlist; none reaches
 | `auth_status.ts` | @oh-my-pi |
 | `automations.ts` | gate decision: suspends a scheduled agent whose trust label is not trusted |
 | `checkout_owners.ts` | harness/prompt/assembler.ts |
+| `cli_attach.ts` | harness/omp/engine_channel.ts |
 | `collab/collab_audit.ts` | @oh-my-pi |
 | `collab/crypto.ts` | @oh-my-pi |
 | `collab/link.ts` | @oh-my-pi |
@@ -711,7 +712,6 @@ Harness files that the other desktop modules import (the allowlist; none reaches
 | `skills_scan_log.ts` | gate decision: stores scan verdicts as trust labels |
 | `trainer_session.ts` | @oh-my-pi |
 | `trivia_seed.ts` | harness/security/gate.ts |
-| `tui_attach.ts` | harness/omp/engine_channel.ts |
 | `turn_recovery.ts` | @oh-my-pi |
 | `turns_log.ts` | @oh-my-pi |
 | `user_commands.ts` | harness/security/scanner_client.ts |

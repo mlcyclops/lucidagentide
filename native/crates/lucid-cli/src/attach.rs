@@ -1,0 +1,668 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! A session in a terminal attaches to the LUCID engine and gets its engine-backed tools (port of
+//! `harness/launcher/tui_attach.ts` and of `findEngine` in `harness/launcher/hub_tui.ts`).
+//!
+//! The program finds a running engine through its discovery file, proves it with the health check, and
+//! registers itself as a client with `POST /api/cli/attach` (the engine's token in a header, this
+//! process's number in the body). The engine answers with the `LUCID_*` variables of the session and with
+//! what it can do; the caller picks the session's extensions from that. When no engine runs, or the one
+//! that runs does not know the route, the program starts a headless engine of its own.
+//!
+//! Every failure gives one line and `None`: the session then starts without engine-backed tools. The
+//! gate and the scanner were checked before, so the session is gated either way.
+
+use std::fmt;
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use lucid_base::processes::pid_alive;
+use lucid_models::engine_discovery::{
+    EngineDiscovery, list_discoveries, prune_stale_discovery, verify_discovery,
+};
+use serde_json::Value;
+
+use crate::data_root::{dirs_on_disk, engine_root_on_disk, root_on_disk};
+use crate::job::{SpawnPlan, engine_spawn_here};
+use crate::loopback::{Reply, Request, send};
+use crate::repo::Env;
+
+/// The route. An engine from before the rename knows only [`OLD_ROUTE`].
+const ROUTE: &str = "/api/cli/attach";
+/// The route's earlier path, tried when an engine answers 404 to [`ROUTE`].
+const OLD_ROUTE: &str = "/api/tui/attach";
+
+/// What starts each line: the TypeScript's bytes. ADR-R012 point 10 gives the new prefix to the change
+/// that joins the modes.
+const PREFIX: &str = "[lucid tui]";
+
+/// How long a started engine has to publish its discovery file.
+pub const START_WAIT: Duration = Duration::from_secs(45);
+
+/// The variable that turns the attach off, and its earlier name.
+const SWITCHES: [&str; 2] = ["LUCID_CLI_ENGINE", "LUCID_TUI_ENGINE"];
+
+/// Whether the environment turns the attach off: `LUCID_CLI_ENGINE` (or the earlier `LUCID_TUI_ENGINE`)
+/// is `0`, `off` or `false`. The `--no-engine` flag is the caller's.
+pub fn engine_off(env: &Env) -> bool {
+    SWITCHES.iter().any(|name| {
+        env.get(*name).is_some_and(|v| {
+            let v = v.trim();
+            ["0", "off", "false"]
+                .iter()
+                .any(|off| v.eq_ignore_ascii_case(off))
+        })
+    })
+}
+
+/// A verified engine in the folder `dir`, the newest first. The file of an engine whose process is gone
+/// is removed.
+pub fn find_engine(dir: &str) -> Option<EngineDiscovery> {
+    for (path, discovery) in list_discoveries(Path::new(dir)) {
+        if verify_discovery(&discovery.record) {
+            return Some(discovery);
+        }
+        prune_stale_discovery(&path, &discovery, |pid| pid_alive(i64::from(pid)));
+    }
+    None
+}
+
+/// An engine to attach to.
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct Attached {
+    /// Its discovery file.
+    pub engine: EngineDiscovery,
+    /// Whether this program started it.
+    pub spawned: bool,
+    /// Its process, when this program started it.
+    pub child: Option<Child>,
+}
+
+impl Attached {
+    /// An engine that was already running.
+    pub fn running(engine: EngineDiscovery) -> Self {
+        Self {
+            engine,
+            spawned: false,
+            child: None,
+        }
+    }
+
+    /// An engine this program started.
+    pub fn started(engine: EngineDiscovery, child: Option<Child>) -> Self {
+        Self {
+            engine,
+            spawned: true,
+            child,
+        }
+    }
+}
+
+/// Ask a process this program started to end. One that has ended is left alone: its number may be
+/// another process's by now.
+pub(crate) fn end_child(child: &mut Child) {
+    if !matches!(child.try_wait(), Ok(None)) {
+        return;
+    }
+    #[cfg(unix)]
+    {
+        // SIGTERM, as Bun's `kill()`: the engine removes its discovery file on the way out.
+        let pid = i32::try_from(child.id())
+            .ok()
+            .and_then(rustix::process::Pid::from_raw);
+        if let Some(pid) = pid {
+            let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = child.kill();
+    }
+}
+
+/// Whose discovery file counts while a started engine comes up.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Whose {
+    /// Only the file of the started process.
+    Child,
+    /// Any verified engine's.
+    Any,
+}
+
+/// Why a started engine has no discovery file.
+pub(crate) enum NotUp {
+    /// The process ended, with this exit code unless a signal ended it.
+    Exited(Option<i32>),
+    TimedOut,
+}
+
+/// Wait until the engine `child` has published a discovery file in `dir`. There is no event to wait for:
+/// the folder is read every quarter of a second.
+pub(crate) fn await_engine(
+    child: &mut Child,
+    dir: &str,
+    whose: Whose,
+    within: Duration,
+) -> Result<EngineDiscovery, NotUp> {
+    let deadline = Instant::now() + within;
+    while Instant::now() < deadline {
+        if let Some(engine) = find_engine(dir)
+            && (whose == Whose::Any || engine.record.pid == child.id())
+        {
+            return Ok(engine);
+        }
+        if let Ok(Some(status)) = child.try_wait() {
+            return Err(NotUp::Exited(status.code()));
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    Err(NotUp::TimedOut)
+}
+
+/// The last line with text of what the engine wrote to stderr, at most 300 characters.
+fn last_line(tail: &Mutex<Vec<u8>>) -> String {
+    let bytes = tail.lock().map(|t| t.clone()).unwrap_or_default();
+    String::from_utf8_lossy(&bytes)
+        .lines()
+        .map(str::trim)
+        .rfind(|l| !l.is_empty())
+        .map(|l| l.chars().take(300).collect())
+        .unwrap_or_default()
+}
+
+/// Keep the last 4000 bytes of `stderr` until it closes.
+fn keep_tail(mut stderr: impl std::io::Read + Send + 'static) -> Arc<Mutex<Vec<u8>>> {
+    let tail = Arc::new(Mutex::new(Vec::new()));
+    let kept = Arc::clone(&tail);
+    std::thread::spawn(move || {
+        let mut chunk = [0_u8; 4096];
+        while let Ok(n @ 1..) = stderr.read(&mut chunk) {
+            let Ok(mut tail) = kept.lock() else { return };
+            tail.extend_from_slice(&chunk[..n]);
+            let over = tail.len().saturating_sub(4000);
+            tail.drain(..over);
+        }
+    });
+    tail
+}
+
+/// The environment of a headless engine this program starts for a session: an OS-chosen port (the
+/// fixed one is usually the desktop app's), the mark that makes the engine stop once no client is
+/// left (under its name and its earlier one, for an engine from before the rename), and `root` as its
+/// data root when there is one.
+pub fn headless_env(env: &Env, root: Option<&str>) -> Env {
+    let mut env = env.clone();
+    if let Some(root) = root {
+        env.insert("LUCID_DATA_ROOT".to_owned(), root.to_owned());
+    }
+    for (name, value) in [
+        ("LUCID_CLI_SPAWNED", "1"),
+        ("LUCID_TUI_SPAWNED", "1"),
+        ("PORT", "0"),
+    ] {
+        env.insert(name.to_owned(), value.to_owned());
+    }
+    env
+}
+
+/// Start the engine `plan` names with `env` and wait up to `within` for the discovery file of that very
+/// process in the folder `dir`.
+///
+/// # Errors
+/// One sentence when the engine cannot be started, ends early or does not come up in time, with the
+/// last line it wrote to stderr.
+pub fn start_headless(
+    plan: &SpawnPlan,
+    env: &Env,
+    dir: &str,
+    within: Duration,
+) -> Result<Attached, String> {
+    let mut child = Command::new(&plan.spawn.cmd)
+        .args(&plan.spawn.args)
+        .current_dir(&plan.cwd)
+        .env_clear()
+        .envs(env)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("the headless engine did not start: {e}"))?;
+    let tail = child.stderr.take().map(keep_tail).unwrap_or_default();
+    let said = || {
+        let line = last_line(&tail);
+        if line.is_empty() {
+            line
+        } else {
+            format!(": {line}")
+        }
+    };
+    match await_engine(&mut child, dir, Whose::Child, within) {
+        Ok(engine) => Ok(Attached::started(engine, Some(child))),
+        Err(NotUp::Exited(code)) => {
+            let how = code.map_or_else(|| "by a signal".to_owned(), |c| format!("code {c}"));
+            Err(format!("the headless engine exited ({how}){}", said()))
+        }
+        Err(NotUp::TimedOut) => {
+            end_child(&mut child);
+            Err(format!(
+                "the headless engine did not come up within {} s{}",
+                within.as_secs(),
+                said()
+            ))
+        }
+    }
+}
+
+/// What the engine can do for a session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the four flags of the engine's reply"
+)]
+#[non_exhaustive]
+pub struct Capabilities {
+    /// The engine has a desktop window, so the browser tools work (`browser` on the wire).
+    pub window: bool,
+    /// The engine can show the dialog that takes a secret.
+    pub secret_intake: bool,
+    /// The engine is a Creator build.
+    pub creator: bool,
+    /// The code graph agent is on.
+    pub code_graph: bool,
+}
+
+/// The engine's reply to the attach.
+struct AttachReply {
+    client_id: String,
+    env: Env,
+    capabilities: Capabilities,
+}
+
+/// Read the reply. Anything off-shape is `None`, and so is a variable that is not text or whose name
+/// does not start with `LUCID_`: the engine hands out its own variables and never `PATH` or the like.
+fn parse_reply(v: &Value) -> Option<AttachReply> {
+    let client_id = v.get("clientId")?.as_str().filter(|id| !id.is_empty())?;
+    let mut env = Env::new();
+    for (name, value) in v.get("env")?.as_object()? {
+        if !name.starts_with("LUCID_") {
+            return None;
+        }
+        env.insert(name.clone(), value.as_str()?.to_owned());
+    }
+    let caps = v.get("capabilities").filter(|c| c.is_object())?;
+    let on = |name: &str| caps.get(name) == Some(&Value::Bool(true));
+    Some(AttachReply {
+        client_id: client_id.to_owned(),
+        env,
+        capabilities: Capabilities {
+            window: on("browser"),
+            secret_intake: on("secretIntake"),
+            creator: on("creator"),
+            code_graph: on("codeGraphAgent"),
+        },
+    })
+}
+
+/// What an attach needs.
+#[expect(
+    missing_debug_implementations,
+    reason = "holds closures, which have no Debug"
+)]
+pub struct Attach<'a> {
+    /// The number of this process, which the engine binds the client to.
+    pub pid: u32,
+    /// The folders a running engine is looked for in, in order.
+    pub roots: &'a [String],
+    /// A verified engine in one folder.
+    pub find: &'a dyn Fn(&str) -> Option<EngineDiscovery>,
+    /// Start a headless engine. `Err` holds why none came up.
+    pub start: &'a dyn Fn() -> Result<Option<Attached>, String>,
+}
+
+/// A session's place at the engine.
+#[non_exhaustive]
+pub struct EngineAttach {
+    /// The `LUCID_*` variables of the session. None of them holds a token.
+    pub env: Env,
+    /// What the engine can do; the caller picks the session's extensions from it.
+    pub capabilities: Capabilities,
+    /// What the engine's kind turns off: one line for a headless engine, none otherwise.
+    pub notices: Vec<String>,
+    /// On an engine with a window, the line that says the secret dialog is not in the terminal.
+    pub secret_notice: Option<String>,
+    at: Attached,
+    route: &'static str,
+    client_id: String,
+    detached: bool,
+}
+
+impl fmt::Debug for EngineAttach {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("EngineAttach")
+            .field("env", &self.env.keys())
+            .field("capabilities", &self.capabilities)
+            .field("client_id", &self.client_id)
+            .field("at", &self.at)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The headers of every attach request. The token goes in a header, never in the address.
+fn headers(engine: &EngineDiscovery) -> [(&str, &str); 2] {
+    [
+        ("content-type", "application/json"),
+        ("x-lucid-token", &engine.token),
+    ]
+}
+
+/// Register at the engine. A 404 to the route is asked again on the route's earlier path; the path that
+/// answered comes back with the reply.
+fn post(engine: &EngineDiscovery, pid: u32) -> std::io::Result<(Reply, &'static str)> {
+    let body = format!("{{\"pid\":{pid}}}");
+    let ask = |path| {
+        send(
+            engine.record.port,
+            &Request {
+                method: "POST",
+                path,
+                headers: &headers(engine),
+                body: Some(&body),
+                timeout: Duration::from_secs(5),
+            },
+        )
+    };
+    let reply = ask(ROUTE)?;
+    if reply.status == 404 {
+        return Ok((ask(OLD_ROUTE)?, OLD_ROUTE));
+    }
+    Ok((reply, ROUTE))
+}
+
+fn end_spawned(at: &mut Attached) {
+    if at.spawned
+        && let Some(child) = at.child.as_mut()
+    {
+        end_child(child);
+    }
+}
+
+/// Find a verified engine or start a headless one, register this process as its client, and return the
+/// session's variables and what the engine can do. `None` on any failure, after one line on `stderr`.
+/// A started engine is ended again when the attach fails.
+pub fn attach_engine(o: &Attach<'_>, stderr: &mut dyn FnMut(&str)) -> Option<EngineAttach> {
+    match attach(o) {
+        Ok(attached) => Some(attached),
+        Err(reason) => {
+            stderr(&format!(
+                "{PREFIX} engine unavailable ({reason}); starting without engine-backed tools\n"
+            ));
+            None
+        }
+    }
+}
+
+fn attach(o: &Attach<'_>) -> Result<EngineAttach, String> {
+    let running = o.roots.iter().find_map(|root| (o.find)(root));
+    let mut at = match running {
+        Some(engine) => Attached::running(engine),
+        None => (o.start)()?.ok_or("no engine running and a headless one did not start")?,
+    };
+    let registered = register(o, &mut at);
+    let (reply, route) = match registered {
+        Ok(done) => done,
+        Err(reason) => {
+            end_spawned(&mut at);
+            return Err(reason);
+        }
+    };
+    let caps = reply.capabilities;
+    let notices = if caps.window {
+        Vec::new()
+    } else {
+        vec![format!(
+            "{PREFIX} engine is headless: browser and request_secret tools are off\n"
+        )]
+    };
+    let secret_notice = caps.window.then(|| {
+        format!("{PREFIX} request_secret is off in the terminal: its dialog shows only in a desktop chat turn\n")
+    });
+    Ok(EngineAttach {
+        env: reply.env,
+        capabilities: caps,
+        notices,
+        secret_notice,
+        at,
+        route,
+        client_id: reply.client_id,
+        detached: false,
+    })
+}
+
+/// Post the attach to `at`. A running engine that knows neither path of the route (an older install)
+/// answers 404: `at` then becomes a headless engine of this program's own, and the attach is posted
+/// there. Any other refusal stands.
+fn register(o: &Attach<'_>, at: &mut Attached) -> Result<(AttachReply, &'static str), String> {
+    let failed = |e: std::io::Error| format!("attach failed: {e}");
+    let (mut reply, mut route) = post(&at.engine, o.pid).map_err(failed)?;
+    if reply.status == 404 && !at.spawned {
+        *at = (o.start)()
+            .map_err(|e| format!("attach failed: {e}"))?
+            .ok_or("the running engine has no attach route and a headless one did not start")?;
+        (reply, route) = post(&at.engine, o.pid).map_err(failed)?;
+    }
+    if !reply.ok() {
+        return Err(format!("attach refused: HTTP {}", reply.status));
+    }
+    let body = reply
+        .json()
+        .ok_or("attach failed: the engine's reply is not JSON")?;
+    let reply = parse_reply(&body).ok_or("malformed attach reply")?;
+    Ok((reply, route))
+}
+
+impl EngineAttach {
+    /// Leave the engine: once only, however often it is called. An engine this program started is ended
+    /// only when the engine says no client is left; another session may share it. When the engine does
+    /// not answer, it stops by itself once its last client's process is gone.
+    pub fn detach(&mut self) {
+        if self.detached {
+            return;
+        }
+        self.detached = true;
+        let body = Value::from(self.client_id.as_str()).to_string();
+        let body = format!("{{\"clientId\":{body}}}");
+        let reply = send(
+            self.at.engine.record.port,
+            &Request {
+                method: "DELETE",
+                path: self.route,
+                headers: &headers(&self.at.engine),
+                body: Some(&body),
+                timeout: Duration::from_secs(3),
+            },
+        );
+        let remaining = reply
+            .ok()
+            .filter(Reply::ok)
+            .and_then(|r| r.json())
+            .and_then(|v| v.get("remaining").and_then(Value::as_f64));
+        if remaining == Some(0.0) {
+            end_spawned(&mut self.at);
+        }
+    }
+}
+
+/// Why this program starts no headless engine: it is not an engine itself, so it needs the packaged
+/// one or a Bun to run the engine's source.
+const NOTHING_TO_START: &str =
+    "no engine is running, and there is neither bin/lucid-engine nor a Bun to start a headless one";
+
+/// [`attach_engine`] on this machine: the engines of every data folder, and a headless engine started
+/// from `repo` when none answers. `home` is the user's home folder.
+pub fn attach_here(
+    env: &Env,
+    home: &str,
+    repo: &str,
+    stderr: &mut dyn FnMut(&str),
+) -> Option<EngineAttach> {
+    let roots = dirs_on_disk(env, home);
+    let start = || {
+        let plan = engine_spawn_here(env, repo).ok_or(NOTHING_TO_START)?;
+        let root = engine_root_on_disk(env, home);
+        // The started engine publishes in its data root: the one given here, else the one it has.
+        let dir = root.clone().unwrap_or_else(|| root_on_disk(env, home));
+        let env = headless_env(env, root.as_deref());
+        start_headless(&plan, &env, &dir, START_WAIT).map(Some)
+    };
+    attach_engine(
+        &Attach {
+            pid: std::process::id(),
+            roots: &roots,
+            find: &find_engine,
+            start: &start,
+        },
+        stderr,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn env(pairs: &[(&str, &str)]) -> Env {
+        pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect()
+    }
+
+    // harness/launcher/tui_attach.test.ts A5: the variable turns the attach off. The flag is argv's.
+    #[test]
+    fn the_engine_is_wanted_unless_the_variable_says_otherwise() {
+        assert!(!engine_off(&env(&[])));
+        for name in SWITCHES {
+            for off in ["0", "off", "false", " OFF ", "False"] {
+                assert!(engine_off(&env(&[(name, off)])), "{name}={off:?}");
+            }
+            for on in ["1", "on", "", "no", "00"] {
+                assert!(!engine_off(&env(&[(name, on)])), "{name}={on:?}");
+            }
+        }
+        // Either name turns it off, whatever the other says.
+        assert!(engine_off(&env(&[
+            ("LUCID_CLI_ENGINE", "1"),
+            ("LUCID_TUI_ENGINE", "0")
+        ])));
+    }
+
+    fn reply(env: &Value, capabilities: &Value) -> Value {
+        json!({ "clientId": "cli-abc123", "env": env, "capabilities": capabilities })
+    }
+
+    #[test]
+    fn a_well_formed_reply_gives_the_variables_and_what_the_engine_can_do() {
+        let v = reply(
+            &json!({ "LUCID_LANE_CHANNEL": "k", "LUCID_INTERJECT_TARGET": "cli-abc123" }),
+            &json!({ "browser": true, "secretIntake": false, "creator": 1, "codeGraphAgent": true, "more": true }),
+        );
+        let got = parse_reply(&v).expect("well formed");
+        assert_eq!(got.client_id, "cli-abc123");
+        assert_eq!(
+            got.env,
+            env(&[
+                ("LUCID_LANE_CHANNEL", "k"),
+                ("LUCID_INTERJECT_TARGET", "cli-abc123")
+            ])
+        );
+        // Only `true` is yes.
+        let want = Capabilities {
+            window: true,
+            secret_intake: false,
+            creator: false,
+            code_graph: true,
+        };
+        assert_eq!(got.capabilities, want);
+    }
+
+    #[test]
+    fn one_bad_variable_makes_the_whole_reply_malformed() {
+        let caps = json!({});
+        for bad in [
+            json!({ "LUCID_A": "a", "PATH": "/evil" }),
+            json!({ "LUCID_A": "a", "LUCID_B": 1 }),
+            json!({ "LUCID_A": null }),
+            json!({ "lucid_a": "a" }),
+            json!({ "LD_PRELOAD": "x.so" }),
+            json!(["LUCID_A"]),
+            json!("LUCID_A=a"),
+            Value::Null,
+        ] {
+            assert!(parse_reply(&reply(&bad, &caps)).is_none(), "{bad}");
+        }
+        assert!(parse_reply(&reply(&json!({}), &caps)).is_some());
+    }
+
+    #[test]
+    fn a_reply_without_its_parts_is_malformed() {
+        let ok = reply(&json!({}), &json!({}));
+        for (part, bad) in [
+            ("clientId", json!("")),
+            ("clientId", json!(7)),
+            ("clientId", Value::Null),
+            ("capabilities", Value::Null),
+            ("capabilities", json!("all")),
+            ("env", Value::Null),
+        ] {
+            let mut v = ok.clone();
+            v[part] = bad.clone();
+            assert!(parse_reply(&v).is_none(), "{part}: {bad}");
+            let mut v = ok.clone();
+            v.as_object_mut().expect("object").remove(part);
+            assert!(parse_reply(&v).is_none(), "no {part}");
+        }
+        for not_object in [json!([]), json!("x"), json!(1), Value::Null] {
+            assert!(parse_reply(&not_object).is_none(), "{not_object}");
+        }
+    }
+
+    #[test]
+    fn a_headless_engine_gets_an_own_port_its_mark_and_the_data_root() {
+        let base = env(&[
+            ("HOME", "/h"),
+            ("PORT", "5319"),
+            ("LUCID_DATA_ROOT", "/old"),
+        ]);
+        assert_eq!(
+            headless_env(&base, Some("/app")),
+            env(&[
+                ("HOME", "/h"),
+                ("PORT", "0"),
+                ("LUCID_DATA_ROOT", "/app"),
+                ("LUCID_CLI_SPAWNED", "1"),
+                ("LUCID_TUI_SPAWNED", "1"),
+            ])
+        );
+        // Without an app data root the engine keeps the root it was given.
+        assert_eq!(
+            headless_env(&base, None)
+                .get("LUCID_DATA_ROOT")
+                .map(String::as_str),
+            Some("/old")
+        );
+    }
+
+    #[test]
+    fn the_last_line_is_the_last_with_text_cut_to_300_characters() {
+        let tail = |text: &str| Mutex::new(text.as_bytes().to_vec());
+        assert_eq!(last_line(&tail("")), "");
+        assert_eq!(last_line(&tail("first\n  port busy  \n\n \n")), "port busy");
+        let long = "x".repeat(400);
+        assert_eq!(last_line(&tail(&long)).len(), 300);
+    }
+}
