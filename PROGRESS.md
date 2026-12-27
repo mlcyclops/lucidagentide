@@ -7241,3 +7241,8 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-25):** pages, issues and pull requests the agent opens with `read` or `grep` follow the list of allowed sites and the CUI lockdown, for sub-agents, lanes and built agents too, and the question shows on the website card; `make demo-P-EGRESS.3`.
 - **stubbed:** nothing.
 - **next:** nothing planned.
+
+## P-ASKLUCID.EDGE2: a docked Ask Lucid leaves the dialogs their buttons (#891, ADR-0807)
+- **shipped (2026-12-27):** a dialog opens beside a docked Ask Lucid, on the right and at the bottom, as Settings and the Fleet Orbit already do; the About and boot screens lie above him and keep the window; `make demo-P-ASKLUCID.EDGE2`.
+- **stubbed:** nothing.
+- **next:** a floating Ask Lucid still lies where the user put him, also over a dialog; whether he should move is open in #891.

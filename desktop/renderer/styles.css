@@ -9109,6 +9109,12 @@ html.ask-b #settings{bottom:var(--ask-b,0px)}
 html.ask-r #settings[data-layout="panel"]{width:min(560px,calc(100vw - var(--ask-r,0px)))}
 html.ask-r #settings[data-layout="window"]{width:min(1100px,calc(94vw - var(--ask-r,0px)))}
 html.ask-b #settings[data-layout="window"]{height:min(760px,calc(100vh - 64px - var(--ask-b,0px)))}
+/* P-ASKLUCID.EDGE2: so do the dialogs (#891): a docked Ask Lucid sat on their buttons. Their widths are in vw, so the card
+   is held to the room that is left. The boot and About films (.about-ov, 300) lie above him and keep the window. */
+html.ask-r :is(.modal-ov,.mkt-scrim,.goal-scrim,.figma-scrim):not(.about-ov){right:var(--ask-r,0px);grid-template-columns:minmax(0,1fr)}
+html.ask-b :is(.modal-ov,.mkt-scrim,.goal-scrim,.figma-scrim):not(.about-ov){bottom:var(--ask-b,0px);grid-template-rows:minmax(0,1fr)}
+html.ask-r :is(.modal-ov,.mkt-scrim,.goal-scrim,.figma-scrim):not(.about-ov)>*{max-width:calc(100% - 24px)}
+html.ask-b :is(.modal-ov,.mkt-scrim,.goal-scrim,.figma-scrim):not(.about-ov)>*{max-height:calc(100% - 24px);overflow:auto}
 body.ald-dragging{user-select:none;-webkit-user-select:none}
 body.ald-dragging iframe{pointer-events:none}
 

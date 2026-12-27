@@ -5762,7 +5762,8 @@ function askLucid(): AskLucidHandle {
     // P-ASKLUCID.EDGE1: while Knowledge (or another right-edge surface) hides the rail, or the Fleet Orbit,
     // Visualize or the Knowledge World covers it, he takes the edge and the view shrinks beside him.
     // P-LOCAL.8: Settings too, so a docked Ask Lucid never sits on a card's controls (styles.css gives it the room).
-    overlays: "#orbitView:not([hidden]), .viz-view:not([hidden]), #settings:not([hidden])",
+    // P-ASKLUCID.EDGE2: and the dialogs, for their buttons.
+    overlays: "#orbitView:not([hidden]), .viz-view:not([hidden]), #settings:not([hidden]), .modal-ov:not(.about-ov), .mkt-scrim, .goal-scrim, .figma-scrim",
     runAction: runAskAction,
     // P-ASKLUCID.9 (ADR-0600): the Edit image card's models (remembered choice in localStorage), the Providers
     // jump, and where an edited image opens.
