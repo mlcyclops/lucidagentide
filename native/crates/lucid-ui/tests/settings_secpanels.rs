@@ -14,9 +14,11 @@
 #[path = "settings_support.rs"]
 mod support;
 
+mod double_press;
+
 use egui::Vec2;
 use egui::accesskit::Role;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, SnapshotOptions};
 use lucid_ui::areas::settings::security::Tone;
 use lucid_ui::areas::settings::security::budget_gate::{
@@ -750,6 +752,8 @@ struct W {
     requests: Requests,
     engine: FakeEngine,
     sandbox: SandboxPanel,
+    status: serde_json::Value,
+    read_again: bool,
     net: NetMonitor,
     gov: GovSetupDialog,
     gov_out: Option<GovSetupOutcome>,
@@ -781,6 +785,10 @@ fn harness(surface: Surface, palette: &'static Palette, size: Vec2) -> Harness<'
         requests: Requests::default(),
         engine: engine(),
         sandbox: SandboxPanel::default(),
+        status: serde_json::from_str::<serde_json::Value>(&fixture("secpanels/security.json"))
+            .expect("fixture")["data"]["sandbox"]
+            .take(),
+        read_again: false,
         net: NetMonitor::new(0.0),
         gov: GovSetupDialog::default(),
         gov_out: None,
@@ -800,7 +808,9 @@ fn harness(surface: Surface, palette: &'static Palette, size: Vec2) -> Harness<'
                 ui.set_max_width(ui.available_width().min(720.0));
                 match w.surface {
                     Surface::Sandbox => {
-                        egui::ScrollArea::vertical().show(ui, |ui| w.sandbox.ui(ui, &ctx));
+                        egui::ScrollArea::vertical().show(ui, |ui| {
+                            w.read_again |= w.sandbox.show(ui, &ctx, Some(&w.status), false);
+                        });
                     }
                     Surface::Net => {
                         w.net.poll(
@@ -871,11 +881,25 @@ fn turn_off_posts_the_mode_and_toasts_the_reply() {
         toasts.first().map(|t| t.title.as_str()),
         Some("Sandbox off")
     );
-    assert_eq!(
-        h.state().engine.calls_to("/api/security").len(),
-        2,
-        "re-read after the action"
-    );
+    assert!(h.state().read_again, "the caller is told to read again");
+}
+
+#[test]
+fn a_grant_keeps_its_revoke_when_the_one_above_it_goes() {
+    let mut h = harness(Surface::Sandbox, lucid_dark(), WIDE);
+    open_sandbox(&mut h);
+    let revokes = |h: &Harness<'static, W>| {
+        h.get_all_by_role_and_label(Role::Button, "Revoke")
+            .map(|n| n.accesskit_node().id())
+            .collect::<Vec<_>>()
+    };
+    let all = revokes(&h);
+    assert_eq!(all.len(), 3);
+    let grants = h.state_mut().status["grants"].as_array_mut();
+    grants.expect("grants").remove(0);
+    h.run();
+    // A press that began on a button is taken by the button with its id on release.
+    assert_eq!(revokes(&h), all[1..], "each folder keeps its own");
 }
 
 #[test]
@@ -1044,4 +1068,15 @@ ev! {
     ev_standby_light_wide: Surface::Standby, lucid_light(), WIDE, "SETTINGS-405-standby-lucid-light-wide-after";
     ev_standby_dark_narrow: Surface::Standby, lucid_dark(), NARROW, "SETTINGS-405-standby-lucid-dark-narrow-after";
     ev_standby_light_narrow: Surface::Standby, lucid_light(), NARROW, "SETTINGS-405-standby-lucid-light-narrow-after";
+}
+
+/// The grants close up when one is revoked.
+#[test]
+fn a_second_press_revokes_no_second_grant() {
+    let mut h = harness(Surface::Sandbox, lucid_dark(), WIDE);
+    open_sandbox(&mut h);
+    double_press::one_each(&mut h, "Revoke", |h| {
+        let engine = &h.state().engine;
+        engine.calls_to("/api/security/sandbox-grant/revoke").len()
+    });
 }

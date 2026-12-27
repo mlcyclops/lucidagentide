@@ -4,6 +4,37 @@ use std::borrow::Cow;
 use std::fmt::Write as _;
 use std::sync::Arc;
 
+use crate::fanout_host::RelayControlMessage;
+use crate::frames::Frame;
+
+/// A transport's open handler.
+pub type OpenHandler = Box<dyn Fn()>;
+
+/// A transport's inbound frame handler: the frame and the sender's peer id.
+pub type FrameHandler = Box<dyn Fn(Frame, u32)>;
+
+/// A transport's close handler: the reason and whether a retry is coming.
+pub type CloseHandler = Box<dyn Fn(&str, bool)>;
+
+/// The time passed on to a guest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(clippy::exhaustive_structs, reason = "a time and whether to act")]
+pub struct Tick {
+    /// Milliseconds of the transport's timers.
+    pub now_ms: i64,
+    /// Whether the transport takes traffic.
+    pub ready: bool,
+}
+
+/// A transport's handler for the passing of time.
+pub type TickHandler = Box<dyn Fn(Tick)>;
+
+/// A transport's relay control handler.
+pub type ControlHandler = Box<dyn Fn(RelayControlMessage)>;
+
+/// A debug sink.
+pub type LogSink = Box<dyn Fn(&str)>;
+
 /// Epoch milliseconds.
 pub type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
 

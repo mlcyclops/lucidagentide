@@ -383,7 +383,7 @@ const built = existsSync(besideProgram());
 
 // The tests below skip on a machine without the program; CI has to build it.
 test.skipIf(built || !process.env.CI)("CI builds the Rust scanner before the tests", () => {
-  throw new Error("lucid-scanner is not built: cargo build --release --locked --manifest-path native/lucid-scanner/Cargo.toml");
+  throw new Error("lucid-scanner is not built: run `bun run build-scanner` in desktop/ (needs Rust)");
 });
 
 describe("the setting", () => {

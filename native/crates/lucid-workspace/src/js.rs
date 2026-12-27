@@ -3,6 +3,8 @@
 
 //! JavaScript string, number and node:path (POSIX) semantics the ports need.
 
+use std::cmp::Ordering;
+
 /// ECMAScript `WhiteSpace` + `LineTerminator` (what `String.prototype.trim` strips). Not Rust's `char::is_whitespace`:
 /// that one strips U+0085 and keeps U+FEFF.
 pub(crate) fn is_js_ws(c: char) -> bool {
@@ -19,8 +21,17 @@ pub(crate) fn is_js_ws(c: char) -> bool {
     )
 }
 
+/// [`is_js_ws`] as a regex class (JS `\s`); `[^` in place of `[` gives `\S`.
+pub(crate) const WS_CLASS: &str =
+    r"[\t\n\x0B\x0C\r \u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF]";
+
 pub(crate) fn js_trim(s: &str) -> &str {
     s.trim_matches(is_js_ws)
+}
+
+/// JS string order (UTF-16 code units).
+pub(crate) fn js_cmp(a: &str, b: &str) -> Ordering {
+    a.encode_utf16().cmp(b.encode_utf16())
 }
 
 /// `Number(s)` for a string; NaN when it does not parse.
@@ -199,4 +210,25 @@ pub(crate) fn posix_dirname(p: &str) -> String {
             if d.is_empty() { "/".into() } else { d.into() }
         }
     }
+}
+
+/// `decodeURIComponent`: every `%XX` run must be UTF-8; `None` where JS throws `URIError`.
+pub(crate) fn decode_uri_component(s: &str) -> Option<String> {
+    let mut parts = s.split('%');
+    let mut out = parts.next().unwrap_or("").as_bytes().to_vec();
+    for part in parts {
+        let hex = part
+            .get(..2)
+            .filter(|h| h.bytes().all(|b| b.is_ascii_hexdigit()))?;
+        out.push(u8::from_str_radix(hex, 16).ok()?);
+        out.extend_from_slice(&part.as_bytes()[2..]);
+    }
+    // The input is valid UTF-8, so any invalid byte here came from a `%XX` run.
+    String::from_utf8(out).ok()
+}
+
+/// `JSON.parse` of text a program wrote: an unpaired `\uD800`-`\uDFFF` escape, which `serde_json`
+/// refuses, becomes U+FFFD so it cannot fail the whole document. `None` when it is not JSON.
+pub(crate) fn parse_json_lenient(s: &str) -> Option<serde_json::Value> {
+    lucid_base::json::parse(s).ok()
 }

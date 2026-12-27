@@ -102,6 +102,11 @@ fn draw(ui: &mut Ui, ctx: &AreaCtx<'_>, context: Option<&RepoContext>, open: &mu
         *open = false;
         return;
     };
+    // A bar without room for the smallest chip shows none, instead of one over its neighbour.
+    if ui.available_width() < MIN_W {
+        *open = false;
+        return;
+    }
     let palette = ctx.palette();
     let parts = chip_parts(view, ChipVariant::Full);
     let response = chip(ui, palette, &parts);

@@ -5,6 +5,8 @@
 //! fold into a summary line (`tool_fold.ts`), restored-turn labels (`steps_restore.ts`), turn-recovery
 //! predicates (`turn_restore.ts`) and the result-window line (`result_window_view.ts`). All pure.
 
+use std::collections::BTreeMap;
+
 use super::answer::{ChipKind, classify_tool};
 use super::toolfail::ToolFailEntry;
 use lucid_base::number::to_fixed;
@@ -343,6 +345,55 @@ pub struct RestoredTurn {
     pub tools: Vec<RestoredTool>,
     /// The failed calls.
     pub fails: Vec<ToolFailEntry>,
+}
+
+impl RestoredTurn {
+    /// Reads one group the engine sent; `None` without a turn to stand under or with nothing in it.
+    fn read(v: &Json) -> Option<Self> {
+        let text = |v: &Json| v.as_str().unwrap_or_default().to_owned();
+        let tool = |v: &Json| match v.as_str() {
+            Some(name) if !name.is_empty() => name.to_owned(),
+            _ => "tool".to_owned(),
+        };
+        let list = |key: &str| v[key].as_array().map(Vec::as_slice).unwrap_or_default();
+        let group = Self {
+            turn: u32::try_from(v["turn"].as_u64()?).ok().filter(|n| *n > 0)?,
+            thinking: text(&v["thinking"]),
+            thinking_truncated: v["thinkingTruncated"].as_bool().unwrap_or_default(),
+            // A call that cannot be read still counts as one.
+            tools: list("tools")
+                .iter()
+                .map(|call| RestoredTool {
+                    name: tool(&call["name"]),
+                    detail: text(&call["detail"]),
+                })
+                .collect(),
+            fails: list("fails")
+                .iter()
+                .map(|call| ToolFailEntry {
+                    tool: tool(&call["tool"]),
+                    reason: text(&call["reason"]),
+                    command: call["command"].as_str().map(str::to_owned),
+                    detail: call["detail"].as_str().map(str::to_owned),
+                })
+                .collect(),
+        };
+        let empty = group.thinking.is_empty() && group.tools.is_empty() && group.fails.is_empty();
+        (!empty).then_some(group)
+    }
+}
+
+/// The restored activity in the `steps` of a transcript page, by turn. What cannot be read is left out;
+/// it never costs the conversation.
+#[must_use]
+pub fn restored_turns(steps: &Json) -> BTreeMap<u32, RestoredTurn> {
+    steps
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(RestoredTurn::read)
+        .map(|g| (g.turn, g))
+        .collect()
 }
 
 /// The title over a restored turn's failed-call rows.

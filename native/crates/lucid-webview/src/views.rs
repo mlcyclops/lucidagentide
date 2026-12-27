@@ -23,6 +23,18 @@ const EVENTS_MAX: usize = 256;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ViewId(u64);
 
+/// For [`crate::wire`]: the same view on both sides of the library.
+#[cfg(any(test, target_os = "linux"))]
+impl ViewId {
+    pub(crate) const fn from_number(n: u64) -> Self {
+        Self(n)
+    }
+
+    pub(crate) const fn number(self) -> u64 {
+        self.0
+    }
+}
+
 /// What a view shows.
 #[derive(Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -158,6 +170,30 @@ impl Views {
             }
             events.push(event);
         }
+    }
+
+    /// In the web view library: queues what the app's own queue said.
+    #[cfg(any(test, all(target_os = "linux", web_host)))]
+    pub(crate) fn forward(&self, command: Command) {
+        let mut q = self.lock();
+        match &command {
+            // As `open` and `load` do: what the old page still had to say is dropped.
+            Command::Load(id, _) => drop(q.events.insert(*id, Vec::new())),
+            Command::Close(id) => drop(q.events.remove(id)),
+            _ => {}
+        }
+        q.commands.push(command);
+    }
+
+    /// In the web view library: takes what all views had to say.
+    #[cfg(any(test, all(target_os = "linux", web_host)))]
+    pub(crate) fn take_events(&self) -> Vec<(ViewId, Event)> {
+        let mut q = self.lock();
+        let of = |(id, events): (&ViewId, &mut Vec<Event>)| {
+            let id = *id;
+            std::mem::take(events).into_iter().map(move |e| (id, e))
+        };
+        q.events.iter_mut().flat_map(of).collect()
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -320,6 +356,24 @@ mod tests {
         views.push(view.id(), Event::Loaded);
         view.load(page());
         assert_eq!(view.events(), []);
+    }
+
+    #[test]
+    fn a_forwarded_view_has_events_until_it_is_closed() {
+        let views = Views::default();
+        let id = ViewId(9);
+        views.push(id, Event::Loaded);
+        assert_eq!(views.take_events(), []);
+        views.forward(Command::Load(id, page()));
+        views.push(id, Event::Loaded);
+        views.forward(Command::Load(id, page()));
+        assert_eq!(views.take_events(), [], "the old page's");
+        views.push(id, Event::Loaded);
+        assert_eq!(views.take_events(), [(id, Event::Loaded)]);
+        views.forward(Command::Close(id));
+        views.push(id, Event::Loaded);
+        assert_eq!(views.take_events(), []);
+        assert_eq!(views.take_commands().len(), 3);
     }
 
     #[test]

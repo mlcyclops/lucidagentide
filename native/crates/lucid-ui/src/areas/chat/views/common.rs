@@ -4,17 +4,24 @@
 //! What the windows of a turn share: their mono text styles, their folded state and small rows.
 
 use std::ops::Range;
+use std::sync::Arc;
 
+use egui::text::LayoutJob;
 use egui::{
-    Color32, Id, Label, Rect, Response, Role, ScrollArea, Sense, Ui, Vec2, WidgetInfo, pos2, vec2,
+    Color32, Id, Label, Rect, Response, RichText, Role, ScrollArea, Sense, Ui, Vec2, WidgetInfo,
+    pos2, vec2,
 };
 use lucid_ui_kit::look::{Part, look};
 use lucid_ui_kit::paint::{alpha, hairline, paint_icon};
+use lucid_ui_kit::parts::Button;
 use lucid_ui_kit::parts::thread::{Open, Run, boxed, chevron, turned};
 use lucid_ui_kit::type_scale::{self, TypeStyle};
 use lucid_ui_kit::widgets::linediff::{DiffKind, PatchLineType, line_diff, patch_line_type};
 
 use super::super::answer::ChipCode;
+use crate::areas::ide::highlight::colorize;
+use crate::areas::settings::form::clicked_once;
+use lucid_ui_kit::widgets::tooltip;
 
 /// `.thoughts-head`, `.subagent-head`: 12px mono in a button.
 pub(in super::super) const HEAD: TypeStyle = type_scale::BUTTON_LARGE.weight(400.0).mono();
@@ -34,6 +41,14 @@ pub(super) fn is_open(ui: &Ui, id: Id, default: Open) -> Open {
 /// Remembers a press on the head of the window `id`.
 pub(super) fn flip(ui: &Ui, id: Id, was: Open) {
     ui.data_mut(|d| d.insert_temp(id, was == Open::No));
+}
+
+/// Asks for the next frame of an animation in `rect`, unless it is scrolled out of sight.
+pub(in super::super) fn animate(ui: &Ui, rect: Rect, ms: u64) {
+    if ui.is_rect_visible(rect) {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(ms));
+    }
 }
 
 /// A label of its own accessible name over a painted row.
@@ -68,7 +83,8 @@ pub(super) struct FoldRow<'a> {
 /// `.ts-state`.
 #[derive(Clone, Copy)]
 pub(super) enum RowState<'a> {
-    Running,
+    /// Open, and how long it has run (empty until the second frame).
+    Running(&'a str),
     /// Done, and how long it took.
     Done(&'a str),
     Failed,
@@ -134,7 +150,12 @@ impl FoldRow<'_> {
             p.galley(pos2(x, mid - g.size().y / 2.0), g, run.color);
             x += w + GAP;
         }
-        r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+        let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
+        // app.ts `finish`: a call that never got its report says so.
+        if matches!(self.state, Some(RowState::Unknown)) {
+            return tooltip(r, "no result report").clicked();
+        }
+        r.clicked()
     }
 }
 
@@ -146,6 +167,7 @@ const MARK_GAP: f32 = 4.0;
 fn state_width(ui: &Ui, s: RowState<'_>) -> f32 {
     match s {
         RowState::Done(t) => MARK + MARK_GAP + text_width(ui, STATE, t),
+        RowState::Running(t) if !t.is_empty() => MARK + MARK_GAP + text_width(ui, STATE, t),
         _ => 12.0,
     }
 }
@@ -159,15 +181,19 @@ fn paint_state(ui: &Ui, left: egui::Pos2, s: RowState<'_>) {
     let at = Rect::from_center_size(pos2(left.x + MARK / 2.0, left.y), Vec2::splat(MARK));
     let p = ui.painter();
     match s {
-        RowState::Running => {
+        RowState::Running(ran) => {
             let t = if lucid_ui_kit::look::reduced_motion(ui.ctx()) {
                 0.0
             } else {
-                ui.ctx()
-                    .request_repaint_after(std::time::Duration::from_millis(40));
+                animate(ui, at, 40);
                 ui.input(|i| i.time)
             };
             spinner(p, at, t, l.cyan);
+            if !ran.is_empty() {
+                let g = STATE.one_line(ui.ctx(), ran, l.txt_4, f32::INFINITY);
+                let x = left.x + MARK + MARK_GAP;
+                p.galley(pos2(x, left.y - g.size().y / 2.0), g, l.txt_4);
+            }
         }
         RowState::Done(text) => {
             paint_icon(p, at.expand(1.5), "check", l.txt_4);
@@ -210,7 +236,11 @@ pub(super) fn detail(ui: &mut Ui, text: &str) {
 /// `add` inside `pad`, over the full width.
 pub(in super::super) fn padded<R>(ui: &mut Ui, pad: Vec2, add: impl FnOnce(&mut Ui) -> R) -> R {
     let all = ui.available_rect_before_wrap();
-    let room = Rect::from_min_max(all.min + pad, pos2(all.right() - pad.x, all.bottom()));
+    let left = all.left() + pad.x;
+    let room = Rect::from_min_max(
+        pos2(left, all.top() + pad.y),
+        pos2((all.right() - pad.x).max(left), all.bottom()),
+    );
     let r = ui.scope_builder(egui::UiBuilder::new().max_rect(room), |ui| {
         ui.spacing_mut().item_spacing = Vec2::ZERO;
         ui.set_min_width(room.width());
@@ -226,6 +256,13 @@ pub(in super::super) fn padded<R>(ui: &mut Ui, pad: Vec2, add: impl FnOnce(&mut 
 /// The code a call wrote or changed (`renderToolCode`): plain text, or lines marked added and removed.
 pub(super) fn tool_code(ui: &mut Ui, id: Id, code: &ChipCode) {
     let l = look(ui.ctx());
+    code_bar(ui, code);
+    if code.patch.is_none()
+        && let Some(content) = &code.content
+    {
+        let job = colorized(ui, id, code.path.as_deref().unwrap_or_default(), content);
+        return code_body(ui, id, job);
+    }
     let mut text = String::new();
     let mut marks: Vec<(Range<usize>, PatchLineType)> = Vec::new();
     let mut push = |sign: &str, line: &str, kind| {
@@ -238,10 +275,6 @@ pub(super) fn tool_code(ui: &mut Ui, id: Id, code: &ChipCode) {
     if let Some(p) = &code.patch {
         for line in p.lines() {
             push("", line, patch_line_type(line));
-        }
-    } else if let Some(c) = &code.content {
-        for line in c.lines() {
-            push("", line, PatchLineType::Ctx);
         }
     } else {
         let (old, new) = (
@@ -256,7 +289,7 @@ pub(super) fn tool_code(ui: &mut Ui, id: Id, code: &ChipCode) {
             }
         }
     }
-    let mut job = egui::text::LayoutJob::default();
+    let mut job = LayoutJob::default();
     job.wrap.max_width = f32::INFINITY;
     for (at, kind) in marks {
         let (ink, ground) = match kind {
@@ -269,12 +302,96 @@ pub(super) fn tool_code(ui: &mut Ui, id: Id, code: &ChipCode) {
         f.background = ground;
         job.append(&text[at], 0.0, f);
     }
+    code_body(ui, id, Arc::new(job));
+}
+
+fn code_body(ui: &mut Ui, id: Id, job: Arc<LayoutJob>) {
     ScrollArea::horizontal()
         .id_salt(id)
         .auto_shrink([false, true])
         .show(ui, |ui| {
             padded(ui, vec2(12.0, 6.0), |ui| ui.add(Label::new(job).extend()));
         });
+}
+
+/// Where a press on "Open in editor" waits for the conversation's part to read it.
+pub(in super::super) fn open_in_editor_id() -> Id {
+    Id::unique("lucid-open-in-editor")
+}
+
+/// `.tc-bar`: the file's name and "Open in editor".
+fn code_bar(ui: &mut Ui, code: &ChipCode) {
+    let l = look(ui.ctx());
+    let path = code.path.as_deref().unwrap_or_default();
+    let name = match path.rsplit(['/', '\\']).next() {
+        Some("") | None => "code",
+        Some(n) => n,
+    };
+    padded(ui, vec2(10.0, 5.0), |ui| {
+        ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let open = ui.add(
+                    Button::new("Open in editor")
+                        .icon("arrowRight")
+                        .tip("Open in the editor for full context"),
+                );
+                if open.clicked() {
+                    let what = (code.path.clone(), code.content.clone(), patch_of(code));
+                    ui.data_mut(|d| d.insert_temp(open_in_editor_id(), what));
+                    ui.ctx().request_repaint();
+                }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(
+                        Label::new(RichText::new(name).monospace().size(11.0).color(l.txt_3))
+                            .truncate(),
+                    );
+                });
+            });
+        });
+    });
+    ui.add(egui::Separator::default().spacing(0.0));
+}
+
+/// The patch to fall back to in the editor; an old and new pair becomes one.
+fn patch_of(code: &ChipCode) -> Option<String> {
+    if code.patch.is_some() || code.content.is_some() {
+        return code.patch.clone();
+    }
+    let old = code.old_text.as_deref()?;
+    let new = code.new_text.as_deref().unwrap_or_default();
+    let mut out = String::new();
+    for r in line_diff(old, new) {
+        out.push(match r.kind {
+            DiffKind::Add => '+',
+            DiffKind::Del => '-',
+            DiffKind::Ctx => ' ',
+        });
+        out.push_str(r.text);
+        out.push('\n');
+    }
+    Some(out)
+}
+
+/// Written content in the file's syntax colors (`colorizeCode`), colored once per text and theme.
+fn colorized(ui: &Ui, id: Id, path: &str, content: &str) -> Arc<LayoutJob> {
+    type Kept = ((usize, bool), Arc<LayoutJob>);
+    let key = (content.len(), ui.visuals().dark_mode);
+    let id = id.with("colorized");
+    if let Some((k, job)) = ui.data(|d| d.get_temp::<Kept>(id))
+        && k == key
+    {
+        return job;
+    }
+    let style = CODE.format(ui.ctx(), Color32::PLACEHOLDER);
+    let text = content.strip_suffix('\n').unwrap_or(content);
+    let mut job = colorize(path, ui.visuals(), text, &style.font_id);
+    for s in &mut job.sections {
+        s.format.line_height = style.line_height;
+        s.format.extra_letter_spacing = style.extra_letter_spacing;
+    }
+    let job = Arc::new(job);
+    ui.data_mut(|d| d.insert_temp::<Kept>(id, (key, Arc::clone(&job))));
+    job
 }
 
 /// `.evt`: a glyph and what happened, in a box as wide as it needs; true when `dismiss` was pressed.
@@ -349,7 +466,8 @@ pub(in super::super) fn close_button(ui: &mut Ui, tip: &str) -> bool {
     let at = Rect::from_center_size(rect.center(), Vec2::splat(12.0));
     paint_icon(p, at, "close", if hot { l.txt } else { l.txt_4 });
     let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
-    lucid_ui_kit::widgets::tooltip(r, tip).clicked()
+    // What it closes leaves, and the next one may move under the pointer.
+    clicked_once(&lucid_ui_kit::widgets::tooltip(r, tip))
 }
 
 /// A button drawn as `part`: an optional glyph and its label, one line.

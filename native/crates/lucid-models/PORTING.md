@@ -28,6 +28,7 @@ cannot run as is: take `claude_releases.ts` and `model_pricing.ts` from d56159d3
 | result_window | desktop/result_window.ts | c166aeef3482c421fde6dd8e1b4aab0544055153 |
 | result_window_overlay | desktop/result_window_overlay.ts | e33970d78339a8475929ca93605e4d955fe860e0 |
 | usage_meter | desktop/usage_meter.ts | c56e856d27a4003ef7a842a818a2a372a499ff7d |
+| short_answers | desktop/acp_backend.ts (in part) | f44679ab67a1b8704c15d43aae2d8a67b910d8e9 |
 
 ## Dependencies
 
@@ -42,7 +43,7 @@ cannot run as is: take `claude_releases.ts` and `model_pricing.ts` from d56159d3
 
 JS string semantics the TS relies on: `trim` (strips U+FEFF, not U+0085, unlike `str::trim`), `len16` (UTF-16 length) and `head16` (`slice(0, n)` by UTF-16 units). Used by market_config, local_providers and lane_review_model.
 
-## Kept bugs and quirks
+## Behavior notes
 
 - local_providers: a provider with `ompProvider == "constructor"` is always skipped as "duplicate provider id" by toOmpConfigOverlay and toOmpRuntimeOverlay (TS tests `providers[id]` on a plain object, which hits Object.prototype). Rust: `is_taken`.
 - lane_review_model unquoteGitPath works on UTF-16 units: after `\` plus an octal digit it skips up to three units even if fewer are octal digits; a trailing `\` yields a NUL byte; a leading BOM is stripped as TextDecoder does.
@@ -97,9 +98,7 @@ Not differentially checkable: `write_model_roles_overlay` (file write, covered b
 
 # Per-module test mapping and behavior notes
 
-
 Fixture regen: `bun native/crates/lucid-models/diff/gen.ts` from the repo root (deterministic).
-
 
 Differential cases live in `diff/cases_<module>.ts`, keyed by the RUST fn name (snake_case). Runners: `tests/differential/<module>.rs`.
 Case counts: acp_interactive_client_caps 1 (nullary constant, one case is all there is), advertises_elicitation_form 39,
@@ -236,7 +235,6 @@ assumed_cache_rate_bounds_are_inclusive. Differential list_price covers every TA
 - assumed_cache_rate: inclusive [0, 1]; NaN -> 0.35; 5e-324 kept.
 - Differential number compare is f64 within 4 EPSILON relative (serde_json without float_roundtrip can be 1 ULP off).
 
-
 ## lane_review_model (desktop/lane_review_model.ts ede07831f0dd6625ed2c2ae408b536fc1360064f)
 
 TS: desktop/lane_review_model.ts, desktop/lane_review_model.test.ts (14 tests). Rust: native/crates/lucid-models/tests/lane_review_model.rs (14 ported + 26 characterization = 40). Differential: diff/cases_lane_review_model.ts + tests/differential/lane_review_model.rs (178 cases).
@@ -290,7 +288,6 @@ Characterization tests (values from running the TS under bun): characterization_
 17. rangeLabel/noteLocation: if any row has `new`, only `new` numbers count (old ignored even on del rows). firstLine is per row `new ?? old`, so a del row's old number can be the min (rows [{old:3},{new:100}] gives 3 while the label says 100).
 18. findRows: first file with the path wins, scanning files, hunks, offsets in order; rows never span hunks; equality is kind, old, new, text.
 19. quoteRow: `text.length > 400` and `slice(0, 400)` count UTF-16 units: 200 emoji are not clipped, 201 are clipped to 200; "😀"+400 x keeps 398 x. If the cut lands inside a surrogate pair JS emits a lone high surrogate; Rust cannot, so that case is not in the fixtures and the Rust choice there (drop the half, most likely) diverges by design. Number formatting: `n ?? "?"` (missing number is "?").
-
 
 ## local_providers (desktop/local_providers.ts 1271580cd255df187969cc05b1ab5485d4a72dfc)
 
@@ -376,7 +373,6 @@ Fixture key `local_providers`, one entry per exported fn plus `HostConfirmRequir
 - Overlay label `ompProvider || id`; duplicate check keyed on ompProvider; config overlay checks basic BEFORE runnable, runtime overlay checks enabled, validate, then basic. Empty-string secret counts as no secret. headerName " authorization " (trimmed, case-insensitive) goes to apiKey.
 - HostConfirmRequired message: vaultRef "" renders "(none)"; empty reasons leaves a trailing ": ".
 
-
 ## omp_bin (desktop/omp_bin.ts 0fff62d17072b1a49e4463de05d98d67b0b1c456)
 
 Rust: `src/omp_bin.rs`, `tests/ts_omp_bin.rs` (31 ported, 1 characterization), differential `diff/cases_omp_bin.ts` (verdict table, candidate order, resolution, message matcher, report; off Windows only).
@@ -392,13 +388,13 @@ Rust: `src/omp_bin.rs`, `tests/ts_omp_bin.rs` (31 ported, 1 characterization), d
 
 Not ported (15 of the 46 TS cases): the 8 `resolveOmpBinAsync` parity cases (no async twin), the "truthy non-boolean probe" case (unrepresentable), and the 6 `runtime.ts cannot go back to existence` cases, which read `desktop/runtime.ts` source. The actual `--version` spawn lives in the TS callers (acp_backend.ts, agent_run.ts, dev.ts) and is not part of this module.
 
-Kept as in the original: path handling. A caller must pass the real home folder (on Windows: USERPROFILE), never an empty default. `env_bin` and `installed` are used as given.
+Paths: a caller must pass the real home folder (on Windows: USERPROFILE), never an empty default. `env_bin` and `installed` are used as given.
 
 ## engine_discovery (desktop/engine_discovery.ts d3c5bb7f0ea118a5fd69500f6adf5c9f34d81220)
 
 Rust: `src/engine_discovery.rs`, `tests/ts_engine_discovery.rs` (all 18 TS cases, plus 4 characterization), one unit test for the process-check verdicts, differential `diff/cases_engine_discovery.ts` (both parsers 350 raws each, group lookup 19, paths 4, written file bytes 2; off Windows only).
 
-Duplicate: `native/crates/lucid-shell/src/engine/discovery.rs` ports the reading half (parse, list, verify, prune, `pid_alive`, group lookup; no writers). This crate cannot reuse it (`lucid-shell` is the shell app's crate). One of the two should go when a caller lands.
+Duplicate: `native/crates/lucid-shell/src/engine/discovery.rs` ports the reading half (parse, list, verify, prune, group lookup; no writers). This crate cannot reuse it (`lucid-shell` is the shell app's crate). One of the two should go when a caller lands.
 
 | TS | Rust |
 | --- | --- |
@@ -407,16 +403,16 @@ Duplicate: `native/crates/lucid-shell/src/engine/discovery.rs` ports the reading
 | `writeNonceRecord(path, anyShape, gid)` dropping extra keys | takes `&EngineNonceRecord`, which has no token |
 | `verifyDiscovery(d, fetchImpl)` | `verify_discovery(record)`, `verify_discovery_with(nonce, fetch)` |
 
-Deliberate differences, all stricter:
+What the Rust code does:
 
-- Stricter than the original: a process check that cannot answer says ALIVE. Unix is dead only when `kill -0` (through `/bin/sh`, `LC_ALL=C`) answers "No such process" (`/proc/<pid>` short-circuits to alive on Linux), and Windows only when `System32\\tasklist.exe` succeeds and does not list the pid. So a pid above i32::MAX stays.
-- Stricter than the original: files are read through one handle: opened non-blocking, `fstat` checked (regular file, owner and mode for token files), capped at 64 KiB (group file 4 MiB).
-- Stricter than the original: the nonce temp file is created exclusively and given to the group through its handle.
-- The handshake is HTTP/1.0 over std with one 2 s deadline and a 64 KiB cap. Stricter than the original: redirects are not followed.
-- Stricter than the original: `pid` must fit u32.
+- A process check is `lucid_base::processes::pid_alive`: dead only when the system says there is no such process.
+- Files are read through one handle: opened non-blocking, `fstat` checked (regular file, owner and mode for token files), capped at 64 KiB (group file 4 MiB).
+- The nonce temp file is created exclusively and given to the group through its handle.
+- The handshake is HTTP/1.0 over std with one 2 s deadline and a 64 KiB cap. Redirects are not followed.
+- `pid` must fit u32.
 - Entries with equal `startedAt` list in name order; `localeCompare` is replaced by byte order (same for ISO 8601).
 
-Not testable here: the Windows `tasklist` branch, macOS `/usr/bin/id`.
+Not testable here: macOS `/usr/bin/id`.
 
 ## local_providers_runtime (desktop/local_providers_runtime.ts 16d40363bff4139c30cdb06fe35c12773dae24ab)
 
@@ -426,15 +422,13 @@ Rust: `src/local_providers_runtime.rs`, `tests/ts_local_providers_runtime.rs` (a
 
 Deliberate differences:
 
-- Stricter than the original: a `models.yml` that exists but cannot be read (permissions, a folder, not UTF-8, over 16 MiB) is left alone.
-- Stricter than the original: a `providers` value that is a string or array is refused.
+- A `models.yml` that exists but cannot be read (permissions, a folder, not UTF-8, over 16 MiB) is left alone.
+- A `providers` value that is a string or array is refused.
 - A half-emoji escape anywhere in the file refuses the merge (serde_json cannot keep it). A number out of f64 range does too.
-- Two launches at once in one process take turns over the read, the merge and both writes. Another process is not kept out, kept as in the original.
-- Stricter than the original: both files are replaced by temp file and rename, mode 0600. A symlinked file is written at its target. A dangling link is replaced by a file.
+- Two launches at once in one process take turns over the read, the merge and both writes.
+- Both files are replaced by temp file and rename, mode 0600. A symlinked file is written at its target. A dangling link is replaced by a file.
 
 `register_local_provider_egress` goes through `lucid_policy::network_whitelist::update_whitelist`, which holds one lock over the load, the change and the save.
-
-Kept as in the original: how `register_local_provider_egress` reads the whitelist and the id list, unreadable files included.
 
 Differences in order only: LUCID's own providers and the id list are sorted by id (`OmpConfigOverlay` is a BTreeMap); TS keeps definition order. JS also moves integer-like keys first.
 
@@ -489,18 +483,70 @@ What TS does in one synchronous step is one step here too:
 
 Deliberate differences:
 
-- Stricter than the original: a message over 64 MiB, or more than 64 MiB queued for an agent that stopped reading, ends the agent. Lines are decoded whole.
-- Stricter than the original: unanswered is refused. The default `on_request` replies with an error, and so does a dropped `Responder`.
+- A message over 64 MiB, or more than 64 MiB queued for an agent that stopped reading, ends the agent. Lines are decoded whole.
+- Unanswered is refused. The default `on_request` replies with an error, and so does a dropped `Responder`.
 - `serde_json` reads JSON up to 128 levels deep; `JSON.parse` has no such limit. A `{` line nested deeper ends the client with a reason (and the agent, when it is a child), because it may be the reply a request waits for. Any other line that does not parse is skipped, as in TS.
-- Stricter than the original: a client gets one agent. `start()` and `start_held()` do nothing after the client ended or once it has its agent; a launch that failed leaves it free. `attach_held()` on a client that has its agent, or that was lost, lets go of the link and answers false; on a stopped one it asks for the agent's end.
-- Stricter than the original: `stop()` answers for every agent the client was handed, also a refused one, and asks again for each end not yet confirmed. It answers false while `start_held` is launching, so a caller asks once more after that returned.
-- Stricter than the original, on Windows: when the tree kill was not seen to work and the shim is gone, every later `stop()` answers false, also when `on_exit` panicked in between or the client gave the agent up itself.
+- A client gets one agent. `start()` and `start_held()` do nothing after the client ended or once it has its agent; a launch that failed leaves it free. `attach_held()` on a client that has its agent, or that was lost, lets go of the link and answers false; on a stopped one it asks for the agent's end.
+- `stop()` answers for every agent the client was handed, also a refused one, and asks again for each end not yet confirmed. It answers false while `start_held` is launching, so a caller asks once more after that returned.
+- On Windows: when the tree kill was not seen to work and the shim is gone, every later `stop()` answers false, also when `on_exit` panicked in between or the client gave the agent up itself.
 - `release_after_start()` on an ended client runs the closure at once.
 - An answer to an agent request on a dead or detached client sends nothing and does not call `on_answered`, so the next engine still answers.
 - `consumed_offset()` does not count the line a handler is still working on, unless it is a reply already handed over. `hold_for(.., Trim::Handled)` from inside a handler therefore keeps that line.
 - A detached client fails its waiting requests with "detached".
 - No `NODE_ENV=test` log redirect: `new` takes the log path, and no path means no log.
+- The thread that starts the child stays until the child ended: on Linux `PR_SET_PDEATHSIG` counts the starting thread as the parent, so a wrapped agent (`bwrap --die-with-parent`) would otherwise end with whichever thread happened to ask first.
 
-Kept as in the original: an answer queued while the holder connection is made again is reported by `on_answered` at once, and lost if the client is detached before the new connection; what goes into the log from stderr and into the exit message; on POSIX `stop()` ends the agent process only.
+An answer queued while the holder connection is made again is reported by `on_answered` at once, and lost if the client is detached before the new connection; what goes into the log from stderr and into the exit message; on POSIX `stop()` ends the agent process only.
 
 Not testable here: the Windows `taskkill /T` stop, `CREATE_NO_WINDOW`, the holder link itself (`lane_holder.ts` is not ported; a double stands in).
+
+## short_answers (desktop/acp_backend.ts f44679ab67a1b8704c15d43aae2d8a67b910d8e9: `complete`, `completeOn`, `warmSpare`, `startUtil`, and the start arguments in `ompConfigArgs`)
+
+Rust: `src/short_answers/` (`mod.rs` questions and process, `launch.rs` arguments and variables, `program.rs` what runs omp, `start_folder.rs`, `models.rs` which model, `sandbox.rs`, `queue.rs`), `tests/short_answers.rs`. Here and not in `lucid-features`: it needs only the ACP client, `omp_bin`, `repo_root` and the lockdown predicate. Nothing calls it yet.
+
+The cases are a table, `diff/short_answers_cases.json`, which both versions run against the same scripted omp (`harness/mcp/testing/fake_acp_steps.ts`). `bun native/crates/lucid-models/diff/short_answers.ts` runs the original and records arguments, variables, messages, answers and progress; the Rust test runs the table natively, compares, and fails when a case changed since it was recorded. It needs `bun` on PATH, and unix.
+
+| TS | Rust |
+| --- | --- |
+| `complete(system, user, opts)` | blocking `ShortAnswers::ask(&Question, progress) -> Answer { text, end }` |
+| `onPhase`, `onModel` | `Progress`, called on the asking thread |
+| `warmSpare(model)` | blocking `warm(model)` |
+| `restart()` for this process | `restart()`; `close()` for good, also when dropped |
+| `holdForFolderChange(work)` for this process | `without_process(work)` |
+| `completionModel(model)` | `ModelRule::choose` |
+| settings, lock, workspace, servers | the `Host` trait, asked each time |
+| `enforceOneActiveAccounts()` | the host's part, named at `Host::launch` |
+
+What the host has to state, without a default:
+
+- In which sandbox the process runs (`Host::sandbox`): a wrapped start, or the reason there is none. A wrapped start names its wrapper by absolute path and carries the program and its arguments unchanged. No answer, a required sandbox that is missing, or a start that does not fit: nothing starts.
+- Which variables are hidden from tool results (`Redact`): names, each one the redaction extension takes, or that there are none and how that is known.
+- Which models may answer. A `ModelRule` is only made from a `ManagedConfig` (or the statement that there is none), the user's lock and the offered models. `ManagedConfig::read` takes the policy object. An unknown key is left alone. A known key written in another case, `model`, a `config` or `path` wrapper, any unknown key under `models` and a value it cannot understand give no rule. Without a rule nothing is asked; `Host::models` hands on the reason, which names the key and what to do, and it is the refusal the user reads.
+
+The life of the process:
+
+- A start runs on a thread of its own, one at a time, after the end of the process before is confirmed. A question waits for it within its own limits: a cancel or the total limit ends the question, and the start goes on for the next one.
+- Every restart begins a new round. A start of an earlier round never runs, and a question that waited for it ends.
+- While `without_process` moves the workspace nothing starts, and a question ends with `End::NotStarted`; the original waits for the move.
+- A question belongs to the round in which its model rule was read, so a rule of before a restart is never used after it.
+- A process that does not answer `session/new` or `session/set_config_option` in time is ended, and the next question gets a new one. When it was `warm` that ran out of time, the process is left to the question that may be on it, and the next question's start ends it.
+- A start thread that is still in the host when its start is given up (a restart, a move, `close`, the drop of `ShortAnswers`) finishes that call and starts no process; one still in `Host::launch` also makes no start folder and asks for no sandbox. A call that is already running is not waited for, also by `without_process`.
+
+What the start and the answer do:
+
+- omp starts in a new folder of LUCID's own (mode 0700) that holds only an empty `tsconfig.json`, also for the questions of `find_omp`. The session gets the workspace. A version whose help names `--cwd` is also told there.
+- Bun is run by its own path with empty settings (`--config`), `--no-env-file` and omp's script, also where a `#!` line or a Windows shim names it; an omp that is neither that nor a program starts nothing. The empty settings are `/dev/null`; on Windows Bun opens neither that nor `NUL`, so there they are an empty `bunfig.toml` in the start folder.
+- The start folder is removed with its process, by its identity and with the files made in it and no others. What an ended engine left is removed by the next start, also when it had the process number of this one.
+- The folder it is made in belongs to the user, and nobody else may write to it. It is made when it is not there.
+- The gate, the other extensions and every settings file are on disk, or nothing starts. Only the preview extension may be absent.
+- Under a lock or managed lists the model is always named. Without one, a model omp refuses means the model omp has set. Only an error omp answers with is a refusal: a cancel, a time-out or the end of the process ends the question as what it is.
+- An answer takes the pieces of its own session. A request from omp is answered with an error.
+- An answer over 16 MiB ends the question.
+- There is no fallback to the chat's process: the answer is none, with `End::NotStarted`.
+- Thinking starts the stall clock again. The total limit ends an answer that only thinks; nothing moves it.
+- A character cut between two reads, or an emoji cut between two pieces (`Handlers::on_halves`), stays whole.
+- A question canceled while it waits for its turn ends at once.
+- A prepared session of another workspace is replaced by the next `warm`.
+- Whatever came before the end is the answer, and a stalled turn is closed, not canceled, both as in the original.
+
+The host brings the settings files, the per-call-model and the skills file among them, and the sandbox around the start. The shared-connection path has no port.

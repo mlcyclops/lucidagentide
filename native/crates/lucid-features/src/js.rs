@@ -25,6 +25,18 @@ pub(crate) fn number<S: Serializer>(x: &f64, serializer: S) -> Result<S::Ok, S::
     }
 }
 
+/// [`number`] for an optional field; `None` is `null`.
+#[expect(
+    clippy::ref_option,
+    reason = "serde `serialize_with` passes a reference"
+)]
+pub(crate) fn opt_number<S: Serializer>(x: &Option<f64>, serializer: S) -> Result<S::Ok, S::Error> {
+    match x {
+        Some(x) => number(x, serializer),
+        None => serializer.serialize_none(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -12,6 +12,7 @@
 //! `Responder`.
 
 mod error;
+mod halves;
 mod held;
 mod log;
 mod pipe;
@@ -34,6 +35,7 @@ use serde_json::{Map, Value};
 use crate::js;
 
 pub use error::{AcpError, RpcError, rpc_error};
+pub use halves::Halves;
 pub use held::{HeldIo, HeldSink, Trim};
 pub use log::acp_log_path;
 
@@ -136,6 +138,9 @@ type RequestHandler = Box<dyn Fn(&str, &Value, Responder) + Send + Sync>;
 pub struct Handlers {
     /// A notification from the agent (`session/update`).
     pub on_notify: NotifyHandler,
+    /// The notification that follows holds a text that begins or ends in half an emoji, where its
+    /// `Value` can only say U+FFFD. For a reader that joins pieces.
+    pub on_halves: Box<dyn Fn(Halves) + Send + Sync>,
     /// A request from the agent (`session/request_permission`). The default REFUSES it.
     pub on_request: RequestHandler,
     /// Raw stderr, where the gate's `[BLOCKED ...]` line arrives.
@@ -152,6 +157,7 @@ impl Default for Handlers {
     fn default() -> Self {
         Self {
             on_notify: Box::new(|_, _| {}),
+            on_halves: Box::new(|_| {}),
             on_request: Box::new(|_, _, responder| {
                 responder.fail("this client does not handle that request");
             }),
@@ -228,8 +234,23 @@ impl Pending {
     /// # Errors
     /// [`AcpError`] for each way of getting no result.
     pub fn wait(self) -> Result<Value, AcpError> {
+        self.settle(None)
+    }
+
+    /// As [`wait`](Self::wait), and give up as canceled once `go_on` answers false. It is asked
+    /// about every 20 ms on this thread.
+    ///
+    /// # Errors
+    /// [`AcpError`] for each way of getting no result.
+    pub fn wait_while(self, mut go_on: impl FnMut() -> bool) -> Result<Value, AcpError> {
+        self.settle(Some(&mut go_on))
+    }
+
+    fn settle(self, mut go_on: Option<&mut dyn FnMut() -> bool>) -> Reply {
         loop {
-            if self.signal.as_ref().is_some_and(AbortSignal::aborted) {
+            if self.signal.as_ref().is_some_and(AbortSignal::aborted)
+                || go_on.as_mut().is_some_and(|go_on| !go_on())
+            {
                 return self.give_up(AcpError::Canceled {
                     method: self.method.clone(),
                 });
@@ -237,12 +258,12 @@ impl Pending {
             let left = self
                 .deadline
                 .map(|(at, _)| at.saturating_duration_since(Instant::now()));
-            let slice = match (left, &self.signal) {
-                (Some(left), Some(_)) => left.min(ABORT_POLL),
-                (Some(left), None) => left,
-                (None, Some(_)) => ABORT_POLL,
+            let slice = match (left, self.signal.is_some() || go_on.is_some()) {
+                (Some(left), true) => left.min(ABORT_POLL),
+                (Some(left), false) => left,
+                (None, true) => ABORT_POLL,
                 // Ended by the reply or by the death of the connection.
-                (None, None) => Duration::from_secs(3600),
+                (None, false) => Duration::from_secs(3600),
             };
             match self.reply.recv_timeout(slice) {
                 Ok(reply) => return reply,
@@ -608,6 +629,9 @@ impl Inner {
             }
             (None, Some(method)) => {
                 let params = message.remove("params").unwrap_or(Value::Null);
+                if let Some(halves) = Halves::of(line) {
+                    (self.handlers.on_halves)(halves);
+                }
                 (self.handlers.on_notify)(&method, &params);
             }
             (_, None) => {}

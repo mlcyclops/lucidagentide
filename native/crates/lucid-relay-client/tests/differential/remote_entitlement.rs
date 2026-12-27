@@ -4,9 +4,10 @@
 use std::cell::RefCell;
 
 use lucid_policy::json::Value as Js;
+use lucid_relay_client::relay_client::RELAY_NOT_ENTITLED_REASON;
 use lucid_relay_client::remote_entitlement::{
-    Account, Admission, RELAY_NOT_ENTITLED_REASON, REMOTE_ACCESS_ID, RemoteClaims, RemoteGate,
-    create_remote_checkout, decode_claims, entitlement_active, is_entitlement_denied, remote_gate,
+    Account, Admission, REMOTE_ACCESS_ID, RemoteClaims, RemoteGate, create_remote_checkout,
+    decode_claims, entitlement_active, is_entitlement_denied, remote_gate,
 };
 use lucid_relay_client::support::{Fetch, HttpRequest, HttpResponse};
 use serde_json::{Map, Value, json};

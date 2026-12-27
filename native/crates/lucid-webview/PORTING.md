@@ -6,15 +6,15 @@ around `:11618` and `:12194`), `desktop/renderer/viz_artifact_popup.ts:13`.
 
 | TypeScript | Rust | Notes |
 | --- | --- | --- |
-| `externalHttpUrl` | `lucid_base::url_policy::external_http_url` | Golden fixtures in `native/fixtures/webview/` (regenerate with `bun native/fixtures/webview/gen.ts`). Quirk kept: `http:///x` becomes `http://x/` and passes. |
+| `externalHttpUrl` | `lucid_base::url_policy::external_http_url` | Golden fixtures in `native/fixtures/webview/` (regenerate with `bun native/fixtures/webview/gen.ts`). |
 | `pluginOrigin`, `PLUGIN_PORT_MIN/MAX` | `lucid_base::url_policy::plugin_origin`, constants | Same fixtures. |
 | `pluginSelfNavigation` | `lucid_base::url_policy::plugin_self_navigation` | Same fixtures. |
 | `installAppNavigation` frame rules | `nav::NavGate` | wry routes host loads through the same handler as page navigations, so the host announces each load with `host_load`; Electron told them apart by `event.initiator`. |
-| iframe `sandbox` tokens | `sandbox::Sandbox` | No opaque origin and no engine switch for forms and modals: see the flagged differences in `docs/parity/evidence/WEBVIEW-ADR.md`. |
+| iframe `sandbox` tokens | `sandbox::Sandbox` | See `docs/parity/evidence/WEBVIEW-ADR.md`. |
 | `parent.postMessage({__lucid})` | `message::{BRIDGE_SCRIPT, parse, to_page_script}` | |
 | iframe layout in the DOM | `geom::visible_bounds` + egui `EmbeddedView` | A native view cannot sit under egui paint; it hides instead. |
 
-`host` is the `wry` host the app uses; on Linux it is built only with `--cfg lucid_webkitgtk` (CI has no WebKitGTK).
+`host` is the `wry` host for web pages; the Preview mounts it. On Linux it is built only with `--cfg lucid_webkitgtk` (CI has no WebKitGTK).
 Its content sits in a sandboxed iframe inside `frame.html`, so it has an origin of its own there. `examples/host` is the
 earlier spike, a standalone Cargo project. Rebuild it: `podman build -t spikeweb examples/host/env && cd examples/host && env/run.sh cargo build --release && ./runall.sh`.
 

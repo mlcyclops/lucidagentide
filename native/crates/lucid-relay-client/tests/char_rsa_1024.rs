@@ -1,4 +1,4 @@
-//! Characterization: stricter than the original, a 1024-bit RSA signing key is refused (ring accepts
+//! Characterization: a 1024-bit RSA signing key is refused (ring accepts
 //! 2048..=8192 bits only). The token is a valid RS256 JWT with admissible claims signed by a throwaway 1024-bit
 //! key (openssl); the refusal can only come from the key size. See PORTING.md.
 use lucid_relay_client::relay_auth::{AuthVerdict, FirebaseVerifier, FirebaseVerifierConfig};
@@ -21,7 +21,7 @@ impl Fetch for Jwks {
 }
 
 #[test]
-fn rsa_1024_bit_key_is_refused_stricter_than_the_original() {
+fn rsa_1024_bit_key_is_refused() {
     let mut v = FirebaseVerifier::new(
         FirebaseVerifierConfig {
             project_id: "lucid-agent".into(),

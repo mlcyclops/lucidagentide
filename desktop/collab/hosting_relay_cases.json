@@ -1,0 +1,16 @@
+{
+  "about": "Which relay a share may be hosted through, per managed policy. Read by hosting_relay_policy.test.ts.",
+  "cases": [
+    { "name": "unmanaged machine hosts through any relay", "policy": null, "relay": { "wsBase": "wss://relay.example.com", "source": "self-hosted" }, "ok": true },
+    { "name": "managed policy without allowedRelays hosts through any relay", "policy": { "orgName": "Acme", "collab": {} }, "relay": { "wsBase": "wss://relay.example.com", "source": "self-hosted" }, "ok": true },
+    { "name": "listed relay is allowed", "policy": { "orgName": "Acme", "collab": { "allowedRelays": ["relay.corp.example:443"] } }, "relay": { "wsBase": "wss://relay.corp.example", "source": "self-hosted" }, "ok": true },
+    { "name": "relay outside allowedRelays is refused", "policy": { "orgName": "Acme", "collab": { "allowedRelays": ["relay.corp.example:443"] } }, "relay": { "wsBase": "wss://relay.example.org", "source": "self-hosted" }, "ok": false, "reason": "relay relay.example.org is not in the approved relay list (Acme)" },
+    { "name": "public relay outside allowedRelays is refused", "policy": { "orgName": "Acme", "collab": { "allowedRelays": ["relay.corp.example"] } }, "relay": { "wsBase": "wss://relay.example.com", "source": "public" }, "ok": false, "reason": "relay relay.example.com is not in the approved relay list (Acme)" },
+    { "name": "listed host on another port is refused", "policy": { "orgName": "Acme", "collab": { "allowedRelays": ["relay.corp.example:443"] } }, "relay": { "wsBase": "ws://relay.corp.example:8790", "source": "self-hosted" }, "ok": false, "reason": "relay relay.corp.example is not in the approved relay list (Acme)" },
+    { "name": "external relay on loopback still needs allowedRelays", "policy": { "orgName": "Acme", "collab": { "allowedRelays": ["relay.corp.example"] } }, "relay": { "wsBase": "ws://127.0.0.1:9000", "source": "self-hosted" }, "ok": false, "reason": "relay 127.0.0.1 is not in the approved relay list (Acme)" },
+    { "name": "own embedded relay on loopback is allowed without allowedRelays listing it", "policy": { "orgName": "Acme", "collab": { "allowedRelays": ["relay.corp.example"] } }, "relay": { "wsBase": "ws://127.0.0.1:8790", "source": "embedded" }, "ok": true },
+    { "name": "own embedded relay on a bind listed in allowedBinds is allowed", "policy": { "orgName": "Acme", "collab": { "allowedRelays": ["relay.corp.example"], "allowedBinds": ["10.0.0.5:8790"] } }, "relay": { "wsBase": "ws://10.0.0.5:8790", "source": "embedded" }, "ok": true },
+    { "name": "own embedded relay on a bind outside allowedBinds is refused", "policy": { "orgName": "Acme", "collab": { "allowedRelays": ["relay.corp.example"], "allowedBinds": ["10.0.0.5:8790"] } }, "relay": { "wsBase": "ws://10.0.0.6:8790", "source": "embedded" }, "ok": false },
+    { "name": "own embedded relay when allowServe is false is refused", "policy": { "orgName": "Acme", "collab": { "allowServe": false, "allowedRelays": ["127.0.0.1"] } }, "relay": { "wsBase": "ws://127.0.0.1:8790", "source": "embedded" }, "ok": false }
+  ]
+}

@@ -27,6 +27,11 @@ pub const TOGGLE_TIP: &str = "Timeline - review any session";
 /// The dock body width at and above which list and transcript sit side by side.
 pub const TWO_PANE_MIN: f32 = 620.0;
 
+/// The renderer's `localStorage` keys (`timeline_dock.ts`).
+const PREF_RECT: &str = "lucid.timelineDock.v1";
+const PREF_OPEN: &str = "lucid.timelineDock.open";
+const PREF_SELF_TEST: &str = "lucid.timelineDock.selfTest";
+
 const ROW_H: f32 = 24.0;
 const COL_TIME: f32 = 64.0;
 const COL_KIND: f32 = 64.0;
@@ -59,6 +64,7 @@ enum Detail {
 
 /// The dock's state. Owned by the chat area; [`TimelineDock::toggle`] opens and closes it.
 #[derive(Debug)]
+#[expect(clippy::struct_excessive_bools, reason = "independent facts")]
 pub struct TimelineDock {
     open: bool,
     state: ListState,
@@ -84,6 +90,12 @@ pub struct TimelineDock {
     /// Focus rests on the dock itself (the TS `showDock` after Esc leaves the filter): the next
     /// Esc closes. egui has no focusable window, so this stands in until focus or a click moves.
     on_dock: bool,
+    /// The kept open state and place were read.
+    restored: bool,
+    /// The place kept last, to write only a change.
+    saved: Option<Rect>,
+    /// The user is moving or resizing the window: only that is kept, never a fit to a small app window.
+    placing: bool,
 }
 
 impl Default for TimelineDock {
@@ -107,8 +119,31 @@ impl Default for TimelineDock {
             return_focus: None,
             rect: None,
             on_dock: false,
+            restored: false,
+            saved: None,
+            placing: false,
         }
     }
+}
+
+/// Keeps a UI preference. A store that cannot keep it costs only the restore.
+fn keep(ctx: &AreaCtx<'_>, key: &str, value: &str) {
+    let _ = ctx.prefs().set(key, value);
+}
+
+/// The place in the renderer's dock state (`{"shape":{x,y,w,h}}`).
+#[expect(
+    clippy::as_conversions,
+    clippy::cast_possible_truncation,
+    reason = "screen points"
+)]
+fn parse_rect(s: &str) -> Option<Rect> {
+    let v: serde_json::Value = serde_json::from_str(s).ok()?;
+    let n = |k: &str| v["shape"][k].as_f64().map(|n| n as f32);
+    Some(Rect::from_min_size(
+        pos2(n("x")?, n("y")?),
+        vec2(n("w")?, n("h")?),
+    ))
 }
 
 /// The local UTC offset now, in minutes (jiff reads the system zone; no process is started).
@@ -152,11 +187,28 @@ impl TimelineDock {
 
     /// Opens the dock (reading the list) or closes it. `from` is the toggle, where focus returns.
     pub fn toggle(&mut self, from: Id, ctx: &AreaCtx<'_>) {
+        self.restore(ctx);
         if self.open {
             self.close();
         } else {
             self.open = true;
             self.return_focus = Some(from);
+            self.refresh(ctx);
+        }
+        keep(ctx, PREF_OPEN, if self.open { "1" } else { "0" });
+    }
+
+    /// Reopens a dock left open, where it was (a boot restore leaves focus alone).
+    fn restore(&mut self, ctx: &AreaCtx<'_>) {
+        if std::mem::replace(&mut self.restored, true) {
+            return;
+        }
+        if ctx.prefs().get(PREF_SELF_TEST).as_deref() == Some("1") {
+            self.view = SelfTest::Shown;
+        }
+        self.saved = ctx.prefs().get(PREF_RECT).and_then(|s| parse_rect(&s));
+        if ctx.prefs().get(PREF_OPEN).as_deref() == Some("1") {
+            self.open = true;
             self.refresh(ctx);
         }
     }
@@ -267,6 +319,7 @@ impl TimelineDock {
 
     /// Draws the dock window when open.
     pub fn ui(&mut self, ectx: &Context, ctx: &AreaCtx<'_>) {
+        self.restore(ctx);
         self.drain();
         if !self.open {
             return;
@@ -274,12 +327,16 @@ impl TimelineDock {
         let filter_id = Id::unique("chat-timeline-filter");
         self.escape(ectx, filter_id);
         if !self.open {
+            keep(ctx, PREF_OPEN, "0");
             return;
         }
         let screen = ectx.content_rect();
         let (vw, vh) = (screen.width(), screen.height());
         let w = (vw - 24.0).clamp(320.0, 880.0);
         let h = (vh - 140.0).max(360.0);
+        let kept = self.saved.unwrap_or_else(|| {
+            Rect::from_min_size(pos2((vw - w - 16.0).max(12.0), 60.0), vec2(w, h))
+        });
         let shown = egui::Window::new("Timeline")
             .id(Id::unique("chat-timeline-dock"))
             .title_bar(false)
@@ -287,11 +344,28 @@ impl TimelineDock {
             .resizable(true)
             .movable(true)
             .constrain(true)
-            .default_pos(pos2((vw - w - 16.0).max(12.0), 60.0))
-            .default_size(vec2(w, h))
+            .default_pos(kept.min)
+            .default_size(kept.size())
             .min_size(vec2(320.0, 240.0))
             .show(ectx, |ui| self.body(ui, ctx, filter_id));
-        self.rect = shown.map(|r| r.response.rect);
+        let was = std::mem::replace(&mut self.rect, shown.map(|r| r.response.rect));
+        let down = ectx.input(|i| i.pointer.any_down());
+        self.placing |= down && was.is_some() && was != self.rect;
+        // The close button closes from inside the window.
+        if !self.open {
+            keep(ctx, PREF_OPEN, "0");
+        }
+        // Written once a drag or a resize ends, not on every frame of it.
+        if let Some(r) = self.rect
+            && !down
+            && std::mem::take(&mut self.placing)
+        {
+            self.saved = Some(r);
+            let shape = serde_json::json!({ "shape": {
+                "x": r.min.x, "y": r.min.y, "w": r.width(), "h": r.height()
+            }, "minimized": false, "side": "float", "collapsed": {} });
+            keep(ctx, PREF_RECT, &shape.to_string());
+        }
         self.last_focus = ectx.memory(egui::Memory::focused);
         if self.last_focus.is_some() || ectx.input(|i| i.pointer.any_pressed()) {
             self.on_dock = false;
@@ -366,6 +440,8 @@ impl TimelineDock {
                         self.open_id = None;
                         self.detail_seq += 1;
                         self.refresh(ctx);
+                        let kept = if self.view == SelfTest::Shown { "1" } else { "0" };
+                        keep(ctx, PREF_SELF_TEST, kept);
                     }
                 }
             });
@@ -455,7 +531,7 @@ impl TimelineDock {
                         ui.cursor().min,
                         vec2(ui.clip_rect().max.x - ui.cursor().min.x, ROW_H),
                     ))
-                    .id_salt(("chat-timeline-row", &e.session_id))
+                    .scope_id(ui.scope_id().with(("chat-timeline-row", &e.session_id)))
                     .sense(Sense::click())
                     .layout(Layout::left_to_right(Align::Center)),
                 |ui| {

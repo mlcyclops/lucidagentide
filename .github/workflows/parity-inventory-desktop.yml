@@ -6,6 +6,9 @@ name: Parity inventory desktop refs
 # workflow runs only the checker on desktop/** changes. rust-app.yml already runs the checker on
 # native/**, docs/parity/** and tools/parity_inventory_check*.ts changes.
 #
+# tools/engine_owners.ts runs here too: every engine route and state file has one owner group in
+# docs/parity/engine-owners.json, so a change that adds one must say which.
+#
 # Self-hosted runners only, as in rust-app.yml: the repo is public, so fork pull requests never run
 # here and the job checks that the head repo is this repo before it takes a runner.
 
@@ -13,11 +16,17 @@ on:
   pull_request:
     paths:
       - "desktop/**"
+      - "harness/**"
+      - "tools/**"
+      - "docs/parity/engine-owners.json"
       - ".github/workflows/parity-inventory-desktop.yml"
   push:
     branches: [staging/rust-integration]
     paths:
       - "desktop/**"
+      - "harness/**"
+      - "tools/**"
+      - "docs/parity/engine-owners.json"
       - ".github/workflows/parity-inventory-desktop.yml"
 
 permissions:
@@ -39,3 +48,5 @@ jobs:
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
       - run: bun test tools/parity_inventory_check.test.ts
+      - run: bun tools/engine_owners.ts
+      - run: bun test tools/engine_owners.test.ts

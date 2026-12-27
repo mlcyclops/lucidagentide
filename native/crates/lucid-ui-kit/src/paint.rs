@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use egui::load::SizeHint;
 use egui::{
@@ -219,17 +219,26 @@ const KEEP_PASSES: u64 = 600;
 #[derive(Default)]
 struct Cache {
     textures: HashMap<u64, (TextureHandle, u64)>,
+    /// Drawings that change, by place: what is drawn, its texture, and the last pass that used it.
+    live: HashMap<Id, (u64, TextureHandle, u64)>,
+}
+
+fn cache(ctx: &Context) -> Arc<Mutex<Cache>> {
+    ctx.data_mut(|d| Arc::clone(d.get_temp_mut_or_default(Id::unique("lucid-ui-kit-textures"))))
+}
+
+fn hash_of(key: impl Hash) -> u64 {
+    let mut hasher = std::hash::DefaultHasher::new();
+    key.hash(&mut hasher);
+    hasher.finish()
 }
 
 /// The texture for `key`, made by `make` on first use.
 /// ponytail: one texture per distinct shape means one draw call each; pack them into an atlas if a
 /// screen with hundreds of shadowed rows shows up in a profile.
 fn texture(ctx: &Context, key: impl Hash, make: impl FnOnce() -> ColorImage) -> TextureHandle {
-    let cache: Arc<Mutex<Cache>> = ctx
-        .data_mut(|d| Arc::clone(d.get_temp_mut_or_default(Id::unique("lucid-ui-kit-textures"))));
-    let mut hasher = std::hash::DefaultHasher::new();
-    key.hash(&mut hasher);
-    let key = hasher.finish();
+    let cache = cache(ctx);
+    let key = hash_of(key);
     let pass = ctx.cumulative_pass_nr();
     let mut cache = cache
         .lock()
@@ -635,6 +644,90 @@ fn svg(
     let size = vec2(to_f32(w + 2 * edge), to_f32(h + 2 * edge)) / ppp;
     let at = Rect::from_min_size(min.to_pos2() - Vec2::splat(to_f32(edge) / ppp), size);
     painter.image(tex.id(), at, FULL_UV, color);
+}
+
+/// Draws a whole `<svg>` in its own colors that changes over time, such as a figure in motion, in `rect`. `id`
+/// names the place it is drawn in, which keeps one texture; `markup` is called only when `key` or the size is
+/// another one than at the last call.
+pub fn paint_svg_live(
+    painter: &Painter,
+    id: Id,
+    rect: Rect,
+    key: impl Hash,
+    markup: impl FnOnce() -> String,
+) {
+    if !rect.is_positive() || !painter.is_visible() || !painter.clip_rect().intersects(rect) {
+        return;
+    }
+    let ctx = painter.ctx();
+    let ppp = painter.pixels_per_point();
+    let (w, h) = (to_px(rect.width() * ppp), to_px(rect.height() * ppp));
+    let key = hash_of((key, w, h));
+    let pass = ctx.cumulative_pass_nr();
+    let cache = cache(ctx);
+    let mut cache = cache.lock().unwrap_or_else(PoisonError::into_inner);
+    let tex = if let Some((drawn, tex, used)) = cache.live.get_mut(&id) {
+        *used = pass;
+        if *drawn != key {
+            *drawn = key;
+            tex.set(rasterize(&markup(), w, h), TextureOptions::LINEAR);
+        }
+        tex.id()
+    } else {
+        cache
+            .live
+            .retain(|_, (_, _, used)| *used + KEEP_PASSES >= pass);
+        let img = rasterize(&markup(), w, h);
+        let tex = ctx.load_texture("lucid-ui-kit-live", img, TextureOptions::LINEAR);
+        let drawn = tex.id();
+        cache.live.insert(id, (key, tex, pass));
+        drawn
+    };
+    drop(cache);
+    let size = vec2(to_f32(w), to_f32(h)) / ppp;
+    let min = ((rect.center() - size / 2.0).to_vec2() * ppp).round() / ppp;
+    let at = Rect::from_min_size(min.to_pos2(), size);
+    painter.image(tex, at, FULL_UV, Color32::WHITE);
+}
+
+/// Whether `markup` parses and draws anything: bad markup draws nothing without a word.
+pub fn svg_draws(markup: &str) -> bool {
+    rasterize(markup, 48, 48)
+        .pixels()
+        .iter()
+        .any(|p| p.a() > 100)
+}
+
+/// A light that runs around the border of a rounded `rect` (`conic-gradient(from <deg>)` behind a border mask):
+/// `light` along one turn, `width` thick, starting `deg` clockwise from the top.
+pub fn ring_light(
+    painter: &Painter,
+    rect: Rect,
+    radius: f32,
+    width: f32,
+    deg: f32,
+    light: &Gradient,
+) {
+    let mut path = Vec::new();
+    let border = egui::epaint::RoundedRect::new(rect.shrink(width / 2.0), radius);
+    egui::epaint::tessellator::path::rounded_rectangle(&mut path, border);
+    path.extend(path.first().copied());
+    let c = rect.center();
+    for side in path.windows(2) {
+        let (a, b) = (side[0], side[1]);
+        // Straight sides are one long step: cut into pieces short enough for the light to fade along them.
+        let steps = to_px((b - a).length() / 3.0).max(1);
+        for i in 0..steps {
+            let at = |k: usize| a + (b - a) * (to_f32(k) / to_f32(steps));
+            let (from, to) = (at(i), at(i + 1));
+            let v = from + (to - from) / 2.0 - c;
+            let turn = (v.x.atan2(-v.y).to_degrees() - deg).rem_euclid(360.0) / 360.0;
+            let color = light.color_at(turn);
+            if color.a() > 0 {
+                painter.line_segment([from, to], egui::Stroke::new(width, color));
+            }
+        }
+    }
 }
 
 fn rasterize(markup: &str, w: usize, h: usize) -> ColorImage {

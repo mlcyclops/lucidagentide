@@ -9,6 +9,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { listSubagentRuns, type SubagentIo } from "../../../desktop/subagent_activity.ts";
 import { cleanDraft } from "../../../desktop/git_ai.ts";
+import { parseReport } from "../../../desktop/job_report.ts";
 import { BUILTIN_DEFAULT_SCRIPT, chunkDelay, chunkProse, parseScript, permissionAllowed, pickScript, replayScript, type FleetScript, type ReplayIo, type ReplayResult } from "./fake_acp_script.ts";
 
 const SCRIPT_DIR = join(import.meta.dir, "..", "..", "..", "desktop", "scripts", "fleet_demo", "scripts");
@@ -268,6 +269,12 @@ describe("shipped fleet demo scripts", () => {
       expect(d.pages.filter((p) => p.kind === "summary")).toHaveLength(1);
       const slugs = new Set(d.pages.map((p) => p.slug));
       for (const l of d.links) { expect(slugs.has(l.from)).toBe(true); expect(slugs.has(l.to)).toBe(true); }
+    },
+    // P-SCHED.REPORT1: a scheduled run's answer, read by desktop/job_report.ts
+    "scheduled-report": (text) => {
+      const { report } = parseReport(text);
+      expect(report?.attention).toHaveLength(1);
+      expect(report?.diagrams).toHaveLength(1);
     },
     // P-GITAI.1: Draft with AI's commit message (desktop/git_ai.ts cleanDraft reads it): a short subject, a body
     "commit-draft": (text) => {

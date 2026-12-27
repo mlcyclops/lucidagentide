@@ -288,6 +288,36 @@ pub fn git_env_name_from_ref(r: &str) -> Option<String> {
     }
 }
 
+/// The env var with the host, and port, the token of [`git_token_env_name`] was saved for. Empty for an unusable
+/// host.
+#[must_use]
+pub fn git_saved_host_env_name(host: &str) -> String {
+    host_env_name("LUCID_GIT_HOST_", host)
+}
+
+/// The env var with the host that only the label of an older token names.
+#[must_use]
+pub fn git_label_host_env_name(host: &str) -> String {
+    host_env_name("LUCID_GIT_LABEL_HOST_", host)
+}
+
+fn host_env_name(prefix: &str, host: &str) -> String {
+    let slug = git_host_slug(host);
+    if slug.is_empty() {
+        slug
+    } else {
+        format!("{prefix}{}", slug.to_uppercase())
+    }
+}
+
+/// The host at the end of a label such as `GitHub token (github.com)`, in lower case.
+#[must_use]
+pub fn host_from_label(label: &str) -> Option<String> {
+    let (_, host) = label.trim_end().strip_suffix(')')?.rsplit_once('(')?;
+    let fits = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-');
+    (!host.is_empty() && host.bytes().all(fits)).then(|| host.to_ascii_lowercase())
+}
+
 /// Human label for a provider (TS `providerLabel`).
 pub fn provider_label(p: GitProvider) -> &'static str {
     match p {

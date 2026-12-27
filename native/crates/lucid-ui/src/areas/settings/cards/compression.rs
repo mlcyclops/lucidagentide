@@ -5,13 +5,16 @@
 //! toggle handler `:20675`): the headroom toggle with its `running · :<port>` badge when headroom
 //! is installed, else the install hint. Reads and writes `/api/headroom` (`dev.ts:7129`).
 
-use egui::{RichText, Ui};
+use egui::Ui;
+use lucid_ui_kit::parts::form::{Span, note_rich, toggle};
+use lucid_ui_kit::parts::{NoteTone, Tone, badge};
 use lucid_ui_kit::widgets::ToastOpts;
 use serde_json::{Value, json};
 
-use super::asksage::{Tone, data, note, tok};
+use super::super::form::lead;
+use super::asksage::data;
 use super::{Card, CardReq};
-use crate::areas::settings::fetch::{Call, Fetch, b, ready, s};
+use crate::areas::settings::fetch::{Call, Fetch, b, not_done, ready, refusal, s};
 use crate::areas::{AreaCtx, EngineCall};
 
 /// Creates this card.
@@ -34,8 +37,8 @@ struct Compression {
 impl Card for Compression {
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, _req: &mut CardReq) {
         if let Some(r) = self.set.poll() {
-            // `app.ts:20678`: the toast is shown whatever the reply (a failed POST still reads
-            // "Compression on"); kept.
+            self.st.reload(ctx);
+            let refused = refusal(&r);
             let st = r.ok();
             let st = st.as_ref().and_then(data);
             let desc = if !self.want {
@@ -50,8 +53,11 @@ impl Card for Compression {
             } else {
                 "Compression off"
             };
-            ctx.toast(ToastOpts::new(title, desc).timeout(2800.0));
-            self.st.reload(ctx);
+            if let Some(why) = refused {
+                not_done(ctx, "Compression not changed", why);
+            } else {
+                ctx.toast(ToastOpts::new(title, desc).timeout(2800.0));
+            }
         }
         let Some(v) = ready(ui, self.st.poll(ctx)).cloned() else {
             return;
@@ -63,50 +69,53 @@ impl Card for Compression {
             } else {
                 b(hr, "enabled")
             };
-            ui.horizontal(|ui| {
-                let resp = ui.add_enabled(
-                    !self.set.busy(),
-                    egui::Checkbox::new(&mut on, "Compress context with headroom"),
-                );
-                if resp.changed() {
-                    self.want = on;
-                    self.set.send(
-                        ctx,
-                        EngineCall::post("/api/headroom", json!({ "enabled": on }).to_string()),
-                    );
-                }
-                if b(hr, "running") {
-                    let green = tok(ctx, "green", ui.visuals().text_color());
-                    ui.label(
-                        RichText::new(format!("running · :{}", port(hr)))
-                            .color(green)
-                            .small(),
-                    );
-                }
-            });
-            ui.label("Fewer tokens before they reach the model.");
+            let busy = self.set.busy();
+            let about = [Span::T("fewer tokens before they reach the model.")];
+            lead(ui);
+            let resp = ui
+                .add_enabled_ui(!busy, |ui| {
+                    toggle(ui, &mut on, "Compress context with headroom", &about)
+                })
+                .inner;
+            if resp.changed() {
+                self.want = on;
+                let body = json!({ "enabled": on }).to_string();
+                self.set.send(ctx, EngineCall::post("/api/headroom", body));
+            }
+            if b(hr, "running") {
+                badge(ui, &format!("running · :{}", port(hr)), Tone::Green);
+            }
             let version = hr
                 .get("version")
                 .and_then(Value::as_str)
                 .unwrap_or("installed");
-            note(
+            note_rich(
                 ui,
-                ctx,
-                Tone::Info,
-                &format!(
-                    "Runs entirely on your machine ({version}). Request-routing + a gov-deployment security review are next - see ADR-0008."
-                ),
+                NoteTone::Plain,
+                "info",
+                &[
+                    Span::T("Runs entirely on your machine ("),
+                    Span::T(version),
+                    Span::T(
+                        "). Request-routing + a gov-deployment security review are next - see ADR-0008.",
+                    ),
+                ],
             );
         } else {
             let hint = hr.map(|hr| s(hr, "installHint")).filter(|h| !h.is_empty());
             let hint = hint.unwrap_or("pip install headroom-ai[proxy]");
-            note(
+            note_rich(
                 ui,
-                ctx,
-                Tone::Info,
-                "Optional: install headroom to compress context on-device (60-95% fewer tokens). Run this, then this toggle appears:",
+                NoteTone::Plain,
+                "info",
+                &[
+                    Span::T("Optional: install "),
+                    Span::B("headroom"),
+                    Span::T(" to compress context on-device (60-95% fewer tokens). Run "),
+                    Span::C(hint),
+                    Span::T(", then this toggle appears."),
+                ],
             );
-            ui.label(RichText::new(hint).code());
         }
     }
 }

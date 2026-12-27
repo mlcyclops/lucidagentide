@@ -24,6 +24,9 @@ pub struct EngineRecord {
     pub pid: u64,
     /// Process creation time, epoch ms.
     pub started_at: f64,
+    /// The same in clock ticks since boot, for a process of this boot (Linux). Not in this file; the shell's
+    /// ledger has it.
+    pub start_ticks: Option<u64>,
     /// Engine executable path.
     pub exe: String,
 }
@@ -95,6 +98,7 @@ fn parse_engine(v: Option<&Value>) -> Option<Option<EngineRecord>> {
             Some(Some(EngineRecord {
                 pid: as_pid(e.get("pid"))?,
                 started_at: as_time(e.get("startedAt"))?,
+                start_ticks: None,
                 exe: exe.to_string(),
             }))
         }

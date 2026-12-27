@@ -132,8 +132,8 @@ Contract decisions: json::Value (std-only JSON enum) for unknown-typed inputs; i
 | refusegrantpath_refuses_the_data_root_a_folder_holding_it_and_a_folder_inside_it_a_sibling_is_fine | ts_sandbox_control_refusegrantpath_refuses_the_data_root_a_folder_holding_it_and_a_folder_inside_it_a_sibling_is_fine |
 | a_contained_start_is_refused_when_its_workspace_or_another_granted_folder_would_reach_the_data_root | ts_sandbox_control_a_contained_start_is_refused_when_its_workspace_or_another_granted_folder_would_reach_the_data_root |
 | runtimefolderview_lists_the_workspace_the_agent_s_state_and_the_runtime_without_the_temp_dir | ts_sandbox_control_runtimefolderview_lists_the_workspace_the_agent_s_state_and_the_runtime_without_the_temp_dir |
-| GPO values parse into security.sandbox, and either knob keeps the switch on | not ported: exercises parseRegistryPolicy and managedSandbox* (managed_config, outside this crate; see PORTING.md not-ported list) |
-| a policy file can override one sandbox knob without wiping the registry's others | not ported: exercises mergeManaged (managed_config, outside this crate; see PORTING.md not-ported list) |
+| GPO values parse into security.sandbox, and either knob keeps the switch on | ts_sandbox_control_gpo_values_parse_into_security_sandbox_and_either_knob_keeps_the_switch_on |
+| a policy file can override one sandbox knob without wiping the registry's others | ts_sandbox_control_a_policy_file_can_override_one_sandbox_knob_without_wiping_the_registry_s_others |
 | allowuseroff_false_locks_the_switch_like_require_isolation_off_is_refused_and_not_honored | ts_sandbox_control_allowuseroff_false_locks_the_switch_like_require_isolation_off_is_refused_and_not_honored |
 | lockuserfolders_refuses_user_folder_adds_unlocked_and_available_allows_them | ts_sandbox_control_lockuserfolders_refuses_user_folder_adds_unlocked_and_available_allows_them |
 | expandpolicypath_expands_var_case_insensitively_and_and_refuses_an_unset_variable | ts_sandbox_control_expandpolicypath_expands_var_case_insensitively_and_and_refuses_an_unset_variable |
@@ -150,3 +150,27 @@ No TS tests. 16 characterization tests: tests/char_incident_store.rs (char_incid
 - tests/home_env.rs: unset HOME falls back to the passwd home like os.homedir().
 - Differential domains below 10 distinct inputs: judgment_policy.jevActive (8, the whole 4x2 domain) and network_whitelist.emptyStore (nullary).
 - diff/cases_lockdown_route.ts: findings B1/S1 hosts (xn-- non-ASCII label, U+2488, fullwidth, U+00AD, U+FE0F, Roman numeral, uppercase) plus 60 seeded fuzz hosts, added to httpHost, isLoopbackHost and lockdownEgressExempt (90 hosts each).
+
+## managed_config
+
+58 TS tests, 58 Rust tests in `tests/ts_managed_config.rs`, one per test, named after it. `tests/policy_file_cases.rs` runs the shared cases of `policy_file.test.ts`, `tests/policy_file.rs` holds the rest of that file and `policy_settings.test.ts`, and `src/managed_config/query.rs` holds `policy_registry.test.ts`. Differential cases: `diff/cases_managed_config.ts`.
+
+## egress_policy
+
+33 TS tests, 33 `ts_` tests in `tests/ts_egress_policy.rs`, one per test. 5 `char_` tests cover the whitelist grant, the layered decision, malformed policy, the allow-all lock and the store file. Differential cases: `diff/cases_egress_policy.ts`.
+
+## network_cases and network_store
+
+`tests/network_cases.rs` runs every case of `native/fixtures/policy_cases/network.json` (`desktop/network_cases.test.ts`). `tests/network_store.rs` ports the store tests of that file and `desktop/network_store.test.ts`; the `recordEgress` tests are one unit test in `src/egress_policy.rs`.
+
+## exec_policy
+
+72 `ts_` tests in `tests/ts_exec_policy.rs`; a corpus loop is one Rust test that names the failing command. 7 `char_` tests cover malformed policy, the store file, `Debug` redaction and long input. `tests/command_cases.rs` runs the shared cases of `policy_cases.test.ts`, `policy_cases_more.test.ts` and `quoted_line_breaks.test.ts`; `tests/command_rules.rs` holds the rules beside them; the comparison of the word reader with a real `sh` is in `src/command_words.rs`. Differential cases: `diff/cases_exec_policy.ts` (seeded random commands; `EXEC_FUZZ=<n>` raises the count for a local run).
+
+## env_names
+
+`tests/env_name_cases.rs` runs the shared cases of `env_name_policy.test.ts` and the states of `env_name_answer.test.ts` that need no vault.
+
+## creator_registry, cui_policy
+
+One Rust test per TS test, named after it in snake case (long names shortened), in `tests/ts_creator_registry.rs` and `tests/ts_cui_policy.rs`, in the TS order within each file.

@@ -4,6 +4,9 @@
 //! `cargo xtask`: workspace tasks for the Rust desktop app (ADR-R001).
 //!
 //! `cargo xtask affected <base>` chooses the tests a pull request runs; see `affected.rs`.
+//! `cargo xtask test-queue` runs them side by side; see `queue.rs`.
+//!
+//! `cargo xtask package <system>` builds the app to install; see `package.rs`.
 //!
 //! `cargo xtask parity [path]` reads the parity inventory (format in `docs/parity/README.md`),
 //! prints the row counts per status and per OS, and exits 0 only when the merge gate is met.
@@ -11,6 +14,9 @@
 //! gate is unmet.
 
 mod affected;
+mod licenses;
+mod package;
+mod queue;
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
@@ -36,6 +42,8 @@ struct Counts {
     /// Table rows without exactly eight cells; any one keeps the gate unmet.
     malformed: usize,
     status: BTreeMap<String, usize>,
+    /// Rows with status `kept` per area (the id prefix): not done, so they keep the gate unmet.
+    kept: BTreeMap<String, usize>,
     os: [BTreeMap<String, usize>; 3],
     /// Structural problems (altered header, duplicate id, row count off, unproven row);
     /// any one keeps the gate unmet.
@@ -184,7 +192,9 @@ fn parse(text: &str) -> Counts {
             a.2 += 1;
         }
         let status = word(status_cell);
-        if matches!(status.as_str(), "retired" | "deferred") && !has_adr_number(status_cell) {
+        if matches!(status.as_str(), "retired" | "deferred" | "kept")
+            && !has_adr_number(status_cell)
+        {
             c.errors.push(format!(
                 "{}: {status} needs a numbered ADR-R reference",
                 id.to_uppercase()
@@ -195,6 +205,10 @@ fn parse(text: &str) -> Counts {
                 "{}: parity needs a Rust equivalent",
                 id.to_uppercase()
             ));
+        }
+        if status == "kept" {
+            let area = id.split('-').next().unwrap_or_default().to_uppercase();
+            *c.kept.entry(area).or_default() += 1;
         }
         let oses = [word(w), word(m), word(l)];
         let done = match status.as_str() {
@@ -222,6 +236,11 @@ fn report(c: &Counts) -> String {
             .join(", ")
     };
     let mut out = format!("rows: {}\nstatus: {}\n", c.rows, join(&c.status));
+    if !c.kept.is_empty() {
+        let total: usize = c.kept.values().sum();
+        writeln!(out, "kept, gate stays open: {total} ({})", join(&c.kept))
+            .expect("writing to a String cannot fail");
+    }
     if c.malformed > 0 {
         writeln!(out, "malformed rows (not eight cells): {}", c.malformed)
             .expect("writing to a String cannot fail");
@@ -250,10 +269,13 @@ fn main() -> ExitCode {
     match args.next().as_deref().and_then(OsStr::to_str) {
         Some("parity") => {}
         Some("affected") => return affected::affected(args),
+        Some("package") => return package::package(args),
         Some("test-runner") => return affected::test_runner(args),
+        Some("test-queue") => return queue::test_queue(args),
         _ => {
             eprintln!(
-                "usage: cargo xtask parity [path to inventory.md] | cargo xtask affected <base>"
+                "usage: cargo xtask parity [path to inventory.md] | cargo xtask affected [base] | cargo xtask package <system> | \
+                 cargo xtask test-queue <folder> <programs at a time>"
             );
             return ExitCode::from(2);
         }
@@ -439,6 +461,35 @@ mod tests {
         ));
         assert!(!parity.gate_met);
         assert!(report(&parity).contains("A-1: parity needs a Rust equivalent"));
+    }
+
+    #[test]
+    fn kept_rows_keep_the_gate_open_and_count_on_their_own_line() {
+        let c = parse(&format!(
+            "{HEAD}| A-1 | a | m:1 | x | parity | yes | yes | yes |\n| VIZ-001 | b | m:2 | | kept (ADR-R010) | no | no | no |\n| VIZ-002 | c | m:3 | | `kept` (ADR-R010) | no | no | no |\n| PLAY-001 | d | m:4 | | kept (ADR-R010) | no | no | no |\n"
+        ));
+        assert!(!c.gate_met);
+        assert!(c.errors.is_empty(), "{:?}", c.errors);
+        let r = report(&c);
+        assert!(r.contains("status: kept 3, parity 1\n"), "{r}");
+        assert!(
+            r.contains("kept, gate stays open: 3 (PLAY 1, VIZ 2)\n"),
+            "{r}"
+        );
+    }
+
+    #[test]
+    fn kept_needs_a_numbered_adr() {
+        for status in ["kept", "kept (owner 2026-12-23)", "kept (ADR-R pending)"] {
+            let c = parse(&format!(
+                "{HEAD}| VIZ-001 | b | m:2 | | {status} | no | no | no |\n"
+            ));
+            assert!(!c.gate_met, "{status}");
+            assert!(
+                report(&c).contains("VIZ-001: kept needs a numbered ADR-R reference"),
+                "{status}"
+            );
+        }
     }
 
     #[test]

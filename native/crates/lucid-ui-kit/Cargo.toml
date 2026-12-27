@@ -32,3 +32,7 @@ required-features = ["kittest"]
 [[test]]
 name = "parts_gallery"
 required-features = ["kittest"]
+
+[[test]]
+name = "form_parts"
+required-features = ["kittest"]

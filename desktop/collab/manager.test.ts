@@ -30,6 +30,7 @@ class MockTransport implements HostTransport {
 function deps(relay: RelayTarget | null, capture?: { transports: MockTransport[]; wsUrls: string[] }): CollabManagerDeps {
   return {
     resolveRelay: () => relay,
+    authorizeRelay: () => ({ ok: true }),
     sessionInfo: () => ({ sessionId: "sess-1", title: "Fix the guard", model: "claude-opus-4-8", hostName: "alice" }),
     makeTransport: ({ wsUrl }) => {
       const t = new MockTransport();

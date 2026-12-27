@@ -30,6 +30,8 @@ import { system32Exe } from "../../desktop/exe_path.ts";
 // ── the flag contract (mirrors harness/runs/sandbox_exec.ts appContainerArgs) ─────────────────────────
 export interface HelperPlan {
   workspace: string;
+  /** The folder the child starts in (P-SEC.STARTFOLDER1, ADR-0858); the workspace when absent. */
+  startFolder?: string;
   home?: string;
   /** "deny" (no network) | "loopback" (mediated, via the proxy) — the two network postures. */
   net: "deny" | "loopback";
@@ -45,7 +47,7 @@ export interface HelperPlan {
  *  throws. Unknown flags, a missing `--`, an empty argv, or conflicting/absent net flags are errors
  *  (fail-closed at the boundary, before any spawn). */
 export function parseHelperArgs(argv: string[]): HelperPlan | { error: string } {
-  let workspace = "", home: string | undefined, deny = false, loopback = false;
+  let workspace = "", startFolder: string | undefined, home: string | undefined, deny = false, loopback = false;
   const grantRx: string[] = [], grantRw: string[] = [];
   let i = 0;
   for (; i < argv.length; i++) {
@@ -54,6 +56,7 @@ export function parseHelperArgs(argv: string[]): HelperPlan | { error: string } 
     else if (a === "--deny-network") deny = true;
     else if (a === "--loopback-only") loopback = true;
     else if (a === "--workspace") { workspace = argv[++i] ?? ""; if (!workspace) return { error: "--workspace needs a path" }; }
+    else if (a === "--start-folder") { startFolder = argv[++i] ?? ""; if (!startFolder) return { error: "--start-folder needs a path" }; }
     else if (a === "--home") { home = argv[++i] ?? ""; if (!home) return { error: "--home needs a path" }; }
     else if (a === "--grant-rx") { const d = argv[++i] ?? ""; if (!d) return { error: "--grant-rx needs a path" }; grantRx.push(d); }
     else if (a === "--grant-rw") { const d = argv[++i] ?? ""; if (!d) return { error: "--grant-rw needs a path" }; grantRw.push(d); }
@@ -63,7 +66,7 @@ export function parseHelperArgs(argv: string[]): HelperPlan | { error: string } 
   if (!rest.length) return { error: "no command after --" };
   if (deny === loopback) return { error: "exactly one of --deny-network / --loopback-only is required" };
   if (!workspace) return { error: "--workspace is required" };
-  return { workspace, home, net: deny ? "deny" : "loopback", grantRx, grantRw, cmd: rest[0]!, cmdArgs: rest.slice(1) };
+  return { workspace, ...(startFolder ? { startFolder } : {}), home, net: deny ? "deny" : "loopback", grantRx, grantRw, cmd: rest[0]!, cmdArgs: rest.slice(1) };
 }
 
 /** Quote one argv token for a Windows command line (CreateProcessW parses CommandLineToArgvW rules). */
@@ -475,9 +478,9 @@ export function runInAppContainer(plan: HelperPlan): number {
   // 4) STARTUPINFOEXW carrying the std handles + the attribute list.
   const siex = buildStartupInfoExW(BigInt(ptr(attrList)), std);
 
-  // 5) CreateProcessW: mutable command line buffer; inherit ONLY the listed handles; child cwd = workspace.
+  // 5) CreateProcessW: mutable command line buffer; inherit ONLY the listed handles; child cwd = start folder.
   const cmdline = wide(buildCommandLine(resolvedCmd ?? plan.cmd, plan.cmdArgs));
-  const cwd = wide(plan.workspace);
+  const cwd = wide(plan.startFolder ?? plan.workspace);
   const pi = new Uint8Array(24); // PROCESS_INFORMATION { hProcess, hThread, dwProcessId, dwThreadId }
   const flags = creationFlags(k32.symbols.GetConsoleWindow() !== 0n);
   const okCreate = k32.symbols.CreateProcessW(null, ptr(cmdline), null, null, inherit.length ? 1 : 0, flags, null, ptr(cwd), ptr(siex), ptr(pi));

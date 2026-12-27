@@ -25,6 +25,7 @@ use self::jobs::recovery::{Outcome, RunId, RunOpts};
 
 pub mod ask_lucid;
 pub mod chat;
+pub(crate) mod context_meter;
 pub mod creator;
 pub mod design;
 pub mod fleet;
@@ -32,9 +33,14 @@ pub mod ide;
 pub mod jobs;
 pub mod kgw;
 pub mod knowledge_flat;
+pub(crate) mod lucid_art;
 pub mod mascot;
+pub mod meetings;
+pub(crate) mod omp_lists;
 pub mod onboarding;
 pub mod orbit;
+pub(crate) mod palette;
+pub(crate) mod plain_sight;
 pub mod preview;
 pub mod providers;
 pub mod remote;
@@ -74,10 +80,14 @@ pub enum AreaId {
     KnowledgeFlat,
     /// Repository, git and sessions.
     RepoGit,
-    /// Remote agents, collaboration and meetings.
+    /// Remote agents and collaboration.
     Remote,
+    /// The Meetings panel.
+    Meetings,
     /// Preview browser; hosts a `lucid-webview` embedded view (ADR-R002).
     Preview,
+    /// The Agent Builder, a side panel; its code is `fleet/builder`.
+    AgentBuilder,
     /// The Editor panel, read-only (ADR-R003).
     Ide,
     /// Tour, trivia and seasons.
@@ -98,16 +108,18 @@ pub enum AreaId {
 
 impl AreaId {
     /// Every area, in rail order.
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 23] = [
         Self::Chat,
         Self::Fleet,
         Self::Orbit,
         Self::AskLucid,
         Self::KnowledgeFlat,
+        Self::Meetings,
         Self::Kgw,
         Self::Viz,
         Self::Remote,
         Self::Preview,
+        Self::AgentBuilder,
         Self::Ide,
         Self::RepoGit,
         Self::Jobs,
@@ -137,7 +149,9 @@ impl AreaId {
             Self::KnowledgeFlat => "knowledge_flat",
             Self::RepoGit => "repo_git",
             Self::Remote => "remote",
+            Self::Meetings => "meetings",
             Self::Preview => "preview",
+            Self::AgentBuilder => "fleet/builder",
             Self::Ide => "ide",
             Self::Onboarding => "onboarding",
             Self::Mascot => "mascot",
@@ -164,7 +178,9 @@ impl AreaId {
             Self::KnowledgeFlat => "Knowledge graph",
             Self::RepoGit => "Repository and sessions",
             Self::Remote => "Remote agents",
+            Self::Meetings => "Meetings",
             Self::Preview => "Preview",
+            Self::AgentBuilder => "Agent Builder",
             Self::Ide => "Editor",
             Self::Onboarding => "Tour",
             Self::Mascot => "Mascot",
@@ -182,7 +198,7 @@ impl AreaId {
             Self::Shell => "layout",
             Self::Chat => "chat",
             Self::Settings => "sliders",
-            Self::Providers => "spark",
+            Self::Providers | Self::AgentBuilder => "spark",
             Self::Vault => "lock",
             Self::Fleet => "bolt",
             Self::AskLucid => "sparkle",
@@ -191,6 +207,7 @@ impl AreaId {
             Self::KnowledgeFlat => "graph",
             Self::RepoGit => "git",
             Self::Remote => "link",
+            Self::Meetings => "calendar",
             Self::Preview => "eye",
             Self::Ide => "terminal",
             Self::Onboarding => "info",
@@ -297,6 +314,10 @@ pub struct FloatingDialog {
     /// Draws a backdrop, and nothing behind it takes input (`.modal-ov`).
     pub modal: bool,
 }
+
+/// A button of area `id` outside the rail was pressed: opens it, or closes it when it shows.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct PressArea(pub(crate) AreaId);
 
 /// Something that happened to the window, sent to every area ([`Area::on_event`]).
 ///
@@ -599,7 +620,9 @@ pub fn create(id: AreaId) -> Box<dyn Area> {
         AreaId::KnowledgeFlat => knowledge_flat::area(),
         AreaId::RepoGit => repo_git::area(),
         AreaId::Remote => remote::area(),
+        AreaId::Meetings => meetings::area(),
         AreaId::Preview => preview::area(),
+        AreaId::AgentBuilder => fleet::builder::area(),
         AreaId::Ide => ide::area(),
         AreaId::Onboarding => onboarding::area(),
         AreaId::Mascot => mascot::area(),
@@ -1513,7 +1536,9 @@ mod tests {
             "knowledge_flat",
             "repo_git",
             "remote",
+            "meetings",
             "preview",
+            "fleet/builder",
             "ide",
             "onboarding",
             "mascot",
