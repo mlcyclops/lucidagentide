@@ -13,6 +13,7 @@ publish.workspace = true
 [dependencies]
 lucid-base.workspace = true
 lucid-policy.workspace = true
+lucid-vault.workspace = true
 jiff = { version = "0.2", default-features = false, features = ["std"] }
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 url = "2"
