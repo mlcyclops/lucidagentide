@@ -418,7 +418,7 @@ impl FirestoreRelayPresence {
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
         clippy::as_conversions,
-        reason = "fractional timeouts truncate (huge ones saturate), matching the TS setTimeout delay"
+        reason = "fractional timeouts truncate (huge ones saturate)"
     )]
     fn timeout_ms(&self) -> u64 {
         self.request_timeout_ms as u64

@@ -9,7 +9,7 @@
 //! - Local Providers: `models.yml` is rewritten and `LUCID_LP_<ID>_KEY` set.
 //! - The Meeting Hub bearer goes into [`MeetingHub`], never into an environment.
 //!
-//! The TypeScript changes `process.env`. Here the environment is a value: what this process was started with
+//! The environment is a value: what this process was started with
 //! ([`HostEnv`]) and the changes on top, which [`VaultEnv::apply_to`] gives to a child. Nothing changes the
 //! environment of the running process.
 //!

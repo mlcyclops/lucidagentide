@@ -59,7 +59,7 @@ PR 1 (Scheduled jobs, `jobs_view.ts`):
 - `nextThree` and `runLine` format dates with `toLocaleDateString` / `toLocaleString`; the port writes the en-US form (`10/9/2026`, `10/8/2026, 2:00:00 PM`) the goldens were taken in, whatever the user's locale.
 - `jobFormRead` turns a non-numeric Cap into `NaN` (sent to the engine as `null`). The port keeps the default 60; the egui field is a 1 to 720 number so it cannot happen from the form.
 - The prompt preview cuts at 180 UTF-16 units in the TS; the port cuts at 180 characters (differs only for astral characters).
-- An unknown `cadenceToCron` kind reads as daily (`CadenceKind::parse`), kept as in the original.
+- An unknown `cadenceToCron` kind reads as daily (`CadenceKind::parse`).
 - The tile hides while no job exists, so the original offers no way to add the first job from the rail. The area shows an "Add a scheduled job" button in that state.
 - Local time is a fixed offset (`tz_offset_min`); `JobsArea::new` takes it from the system time zone at the current instant through `jiff`; when the system names no zone it uses UTC and the area, the sheet and the hover card say "Times are shown in UTC.". The cron's DST branches (spring gap, fall-back repeat) cannot occur at a fixed offset and are not ported, so a fire across a DST change is drawn at the current offset.
 - The shell has no metrics rail yet, so the area's `ui()` draws the tile and opens the sheet as an egui `Modal` (Esc and backdrop close it, as `#jobsModal` does).
@@ -95,19 +95,19 @@ PR 1 (Scheduled jobs, `jobs_view.ts`):
 - `attentionSettingChange` saved silently. The card says "The change was not saved: ..." and reads the engine's value back when `/api/ui/prefs` refuses, and shows a read error with Retry instead of defaults when the engine is down.
 - `promoteLane` is the chat area's; the bell posts `/api/fleet/promote` itself, opens the Fleet area and toasts the engine's refusal (falling back to `promoteRefusal("")`). The native composer cannot attach to a lane (SECURITY-173).
 - SECURITY-179: the bell ends the item of the lane named by `set_viewing_lane`, in a window known to be focused, but nothing calls it: no native view is attached to a lane. The feed's `viewing` field is not used, since it is the engine's promoted lane, which the native app does not show; ending items by it would drop news nobody saw.
-- Stricter than the original, fail closed: a refused, failed or malformed read (`ok` not `true`, no list, no readable row) keeps the items and marks the bell (`!`, "the list could not be read"); with nothing listed the header says "unknown", not "all clear". Some unreadable rows show the good ones and keep the mark. Only an engine that was never started, with nothing listed, leaves the bell hidden.
-- Stricter than the original: a refused `ack` puts the items it took off back.
+- Fail closed: a refused, failed or malformed read (`ok` not `true`, no list, no readable row) keeps the items and marks the bell (`!`, "the list could not be read"); with nothing listed the header says "unknown", not "all clear". Some unreadable rows show the good ones and keep the mark. Only an engine that was never started, with nothing listed, leaves the bell hidden.
+- A refused `ack` puts the items it took off back.
 - A list asked for before an ack is dropped when it arrives after it.
-- A list read unanswered for 10 s marks the bell and the next poll asks again; its late answer is dropped. Stricter than the original. `ApiEngine` has no request timeout, so each hung request stays open behind it.
+- A list read unanswered for 10 s marks the bell and the next poll asks again; its late answer is dropped. `ApiEngine` has no request timeout, so each hung request stays open behind it.
 - A refused Clear all or row ack toasts the engine's reason. The auto-end does not: it retries on every poll.
-- Stricter than the original: an unknown window focus does not count as focused for the auto-end.
+- An unknown window focus does not count as focused for the auto-end.
 - Window focus refresh reads egui's `viewport().focused`.
 - SECURITY-197 (clicking an OS notification) is Electron main plus the preload's `onAttentionOpen`: no engine route carries it. Not ported; the native app has no OS notifier yet.
 
 ### Quirks kept: Recovery supervisor and incident notice
 
 - Contract gap (`areas/mod.rs` `EngineError`, not owned here): an HTTP error reply (401, 500) is indistinguishable from "not reached", so the probe counts it as unreachable where `probeRead` counts it as reached. Destructive: a burst of 401/500 answers on three probes asks the shell to restart the engine. Fix needs an `EngineError` variant for "reached, non-2xx". Golden `probe_from` cases with `reached && !ok` are skipped.
-- Call deadlines are the TS ones, checked against the injected clock: probe reads 5 s (unanswered = unreached), recover 90 s (= not recovered), incidents 10 s (= empty list). A run cannot start while the last run's incidents lookup is out.
+- Call deadlines, checked against the injected clock: probe reads 5 s (unanswered = unreached), recover 90 s (= not recovered), incidents 10 s (= empty list). A run cannot start while the last run's incidents lookup is out.
 - Mounted by the shell, which ticks it every frame. Notices draw above the composer in the conversation and
   above the status line in every other area (the TS draws them in the thread only).
 - `RestartEngine` is the app's engine relaunch, which leaves a healthy engine alone (`engine-healthy`), so the
@@ -134,17 +134,17 @@ as soon as the engine runs, whatever area is open. Differences from Electron:
   SECURITY-236. `lucid-app/src/boot.rs` reaps the leftovers and restarts the engine but writes neither, so these
   notices appear only for incidents already in the store until it does. The kinds the engine records
   (`session-unrecoverable`, `agent-child-failed`, `recovery-exhausted`) work.
-- Stricter than the original: `GET /api/recovery/state` without a valid answer is asked again every 3 s for the first minute
+- `GET /api/recovery/state` without a valid answer is asked again every 3 s for the first minute
   (`STARTUP_GRACE_MS`), then a notice says "LUCID could not check how its last run ended." A malformed incident
   adds "Some incident reports could not be read."
-- Stricter than the original: an answer counts only when its envelope says `ok: true` (`/api/chat/status`
+- An answer counts only when its envelope says `ok: true` (`/api/chat/status`
   sends none).
-- Stricter than the original: a `previous` that cannot be read is settled as not recovered, with a notice that
+- A `previous` that cannot be read is settled as not recovered, with a notice that
   says so.
 - "A live turn was open" is the engine's `/api/chat/status`, since the supervisor does not see the conversation's
   view, or a prompt sent or session opened in this window since launch, which the conversation reports
   (`recovery_moved_on`). When the status gives no valid answer the restore is skipped and the notice says so.
-- Stricter than the original: Send waits from the status read until the previous session is loaded or kept away (`SessionSwitching`, then
+- Send waits from the status read until the previous session is loaded or kept away (`SessionSwitching`, then
   `SessionOpened` or `SessionKept`), so no prompt can start a turn the resume would stop. A session
   cannot be opened or started meanwhile (a toast says so), and a switch or a prompt already out keeps the
   thread instead of the restore. A prompt refused because the engine is not up yet does not count.
@@ -158,7 +158,7 @@ as soon as the engine runs, whatever area is open. Differences from Electron:
 - Up to five notices stack above the composer (the startup one, three others and "Some incident reports could
   not be read."), one line each, ellipsized with the whole text on hover.
 
-Holds and unsent prompts (stricter than the original, each with its test):
+Holds and unsent prompts (each with its test):
 
 - While the restore runs, Open and Clone in the Workspace card and Delete in the session list are refused with a toast (`security_216_the_folder_stays_while_the_previous_session_is_restored`, `security_216_no_session_is_deleted_while_the_previous_one_is_restored`).
 - A prompt that was not sent (engine not up, or refused) returns to the composer with its images, also when the thread changes before the status check answers (`security_216_a_prompt_that_never_left_does_not_cancel_the_restore`, `a_refused_prompt_survives_a_folder_change`).

@@ -1,7 +1,6 @@
 # Shared policy cases
 
-Byte-identical copies of files under `desktop/fixtures/policy_cases/`, kept until those files are on this branch, and
-files written here.
+Byte-identical copies of files under `desktop/fixtures/policy_cases/` at the source commit, and files written here.
 `cargo test -p lucid-policy` fails when a copy and its original both exist and differ; remove the copy once the shared
 file is here and point the test at it.
 

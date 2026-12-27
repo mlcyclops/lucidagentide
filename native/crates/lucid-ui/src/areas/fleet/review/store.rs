@@ -143,7 +143,7 @@ pub(crate) fn serialize(lanes: &Lanes, max: usize) -> Option<String> {
             out.push_str("]}");
         }
         out.push_str("]}");
-        // Deliberate: UTF-8 bytes, never fewer than the TS UTF-16 units, so the bound holds.
+        // UTF-8 bytes are never fewer than UTF-16 units, so the bound holds.
         if out.len() <= max {
             return Some(out);
         }

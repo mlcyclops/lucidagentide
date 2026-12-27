@@ -498,7 +498,7 @@ fn republishing_keeps_the_permissions_of_the_file_it_replaces() {
     }
 }
 
-// Stricter than the original on Windows: a name it cannot keep as written is refused before anything
+// On Windows a name it cannot keep as written is refused before anything
 // is replaced. Elsewhere these are ordinary names.
 #[test]
 fn a_name_windows_cannot_keep_leaves_the_published_skill_as_it_was_there() {
