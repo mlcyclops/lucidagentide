@@ -11,14 +11,21 @@ use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
 use super::folders::{OwnFolders, read_only_roots, real_or, unique};
-use super::{ProfileCaps, SandboxCtx, SandboxPlan, proxy_child_env};
+use super::{ProfileCaps, SandboxCtx, SandboxPlan, kept_read_only, proxy_child_env};
 
-/// The program this backend runs.
+/// The name `sandbox-exec` is looked for by. It is started by the absolute path the lookup gave.
 pub const PROGRAM: &str = "sandbox-exec";
 
-/// Whether `sandbox-exec` is on PATH and can apply a profile here (`SeatbeltBackend.available`).
-pub fn available(which: &dyn Fn(&str) -> bool, probe: &dyn Fn(&str) -> bool) -> bool {
-    which(PROGRAM) && probe(PROGRAM)
+/// Where macOS has `sandbox-exec`.
+pub const SYSTEM_PATH: &str = "/usr/bin/sandbox-exec";
+
+/// The absolute path of a `sandbox-exec` that can apply a profile here, when there is one
+/// (`SeatbeltBackend.available`). A lookup answer that is not an absolute path counts as not found.
+pub fn available(
+    locate: &dyn Fn(&str) -> Option<String>,
+    probe: &dyn Fn(&str) -> bool,
+) -> Option<String> {
+    locate(PROGRAM).filter(|bin| bin.starts_with('/') && probe(bin))
 }
 
 /// Whether `bin` applies the smallest profile on this host, asked once per process (`seatbeltDefaultProbe`). A
@@ -27,6 +34,7 @@ pub fn probe(bin: &str) -> bool {
     static WORKS: OnceLock<bool> = OnceLock::new();
     *WORKS.get_or_init(|| {
         Command::new(bin)
+            .current_dir("/")
             .args(["-p", "(version 1)(allow default)", "/usr/bin/true"])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -54,8 +62,8 @@ fn rules(o: &OwnFolders) -> Vec<String> {
     unique(keep.chain(deny))
 }
 
-/// The Seatbelt profile for `caps` and `ctx` (`seatbeltProfile`). The later rule wins.
-pub fn profile(caps: ProfileCaps, ctx: &SandboxCtx) -> String {
+/// The Seatbelt profile for a start of `argv` (`seatbeltProfile`). The later rule wins.
+pub fn profile(argv: &[String], caps: ProfileCaps, ctx: &SandboxCtx) -> String {
     let mut lines = vec!["(version 1)".to_owned(), "(allow default)".to_owned()];
     if caps.can_network && ctx.proxy.is_some() {
         // Only loopback, so the proxy is the one way out.
@@ -78,7 +86,7 @@ pub fn profile(caps: ProfileCaps, ctx: &SandboxCtx) -> String {
         );
     }
     let (after_home, after_workspace) =
-        read_only_roots(&ctx.install_roots, &ctx.home, &ctx.workspace);
+        read_only_roots(&kept_read_only(argv, ctx), &ctx.home, &ctx.workspace);
     if !after_home.roots.is_empty() {
         lines.extend(rules(&after_home));
         lines.push(format!(
@@ -93,18 +101,18 @@ pub fn profile(caps: ProfileCaps, ctx: &SandboxCtx) -> String {
     lines.join("\n")
 }
 
-/// The plan that runs `argv` under the profile (`SeatbeltBackend.wrap`).
-pub fn wrap(argv: &[String], caps: ProfileCaps, ctx: &SandboxCtx) -> SandboxPlan {
+/// The plan that runs `argv` under the profile, with the `sandbox-exec` at `program` (`SeatbeltBackend.wrap`).
+pub fn wrap(program: &str, argv: &[String], caps: ProfileCaps, ctx: &SandboxCtx) -> SandboxPlan {
     let env = ctx
         .proxy
         .as_ref()
         .filter(|_| caps.can_network)
         .map(|proxy| proxy_child_env(&proxy.http_proxy_url))
         .unwrap_or_default();
-    let mut tail = vec!["-p".to_owned(), profile(caps, ctx)];
+    let mut tail = vec!["-p".to_owned(), profile(argv, caps, ctx)];
     tail.extend(argv.iter().cloned());
     SandboxPlan {
-        cmd: PROGRAM.to_owned(),
+        cmd: program.to_owned(),
         args: tail,
         env,
     }

@@ -122,14 +122,21 @@ variables to start, or the refusal. No mode calls it yet: the slice that starts 
 Deviations from the TypeScript:
 
 - Windows has no backend here. `resolve_backend` answers there as the TypeScript does when no `lucid-appcontainer`
-  helper and no MXC executor is found: the disclosed passthrough, or the refusal that names the helper. The
-  AppContainer and MXC code of `sandbox_exec.ts` (arguments, grants, git and shell lookup, lane rules, the list of
-  reasons a Windows runtime was passed over) is not ported.
+  helper and no MXC executor is found: the disclosed passthrough, or the refusal that names the helper. When a
+  `lucid-appcontainer` helper is found it refuses, with or without a policy, because this program cannot start
+  the helper. The AppContainer and MXC code of `sandbox_exec.ts` (arguments, grants, git and shell lookup, lane
+  rules, the list of reasons a Windows runtime was passed over) is not ported.
 - The home folder is a field of `SandboxCtx` and an argument of `install_folders`; the TypeScript asks the system
   where it is not given.
-- `live_resolution` looks for `bwrap` and `sandbox-exec` in the absolute folders of PATH
-  (`lucid_base::exe_path::program_path`); the TypeScript asks `Bun.which`. The plan names the program by its bare
-  name, as the TypeScript's does.
+- The sandbox program is looked up once, and the absolute path of that lookup is what the probe runs and what the
+  plan starts (`Backend::Bwrap(path)`, `Backend::Seatbelt(path)`); the TypeScript asks `Bun.which` and starts the
+  bare name. `live_resolution` takes `bwrap` from the absolute folders of PATH
+  (`lucid_base::exe_path::program_path`) and `sandbox-exec` only from `/usr/bin/sandbox-exec`. A lookup answer
+  that is not an absolute path counts as not found. The bwrap probe runs an absolute `true`, and both probes run
+  with `/` as working folder.
+- More folders are read-only than in the TypeScript's plan: those of `SandboxCtx.read_only` (for the programs the
+  next start trusts), and the folder of the program a start names when it lies inside the home folder. A folder
+  that is the home folder or holds it is left out.
 - `SandboxProxy` has the proxy's address and its `resolv.conf`; `host` and `httpPort`, which no plan reads, are
   left out. `ProfileCaps` has no `isolation`.
 - A backend is a value of `Backend`, not an object with `which` and a probe inside: `bwrap::available` and
@@ -147,4 +154,15 @@ that need escaping), every `resolveBackend` answer per platform, the disclosure 
 equal each byte. `tests/sandbox_bwrap.rs` runs the bwrap plan for real on Linux: `/bin/true` starts, a write to the
 workspace lands, a write to LUCID's own folder, to the start folder and to a folder outside the plan fails, and no
 network interface but loopback is there. It prints why and passes on a host where bwrap is missing or cannot build a
-sandbox.
+sandbox. `tests/sandbox_path.rs` puts a `bwrap` and a `true` in the working folder with `.` first on PATH: neither
+is started.
+
+The differential test (`src/sandbox/differential.rs`) runs the 912 `decisions` of `sandbox.json` (four platforms,
+with and without the policy, the sandbox program missing, not working and working, three profiles, no proxy, a
+proxy and a proxy with DNS on port 53, a program outside and inside the home folder and none, the workspace
+outside and inside the home folder) through the Rust and compares each answer with the TypeScript's. It fails on
+any case where the Rust lets more through: a start where the TypeScript refuses, a start that is not contained
+where the TypeScript's is, a plan with a network, a visible path, a writable path or a missing rule that the
+TypeScript's plan does not have, or another refusal sentence. It also fails when the Rust is stricter in a way
+that is not one of the three listed kinds: an empty argument list is refused, Windows with a `lucid-appcontainer`
+helper installed is refused, the folder of a program inside the home folder is read-only.

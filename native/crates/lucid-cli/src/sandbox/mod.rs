@@ -9,13 +9,17 @@
 //! answer is a refusal. [`wrap_for_profile`] is the one place that decides whether a start may happen, and
 //! returns the program, arguments and environment to start.
 //!
-//! Windows has no backend here: the answer there is the disclosed passthrough, or the refusal under a policy
-//! that requires isolation.
+//! The sandbox program is started by the absolute path it was found and probed at, never by a bare name.
+//!
+//! Windows has no backend here: the answer there is the disclosed passthrough, the refusal under a policy that
+//! requires isolation, or a refusal when a `lucid-appcontainer` helper is installed, which this program cannot
+//! start.
 
 pub mod bwrap;
 pub mod folders;
 pub mod seatbelt;
 
+use folders::{dirname, path_covered, real_or, unique};
 use lucid_base::exe_path::{is_executable, program_path};
 use lucid_policy::managed_config::{managed_config, managed_require_isolation};
 
@@ -77,6 +81,26 @@ pub struct SandboxCtx {
     /// LUCID's own folders ([`folders::install_folders`]): readable, not writable, except a workspace that is
     /// one or lies inside one.
     pub install_roots: Vec<String>,
+    /// More folders that are readable and not writable: those of the programs the next start trusts (omp, Bun,
+    /// the scanner's Python and its folder).
+    pub read_only: Vec<String>,
+}
+
+/// The folders a plan keeps read-only: LUCID's own, the caller's, and the folder of the program a start names
+/// when it lies inside the home folder, which is writable. A folder that is the home folder or holds it is left
+/// out.
+pub(crate) fn kept_read_only(argv: &[String], ctx: &SandboxCtx) -> Vec<String> {
+    let mut roots = ctx.install_roots.clone();
+    roots.extend(ctx.read_only.iter().cloned());
+    if let Some(bin) = argv.first().filter(|bin| bin.starts_with('/')) {
+        for path in [bin.clone(), real_or(bin)] {
+            let folder = dirname(&path);
+            if path_covered(folder, &[&ctx.home]) && !path_covered(&ctx.home, &[folder]) {
+                roots.push(folder.to_owned());
+            }
+        }
+    }
+    unique(roots)
 }
 
 /// What to start (`SandboxPlan`).
@@ -115,35 +139,35 @@ pub fn proxy_child_env(http_proxy_url: &str) -> Vec<(String, String)> {
 }
 
 /// How a start is contained (`SandboxBackend`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Backend {
-    /// Linux bubblewrap.
-    Bwrap,
-    /// macOS Seatbelt.
-    Seatbelt,
+    /// Linux bubblewrap, at this absolute path.
+    Bwrap(String),
+    /// macOS Seatbelt: `sandbox-exec`, at this absolute path.
+    Seatbelt(String),
     /// Not contained: the same start, which the caller must disclose.
     Noop,
 }
 
 impl Backend {
     /// The name the TypeScript gives it.
-    pub fn name(self) -> &'static str {
+    pub fn name(&self) -> &'static str {
         match self {
-            Self::Bwrap => "bwrap",
-            Self::Seatbelt => "seatbelt",
+            Self::Bwrap(_) => "bwrap",
+            Self::Seatbelt(_) => "seatbelt",
             Self::Noop => "noop",
         }
     }
 
     /// Whether the operating system contains the child.
-    pub fn isolates(self) -> bool {
+    pub fn isolates(&self) -> bool {
         !matches!(self, Self::Noop)
     }
 }
 
 /// The backend of this host.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[expect(
     clippy::exhaustive_structs,
     reason = "plain data mirrored from the TS interface"
@@ -168,8 +192,9 @@ pub struct ResolveOpts<'a> {
     pub platform: &'a str,
     /// The managed policy requires isolation: no backend is a refusal, never a passthrough.
     pub require_isolation: bool,
-    /// Whether a program is on PATH.
-    pub which: &'a dyn Fn(&str) -> bool,
+    /// Where a program named by its bare name is, as an absolute path. The answer is the path that is probed and
+    /// started; one that is not absolute counts as not found.
+    pub locate: &'a dyn Fn(&str) -> Option<String>,
     /// Whether the program can build a sandbox here. `None`: the platform's real probe run.
     pub probe: Option<&'a dyn Fn(&str) -> bool>,
 }
@@ -186,13 +211,13 @@ impl std::fmt::Debug for ResolveOpts<'_> {
 const REQUIRED: &str = "managed policy requires runtime isolation, but";
 
 /// Why `platform` has no backend, for a policy that requires one.
-fn refusal(platform: &str, which: &dyn Fn(&str) -> bool) -> String {
+fn refusal(platform: &str, installed: &dyn Fn(&str) -> bool) -> String {
     let why = match platform {
-        "linux" if which(bwrap::PROGRAM) => {
+        "linux" if installed(bwrap::PROGRAM) => {
             "bwrap cannot create a user namespace on this host - Ubuntu/Debian 24.04+ block unprivileged user namespaces via AppArmor (allow with `sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`, or ship an AppArmor profile for bwrap)"
         }
         "linux" => "bwrap is not installed (install bubblewrap)",
-        "darwin" if which(seatbelt::PROGRAM) => {
+        "darwin" if installed(seatbelt::PROGRAM) => {
             "sandbox-exec cannot apply a Seatbelt profile in this environment - this process is itself running under a sandbox (nested profiles are not permitted); launch LUCID from Finder or an unsandboxed shell"
         }
         "darwin" => "sandbox-exec is not available (macOS Seatbelt)",
@@ -204,10 +229,14 @@ fn refusal(platform: &str, which: &dyn Fn(&str) -> bool) -> String {
     format!("{REQUIRED} {why}")
 }
 
+/// The helper that contains a child on Windows, which this program does not start.
+const WINDOWS_HELPER: &str = "lucid-appcontainer";
+
 /// The backend for this platform (`resolveBackend`).
 ///
 /// # Errors
-/// The reason, when the policy requires isolation and no backend works here.
+/// The reason, when the policy requires isolation and no backend works here; and on Windows when the
+/// `lucid-appcontainer` helper is installed, with or without such a policy.
 pub fn resolve_backend(opts: &ResolveOpts<'_>) -> BackendResolution {
     let isolating = |backend| {
         Ok(Resolved {
@@ -215,17 +244,26 @@ pub fn resolve_backend(opts: &ResolveOpts<'_>) -> BackendResolution {
             disclosed: false,
         })
     };
-    if opts.platform == "linux" && bwrap::available(opts.which, opts.probe.unwrap_or(&bwrap::probe))
+    let installed = |bin: &str| (opts.locate)(bin).is_some_and(|p| p.starts_with('/'));
+    if opts.platform == "linux"
+        && let Some(bin) = bwrap::available(opts.locate, opts.probe.unwrap_or(&bwrap::probe))
     {
-        return isolating(Backend::Bwrap);
+        return isolating(Backend::Bwrap(bin));
     }
     if opts.platform == "darwin"
-        && seatbelt::available(opts.which, opts.probe.unwrap_or(&seatbelt::probe))
+        && let Some(bin) = seatbelt::available(opts.locate, opts.probe.unwrap_or(&seatbelt::probe))
     {
-        return isolating(Backend::Seatbelt);
+        return isolating(Backend::Seatbelt(bin));
+    }
+    if opts.platform == "win32"
+        && let Some(helper) = (opts.locate)(WINDOWS_HELPER)
+    {
+        return Err(format!(
+            "the lucid-appcontainer helper is installed ({helper}) and this program cannot start it - refusing rather than starting without runtime isolation"
+        ));
     }
     if opts.require_isolation {
-        return Err(refusal(opts.platform, opts.which));
+        return Err(refusal(opts.platform, &installed));
     }
     Ok(Resolved {
         backend: Backend::Noop,
@@ -253,7 +291,8 @@ pub fn require_isolation() -> bool {
 }
 
 /// The backend of this machine (`liveSandboxResolution` of `harness/launcher/lucid_acp.ts`): this platform, the
-/// absolute folders of `env`'s PATH, the real probe run and the managed policy.
+/// real probe run and the managed policy. bubblewrap is taken from the absolute folders of `env`'s PATH, and
+/// `sandbox-exec` only from where macOS has it.
 ///
 /// # Errors
 /// As [`resolve_backend`].
@@ -262,7 +301,13 @@ pub fn live_resolution(env: &Env) -> BackendResolution {
     resolve_backend(&ResolveOpts {
         platform,
         require_isolation: require_isolation(),
-        which: &|bin| program_path(bin, env, platform, is_executable).is_some(),
+        locate: &|bin| {
+            if bin == seatbelt::PROGRAM {
+                return is_executable(seatbelt::SYSTEM_PATH, platform)
+                    .then(|| seatbelt::SYSTEM_PATH.to_owned());
+            }
+            program_path(bin, env, platform, is_executable)
+        },
         probe: None,
     })
 }
@@ -315,7 +360,7 @@ pub fn wrap_for_profile(
             "profile forbids exec (canExec=false) - refusing to spawn an exec-capable agent process",
         );
     }
-    let backend = resolved.backend;
+    let backend = &resolved.backend;
     if !caps.can_network && !backend.isolates() {
         return refuse(
             "profile requires network isolation (canNetwork=false) but no isolating backend is available - refusing rather than running networked (fail-closed)",
@@ -325,8 +370,8 @@ pub fn wrap_for_profile(
         return refuse("there is no program to start");
     };
     let plan = match backend {
-        Backend::Bwrap => bwrap::wrap(argv, caps, ctx),
-        Backend::Seatbelt => seatbelt::wrap(argv, caps, ctx),
+        Backend::Bwrap(bin) => bwrap::wrap(bin, argv, caps, ctx),
+        Backend::Seatbelt(bin) => seatbelt::wrap(bin, argv, caps, ctx),
         Backend::Noop => SandboxPlan {
             cmd: cmd.clone(),
             args: rest.to_vec(),
@@ -342,3 +387,6 @@ pub fn wrap_for_profile(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod differential;
