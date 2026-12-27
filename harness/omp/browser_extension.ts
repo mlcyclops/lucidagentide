@@ -15,8 +15,8 @@
 // GATING: `browser_open` declares the "exec" approval tier - of omp's three tiers (read/write/exec,
 // ToolTier in pi-agent-core), exec is the gated one ("Always ask" and "Write" modes both prompt for
 // it; read/write auto-approve in "Write" mode). Because omp's DEFAULT approvalMode is "yolo" (which
-// auto-approves every tier), the guaranteed ask comes from acp_config.yml `tools.approval.browser_open:
-// prompt` - the same P-EGRESS.1 mechanism that forces browser/web/fetch to prompt in every mode. The
+// auto-approves every tier), the guaranteed ask comes from browser_approval.yml `tools.approval.browser_open:
+// prompt` (split from acp_config.yml, ADR-0868; every session that loads this extension loads it) - the same P-EGRESS.1 mechanism that forces browser/web/fetch to prompt in every mode. The
 // desktop then routes the request to the per-website egress dialog (the toolCall carries the https URL,
 // and the tool name contains "browser", both of which acp_backend's isEgress matches). The iterate
 // tools (screenshot/scroll/close) are "read": they only observe or wind down the already-approved
