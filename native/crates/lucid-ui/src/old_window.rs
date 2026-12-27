@@ -115,18 +115,12 @@ pub fn of_area(area: AreaId) -> Option<Place> {
 /// Entries of the old rail and menus that have no area here: title, place, and words Search finds them by.
 pub const MORE: &[(&str, &str, &str)] = &[
     ("Trainer", "trainer", "coverage/drill/lessons"),
-    (
-        "Engineering Reports",
-        "reports",
-        "brief/podcast/after action",
-    ),
     ("Games and guides", "games", "arcade/trivia/provider guides"),
     (
         "Plugin store",
         "plugins",
         "worlds/marketplace/purchases/sign in",
     ),
-    ("Share session (live)", "share", "invite/relay/guest"),
     ("Role KG Packs", "kgpacks", "marketplace/knowledge"),
     ("System resources", "resources", "gpu/cpu/memory"),
 ];

@@ -27,7 +27,7 @@ call too, which are ported with those views.
 | Creator Studio and Design | `voice`, 1 | typescript | none | `/api/voices` |
 | Creator Studio and Design | `creator`, 2 | typescript | `/api/creator/align`, `/api/creator/artifact`, `/api/creator/artifacts`, `/api/creator/avatar/job`, `/api/creator/avatar/render`, `/api/creator/avatar/templates`, `/api/creator/cad/artifact`, `/api/creator/cad/inspect`, `/api/creator/cad/model`, `/api/creator/design/export`, `/api/creator/design/ops`, `/api/creator/design/ops/ack`, `/api/creator/design/state`, `/api/creator/drift/call`, `/api/creator/drift/library`, `/api/creator/drift/status`, `/api/creator/editor/open`, `/api/creator/editor/save`, `/api/creator/endpoint`, `/api/creator/endpoint/import-mailbox`, `/api/creator/gif`, `/api/creator/hyperframes/render`, `/api/creator/image`, `/api/creator/jobs`, `/api/creator/library`, `/api/creator/mixer/render`, `/api/creator/mixer/tracks`, `/api/creator/models`, `/api/creator/openfilm/job`, `/api/creator/openfilm/look`, `/api/creator/openfilm/render`, `/api/creator/probe`, `/api/creator/registry`, `/api/creator/render`, `/api/creator/resources`, `/api/creator/sheet`, `/api/creator/track`, `/api/creator/vision/*`, `/api/creator/vision/job` | none |
 | Creator Studio and Design | `center`, 4 | typescript | none | `/api/preview/image` |
-| Provider guides | `bundled`, 0 | typescript | `/api/guides` | none |
+| Provider guides | `bundled`, 0 | rust | `/api/guides` | none |
 
 ## Not in the table
 

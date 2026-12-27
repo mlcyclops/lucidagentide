@@ -461,12 +461,22 @@ pub(crate) struct Door {
 }
 
 pub(crate) async fn door(engine: EngineState, owners: OwnerTable, limits: Limits) -> Door {
+    door_with(engine, owners, limits, |door| door).await
+}
+
+/// A front door in this process, made ready by `ready`.
+pub(crate) async fn door_with(
+    engine: EngineState,
+    owners: OwnerTable,
+    limits: Limits,
+    ready: impl FnOnce(FrontDoor) -> FrontDoor,
+) -> Door {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
         .await
         .expect("binds");
     let addr = listener.local_addr().expect("bound");
     let (engine, state) = watch::channel(engine);
-    tokio::spawn(FrontDoor::new(addr.port(), state, owners, limits).serve(listener));
+    tokio::spawn(ready(FrontDoor::new(addr.port(), state, owners, limits)).serve(listener));
     Door {
         addr,
         host: addr.to_string(),
