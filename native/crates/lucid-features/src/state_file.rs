@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! Reading a small state file the engine wrote: bounded, and never blocking on something that is not a
-//! file. Writing is `lucid_base::atomic_file::write_atomic`.
+//! file. Writing is `lucid_base::atomic_file::write_atomic`, in a folder of the user's own.
 
-use std::fs::OpenOptions;
+use std::fs::{DirBuilder, OpenOptions};
 use std::io::{self, Read as _};
 use std::path::Path;
 
@@ -31,4 +31,12 @@ pub(crate) fn read_capped(path: &Path, max: usize) -> io::Result<String> {
         return Err(io::Error::other("file too large"));
     }
     Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// Makes the folder `dir` and those above it that are missing, each for the user alone.
+pub(crate) fn make_private_dir(dir: &Path) -> io::Result<()> {
+    let mut builder = DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.recursive(true).create(dir)
 }

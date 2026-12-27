@@ -34,6 +34,11 @@ struct FakeEngine {
 }
 
 impl Engine for FakeEngine {
+    /// A lane watch that stays silent; the live turn has its own tests in `fleet_lane.rs`.
+    fn stream(&self, _: lucid_ui::areas::StreamCall) -> lucid_ui::areas::EngineStream {
+        lucid_ui::areas::EngineStream::new().0
+    }
+
     fn call(&self, call: EngineCall, reply: EngineReply) {
         assert_eq!(call.method, Method::Get, "the read side only reads");
         self.asked.lock().expect("lock").push(call.path.clone());
@@ -93,6 +98,11 @@ fn harness(
     let mut h = Harness::builder().with_size(size).build_ui_state(
         |ui, s: &mut State| {
             let requests = Requests::default();
+            if !lucid_ui_kit::look::enabled(ui.ctx()) {
+                lucid_ui_kit::look::enable(ui.ctx());
+                ui.ctx().request_repaint();
+                return;
+            }
             if !s.applied {
                 theme::apply(ui.ctx(), s.palette);
                 s.applied = true;

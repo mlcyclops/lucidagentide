@@ -1,3 +1,6 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
 // Regenerates tests/fixtures/differential.json from the original TS modules.
 // Run from the repo root: bun native/crates/lucid-skills/diff/gen.ts
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";

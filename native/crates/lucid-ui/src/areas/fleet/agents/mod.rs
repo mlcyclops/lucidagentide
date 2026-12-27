@@ -11,6 +11,7 @@
 
 mod art;
 mod geom;
+mod motion;
 mod store;
 mod view;
 
@@ -26,22 +27,49 @@ use super::activate::takeover::{
     ALREADY_MOVING, BusyChoice, STOP_FAILED, TakeoverQueue, same_folder,
 };
 use super::wire::FleetStatus;
+use crate::areas::lucid_art::Suit;
+use crate::areas::settings::security::perf_tier::{PerfTier, base_tier, tier_of};
+use lucid_ui_kit::look::reduced_motion;
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
-use store::{AgentsDoc, LaneLike, LaneMemo, Relocate, RemovedAgent};
+use store::{AgentRecord, AgentsDoc, LaneLike, LaneMemo, Relocate, RemovedAgent};
 
+pub(super) use art::hsl;
 pub(super) use store::norm_folder;
 
-pub(crate) use store::Purpose;
+pub(crate) use art::theme_palette;
+pub(crate) use store::{Purpose, Theme};
+
+/// The Agents the rail keeps.
+fn stored_agents(ctx: &Context) -> Vec<AgentRecord> {
+    let raw = ctx.data_mut(|d| d.get_persisted::<String>(Id::unique(store::AGENTS_KEY)));
+    store::load_doc(raw.as_deref()).agents
+}
 
 /// What the Agents rail was told `folder` is for (`purposeOf`).
 pub(crate) fn purpose_of(ctx: &Context, folder: &str) -> Option<Purpose> {
-    let raw = ctx.data_mut(|d| d.get_persisted::<String>(Id::unique(store::AGENTS_KEY)));
     let id = store::norm_folder(folder);
-    store::load_doc(raw.as_deref())
-        .agents
-        .into_iter()
-        .find(|a| a.id == id)?
-        .purpose
+    let agent = stored_agents(ctx).into_iter().find(|a| a.id == id)?;
+    agent.purpose
+}
+
+/// The colors of the Agent of `folder`, else of its main checkout's, else that checkout's default theme; the brand's
+/// with no folder (`paletteFor`).
+pub(super) fn suit_of(ctx: &Context, folder: &str) -> Suit {
+    if folder.is_empty() {
+        return theme_palette(Theme::Lucid).suit();
+    }
+    let ids = store::lane_folder_ids(folder);
+    let agents = stored_agents(ctx);
+    ids.iter()
+        .find_map(|id| agents.iter().find(|a| a.id == *id))
+        .map_or_else(
+            || {
+                let main = ids.last().map_or("", String::as_str);
+                theme_palette(store::default_theme(main))
+            },
+            art::palette_of,
+        )
+        .suit()
 }
 
 /// `LANE_POLL_MS`: the workspace and busy reads while the view shows.
@@ -173,9 +201,15 @@ pub(super) enum LanesLoaded {
 }
 
 /// The rail's state, kept on the Fleet area.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent flags of one view (loaded, first run, shown, ...)"
+)]
 #[derive(Debug, Default)]
 pub(super) struct Agents {
     loaded: bool,
+    /// The first-run role step just ended.
+    first_run: bool,
     doc: AgentsDoc,
     /// The rail shows Agents (`view === "agents"`).
     shown: bool,
@@ -209,6 +243,13 @@ pub(super) struct Agents {
     pub(super) lanes_loaded: LanesLoaded,
     /// Each tile's rect last frame, the add tile last; the popouts anchor on them.
     tile_rects: Vec<egui::Rect>,
+    /// What the figures do besides their state.
+    motion: motion::Motion,
+    /// The tile that was dropped, how far from its place, and when.
+    dropped: Option<(String, f32, f64)>,
+    /// When the toggle was first drawn, and since when the pointer is over it.
+    toggle_since: Option<f64>,
+    toggle_hover: Option<f64>,
     /// Take over asked while Main is busy: the agent id the busy sheet is open for.
     takeover: Option<String>,
     /// "After this turn": the agent id waiting for Main's turn to end.
@@ -225,7 +266,31 @@ pub(super) struct Agents {
 const ADD_ID: &str = "\u{1}add";
 
 impl Agents {
-    /// Draws the rail at the right of `ui` and runs its polls. `status` is the Fleet poll's last
+    /// Whether the rail shows the Agents (`view === "agents"`).
+    pub(super) fn is_shown(&self) -> bool {
+        self.shown
+    }
+
+    /// The first-run role step ended: the rail lands on the Agents unless a view was already chosen.
+    /// Everyone else keeps what they have, which is the metrics until they flip the toggle.
+    pub(super) fn adopt_first_run_default(&mut self) {
+        self.first_run = true;
+    }
+
+    /// Reads the stored Agents and view once, then takes the first-run default if one is due.
+    fn load(&mut self, egui_ctx: &Context) {
+        let stored = |key| egui_ctx.data_mut(|d| d.get_persisted::<String>(Id::unique(key)));
+        if !self.loaded {
+            self.loaded = true;
+            self.doc = store::load_doc(stored(store::AGENTS_KEY).as_deref());
+            self.shown = geom::read_view(stored(store::VIEW_KEY).as_deref());
+        }
+        if std::mem::take(&mut self.first_run) && stored(store::VIEW_KEY).is_none() {
+            self.flip_view(egui_ctx);
+        }
+    }
+
+    /// Draws the toggle and the list into the right rail `ui` and runs its polls. `status` is the Fleet poll's last
     /// answer.
     pub(super) fn ui(
         &mut self,
@@ -234,17 +299,7 @@ impl Agents {
         status: Option<&FleetStatus>,
     ) {
         let now = ui.input(|i| i.time);
-        if !self.loaded {
-            self.loaded = true;
-            let (doc, view) = ui.ctx().data_mut(|d| {
-                (
-                    d.get_persisted::<String>(Id::unique(store::AGENTS_KEY)),
-                    d.get_persisted::<String>(Id::unique(store::VIEW_KEY)),
-                )
-            });
-            self.doc = store::load_doc(doc.as_deref());
-            self.shown = geom::read_view(view.as_deref());
-        }
+        self.load(ui.ctx());
         // A queued take over waits for Main's turn to end, with the rail hidden too.
         if self.shown || self.queued.pending().is_some() {
             self.poll(now, ctx);
@@ -252,6 +307,11 @@ impl Agents {
                 .request_repaint_after(std::time::Duration::from_secs_f64(POLL_S));
         }
         self.land(ui.ctx(), ctx, status, now);
+        crate::shell::signals::set_agents_view(ui.ctx(), self.shown);
+        let tier = tier_of(ctx.prefs());
+        let reduced = reduced_motion(ui.ctx());
+        self.motion.still = reduced || tier == PerfTier::Minimal;
+        self.motion.glances = !reduced && base_tier(tier) == PerfTier::Full;
         view::draw(ui, ctx, self, now);
     }
 
@@ -901,6 +961,117 @@ fn activate_outcome(body: &str, kind: Activate, asked: &str) -> Outcome {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The first-run role step.
+    #[derive(Clone, Copy)]
+    enum RoleStep {
+        Done,
+        NotShown,
+    }
+
+    /// Whether the rail shows the Agents, and what is stored, after a start with `stored` as the view.
+    fn view_after(stored: Option<&str>, step: RoleStep) -> (bool, Option<String>) {
+        let ctx = Context::default();
+        let key = Id::unique(store::VIEW_KEY);
+        if let Some(v) = stored {
+            ctx.data_mut(|d| d.insert_persisted(key, v.to_owned()));
+        }
+        let mut a = Agents::default();
+        // The rail is on screen behind the role step.
+        a.load(&ctx);
+        if matches!(step, RoleStep::Done) {
+            a.adopt_first_run_default();
+        }
+        a.load(&ctx);
+        (a.shown, ctx.data_mut(|d| d.get_persisted(key)))
+    }
+
+    #[test]
+    fn a_fresh_profile_lands_on_the_agents_after_the_role_step() {
+        assert_eq!(
+            view_after(None, RoleStep::Done),
+            (true, Some("agents".to_owned()))
+        );
+        assert_eq!(
+            view_after(None, RoleStep::NotShown),
+            (false, None),
+            "metrics otherwise"
+        );
+    }
+
+    #[test]
+    fn a_chosen_view_stays_through_the_role_step() {
+        for (view, agents) in [("metrics", false), ("agents", true)] {
+            let after = view_after(Some(view), RoleStep::Done);
+            assert_eq!(after, (agents, Some(view.to_owned())));
+        }
+    }
+
+    #[test]
+    fn a_worktree_lane_wears_its_main_checkouts_colors() {
+        let lane = "/w/repo.lucid-worktrees/api-1";
+        let suit = |t: Theme| theme_palette(t).suit();
+        let ctx = Context::default();
+        let keep = |agents: Json| {
+            let doc = serde_json::json!({ "v": 1, "agents": agents }).to_string();
+            ctx.data_mut(|d| d.insert_persisted(Id::unique(store::AGENTS_KEY), doc));
+        };
+        let main = serde_json::json!({ "path": "/w/repo", "theme": "orchid" });
+        keep(serde_json::json!([main]));
+        assert_eq!(suit_of(&ctx, lane), suit(Theme::Orchid));
+        // A record of its own comes first.
+        keep(serde_json::json!([main, { "path": lane, "theme": "solar" }]));
+        assert_eq!(suit_of(&ctx, lane), suit(Theme::Solar));
+        // Without any record: the main checkout's default theme.
+        keep(serde_json::json!([]));
+        assert_eq!(suit_of(&ctx, lane), suit(store::default_theme("/w/repo")));
+        assert_eq!(suit_of(&ctx, ""), suit(Theme::Lucid));
+    }
+
+    /// Whether the rail's one idle Agent glances within two minutes in performance mode `mode`.
+    fn glances_in(mode: &str) -> bool {
+        use crate::areas::lucid_art::Doing;
+        use crate::areas::{MemPrefs, NoEngine, Requests};
+        let prefs = MemPrefs::from_entries([("lucid.perfMode".to_owned(), mode.to_owned())].into());
+        let doc = r#"{"v":1,"agents":[{"path":"/w/a","theme":"lucid"}]}"#;
+        let rail = Agents {
+            loaded: true,
+            shown: true,
+            doc: store::load_doc(Some(doc)),
+            ..Agents::default()
+        };
+        let palette = lucid_ui_kit::theme::palette("lucid-dark").expect("theme");
+        let mut h = egui_kittest::Harness::builder()
+            .with_step_dt(0.25)
+            .build_ui_state(
+                |ui, (rail, seen): &mut (Agents, bool)| {
+                    if !lucid_ui_kit::look::enabled(ui.ctx()) {
+                        // The fonts are there from the next frame on.
+                        lucid_ui_kit::theme::apply(ui.ctx(), palette);
+                        // The harness starts with reduced motion.
+                        ui.ctx().all_styles_mut(|s| s.animation_time = 0.1);
+                        return;
+                    }
+                    let requests = Requests::default();
+                    let ctx = AreaCtx::new(palette, &requests, &NoEngine).with_prefs(&prefs);
+                    rail.ui(ui, &ctx, None);
+                    let now = ui.input(|i| i.time);
+                    let doing = rail.motion.doing("/w/a", art::ArtState::Idle, None, now);
+                    *seen |= matches!(doing, Doing::Glance(_));
+                },
+                (rail, false),
+            );
+        h.run_steps(480);
+        h.state().1
+    }
+
+    #[test]
+    fn glances_need_the_full_performance_tier() {
+        assert!(glances_in("full"));
+        assert!(glances_in("cinematic"), "full outside Visualize");
+        assert!(!glances_in("reduced"));
+        assert!(!glances_in("minimal"));
+    }
 
     #[test]
     fn replies_read() {

@@ -73,8 +73,16 @@ impl HostHooks for App {
     fn guest_prompt(&self, prompt: GuestPrompt, _: &Participant) {
         self.prompts.borrow_mut().push(prompt.text);
     }
-    fn guest_fleet_answer(&self, _: &str, _: bool, _: Option<AnswerScope>, _: &Participant) {
+    fn guest_fleet_answer(
+        &self,
+        _: &str,
+        _: &str,
+        _: bool,
+        _: Option<AnswerScope>,
+        _: &Participant,
+    ) -> Option<String> {
         *self.answers.borrow_mut() += 1;
+        None
     }
     fn guest_abort(&self, _: &Participant) {
         bump(&self.stops);
@@ -335,7 +343,9 @@ impl Rig {
             "prompt" => guest.send_prompt(text("text"), &[], None, None),
             "abort" => guest.abort(),
             "fleet-stop" => guest.fleet_stop(text("laneId")),
-            "fleet-answer" => guest.fleet_answer(text("laneId"), true, Some(AnswerScope::Session)),
+            "fleet-answer" => {
+                guest.fleet_answer(text("laneId"), "", true, Some(AnswerScope::Session))
+            }
             "interject" => guest.interject(text("target"), text("text")),
             other => panic!("unknown write {other}"),
         };

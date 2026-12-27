@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use egui::accesskit::Role;
 use egui::{Key, Vec2};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT as _, Queryable};
 use lucid_ui::areas::chat::ChatArea;
 use lucid_ui::areas::chat::turn_end::REATTACHING;
 use lucid_ui::areas::{Area, AreaCtx, Engine, Requests, StreamCall, StreamItem};
@@ -207,9 +207,15 @@ fn an_ask_shows_mid_turn_and_its_answer_lets_the_turn_finish() {
     send(&mut h, "visit it");
     until(&mut h, "the ask", |h| has(h, "https://ask.example"));
     assert!(has(&h, "Stop"), "the turn still runs");
+    until(&mut h, "the card takes a press", |h| {
+        !h.get_by_label("Allow once").accesskit_node().is_disabled()
+    });
     h.get_by_label("Allow once").click();
     until(&mut h, "the answer", |h| has(h, "Visited."));
-    assert!(!has(&h, "https://ask.example"), "the card left the dock");
+    // The answer's own reply is a second request: it may land after the turn's last line.
+    until(&mut h, "the card left the dock", |h| {
+        !has(h, "https://ask.example")
+    });
     assert!(has(&h, "Send"), "settled");
     assert_eq!(bodies(&log, "/api/chat/permission").len(), 1);
 }

@@ -22,6 +22,7 @@ prices.
    - `README.md`: the "New in vX.Y.Z" section in plain language, the downloads line, the release-notes link, and
      `tools/readme_images.test.ts` `CURRENT_RELEASE` (its test requires "vX.Y.Z is the current stable release").
    - `PROGRESS.md`: the release-cut entry.
+   - Publish the phone page (tools/remote-pwa/README.md says how) before the desktop release.
 3. PR, green CI, merge. Tag the merge commit: `git tag -a vX.Y.Z <sha> -m "LUCID vX.Y.Z (stable)"`, push the tag.
 4. When the tag's "Build desktop installers" run is green: merge the `chore/cask-vX.Y.Z` Homebrew pin PR, then run
    the workflow with `publish_latest` so installed apps see the update:

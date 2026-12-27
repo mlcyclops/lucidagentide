@@ -591,8 +591,8 @@ fn ts_saved_token_host_with_no_host_is_not_used_where_its_vault_name_does_not_gi
 #[test]
 fn ts_saved_token_host_earlier_token_is_used_only_for_the_host_its_label_names() {
     assert_eq!(
-        host_from_label("Git token (git.example.org)"),
-        "git.example.org"
+        host_from_label("Git token (git.example.org)").as_deref(),
+        Some("git.example.org")
     );
     let mut env = saved("git.example.org", "");
     env.insert(
@@ -668,7 +668,7 @@ fn ts_clone_token_round3_an_older_entry_with_no_host_is_not_used_for_a_host_with
 
 #[test]
 fn ts_clone_token_round3_a_label_that_names_no_host_is_not_a_host() {
-    assert_eq!(host_from_label("Git token (work)"), "work");
+    assert_eq!(host_from_label("Git token (work)").as_deref(), Some("work"));
     assert_eq!(
         host_token_for_url("https://example.org/acme/widget", &saved("example.org", "")).as_deref(),
         Some("tok1")

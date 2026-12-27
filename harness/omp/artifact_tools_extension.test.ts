@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { chatSession, LANE_SESSION } from "../launcher/omp_start.ts";
 import artifactToolsExtension, { artifactTools, executeArtifactTool } from "./artifact_tools_extension.ts";
 import { gateArtifactReentry } from "./artifact_reentry.ts";
 import { ScannerClient } from "../security/scanner_client.ts";
@@ -211,11 +212,10 @@ describe("registration", () => {
     expect((await tool.execute("call-2", { artifact: "artifact://0", pattern: "x" }, undefined, undefined, {})).isError).toBe(true); // no session manager
   });
   test("the tools are loaded for the master session and for every lane, and hold no hook", () => {
-    const be = readFileSync(join(import.meta.dir, "..", "..", "desktop", "acp_backend.ts"), "utf8");
-    expect(be.split("...artifactToolArgs").length - 1).toBe(2);
-    const lane = be.slice(be.indexOf("function fleetLaneArgv("), be.indexOf("export function interjectChildEnv"));
-    expect(lane).toContain("...artifactToolArgs");
-    expect(lane.indexOf("...mcpGateArgs")).toBeLessThan(lane.indexOf("...artifactToolArgs")); // the gate is in the chain
+    for (const s of [chatSession({ codeGraph: true }), LANE_SESSION]) {
+      expect(s.convenience).toContain("artifact_tools_extension");
+      expect(s.protects).toContain("mcp_result_gate"); // the gate is in the chain
+    }
     const ext = readFileSync(join(import.meta.dir, "artifact_tools_extension.ts"), "utf8");
     expect(ext).not.toMatch(/pi\.on\(/);
     expect(ext).not.toMatch(/from "node:(fs|child_process|net|http)/);

@@ -75,7 +75,7 @@ fn diff_clone_token_labels_hints_and_redirects() {
     replay(FIXTURE, "texts", 60, |i| {
         let said = text(&i["text"]);
         match text(&i["kind"]) {
-            "label" => json!(host_from_label(said)),
+            "label" => json!(host_from_label(said).unwrap_or_default()),
             "hint" => json!(clone_error_hint(said, i["had"] == true, i["ssh"] == true)),
             _ => json!(git_saw_redirect(said)),
         }

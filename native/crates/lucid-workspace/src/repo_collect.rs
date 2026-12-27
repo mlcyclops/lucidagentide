@@ -317,12 +317,17 @@ fn is_dropped_var(name: &OsStr) -> bool {
     name.starts_with("GIT_") && !KEPT_GIT_VARS.contains(&name.as_str())
 }
 
-/// gh in a folder that is no repository.
-fn gh_command(gh: &Path) -> Command {
-    let mut command = Command::new(gh);
+/// Takes out of `command`'s environment what would point its git elsewhere.
+pub fn drop_git_vars(command: &mut Command) {
     for (name, _) in std::env::vars_os().filter(|(name, _)| is_dropped_var(name)) {
         command.env_remove(name);
     }
+}
+
+/// gh in a folder that is no repository.
+fn gh_command(gh: &Path) -> Command {
+    let mut command = Command::new(gh);
+    drop_git_vars(&mut command);
     command.current_dir(std::env::temp_dir());
     command
 }

@@ -5,6 +5,8 @@
 //! shapes (`native/fixtures/lucid-ui/fleet/builder/`): snapshot evidence and a box audit in Lucid
 //! Dark and Lucid Light, wide and narrow, plus the writes each control sends.
 
+mod double_press;
+
 use std::sync::{Arc, Mutex};
 
 use egui::Vec2;
@@ -19,8 +21,6 @@ use lucid_ui_kit::theme::{self, Palette};
 const WIDE: Vec2 = Vec2::new(1320.0, 860.0);
 const NARROW: Vec2 = Vec2::new(940.0, 600.0);
 
-const STATUS: &str = include_str!("../../../fixtures/lucid-ui/fleet/status_populated.json");
-const BOARDS: &str = include_str!("../../../fixtures/lucid-ui/fleet/boards_two.json");
 const LIST: &str = include_str!("../../../fixtures/lucid-ui/fleet/builder/list.json");
 const SPEC: &str = include_str!("../../../fixtures/lucid-ui/fleet/builder/spec.json");
 const TRACES: &str = include_str!("../../../fixtures/lucid-ui/fleet/builder/traces.json");
@@ -65,8 +65,6 @@ impl Engine for FakeEngine {
         let path = call.path.split('?').next().unwrap_or_default();
         let jobs;
         let body = match (call.method, path) {
-            (Method::Get, "/api/fleet/status") => Some(STATUS),
-            (Method::Get, "/api/fleet/boards") => Some(BOARDS),
             (Method::Get, "/api/agent") if self.agents == Agents::Down => None,
             (Method::Get, "/api/agent") if call.path.contains("id=") => Some(SPEC),
             (Method::Get, "/api/agent") => Some(LIST),
@@ -94,6 +92,9 @@ impl Engine for FakeEngine {
                 Some(r#"{"ok":true,"data":{}}"#)
             }
             (Method::Post, "/api/jobs") => Some(r#"{"ok":true,"data":{"cron":"0 9 * * *"}}"#),
+            (Method::Post, "/api/agent/trust") => {
+                Some(r#"{"ok":true,"data":{"trustLabel":"trusted"}}"#)
+            }
             (Method::Post, _) => Some(r#"{"ok":true,"data":{}}"#),
             _ => None,
         };
@@ -126,11 +127,11 @@ struct State {
     applied: bool,
 }
 
-/// A Fleet area with the Agent Builder opened from the header.
+/// The Agent Builder on its own, without the shell's side panel around it.
 fn harness(theme_id: &str, size: Vec2, agents: Agents) -> (Harness<'static, State>, Calls) {
     let calls = Calls::default();
     let state = State {
-        area: fleet::area(),
+        area: fleet::builder::area(),
         engine: FakeEngine {
             agents,
             calls: Arc::clone(&calls),
@@ -145,6 +146,11 @@ fn harness(theme_id: &str, size: Vec2, agents: Agents) -> (Harness<'static, Stat
         .build_ui_state(
             |ui, s: &mut State| {
                 let requests = Requests::default();
+                if !lucid_ui_kit::look::enabled(ui.ctx()) {
+                    lucid_ui_kit::look::enable(ui.ctx());
+                    ui.ctx().request_repaint();
+                    return;
+                }
                 if !s.applied {
                     theme::apply(ui.ctx(), s.palette);
                     s.applied = true;
@@ -160,8 +166,6 @@ fn harness(theme_id: &str, size: Vec2, agents: Agents) -> (Harness<'static, Stat
             },
             state,
         );
-    h.run();
-    h.get_by_label("Agent Builder").click();
     h.run();
     (h, calls)
 }
@@ -352,7 +356,7 @@ fn schedule_this_agent_posts_one_armed_job() {
 }
 
 #[test]
-fn escape_closes_the_flyout_then_the_builder() {
+fn escape_closes_the_flyout_and_keeps_the_builder() {
     let (mut h, _) = harness("lucid-dark", WIDE, Agents::Up);
     press(&mut h, "Runs");
     assert!(h.query_by_label("Recent runs").is_some(), "runs open");
@@ -362,9 +366,22 @@ fn escape_closes_the_flyout_then_the_builder() {
     h.key_press(egui::Key::Escape);
     h.run();
     assert!(
-        h.query_by_label("LUCID Fleet").is_some(),
-        "back on the grid"
+        h.query_by_label("Step Fetch issues").is_some(),
+        "only the rail button and X close the panel"
     );
+}
+
+#[test]
+fn a_failed_read_says_so_and_can_be_tried_again() {
+    let (mut h, _) = harness("lucid-dark", WIDE, Agents::Down);
+    assert!(
+        h.query_by_label_contains("Couldn't load your agents")
+            .is_some()
+    );
+    h.state_mut().engine.agents = Agents::Up;
+    h.get_by_label("Try again").click();
+    h.run();
+    assert!(h.query_by_label("Step Fetch issues").is_some(), "loaded");
 }
 
 #[test]
@@ -394,11 +411,9 @@ fn escape_in_a_dropdown_or_text_field_closes_only_that() {
     );
     h.key_press(egui::Key::Escape);
     h.run();
-    h.key_press(egui::Key::Escape);
-    h.run();
     assert!(
-        h.get_by_label("Agent Builder").is_focused(),
-        "focus returns to the opener"
+        h.query_by_label("Delete node").is_none(),
+        "with no field focused Esc closes the step editor"
     );
 }
 
@@ -488,6 +503,20 @@ fn a_template_without_a_trust_label_is_untrusted() {
 }
 
 #[test]
+fn a_late_approval_of_another_agent_leaves_the_shown_one_untrusted() {
+    let (mut h, _) = harness("lucid-dark", WIDE, Agents::Up);
+    hold(&h, "/api/agent/trust");
+    h.get_by_label("Approve after review").click();
+    h.run();
+    use_template(&mut h);
+    release(&mut h);
+    assert!(
+        h.query_by_label("untrusted").is_some(),
+        "the template was never approved"
+    );
+}
+
+#[test]
 fn an_edit_moves_updated_at_so_each_save_is_its_own_revision() {
     let (mut h, calls) = harness("lucid-dark", WIDE, Agents::Up);
     input(&h, "Agent name").set_text_value_accesskit("Issue triage v2");
@@ -530,7 +559,7 @@ fn once_is_not_offered_without_the_local_zone() {
 }
 
 #[test]
-fn enter_twice_on_delete_deletes_one_schedule() {
+fn a_held_enter_on_delete_deletes_one_schedule() {
     let (mut h, calls) = harness("lucid-dark", WIDE, Agents::Up);
     show(&mut h, Screen::Schedule);
     h.query_all_by_label("Delete")
@@ -538,10 +567,11 @@ fn enter_twice_on_delete_deletes_one_schedule() {
         .expect("a Delete")
         .focus();
     h.run();
-    h.key_press(egui::Key::Enter);
+    h.key_down(egui::Key::Enter);
     h.run();
-    h.key_press(egui::Key::Enter);
+    double_press::enter_repeat(&h);
     h.run();
+    h.key_up(egui::Key::Enter);
     assert_eq!(
         count(&calls, "/api/jobs/delete"),
         1,
@@ -591,4 +621,45 @@ fn a_schedule_waits_for_its_own_save_not_an_earlier_one() {
     assert_eq!(count(&calls, "/api/automations"), 0);
     release(&mut h);
     assert_eq!(count(&calls, "/api/automations"), 1);
+}
+
+#[test]
+fn a_second_press_takes_no_second_schedule() {
+    let (mut h, calls) = harness("lucid-dark", WIDE, Agents::Up);
+    show(&mut h, Screen::Schedule);
+    double_press::one_each(&mut h, "Delete", |_| count(&calls, "/api/jobs/delete"));
+}
+
+/// The allow-list closes up when a tool leaves it, and the next tool's button takes the focus's place.
+#[test]
+fn a_second_enter_takes_no_second_tool() {
+    let (mut h, _) = harness("lucid-dark", WIDE, Agents::Up);
+    show(&mut h, Screen::Canvas);
+    h.get_by_label("Tools").click();
+    h.run();
+    let tools = |h: &Harness<'static, State>| {
+        h.query_all_by_label_contains("the agent will be BLOCKED")
+            .count()
+    };
+    // Two more that no step uses, so their rows are alike and the second takes the first one's ids.
+    for name in ["lsp", "eval"] {
+        // The list stays open after a pick.
+        if h.query_by_label(name).is_none() {
+            h.get_by_label("Add a tool to the allow-list").click();
+            h.run_steps(4);
+        }
+        h.get_by_label(name).click_accesskit();
+        h.run_steps(4);
+    }
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    let all = tools(&h);
+    assert!(all >= 4, "{all}");
+    h.query_all_by_label_contains("the agent will be BLOCKED")
+        .nth(all - 2)
+        .expect("a tool")
+        .focus();
+    h.run_steps(3);
+    double_press::enter_held(&mut h);
+    assert_eq!(tools(&h), all - 1, "Enter held");
 }

@@ -7,9 +7,8 @@
 // gate by design; each ACTUAL reach-out must now leave an audit record. Two layers:
 //   (pure)   reachoutAuditEvents — over-tested: it decides WHAT fires (category/type/decision/severity/
 //            tool/reason), the skip cases fire NOTHING, and the reason never leaks a credential.
-//   (wiring) collectRepoActivity threads an injectable emit; proven OFFLINE against a temp repo with a
-//            LOCAL bare origin (a real git fetch, zero network) — fetch:true fires one event, fetch:false
-//            fires none.
+//   (wiring) collectRepoActivity threads an injectable emit; report_host_git.test.ts proves it against a
+//            local https origin: fetch:true fires one event, fetch:false fires none.
 
 import { test, expect, describe, afterAll } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -17,7 +16,6 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { reachoutAuditEvents, collectRepoActivity } from "./repo_collect.ts";
 import { parseRemoteUrl, type PrStatus } from "../harness/brief/repo_activity.ts";
-import type { SecurityEventInput } from "./audit_export.ts";
 
 const GH = parseRemoteUrl("https://github.com/acme/widgets.git"); // host github.com
 const BLANK = parseRemoteUrl(""); // host "" (local / unparsed remote)
@@ -101,47 +99,13 @@ describe("reachoutAuditEvents (pure)", () => {
   });
 });
 
-// ── offline wiring: collectRepoActivity fires the audit through its injected emit ─────────────────────
+// ── real git history: collectRepoActivity over a temp repository (the fetch audit wiring is in report_host_git.test.ts) ──
 const cleanup: string[] = [];
 afterAll(() => { for (const d of cleanup) try { rmSync(d, { recursive: true, force: true }); } catch { /* ignore */ } });
 
 const git = (cwd: string, ...args: string[]) =>
   Bun.spawnSync(["git", ...args], { cwd, stdout: "pipe", stderr: "pipe", env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1" } });
 const gitAvailable = Bun.spawnSync(["git", "--version"], { stdout: "pipe", stderr: "pipe" }).success;
-
-describe("collectRepoActivity reach-out audit (offline wiring)", () => {
-  test.skipIf(!gitAvailable)("a fetch from a LOCAL bare origin emits one report_fetch; fetch:false emits none", async () => {
-    // A bare repo stands in for the "remote" — git fetch against it does real work with ZERO network.
-    const bare = mkdtempSync(join(homedir(), ".lucid-repo10-bare-")); cleanup.push(bare);
-    git(bare, "init", "-q", "--bare", "-b", "main");
-    const work = mkdtempSync(join(homedir(), ".lucid-repo10-work-")); cleanup.push(work);
-    git(work, "init", "-q", "-b", "main");
-    git(work, "config", "user.email", "t@t.test");
-    git(work, "config", "user.name", "Test");
-    writeFileSync(join(work, "a.txt"), "hello\n");
-    git(work, "add", "-A");
-    git(work, "commit", "-q", "-m", "init");
-    git(work, "remote", "add", "origin", bare);
-    git(work, "push", "-q", "origin", "main");
-
-    const rec: SecurityEventInput[] = [];
-    const emit = (e: SecurityEventInput) => { rec.push(e); };
-
-    // fetch ON, prs OFF → exactly one report_fetch (allow, ok), no PR event (gh never ran).
-    await collectRepoActivity([{ path: work, fetch: true, prs: false }], { fetch: true, prs: false, sinceDays: 7 }, emit);
-    const fetches = rec.filter((e) => e.type === "report_fetch");
-    expect(fetches.length).toBe(1);
-    expect(fetches[0]!.category).toBe("egress");
-    expect(fetches[0]!.decision).toBe("allow");
-    expect(fetches[0]!.reason).toContain("ok");
-    expect(rec.find((e) => e.type === "report_pr_list")).toBeUndefined();
-
-    // fetch OFF, prs OFF → no reach-out happened → no events.
-    rec.length = 0;
-    await collectRepoActivity([{ path: work, fetch: false, prs: false }], { fetch: false, prs: false, sinceDays: 7 }, emit);
-    expect(rec.length).toBe(0);
-  });
-});
 
 // ── P-REPORTS.FIT1 (ADR-0701): the period is days, not "the last N commits" ───────────────────────────
 describe("collectRepoActivity report period (real git history, offline)", () => {
@@ -176,5 +140,5 @@ describe("collectRepoActivity report period (real git history, offline)", () => 
     expect(month.totals.commits).toBe(4);
     expect([month.totals.added, month.totals.files]).toEqual([40, 3]);
     expect((await run(5 as number)).totals.commits).toBe(3); // an unknown period reads as the default, 7
-  });
+  }, 60_000); // five commits and four reports, each many git calls: slow where starting a process is
 });

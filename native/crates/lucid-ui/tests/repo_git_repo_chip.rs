@@ -194,7 +194,7 @@ fn the_title_bar_chip_names_repo_branch_and_push_target_on_every_screen() {
     let h = shell(engine.clone(), WIDE, AreaId::Chat);
     h.get_by_role_and_label(Role::Button, CHIP);
     assert_eq!(engine.asked("/api/repo/context"), 1);
-    assert_eq!(engine.asked("/api/workspace"), 0, "only the panel asks");
+    assert_eq!(engine.asked("/api/workspace"), 1, "the sidebar's bar");
 }
 
 #[test]
@@ -302,13 +302,17 @@ fn a_narrow_title_bar_drops_the_push_target_first() {
     wide.get_by_label(
         "Repository and push target: a-repository-with-a-long-name, fix/login, mlcyclops/a-repository-with-a-long-name",
     );
-    let narrow = shell(engine, NARROW, AreaId::Chat);
+    let smaller = Vec2::new(1060.0, 600.0);
+    let narrow = shell(engine.clone(), smaller, AreaId::Chat);
     let chip = narrow.get_by_label_contains("Repository and push target");
     assert_eq!(
         chip.accesskit_node().label().as_deref(),
         Some("Repository and push target: a-repository-with-a-long-name, fix/login")
     );
-    assert!(chip.rect().width() <= NARROW.x * 0.34);
+    assert!(chip.rect().width() <= smaller.x * 0.34);
+    // At the smallest window the branch goes too; the repository never does.
+    let smallest = shell(engine, NARROW, AreaId::Chat);
+    smallest.get_by_label("Repository and push target: a-repository-with-a-long-name");
 }
 
 #[test]

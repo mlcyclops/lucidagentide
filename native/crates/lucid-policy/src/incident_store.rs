@@ -123,7 +123,8 @@ fn resolve(p: &Path) -> PathBuf {
     out
 }
 
-/// The engine data root, resolved, or None: unset (None reads `LUCID_DATA_ROOT`), relative, or inside `~/.omp`.
+/// The engine data root, resolved, or None: unset (None reads `LUCID_DATA_ROOT`), relative, inside `~/.omp`, or with no
+/// home folder to tell.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "public API takes `home` by value like the TS optional arg"
@@ -139,9 +140,16 @@ pub fn engine_data_root(data_root: Option<&str>, home: impl HomeArg) -> Option<P
     if dr.is_empty() || !Path::new(dr).is_absolute() {
         return None;
     }
+    let home = home
+        .home()
+        .map_or_else(crate::jsutil::os_home_dir, |h| Some(PathBuf::from(h)));
+    data_root_under(dr, home.as_deref())
+}
+
+/// The absolute data root `dr`, resolved, unless it is inside `<home>/.omp`. No home folder: no data root.
+fn data_root_under(dr: &str, home: Option<&Path>) -> Option<PathBuf> {
     let root = resolve(Path::new(dr));
-    let home = home.home().map_or_else(os_home, str::to_string);
-    let omp = resolve(&Path::new(&home).join(".omp"));
+    let omp = resolve(&home?.join(".omp"));
     let inside = if cfg!(windows) {
         inside_ignoring_case(&root, &omp)
     } else {
@@ -570,8 +578,16 @@ fn prune(dir: &Path) {
 
 #[cfg(test)]
 mod tests {
-    use super::inside_ignoring_case;
+    use super::{data_root_under, inside_ignoring_case};
     use std::path::Path;
+
+    #[test]
+    fn with_no_home_folder_there_is_no_data_root() {
+        let root = std::env::temp_dir();
+        let root = root.to_str().expect("utf-8");
+        assert_eq!(data_root_under(root, None), None);
+        assert!(data_root_under(root, Some(Path::new("/home/someone"))).is_some());
+    }
 
     #[test]
     fn inside_ignoring_case_matches_whole_components() {

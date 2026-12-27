@@ -174,12 +174,31 @@ fn whitelist_behind_a_symlink_is_written_at_its_target() {
 }
 
 #[test]
-fn whitelist_unreadable_inputs_load_as_the_empty_store() {
+fn an_update_nobody_asked_for_leaves_a_file_that_cannot_be_read_as_it_is() {
+    let t = Tmp::new("wlkeep");
+    let p = t.0.join("w.json");
+    fs::write(&p, "{ no").unwrap();
+    assert!(!update_whitelist(&p, |store| store));
+    assert_eq!(fs::read_to_string(&p).unwrap(), "{ no");
+    fs::write(&p, "{}").unwrap();
+    assert!(update_whitelist(&p, |store| store));
+}
+
+#[test]
+fn whitelist_unreadable_inputs_are_marked_and_a_missing_file_is_the_default() {
     let t = Tmp::new("wlbad");
     let empty = empty_store();
+    let closed = WhitelistStore {
+        posture: EgressPosture {
+            allow_all: false,
+            allow_web_search: false,
+        },
+        unreadable: true,
+        ..empty_store()
+    };
     // missing file, a directory, BOM (JSON.parse rejects it), garbage, empty file, invalid UTF-8
     assert_eq!(load_whitelist(&t.0.join("nope.json")), empty);
-    assert_eq!(load_whitelist(&t.0), empty);
+    assert_eq!(load_whitelist(&t.0), closed);
     for (i, bytes) in [
         b"\xEF\xBB\xBF{\"entries\":[{\"id\":\"a\",\"pattern\":\"x.com\"}]}".to_vec(),
         b"{".to_vec(),
@@ -192,7 +211,7 @@ fn whitelist_unreadable_inputs_load_as_the_empty_store() {
     {
         let p = t.0.join(format!("b{i}.json"));
         fs::write(&p, bytes).unwrap();
-        assert_eq!(load_whitelist(&p), empty, "case {i}");
+        assert_eq!(load_whitelist(&p), closed, "case {i}");
     }
     // the same JSON without the BOM loads
     let p = t.0.join("ok.json");

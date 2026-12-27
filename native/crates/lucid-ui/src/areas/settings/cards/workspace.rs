@@ -15,24 +15,24 @@
 use std::borrow::Cow;
 use std::path::PathBuf;
 
-use egui::{RichText, Spinner, Ui};
-use lucid_ui_kit::widgets::{
-    ToastOpts, ToastTone, button, icon_button, one_line_label, secret_field_hint, text_field_hint,
-    tooltip,
+use crate::areas::settings::form::clicked_once;
+use egui::{
+    Color32, CornerRadius, CursorIcon, Rect, Role, ScrollArea, Sense, Stroke, StrokeKind, Ui, Vec2,
+    WidgetInfo, pos2, vec2,
 };
+use lucid_ui_kit::look::look;
+use lucid_ui_kit::paint::paint_icon;
+use lucid_ui_kit::parts::form::skeleton;
+use lucid_ui_kit::parts::{ButtonKind, TextInput, Tone, badge, surface};
+use lucid_ui_kit::type_scale::{CAPTION, CODE_SMALL, LABEL, ROW_LARGE};
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone, tooltip};
 use serde_json::{Value, json};
 
 use super::super::fetch::{Call, Fetch, Load, arr, b, ready, s};
-use super::folder_browser::{Folder, FolderBrowser, Outcome, Row, icon, icon_row};
+use super::super::form::{field_row, field_width, fill_btn, icon_btn, trail_width};
+use super::folder_browser::{Folder, FolderBrowser, Outcome, icon};
 use super::{Card, CardReq};
 use crate::areas::{AreaCtx, DialogTicket, EngineCall, FileDialog, FileDialogResult, ShellEvent};
-
-/// Width of the field labels (`.prov-field-label`).
-pub(super) const LABEL_W: f32 = 120.0;
-/// Room kept right of a field for its buttons.
-const TRAIL_W: f32 = 150.0;
-/// The narrowest a field gets.
-const MIN_FIELD_W: f32 = 120.0;
 
 /// The reply's `data` (every route answers `{ ok, data }`), or null.
 pub(super) fn data(v: &Value) -> &Value {
@@ -42,35 +42,6 @@ pub(super) fn data(v: &Value) -> &Value {
 /// A POST with a JSON body.
 pub(super) fn post(path: &str, body: &Value) -> EngineCall {
     EngineCall::post(path, body.to_string())
-}
-
-/// One field width for a card, so stacked fields line up (`--prov-trail`).
-pub(super) fn field_width(ui: &Ui, trail: f32) -> f32 {
-    (ui.available_width() - LABEL_W - trail - 2.0 * ui.spacing().item_spacing.x).max(MIN_FIELD_W)
-}
-
-/// A labelled field row: fixed-width label, the field at `w`, then the trailing controls.
-pub(super) fn field_row<R>(
-    ui: &mut Ui,
-    label: &str,
-    w: f32,
-    add: impl FnOnce(&mut Ui) -> egui::Response,
-    trail: impl FnOnce(&mut Ui) -> R,
-) -> (egui::Response, R) {
-    ui.horizontal(|ui| {
-        ui.allocate_ui_with_layout(
-            egui::vec2(LABEL_W, ui.spacing().interact_size.y),
-            egui::Layout::left_to_right(egui::Align::Center),
-            |ui| {
-                ui.set_min_width(LABEL_W);
-                one_line_label(ui, label);
-            },
-        );
-        ui.spacing_mut().text_edit_width = w;
-        let r = add(ui);
-        (r, trail(ui))
-    })
-    .inner
 }
 
 /// Creates this card.
@@ -335,6 +306,10 @@ fn kept(before: &str, asked: &str, now: &str) -> bool {
     !before.is_empty() && now == before && !same
 }
 
+/// The buttons after the path and after the token; the fields share the room that is left.
+const OPEN: &[(&str, &str)] = &[("folder", "Browse"), ("", "Open")];
+const TOKEN: &[(&str, &str)] = &[("shield", "Save"), ("", "Remove")];
+
 impl Card for Workspace {
     /// Replies and the dialog's answer land even while the card is closed, so a switch always
     /// reaches the other areas.
@@ -357,9 +332,15 @@ impl Card for Workspace {
         }
     }
 
-    /// Kept over a reopen while a switch or a dialog is under way.
+    /// Kept over a reopen while a switch, a token write or a dialog is under way.
     fn reopen(&mut self) -> bool {
-        self.call.busy() || self.dialog.is_some()
+        self.call.busy() || self.vault_call.busy() || self.dialog.is_some()
+    }
+
+    /// Reads the folder while the card is still closed, for the header's name.
+    fn shown(&mut self, _ui: &Ui, ctx: &AreaCtx<'_>) -> bool {
+        self.info.poll(ctx);
+        true
     }
 
     fn sub(&self) -> Option<Cow<'static, str>> {
@@ -369,9 +350,9 @@ impl Card for Workspace {
         }
     }
 
+    #[expect(clippy::too_many_lines, reason = "one card, top to bottom")]
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, _req: &mut CardReq) {
         let saved = self.pat_saved(ctx);
-        ui.spacing_mut().item_spacing.y = 8.0;
         let busy = self.call.busy() || self.vault_call.busy() || self.dialog.is_some();
         let switching = self.act == Act::Open && self.call.busy();
         let Self {
@@ -387,68 +368,83 @@ impl Card for Workspace {
         let ws = data(v);
         let mut todo: Option<Todo> = None;
 
-        current_folder(ui, ctx, ws);
+        current_folder(ui, ws);
         if switching {
-            ui.horizontal(|ui| {
-                ui.add(Spinner::new());
-                one_line_label(ui, "switching\u{2026}");
-            });
+            skeleton(ui, "switching\u{2026}");
         }
 
-        let w = field_width(ui, TRAIL_W);
+        let rows: &[&[(&str, &str)]] = if saved { &[OPEN, TOKEN] } else { &[OPEN] };
+        let w = field_width(ui, trail_width(ui, rows));
         ui.add_enabled_ui(!busy, |ui| {
+            let name = "Folder path";
             field_row(
                 ui,
-                "Folder path",
+                name,
                 w,
-                |ui| text_field_hint(ui, path, "Folder path", "e.g. ~/projects/my-app"),
                 |ui| {
-                    if button(ui, "Browse").clicked() {
+                    let field = TextInput::new(path, name).hint("e.g. ~/projects/my-app");
+                    ui.add(field.width(w))
+                },
+                |ui| {
+                    if icon_btn(ui, "folder", "Browse", ButtonKind::Ok).clicked() {
                         todo = Some(Todo::Browse);
                     }
-                    if button(ui, "Open").clicked() {
+                    if fill_btn(ui, "", "Open", ButtonKind::Default).clicked() {
                         todo = Some(Todo::OpenTyped);
                     }
                 },
             );
+            let name = "Clone a git repo";
             field_row(
                 ui,
-                "Clone a git repo",
+                name,
                 w,
                 |ui| {
                     let hint = "e.g. https://github.com/\u{2026} or gitlab.com/\u{2026}";
-                    text_field_hint(ui, clone_url, "Clone a git repo", hint)
+                    ui.add(TextInput::new(clone_url, name).hint(hint).width(w))
                 },
                 |ui| {
-                    if button(ui, "Clone").clicked() {
+                    if fill_btn(ui, "git", "Clone", ButtonKind::Ok).clicked() {
                         todo = Some(Todo::Clone);
                     }
                 },
             );
+            let name = "Git access token";
             field_row(
                 ui,
-                "Git access token",
+                name,
                 w,
-                |ui| secret_field_hint(ui, pat, "Git access token", "For private repo clones"),
                 |ui| {
-                    if button(ui, "Save").clicked() {
+                    let field = TextInput::new(pat, name).hint("For private repo clones");
+                    ui.add(field.secret().width(w))
+                },
+                |ui| {
+                    if !saved {
+                        if fill_btn(ui, "shield", "Save", ButtonKind::Ok).clicked() {
+                            todo = Some(Todo::SavePat);
+                        }
+                        return;
+                    }
+                    if icon_btn(ui, "shield", "Save", ButtonKind::Ok).clicked() {
                         todo = Some(Todo::SavePat);
                     }
-                    if saved && button(ui, "Remove").clicked() {
+                    if fill_btn(ui, "", "Remove", ButtonKind::Danger).clicked() {
                         todo = Some(Todo::ClearPat);
                     }
                 },
             );
         });
-        ui.label(
-            RichText::new(if saved {
+        let quiet = look(ui.ctx()).txt_4;
+        CAPTION.weight(600.0).label(
+            ui,
+            if saved {
                 "A token is saved in the OS-encrypted vault - used only to clone private repos, \
                  never sent to the agent."
             } else {
                 "Optional. A GitHub/GitLab personal access token for private-repo clones. Stored \
                  in the OS-encrypted vault; never sent to the agent."
-            })
-            .weak(),
+            },
+            quiet,
         );
 
         ui.add_enabled_ui(!busy, |ui| recent_row(ui, ws, &mut todo));
@@ -465,36 +461,135 @@ impl Card for Workspace {
     }
 }
 
-/// The folder in use: its icon, name and `git` badge, then the full path.
-fn current_folder(ui: &mut Ui, ctx: &AreaCtx<'_>, ws: &Value) {
-    ui.horizontal(|ui| {
-        icon(ui, Folder::of(ws));
-        ui.add(egui::Label::new(RichText::new(s(ws, "name")).strong()).truncate());
-        if b(ws, "isGit") {
-            let green = ctx.palette().color("green");
-            ui.label(RichText::new("git").color(green.unwrap_or(ui.visuals().text_color())));
-        }
-    });
-    ui.add(egui::Label::new(RichText::new(s(ws, "current")).weak().monospace()).truncate());
-}
-
-/// The recent folders: a chip per folder (tip: its path) and its remove button.
-fn recent_row(ui: &mut Ui, ws: &Value, todo: &mut Option<Todo>) {
-    let recent = arr(ws, "recent");
-    if !recent.is_empty() {
-        ui.horizontal_wrapped(|ui| {
-            for r in recent {
-                let (p, name) = (s(r, "path"), s(r, "name"));
-                if tooltip(icon_row(ui, Folder::of(r), name, Row::Pill), p).clicked() {
-                    *todo = Some(Todo::Open(p.to_owned()));
-                }
-                if icon_button(ui, "×", &format!("Remove {name} from recents")).clicked() {
-                    *todo = Some(Todo::Forget(p.to_owned()));
-                }
-                ui.add_space(6.0);
+/// The folder in use (`.ws-current`): its icon, name and `git` badge, then the full path.
+fn current_folder(ui: &mut Ui, ws: &Value) {
+    let l = look(ui.ctx());
+    let repo = b(ws, "isGit");
+    surface(ui, &l.folder, &l.folder.rest, |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing = vec2(8.0, 5.0);
+        ui.horizontal(|ui| {
+            icon(ui, Folder::of(ws));
+            let badge_w = if repo { 48.0 } else { 0.0 };
+            let room = (ui.available_width() - badge_w).max(40.0);
+            ui.scope(|ui| {
+                ui.set_max_width(room);
+                ROW_LARGE.weight(600.0).line_label(ui, s(ws, "name"), l.txt);
+            });
+            if repo {
+                badge(ui, "git", Tone::Green);
             }
         });
+        // `word-break: break-all`.
+        let width = ui.available_width();
+        let mut path = CODE_SMALL.job(ui.ctx(), s(ws, "current"), l.txt_4, width);
+        path.wrap.break_anywhere = true;
+        ui.add(egui::Label::new(path));
+    });
+}
+
+/// The recent folders (`.ws-recent`): a chip per folder (tip: its path) and its remove button, two
+/// rows high, then it scrolls.
+fn recent_row(ui: &mut Ui, ws: &Value, todo: &mut Option<Todo>) {
+    let recent = arr(ws, "recent");
+    if recent.is_empty() {
+        return;
     }
+    ScrollArea::vertical()
+        .id_salt("ws-recent")
+        .max_height(66.0)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                for r in recent {
+                    let (p, name) = (s(r, "path"), s(r, "name"));
+                    match recent_chip(ui, Folder::of(r), name, p) {
+                        Some(Press::Open) => *todo = Some(Todo::Open(p.to_owned())),
+                        Some(Press::Forget) => *todo = Some(Todo::Forget(p.to_owned())),
+                        None => {}
+                    }
+                }
+            });
+        });
+}
+
+/// What was pressed on a [`recent_chip`].
+#[derive(Clone, Copy)]
+enum Press {
+    Open,
+    Forget,
+}
+
+/// `.ws-recent-item`: the folder and its remove button in one bordered box.
+fn recent_chip(ui: &mut Ui, kind: Folder, name: &str, path: &str) -> Option<Press> {
+    const ICON: f32 = 12.0;
+    /// `.ws-recent-rm`: a 10px glyph, 7px at the sides and its line.
+    const REMOVE_W: f32 = 25.0;
+    let l = look(ui.ctx());
+    let part = &l.recent;
+    let g = LABEL.one_line(ui.ctx(), name, Color32::PLACEHOLDER, 180.0);
+    let open_w = 10.0 + ICON + 6.0 + g.size().x + 4.0;
+    let size = vec2((open_w + REMOVE_W + 2.0).ceil(), g.size().y + 12.0);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let inner = rect.shrink(1.0);
+    let split = inner.right() - REMOVE_W;
+    let id = ui.scope_id().with(("recent", path));
+    let on = ui.is_enabled();
+    let open = ui.interact(inner.with_max_x(split), id, Sense::click());
+    open.widget_info(|| WidgetInfo::labeled(Role::Button, on, name));
+    let away = ui.interact(inner.with_min_x(split), id.with("remove"), Sense::click());
+    let label = format!("Remove {name} from recents");
+    away.widget_info(|| WidgetInfo::labeled(Role::Button, on, &label));
+    // One chip in two halves.
+    lucid_ui_kit::clip::report_tight(ui.ctx(), rect, 0.0);
+    if ui.is_rect_visible(rect) {
+        let near = open.hovered() || away.hovered();
+        let face = if near { &part.hover } else { &part.rest };
+        face.paint(ui.painter(), rect);
+        let (left, right) = (
+            CornerRadius {
+                ne: 0,
+                se: 0,
+                ..7.into()
+            },
+            CornerRadius {
+                nw: 0,
+                sw: 0,
+                ..7.into()
+            },
+        );
+        let ring = Stroke::new(2.0, l.accent_2);
+        for (r, corners, fill) in [(&open, left, l.bg_3), (&away, right, l.red_dim)] {
+            if r.hovered() {
+                ui.painter().rect_filled(r.rect, corners, fill);
+            }
+            if r.has_focus() {
+                let kind = StrokeKind::Inside;
+                ui.painter().rect_stroke(r.rect, corners, ring, kind);
+            }
+        }
+        let line = Rect::from_min_max(pos2(split, inner.top()), pos2(split + 1.0, inner.bottom()));
+        ui.painter().rect_filled(line, 0.0, l.line);
+        let mid = rect.center().y;
+        let at = Rect::from_center_size(
+            pos2(inner.left() + 9.0 + ICON / 2.0, mid),
+            Vec2::splat(ICON),
+        );
+        paint_icon(ui.painter(), at, kind.glyph(), l.txt_3);
+        let ink = if open.hovered() { l.txt } else { l.txt_2 };
+        let at = pos2(at.right() + 6.0, mid - g.size().y / 2.0);
+        ui.painter().galley_with_override_text_color(at, g, ink);
+        let ink = if away.hovered() { l.red } else { l.txt_4 };
+        let at = Rect::from_center_size(away.rect.center() + vec2(0.5, 0.0), Vec2::splat(10.0));
+        paint_icon(ui.painter(), at, "close", ink);
+    }
+    let hand = CursorIcon::PointingHand;
+    if tooltip(open.on_hover_cursor(hand), path).clicked() {
+        return Some(Press::Open);
+    }
+    let away = tooltip(away.on_hover_cursor(hand), "Remove from recents");
+    clicked_once(&away).then_some(Press::Forget)
 }
 
 impl Workspace {
