@@ -24,7 +24,7 @@ import { ChannelProofError, engineFetch } from "../../harness/omp/engine_channel
 import { listDiscoveries } from "../engine_discovery.ts";
 
 function assert(cond: unknown, msg: string): void {
-  if (!cond) { console.error("  \u2717 " + msg); process.exit(1); }
+  if (!cond) { console.error("  \u2717 " + msg); throw new Error(msg); }
   console.log("  \u2713 " + msg);
 }
 
