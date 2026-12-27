@@ -775,6 +775,13 @@ pub fn load_from_local_registry(
     }
     let root = std::path::absolute(root).ok()?;
     let _one = REGISTRY.lock().unwrap_or_else(PoisonError::into_inner);
+    // The lock a publisher swaps under, so another engine's swap is never seen half done. A registry whose
+    // parent cannot hold the lock is read without it.
+    let beside = root.parent().unwrap_or(&root);
+    let _lock = root
+        .is_dir()
+        .then(|| lock::writer(beside, "skills", LOCK_WAIT).ok())
+        .flatten();
     let skill = Folder::root(&root)
         .ok()?
         .walk(Path::new(name), Missing::Refuse)
@@ -1019,7 +1026,29 @@ pub fn publishers_for(
 
 #[cfg(test)]
 mod tests {
-    use super::windows_keeps;
+    use super::*;
+
+    #[test]
+    fn a_reader_waits_for_a_swap_another_engine_has_under_way() {
+        let base = std::env::temp_dir().join(format!("lucid-swap-{}", tag().unwrap()));
+        let root = base.join("registry");
+        let publisher = LocalRegistryPublisher::new(root.clone());
+        let a = build_skill_artifact("s", "1.0.0", "body", Vec::new(), None);
+        assert!(publisher.publish(&a).ok);
+        // Another engine is between its two renames: the version is aside, under its lock.
+        let held = lock::writer(&base, "skills", LOCK_WAIT).unwrap();
+        let dir = root.join("s").join("1.0.0");
+        let aside = root.join("s").join(".1.0.0.x.old");
+        fs::rename(&dir, &aside).unwrap();
+        let reader = std::thread::spawn(move || {
+            load_from_local_registry("s", None, &root).map(|r| r.version)
+        });
+        std::thread::sleep(Duration::from_millis(300));
+        fs::rename(&aside, &dir).unwrap();
+        drop(held);
+        assert_eq!(reader.join().unwrap().as_deref(), Some("1.0.0"));
+        let _ = fs::remove_dir_all(&base);
+    }
 
     #[test]
     fn the_names_windows_keeps_as_written() {

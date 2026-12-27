@@ -119,11 +119,11 @@ impl ScanLog {
             findings: findings as f64,
             at: now_iso(),
         };
-        self.session
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(key.to_owned(), verdict.clone());
+        // Held through the append, so the ledger gets this engine's verdicts in the order it holds them.
+        let mut session = self.session.lock().unwrap_or_else(PoisonError::into_inner);
+        session.insert(key.to_owned(), verdict.clone());
         let _ = self.append(key, &verdict); // the ledger is best effort
+        drop(session);
         verdict
     }
 
@@ -155,4 +155,36 @@ fn tail(path: &Path) -> io::Result<String> {
     let mut bytes = Vec::new();
     file.take(MAX_LEDGER_BYTES).read_to_end(&mut bytes)?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_ledger_keeps_the_order_this_engine_holds() {
+        let base = std::env::temp_dir().join(format!(
+            "lucid-scanlog-{}",
+            crate::skill_publish::tag().unwrap()
+        ));
+        let log = ScanLog::new(base.join("scans.jsonl"));
+        fs::create_dir_all(&base).unwrap();
+        let pause = || std::thread::sleep(std::time::Duration::from_millis(100));
+        for round in 0..10_u64 {
+            // Another engine writes the ledger while two scans of one skill finish here.
+            let held = lock::writer(&base, "skills", LOCK_WAIT).unwrap();
+            std::thread::scope(|s| {
+                let log = &log;
+                s.spawn(move || log.record("k", TrustLabel::Trusted, round * 2));
+                pause();
+                s.spawn(move || log.record("k", TrustLabel::Quarantined, round * 2 + 1));
+                pause();
+                drop(held);
+            });
+            let on_disk = fold_verdicts(&tail(&log.path).unwrap());
+            let session = log.session.lock().unwrap().get("k").cloned();
+            assert_eq!(on_disk.get("k"), session.as_ref(), "round {round}");
+        }
+        let _ = fs::remove_dir_all(&base);
+    }
 }
