@@ -220,7 +220,7 @@ impl OwnerSwitch {
 }
 
 /// Which TypeScript engine holds its lock in `folder`: `engine-<port>` for one behind a program in front (`takeGroups`),
-/// `alone-<pid>` for one without a start line (`noGroupHeld`, both in `desktop/engine_owners.ts`).
+/// `alone-<n>` for one without a start line (`noGroupHeld`, both in `desktop/engine_owners.ts`).
 fn engine_that_runs(folder: &Path) -> Result<Option<String>, String> {
     let locks = folder.join("locks");
     let unread = |e| format!("the folder {} cannot be read: {e}", locks.display());
@@ -232,7 +232,7 @@ fn engine_that_runs(folder: &Path) -> Result<Option<String>, String> {
             if let Some(port) = g.strip_prefix("engine-") {
                 number(port).map(|p| format!("on port {p}"))
             } else {
-                number(g.strip_prefix("alone-")?).map(|p| format!("in process {p}"))
+                number(g.strip_prefix("alone-")?).map(|_| "without a start line".to_owned())
             }
         });
         let (Some(group), Some(which)) = (group, which) else {
@@ -360,11 +360,11 @@ mod tests {
         let (mut switch, served) = OwnerSwitch::new(&folder, wanted);
         want.send_replace(table.with_owners(r#"{ "a": "rust" }"#).expect("owners"));
         // What `noGroupHeld` in desktop/engine_owners.ts holds for the whole run of such an engine.
-        let other = group_lock(&folder, "alone-4242", Duration::ZERO)
+        let other = group_lock(&folder, "alone-1", Duration::ZERO)
             .expect("a lock")
             .expect("free");
         let why = switch.settle().expect_err("somebody else is there");
-        assert!(why.contains("another LUCID in process 4242"), "{why}");
+        assert!(why.contains("another LUCID without a start line"), "{why}");
         assert!(free(&folder, "a"), "not taken");
         assert_eq!(served.borrow().owner_of("GET", "/a"), Owner::Typescript);
         drop(other);

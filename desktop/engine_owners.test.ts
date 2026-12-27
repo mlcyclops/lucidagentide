@@ -119,8 +119,13 @@ setInterval(() => {}, 1000);`], { stdout: "pipe", stderr: "inherit" });
   test("an engine that shares nothing holds its own lock and nothing else", async () => {
     const data = folder();
     const own = await noGroupHeld(data, 0, table);
-    expect(readdirSync(join(data, "locks"))).toEqual([`alone-${process.pid}.lock`]);
-    expect(await groupLock(data, `alone-${process.pid}`, 0)).toBeNull();
+    expect(await groupLock(data, "alone-0", 0)).toBeNull();
+    // A second one takes the next slot; a freed slot is used again, so the files stay few.
+    const next = await noGroupHeld(data, 0, table);
+    expect(readdirSync(join(data, "locks")).sort()).toEqual(["alone-0.lock", "alone-1.lock"]);
+    next!.release();
+    (await noGroupHeld(data, 0, table))!.release();
+    expect(readdirSync(join(data, "locks")).sort()).toEqual(["alone-0.lock", "alone-1.lock"]);
     own!.release();
   });
 
@@ -434,9 +439,9 @@ describe("the real engine", () => {
     const door = (await groupLock(h.data, "front-door-5319", 0))!;
     expect(await refuses(h, { internalToken: undefined })).toContain("another LUCID runs on");
     door.release();
-    const e = await boot(h, { internalToken: undefined });
-    expect(readdirSync(join(h.data, "locks")).sort()).toContain(`alone-${e.proc.pid}.lock`);
-    expect(await groupLock(h.data, `alone-${e.proc.pid}`, 0)).toBeNull();
+    await boot(h, { internalToken: undefined });
+    expect(readdirSync(join(h.data, "locks")).sort()).toContain("alone-0.lock");
+    expect(await groupLock(h.data, "alone-0", 0)).toBeNull();
   }, 120_000);
 
   test("a render ends with its engine, however that ends, and the next engine closes its job", async () => {
@@ -490,7 +495,7 @@ else await Bun.spawn([process.execPath, import.meta.path, "write", out], { stdou
     const e = await boot(h, { internalToken: undefined });
     expect((await ui(e, "GET", "/api/skills")).status).toBe(200);
     expect((await ui(e, "GET", "/api/report/repos")).status).toBe(200);
-    expect(readdirSync(join(h.data, "locks"))).toEqual([`alone-${e.proc.pid}.lock`]);
+    expect(readdirSync(join(h.data, "locks"))).toEqual(["alone-0.lock"]);
     for (const p of [AGENT_RESTART, BUSY, CREDENTIALS_RELOAD, BLOCK_RECORD, CURRENT_SESSION, REPO_CLONE]) expect((await ask(e, "POST", p, { [INTERNAL_HEADER]: "undefined" })).status).toBe(404);
   }, 120_000);
 });
