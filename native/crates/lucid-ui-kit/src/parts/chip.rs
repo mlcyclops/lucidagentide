@@ -137,6 +137,11 @@ pub(super) fn corner_count(ui: &Ui, host: Rect, n: u32, part: &Part) {
 
 /// `.kv`: a small fact, `label` then its `value` in the mono font.
 pub fn fact(ui: &mut Ui, label: &str, value: &str) -> Response {
+    fact_toned(ui, label, value, Tone::Neutral)
+}
+
+/// [`fact`] with its value in the color of `tone`.
+pub fn fact_toned(ui: &mut Ui, label: &str, value: &str, tone: Tone) -> Response {
     let l = look(ui.ctx());
     let part = &l.kv;
     let ctx = ui.ctx();
@@ -144,7 +149,8 @@ pub fn fact(ui: &mut Ui, label: &str, value: &str) -> Response {
         .text
         .job(ctx, &format!("{label} "), part.rest.text, f32::INFINITY);
     let mono = part.text.mono().weight(700.0);
-    job.append(value, 0.0, mono.format(ctx, l.txt));
+    let ink = tone_color(l, tone).unwrap_or(l.txt);
+    job.append(value, 0.0, mono.format(ctx, ink));
     let m = part.margin();
     job.wrap =
         egui::text::TextWrapping::truncate_at_width((ui.available_width() - m.sum().x).max(0.0));

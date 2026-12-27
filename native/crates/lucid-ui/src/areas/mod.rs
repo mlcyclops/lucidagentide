@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::path::PathBuf;
 
+use crate::old_window;
 use egui::{Rect, RichText, Ui};
 use lucid_ui_kit::theme::Palette;
 use lucid_ui_kit::widgets::ToastOpts;
@@ -33,7 +34,9 @@ pub mod ide;
 pub mod jobs;
 pub mod kgw;
 pub mod knowledge_flat;
+pub(crate) mod lucid_art;
 pub mod mascot;
+pub mod meetings;
 pub(crate) mod omp_lists;
 pub mod onboarding;
 pub mod orbit;
@@ -78,10 +81,14 @@ pub enum AreaId {
     KnowledgeFlat,
     /// Repository, git and sessions.
     RepoGit,
-    /// Remote agents, collaboration and meetings.
+    /// Remote agents and collaboration.
     Remote,
+    /// The Meetings panel.
+    Meetings,
     /// Preview browser; hosts a `lucid-webview` embedded view (ADR-R002).
     Preview,
+    /// The Agent Builder, a side panel; its code is `fleet/builder`.
+    AgentBuilder,
     /// The Editor panel, read-only (ADR-R003).
     Ide,
     /// Tour, trivia and seasons.
@@ -102,16 +109,18 @@ pub enum AreaId {
 
 impl AreaId {
     /// Every area, in rail order.
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 23] = [
         Self::Chat,
         Self::Fleet,
         Self::Orbit,
         Self::AskLucid,
         Self::KnowledgeFlat,
+        Self::Meetings,
         Self::Kgw,
         Self::Viz,
         Self::Remote,
         Self::Preview,
+        Self::AgentBuilder,
         Self::Ide,
         Self::RepoGit,
         Self::Jobs,
@@ -141,7 +150,9 @@ impl AreaId {
             Self::KnowledgeFlat => "knowledge_flat",
             Self::RepoGit => "repo_git",
             Self::Remote => "remote",
+            Self::Meetings => "meetings",
             Self::Preview => "preview",
+            Self::AgentBuilder => "fleet/builder",
             Self::Ide => "ide",
             Self::Onboarding => "onboarding",
             Self::Mascot => "mascot",
@@ -168,7 +179,9 @@ impl AreaId {
             Self::KnowledgeFlat => "Knowledge graph",
             Self::RepoGit => "Repository and sessions",
             Self::Remote => "Remote agents",
+            Self::Meetings => "Meetings",
             Self::Preview => "Preview",
+            Self::AgentBuilder => "Agent Builder",
             Self::Ide => "Editor",
             Self::Onboarding => "Tour",
             Self::Mascot => "Mascot",
@@ -186,7 +199,7 @@ impl AreaId {
             Self::Shell => "layout",
             Self::Chat => "chat",
             Self::Settings => "sliders",
-            Self::Providers => "spark",
+            Self::Providers | Self::AgentBuilder => "spark",
             Self::Vault => "lock",
             Self::Fleet => "bolt",
             Self::AskLucid => "sparkle",
@@ -195,6 +208,7 @@ impl AreaId {
             Self::KnowledgeFlat => "graph",
             Self::RepoGit => "git",
             Self::Remote => "link",
+            Self::Meetings => "calendar",
             Self::Preview => "eye",
             Self::Ide => "terminal",
             Self::Onboarding => "info",
@@ -603,7 +617,9 @@ pub fn create(id: AreaId) -> Box<dyn Area> {
         AreaId::KnowledgeFlat => knowledge_flat::area(),
         AreaId::RepoGit => repo_git::area(),
         AreaId::Remote => remote::area(),
+        AreaId::Meetings => meetings::area(),
         AreaId::Preview => preview::area(),
+        AreaId::AgentBuilder => fleet::builder::area(),
         AreaId::Ide => ide::area(),
         AreaId::Onboarding => onboarding::area(),
         AreaId::Mascot => mascot::area(),
@@ -754,6 +770,17 @@ impl<'a> AreaCtx<'a> {
     /// Takes how the relaunch `ticket` names ended, once it did. Handed out once.
     pub fn relaunch_result(&self, ticket: RelaunchTicket) -> Option<RelaunchOutcome> {
         self.requests.relaunch_results.borrow_mut().remove(&ticket)
+    }
+
+    /// Whether what is not ported opens in the old window.
+    pub fn old_window(&self) -> bool {
+        self.requests.has_old_window()
+    }
+
+    /// Whether this build has the area `id` in the old window.
+    pub(crate) fn in_old_window(&self, id: AreaId) -> bool {
+        let without = self.requests.old_window.get();
+        without.is_some_and(|w| !w.contains(&id))
     }
 
     /// The active palette, for token colors (`palette().color("accent")`).
@@ -988,9 +1015,27 @@ pub struct Requests {
     recovery: RefCell<Vec<RecoveryMsg>>,
     /// The startup recovery is restoring the previous session.
     restoring: Cell<bool>,
+    /// What is not ported opens in the old window ([`crate::old_window`]).
+    /// `Some`: with the areas this build does not have.
+    old_window: Cell<Option<&'static [AreaId]>>,
 }
 
 impl Requests {
+    /// Whether what is not ported opens in the old window.
+    pub(crate) fn has_old_window(&self) -> bool {
+        self.old_window.get().is_some()
+    }
+
+    /// Raises `event` for every area at the start of the next frame.
+    pub(crate) fn raise(&self, event: ShellEvent) {
+        self.events.borrow_mut().push(event);
+    }
+
+    /// Says whether the app offers the old window, and which areas this build does not have.
+    pub(crate) fn set_old_window(&self, without: Option<&'static [AreaId]>) {
+        self.old_window.set(without);
+    }
+
     /// Takes every queued toast, oldest first.
     pub fn take_toasts(&self) -> Vec<ToastOpts> {
         self.toasts.take()
@@ -1444,9 +1489,13 @@ impl Area for NotPorted {
         self.id
     }
 
-    fn ui(&mut self, ui: &mut Ui, _ctx: &AreaCtx<'_>) {
+    fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) {
         ui.heading(self.id.title());
-        not_ported_note(ui, self.id.title());
+        let open = format!("Open {}", self.id.title());
+        let place = old_window::of_area(self.id);
+        if place.is_none_or(|p| !old_window::button_to(ui, ctx, &open, p)) {
+            not_ported_note(ui, self.id.title());
+        }
     }
 }
 
@@ -1517,7 +1566,9 @@ mod tests {
             "knowledge_flat",
             "repo_git",
             "remote",
+            "meetings",
             "preview",
+            "fleet/builder",
             "ide",
             "onboarding",
             "mascot",

@@ -57,12 +57,22 @@ the TypeScript engine, and a crate with its own tests does not change the status
 The modules that depend on omp, the gate or prompt assembly move last, unless ADR-R010 keeps them: `dev.ts`, a module with a value import from
 `@oh-my-pi/*` or from a harness module that reaches a hook, a custom tool, the gate, the scanner client, prompt
 assembly or the event log, a router that wires one, and a source that acts on a gate verdict or a trust label.
-The list is the "Moves last" section of `modules.md` (`bun tools/parity_engine_boundary.ts --check`). How the Rust
-engine works with omp and the order of the cutover are not decided.
+The list is the "Moves last" section of `modules.md` (`bun tools/parity_engine_boundary.ts --check`).
+
+### Order: the engine before the UI (ADR-R011)
+
+1. U0 and U1 (done).
+2. Engine waves C1 to C7 above.
+3. The "Moves last" modules that ADR-R010 does not keep.
+4. The cutover: one pull request per group of `engine-owners.json`, in ascending `step`, flips its `owner` to
+   `rust`. The group `agent` (the extensions' routes and `/api/tui/attach`) flips with `center`, in the same pull
+   request as the omp spawn: `lucid-engine` starts omp through `harness/launcher/lucid_acp.ts` with today's argv,
+   extension list and `MASTER_ENGINE_ENV`, every URL pointing at the public port.
+5. UI waves U2, U3 and U4.
 
 ## App and UI (r630, frmwrk, the Mac)
 
-Waves run in order; everything inside a wave runs at once.
+Waves run in order; everything inside a wave runs at once. U2 to U4 start after the engine cutover (ADR-R011).
 
 ### Wave U0: foundations (r630, integration lead)
 
@@ -127,6 +137,7 @@ system comes first. What `lucid-design` and `lucid-ui` already hold of them stay
 | Creator | `renderer/creator_*`, `pdfjs_*` | 4,200 | kept (ADR-R010) | |
 | Knowledge World | `renderer/kgw_*` (73 modules), `world_*`, `scenes/` | 45,200 | kept (ADR-R010) | |
 | Agent Worlds and Visualize | `renderer/viz_*` (37 modules), `scene_*`, `games/` | 25,000 | kept (ADR-R010) | |
+| Old window beside the Rust app | `renderer/companion.ts` | 50 | kept (ADR-R010) | |
 
 ### Wave U4: shipping (after U2)
 

@@ -9,8 +9,8 @@ use std::io;
 use std::sync::Arc;
 
 use lucid_settings::owner::Owner;
-use lucid_settings::vault_names::{Secret, Vault, VaultError};
-use lucid_vault::engine_vault::{VaultDelta, VaultSource};
+use lucid_settings::vault_names::{Secret, Vault, VaultChange, VaultError};
+use lucid_vault::engine_vault::{VaultDelta, VaultEntries, VaultSource};
 use lucid_vault::vault_store::VaultStore;
 use serde_json::Value;
 
@@ -29,32 +29,41 @@ impl SettingsVault {
     }
 }
 
+/// The secrets of the vault's entries by name.
+fn secrets(entries: &VaultEntries) -> BTreeMap<String, Secret> {
+    let all = entries.iter();
+    all.map(|(name, e)| (name.clone(), Secret::new(e.value.expose())))
+        .collect()
+}
+
+/// `changes` as the vault takes them.
+fn delta(changes: &[(String, Option<Secret>)]) -> VaultDelta {
+    let mut delta = VaultDelta {
+        source: Some(VaultSource::Typed),
+        ..VaultDelta::default()
+    };
+    for (name, secret) in changes {
+        match secret {
+            Some(s) => {
+                delta.set.insert(name.clone(), s.expose().into());
+            }
+            None => delta.del.push(name.clone()),
+        }
+    }
+    delta
+}
+
 impl Vault for SettingsVault {
     fn read(&self) -> Result<BTreeMap<String, Secret>, VaultError> {
         let read = self.0.vault().read();
         if let Some(why) = read.problem {
             return Err(VaultError(why));
         }
-        let all = read.entries.iter();
-        Ok(all
-            .map(|(name, e)| (name.clone(), Secret::new(e.value.expose())))
-            .collect())
+        Ok(secrets(&read.entries))
     }
 
     fn write(&self, changes: &[(String, Option<Secret>)]) -> Result<(), VaultError> {
-        let mut delta = VaultDelta {
-            source: Some(VaultSource::Typed),
-            ..VaultDelta::default()
-        };
-        for (name, secret) in changes {
-            match secret {
-                Some(s) => {
-                    delta.set.insert(name.clone(), s.expose().into());
-                }
-                None => delta.del.push(name.clone()),
-            }
-        }
-        let written = self.0.vault().update(delta);
+        let written = self.0.vault().update(delta(changes));
         let written = written.map_err(|e| VaultError(e.to_string()))?;
         if let Some(kept) = written.set_aside {
             crate::note(format_args!(
@@ -63,6 +72,14 @@ impl Vault for SettingsVault {
             ));
         }
         Ok(())
+    }
+
+    fn update(&self, change: &mut VaultChange<'_>) -> Result<(), VaultError> {
+        let written = self
+            .0
+            .vault()
+            .mutate_readable(|entries| delta(&change(&secrets(entries))));
+        written.map(drop).map_err(|e| VaultError(e.to_string()))
     }
 }
 

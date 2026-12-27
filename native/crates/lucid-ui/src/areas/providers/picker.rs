@@ -20,6 +20,7 @@ use super::ModelsRefreshed;
 use super::auth::{AuthStatus, ProviderAuth, truthy};
 use super::hub::{configured_provider_count, credentialed_provider_ids};
 use super::hub_signin::{is_paste_flow, show_code_flow};
+use super::mode::ModeSwitch;
 use super::model_info::{model_info, short_model_id};
 use super::picker_families::{
     ASKSAGE_FAMILY_ORDER, LocalProviderRef, ManagedLock, ModelOption, ModelUsage,
@@ -362,6 +363,8 @@ pub struct PickerScreen {
     locals: Vec<LocalProviderRef>,
     platform: Option<String>,
     thinking: Option<Thinking>,
+    /// Agent, Ask or Plan.
+    mode: ModeSwitch,
     /// The list shown is the kept copy; the engine has not answered yet.
     cached: bool,
     /// Thinking level picks whose answer is still out.
@@ -580,6 +583,7 @@ impl PickerScreen {
     }
 
     fn load(&mut self, ctx: &AreaCtx<'_>) {
+        self.mode.read(ctx);
         // A reload keeps the drawn list until the new answers land.
         if !matches!(self.config, Some(Load::Ready(_) | Load::Offline(_))) {
             let kept = cached_config(ctx);
@@ -993,9 +997,9 @@ impl PickerScreen {
             text_field(ui, &mut self.search, "Search models");
         });
         let footer = if self.thinking.is_some() {
-            FOOTER_H + 32.0
+            FOOTER_H + MODE_H + 32.0
         } else {
-            FOOTER_H
+            FOOTER_H + MODE_H
         };
         let mut over = None;
         let scrolled = ScrollArea::vertical()
@@ -1011,6 +1015,7 @@ impl PickerScreen {
             self.manage = true;
             ctx.open(AreaId::Providers);
         }
+        self.mode.ui(ui, ctx);
         self.thinking_row(ui, &mut act);
         if let Some(a) = act {
             self.act(ctx, a);
@@ -1551,6 +1556,8 @@ fn paint_star(p: &egui::Painter, c: Pos2, on: bool, color: Color32) {
 
 /// Height of the footer under the list.
 const FOOTER_H: f32 = 52.0;
+/// The Mode row with the space above it.
+const MODE_H: f32 = 40.0;
 /// Height of one list line (rows, headers, pending lines); item spacing comes on top.
 const ROW_H: f32 = 22.0;
 /// Accessible name of the Login row toggle (its text carries a chevron).

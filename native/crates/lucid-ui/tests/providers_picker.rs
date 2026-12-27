@@ -477,6 +477,7 @@ impl Engine for FakeEngine {
             (_, "/api/local-providers") => ok(json!({ "providers": [
                 { "ompProvider": "dgx-spark", "enabled": true, "enclave": true, "models": [{ "id": "glm-5.3-flash" }, { "id": "qwen-next" }] }
             ] })),
+            (_, "/api/modes") => ok(json!({ "current": "default", "ui": "agent" })),
             (_, "/api/auth/oauth") => ok(json!({ "url": "https://accounts.example.com/oauth" })),
             _ => ok(Value::Null),
         };
@@ -1067,6 +1068,137 @@ fn providers_picker_thinking_level_applies_and_an_unconfirmed_one_reverts() {
         let value = shown.accesskit_node().value().unwrap_or_default();
         assert!(!refuse || !value.contains("X-High"), "{value}");
     }
+}
+
+/// The engine's side of the Mode switch.
+#[derive(Clone)]
+struct Modes {
+    inner: FakeEngine,
+    /// What `/api/modes` says is on.
+    on: Arc<Mutex<&'static str>>,
+    /// How `/api/uimode` answers: `None` fails, else the mode the engine says is on after it.
+    after: Option<&'static str>,
+    /// Keeps the answer to `/api/uimode` back.
+    held: Option<Arc<Mutex<Vec<EngineReply>>>>,
+}
+
+impl std::fmt::Debug for Modes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Modes").finish_non_exhaustive()
+    }
+}
+
+fn mode_answer(ui: &str) -> String {
+    json!({ "ok": true, "data": { "current": "default", "ui": ui } }).to_string()
+}
+
+impl Engine for Modes {
+    fn call(&self, call: EngineCall, reply: EngineReply) {
+        match call.path.as_str() {
+            "/api/modes" => reply(Ok(mode_answer(*self.on.lock().expect("lock")))),
+            "/api/uimode" => {
+                self.inner.calls.lock().expect("lock").push(call);
+                match (&self.held, self.after) {
+                    (Some(held), _) => held.lock().expect("lock").push(reply),
+                    (None, Some(ui)) => reply(Ok(mode_answer(ui))),
+                    (None, None) => reply(Err(EngineError::Failed("HTTP 500".into()))),
+                }
+            }
+            _ => self.inner.call(call, reply),
+        }
+    }
+
+    fn is_running(&self) -> bool {
+        true
+    }
+}
+
+fn modes(on: &'static str, after: Option<&'static str>) -> Modes {
+    Modes {
+        inner: FakeEngine::new(Mode::Ok),
+        on: Arc::new(Mutex::new(on)),
+        after,
+        held: None,
+    }
+}
+
+/// The segment that reads as chosen.
+fn mode_shown(h: &Harness<'static, Rig>) -> Vec<&'static str> {
+    ["Agent", "Ask", "Plan"]
+        .into_iter()
+        .filter(|m| {
+            h.query_by_role_and_label(egui::accesskit::Role::RadioButton, m)
+                .is_some_and(|n| {
+                    n.accesskit_node().toggled() == Some(egui::accesskit::Toggled::True)
+                })
+        })
+        .collect()
+}
+
+#[test]
+fn providers_picker_mode_shows_the_engines_and_a_press_asks_for_it() {
+    let engine = modes("plan", Some("ask"));
+    let mut h = harness("lucid-dark", WIDE, Box::new(engine.clone()));
+    assert_eq!(mode_shown(&h), ["Plan"], "omp may have changed it");
+    h.get_by_label("Ask").click();
+    h.run();
+    h.run();
+    let sent = engine.inner.posts("/api/uimode");
+    assert_eq!(sent, [r#"{"uiMode":"ask"}"#]);
+    assert_eq!(mode_shown(&h), ["Ask"]);
+    let toasts = h.state().requests.take_toasts();
+    assert!(toasts.iter().any(|t| t.title == "Mode: Ask"), "{toasts:?}");
+}
+
+#[test]
+fn providers_picker_a_mode_the_engine_did_not_confirm_is_not_shown() {
+    // It failed, or the engine says another one is on: Ask must not look on while the agent runs freely.
+    for after in [None, Some("agent"), Some("a mode of a later version")] {
+        let mut h = harness("lucid-dark", WIDE, Box::new(modes("agent", after)));
+        h.get_by_label("Ask").click();
+        h.run();
+        h.run();
+        assert_eq!(mode_shown(&h), ["Agent"], "{after:?}");
+        let toasts = h.state().requests.take_toasts();
+        assert!(
+            toasts
+                .iter()
+                .any(|t| t.title == "Ask mode is not confirmed"),
+            "{toasts:?}"
+        );
+    }
+}
+
+#[test]
+fn providers_picker_the_mode_is_locked_while_a_change_is_out() {
+    let mut engine = modes("agent", None);
+    let held = Arc::new(Mutex::new(Vec::new()));
+    engine.held = Some(Arc::clone(&held));
+    let mut h = harness("lucid-dark", WIDE, Box::new(engine.clone()));
+    h.get_by_label("Plan").click();
+    h.step();
+    h.step();
+    h.get_by_label("Agent").click();
+    h.step();
+    h.step();
+    assert_eq!(engine.inner.posts("/api/uimode").len(), 1);
+    let reply = held.lock().expect("lock").pop().expect("one change out");
+    reply(Ok(mode_answer("plan")));
+    h.run();
+    assert_eq!(mode_shown(&h), ["Plan"]);
+}
+
+#[test]
+fn providers_picker_an_unknown_mode_says_so_and_can_be_read_again() {
+    let engine = modes("something new", None);
+    let mut h = harness("lucid-dark", WIDE, Box::new(engine.clone()));
+    assert!(mode_shown(&h).is_empty(), "no mode is claimed");
+    assert!(h.query_by_label("Couldn't read the mode").is_some());
+    *engine.on.lock().expect("lock") = "ask";
+    h.get_by_label("Retry").click();
+    h.run();
+    h.run();
+    assert_eq!(mode_shown(&h), ["Ask"]);
 }
 
 #[test]

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
-//! An image too large for the memory left is a failed request, as the `RangeError` of a typed array is in
-//! the TypeScript, not the end of the process. Each case runs in its own process under `ulimit -v`, which
+//! An image too large for the memory left is a failed request, not the end of the process. Each case runs in
+//! its own process under `ulimit -v`, which
 //! only Linux enforces.
 #![cfg(target_os = "linux")]
 #![expect(clippy::unwrap_used, reason = "test helpers on small fixed inputs")]

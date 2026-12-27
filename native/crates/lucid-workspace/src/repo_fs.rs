@@ -4,7 +4,7 @@
 //! Port of `desktop/repo_fs.ts` (P-PERF.IDLE1): a repo's identity (top-level folder, branch, HEAD,
 //! push target) read straight from the files git keeps on disk, with no child process.
 //!
-//! Known limits, as in the TS: `[include]` / `[includeIf]` files are not followed, the system config
+//! Known limits: `[include]` / `[includeIf]` files are not followed, the system config
 //! is not read, `core.worktree`, `GIT_DIR` and `.git/remotes` files are ignored, and a reftable repo
 //! reports no branch or head. The calls block on file I/O.
 

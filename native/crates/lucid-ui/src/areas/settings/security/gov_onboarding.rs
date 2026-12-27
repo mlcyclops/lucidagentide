@@ -164,8 +164,8 @@ pub enum GovSetupOutcome {
     Later(GovSetupPlan),
 }
 
-/// The "Set up CUI (gov) mode" dialog (`promptGovSetup`). The host persists the endpoint when it
-/// opens it, as the original does. The typed key is overwritten when the dialog is dropped.
+/// The "Set up CUI (gov) mode" dialog (`promptGovSetup`). The host persists the endpoint when it opens it.
+/// The typed key is overwritten when the dialog is dropped.
 pub struct GovSetupDialog {
     key: String,
     base: String,

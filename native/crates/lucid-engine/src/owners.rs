@@ -4,12 +4,15 @@
 //! Which engine answers a request: `docs/parity/engine-owners.json`, read by the rules in `docs/parity/README.md`,
 //! "Engine owners". `tools/engine_owners.ts` holds the same rules for the TypeScript side.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use serde::Deserialize;
 use serde::de::{Deserializer, Error as _};
 
 const EMBEDDED: &str = include_str!("../../../../docs/parity/engine-owners.json");
+
+/// Chat, agents and what shares memory with them (`BOUND` in `desktop/engine_owners.ts`).
+const BOUND: &str = "center";
 
 /// An engine that can own a group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -186,6 +189,34 @@ impl OwnerTable {
         })
     }
 
+    /// This table with the owners that `text` names, a JSON object from group to owner. Groups it does not name keep
+    /// theirs.
+    ///
+    /// # Errors
+    /// The text is not such an object, names a group the table does not have or an owner nobody knows, or gives away
+    /// the group the TypeScript engine cannot run without.
+    pub fn with_owners(&self, text: &str) -> Result<Self, serde_json::Error> {
+        let owners: BTreeMap<String, Owner> = serde_json::from_str(text)?;
+        let mut table = self.clone();
+        for (name, owner) in owners {
+            let group = table.groups.iter_mut().find(|g| g.name == name);
+            let group = group.ok_or_else(|| {
+                serde_json::Error::custom(format!("there is no group {name:?} in the owner table"))
+            })?;
+            group.owner = owner;
+        }
+        if table
+            .groups
+            .iter()
+            .any(|g| g.name == BOUND && g.owner == Owner::Rust)
+        {
+            return Err(serde_json::Error::custom(format!(
+                "the TypeScript engine cannot run without the group {BOUND:?}"
+            )));
+        }
+        Ok(table)
+    }
+
     /// The group a request belongs to: the one place that decides it. `path` is what [`engine_path`] gives. `None`
     /// when no group names it.
     pub fn group_of(&self, method: &str, path: &str) -> Option<&Group> {
@@ -258,6 +289,25 @@ mod tests {
             OwnerTable::from_json(&table(r#""GET /a", "GET /a""#)).is_err(),
             "twice in one group"
         );
+    }
+
+    #[test]
+    fn owners_can_be_named_beside_the_table() {
+        let t = OwnerTable::embedded();
+        let given = t.with_owners(r#"{ "skills": "rust" }"#).expect("a group");
+        assert_eq!(given.owner_of("GET", "/api/skills"), Owner::Rust);
+        assert_eq!(given.owner_of("GET", "/api/usage"), Owner::Typescript);
+        assert_eq!(t.owner_of("GET", "/api/skills"), Owner::Typescript);
+        for refused in [
+            "",
+            "[]",
+            r#"{ "skillz": "rust" }"#,
+            r#"{ "skills": "nobody" }"#,
+            r#"{ "skills": null }"#,
+            r#"{ "center": "rust" }"#,
+        ] {
+            assert!(t.with_owners(refused).is_err(), "{refused}");
+        }
     }
 
     #[test]
