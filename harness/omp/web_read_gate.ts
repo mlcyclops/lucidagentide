@@ -38,8 +38,8 @@ async function askEngine(url: string, tool: string, targets: WebTarget[], env: R
   return { allow: body?.data?.allow === true, reason: typeof body?.data?.reason === "string" ? body.data.reason : "" };
 }
 
-/** Without an engine: the same rules, read here. What they leave to a person goes to omp's own dialog, if it has one. */
-async function decideHere(targets: WebTarget[], ctx: Dialog | undefined): Promise<Answer> {
+/** LUCID's rule for a web address, for a session the engine does not decide for. */
+async function localRule(): Promise<typeof import("../../desktop/web_read_policy.ts").webReadRule> {
   // Not a static import: it reads the settings when it loads, and a failure there must block one call, not keep the
   // security gate from loading.
   const { webReadRule } = await import("../../desktop/web_read_policy.ts");
@@ -49,6 +49,12 @@ async function decideHere(targets: WebTarget[], ctx: Dialog | undefined): Promis
   // not name. Where the app has not moved them yet, they are still in ~/.omp.
   const root = herdDataRoot(process.env);
   setSettingsDataRoot(existsSync(join(root, "lucid-gui.json")) ? root : "");
+  return webReadRule;
+}
+
+/** Without an engine: the same rules, read here. What they leave to a person goes to omp's own dialog, if it has one. */
+async function decideHere(targets: WebTarget[], ctx: Dialog | undefined): Promise<Answer> {
+  const webReadRule = await localRule();
   for (const t of targets) {
     const rule = webReadRule(t, null, { project: process.cwd() });
     if (rule.verdict === "allow") continue;
@@ -72,7 +78,7 @@ export function unattendedReason(url: string): string {
 /** Unattended: the same local rules as decideHere, and no person: "ask" is a deny, audited. Never reaches the engine
  *  or a dialog, so nothing waits. */
 async function decideUnattended(tool: string, targets: WebTarget[]): Promise<Answer> {
-  const { webReadRule } = await import("../../desktop/web_read_policy.ts"); // lazy: see decideHere
+  const webReadRule = await localRule();
   for (const t of targets) {
     const rule = webReadRule(t, null, { project: process.cwd() });
     if (rule.verdict === "allow") continue;

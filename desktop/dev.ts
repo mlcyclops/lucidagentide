@@ -8902,7 +8902,9 @@ await recoverFolderChange(folderDeps).catch((e) => { console.error(`[agent-folde
 
 // P-GOAL.5 (ADR-0047): arm the in-process automation scheduler. It only ticks while this dev server
 // (and thus the app) is running; nothing is registered with the OS, so closing the app stops it.
-backend.startAutomationScheduler();
+// P-TUI.1: not in an engine `lucid tui` started for itself. It ends with the terminal, and a run with it, half done; a
+// schedule is for the app, or for `lucid job wake`.
+if (!TUI_SPAWNED) backend.startAutomationScheduler();
 // P-SCHED.1 (ADR-0443): the scheduled LANE jobs tick beside it, same envelope (only while the app runs).
 // P-WAKE.1 (ADR-0483): before the first tick, reconcile the store with the OS tasks (job_os_task.ts): an armed job with no
 // arm record (armed before P-WAKE.1, or stripped by a store writer) is disarmed for the user to re-arm, never signed
@@ -8925,7 +8927,7 @@ async function startJobs(): Promise<void> {
       }
     }
   }
-  jobScheduler.start();
+  if (!TUI_SPAWNED) jobScheduler.start();
 }
 void startJobs().catch((e) => { console.error(`[jobs] the scheduler did not start: ${e instanceof Error ? e.message : String(e)}`); });
 // The omp Chrome browser relay: under the `browserRelay: "auto"` policy, register the per-user native-messaging host now.
