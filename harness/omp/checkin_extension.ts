@@ -30,6 +30,7 @@
 
 import { engineFetch } from "./engine_channel.ts";
 import { formatPeerNote } from "./interject_extension.ts";
+import { markLoaded } from "./loaded_marks.ts"; // P-GATE.2 (ADR-0853)
 import { writeStderrNotice } from "./stderr_notice.ts";
 
 // omp's plugin API is a library boundary whose type isn't exported to us; type the minimal surface we use.
@@ -198,6 +199,7 @@ export function noReplyText(to: string, waitMs: number): string {
 }
 
 export default function checkinExtension(piRaw: unknown): void {
+  markLoaded(piRaw, "checkin_extension"); // its tools are optional, so a session goes on without them
   let schemaMode: "typebox" | "literal" = "literal";
   try {
     // Assert the minimal omp plugin shape (unexpressible library type; narrowed by the guards below).

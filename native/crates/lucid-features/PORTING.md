@@ -21,6 +21,11 @@ commit in the last column, the one that brought the port in.
 | `desktop/browser_snapshot.ts` | `cd37d44a97f55c5fff0ac99d374bc64ac065624f` | `3ba8dd40e0` |
 | `desktop/console_host.ts` | `817225c855f6fa4e8e42d72efa3a2ca92bbc8722` | `f27e8447eb` |
 | `desktop/fleet_goal.ts` | `97d6af758c4497df67cff91d5fc50d1d4b9fe844` | `489ce3b5c1` |
+| `desktop/vault_destinations.ts` | `f11cb5a8468131363a1e53db92f873e25841dde8` | `6984c7b88c` |
+| `desktop/vault_env.ts` | `d511a0604f9baadd49cd7e05156acc000a9ebfd1` | `6984c7b88c` |
+| `desktop/vault_env_import.ts` | `c2bab1f7dbc3efb5338275d51a7f637c39c3070b` | `6984c7b88c` |
+| `desktop/vault_lifecycle.ts` | `c3fa4c999160c46523c0d2a53061d2fdf2fa28bf` | `6984c7b88c` |
+| `harness/mcp/registry.ts` | `8428074f4aabdbed6c7dd572efafe164b37d2089` | `6984c7b88c` |
 
 ## Shared
 
@@ -28,6 +33,27 @@ commit in the last column, the one that brought the port in.
 - `serde_json` still differs from `JSON.parse` on numbers beyond f64 (JS reads `Infinity`) and nesting deeper than 127: the whole document fails here.
 - Lengths count UTF-16 units as in TS.
 - `attention_center` reads its file with `lucid_policy::json`, which keeps an unpaired surrogate (as U+FFFD) and an endless number.
+
+## session_metrics (`tools/session_metrics.ts`, P-NVIM.3, ADR-0155)
+
+The DuckDB-FREE session/KV-cache/spend numbers behind the fail-closed `lucid` launcher's `lucid stats`
+(`harness/launcher/lucid_acp.ts` imports them from `tools/session_metrics.ts`; `tools/memory_data.ts`
+re-exports the same functions for the GUI). The module owns: the `CTX_WINDOW` table (kept in sync with
+`desktop/renderer/app.ts` `MODEL_CTX`), the `.jsonl` transcript parser, `findSession`'s cwd match and
+`sessionPathById`'s filename match, `liveBudgets` (the 2026-08-25 stale-quota fix), `sessionStats` and
+`formatStats`. Its tests are inside the source file, like `ask_lucid_screen`.
+
+Deviations from the TypeScript:
+
+- The workspace `cwd` is a parameter. TS reads `process.cwd()`; the Rust engine passes the workspace.
+- The omp sessions root is a parameter, not `~/.omp/agent/sessions` hard-wired.
+- The shared incremental index (`tools/session_files.ts`) is reduced to the one synchronous walk those
+  two lookups need. The async batched walk, the OS watcher and the hot-file re-stat serve callers that
+  poll every few seconds; the CLI runs `lucid stats` once. Porting `session_files.ts` itself stays with
+  its polling consumers (the sidebar, the usage ledger, the memory snapshot).
+- `rateLimits()` becomes `rate_limits(home)`, uncached: the GUI's 8 s TTL cache serves its poll clock,
+  which a one-shot CLI does not have. The sqlite read is `rusqlite`, readonly, over omp's `agent.db`.
+- The mtime parse cache (TS `_parseCache`) is not ported: one parse per process run, nothing to reuse.
 
 ## ask_lucid_actions (`desktop/ask_lucid_actions.ts`)
 
@@ -57,9 +83,9 @@ Tests: 14 of the 24 in `ask_lucid_features.test.ts` are ported, and 2 in part: "
 - Functions that returned a new object change the goal in place and say whether they did, so the store still skips unchanged writes. `control`, `set_criterion`, `set_task_check` and `cancel_task` change nothing when they refuse.
 - `control`, `set_criterion` and `set_task_check` take `AosControl` and `AosMark` instead of raw strings and booleans.
 - Integers serialize without `.0`, as `JSON.stringify` writes them. Other magnitudes below 1e-5 or from 1e16 up are spelled differently (`5e-6` for TS `0.000005`, `1e+16` for TS `10000000000000000`); they read back equal, and only there do the goal file's bytes differ from the TS one.
-- `parse_goal` is stricter than TS on values only a hand edit produces: the status and budget caps must have their real types, unknown fields are dropped instead of kept, a task's optional fields of the wrong type read as absent, and unreadable attempt counts allow no further retry.
-- Stricter than the original: a task depending on a task that is not there (hand edit) is cancelled.
-- Stricter than the original: `parse_check_verdict` stops after reading 4 MiB in all and then fails every check. A balanced object that is JSON but that `serde_json` cannot hold (nesting over 128, a number beyond f64) ends the search and fails every check, so no later or inner object answers for it.
+- `parse_goal`, on values only a hand edit produces: the status and budget caps must have their real types, unknown fields are dropped, a task's optional fields of the wrong type read as absent, and unreadable attempt counts allow no further retry.
+- A task depending on a task that is not there (hand edit) is cancelled.
+- `parse_check_verdict` stops after reading 4 MiB in all and then fails every check. A balanced object that is JSON but that `serde_json` cannot hold (nesting over 128, a number beyond f64) ends the search and fails every check, so no later or inner object answers for it.
 - A UTF-16 cut (result tail, error head, verdict detail) drops a surrogate pair it would split; TS keeps half.
 - `Debug` of goals, criteria, tasks, checks and dispatches prints ids and lengths, not titles, criteria, blocked reasons, prompts, commands or results.
 - `lucid-api::fleet::AosSnapshot` is the client's opaque wire view of the same snapshot.
@@ -72,7 +98,7 @@ Tests: all 24 of `aos.test.ts`, plus branch tests. Differential: seeded runs of 
 - `lanes` returns a `Result`; an error is what a throwing tick is in TS (`consecutive_errors` and the `[aos] heartbeat tick failed` line on stderr).
 - The write is `lucid_base::atomic_file::write_atomic` (random temp suffix and fsync, where TS names the temp by pid).
 - The goal file is read only when it is a regular file of at most 16 MiB (`state_file::read_capped`, which never blocks on a FIFO).
-- Stricter than the original: dismissing reports a failed delete other than "not found".
+- Dismissing reports a failed delete other than "not found".
 - On Windows the home folder is `USERPROFILE` (`lucid_session::util::home_dir`); untested here. Without a home, `fleet_goal_path` is `None`.
 - New dependency: `uuid` (already a workspace dependency) for the goal id, TS `randomUUID`.
 
@@ -81,8 +107,8 @@ Tests: all 6 of `fleet_goal.test.ts`, plus disk and dispatch edges.
 ## browser_snapshot (`desktop/browser_snapshot.ts`)
 
 - The page scripts are the TS template literals as evaluated; the differential holds them and every built script byte for byte.
-- `BrowserAction::from_value` is stricter than `isBrowserAction`: the optional fields must be strings (or absent), `kind` must be a string, and `node` must be a whole number no larger than 2^53. Fields the type does not name are dropped.
-- `BrowserPage::from_value` also requires `w`, `h`, both scroll numbers, a `fingerprint` and only valid actions; `is_browser_page_shape` is the TS check.
+- In `BrowserAction::from_value` the optional fields must be strings (or absent), `kind` must be a string, and `node` must be a whole number no larger than 2^53. Fields the type does not name are dropped.
+- `BrowserPage::from_value` also requires `w`, `h`, both scroll numbers, a `fingerprint` and only valid actions; `is_browser_page_shape` checks the shape only.
 - `BrowserFreshness::from_value` reads an `act` body's `fresh`; it keeps `guard: null` apart from a missing guard and drops fields the type does not name.
 - Freshness values are compared as parsed JSON. Both sides must go through the same parser, since `serde_json` may differ from JavaScript in the last digit of a long float.
 - `Debug` of actions, pages and freshness prints no label, value, address or text.
@@ -151,3 +177,58 @@ Tests: all 25 of `turn_progress.test.ts`, plus wording and the wire shape.
 - `synthetic_turns` uses the platform `ln`, `cos` and `exp`, then rounds to whole ms; the differential holds four corpora to the TS ones.
 
 Tests: all 3 of `eta_backtest.test.ts`.
+
+## vault_env (`desktop/vault_env.ts`)
+
+- `VaultEnv` is a value: what the process was started with and the changes on top. `apply_to` gives them to a child, `get` and `set` read and change one name. The environment of the running process stays as it is.
+- The settings (embeddings, Creator refs, Local Providers) are read through a closure at each refresh; `settings_store.ts` is not part of this crate.
+- A key the process was started with is used at every refresh while its provider keeps its vault entry and host. The report's `names` are those from the vault.
+- Beside `LUCID_GIT_PAT_<HOST>` goes `LUCID_GIT_HOST_<HOST>`, the host the token was saved for, or `LUCID_GIT_LABEL_HOST_<HOST>` when only the entry's label names one (`lucid_vault::cred_env`). `redact_names` leaves both out.
+- `apply_to` is for the start of an agent alone; no other child gets these variables.
+- The caller has the names after each change in `VaultEnvReport`.
+
+Tests: 7 `char_vault_env_*`.
+
+## vault_env_import (`desktop/vault_env_import.ts`)
+
+- The module state is `EnvFiles`. The git program is a parameter, since `sandbox_exec.ts` is not ported.
+- `materialize` starts one thread that sleeps until its time is over, or until the file is written again or blanked. Dropping `EnvFiles` blanks what it wrote.
+- The journal `vault-env-materialized.json` is the TS one; each engine blanks what the other wrote.
+- `.gitignore` keeps its bytes and its mode. A `.env` that is not UTF-8 is read and not written.
+- A blank after an import is made in the text that was imported; a file that changed meanwhile is reported in `file_problem`.
+- An imported git token gets its host.
+- Every blank also overwrites and removes the temporary files of that `.env` (`.env.<pid>.<8 hex digits>.tmp`), and nothing else.
+- When a digest cannot be computed, no value is blanked, the entry stays in the journal and counts as failed. A journal that is not understood is not written over, and no `.env` is filled while it is there. An entry that is not understood is kept. The journal's folder is made with mode 0700.
+- A file counts as the repository's (`tracked`) when git says so, and also when git gives no clear answer and the workspace or a folder above it has a `.git`.
+- The timer ends by the time that passed or by the wall clock, whichever comes first. It looks at both at least once a minute.
+- `startup_cleanup` runs before anything else in the engine, and `shutdown_cleanup` on every way out.
+
+Tests: 25 `ts_*` for the tests that are not about routes or the start of an agent, 14 `char_*`, and 2 `diff_*` that run the TS under Bun on the same workspace, vault and journal (need `bun` and `git` on PATH).
+
+## vault_destinations (`desktop/vault_destinations.ts`)
+
+- The settings are the `DestinationSettings` trait over the raw JSON list, the connector the `KmsConnector` trait (`AddonConnector` is the add-on's).
+- Calls block. The automatic backup runs on one thread that ends when nothing waits; `flush_auto_backup` is for a clean shutdown.
+- Entries of one push go out in the order of their names there.
+- The problems of a refused input come in the order of the sorted field names.
+- `scrub_values` finds a value as it is, inside JSON and in base64, and each of these also percent-encoded or as a web form writes it, in any mix.
+- Saving a destination, turning on its automatic backup, an import and `materialize` are actions of a person, never a tool of the model.
+
+Tests: 14 `ts_dest_*` for `vault_destinations.test.ts` without its route tests and the one against an installed add-on, 3 `char_dest_*`, 1 `char_lifecycle_*`, and 1 `diff_*` for the pure functions beside the TS under Bun.
+
+## settings_vault
+
+Joins `lucid-settings` and the vault, which `desktop/settings_store.ts` does in one file: `SettingsVault` is the vault the owner of the settings file keeps its secrets in, and the owner is the `DestinationSettings` of the vault destinations.
+
+Tests: 2 `char_settings_vault_*`.
+
+## vault_lifecycle (`desktop/vault_lifecycle.ts`)
+
+- `startup_cleanup` and `shutdown_cleanup` take the `EnvFiles` and the `HostEnv`. The caller logs the counts.
+
+## remote_agents (`harness/mcp/registry.ts`)
+
+- Entries are JSON values, so a field of another build stays. The file is written by temp file and rename; a file that cannot be read or is not understood is an error for a write. Other fields of the file and entries of another shape are kept.
+- `lucidBinPath` is the caller's.
+
+Tests: the 6 of `registry.test.ts` as 5 `ts_registry_*`, and 3 `char_registry_*`.

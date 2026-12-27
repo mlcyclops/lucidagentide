@@ -14,6 +14,7 @@ export default function vaultStoreCases(add: Add): void {
     "", "a", "_a", "-a", ".a", ":a", "a b", "a/b", "a\\b", "a\n", "\u00e9", "a\u00e9", "key:A_KEY", "key:", "key:1A", "key:A-B", "key:A\n", "KEY:A", "account:x", "accounts", "mcp:docs", "mcp:",
     "turn:credential", "turn:credentials", "oauth:a:b", "ws:0123456789abcdef:API_KEY", "ws:0123456789ABCDEF:API_KEY", "ws:0123456789abcde:API_KEY", "ws:0123456789abcdef0:API_KEY",
     "ws:0123456789abcdef:", "ws:0123456789abcdef:1A", "ws:0123456789abcdef:A:B", "ws:0123456789abcdef:A\n", "figma_pat", "git_pat_x.y", "cred_a_b", "a@b+c-d.e", "x".repeat(200), "x".repeat(201), "constructor", "7",
+    "turn:credential@0a1b2c3d", "turn:credential@", "turn:credential:x",
   ];
   refs.forEach((r, i) => {
     add("is_vault_ref", `${i}`, r, isVaultRef);

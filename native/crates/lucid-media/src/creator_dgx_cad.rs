@@ -585,7 +585,7 @@ impl DgxCadClient {
         let filename = FILENAME
             .captures(disposition)
             .map(|m| slice_utf16(&m[1], 120))
-            // Stricter than the original: also no `.`, `..` or control characters.
+            // Also no `.`, `..` or control characters.
             .filter(|n| {
                 !n.contains(['\\', '/']) && !has_control(n) && !matches!(n.as_str(), "." | "..")
             })

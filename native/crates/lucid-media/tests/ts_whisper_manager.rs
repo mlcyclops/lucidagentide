@@ -252,9 +252,9 @@ fn ts_whisper_manager_does_not_mistake_a_cli_only_path_installation_for_an_http_
     assert_eq!(r, None);
 }
 
-/// TS `nativeFailure`: poll `failure()` for up to 3 seconds.
+/// TS `nativeFailure`: poll `failure()`. The limit only ends a hang: a loaded runner needs seconds.
 fn native_failure(proc: &WhisperProc) -> String {
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
         if let Some(f) = proc.failure.as_ref().and_then(|f| f()) {
             return f;
@@ -742,16 +742,11 @@ fn char_whisper_manager_running_child_reports_no_failure_until_killed() {
 fn char_whisper_manager_a_killed_server_is_reaped_not_left_a_zombie() {
     let proc = lucid_media::whisper_manager::spawn_whisper_server("sleep", &["60".to_owned()]);
     (proc.kill)();
-    let pid = proc.pid.to_string();
+    let pid = proc.pid;
     drop(proc);
-    // `ps` still lists a zombie, so an empty answer means the child was waited on.
-    let listed = || {
-        std::process::Command::new("ps")
-            .args(["-o", "stat=", "-p", &pid])
-            .output()
-            .is_ok_and(|o| !o.stdout.is_empty())
-    };
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    // A zombie still has its number, so its end means the child was waited on.
+    let listed = || lucid_base::processes::pid_alive(pid.into());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     while listed() {
         assert!(
             std::time::Instant::now() < deadline,
@@ -759,4 +754,91 @@ fn char_whisper_manager_a_killed_server_is_reaped_not_left_a_zombie() {
         );
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
+}
+
+/// A process whose command line holds the server's arguments, so that it reads as a whisper-server.
+#[cfg(target_os = "linux")]
+const SERVER: &str = r#"sh -c "sleep 60; :" sh --host 127.0.0.1 --port 1"#;
+
+/// An engine that starts a server, says its process id and waits.
+#[cfg(target_os = "linux")]
+fn engine(server_env: &str) -> (std::process::Child, u32) {
+    use std::io::BufRead as _;
+    let mut engine = std::process::Command::new("sh")
+        .args(["-c", &format!("{server_env} {SERVER} & echo $!; wait")])
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("engine");
+    let mut line = String::new();
+    std::io::BufReader::new(engine.stdout.as_mut().expect("piped"))
+        .read_line(&mut line)
+        .expect("a process id");
+    (engine, line.trim().parse().expect("a number"))
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn ts_whisper_manager_left_whisper_servers_names_a_server_once_the_engine_that_started_it_has_ended()
+ {
+    use lucid_media::whisper_manager::left_whisper_servers;
+    let named = |pid: u32| left_whisper_servers().contains(&pid);
+    let (mut left, left_pid) = engine("LUCID_WHISPER_STARTED_BY=$$");
+    let (mut runs, runs_pid) = engine("LUCID_WHISPER_STARTED_BY=$$");
+    // One that the user started has no engine in its environment.
+    let (mut own, own_pid) = engine("");
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(
+        [left_pid, runs_pid, own_pid].map(named),
+        [false, false, false]
+    );
+    for e in [&mut left, &mut own] {
+        e.kill().expect("killed");
+        e.wait().expect("ended");
+    }
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !named(left_pid) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(
+        [left_pid, runs_pid, own_pid].map(named),
+        [true, false, false]
+    );
+    let _ = runs.kill();
+    let _ = runs.wait();
+    for pid in [left_pid, runs_pid, own_pid] {
+        let _ = std::process::Command::new("kill")
+            .args(["-9", &pid.to_string()])
+            .status();
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn char_whisper_manager_a_spawned_server_names_this_engine_and_is_not_left() {
+    let proc = spawn_whisper_server(
+        "/bin/sh",
+        &[
+            "-c",
+            "sleep 60; :",
+            "sh",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            "1",
+        ]
+        .map(str::to_owned),
+    );
+    let want = format!("LUCID_WHISPER_STARTED_BY={}", std::process::id());
+    let has = || {
+        std::fs::read(format!("/proc/{}/environ", proc.pid))
+            .is_ok_and(|env| env.split(|b| *b == 0).any(|e| e == want.as_bytes()))
+    };
+    // Until it has started the program, a child has the environment of this one.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !has() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(has(), "the server does not name this engine");
+    assert!(!lucid_media::whisper_manager::left_whisper_servers().contains(&proc.pid));
+    (proc.kill)();
 }

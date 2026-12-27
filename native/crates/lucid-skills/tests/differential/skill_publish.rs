@@ -84,7 +84,7 @@ pub(crate) fn run(m: &Value) {
             });
         let got = json!({ "digest": artifact.digest, "receipt": receipt, "manifest": manifest, "loaded": loaded });
         let mut want = c["out"].clone();
-        // Stricter than the original: a resource path that is not a plain path under `res` refuses the
+        // A resource path that is not a plain path under `res` refuses the
         // whole publish, and on Windows so does a name it cannot keep. Nothing is written.
         let plain = artifact
             .resources

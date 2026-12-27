@@ -42,13 +42,13 @@ function spawnSpy() {
 
 console.log("1) buildTuiArgs — gated command WITHOUT `acp` (gate first, policy present, passthru last)");
 {
-  const a = assets("/repo");
-  const args = buildTuiArgs({ gate: a.gate, asksage: a.asksage, passthru: ["--model", "claude-haiku-4-5"] });
+  const a = assets();
+  const args = buildTuiArgs({ repo: a.repo, passthru: ["--model", "claude-haiku-4-5"] });
   if (args.includes("acp")) fail("tui must NOT use the acp subcommand");
-  if (args[0] !== "-e" || args[1] !== a.gate) fail("the security gate must be the first -e");
+  if (args[0] !== "--trusted-extension" || args[1] !== a.gate) fail("the security gate must be the first extension");
   if (!args.includes(APPENDED_POLICY)) fail("the appended policy must be present (prefix parity)");
   if (args.slice(-2).join(" ") !== "--model claude-haiku-4-5") fail("passthru must be appended last");
-  ok(`-e ${a.gate.split("/").pop()} … --append-system-prompt <policy> --model claude-haiku-4-5`);
+  ok(`--trusted-extension ${a.gate.split("/").pop()} … --append-system-prompt <policy> --model claude-haiku-4-5`);
 }
 
 console.log("2) runTui FAIL-CLOSED — dead scanner ⇒ exit 1, omp NEVER spawned");

@@ -6,10 +6,10 @@
 //! judgment window and tool images.
 
 pub mod answer;
+pub(super) mod common;
 pub mod images;
 pub mod judgment;
 pub mod queue;
-pub mod stall;
 pub mod steps;
 pub mod subagent;
 pub mod toolfail;

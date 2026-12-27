@@ -87,6 +87,11 @@ impl std::fmt::Debug for FakeEngine {
 }
 
 impl Engine for FakeEngine {
+    /// A lane watch that stays silent; the live turn has its own tests in `fleet_lane.rs`.
+    fn stream(&self, _: lucid_ui::areas::StreamCall) -> lucid_ui::areas::EngineStream {
+        lucid_ui::areas::EngineStream::new().0
+    }
+
     fn call(&self, call: EngineCall, reply: EngineReply) {
         self.calls.lock().expect("lock").push(call.clone());
         if self.hold == Some(call.path.as_str()) {
@@ -179,6 +184,11 @@ fn harness_with(
     let mut h = Harness::builder().with_size(size).build_ui_state(
         |ui, s: &mut State| {
             let requests = Requests::default();
+            if !lucid_ui_kit::look::enabled(ui.ctx()) {
+                lucid_ui_kit::look::enable(ui.ctx());
+                ui.ctx().request_repaint();
+                return;
+            }
             if !s.applied {
                 theme::apply(ui.ctx(), s.palette);
                 s.applied = true;
@@ -189,6 +199,11 @@ fn harness_with(
                 .inner_margin(12)
                 .show(ui, |ui| {
                     ui.set_min_size(ui.available_size());
+                    // The window's right rail, where the shell has the Fleet area draw the Agents.
+                    egui::Panel::right("rail")
+                        .resizable(false)
+                        .exact_size(94.0)
+                        .show(ui, |ui| s.area.metrics_ui(ui, &ctx));
                     s.area.ui(ui, &ctx);
                 });
             s.toasts

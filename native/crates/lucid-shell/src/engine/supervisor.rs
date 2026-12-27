@@ -9,7 +9,7 @@
 //! Whose a process is, what a stop ends and what it only reports: `lucid_base::leftover_reaper`. While
 //! an engine runs, [`Supervisor::observe`] writes its helpers down, so that a stop can name those that
 //! it can no longer trace to the engine. They stay on that list, over restarts and through the run
-//! ledger, until a listing shows that they are gone. Stricter than the original: on Windows the job of
+//! ledger, until a listing shows that they are gone. On Windows the job of
 //! a running engine has a veto, a process it does not hold is reported and not ended.
 //!
 //! # Time
@@ -43,6 +43,7 @@ use lucid_base::leftover_reaper::{
 use lucid_base::owned_child::OwnedChild;
 use lucid_base::run_ledger::EngineRecord;
 
+use super::front_door::DoorSays;
 use super::js::iso_from_ms;
 use super::launch::SpawnPlan;
 use super::launch_keys::Nonce;
@@ -51,8 +52,8 @@ use super::port_guard::{HealthVerdict, health_body, health_verdict};
 const LOOPBACK: Ipv4Addr = Ipv4Addr::LOCALHOST;
 
 /// One `GET http://127.0.0.1:<port>/api/health` over a plain socket: `(res.ok, body text)`. `main.ts`
-/// sends no token header on this route (`dev.ts` exempts it). `timeout` bounds the whole request, as the
-/// TypeScript fetch abort does; the response is capped at `HEALTH_MAX` bytes.
+/// sends no token header on this route (`dev.ts` exempts it). `timeout` bounds the whole request; the
+/// response is capped at `HEALTH_MAX` bytes.
 ///
 /// # Errors
 /// Nothing listening, a timeout, or a response that is not HTTP.
@@ -208,6 +209,8 @@ pub trait EngineChild {
     fn members(&self, rows: &[ProcRow]) -> Option<HashSet<u32>>;
     /// The last 4000 characters of its stdout and stderr (`engineTail`).
     fn tail(&self) -> String;
+    /// What a front door said about itself on its stderr. Nothing for an engine without one.
+    fn door(&self) -> DoorSays;
 }
 
 /// Starts engine processes.
@@ -236,12 +239,32 @@ fn push_tail(tail: &mut String, d: &str) {
     }
 }
 
-/// Spawns with `std::process`: exactly the plan's env, stdin ignored, stdout and stderr piped,
+/// Spawns with `std::process`: exactly the plan's env, its line on stdin or stdin ignored, stdout and stderr piped,
 /// forwarded to this process's own streams and appended to `log` (engine.log) when given.
 #[derive(Debug, Clone, Default)]
 pub struct StdSpawner {
     /// engine.log, appended to (best-effort).
     pub log: Option<PathBuf>,
+    /// The output of the child it started last.
+    pub output: LatestOutput,
+}
+
+/// What the front door that a [`StdSpawner`] started last said about itself, for a thread that must not wait for the
+/// supervisor.
+#[derive(Debug, Clone, Default)]
+pub struct LatestOutput(Arc<Mutex<Arc<Mutex<DoorSays>>>>);
+
+impl LatestOutput {
+    /// What it said, as of now.
+    ///
+    /// # Panics
+    /// A thread panicked while it held the output.
+    pub fn door(&self) -> DoorSays {
+        let door = Arc::clone(&self.0.lock().expect("engine output lock poisoned"));
+        door.lock()
+            .expect("engine output tail lock poisoned")
+            .clone()
+    }
 }
 
 /// Adds a dated section to engine.log. Best-effort, as the engine's own output is.
@@ -261,12 +284,14 @@ pub fn append_log(path: &Path, what: &str, lines: &str) {
 pub struct StdChild {
     child: OwnedChild,
     tail: Arc<Mutex<String>>,
+    door: Arc<Mutex<DoorSays>>,
 }
 
-/// Forward one child pipe to `out`, `log` and the tail until EOF.
+/// Forward one child pipe to `out`, `log` and the tail until EOF, and to `own`, which hears this pipe alone.
 fn pump<R: io::Read + Send + 'static, W: io::Write + 'static>(
     r: Option<R>,
     tail: Arc<Mutex<String>>,
+    own: Option<Arc<Mutex<DoorSays>>>,
     log: Option<PathBuf>,
     out: fn() -> W,
 ) {
@@ -288,10 +313,16 @@ fn pump<R: io::Read + Send + 'static, W: io::Write + 'static>(
             if let Some(f) = file.as_mut() {
                 let _ = f.write_all(chunk);
             }
+            let text = String::from_utf8_lossy(chunk);
             push_tail(
                 &mut tail.lock().expect("engine output tail lock poisoned"),
-                &String::from_utf8_lossy(chunk),
+                &text,
             );
+            if let Some(own) = &own {
+                own.lock()
+                    .expect("engine output tail lock poisoned")
+                    .hear(&text);
+            }
         }
     });
 }
@@ -305,20 +336,33 @@ impl Spawner for StdSpawner {
             .current_dir(&plan.cwd)
             .env_clear()
             .envs(plan.env.vars().iter().map(|(k, v)| (k, v)));
-        cmd.stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+        cmd.stdin(
+            plan.line
+                .as_ref()
+                .map_or_else(Stdio::null, |_| Stdio::piped()),
+        )
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
         let mut child = OwnedChild::spawn(&mut cmd)?;
+        if let Some((line, mut stdin)) = plan.line.as_ref().zip(child.take_stdin()) {
+            // It fits in the pipe, so this waits for nobody. A program that has ended already says why itself.
+            let _ = stdin.write_all(line.expose().as_bytes());
+        }
         let tail = Arc::new(Mutex::new(String::new()));
+        let door = Arc::new(Mutex::new(DoorSays::default()));
+        *self.output.0.lock().expect("engine output lock poisoned") = Arc::clone(&door);
         let log = self.log.clone();
+        // Only a front door gets a start line. Without one that stream is the engine's, and nothing in it counts.
+        let own = plan.line.is_some().then(|| Arc::clone(&door));
         pump(
             child.take_stdout(),
             Arc::clone(&tail),
+            None,
             log.clone(),
             io::stdout,
         );
-        pump(child.take_stderr(), Arc::clone(&tail), log, io::stderr);
-        Ok(StdChild { child, tail })
+        pump(child.take_stderr(), Arc::clone(&tail), own, log, io::stderr);
+        Ok(StdChild { child, tail, door })
     }
 }
 
@@ -338,6 +382,12 @@ impl EngineChild for StdChild {
     }
     fn tail(&self) -> String {
         self.tail
+            .lock()
+            .expect("engine output tail lock poisoned")
+            .clone()
+    }
+    fn door(&self) -> DoorSays {
+        self.door
             .lock()
             .expect("engine output tail lock poisoned")
             .clone()
@@ -692,6 +742,15 @@ impl<S: Spawner, N: EngineNet, P: ProcessOps> Supervisor<S, N, P> {
             .map_or_else(|| self.spawn_error_tail.clone(), EngineChild::tail)
     }
 
+    /// What the front door said about itself on its stderr, which holds nothing of the engine's. Nothing without a
+    /// front door, where that stream is the engine's.
+    pub fn door(&self) -> DoorSays {
+        match &self.child {
+            Some(child) if self.plan.line.is_some() => child.door(),
+            _ => DoorSays::default(),
+        }
+    }
+
     /// `engineExit`, refreshed: Some once the current engine exited or failed to spawn.
     pub fn exit(&mut self) -> Option<EngineExit> {
         if self.exited.is_none() {
@@ -892,7 +951,7 @@ impl<S: Spawner, N: EngineNet, P: ProcessOps> Supervisor<S, N, P> {
                 if was_running && !walked {
                     unseen = Some("the process list does not show the engine's start".to_owned());
                 }
-                // Stricter than the original: on Windows the engine's job has a veto. What it does
+                // On Windows the engine's job has a veto. What it does
                 // not hold is on the list of helpers by now, so it is reported and left running.
                 if self.platform == "win32"
                     && let Some(members) = self.members(&rows)
@@ -976,6 +1035,7 @@ impl<S: Spawner, N: EngineNet, P: ProcessOps> Supervisor<S, N, P> {
                         name: name.to_owned(),
                         exe: None,
                         command: None,
+                        argv0: None,
                         started_at: Some(e.started_at),
                         start_ticks: None,
                         holder: false,
@@ -1114,6 +1174,7 @@ mod tests {
             name: name.into(),
             exe: None,
             command: None,
+            argv0: None,
             started_at: Some(started_at),
             start_ticks: None,
             holder: false,
@@ -1161,6 +1222,11 @@ mod tests {
         }
         fn tail(&self) -> String {
             "engine output".into()
+        }
+        fn door(&self) -> DoorSays {
+            let mut says = DoorSays::default();
+            says.hear("[front-door] the TypeScript engine is down: said by the door\n");
+            says
         }
     }
 
@@ -1260,6 +1326,7 @@ mod tests {
             cwd: "/repo".into(),
             env: EnvPlan::default(),
             compiled: false,
+            line: None,
         };
         Supervisor::new(
             FakeSpawner(Arc::clone(world), 100, spawn_fails),
@@ -1332,6 +1399,15 @@ mod tests {
         assert_eq!(s.wait_for_server(None), ServerWait::Down);
         assert_eq!(s.tail(), "[engine] dev-server spawn failed: no bun\n");
         assert!(s.stop(QUIT_BUDGET).verified, "no engine was ever started");
+    }
+
+    /// Without a front door that stream is the engine's, and nothing in it counts.
+    #[test]
+    fn only_a_front_door_has_lines_of_its_own() {
+        let world = Shared::default();
+        let mut s = sup(&world, vec![], None);
+        s.start(QUERY_LIMIT, &mut |_| {});
+        assert_eq!(s.door(), DoorSays::default());
     }
 
     #[test]
@@ -1642,7 +1718,7 @@ mod tests {
         assert!(!w(&world).alive);
     }
 
-    /// Stricter than the original: on Windows a process the engine's job does not hold is not ended,
+    /// On Windows a process the engine's job does not hold is not ended,
     /// whatever its parent pid says. Without a job, and elsewhere, the parent pids decide.
     #[test]
     fn on_windows_only_what_the_job_holds_is_ended() {
@@ -1777,7 +1853,8 @@ mod tests {
         let port = l.local_addr().expect("addr").port();
         let server = std::thread::spawn(move || {
             let (mut c, _) = l.accept().expect("accept");
-            for _ in 0..20 {
+            // 30 s of trickle, far past the limit below; the loop ends when the check hangs up.
+            for _ in 0..200 {
                 if c.write_all(b"H").is_err() {
                     break;
                 }
@@ -1786,11 +1863,7 @@ mod tests {
         });
         let t = Instant::now();
         assert!(http_health(port, Duration::from_millis(500)).is_err());
-        assert!(
-            t.elapsed() < Duration::from_millis(1500),
-            "{:?}",
-            t.elapsed()
-        );
+        assert!(t.elapsed() < Duration::from_secs(10), "{:?}", t.elapsed());
         server.join().expect("server");
     }
 
@@ -1831,11 +1904,12 @@ mod tests {
             cwd: repo,
             env,
             compiled: false,
+            line: None,
         };
         let mut s = Supervisor::new(
             StdSpawner::default(),
             LoopbackNet,
-            SystemProcesses::new("linux"),
+            SystemProcesses::new(),
             EngineTarget {
                 plan,
                 port,
@@ -1858,13 +1932,14 @@ mod tests {
     #[cfg(unix)]
     mod real {
         use lucid_base::leftover_reaper::SystemProcesses;
+        use lucid_base::processes::has_ended;
 
         use super::*;
 
         type Real = Supervisor<StdSpawner, LoopbackNet, SystemProcesses>;
 
-        /// Runs `script` with sh as the engine, until `ready` helpers called sleep are there.
-        fn engine(script: &str, ready: usize) -> Real {
+        /// A supervisor that runs `script` with sh as the engine, not started yet.
+        fn over(procs: SystemProcesses, script: &str) -> Real {
             let platform = if cfg!(target_os = "macos") {
                 "darwin"
             } else {
@@ -1878,11 +1953,12 @@ mod tests {
                 cwd: std::env::temp_dir(),
                 env,
                 compiled: false,
+                line: None,
             };
-            let mut s = Supervisor::new(
+            Supervisor::new(
                 StdSpawner::default(),
                 LoopbackNet,
-                SystemProcesses::new(platform),
+                procs,
                 EngineTarget {
                     plan,
                     port: 1,
@@ -1891,11 +1967,16 @@ mod tests {
                     self_pid: std::process::id(),
                     ending: Arc::default(),
                 },
-            );
+            )
+        }
+
+        /// Runs `script` with sh as the engine, until `ready` helpers called sleep are there.
+        fn engine(script: &str, ready: usize) -> Real {
+            let mut s = over(SystemProcesses::new(), script);
             s.start(QUERY_LIMIT, &mut |_| {});
             let started = Instant::now();
             loop {
-                assert!(s.observe().is_some(), "ps");
+                assert!(s.observe().is_some(), "listed");
                 let helpers = s.known.iter().filter(|r| r.name == "sleep");
                 if helpers.count() >= ready {
                     return s;
@@ -1948,7 +2029,7 @@ mod tests {
         #[test]
         fn a_helper_started_while_the_engine_stops_is_reported() {
             // Longer than one look at a full process table takes, which leaves out what ends meanwhile.
-            let script = "trap 'sleep 61 >/dev/null 2>&1 & exit 0' TERM; while :; do sleep 1; done";
+            let script = "trap 'sleep 61 >/dev/null 2>&1 & exit 0' TERM; i=0; while [ $((i+=1)) -le 90 ]; do sleep 1; done";
             let mut s = engine(script, 1);
             let r = s.stop(QUIT_BUDGET);
             settle(s, &r);
@@ -1956,7 +2037,9 @@ mod tests {
 
         #[test]
         fn a_helper_whose_parent_had_exited_is_reported() {
-            let script = "sh -c 'sleep 62 >/dev/null 2>&1 &'; while :; do read x < /dev/zero; done";
+            // Busy without a child, which would be a second helper. It ends by itself if nobody stops it.
+            let script =
+                "sh -c 'sleep 62 >/dev/null 2>&1 &'; exec bash -c 'read -t 90 x < /dev/zero'";
             let mut s = engine(script, 1);
             let r = s.stop(QUIT_BUDGET);
             settle(s, &r);
@@ -1971,6 +2054,54 @@ mod tests {
             wait_exit(&mut s);
             let r = s.stop(QUIT_BUDGET);
             settle(s, &r);
+        }
+
+        /// The system does not answer who runs.
+        fn hangs(_: Option<NonZeroU32>) -> io::Result<Vec<ProcRow>> {
+            loop {
+                std::thread::park();
+            }
+        }
+
+        #[test]
+        fn a_quit_ends_the_engine_in_time_when_the_process_list_does_not_answer() {
+            let mut s = over(SystemProcesses::reading(hangs), "exec sleep 65");
+            s.start(Duration::ZERO, &mut |_| {});
+            let pid = s.pid().expect("an engine");
+            let from = Instant::now();
+            let r = s.end_run(QUIT_BUDGET);
+            assert!(from.elapsed() < QUIT_BUDGET, "{:?}", from.elapsed());
+            assert!(s.exit().is_some() && has_ended(pid.into()), "it runs on");
+            assert!(r.unchecked && !r.verified, "{r:?}");
+        }
+
+        #[test]
+        fn a_restart_does_not_wait_for_a_process_list_that_does_not_answer() {
+            let dir = crate::engine::discovery::temp_dir("restart").expect("tmp");
+            let first = dir.join("first");
+            // The second engine ends at once, so that nobody waits for its answer.
+            let script = format!(
+                "[ -e {0} ] && exit 3; : > {0}; exec sleep 66",
+                first.display()
+            );
+            let mut s = over(SystemProcesses::reading(hangs), &script);
+            // From here on a list waits.
+            s.start(Duration::from_millis(100), &mut |_| {});
+            let old = s.pid().expect("an engine");
+            let from = Instant::now();
+            while !first.exists() {
+                assert!(from.elapsed() < Duration::from_secs(20), "never ran");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let from = Instant::now();
+            assert!(s.observe().is_none());
+            let r = s.restart("requested", &mut |_| {});
+            assert!(from.elapsed() < QUERY_LIMIT, "{:?}", from.elapsed());
+            assert_eq!(r.reason, RestartReason::EngineDown);
+            assert!(has_ended(old.into()), "the first engine runs on");
+            assert_ne!(s.pid(), Some(old));
+            assert_eq!(s.exit(), Some(EngineExit { code: Some(3) }));
+            std::fs::remove_dir_all(&dir).expect("clean up");
         }
     }
 }

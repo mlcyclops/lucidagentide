@@ -439,9 +439,9 @@ mod vectors {
     /// FIPS 180-4, `abc`.
     pub(super) const SHA256: &str =
         "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
-    /// RFC 4231 case 2.
+    /// RFC 4231 case 1.
     pub(super) const HMAC: &str =
-        "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843";
+        "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7";
 }
 
 /// The bytes of a hex constant.
@@ -503,8 +503,8 @@ fn known_answers(m: &dyn Module) -> Vec<KatResult> {
                 .is_ok_and(|d| d[..] == unhex(vectors::SHA256)[..]),
         ),
         (
-            "HMAC-SHA256 (RFC 4231 case 2)",
-            m.hmac(b"Jefe", b"what do ya want for nothing?")
+            "HMAC-SHA256 (RFC 4231 case 1)",
+            m.hmac(&[0x0b; 20], b"Hi There")
                 .is_ok_and(|d| d[..] == unhex(vectors::HMAC)[..]),
         ),
         ("DRBG returns distinct 32-byte draws", drawn && a != b),

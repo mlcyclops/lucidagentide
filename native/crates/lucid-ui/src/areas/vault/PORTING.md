@@ -87,8 +87,7 @@ Filled in per PR below as each screen lands.
 - An empty `last4` is treated as absent, matching the original's truthy check.
 - No icons on buttons or notes (the original draws shield, refresh, close, download glyphs).
 - Restore clears its passphrase when the request is sent, not when the reply lands; same end state.
-- Back up now clears both passphrase fields (and the meter) only after the file is saved, as the
-  original does; a refusal, write error or cancel keeps them.
+- Back up now clears both passphrase fields (and the meter) only after the file is saved; a refusal, write error or cancel keeps them.
 
 ### PR 2: Import from .env card
 
@@ -164,6 +163,5 @@ Filled in per PR below as each screen lands.
 - On Linux and Windows the editor name comes from compile-time `cfg` flags, not a user agent. The
   original's "Close the your text editor tab" wording is kept.
 - The typed value is wiped when the request is sent and when the dialog closes (also on drop), and
-  the field's undo history is dropped on close. The serialized request body (the `json!` value and
-  its `String`) is not zeroized, same as PR 1's rotate body.
+  the field's undo history is dropped on close.
 - Esc with a select open closes the select, not the dialog.

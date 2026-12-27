@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // Differential cases for desktop/acp.ts: rpcError, the one pure function. The client itself is covered by
-// tests/ts_acp.rs against real child processes.
+// src/acp/tests/ts_acp.rs against real child processes.
 import { rpcError } from "../../../../desktop/acp.ts";
 
 const MESSAGES: unknown[] = [undefined, "", "boom", "é🦀 failed", 5, null, "x".repeat(499), "🦀".repeat(400)];

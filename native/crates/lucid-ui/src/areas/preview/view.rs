@@ -74,7 +74,7 @@ pub(super) fn header(ui: &mut Ui, name: &str, mode: ZoomMode, zoom: f64) -> (Opt
     let mut press = None;
     let mut over = Rect::NOTHING;
     ui.horizontal(|ui| {
-        ui.heading("Preview");
+        // The title is in the panel's head, drawn by the shell.
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let group = ui.scope(|ui| {
                 if ui.button("+").clicked() {
@@ -100,6 +100,7 @@ pub(super) fn header(ui: &mut Ui, name: &str, mode: ZoomMode, zoom: f64) -> (Opt
                 }
             });
             over = group.response.rect;
+            crate::areas::remote::phone::button(ui);
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 ui.add(Label::new(RichText::new(name).weak()).truncate());
             });

@@ -205,4 +205,17 @@ describe("LiveTurn execution-owned recovery", () => {
     }
     for (const attachment of attachments) attachment.detach();
   });
+
+  test("an answered question is told to the other windows only when there can be some", () => {
+    for (const [tell, told] of [[false, []], [true, ["perm_1"]]] as const) {
+      const turn = new LiveTurn<Event>("prompt", "session", () => []);
+      const events: ObservedEvent[] = [];
+      turn.attach((e) => events.push(e));
+      turn.emit({ type: "permission", id: "perm_1" } as Event);
+      turn.resolvePermission("perm_1", tell);
+      turn.resolvePermission("perm_1", tell);
+      turn.resolvePermission("perm_9", tell);
+      expect(events.flatMap((e) => (e.type === "permission-resolved" ? [e.id] : []))).toEqual([...told]);
+    }
+  });
 });

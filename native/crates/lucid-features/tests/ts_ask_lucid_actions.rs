@@ -299,7 +299,7 @@ fn ts_validate_text_over_its_limit_drops_the_action() {
     assert!(valid(&s("docs", &"p".repeat(ACTION_LIMITS.prompt)), &k).is_some());
     let long = json!({ "kind": "spawn_lane", "label": "L".repeat(500), "params": { "name": "docs", "prompt": "p" } });
     assert_eq!(valid(&long, &k).unwrap().label, "Start agent \"docs\"");
-    // Limits count UTF-16 units, as TS `length` does: a crab is two.
+    // Limits count UTF-16 units: a crab is two.
     assert!(valid(&s(&"🦀".repeat(ACTION_LIMITS.name / 2), "p"), &k).is_some());
     assert!(valid(&s(&"🦀".repeat(ACTION_LIMITS.name / 2 + 1), "p"), &k).is_none());
 }

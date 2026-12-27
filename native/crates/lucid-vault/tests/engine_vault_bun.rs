@@ -60,6 +60,7 @@ fn as_json(entries: &VaultEntries) -> Value {
             m.workspace.as_ref().map(|w| json!({ "workspace": w })),
         );
         set("envName", m.env_name.as_ref().map(|t| json!(t)));
+        set("host", m.host.as_ref().map(|t| json!(t)));
         set("rotatedAt", m.rotated_at.map(number));
         set("expiresAt", m.expires_at.map(number));
         set("rotationIntervalDays", m.rotation_interval_days.map(number));
@@ -123,6 +124,7 @@ fn delta_of(change: &Value) -> VaultDelta {
                     .get("scope")
                     .map(|s| text(&s["workspace"]).unwrap_or_default()),
                 env_name: text(&m["envName"]),
+                host: text(&m["host"]),
                 added_at: m["addedAt"].as_f64(),
                 updated_at: m["updatedAt"].as_f64(),
                 rotated_at: m["rotatedAt"].as_f64(),

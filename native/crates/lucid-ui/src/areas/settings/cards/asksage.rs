@@ -7,14 +7,27 @@
 //! helpers the Models cards share: the engine reply unwrap, the note paragraph and the provider
 //! key row (`provCard`'s key part).
 
-use egui::{Color32, ComboBox, RichText, Ui};
-use lucid_ui_kit::widgets::{
-    ToastOpts, ToastTone, button, one_line_label, secret_field, text_field,
+use egui::{Ui, vec2};
+use lucid_ui_kit::look::look;
+use lucid_ui_kit::parts::form::{
+    Chip, Span, group_label, note_rich, rich, select as kit_select, toggle,
 };
+use lucid_ui_kit::parts::{
+    Button, ButtonKind, NoteTone, TextInput, Tone, badge, empty_state, section,
+};
+use lucid_ui_kit::type_scale::CAPTION;
+use lucid_ui_kit::widgets::{ToastOpts, ToastTone};
 use serde_json::{Value, json};
 
+use super::super::form::{
+    bare_row, field_width, icon_btn, marks, note, pick, prov, prov_head, prov_hint, rule,
+    trail_width, voice_row,
+};
 use super::{Card, CardReq};
-use crate::areas::settings::fetch::{Call, Fetch, Load, arr, b, ready, s};
+use crate::areas::ShellEvent;
+use crate::areas::providers::ProvidersChanged;
+use crate::areas::providers::hub_ui::KEY_NOT_CLEARED;
+use crate::areas::settings::fetch::{Call, Fetch, Load, arr, b, not_done, ready, refusal, s};
 use crate::areas::{AreaCtx, EngineCall};
 
 /// `KEY_NOT_SAVED` (`app.ts:6426`).
@@ -70,11 +83,6 @@ pub(super) fn asksage_key_gen(ctx: &egui::Context) -> u64 {
     ctx.data(|d| d.get_temp::<u64>(key_gen_id())).unwrap_or(0)
 }
 
-/// Width every text field and select in the Models cards shares (stacked fields line up).
-pub(super) fn field_width(ui: &Ui) -> f32 {
-    (ui.available_width() - 150.0).clamp(160.0, 420.0)
-}
-
 /// The `data` of an engine reply `{ ok, data }` (what `bridge.ts` `getData`/`post` keep): `None`
 /// for `ok: false`, a missing body or `data: null`.
 pub(super) fn data(v: &Value) -> Option<&Value> {
@@ -92,40 +100,7 @@ pub(super) fn ready_data(load: &Load) -> Option<&Value> {
     }
 }
 
-/// The tone of a `.set-note`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Tone {
-    /// Plain.
-    Info,
-    /// `.ok`.
-    Ok,
-    /// `.warn`.
-    Warn,
-    /// `.danger`.
-    Danger,
-}
-
-/// A `.set-note`: a wrapping paragraph, tinted by tone.
-pub(super) fn note(ui: &mut Ui, ctx: &AreaCtx<'_>, tone: Tone, text: &str) {
-    let tok = match tone {
-        Tone::Info => "",
-        Tone::Ok => "green-txt",
-        Tone::Warn => "amber-txt",
-        Tone::Danger => "red-txt",
-    };
-    let color = ctx
-        .palette()
-        .color(tok)
-        .unwrap_or_else(|| ui.visuals().text_color());
-    ui.label(RichText::new(text).color(color));
-}
-
-/// A theme color by token.
-pub(super) fn tok(ctx: &AreaCtx<'_>, name: &str, fallback: Color32) -> Color32 {
-    ctx.palette().color(name).unwrap_or(fallback)
-}
-
-/// A labeled select: a one-line label, then the combo. Returns the picked value when it changed.
+/// `.voice-row` with a select over `(value, label)`. Returns the picked value when it changed.
 /// Wrap it in `add_enabled_ui` to disable it (a clamped setting).
 pub(super) fn select(
     ui: &mut Ui,
@@ -133,27 +108,10 @@ pub(super) fn select(
     current: &str,
     options: &[(&'static str, &'static str)],
 ) -> Option<&'static str> {
-    let mut picked = None;
-    one_line_label(ui, label);
-    let width = field_width(ui);
-    let shown = options
-        .iter()
-        .find(|(v, _)| *v == current)
-        .map_or(current, |(_, t)| *t);
-    let resp = ComboBox::from_id_salt(label)
-        .width(width)
-        .truncate()
-        .selected_text(shown)
-        .show_ui(ui, |ui| {
-            for (v, t) in options {
-                if ui.selectable_label(*v == current, *t).clicked() && *v != current {
-                    picked = Some(*v);
-                }
-            }
-        });
-    ui.ctx()
-        .accesskit_node_builder(resp.response.id, |n| n.set_label(label));
-    picked
+    voice_row(ui, label, |ui, _| {
+        let width = ui.available_width();
+        pick(ui, label, current, width, options).1
+    })
 }
 
 /// The key part of a provider row (`provCard`, `app.ts:5059`): name, saved state, the masked
@@ -187,73 +145,112 @@ impl std::fmt::Debug for KeyRow {
 }
 
 impl KeyRow {
-    /// Draws the row for provider `p` (a `ProviderAuth`). Returns true when a save or clear
-    /// landed, so the card reloads what depends on the key (`renderSettings`).
-    pub(super) fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, p: &Value) -> bool {
-        let landed = self.land(ctx);
-        ui.add(egui::Label::new(RichText::new(s(p, "name")).strong()).truncate());
+    /// Settings was opened again: the typed key goes, a save under way stays. True when there is one.
+    pub(super) fn reopen(&mut self) -> bool {
+        self.text.clear();
+        self.save.busy()
+    }
+
+    /// Draws the row for provider `p` (a `ProviderAuth`). The card lands its replies with
+    /// [`KeyRow::land`].
+    pub(super) fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, p: &Value) {
         let env = s(p, "env");
-        if env.is_empty() {
-            return landed;
-        }
+        let set = b(p, "keySet");
+        let hint = s(p, "id");
+        prov(ui, |ui| {
+            prov_head(ui, None, s(p, "name"), &[], |ui| {
+                if set {
+                    badge(ui, &format!("key ••{}", s(p, "keyLast4")), Tone::Cyan);
+                } else {
+                    badge(ui, "not set", Tone::Neutral);
+                }
+            });
+            if !env.is_empty() {
+                self.key_row(ui, ctx, p, env);
+            }
+            let links: &[(&str, &str)] = if hint == "typesafe" {
+                &[("console.typesafe.ai", "https://console.typesafe.ai/")]
+            } else {
+                &[]
+            };
+            if let Some(text) = crate::areas::providers::hub::prov_hint(hint)
+                && let Some(url) = prov_hint(ui, &[Span::T(text)], links)
+            {
+                let _ = ctx.open_external(url);
+            }
+        });
+    }
+
+    /// The masked key box with Save and, once a key is saved, Clear.
+    fn key_row(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, p: &Value, env: &str) {
         let set = b(p, "keySet");
         let state = if set {
             format!("saved ••{} - type to replace", s(p, "keyLast4"))
         } else {
             format!("Paste {env}…")
         };
-        ui.add(egui::Label::new(RichText::new(state).weak()).truncate());
-        ui.horizontal(|ui| {
-            ui.spacing_mut().text_edit_width = field_width(ui);
-            secret_field(ui, &mut self.text, env);
-            ui.add_enabled_ui(!self.save.busy(), |ui| {
-                if button(ui, "Save").clicked() {
-                    let key = self.text.trim();
-                    if key.is_empty() {
-                        ctx.toast(
-                            ToastOpts::new("Nothing to save", "Paste a key first.")
-                                .tone(ToastTone::Warn)
-                                .timeout(2000.0),
-                        );
-                    } else {
-                        env.clone_into(&mut self.env);
-                        self.clearing = false;
-                        self.save.send(
-                            ctx,
-                            EngineCall::post(
-                                "/api/auth/key",
-                                json!({ "env": env, "key": key }).to_string(),
-                            ),
-                        );
+        let buttons: &[(&str, &str)] = if set {
+            &[("check", "Save"), ("", "Clear")]
+        } else {
+            &[("check", "Save")]
+        };
+        let w = field_width(ui, trail_width(ui, &[buttons]));
+        let text = &mut self.text;
+        let mut pressed = None;
+        let busy = self.save.busy();
+        bare_row(
+            ui,
+            w,
+            |ui| ui.add(TextInput::new(text, env).hint(&state).secret().width(w)),
+            |ui| {
+                ui.add_enabled_ui(!busy, |ui| {
+                    if icon_btn(ui, "check", "Save", ButtonKind::Ok).clicked() {
+                        pressed = Some(false);
                     }
-                }
-                if set && button(ui, "Clear").clicked() {
-                    env.clone_into(&mut self.env);
-                    self.clearing = true;
-                    self.save.send(
-                        ctx,
-                        EngineCall::post(
-                            "/api/auth/key",
-                            json!({ "env": env, "key": "" }).to_string(),
-                        ),
-                    );
-                }
-            });
-        });
-        landed
+                    if set && ui.add(Button::new("Clear")).clicked() {
+                        pressed = Some(true);
+                    }
+                });
+            },
+        );
+        let Some(clear) = pressed else { return };
+        let key = if clear { "" } else { self.text.trim() };
+        if !clear && key.is_empty() {
+            ctx.toast(
+                ToastOpts::new("Nothing to save", "Paste a key first.")
+                    .tone(ToastTone::Warn)
+                    .timeout(2000.0),
+            );
+            return;
+        }
+        let body = json!({ "env": env, "key": key }).to_string();
+        env.clone_into(&mut self.env);
+        self.clearing = clear;
+        self.save.send(ctx, EngineCall::post("/api/auth/key", body));
     }
 
-    fn land(&mut self, ctx: &AreaCtx<'_>) -> bool {
+    /// Lands a save or clear, drawn or not; true when one landed.
+    pub(super) fn land(&mut self, ctx: &AreaCtx<'_>) -> bool {
         let Some(r) = self.save.poll() else {
             return false;
         };
+        let env = &self.env;
         if self.clearing {
-            self.text.clear();
+            if refusal(&r).is_some() {
+                not_done(
+                    ctx,
+                    &format!("{env} not removed"),
+                    KEY_NOT_CLEARED.to_owned(),
+                );
+            } else {
+                self.text.clear();
+                ctx.raise(ShellEvent::of(ProvidersChanged::Known));
+            }
             return true;
         }
-        let env = &self.env;
         if r.as_ref().ok().and_then(data).is_some() {
             self.text.clear();
+            ctx.raise(ShellEvent::of(ProvidersChanged::Known));
             ctx.toast(
                 ToastOpts::new(
                     format!("{env} saved"),
@@ -305,10 +302,16 @@ pub(in crate::areas::settings) fn create() -> Box<dyn Card> {
 }
 
 #[derive(Debug)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is one thing the card remembers"
+)]
 struct AskSage {
     cfg: Fetch,
     auth: Fetch,
     datasets: Fetch,
+    /// Whether the datasets section is unfolded.
+    datasets_open: bool,
     personas: Fetch,
     key: KeyRow,
     base: String,
@@ -316,6 +319,10 @@ struct AskSage {
     save_base: Call,
     base_sent: String,
     ds_call: Call,
+    /// The datasets as the user picked them, from the first press until the engine tells the same list, and
+    /// whether a press came while a save was under way.
+    ds_want: Option<Vec<String>>,
+    ds_again: bool,
     persona_call: Call,
     persona_sent: String,
     managed: Fetch,
@@ -333,6 +340,7 @@ impl Default for AskSage {
             cfg: Fetch::new("/api/asksage"),
             auth: Fetch::new("/api/auth"),
             datasets: Fetch::new("/api/asksage/datasets"),
+            datasets_open: false,
             personas: Fetch::new("/api/asksage/personas"),
             key: KeyRow::default(),
             base: String::new(),
@@ -340,6 +348,8 @@ impl Default for AskSage {
             save_base: Call::default(),
             base_sent: String::new(),
             ds_call: Call::default(),
+            ds_want: None,
+            ds_again: false,
             persona_call: Call::default(),
             persona_sent: String::new(),
             managed: Fetch::new("/api/managed"),
@@ -353,8 +363,13 @@ impl Default for AskSage {
 
 impl AskSage {
     fn land(&mut self, ctx: &AreaCtx<'_>) {
+        if self.key.land(ctx) {
+            self.auth.reload(ctx);
+            self.cfg.reload(ctx);
+            self.account_changed = true;
+        }
         // `app.ts:20651`: the provider list is re-read so an enclave box ticked a moment ago counts.
-        // A failed read counts as no providers: stricter than the original.
+        // A failed read counts as no providers.
         if let Some(r) = self.lp_call.poll() {
             let providers = r
                 .ok()
@@ -373,8 +388,7 @@ impl AskSage {
                 None => self.send_only(ctx, &Value::Bool(true)),
             }
         }
-        // The original announces ON/off whatever the reply was (`app.ts:20671`). A message that
-        // says cloud providers are refused must be true, so only a confirming reply announces it.
+        // Only a reply that confirms the new state is announced as it.
         if let Some(r) = self.only_call.poll() {
             let confirmed = r
                 .as_ref()
@@ -432,10 +446,28 @@ impl AskSage {
             }
             self.cfg.reload(ctx);
         }
-        if self.ds_call.poll().is_some() {
-            self.cfg.reload(ctx);
+        self.land_rag(ctx);
+    }
+
+    /// The replies to a dataset or persona pick.
+    fn land_rag(&mut self, ctx: &AreaCtx<'_>) {
+        if let Some(r) = self.ds_call.poll() {
+            if std::mem::take(&mut self.ds_again) {
+                self.send_datasets(ctx);
+            } else {
+                if let Some(why) = refusal(&r) {
+                    self.ds_want = None;
+                    not_done(ctx, "Datasets not changed", why);
+                }
+                self.cfg.reload(ctx);
+            }
         }
-        if self.persona_call.poll().is_some() {
+        if let Some(r) = self.persona_call.poll() {
+            self.cfg.reload(ctx);
+            if let Some(why) = refusal(&r) {
+                not_done(ctx, "RAG persona not changed", why);
+                return;
+            }
             let (title, desc) = if self.persona_sent.is_empty() {
                 (
                     "RAG persona cleared".to_owned(),
@@ -448,8 +480,18 @@ impl AskSage {
                 )
             };
             ctx.toast(ToastOpts::new(title, desc).timeout(2600.0));
-            self.cfg.reload(ctx);
         }
+    }
+
+    /// Saves the picked datasets, one call at a time so that the last list is the one that stays.
+    fn send_datasets(&mut self, ctx: &AreaCtx<'_>) {
+        if self.ds_call.busy() {
+            self.ds_again = true;
+            return;
+        }
+        let body = json!({ "datasets": self.ds_want }).to_string();
+        self.ds_call
+            .send(ctx, EngineCall::post("/api/asksage", body));
     }
 
     fn send_only(&mut self, ctx: &AreaCtx<'_>, only: &Value) {
@@ -473,12 +515,13 @@ impl AskSage {
         } else {
             locked || only
         };
+        let about = format!("{LOCKDOWN_DETAIL}. Direct providers are hidden in the model picker.");
         let resp = ui
-            .add_enabled(
-                // Disabled until the organization's policy is known.
-                m.is_some() && !locked && !busy,
-                egui::Checkbox::new(&mut on, LOCKDOWN_LABEL),
-            )
+            // Disabled until the organization's policy is known.
+            .add_enabled_ui(m.is_some() && !locked && !busy, |ui| {
+                toggle(ui, &mut on, LOCKDOWN_LABEL, &[Span::T(&about)])
+            })
+            .inner
             .on_hover_text(LOCKDOWN_TIP);
         if resp.changed() {
             if on {
@@ -489,24 +532,27 @@ impl AskSage {
                 self.send_only(ctx, &Value::Bool(false));
             }
         }
-        ui.label(format!(
-            "{LOCKDOWN_DETAIL}. Direct providers are hidden in the model picker."
-        ));
         if locked {
             let org = m
                 .map(|m| s(m, "orgName"))
                 .filter(|o| !o.is_empty())
                 .unwrap_or("your organization");
-            note(
+            note_rich(
                 ui,
-                ctx,
-                Tone::Info,
-                &format!("Managed by {org} - gov-gateway-only routing is enforced."),
+                NoteTone::Plain,
+                "shield",
+                &[
+                    Span::T("Managed by "),
+                    Span::B(org),
+                    Span::T(" - gov-gateway-only routing is enforced."),
+                ],
             );
         }
     }
 
+    #[expect(clippy::too_many_lines, reason = "one section, top to bottom")]
     fn datasets_ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, a: &Value) {
+        let l = look(ui.ctx());
         let Some(list) = ready_data(self.datasets.poll(ctx))
             .and_then(Value::as_array)
             .cloned()
@@ -518,78 +564,118 @@ impl AskSage {
             .cloned()
             .unwrap_or_default();
         // Kept in the engine's order: it restarts omp when the joined list changes (`dev.ts:6384`).
-        let mut sel: Vec<&str> = Vec::new();
+        let mut sel: Vec<String> = Vec::new();
         for d in arr(a, "datasets").iter().filter_map(Value::as_str) {
-            if !sel.contains(&d) {
-                sel.push(d);
+            if !sel.iter().any(|x| x == d) {
+                sel.push(d.to_owned());
             }
         }
-        egui::CollapsingHeader::new(format!("Gov datasets & persona  {}/{} selected", sel.len(), list.len()))
-            .id_salt("set.datasets")
-            .show(ui, |ui| {
-                ui.label("Pick knowledge bases to ground answers on, then chat with the AskSage RAG model.");
-                if list.is_empty() {
-                    ui.label(RichText::new("No datasets on this account.").weak());
+        if let Some(want) = &self.ds_want {
+            if self.ds_call.busy() || self.cfg.pending() {
+                sel.clone_from(want);
+            } else {
+                self.ds_want = None;
+            }
+        }
+        let title = "Gov datasets & persona";
+        let count = format!("{}/{} selected", sel.len(), list.len());
+        let mut open = self.datasets_open;
+        section(ui, title, &count, &mut open, |ui| {
+            ui.spacing_mut().item_spacing = vec2(6.0, 9.0);
+            rich(
+                ui,
+                &marks(
+                    "Pick knowledge bases to ground answers on, then chat with the **AskSage RAG** model.",
+                ),
+                CAPTION,
+                l.txt_4,
+            );
+            if list.is_empty() {
+                empty_state(ui, "No datasets on this account.");
+            }
+            let mut toggled = None;
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+                for d in list.iter().filter_map(Value::as_str) {
+                    let on = sel.iter().any(|x| x == d);
+                    let tip = format!(
+                        "Click to {} RAG grounding",
+                        if on { "remove from" } else { "use for" }
+                    );
+                    let name = tidy(d);
+                    let mut chip = Chip::new(&l.dataset, &name).selected(on);
+                    if on {
+                        chip = chip.icon("check", 11.0);
+                    }
+                    let r = ui.add(chip).on_hover_text(format!("{d}\n{tip}"));
+                    if r.clicked() {
+                        toggled = Some(d.to_owned());
+                    }
                 }
-                let mut toggled = None;
-                ui.horizontal_wrapped(|ui| {
-                    for d in list.iter().filter_map(Value::as_str) {
-                        let on = sel.contains(&d);
-                        let tip = format!("Click to {} RAG grounding", if on { "remove from" } else { "use for" });
-                        let r = ui.selectable_label(on, tidy(d)).on_hover_text(format!("{d}\n{tip}"));
-                        if r.clicked() {
-                            toggled = Some(d.to_owned());
+            });
+            if let Some(d) = toggled {
+                if let Some(at) = sel.iter().position(|x| *x == d) {
+                    sel.remove(at);
+                } else {
+                    sel.push(d);
+                }
+                self.ds_want = Some(sel);
+                self.send_datasets(ctx);
+            }
+            let pid = s(a, "persona");
+            let pdesc = personas
+                .iter()
+                .find(|p| s(p, "id") == pid)
+                .map_or("", |p| s(p, "description"));
+            let label = |id: &str, desc: &str| {
+                let short: String = tidy(desc).chars().take(28).collect();
+                if desc.is_empty() {
+                    format!("#{id}")
+                } else {
+                    format!("#{id} · {short}")
+                }
+            };
+            let current = if pid.is_empty() {
+                "None".to_owned()
+            } else {
+                label(pid, pdesc)
+            };
+            rule(ui);
+            let mut chose = None;
+            voice_row(ui, "RAG persona", |ui, r| {
+                let r = r.clone();
+                r.on_hover_text("Applied server-side by AskSage on grounded /query turns (persona id). Unlike the composer persona - which adds scanned, delimited guidance to any model - no text enters your prompt here, so no scan is needed.");
+                let width = ui.available_width();
+                let resp = kit_select(ui, "ragPersona", width, current, |ui| {
+                    group_label(ui, "RAG persona native · /query");
+                    if ui
+                        .selectable_label(pid.is_empty(), "No persona - plain grounded RAG")
+                        .clicked()
+                    {
+                        chose = Some(String::new());
+                    }
+                    for p in &personas {
+                        let id = s(p, "id");
+                        if ui
+                            .selectable_label(id == pid, label(id, s(p, "description")))
+                            .clicked()
+                        {
+                            chose = Some(id.to_owned());
                         }
                     }
                 });
-                if let Some(d) = toggled {
-                    let mut next: Vec<&str> = sel.iter().copied().filter(|x| *x != d).collect();
-                    if !sel.contains(&d.as_str()) {
-                        next.push(&d);
-                    }
-                    self.ds_call
-                        .send(ctx, EngineCall::post("/api/asksage", json!({ "datasets": next }).to_string()));
-                }
-                let pid = s(a, "persona");
-                let pdesc = personas
-                    .iter()
-                    .find(|p| s(p, "id") == pid)
-                    .map_or("", |p| s(p, "description"));
-                let label = |id: &str, desc: &str| {
-                    let short: String = tidy(desc).chars().take(28).collect();
-                    if desc.is_empty() { format!("#{id}") } else { format!("#{id} · {short}") }
-                };
-                let current = if pid.is_empty() { "None".to_owned() } else { label(pid, pdesc) };
-                one_line_label(ui, "RAG persona")
-                    .on_hover_text("Applied server-side by AskSage on grounded /query turns (persona id). Unlike the composer persona - which adds scanned, delimited guidance to any model - no text enters your prompt here, so no scan is needed.");
-                let mut chose = None;
-                let resp = ComboBox::from_id_salt("ragPersona")
-                    .width(field_width(ui))
-                    .truncate()
-                    .selected_text(current)
-                    .show_ui(ui, |ui| {
-                        ui.label(RichText::new("RAG persona native · /query").weak());
-                        if ui.selectable_label(pid.is_empty(), "No persona - plain grounded RAG").clicked() {
-                            chose = Some(String::new());
-                        }
-                        for p in &personas {
-                            let id = s(p, "id");
-                            if ui
-                                .selectable_label(id == pid, label(id, s(p, "description")))
-                                .clicked()
-                            {
-                                chose = Some(id.to_owned());
-                            }
-                        }
-                    });
                 ui.ctx()
                     .accesskit_node_builder(resp.response.id, |n| n.set_label("RAG persona"));
-                if let Some(id) = chose {
-                    self.persona_call
-                        .send(ctx, EngineCall::post("/api/asksage", json!({ "persona": id }).to_string()));
-                    self.persona_sent = id;
-                }
             });
+            if let Some(id) = chose {
+                self.persona_call.send(
+                    ctx,
+                    EngineCall::post("/api/asksage", json!({ "persona": id }).to_string()),
+                );
+                self.persona_sent = id;
+            }
+        });
+        self.datasets_open = open;
     }
 }
 
@@ -599,7 +685,7 @@ impl Card for AskSage {
     }
 
     fn reopen(&mut self) -> bool {
-        self.lp_call.busy() || self.only_call.busy()
+        self.key.reopen() || self.lp_call.busy() || self.only_call.busy()
     }
 
     fn ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>, _req: &mut CardReq) {
@@ -608,12 +694,8 @@ impl Card for AskSage {
         let gw = ready_data(self.auth.poll(ctx))
             .and_then(|a| arr(a, "gateway").first())
             .cloned();
-        if let Some(p) = gw
-            && self.key.ui(ui, ctx, &p)
-        {
-            self.auth.reload(ctx);
-            self.cfg.reload(ctx);
-            self.account_changed = true;
+        if let Some(p) = gw {
+            self.key.ui(ui, ctx, &p);
         }
         if std::mem::take(&mut self.account_changed) {
             self.datasets = Fetch::new("/api/asksage/datasets");
@@ -625,33 +707,36 @@ impl Card for AskSage {
             return;
         };
         let Some(a) = data(&a).cloned() else {
-            ui.label(RichText::new("The engine did not report the gateway.").weak());
+            note(ui, "The engine did not report the gateway.");
             return;
         };
         if !self.base_seeded {
             s(&a, "base").clone_into(&mut self.base);
             self.base_seeded = true;
         }
-        ui.horizontal(|ui| {
-            ui.spacing_mut().text_edit_width = field_width(ui);
-            text_field(ui, &mut self.base, "AskSage base URL");
-            if self.base.trim().is_empty() {
-                // The placeholder (the kit field has none yet).
-                ui.label(RichText::new(DEFAULT_BASE).weak());
-            }
-            ui.add_enabled_ui(!self.save_base.busy(), |ui| {
-                if button(ui, "Save URL").clicked() {
-                    self.base.trim().clone_into(&mut self.base_sent);
-                    self.save_base.send(
-                        ctx,
-                        EngineCall::post(
-                            "/api/asksage",
-                            json!({ "baseUrl": self.base_sent }).to_string(),
-                        ),
-                    );
-                }
-            });
-        });
+        let w = field_width(ui, trail_width(ui, &[&[("check", "Save URL")]]));
+        let busy = self.save_base.busy();
+        let base = &mut self.base;
+        let (_, save) = bare_row(
+            ui,
+            w,
+            |ui| {
+                let field = TextInput::new(base, "AskSage base URL").hint(DEFAULT_BASE);
+                ui.add(field.width(w))
+            },
+            |ui| {
+                ui.add_enabled_ui(!busy, |ui| {
+                    icon_btn(ui, "check", "Save URL", ButtonKind::Ok).clicked()
+                })
+                .inner
+            },
+        );
+        if save {
+            self.base.trim().clone_into(&mut self.base_sent);
+            let body = json!({ "baseUrl": self.base_sent }).to_string();
+            self.save_base
+                .send(ctx, EngineCall::post("/api/asksage", body));
+        }
         let m = ready_data(self.managed.poll(ctx)).cloned();
         self.lockdown_ui(ui, ctx, &a, m.as_ref());
         let locked = m
@@ -662,18 +747,18 @@ impl Card for AskSage {
             self.datasets_ui(ui, ctx, &a);
         }
         if b(&a, "configured") {
-            note(
+            note_rich(
                 ui,
-                ctx,
-                Tone::Ok,
-                "Gov gateway active - AskSage models appear in the picker, with monthly-usage and scanned personas.",
+                NoteTone::Ok,
+                "check",
+                &marks(
+                    "Gov gateway active - AskSage models appear in the picker, with monthly-usage and scanned personas.",
+                ),
             );
         } else {
             note(
                 ui,
-                ctx,
-                Tone::Info,
-                "Add your ASKSAGE_API_KEY above to enable gov models, usage, and personas.",
+                "Add your `ASKSAGE_API_KEY` above to enable gov models, usage, and personas.",
             );
         }
     }

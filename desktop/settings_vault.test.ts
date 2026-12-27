@@ -11,10 +11,13 @@ import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { _setVaultBackendForTest, openSealed, readVault, sealSecrets, SECRETS_FILE, type OsKeyStore } from "./engine_vault.ts";
+import { pathToFileURL } from "node:url";
+import { _setVaultBackendForTest, keyringAnswered, openSealed, readKeyringInBackground, readVault, sealSecrets, SECRETS_FILE, updateVault, type OsKeyStore } from "./engine_vault.ts";
+import { HostConfirmRequired, type LocalProviderDef } from "./local_providers.ts";
+import { mayHoldGlobalEnv } from "./env_name_policy.ts";
 import {
-  _setSettingsIoForTest, addKeyAccount, applyEnv, collabP2PConfig, keyVaultStatus, listMcpServers, load, providerAccounts, save,
-  setCollabP2P, setDeveloperMode, setKey, upsertMcpServer, type GuiSettings,
+  _setSettingsIoForTest, addKeyAccount, applyEnv, collabP2PConfig, configureSettingsPath, keyVaultStatus, listMcpServers, load, mcpServersForAcp, providerAccounts, reloadEnv, save,
+  removeLocalProvider, setCollabP2P, setDeveloperMode, setKey, upsertLocalProvider, upsertMcpServer, type GuiSettings,
 } from "./settings_store.ts";
 
 const ENV_KEYS = ["LUCID_GUI_SETTINGS_FILE", "LUCID_ENGINE_VAULT_DIR", "LUCID_VAULT_TEST_KEY", "LUCID_VAULT_TEST_KEY_2", "LUCID_VAULT_TEST_REGION"] as const;
@@ -183,6 +186,83 @@ describe("an unreadable vault", () => {
   });
 });
 
+describe("a secret and the address it was entered for", () => {
+  test("an MCP server saved with a new address and no token has none, also while the vault cannot be read", () => {
+    scratch();
+    const key = randomBytes(32);
+    useFakeStore(key);
+    upsertMcpServer({ name: "kept", url: "https://kept.example", token: "tok-kept" });
+    const moved = upsertMcpServer({ name: "moved", url: "https://old.example", token: "tok-old" });
+    useFakeStore(randomBytes(32)); // the vault cannot be read now
+    quiet(() => upsertMcpServer({ id: moved.id, name: "moved", url: "https://new.example" }));
+    useFakeStore(key); // and can again
+    expect(listMcpServers().map((e) => [e.url, e.token])).toEqual([["https://kept.example", "tok-kept"], ["https://new.example", undefined]]);
+    expect(mcpServersForAcp().filter((e) => e.url === "https://new.example").map((e) => e.headers)).toEqual([[]]);
+  });
+
+  test("a new TURN server gets the credential only when it comes along, also while the vault cannot be read", () => {
+    scratch();
+    const key = randomBytes(32);
+    useFakeStore(key);
+    setCollabP2P({ iceUrls: ["stun:s.example", "turn:old.example"], turnUsername: "u", turnCredential: "cred-old" });
+    setCollabP2P({ iceUrls: ["turn:old.example", "stun:other.example"] }); // no new TURN server
+    expect(collabP2PConfig().turnCredential).toBe("cred-old");
+    useFakeStore(randomBytes(32));
+    quiet(() => setCollabP2P({ iceUrls: ["turn:old.example", "turns:new.example"] }));
+    useFakeStore(key);
+    expect(collabP2PConfig().turnCredential).toBeUndefined();
+    setCollabP2P({ iceUrls: ["turn:newer.example"], turnCredential: "cred-newer" });
+    expect(collabP2PConfig().turnCredential).toBe("cred-newer");
+    setCollabP2P({ iceUrls: ["turn:last.example"] }); // the vault can be read: the same rule
+    expect(collabP2PConfig().turnCredential).toBeUndefined();
+  });
+
+  test("a local provider's own key goes with the provider, and when the provider stops naming it", () => {
+    const { vault } = scratch();
+    const store = useFakeStore();
+    const own = "lpkey_lp_x";
+    const at = (baseUrl: string, vaultRef?: string): LocalProviderDef => ({
+      id: "lp_x", name: "X", ompProvider: "lp-x", baseUrl, api: "openai-completions", authKind: vaultRef ? "bearer" : "none", vaultRef,
+      zone: "internal", models: [{ id: "m" }], enabled: true, createdAt: 1, updatedAt: 1,
+    });
+    const typeKey = (): void => { updateVault(vault, { set: { [own]: "key-for-a" }, del: [] }); };
+    typeKey();
+    upsertLocalProvider(at("https://a.example/v1", own));
+    expect(() => upsertLocalProvider(at("https://b.example/v1", own))).toThrow(HostConfirmRequired); // the control
+    // Removed and added again with the same id at another host: the key for the first host is not there any more.
+    removeLocalProvider("lp_x");
+    expect(onDisk(vault, store)).toEqual({});
+    upsertLocalProvider(at("https://b.example/v1", own));
+    // Saved without the key and then with it at a third host.
+    typeKey();
+    upsertLocalProvider(at("https://b.example/v1"));
+    expect(onDisk(vault, store)).toEqual({});
+    upsertLocalProvider(at("https://c.example/v1", own));
+    expect(onDisk(vault, store)).toEqual({});
+  });
+
+  test("the Share form's save, all four fields with an empty credential, gives a new TURN server none", () => {
+    for (const role of ["alone", "owner"] as const) {
+      scratch();
+      if (role === "owner") configureSettingsPath({ role: "owner", token: "t".repeat(32), port: 1 });
+      const key = randomBytes(32);
+      useFakeStore(key);
+      setCollabP2P({ preferDirect: true, iceUrls: ["turn:old.example"], turnUsername: "u", turnCredential: "cred-old" });
+      useFakeStore(randomBytes(32)); // the vault cannot be read, so the form shows an empty field and sends it
+      quiet(() => setCollabP2P({ preferDirect: true, iceUrls: ["turn:new.example"], turnUsername: "u", turnCredential: "" }));
+      useFakeStore(key);
+      expect([role, collabP2PConfig().iceUrls, collabP2PConfig().turnCredential]).toEqual([role, ["turn:new.example"], undefined]);
+      // An empty field with the servers of before changes nothing while the vault cannot be read.
+      setCollabP2P({ iceUrls: ["turn:new.example"], turnCredential: "cred-new" });
+      useFakeStore(randomBytes(32));
+      quiet(() => setCollabP2P({ preferDirect: false, iceUrls: ["turn:new.example"], turnUsername: "u", turnCredential: "" }));
+      useFakeStore(key);
+      expect([role, collabP2PConfig().turnCredential]).toEqual([role, "cred-new"]);
+      configureSettingsPath(null);
+    }
+  });
+});
+
 // Engine A is this module; engine B is another process sharing the directory (simulated by writing the
 // sealed vault directly, so none of A's caches see it coming).
 describe("several engines sharing one vault", () => {
@@ -270,5 +350,78 @@ describe("plaintext copies after a migration", () => {
     writeFileSync(corrupt, torn);
     quiet(() => load());
     expect(readFileSync(corrupt, "utf8")).toBe(torn.replace(SECRET.key, "[moved to OS vault]").replace(SECRET.mcp, "[moved to OS vault]"));
+  });
+});
+
+describe("settings loaded while the keyring is silent", () => {
+  for (const owned of [false, true]) {
+    test(`a save after it has answered keeps the secrets the object never showed${owned ? " (one owner of the file)" : ""}`, async () => {
+      const { file, vault } = scratch();
+      const store = useFakeStore();
+      try {
+        const s = load();
+        s.mcpServers = [{ id: "mcp-1", name: "Docs", transport: "http", url: "https://mcp.example.com", token: SECRET.mcp, enabled: true }];
+        save(s); // under the name a secret has without an owner
+        if (owned) configureSettingsPath({ role: "owner", token: "t".repeat(32) });
+        const key = store.read() as Buffer;
+        const answer = Promise.withResolvers<Buffer>();
+        _setVaultBackendForTest(() => ({ ...store, readLater: () => answer.promise }));
+        readKeyringInBackground(() => {});
+        const early = quiet(() => load());
+        expect(early.mcpServers![0]!.token).toBeUndefined();
+        early.username = "operator";
+        answer.resolve(key);
+        expect(await keyringAnswered(vault, 1000)).toBe(true);
+        save(early);
+        expect(load()).toMatchObject({ username: "operator", mcpServers: [{ id: "mcp-1", token: SECRET.mcp }] });
+        expect(readFileSync(file, "utf8")).not.toContain(SECRET.mcp);
+      } finally { configureSettingsPath(null); }
+    });
+  }
+
+  test("a key under a reserved name stays out of the environment, also when the keyring answers first", async () => {
+    const { vault } = scratch();
+    const store = useFakeStore();
+    const s = load();
+    s.keys = { NODE_OPTIONS: SECRET.key };
+    save(s);
+    const before = process.env.NODE_OPTIONS;
+    _setVaultBackendForTest(() => ({ ...store, readLater: async () => store.read() }));
+    try {
+      readKeyringInBackground(() => reloadEnv(mayHoldGlobalEnv));
+      load();
+      expect(await keyringAnswered(vault, 1000)).toBe(true);
+      applyEnv(mayHoldGlobalEnv);
+      expect(process.env.NODE_OPTIONS).toBe(before);
+    } finally {
+      if (before === undefined) delete process.env.NODE_OPTIONS; else process.env.NODE_OPTIONS = before;
+    }
+  });
+
+  test("a reload before any rule is named puts no saved key into the environment", () => {
+    const { file } = scratch();
+    // A process of its own: the rule is kept by the module, and other tests here have named one.
+    const from = (name: string): string => JSON.stringify(pathToFileURL(join(import.meta.dir, name)).href);
+    const script = `
+      const { _setVaultBackendForTest } = await import(${from("engine_vault.ts")});
+      const { load, reloadEnv, save } = await import(${from("settings_store.ts")});
+      const key = Buffer.alloc(32, 7);
+      _setVaultBackendForTest(() => ({ kind: "dpapi", read: () => key, create: () => true }));
+      const s = load(); s.keys = { LUCID_VAULT_TEST_KEY: "saved" }; save(s);
+      reloadEnv();
+      console.log(JSON.stringify(process.env.LUCID_VAULT_TEST_KEY ?? null));`;
+    const env = { ...process.env, LUCID_GUI_SETTINGS_FILE: file };
+    delete env.LUCID_VAULT_TEST_KEY;
+    const ran = Bun.spawnSync([process.execPath, "-e", script], { env });
+    expect(ran.stdout.toString().trim() + ran.stderr.toString()).toBe("null");
+  });
+
+  test("saving a key meanwhile gives the reason", () => {
+    const { file } = scratch();
+    _setVaultBackendForTest(() => ({ kind: "libsecret", read: () => ({ missing: "unreadable", slow: true, detail: "The keyring has not answered yet" }), create: () => { throw new Error("no key may be made"); } }));
+    const s = load();
+    s.keys = { LUCID_VAULT_TEST_KEY: SECRET.key };
+    expect(() => save(s)).toThrow(/has not answered yet/);
+    expect(existsSync(file) ? readFileSync(file, "utf8") : "").not.toContain(SECRET.key);
   });
 });

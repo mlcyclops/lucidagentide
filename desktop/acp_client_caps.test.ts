@@ -69,10 +69,10 @@ describe("every ACP client that ANSWERS an elicitation also ADVERTISES it", () =
     expect(src).toContain(`from "./acp_client_caps.ts"`);
     // And it must actually PASS it to initialize, not just import it.
     expect(src).toMatch(/clientCapabilities:\s*ACP_INTERACTIVE_CLIENT_CAPS/);
-    // P-FLEET.L15 (ADR-0338): and it must answer with the SHARED answerer. Advertising the capability
+    // P-FLEET.L15 (ADR-0338), P-ASK.2 (ADR-0863): and it must read and answer the form with the SHARED module. Advertising the capability
     // correctly while hand-rolling the answer is the second half of the same bug, and it is worse: omp
     // asks, the client answers something malformed, and the call is denied with no prompt anywhere.
-    expect(src).toContain("elicitationAnswer");
+    expect(src).toContain("toolApproval(params)");
   });
 
   test.each(CLIENTS)("%s does not hand-roll the options path", (file) => {

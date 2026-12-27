@@ -105,7 +105,7 @@ fn digits(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
 }
 
-/// A digit string as a number; huge values saturate (they fail the range check like the TS's).
+/// A digit string as a number; huge values saturate (they fail the range check).
 fn num(s: &str) -> u64 {
     s.parse().unwrap_or(u64::MAX)
 }
