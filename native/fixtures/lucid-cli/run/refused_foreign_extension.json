@@ -1,0 +1,38 @@
+{
+ "source": {
+  "sha": "3091e43f7742fe20f9b11d942d0dc082e4cc91b7",
+  "launcher": "harness/launcher/lucid_acp.ts",
+  "exporter": "native/fixtures/lucid-cli/export_run.ts"
+ },
+ "mode": "refused_foreign_extension",
+ "argv": [
+  "-e",
+  "mine.ts"
+ ],
+ "env": {
+  "BUN_OPTIONS": "--smol",
+  "HOME": "<home>",
+  "LUCID_BROWSER_URL": "http://127.0.0.1:9/inherited/browser",
+  "LUCID_BUN_BIN": "<bun>",
+  "LUCID_DATA_ROOT": "<home>/data",
+  "LUCID_GIT_URL": "http://127.0.0.1:9/inherited/git",
+  "PATH": "<home>/bin",
+  "TERM": "xterm-256color"
+ },
+ "cwd": "<ws>",
+ "stubs": {
+  "preflight": null,
+  "absent": [],
+  "sandbox": "none",
+  "proxy": null,
+  "engine": null
+ },
+ "calls": [
+  "preflight"
+ ],
+ "spawn": null,
+ "stderr": [
+  "[lucid tui] LUCID loads only its own extensions, so it does not take -e. In omp itself the option works as before."
+ ],
+ "exit": 2
+}
