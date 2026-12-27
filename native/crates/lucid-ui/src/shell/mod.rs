@@ -9,6 +9,7 @@
 
 mod frame;
 mod inspector;
+mod memory;
 mod mounts;
 mod nav;
 mod omp_needed;
@@ -470,14 +471,14 @@ impl Shell {
             || crate::areas::vault::intake::request_open(ui.ctx());
         self.main_rect = (!covered).then_some(rect);
 
-        // `liveDockEscapes`: Escape in the page is not the dock's.
-        if self.focus_layer.is_some_and(|l| l == LayerId::background()) {
+        if self.focus_behind_the_dock() {
             escapes.extend(ui.input_mut(take_escape));
         }
-        // In front first, as Ask Lucid reads them.
+        // In front first, as Ask Lucid reads them: a side panel lies over the dock.
+        let under = usize::from(form(self.nav.main()) == Form::Side);
         if let Some(dock) = self.dock_ui(ui, palette, window) {
             avoid.push(dock);
-            surfaces.insert(0, surface(AreaId::Fleet.title(), "", dock));
+            surfaces.insert(under, surface(AreaId::Fleet.title(), "", dock));
         }
         ui.input_mut(|i| i.events.append(&mut escapes));
         // A secret request is drawn with the bar, so here after Settings, but it stands above it:
@@ -513,6 +514,12 @@ impl Shell {
                 skip: self.toasts.layer_ids().collect(),
             },
         );
+    }
+
+    /// `liveDockEscapes`: Escape in the page or in the side panel is not the dock's.
+    fn focus_behind_the_dock(&self) -> bool {
+        self.focus_layer
+            .is_some_and(|l| l == LayerId::background() || l == windows::side_layer())
     }
 
     /// One Escape closes one thing: what is in front is drawn last, so the key waits for it.
@@ -652,12 +659,12 @@ impl Shell {
             .response
             .rect;
         Regions {
-            main: side.unwrap_or(rect),
+            main: side.map_or(rect, |(_, content)| content),
             center: composer.into_iter().chain(recovery).fold(rect, Rect::union),
             rail,
             sidebar,
             inspector,
-            side,
+            side: side.map(|(panel, _)| panel),
             status,
         }
     }
@@ -750,13 +757,17 @@ impl Shell {
         for PressArea(id) in events.iter().filter_map(ShellEvent::get) {
             self.open_area(egui, *id);
         }
-        // Opening the Editor closes Settings and the knowledge graph (`setIdeExclusivity`).
+        // Opening the Editor closes Settings, the knowledge graph and the Agent Builder
+        // (`setIdeExclusivity`).
         if events
             .iter()
             .any(|e| matches!(e, ShellEvent::OpenInIde { .. }))
         {
             self.nav = self.nav.back();
-            if matches!(self.nav.main(), AreaId::KnowledgeFlat | AreaId::Kgw) {
+            if matches!(
+                self.nav.main(),
+                AreaId::KnowledgeFlat | AreaId::Kgw | AreaId::AgentBuilder
+            ) {
                 self.nav = self.nav.open(AreaId::Chat);
             }
             self.last_nav = self.nav;

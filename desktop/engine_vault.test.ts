@@ -239,7 +239,7 @@ describe("what another build wrote", () => {
     mkdirSync(dir, { recursive: true });
     const entry = (ref: string): Record<string, unknown> => ({
       ref, label: ref, kind: "pat", source: "typed", addedAt: 1, updatedAt: 1, value: `value-of-${ref}-0001`,
-      host: "git.example.com:8443", zeta: { deep: [1, 2] }, alpha: null, last4: "0001",
+      region: "eu-1", zeta: { deep: [1, 2] }, alpha: null, last4: "0001",
     });
     const written = { git_pat_a: entry("git_pat_a"), git_pat_b: entry("git_pat_b"), git_pat_c: entry("git_pat_c") };
     writeFileSync(join(dir, SECRETS_FILE), JSON.stringify(sealEntries(key, written as never)));
@@ -247,12 +247,12 @@ describe("what another build wrote", () => {
     // Another entry changes, one gets a new label, one a new value.
     updateVault(dir, { set: { other: "another-secret-0002", git_pat_b: "value-of-git_pat_b-0001", git_pat_c: "a-new-value-0003" }, del: [], meta: { git_pat_b: { label: "B" } } });
     const now = stored(dir, key);
-    const unknown = { host: "git.example.com:8443", zeta: { deep: [1, 2] }, alpha: null };
+    const unknown = { region: "eu-1", zeta: { deep: [1, 2] }, alpha: null };
     expect(now.git_pat_a).toMatchObject(unknown);
     expect(now.git_pat_b).toMatchObject({ ...unknown, label: "B" });
-    expect(Object.keys(now.git_pat_b!).slice(-3)).toEqual(["alpha", "host", "zeta"]); // after the known fields, by name
+    expect(Object.keys(now.git_pat_b!).slice(-3)).toEqual(["alpha", "region", "zeta"]); // after the known fields, by name
     for (const name of Object.keys(unknown)) expect(now.git_pat_c).not.toHaveProperty(name);
-    expect(now.other).not.toHaveProperty("host");
+    expect(now.other).not.toHaveProperty("region");
     // The metadata for the UI has the known fields only.
     expect(Object.keys(metaOf(readVault(dir).entries.git_pat_a!)).sort()).toEqual(["addedAt", "kind", "label", "last4", "ref", "source", "updatedAt"]);
     // A write that changes nothing writes nothing.

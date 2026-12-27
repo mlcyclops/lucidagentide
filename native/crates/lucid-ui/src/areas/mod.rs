@@ -33,6 +33,7 @@ pub mod ide;
 pub mod jobs;
 pub mod kgw;
 pub mod knowledge_flat;
+pub(crate) mod lucid_art;
 pub mod mascot;
 pub(crate) mod omp_lists;
 pub mod onboarding;
@@ -85,6 +86,8 @@ pub enum AreaId {
     Reports,
     /// Preview browser; hosts a `lucid-webview` embedded view (ADR-R002).
     Preview,
+    /// The Agent Builder, a side panel; its code is `fleet/builder`.
+    AgentBuilder,
     /// The Editor panel, read-only (ADR-R003).
     Ide,
     /// Tour, trivia and seasons.
@@ -115,6 +118,7 @@ impl AreaId {
         Self::Viz,
         Self::Remote,
         Self::Preview,
+        Self::AgentBuilder,
         Self::Ide,
         Self::RepoGit,
         Self::Jobs,
@@ -147,6 +151,7 @@ impl AreaId {
             Self::Remote => "remote",
             Self::Reports => "reports",
             Self::Preview => "preview",
+            Self::AgentBuilder => "fleet/builder",
             Self::Ide => "ide",
             Self::Onboarding => "onboarding",
             Self::Mascot => "mascot",
@@ -175,6 +180,7 @@ impl AreaId {
             Self::Remote => "Remote agents",
             Self::Reports => "Engineering Reports",
             Self::Preview => "Preview",
+            Self::AgentBuilder => "Agent Builder",
             Self::Ide => "Editor",
             Self::Onboarding => "Tour",
             Self::Mascot => "Mascot",
@@ -192,7 +198,7 @@ impl AreaId {
             Self::Shell => "layout",
             Self::Chat => "chat",
             Self::Settings => "sliders",
-            Self::Providers => "spark",
+            Self::Providers | Self::AgentBuilder => "spark",
             Self::Vault => "lock",
             Self::Fleet => "bolt",
             Self::AskLucid => "sparkle",
@@ -612,6 +618,7 @@ pub fn create(id: AreaId) -> Box<dyn Area> {
         AreaId::Reports => reports::area(),
         AreaId::Remote => remote::area(),
         AreaId::Preview => preview::area(),
+        AreaId::AgentBuilder => fleet::builder::area(),
         AreaId::Ide => ide::area(),
         AreaId::Onboarding => onboarding::area(),
         AreaId::Mascot => mascot::area(),
@@ -1527,6 +1534,7 @@ mod tests {
             "remote",
             "reports",
             "preview",
+            "fleet/builder",
             "ide",
             "onboarding",
             "mascot",

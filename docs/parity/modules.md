@@ -11,19 +11,19 @@ Generated from `staging/rust-integration` @ 83896e85 by a static import scan of 
 
 | Crate | Modules | Lines | Depends on | Scope |
 |---|---|---|---|---|
-| `lucid-base` | 30 | 5664 | none | leaf helpers: atomic file writes, path guards, exe lookup, version/build flavor, process view, run ledger, addon seam |
+| `lucid-base` | 31 | 5738 | none | leaf helpers: atomic file writes, path guards, exe lookup, version/build flavor, process view, run ledger, addon seam |
 | `lucid-settings` | 1 | 457 | lucid-base | the settings file with one owner: owner, sender, reader (`settings-path.md`) |
 | `lucid-attach` | 7 | 1778 | lucid-base | attachment kinds, attachment store, preview resolution, fs browse |
 | `lucid-policy` | 20 | 4812 | lucid-base, lucid-attach | account, egress, exec, CUI, regulated, sandbox and network policy, security log, audit export, incidents |
 | `lucid-vault` | 21 | 4340 | lucid-base, lucid-policy | credential and secret vault, auth status, OAuth relogin, env files, vault backup/destinations |
 | `lucid-models` | 25 | 3978 | lucid-base, lucid-policy | model catalog, roles, pricing, local providers, ACP client caps, engine discovery/launch |
 | `lucid-jobs` | 10 | 1485 | lucid-base, lucid-policy, lucid-vault | job scheduler, cron, OS schedule, loops (budget, estimate, preflight, report), goals |
-| `lucid-workspace` | 19 | 4887 | lucid-base, lucid-policy | workspace setup, repo probe/identity, git broker, checkouts, lanes, worktrees, code/symbol graph |
+| `lucid-workspace` | 20 | 5098 | lucid-base, lucid-policy | workspace setup, repo probe/identity, git broker, checkouts, lanes, worktrees, code/symbol graph |
 | `lucid-skills` | 11 | 1378 | lucid-base, lucid-attach, lucid-policy, lucid-vault, lucid-workspace | skills registry/import/scan, plugins install/ledger/runtime, KB and KGW stores |
 | `lucid-media` | 29 | 7243 | lucid-base, lucid-policy | whisper/whistle install and runtime, creator pipeline, voice flags |
 | `lucid-session` | 17 | 1489 | lucid-base, lucid-policy, lucid-models, lucid-workspace, lucid-skills | session ownership/steps/transfer, turns log/recovery, chat gate/stream, tool input/failure, ailoc logs |
 | `lucid-relay-client` | 42 | 8832 | lucid-base, lucid-policy, lucid-skills | collab relay client, signaling, WebRTC session, controller store/routes, remote spokes |
-| `lucid-features` | 51 | 10963 | lucid-base, lucid-attach, lucid-policy, lucid-vault, lucid-models, lucid-jobs, lucid-workspace, lucid-skills, lucid-session, lucid-relay-client | app glue that ties several crates together (ask_lucid, attention, agent run, fleet lanes, *_routes): port last |
+| `lucid-features` | 52 | 11313 | lucid-base, lucid-attach, lucid-policy, lucid-vault, lucid-models, lucid-jobs, lucid-workspace, lucid-skills, lucid-session, lucid-relay-client | app glue that ties several crates together (ask_lucid, attention, agent run, fleet lanes, *_routes): port last |
 
 The crate graph is acyclic. To get there, modules that import upward (for example `fleet_lanes.ts`, `sessions.ts`, `vault_env.ts`, every `*_routes.ts` that wires stores together) moved into `lucid-features`, which is ported last.
 
@@ -132,6 +132,7 @@ Plan: `lucid-relay-client` shares wire types with `lucid-relay` by extracting th
 | `native_dialog.ts` | 263 | 1 | 5 in native_dialog.test.ts | exe_path | dev, kg_device_unlock, renderer/bridge |
 | `mxc_runtime.ts` | 370 | 1 | 16 in mxc_runtime.test.ts | ../harness/runs/mxc_assets, ../harness/runs/sandbox_exec, ../harness/runs/sandbox_mxc, exe_path | acp_backend, dev, lane_holder |
 | `renderer/image_data_url.ts` | 35 | 0 | none | - | ask_lucid_service, collab/pwa_view, dev, renderer/ask_image_card, renderer/capture_driver, renderer/chat_images, renderer/composer_attachments |
+| `renderer/clone_token_host.ts` | 74 | 0 | in clone_token_host.test.ts, clone_token_host_http.test.ts | - | renderer/fleet_grid, renderer/fleet_orbit, workspace |
 
 ### lucid-settings
 
@@ -268,6 +269,7 @@ Plan: `lucid-relay-client` shares wire types with `lucid-relay` by extracting th
 | `write_claims.ts` | 135 | 1 | 9 in write_claims.test.ts | checkout_owners | acp_backend, dev, fleet_lanes |
 | `repo_probe.ts` | 328 | 3 | none | audit_export, exe_path, git_url, repo_fs, repo_identity | acp_backend, dev, scripts/demo_p_repo_1 |
 | `workspace.ts` | 203 | 4 | 30 in workspace.test.ts, workspace_setup.test.ts | ../harness/runs/sandbox_exec, git_url, settings_store | acp_backend, agent_folder, dev, repo_collect, secret_intake, session_transfer_routes, sessions, skill_studio (+5) |
+| `report_copy.ts` | 211 | 5 | in report_copy.test.ts | atomic_file, host_git, incident_store, repo_fs, settings_store | dev, host_git, repo_collect |
 | `agent_folder.ts` | 745 | 5 | 45 in agent_folder.test.ts | workspace | dev |
 | `repo_collect.ts` | 279 | 5 | 10 in repo_collect.test.ts | ../harness/brief/repo_activity, ../harness/runs/sandbox_exec, audit_export, exe_path, settings_store, workspace | dev, scripts/demo_p_report_10, scripts/demo_p_report_9 |
 
@@ -404,6 +406,7 @@ Plan: `lucid-relay-client` shares wire types with `lucid-relay` by extracting th
 | `attention_center.ts` | 178 | 2 | 15 in attention_center.test.ts | atomic_file, attention | attention_routes, dev |
 | `call_pulse.ts` | 168 | 2 | 8 in call_pulse.test.ts | leftover_reaper | acp_backend, call_pulse_proc, dev, fleet_lanes, turn_progress |
 | `scheduled_jobs.ts` | 306 | 2 | 14 in scheduled_jobs.test.ts | cron, repo_identity | dev, job_os_task, job_scheduler, job_wake, os_schedule |
+| `job_report.ts` | 350 | 3 | in job_report.test.ts | ask_lucid_screen, scheduled_jobs | dev, job_scheduler |
 | `call_pulse_proc.ts` | 45 | 3 | none | call_pulse, leftover_reaper | acp_backend, fleet_lanes |
 | `lean_start.ts` | 253 | 3 | 36 in lean_start.test.ts | leftover_reaper | acp_backend, dev |
 | `preview_resolve.ts` | 257 | 3 | 52 in preview_resolve.test.ts | egress_policy | acp_backend, dev, preview_file, preview_inline, scripts/demo_p_preview_1, scripts/demo_p_preview_2, scripts/demo_p_preview_3, scripts/demo_p_preview_3a (+3) |

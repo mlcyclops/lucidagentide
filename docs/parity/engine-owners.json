@@ -52,6 +52,7 @@
       ],
       "files": [
         { "file": "omp:lucid-briefs/**", "by": ["desktop/report_store.ts"] },
+        { "file": "data:report-copies/**", "by": ["desktop/report_copy.ts"] },
         { "file": "temp:*/rollup.duckdb", "by": ["desktop/dev.ts"] }
       ]
     },
@@ -749,6 +750,7 @@
         { "file": "data:last-run-version.json", "by": ["desktop/release_cleanup.ts"] },
         { "file": "data:release-cleanup.json", "by": ["desktop/release_cleanup.ts"] },
         { "file": "omp:lucid-scheduled-jobs.json", "by": ["desktop/scheduled_jobs.ts"] },
+        { "file": "data:job-reports/**", "by": ["desktop/job_report.ts"] },
         { "file": "os:systemd/user/**", "by": ["desktop/os_schedule.ts"] },
         { "file": "os:LaunchAgents/**", "by": ["desktop/os_schedule.ts"] },
         { "file": "os:NativeMessagingHosts/**", "by": ["desktop/browser_relay_host.ts"] },
@@ -764,6 +766,7 @@
       "routes": [
         "POST /api/collab/audit",
         "POST /api/collab/authorize-connect",
+        "POST /api/collab/authorize-host",
         "POST /api/collab/guest-abort",
         "ANY /api/collab/guest-inbox",
         "POST /api/collab/guest-model",

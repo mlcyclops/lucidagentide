@@ -104,6 +104,8 @@ export interface VaultEntryMeta {
   ref: string; label: string; kind: VaultKind; source: VaultSource;
   scope?: { workspace?: string };
   envName?: string;
+  /** P-FLEET.L21 (ADR-0846): for a git token, the host (and port) it was saved for, lower case. */
+  host?: string;
   addedAt: number; updatedAt: number; rotatedAt?: number; expiresAt?: number; rotationIntervalDays?: number;
   last4?: string;
 }
@@ -133,7 +135,7 @@ export function inferMeta(ref: string): { kind: VaultKind; label: string; envNam
 const finite = (n: unknown): number | undefined => (typeof n === "number" && Number.isFinite(n) ? n : undefined);
 
 /** The fields of a stored entry that this build knows. */
-const ENTRY_FIELDS: ReadonlySet<string> = new Set(["ref", "label", "kind", "source", "scope", "envName", "addedAt", "updatedAt", "rotatedAt", "expiresAt", "rotationIntervalDays", "last4", "value"]);
+const ENTRY_FIELDS: ReadonlySet<string> = new Set(["ref", "label", "kind", "source", "scope", "envName", "host", "addedAt", "updatedAt", "rotatedAt", "expiresAt", "rotationIntervalDays", "last4", "value"]);
 /** Does this build know the stored value of one of its own fields? Only `kind`, `source` and `scope` are asked. */
 function knownValue(k: string, v: unknown): boolean {
   if (k === "kind") return VAULT_KINDS.some((x) => x === v);
@@ -170,6 +172,7 @@ function canonEntry(ref: string, value: string, m: Partial<VaultEntryMeta>, fall
   else if ("scope" in other) Object.assign(e, { scope: other.scope });
   const envName = m.envName === undefined ? inferred.envName : m.envName;
   if (isEnvName(envName)) e.envName = envName;
+  if (isSavedHost(m.host)) e.host = m.host.toLowerCase();
   const rotatedAt = finite(m.rotatedAt); if (rotatedAt !== undefined) e.rotatedAt = rotatedAt;
   const expiresAt = finite(m.expiresAt); if (expiresAt !== undefined) e.expiresAt = expiresAt;
   const interval = finite(m.rotationIntervalDays); if (interval !== undefined && interval > 0) e.rotationIntervalDays = interval;
@@ -185,6 +188,8 @@ export function asRead(e: VaultEntry): VaultEntry {
   if (!knownValue("scope", e.scope)) delete out.scope;
   return out;
 }
+/** A saved token's host: host[:port], lower case on read. */
+export const isSavedHost = (s: unknown): s is string => typeof s === "string" && s.length <= 260 && /^[A-Za-z0-9._-]+(?::\d{1,5})?$/.test(s);
 /** The metadata of an entry: the value dropped, and what this build cannot read. */
 export function metaOf(e: VaultEntry): VaultEntryMeta {
   const { value: _value, ...meta } = asRead(e);
@@ -815,6 +820,9 @@ export function mutateVault(vaultDir: string, plan: (current: VaultEntries) => V
       const prev = current[ref];
       // An explicit `undefined` in a patch means "not given", never "clear the stored field".
       const patch: VaultMetaPatch = Object.fromEntries(Object.entries(delta.meta?.[ref] ?? {}).filter(([, v]) => v !== undefined));
+      // P-FLEET.L21 (ADR-0846): a saved token's host belongs to that token. A new value written without one
+      // drops it ("" is discarded by canonEntry); a rotation names the stored host again to keep it.
+      if (prev && prev.value !== value && patch.host === undefined) patch.host = "";
       const base: Partial<VaultEntryMeta> = prev ? metaOf(prev) : { source: delta.source ?? "typed", addedAt: now };
       // What this build cannot read of an entry belongs to its value: it stays while the value does. A stored
       // field that this write sets anew goes.
