@@ -27,7 +27,7 @@ use super::super::form::{
 };
 use super::embeddings::Secret;
 use super::{Card, CardReq};
-use crate::areas::chat::voice::VoiceSettingsSaved;
+use crate::areas::chat::voice::{VoiceFlagsSet, VoiceSettingsSaved};
 use crate::areas::providers::hub_ui::KEY_NOT_CLEARED;
 use crate::areas::{AreaCtx, EngineCall, ShellEvent};
 
@@ -1062,6 +1062,11 @@ impl Voice {
                     ..n
                 };
             }
+            // The conversation's microphone and speech follow the press, not the save.
+            ctx.raise(ShellEvent::of(VoiceFlagsSet {
+                auto: fp.auto,
+                conversation: fp.conv,
+            }));
             let mut body = Map::new();
             for (k, v) in [
                 ("ttsAutoSpeak", fp.auto),

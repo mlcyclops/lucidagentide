@@ -24,7 +24,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use lucid_audio::{Audio, AudioError, Done, Playing, Recording};
 use lucid_ui::areas::chat::ChatArea;
-use lucid_ui::areas::chat::voice::VoiceSettingsSaved;
+use lucid_ui::areas::chat::voice::{VoiceFlagsSet, VoiceSettingsSaved};
 use lucid_ui::areas::{
     Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, EngineStream, Method, Requests,
     ShellEvent, StreamCall,
@@ -163,6 +163,19 @@ impl Script {
             let i = held
                 .iter()
                 .position(|(k, _)| k == key)
+                .unwrap_or_else(|| panic!("no held call: {key}"));
+            held.remove(i).1
+        };
+        answer(reply, r.map(str::to_owned).map_err(str::to_owned));
+    }
+
+    /// Answers the newest held call of `key`.
+    fn release_newest(&self, key: &str, r: Result<&str, &str>) {
+        let reply = {
+            let mut held = self.held.lock().expect("lock");
+            let i = held
+                .iter()
+                .rposition(|(k, _)| k == key)
                 .unwrap_or_else(|| panic!("no held call: {key}"));
             held.remove(i).1
         };
@@ -534,11 +547,64 @@ fn conversation_mode_switched_off_in_settings_stops_the_open_mic_sending() {
     let mut h = start(e.clone(), &audio);
     click(&mut h, MIC);
     tell(&mut h, &ShellEvent::of(VoiceSettingsSaved));
+    assert_eq!(audio.0.borrow().open_mics, 0, "released, no pause needed");
+    click(&mut h, MIC);
     audio.hear(0.3, 1);
     audio.hear(0.0, 4);
     steps(&mut h);
     assert_eq!(audio.0.borrow().open_mics, 0, "the silence ended it");
     assert!(e.bodies("POST /api/chat").is_empty(), "nothing went out");
+    assert_eq!(composer(&h), "how much");
+}
+
+#[test]
+fn a_conversation_switch_pressed_in_settings_releases_the_mic_before_its_save() {
+    let audio = FakeAudio::default();
+    // The engine still says "on": the save is not through, or it failed.
+    let e = engine(true, true).on(
+        "POST /api/transcribe",
+        Ok(r#"{"ok":true,"data":{"text":"how much"}}"#),
+    );
+    let mut h = start(e.clone(), &audio);
+    click(&mut h, MIC);
+    assert_eq!(audio.0.borrow().open_mics, 1);
+    let off = VoiceFlagsSet {
+        auto: None,
+        conversation: Some(false),
+    };
+    tell(&mut h, &ShellEvent::of(off));
+    assert_eq!(audio.0.borrow().open_mics, 0, "released at the press");
+    click(&mut h, MIC);
+    audio.hear(0.3, 1);
+    audio.hear(0.0, 4);
+    steps(&mut h);
+    assert!(
+        e.bodies("POST /api/chat").is_empty(),
+        "a pause sends nothing"
+    );
+    assert_eq!(composer(&h), "how much");
+}
+
+#[test]
+fn an_older_settings_read_that_lands_last_changes_nothing() {
+    let audio = FakeAudio::default();
+    let get = "GET /api/voice-settings";
+    let e = Script::default().on(get, Ok(&settings(true, true))).on(
+        "POST /api/transcribe",
+        Ok(r#"{"ok":true,"data":{"text":"how much"}}"#),
+    );
+    let mut h = start(e.clone(), &audio);
+    tell(&mut h, &ShellEvent::of(VoiceSettingsSaved));
+    tell(&mut h, &ShellEvent::of(VoiceSettingsSaved));
+    e.release_newest(get, Ok(&settings(true, false)));
+    steps(&mut h);
+    e.release(get, Ok(&settings(true, true)));
+    steps(&mut h);
+    click(&mut h, MIC);
+    audio.hear(0.3, 1);
+    audio.hear(0.0, 4);
+    steps(&mut h);
+    assert!(e.bodies("POST /api/chat").is_empty(), "conversation is off");
     assert_eq!(composer(&h), "how much");
 }
 

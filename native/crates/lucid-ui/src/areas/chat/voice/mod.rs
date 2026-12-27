@@ -43,11 +43,24 @@ const DIGEST_MIN_CHARS: usize = 360;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VoiceSettingsSaved;
 
+/// A read-aloud switch was pressed elsewhere (the Settings card), before its save is through: the
+/// composer applies it at once, as for its own switches (`applyVoicePatch`). Raise it with
+/// [`ShellEvent::of`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VoiceFlagsSet {
+    /// Auto-speak, if it was pressed.
+    pub auto: Option<bool>,
+    /// Conversation mode, if it was pressed.
+    pub conversation: Option<bool>,
+}
+
 /// What an engine call answered; `None` is a failure, never an empty success.
 #[derive(Debug)]
 enum Msg {
     Settings(Option<VoiceSettingsView>),
     Saved(u64, Option<VoiceSettingsView>),
+    /// A read, with its own number and the number of the last change when it was asked.
+    Read(u64, u64, Option<VoiceSettingsView>),
     Voices(u64, Option<VoiceListView>),
     Speech(u64, Option<Speech>),
     Digest(u64, String, Option<VoiceDigest>),
@@ -130,6 +143,7 @@ pub(super) struct Part {
     settings: Option<VoiceSettingsView>,
     asked: bool,
     writes: u64,
+    reads: u64,
     queue: Queue,
     /// The reply whose Read aloud button is in use.
     manual: Option<usize>,
@@ -156,6 +170,7 @@ impl Default for Part {
             settings: None,
             asked: false,
             writes: 0,
+            reads: 0,
             queue: Queue::default(),
             manual: None,
             noted: false,
@@ -182,13 +197,52 @@ impl Part {
 
     fn load_settings(&mut self, ctx: &AreaCtx<'_>) {
         self.asked = true;
-        let seq = self.writes;
+        self.reads += 1;
+        let (n, seq) = (self.reads, self.writes);
         call(
             &self.inbox,
             ctx,
             EngineCall::get("/api/voice-settings"),
-            move |v| Msg::Saved(seq, v),
+            move |v| Msg::Read(n, seq, v),
         );
+    }
+
+    /// Auto-speak and conversation mode as stored, not as they act together.
+    fn flags(&self) -> (bool, bool) {
+        self.settings
+            .as_ref()
+            .map_or((false, false), |s| (s.tts_auto_speak, s.tts_conversation))
+    }
+
+    /// Stops what a flag that went off since `before` kept going (`enforceReadAloud`): speech
+    /// without auto-speak, the microphone without conversation mode.
+    fn enforce(&mut self, before: (bool, bool)) {
+        let now = self.flags();
+        if before.0 && !now.0 {
+            self.hush();
+        }
+        if before.1 && !now.1 {
+            self.drop_mic();
+        }
+    }
+
+    /// Takes the engine's settings and stops what they switch off.
+    fn adopt(&mut self, v: VoiceSettingsView) {
+        let before = self.flags();
+        self.settings = Some(v);
+        self.enforce(before);
+    }
+
+    /// Applies pressed read-aloud switches at once; reads under way are older than this change.
+    fn set_flags(&mut self, auto: Option<bool>, conversation: Option<bool>) {
+        let (auto, conversation) = coupled(auto, conversation);
+        let before = self.flags();
+        if let Some(s) = &mut self.settings {
+            s.tts_auto_speak = auto.unwrap_or(before.0);
+            s.tts_conversation = conversation.unwrap_or(before.1);
+        }
+        self.enforce(before);
+        self.writes += 1;
     }
 
     fn open_settings(ctx: &AreaCtx<'_>) {
@@ -205,35 +259,21 @@ impl Part {
     /// Applies a click at once, then saves it (`applyVoicePatch`): a streaming reply must already
     /// see "off" while the save is on its way.
     fn patch(&mut self, mut patch: VoiceSettingsPatch, ctx: &AreaCtx<'_>) {
-        if patch.tts_conversation == Some(true) {
-            patch.tts_auto_speak = Some(true);
-        }
-        if patch.tts_auto_speak == Some(false) {
-            patch.tts_conversation = Some(false);
-        }
+        (patch.tts_auto_speak, patch.tts_conversation) =
+            coupled(patch.tts_auto_speak, patch.tts_conversation);
         let flags = patch.tts_auto_speak.is_some() || patch.tts_conversation.is_some();
         if flags {
             patch.tts_read_aloud_chosen = Some(true);
         }
         if let Some(s) = &mut self.settings {
-            let (auto, conv) = (s.tts_auto_speak, s.tts_conversation);
-            s.tts_auto_speak = patch.tts_auto_speak.unwrap_or(auto);
-            s.tts_conversation = patch.tts_conversation.unwrap_or(conv);
             if let Some(p) = patch.tts_provider {
                 s.tts_provider = p;
             }
             if let Some(v) = &patch.tts_voice {
                 s.tts_voice.clone_from(v);
             }
-            let (now_auto, now_conv) = (s.tts_auto_speak, s.tts_conversation);
-            if auto && !now_auto {
-                self.hush();
-            }
-            if conv && !now_conv {
-                self.drop_mic();
-            }
         }
-        self.writes += 1;
+        self.set_flags(patch.tts_auto_speak, patch.tts_conversation);
         let seq = self.writes;
         let Ok(body) = serde_json::to_string(&patch) else {
             return;
@@ -592,8 +632,10 @@ impl Part {
 
     fn land(&mut self, msg: Msg, chat: &mut ChatArea, ctx: &AreaCtx<'_>) {
         match msg {
-            Msg::Saved(seq, Some(v)) if seq == self.writes => self.settings = Some(v),
-            Msg::Saved(..) => {}
+            Msg::Saved(seq, Some(v)) if seq == self.writes => self.adopt(v),
+            // Only the newest read counts, and only if nothing was changed since it was asked.
+            Msg::Read(n, seq, Some(v)) if n == self.reads && seq == self.writes => self.adopt(v),
+            Msg::Saved(..) | Msg::Read(..) => {}
             Msg::Settings(v) => {
                 if v.is_none() {
                     ctx.toast(
@@ -656,6 +698,15 @@ impl Part {
     }
 }
 
+/// The two flags as they go together: conversation mode needs auto-speak, and goes off with it.
+fn coupled(auto: Option<bool>, conversation: Option<bool>) -> (Option<bool>, Option<bool>) {
+    match (auto, conversation) {
+        (_, Some(true)) => (Some(true), Some(true)),
+        (Some(false), _) => (Some(false), Some(false)),
+        other => other,
+    }
+}
+
 /// The wire id of an engine; `None` for one this client does not know.
 fn provider_id(p: TtsProvider) -> Option<String> {
     serde_json::to_value(p)
@@ -689,6 +740,9 @@ impl ChatPart for Part {
     fn on_shell_event(&mut self, _: &mut ChatArea, event: &ShellEvent, ctx: &AreaCtx<'_>) {
         if event.get::<VoiceSettingsSaved>().is_some() {
             self.load_settings(ctx);
+        }
+        if let Some(f) = event.get::<VoiceFlagsSet>() {
+            self.set_flags(f.auto, f.conversation);
         }
     }
 

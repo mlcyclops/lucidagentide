@@ -14,7 +14,7 @@ mod support;
 use egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
-use lucid_ui::areas::chat::voice::VoiceSettingsSaved;
+use lucid_ui::areas::chat::voice::{VoiceFlagsSet, VoiceSettingsSaved};
 use lucid_ui::areas::{Method, ShellEvent};
 use lucid_ui_kit::theme::{Palette, lucid_dark, lucid_light};
 use lucid_ui_kit::widgets::ToastTone;
@@ -480,6 +480,25 @@ fn a_voice_save_that_lands_after_close_tells_the_conversation() {
     h.state().engine.release();
     h.run();
     assert!(saved(&h));
+}
+
+#[test]
+fn a_read_aloud_switch_tells_the_conversation_at_the_press() {
+    let mut e = voice_engine();
+    e.hold(Method::Post, "/api/voice-settings");
+    let mut h = open(lucid_dark(), WIDE, e, "voice", "voice");
+    h.get_by_label_contains("Read every reply aloud")
+        .scroll_to_me();
+    h.run();
+    h.get_by_label_contains("Read every reply aloud").click();
+    h.run();
+    let off = VoiceFlagsSet {
+        auto: Some(false),
+        conversation: None,
+    };
+    let events = h.state().requests.take_events();
+    assert!(events.contains(&ShellEvent::of(off)), "{events:?}");
+    assert!(!events.contains(&ShellEvent::of(VoiceSettingsSaved)));
 }
 
 #[test]
