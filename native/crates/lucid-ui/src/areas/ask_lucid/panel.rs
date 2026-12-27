@@ -431,7 +431,11 @@ impl AskLucid {
             .show(ui, |ui| {
                 let line = self.status_line(now).to_owned();
                 let figure = self.figure(now);
-                super::window::head(self, ui, now, figure, |ui| {
+                let share = match self.status {
+                    Status::Done(t) | Status::Error(t) => super::window::flash_share(t, now),
+                    Status::Idle | Status::Working => 0.0,
+                };
+                super::window::head(self, ui, now, (figure, share), |ui| {
                     ui.label(RichText::new("Ask Lucid").strong().size(16.0));
                     one_line_label(ui, &line);
                 });
@@ -492,6 +496,7 @@ impl AskLucid {
             .frame(Frame::new().inner_margin(Margin::symmetric(0, 8)))
             .show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.y = 6.0;
                     let brief = tooltip(
                         button(ui, "Brief me"),
                         "What needs you, what is running, what finished, and what Lucid would do next",
@@ -616,7 +621,7 @@ impl AskLucid {
                 } => {
                     bubble(bg_lucid).show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        // A refused URL is not opened; the TS policy drops it silently too.
+                        // A refused URL is not opened.
                         if let Some(url) = markdown::show_links(ui, doc) {
                             let _ = ctx.open_external(&url);
                         }

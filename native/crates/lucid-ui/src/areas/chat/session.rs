@@ -5,12 +5,14 @@
 //! `/api/session?id=` page, its loading, empty and error states, the live turn of a session
 //! Main is working on, and the hold on Send while Main switches.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use lucid_api::sessions::SessionPage;
 use serde_json::Value as Json;
 
 use super::approvals::Approvals;
+use super::steps::{RestoredTurn, restored_turns};
 use super::transcript::{Notice, NoticeKind, Transcript};
 
 use super::{ChatArea, Hud, Incoming, TurnView, push};
@@ -40,9 +42,14 @@ pub(super) struct Opened {
     cache: Vec<(String, String)>,
 }
 
-fn parse_page(body: &str) -> Option<SessionPage> {
+/// The page in `body` and the agent's activity by turn. The activity is read on its own, so that a
+/// damaged record leaves the conversation as it is.
+fn parse_page(body: &str) -> Option<(SessionPage, BTreeMap<u32, RestoredTurn>)> {
     let mut v: Json = serde_json::from_str(body).ok()?;
-    serde_json::from_value(v.get_mut("data")?.take()).ok()
+    let mut data = v.get_mut("data")?.take();
+    let steps = data.as_object_mut().and_then(|page| page.remove("steps"));
+    let steps = restored_turns(&steps.unwrap_or_default());
+    Some((serde_json::from_value(data).ok()?, steps))
 }
 
 impl ChatArea {
@@ -138,14 +145,14 @@ impl ChatArea {
         self.opened.id = Some(id.to_owned());
         self.opened.loading = true;
         self.opened.deadline = ctx.time() + PAGE_SECS;
-        if let Some(page) = self
+        if let Some((page, steps)) = self
             .opened
             .cache
             .iter()
             .find(|(c, _)| c == id)
             .and_then(|(_, body)| parse_page(body))
         {
-            self.show_page(&page);
+            self.show_page(&page, steps);
         }
         let path = format!(
             "/api/session?id={}&limit={TAIL}",
@@ -176,14 +183,28 @@ impl ChatArea {
         self.hold_send();
     }
 
-    fn show_page(&mut self, page: &SessionPage) {
+    /// `renderThread`: the messages of `page`, and under each prompt what the agent did in its turn.
+    fn show_page(&mut self, page: &SessionPage, mut steps: BTreeMap<u32, RestoredTurn>) {
         self.transcript = Transcript::new();
+        let mut newest = 0;
         for m in &page.messages {
             if let Some(note) = m.note.as_deref().filter(|n| !n.is_empty()) {
                 self.transcript
                     .push_notice(Notice::new(NoticeKind::Note, note));
             }
             self.transcript.push_restored(&m.role, &m.text);
+            if let Some(turn) = m.turn.filter(|_| m.role == "user") {
+                newest = newest.max(turn);
+                if let Some(group) = steps.remove(&turn) {
+                    self.transcript.push_restored_steps(group);
+                }
+            }
+        }
+        // A turn the transcript does not have yet trails; one whose prompt is off this page is left out.
+        for (turn, group) in steps {
+            if newest > 0 && turn > newest {
+                self.transcript.push_restored_steps(group);
+            }
         }
         let shown = page.messages.len();
         if usize::try_from(page.total).is_ok_and(|total| total > shown) {
@@ -200,7 +221,7 @@ impl ChatArea {
         };
         self.opened.loading = false;
         let parsed = body.and_then(|b| parse_page(&b).map(|p| (b, p)));
-        let Some((body, page)) = parsed else {
+        let Some((body, (page, steps))) = parsed else {
             // A cached paint stays; with none the thread says it failed.
             self.opened.failed = self.transcript.entries().is_empty();
             self.hold_send();
@@ -209,7 +230,7 @@ impl ChatArea {
         let at = self.opened.cache.iter().position(|(c, _)| *c == id);
         let painted = at.map(|i| self.opened.cache.remove(i));
         if painted.is_none_or(|(_, old)| old != body) {
-            self.show_page(&page);
+            self.show_page(&page, steps);
         }
         self.opened.cache.push((id, body));
         if self.opened.cache.len() > CACHED {

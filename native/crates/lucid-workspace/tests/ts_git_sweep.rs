@@ -315,7 +315,7 @@ fn kinds_of(sweeps: &[GitSweep]) -> Vec<SweepKind> {
     sweeps.iter().map(|s| s.kind).collect()
 }
 
-// ── stricter than the original: redirections, comments and continued lines ─
+// ── redirections, comments and continued lines ─
 
 #[test]
 fn char_git_sweep_a_redirection_is_no_path_and_no_argument() {

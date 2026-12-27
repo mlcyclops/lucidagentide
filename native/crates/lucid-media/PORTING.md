@@ -61,7 +61,7 @@ Behavior notes:
 - `requestJobCancel` errors are exact: `That job is not in the ledger.` and `That job already <state>.`.
 - `jobDurationMs` is `max(0, (endedAt ?? now) - startedAt)`, null when `startedAt` is null.
 
-Kept quirks and ambiguities (flagged):
+Behavior notes and ambiguities (flagged):
 - TS `createJob` maps an unknown `kind` to `image`; the Rust enum cannot hold an unknown kind, so that branch is unreachable.
 - Typed fold: the TS fold spreads whatever object the ledger holds, so a hand-edited `create` record with an unknown `kind`/`state` or a missing field still folds in TS. Rust deserializes into `CreatorJob` and such a record would be skipped. Same for non-integer `at` (Rust times are `i64`). Not exercised by the fixture; a real Creator ledger only ever holds records this module wrote.
 - Splitting a surrogate pair at the 200/40/500 boundary gives a lone surrogate in JS (serialized as `\udXXX`); Rust `String` cannot hold it, so the dangling half is dropped (jsutil::slice_utf16). The fixture avoids that boundary on purpose.
@@ -135,7 +135,7 @@ Behavior notes:
 - `lineage_of`: builds an id map (last duplicate wins), walks parents while unseen and chain length < 20, returns oldest first.
 - `library_stats`: `reviewed` counts `review.trim() != ""` or a non-null rating; `remixes` counts every non-original kind.
 
-Kept quirks and ambiguities (flagged):
+Behavior notes and ambiguities (flagged):
 - TS `addTrack` does not catch a throw from `removeFile` during the oversize rollback (it would escape as an exception). Rust `remove_file` returns `io::Result`; the Rust contract is to return the same over-limit error and ignore the rollback failure. Deliberate, untested divergence on an error-only path.
 - Typed inputs: TS accepts `unknown` patch values from JSON (`clampText` turns a non-string into "", so `{"prompt": 5}` clears the prompt; a non-number rating keeps the old one). Rust `TrackPatch` is typed, so such a ledger record fails to deserialize and the whole update is skipped. Same for `add` records with missing or mistyped fields, and for an unknown `origin` (TS `addTrack` maps an unknown origin to `local`; the Rust enum cannot hold one). Not exercised by the fixture.
 - Lone surrogates from a JS slice landing inside a surrogate pair cannot exist in a Rust `String`; the dangling half is dropped (jsutil::slice_utf16). The fixture avoids that boundary.
@@ -202,7 +202,7 @@ char_ tests: `char_figma_client_parse_proto_case_insensitive_and_trim`, `char_fi
 
 Differential: parseFigmaFileKey 15, collectTopFrames 10, figmaBoardHtml 10 (exact HTML string compare).
 
-Behavior notes and kept quirks:
+Behavior notes:
 - URL regex is case-insensitive (`/i`), unanchored, key is `[A-Za-z0-9]{10,}` greedy; `board/` paths are rejected. Input is trimmed first. A regex-free implementation is fine as long as the differential passes; the `regex` crate is not required.
 - Page name: `(page.name || "Page").trim()`: a whitespace-only name is truthy, so it trims to `""` (quirk kept). Frame name same with `"Frame"`.
 - Node type is uppercased before matching; FRAME, COMPONENT, COMPONENT_SET, SECTION, INSTANCE. Nodes without an id are skipped. The cap check happens before each child, so `cap = 0` yields `[]`.
@@ -237,7 +237,7 @@ char_ tests: `char_voice_flags_effective_defaults_and_digest_independent`, `char
 
 Differential: effectiveReadAloud 27 (every absent/false/true combo), applyReadAloudPatch 216 (8 cur x 27 patches), touchesReadAloud 10.
 
-Behavior notes and kept quirks:
+Behavior notes:
 - The last three TS tests drive `settings_store.ts` (file-backed, not part of this port). They are ported against a small in-test store that copies the read-aloud lines of `setVoiceSettings` / `voiceSettings` verbatim (touches -> apply(effective(stored), patch) -> store; `ttsReadAloudChosen` only ever set to true; view digest = digest && auto). This pins the rule the store applies, not the store's disk IO. `ttsReadAloudChosen` stickiness is store behavior, mirrored in the test helper only.
 - TS `=== true` on non-boolean values (e.g. `1`) reads false; the Rust patch type is `Option<bool>` so non-boolean values other than `null` are not representable (they fail serde). A present `null` deserializes to `Some(false)` (TS `null === true` turns the flag off). JSON has no `undefined`, so "key present with undefined" maps to None for apply, while `touches_read_aloud` sees key presence (a `null` value counts, like TS `in`).
 - `effective_read_aloud` does NOT gate digest on auto-speak (the store's view does).
@@ -276,7 +276,7 @@ char_ tests: `char_whisper_binaries_table_order_and_lookup_is_exact_key`, `char_
 
 Differential: whisperBinarySpec 12 (JSON of the tagged enum equals the TS object), keepWhisperMember 30.
 
-Behavior notes and kept quirks:
+Behavior notes:
 - Lookup key is the string `${platform}-${arch}`; exact, case-sensitive.
 - Shared lib = `/\.(so|dylib)(\.[0-9]+)*$/` or endsWith `.dll` (case-sensitive). `libwhisper*` / `libggml*` prefixes accept any such lib, including `libwhisper.dll` (kept). `ggml*.dll` via `/^ggml.*\.dll$/`. `.so` alone is a lib but matches no prefix.
 - The pin table is literal data; `ts_` tests on it pass against the implemented lookup fn.
@@ -322,7 +322,7 @@ Differential: `whisperCapability` 23 cases (RAM 0, 0.4, 1, 1.5, 1.999, 2 .. 512,
 - `recommended` = last comfortable tier in list order, else first runnable, else `None`.
 - Summary when capable: `"<round(ram)>GB RAM · <arch>[ · <accel>] - recommended model: <tier>"`; the accel part is omitted for `cpu` and for absent accel. The separator is U+00B7 (middle dot).
 
-### Kept quirks
+### Behavior notes
 
 - RAM is rounded with JS `Math.round` (half rounds toward +infinity): `-2.5` prints `-2GB`, so the impl must not use `f64::round` (half away from zero) directly.
 - `ram` truthiness decides "unknown": `0.4` prints `have 0GB`, only exactly 0 (or non-finite) prints `have unknown`. Negative RAM is accepted and printed (`have -3GB`).
@@ -369,7 +369,7 @@ char_ tests: `char_whistle_assets_exact_reason_strings`, `char_whistle_assets_jo
 
 Differential: resolveWhistleDir 12 (`exists` encoded as a list of present paths), verifyWhistleAsset 11 (buffer encoded as its length; verdict compared as `{ok}` / `{ok,reason}` JSON).
 
-Behavior notes and kept quirks:
+Behavior notes:
 - Candidate order env, bundled (`join(resourcesPath, "whistle")`), staged. Empty strings for env / resourcesPath / stagedDir are falsy and skipped. The env and staged dirs are returned as given (not normalized), the bundled one is normalized by `join`; existence probes use `join(dir, name)` (normalized) and stop at the first missing file per candidate.
 - `join_path` must match Node posix `path.join` (Linux host). On Windows Node would use `\`; not ported, posix only.
 - Hash compare lowercases the input only (spec hash assumed lowercase). Reason slices are 12 UTF-16 code units in both (`jsutil::slice_utf16`); the differential has non-ASCII and astral hash cases.
@@ -430,13 +430,13 @@ Differential cases: `isOfferedTier` 5 (the whole tier domain, cannot reach 10), 
 
 - Check order in `plan_whisper_install`: not capable, then not offered, then tier entry missing or not runnable. So large-turbo on 4GB is refused as "no longer offered", not as "won't run".
 - `offered_recommendation` walks `caps.tiers` in the given order (last comfortable offered, else first runnable offered); it does not re-sort.
-- The model integrity check is kept as in the original (`char_whisper_install_integrity_reasons_and_floor`).
+- `char_whisper_install_integrity_reasons_and_floor` pins the model integrity check.
 
-### Kept quirks
+### Behavior notes
 
 - `plan_whisper_install` trusts `caps.capable` and the per-tier `runnable` flags as given, even when inconsistent (hand-built caps with `capable: false` and a runnable tier are refused).
-- `whisper_serve_url` and `whisper_server_args` take `u16`; TS accepts any number (negative, fractional, > 65535) and stringifies it. Narrowed on purpose: a port is a u16; differential inputs stay in range.
-- `looks_like_whisper_model` `size_bytes` is `u64` (TS number, could be negative or fractional); `expected_mb` stays `f64` so fractional MB floors match TS.
+- `whisper_serve_url` and `whisper_server_args` take `u16`: a port is a u16; differential inputs stay in range.
+- `looks_like_whisper_model` `size_bytes` is `u64`; `expected_mb` stays `f64` so fractional MB floors match TS.
 - `WhisperModel` fields are `&'static str` (catalog is compile-time data), so it is Serialize-only.
 
 ### Not ported
@@ -534,15 +534,15 @@ Behavior notes:
 - `should_autostart_whisper` hostname check follows WHATWG URL parsing (`new URL(..).hostname`): `http://127.1` and `http://0x7f.0.0.1` normalize to 127.0.0.1 (true), `http://[::1]` keeps its brackets (true), `localhost:9000` parses with scheme `localhost:` and empty host (false), `http://localhost.:9000` is not loopback (false), an unparseable url (`not a url`, `/relative/path`) counts as unset (true), surrounding spaces are trimmed. Parsed with the `url` crate (see Implementation notes).
 - Differential: `whisperStatus` (12 cases) and `removeWhisperModel` (11) on a fresh module with injected fake deps, `shouldAutostartWhisper` (24), `whisperModelFiles` (1, zero-argument). The generator deletes `LUCID_WHISPER_PORT` before a dynamic import so `port` is always 9111.
 
-Kept quirks:
-- `stop_whisper(None)` on an adopted server is kept as in the original (`char_whisper_runtime_stop_without_reaper_forgets_an_adopted_server`).
+Behavior notes:
+- `stop_whisper(None)` on an adopted server forgets it (`char_whisper_runtime_stop_without_reaper_forgets_an_adopted_server`).
 - An adopted server never claims a tier, so `remove_whisper_model` allows deleting the model it may have loaded.
 - The model dir strips only ONE trailing `/` (`/models//` gives `/models//ggml-tiny.en.bin`); removal reasons name the raw `model_dir`.
 - `whisper_status` on a failed proc clears it and sets phase error, but leaves `install.tier`/`fraction` as they were.
 - Summary rewrite only replaces the exact substring `recommended model: <raw>`.
 
 Not ported / deviations:
-- Stricter than the original: `default_port_from_env` falls back to 9111 for any value that is not an integer in 1..=65535 (`char_whisper_runtime_default_port_from_env_follows_js_number`).
+- `default_port_from_env` falls back to 9111 for any value that is not an integer in 1..=65535 (`char_whisper_runtime_default_port_from_env_follows_js_number`).
 - `removeWhisperModel` with an unknown tier string (`unknown model tier: ..`): unrepresentable, `WhisperTier` is a closed enum.
 - Rejections of injected async deps (`health`, `reapPort`, `sleep`, `download`) propagating out of `startWhisper`/`installWhisper`: Rust deps are infallible (except `spawn`); `stopWhisper` swallowed those anyway.
 - `installWhisper`/`startWhisper`/`stopWhisper` are not differential (async + module state); covered by the ported tests.
@@ -605,7 +605,7 @@ Behavior notes:
 - Real processes: TS `spawnWhisperServer` is not injectable, and its 3 TS tests spawn real children. The Rust ports keep real children (`/bin/sh`, `#[cfg(unix)]` where a shell is needed, 3 s poll deadline, temp dirs under `std::env::temp_dir()` with spaces in the name), approved by the lead. The TS argv test serialized argv with `JSON.stringify` from a node script; the Rust port echoes the raw arg from `sh` and asserts it verbatim. `char_whisper_manager_spawn_prefixes_ld_library_path_with_the_binary_dir` (linux) and `char_whisper_manager_running_child_reports_no_failure_until_killed` (unix, pins `exited (SIGTERM)`) also spawn.
 - Differential: `resolveWhisperBin` (22 cases: env, bundled, staged, PATH, win32, empty strings, backslash and unicode paths, trailing slash).
 
-Kept quirks:
+Behavior notes:
 - `which` may return a CLI-only binary only if it is named `whisper-server[.exe]`; `whisper-cli` is never considered.
 - The no-body/HTTP error path leaves no `.part` cleanup (nothing was written).
 - A `content-length` larger than the real body makes progress stop below 1; a smaller one clamps at 1.
@@ -631,8 +631,8 @@ TS: `harness/brief/tts_backend.ts`, sha `e0e8bc5687701bd8e498f87e81ece503b3de1eb
 TS tests: the 6 `WAV helpers` tests are `ts_tts_backend_*`. The 3 `OpenAiCompatibleTtsBackend` tests are not ported with the backend (an HTTP client over `PodcastScript`, not in this unit). `char_` tests (3) cover truncation, hostile sizes and word alignment. Differential: buildWav 12, parseWav 12, concatWav 5.
 
 Differences:
-- Stricter than the original: chunk sizes are unsigned, `data` is clamped to the buffer and the scan ends there.
-- Stricter than the original: a `fmt ` chunk that declares under 16 bytes, or is cut before byte 16, is refused (`WAV fmt chunk is truncated`).
+- Chunk sizes are unsigned, `data` is clamped to the buffer and the scan ends there.
+- A `fmt ` chunk that declares under 16 bytes, or is cut before byte 16, is refused (`WAV fmt chunk is truncated`).
 - `build_wav` saturates the two length fields above 4 GiB (TS wraps). Unreachable: every caller caps far lower.
 
 ## resample
@@ -647,8 +647,8 @@ TS: `harness/voice/resample.ts`, sha `45a5fd338f6e50638a0fb9834d00c53add6e2057`.
 TS tests: all 6 are `ts_resample_*`; 1 `char_` test. Differential: resampleLinearPcm 10 (compared within 1e-6), pcm16ToMonoFloat 4.
 
 Differences:
-- Stricter than the original: a ratio `from/to` above 1024, or an output above `MAX_RESAMPLED_SAMPLES` (2^27), returns `ResampleError::TooLarge` before anything is allocated.
-- `channels` is a `u16`, so the TS "not an integer" and negative cases cannot be written; only 0 is refused, with the TS message.
+- A ratio `from/to` above 1024, or an output above `MAX_RESAMPLED_SAMPLES` (2^27), returns `ResampleError::TooLarge` before anything is allocated.
+- `channels` is a `u16`, so the TS "not an integer" and negative cases cannot be written; only 0 is refused.
 
 ## timeline
 
@@ -660,8 +660,8 @@ TS tests: all 50 are `ts_timeline_*`; 7 `char_` tests cover zero-size frames, th
 
 Differences:
 - `TimelineDoc.sample_rate`/`channels`/`bits_per_sample` are `u32`/`u16`/`u16`; TS holds any number.
-- Stricter than the original: `render_timeline` refuses over `MAX_RENDER_BYTES` (512 MiB, `that timeline is too long to render`) before allocating. A NaN source offset or length is refused.
-- Stricter than the original: `duration_of_wav` refuses a zero sample rate, a frame under one byte and a sample rate above `i32::MAX`. `frame_energy` and `waveform_peaks` return nothing and zeros for a zero-byte frame.
+- `render_timeline` refuses over `MAX_RENDER_BYTES` (512 MiB, `that timeline is too long to render`) before allocating. A NaN source offset or length is refused.
+- `duration_of_wav` refuses a zero sample rate, a frame under one byte and a sample rate above `i32::MAX`. `frame_energy` and `waveform_peaks` return nothing and zeros for a zero-byte frame.
 - `split_item` never cuts a surrogate pair: the whole character goes to the right part.
 - `move_span` breaks equal start times by byte order of the id (TS `localeCompare`; same for the lowercase ids it mints).
 
@@ -683,13 +683,13 @@ TS: `desktop/creator_editor.ts`, sha `11b5af75b75c801b41e33439013d6415a7750557`.
 `Result` stands for the TS `{ ok, error, session|doc|... }`; a route layer adds `ok`. All 26 TS tests are `ts_creator_editor_*`; 11 `char_` tests. Differential: openEditor 11, measureEditorAlignment 5 (result, sample count, keywords, language; on 4 kHz files of their own, `measureSeeds`), saveEdit 11 (result, ledger row, file bytes), decodeTimelineDoc 29.
 
 Differences:
-- Stricter than the original: `decode_timeline_doc` refuses a sample rate, channel count or bit depth that is not a whole number in `u32`/`u16` (`that timeline does not declare its audio format`).
-- Stricter than the original: a WAV with no channels, no sample rate or a sample rate above `i32::MAX` is `not a readable RIFF/WAVE file`.
-- Stricter than the original: `measure_editor_alignment` refuses a source rate under 4 kHz (`that recording declares NHz; measuring needs at least 4000Hz`) before reading any sample: the 16 kHz buffer is then at most 4 times as long as the file's frames.
+- `decode_timeline_doc` refuses a sample rate, channel count or bit depth that is not a whole number in `u32`/`u16` (`that timeline does not declare its audio format`).
+- A WAV with no channels, no sample rate or a sample rate above `i32::MAX` is `not a readable RIFF/WAVE file`.
+- `measure_editor_alignment` refuses a source rate under 4 kHz (`that recording declares NHz; measuring needs at least 4000Hz`) before reading any sample: the 16 kHz buffer is then at most 4 times as long as the file's frames.
 - A save whose ledger append fails is an error (see creator_library).
 - Base64 from `read_base64` is decoded strictly; `Buffer.from` skips what it cannot read. The IO encodes it itself.
 - Numbers of 1e21 and up print in full in messages, where TS prints `1e+21`.
-- Stricter than the original: `measure_editor_alignment` refuses when words of text times words heard passes 2^26 (`that text is too long to align against this recording`).
+- `measure_editor_alignment` refuses when words of text times words heard passes 2^26 (`that text is too long to align against this recording`).
 - A rate ratio `resample_linear_pcm` refuses comes back as its message.
 
 New dep: `base64` 0.22 (already used by `lucid-ui` and `lucid-relay-client`).
@@ -722,7 +722,7 @@ TS: `desktop/creator_mixer.ts`, sha `7e658cd5ed848d8a129f8d4f8acb2e43083957ce`.
 TS tests: all 34 are `ts_creator_mixer_*`; 6 `char_` tests. Differential: mixerTracks 2, renderAndSaveMix 16 (result, ledger row, file bytes, provenance), decodeMixGraph 24.
 
 Differences:
-- Stricter than the original: the over-limit refusal is computed from the graph before rendering; same message.
+- The over-limit refusal is computed from the graph before rendering; same message.
 - `decode_mix_graph` refuses a format that is not whole numbers in `u32`/`u16`, as the editor's gate does.
 - A source declaring 0 Hz, no channels, under 8 bits or a rate above `i32::MAX` is `not a readable RIFF/WAVE file`; TS names the rate, channel count or depth (`source "x" is 4-bit; only 16-bit PCM is supported`). A source with no channels or under 8 bits at another rate also loses the TS sample rate message.
 - A save whose ledger append fails is an error (see creator_library).
@@ -738,9 +738,9 @@ TS tests: all 28 are `ts_creator_monitor_*`; 3 `char_` tests (refusal messages a
 Differences:
 - `RemoteTargetDef`'s `Debug` hides `url` and `vaultRef`.
 - The secret pattern is `lucid_policy::creator_registry::looks_like_secret`, the one copy.
-- `parse_prometheus_text` is stricter than the original: only the wanted names are read (`ts_creator_monitor_prometheus_text_parsing_keeps_labels_and_drops_nan_and_inf`). It returns names in byte order, TS in first-seen order.
+- `parse_prometheus_text`: only the wanted names are read (`ts_creator_monitor_prometheus_text_parsing_keeps_labels_and_drops_nan_and_inf`). It returns names in byte order, TS in first-seen order.
 - DCGM device keys that are not numbers sort after the numbers, in first-seen order. The TS comparator returns NaN for them, so its order is the engine's.
-- The local GPU exec, the remote fetch and their timeouts stay with the caller, as in TS.
+- The local GPU exec, the remote fetch and their timeouts stay with the caller.
 
 ## blender_cli
 
@@ -767,7 +767,7 @@ Differences:
 - A failed run's error text is the runner's string; TS writes `String(err)`, which puts `Error: ` before an `Error`'s message.
 - `SpawnResult`'s `Debug` shows only the output lengths.
 - `BlenderRunInput` does not deserialize `admission`: the engine sets it, as the TS route does.
-- The process, its kill on timeout and the output capture stay with the caller, as in TS (`dev.ts` `blenderSpawn`, not ported).
+- The process, its kill on timeout and the output capture stay with the caller (`dev.ts` `blenderSpawn`, not ported).
 
 ## imaging
 
@@ -796,14 +796,14 @@ Every export is ported under its snake_case name. `ComfyClient` takes the HTTP t
 TS tests: all 26 are `ts_creator_image_*`; 6 `char_` tests. Differential: model discovery, templating, history parsing, `/view` URLs, request URLs, headers and bodies, the ledger fold, stores, wire frames, data URLs and both builders.
 
 Differences:
-- Stricter than the original: only `http` and `https` addresses without user info are contacted, and a note shows the address without it and does not repeat an address of another scheme that holds `@` (`char_creator_image_only_a_plain_http_address_is_contacted`, `char_creator_image_an_address_without_a_scheme_is_not_repeated`).
-- Stricter than the original: `ComfyTransport::send` never follows a redirect and returns the 3xx, which every client takes as a failure.
-- Stricter than the original: replies are capped at `MAX_JSON_BYTES` (32 MiB) and `MAX_MEDIA_BYTES` (512 MiB), and only the listed media types are stored.
+- Only `http` and `https` addresses without user info are contacted, and a note shows the address without it and does not repeat an address of another scheme that holds `@` (`char_creator_image_only_a_plain_http_address_is_contacted`, `char_creator_image_an_address_without_a_scheme_is_not_repeated`).
+- `ComfyTransport::send` never follows a redirect and returns the 3xx, which every client takes as a failure.
+- Replies are capped at `MAX_JSON_BYTES` (32 MiB) and `MAX_MEDIA_BYTES` (512 MiB), and only the listed media types are stored.
 - A ledger append that fails is an error (`char_creator_image_a_failed_write_refuses_and_a_missing_sidecar_does_not`).
 - `is_prompt_finished` counts only keys the reply holds.
 - A ledger row's missing or mistyped fields fold as empty or 0.
 - Replies and ledger rows are read with `lucid_base::json`, so an unpaired surrogate escape reads as U+FFFD. A reply that cannot be held (`1e999`, nesting past 127) ends the call, the history poll too, with `that server sent a reply that cannot be read`. Such a ledger row is skipped.
-- Stricter than the original: a `prompt_id` that is empty, `.` or `..` is refused (`char_creator_image_a_prompt_id_that_names_no_prompt_is_refused`).
+- A `prompt_id` that is empty, `.` or `..` is refused (`char_creator_image_a_prompt_id_that_names_no_prompt_is_refused`).
 - An inline `{{seed}}` of 1e21 and up prints in full, where TS writes `1e+21`.
 
 ## creator_hyperframes
@@ -813,11 +813,11 @@ TS: `desktop/creator_hyperframes.ts`, blob `02ef204ddef988fdd71a2c2cacb95916b378
 Names are the TS names in snake case. `checkHyperframesLauncher`, the argv and plan functions and `preflightHyperframes` return `Result` with the TS message. `HyperframesSpawn` is a trait; the file calls of `HyperframesDeps` are the `RenderFiles` trait; the env is `vars_os` pairs filtered to `ChildEnv`, whose keys come from the allowlist. `ensureDir` is not carried: the runner never calls it.
 
 Differences:
-- Stricter than the original: a shell launcher name is matched with trailing dots and spaces removed; `RenderFiles` reads take a size limit (16 MiB for a page, the artifact limit for a video).
+- A shell launcher name is matched with trailing dots and spaces removed; `RenderFiles` reads take a size limit (16 MiB for a page, the artifact limit for a video).
 - A URL or an error tail cut inside a surrogate pair drops the dangling half.
-- Stricter than the original: under lockdown an external URL or an item that cannot be scanned anywhere in the project refuses the run, as `creator_openfilm` describes.
-- Stricter than the original: the spawn seam has a required answer, `HyperframesSpawn::network`. A locked run needs the child's network blocked by the caller (`HyperframesSpawnOptions::offline`, `HyperframesRunOptions::locked`), and any answer but `ChildNetwork::Blocked`, an error included, means the child does not start (`char_locked_a_render_starts_only_when_the_child_network_is_blocked`, `char_locked_a_run_starts_only_when_the_child_network_is_blocked`). `OpenFilm` runs through the same seam.
-- `format` and `quality` are text, checked by the planner as in TS.
+- Under lockdown an external URL or an item that cannot be scanned anywhere in the project refuses the run, as `creator_openfilm` describes.
+- The spawn seam has a required answer, `HyperframesSpawn::network`. A locked run needs the child's network blocked by the caller (`HyperframesSpawnOptions::offline`, `HyperframesRunOptions::locked`), and any answer but `ChildNetwork::Blocked`, an error included, means the child does not start (`char_locked_a_render_starts_only_when_the_child_network_is_blocked`, `char_locked_a_run_starts_only_when_the_child_network_is_blocked`). `OpenFilm` runs through the same seam.
+- `format` and `quality` are text, checked by the planner.
 
 Tests: `tests/ts_creator_hyperframes.rs` (12 of 12 TS tests and 1 `char_`); differential: plan, version argv, external refs, env and preflight.
 
@@ -828,10 +828,9 @@ TS: `desktop/creator_openfilm.ts`, blob `0be31c83ff0fe4e30df69eeb04be31cf9e44bca
 Names are the TS names in snake case. `OpenfilmDeclared` is `HyperframesDeclared`, the format enum is `HyperframesFormat` and the spawn trait is `HyperframesSpawn` (TS `OpenfilmSpawn = HyperframesSpawn`). The file calls are `RenderFiles` plus `OpenfilmFiles` (`ensure_dir`, and `create_marker` for the TS `writeText(marker, "")`). `OPENFILM_SCAN_LIMITS` is three constants. `preflight_openfilm` takes the project folder, the only plan field it reads.
 
 Differences:
-- Stricter than the original: the locked scan of the project (both renderers use it) refuses external URLs and whatever it cannot follow, in more files and spellings (the `char_locked_*` tests of `tests/ts_creator_openfilm.rs`). It refuses early and readably; the block on the child's network is what the spawn seam asks for.
-- Stricter than the original: a launcher name is read with trailing dots and spaces removed. The marker is created without following links. Reads take a size limit.
+- The locked scan of the project (both renderers use it) refuses external URLs and whatever it cannot follow, in more files and spellings (the `char_locked_*` tests of `tests/ts_creator_openfilm.rs`). It refuses early and readably; the block on the child's network is what the spawn seam asks for.
+- A launcher name is read with trailing dots and spaces removed. The marker is created without following links. Reads take a size limit.
 - Text cut at a UTF-16 limit drops half a surrogate pair.
-- Unlocked behaviour and notes are as in TS.
 
 Tests: `tests/ts_creator_openfilm.rs` (23 of 23 TS tests and 5 `char_`); differential: both plans, version argv, look parsing, external refs and URL literals, sheet paths, env.
 
@@ -842,9 +841,9 @@ TS: `desktop/creator_drift.ts`, blob `3d6f9c38dc2af42e5391714995739dbe132fcf8e`.
 Names are the TS names in snake case. `DriftFetch` is the crate's one HTTP seam, `ComfyTransport`; `DriftClient` methods take it. `DriftInitResult` is `Result<DriftInit, DriftRpcError>`. `DRIFT_LIBRARY_MIME` is the match in `plan_drift_library_import`. `CreatorEndpointDef` is `lucid_policy`'s.
 
 Differences:
-- Stricter than the original: a 2xx reply without a `result` or an `error` is a failure; no request goes to an address that is not `http(s)` without credentials; a session URL with credentials is no session; a reply over 32 MiB is no answer.
+- A 2xx reply without a `result` or an `error` is a failure; no request goes to an address that is not `http(s)` without credentials; a session URL with credentials is no session; a reply over 32 MiB is no answer.
 - A tool text that is JSON and cannot be held (`1e999`, nesting past 127) makes the call an error, since it may say the call failed. Text that is not JSON is a success without a payload, as in TS.
-- Stricter than the original: `ok` and `error` are read from the whole tool text, and the result keeps its first 4 MiB (`char_a_failed_call_stays_failed_when_its_text_is_cut`).
+- `ok` and `error` are read from the whole tool text, and the result keeps its first 4 MiB (`char_a_failed_call_stays_failed_when_its_text_is_cut`).
 - A session file or a reply with a BOM or a lone surrogate escape is read (the surrogate as U+FFFD); `JSON.parse` of the file refuses a BOM.
 - Kept: `latest(0)` gives every entry, as `slice(-0)` does.
 
@@ -857,8 +856,8 @@ TS: `desktop/creator_dgx_avatar.ts` (blob `7aaf8b867f4b9ba7f04551f5766998a2f40b5
 Names are the TS names in snake case. `ClientResult<T>` is `Result<T, ClientError>`. `FetchLike` is `ComfyTransport`, which gained `ComfyBody::Bytes`, `ComfyBody::Form` and the reply's `content-disposition`. `modelRunBody(req, true)` is `model_run_body(req, ExecApproved)`, and only it builds a `CadModelRunBody`. The TS input objects stay JSON values, so each wrong type gets its TS message.
 
 Differences:
-- Stricter than the original: no request to an address that is not `http(s)` without credentials; an avatar job id of `.`, `..` or nothing is refused, from the caller and from the service that accepts a job; a download name that is `.`, `..` or holds a control character becomes `<id>.bin`; replies are bounded (32 MiB for JSON, 512 MiB for a file).
-- Stricter than the original: an avatar job reply that names another job is refused (`char_a_reply_about_another_job_is_refused`).
+- No request to an address that is not `http(s)` without credentials; an avatar job id of `.`, `..` or nothing is refused, from the caller and from the service that accepts a job; a download name that is `.`, `..` or holds a control character becomes `<id>.bin`; replies are bounded (32 MiB for JSON, 512 MiB for a file).
+- An avatar job reply that names another job is refused (`char_a_reply_about_another_job_is_refused`).
 - A lone surrogate escape in a reply reads as U+FFFD.
 - An address holding `@` is not repeated in an error line.
 
@@ -871,9 +870,9 @@ TS: `desktop/creator_dgx_vision.ts`, blob `36ac941b8d19c6de6cdd32c12c87947ffbdd0
 Names are the TS names in snake case. The limits, the image sniffer, the decode budget and the SVG check are `lucid_design`'s (the port of `harness/creator/design/`), so there is one copy; `lucid-media` depends on it. `isRecord` is `Value::is_object`. `VisionHealthCap` keys are the fields of `VisionCapabilities`. `run` takes a `VisionOp` and refuses the two job operations, which `submit` takes as `VisionJobOp`. `png_info` reads the header only; no codec is here.
 
 Differences:
-- Stricter than the original: no request to an address that is not `http(s)` without credentials; the sizes the box reports in a refusal line are stripped and capped.
+- No request to an address that is not `http(s)` without credentials; the sizes the box reports in a refusal line are stripped and capped.
 - An oversized reply is the transport's `FileTooLarge`, or a body over the limit; TS also reads the `content-length` header.
-- Stricter than the original: a job reply that names another job is refused (`char_a_reply_about_another_job_is_refused`).
+- A job reply that names another job is refused (`char_a_reply_about_another_job_is_refused`).
 - A lone surrogate escape reads as U+FFFD.
 
 Tests: `tests/ts_creator_dgx_vision.rs` (20 of 20 TS tests and 1 `char_`); differential: requests, results, health, job views, the ledger, untrusted text, input images, base64.
@@ -885,7 +884,7 @@ TS: `desktop/creator_probe.ts`, blob `99e26e0316b5ae74f412921048a8b10072b56903`.
 Names are the TS names in snake case. `ProbeDeps` is the trait `ProbeHost`, whose supertrait `ComfyTransport` is the TS `fetchImpl`. An absent `driftSession` or `whistle` is a method answering `None`. `probeDgxHealth`'s provider literal is `DgxService`. `probe_http_service` takes the paths and the attested list; the TS default paths are written at the two callers.
 
 Differences:
-- Stricter than the original: only a 2xx counts as an answer (a 3xx that reaches the probe attests nothing); no request to an address that is not `http(s)` without credentials; an address holding `@` is not repeated in a line; Drift's 2xx without a result is unreachable, as in `creator_drift`.
+- Only a 2xx counts as an answer (a 3xx that reaches the probe attests nothing); no request to an address that is not `http(s)` without credentials; an address holding `@` is not repeated in a line; Drift's 2xx without a result is unreachable, as in `creator_drift`.
 - A provider added to the closed set later is skipped with "Nothing probes this provider."
 
 Tests: `tests/ts_creator_probe.rs` (44 of 44 TS tests and 1 `char_`); differential: every provider against scripted replies, `ComfyUI` and `ElevenLabs` attestation, freshness.
@@ -967,7 +966,6 @@ Written by the implementer; per module, what the Rust does beyond the TS notes a
 ### whisper_install
 
 - whisper_model scans WHISPER_MODELS (always found).
-- The model size and shape check is kept as in the original.
 - plan blocked reasons copied verbatim; cap lookup is the first tier entry matching, missing entry gives `insufficient resources`.
 - already_installed is an exact, case-sensitive set membership on the planned file name.
 
@@ -984,7 +982,7 @@ Written by the implementer; per module, what the Rust does beyond the TS notes a
 - `TS setInstall({ ...reason: undefined })` maps to `reason = None`.
 - Summary rewrite uses `replacen(.., 1)` (JS String.replace with a string pattern replaces the first match only).
 - `should_autostart_whisper` takes `new URL(x).hostname` from the `url` crate (`Url::parse`, `host_str`; a host-less parse such as `localhost:9000` gives an empty hostname, a parse failure counts as unset). Dep reason: WHATWG parsing (IPv4 forms, IPv6 serialization, IDNA) is the spec behavior TS relies on; the hand parser is gone. The 24 fixture cases pass unchanged.
-- Invalid UTF-8 after host percent decoding fails the parse (TS: U+FFFD then IDNA rejects).
+- Invalid UTF-8 after host percent decoding fails the parse.
 
 
 ### whisper_manager
@@ -1004,9 +1002,9 @@ Written by the implementer; per module, what the Rust does beyond the TS notes a
 
 ## Kept deviations and open review items
 
-- Stricter than the original: `looks_like_whisper_model` ignores a NaN floor. Unreachable: catalog sizes are never NaN.
+- `looks_like_whisper_model` ignores a NaN floor. Unreachable: catalog sizes are never NaN.
 - `js_round` in whisper_capability uses `floor(x + 0.5)`, which differs from `Math.round` only at 0.49999999999999994 and near 2^52. Unreachable for RAM values.
-- `creator_jobs`' IO trait still has `append_line` without a result, so a job record lost to a full disk goes unseen (TS throws).
+- `creator_jobs`' IO trait still has `append_line` without a result, so a job record lost to a full disk goes unseen.
 - `join` and `slice_utf16` live once in `src/jsutil.rs`.
-- Stricter than the original: a `creator_library` ledger row whose `file` is not a plain file name is neither read nor deleted (`char_creator_library_a_ledger_file_that_is_not_a_plain_name_is_neither_read_nor_deleted`).
+- A `creator_library` ledger row whose `file` is not a plain file name is neither read nor deleted (`char_creator_library_a_ledger_file_that_is_not_a_plain_name_is_neither_read_nor_deleted`).
 - `slice_utf16` split-pair boundary (e.g. 11 ASCII chars then an emoji cut at 12 units): TS yields a lone surrogate, Rust drops the half because a `String` cannot hold one. Not fixture-checkable (serde_json rejects the lone surrogate).
