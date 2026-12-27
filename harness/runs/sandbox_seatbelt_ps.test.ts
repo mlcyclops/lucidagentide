@@ -1,9 +1,10 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-// harness/runs/sandbox_seatbelt_ps.test.ts - P-TUI.1 Addendum 2 U5: inside the Seatbelt profile `lucid tui` runs its
-// omp under (trusted-local caps, harness/launcher/lucid_acp.ts execGated), listing the user's processes works
-// (`ps -axo pid` exited 126 before), while signalling a process the user does not own stays refused. Real
+// harness/runs/sandbox_seatbelt_ps.test.ts - P-TUI.1 Addendum 2 U5, withdrawn by Ruling 5: inside the Seatbelt profile
+// `lucid tui` runs its omp under (trusted-local caps, harness/launcher/lucid_acp.ts execGated), set-uid /bin/ps stays
+// refused (allowing it would mean running it outside the profile), and so does signalling a process the user does
+// not own. Real
 // sandbox-exec, so macOS only, and only where a Seatbelt profile can be applied (not from inside another sandbox).
 
 import { describe, expect, test } from "bun:test";
@@ -43,10 +44,10 @@ async function inProfile(argv: string[]): Promise<{ code: number; out: string }>
 }
 
 describe.skipIf(!usable)("U5: lucid tui Seatbelt profile (macOS)", () => {
-  test("ps -axo pid exits 0 and lists this test's own process", async () => {
+  test("ps -axo pid is refused (Ruling 5: set-uid /bin/ps could only run outside the profile)", async () => {
     const r = await inProfile(["/bin/ps", "-axo", "pid"]);
-    expect(r.code, r.out).toBe(0);
-    expect(r.out.split("\n").map((l) => l.trim())).toContain(String(process.pid));
+    expect(r.code, r.out).not.toBe(0);
+    expect(r.out.split("\n").map((l) => l.trim())).not.toContain(String(process.pid));
   });
 
   test("kill of a process another user owns is still refused", async () => {
