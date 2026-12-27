@@ -62,7 +62,16 @@ The help text, and what `stats` prints for one session, are compared with files 
   slices that start omp call it.
 - Not ported in this slice: `userDataDir` (the scanner's Python lookup needs it, with the preflight).
 - The start of omp (`src/start_folder.rs`, `src/omp_launch.rs`) has no caller yet: the session modes still run the
-  TypeScript launcher. The slice that starts omp calls `lucid_start`, `omp_session_launch` and `in_workspace`.
+  TypeScript launcher. The slice that starts omp calls `lucid_start` and `omp_session_launch`.
+- `omp_session_launch` gives the whole argv: what starts omp, then omp's own arguments as `in_workspace` gives them.
+  The TypeScript launcher joins the two itself.
+- Newly refused, where the TypeScript starts: a data root (the folder that holds `omp-start`) that is not the user's
+  own or that group or others may write to. `start_folder` then says `LUCID could not make its start folder ..., so
+  nothing was started (the folder ... is not yours alone: it must be your own, and no one else may write to it)`.
+- Newly refused, where the TypeScript starts: with an omp that does not start on LUCID's Bun, a folder that a `--cwd`
+  among omp's arguments names and whose env files set `PI_SHELL_PREFIX`, `CLAUDE_CODE_SHELL_PREFIX` or
+  `PI_CONFIG_FILES` while the user does not. The TypeScript reads the workspace's env files only; here the workspace
+  and every folder a `--cwd` names are read (`work_folders`).
 - The start folder is an argument: `bun_flags(start)`, `omp_launch(bin, bun, repo, start)`. The TypeScript checks the
   folder again each time it names one of its files; here the caller checks it once (`lucid_start`) and passes it on.
   The repo and Bun are arguments too; no Bun (`None`, or a name that is not an absolute path of a file that is there)
@@ -102,6 +111,13 @@ files and `tsconfig.json` paths. From `harness/launcher/launch_env.test.ts`: a s
 `.env`; the part about omp's packages loading in the launcher has no counterpart. `start.json` holds what the
 TypeScript gives for a made-up install: the launch argv with a Bun, without one, with a launcher that is no Bun
 script, the refusals, and the tables for `inWorkspace`, `headLength`, `startRoot`, `parseEnv` and `startEnv`.
+
+Two tests hold the Rust rules against the TypeScript's, case by case, and fail when Rust lets through what the
+TypeScript does not. `project_values` in `start.json` is 582 project folders with the user's environment and
+the TypeScript's verdict; Rust must refuse each one the TypeScript refuses, with the same text, and refuses no other.
+`start_folders` is 73 data roots with something where the start folder goes, and whether the TypeScript keeps it,
+puts a new one there or starts nothing; Rust may answer more strictly, never less, and the 21 cases where it does
+are the data roots that someone else may write to.
 ## The check before a start (`src/preflight.rs`, `src/scanner_probe.rs`)
 
 `preflight::check` is `lucid check`, and `preflight::preflight` is what `session`, `acp` and `--mode rpc` ask before

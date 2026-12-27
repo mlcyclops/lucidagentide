@@ -71,7 +71,7 @@ import { parseEnv } from "node:util";
     process.chdir(T);
     // Loaded from the copies under the scratch folder, which is made at run time: the modules take their repo from where they lie.
     const { ompSessionLaunch } = await import(at("repo", "desktop", "omp_bin.ts"));
-    const { inWorkspace, headLength, startRoot, startEnv, assertNoProjectValues } = await import(at("repo", "desktop", "start_folder.ts"));
+    const { inWorkspace, headLength, startRoot, startEnv, assertNoProjectValues, startFolder } = await import(at("repo", "desktop", "start_folder.ts"));
     const env = { HOME: home };
     const said = (run: () => unknown): unknown => { try { return run(); } catch (e) { return `${(e as Error).name}: ${(e as Error).message}`; } };
     const launch: Record<string, unknown> = {
@@ -137,6 +137,50 @@ import { parseEnv } from "node:util";
       const verdict = said(() => assertNoProjectValues(dir, { ...p.env, HOME: nobody }, p.platform));
       return { ...p, refused: typeof verdict === "string" ? verdict.replace(`${dir}/`, "<P>/") : null };
     });
+    // What may stand where the start folder goes: each case is a data root with something at `omp-start`, and whether
+    // startFolder keeps it ("kept"), puts a new one there ("made") or starts nothing ("refused"). Modes are decimal.
+    type Entry = { name: string; kind: "file" | "link" | "dir" | "second_name"; text?: string; mode?: number };
+    type Found = { kind: "dir" | "file" | "link" | "dangling"; mode?: number; entries?: Entry[] };
+    type Folder = { root: "dir" | "file" | "none"; root_mode?: number; found?: Found };
+    const good: Entry[] = [{ name: "bunfig.toml", kind: "file", text: "", mode: 0o600 }, { name: "tsconfig.json", kind: "file", text: "{}\n", mode: 0o600 }];
+    const but = (i: number, e: Partial<Entry>): Entry[] => good.map((g, n) => (n === i ? { ...g, ...e } : g));
+    const dir = (entries: Entry[], mode = 0o700): Folder => ({ root: "dir", found: { kind: "dir", mode, entries } });
+    const folders: Folder[] = [
+      { root: "none" }, { root: "file" }, { root: "dir" }, dir(good), dir(good, 0o755), dir(good, 0o750), dir(good, 0o770), dir(good, 0o777), dir(good, 0o701), dir(good, 0o500), dir(good, 0o1700),
+      dir([]), dir([good[0]!]), dir([good[1]!]), dir([...good, { name: ".env", kind: "file", text: "A=1\n", mode: 0o600 }]), dir([...good, { name: "x", kind: "dir" }]),
+      dir([...good, { name: "bunfig.toml.bak", kind: "file", text: "", mode: 0o600 }]), dir([good[0]!, { name: "tsconfig.JSON", kind: "file", text: "{}\n", mode: 0o600 }]),
+      dir(but(0, { text: 'preload = ["./x.ts"]\n' })), dir(but(0, { text: "\n" })), dir(but(0, { text: " " })), dir(but(1, { text: "{}" })), dir(but(1, { text: "{ }\n" })), dir(but(1, { text: "{}\r\n" })),
+      dir(but(1, { text: '{"compilerOptions":{"paths":{"a":["b"]}}}\n' })), dir(but(1, { text: "" })), dir(but(1, { text: "{}\n\n" })), dir(but(1, { text: "[]\n" })),
+      dir(but(0, { mode: 0o644 })), dir(but(0, { mode: 0o664 })), dir(but(0, { mode: 0o646 })), dir(but(0, { mode: 0o666 })), dir(but(0, { mode: 0o400 })), dir(but(0, { mode: 0o700 })), dir(but(1, { mode: 0o620 })), dir(but(1, { mode: 0o602 })), dir(but(1, { mode: 0o444 })),
+      dir(but(0, { kind: "link" })), dir(but(1, { kind: "link" })), dir(but(0, { kind: "second_name" })), dir(but(1, { kind: "second_name" })), dir(but(0, { kind: "dir" })), dir(but(1, { kind: "dir" })),
+      { root: "dir", found: { kind: "file" } }, { root: "dir", found: { kind: "link" } }, { root: "dir", found: { kind: "dangling" } },
+      ...[0o700, 0o755, 0o775, 0o777, 0o757, 0o770, 0o1777, 0o720, 0o702].flatMap((root_mode): Folder[] => [{ root: "dir", root_mode }, { ...dir(good), root_mode }, { ...dir(good, 0o755), root_mode }]),
+    ];
+    const inode = (p: string): number | null => { try { return fs.lstatSync(p).ino; } catch { return null; } };
+    const start_folders = folders.map((f, n) => {
+      const base = at("folders", String(n)), root = join(base, "root"), found = join(root, "omp-start");
+      const fill = (to: string, entries: Entry[]): void => {
+        for (const e of entries) {
+          const path = join(to, e.name), aside = join(base, `aside-${e.name}`);
+          if (e.kind === "dir") fs.mkdirSync(path);
+          else if (e.kind === "link") { writeFileSync(aside, e.text ?? ""); fs.symlinkSync(aside, path); }
+          else { writeFileSync(path, e.text ?? ""); fs.chmodSync(path, e.mode ?? 0o600); if (e.kind === "second_name") fs.linkSync(path, aside); }
+        }
+      };
+      fs.mkdirSync(base, { recursive: true });
+      if (f.root === "file") writeFileSync(root, "a file");
+      if (f.root === "dir") fs.mkdirSync(root);
+      if (f.found?.kind === "dir") { fs.mkdirSync(found); fill(found, f.found.entries ?? []); fs.chmodSync(found, f.found.mode ?? 0o700); }
+      if (f.found?.kind === "file") writeFileSync(found, "a file");
+      if (f.found?.kind === "link") { const theirs = join(base, "theirs"); fs.mkdirSync(theirs, { mode: 0o700 }); fill(theirs, good); fs.chmodSync(theirs, 0o700); fs.symlinkSync(theirs, found); }
+      if (f.found?.kind === "dangling") fs.symlinkSync(join(base, "nothing"), found);
+      if (f.root_mode !== undefined) fs.chmodSync(root, f.root_mode);
+      const before = inode(found);
+      const verdict = said(() => startFolder(root));
+      const result = String(verdict).startsWith("StartFolderError: ") ? "refused" : before !== null && inode(found) === before ? "kept" : "made";
+      for (const p of [root, found]) { try { if (fs.lstatSync(p).isDirectory()) fs.chmodSync(p, 0o700); } catch { /* not there */ } } // so that the scratch folder can be removed
+      return { ...f, result };
+    });
     const own = { file: "PI_SHELL_PREFIX=$P/${Q}x$NOPE${}$ ${R\nP=own\nQ=file\nCLAUDE_CODE_SHELL_PREFIX='$Q $R'\n", env: { HOME: home, R: "env", P: "env", BUN_OPTIONS: "--x" } };
     put(join(home, ".env"), own.file);
     const shown = JSON.stringify({
@@ -146,6 +190,7 @@ import { parseEnv } from "node:util";
       parse_env: texts.map((text) => ({ text, out: Object.entries(parseEnv(text)) })),
       start_env: { ...own, out: startEnv(own.env) },
       project_values,
+      start_folders,
     }, null, 1);
     writeFileSync(join(here, "start.json"), `${shown.replaceAll(T, "<T>")}\n`);
   } finally {

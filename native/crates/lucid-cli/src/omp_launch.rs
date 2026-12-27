@@ -22,8 +22,8 @@ use lucid_base::repo_root::join_path;
 
 use crate::repo::Env;
 use crate::start_folder::{
-    StartFolderError, assert_no_project_values, head_length, is_js_space, platform, start_bunfig,
-    start_tsconfig,
+    StartFolderError, assert_no_project_values, head_length, in_workspace, is_js_space, platform,
+    start_bunfig, start_tsconfig, work_folders,
 };
 
 /// Bun's flags that keep a process from reading the working folder's `bunfig.toml` and dotenv files.
@@ -124,26 +124,46 @@ pub fn omp_launch(
     Ok(argv)
 }
 
-/// [`omp_launch`] for a session in `workspace`. A launcher that does not start on LUCID's Bun reads the
-/// workspace's env files, so such a start checks them first.
+/// What a session start is made of.
+#[derive(Debug, Clone, Copy)]
+pub struct Session<'a> {
+    /// The omp to start ([`crate::repo::resolve_omp`]).
+    pub bin: &'a str,
+    /// LUCID's Bun ([`crate::repo::launcher_bun`]), or none.
+    pub bun: Option<&'a str>,
+    /// The repo root.
+    pub repo: &'a str,
+    /// The start folder ([`crate::start_folder::lucid_start`]).
+    pub start: &'a str,
+    /// The workspace, absolute or relative to `cwd`.
+    pub workspace: &'a str,
+    /// The folder the user is in.
+    pub cwd: &'a str,
+    /// The environment the session starts with.
+    pub env: &'a Env,
+}
+
+/// The whole argv of a session: [`omp_launch`], then omp's own `args` with the folder it works in
+/// ([`in_workspace`]). A launcher that does not start on LUCID's Bun reads the env files of the folder
+/// it works in, so such a start first checks the workspace and every folder a `--cwd` of `args` names
+/// ([`work_folders`]).
 ///
 /// # Errors
-/// [`StartFolderError`] as [`omp_launch`] gives it, or when omp starts as `[bin]` and an env file of
-/// `workspace` sets a name that only the user may set
-/// ([`assert_no_project_values`]).
-pub fn omp_session_launch(
-    bin: &str,
-    workspace: &str,
-    env: &Env,
-    bun: Option<&str>,
-    repo: &str,
-    start: &str,
+/// [`StartFolderError`] as [`omp_launch`] gives it, or when omp starts as `[bin]` and an env file of one
+/// of those folders sets a name that only the user may set ([`assert_no_project_values`]).
+pub fn omp_session_launch<S: AsRef<str>>(
+    session: &Session<'_>,
+    args: &[S],
 ) -> Result<Vec<String>, StartFolderError> {
-    let argv = omp_launch(bin, bun, repo, start)?;
-    if argv.len() == 1 {
-        assert_no_project_values(workspace, env, platform())?;
+    let Session { workspace, cwd, .. } = *session;
+    let mut whole = omp_launch(session.bin, session.bun, session.repo, session.start)?;
+    if whole.len() == 1 {
+        for folder in work_folders(args, workspace, cwd) {
+            assert_no_project_values(&folder, session.env, platform())?;
+        }
     }
-    Ok(argv)
+    whole.extend(in_workspace(args, workspace, cwd));
+    Ok(whole)
 }
 
 /// How many leading entries of a launch argv start omp: Bun, its flags and the script, or 1 for a
@@ -167,8 +187,8 @@ mod tests {
     use serde_json::Value;
 
     use super::*;
+    use crate::start_folder::start_folder;
     use crate::start_folder::testing::{Scratch, env, golden, strings};
-    use crate::start_folder::{in_workspace, start_folder};
 
     /// The made-up install of `native/fixtures/lucid-cli/export.ts`.
     struct Install {
@@ -212,26 +232,30 @@ mod tests {
             }
         }
 
+        fn start<'a>(&'a self, bin: &'a str, env: &'a Env, bun: Option<&'a str>) -> Session<'a> {
+            Session {
+                bin,
+                bun,
+                repo: &self.repo,
+                start: &self.start,
+                workspace: &self.ws,
+                cwd: "/elsewhere",
+                env,
+            }
+        }
+
+        /// What starts omp, without omp's own arguments, or the refusal.
         fn session(&self, bin: &str, env: &Env, bun: Option<&str>) -> Value {
-            match omp_session_launch(bin, &self.ws, env, bun, &self.repo, &self.start) {
-                Ok(argv) => Value::from(argv),
+            match omp_session_launch::<&str>(&self.start(bin, env, bun), &[]) {
+                Ok(argv) => Value::from(&argv[..omp_head_length(&argv)]),
                 Err(e) => Value::from(format!("StartFolderError: {e}")),
             }
         }
 
-        /// The launch argv and omp's own arguments, as the session start joins them.
+        /// The launch argv and omp's own arguments.
         fn whole(&self, bun: Option<&str>, args: &[&str]) -> Value {
-            let head = omp_session_launch(
-                &self.shim,
-                &self.ws,
-                &self.env,
-                bun,
-                &self.repo,
-                &self.start,
-            );
-            let mut whole = head.expect("launch");
-            whole.extend(in_workspace(args, &self.ws, &self.dir.root()));
-            Value::from(whole)
+            let whole = omp_session_launch(&self.start(&self.shim, &self.env, bun), args);
+            Value::from(whole.expect("launch"))
         }
     }
 
@@ -366,8 +390,9 @@ mod tests {
      {
         let i = Install::new();
         let bun = Some(i.bun.as_str());
-        let plain = |env: &Env| omp_session_launch(&i.plain, &i.ws, env, bun, &i.repo, &i.start);
-        assert_eq!(plain(&i.env), Ok(vec![i.plain.clone()]));
+        let as_it_is = [i.plain.as_str(), "--cwd", i.ws.as_str()];
+        let plain = |env: &Env| omp_session_launch::<&str>(&i.start(&i.plain, env, bun), &[]);
+        assert_eq!(plain(&i.env).expect("launch"), as_it_is);
         let file = i.dir.file("ws/.env", "PI_SHELL_PREFIX=x\n", 0o644);
         let refused = plain(&i.env).expect_err("refused").to_string();
         assert!(
@@ -376,12 +401,49 @@ mod tests {
         );
         let mut mine = i.env.clone();
         mine.insert("PI_SHELL_PREFIX".to_owned(), "mine".to_owned());
-        assert_eq!(plain(&mine), Ok(vec![i.plain.clone()]));
-        let argv =
-            omp_session_launch(&i.shim, &i.ws, &i.env, bun, &i.repo, &i.start).expect("launch");
+        assert_eq!(plain(&mine).expect("launch")[0], i.plain);
+        let argv = strings(&i.session(&i.shim, &i.env, bun));
         assert_eq!(argv[0], i.bun);
         assert_eq!(argv.last(), Some(&i.cli));
         assert!(argv.contains(&"--no-env-file".to_owned()));
+    }
+
+    // The check reads the folder omp will work in: one a `--cwd` names is read as the workspace is.
+    #[test]
+    fn a_folder_that_cwd_names_is_checked_like_the_workspace() {
+        let i = Install::new();
+        let other = i.dir.dir("other-project");
+        let file = i
+            .dir
+            .file("other-project/.env", "OMP_SHELL_PREFIX=theirs\n", 0o644);
+        let start = |bun, args: &[&str]| {
+            omp_session_launch(&i.start(&i.shim, &i.env, bun), args).map_err(|e| e.to_string())
+        };
+        let refusal = format!(
+            "LUCID did not start the agent: the project's file {file} sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+        );
+        let named: [&[&str]; 5] = [
+            &["--cwd", &other],
+            &[&format!("--cwd={other}")],
+            &["--cwd", "../other-project", "hi"],
+            &["--cwd=../other-project"],
+            // Whichever of two omp takes, both are read.
+            &["--cwd", ".", "--cwd", &other],
+        ];
+        for args in named {
+            assert_eq!(start(None, args), Err(refusal.clone()), "{args:?}");
+            // On LUCID's Bun omp reads no env file by itself, so any folder is taken.
+            let on_bun = start(Some(&i.bun), args).expect("launch");
+            assert_eq!(on_bun[0], i.bun, "{args:?}");
+        }
+        // A folder that is not named is not read.
+        let clean = start(None, &["--cwd", "sub", "hi"]).expect("launch");
+        let sub = format!("{}/sub", i.ws);
+        assert_eq!(clean, [i.shim.as_str(), "--cwd", &sub, "hi"]);
+        let mut mine = i.env.clone();
+        mine.insert("PI_SHELL_PREFIX".to_owned(), "mine".to_owned());
+        let users = omp_session_launch(&i.start(&i.shim, &mine, None), &["--cwd", &other]);
+        assert_eq!(users.expect("launch")[0], i.shim);
     }
 
     // desktop/start_folder.test.ts: "a missing or unusable file of LUCID's own refuses the start the same way".

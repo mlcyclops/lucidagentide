@@ -188,6 +188,25 @@ fn owners_only_name(_file: &fs::Metadata, _dir: &fs::Metadata) -> bool {
     true
 }
 
+/// Is the folder `root`, which holds the start folder, the user's own, with no one else allowed to
+/// write to it? Someone who can could put another start folder there between the check and the start.
+#[cfg(unix)]
+fn users_alone(root: &str) -> io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = fs::metadata(root)?;
+    if meta.uid() == rustix::process::getuid().as_raw() && meta.mode() & 0o022 == 0 {
+        return Ok(());
+    }
+    Err(io::Error::other(format!(
+        "the folder {root} is not yours alone: it must be your own, and no one else may write to it"
+    )))
+}
+
+#[cfg(not(unix))]
+fn users_alone(_root: &str) -> io::Result<()> {
+    Ok(())
+}
+
 /// Is `dir` the start folder as LUCID makes it: a real folder, the user's own and closed to others, with
 /// its files only? Anything that cannot be read is a no.
 fn intact(dir: &str) -> bool {
@@ -297,6 +316,7 @@ pub fn start_folder(root: &str) -> Result<String, StartFolderError> {
                 .into_string()
                 .map_err(|_| io::Error::other("its path is not Unicode"))
         })
+        .and_then(|real| users_alone(&real).map(|()| real))
         .map_err(|e| no_folder(&named, Some(&e)))?;
     let dir = join_path(&[&real, "omp-start"]);
     let mut last = None;
@@ -772,6 +792,22 @@ pub fn in_workspace<S: AsRef<str>>(args: &[S], workspace: &str, cwd: &str) -> Ve
         .collect()
 }
 
+/// The folders omp may work in with `args`: the workspace, and each folder a `--cwd` of `args` names,
+/// taken from the workspace as [`in_workspace`] takes it. All absolute.
+pub fn work_folders<S: AsRef<str>>(args: &[S], workspace: &str, cwd: &str) -> Vec<String> {
+    let mut folders = vec![resolve(cwd, &[workspace])];
+    let mut rest = args.iter().map(AsRef::as_ref);
+    while let Some(arg) = rest.next() {
+        let dir = if arg == "--cwd" {
+            rest.next()
+        } else {
+            arg.strip_prefix("--cwd=")
+        };
+        folders.extend(dir.map(|dir| resolve(cwd, &[workspace, dir])));
+    }
+    folders
+}
+
 /// Folders and the golden file for the tests of the start of omp.
 #[cfg(all(test, unix))]
 pub(crate) mod testing {
@@ -1059,6 +1095,155 @@ mod tests {
         fs::remove_dir_all(&start).expect("remove");
         fs::write(&start, "a file").expect("write");
         again("a file in its place");
+    }
+
+    /// Put what one entry of `start_folders` in start.json names into `to`.
+    fn fill(to: &str, base: &str, entries: &serde_json::Value) {
+        for entry in entries.as_array().expect("entries") {
+            let name = entry["name"].as_str().expect("name");
+            let (path, aside) = (
+                join_path(&[to, name]),
+                join_path(&[base, &format!("aside-{name}")]),
+            );
+            let text = entry["text"].as_str().unwrap_or_default();
+            match entry["kind"].as_str().expect("kind") {
+                "dir" => fs::create_dir(&path).expect("folder"),
+                "link" => {
+                    fs::write(&aside, text).expect("write");
+                    std::os::unix::fs::symlink(&aside, &path).expect("link");
+                }
+                kind => {
+                    fs::write(&path, text).expect("write");
+                    let mode = entry["mode"].as_u64().unwrap_or(0o600);
+                    chmod(&path, u32::try_from(mode).expect("mode"));
+                    if kind == "second_name" {
+                        fs::hard_link(&path, &aside).expect("second name");
+                    }
+                }
+            }
+        }
+    }
+
+    fn inode(path: &str) -> Option<u64> {
+        use std::os::unix::fs::MetadataExt;
+        fs::symlink_metadata(path).ok().map(|m| m.ino())
+    }
+
+    // The same data roots through the TypeScript's `startFolder` (`start_folders` of start.json) and through
+    // this one. Keeping is the least strict answer, a new folder the next, a refusal the strictest: a case
+    // where this rule answers less strictly than the TypeScript is a looser case.
+    #[test]
+    fn this_rule_never_keeps_a_start_folder_that_the_typescript_replaces_or_refuses() {
+        let rank = |answer: &str| {
+            ["kept", "made", "refused"]
+                .iter()
+                .position(|a| *a == answer)
+        };
+        let dir = Scratch::new();
+        let golden = golden(&dir.root());
+        let cases = golden["start_folders"].as_array().expect("cases");
+        assert!(cases.len() >= 73, "the golden file holds the cases");
+        let good = &cases[3]["found"]["entries"];
+        let root_user = rustix::process::getuid().is_root();
+        let (mut looser, mut stricter, mut seen) = (Vec::new(), Vec::new(), [0; 3]);
+        for (n, case) in cases.iter().enumerate() {
+            let theirs = case["result"].as_str().expect("result");
+            // The owner removes whatever the modes say when the tests run as root.
+            if root_user && theirs == "refused" && case["root"] == "dir" {
+                continue;
+            }
+            let base = dir.dir(&format!("folders/{n}"));
+            let (root, found) = (
+                join_path(&[&base, "root"]),
+                join_path(&[&base, "root", "omp-start"]),
+            );
+            match case["root"].as_str().expect("root") {
+                "file" => fs::write(&root, "a file").expect("write"),
+                "dir" => fs::create_dir(&root).expect("folder"),
+                _ => {}
+            }
+            let mode =
+                |of: &serde_json::Value| of.as_u64().map(|m| u32::try_from(m).expect("mode"));
+            match case["found"]["kind"].as_str() {
+                Some("dir") => {
+                    fs::create_dir(&found).expect("folder");
+                    fill(&found, &base, &case["found"]["entries"]);
+                    chmod(&found, mode(&case["found"]["mode"]).unwrap_or(0o700));
+                }
+                Some("file") => fs::write(&found, "a file").expect("write"),
+                Some("link") => {
+                    let theirs = dir.dir(&format!("folders/{n}/theirs"));
+                    fill(&theirs, &base, good);
+                    chmod(&theirs, 0o700);
+                    std::os::unix::fs::symlink(&theirs, &found).expect("link");
+                }
+                Some("dangling") => {
+                    std::os::unix::fs::symlink(join_path(&[&base, "nothing"]), &found)
+                        .expect("link");
+                }
+                _ => {}
+            }
+            if let Some(root_mode) = mode(&case["root_mode"]) {
+                chmod(&root, root_mode);
+            }
+            let before = inode(&found);
+            let ours = match start_folder(&root) {
+                Err(_) => "refused",
+                Ok(_) if before.is_some() && inode(&found) == before => "kept",
+                Ok(start) => {
+                    expect_start_folder(&start, &[]);
+                    "made"
+                }
+            };
+            // So that the scratch folder can be removed.
+            for path in [&root, &found] {
+                if fs::symlink_metadata(path).is_ok_and(|m| m.is_dir()) {
+                    chmod(path, 0o700);
+                }
+            }
+            let (theirs, ours) = (rank(theirs).expect("result"), rank(ours).expect("ours"));
+            seen[theirs] += 1;
+            if ours < theirs {
+                looser.push(n);
+            }
+            if ours > theirs {
+                stricter.push(n);
+                // The one kind that is newly refused: a data root that someone else may write to.
+                let open = mode(&case["root_mode"]).is_some_and(|m| m & 0o022 != 0);
+                assert!(
+                    open && ours == 2,
+                    "case {n} is stricter in another way: {case}"
+                );
+            }
+        }
+        assert!(seen.iter().all(|n| *n > 1), "each answer occurs: {seen:?}");
+        assert!(looser.is_empty(), "looser than the TypeScript: {looser:?}");
+        assert_eq!(stricter.len(), 21, "newly refused: {stricter:?}");
+    }
+
+    // The folder that holds the start folder is the user's alone, or nothing is started.
+    #[test]
+    fn a_root_that_others_may_write_to_is_refused() {
+        let dir = Scratch::new();
+        for open in [0o777, 0o775, 0o757, 0o1777] {
+            let root = dir.dir(&format!("root-{open:o}"));
+            chmod(&root, open);
+            let said = start_folder(&root).expect_err("refused").to_string();
+            let reason = format!(
+                "LUCID could not make its start folder {root}/omp-start, so nothing was started (the folder {root} is not yours alone: it must be your own, and no one else may write to it)"
+            );
+            assert_eq!(said, reason);
+            assert_eq!(names(&root), [""; 0], "nothing is made in {root}");
+        }
+        for closed in [0o755, 0o700, 0o750] {
+            let root = dir.dir(&format!("root-{closed:o}"));
+            chmod(&root, closed);
+            assert_eq!(start_folder(&root), Ok(format!("{root}/omp-start")));
+        }
+        // A link to such a folder is read as the folder.
+        let root = dir.path("root-link");
+        std::os::unix::fs::symlink(dir.path("root-777"), &root).expect("link");
+        assert!(start_folder(&root).is_err(), "a link to an open folder");
     }
 
     // desktop/start_folder.test.ts: "a start folder that cannot be made is the reason a start gives".

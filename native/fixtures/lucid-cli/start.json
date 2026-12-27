@@ -6352,5 +6352,1370 @@
    "platform": "linux",
    "refused": null
   }
+ ],
+ "start_folders": [
+  {
+   "root": "none",
+   "result": "made"
+  },
+  {
+   "root": "file",
+   "result": "refused"
+  },
+  {
+   "root": "dir",
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 448,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "",
+      "mode": 384
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "{}\n",
+      "mode": 384
+     }
+    ]
+   },
+   "result": "kept"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 493,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "",
+      "mode": 384
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "{}\n",
+      "mode": 384
+     }
+    ]
+   },
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 488,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "",
+      "mode": 384
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "{}\n",
+      "mode": 384
+     }
+    ]
+   },
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 504,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "",
+      "mode": 384
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "{}\n",
+      "mode": 384
+     }
+    ]
+   },
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 511,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "",
+      "mode": 384
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "{}\n",
+      "mode": 384
+     }
+    ]
+   },
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 449,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "",
+      "mode": 384
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "{}\n",
+      "mode": 384
+     }
+    ]
+   },
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 320,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "",
+      "mode": 384
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "{}\n",
+      "mode": 384
+     }
+    ]
+   },
+   "result": "refused"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 960,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "",
+      "mode": 384
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "{}\n",
+      "mode": 384
+     }
+    ]
+   },
+   "result": "kept"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 448,
+    "entries": []
+   },
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 448,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "",
+      "mode": 384
+     }
+    ]
+   },
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 448,
+    "entries": [
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "{}\n",
+      "mode": 384
+     }
+    ]
+   },
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 448,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "",
+      "mode": 384
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "{}\n",
+      "mode": 384
+     },
+     {
+      "name": ".env",
+      "kind": "file",
+      "text": "A=1\n",
+      "mode": 384
+     }
+    ]
+   },
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 448,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "",
+      "mode": 384
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "{}\n",
+      "mode": 384
+     },
+     {
+      "name": "x",
+      "kind": "dir"
+     }
+    ]
+   },
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 448,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "",
+      "mode": 384
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "{}\n",
+      "mode": 384
+     },
+     {
+      "name": "bunfig.toml.bak",
+      "kind": "file",
+      "text": "",
+      "mode": 384
+     }
+    ]
+   },
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 448,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "",
+      "mode": 384
+     },
+     {
+      "name": "tsconfig.JSON",
+      "kind": "file",
+      "text": "{}\n",
+      "mode": 384
+     }
+    ]
+   },
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 448,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "preload = [\"./x.ts\"]\n",
+      "mode": 384
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "{}\n",
+      "mode": 384
+     }
+    ]
+   },
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 448,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "\n",
+      "mode": 384
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "{}\n",
+      "mode": 384
+     }
+    ]
+   },
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 448,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": " ",
+      "mode": 384
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "{}\n",
+      "mode": 384
+     }
+    ]
+   },
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 448,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "",
+      "mode": 384
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "{}",
+      "mode": 384
+     }
+    ]
+   },
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 448,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "",
+      "mode": 384
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "{ }\n",
+      "mode": 384
+     }
+    ]
+   },
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 448,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "",
+      "mode": 384
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "{}\r\n",
+      "mode": 384
+     }
+    ]
+   },
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 448,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "",
+      "mode": 384
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "{\"compilerOptions\":{\"paths\":{\"a\":[\"b\"]}}}\n",
+      "mode": 384
+     }
+    ]
+   },
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 448,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "",
+      "mode": 384
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "",
+      "mode": 384
+     }
+    ]
+   },
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 448,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "",
+      "mode": 384
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "{}\n\n",
+      "mode": 384
+     }
+    ]
+   },
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 448,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "",
+      "mode": 384
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "[]\n",
+      "mode": 384
+     }
+    ]
+   },
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 448,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "",
+      "mode": 420
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "{}\n",
+      "mode": 384
+     }
+    ]
+   },
+   "result": "kept"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 448,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "",
+      "mode": 436
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "{}\n",
+      "mode": 384
+     }
+    ]
+   },
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 448,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "",
+      "mode": 422
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "{}\n",
+      "mode": 384
+     }
+    ]
+   },
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 448,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "",
+      "mode": 438
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "{}\n",
+      "mode": 384
+     }
+    ]
+   },
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 448,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "",
+      "mode": 256
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "{}\n",
+      "mode": 384
+     }
+    ]
+   },
+   "result": "kept"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 448,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "",
+      "mode": 448
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "{}\n",
+      "mode": 384
+     }
+    ]
+   },
+   "result": "kept"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 448,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "",
+      "mode": 384
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "{}\n",
+      "mode": 400
+     }
+    ]
+   },
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 448,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "",
+      "mode": 384
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "{}\n",
+      "mode": 386
+     }
+    ]
+   },
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 448,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "",
+      "mode": 384
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "{}\n",
+      "mode": 292
+     }
+    ]
+   },
+   "result": "kept"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 448,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "link",
+      "text": "",
+      "mode": 384
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "{}\n",
+      "mode": 384
+     }
+    ]
+   },
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 448,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "",
+      "mode": 384
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "link",
+      "text": "{}\n",
+      "mode": 384
+     }
+    ]
+   },
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 448,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "second_name",
+      "text": "",
+      "mode": 384
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "{}\n",
+      "mode": 384
+     }
+    ]
+   },
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 448,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "",
+      "mode": 384
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "second_name",
+      "text": "{}\n",
+      "mode": 384
+     }
+    ]
+   },
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 448,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "dir",
+      "text": "",
+      "mode": 384
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "{}\n",
+      "mode": 384
+     }
+    ]
+   },
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 448,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "",
+      "mode": 384
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "dir",
+      "text": "{}\n",
+      "mode": 384
+     }
+    ]
+   },
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "file"
+   },
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "link"
+   },
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dangling"
+   },
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "root_mode": 448,
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 448,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "",
+      "mode": 384
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "{}\n",
+      "mode": 384
+     }
+    ]
+   },
+   "root_mode": 448,
+   "result": "kept"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 493,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "",
+      "mode": 384
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "{}\n",
+      "mode": 384
+     }
+    ]
+   },
+   "root_mode": 448,
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "root_mode": 493,
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 448,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "",
+      "mode": 384
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "{}\n",
+      "mode": 384
+     }
+    ]
+   },
+   "root_mode": 493,
+   "result": "kept"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 493,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "",
+      "mode": 384
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "{}\n",
+      "mode": 384
+     }
+    ]
+   },
+   "root_mode": 493,
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "root_mode": 509,
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 448,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "",
+      "mode": 384
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "{}\n",
+      "mode": 384
+     }
+    ]
+   },
+   "root_mode": 509,
+   "result": "kept"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 493,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "",
+      "mode": 384
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "{}\n",
+      "mode": 384
+     }
+    ]
+   },
+   "root_mode": 509,
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "root_mode": 511,
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 448,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "",
+      "mode": 384
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "{}\n",
+      "mode": 384
+     }
+    ]
+   },
+   "root_mode": 511,
+   "result": "kept"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 493,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "",
+      "mode": 384
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "{}\n",
+      "mode": 384
+     }
+    ]
+   },
+   "root_mode": 511,
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "root_mode": 495,
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 448,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "",
+      "mode": 384
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "{}\n",
+      "mode": 384
+     }
+    ]
+   },
+   "root_mode": 495,
+   "result": "kept"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 493,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "",
+      "mode": 384
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "{}\n",
+      "mode": 384
+     }
+    ]
+   },
+   "root_mode": 495,
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "root_mode": 504,
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 448,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "",
+      "mode": 384
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "{}\n",
+      "mode": 384
+     }
+    ]
+   },
+   "root_mode": 504,
+   "result": "kept"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 493,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "",
+      "mode": 384
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "{}\n",
+      "mode": 384
+     }
+    ]
+   },
+   "root_mode": 504,
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "root_mode": 1023,
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 448,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "",
+      "mode": 384
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "{}\n",
+      "mode": 384
+     }
+    ]
+   },
+   "root_mode": 1023,
+   "result": "kept"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 493,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "",
+      "mode": 384
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "{}\n",
+      "mode": 384
+     }
+    ]
+   },
+   "root_mode": 1023,
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "root_mode": 464,
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 448,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "",
+      "mode": 384
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "{}\n",
+      "mode": 384
+     }
+    ]
+   },
+   "root_mode": 464,
+   "result": "kept"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 493,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "",
+      "mode": 384
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "{}\n",
+      "mode": 384
+     }
+    ]
+   },
+   "root_mode": 464,
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "root_mode": 450,
+   "result": "made"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 448,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "",
+      "mode": 384
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "{}\n",
+      "mode": 384
+     }
+    ]
+   },
+   "root_mode": 450,
+   "result": "kept"
+  },
+  {
+   "root": "dir",
+   "found": {
+    "kind": "dir",
+    "mode": 493,
+    "entries": [
+     {
+      "name": "bunfig.toml",
+      "kind": "file",
+      "text": "",
+      "mode": 384
+     },
+     {
+      "name": "tsconfig.json",
+      "kind": "file",
+      "text": "{}\n",
+      "mode": 384
+     }
+    ]
+   },
+   "root_mode": 450,
+   "result": "made"
+  }
  ]
 }
