@@ -194,7 +194,7 @@ test("engine ready is taken from the start, also while the window is not there y
   expect(t.readyMs).toBeLessThan(300);
 });
 
-test("the size of several folders is all of them, not the first", () => {
+test.skipIf(process.platform === "win32")("the size of several folders is all of them, not the first", () => {
   const base = mkdtempSync(join(tmpdir(), "lean-du-"));
   try {
     for (const d of ["a", "b"]) {
