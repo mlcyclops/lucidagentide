@@ -344,6 +344,24 @@ fn typing_searches_once_after_a_pause_and_refresh_rereads_both_panes() {
 }
 
 #[test]
+fn a_refused_action_item_under_a_locked_hub_takes_the_notes_off_screen() {
+    let engine = Fake::default();
+    let mut h = harness(engine.clone());
+    click(&mut h, "Pricing sync");
+    assert!(mentions(&h, "We agreed the new tiering."));
+    {
+        let mut w = lock(&engine.0);
+        w.refuse_mark = Some("the Hub vault is locked");
+        w.over = json!({"locked": true});
+        w.detail = json!({"locked": true, "meeting": null});
+    }
+    click(&mut h, &format!("{TASK} (open)"));
+    h.run_steps(6);
+    assert!(said(&h, "the Hub vault is locked"));
+    assert!(!mentions(&h, "We agreed the new tiering."));
+}
+
+#[test]
 fn locking_the_hub_takes_the_open_notes_off_screen() {
     let engine = Fake::default();
     let mut h = harness(engine.clone());

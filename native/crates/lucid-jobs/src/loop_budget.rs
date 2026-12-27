@@ -55,29 +55,5 @@ pub fn normalize_budget(cap_usd: f64) -> f64 {
 
 /// `normalize_budget(Number(s))`: trimmed decimal/exponent text plus 0x/0o/0b integers; empty is 0.
 pub fn normalize_budget_str(s: &str) -> f64 {
-    let t = js::trim(s);
-    let radix = |p: &str, r: u32| {
-        let d = t
-            .get(2..)
-            .filter(|d| !d.is_empty() && t[..2].eq_ignore_ascii_case(p))?;
-        d.chars().try_fold(0f64, |acc, c| {
-            Some(acc * f64::from(r) + f64::from(c.to_digit(r)?))
-        })
-    };
-    let n = if t.is_empty() {
-        0.0
-    } else if let Some(v) = radix("0x", 16)
-        .or_else(|| radix("0o", 8))
-        .or_else(|| radix("0b", 2))
-    {
-        v
-    } else if t
-        .bytes()
-        .all(|b| b.is_ascii_digit() || matches!(b, b'.' | b'+' | b'-' | b'e' | b'E'))
-    {
-        t.parse::<f64>().unwrap_or(f64::NAN)
-    } else {
-        f64::NAN // includes "Infinity": non-finite is 0 either way
-    };
-    normalize_budget(n)
+    normalize_budget(js::string_to_number(s))
 }

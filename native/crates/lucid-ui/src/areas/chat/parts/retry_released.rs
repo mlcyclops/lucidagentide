@@ -184,4 +184,29 @@ mod tests {
         approve(&mut chat, &ctx);
         assert_eq!(engine.0.borrow().len(), before, "{:?}", engine.0.borrow());
     }
+
+    #[test]
+    fn a_release_after_the_way_back_from_the_old_window_does_not_send_the_prompt_from_before() {
+        let engine = Turns::default();
+        let q = Requests::default();
+        let ctx = AreaCtx::new(lucid_ui_kit::theme::lucid_dark(), &q, &engine);
+        let mut chat = ChatArea::default();
+        chat.send("delete the old logs".to_owned(), &ctx, 0.0);
+        chat.background(&ctx);
+        chat.background(&ctx);
+
+        // The old window closed; a turn it started on Main's session is taken over, and it ends.
+        chat.on_back(Some(r#"{"data":{"sessionId":"b"}}"#.to_owned()), &ctx);
+        for event in q.take_events() {
+            Area::on_event(&mut chat, &event, &ctx);
+        }
+        for _ in 0..4 {
+            chat.background(&ctx);
+        }
+        let before = engine.0.borrow().len();
+        assert_eq!(before, 2, "one sent, one taken over");
+
+        approve(&mut chat, &ctx);
+        assert_eq!(engine.0.borrow().len(), before, "{:?}", engine.0.borrow());
+    }
 }

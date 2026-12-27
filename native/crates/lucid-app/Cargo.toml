@@ -12,6 +12,7 @@ build = "../lucid-ui-kit/build.rs"
 [dependencies]
 lucid-base.workspace = true
 lucid-ui.workspace = true
+lucid-webview.workspace = true
 lucid-api.workspace = true
 lucid-shell.workspace = true
 lucid-updater.workspace = true
@@ -27,6 +28,10 @@ rfd.workspace = true
 [dev-dependencies]
 egui_kittest.workspace = true
 lucid-ui-kit = { workspace = true, features = ["kittest"] }
+
+# The X error hook of the window's own toolkit (src/web.rs); the version eframe has.
+[target.'cfg(target_os = "linux")'.dependencies]
+winit = "0.30"
 
 # The core smoke test's own desktop (tests/core_smoke): all three are in the app's tree already.
 [target.'cfg(target_os = "linux")'.dev-dependencies]

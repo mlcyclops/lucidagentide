@@ -16,6 +16,7 @@ use super::super::fetch::{Call, Fetch, Load, b, ready, refusal, s};
 use super::super::form::{lead, marks, note};
 use super::{Card, CardReq};
 use crate::areas::{AreaCtx, EngineCall};
+use crate::old_window::SETTING;
 
 /// Creates this card.
 pub(in crate::areas::settings) fn create() -> Box<dyn Card> {
@@ -90,6 +91,20 @@ impl Card for Developer {
             ui,
             "Turning this on respawns the agent so the diagnostics take effect immediately, then adds a **Logs** panel to the left rail. Open it and expand **AskSage tool calls** to watch each request live.",
         );
+        let mut old = ctx.prefs().get(SETTING).as_deref() == Some("1");
+        let about = marks(
+            "Worlds, games, Creator Studio, meetings, reports and other pages this app does not have yet open in the window of the earlier app, inside this one. Off by default. It holds from the **next start** of LUCID.",
+        );
+        lead(ui);
+        let r = toggle(ui, &mut old, "Open missing pages in the old window", &about);
+        if r.changed()
+            && let Err(why) = ctx.prefs().set(SETTING, if old { "1" } else { "0" })
+        {
+            ctx.toast(
+                ToastOpts::new("Could not keep the setting", why.to_string())
+                    .tone(ToastTone::Danger),
+            );
+        }
         if let Load::Ready(v) = self.build.poll(ctx) {
             let dir = v.get("data").map_or("", |d| s(d, "crashDumpDir"));
             if !dir.is_empty() {

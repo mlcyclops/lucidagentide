@@ -7,12 +7,13 @@
 use egui::{CursorIcon, FontId, Rect, Response, Role, ScrollArea, Sense, Ui, WidgetInfo};
 use egui::{pos2, vec2};
 use lucid_ui_kit::theme::Palette;
-use lucid_ui_kit::widgets::{ToastOpts, tooltip};
+use lucid_ui_kit::widgets::tooltip;
 
 use super::Shell;
 use super::frame::{Awaiting, Inspector, Tab};
 use super::paint::{self, color};
 use crate::areas::{AreaCtx, AreaId};
+use crate::old_window::{self, Place};
 
 /// `.rail`: 54 wide, `padding: 10px 0; gap: 4px`.
 pub(super) const WIDTH: f32 = 54.0;
@@ -39,8 +40,8 @@ enum Press {
     Sidebar,
     Open(AreaId),
     Inspect(Tab),
-    /// Its surface is not in the Rust app yet; the press says so.
-    Later,
+    /// Not ported: this place of the old window, or a note when that is off.
+    Old(&'static str),
 }
 
 #[derive(Debug)]
@@ -88,7 +89,7 @@ const ITEMS: &[Item] = &[
     item(
         "brain",
         "Trainer|Extract expert know-how into the coverage map, then drill it with lesson-based mini-games",
-        Press::Later,
+        Press::Old("trainer"),
     ),
     item(
         "spark",
@@ -303,12 +304,10 @@ impl Shell {
             }
             Press::Open(id) => self.open_area(ui.ctx(), id),
             Press::Inspect(tab) => self.inspect(tab),
-            Press::Later => {
-                let name = name_of(i.tip);
-                self.toasts.push(ToastOpts::new(
-                    format!("{name} is not in this version yet"),
-                    "The Rust app does not have it so far. Use the Electron app for it.",
-                ));
+            Press::Old(at) => {
+                let place = Place::new(name_of(i.tip), at);
+                let ctx = AreaCtx::new(p, &self.requests, self.engine.as_ref());
+                old_window::open_or(&ctx, place, || old_window::missing(name_of(i.tip)));
             }
         }
     }
