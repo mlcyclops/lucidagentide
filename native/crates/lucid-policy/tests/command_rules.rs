@@ -35,75 +35,170 @@ fn all(shell: Shell, tier: RiskTier, commands: &[&str]) {
 
 // ---- Windows ------------------------------------------------------------------------------------
 
+/// T3 without a key, and covered by every list.
+#[track_caller]
+fn unread(commands: &[&str]) {
+    let any = under(&["terraform"], None);
+    for c in commands {
+        let r = classify_command_in(c, Windows);
+        assert_eq!((r.tier, r.key.as_deref()), (T3, None), "{c}");
+        assert!(managed_denied(&any, &r).is_some(), "{c}");
+        let looped = loop_exec_verdict(&any, &r, Some(T4));
+        assert_eq!(looped, LoopVerdict::Block, "{c}");
+    }
+}
+
 #[test]
-fn a_caret_or_a_variable_of_cmd_makes_a_word_unread_on_windows() {
-    let commands = [
+fn a_line_that_the_shells_of_windows_read_in_different_ways_is_unread() {
+    unread(&[
+        // A `^` that is not the end of a name.
         "sort x /^o y",
-        "sort x ^/o y",
-        "sort x /%OS:Windows_NT=%o y",
-        "sort x /%NAME%o y",
         "rg --p^re=calc x",
         "find . -del^ete",
-        "find . -ex^ec calc {} +",
-        "git log --out^put=x",
-        "git diff --ext-d^iff",
-        "git log --pretty=%^GK",
-        "git ^-c a.b=c log",
         "git log -^",
-        "sort --compress-prog^ram=calc x",
-        "ag --pa^ger=calc x",
-        "printf -^v x y",
-        "file -^C x",
-        "date ^-s 12:00",
-        "tree -^o x",
-        "hostname ^box",
-        "sed s/a/b/^e x",
-        "curl -^o x https://example.com",
-        "cp x .g^it/config",
-        "officecli vi^ew x",
+        "git log HEAD^^ -1",
+        "git log HEAD^..HEAD",
+        "find . \"-delete\"^",
+        "find . \"-delete\"^ -print",
+        "find . \"-exec\"^ calc {} +",
+        "sort \"--compress-program\"^ calc x",
+        "git log \"--output\"^ x -1",
+        "rg \"--pre\"^ calc x",
+        "rg '--pre'^ calc x",
+        "ag \"--pager\"^ calc x",
+        "find . '-delete'^",
+        // A `%NAME%`.
+        "echo %PATH%",
         "rg %CD% x",
-        "rg %OS:Windows_NT= --pre=calc % x",
-        "npm inst^all x",
+        "sort x /%OS:Windows_NT=%o y",
+        "echo \"%PATH%\"",
+        // A quote after a `\`, a quote in or after a word, nothing in quotes.
+        "sort -inp 1 \"\\\",{calc},\\\"\"",
+        "echo \"\\\",(calc),\\\"\"",
+        "git log \"\\\",(calc),\\\"\"",
+        "rg \"a \\\" b\" x",
+        "rg \"a\"b x",
+        "rg \"a\"\"b\" x",
+        "rg \"\" x",
+        "rg \"C:\\a b\\\" x",
+        "rg \"a\\\\b\" x",
+        // Signs that are text only for sh, or an operator for one of the others.
+        "ls '& curl x &'",
+        "ls '| curl x'",
+        "ls #& curl x",
+        "echo 'a' #' & curl x",
+        "ls 'x' ; echo '& curl x &'",
+        "ls \"\\\"; curl x; \"\\\"",
+        "ls \"\\\"; curl x #\"",
+        "ls \"\\\"& curl x &\\\"\"",
+        "ls; pwd",
+        "ls > x",
+        "ls\npwd",
+        "ls {make}",
+        "ls (make)",
+        "echo $HOME",
+        "echo \"$HOME\"",
+        "echo `make`",
+        "echo \"`make`\"",
+        "echo \"a!b\"",
         "echo \u{201c}a\u{201d}",
-        "rg \u{2018}--pre=calc\u{2019} x",
-    ];
-    all(Windows, T3, &commands);
-    for c in commands {
-        assert_eq!(classify_command_in(c, Windows).key, None, "{c}");
-    }
+        "echo \"a\u{201d}\"",
+        "echo \u{2013}x",
+        "\u{a0}ls",
+        // `PowerShell` splits these, or reads a list, a block or a set of arguments.
+        "rg -a.b x",
+        "sort -k1,2 x",
+        "echo a, b",
+        "echo @args",
+        "git stash show stash@{0}",
+        "git log @{u}..",
+        "find . -exec ls {} +",
+        // A batch file reads the words again, and `PowerShell` gives it this one without quotes.
+        "rg \"foo|bar\" src",
+        "rg \"a&b\" src",
+        "rg \"f(x)\" src",
+        // A program that is no plain name.
+        "./x",
+        "a/rg x",
+        "LANG=C ls",
+        "exit curl x",
+        "return curl x",
+        "if exist x curl x",
+        "\"C:/Windows/System32/whoami.exe\" \"a & calc x\"",
+    ]);
+}
+
+#[test]
+fn a_line_that_they_all_read_the_same_way_is_rated() {
     all(
         Windows,
         T0,
         &[
-            "git show HEAD^",
-            "git log HEAD^^ -1",
-            "rg \"^a\" x",
+            "git log HEAD^",
+            "git show HEAD^ --stat",
+            "git show \"stash@{0}\"",
             "git log --format=%H",
-            "date +%s",
+            "git log --format=\"%h %an <%ae>\" -1",
+            "git diff main...HEAD -- src/a.ts",
             "date +%Y%m%d",
-            "git log --format=\"%h %s\"",
+            "rg \"^a\" x",
+            "rg \"a$\" x",
+            "rg \"struct \\{\" src",
+            "rg \"foo | bar\" src",
+            "rg \"it's (a; b)\" src",
+            "rg \"\u{e9}t\u{e9}\" src",
+            "rg x src\\a.ts",
+            "cat .\\src\\a.ts C:\\Users\\a\\b.txt",
+            "ls *.ts ~/x",
         ],
     );
-    all(Posix, T0, &["git log HEAD^", "rg ^a x", "echo %A%"]);
+    let key = |c| classify_command_in(c, Windows).key;
+    assert_eq!(
+        key("git commit -m \"fix(x): a & b\"").as_deref(),
+        Some("git")
+    );
+    assert_eq!(key("npm install @types/node").as_deref(), Some("npm"));
+    all(
+        Posix,
+        T0,
+        &[
+            "git log HEAD^",
+            "rg ^a x",
+            "echo %A%",
+            "git reflog HEAD@{0}",
+            "sort {calc}",
+        ],
+    );
 }
 
 #[test]
-fn a_script_block_of_powershell_is_code() {
-    let commands = [
-        "sort -InputObject 1 -Property {calc}",
-        "sort -inp 1 {logoff}",
-        "ls {make}",
-        "cat x -Delimiter {7z}",
-        "cp x {msbuild}",
-        "curl {logoff}",
-    ];
-    all(Windows, T3, &commands);
-    for c in commands {
-        assert_eq!(classify_command_in(c, Windows).key, None, "{c}");
+fn a_line_with_two_readings_gets_the_stricter_one() {
+    let rated = |c| classify_command_in(c, Windows);
+    // cmd passes these on without the `^`.
+    assert_eq!(rated("git reset^ x").tier, rated("git reset x").tier);
+    assert!(rated("git push^ x").tier >= T2);
+    // sh takes the `\` out, the others keep it.
+    assert_eq!(rated("tee .git\\hooks\\x").tier, T3);
+    assert_eq!(rated("tee .git\\hooks\\x").programs, ["tee"]);
+    assert_eq!(rated("find . -del\\ete").tier, T3);
+    let store = under(&["curl"], None);
+    for c in [
+        "npx tools\\curl x",
+        "nice curl^",
+        "cmd /c \"echo a & curl x\"",
+        "cmd /c \"echo '& curl x &'\"",
+        "cmd /c \"echo a\" \"& curl x\"",
+        "powershell -c \"echo 'a'; curl x\"",
+    ] {
+        assert!(managed_denied(&store, &rated(c)).is_some(), "{c}");
     }
-    all(Posix, T0, &["git reflog HEAD@{0}", "sort {calc}"]);
-    // A number is no program, and quoted text is no block.
-    all(Windows, T0, &["git show stash@{0}", "rg '{a}' x"]);
+    for c in [
+        "git commit -m \"use curl | tar\"",
+        "cmd /c \"echo a\"",
+        "rg curl src",
+    ] {
+        assert!(managed_denied(&store, &rated(c)).is_none(), "{c}");
+    }
 }
 
 // ---- git ----------------------------------------------------------------------------------------
@@ -308,7 +403,6 @@ fn a_program_that_writes_to_an_address_reaches_out() {
             T2,
             &[
                 "cp x //h/s/y",
-                "cp x '\\\\h\\s\\y'",
                 "mv x //h/s/y",
                 "tee //h/s/y",
                 "touch //h/s/y",

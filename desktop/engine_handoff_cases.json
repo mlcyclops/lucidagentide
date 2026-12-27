@@ -1,0 +1,179 @@
+{
+  "about": "The engine's start line (ADR-0861). `line` is the text before the newline. `accept` is what the engine takes from it, `refuse` the reason it does not start. All values are dummies.",
+  "cases": [
+    {
+      "name": "both tokens",
+      "line": "{\"v\":1,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"vaultToken\":\"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2\"}",
+      "accept": {
+        "mainToken": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "vaultToken": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+        "credentials": {}
+      }
+    },
+    {
+      "name": "the main token alone",
+      "line": "{\"v\":1,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\"}",
+      "accept": {
+        "mainToken": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "credentials": {}
+      }
+    },
+    {
+      "name": "stored credentials",
+      "line": "{\"v\":1,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"vaultToken\":\"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2\",\"credentials\":{\"LUCID_GIT_PAT_GITHUB_COM\":\"dummy-1\",\"LUCID_LP_EXAMPLE_KEY\":\"dummy \\u00e9 \\\"2\\\"\\nsecond line\"}}",
+      "accept": {
+        "mainToken": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "vaultToken": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+        "credentials": {
+          "LUCID_GIT_PAT_GITHUB_COM": "dummy-1",
+          "LUCID_LP_EXAMPLE_KEY": "dummy \u00e9 \"2\"\nsecond line"
+        }
+      }
+    },
+    {
+      "name": "a port and a settings token from a program in front; fields this engine does not know are ignored",
+      "line": "{\"v\":1,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"publicPort\":5319,\"settingsToken\":\"c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3\",\"later\":{\"a\":[1]}}",
+      "accept": {
+        "mainToken": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "credentials": {},
+        "publicPort": 5319,
+        "settingsToken": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3"
+      }
+    },
+    {
+      "name": "any order, spaces and a carriage return at the end",
+      "line": " { \"vaultToken\" : \"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2\" , \"mainToken\" : \"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\" , \"v\" : 1 } \r",
+      "accept": {
+        "mainToken": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "vaultToken": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+        "credentials": {}
+      }
+    },
+    {
+      "name": "a credential with an unusable name or value is left out",
+      "line": "{\"v\":1,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"credentials\":{\"PATH\":\"x\",\"LUCID_lower\":\"x\",\"LUCID_A\":7,\"LUCID_B\":\"\",\"LUCID_C\":\"a\\u0000b\",\"LUCID_D\":\"dummy\"}}",
+      "accept": {
+        "mainToken": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "credentials": {
+          "LUCID_D": "dummy"
+        }
+      }
+    },
+    {
+      "name": "a program in front that has the engine listen on a socket file",
+      "line": "{\"v\":1,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"publicPort\":65535,\"settingsToken\":\"c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3\",\"engineSocket\":\"/data/engine-socket/0a1b.sock\"}",
+      "accept": {
+        "mainToken": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "credentials": {},
+        "publicPort": 65535,
+        "settingsToken": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+        "engineSocket": "/data/engine-socket/0a1b.sock"
+      }
+    },
+    {
+      "name": "an empty line",
+      "line": "",
+      "refuse": "json"
+    },
+    {
+      "name": "not JSON",
+      "line": "mainToken=x",
+      "refuse": "json"
+    },
+    {
+      "name": "a line cut short",
+      "line": "{\"v\":1,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\"",
+      "refuse": "json"
+    },
+    {
+      "name": "an array",
+      "line": "[]",
+      "refuse": "json"
+    },
+    {
+      "name": "null",
+      "line": "null",
+      "refuse": "json"
+    },
+    {
+      "name": "no version",
+      "line": "{\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\"}",
+      "refuse": "version"
+    },
+    {
+      "name": "a later version",
+      "line": "{\"v\":2,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\"}",
+      "refuse": "version"
+    },
+    {
+      "name": "a version written as text",
+      "line": "{\"v\":\"1\",\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\"}",
+      "refuse": "version"
+    },
+    {
+      "name": "no main token",
+      "line": "{\"v\":1,\"vaultToken\":\"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2\"}",
+      "refuse": "mainToken"
+    },
+    {
+      "name": "an empty main token",
+      "line": "{\"v\":1,\"mainToken\":\"\"}",
+      "refuse": "mainToken"
+    },
+    {
+      "name": "a main token of 31 characters",
+      "line": "{\"v\":1,\"mainToken\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
+      "refuse": "mainToken"
+    },
+    {
+      "name": "a main token with a space",
+      "line": "{\"v\":1,\"mainToken\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa b\"}",
+      "refuse": "mainToken"
+    },
+    {
+      "name": "a vault token that is not text",
+      "line": "{\"v\":1,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"vaultToken\":null}",
+      "refuse": "vaultToken"
+    },
+    {
+      "name": "credentials as a list",
+      "line": "{\"v\":1,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"credentials\":[\"x\"]}",
+      "refuse": "credentials"
+    },
+    {
+      "name": "a public port of 0",
+      "line": "{\"v\":1,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"publicPort\":0}",
+      "refuse": "publicPort"
+    },
+    {
+      "name": "a public port past the last one",
+      "line": "{\"v\":1,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"publicPort\":65536}",
+      "refuse": "publicPort"
+    },
+    {
+      "name": "a public port written as text",
+      "line": "{\"v\":1,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"publicPort\":\"5319\"}",
+      "refuse": "publicPort"
+    },
+    {
+      "name": "a settings token of 31 characters",
+      "line": "{\"v\":1,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"settingsToken\":\"ccccccccccccccccccccccccccccccc\"}",
+      "refuse": "settingsToken"
+    },
+    {
+      "name": "a socket file without a public port",
+      "line": "{\"v\":1,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"engineSocket\":\"/data/engine-socket/0a1b.sock\"}",
+      "refuse": "engineSocket"
+    },
+    {
+      "name": "a socket file without its folder",
+      "line": "{\"v\":1,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"publicPort\":5319,\"engineSocket\":\"0a1b.sock\"}",
+      "refuse": "engineSocket"
+    },
+    {
+      "name": "an empty socket file",
+      "line": "{\"v\":1,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"publicPort\":5319,\"engineSocket\":\"\"}",
+      "refuse": "engineSocket"
+    }
+  ]
+}

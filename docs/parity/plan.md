@@ -14,6 +14,7 @@ Counts are from `staging/rust-integration` at 83896e85 (`wc -l`, tests excluded)
   its modules before the code (the `rust` skill's port reference), and updates the rows it moves in
   `docs/parity/inventory.md` in the same pull request, with the after capture.
 - A crate not in ADR-R001 needs a row here first.
+- ADR-R010 keeps five areas with today's code. A row below that names one of them is not a port unit.
 - An ADR written during the port takes the next `ADR-R` number from the integration lead, who appends it to
   `DECISIONS.md`. Units send the text; they do not edit `DECISIONS.md`.
 
@@ -49,10 +50,11 @@ dependency order and waves are as written there and are adopted here unchanged:
 | C6 | `lucid-session`, `lucid-relay-client` | their crate folders |
 | C7 | `lucid-features` | its crate folder |
 
-These crates are the engine, which moves to Rust too (ADR-R001 amendment 3). Until the cutover ships, the app runs
+These crates are the engine, which moves to Rust too (ADR-R001 amendment 3), except what ADR-R010 keeps in TypeScript
+(`modules.md`, "Kept in TypeScript"). Until the cutover ships, the app runs
 the TypeScript engine, and a crate with its own tests does not change the status of an inventory row by itself.
 
-The modules that depend on omp, the gate or prompt assembly move last: `dev.ts`, a module with a value import from
+The modules that depend on omp, the gate or prompt assembly move last, unless ADR-R010 keeps them: `dev.ts`, a module with a value import from
 `@oh-my-pi/*` or from a harness module that reaches a hook, a custom tool, the gate, the scanner client, prompt
 assembly or the event log, a router that wires one, and a source that acts on a gate verdict or a trust label.
 The list is the "Moves last" section of `modules.md` (`bun tools/parity_engine_boundary.ts --check`). How the Rust
@@ -81,7 +83,7 @@ Waves run in order; everything inside a wave runs at once.
 | Spike: web content | preview iframe, plugin tab, agent browser window (`app.ts:826`, `:19069`, `main.ts:1172`) | | `lucid-webview/`; report becomes ADR-R002 | r630 (Linux, Windows runner), Mac (WKWebView) |
 | Web content | `admin_window.ts`, `navigation_policy.ts` (ADR-R002 item 4: the policy lives in `lucid-webview`, not `lucid-shell`), `preview_bridge.ts`, `preview_electron.ts`, `preview_capture.ts` | | `lucid-webview/` | r630, after ADR-R002 |
 | Spike: editor | `renderer/ide_panel.ts` (Monaco) | 370 | `lucid-ui/src/areas/ide/`; report becomes ADR-R003 | r630 |
-| Spike: 3D scene | one `kgw_scene.ts` view and one `viz_scene.ts` view | | `lucid-scene/`; report becomes ADR-R004 | frmwrk (GPU) |
+| Spike: 3D scene | one `kgw_scene.ts` view and one `viz_scene.ts` view | | none: ADR-R010 keeps both views | |
 | Audio | `renderer/dictation.ts`, `dictation_mic.ts`, `audio_clip.ts`, `voice_*.ts`, `speech*.ts` | 950 | `lucid-audio/` | Mac lead (CoreAudio) with Linux and Windows checked in CI |
 
 ### Wave U2: areas of `lucid-ui` (all parallel, after Skeleton, API client and Theme and kit)
@@ -109,17 +111,21 @@ rows belong to.
 | `onboarding` | `tour`, `trivia*`, `season*`, `seasons*`, `techlead_*` | 1,400 | frmwrk |
 | `mascot` | `mascot*`, `lucid_*` | 5,960 | frmwrk |
 
-### Wave U3: canvas and 3D (after ADR-R004)
+Trivia Wire (`trivia*`) and the arcade (`mascot_game.ts`, `mascot_minigames.ts`) are games: ADR-R010 keeps them,
+so the `onboarding` and `mascot` units do not port them.
+
+### Wave U3: canvas and 3D
+
+Only Fleet Orbit is ported. The other rows are kept (ADR-R010): their pages open in `lucid-webview`, and a trial per
+system comes first. What `lucid-design` and `lucid-ui` already hold of them stays.
 
 | Unit | Source | Lines | Target (owned) | Host |
 | --- | --- | --- | --- | --- |
 | Fleet Orbit | `renderer/orbit_*`, `fleet_orbit.ts` | 3,600 | `lucid-ui/src/areas/orbit/` | frmwrk |
-| Design editor | `renderer/design_*`, `harness/creator/design/*` | 11,700 | `lucid-ui/src/areas/design/`, `lucid-design/` (ADR-R001 amendment 2) | frmwrk |
-| Creator | `renderer/creator_*`, `pdfjs_*` | 4,200 | `lucid-ui/src/areas/creator/` | frmwrk |
-| Knowledge World | `renderer/kgw_*` (73 modules), `world_*`, `scenes/` | 45,200 | `lucid-scene/src/kgw/`, `lucid-ui/src/areas/kgw/` | frmwrk |
-| Agent Worlds and Visualize | `renderer/viz_*` (37 modules), `scene_*`, `games/` | 25,000 | `lucid-scene/src/viz/`, `lucid-ui/src/areas/viz/` | frmwrk |
-
-The two world units are each split further by their lead before they start; 45,000 lines is not one unit.
+| Design editor | `renderer/design_*`, `harness/creator/design/*` | 11,700 | kept (ADR-R010); `lucid-design/` stays as merged | |
+| Creator | `renderer/creator_*`, `pdfjs_*` | 4,200 | kept (ADR-R010) | |
+| Knowledge World | `renderer/kgw_*` (73 modules), `world_*`, `scenes/` | 45,200 | kept (ADR-R010) | |
+| Agent Worlds and Visualize | `renderer/viz_*` (37 modules), `scene_*`, `games/` | 25,000 | kept (ADR-R010) | |
 
 ### Wave U4: shipping (after U2)
 
@@ -128,7 +134,7 @@ The two world units are each split further by their lead before they start; 45,0
 | Updater | `desktop/updater.ts`, `desktop/update_loop.ts`, electron-updater feed (update_progress.ts and update_schedule.ts are in `lucid-workspace`, update_lanes.ts in `lucid-features`, see `modules.md`) | `lucid-updater/` | r630 |
 | Packaging, Windows and Linux | `desktop/package.json` build block, `desktop/build/`, `.github/workflows/build-desktop.yml` | `native/packaging/{windows,linux}/`, `native/xtask/src/package.rs` | r630 |
 | Packaging, macOS | the same, macOS targets, signing and notarization | `native/packaging/macos/` | Mac |
-| Remove Electron | `desktop/main.ts`, `preload.ts`, `renderer/`, electron-builder config | a draft pull request into staging, merged last | r630 |
+| Remove Electron | `desktop/main.ts`, `preload.ts`, `renderer/` except what the kept pages load (ADR-R010), electron-builder config | a draft pull request into staging, merged last | r630 |
 
 ## Not ported
 

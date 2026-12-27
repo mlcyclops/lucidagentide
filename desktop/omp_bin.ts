@@ -23,7 +23,20 @@
 // commit c2d8cf9 exists solely because the broker resolved a DIFFERENT omp than the model list. One
 // resolver means that class of bug cannot come back.
 
+import { readlinkSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { programPath } from "./exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
+
+/** The file to start for `candidate`: omp's own script when that is a link to it (`node_modules/.bin/omp` everywhere
+ *  but on Windows), else `candidate`. omp looks for its data beside the file it is started from, and a held lane's
+ *  copy of the runtime (lane_runtime.ts) has a plain file where the install has the link. One link is followed, so
+ *  the path keeps the folder it was named by; a version manager's shim is left alone, it goes by its own name. */
+export function ompScript(candidate: string): string {
+  try {
+    const to = resolve(dirname(candidate), readlinkSync(candidate));
+    return /[\\/]pi-coding-agent[\\/]dist[\\/]cli\.js$/.test(to) ? to : candidate;
+  } catch { return candidate; } // no link, or no such file
+}
 
 /** Can this candidate actually be executed?
  *
@@ -97,7 +110,7 @@ export interface OmpResolution {
  *  charge of the message, because "omp is not installed or not on PATH" is a better thing for a user to
  *  read than an exception out of a resolver. */
 export function resolveOmpBin(i: OmpCandidateInput, canRun: OmpRunProbe): OmpResolution {
-  const candidates = ompCandidates(i);
+  const candidates = ompCandidates(i).map(ompScript);
   const rejected: string[] = [];
   const timedOut: string[] = [];
   for (const c of candidates) {
@@ -118,7 +131,7 @@ export function resolveOmpBin(i: OmpCandidateInput, canRun: OmpRunProbe): OmpRes
 export async function resolveOmpBinAsync(i: OmpCandidateInput, canRun: (candidate: string) => Promise<boolean | "timeout">): Promise<OmpResolution> {
   const rejected: string[] = [];
   const timedOut: string[] = [];
-  for (const c of ompCandidates(i)) {
+  for (const c of ompCandidates(i).map(ompScript)) {
     let verdict: boolean | "timeout" = false;
     try { verdict = await canRun(c); } catch { verdict = false; } // a throwing probe is a failed probe
     if (verdict === true) return { bin: c, proven: true, rejected, timedOut };

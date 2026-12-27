@@ -13,7 +13,9 @@ use std::collections::HashSet;
 
 use super::fatal::{Reading, SIZE, argv0, token_spans, write_targets};
 use super::programs::{every_program, option_command, program_name};
-use super::{ExecClass, ExecRisk, Shell, git, is_long, is_reach_out, opens_address};
+use super::{
+    ExecClass, ExecRisk, Shell, git, is_long, is_reach_out, opens_address, unique, windows,
+};
 use crate::command_words::{Line, Program, Resolved, Word, base_name, read_line, resolve_program};
 use crate::jsutil::js_trim;
 use crate::managed_config::RiskTier;
@@ -644,66 +646,68 @@ fn risky(tier: RiskTier, key: Option<String>, reason: &str, programs: Vec<String
     }
 }
 
-/// Do the shells of Windows pass a word on in another way than it is written? cmd takes `^` out and replaces `%NAME%`,
-/// `PowerShell` runs what stands in `{...}` and reads curved quotes as quotes. A `^` at the end of a word that is no
-/// option (`HEAD^`) changes nothing here.
-fn changes_on_windows(raw: &str, line: &Line<'_>) -> bool {
-    let (mut quoted, mut option, mut start) = (false, false, true);
-    let mut rest = raw.chars().peekable();
-    while let Some(c) = rest.next() {
-        if start {
-            option = matches!(c, '-' | '/' | '^');
-        }
-        start = crate::jsutil::is_js_ws(c);
-        match c {
-            '"' => quoted = !quoted,
-            '^' if !quoted => {
-                let last = rest
-                    .peek()
-                    .is_none_or(|n| *n == '^' || crate::jsutil::is_js_ws(*n));
-                if option || !last {
-                    return true;
-                }
-            }
-            '\u{2018}'..='\u{201e}' if !quoted => return true,
-            _ => {}
-        }
-    }
-    line.block || holds_cmd_variable(raw)
-}
-
-/// Does cmd replace a `%NAME%` or `%NAME:a=b%` in `raw`? It leaves a name that is not set as it is written, so a name of
-/// one or two letters (`date +%Y%m%d`) is not one, except the two that are always there.
-fn holds_cmd_variable(raw: &str) -> bool {
-    // Between the first `%` and the last one.
-    let inside = raw
-        .split_once('%')
-        .and_then(|(_, rest)| rest.rsplit_once('%'))
-        .map(|(inside, _)| inside);
-    inside.into_iter().flat_map(|t| t.split('%')).any(|part| {
-        let name = part.split(':').next().unwrap_or_default();
-        let set = name.len() > 2
-            || name.starts_with('=')
-            || ["cd", "os"].iter().any(|n| name.eq_ignore_ascii_case(n));
-        set && !name.contains(crate::jsutil::is_js_ws)
-    })
-}
-
 /// Classifies a shell command, read by the kind of shell this system has.
 pub fn classify_command(cmd: &str) -> ExecClass {
     classify_command_in(cmd, Shell::HOST)
 }
 
 /// Classifies a shell command into risk, tier, the key a standing allow pins, and whether it always asks. In a POSIX
-/// shell an operator or a line break inside closed quotes is text; cmd and `PowerShell` read quotes another way, so
-/// there it always counts.
+/// shell an operator or a line break inside closed quotes is text. On Windows a line is only known when sh, cmd and
+/// `PowerShell` read it the same way (`windows.rs`), and it gets the strictest rating of those readings.
 pub fn classify_command_in(cmd: &str, shell: Shell) -> ExecClass {
     let raw = js_trim(cmd);
+    if shell == Shell::Posix {
+        return classify_line(raw, false, true);
+    }
+    // Blanks and line breaks around a line mean nothing to any of them; other signs may.
+    let readings = if raw.len() <= MAX_COMMAND && cmd.trim_matches([' ', '\t', '\r', '\n']) == raw {
+        windows::readings(raw)
+    } else {
+        None
+    };
+    readings
+        .into_iter()
+        .flatten()
+        .map(|text| classify_line(&text, true, true))
+        .reduce(stricter)
+        .unwrap_or_else(|| classify_line(raw, true, false))
+}
+
+/// One rating for two readings of a line.
+fn stricter(a: ExecClass, b: ExecClass) -> ExecClass {
+    let same = a.key == b.key;
+    let programs = unique(a.programs.iter().chain(&b.programs).cloned());
+    let starts_program = a.starts_program || b.starts_program;
+    let strictest = if b.tier > a.tier { b } else { a };
+    if !same && strictest.tier <= RiskTier::T3 {
+        return unread_on_windows(programs);
+    }
+    ExecClass {
+        programs,
+        starts_program,
+        ..strictest
+    }
+}
+
+/// The rating of a line that the shells of Windows may read in different ways.
+fn unread_on_windows(programs: Vec<String>) -> ExecClass {
+    let why = "a word or a sign that the shells of Windows read in different ways";
+    risky(RiskTier::T3, None, why, with_unknown(programs))
+}
+
+fn with_unknown(mut programs: Vec<String>) -> Vec<String> {
+    if !programs.iter().any(|p| p == UNKNOWN_PROGRAM) {
+        programs.push(UNKNOWN_PROGRAM.to_owned());
+    }
+    programs
+}
+
+/// Classifies one reading of a line. `known` is false when the shell may read it in another way.
+fn classify_line(raw: &str, windows: bool, known: bool) -> ExecClass {
     if raw.is_empty() {
         let why = "empty/unparseable command";
         return risky(RiskTier::T3, None, why, vec![UNKNOWN_PROGRAM.to_owned()]);
     }
-    let windows = shell == Shell::Windows;
     let tokens: Vec<&str> = token_spans(raw).map(|s| s.0).collect();
     let written = argv0(&tokens)
         .map(|(prog, _)| prog)
@@ -712,15 +716,18 @@ pub fn classify_command_in(cmd: &str, shell: Shell) -> ExecClass {
 
     // 0. A command too long to read always asks.
     if raw.len() > MAX_COMMAND {
-        let known = written.iter().map(|p| program_name(p));
-        let programs = known.chain([UNKNOWN_PROGRAM.to_owned()]).collect();
-        return risky(RiskTier::T4, None, SIZE, programs);
+        let programs = written.iter().map(|p| program_name(p)).collect();
+        return risky(RiskTier::T4, None, SIZE, with_unknown(programs));
     }
 
     let line = read_line(raw, false);
     let words = line.cmds.first().map_or(&[][..], |c| &c.words);
     let program = resolve_program(words, windows);
-    let mut programs = every_program(raw, &line);
+    let known = known && !(windows && line.compound);
+    let mut programs = every_program(raw, &line, windows);
+    if !known {
+        programs = with_unknown(programs);
+    }
 
     // 1. Commands that always ask come first: they win over everything, even inside a compound command. Dashes
     //    PowerShell accepts for "-" and cmd's escape character are read as cmd and PowerShell read them, in a second
@@ -735,36 +742,21 @@ pub fn classify_command_in(cmd: &str, shell: Shell) -> ExecClass {
         let key = written.or_else(|| programs_of(words, program.at).into_iter().next());
         return risky(RiskTier::T4, key, why, programs);
     }
+    if !known {
+        return unread_on_windows(programs);
+    }
 
     // 2. More than one command, or a redirect: the reader says so, or an operator stands outside the quoted text.
-    if line.compound
-        || if windows {
-            has_operator(raw)
-        } else {
-            has_operator(&without_quoted(raw, &line))
-        }
-    {
+    if line.compound || has_operator(&without_quoted(raw, &line)) {
         let why = "compound or redirecting command";
         return risky(RiskTier::T3, None, why, programs);
     }
-    if windows && line.posix {
-        let why = "a comment or an escape that this shell reads differently";
-        return risky(RiskTier::T3, None, why, programs);
-    }
-    if windows && changes_on_windows(raw, &line) {
-        let why = "a word that the shells of Windows change before they pass it on";
-        if !programs.iter().any(|p| p == UNKNOWN_PROGRAM) {
-            programs.push(UNKNOWN_PROGRAM.to_owned());
-        }
-        return risky(RiskTier::T3, None, why, programs);
-    }
-    classify_simple(raw, &line, program, programs, windows)
+    classify_simple(&line, program, programs, windows)
 }
 
 /// Rates a line that is one simple command.
 #[expect(clippy::too_many_lines, reason = "the numbered steps")]
 fn classify_simple(
-    raw: &str,
     line: &Line<'_>,
     program: Resolved,
     programs: Vec<String>,
@@ -859,9 +851,7 @@ fn classify_simple(
     let changes_git = changes_git_files(&prog, &args, windows);
     let git_files = || "changes git's own files, which can name programs".to_owned();
 
-    // In double quotes a POSIX shell passes `\\` on as one backslash; the shells of Windows pass both.
-    let quoted_share = windows && re!("\"\\\\\\\\[^{s}\"]").is_match(raw);
-    let address = quoted_share || input.iter().any(|w| opens_address(&w.text, windows));
+    let address = input.iter().any(|w| opens_address(&w.text, windows));
 
     // 4. git: only the read-only forms are safe; push, pull, fetch, clone and an address reach out.
     if prog == "git" {
@@ -899,8 +889,7 @@ fn classify_simple(
             // omp's own local addresses only read, unless an option writes.
             let local = tier.is_none() && is_omp_reader(&prog);
             let opens = |a: &str| opens_address(a, windows) && !(local && is_omp_local(a));
-            if quoted_share
-                || input.iter().any(|w| opens(&w.text))
+            if input.iter().any(|w| opens(&w.text))
                 || args
                     .iter()
                     .enumerate()

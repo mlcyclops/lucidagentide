@@ -156,6 +156,20 @@ fn json(text: &str) -> Value {
 
 // ---- classifyCommand corpora -------------------------------------------------------------------
 
+/// These cases are about a POSIX shell; `command_rules.rs` has those for the shells of Windows.
+fn classify_command(command: &str) -> ExecClass {
+    classify_command_in(command, Shell::Posix)
+}
+
+/// The dial alone: no list, no highest tier.
+fn loop_verdict(dial: Option<RiskTier>, tier: RiskTier) -> LoopVerdict {
+    let cls = ExecClass {
+        tier,
+        ..classify_command("ls")
+    };
+    loop_exec_verdict(&ExecStore::default(), &cls, dial)
+}
+
 #[test]
 fn ts_exec_policy_safe_corpus_produces_zero_false_prompts() {
     for cmd in SAFE_CORPUS {
