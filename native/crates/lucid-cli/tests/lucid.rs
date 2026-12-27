@@ -1,0 +1,184 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! The built `lucid`, run as a user runs it. Bun is `tests/fake_bun.sh`, which prints what it was started with.
+#![cfg(unix)]
+
+use std::io::{BufRead, BufReader};
+use std::path::PathBuf;
+use std::process::{Command, Output, Stdio};
+
+use rustix::process::{Pid, Signal, kill_process};
+
+const FAKE_BUN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_bun.sh");
+const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/lucid-cli");
+
+fn lucid() -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_lucid"));
+    cmd.env_remove("LUCID_BUN_BIN");
+    cmd
+}
+
+/// The checkout this test was built in, which a dev build of `lucid` takes for its repo.
+fn repo() -> String {
+    let root = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../.."));
+    let root = root.canonicalize().expect("repo root");
+    root.to_string_lossy().into_owned()
+}
+
+/// A fresh empty folder, with its links resolved as `pwd -P` prints it.
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("lucid-cli-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("scratch folder");
+    dir.canonicalize().expect("scratch folder")
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+fn code(out: &Output) -> Option<i32> {
+    out.status.code()
+}
+
+#[test]
+fn a_mode_not_ported_runs_the_typescript_launcher_with_the_same_arguments_environment_and_folder() {
+    let repo = repo();
+    let cwd = scratch("delegate");
+    // The word the TypeScript launcher knows the explicit session by: still accepted, and what it is handed.
+    let old = "tui";
+    let modes: [&[&str]; 10] = [
+        &[],
+        &["session", "--model", "haiku", "two words"],
+        &[old, "--continue"],
+        &["--model", "haiku", "-p", "hi"],
+        &["acp", "--isolate"],
+        &["--mode", "rpc", "--resume", "s1"],
+        &["check"],
+        &["job", "wake", "j1"],
+        &["herd"],
+        &["browser-relay", "native-host"],
+    ];
+    for argv in modes {
+        let out = lucid()
+            .args(argv)
+            .env("LUCID_BUN_BIN", FAKE_BUN)
+            .env("LUCID_CLI_TEST_MARK", "kept")
+            .current_dir(&cwd)
+            .output()
+            .expect("run lucid");
+        let mut expected = vec![
+            format!("--config={repo}/harness/omp/empty_bunfig.toml"),
+            "--no-env-file".to_owned(),
+            format!("--tsconfig-override={repo}/harness/omp/empty_tsconfig.json"),
+            format!("{repo}/harness/launcher/lucid_acp.ts"),
+        ];
+        expected.extend(argv.iter().map(|a| (*a).replace("session", old)));
+        expected.push("mark=kept".to_owned());
+        expected.push(format!("cwd={}", cwd.display()));
+        let stdout = text(&out.stdout);
+        assert_eq!(stdout.lines().collect::<Vec<_>>(), expected, "{argv:?}");
+        assert_eq!(code(&out), Some(7), "{argv:?}: the child's exit code");
+        assert_eq!(text(&out.stderr), "", "{argv:?}");
+    }
+    std::fs::remove_dir_all(&cwd).expect("remove scratch");
+}
+
+#[test]
+fn without_bun_a_mode_not_ported_refuses_with_one_line_and_exits_1() {
+    let empty = scratch("no-bun");
+    let out = lucid()
+        .arg("session")
+        .env("PATH", &empty)
+        .output()
+        .expect("run lucid");
+    assert_eq!(
+        text(&out.stderr),
+        "lucid: Bun was not found (LUCID looked at LUCID_BUN_BIN, the bundled copy and the folders on PATH). Install it from https://bun.sh or set LUCID_BUN_BIN to its path.\n"
+    );
+    assert_eq!(text(&out.stdout), "");
+    assert_eq!(code(&out), Some(1));
+    std::fs::remove_dir_all(&empty).expect("remove scratch");
+}
+
+#[test]
+fn a_bun_that_cannot_start_exits_127() {
+    let out = lucid()
+        .arg("session")
+        .env("LUCID_BUN_BIN", "/nonexistent/lucid-cli/bun")
+        .output()
+        .expect("run lucid");
+    assert_eq!(code(&out), Some(127));
+    let stderr = text(&out.stderr);
+    assert!(
+        stderr.starts_with("lucid: failed to launch /nonexistent/lucid-cli/bun: "),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn sigterm_and_sighup_are_passed_on_to_the_child() {
+    for (signal, exit) in [(Signal::TERM, 42), (Signal::HUP, 43)] {
+        let mut child = lucid()
+            .arg("session")
+            .env("LUCID_BUN_BIN", FAKE_BUN)
+            .env("FAKE_BUN_WAIT", "1")
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("run lucid");
+        let mut line = String::new();
+        BufReader::new(child.stdout.take().expect("stdout"))
+            .read_line(&mut line)
+            .expect("read");
+        assert_eq!(line, "ready\n", "the child waits with its traps set");
+        let pid = Pid::from_raw(i32::try_from(child.id()).expect("pid")).expect("pid");
+        kill_process(pid, signal).expect("signal lucid");
+        let status = child.wait().expect("wait");
+        assert_eq!(status.code(), Some(exit), "{signal:?}");
+    }
+}
+
+#[test]
+fn help_hub_and_stats_need_no_bun() {
+    let empty = scratch("own-modes");
+    let run = |args: &[&str]| {
+        lucid()
+            .args(args)
+            .env("PATH", &empty)
+            .env("HOME", FIXTURES)
+            .output()
+            .expect("run lucid")
+    };
+    for flag in ["-h", "--help", "help"] {
+        let out = run(&[flag]);
+        assert_eq!(text(&out.stderr), lucid_cli::cli::HELP);
+        assert_eq!((text(&out.stdout).as_str(), code(&out)), ("", Some(0)));
+    }
+    let out = run(&["hub", "status"]);
+    assert_eq!(
+        text(&out.stderr),
+        "lucid: the terminal hub was removed (ADR-0803); use the desktop app or lucid herd.\n"
+    );
+    assert_eq!((text(&out.stdout).as_str(), code(&out)), ("", Some(2)));
+    let out = run(&["agent-firewall"]);
+    assert_eq!(
+        text(&out.stderr),
+        "usage: lucid agent-firewall --conn <id>\n"
+    );
+    assert_eq!(code(&out), Some(2));
+
+    let session = format!("{FIXTURES}/session.jsonl");
+    let out = run(&["stats", "--json", "--session", &session]);
+    assert_eq!(
+        text(&out.stdout),
+        include_str!("../../../fixtures/lucid-cli/stats.json")
+    );
+    assert_eq!((text(&out.stderr).as_str(), code(&out)), ("", Some(0)));
+    let out = run(&["stats", "--budgets", "--session", &session]);
+    assert_eq!(
+        text(&out.stdout),
+        include_str!("../../../fixtures/lucid-cli/stats.txt")
+    );
+    assert_eq!(code(&out), Some(0));
+    std::fs::remove_dir_all(&empty).expect("remove scratch");
+}

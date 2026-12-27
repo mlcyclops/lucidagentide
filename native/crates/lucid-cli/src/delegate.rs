@@ -1,0 +1,177 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! A mode that is not ported yet runs the TypeScript launcher: `<bun> <flags> <repo>/harness/launcher/lucid_acp.ts
+//! <argv>`, with this program's terminal, environment and working folder. Its exit code is this program's.
+//!
+//! The launcher starts in the user's project, so Bun gets the flags of `bunFlags` in `desktop/omp_bin.ts`: it reads
+//! none of that folder's `bunfig.toml`, dotenv files and `tsconfig.json`. The two empty files the flags name are the
+//! ones beside `harness/omp/omp_bun`, which names them the same way.
+
+use std::ffi::OsString;
+use std::io::{self, Write};
+use std::path::Path;
+use std::process::Command;
+
+use lucid_base::repo_root::join_path;
+
+use crate::repo::{Env, launcher_bun, process_env, repo_root};
+
+/// The exit code when the child cannot be started.
+pub const CANNOT_START: i32 = 127;
+
+/// Bun's flags for a LUCID script that starts in the user's folder.
+pub fn bun_flags(repo: &str) -> [String; 3] {
+    let own = |f: &str| join_path(&[repo, "harness", "omp", f]);
+    [
+        format!("--config={}", own("empty_bunfig.toml")),
+        "--no-env-file".to_owned(),
+        format!("--tsconfig-override={}", own("empty_tsconfig.json")),
+    ]
+}
+
+/// The command that runs the TypeScript launcher, without the user's arguments: Bun, its flags, the script.
+///
+/// # Errors
+/// The reason nothing is started, for the user: no Bun, or a file of LUCID's own that the start needs is
+/// not on disk.
+pub fn command(env: &Env, repo: &str) -> Result<Vec<String>, String> {
+    let bun = launcher_bun(env, repo).map_err(|e| e.to_string())?;
+    let flags = bun_flags(repo);
+    let launcher = join_path(&[repo, "harness", "launcher", "lucid_acp.ts"]);
+    let needed = [
+        launcher.clone(),
+        join_path(&[repo, "harness", "omp", "empty_bunfig.toml"]),
+        join_path(&[repo, "harness", "omp", "empty_tsconfig.json"]),
+    ];
+    if let Some(missing) = needed.iter().find(|f| !Path::new(f).is_file()) {
+        return Err(format!(
+            "LUCID's file {missing} is missing. Install LUCID again: your settings and sessions stay"
+        ));
+    }
+    Ok(std::iter::once(bun)
+        .chain(flags)
+        .chain([launcher])
+        .collect())
+}
+
+/// Run the TypeScript launcher with `argv` and return its exit code: 1 with a line on `err` when nothing
+/// can be started, [`CANNOT_START`] when Bun does not start, 128 plus the signal when a signal ended it.
+pub fn run(argv: &[OsString], err: &mut dyn Write) -> i32 {
+    let head = match command(&process_env(), repo_root()) {
+        Ok(head) => head,
+        Err(why) => return refuse(err, &format!("lucid: {why}.\n"), 1),
+    };
+    let mut cmd = Command::new(&head[0]);
+    cmd.args(&head[1..]).args(argv);
+    match wait(cmd) {
+        Ok(code) => code,
+        Err(e) => refuse(
+            err,
+            &format!("lucid: failed to launch {}: {e}\n", head[0]),
+            CANNOT_START,
+        ),
+    }
+}
+
+fn refuse(err: &mut dyn Write, line: &str, code: i32) -> i32 {
+    // A closed stderr does not change the exit code.
+    let _ = err.write_all(line.as_bytes());
+    code
+}
+
+/// Start `cmd`, pass SIGTERM and SIGHUP on to it and wait for its end. SIGINT is not passed on: the terminal
+/// sends it to the child too, and this program stays to report the child's exit code.
+#[cfg(unix)]
+fn wait(cmd: Command) -> io::Result<i32> {
+    use std::os::unix::process::ExitStatusExt;
+
+    use rustix::process::{Pid, Signal, kill_process};
+    use tokio::signal::unix::{SignalKind, signal};
+
+    let pass = |child: &tokio::process::Child, sig: Signal| {
+        let pid = child
+            .id()
+            .and_then(|id| i32::try_from(id).ok())
+            .and_then(Pid::from_raw);
+        if let Some(pid) = pid {
+            // It ended in between: its exit code is read on the next turn.
+            let _ = kill_process(pid, sig);
+        }
+    };
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_io()
+        .build()?;
+    runtime.block_on(async {
+        let mut term = signal(SignalKind::terminate())?;
+        let mut hup = signal(SignalKind::hangup())?;
+        let mut int = signal(SignalKind::interrupt())?;
+        let mut child = tokio::process::Command::from(cmd).spawn()?;
+        loop {
+            tokio::select! {
+                status = child.wait() => {
+                    let status = status?;
+                    return Ok(status.code().or_else(|| status.signal().map(|s| 128 + s)).unwrap_or(1));
+                }
+                _ = term.recv() => pass(&child, Signal::TERM),
+                _ = hup.recv() => pass(&child, Signal::HUP),
+                _ = int.recv() => {}
+            }
+        }
+    })
+}
+
+#[cfg(not(unix))]
+fn wait(mut cmd: Command) -> io::Result<i32> {
+    Ok(cmd.status()?.code().unwrap_or(1))
+}
+
+// The paths and the PATH separator of these tests are those of Linux and macOS.
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use crate::repo::{NoBun, repo_root};
+
+    fn env(pairs: &[(&str, &str)]) -> Env {
+        pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn the_command_is_bun_its_flags_and_the_launcher() {
+        let repo = repo_root();
+        let cmd = command(&env(&[("LUCID_BUN_BIN", "/opt/lucid/bun")]), repo).expect("command");
+        let slashed: Vec<String> = cmd.iter().map(|a| a.replace('\\', "/")).collect();
+        let repo = repo.replace('\\', "/");
+        assert_eq!(
+            slashed,
+            [
+                "/opt/lucid/bun".to_owned(),
+                format!("--config={repo}/harness/omp/empty_bunfig.toml"),
+                "--no-env-file".to_owned(),
+                format!("--tsconfig-override={repo}/harness/omp/empty_tsconfig.json"),
+                format!("{repo}/harness/launcher/lucid_acp.ts"),
+            ]
+        );
+    }
+
+    #[test]
+    fn nothing_is_started_without_bun_or_without_lucids_files() {
+        assert_eq!(
+            command(&Env::new(), repo_root()),
+            Err(NoBun::NotFound.to_string())
+        );
+        let nowhere = std::env::temp_dir()
+            .join("lucid-cli-no-repo")
+            .to_string_lossy()
+            .into_owned();
+        let why = command(&env(&[("LUCID_BUN_BIN", "/opt/lucid/bun")]), &nowhere)
+            .expect_err("a folder without LUCID's files");
+        assert!(
+            why.starts_with("LUCID's file ") && why.contains("lucid_acp.ts is missing"),
+            "{why}"
+        );
+    }
+}
