@@ -44,16 +44,31 @@ function merge(into: Record<string, unknown>, from: Record<string, unknown>): Re
   return into;
 }
 
-describe("C1: lucid tui carries the GUI master's cache settings from the same file", () => {
-  test("the acp_config.yml overlay is on the tui argv, and the merged cache keys are off", async () => {
+describe("C1 (Ruling 3): lucid tui carries the cache settings from cache_config.yml and nothing else", () => {
+  test("cache_config.yml is on the tui argv, acp_config.yml and lucid_tui_session.yml are not, and the merged cache keys are off", async () => {
     const argv = await launchArgv(process.cwd(), {});
-    const configs = flagValues(argv, "--config");
-    const acp = realpathSync(assets().acpConfig);
-    expect(configs.map((c) => realpathSync(c))).toContain(acp);
+    const configs = flagValues(argv, "--config").map((c) => realpathSync(c));
+    const omp = realpathSync(join(assets().repo, "harness", "omp"));
+    expect(configs).toContain(join(omp, "cache_config.yml"));
+    expect(configs).not.toContain(realpathSync(assets().acpConfig));
+    expect(configs.some((c) => c.endsWith("lucid_tui_session.yml"))).toBe(false);
     const merged = configs.reduce<Record<string, unknown>>((m, f) => merge(m, (Bun.YAML.parse(readFileSync(f, "utf8")) ?? {}) as Record<string, unknown>), {});
     const anthropic = (merged.providers as Record<string, Record<string, unknown>> | undefined)?.anthropic;
     expect(anthropic?.cacheKeepalive).toBe(false);
     expect((merged.compaction as Record<string, unknown> | undefined)?.idleEnabled).toBe(false);
+  });
+
+  test("an unattached lucid tui gets no approval, tools.commands, edit.mode, task.isolation or ask setting from any --config", async () => {
+    const argv = await launchArgv(process.cwd(), {});
+    for (const f of flagValues(argv, "--config")) {
+      const y = (Bun.YAML.parse(readFileSync(f, "utf8")) ?? {}) as Record<string, Record<string, unknown> | undefined>;
+      expect(y.tools?.approval, `${f}: tools.approval`).toBeUndefined();
+      expect(y.tools?.commands, `${f}: tools.commands`).toBeUndefined();
+      expect(y.edit?.mode, `${f}: edit.mode`).toBeUndefined();
+      expect((y.task?.isolation as unknown), `${f}: task.isolation`).toBeUndefined();
+      expect(y.ask, `${f}: ask`).toBeUndefined();
+      expect(Object.keys(y).some((k) => /approv/i.test(k)), `${f}: top-level approval key`).toBe(false);
+    }
   });
 });
 

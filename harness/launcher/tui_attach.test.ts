@@ -51,9 +51,6 @@ function todayArgs(env: Record<string, string | undefined>, passthru: string[]):
     lucidTheme: existsSync(a.lucidTheme) ? a.lucidTheme : undefined,
     lucidWelcome: wantWelcome && existsSync(a.lucidWelcome) ? a.lucidWelcome : undefined,
     quietConfig: wantWelcome && existsSync(a.lucidTuiConfig) ? a.lucidTuiConfig : undefined,
-    // Addendum C1 (Lead Ruling, round 5): the two cache overlays are on every `lucid tui`, engine or not.
-    acpConfig: a.acpConfig,
-    tuiSession: a.lucidTuiSession,
     passthru,
   });
 }
@@ -84,7 +81,12 @@ describe("A5: --no-engine / LUCID_TUI_ENGINE=0 keep today's behavior", () => {
       const code = await runTui({ scannerProbe: okProbe, spawnFn: spy.fn, env: e, passthru: [...passthru], sandbox: NOOP_SANDBOX, stderr: () => {} });
       expect(code).toBe(0);
       expect(spy.calls.length).toBe(1);
-      expect(spy.calls[0]!.args).toEqual(todayArgs(e, ["--model", "haiku"]));
+      // Ruling 3: today's argv plus exactly one `--config harness/omp/cache_config.yml`, nothing else.
+      const got = spy.calls[0]!.args;
+      const cache = join(assets().repo, "harness", "omp", "cache_config.yml");
+      const at = got.flatMap((v, i) => (v === "--config" && got[i + 1] === cache ? [i] : []));
+      expect(at.length).toBe(1);
+      expect([...got.slice(0, at[0]), ...got.slice(at[0]! + 2)]).toEqual(todayArgs(e, ["--model", "haiku"]));
       expect(spy.calls[0]!.env.LUCID_LANE_CHANNEL).toBeUndefined();
       for (const k of Object.keys(spy.calls[0]!.env)) if (/^LUCID_.*_URL$/.test(k)) throw new Error(`engine URL ${k} leaked into no-engine mode`);
       expect(e).toEqual(before);
