@@ -193,8 +193,12 @@ In a managed fleet the package manager owns the version. Drop the admin-only pol
 ```
 
 `"managed"` disables the in-app update check; use `"feed"` + `updateFeedUrl` to point
-electron-updater at an internal mirror instead. The file MUST be `root:root` and not
-group/world-writable or the app ignores it (tamper guard):
+electron-updater at an internal mirror instead. Install the file as `root:root`. The
+app does not trust a file that group or others can write to, and applies the strictest
+settings until it is repaired (see the policy section of `docs/compliance/README.md`).
+This file wins over one named by `LUCID_MANAGED_CONFIG`, which is then not used.
+To change the file later, write a new one and rename it into place, so that the app never
+reads a half-written policy. To install it:
 
 ```bash
 sudo install -d -m 755 /etc/lucidagentide

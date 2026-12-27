@@ -36,6 +36,7 @@ pub(super) fn form(id: AreaId) -> Form {
         AreaId::RepoGit => Form::Sidebar,
         AreaId::KnowledgeFlat
         | AreaId::Preview
+        | AreaId::AgentBuilder
         | AreaId::Remote
         | AreaId::Meetings
         | AreaId::Creator => Form::Side,

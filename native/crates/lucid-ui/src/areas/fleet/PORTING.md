@@ -578,7 +578,7 @@ Differences from the TS:
 - FLEET-519: done for the checklist logic (`one_gap_at_a_time`); left: setup card signals not available in this area
 - FLEET-520: done for the checklist logic (`one_gap_at_a_time`); left: setup card signals not available in this area
 - FLEET-525: done for the logic (`restore_prior_model`); left: switching the role in and out (composer)
-- FLEET-526: done (`escape_closes_the_flyout_then_the_builder`); opens from a Fleet header button
+- FLEET-526: done (`the_rail_button_opens_it_beside_the_chat_and_closes_it`)
 - FLEET-527: left: panel not resizable
 - FLEET-528: done (`resumes_the_latest_agent_and_save_posts_it`)
 - FLEET-529: done (`builder_canvas_*`); list of step cards, not pan/zoom graph
@@ -747,7 +747,8 @@ Code: `lane/live.rs`, `lane/view.rs` (`live_block`).
 ## Place in the window
 
 - Minimized, the Fleet is a pill at the right end of the status bar (`shell/windows.rs`, `dock_pill_ui`).
-- Automations, Jobs and Agent Builder are in the head's More menu.
+- Automations and Jobs are in the head's More menu.
+- The Agent Builder is a side panel beside the chat (`AreaId::AgentBuilder`), opened from the rail, search and the head's More menu.
 
 ## PR1 as built (grid read side)
 

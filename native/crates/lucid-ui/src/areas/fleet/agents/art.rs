@@ -1,16 +1,12 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! The Agents view's art as simple vector glyphs (`desktop/renderer/agents_rail_art.ts`).
-//!
-//! Deliberate: the TS draws an SVG glass brick with a detailed chibi Lucid and CSS loops (typing
-//! hands, breathing, glances). Here one painter draws a rounded brick in the Agent's colors with
-//! a Lucid head (headband, face window) and a body: closed eyes and folded hands when idle, open
-//! eyes over a keyboard when working. Nothing moves.
+//! The Agents' colors (`desktop/renderer/agents_rail_art.ts`); `lucid_art` draws the figures.
 
-use egui::{Color32, CornerRadius, Painter, Pos2, Rect, Stroke, StrokeKind, pos2, vec2};
+use egui::Color32;
 
 use super::store::{AgentRecord, Theme};
+use crate::areas::lucid_art::Suit;
 
 /// What the Lucid is doing (`ArtState`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,10 +36,18 @@ pub(crate) struct AgentPalette {
     pub(crate) hue: u16,
 }
 
-/// Skin (`MASCOT_PALETTE.S`).
-const SKIN: Color32 = Color32::from_rgb(0xee, 0xc3, 0x9a);
-/// Outline (`MASCOT_PALETTE.k`).
-const INK: Color32 = Color32::from_rgb(0x10, 0x16, 0x1d);
+impl AgentPalette {
+    /// The colors a figure is drawn in.
+    pub(crate) fn suit(&self) -> Suit {
+        Suit {
+            k: self.k,
+            d: self.d,
+            l: self.l,
+            g: self.g,
+            g2: self.g2,
+        }
+    }
+}
 
 /// The slider hue of each preset (`THEME_HUES`).
 pub(crate) fn theme_hue(t: Theme) -> u16 {
@@ -131,90 +135,6 @@ pub(crate) fn hue_palette(hue: u16) -> AgentPalette {
 /// The record's palette (`paletteOf`).
 pub(crate) fn palette_of(a: &AgentRecord) -> AgentPalette {
     a.theme.map_or_else(|| hue_palette(a.hue), theme_palette)
-}
-
-/// Draws the Lucid head in `r` (square-ish), eyes open or closed.
-fn head(p: &Painter, r: Rect, pal: &AgentPalette, st: ArtState) {
-    let u = r.width() / 20.0;
-    let at = |x: f32, y: f32| pos2(r.left() + x * u, r.top() + y * u);
-    let skull = Rect::from_min_max(at(1.0, 0.0), at(19.0, 17.0));
-    p.rect_filled(skull, CornerRadius::same(7), pal.k);
-    p.rect_stroke(
-        skull,
-        CornerRadius::same(7),
-        Stroke::new(1.0, INK),
-        StrokeKind::Inside,
-    );
-    p.rect_filled(Rect::from_min_max(at(1.4, 5.0), at(18.6, 7.6)), 0, pal.g);
-    p.rect_filled(Rect::from_min_max(at(18.2, 4.6), at(21.0, 6.6)), 1, pal.g2);
-    let face = Rect::from_min_max(at(3.0, 8.4), at(17.0, 13.4));
-    p.rect_filled(face, CornerRadius::same(3), SKIN);
-    for cx in [7.0, 13.0] {
-        if st == ArtState::Work {
-            p.circle_filled(at(cx, 10.9), 1.3 * u, Color32::WHITE);
-            p.circle_filled(at(cx, 11.0), 0.8 * u, INK);
-        } else {
-            p.line_segment(
-                [at(cx - 1.6, 10.9), at(cx + 1.6, 10.9)],
-                Stroke::new(1.2, INK),
-            );
-        }
-    }
-}
-
-/// The brick and seated Lucid (`agentArt`): typing at work, meditating when idle.
-pub(crate) fn agent_art(p: &Painter, r: Rect, pal: &AgentPalette, st: ArtState) {
-    let brick = CornerRadius::same(7);
-    p.rect_filled(r, brick, pal.k.gamma_multiply(0.45));
-    p.rect_stroke(r, brick, Stroke::new(1.0, pal.l), StrokeKind::Inside);
-    p.rect_filled(
-        Rect::from_min_size(r.left_top() + vec2(4.0, 3.0), vec2(r.width() - 8.0, 3.0)),
-        1,
-        pal.l.gamma_multiply(0.6),
-    );
-    let s = r.height() * 0.5;
-    let head_r = Rect::from_min_size(
-        pos2(r.center().x - s / 2.0, r.top() + 4.0),
-        vec2(s, s * 0.9),
-    );
-    let body = Rect::from_min_max(
-        pos2(head_r.left() + s * 0.12, head_r.bottom() - 1.0),
-        pos2(head_r.right() - s * 0.12, r.bottom() - 4.0),
-    );
-    p.rect_filled(body, CornerRadius::same(3), pal.d);
-    let belt = Rect::from_min_size(pos2(body.left(), body.center().y), vec2(body.width(), 2.0));
-    p.rect_filled(belt, 0, pal.g);
-    if st == ArtState::Work {
-        let kb = Rect::from_center_size(
-            pos2(r.center().x, body.bottom() - 2.0),
-            vec2(body.width() + 6.0, 4.0),
-        );
-        p.rect_filled(kb, 1, INK);
-        for dx in [-0.25_f32, 0.25] {
-            p.circle_filled(pos2(kb.center().x + dx * kb.width(), kb.top()), 1.8, SKIN);
-        }
-    } else {
-        p.circle_filled(pos2(body.center().x, body.bottom() - 3.0), 2.2, SKIN);
-    }
-    head(p, head_r, pal, st);
-}
-
-/// The rail toggle's mini Lucid bust in the brand palette (`toggleArt`).
-pub(crate) fn toggle_art(p: &Painter, center: Pos2, size: f32) {
-    let pal = theme_palette(Theme::Lucid);
-    let r = Rect::from_center_size(center, vec2(size, size));
-    let shoulders = Rect::from_min_max(pos2(r.left() + 3.0, r.bottom() - 6.0), r.right_bottom());
-    p.rect_filled(
-        shoulders.shrink2(vec2(1.0, 0.0)),
-        CornerRadius::same(3),
-        pal.d,
-    );
-    head(
-        p,
-        Rect::from_min_size(r.left_top() + vec2(2.0, 0.0), vec2(size - 4.0, size - 6.0)),
-        &pal,
-        ArtState::Work,
-    );
 }
 
 #[cfg(test)]
