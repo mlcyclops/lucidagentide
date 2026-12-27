@@ -86,6 +86,9 @@ pub struct ScanLog {
     path: PathBuf,
     /// What this engine recorded, which holds when the ledger cannot be written.
     session: Mutex<HashMap<String, ScanVerdict>>,
+    /// Held by one record from its time stamp to its append, so the ledger takes verdicts in the order
+    /// `session` does without readers of `session` waiting on the ledger's lock.
+    recording: Mutex<()>,
 }
 
 impl ScanLog {
@@ -95,6 +98,7 @@ impl ScanLog {
         Self {
             path,
             session: Mutex::default(),
+            recording: Mutex::default(),
         }
     }
 
@@ -109,6 +113,10 @@ impl ScanLog {
 
     /// Records a verdict for `key`. The append is best effort; this engine holds the verdict either way.
     pub fn record(&self, key: &str, trust: TrustLabel, findings: u64) -> ScanVerdict {
+        let _recording = self
+            .recording
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         #[expect(
             clippy::as_conversions,
             clippy::cast_precision_loss,
@@ -119,11 +127,11 @@ impl ScanLog {
             findings: findings as f64,
             at: now_iso(),
         };
-        // Held through the append, so the ledger gets this engine's verdicts in the order it holds them.
-        let mut session = self.session.lock().unwrap_or_else(PoisonError::into_inner);
-        session.insert(key.to_owned(), verdict.clone());
+        self.session
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(key.to_owned(), verdict.clone());
         let _ = self.append(key, &verdict); // the ledger is best effort
-        drop(session);
         verdict
     }
 
