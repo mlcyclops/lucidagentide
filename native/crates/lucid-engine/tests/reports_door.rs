@@ -239,6 +239,45 @@ async fn a_given_group_is_answered_here_and_the_rest_goes_on_unchanged() {
 }
 
 #[tokio::test]
+async fn a_brief_is_changed_while_the_engine_is_down() {
+    let home = Home::new("down");
+    home.put("home/.omp/lucid-briefs/k1-executive.md", "# E");
+    let (engine, _seen) = engine().await;
+    let (addr, keep) = door(&engine, "rust", home.reports(&home.root)).await;
+    keep.send_replace(EngineState::Down("it starts again".to_owned()));
+
+    let brief = r#"{"kind":"brief","rel":"k1-executive.md"}"#;
+    for (path, answer) in [
+        (
+            "/api/report/archive",
+            r#"{"ok":true,"data":{"archived":true}}"#,
+        ),
+        (
+            "/api/report/restore",
+            r#"{"ok":true,"data":{"restored":true}}"#,
+        ),
+        (
+            "/api/report/archive",
+            r#"{"ok":true,"data":{"archived":true}}"#,
+        ),
+        (
+            "/api/report/delete",
+            r#"{"ok":true,"data":{"deleted":true}}"#,
+        ),
+    ] {
+        let (status, _, body) = ask(&addr, "POST", path, Some(UI), Some(brief)).await;
+        assert_eq!((status, body.as_str()), (200, answer), "{path}");
+    }
+    assert!(!home.has("home/.omp/lucid-briefs/archived/k1-executive.md"));
+
+    // A loop's report is the engine's to move, and the engine is down.
+    let aar = r#"{"kind":"aar","rel":".omp/loops/aaa-x.report.md"}"#;
+    let (status, _, body) = ask(&addr, "POST", "/api/report/archive", Some(UI), Some(aar)).await;
+    assert_eq!(status, 503, "{body}");
+    assert!(body.contains("engine_down"), "{body}");
+}
+
+#[tokio::test]
 async fn without_the_token_or_for_routes_not_served_here_the_engine_decides() {
     let home = Home::new("passed");
     let (engine, seen) = engine().await;
