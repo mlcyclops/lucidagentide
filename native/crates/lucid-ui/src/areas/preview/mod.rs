@@ -45,6 +45,8 @@ pub struct PreviewArea {
     path: String,
     /// The opened local file's name.
     name: String,
+    /// Its path; the field may hold another one by now.
+    target: String,
     shown: Shown,
     /// Counts opens.
     load: u64,
@@ -57,6 +59,7 @@ impl Default for PreviewArea {
         Self {
             path: String::new(),
             name: String::new(),
+            target: String::new(),
             shown: Shown::Note(view::EMPTY.to_owned()),
             load: 0,
             mode: ZoomMode::Fit,
@@ -79,6 +82,7 @@ impl PreviewArea {
             Target::Remote => Shown::Note(doc::REMOTE.to_owned()),
             Target::Local => {
                 doc::label(&target).clone_into(&mut self.name);
+                self.target.clone_from(&target);
                 let inbox = Inbox::default();
                 let reply_to = Arc::clone(&inbox);
                 let max_side = ui.input(|i| i.max_texture_side);
@@ -208,6 +212,11 @@ impl Area for PreviewArea {
             clippy::cast_possible_truncation,
             reason = "a zoom between 0.25 and 4"
         )]
-        view::body(ui, &page, zoom as f32, self.load);
+        let zoom = zoom as f32;
+        if !matches!(page, Page::Note(_)) {
+            let rect = ui.available_rect_before_wrap();
+            super::remote::phone::showing(ui.ctx(), rect, &self.target);
+        }
+        view::body(ui, &page, zoom, self.load);
     }
 }

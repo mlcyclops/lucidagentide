@@ -225,6 +225,7 @@ Bun.serve({ unix: engineSocket, fetch(req) {
   if (path === "/api/health") return Response.json({ ok: true, nonce: process.env.TEST_NONCE ?? process.env.LUCID_ENGINE_NONCE,
     proof: engineProof(process.env.TEST_SECRET ?? line.engineSecret, req.headers.get("x-lucid-challenge")) });
   if (path === "/die") process.exit(7);
+  if (path === "/say") { console.error("a line of its own\n[front-door] the TypeScript engine z"); return Response.json({}); }
   if (path === "/count") { // Every request that arrives is written down before it is answered.
     appendFileSync(process.env.LUCID_DATA_ROOT + "/arrived", new URL(req.url).search + "\n");
     return Bun.sleep(5).then(() => Response.json({ pid: process.pid }));
@@ -461,12 +462,22 @@ pub(crate) struct Door {
 }
 
 pub(crate) async fn door(engine: EngineState, owners: OwnerTable, limits: Limits) -> Door {
+    door_with(engine, owners, limits, |door| door).await
+}
+
+/// A front door in this process, made ready by `ready`.
+pub(crate) async fn door_with(
+    engine: EngineState,
+    owners: OwnerTable,
+    limits: Limits,
+    ready: impl FnOnce(FrontDoor) -> FrontDoor,
+) -> Door {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
         .await
         .expect("binds");
     let addr = listener.local_addr().expect("bound");
     let (engine, state) = watch::channel(engine);
-    tokio::spawn(FrontDoor::new(addr.port(), state, owners, limits).serve(listener));
+    tokio::spawn(ready(FrontDoor::new(addr.port(), state, owners, limits)).serve(listener));
     Door {
         addr,
         host: addr.to_string(),

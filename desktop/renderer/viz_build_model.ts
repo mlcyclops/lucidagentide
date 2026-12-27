@@ -19,6 +19,7 @@
 // agent-built game matches the sample's depth and stays inside the frame policy.
 // Nothing here trusts the artifact: viz_artifact_popup.ts sends it through the engine's security gate first.
 
+import { frameAddress } from "./companion.ts";
 import { COMMIT_CALL_RE } from "./viz_model.ts";
 import { SAMPLE_AGENT_RUNNER, SAMPLE_MEMORY_CARDS, SAMPLE_TARGET_TAP } from "./viz_sample_games.ts";
 import type { WorldBuildSite, WorldDefinition, WorldMiniGame, WorldScaffoldStyle, WorldTier } from "./viz_world_api.ts";
@@ -433,7 +434,7 @@ export function fitArtWidth(want: number, roomW: number, roomH: number): number 
 export function frameAttrs(frameId: string, token: string): Record<string, string> {
   return {
     sandbox: ARTIFACT_SANDBOX,
-    src: `/api/viz/artifact/frame?id=${encodeURIComponent(frameId)}${token ? `&t=${encodeURIComponent(token)}` : ""}`,
+    src: frameAddress(`/api/viz/artifact/frame?id=${encodeURIComponent(frameId)}`, token),
     referrerpolicy: "no-referrer",
     allow: "",
     title: "Untrusted artifact",

@@ -103,7 +103,7 @@ test("onEmpty fires when the last client leaves, not before", async () => {
 
 test("ownPidAlive: own process yes, pid 1 (another user's) no", () => {
   expect(ownPidAlive(process.pid)).toBe(true);
-  if (process.platform !== "win32" && process.getuid?.() !== 0) expect(ownPidAlive(1)).toBe(false);
+  if (process.platform !== "win32" && pid1IsForeign()) expect(ownPidAlive(1)).toBe(false);
 });
 
 test("processStartIdAsync: stable for a live process, null for a gone pid", async () => {
@@ -114,3 +114,9 @@ test("processStartIdAsync: stable for a live process, null for a gone pid", asyn
   await p.exited;
   expect(await processStartIdAsync(p.pid)).toBeNull();
 });
+
+/** Whether pid 1 belongs to another user. In a container run as its own user, pid 1 is this user's. */
+function pid1IsForeign(): boolean {
+  const uid = Number(Bun.spawnSync(["ps", "-o", "uid=", "-p", "1"]).stdout.toString().trim());
+  return Number.isInteger(uid) && uid !== process.getuid?.();
+}

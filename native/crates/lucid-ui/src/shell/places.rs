@@ -50,6 +50,7 @@ pub(super) fn form(id: AreaId) -> Form {
         | AreaId::Providers
         | AreaId::Vault
         | AreaId::Jobs
+        | AreaId::Reports
         | AreaId::Design
         | AreaId::Mascot
         | AreaId::Onboarding => Form::Dialog,
@@ -83,6 +84,8 @@ pub(super) fn dialog_size(id: AreaId, window: Vec2) -> Vec2 {
         AreaId::Providers => (680.0, 0.92, window.y * 0.86),
         AreaId::Vault => (720.0, 0.92, window.y * 0.86),
         AreaId::Jobs => (760.0, 0.94, window.y * 0.86),
+        // `.reports-modal`: 94vw by 90vh.
+        AreaId::Reports => (f32::INFINITY, 0.94, window.y * 0.9),
         _ => (440.0, 0.90, 240.0),
     };
     vec2((window.x * share).min(w), h)
@@ -106,11 +109,11 @@ pub(super) fn fleet_dock(window: Rect) -> Rect {
 }
 
 /// `DOCK_MIN_W`, `DOCK_MIN_H` and `MARGIN` of `share_dock.ts`.
-pub(super) const DOCK_MIN: Vec2 = vec2(296.0, 200.0);
+pub(crate) const DOCK_MIN: Vec2 = vec2(296.0, 200.0);
 const DOCK_MARGIN: f32 = 12.0;
 
 /// Keeps a dock inside `window` and under the title bar, which it must never cover.
-pub(super) fn clamp_dock(dock: Rect, window: Rect) -> Rect {
+pub(crate) fn clamp_dock(dock: Rect, window: Rect) -> Rect {
     let free = Rect::from_min_max(
         window.min + vec2(DOCK_MARGIN, titlebar::HEIGHT + DOCK_MARGIN),
         window.max - vec2(DOCK_MARGIN, DOCK_MARGIN),
@@ -131,7 +134,7 @@ pub(super) fn clamp_dock(dock: Rect, window: Rect) -> Rect {
 const SNAP: f32 = 40.0;
 
 /// Where a dragged dock lands (`snapDecision`): flush right, beside the rail, or where it is.
-pub(super) fn snap_dock(dock: Rect, window: Rect, rail: f32) -> Rect {
+pub(crate) fn snap_dock(dock: Rect, window: Rect, rail: f32) -> Rect {
     let d = clamp_dock(dock, window);
     if d.right() >= window.right() - SNAP {
         clamp_dock(

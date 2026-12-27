@@ -678,6 +678,9 @@ function whenIdleOrAborted(gate: ChatGate, signal?: AbortSignal): Promise<void> 
   return promise;
 }
 
+/** ADR-R010: set only by the Rust app, which can show the old window beside its own. */
+const COMPANION_ON = process.env.LUCID_COMPANION === "1";
+
 export type ChatEvent =
   | { type: "turn-snapshot"; snapshot: TurnSnapshot }
   | { type: "token"; text: string }
@@ -740,6 +743,7 @@ export type ChatEvent =
   // P-HEALTH.1: the harness acted on this session BY ITSELF - it probed a silent turn with the canned
   // status ask, or canceled and resumed a wedged one in place. Kept in parity with the renderer's
   // chat_events.ts union (the two are mirrored at this one boundary, like every other variant here).
+  | { type: "permission-resolved"; id: string } // only beside the Rust app (LUCID_COMPANION): answered, in whichever window
   | { type: "health"; action: "probe" | "recover"; reason: string; /** P-HEALTH.3: the run did not continue on its own, so the user has to act. Only then does the chat keep a note. */ needsUser?: boolean }
   // docs/parity/lean-start.md: one line the transcript keeps as a small note (the agent process was replaced, or the
   // conversation could not be opened again). The Rust app shows it (lucid-ui, ChatEvent::Note); the Electron renderer
@@ -792,11 +796,18 @@ class Backend {
   private folderHold: Promise<void> | null = null;
   private starting: Promise<void> | null = null;
   private sessioning: Promise<void> | null = null; // dedupe concurrent session/new (getConfig races it with a timeout)
-  /** The switch of a fresh session to the user's model, which session init does not wait for. Never rejects. */
-  private modelSet: Promise<unknown> | null = null;
-  /** The model that switch leads to; "" when none runs. Until it ends omp still reports its own default, which the user
-   *  never picked: the window, a new Fleet agent and the last-used model go by this one. */
-  private modelNext = "";
+  /** The switch of a fresh session to the user's model, which session init does not wait for, and the session it
+   *  belongs to: another session waits for none. `done` never rejects. */
+  private modelSet: { sid: string | null; done: Promise<unknown> } | null = null;
+  /** The session whose init (`sessioning`) has not started that switch yet. */
+  private settling: string | null = null;
+  /** The model that switch leads to, with its session. */
+  private modelNextOf: { sid: string | null; model: string } | null = null;
+  /** The model the switch of the open session leads to; "" when none runs. Until it ends omp still reports its own
+   *  default, which the user never picked: the window, a new Fleet agent and the last-used model go by this one. The
+   *  switch of another session says nothing about the open one. */
+  private get modelNext(): string { return this.modelNextOf?.sid === this.sessionId ? this.modelNextOf.model : ""; }
+  private set modelNext(model: string) { this.modelNextOf = model ? { sid: this.sessionId, model } : null; }
   /** How long a prompt waits for it. */
   modelWaitMs = SESSION_MS;
   private listener: ((e: ChatEvent) => void) | null = null;
@@ -1591,7 +1602,8 @@ class Backend {
             }
             case "usage_update": this.emit({ type: "usage", used: Number(u.used ?? 0), size: Number(u.size ?? 0), cost: Number(u.cost?.amount ?? 0) }); break;
             case "available_commands_update": this.commands = u.availableCommands ?? []; this.keepCatalog(); break;
-            case "config_option_update": if (u.configOptions) { this.configOptions = u.configOptions; this.syncModelEnv(); } break;
+            // Another session's options say nothing about the open one.
+            case "config_option_update": if (u.configOptions && notificationSessionId === this.sessionId) { this.configOptions = u.configOptions; this.syncModelEnv(); } break;
             case "current_mode_update": this.currentModeId = String(u.currentModeId ?? this.currentModeId); break;
           }
         };
@@ -1782,7 +1794,11 @@ class Backend {
 
   private async ensureSession(): Promise<void> {
     await this.start();
-    if (this.sessionId) return;
+    if (this.sessionId) {
+      // The init of this very session still runs and has not started its switch (modelSet): a prompt waits for that.
+      if (this.settling === this.sessionId) await this.sessioning?.catch(() => {});
+      return;
+    }
     // Dedupe: getConfig() races ensureSession against a timeout, so several callers can pile up while a
     // slow session/new is in flight. Share ONE init so we never spawn duplicate sessions; if session/new
     // hangs, `sessioning` stays pending and later callers await the same promise (getConfig still returns
@@ -1793,7 +1809,7 @@ class Backend {
         // omp's hardcoded default into the store the moment omp reports it, which would erase the real value.
         const remembered = lastModel();
         const s: any = await this.acp!.request("session/new", { cwd: currentWorkspace(), mcpServers: mcpServersForAcp() }, { timeoutMs: SESSION_MS });
-        this.sessionId = s?.sessionId ?? s?.id ?? null;
+        this.sessionId = this.settling = s?.sessionId ?? s?.id ?? null;
         if (Array.isArray(s?.configOptions)) this.configOptions = s.configOptions;
         this.catalogStale = false; this.listsAt = null;
         this.modelNext = this.startupTarget(remembered);
@@ -1805,23 +1821,29 @@ class Backend {
         // (never awaited): a slow/hung model switch must NOT block session init - which getConfig()/loadConfig()
         // lean on - else the picker freezes on "updating...". prompt() waits for it instead (modelReady), and its
         // clamp before every turn is the authoritative fail-closed guarantee.
-        if (this.asksageLocked()) this.modelSet = this.enforceModelPolicy().catch(() => ({ ok: false }));
+        const sid = this.sessionId;
+        let set: Promise<unknown>;
+        if (this.asksageLocked()) set = this.enforceModelPolicy().catch(() => ({ ok: false }));
         // P-MODEL.1 (ADR-0250): otherwise never leave the fresh session on omp's hardcoded Opus default -
         // open on the last-used model, else the best one the user's configured providers expose, THEN clamp it to
         // the managed policy (a no-op when unmanaged), so a remembered model the organization denies never stays.
-        else this.modelSet = this.applyStartupModel(remembered).catch(() => {}).then(() => this.enforceModelPolicy()).catch(() => ({ ok: false }));
-        const sid = this.sessionId;
-        this.modelSet = this.modelSet!.finally(() => { if (this.sessionId === sid) { this.modelNext = ""; this.syncModelEnv(); } });
-      })().finally(() => { this.sessioning = null; });
+        else set = this.applyStartupModel(remembered).catch(() => {}).then(() => this.enforceModelPolicy()).catch(() => ({ ok: false }));
+        this.modelSet = { sid, done: set.finally(() => {
+          if (this.modelNextOf?.sid === sid) this.modelNextOf = null;
+          if (this.sessionId === sid) this.syncModelEnv();
+        }) };
+      })().finally(() => { this.sessioning = null; this.settling = null; });
     }
     await this.sessioning;
   }
 
   /** The fresh session has the user's model. Until then omp would answer with its own default. */
   private async modelReady(): Promise<void> {
+    const set = this.modelSet;
+    if (!set || set.sid !== this.sessionId) return; // no switch, or the switch of a session that is no longer the open one
     const late = Promise.withResolvers<"late">();
     const timer = setTimeout(() => late.resolve("late"), this.modelWaitMs);
-    const done = await Promise.race([this.modelSet, late.promise]);
+    const done = await Promise.race([set.done, late.promise]);
     clearTimeout(timer);
     if (done === "late") throw new Error("The agent has not switched to your model yet, so your message was not sent. Send it again in a moment.");
   }
@@ -1968,7 +1990,7 @@ class Backend {
       options: opts.map((o) => ({ optionId: String(o.optionId ?? o.id ?? ""), name: String(o.name ?? o.optionId ?? "option"), kind: o.kind })),
     });
     return new Promise((resolve) => {
-      const settle = (outcome: any) => { clearTimeout(t); this.permPending.delete(id); this.recoveryTurn?.resolvePermission(id); this.pendingPerms = Math.max(0, this.pendingPerms - 1); resolve(outcome); };
+      const settle = (outcome: any) => { clearTimeout(t); this.permPending.delete(id); this.recoveryTurn?.resolvePermission(id, COMPANION_ON); this.pendingPerms = Math.max(0, this.pendingPerms - 1); resolve(outcome); };
       const t = setTimeout(() => settle({ outcome: { outcome: "cancelled" } }), Backend.PERM_MS); // fail-closed
       this.permPending.set(id, (optionId) => settle(optionId ? { outcome: { outcome: "selected", optionId } } : { outcome: { outcome: "cancelled" } }));
     });
@@ -1989,7 +2011,7 @@ class Backend {
     const approve = () => allowOpt ? { outcome: { outcome: "selected", optionId: allowOpt.optionId } } : { outcome: { outcome: "cancelled" } };
     const block = () => denyOpt ? { outcome: { outcome: "selected", optionId: denyOpt.optionId } } : { outcome: { outcome: "cancelled" } };
     return new Promise((resolve) => {
-      const settle = (outcome: any) => { clearTimeout(t); this.permPending.delete(id); this.recoveryTurn?.resolvePermission(id); this.pendingPerms = Math.max(0, this.pendingPerms - 1); resolve(outcome); };
+      const settle = (outcome: any) => { clearTimeout(t); this.permPending.delete(id); this.recoveryTurn?.resolvePermission(id, COMPANION_ON); this.pendingPerms = Math.max(0, this.pendingPerms - 1); resolve(outcome); };
       // P-ENT.4 (ADR-0069): audit the fail-closed TIMEOUT block too (was silent).
       const t = setTimeout(() => {
         emitSecurityEvent({ category: "egress", type: "egress_decision", decision: "block", severity: "medium", tool: localFile ? "egress-local-file" : "egress", reason: `${gateDenyReason(null, true)} · ${target}`.slice(0, 200), sessionId: this.sessionId ?? undefined });
@@ -2097,7 +2119,7 @@ class Backend {
     const approve = () => allowOpt ? { outcome: { outcome: "selected", optionId: allowOpt.optionId } } : cancelled;
     const block = () => denyOpt ? { outcome: { outcome: "selected", optionId: denyOpt.optionId } } : cancelled;
     const { promise, resolve } = Promise.withResolvers<unknown>();
-    const settle = (o: unknown) => { clearTimeout(t); this.permPending.delete(id); this.recoveryTurn?.resolvePermission(id); this.pendingPerms = Math.max(0, this.pendingPerms - 1); resolve(o); };
+    const settle = (o: unknown) => { clearTimeout(t); this.permPending.delete(id); this.recoveryTurn?.resolvePermission(id, COMPANION_ON); this.pendingPerms = Math.max(0, this.pendingPerms - 1); resolve(o); };
     // Fail-closed TIMEOUT is a real deny — audited like the egress/exec dialogs (P-ENT.4).
     const t = setTimeout(() => {
       emitSecurityEvent({ category: "approval", type: "sandbox_grant", decision: "block", severity: "medium", tool: "sandbox_grant_dir", reason: `${gateDenyReason(null, true)} · ${modeWord} ${dirPath}`.slice(0, 200), sessionId: this.sessionId ?? undefined });
@@ -2132,7 +2154,7 @@ class Backend {
     const approve = () => allowOpt ? { outcome: { outcome: "selected", optionId: allowOpt.optionId } } : { outcome: { outcome: "cancelled" } };
     const block = () => denyOpt ? { outcome: { outcome: "selected", optionId: denyOpt.optionId } } : { outcome: { outcome: "cancelled" } };
     return new Promise((resolve) => {
-      const settle = (o: any) => { clearTimeout(t); this.permPending.delete(id); this.recoveryTurn?.resolvePermission(id); this.pendingPerms = Math.max(0, this.pendingPerms - 1); resolve(o); };
+      const settle = (o: any) => { clearTimeout(t); this.permPending.delete(id); this.recoveryTurn?.resolvePermission(id, COMPANION_ON); this.pendingPerms = Math.max(0, this.pendingPerms - 1); resolve(o); };
       // P-ENT.4 (ADR-0069): a fail-closed TIMEOUT is a real block — audit it too (it used to settle silently,
       // so a denial could happen with no SecurityEvent — the "why did I get a deny with no record?" gap).
       const t = setTimeout(() => {
@@ -2162,7 +2184,10 @@ class Backend {
   async getCommands(): Promise<any[]> { if (!this.catalogKnown()) await this.ensureSession(); return this.commands.map((c) => ({ name: c.name, description: c.description, hint: c.input?.hint })); }
   async setConfig(configId: string, value: string): Promise<any[]> {
     await this.ensureSession();
-    const r: any = await this.acp!.request("session/set_config_option", { sessionId: this.sessionId, configId, value }).catch(() => null);
+    const sid = this.sessionId;
+    const r: any = await this.acp!.request("session/set_config_option", { sessionId: sid, configId, value }).catch(() => null);
+    // A late answer for a session that is no longer the open one says nothing about the open one.
+    if (this.sessionId !== sid) return this.configOptions;
     if (Array.isArray(r?.configOptions)) this.configOptions = r.configOptions;
     if (configId === "model") { if (r) this.modelNext = ""; this.syncModelEnv(); } // persist the new authoring model for AI-LOC (ADR-0031)
     return this.configOptions;

@@ -37,6 +37,11 @@ impl fmt::Debug for Secret {
 #[error("{0}")]
 pub struct VaultError(pub String);
 
+/// What [`Vault::update`] is given: it gets every name with its secret and says what to store, `None` to remove a
+/// name.
+pub type VaultChange<'a> =
+    dyn FnMut(&BTreeMap<String, Secret>) -> Vec<(String, Option<Secret>)> + 'a;
+
 /// The engine's vault: folder `lucid-engine-vault` beside the settings file, or `LUCID_ENGINE_VAULT_DIR`.
 pub trait Vault: Send + Sync {
     /// Every name with its secret. Empty when nothing is stored.
@@ -54,6 +59,14 @@ pub trait Vault: Send + Sync {
     /// # Errors
     /// When nothing was stored.
     fn write(&self, changes: &[(String, Option<Secret>)]) -> Result<(), VaultError>;
+
+    /// Reads the vault and stores what `change` makes of it, as [`Self::write`] does, in one step and under the
+    /// vault's lock for several processes: nobody else writes between the two. `change` is called once at most.
+    ///
+    /// # Errors
+    /// When the vault cannot be read, and then `change` is not called and nothing is written; or when nothing was
+    /// stored.
+    fn update(&self, change: &mut VaultChange<'_>) -> Result<(), VaultError>;
 }
 
 /// An entry that may have a secret.
@@ -70,6 +83,7 @@ struct Place<'a> {
 
 const TURN: &str = "collabTurnCredential";
 const TURN_REF: &str = "collabTurnCredentialRef";
+const TURN_URLS: &str = "collabIceUrls";
 
 /// The settings with a secret of their own.
 const WITH_SECRETS: [&str; 5] = ["keys", "accounts", "mcpServers", TURN, TURN_REF];
@@ -120,6 +134,57 @@ fn each(doc: &mut Object, mut f: impl FnMut(Place<'_>, &mut Object)) {
         named_by: TURN_REF,
     };
     f(turn, doc);
+}
+
+/// Where the entry sends its secret: the address of an MCP server, or the TURN servers, each as it is written. What
+/// is no text (an object with the address inside, a list in a list) counts as an address of its own, so that a new
+/// one of those is a new address too.
+fn address(place: &Place<'_>, entry: &Object) -> Vec<String> {
+    let one = |value: &Value, turn_only: bool| -> Option<String> {
+        let Value::String(text) = value else {
+            return (!value.is_null()).then(|| value.to_string());
+        };
+        let scheme = text.trim().split(':').next().unwrap_or_default();
+        let turn = scheme.eq_ignore_ascii_case("turn") || scheme.eq_ignore_ascii_case("turns");
+        (turn || !turn_only).then(|| text.trim().to_owned())
+    };
+    match (place.at.0, entry.get("url"), entry.get(TURN_URLS)) {
+        ("mcp", Some(url), _) => one(url, false).into_iter().collect(),
+        ("turn", _, Some(Value::Array(list))) => list.iter().filter_map(|u| one(u, true)).collect(),
+        ("turn", _, Some(other)) => one(other, true).into_iter().collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The settings that may have a secret, and what says where a secret goes.
+fn with_address(doc: &Object) -> Object {
+    let mut part = only_secrets(doc);
+    part.extend(
+        doc.get(TURN_URLS)
+            .map(|urls| (TURN_URLS.to_owned(), urls.clone())),
+    );
+    part
+}
+
+/// After the changes of a message: an entry of `new` that has a new address and still names the secret it named in
+/// `old` names none. Whoever sends a new address sends the name of its secret with it.
+pub(crate) fn unname_moved(old: &Object, new: &mut Object) {
+    let mut before = HashMap::new();
+    each(&mut with_address(old), |place, entry| {
+        let was = (address(&place, entry), entry.get(place.named_by).cloned());
+        before.insert(owned(&place), was);
+    });
+    each(new, |place, entry| {
+        let Some((sent_to, name)) = before.get(&owned(&place)) else {
+            return;
+        };
+        let moved = address(&place, entry)
+            .iter()
+            .any(|address| !sent_to.contains(address));
+        if moved && place.own.is_some() && entry.get(place.named_by) == name.as_ref() {
+            entry.insert(place.named_by.to_owned(), json!(""));
+        }
+    });
 }
 
 /// The name of the entry's secret in the vault.
@@ -224,8 +289,10 @@ pub(crate) struct NoId;
 /// secret did not change keeps the name it had, or the secret itself where the file still holds it.
 pub(crate) fn take_out(now: &Object, file: &Object, shown: &Object) -> Result<TakenOut, NoId> {
     let mut before: HashMap<_, (Option<String>, Option<Value>, Option<Value>)> = HashMap::new();
-    each(&mut only_secrets(shown), |place, entry| {
+    let mut sent_to = HashMap::new();
+    each(&mut with_address(shown), |place, entry| {
         let secret = text(entry.get(place.field)).map(str::to_owned);
+        sent_to.insert(owned(&place), address(&place, entry));
         before.insert(owned(&place), (secret, None, None));
     });
     each(&mut only_secrets(file), |place, entry| {
@@ -240,6 +307,13 @@ pub(crate) fn take_out(now: &Object, file: &Object, shown: &Object) -> Result<Ta
     let mut no_id = false;
     each(&mut out, |place, entry| {
         let secret = text(entry.get(place.field)).map(str::to_owned);
+        // A secret was entered for the address of that time. With a new address the entry keeps it only when another
+        // one was entered, also when the vault could not be read and nothing shows that there is one.
+        let moved = sent_to.remove(&owned(&place)).is_some_and(|old| {
+            address(&place, entry)
+                .iter()
+                .any(|address| !old.contains(address))
+        });
         let mut put = |field: &str, value: Option<Value>| match value {
             Some(value) => {
                 entry.insert(field.to_owned(), value);
@@ -249,9 +323,14 @@ pub(crate) fn take_out(now: &Object, file: &Object, shown: &Object) -> Result<Ta
             }
         };
         match (before.remove(&owned(&place)), secret, &place.own) {
-            (Some((old, plain, name)), secret, _) if old == secret => {
+            (Some((old, plain, name)), secret, _) if old == secret && !moved => {
                 put(place.field, plain);
                 put(place.named_by, name);
+            }
+            (Some((old, ..)), secret, own) if old == secret => {
+                // The old secret, or none that can be seen, at a new address.
+                put(place.field, None);
+                put(place.named_by, own.is_some().then(|| json!("")));
             }
             (_, Some(secret), Some(own)) => {
                 let name = format!("{own}@{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);

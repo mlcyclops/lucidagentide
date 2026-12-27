@@ -4,8 +4,9 @@
 //! Child pipes that never block a thread past the client's death, and bounded line splitting.
 //!
 //! A process the agent started can keep a pipe open after the agent is gone, so a blocking read or
-//! write could outlive it forever. On unix the pipe ends are non-blocking and polled; the loops
-//! stop once `dead` answers true. std offers no such mode for a Windows pipe: there a thread ends
+//! write could outlive it forever. On unix the pipe ends are non-blocking, a reader sleeps until there
+//! is something to read or the connection ends ([`Ended`]), and the loops stop once `dead` answers
+//! true. std offers no such mode for a Windows pipe: there a thread ends
 //! when the last holder closes its end.
 
 use std::fs::File;
@@ -32,6 +33,49 @@ pub(crate) fn pipe_file(pipe: impl Into<std::os::windows::io::OwnedHandle>) -> i
     Ok(File::from(pipe.into()))
 }
 
+/// Kept while a connection lives. Dropping it wakes the readers that hold its [`Ended`].
+#[derive(Debug)]
+pub(crate) struct Alive(
+    #[cfg(unix)]
+    #[expect(dead_code, reason = "closing it is the signal")]
+    std::os::unix::net::UnixStream,
+);
+
+/// Tells a reader that its connection ended.
+#[derive(Debug, Clone)]
+pub(crate) struct Ended(#[cfg(unix)] std::sync::Arc<std::os::unix::net::UnixStream>);
+
+#[cfg(unix)]
+pub(crate) fn life() -> io::Result<(Alive, Ended)> {
+    let (alive, ended) = std::os::unix::net::UnixStream::pair()?;
+    Ok((Alive(alive), Ended(ended.into())))
+}
+
+#[cfg(windows)]
+#[expect(clippy::unnecessary_wraps, reason = "same signature as the unix half")]
+pub(crate) fn life() -> io::Result<(Alive, Ended)> {
+    Ok((Alive(), Ended()))
+}
+
+/// Sleep until `pipe` has something, was closed, or the connection ended.
+#[cfg(unix)]
+fn sleep_until_readable(pipe: &File, ended: &Ended, backoff: &mut Backoff) {
+    use rustix::event::{PollFd, PollFlags, poll};
+    let mut ends = [
+        PollFd::new(pipe, PollFlags::IN),
+        PollFd::new(&*ended.0, PollFlags::IN),
+    ];
+    if poll(&mut ends, None).is_err_and(|e| e != rustix::io::Errno::INTR) {
+        backoff.wait();
+    }
+}
+
+/// A read blocks there, so nobody gets here.
+#[cfg(windows)]
+fn sleep_until_readable(_pipe: &File, _ended: &Ended, backoff: &mut Backoff) {
+    backoff.wait();
+}
+
 /// Sleeps longer the longer nothing happens.
 struct Backoff(Duration);
 
@@ -46,7 +90,12 @@ impl Backoff {
 
 /// Hand every chunk to `sink` until end of file, an error, `sink` saying stop, or `dead` once the
 /// pipe is drained.
-pub(crate) fn pump(mut pipe: File, dead: impl Fn() -> bool, mut sink: impl FnMut(&[u8]) -> bool) {
+pub(crate) fn pump(
+    mut pipe: File,
+    ended: &Ended,
+    dead: impl Fn() -> bool,
+    mut sink: impl FnMut(&[u8]) -> bool,
+) {
     let mut chunk = vec![0_u8; 16 * 1024];
     let mut backoff = Backoff::START;
     loop {
@@ -58,7 +107,9 @@ pub(crate) fn pump(mut pipe: File, dead: impl Fn() -> bool, mut sink: impl FnMut
                     return;
                 }
             }
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock && !dead() => backoff.wait(),
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock && !dead() => {
+                sleep_until_readable(&pipe, ended, &mut backoff);
+            }
             Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
             Err(_) => return,
         }
@@ -147,5 +198,46 @@ impl Utf8Stream {
         let text = String::from_utf8_lossy(&self.held[..complete]).into_owned();
         self.held.drain(..complete);
         text
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc;
+
+    fn wakes(thread: &std::path::Path) -> u64 {
+        let status = std::fs::read_to_string(thread.join("status")).expect("the thread lives");
+        let line = status
+            .lines()
+            .find_map(|l| l.strip_prefix("voluntary_ctxt_switches:"));
+        line.expect("a count").trim().parse().expect("a number")
+    }
+
+    #[test]
+    fn a_reader_sleeps_while_nothing_comes_and_ends_with_its_connection() {
+        let (ours, theirs) = std::os::unix::net::UnixStream::pair().expect("a pipe");
+        let pipe = pipe_file(std::os::fd::OwnedFd::from(ours)).expect("a pipe");
+        let (alive, ended) = life().expect("a pair");
+        let dead = Arc::new(AtomicBool::new(false));
+        let (tell, told) = mpsc::channel();
+        let is_dead = Arc::clone(&dead);
+        let reader = thread::spawn(move || {
+            let me = std::fs::read_link("/proc/thread-self").expect("proc");
+            tell.send(me).expect("asked");
+            pump(pipe, &ended, || is_dead.load(Ordering::SeqCst), |_| true);
+        });
+        let thread = std::path::Path::new("/proc").join(told.recv().expect("its thread"));
+        thread::sleep(Duration::from_millis(100));
+        let before = wakes(&thread);
+        thread::sleep(Duration::from_millis(500));
+        assert_eq!(wakes(&thread), before, "it looked although nothing came");
+        // Somebody still holds the other end.
+        dead.store(true, Ordering::SeqCst);
+        drop(alive);
+        reader.join().expect("it ends");
+        drop(theirs);
     }
 }
