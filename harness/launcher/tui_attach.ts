@@ -14,7 +14,10 @@ import { masterExtensionArgs } from "../../desktop/master_extensions.ts";
 
 type Env = Readonly<Record<string, string | undefined>>;
 
-export interface EngineAttach { env: Record<string, string>; extArgs: string[]; notices: string[]; detach: () => Promise<void> }
+/** `notices`: what the engine's kind turned off (headless: one line naming the browser and request_secret).
+ *  `secretNotice`: on a GUI engine, the one line saying request_secret is not in the terminal (ADR-0868 item 5);
+ *  null on a headless engine, whose notice already says so. The caller prints both. */
+export interface EngineAttach { env: Record<string, string>; extArgs: string[]; notices: string[]; secretNotice: string | null; detach: () => Promise<void> }
 
 interface Capabilities { browser: boolean; secretIntake: boolean; creator: boolean; codeGraphAgent: boolean }
 
@@ -51,7 +54,8 @@ async function spawnHeadless(env: Env): Promise<AttachedEngine | null> {
   const s = wakeEngineSpawn({ execPath: process.execPath, importMetaDir: import.meta.dir, exists: existsSync, platform: process.platform });
   // Rooted at the desktop app's data root when one exists, so its discovery file, settings and lanes are the app's.
   const root = wakeDataRoot(env);
-  return await attachOrSpawnEngine(root ? { ...env, LUCID_DATA_ROOT: root } : env, s.cwd, { cmd: [s.cmd, ...s.args], cwd: s.cwd });
+  // LUCID_TUI_SPAWNED: the engine stops itself once no TUI client is left (a killed launcher included, dev.ts).
+  return await attachOrSpawnEngine({ ...env, ...(root ? { LUCID_DATA_ROOT: root } : {}), LUCID_TUI_SPAWNED: "1" }, s.cwd, { cmd: [s.cmd, ...s.args], cwd: s.cwd });
 }
 
 /** Find (or spawn headless) a verified engine, register this TUI as a channel client, and plan its extensions.
@@ -110,15 +114,20 @@ export async function attachEngine(o: {
     asset: (f) => join(o.repo, "harness", "omp", f),
   });
   const notices = caps.browser ? [] : ["[lucid tui] engine is headless: browser and request_secret tools are off\n"];
+  const secretNotice = caps.browser ? "[lucid tui] request_secret is off in the terminal: its dialog shows only in a desktop chat turn\n" : null;
 
   let detached = false;
   const detach = async () => {
     if (detached) return;
     detached = true;
+    // A spawned engine is killed only when this was its last client: another TUI may share it. Otherwise (or when
+    // the engine did not answer) the engine stops itself once its last client is gone (LUCID_TUI_SPAWNED, dev.ts).
+    let remaining: unknown = null;
     try {
-      await fetchFn(url, { method: "DELETE", headers, body: JSON.stringify({ clientId }), signal: AbortSignal.timeout(3000) });
+      const res = await fetchFn(url, { method: "DELETE", headers, body: JSON.stringify({ clientId }), signal: AbortSignal.timeout(3000) });
+      if (res.ok) remaining = ((await res.json().catch(() => null)) as { remaining?: unknown } | null)?.remaining;
     } catch { /* engine gone: its dead-pid sweep forgets the client */ }
-    killSpawned();
+    if (remaining === 0) killSpawned();
   };
-  return { env, extArgs: plan.args, notices, detach };
+  return { env, extArgs: plan.args, notices, secretNotice, detach };
 }

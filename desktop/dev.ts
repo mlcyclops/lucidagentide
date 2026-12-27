@@ -15,8 +15,8 @@ import { join, dirname, basename } from "node:path";
 import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync } from "node:fs";
 import { ndjsonStream } from "./chat_stream.ts";
 import { ENGINE_EXIT_PORT_BUSY } from "./engine_boot.ts"; // P-PORTGUARD.2: the bind-failure exit code main classifies on
-import { discoveryDir, discoveryPath, nonceDir, noncePath, pidAlive, removeDiscovery, resolveNonceGroup, writeDiscovery, writeNonceRecord, type EngineNonceRecord } from "./engine_discovery.ts"; // P-TUI.0 (ADR-0419), ADR-0503
-import { TuiClients, tuiAttachRequestOk } from "./tui_attach.ts"; // P-TUI.1: `lucid tui` as a channel client
+import { discoveryDir, discoveryPath, nonceDir, noncePath, removeDiscovery, resolveNonceGroup, writeDiscovery, writeNonceRecord, type EngineNonceRecord } from "./engine_discovery.ts"; // P-TUI.0 (ADR-0419), ADR-0503
+import { ownPidAlive, TuiClients, tuiAttachRequestOk } from "./tui_attach.ts"; // P-TUI.1: `lucid tui` as a channel client
 import { parentAlive, parentWatchConfig } from "./parent_watch.ts"; // P-PORTGUARD.2: never outlive the Electron main
 import { buildEngineeringUpdate, mergeUpdates, renderEngineeringBrief, buildPodcastScript, renderScript, activityTotals, type EngineeringUpdate, type PodcastBackend, type BriefRole } from "../harness/brief/engineering_update.ts";
 import { buildComplianceRows, renderPoamCsv, renderCkl } from "../harness/brief/compliance.ts"; // P-REPORT.6/.8: POA&M + CKL
@@ -137,7 +137,7 @@ import { backend, containLaneSpawn, enforceOneActiveAccounts, fleetLaneArgv, lan
 import { incidentView, lastSessionPath, parseIncidentIdBody, parseIncidentUpdate, parseResumeBody, readLastSession, writeLastSession } from "./engine_recovery.ts"; // P-RECOVER.1 (ADR-0385)
 import { engineDataRoot, incidentReport, listIncidents, markIncidentSeen, updateIncident } from "./incident_store.ts"; // P-RECOVER.1 (ADR-0385)
 import { FleetLaneManager, parseStageId, TRANSCRIPT_MAX_TURNS, type LaneTurnRecord } from "./fleet_lanes.ts"; // P-FLEET.L1: local lanes + the fleet grid
-import { HolderPool } from "./lane_holder.ts"; // P-HOLDER.1 (ADR-0534): lanes outlive the engine
+import { HolderPool, processStartId } from "./lane_holder.ts"; // P-HOLDER.1 (ADR-0534): lanes outlive the engine
 import { stopForUpdate, updateCheck } from "./update_lanes.ts"; // P-HOLDER.2 (ADR-0574): the lanes an update meets
 import { answerChannel, CHANNEL_ROUTES, channelAdmits } from "./lane_channel.ts"; // LH-03 (ADR-0544): a held lane's channel
 import { ASK_CHANGED, displayStatus } from "./collab/fleet_status.ts"; // P-STUCK-SHOW.3 (ADR-0521): phone guests see likely-stuck spokes too
@@ -1991,16 +1991,31 @@ const fleet: FleetLaneManager = new FleetLaneManager({
 });
 // P-TUI.1: an attached `lucid tui` is a channel client of fleet.channels (tui-<random>), alive while its pid is.
 // Its env is read at attach time, after the LUCID_*_URL vars are set below. The key is never audited.
+// An engine `lucid tui` started for itself (LUCID_TUI_SPAWNED=1) lives while TUI clients do: it stops when the last
+// one leaves (detach, or its process is gone, a killed launcher included) unless a desktop window is attached, and
+// stops if none attaches within TUI_FIRST_ATTACH_MS. Another TUI attached to it keeps it running.
+const TUI_SPAWNED = process.env.LUCID_TUI_SPAWNED === "1";
+delete process.env.LUCID_TUI_SPAWNED;
+const TUI_FIRST_ATTACH_MS = 60_000;
+const stopTuiSpawned = (why: string): void => {
+  if (!TUI_SPAWNED || tuiClients.size > 0 || uiAttachedAt(uiSeenAt, Date.now())) return;
+  console.log(`[tui] ${why}; stopping the engine lucid tui started`);
+  setTimeout(() => { try { fleet.stopAll(); } catch { /* exiting anyway */ } process.exit(0); }, 50);
+};
 const tuiClients = new TuiClients({
   channels: fleet.channels,
-  pidAlive,
+  pidAlive: ownPidAlive,
+  startId: processStartId,
+  onEmpty: () => stopTuiSpawned("the last lucid tui left"),
   engineEnv: () => process.env,
   endpointFile: () => (laneHolders && existsSync(laneHolders.endpointFile) ? laneHolders.endpointFile : null),
   capabilities: () => ({ browser: HAS_MAIN, secretIntake: false, creator: BUILD.creatorBuild, codeGraphAgent: !!loadSettings().codeGraphAgent }),
-  audit: (event, clientId, pid) => { emitSecurityEvent({ category: "exec", type: `tui_${event}`, decision: event === "attach" ? "allow" : "block", severity: "info", tool: "tui_attach", reason: `${clientId} pid ${pid}` }); },
+  // A lifecycle record: attach, detach and reaped all describe a client coming or going, none is a refusal.
+  audit: (event, clientId, pid) => { emitSecurityEvent({ category: "exec", type: `tui_${event}`, decision: "allow", severity: "info", tool: "tui_attach", reason: `${clientId} pid ${pid}` }); },
   secrets: () => [AGENT_TOKEN, TOKEN],
 });
 setInterval(() => tuiClients.sweep(), 15_000).unref();
+if (TUI_SPAWNED) setTimeout(() => stopTuiSpawned("no lucid tui attached"), TUI_FIRST_ATTACH_MS).unref();
 // P-FLEET.L6: NEW lanes inherit the persisted full-auto default. The risk-ack gate lives in the
 // /api/fleet/auto route; by the time this flag is true, the user already accepted the warning once.
 fleet.setAutoDefault(!!loadSettings().fleetAutoApprove);
@@ -3138,7 +3153,7 @@ return Bun.serve({
         const r = tuiClients.attach(body?.pid);
         return "error" in r ? Response.json({ ok: false, error: r.error }, { status: r.status }) : Response.json(r);
       }
-      if (req.method === "DELETE") return tuiClients.detach(body?.clientId) ? new Response(null, { status: 204 }) : Response.json({ ok: false, error: "unknown client" }, { status: 404 });
+      if (req.method === "DELETE") return tuiClients.detach(body?.clientId) ? Response.json({ ok: true, remaining: tuiClients.size }) : Response.json({ ok: false, error: "unknown client" }, { status: 404 });
       return new Response("method not allowed", { status: 405 });
     }
     // ADR-0024: the sensitive /api surface additionally requires the per-launch token (carried by

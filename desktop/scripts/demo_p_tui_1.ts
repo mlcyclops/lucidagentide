@@ -112,5 +112,30 @@ try {
   if (code === 0) assert(stopped && listDiscoveries(dataRoot).length === 0, "engine exited and removed its discovery file");
   for (const d of [dataRoot, home, workspace]) rmSync(d, { recursive: true, force: true });
 }
-if (code === 0) console.log("\nP-TUI.1 demo passed.");
+if (code === 0) {
+  console.log("\n[6] an engine lucid tui started stops itself once its last client is gone (a killed launcher too)");
+  const root = mkdtempSync(join(tmpdir(), "lucid-tui1-own-"));
+  const own = Bun.spawn(["bun", join(repo, "desktop", "dev.ts")], { cwd: repo, env: { ...baseEnv, LUCID_DATA_ROOT: root, PORT: String(enginePort), LUCID_TUI_SPAWNED: "1" }, stdout: "ignore", stderr: "ignore" });
+  const clientA = Bun.spawn(["sleep", "300"]);
+  const clientB = Bun.spawn(["sleep", "300"]);
+  try {
+    const deadline = Date.now() + 45_000;
+    while (listDiscoveries(root).length === 0 && Date.now() < deadline) await Bun.sleep(200);
+    const d = listDiscoveries(root)[0]!.discovery;
+    const at = (pid: number) => fetch(`http://127.0.0.1:${d.port}/api/tui/attach`, { method: "POST", headers: { "content-type": "application/json", "x-lucid-token": d.token }, body: JSON.stringify({ pid }) }).then((r) => r.json() as Promise<{ clientId: string }>);
+    const a = await at(clientA.pid);
+    await at(clientB.pid);
+    const del = await fetch(`http://127.0.0.1:${d.port}/api/tui/attach`, { method: "DELETE", headers: { "content-type": "application/json", "x-lucid-token": d.token }, body: JSON.stringify({ clientId: a.clientId }) }).then((r) => r.json() as Promise<{ remaining: number }>);
+    assert(del.remaining === 1, "the first TUI detaches; the reply says one client remains");
+    await Bun.sleep(1_000);
+    assert(own.exitCode === null, "the engine keeps running for the other TUI");
+    clientB.kill("SIGKILL"); // the other launcher is killed, it never detaches
+    const exited = await Promise.race([own.exited.then(() => true), Bun.sleep(25_000).then(() => false)]);
+    assert(exited, "the engine noticed the client process was gone and stopped itself");
+  } finally {
+    for (const p of [own, clientA, clientB]) try { p.kill("SIGKILL"); } catch { /* gone */ }
+    rmSync(root, { recursive: true, force: true });
+  }
+  console.log("\nP-TUI.1 demo passed.");
+}
 process.exit(code);

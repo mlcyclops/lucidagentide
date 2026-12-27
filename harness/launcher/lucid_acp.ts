@@ -447,25 +447,30 @@ export async function runTui(o: RunTuiOpts = {}): Promise<number> {
   const want = tuiEngineWanted(env, o.passthru ?? []);
   const eng = want.wanted ? await (o.attach ?? attachEngine)({ env, repo: a.repo, gate: a.gate, stderr: err }) : null;
   for (const n of eng?.notices ?? []) err(n);
+  if (eng?.secretNotice) err(eng.secretNotice);
   const passthru = o.passthru ? want.passthru : undefined;
   const args = buildTuiArgs({ gate: a.gate, asksage, azureEntra, mcpResultGate, lucidTheme, lucidWelcome, quietConfig, passthru, engineExtensions: eng?.extArgs });
   const cwd = o.cwd ?? env.LUCID_WORKSPACE ?? process.cwd();
   const baseSpawn: SpawnFn = o.spawnFn ?? ((c, ar, op) => nodeSpawn(c, ar, op as never) as unknown as SpawnedLike);
   if (!eng) return await execGated({ omp, args, cwd, env, spawnFn: baseSpawn, sandbox: o.sandbox ?? liveSandboxResolution(), proxyStart: o.proxyStart, err, label: "lucid tui" });
 
-  // SIGINT is omp's (Ctrl-C in the TUI must not drop the channel). A terminate/hangup is forwarded to omp so it
-  // never outlives the channel; its exit resolves execGated and the finally detaches. No child yet: detach, exit.
+  // A terminate/hangup is forwarded to omp so it never outlives the channel; its exit resolves execGated and the
+  // finally detaches. SIGINT (Ctrl-C) already reaches omp through the terminal's process group, so with omp running the
+  // launcher only stays alive for it (omp decides whether Ctrl-C ends the session); before omp starts, every one of the
+  // three detaches and exits (130, 143, 129).
   let child: SpawnedLike | null = null;
   const spawnFn: SpawnFn = (c, ar, op) => (child = baseSpawn(c, ar, op));
   const onTerm = (sig: NodeJS.Signals) => {
-    if (child?.kill) { child.kill(sig); return; }
-    void eng.detach().finally(() => process.exit(sig === "SIGHUP" ? 129 : 143));
+    if (child?.kill) { if (sig !== "SIGINT") child.kill(sig); return; }
+    void eng.detach().finally(() => process.exit(sig === "SIGHUP" ? 129 : sig === "SIGINT" ? 130 : 143));
   };
+  process.on("SIGINT", onTerm);
   process.on("SIGTERM", onTerm);
   process.on("SIGHUP", onTerm);
   try {
     return await execGated({ omp, args, cwd, env: { ...env, ...eng.env }, spawnFn, sandbox: o.sandbox ?? liveSandboxResolution(), proxyStart: o.proxyStart, err, label: "lucid tui" });
   } finally {
+    process.off("SIGINT", onTerm);
     process.off("SIGTERM", onTerm);
     process.off("SIGHUP", onTerm);
     await eng.detach();

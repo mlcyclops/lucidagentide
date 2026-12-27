@@ -1244,8 +1244,11 @@ class Backend {
         // user sees the refusal in chat and `this.starting` is cleared for a retry after a repair.
         if (!GATE) throw new Error(gateRefusal());
         // P-BOOTPERF.1 (ADR-pending): probe omp off the event loop; the engine keeps serving meanwhile.
-        // P-TUI.1: the master's -e list is the one table in master_extensions.ts (shared with `lucid tui`).
-        const masterExt = masterExtensionArgs({ gate: GATE, surface: "gui", hasMain: !!process.env.LUCID_MAIN_TOKEN, creator: BUILD_INFO.creatorBuild, codeGraphAgent: !!loadSettings().codeGraphAgent, asset: (f) => repoAsset("harness", "omp", f) }).args;
+        // P-TUI.1: the master's -e list is the one table in master_extensions.ts (shared with `lucid tui`). The GUI master
+        // keeps its argv as before: browser, secret intake and the Creator tools are passed whenever their file exists and
+        // skip themselves when the engine set no URL for them, so hasMain and creator are true here (the engine removes
+        // LUCID_MAIN_TOKEN from its env at boot, so it cannot be read here anyway).
+        const masterExt = masterExtensionArgs({ gate: GATE, surface: "gui", hasMain: true, creator: true, codeGraphAgent: !!loadSettings().codeGraphAgent, asset: (f) => repoAsset("harness", "omp", f) }).args;
         const ompArgv = [...ompLaunch(await ompBinAsync()), "acp", ...masterExt, ...(await ompConfigArgs()), ...ASK_ALL_ARGS, "--append-system-prompt", appendedPolicy];
         // P-VAULT-ENV.1 (ADR-0477): this workspace's scoped secrets, under everything the plan sets. The
         // request_secret URL + master-only token and the names the redaction hook hides ride this spawn only.

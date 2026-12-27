@@ -37,11 +37,12 @@ export const TUI_EXCLUDED: readonly ExtId[] = ["sandbox_grant", "secret_intake"]
 
 type Need = "codegraph" | "main" | "creator";
 // Order is the master argv order (gate first, vault_redact last: it rewrites what every hook produced).
-const TABLE: readonly { id: ExtId; file: string; needs?: readonly Need[] }[] = [
+const TABLE: readonly { id: ExtId; file: string; needs?: readonly Need[]; always?: true }[] = [
   { id: "gate", file: "" },
   { id: "mcp_result_gate", file: "mcp_result_gate.ts" },
-  { id: "asksage", file: "asksage_extension.ts" },
-  { id: "azure_entra", file: "azure_entra_extension.ts" },
+  // `always`: the GUI master passed these two without an existence check (fail-soft providers); kept so.
+  { id: "asksage", file: "asksage_extension.ts", always: true },
+  { id: "azure_entra", file: "azure_entra_extension.ts", always: true },
   { id: "preview", file: "preview_extension.ts" },
   { id: "codegraph", file: "codegraph_extension.ts", needs: ["codegraph"] },
   { id: "knowledge", file: "knowledge_extension.ts" },
@@ -83,7 +84,7 @@ export function masterExtensionArgs(o: MasterExtOpts): MasterExtPlan {
     else if (e.needs?.includes("creator") && !o.creator) reason = "not a Creator build";
     else if (o.surface === "tui" && TUI_EXCLUDED.includes(e.id)) reason = TUI_WHY[e.id]!;
     const p = reason ? null : o.asset(e.file);
-    if (!reason && (!p || !exists(p))) reason = "missing file";
+    if (!reason && (!p || (!exists(p) && !(e.always && o.surface === "gui")))) reason = "missing file";
     if (reason) { omitted.push({ id: e.id, reason }); continue; }
     args.push("-e", p!);
     ids.push(e.id);
@@ -91,14 +92,22 @@ export function masterExtensionArgs(o: MasterExtOpts): MasterExtPlan {
   return { args, ids, omitted };
 }
 
-const URL_VALUE = /^https?:\/\//i;
-/** The engine env a master child inherits: every LUCID_* var whose value is an http(s) URL (dev.ts sets
- *  each extension's token'd loopback URL, LUCID_DEV_URL included, this way) plus the LUCID_IMG2THREEJS flag. */
+/** The engine env vars dev.ts sets for the master child after it binds (the extensions' loopback URLs and the
+ *  Creator flag). Kept in step with dev.ts by master_extensions.test.ts, which reads dev.ts. */
+export const MASTER_ENGINE_ENV: readonly string[] = [
+  "LUCID_BROWSER_URL", "LUCID_CHECKIN_PEERS_URL", "LUCID_CHECKIN_REPLY_URL", "LUCID_CHECKIN_SEND_URL",
+  "LUCID_CHECKOUT_GATE_URL", "LUCID_CHECKOUT_WRITE_URL", "LUCID_DESIGN_MANIFEST_URL", "LUCID_DESIGN_OPS_URL",
+  "LUCID_DESIGN_RESULT_URL", "LUCID_DEV_URL", "LUCID_DRIFT_CALL_URL", "LUCID_DRIFT_LIBRARY_URL", "LUCID_DRIFT_STATUS_URL",
+  "LUCID_FLEET_STATUS_URL", "LUCID_GIT_URL", "LUCID_IMG2THREEJS", "LUCID_INTERJECT_URL", "LUCID_JUDGMENT_URL",
+  "LUCID_KB_RETRIEVE_URL", "LUCID_KG_RECALL_URL", "LUCID_KG_RETAIN_URL", "LUCID_OPENFILM_JOB_URL",
+  "LUCID_OPENFILM_LOOK_URL", "LUCID_OPENFILM_RENDER_URL", "LUCID_PREVIEW_ACT_URL", "LUCID_PREVIEW_INSPECT_URL",
+  "LUCID_PREVIEW_OPEN_URL", "LUCID_PREVIEW_SHOT_URL", "LUCID_SANDBOX_GRANT_URL", "LUCID_STREAM_BEAT_URL",
+  "LUCID_TOOL_META_URL", "LUCID_USAGE_REPORT_URL", "LUCID_WEB_READ_URL",
+];
+
+/** The MASTER_ENGINE_ENV entries present in `env`. */
 export function masterEngineEnv(env: Readonly<Record<string, string | undefined>>): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(env)) {
-    if (!k.startsWith("LUCID_") || typeof v !== "string") continue;
-    if (URL_VALUE.test(v) || k === "LUCID_IMG2THREEJS") out[k] = v;
-  }
+  for (const k of MASTER_ENGINE_ENV) { const v = env[k]; if (typeof v === "string") out[k] = v; }
   return out;
 }
