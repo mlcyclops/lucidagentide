@@ -9,7 +9,8 @@
 //! [`engine`] starts the TypeScript engine and starts it again when it ends. [`link`] is the way to it, [`proof`] how it
 //! proves itself, and [`start_line`] what each program is told at its start. [`old_engine`] keeps two engines off one
 //! data folder and port, and [`parent`] ends this program with the one that started it. [`usage`] is the group `usage`,
-//! and [`compare`] runs a group beside its owner before it changes hands.
+//! [`voice`] the Whisper part of the group `voice`, and [`compare`] runs a group beside its owner before it changes
+//! hands.
 //!
 //! What it keeps to:
 //! - A request goes to the engine at most once, on a connection that no other request uses meanwhile. Nothing is retried
@@ -38,5 +39,6 @@ pub mod proxy;
 pub mod reports;
 pub mod start_line;
 pub mod usage;
+pub mod voice;
 
 use log::log;

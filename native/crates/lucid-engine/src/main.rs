@@ -44,6 +44,7 @@ use lucid_engine::proxy::{FrontDoor, Limits};
 use lucid_engine::reports::{self, Reports};
 use lucid_engine::start_line::{self, Refused, Told};
 use lucid_engine::usage::{Config, Usage};
+use lucid_engine::voice::{self, Voice};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
@@ -211,6 +212,8 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
     };
     let (state, engine) = watch::channel(begin);
     let mut door = FrontDoor::new(port, engine, owners, limits);
+    // The whisper-server of the group `voice` ends with this program, whichever way `serve` returns.
+    let mut _whisper = None;
     let start = match target {
         // It does not know that engine's token, so it answers nothing itself.
         Target::Attach(_) => None,
@@ -242,7 +245,16 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
                 environment(),
                 told.main_token.clone(),
             );
-            door = door.with_usage(Arc::new(Usage::new(group.clone())));
+            let voice = Arc::new(Voice::new(voice::Config::new(
+                group.home.clone(),
+                &command.folder,
+                group.env.clone(),
+                told.main_token.clone(),
+            )));
+            _whisper = Some(StopWhisper(Arc::clone(&voice)));
+            door = door
+                .with_usage(Arc::new(Usage::new(group.clone())))
+                .with_voice(voice);
             // `DESKTOP_DIR`: the engine runs as `desktop/dev.ts` or as `bin/lucid-engine` in this folder.
             let desktop = command.folder.join("desktop");
             door = door.with_bundled(Arc::new(Bundled::new(desktop, told.main_token.clone())));
@@ -277,6 +289,15 @@ async fn serve(limits: Limits) -> Result<(), Box<dyn Error>> {
         helpers.settle(LAST_AGENTS);
     }
     Ok(())
+}
+
+/// Ends the whisper-server of the group `voice` when dropped.
+struct StopWhisper(Arc<Voice>);
+
+impl Drop for StopWhisper {
+    fn drop(&mut self) {
+        self.0.stop_whisper();
+    }
 }
 
 /// The environment as text; a variable that is none is of no use to the group.

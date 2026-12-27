@@ -38,6 +38,7 @@ use crate::owners::{Group, Owner, OwnerTable, engine_path};
 use crate::proof::CHALLENGE_HEADER;
 use crate::reports::{self, Reports};
 use crate::usage::{self, Asked, Plan, Read, Usage};
+use crate::voice::{self, Action, Voice};
 
 /// How long a request whose client has left may still take to reach the engine whole. A client may send a request and
 /// leave without waiting for the answer.
@@ -139,6 +140,8 @@ pub struct FrontDoor {
     reports: Option<Arc<Reports>>,
     /// The group `usage`, for when the table gives it to this program.
     usage: Option<Arc<Usage>>,
+    /// The group `voice`, for when the table gives it to this program.
+    voice: Option<Arc<Voice>>,
     compare: Option<Arc<Compare>>,
     /// The group `bundled`, for when the table gives it to this program.
     bundled: Option<Arc<Bundled>>,
@@ -160,6 +163,7 @@ impl FrontDoor {
             limits,
             late: Arc::new(Semaphore::new(LATE_REQUESTS)),
             usage: None,
+            voice: None,
             compare: None,
             bundled: None,
             kept: Arc::default(),
@@ -180,6 +184,14 @@ impl FrontDoor {
     #[must_use]
     pub fn with_reports(mut self, reports: Arc<Reports>) -> Self {
         self.reports = Some(reports);
+        self
+    }
+
+    /// Answers the Whisper routes of the group `voice` with `voice` when the table gives the group to this program.
+    /// Without it they are answered with 501.
+    #[must_use]
+    pub fn with_voice(mut self, voice: Arc<Voice>) -> Self {
+        self.voice = Some(voice);
         self
     }
 
@@ -309,20 +321,25 @@ impl FrontDoor {
         let group = self.owners.group_of(request.method().as_str(), &path);
         let is_usage = group.is_some_and(|g| g.name() == "usage");
         let is_reports = group.is_some_and(|g| g.name() == "reports");
-        if group.map(Group::owner) == Some(Owner::Rust) && is_reports {
+        let is_voice = group.is_some_and(|g| g.name() == "voice");
+        if group.map(Group::owner) == Some(Owner::Rust) && is_voice {
+            let Some(voice) = self.voice.as_ref() else {
+                return Err(Refusal::NotServed);
+            };
+            match voice.plan(asked(&request, &path)) {
+                voice::Plan::Refuse => return Err(Refusal::Unauthorized),
+                voice::Plan::Answer(action) => {
+                    return Ok(Started::Own(self.answer_voice(voice, request, action)));
+                }
+                voice::Plan::Pass => {}
+            }
+        } else if group.map(Group::owner) == Some(Owner::Rust) && is_reports {
             let Some(reports) = self.reports.as_ref() else {
                 return Err(Refusal::NotServed);
             };
             match report_plan(reports, &request, &path) {
                 reports::Plan::Answer(read) => {
-                    let reports = Arc::clone(reports);
-                    return Ok(Started::Own(tokio::spawn(async move {
-                        let answer = tokio::task::spawn_blocking(move || reports.answer(read));
-                        answer
-                            .await
-                            .map(data_reply)
-                            .map_err(|e| Refusal::Broken(format!("the answer was not made: {e}")))
-                    })));
+                    return Ok(Started::Own(answer_report(Arc::clone(reports), read)));
                 }
                 reports::Plan::Change(change) => {
                     let reports = Arc::clone(reports);
@@ -465,6 +482,31 @@ impl FrontDoor {
         }))
     }
 
+    /// This program's own answer to a Whisper route of the group `voice`.
+    fn answer_voice(&self, voice: &Arc<Voice>, request: Request<Incoming>, action: Action) -> Own {
+        let voice = Arc::clone(voice);
+        let (limit, wait) = (self.limits.body, self.limits.body_wait);
+        tokio::spawn(async move {
+            let body = if action.has_body() {
+                let body = request.into_body();
+                let upload = Upload {
+                    sent: Arc::new(Sent::new(&body)),
+                    body: Limited::new(body, usize::try_from(limit).unwrap_or(usize::MAX)),
+                    wait,
+                    pause: None,
+                };
+                upload
+                    .collect()
+                    .await
+                    .map_err(|e| upload_refusal(&*e, limit))?
+                    .to_bytes()
+            } else {
+                Bytes::new()
+            };
+            Ok(data_reply(voice.answer(action, body).await))
+        })
+    }
+
     /// The request that asks the engine which session is open, with what the client sent to say who it is: to the
     /// engine it is a request of the app, as the one it stands for.
     fn session_request(&self, headers: &HeaderMap) -> Request<Full<Bytes>> {
@@ -599,6 +641,16 @@ enum Started {
 }
 
 type Own = JoinHandle<Result<Response<Reply>, Refusal>>;
+
+/// This program's answer to a read of the group `reports`.
+fn answer_report(reports: Arc<Reports>, read: reports::Read) -> Own {
+    tokio::spawn(async move {
+        tokio::task::spawn_blocking(move || reports.answer(read))
+            .await
+            .map(data_reply)
+            .map_err(|e| Refusal::Broken(format!("the answer was not made: {e}")))
+    })
+}
 
 /// What happens with a request of the group `reports`. A change with a body that is large or of unknown length goes
 /// on unread.
@@ -1222,6 +1274,17 @@ impl Delivery {
             EngineState::Up(_) => "it has just ended".to_owned(),
         };
         Some(Refusal::EngineDown(reason))
+    }
+}
+
+/// Why reading an upload here ended, as [`broken`] says it for one passed on.
+fn upload_refusal(e: &(dyn std::error::Error + 'static), limit: u64) -> Refusal {
+    if e.is::<LengthLimitError>() {
+        Refusal::TooLarge(limit)
+    } else if e.is::<Stalled>() {
+        Refusal::Stalled
+    } else {
+        Refusal::ClientLeft
     }
 }
 
