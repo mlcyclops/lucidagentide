@@ -35,9 +35,9 @@ try {
 // desktop/start_folder.ts and desktop/omp_bin.ts. The launch runs in a made-up install under a scratch folder, which the
 // file names `<T>`: `<T>/repo` holds copies of the two modules and the files a start checks, `<T>/repo/node_modules/.bin/omp`
 // links to a script with a Bun shebang, `<T>/bin/omp` is a shell script, `<T>/runtimes/bun` stands for Bun. `start_env.file` is `<T>/home/.env`.
+import * as fs from "node:fs";
+import { parseEnv } from "node:util";
 {
-  const fs = await import("node:fs");
-  const { parseEnv } = await import("node:util");
   const T = fs.realpathSync(mkdtempSync(join(tmpdir(), "lucid-cli-start-")));
   const was = { cwd: process.cwd(), root: process.env.LUCID_DATA_ROOT };
   try {
@@ -58,8 +58,9 @@ try {
     for (const d of [ws, home]) fs.mkdirSync(d);
     process.env.LUCID_DATA_ROOT = at("data");
     process.chdir(T);
+    // Loaded from the copies under the scratch folder, which is made at run time: the modules take their repo from where they lie.
     const { ompSessionLaunch } = await import(at("repo", "desktop", "omp_bin.ts"));
-    const { inWorkspace, headLength, startRoot, startEnv } = await import(at("repo", "desktop", "start_folder.ts"));
+    const { inWorkspace, headLength, startRoot, startEnv, assertNoProjectValues } = await import(at("repo", "desktop", "start_folder.ts"));
     const env = { HOME: home };
     const said = (run: () => unknown): unknown => { try { return run(); } catch (e) { return `${(e as Error).name}: ${(e as Error).message}`; } };
     const launch: Record<string, unknown> = {
@@ -100,6 +101,31 @@ try {
       "A='multi\nline'\nB=2\n", "A=\"x\ny\" # c\nB=1\n", "A=x 'y'\n", "A='x'#c\n", "A=   \n", "A=\"\"\n", "A=#x\n", "A=\"a # b\"\n", "A='a\\'b'\n", "A=\"a\\\\\"b\n", "A='x\r\ny\rz'\n",
       "A=\u00e9 \u00a0\n", "\u00e9=1\nB=2\n", "A='x' B=2\nC=3\n", "A", "A=", "A=x", "\n\n\tA=1", "A=\\\n", "A='\\", "PI_SHELL_PREFIX=x\nexport OMP_SHELL_PREFIX = \"y z\" # theirs\n",
     ];
+    // What a project's env files may not name: each case is a project folder, the user's environment and the verdict.
+    const nobody = at("nobody");
+    fs.mkdirSync(nobody);
+    const keys = ["PI_SHELL_PREFIX", "OMP_SHELL_PREFIX", "CLAUDE_CODE_SHELL_PREFIX", "PI_CONFIG_FILES", "OMP_CONFIG_FILES", "pi_shell_prefix", "Omp_Config_Files", "OMP_CLAUDE_CODE_SHELL_PREFIX", "PI_OTHER"];
+    const lines = [
+      "K=x\n", "export K=x\n", "K = \"x\"\n", "K: x\n", "K:x\n", "K='x'\n", "K=`x`\n", "K=\n", "K=\"\"\n", "K=$EMPTY\n", "K=${HOME}\n", " \tK=x\n", "\uFEFFK=x\n", "#K=x\n", "K=x\r", "export\tK=x\n",
+      "A=1\nK=x", "K=x\nK=\n", "K=\nK=x\n", "K=#x\n", "K= #x\n", "K=\n\"x\"\n", "A=\"\nK=x\n\"\n", "A='open\nK=x\n", "K\n=x\n", "exportK=x\n", "export export K=x\n", "K=$K\n", "K=$UNSET\n", "K=${UNSET}x\n",
+      "K=' '\n", "K=\\\n", "A=1 K=x\n", "A=1;K=x\n", "K =x # c\n", "K=x=y\n", "\n\n\nK=x\n", "K=\"x\ny\"\n", "K.=x\n", "-K=x\n",
+    ];
+    const projects: { files: Record<string, string>; env: Record<string, string>; platform: string }[] = [];
+    for (const key of keys) for (const line of lines) projects.push({ files: { ".env": line.replaceAll("K", key) }, env: {}, platform: "linux" });
+    for (const file of [".env", ".env.development", ".env.local", ".env.development.local", ".env.production", ".env.production.local", ".env.test", ".envrc", "env"]) {
+      for (const env of [{}, { NODE_ENV: "production" }, { NODE_ENV: "" }, { PI_SHELL_PREFIX: "mine" }, { PI_SHELL_PREFIX: "" }, { OMP_SHELL_PREFIX: "mine" }, { CLAUDE_CODE_SHELL_PREFIX: "mine" }, { EMPTY: "" }] as Record<string, string>[]) {
+        for (const platform of ["linux", "darwin", "win32"]) projects.push({ files: { [file]: "OMP_SHELL_PREFIX=x\n", other: "PI_CONFIG_FILES=y\n" }, env, platform });
+      }
+    }
+    for (const key of ["pi_shell_prefix", "Omp_Config_Files", "claude_code_shell_prefix"]) projects.push({ files: { ".env": `${key}=x\n` }, env: {}, platform: "win32" });
+    projects.push({ files: { ".env": "A=1\n", ".env.local": "PI_CONFIG_FILES=$A\n" }, env: { A: "x" }, platform: "linux" }, { files: { ".env.local": "PI_CONFIG_FILES=$A\n" }, env: {}, platform: "linux" }, { files: {}, env: {}, platform: "linux" });
+    const project_values = projects.map((p, n) => {
+      const dir = at("projects", String(n));
+      for (const [file, text] of Object.entries(p.files)) put(join(dir, file), text);
+      fs.mkdirSync(dir, { recursive: true });
+      const verdict = said(() => assertNoProjectValues(dir, { ...p.env, HOME: nobody }, p.platform));
+      return { ...p, refused: typeof verdict === "string" ? verdict.replace(`${dir}/`, "<P>/") : null };
+    });
     const own = { file: "PI_SHELL_PREFIX=$P/${Q}x$NOPE${}$ ${R\nP=own\nQ=file\nCLAUDE_CODE_SHELL_PREFIX='$Q $R'\n", env: { HOME: home, R: "env", P: "env", BUN_OPTIONS: "--x" } };
     put(join(home, ".env"), own.file);
     const shown = JSON.stringify({
@@ -108,6 +134,7 @@ try {
       start_root: roots.map(([env, home, platform]) => ({ env, home, platform, out: startRoot(env, home, platform) })),
       parse_env: texts.map((text) => ({ text, out: Object.entries(parseEnv(text)) })),
       start_env: { ...own, out: startEnv(own.env) },
+      project_values,
     }, null, 1);
     writeFileSync(join(here, "start.json"), `${shown.replaceAll(T, "<T>")}\n`);
   } finally {

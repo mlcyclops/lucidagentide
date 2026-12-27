@@ -1099,5 +1099,5258 @@
    "PI_SHELL_PREFIX": "own/filex${}$ ${R",
    "CLAUDE_CODE_SHELL_PREFIX": "file env"
   }
- }
+ },
+ "project_values": [
+  {
+   "files": {
+    ".env": "PI_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "export PI_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "PI_SHELL_PREFIX = \"x\"\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "PI_SHELL_PREFIX: x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "PI_SHELL_PREFIX:x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_SHELL_PREFIX='x'\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "PI_SHELL_PREFIX=`x`\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "PI_SHELL_PREFIX=\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_SHELL_PREFIX=\"\"\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_SHELL_PREFIX=$EMPTY\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_SHELL_PREFIX=${HOME}\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": " \tPI_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "﻿PI_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "#PI_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_SHELL_PREFIX=x\r"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "export\tPI_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "A=1\nPI_SHELL_PREFIX=x"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "PI_SHELL_PREFIX=x\nPI_SHELL_PREFIX=\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_SHELL_PREFIX=\nPI_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "PI_SHELL_PREFIX=#x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_SHELL_PREFIX= #x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_SHELL_PREFIX=\n\"x\"\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "A=\"\nPI_SHELL_PREFIX=x\n\"\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "A='open\nPI_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "PI_SHELL_PREFIX\n=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "exportPI_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "export export PI_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_SHELL_PREFIX=$PI_SHELL_PREFIX\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "PI_SHELL_PREFIX=$UNSET\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_SHELL_PREFIX=${UNSET}x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "PI_SHELL_PREFIX=' '\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "PI_SHELL_PREFIX=\\\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "A=1 PI_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "A=1;PI_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_SHELL_PREFIX =x # c\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "PI_SHELL_PREFIX=x=y\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "\n\n\nPI_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "PI_SHELL_PREFIX=\"x\ny\"\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "PI_SHELL_PREFIX.=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "-PI_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "export OMP_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX = \"x\"\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX: x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX:x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX='x'\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX=`x`\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX=\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX=\"\"\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX=$EMPTY\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX=${HOME}\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": " \tOMP_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "﻿OMP_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "#OMP_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX=x\r"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "export\tOMP_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "A=1\nOMP_SHELL_PREFIX=x"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX=x\nOMP_SHELL_PREFIX=\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX=\nOMP_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX=#x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX= #x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX=\n\"x\"\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "A=\"\nOMP_SHELL_PREFIX=x\n\"\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "A='open\nOMP_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX\n=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "exportOMP_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "export export OMP_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX=$OMP_SHELL_PREFIX\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX=$UNSET\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX=${UNSET}x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX=' '\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX=\\\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "A=1 OMP_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "A=1;OMP_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX =x # c\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX=x=y\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "\n\n\nOMP_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX=\"x\ny\"\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX.=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "-OMP_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "CLAUDE_CODE_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets CLAUDE_CODE_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set CLAUDE_CODE_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "export CLAUDE_CODE_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets CLAUDE_CODE_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set CLAUDE_CODE_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "CLAUDE_CODE_SHELL_PREFIX = \"x\"\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets CLAUDE_CODE_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set CLAUDE_CODE_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "CLAUDE_CODE_SHELL_PREFIX: x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets CLAUDE_CODE_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set CLAUDE_CODE_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "CLAUDE_CODE_SHELL_PREFIX:x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "CLAUDE_CODE_SHELL_PREFIX='x'\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets CLAUDE_CODE_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set CLAUDE_CODE_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "CLAUDE_CODE_SHELL_PREFIX=`x`\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets CLAUDE_CODE_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set CLAUDE_CODE_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "CLAUDE_CODE_SHELL_PREFIX=\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "CLAUDE_CODE_SHELL_PREFIX=\"\"\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "CLAUDE_CODE_SHELL_PREFIX=$EMPTY\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "CLAUDE_CODE_SHELL_PREFIX=${HOME}\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets CLAUDE_CODE_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set CLAUDE_CODE_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": " \tCLAUDE_CODE_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets CLAUDE_CODE_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set CLAUDE_CODE_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "﻿CLAUDE_CODE_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets CLAUDE_CODE_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set CLAUDE_CODE_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "#CLAUDE_CODE_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "CLAUDE_CODE_SHELL_PREFIX=x\r"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets CLAUDE_CODE_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set CLAUDE_CODE_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "export\tCLAUDE_CODE_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets CLAUDE_CODE_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set CLAUDE_CODE_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "A=1\nCLAUDE_CODE_SHELL_PREFIX=x"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets CLAUDE_CODE_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set CLAUDE_CODE_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "CLAUDE_CODE_SHELL_PREFIX=x\nCLAUDE_CODE_SHELL_PREFIX=\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "CLAUDE_CODE_SHELL_PREFIX=\nCLAUDE_CODE_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets CLAUDE_CODE_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set CLAUDE_CODE_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "CLAUDE_CODE_SHELL_PREFIX=#x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "CLAUDE_CODE_SHELL_PREFIX= #x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "CLAUDE_CODE_SHELL_PREFIX=\n\"x\"\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets CLAUDE_CODE_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set CLAUDE_CODE_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "A=\"\nCLAUDE_CODE_SHELL_PREFIX=x\n\"\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "A='open\nCLAUDE_CODE_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets CLAUDE_CODE_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set CLAUDE_CODE_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "CLAUDE_CODE_SHELL_PREFIX\n=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets CLAUDE_CODE_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set CLAUDE_CODE_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "exportCLAUDE_CODE_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "export export CLAUDE_CODE_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "CLAUDE_CODE_SHELL_PREFIX=$CLAUDE_CODE_SHELL_PREFIX\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets CLAUDE_CODE_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set CLAUDE_CODE_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "CLAUDE_CODE_SHELL_PREFIX=$UNSET\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "CLAUDE_CODE_SHELL_PREFIX=${UNSET}x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets CLAUDE_CODE_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set CLAUDE_CODE_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "CLAUDE_CODE_SHELL_PREFIX=' '\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets CLAUDE_CODE_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set CLAUDE_CODE_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "CLAUDE_CODE_SHELL_PREFIX=\\\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets CLAUDE_CODE_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set CLAUDE_CODE_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "A=1 CLAUDE_CODE_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "A=1;CLAUDE_CODE_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "CLAUDE_CODE_SHELL_PREFIX =x # c\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets CLAUDE_CODE_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set CLAUDE_CODE_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "CLAUDE_CODE_SHELL_PREFIX=x=y\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets CLAUDE_CODE_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set CLAUDE_CODE_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "\n\n\nCLAUDE_CODE_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets CLAUDE_CODE_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set CLAUDE_CODE_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "CLAUDE_CODE_SHELL_PREFIX=\"x\ny\"\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets CLAUDE_CODE_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set CLAUDE_CODE_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "CLAUDE_CODE_SHELL_PREFIX.=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "-CLAUDE_CODE_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_CONFIG_FILES=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "export PI_CONFIG_FILES=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "PI_CONFIG_FILES = \"x\"\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "PI_CONFIG_FILES: x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "PI_CONFIG_FILES:x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_CONFIG_FILES='x'\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "PI_CONFIG_FILES=`x`\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "PI_CONFIG_FILES=\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_CONFIG_FILES=\"\"\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_CONFIG_FILES=$EMPTY\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_CONFIG_FILES=${HOME}\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": " \tPI_CONFIG_FILES=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "﻿PI_CONFIG_FILES=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "#PI_CONFIG_FILES=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_CONFIG_FILES=x\r"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "export\tPI_CONFIG_FILES=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "A=1\nPI_CONFIG_FILES=x"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "PI_CONFIG_FILES=x\nPI_CONFIG_FILES=\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_CONFIG_FILES=\nPI_CONFIG_FILES=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "PI_CONFIG_FILES=#x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_CONFIG_FILES= #x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_CONFIG_FILES=\n\"x\"\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "A=\"\nPI_CONFIG_FILES=x\n\"\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "A='open\nPI_CONFIG_FILES=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "PI_CONFIG_FILES\n=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "exportPI_CONFIG_FILES=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "export export PI_CONFIG_FILES=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_CONFIG_FILES=$PI_CONFIG_FILES\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "PI_CONFIG_FILES=$UNSET\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_CONFIG_FILES=${UNSET}x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "PI_CONFIG_FILES=' '\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "PI_CONFIG_FILES=\\\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "A=1 PI_CONFIG_FILES=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "A=1;PI_CONFIG_FILES=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_CONFIG_FILES =x # c\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "PI_CONFIG_FILES=x=y\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "\n\n\nPI_CONFIG_FILES=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "PI_CONFIG_FILES=\"x\ny\"\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets PI_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "PI_CONFIG_FILES.=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "-PI_CONFIG_FILES=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_CONFIG_FILES=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "export OMP_CONFIG_FILES=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_CONFIG_FILES = \"x\"\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_CONFIG_FILES: x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_CONFIG_FILES:x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_CONFIG_FILES='x'\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_CONFIG_FILES=`x`\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_CONFIG_FILES=\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_CONFIG_FILES=\"\"\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_CONFIG_FILES=$EMPTY\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_CONFIG_FILES=${HOME}\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": " \tOMP_CONFIG_FILES=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "﻿OMP_CONFIG_FILES=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "#OMP_CONFIG_FILES=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_CONFIG_FILES=x\r"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "export\tOMP_CONFIG_FILES=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "A=1\nOMP_CONFIG_FILES=x"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_CONFIG_FILES=x\nOMP_CONFIG_FILES=\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_CONFIG_FILES=\nOMP_CONFIG_FILES=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_CONFIG_FILES=#x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_CONFIG_FILES= #x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_CONFIG_FILES=\n\"x\"\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "A=\"\nOMP_CONFIG_FILES=x\n\"\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "A='open\nOMP_CONFIG_FILES=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_CONFIG_FILES\n=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "exportOMP_CONFIG_FILES=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "export export OMP_CONFIG_FILES=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_CONFIG_FILES=$OMP_CONFIG_FILES\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_CONFIG_FILES=$UNSET\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_CONFIG_FILES=${UNSET}x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_CONFIG_FILES=' '\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_CONFIG_FILES=\\\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "A=1 OMP_CONFIG_FILES=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "A=1;OMP_CONFIG_FILES=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_CONFIG_FILES =x # c\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_CONFIG_FILES=x=y\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "\n\n\nOMP_CONFIG_FILES=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_CONFIG_FILES=\"x\ny\"\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_CONFIG_FILES.=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "-OMP_CONFIG_FILES=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "pi_shell_prefix=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "export pi_shell_prefix=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "pi_shell_prefix = \"x\"\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "pi_shell_prefix: x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "pi_shell_prefix:x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "pi_shell_prefix='x'\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "pi_shell_prefix=`x`\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "pi_shell_prefix=\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "pi_shell_prefix=\"\"\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "pi_shell_prefix=$EMPTY\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "pi_shell_prefix=${HOME}\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": " \tpi_shell_prefix=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "﻿pi_shell_prefix=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "#pi_shell_prefix=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "pi_shell_prefix=x\r"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "export\tpi_shell_prefix=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "A=1\npi_shell_prefix=x"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "pi_shell_prefix=x\npi_shell_prefix=\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "pi_shell_prefix=\npi_shell_prefix=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "pi_shell_prefix=#x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "pi_shell_prefix= #x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "pi_shell_prefix=\n\"x\"\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "A=\"\npi_shell_prefix=x\n\"\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "A='open\npi_shell_prefix=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "pi_shell_prefix\n=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "exportpi_shell_prefix=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "export export pi_shell_prefix=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "pi_shell_prefix=$pi_shell_prefix\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "pi_shell_prefix=$UNSET\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "pi_shell_prefix=${UNSET}x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "pi_shell_prefix=' '\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "pi_shell_prefix=\\\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "A=1 pi_shell_prefix=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "A=1;pi_shell_prefix=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "pi_shell_prefix =x # c\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "pi_shell_prefix=x=y\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "\n\n\npi_shell_prefix=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "pi_shell_prefix=\"x\ny\"\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "pi_shell_prefix.=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "-pi_shell_prefix=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "Omp_Config_Files=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "export Omp_Config_Files=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "Omp_Config_Files = \"x\"\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "Omp_Config_Files: x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "Omp_Config_Files:x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "Omp_Config_Files='x'\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "Omp_Config_Files=`x`\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "Omp_Config_Files=\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "Omp_Config_Files=\"\"\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "Omp_Config_Files=$EMPTY\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "Omp_Config_Files=${HOME}\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": " \tOmp_Config_Files=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "﻿Omp_Config_Files=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "#Omp_Config_Files=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "Omp_Config_Files=x\r"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "export\tOmp_Config_Files=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "A=1\nOmp_Config_Files=x"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "Omp_Config_Files=x\nOmp_Config_Files=\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "Omp_Config_Files=\nOmp_Config_Files=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "Omp_Config_Files=#x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "Omp_Config_Files= #x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "Omp_Config_Files=\n\"x\"\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "A=\"\nOmp_Config_Files=x\n\"\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "A='open\nOmp_Config_Files=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "Omp_Config_Files\n=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "exportOmp_Config_Files=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "export export Omp_Config_Files=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "Omp_Config_Files=$Omp_Config_Files\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "Omp_Config_Files=$UNSET\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "Omp_Config_Files=${UNSET}x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "Omp_Config_Files=' '\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "Omp_Config_Files=\\\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "A=1 Omp_Config_Files=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "A=1;Omp_Config_Files=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "Omp_Config_Files =x # c\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "Omp_Config_Files=x=y\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "\n\n\nOmp_Config_Files=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "Omp_Config_Files=\"x\ny\"\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "Omp_Config_Files.=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "-Omp_Config_Files=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_CLAUDE_CODE_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "export OMP_CLAUDE_CODE_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_CLAUDE_CODE_SHELL_PREFIX = \"x\"\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_CLAUDE_CODE_SHELL_PREFIX: x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_CLAUDE_CODE_SHELL_PREFIX:x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_CLAUDE_CODE_SHELL_PREFIX='x'\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_CLAUDE_CODE_SHELL_PREFIX=`x`\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_CLAUDE_CODE_SHELL_PREFIX=\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_CLAUDE_CODE_SHELL_PREFIX=\"\"\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_CLAUDE_CODE_SHELL_PREFIX=$EMPTY\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_CLAUDE_CODE_SHELL_PREFIX=${HOME}\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": " \tOMP_CLAUDE_CODE_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "﻿OMP_CLAUDE_CODE_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "#OMP_CLAUDE_CODE_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_CLAUDE_CODE_SHELL_PREFIX=x\r"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "export\tOMP_CLAUDE_CODE_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "A=1\nOMP_CLAUDE_CODE_SHELL_PREFIX=x"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_CLAUDE_CODE_SHELL_PREFIX=x\nOMP_CLAUDE_CODE_SHELL_PREFIX=\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_CLAUDE_CODE_SHELL_PREFIX=\nOMP_CLAUDE_CODE_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_CLAUDE_CODE_SHELL_PREFIX=#x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_CLAUDE_CODE_SHELL_PREFIX= #x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_CLAUDE_CODE_SHELL_PREFIX=\n\"x\"\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "A=\"\nOMP_CLAUDE_CODE_SHELL_PREFIX=x\n\"\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "A='open\nOMP_CLAUDE_CODE_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_CLAUDE_CODE_SHELL_PREFIX\n=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "exportOMP_CLAUDE_CODE_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "export export OMP_CLAUDE_CODE_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_CLAUDE_CODE_SHELL_PREFIX=$OMP_CLAUDE_CODE_SHELL_PREFIX\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_CLAUDE_CODE_SHELL_PREFIX=$UNSET\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_CLAUDE_CODE_SHELL_PREFIX=${UNSET}x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_CLAUDE_CODE_SHELL_PREFIX=' '\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_CLAUDE_CODE_SHELL_PREFIX=\\\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "A=1 OMP_CLAUDE_CODE_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "A=1;OMP_CLAUDE_CODE_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_CLAUDE_CODE_SHELL_PREFIX =x # c\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_CLAUDE_CODE_SHELL_PREFIX=x=y\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "\n\n\nOMP_CLAUDE_CODE_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_CLAUDE_CODE_SHELL_PREFIX=\"x\ny\"\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_CLAUDE_CODE_SHELL_PREFIX.=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "-OMP_CLAUDE_CODE_SHELL_PREFIX=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_OTHER=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "export PI_OTHER=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_OTHER = \"x\"\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_OTHER: x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_OTHER:x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_OTHER='x'\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_OTHER=`x`\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_OTHER=\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_OTHER=\"\"\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_OTHER=$EMPTY\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_OTHER=${HOME}\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": " \tPI_OTHER=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "﻿PI_OTHER=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "#PI_OTHER=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_OTHER=x\r"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "export\tPI_OTHER=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "A=1\nPI_OTHER=x"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_OTHER=x\nPI_OTHER=\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_OTHER=\nPI_OTHER=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_OTHER=#x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_OTHER= #x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_OTHER=\n\"x\"\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "A=\"\nPI_OTHER=x\n\"\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "A='open\nPI_OTHER=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_OTHER\n=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "exportPI_OTHER=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "export export PI_OTHER=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_OTHER=$PI_OTHER\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_OTHER=$UNSET\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_OTHER=${UNSET}x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_OTHER=' '\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_OTHER=\\\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "A=1 PI_OTHER=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "A=1;PI_OTHER=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_OTHER =x # c\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_OTHER=x=y\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "\n\n\nPI_OTHER=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_OTHER=\"x\ny\"\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "PI_OTHER.=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "-PI_OTHER=x\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {},
+   "platform": "darwin",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {},
+   "platform": "win32",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "NODE_ENV": "production"
+   },
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "NODE_ENV": "production"
+   },
+   "platform": "darwin",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "NODE_ENV": "production"
+   },
+   "platform": "win32",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "NODE_ENV": ""
+   },
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "NODE_ENV": ""
+   },
+   "platform": "darwin",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "NODE_ENV": ""
+   },
+   "platform": "win32",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "PI_SHELL_PREFIX": "mine"
+   },
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "PI_SHELL_PREFIX": "mine"
+   },
+   "platform": "darwin",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "PI_SHELL_PREFIX": "mine"
+   },
+   "platform": "win32",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "PI_SHELL_PREFIX": ""
+   },
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "PI_SHELL_PREFIX": ""
+   },
+   "platform": "darwin",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "PI_SHELL_PREFIX": ""
+   },
+   "platform": "win32",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "OMP_SHELL_PREFIX": "mine"
+   },
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "OMP_SHELL_PREFIX": "mine"
+   },
+   "platform": "darwin",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "OMP_SHELL_PREFIX": "mine"
+   },
+   "platform": "win32",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "CLAUDE_CODE_SHELL_PREFIX": "mine"
+   },
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "CLAUDE_CODE_SHELL_PREFIX": "mine"
+   },
+   "platform": "darwin",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "CLAUDE_CODE_SHELL_PREFIX": "mine"
+   },
+   "platform": "win32",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "EMPTY": ""
+   },
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "EMPTY": ""
+   },
+   "platform": "darwin",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "EMPTY": ""
+   },
+   "platform": "win32",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.development": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.development sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.development": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {},
+   "platform": "darwin",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.development sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.development": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {},
+   "platform": "win32",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.development sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.development": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "NODE_ENV": "production"
+   },
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.development": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "NODE_ENV": "production"
+   },
+   "platform": "darwin",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.development": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "NODE_ENV": "production"
+   },
+   "platform": "win32",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.development": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "NODE_ENV": ""
+   },
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.development sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.development": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "NODE_ENV": ""
+   },
+   "platform": "darwin",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.development sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.development": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "NODE_ENV": ""
+   },
+   "platform": "win32",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.development sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.development": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "PI_SHELL_PREFIX": "mine"
+   },
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.development": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "PI_SHELL_PREFIX": "mine"
+   },
+   "platform": "darwin",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.development": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "PI_SHELL_PREFIX": "mine"
+   },
+   "platform": "win32",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.development": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "PI_SHELL_PREFIX": ""
+   },
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.development sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.development": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "PI_SHELL_PREFIX": ""
+   },
+   "platform": "darwin",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.development sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.development": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "PI_SHELL_PREFIX": ""
+   },
+   "platform": "win32",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.development sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.development": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "OMP_SHELL_PREFIX": "mine"
+   },
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.development sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.development": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "OMP_SHELL_PREFIX": "mine"
+   },
+   "platform": "darwin",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.development sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.development": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "OMP_SHELL_PREFIX": "mine"
+   },
+   "platform": "win32",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.development sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.development": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "CLAUDE_CODE_SHELL_PREFIX": "mine"
+   },
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.development sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.development": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "CLAUDE_CODE_SHELL_PREFIX": "mine"
+   },
+   "platform": "darwin",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.development sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.development": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "CLAUDE_CODE_SHELL_PREFIX": "mine"
+   },
+   "platform": "win32",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.development sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.development": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "EMPTY": ""
+   },
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.development sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.development": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "EMPTY": ""
+   },
+   "platform": "darwin",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.development sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.development": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "EMPTY": ""
+   },
+   "platform": "win32",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.development sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.local sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {},
+   "platform": "darwin",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.local sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {},
+   "platform": "win32",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.local sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "NODE_ENV": "production"
+   },
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.local sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "NODE_ENV": "production"
+   },
+   "platform": "darwin",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.local sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "NODE_ENV": "production"
+   },
+   "platform": "win32",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.local sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "NODE_ENV": ""
+   },
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.local sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "NODE_ENV": ""
+   },
+   "platform": "darwin",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.local sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "NODE_ENV": ""
+   },
+   "platform": "win32",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.local sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "PI_SHELL_PREFIX": "mine"
+   },
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "PI_SHELL_PREFIX": "mine"
+   },
+   "platform": "darwin",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "PI_SHELL_PREFIX": "mine"
+   },
+   "platform": "win32",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "PI_SHELL_PREFIX": ""
+   },
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.local sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "PI_SHELL_PREFIX": ""
+   },
+   "platform": "darwin",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.local sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "PI_SHELL_PREFIX": ""
+   },
+   "platform": "win32",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.local sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "OMP_SHELL_PREFIX": "mine"
+   },
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.local sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "OMP_SHELL_PREFIX": "mine"
+   },
+   "platform": "darwin",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.local sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "OMP_SHELL_PREFIX": "mine"
+   },
+   "platform": "win32",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.local sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "CLAUDE_CODE_SHELL_PREFIX": "mine"
+   },
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.local sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "CLAUDE_CODE_SHELL_PREFIX": "mine"
+   },
+   "platform": "darwin",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.local sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "CLAUDE_CODE_SHELL_PREFIX": "mine"
+   },
+   "platform": "win32",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.local sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "EMPTY": ""
+   },
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.local sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "EMPTY": ""
+   },
+   "platform": "darwin",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.local sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "EMPTY": ""
+   },
+   "platform": "win32",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.local sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.development.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.development.local sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.development.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {},
+   "platform": "darwin",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.development.local sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.development.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {},
+   "platform": "win32",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.development.local sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.development.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "NODE_ENV": "production"
+   },
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.development.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "NODE_ENV": "production"
+   },
+   "platform": "darwin",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.development.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "NODE_ENV": "production"
+   },
+   "platform": "win32",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.development.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "NODE_ENV": ""
+   },
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.development.local sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.development.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "NODE_ENV": ""
+   },
+   "platform": "darwin",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.development.local sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.development.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "NODE_ENV": ""
+   },
+   "platform": "win32",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.development.local sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.development.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "PI_SHELL_PREFIX": "mine"
+   },
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.development.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "PI_SHELL_PREFIX": "mine"
+   },
+   "platform": "darwin",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.development.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "PI_SHELL_PREFIX": "mine"
+   },
+   "platform": "win32",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.development.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "PI_SHELL_PREFIX": ""
+   },
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.development.local sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.development.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "PI_SHELL_PREFIX": ""
+   },
+   "platform": "darwin",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.development.local sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.development.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "PI_SHELL_PREFIX": ""
+   },
+   "platform": "win32",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.development.local sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.development.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "OMP_SHELL_PREFIX": "mine"
+   },
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.development.local sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.development.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "OMP_SHELL_PREFIX": "mine"
+   },
+   "platform": "darwin",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.development.local sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.development.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "OMP_SHELL_PREFIX": "mine"
+   },
+   "platform": "win32",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.development.local sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.development.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "CLAUDE_CODE_SHELL_PREFIX": "mine"
+   },
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.development.local sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.development.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "CLAUDE_CODE_SHELL_PREFIX": "mine"
+   },
+   "platform": "darwin",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.development.local sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.development.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "CLAUDE_CODE_SHELL_PREFIX": "mine"
+   },
+   "platform": "win32",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.development.local sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.development.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "EMPTY": ""
+   },
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.development.local sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.development.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "EMPTY": ""
+   },
+   "platform": "darwin",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.development.local sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.development.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "EMPTY": ""
+   },
+   "platform": "win32",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.development.local sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.production": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.production": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {},
+   "platform": "darwin",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.production": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {},
+   "platform": "win32",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.production": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "NODE_ENV": "production"
+   },
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.production sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.production": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "NODE_ENV": "production"
+   },
+   "platform": "darwin",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.production sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.production": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "NODE_ENV": "production"
+   },
+   "platform": "win32",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.production sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.production": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "NODE_ENV": ""
+   },
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.production": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "NODE_ENV": ""
+   },
+   "platform": "darwin",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.production": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "NODE_ENV": ""
+   },
+   "platform": "win32",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.production": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "PI_SHELL_PREFIX": "mine"
+   },
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.production": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "PI_SHELL_PREFIX": "mine"
+   },
+   "platform": "darwin",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.production": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "PI_SHELL_PREFIX": "mine"
+   },
+   "platform": "win32",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.production": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "PI_SHELL_PREFIX": ""
+   },
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.production": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "PI_SHELL_PREFIX": ""
+   },
+   "platform": "darwin",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.production": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "PI_SHELL_PREFIX": ""
+   },
+   "platform": "win32",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.production": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "OMP_SHELL_PREFIX": "mine"
+   },
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.production": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "OMP_SHELL_PREFIX": "mine"
+   },
+   "platform": "darwin",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.production": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "OMP_SHELL_PREFIX": "mine"
+   },
+   "platform": "win32",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.production": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "CLAUDE_CODE_SHELL_PREFIX": "mine"
+   },
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.production": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "CLAUDE_CODE_SHELL_PREFIX": "mine"
+   },
+   "platform": "darwin",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.production": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "CLAUDE_CODE_SHELL_PREFIX": "mine"
+   },
+   "platform": "win32",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.production": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "EMPTY": ""
+   },
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.production": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "EMPTY": ""
+   },
+   "platform": "darwin",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.production": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "EMPTY": ""
+   },
+   "platform": "win32",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.production.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.production.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {},
+   "platform": "darwin",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.production.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {},
+   "platform": "win32",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.production.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "NODE_ENV": "production"
+   },
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.production.local sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.production.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "NODE_ENV": "production"
+   },
+   "platform": "darwin",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.production.local sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.production.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "NODE_ENV": "production"
+   },
+   "platform": "win32",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.production.local sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env.production.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "NODE_ENV": ""
+   },
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.production.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "NODE_ENV": ""
+   },
+   "platform": "darwin",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.production.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "NODE_ENV": ""
+   },
+   "platform": "win32",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.production.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "PI_SHELL_PREFIX": "mine"
+   },
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.production.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "PI_SHELL_PREFIX": "mine"
+   },
+   "platform": "darwin",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.production.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "PI_SHELL_PREFIX": "mine"
+   },
+   "platform": "win32",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.production.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "PI_SHELL_PREFIX": ""
+   },
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.production.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "PI_SHELL_PREFIX": ""
+   },
+   "platform": "darwin",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.production.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "PI_SHELL_PREFIX": ""
+   },
+   "platform": "win32",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.production.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "OMP_SHELL_PREFIX": "mine"
+   },
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.production.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "OMP_SHELL_PREFIX": "mine"
+   },
+   "platform": "darwin",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.production.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "OMP_SHELL_PREFIX": "mine"
+   },
+   "platform": "win32",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.production.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "CLAUDE_CODE_SHELL_PREFIX": "mine"
+   },
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.production.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "CLAUDE_CODE_SHELL_PREFIX": "mine"
+   },
+   "platform": "darwin",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.production.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "CLAUDE_CODE_SHELL_PREFIX": "mine"
+   },
+   "platform": "win32",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.production.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "EMPTY": ""
+   },
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.production.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "EMPTY": ""
+   },
+   "platform": "darwin",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.production.local": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "EMPTY": ""
+   },
+   "platform": "win32",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.test": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.test": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {},
+   "platform": "darwin",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.test": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {},
+   "platform": "win32",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.test": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "NODE_ENV": "production"
+   },
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.test": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "NODE_ENV": "production"
+   },
+   "platform": "darwin",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.test": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "NODE_ENV": "production"
+   },
+   "platform": "win32",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.test": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "NODE_ENV": ""
+   },
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.test": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "NODE_ENV": ""
+   },
+   "platform": "darwin",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.test": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "NODE_ENV": ""
+   },
+   "platform": "win32",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.test": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "PI_SHELL_PREFIX": "mine"
+   },
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.test": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "PI_SHELL_PREFIX": "mine"
+   },
+   "platform": "darwin",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.test": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "PI_SHELL_PREFIX": "mine"
+   },
+   "platform": "win32",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.test": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "PI_SHELL_PREFIX": ""
+   },
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.test": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "PI_SHELL_PREFIX": ""
+   },
+   "platform": "darwin",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.test": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "PI_SHELL_PREFIX": ""
+   },
+   "platform": "win32",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.test": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "OMP_SHELL_PREFIX": "mine"
+   },
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.test": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "OMP_SHELL_PREFIX": "mine"
+   },
+   "platform": "darwin",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.test": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "OMP_SHELL_PREFIX": "mine"
+   },
+   "platform": "win32",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.test": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "CLAUDE_CODE_SHELL_PREFIX": "mine"
+   },
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.test": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "CLAUDE_CODE_SHELL_PREFIX": "mine"
+   },
+   "platform": "darwin",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.test": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "CLAUDE_CODE_SHELL_PREFIX": "mine"
+   },
+   "platform": "win32",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.test": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "EMPTY": ""
+   },
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.test": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "EMPTY": ""
+   },
+   "platform": "darwin",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env.test": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "EMPTY": ""
+   },
+   "platform": "win32",
+   "refused": null
+  },
+  {
+   "files": {
+    ".envrc": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".envrc": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {},
+   "platform": "darwin",
+   "refused": null
+  },
+  {
+   "files": {
+    ".envrc": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {},
+   "platform": "win32",
+   "refused": null
+  },
+  {
+   "files": {
+    ".envrc": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "NODE_ENV": "production"
+   },
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".envrc": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "NODE_ENV": "production"
+   },
+   "platform": "darwin",
+   "refused": null
+  },
+  {
+   "files": {
+    ".envrc": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "NODE_ENV": "production"
+   },
+   "platform": "win32",
+   "refused": null
+  },
+  {
+   "files": {
+    ".envrc": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "NODE_ENV": ""
+   },
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".envrc": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "NODE_ENV": ""
+   },
+   "platform": "darwin",
+   "refused": null
+  },
+  {
+   "files": {
+    ".envrc": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "NODE_ENV": ""
+   },
+   "platform": "win32",
+   "refused": null
+  },
+  {
+   "files": {
+    ".envrc": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "PI_SHELL_PREFIX": "mine"
+   },
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".envrc": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "PI_SHELL_PREFIX": "mine"
+   },
+   "platform": "darwin",
+   "refused": null
+  },
+  {
+   "files": {
+    ".envrc": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "PI_SHELL_PREFIX": "mine"
+   },
+   "platform": "win32",
+   "refused": null
+  },
+  {
+   "files": {
+    ".envrc": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "PI_SHELL_PREFIX": ""
+   },
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".envrc": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "PI_SHELL_PREFIX": ""
+   },
+   "platform": "darwin",
+   "refused": null
+  },
+  {
+   "files": {
+    ".envrc": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "PI_SHELL_PREFIX": ""
+   },
+   "platform": "win32",
+   "refused": null
+  },
+  {
+   "files": {
+    ".envrc": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "OMP_SHELL_PREFIX": "mine"
+   },
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".envrc": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "OMP_SHELL_PREFIX": "mine"
+   },
+   "platform": "darwin",
+   "refused": null
+  },
+  {
+   "files": {
+    ".envrc": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "OMP_SHELL_PREFIX": "mine"
+   },
+   "platform": "win32",
+   "refused": null
+  },
+  {
+   "files": {
+    ".envrc": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "CLAUDE_CODE_SHELL_PREFIX": "mine"
+   },
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".envrc": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "CLAUDE_CODE_SHELL_PREFIX": "mine"
+   },
+   "platform": "darwin",
+   "refused": null
+  },
+  {
+   "files": {
+    ".envrc": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "CLAUDE_CODE_SHELL_PREFIX": "mine"
+   },
+   "platform": "win32",
+   "refused": null
+  },
+  {
+   "files": {
+    ".envrc": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "EMPTY": ""
+   },
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    ".envrc": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "EMPTY": ""
+   },
+   "platform": "darwin",
+   "refused": null
+  },
+  {
+   "files": {
+    ".envrc": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "EMPTY": ""
+   },
+   "platform": "win32",
+   "refused": null
+  },
+  {
+   "files": {
+    "env": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    "env": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {},
+   "platform": "darwin",
+   "refused": null
+  },
+  {
+   "files": {
+    "env": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {},
+   "platform": "win32",
+   "refused": null
+  },
+  {
+   "files": {
+    "env": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "NODE_ENV": "production"
+   },
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    "env": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "NODE_ENV": "production"
+   },
+   "platform": "darwin",
+   "refused": null
+  },
+  {
+   "files": {
+    "env": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "NODE_ENV": "production"
+   },
+   "platform": "win32",
+   "refused": null
+  },
+  {
+   "files": {
+    "env": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "NODE_ENV": ""
+   },
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    "env": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "NODE_ENV": ""
+   },
+   "platform": "darwin",
+   "refused": null
+  },
+  {
+   "files": {
+    "env": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "NODE_ENV": ""
+   },
+   "platform": "win32",
+   "refused": null
+  },
+  {
+   "files": {
+    "env": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "PI_SHELL_PREFIX": "mine"
+   },
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    "env": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "PI_SHELL_PREFIX": "mine"
+   },
+   "platform": "darwin",
+   "refused": null
+  },
+  {
+   "files": {
+    "env": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "PI_SHELL_PREFIX": "mine"
+   },
+   "platform": "win32",
+   "refused": null
+  },
+  {
+   "files": {
+    "env": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "PI_SHELL_PREFIX": ""
+   },
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    "env": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "PI_SHELL_PREFIX": ""
+   },
+   "platform": "darwin",
+   "refused": null
+  },
+  {
+   "files": {
+    "env": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "PI_SHELL_PREFIX": ""
+   },
+   "platform": "win32",
+   "refused": null
+  },
+  {
+   "files": {
+    "env": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "OMP_SHELL_PREFIX": "mine"
+   },
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    "env": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "OMP_SHELL_PREFIX": "mine"
+   },
+   "platform": "darwin",
+   "refused": null
+  },
+  {
+   "files": {
+    "env": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "OMP_SHELL_PREFIX": "mine"
+   },
+   "platform": "win32",
+   "refused": null
+  },
+  {
+   "files": {
+    "env": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "CLAUDE_CODE_SHELL_PREFIX": "mine"
+   },
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    "env": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "CLAUDE_CODE_SHELL_PREFIX": "mine"
+   },
+   "platform": "darwin",
+   "refused": null
+  },
+  {
+   "files": {
+    "env": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "CLAUDE_CODE_SHELL_PREFIX": "mine"
+   },
+   "platform": "win32",
+   "refused": null
+  },
+  {
+   "files": {
+    "env": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "EMPTY": ""
+   },
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {
+    "env": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "EMPTY": ""
+   },
+   "platform": "darwin",
+   "refused": null
+  },
+  {
+   "files": {
+    "env": "OMP_SHELL_PREFIX=x\n",
+    "other": "PI_CONFIG_FILES=y\n"
+   },
+   "env": {
+    "EMPTY": ""
+   },
+   "platform": "win32",
+   "refused": null
+  },
+  {
+   "files": {
+    ".env": "pi_shell_prefix=x\n"
+   },
+   "env": {},
+   "platform": "win32",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets pi_shell_prefix, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "Omp_Config_Files=x\n"
+   },
+   "env": {},
+   "platform": "win32",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets Omp_Config_Files, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env": "claude_code_shell_prefix=x\n"
+   },
+   "env": {},
+   "platform": "win32",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env sets claude_code_shell_prefix, which decides how the agent's commands run. Take that line out, or set CLAUDE_CODE_SHELL_PREFIX in your own environment."
+  },
+  {
+   "files": {
+    ".env": "A=1\n",
+    ".env.local": "PI_CONFIG_FILES=$A\n"
+   },
+   "env": {
+    "A": "x"
+   },
+   "platform": "linux",
+   "refused": "StartFolderError: LUCID did not start the agent: the project's file <P>/.env.local sets PI_CONFIG_FILES, which decides how the agent's commands run. Take that line out, or set PI_CONFIG_FILES in your own environment."
+  },
+  {
+   "files": {
+    ".env.local": "PI_CONFIG_FILES=$A\n"
+   },
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  },
+  {
+   "files": {},
+   "env": {},
+   "platform": "linux",
+   "refused": null
+  }
+ ]
 }

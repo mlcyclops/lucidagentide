@@ -1154,6 +1154,45 @@ mod tests {
         assert!(start(&[("NODE_ENV", "production")]).is_err());
     }
 
+    // The same project folders and environments through the TypeScript rule (`project_values` of start.json)
+    // and through this one. A project the TypeScript refuses and this rule lets start is a looser case.
+    #[test]
+    fn this_rule_never_lets_a_project_start_that_the_typescript_refuses() {
+        let dir = Scratch::new();
+        let golden = golden(&dir.root());
+        let cases = golden["project_values"].as_array().expect("cases");
+        assert!(cases.len() >= 582, "the golden file holds the cases");
+        let nobody = dir.dir("nobody");
+        let (mut looser, mut stricter, mut reworded) = (Vec::new(), Vec::new(), Vec::new());
+        let mut refused = 0;
+        for (n, case) in cases.iter().enumerate() {
+            let project = dir.dir(&format!("projects/{n}"));
+            for (file, text) in case["files"].as_object().expect("files") {
+                let text = text.as_str().expect("text");
+                dir.file(&format!("projects/{n}/{file}"), text, 0o644);
+            }
+            let mut given = env_of(&case["env"]);
+            given.insert("HOME".to_owned(), nobody.clone());
+            let platform = case["platform"].as_str().expect("platform");
+            let ours = assert_no_project_values(&project, &given, platform)
+                .err()
+                .map(|e| format!("StartFolderError: {e}").replace(&format!("{project}/"), "<P>/"));
+            let theirs = case["refused"].as_str();
+            refused += usize::from(theirs.is_some());
+            match (theirs, ours.as_deref()) {
+                (Some(_), None) => looser.push(n),
+                (None, Some(_)) => stricter.push(n),
+                (theirs, ours) if theirs != ours => reworded.push(n),
+                _ => {}
+            }
+        }
+        assert!(refused > 200, "the cases hold refusals: {refused}");
+        assert!(looser.is_empty(), "looser than the TypeScript: {looser:?}");
+        // Stricter is allowed, but each kind is listed in PORTING.md: none today.
+        assert!(stricter.is_empty(), "newly refused: {stricter:?}");
+        assert!(reworded.is_empty(), "another refusal text: {reworded:?}");
+    }
+
     // desktop/start_folder.test.ts: "a start names the user's own values: from his environment, else from his
     // env files, and none when he set none".
     #[test]
