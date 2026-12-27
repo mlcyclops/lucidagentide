@@ -104,7 +104,7 @@ describe("A6: attach mode stays fail-closed", () => {
     const root = emptyRoot();
     const spy = spawnSpy();
     const env = { LUCID_DATA_ROOT: root, HOME: root, LUCID_WEB_READ_URL: "http://127.0.0.1:1/web?t=AGENT", LUCID_FLEET_STATUS_URL: "http://127.0.0.1:1/fleet?t=AGENT" };
-    const attach = async () => ({ env: { LUCID_FLEET_STATUS_URL: "http://127.0.0.1:2/fleet?t=" }, extArgs: ["-e", assets().gate], notices: [], secretNotice: null, detach: async () => {} });
+    const attach = async () => ({ env: { LUCID_FLEET_STATUS_URL: "http://127.0.0.1:2/fleet?t=" }, session: { protects: [], convenience: [] }, notices: [], secretNotice: null, detach: async () => {} });
     expect(await runTui({ attach, scannerProbe: okProbe, spawnFn: spy.fn, env, sandbox: NOOP_SANDBOX, stderr: () => {} })).toBe(0);
     expect(spy.calls[0]!.env.LUCID_WEB_READ_URL).toBeUndefined();
     expect(spy.calls[0]!.env.LUCID_FLEET_STATUS_URL).toBe("http://127.0.0.1:2/fleet?t=");
