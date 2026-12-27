@@ -1,0 +1,38 @@
+{
+ "source": {
+  "sha": "3091e43f7742fe20f9b11d942d0dc082e4cc91b7",
+  "launcher": "harness/launcher/lucid_acp.ts",
+  "exporter": "native/fixtures/lucid-cli/export_run.ts"
+ },
+ "mode": "refused_sandbox_required",
+ "argv": [],
+ "env": {
+  "BUN_OPTIONS": "--smol",
+  "HOME": "<home>",
+  "LUCID_BROWSER_URL": "http://127.0.0.1:9/inherited/browser",
+  "LUCID_BUN_BIN": "<bun>",
+  "LUCID_DATA_ROOT": "<home>/data",
+  "LUCID_GIT_URL": "http://127.0.0.1:9/inherited/git",
+  "PATH": "<home>/bin",
+  "TERM": "xterm-256color"
+ },
+ "cwd": "<ws>",
+ "stubs": {
+  "preflight": null,
+  "absent": [],
+  "sandbox": "required",
+  "proxy": null,
+  "engine": null
+ },
+ "calls": [
+  "preflight",
+  "attach"
+ ],
+ "spawn": null,
+ "stderr": [
+  "[lucid tui] engine unavailable (no engine running and a headless one did not start); starting without engine-backed tools",
+  "[lucid tui] FAIL-CLOSED: managed policy requires runtime isolation, but bwrap is not installed (install bubblewrap)",
+  "[lucid tui] refusing to start — exec must be runtime-isolated under this org's policy (ADR-0157)."
+ ],
+ "exit": 1
+}
