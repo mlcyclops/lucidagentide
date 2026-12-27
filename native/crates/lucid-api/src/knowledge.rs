@@ -1701,7 +1701,7 @@ struct CommitBody<'a> {
 
 /// The `/api/kgw/asset` GET path for an asset (`kgwAssetUrl`): an `<img>`/`<audio>` source cannot set a header, so
 /// the token rides as `t` (the route is in `QUERY_TOKEN_ROUTES`, `desktop/dev.ts`). An empty `token` adds no `t`.
-/// Relative to the engine's origin, as in the original; prefix [`Client::origin`] for an absolute URL.
+/// Relative to the engine's origin; prefix [`Client::origin`] for an absolute URL.
 pub fn kgw_asset_url(id: &str, token: &str) -> String {
     let mut url = format!("/api/kgw/asset?id={}", encode_uri_component(id));
     if !token.is_empty() {
@@ -1806,7 +1806,7 @@ impl Client {
     }
 
     /// `GET /api/kgw/assets[?kind=]`: the stored world assets, all kinds when `kind` is `None` (`kgwAssets`). An
-    /// answer without a `data.assets` array reads as an empty list, as in the original.
+    /// answer without a `data.assets` array reads as an empty list.
     ///
     /// # Errors
     ///

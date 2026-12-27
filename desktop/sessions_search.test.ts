@@ -9,7 +9,8 @@ import { beforeEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CARRIED_MARKER } from "./interject_store.ts";
+import { CARRIED_MARKER, restartLine } from "./interject_store.ts";
+import { sessionToHistory } from "./session_transfer.ts";
 import { __resetSessionIndex, listSessions, searchSessions, sessionMessages, type SpokeFilter } from "./sessions.ts";
 import { laneSessionNames } from "./timeline.ts";
 
@@ -54,6 +55,35 @@ test("a carried operator note never names the session, but stays in the transcri
   const titles = Object.fromEntries((await listSessions(CWD, root)).sessions.map((s) => [s.id, s.title]));
   expect(titles).toEqual({ one: "Add a search box to the sessions menu", two: "Fix the deploy script", three: "Real question here" });
   expect(sessionMessages("one", 0, root).messages[0]!.text).toContain(CARRIED_MARKER);
+});
+
+test("the line about a replaced agent process is LUCID's: a note in the transcript, never part of what the user wrote", async () => {
+  const line = restartLine("after an idle time");
+  const shown = line.replace("[LUCID] ", "");
+  const carried = `${CARRIED_MARKER}\nan operator note`;
+  const one = session("one", user(`${line}\n\nmy real words`), reply("ok"), user("second"), reply("ok"));
+  const root = freshRoot({
+    "one.jsonl": one,
+    // Behind a block of the preamble and in front of a carried note, as a prompt is put together.
+    "two.jsonl": session("two", user(`<recalled-memory>\nm\n</recalled-memory>\n\n${line}\n\n${carried}\n\nonly this was typed`), reply("ok")),
+    // The user's own words about a restart stay the user's.
+    "three.jsonl": session("three", user("was the agent process restarted after an idle time?"), reply("yes")),
+    // A resumed turn: the line alone in front of LUCID's own text.
+    "four.jsonl": session("four", user("begin"), reply("ok"), user(line), reply("ok")),
+  });
+  const titles = Object.fromEntries((await listSessions(CWD, root)).sessions.map((s) => [s.id, s.title]));
+  expect(titles).toEqual({ one: "my real words", two: "only this was typed", three: "was the agent process restarted after an idle time?", four: "begin" });
+  expect(sessionMessages("one", 0, root)).toEqual({
+    messages: [{ role: "user", text: "my real words", turn: 1, note: shown }, { role: "assistant", text: "ok" }, { role: "user", text: "second", turn: 2 }, { role: "assistant", text: "ok" }],
+    total: 4, userTotal: 2,
+  });
+  expect(sessionMessages("two", 0, root).messages[0]).toEqual({ role: "user", text: `${carried}\n\nonly this was typed`, turn: 1, note: shown });
+  expect(sessionMessages("four", 0, root).messages.map((m) => m.text)).toEqual(["begin", "ok", "ok"]);
+  expect((await searchSessions("restarted idle", { cwd: CWD, root })).hits.map((h) => h.id)).toEqual(["three"]);
+  expect((await searchSessions("shell variables", { cwd: CWD, root })).hits).toEqual([]);
+  const exported = JSON.stringify(sessionToHistory(one, "one", { includeImages: false, sanitize: (s) => s }));
+  expect(exported).toContain("my real words");
+  expect(exported).not.toContain("agent process");
 });
 
 test("search matches what the user and the agent said, never tool output, thinking, injected blocks, or notes", async () => {

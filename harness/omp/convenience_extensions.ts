@@ -15,6 +15,14 @@ import { writeStderrNotice } from "./stderr_notice.ts";
 type Factory = (pi: unknown) => unknown;
 type Load = () => Promise<{ default: unknown }>;
 
+/** The part of omp this one uses can be read once per process. */
+const ONCE = ["judgment_extension"];
+/** omp reads this file again for each main session; `load` runs for the first one only. */
+function oncePerProcess(name: string, load: Load): ReturnType<Load> {
+  const key = Symbol.for(`lucid.loaded.${name}`), g = globalThis as { [k: symbol]: ReturnType<Load> | undefined };
+  return g[key] ??= load();
+}
+
 // Each import is written out so omp finds it when it reads this file and resolves omp's own packages in it.
 const EXTENSIONS: Record<string, Load> = {
   asksage_extension: () => import("./asksage_extension.ts"),
@@ -38,6 +46,7 @@ const EXTENSIONS: Record<string, Load> = {
   judgment_extension: () => import("./judgment_extension.ts"),
   stream_beat_extension: () => import("./stream_beat_extension.ts"),
   usage_capture_extension: () => import("./usage_capture_extension.ts"),
+  open_work_extension: () => import("./open_work_extension.ts"),
   token_speed_extension: () => import("./token_speed_extension.ts"),
   lucid_theme_extension: () => import("./lucid_theme_extension.ts"),
   lucid_welcome_extension: () => import("./lucid_welcome_extension.ts"),
@@ -81,7 +90,7 @@ export async function loadConvenience(pi: object, names: readonly string[], tabl
   const end = performance.now() + limitMs;
   const modules = await Promise.allSettled(names.map(async (n) => {
     if (!Object.hasOwn(table, n)) throw new Error("not an extension of LUCID");
-    return (await within(table[n]!(), limitMs)).default;
+    return (await within(ONCE.includes(n) ? oncePerProcess(n, table[n]!) : table[n]!(), limitMs)).default;
   }));
   for (const [i, m] of modules.entries()) {
     const name = names[i]!;

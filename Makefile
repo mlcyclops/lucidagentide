@@ -1381,6 +1381,9 @@ demo-P-COLLAB.19: ## P-COLLAB.19 (ADR-0241): dual invite links - ONE room, TWO c
 .PHONY: demo-P-COLLAB.11
 demo-P-COLLAB.11: ## P-COLLAB.11 (ADR-0197): WebRTC signaling over the relay - the SDP offer/answer + trickled ICE route host<->guest as `signal` frames through the relay's peer routing (signal to peer 0 -> host; to the guest's peer id -> guest), a `signal` frame is recognized by the demux (session handlers ignore it), and close is terminal. This SignalingChannel is what WebRtcTransport consumes before the peers go DIRECT P2P (RTCPeerConnection is renderer-only, so the DataChannel itself is preview-verified)
 	$(BUN) run harness/scripts/demo_pcollab11.ts
+.PHONY: demo-P-COLLAB.22
+demo-P-COLLAB.22: ## P-COLLAB.22 (ADR-0847): hosting a share follows the managed relay policy - boots the real engine (temp HOME, own port, temp LUCID_MANAGED_CONFIG with allowedRelays) and calls /api/collab/*: an unlisted relay is refused with the join path's reason (start and the direct peer-to-peer status), a listed relay hosts, and this device's loopback relay hosts
+	$(BUN) run harness/scripts/demo_pcollab22.ts
 .PHONY: demo-P-COLLAB.9
 demo-P-COLLAB.9: ## P-COLLAB.9 (ADR-0195): the STANDALONE relay broker (tools/relay) - spawns `bun run tools/relay/serve.ts` as a separate process exactly like a jumpbox/systemd would, waits for /healthz, then connects a REAL host + REAL guest THROUGH the deployed process (hello->welcome->live event->bye), and confirms /healthz reflects the live room + peer counts (never content). Validates the deployable, not just the in-process library. Self-contained (no npm deps); deploy on an office server / Ubuntu 24 jumpbox / DGX Spark
 	$(BUN) run harness/scripts/demo_pcollab9.ts
@@ -2368,6 +2371,12 @@ demo-P-SEASON.2: ## P-SEASON.2 (ADR-0835): picking a theme in Settings while a h
 	node --check desktop/scripts/demo_p_season_2.mjs
 	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_season_2.mjs; else echo "demo-P-SEASON.2: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
 
+.PHONY: demo-P-POLICY.5
+demo-P-POLICY.5: ## P-POLICY.5 (ADR-0844): the machine file and Group Policy win over LUCID_MANAGED_CONFIG; a policy that is present and cannot be read is the strictest policy, and the window says so at start and in Settings; a setting of the wrong type has its strictest value. Real-UI proof (how to start the QA engine: desktop/scripts/demo_p_policy_5.mjs): LUCID_DEMO_POLICY=damaged|ignored LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7811/
+	$(BUN) test $(TEST_IGNORES) desktop/policy_file.test.ts desktop/policy_registry.test.ts desktop/policy_settings.test.ts desktop/policy_goal_loop.test.ts desktop/managed_config.test.ts desktop/git_ai.test.ts desktop/compliance_report.test.ts desktop/exec_policy.test.ts desktop/egress_policy.test.ts harness/crypto/fips_crypto.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_policy_5.mjs
+	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_policy_5.mjs; else echo "demo-P-POLICY.5: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
 .PHONY: demo-P-ATTACH.2
 demo-P-ATTACH.2: ## P-ATTACH.2 (ADR-0836): a file dropped anywhere on the chat attaches once; document text is sanitized (zero-width, bidi controls) before the scan and the chip says how much was removed; tag-character text still blocks, in words. Real-UI proof (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7811): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7811/ node desktop/scripts/demo_p_attach_2.mjs
 	$(BUN) test $(TEST_IGNORES) desktop/attachments.test.ts desktop/renderer/attach_ui.test.ts harness/adr_numbering.test.ts
@@ -2404,6 +2413,29 @@ demo-P-ULTRA.1: ## P-ULTRA.1 (ADR-0808): omp 19.4.10 and the Google AI Ultra pla
 demo-P-PARITY-CAPTURE: ## P-PARITY-CAPTURE (ADR-R001 parity gate): the capture harness (desktop/scripts/parity_capture, manifest docs/parity/captures/manifest.json) in stills mode, its default (no video is recorded or encoded): it is interrupted once by SIGTERM and must leave its engine and Chromium ports free, then walks two entries on the electron backend (isolated QA engine on port 7881, managed headless Chromium; one entry's target is below the fold and must be scrolled into view, and it takes an extra still) and the zenity stand-in on the native backend (private Xvfb, AT-SPI), and asserts that every annotated still exists, is 1440x944 and is not blank, that the index says mode stills, and that no clip was written. Linux only; needs node, bun, chromium, ffmpeg (image filters), ImageMagick, Xvfb, xdotool and ~/.agents/skills/frame-stepped-capture (virtual clock)
 	$(BUN) test $(TEST_IGNORES) desktop/scripts/parity_capture
 	node desktop/scripts/demo_p_parity_capture.mjs
+
+.PHONY: demo-P-DESK.POLISH1
+demo-P-DESK.POLISH1: ## P-DESK.POLISH1 (ADR-0860, ADR-0861): a schedule picks its model, keeps 50 runs in view and can write an HTML report (lucid-sketch diagrams, charts, tables); Fleet Side by Side comes back from Minimize as it was; the lane mic is inside the prompt box; plugin apps run at desktop width in Preview or in the OS browser; Preview mute. Real-UI proof (QA engine: QA_AGENT_MODEL=anthropic/claude-opus-5-5,anthropic/claude-haiku-5-5 bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7811; Chrome with --use-fake-ui-for-media-stream --use-fake-device-for-media-stream): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7811/ node desktop/scripts/demo_p_desk_polish_1.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/job_report.test.ts desktop/scheduled_jobs.test.ts desktop/job_wake.test.ts desktop/preview_bridge.test.ts desktop/renderer/jobs_view.test.ts desktop/renderer/plugins_flyout.test.ts harness/mcp/testing/fake_acp_script.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_desk_polish_1.mjs
+	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_desk_polish_1.mjs; else echo "demo-P-DESK.POLISH1: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
+.PHONY: demo-P-GOAL.15
+demo-P-GOAL.15: ## P-GOAL.15 (ADR-0845): loop reports, memory and the run log stay plain files in the workspace loops folder; archive and restore never replace a report and say so. Real-UI proof (own engine and browser): LUCID_DEMO_CHROME=/path/to/chrome-headless-shell bun desktop/scripts/demo_p_goal_15.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/goal_memory.test.ts desktop/goal_memory_files.test.ts harness/adr_numbering.test.ts
+	@if [ -n "$$LUCID_DEMO_CHROME" ]; then $(BUN) desktop/scripts/demo_p_goal_15.mjs; else echo "demo-P-GOAL.15: set LUCID_DEMO_CHROME to run the real-UI proof"; fi
+
+.PHONY: demo-P-FLEET.L21
+demo-P-FLEET.L21: ## P-FLEET.L21 (ADR-0846): a clone token belongs to the host it was typed or saved for: one host decision for typed, saved and CI tokens, the header in git's environment scoped to the address origin, same-origin renames only. Real-UI proof (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7811): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7811/ node desktop/scripts/demo_p_clonehost_1.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/renderer/clone_token_host.test.ts desktop/renderer/clone_token_host_http.test.ts desktop/workspace_token_host.test.ts desktop/workspace_host_decision.test.ts desktop/workspace_clone_redirect.test.ts desktop/saved_token_host.test.ts desktop/clone_token_round3.test.ts desktop/workspace.test.ts desktop/git_url.test.ts
+	node --check desktop/scripts/demo_p_clonehost_1.mjs
+	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_clonehost_1.mjs; else echo "demo-P-FLEET.L21: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
+
+.PHONY: demo-P-REPORT.12
+demo-P-REPORT.12: ## P-REPORT.12 (ADR-0851): every git LUCID starts on a repository goes through host git; the report fetches into a copy LUCID keeps and names what it did not read, down to one branch; an origin's user info and repository text stay plain. Real-UI proof (QA engine: bun desktop/scripts/fleet_demo/start_qa_fleet.mjs 7811): LUCID_DEMO_BROWSER_URL=http://127.0.0.1:<cdp> LUCID_DEMO_URL=http://127.0.0.1:7811/ node desktop/scripts/demo_p_report_12.mjs
+	$(BUN) test $(TEST_IGNORES) desktop/report_host_git.test.ts desktop/report_copy.test.ts desktop/host_git_callers.test.ts desktop/host_git_sites.test.ts desktop/host_git.test.ts desktop/repo_collect.test.ts desktop/repo_fs.test.ts desktop/git_sweep.test.ts desktop/git_broker.test.ts desktop/vault_env_import.test.ts harness/brief/repo_activity.test.ts harness/adr_numbering.test.ts
+	node --check desktop/scripts/demo_p_report_12.mjs
+	@if { [ -n "$$LUCID_DEMO_CDP_URL" ] || [ -n "$$LUCID_DEMO_BROWSER_URL" ]; } && [ -n "$$LUCID_DEMO_URL" ]; then node desktop/scripts/demo_p_report_12.mjs; else echo "demo-P-REPORT.12: set LUCID_DEMO_BROWSER_URL (or LUCID_DEMO_CDP_URL) and LUCID_DEMO_URL to run the real-UI proof"; fi
 
 .PHONY: demo-P-FLEET.ASK1
 demo-P-FLEET.ASK1: ## P-FLEET.ASK1 (ADR-0862): an answer to a Fleet request names the request, an allow counts 500 ms after it opened, and every window sends the id it painted. Needs `bun run build-holder` (Rust). Real-UI proof (every window, wide and narrow, both themes, spacing audited, own engine): CHROME_PATH=<a Chromium> after `cd desktop && bun run build-renderer`

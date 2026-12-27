@@ -42,8 +42,13 @@ if (plan.start === "agent lane") {
   let first: string | null = null;
   // "idle": omp on demand (lean_start.ts) has stopped omp, and the prompt starts it again.
   const { sessionPathById } = await import("../../../tools/memory_data.ts");
-  if (plan.steps.includes("idle") || process.env.LUCID_TEST_ON_DEMAND === "1") {
-    backend.startLean({ idleMs: 1_500, neededElsewhere: () => null, sessionFile: sessionPathById });
+  // "stay": omp on demand must not have stopped omp after several idle times.
+  if (plan.steps.includes("idle") || plan.steps.includes("stay") || process.env.LUCID_TEST_ON_DEMAND === "1") {
+    // What dev.ts does with the word of omp about what it has open (/api/agent/open-work, open_work_extension.ts).
+    const word = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) {
+      return Response.json({ ok: true, data: { noted: backend.noteOpenWork(await req.json() as { spawn: string; session: string; open: string[] }) } });
+    } });
+    backend.startLean({ idleMs: 1_500, neededElsewhere: () => null, sessionFile: sessionPathById, openWorkUrl: () => `http://127.0.0.1:${word.port}/api/agent/open-work` });
   }
   for (const [i, what] of plan.steps.entries()) {
     const prompt = plan.prompts[i]!;
@@ -53,6 +58,10 @@ if (plan.start === "agent lane") {
       if (what === "idle") {
         for (const end = Date.now() + 60_000; (backend as unknown as { acp: unknown }).acp; await Bun.sleep(100)) if (Date.now() > end) throw new Error("omp was not stopped");
         for (const [file, text] of Object.entries(plan.idleChange ?? {})) if (text === null) rmSync(file); else writeFileSync(file, text);
+      }
+      if (what === "stay") {
+        await Bun.sleep(8_000);
+        if (!(backend as unknown as { acp: unknown }).acp) throw new Error("omp was stopped");
       }
       if (what === "load") await backend.loadSession(first!);
       if (what === "restart") { const id = backend.currentSessionId()!; backend.restart(); await backend.loadSession(id); }

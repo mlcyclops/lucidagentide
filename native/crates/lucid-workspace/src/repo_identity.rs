@@ -337,7 +337,7 @@ pub fn push_from(remote: &str, branch: &str, url: &str) -> RepoPush {
         Some((head, ext)) if ext.eq_ignore_ascii_case(".git") => head,
         _ => tail,
     };
-    // Stricter than the original: a URL without a path ends in its authority, so it is named by the remote.
+    // A URL without a path ends in its authority, so it is named by the remote.
     let secret = url.contains("://") && tail.contains(['@', '?', '#']);
     let named = if tail.is_empty() || secret {
         remote

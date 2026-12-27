@@ -390,7 +390,7 @@ impl std::error::Error for InvalidEnvName {}
 ///
 /// # Errors
 ///
-/// [`InvalidEnvName`] when `name` is not an identifier (TS checks no length here).
+/// [`InvalidEnvName`] when `name` is not an identifier.
 pub fn map_env_name(
     name: &str,
     value: &str,

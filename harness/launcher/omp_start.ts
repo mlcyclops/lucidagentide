@@ -69,6 +69,8 @@ const PROVIDERS = ["asksage_extension", "azure_entra_extension"];
  *  extension that registers a tool. */
 const LANE_REPORTS = ["stream_beat_extension", "usage_capture_extension"];
 
+// open_work_extension is the chat's alone: it tells the engine what omp still has open, and the engine stops an idle omp
+// only on its word (docs/parity/lean-start.md). It protects nothing: left out, the session starts and omp stays up.
 /** The chat. interject_extension comes after the gates, so the operator's notes stay outside the untrusted envelope.
  *  Only the chat has the tools that need the app's window or a single owner: preview, agent builder, slash commands,
  *  fleet status, folder grants, the browser, the secret dialog and the Creator editors. The last ones do nothing
@@ -80,7 +82,7 @@ export function chatSession(o: { codeGraph: boolean }): Kind {
       ...PROVIDERS, "preview_extension", ...(o.codeGraph ? ["codegraph_extension"] : []), "knowledge_extension", "artifact_tools_extension",
       "agent_builder_extension", "slash_command_extension", "fleet_extension", "sandbox_grant_extension", "interject_extension",
       "browser_extension", "secret_intake_extension", "design_extension", "drift_extension", "openfilm_extension", "img2threejs_extension",
-      "tool_meta_extension", "judgment_extension", ...LANE_REPORTS,
+      "tool_meta_extension", "judgment_extension", ...LANE_REPORTS, "open_work_extension",
     ],
   };
 }

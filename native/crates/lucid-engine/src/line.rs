@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, ready};
 use std::time::Duration;
 
-use http_body_util::{Either, Empty};
+use http_body_util::{Either, Full};
 use hyper::body::{Bytes, Incoming};
 use hyper::client::conn::TrySendError;
 use hyper::client::conn::http1::{self, SendRequest};
@@ -34,7 +34,7 @@ use crate::proxy::{Sent, Upload};
 const KEPT: usize = 16;
 
 /// The front door's question has no body.
-type Out = Either<Empty<Bytes>, Upload>;
+type Out = Either<Full<Bytes>, Upload>;
 type Moving = Pin<Box<http1::Connection<TokioIo<Wire>, Out>>>;
 
 /// One connection to the engine. It moves only while somebody waits for something on it.
@@ -93,7 +93,8 @@ impl Line {
             return Some(HealthVerdict::Ours);
         };
         let asked = async {
-            let verdict = health::verdict(&mut self.sender, Either::Left(Empty::new()), who).await;
+            let verdict =
+                health::verdict(&mut self.sender, Either::Left(Full::default()), who).await;
             self.sender.ready().await.ok()?;
             verdict
         };

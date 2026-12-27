@@ -48,7 +48,7 @@ import { isLearnableAssistantText } from "./thinking_governance.ts";
 import { recordBlock } from "./security_log.ts";
 import { bunProbeVerdict, OMP_PROBE_TIMEOUT_MS, ompEntryOf, ompHeadLength, ompSessionLaunch, type OmpResolution, resolveOmpBin, resolveOmpBinAsync } from "./omp_bin.ts"; // one probed omp resolver, shared with dev.ts + agent_run.ts
 import { chatSession, LANE_SESSION, sessionArgs, SIDE_SESSION } from "../harness/launcher/omp_start.ts"; // P-GATE.2 (ADR-0853)
-import { extensionLeftOut, refusalIn } from "../harness/omp/protection_refusal.ts";
+import { extensionLeftOut, partLabel, refusalIn } from "../harness/omp/protection_refusal.ts";
 import { repoAsset, resolvedRepo } from "./repo_root.ts"; // P-GATE-PATH.1 (ADR-0356): one probed repo root, never import.meta.dir
 import { activeAccountId, addModelsSeen, asksageOnly, attribution, checkerModel, chosenModel, localProviderPrefixes, judgeFailures, judgmentOverlayFile, judgmentProvider, lastModel, listLocalProviders, load as loadSettings, mcpServersForAcp, modelRolesOverlayFile, modelsSeen, perCallModelOverlayFile, perCallModelSetting, resultWindowOverlayFile, resultWindowSetting, savedKeysReady, sessionMode, setCheckerModel, setLastModel, voiceSettings } from "./settings_store.ts";
 import { heavyRoleModel, writeModelRolesOverlay } from "./model_roles.ts"; // P-MODEL.8 (ADR-0448)
@@ -85,12 +85,12 @@ import { enforceOneActiveOauth } from "./auth_vault.ts"; // P-ACCT.2 (ADR-0831):
 import { matchesUsageLimitText } from "@oh-my-pi/pi-ai/error";
 import { providerForModel } from "./renderer/budget_gate.ts"; // DOM-free (see its header note)
 import { parseGoalVerdict } from "./goal_verdict.ts";
-import { appendGoalIteration, appendRunLog, finishGoalMemory, type GoalMemory, readRunLog, resumeGoalMemory, saveGoalReport, savePreflightReport, startGoalMemory } from "./goal_memory.ts";
+import { appendGoalIteration, appendRunLog, finishGoalMemory, type GoalMemory, loopIdOf, readRunLog, resumeGoalMemory, saveGoalReport, savePreflightReport, startGoalMemory } from "./goal_memory.ts";
 import { extractUrls, type IterStat, type LocStat, type LoopBlock, type LoopMetrics, type LoopOutcome, normalizeToolName, parseNumstat, renderLoopReport, stallSignature, summarizeLoop } from "./loop_report.ts";
 import { type LoopDial, clampDialRow, loopVerdict } from "./exec_policy.ts";
 import { type PendingCall, type PendingView, parseTaskCall, pendingSnapshot, settleToolCall, trackToolCall } from "./turn_pending.ts"; // P-STALL.2 (ADR-0263)
 import { CompactionWatch, HEALTH_DEFAULTS, HEALTH_PROBE_NOTE, RecoverMarker, RESUME_MAX_PER_RUN, buildResumeNote, healthVerdict, newEpisode, onActivity, onProbe, onRecover, resumeVerdict, type HealthAction, type HealthEpisode, type HealthInput, type HealthVerdict } from "./health_watch.ts"; // P-HEALTH.1; P-HEALTH.2 resume
-import { addInterject } from "./interject_store.ts"; // P-HEALTH.1: the probe rides the operator-note path
+import { addInterject, restartLine } from "./interject_store.ts"; // P-HEALTH.1: the probe rides the operator-note path
 import { DurationHistory, PROGRESS_TICK_MS, QUIET_MS, progressView, type ProgressView } from "./turn_progress.ts"; // P-PROGRESS.1
 import { PulseTracker, oldestCallStart, pulseVerdict, stoppedCallNote, type SubagentSignal } from "./call_pulse.ts"; // P-LIVENESS.1 (ADR-0418)
 import { stopCallProcesses, workerProcesses } from "./call_pulse_proc.ts"; // P-LIVENESS.1
@@ -102,7 +102,6 @@ import { aggregateRuns, type LoopRunRecord, type RunStats, summarizeRunStats, to
 import { addTurnSpend, type LoopSpend, newLoopSpend, normalizeBudget, overBudget } from "./loop_budget.ts";
 import { formatSpend } from "./loop_report.ts";
 import { assessReadiness, maturedGoalFrom, mergeMatured, parsePreflightJson, type PreflightSpec, preflightSystemPrompt, preflightUserPrompt, type ReadinessReport, relevantPriorRuns, renderLoopDesign, successCriteria, summarizePriorRuns } from "./loop_preflight.ts";
-import { execFileSync } from "node:child_process";
 import { type Automation, agentAutomationGate, listAutomations, nextDueAutomation, updateAutomation } from "./automations.ts";
 import { loadSpecFile, loadSpecTrust } from "../harness/agent/file_store.ts"; // P-AGENT.14: scheduled agent runs
 import { startAgentRun } from "./agent_run.ts"; // P-AGENT.14: same gated pipeline as the Builder's Run
@@ -115,7 +114,7 @@ import { slashCommandCreateDraft } from "../harness/commands/handoff.ts"; // P-C
 import type { UserCommand } from "../harness/commands/spec.ts";
 import type { SecretRequestView } from "./secret_intake_view.ts"; // P-SECRET-INTAKE.1 (ADR-0476)
 import { gateDenyReason } from "./gate_audit.ts";
-import { type ElicitationAnswer, type ExecChoice, type ExecClass, EXEC_TOOLS, askToolName, classifyCommand, classifyEval, elicitationAnswer, elicitationOptions, execCommand, execStore, execVerdict, recordExec } from "./exec_policy.ts";
+import { type ElicitationAnswer, type ExecChoice, type ExecClass, EXEC_TOOLS, askToolName, classifyCommand, classifyEval, denies, elicitationAnswer, elicitationOptions, execCommand, execStore, execVerdict, recordExec } from "./exec_policy.ts";
 import { toolFailureCommand, toolFailureDetail, toolFailureReason } from "./tool_failure.ts";
 import { writeShoppingSkillsOverlay } from "./shopping_skills.ts";
 
@@ -173,6 +172,13 @@ function egressTarget(tc: any): string | null {
 // Which extensions a session has, and in which order, is harness/launcher/omp_start.ts (P-GATE.2, ADR-0853). P-GATE-PATH.1
 // (ADR-0356): their paths come from repo_root.ts, never from import.meta.dir, which is virtual in a compiled engine.
 // P-TASK.3/4 (ADR-0028): the settings overlay every ACP session of LUCID gets.
+/** How often the chat's omp says what it has open, at most (harness/omp/open_work_extension.ts, docs/parity/lean-start.md);
+ *  the engine waits three of these for its word. */
+const OPEN_WORK_REPORT_MS = 2_000;
+/** What omp's word may hold: the entries of `open`, and the sessions kept. A session's name needs no bound of its own:
+ *  only a name the engine gave out itself is taken up. */
+const OPEN_WORK_OPEN_MAX = 16;
+const OPEN_WORK_SESSIONS_MAX = 64;
 const ACP_CONFIG = repoAsset("harness", "omp", "acp_config.yml");
 
 /** The settings overlays EVERY ACP omp child gets (master, util, fleet lane), in order: the static overlay
@@ -718,6 +724,11 @@ export type ChatEvent =
   // status ask, or canceled and resumed a wedged one in place. Kept in parity with the renderer's
   // chat_events.ts union (the two are mirrored at this one boundary, like every other variant here).
   | { type: "health"; action: "probe" | "recover"; reason: string; /** P-HEALTH.3: the run did not continue on its own, so the user has to act. Only then does the chat keep a note. */ needsUser?: boolean }
+  // docs/parity/lean-start.md: one line the transcript keeps as a small note (the agent process was replaced, or the
+  // conversation could not be opened again). The Rust app shows it (lucid-ui, ChatEvent::Note); the Electron renderer
+  // has no case for it.
+  | { type: "note"; text: string }
+  | { type: "extension-left-out"; name: string } // P-GATE.2 (ADR-0853): a tool or meter of LUCID did not load; the session goes on
   | { type: "done"; text?: string; model?: string; usageLimit?: boolean }; // text = the authoritative full assistant reply (reconciles lossy streaming); model/usageLimit = P-ACCT.2 (ADR-0831), the model the turn ran on and whether it died of a usage limit after output
 
 // The agent often writes/edits with a RELATIVE path (relative to the workspace it runs in). Preview +
@@ -816,15 +827,33 @@ class Backend {
   private catalogStale = false;
   /** When omp gave the lists; null once it has given them in this run and nothing changed since. */
   private listsAt: number | null = 0;
+  /** Where omp is told to say what it has open, and the name of the omp that runs now. */
+  private openWorkUrl: (() => string) | null = null;
+  private openWorkSpawn = "";
+  private openWorkMs = OPEN_WORK_REPORT_MS;
+  /** When each session of the running omp spoke last, and when it last named something open and what. */
+  private readonly openWork = new Map<string, { at: number; openAt: number; open: string }>();
+  private openWorkHeard: (() => void) | null = null;
+  /** The process and session the last prompt went to: a later prompt in the same session on another process tells the
+   *  agent that what the old one held is gone. */
+  private promptedIn: { acp: ACPClient; session: string } | null = null;
+  private restartWhy = "";
+  /** The conversation could not be opened again; the next prompt's stream says so once. */
+  private lostNote = "";
+  /** restart() let go of a session that had a prompt, and nobody has chosen a session since. */
+  private leftByRestart = false;
 
   /** Run omp only while it is needed. Called once, before the first request. */
-  startLean(o: { idleMs: number; neededElsewhere: () => string | null; sessionFile: (id: string) => string | undefined }): void {
+  startLean(o: { idleMs: number; neededElsewhere: () => string | null; sessionFile: (id: string) => string | undefined; openWorkUrl: () => string }): void {
     this.neededElsewhere = o.neededElsewhere;
+    this.openWorkUrl = o.openWorkUrl;
+    this.openWorkMs = Math.max(50, Math.min(OPEN_WORK_REPORT_MS, Math.floor(o.idleMs / 2))); // a short idle time is asked about as quickly
     this.idle = new IdleStop({
       idleMs: o.idleMs,
       runs: () => !!this.acp && !this.acp.isDead,
       busy: () => this.whyAwake(),
-      look: () => ompWork(this.acp!, (this.sessionId && o.sessionFile(this.sessionId)) || null, o.idleMs),
+      look: async () => (await ompWork(this.acp!, (this.sessionId && o.sessionFile(this.sessionId)) || null, o.idleMs)) ?? (await this.ompSaysOpen()),
+      stays: (why) => console.log(`[lean] omp stays: ${why}`),
       stop: () => this.fallAsleep(),
     });
     this.utilIdle = new IdleStop({
@@ -850,6 +879,50 @@ class Backend {
   /** Not to be stopped yet; one that sleeps is left asleep. */
   keepAwake(): void { this.idle?.used(); }
 
+  /** open_work_extension.ts in the omp that runs now says what `session` has open. Never a sign of use. */
+  noteOpenWork(r: { spawn: string; session: string; open: string[] }): boolean {
+    if (!this.idle || !r.spawn || r.spawn !== this.openWorkSpawn || !r.session) return false;
+    if (r.open.length > OPEN_WORK_OPEN_MAX) return false;
+    const now = performance.now();
+    const was = this.openWork.get(r.session);
+    if (!was) {
+      // A session is taken up only while it is the chat's, and only so many of them; one that has been silent for
+      // longer than any question looks back makes room.
+      if (r.session !== this.sessionId) return false;
+      if (this.openWork.size >= OPEN_WORK_SESSIONS_MAX) for (const [id, said] of this.openWork) if (said.at < now - 6 * this.openWorkMs) this.openWork.delete(id);
+      if (this.openWork.size >= OPEN_WORK_SESSIONS_MAX) return false;
+    }
+    const named = r.open.length > 0;
+    this.openWork.set(r.session, { at: now, openAt: named ? now : was?.openAt ?? -Infinity, open: named ? r.open[0]! : was?.open ?? "" });
+    if (r.session === this.sessionId) this.openWorkHeard?.();
+    return true;
+  }
+
+  /** omp's own word. Null only if the chat's session said after this question that it has nothing open, and no session
+   *  of this omp named something open in that time: a later empty answer does not take that back. No answer, an older
+   *  omp, an error: omp stays. */
+  private async ompSaysOpen(): Promise<string | null> {
+    const asked = performance.now();
+    const id = this.sessionId;
+    const wait = 3 * this.openWorkMs;
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const timer = setTimeout(resolve, wait);
+    this.openWorkHeard = resolve;
+    await promise;
+    clearTimeout(timer);
+    this.openWorkHeard = null;
+    const mine = id && id === this.sessionId ? this.openWork.get(id) : undefined;
+    if (!mine || mine.at < asked) return "omp did not say that nothing is open";
+    for (const said of this.openWork.values()) if (said.openAt >= asked - wait) return said.open;
+    return null;
+  }
+
+  /** The line for the agent, when the process that got the last prompt of this session is not the one that runs. */
+  private restartedLine(): string {
+    const was = this.promptedIn;
+    return was && was.session === this.sessionId && was.acp !== this.acp ? restartLine(this.restartWhy) : "";
+  }
+
   /** What speaks against stopping omp now, or null. */
   private whyAwake(): string | null {
     if (this.switchBlocker() || this.listener) return "a turn runs";
@@ -869,6 +942,7 @@ class Backend {
     this.starting = null;
     this.retired = old; // start() waits for its end
     void old.stop();
+    this.restartWhy = "after an idle time";
     console.log("[lean] omp was idle and is stopped until it is needed");
   }
 
@@ -904,6 +978,7 @@ class Backend {
       this.asleep = null;
       this.sessionId = null;
       this.memoryRecallDelivered = false;
+      this.lostNote = "The earlier conversation could not be opened again after an idle time. This message starts a new chat session; the agent does not know what was said before.";
       this.recordRecovery("session-unrecoverable", "not-recovered",
         "LUCID tried to reopen the chat session after an idle time and the agent no longer has it. The next message starts a new chat session.",
         [{ at, what: "The agent process was started again after an idle time." }, { at: Date.now(), what: `The agent could not open the session (${errText(e)}).` }]);
@@ -968,6 +1043,8 @@ class Backend {
   // THIS interactive turn only. NEVER persisted; cleared at every turn boundary. `execTurnAll` is the
   // compound-command equivalent (no single program to key on).
   private execTurnPrograms = new Set<string>();
+  /** P-GATE.2 (ADR-0853): LUCID's own extensions that did not load, until the window was told at the next turn. */
+  private readonly extensionsLeftOut = new Set<string>();
   private execTurnAll = false;
   // P-GOAL.13 (ADR-0067): the active unattended-loop dial (per-command-type Speed↔Risk ceiling) + the
   // blocks it caused. Set while a /goal loop runs; null otherwise. `loopIter` tags each block.
@@ -1326,8 +1403,11 @@ class Backend {
         // P-INTERJECT.1: the master session drains operator notes addressed to "master".
         const wsCwd = currentWorkspace();
         const wsSecrets = workspaceSecretEnv(wsCwd);
+        this.openWork.clear();
+        this.openWorkSpawn = this.openWorkUrl ? crypto.randomUUID() : "";
+        const openWorkEnv: Record<string, string> = this.openWorkSpawn ? { LUCID_OPEN_WORK_URL: this.openWorkUrl!(), LUCID_OPEN_WORK_SPAWN: this.openWorkSpawn, LUCID_OPEN_WORK_MS: String(this.openWorkMs) } : {};
         const starts = SessionStart.of(ompArgv);
-        const sessionEnv = { ...interjectChildEnv("master"), ...masterSecretRequestEnv(), ...vaultRedactEnv(wsSecrets), ...starts?.env };
+        const sessionEnv = { ...interjectChildEnv("master"), ...masterSecretRequestEnv(), ...vaultRedactEnv(wsSecrets), ...openWorkEnv, ...starts?.env };
         const spawnPlan = await this.resolveSandboxPlan([ompArgv[0]!, ...inWorkspace(ompArgv.slice(1), wsCwd)], { ...wsSecrets, ...sessionEnv });
         // P-SANDBOX.16 (ADR-0397): a git the host never put on PATH (MinGit, scoop, GitHub Desktop's copy)
         // goes first on the agent's PATH - unless the plan already set PATH (the contained agent's git broker
@@ -1544,7 +1624,7 @@ class Backend {
               // always blocks. A block is recorded for the AAR. Default dial (unset) = safest (T0 only).
               if (this.goalActive && this.loopDial) {
                 // P-AUTO.FULL1 (ADR-0639): even a full-auto (T4) dial never runs a program the org's managed policy denies.
-                const managedDenied = !!cls.key && (execStore().denyPrograms ?? []).includes(cls.key);
+                const managedDenied = denies(execStore(), cls.key);
                 if (!managedDenied && loopVerdict(this.loopDial.shell, cls.tier) === "auto") return approveOpt();
                 this.loopBlocks.push({ iter: this.loopIter, tool: cls.key ?? "shell", tier: cls.tier, reason: managedDenied ? "managed-deny" : cls.alwaysPrompt ? "catastrophic" : "risk-dial" });
                 // P-ENT.2: a loop dial/catastrophic block is a SecurityEvent (fail-safe; never throws).
@@ -1638,7 +1718,7 @@ class Backend {
         acp.onStderr = (chunk) => {
           for (const line of chunk.split("\n")) {
             const absent = extensionLeftOut(line); // P-GATE.2 (ADR-0853)
-            if (absent) { console.error(`[extensions] ${absent.name} did not load and is left out: ${absent.reason}`); continue; }
+            if (absent) { this.extensionsLeftOut.add(absent.name); console.error(`[extensions] ${absent.name} did not load and is left out: ${absent.reason}`); continue; }
             // P-ASKSAGE.1 (ADR-0059): capture AskSage call diagnostics into the ring + echo to the dev
             // server console for terminal visibility. Best-effort parse — a malformed line is ignored.
             const di = line.indexOf("[ASKSAGE_DIAG]");
@@ -2174,6 +2254,8 @@ class Backend {
     // switchBlocker(), so this never widens a plain switch into a work-canceling path (#390).
     await this.stopGoalForSwitch();
     this.clearTurnRecovery();
+    this.leftByRestart = false;
+    this.lostNote = ""; // it was about the session that is left
     const { asleep, restarts } = this;
     this.asleep = null; // omp need not open the session that is left
     try { await this.start(); }
@@ -2193,6 +2275,8 @@ class Backend {
   async newSession(): Promise<void> {
     await this.stopGoalForSwitch(); // #460 case 1: same contract as loadSession above
     this.clearTurnRecovery();
+    this.leftByRestart = false;
+    this.lostNote = "";
     const { asleep, restarts } = this;
     this.asleep = null;
     try { await this.start(); }
@@ -2210,6 +2294,7 @@ class Backend {
     if (!options?.preserveTurn) this.clearTurnRecovery();
     // Detach before stopping so the exit handler knows this death was deliberate (no "[recover]" line).
     const old = this.acp;
+    if (!options?.preserveTurn && this.sessionId && this.promptedIn?.session === this.sessionId) this.leftByRestart = true;
     this.acp = null;
     if (old) { this.retired = old; try { void old.stop(); } catch { /* ignore */ } }
     try { this.utilAcp?.stop(); } catch { /* ignore */ } // P-KG-INGEST.4: respawn the util omp too (fresh env/keys)
@@ -2321,6 +2406,8 @@ class Backend {
       await this.modelReady();
       if (this.recoveryTurn !== turn) return;
       turn.sessionId = this.sessionId;
+      for (const name of this.extensionsLeftOut) onEvent({ type: "extension-left-out", name: partLabel(name) }); // the window names it
+      this.extensionsLeftOut.clear();
       // ADR-0217 + R-07 (#347): FAIL-CLOSED model policy. Force the model to one permitted by the AskSage
       // lockdown AND the managed allowed/denied lists before sending; when nothing qualifies, REFUSE the turn
       // rather than route to a denied provider. This is the authoritative enforcement (the renderer's
@@ -2365,8 +2452,18 @@ class Backend {
       // earlier turn, or while it was idle) open this prompt, right before the user's text.
       let carried = "";
       if (this.carriedNotes) { try { carried = this.carriedNotes(); } catch { carried = ""; } }
-      if (carried) content[0] = { type: "text" as const, text: `${head}${carried}\n\n${text}` };
       this.unsent = null;
+      // The process was replaced under this session (idle stop, crash, recovery): told once, in front of the prompt
+      // that is really sent, and shown in the transcript.
+      const restarted = this.restartedLine();
+      if (restarted) { carried = carried ? `${restarted}\n\n${carried}` : restarted; onEvent({ type: "note", text: restarted.replace(/^\[LUCID\] /, "") }); }
+      if (this.leftByRestart && this.promptedIn && this.promptedIn.session !== this.sessionId) this.lostNote ||= "The agent process was restarted after a change of settings or of the folder. This message starts a new chat session; the agent does not know what was said before.";
+      this.leftByRestart = false;
+      if (this.lostNote) { onEvent({ type: "note", text: this.lostNote }); this.lostNote = ""; }
+      if (carried) content[0] = { type: "text" as const, text: `${head}${carried}\n\n${text}` };
+      const promptedBefore = this.promptedIn;
+      this.promptedIn = { acp: this.acp!, session: this.sessionId! };
+      this.restartWhy = "";
       progressTimer = setInterval(this.progressTick, PROGRESS_TICK_MS);
       progressTimer.unref?.();
       arm(); // start the slow-notice clock now (covers silence BEFORE the first token)
@@ -2386,6 +2483,8 @@ class Backend {
           break;
         } catch (err) {
           const rec = this.recoverMark.take();
+          // Nothing came back: the prompt may not have been sent, so the next one says it again.
+          if (!rec && !sawOutput && restarted) this.promptedIn = promptedBefore;
           if (!rec) throw err; // a user Stop, or a genuine transport failure - the existing error path owns it
           await this.recovering?.catch(() => { /* a failed reload shows up as a null sessionId below */ });
           if (this.recoveryTurn !== turn) return;
@@ -2401,10 +2500,13 @@ class Backend {
           this.listener = sink;
           this.turnSink = sink;
           this.askActive = true;
-          content = [{ type: "text" as const, text: buildResumeNote({
+          const again = this.restartedLine();
+          content = [{ type: "text" as const, text: (again ? `${again}\n\n` : "") + buildResumeNote({
             request: text, progress: turn.text, pending: rec.pending,
             stalledMs: rec.silentMs, attempt: resumes, max: RESUME_MAX_PER_RUN,
           }) }];
+          if (again) onEvent({ type: "note", text: again.replace(/^\[LUCID\] /, "") });
+          if (this.acp && this.sessionId) this.promptedIn = { acp: this.acp, session: this.sessionId };
           arm(); // the resumed run gets a fresh silence clock
         }
       }
@@ -2539,7 +2641,7 @@ class Backend {
     const resumed = opts.resume ? resumeGoalMemory(currentWorkspace(), opts.resume) : null;
     // P-GOAL.9: a stable id shared by the memory file and the After-Action Report (same `<id>-<slug>`
     // stem). When resuming, reuse the existing file's id so the report lands beside it.
-    const loopId = resumed ? (resumed.mem.rel.split("/").pop()?.split("-")[0] || Date.now().toString(36)) : Date.now().toString(36);
+    const loopId = resumed ? (loopIdOf(resumed.mem.rel) || Date.now().toString(36)) : Date.now().toString(36);
     const mem: GoalMemory | null = resumed ? resumed.mem : startGoalMemory(currentWorkspace(), loopId, { goal, condition, command });
     if (mem) onEvent({ type: "goal-memory", path: mem.rel });
     const memNote = mem ? ` Your durable progress memory is the file ${mem.rel} (it records what's done across iterations).` : "";
@@ -2555,7 +2657,7 @@ class Backend {
     const perIteration: IterStat[] = [];
     // LOC: pin a baseline COMMIT now; at the end, diff the tree against it (captures committed-since +
     // uncommitted) and subtract any changes that were already present at start. Best-effort, git-only.
-    const startRef = this.gitHead();
+    const startRef = await this.gitHead();
     const startDiff = startRef ? await this.gitDiffVs(startRef) : null;
     let terminalOutcome: LoopOutcome = "stopped";
     let terminalReason = `stopped: hit the ${maxIters}-iteration cap without meeting the condition`;
@@ -2689,9 +2791,9 @@ class Backend {
 
   /** P-GOAL.9: the current HEAD commit, or null when the workspace isn't a git repo / git is absent.
    *  Best-effort and quick (5s cap); a missing baseline just means the report shows "LOC n/a". */
-  private gitHead(): string | null {
-    try { return execFileSync(gitExe(), ["rev-parse", "HEAD"], { cwd: currentWorkspace(), encoding: "utf8", timeout: 5_000, stdio: ["ignore", "pipe", "ignore"] }).trim() || null; }
-    catch { return null; }
+  private async gitHead(): Promise<string | null> {
+    const r = await hostGit(currentWorkspace(), ["rev-parse", "HEAD"], { timeoutMs: 5_000 });
+    return r.ok ? r.out.trim() || null : null;
   }
   /** P-GOAL.9: parsed `git diff --numstat <ref>` for the working tree vs `ref` (tracked changes,
    *  staged + unstaged + committed-since). Null on any git failure or refusal: LOC tracking is best-effort.
@@ -2734,14 +2836,16 @@ class Backend {
   }
 
   /** P-GOAL.12 (ADR-0057): the branches + worktrees the Pre-Flight Audit offers as loop scope. Best-effort. */
-  private gitLines(args: string[]): string[] {
-    try { return execFileSync(gitExe(), args, { cwd: currentWorkspace(), encoding: "utf8", timeout: 5_000, maxBuffer: 2 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] }).split("\n").map((s) => s.trim()).filter(Boolean); }
-    catch { return []; }
+  private async gitLines(args: string[]): Promise<string[]> {
+    const r = await hostGit(currentWorkspace(), args, { timeoutMs: 5_000, cap: 2 * 1024 * 1024 });
+    return r.ok && !r.capped ? r.out.split("\n").map((s) => s.trim()).filter(Boolean) : [];
   }
-  loopScopes(): { current: string; branches: string[]; worktrees: string[] } {
-    const current = this.gitLines(["rev-parse", "--abbrev-ref", "HEAD"])[0] ?? "";
-    const branches = this.gitLines(["branch", "--format=%(refname:short)"]);
-    const worktrees = this.gitLines(["worktree", "list", "--porcelain"]).filter((l) => l.startsWith("worktree ")).map((l) => l.slice(9).trim());
+  async loopScopes(): Promise<{ current: string; branches: string[]; worktrees: string[] }> {
+    const [head, branches, listed] = await Promise.all([
+      this.gitLines(["rev-parse", "--abbrev-ref", "HEAD"]), this.gitLines(["branch", "--format=%(refname:short)"]), this.gitLines(["worktree", "list", "--porcelain"]),
+    ]);
+    const current = head[0] ?? "";
+    const worktrees = listed.filter((l) => l.startsWith("worktree ")).map((l) => l.slice(9).trim());
     return { current, branches, worktrees };
   }
 

@@ -228,6 +228,9 @@ export function gitSweeps(command: string): GitSweep[] {
   return out;
 }
 
+/** A refusal names git and the subcommand, never the command line (it can carry a message or a token). */
+const SWEEP_NAME: Record<SweepKind, string> = { "add-all": "git add -A", "add-update": "git add -u", "commit-all": "git commit -a", "stash-all": "git stash" };
+
 export type DirtyFile = { path: string; owner: Owner | null };
 
 const OWNER_FILES_CAP = 8;
@@ -257,7 +260,7 @@ export function sweepDecision(input: { sweeps: GitSweep[]; me: Owner; dirty: Dir
   if (foreign.size === 0) return { block: false };
   const owners = [...foreign.values()].sort((a, b) => (a.owner.name < b.owner.name ? -1 : a.owner.name > b.owner.name ? 1 : 0));
   const first = input.sweeps[0]!;
-  const lines = [`Refused: \`${first.text}\` would sweep uncommitted edits owned by another session in this checkout.`];
+  const lines = [`Refused: \`${SWEEP_NAME[first.kind]}\` would sweep uncommitted edits owned by another session in this checkout.`];
   for (const o of owners) lines.push(`- "${o.owner.name}" (${o.owner.id}): ${fileList(o.files.sort(), OWNER_FILES_CAP)}`);
   if (unowned.length > 0) lines.push(`Warning: unowned dirty files (no session on record; likely the operator): ${fileList(unowned.sort(), UNOWNED_CAP)}`);
   const suggestion = mine.length > 0

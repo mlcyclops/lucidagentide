@@ -52,6 +52,12 @@ describe.skipIf(process.platform === "win32")("a session starts when its extensi
         }
       }
 
+      test("chat: every extension loads, in a second session of the same omp too", async () => {
+        // omp reads LUCID's extension files again for each main session; a part that can be read once only was left out from the second on.
+        const o = await run({ ...at(place), steps: ["new", "new"] });
+        expect({ ran: o.ran, leftOut: o.log.split("\n").filter((l) => l.includes("is left out")), told: o.steps.map((s) => s.said.includes("extension-left-out")) }).toEqual({ ran: [1, 2], leftOut: [], told: [false, false] });
+      });
+
       test("chat: a sub-agent's tools run, and the gate judges them", async () => {
         const o = await run({ ...at(place), calls: [subAgent([write("sub-plain"), writeBlocked("sub-blocked")]), wait] });
         expect(Object.keys(o.files).sort()).toEqual(["plain1", "sub-plain"]);
@@ -64,6 +70,16 @@ describe.skipIf(process.platform === "win32")("a session starts when its extensi
         expect({ prompts: no.prompts, ran: no.ran, blockedRan: no.blockedRan }).toEqual({ prompts: [1], ran: [1], blockedRan: [] });
         expect(no.steps[1]!.said).toContain(cases["a part registers nothing"]!.reads!);
         expect(no.steps[1]!.said).toContain("Reinstall LUCID to repair it");
+      });
+
+      test("chat: without the part that says what omp has open the session starts, and omp is not stopped when idle", async () => {
+        for (const text of [null, "export default () => { throw new Error('no'); };\n"]) {
+          const o = await run({ ...at(place), steps: ["new", "stay"], change: { "harness/omp/open_work_extension.ts": text } });
+          expect({ prompts: o.prompts, ran: o.ran, blockedRan: o.blockedRan }).toEqual({ prompts: [1, 2], ran: [1, 2], blockedRan: [] });
+          for (const s of o.steps) expect(s.said).not.toMatch(/omp was stopped|Reinstall LUCID/);
+          expect(o.log).toContain("[extensions] open_work_extension did not load and is left out");
+          expect(o.steps.map((s) => s.said.includes('{"type":"extension-left-out","name":"stopping the agent process while it is idle (open_work_extension)"}'))).toEqual([true, false]); // the window is told, once
+        }
       });
 
       test("the start's value is neither in a tool's environment nor in a log", async () => {

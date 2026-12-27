@@ -31,7 +31,7 @@ import { validAccountName, type StoredAccount } from "./account_policy.ts"; // P
 import { remoteAgentMcpServers } from "../harness/mcp/registry.ts";
 import { pluginMcpServers } from "./plugins/mcp.ts"; // P-PLUGINS.2 (ADR-0462)
 import { DEFAULT_RELAY_URL } from "@oh-my-pi/pi-wire"; // P-COLLAB.3: the public-relay fallback origin
-import { baseUrlOrigin, HostConfirmRequired, sanitizeModelCompat, validateLocalProvider, vaultBindingReasons, type LocalModelDef, type LocalProviderDef } from "./local_providers.ts";
+import { baseUrlOrigin, HostConfirmRequired, localProviderOwnVaultRef, sanitizeModelCompat, validateLocalProvider, vaultBindingReasons, type LocalModelDef, type LocalProviderDef } from "./local_providers.ts";
 import { isLocalModel } from "./renderer/model_families.ts"; // cloud-only default: explicit-choice migration
 import { sanitizeAnnounced } from "./renderer/world_update_keys.ts"; // P-WORLDS.UPDATE1 (ADR-0685); import-free (ADR-0695)
 import { isUiPrefKey, isUiPrefValue, sanitizeUiPrefs, type UiPrefKey } from "./renderer/ui_pref_keys.ts"; // P-VIZ.PREFS1 (ADR-0697), P-FIRSTRUN.1 (ADR-0698); import-free
@@ -424,7 +424,16 @@ export function collabP2PConfig(): CollabP2PConfig {
 export function setCollabP2P(patch: { preferDirect?: boolean; iceUrls?: string[]; turnUsername?: string; turnCredential?: string }): GuiSettings {
   const s = load();
   if (patch.preferDirect !== undefined) s.collabPreferDirectP2P = !!patch.preferDirect;
-  if (patch.iceUrls !== undefined) s.collabIceUrls = patch.iceUrls.filter((u) => typeof u === "string" && u.trim()).map((u) => u.trim());
+  if (patch.iceUrls !== undefined) {
+    const before = new Set(Array.isArray(s.collabIceUrls) ? s.collabIceUrls : []);
+    s.collabIceUrls = patch.iceUrls.filter((u) => typeof u === "string" && u.trim()).map((u) => u.trim());
+    // The credential was entered for the TURN servers of that time: a new one gets it only when it comes along. An
+    // empty field brings none: the Share form sends one while the vault cannot be read.
+    if (!patch.turnCredential?.trim() && s.collabIceUrls.some((u) => /^turns?:/i.test(u) && !before.has(u))) {
+      delete s.collabTurnCredential;
+      s.collabTurnCredentialRef = "";
+    }
+  }
   if (patch.turnUsername !== undefined) s.collabTurnUsername = patch.turnUsername.trim();
   if (patch.turnCredential !== undefined) s.collabTurnCredential = patch.turnCredential.trim();
   save(s); return s;
@@ -599,6 +608,8 @@ export function upsertMcpServer(e: { id?: string; name: string; transport?: "htt
   const s = load(); s.mcpServers = s.mcpServers ?? [];
   const id = e.id || `mcp-${randomUUID().slice(0, 8)}`;
   const entry: McpServerEntry = { id, name: e.name.trim() || "MCP server", transport: e.transport ?? "http", url: e.url.trim(), token: e.token?.trim() || undefined, enabled: e.enabled ?? true };
+  // Saved without a token, the entry says that it has none: what the vault holds under its name is not its token.
+  if (!entry.token) entry.tokenRef = "";
   const i = s.mcpServers.findIndex((x) => x.id === id);
   if (i >= 0) s.mcpServers[i] = entry; else s.mcpServers.push(entry);
   save(s); return entry;
@@ -667,11 +678,32 @@ export function upsertLocalProvider(def: LocalProviderDef, opts: { confirmOrigin
   const vaultRef = clean.vaultRef ?? "";
   if (reasons.length && (opts.confirmOrigin !== origin || opts.confirmVaultRef !== vaultRef)) throw new HostConfirmRequired(origin, vaultRef, reasons);
   const i = s.localProviders.findIndex((x) => x.id === clean.id);
+  const own = localProviderOwnVaultRef(clean.id);
+  const unnamed = i >= 0 && s.localProviders[i]!.vaultRef === own && clean.vaultRef !== own;
   if (i >= 0) s.localProviders[i] = clean; else s.localProviders.push(clean);
-  save(s); return clean;
+  if (unnamed) saveDroppingOwnKey(s, clean.id); else save(s);
+  return clean;
+}
+/** A provider's own key was stored for that provider's host. Once the provider is gone or no longer names it, the key
+ *  goes too, so a later provider with the same id cannot take it along to another host. In a sender that is when the
+ *  owner has confirmed the change: a refused or unanswered one leaves the provider and its key as they were. */
+function saveDroppingOwnKey(s: GuiSettings, id: string): void {
+  const ref = localProviderOwnVaultRef(id);
+  const file = settingsFile();
+  const drop = (): void => {
+    try {
+      if ((sharedFile(file).localProviders ?? []).some((x) => x.id === id && x.vaultRef === ref)) return;
+      removeSecrets(engineVaultDir(file), [ref]);
+    } catch (e) { console.error(`[settings] ${String((e as Error)?.message ?? e).slice(0, 200)}`); }
+  };
+  const sent = sender ? saveAsSender(file, s, sender) : (save(s), null);
+  if (!sent) return drop();
+  // Unanswered: the owner may have written it, so the file is asked again once the change is over everywhere.
+  void sent.then((error) => { if (!error) drop(); else if (error === SETTINGS_UNCONFIRMED) setTimeout(drop, UNSURE_MS).unref(); });
 }
 export function removeLocalProvider(id: string): void {
-  const s = load(); s.localProviders = (s.localProviders ?? []).filter((x) => x.id !== id); save(s);
+  const s = load(); s.localProviders = (s.localProviders ?? []).filter((x) => x.id !== id);
+  saveDroppingOwnKey(s, id);
 }
 export function setLocalProviderEnabled(id: string, enabled: boolean): void {
   const s = load(); const e = (s.localProviders ?? []).find((x) => x.id === id); if (e) { e.enabled = enabled; save(s); }
@@ -1126,9 +1158,27 @@ function applySent(changes: SettingsChange[], expires: number): ChangeResult {
   }
   return { result: "done" };
 }
+/** Where a slot's secret is sent, each address as it is written. What is no text counts as an address of its own. */
+function sentTo(x: SecretSlot): string[] {
+  const one = (v: unknown, turnOnly: boolean): string[] =>
+    typeof v === "string" ? (!turnOnly || /^turns?:/i.test(v.trim()) ? [v.trim()] : []) : v == null ? [] : [JSON.stringify(v)];
+  if (x.base === "turn:credential") { const urls = x.o.collabIceUrls; return Array.isArray(urls) ? urls.flatMap((u) => one(u, true)) : one(urls, true); }
+  return x.base.startsWith("mcp:") && typeof x.o.id === "string" && x.o.id ? one(x.o.url, false) : [];
+}
+/** An entry of `now` that has a new address and still names the secret it named in `before` names none: whoever
+ *  sends a new address sends the name of its secret with it. */
+function unnameMoved(before: GuiSettings, now: GuiSettings): void {
+  const was = new Map(secretSlots(before).map((x) => [x.base, { to: sentTo(x), name: x.o[x.refField] }]));
+  for (const x of secretSlots(now)) {
+    const old = was.get(x.base);
+    if (old && x.o[x.refField] === old.name && sentTo(x).some((a) => !old.to.includes(a))) x.o[x.refField] = "";
+  }
+}
 /** Owner: write `next` (the file's settings without secrets) with `changes`, and the secrets `from` carries. */
 function writeMerged(file: string, from: GuiSettings, next: GuiSettings, changes: readonly SettingsChange[], expires?: number): void {
+  const before = structuredClone(next);
   applySettings(next, changes);
+  unnameMoved(before, next);
   hydrateSecrets(next, secretsOf(from));
   const base = baselines.get(from);
   if (base) baselines.set(next, base);
@@ -1197,7 +1247,8 @@ function loadShared(file: string): GuiSettings {
   return s;
 }
 
-function saveAsSender(file: string, s: GuiSettings, to: SettingsSender): void {
+/** Returns the owner's answer to the change it sent (an error, or none when it is on disk); null when nothing changed. */
+function saveAsSender(file: string, s: GuiSettings, to: SettingsSender): Promise<string | null> | null {
   const seen = loaded.get(s);
   if (!seen) throw notLoaded();
   const dir = engineVaultDir(file);
@@ -1217,11 +1268,14 @@ function saveAsSender(file: string, s: GuiSettings, to: SettingsSender): void {
   }
   const changes = diffSettings(asWritten(seen.raw), after);
   loaded.set(s, { raw: after, secrets });
+  let sent: Promise<string | null> | null = null;
   if (changes.length) {
     const added = Object.keys(set).filter((ref) => !ref.startsWith("key:"));
-    void to.send(changes).then((error) => { if (error && added.length) dropRefused(file, added, error === SETTINGS_UNCONFIRMED ? UNSURE_MS : 0); });
+    sent = to.send(changes);
+    void sent.then((error) => { if (error && added.length) dropRefused(file, added, error === SETTINGS_UNCONFIRMED ? UNSURE_MS : 0); });
   }
   if (keys.length) to.credentialsChanged();
+  return sent;
 }
 /** How long after a change nobody answered the file is asked again: by then its time is over everywhere. */
 const UNSURE_MS = 10_000;

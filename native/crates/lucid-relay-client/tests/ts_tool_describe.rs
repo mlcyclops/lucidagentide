@@ -116,7 +116,7 @@ fn ts_tool_describe_nothing_known_is_still_a_sentence_keyed_on_the_kind() {
     assert_eq!(describe_tool(&call("task")).verb, "Delegating");
 }
 
-/// Not in the TS file: the argument branches the source names.
+/// The argument branches the source names.
 #[test]
 fn argument_subjects_follow_json_parse() {
     let read = |input: &str| {
@@ -143,7 +143,7 @@ fn argument_subjects_follow_json_parse() {
     assert_eq!(read(&fits), format!("Reading {fits}"));
 }
 
-/// Not in the TS file: commands and intents stay out of `Debug`.
+/// Commands and intents stay out of `Debug`.
 #[test]
 fn debug_prints_no_content() {
     let c = ToolCall {

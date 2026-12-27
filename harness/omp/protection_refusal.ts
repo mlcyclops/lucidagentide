@@ -40,6 +40,7 @@ const LABELS: Record<string, string> = {
   judgment_extension: "the second opinion on answers",
   stream_beat_extension: "the sign of life during long calls",
   usage_capture_extension: "the usage meter",
+  open_work_extension: "stopping the agent process while it is idle",
   token_speed_extension: "the token speed meter",
   lucid_theme_extension: "LUCID's terminal look",
   lucid_welcome_extension: "LUCID's terminal welcome",

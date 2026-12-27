@@ -22,7 +22,7 @@ AppX/MSIX package. Upgrades happen in place and never touch user data.
 | Signature | **signed in CI** (exe, msi, appx) by Azure Artifact Signing as `CN=TECHLEAD 187 LLC`, RFC 3161 timestamped (ADR-0447, `desktop/SIGNING.md`); the publisher's certificate chains to Microsoft's public root, so devices need no extra trust. An org can still re-sign post-build with its own cert (see 2) |
 | Upgrade behavior | MSI major upgrade replaces only what the package owns under Program Files; MSIX updates by version on the same identity |
 | User data | `%APPDATA%\LucidAgentIDE` (+ `%LOCALAPPDATA%` cache): settings, the encrypted knowledge graph, `knowledge.duckdb`, the audit log. **Never packaged, never touched** on upgrade or uninstall |
-| Admin policy | `%ProgramData%\LucidAgentIDE\managed-config.json`: **not packaged** (deployed via ADR-A010 GPO/ADMX or Intune), so upgrades never clobber it |
+| Admin policy | `C:\ProgramData\LucidAgentIDE\managed-config.json`: **not packaged** (deployed via ADR-A010 GPO/ADMX or Intune), so upgrades never clobber it |
 
 Only x64 is built today (matches every other platform's published arch).
 
@@ -37,7 +37,15 @@ file ships in the MSI or the AppX:
   `%APPDATA%` alone. MSIX is stricter still: per-user app data survives updates by
   design.
 - **Admin policy** (`managed-config.json`) is deployed out of band (ADR-A010), not
-  by these packages.
+  by these packages. The machine file wins over Group Policy per setting, and both win
+  over a file named by `LUCID_MANAGED_CONFIG`, which is then not used. A policy that is
+  present and cannot be read puts the strictest settings in force until it is repaired
+  (see the policy section of `docs/compliance/README.md`). LUCID reads Group Policy with
+  `reg.exe` and, where that is not allowed to answer, with Windows PowerShell. Allow at
+  least one of the two for the user: with neither, LUCID cannot tell whether a policy
+  exists and applies the strictest settings. The machine file is
+  `C:\ProgramData\LucidAgentIDE\managed-config.json`. To change it later, write a
+  new one and rename it into place, so that LUCID never reads a half-written policy.
 - **The UpgradeCode is the whole contract.** Same UpgradeCode + higher
   `ProductVersion` = in-place upgrade. A changed UpgradeCode = a second product
   side by side, broken supersedence, orphaned installs. That is why the value is

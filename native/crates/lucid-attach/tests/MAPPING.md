@@ -89,7 +89,7 @@ boundaries. `validSample` (renderer) is not ported, so its `toBe(html)` assert i
 | columnIndex | ts_ooxml_text_helpers_column_index |
 | resolvePartPath stays inside the package | ts_ooxml_text_helpers_resolve_part_path_stays_inside_the_package |
 
-`tests/char_ooxml_text.rs` (19) covers the hostile cases the TS tests do not: every truncation of an archive,
+`tests/char_ooxml_text.rs` (19) covers the hostile cases: every truncation of an archive,
 a cut deflate stream, lying sizes and offsets, ZIP64 and split archives, duplicate names, the total budget, BOM
 and non-UTF-8 parts, unterminated markup, a shared string repeated across a row or dropped rows, the row budget
 after collapsing, compressed bytes in the total budget, and error lengths. `tests/alloc_ooxml_text.rs` (1) measures

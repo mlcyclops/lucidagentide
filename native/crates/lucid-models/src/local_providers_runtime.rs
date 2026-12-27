@@ -30,7 +30,7 @@ use crate::local_providers::{
 use crate::{fsio, js};
 
 /// `models.yml` and the id list are read, merged and written as one step, or two launches at once
-/// each drop the other's result. Another process is not kept out, as in TS.
+/// each drop the other's result.
 static ONE_LAUNCH: Mutex<()> = Mutex::new(());
 
 /// Largest `models.yml` or id list read; a larger one is left alone.

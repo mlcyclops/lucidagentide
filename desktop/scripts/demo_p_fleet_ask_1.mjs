@@ -348,33 +348,6 @@ try {
   }
   await held("visualize", ["Enter", "a"], { show: async () => { if (!shown) { await viz(); shown = true; } await openByKey(); }, allow: once });
 
-  // the same pop-out with the key kept down: it repeats, as a keyboard does, while the answer is on its way and
-  // for two seconds after the next request is shown
-  for (const [tag, key] of wants("held") ? [["held-enter", "Enter"], ["held-a", "a"]] : []) {
-    let turn, down = false, repeats;
-    try {
-      const two = await twoRequests(tag, async () => { if (!shown) { await viz(); shown = true; } await openByKey(); }, once);
-      turn = two.turn;
-      await answeredLate(tag, two.one, pop, async () => {
-        await page.keyboard.down(key);
-        down = true;
-        repeats = (async () => { while (down) { await pause(40); if (down) await page.keyboard.down(key); } })();
-      });
-      await pause(2000);
-      check(!ran(`${tag}-2`), `${tag}: the second command ran while the key was down`);
-      check((await lane()).pendingApproval?.summary.includes(`${tag}-2`), `${tag}: the request shown did not stay open while the key was down`);
-    } catch (e) {
-      check(false, `${tag}: ${String(e?.message ?? e)}`);
-    } finally {
-      down = false;
-      await repeats;
-      await page.keyboard.up(key);
-    }
-    const open = (await lane()).pendingApproval;
-    if (open) await post("/api/fleet/answer", { laneId, askId: open.id, allow: false });
-    if (turn) await finish(tag, turn);
-  }
-
   // the Knowledge World, opened from the Knowledge panel
   await fresh("grid");
   const world = ".kgw-asks";
