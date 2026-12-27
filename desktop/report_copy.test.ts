@@ -195,7 +195,10 @@ describe("the copy of a remote", () => {
     settings([work]);
     expect((await collect([work], undefined, { LUCID_DATA_ROOT: app }))[0]!.fetch).toEqual({ ok: true });
     expect((await child({}, { LUCID_DATA_ROOT: app })).listed[0]!.lastActive).toBeGreaterThan(0);
-    expect(readdirSync(join(app, "report-copies")).sort()).toEqual([expect.stringMatching(/^[0-9a-f]{64}\.git$/), "empty.git"]);
+    // The copy is named by a hash, which sorts before or after "empty.git" depending on its first digit.
+    const kept = readdirSync(join(app, "report-copies"));
+    expect(kept).toContain("empty.git");
+    expect(kept.filter((n) => n !== "empty.git")).toEqual([expect.stringMatching(/^[0-9a-f]{64}\.git$/)]);
     expect(existsSync(join(root, "data"))).toBe(false);
   }, 30_000);
 
