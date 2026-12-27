@@ -6,16 +6,19 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use serde::Deserialize;
 use serde::de::{Deserializer, Error as _};
+use serde::{Deserialize, Serialize};
 
 const EMBEDDED: &str = include_str!("../../../../docs/parity/engine-owners.json");
 
 /// Chat, agents and what shares memory with them (`BOUND` in `desktop/engine_owners.ts`).
 const BOUND: &str = "center";
+/// The engine needs the part of a sender when it gives this one up (`docs/parity/settings-path.md`), and this program
+/// cannot give it that yet.
+const SETTINGS: &str = "settings";
 
 /// An engine that can own a group.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 #[non_exhaustive]
 pub enum Owner {
@@ -34,11 +37,24 @@ pub struct Group {
     _step: u8,
     owner: Owner,
     routes: Vec<Route>,
-    #[serde(rename = "files")]
-    _files: Vec<StateFile>,
+    /// `METHOD /path` of requests this program may still ask the TypeScript engine for when it owns the group itself.
+    #[serde(default)]
+    lent: Vec<String>,
+    files: Vec<StateFile>,
 }
 
 impl Group {
+    /// A `GET` or `POST` of a path without stars that is one of its own routes.
+    fn may_lend(&self, lent: &str) -> bool {
+        Route::parse(lent).is_some_and(|l| {
+            !l.path.contains('*')
+                && l.method
+                    .as_deref()
+                    .filter(|m| ["GET", "POST"].contains(m))
+                    .is_some_and(|m| self.routes.iter().any(|r| r.rank(m, &l.path).is_some()))
+        })
+    }
+
     /// Its name in the table.
     pub fn name(&self) -> &str {
         &self.name
@@ -47,6 +63,11 @@ impl Group {
     /// The engine that answers its routes and writes its files.
     pub fn owner(&self) -> Owner {
         self.owner
+    }
+
+    /// Whether it has state files. One without them has nothing that two programs could write at once.
+    pub fn has_files(&self) -> bool {
+        !self.files.is_empty()
     }
 }
 
@@ -184,6 +205,14 @@ impl OwnerTable {
                 )));
             }
         }
+        for group in &file.groups {
+            if let Some(lent) = group.lent.iter().find(|l| !group.may_lend(l)) {
+                return Err(serde_json::Error::custom(format!(
+                    "{lent:?} is not a request that the group {:?} can lend",
+                    group.name
+                )));
+            }
+        }
         Ok(Self {
             groups: file.groups,
         })
@@ -194,7 +223,7 @@ impl OwnerTable {
     ///
     /// # Errors
     /// The text is not such an object, names a group the table does not have or an owner nobody knows, or gives away
-    /// the group the TypeScript engine cannot run without.
+    /// a group the TypeScript engine cannot run without yet.
     pub fn with_owners(&self, text: &str) -> Result<Self, serde_json::Error> {
         let owners: BTreeMap<String, Owner> = serde_json::from_str(text)?;
         let mut table = self.clone();
@@ -205,16 +234,40 @@ impl OwnerTable {
             })?;
             group.owner = owner;
         }
-        if table
-            .groups
-            .iter()
-            .any(|g| g.name == BOUND && g.owner == Owner::Rust)
-        {
+        let bound = |g: &&Group| [BOUND, SETTINGS].contains(&g.name()) && g.owner == Owner::Rust;
+        if let Some(group) = table.groups.iter().find(bound) {
             return Err(serde_json::Error::custom(format!(
-                "the TypeScript engine cannot run without the group {BOUND:?}"
+                "the TypeScript engine cannot run without the group {:?} yet",
+                group.name
             )));
         }
         Ok(table)
+    }
+
+    /// Whether this program may ask the TypeScript engine for this request although it owns the group itself. The
+    /// request then carries the mark of [`crate::internal::InternalCalls::mark`].
+    pub fn is_lent(&self, method: &str, path: &str) -> bool {
+        let lent = |g: &Group| {
+            let mut lent = g.lent.iter().filter_map(|l| l.split_once(' '));
+            lent.any(|l| l == (method, path))
+        };
+        self.group_of(method, path).is_some_and(lent)
+    }
+
+    /// Whether every group has the same owner in both.
+    pub fn same_owners(&self, other: &Self) -> bool {
+        let owners = |t: &Self| {
+            t.groups
+                .iter()
+                .map(|g| (g.name.clone(), g.owner))
+                .collect::<BTreeMap<_, _>>()
+        };
+        owners(self) == owners(other)
+    }
+
+    /// Every group.
+    pub fn groups(&self) -> impl Iterator<Item = &Group> {
+        self.groups.iter()
     }
 
     /// The group a request belongs to: the one place that decides it. `path` is what [`engine_path`] gives. `None`
@@ -305,8 +358,24 @@ mod tests {
             r#"{ "skills": "nobody" }"#,
             r#"{ "skills": null }"#,
             r#"{ "center": "rust" }"#,
+            r#"{ "settings": "rust" }"#,
         ] {
             assert!(t.with_owners(refused).is_err(), "{refused}");
+        }
+    }
+
+    #[test]
+    fn only_the_listed_requests_are_lent() {
+        let t = OwnerTable::embedded();
+        assert!(t.is_lent("GET", "/api/memory"));
+        assert!(t.is_lent("POST", "/api/usage/limits/report"));
+        for (method, path) in [
+            ("POST", "/api/memory"),
+            ("GET", "/api/memory/"),
+            ("GET", "/api/usage"),
+            ("GET", "/api/nobody"),
+        ] {
+            assert!(!t.is_lent(method, path), "{method} {path}");
         }
     }
 

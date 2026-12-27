@@ -31,6 +31,7 @@ use tokio::time::{Sleep, sleep, timeout};
 use crate::bundled::{self, Bundled};
 use crate::compare::Compare;
 use crate::engine::{Engine, EngineState, NOT_IT};
+use crate::internal::InternalCalls;
 use crate::line::{Kept, Line};
 use crate::link::{self, Stream};
 use crate::log;
@@ -133,7 +134,7 @@ const FILES_BESIDE: u64 = 80;
 pub struct FrontDoor {
     public_port: u16,
     engine: watch::Receiver<EngineState>,
-    owners: OwnerTable,
+    owners: watch::Receiver<OwnerTable>,
     limits: Limits,
     late: Arc<Semaphore>,
     /// The group `reports`, for when the table gives it to this program.
@@ -145,6 +146,8 @@ pub struct FrontDoor {
     compare: Option<Arc<Compare>>,
     /// The group `bundled`, for when the table gives it to this program.
     bundled: Option<Arc<Bundled>>,
+    /// Marks what this program passes on for a group of its own.
+    internal: Option<InternalCalls>,
     kept: Arc<Kept>,
 }
 
@@ -153,7 +156,7 @@ impl FrontDoor {
     pub fn new(
         public_port: u16,
         engine: watch::Receiver<EngineState>,
-        owners: OwnerTable,
+        owners: watch::Receiver<OwnerTable>,
         limits: Limits,
     ) -> Self {
         Self {
@@ -166,9 +169,18 @@ impl FrontDoor {
             voice: None,
             compare: None,
             bundled: None,
+            internal: None,
             kept: Arc::default(),
             reports: None,
         }
+    }
+
+    /// Marks with `calls` the requests of a group of this program that the table lends to the TypeScript engine
+    /// ([`OwnerTable::is_lent`]). Without it that engine refuses them.
+    #[must_use]
+    pub fn with_internal(mut self, calls: InternalCalls) -> Self {
+        self.internal = Some(calls);
+        self
     }
 
     /// Answers the routes of the group `usage` with `usage` when the table gives the group to this program. Without
@@ -290,10 +302,26 @@ impl FrontDoor {
         }
     }
 
+    /// Who owns the group of a request by the owners that count now (they may change before the next request), the
+    /// name of the group when this program has a part for it, and whether this program owns it and the table lends the
+    /// request to the TypeScript engine.
+    fn owner_now(&self, method: &str, path: &str) -> (Option<Owner>, Option<&'static str>, bool) {
+        let owners = self.owners.borrow();
+        let group = owners.group_of(method, path);
+        let known = |g: &Group| {
+            ["usage", "bundled", "voice", "reports"]
+                .into_iter()
+                .find(|n| *n == g.name())
+        };
+        let owner = group.map(Group::owner);
+        let lent = owner == Some(Owner::Rust) && owners.is_lent(method, path);
+        (owner, group.and_then(known), lent)
+    }
+
     /// Checks a request and sends it on its way.
     fn start(
         &self,
-        request: Request<Incoming>,
+        mut request: Request<Incoming>,
         label: &Arc<str>,
         talk: &Talk,
     ) -> Result<Started, Refusal> {
@@ -318,11 +346,20 @@ impl FrontDoor {
         if first == Some("internal") {
             return Err(Refusal::Forbidden);
         }
-        let group = self.owners.group_of(request.method().as_str(), &path);
-        let is_usage = group.is_some_and(|g| g.name() == "usage");
-        let is_reports = group.is_some_and(|g| g.name() == "reports");
-        let is_voice = group.is_some_and(|g| g.name() == "voice");
-        if group.map(Group::owner) == Some(Owner::Rust) && is_voice {
+        let (owner, name, lent) = self.owner_now(request.method().as_str(), &path);
+        // The TypeScript engine answers it for this program only.
+        if let Some(calls) = self.internal.as_ref().filter(|_| lent) {
+            calls
+                .mark(request.headers_mut())
+                .map_err(|_| Refusal::NotServed)?;
+        }
+        let (is_usage, is_bundled, is_voice, is_reports) = (
+            name == Some("usage"),
+            name == Some("bundled"),
+            name == Some("voice"),
+            name == Some("reports"),
+        );
+        if owner == Some(Owner::Rust) && is_voice {
             let Some(voice) = self.voice.as_ref() else {
                 return Err(Refusal::NotServed);
             };
@@ -333,7 +370,7 @@ impl FrontDoor {
                 }
                 voice::Plan::Pass => {}
             }
-        } else if group.map(Group::owner) == Some(Owner::Rust) && is_reports {
+        } else if owner == Some(Owner::Rust) && is_reports {
             let Some(reports) = self.reports.as_ref() else {
                 return Err(Refusal::NotServed);
             };
@@ -347,12 +384,8 @@ impl FrontDoor {
                 }
                 reports::Plan::Pass => {}
             }
-        } else if group.map(Group::owner) == Some(Owner::Rust) {
-            if let Some(files) = self
-                .bundled
-                .as_ref()
-                .filter(|_| group.is_some_and(|g| g.name() == "bundled"))
-            {
+        } else if owner == Some(Owner::Rust) {
+            if let Some(files) = self.bundled.as_ref().filter(|_| is_bundled) {
                 return Ok(Started::Own(answer_bundled(
                     Arc::clone(files),
                     &request,

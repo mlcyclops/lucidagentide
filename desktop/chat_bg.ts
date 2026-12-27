@@ -9,6 +9,7 @@
 // off | ambient (a faint 25% wash) | flashlight (black background, revealed only under the cursor).
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mustOwn } from "./engine_owners.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -43,6 +44,7 @@ export function saveChatBg(patch: Partial<ChatBg>): { ok: boolean; error?: strin
   };
   if (!next.image) next.mode = "off"; // no image → nothing to display
   try {
+    mustOwn("settings");
     mkdirSync(DIR, { recursive: true });
     writeFileSync(FILE, JSON.stringify(next));
     return { ok: true, data: next };

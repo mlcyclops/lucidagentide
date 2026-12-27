@@ -39,7 +39,7 @@ use lucid_base::leftover_reaper::{
 use lucid_base::omp_helper::{self, OmpHelpers, Patience};
 use lucid_base::processes::own_start_ticks;
 use lucid_base::run_ledger::EngineRecord;
-use lucid_shell::engine::front_door;
+use lucid_shell::engine::front_door::{self, DoorSays};
 use lucid_shell::engine::launch::{
     self, EngineEnvInputs, EnvKeys, FlavorInfo, Install, bun_fallback, flavor_info, identity_port,
     port_explicit, resolve_build_flavor, resolve_engine_spawn, runtime_path, scrub_inherited_env,
@@ -604,6 +604,17 @@ fn left_running_notice<'a>(
     (!parts.is_empty()).then(|| parts.join(" "))
 }
 
+/// The front door's message when it is not the one in `heard`, which it replaces. Its number is part of it: the same
+/// words said again are a new message, and so is the first message of the next front door.
+fn new_message(heard: &mut Option<(u32, String)>, door: &DoorSays) -> Option<String> {
+    let now = door.for_the_user();
+    if now == heard.as_ref().map(|(n, text)| (*n, text.as_str())) {
+        return None;
+    }
+    *heard = now.map(|(n, text)| (n, text.to_owned()));
+    now.map(|(_, text)| text.to_owned())
+}
+
 /// One run of the engine.
 #[derive(Debug)]
 pub(crate) struct EngineRun {
@@ -611,6 +622,8 @@ pub(crate) struct EngineRun {
     book: Book,
     /// What the user has not been told yet: programs that may still run.
     notice: Option<String>,
+    /// The front door's last message for the user, which has been shown, and its number.
+    heard: Option<(u32, String)>,
     port: u16,
     log: PathBuf,
     output: LatestOutput,
@@ -743,6 +756,7 @@ impl EngineRun {
             sup,
             book,
             notice,
+            heard: None,
             port,
             log,
             output,
@@ -797,6 +811,11 @@ impl EngineRun {
     /// What the user should be told, once.
     pub(crate) fn take_notice(&mut self) -> Option<String> {
         self.notice.take()
+    }
+
+    /// What the front door tells the user, each message once.
+    pub(crate) fn take_message(&mut self) -> Option<String> {
+        new_message(&mut self.heard, &self.sup.door())
     }
 
     /// The user-facing reason when a foreign program answered on the port.
@@ -1739,6 +1758,32 @@ mod tests {
         assert!(told.contains(&format!("(process {})", helper.0)), "{told}");
         assert!(!run.end(QUIT_BUDGET), "the helper is left");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_message_of_the_front_door_is_told_once() {
+        let (mut heard, mut door) = (None, DoorSays::default());
+        let say = |door: &mut DoorSays, text: &str| {
+            door.hear(&format!(
+                "[front-door] for the user: {text}\n[front-door] more\n"
+            ));
+        };
+        door.hear("[front-door] noise\n");
+        assert_eq!(new_message(&mut heard, &door), None);
+        say(&mut door, "a");
+        assert_eq!(new_message(&mut heard, &door).as_deref(), Some("a"));
+        assert_eq!(new_message(&mut heard, &door), None);
+        say(&mut door, "b");
+        assert_eq!(new_message(&mut heard, &door).as_deref(), Some("b"));
+        // Said again, the same words are a new message.
+        say(&mut door, "b");
+        assert_eq!(new_message(&mut heard, &door).as_deref(), Some("b"));
+        // The next front door begins again, also when nobody looked in between.
+        door = DoorSays::default();
+        say(&mut door, "c");
+        say(&mut door, "d");
+        say(&mut door, "e");
+        assert_eq!(new_message(&mut heard, &door).as_deref(), Some("e"));
     }
 
     #[test]
