@@ -184,6 +184,17 @@ export function planApproval(params: unknown): { text: string; request: ToolAppr
 /** The reply that approves a `request` of this module. */
 export const ALLOWED_ONCE = { outcome: { outcome: "selected", optionId: ALLOW } } as const;
 
+/** P-AUTO.FULL2 (ADR-0865): a call the security gate asks about itself, in the shape of `session/request_permission`.
+ *  `input` is what the tool runs with, not omp's text of it. */
+export function questionAbout(tool: string, input: unknown): { tool: string; detail: string; toolCall: { kind: string; rawInput: object }; options: ToolApproval["request"]["options"] } {
+  const args = input && typeof input === "object" ? input as Record<string, unknown> : {};
+  const shown = [args.command, args.code, args.query, args.url].find((v): v is string => typeof v === "string" && v.trim() !== "");
+  return {
+    tool, detail: shown ?? tool, toolCall: { kind: tool, rawInput: args },
+    options: [{ optionId: ALLOW, kind: "allow_once", name: "Allow once" }, { optionId: REJECT, kind: "reject_once", name: "Reject" }],
+  };
+}
+
 /** Whether `reply` is a person's or a rule's yes to a `request` of this module. */
 export function isAllowed(reply: unknown): boolean {
   const outcome = reply && typeof reply === "object" && "outcome" in reply ? reply.outcome : null;
