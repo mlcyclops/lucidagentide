@@ -556,7 +556,7 @@ fn the_agents_command_waits_for_its_page_to_load_and_gives_up_on_one_that_never_
     );
     assert_eq!(posted(&h).len(), 1);
 
-    // A reload starts the wait again; a page that never loads is given up on.
+    // A reload starts the wait again; a page that never loads is given up on in time.
     click(&mut h, "Agent");
     click(&mut h, "Reload");
     commands(&h);
@@ -564,7 +564,8 @@ fn the_agents_command_waits_for_its_page_to_load_and_gives_up_on_one_that_never_
     h.run_steps(8);
     assert!(!calls(&commands(&h), "post").contains(&&inspect("i2")));
     assert_eq!(posted(&h), []);
-    h.run_steps(40);
+    // Well inside the 8 s after which the engine gives up on the call.
+    h.run_steps(16);
     let got = posted(&h);
     assert_eq!(got.len(), 1);
     assert_eq!(got[0].1["id"], "i2");

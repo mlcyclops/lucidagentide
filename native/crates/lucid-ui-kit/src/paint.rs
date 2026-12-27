@@ -638,11 +638,11 @@ fn svg(
 }
 
 fn rasterize(markup: &str, w: usize, h: usize) -> ColorImage {
-    let white = markup.replace("currentColor", "#fff").replacen(
-        "<svg ",
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" ",
-        1,
-    );
+    let mut white = markup.replace("currentColor", "#fff");
+    // A second `xmlns` is a duplicate attribute, and the markup then draws nothing.
+    if !white.contains("xmlns=") {
+        white = white.replacen("<svg ", "<svg xmlns=\"http://www.w3.org/2000/svg\" ", 1);
+    }
     let hint = SizeHint::Size {
         width: u32::try_from(w).unwrap_or(1),
         height: u32::try_from(h).unwrap_or(1),
@@ -752,6 +752,12 @@ mod tests {
         assert!(
             pi.pixels().iter().any(|p| p.a() > 100),
             "PI_MARK drew nothing"
+        );
+        let own = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" fill="#fff"/></svg>"##;
+        let img = rasterize(own, 24, 24);
+        assert!(
+            img.pixels().iter().any(|p| p.a() > 100),
+            "markup with its own xmlns drew nothing"
         );
     }
 }

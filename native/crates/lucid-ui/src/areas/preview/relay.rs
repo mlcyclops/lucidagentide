@@ -18,8 +18,9 @@ use crate::areas::{AreaCtx, EngineCall};
 const EVERY_S: f64 = 0.45;
 /// How long a page has to answer.
 const ANSWER_S: f64 = 3.0;
-/// How long a command waits for its page to load.
-const LOAD_S: f64 = 10.0;
+/// How long a command waits for its page to load: with [`ANSWER_S`] under the 8 s after which
+/// the engine gives up on the call, so a late command never acts after the tool failed.
+const LOAD_S: f64 = 4.0;
 /// `DEVICE_NOTE`.
 const NOTE: &str = "This preview can be viewed at device viewports (phone portrait/landscape, tablet landscape) via the phone icon in the preview toolbar. Use it when building or reviewing a PWA or a mobile/responsive layout.";
 const NO_ANSWER: &str = "the preview didn't respond (no inspect bridge, or it's still loading)";
