@@ -9,7 +9,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use common::{
-    Conn, Folder, SmallEngine, api_routes, door, door_to, header, prove, soon, status, up, who,
+    Conn, Folder, SmallEngine, api_routes, door, door_to, header, prove, repo, soon, status, up,
+    who,
 };
 use lucid_engine::engine::{Engine, EngineState, Lifeline};
 use lucid_engine::owners::OwnerTable;
@@ -1494,7 +1495,15 @@ async fn a_route_of_the_rust_engine_is_not_passed_on() {
 #[tokio::test]
 async fn every_kind_of_token_reaches_every_route_unchanged() {
     let (engine, mut got) = recorder(OK.as_bytes()).await;
-    let door = door_to(engine.addr).await;
+    // Every group with the TypeScript engine, so that every route is passed on.
+    let text =
+        std::fs::read_to_string(repo().join("docs/parity/engine-owners.json")).expect("the table");
+    let mut table: serde_json::Value = serde_json::from_str(&text).expect("JSON");
+    for group in table["groups"].as_array_mut().expect("groups") {
+        group["owner"] = "typescript".into();
+    }
+    let owners = OwnerTable::from_json(&table.to_string()).expect("a table");
+    let door = door(up(engine.addr), owners, Limits::default()).await;
     let routes = api_routes();
     assert!(routes.len() > 500, "only {} routes found", routes.len());
     let lane =
