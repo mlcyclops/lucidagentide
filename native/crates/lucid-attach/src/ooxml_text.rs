@@ -396,7 +396,7 @@ pub fn decode_xml_entities(s: &str) -> Result<Cow<'_, str>> {
     loop {
         let (ent, after) = rest
             .split_once(';')
-            // The TS counts `&` to `;` in UTF-16 units and allows 12.
+            // `&` to `;` is counted in UTF-16 units, at most 12.
             .filter(|(ent, _)| js::len(ent) < 12)
             .ok_or_else(|| refuse("a bare & in XML text"))?;
         out.push(entity(ent)?);

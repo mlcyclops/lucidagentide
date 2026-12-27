@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
-//! Port of `desktop/egress_policy.test.ts`, one test per TS test, then `char_` tests for the branches the TS does
-//! not cover (whitelist grant, the layered decision, malformed policy, the store file, decisions kept as in the original).
+//! Port of `desktop/egress_policy.test.ts`, one test per TS test, then `char_` tests (whitelist grant, the layered
+//! decision, malformed policy, the store file).
 
 use lucid_policy::egress_policy::*;
 use lucid_policy::managed_config::{ManagedEgressPolicy, PolicyList};
@@ -557,7 +557,7 @@ fn char_egress_policy_the_store_file_round_trips_and_an_unusable_one_prompts() {
     };
     let whitelist = dir.join("lucid-whitelist.json");
     for choice in [EgressChoice::AllowSite, EgressChoice::Danger] {
-        record_egress_at(&path, &whitelist, "https://a.com/", choice);
+        record_egress_at(&path, &whitelist, "https://a.com/", choice, None).expect("saved");
     }
     assert_eq!(
         std::fs::read_to_string(&path).expect("saved"),

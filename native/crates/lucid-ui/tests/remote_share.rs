@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Hosting a view-only Session Share (`desktop/renderer/app.ts` `openSharePanel`), driven through
+//! Hosting a Session Share in its dock (`desktop/renderer/app.ts` `openSharePanel`), driven through
 //! the `remote` area against a fake engine (COLLAB-031, 050, 052..055, 072, 073, 075..078, 117).
 
 use std::sync::{Arc, Mutex, PoisonError};
@@ -10,7 +10,10 @@ use egui::Vec2;
 use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, SnapshotOptions, SnapshotResults};
-use lucid_ui::areas::{Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, Requests};
+use lucid_ui::areas::remote::OpenShare;
+use lucid_ui::areas::{
+    Area, AreaCtx, Engine, EngineCall, EngineError, EngineReply, MemPrefs, Requests, ShellEvent,
+};
 use lucid_ui_kit::audit::audit_harness;
 use lucid_ui_kit::theme::{self, Palette};
 use lucid_ui_kit::widgets::ToastStack;
@@ -21,6 +24,8 @@ const PHONE: &str = "https://192.168.1.5:8790/#room1.k3yk3yk3yk3yk3yk3yk3y";
 /// The driving link of a browser; a view-only invite must never offer it.
 const DRIVE: &str = "https://192.168.1.5:8790/#room1.k3yk3yk3yk3yk3yk3yk3y.wr1te";
 const DESKTOP: &str = "wss://192.168.1.5:8790/r/room1.k3yk3yk3yk3yk3yk3yk3y";
+/// The driving link of another LUCID.
+const DESKTOP_DRIVE: &str = "wss://192.168.1.5:8790/r/room1.k3yk3yk3yk3yk3yk3yk3y.wr1te";
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -56,6 +61,8 @@ struct World {
     relay: Option<String>,
     gated: bool,
     live: bool,
+    /// Guests may drive the live share.
+    edit: bool,
     /// The embedded relay runs.
     hosting: bool,
     policy: Policy,
@@ -119,7 +126,8 @@ impl World {
             .collect();
         let phone = self.phone.as_deref().unwrap_or(PHONE);
         format!(
-            r#"{{"active":true,"roomId":"room1","viewLink":"{DESKTOP}","browserLink":"{DRIVE}","browserViewLink":"{phone}","relayLabel":"192.168.1.5:8790","relaySource":"self-hosted","allowEdit":false,"participantCount":{},"participants":[{}]{relay}}}"#,
+            r#"{{"active":true,"roomId":"room1","viewLink":"{DESKTOP}","fullLink":"{DESKTOP_DRIVE}","browserLink":"{DRIVE}","browserViewLink":"{phone}","relayLabel":"192.168.1.5:8790","relaySource":"self-hosted","allowEdit":{},"participantCount":{},"participants":[{}]{relay}}}"#,
+            self.edit,
             guests.len(),
             guests.join(",")
         )
@@ -141,9 +149,14 @@ impl Engine for Fake {
             "/api/collab/start" => Ok(if let Some(why) = w.refuse_start {
                 format!(r#"{{"ok":false,"error":"{why}"}}"#)
             } else {
+                let v: serde_json::Value = serde_json::from_str(&body).expect("start body");
                 w.live = true;
+                w.edit = v["allowEdit"].as_bool().expect("allowEdit");
                 envelope(&w.share_json(None))
             }),
+            "/api/collab/guest-inbox" => Ok(envelope(
+                r#"{"prompt":null,"abort":false,"model":null,"workspace":null}"#,
+            )),
             "/api/collab/stop" => {
                 w.live = false;
                 Ok(envelope(&w.share_json(None)))
@@ -214,6 +227,8 @@ impl Fake {
 struct State {
     area: Box<dyn Area>,
     requests: Requests,
+    prefs: MemPrefs,
+    docks: Vec<egui::Rect>,
     toasts: ToastStack,
     said: Vec<String>,
     engine: Fake,
@@ -221,9 +236,20 @@ struct State {
 }
 
 fn harness_at(engine: Fake, theme_id: &str, size: Vec2) -> Harness<'static, State> {
+    harness_with(engine, theme_id, size, MemPrefs::default())
+}
+
+fn harness_with(
+    engine: Fake,
+    theme_id: &str,
+    size: Vec2,
+    prefs: MemPrefs,
+) -> Harness<'static, State> {
     let state = State {
         area: lucid_ui::areas::create(lucid_ui::areas::AreaId::Remote),
         requests: Requests::default(),
+        prefs,
+        docks: Vec::new(),
         toasts: ToastStack::default(),
         said: Vec::new(),
         engine,
@@ -235,9 +261,25 @@ fn harness_at(engine: Fake, theme_id: &str, size: Vec2) -> Harness<'static, Stat
         .build_ui_state(
             |ui, s: &mut State| {
                 theme::apply(ui.ctx(), s.palette);
-                let ctx = AreaCtx::new(s.palette, &s.requests, &s.engine);
-                s.area.background(&ctx);
-                egui::CentralPanel::default().show(ui, |ui| s.area.ui(ui, &ctx));
+                let time = ui.input(|i| i.time);
+                let ctx = AreaCtx::new(s.palette, &s.requests, &s.engine)
+                    .with_prefs(&s.prefs)
+                    .with_time(time);
+                for e in s.requests.take_events() {
+                    s.area.on_event(&e, &ctx);
+                }
+                let window = ui.max_rect();
+                s.docks = s.area.docks_ui(ui, window, &ctx);
+                let bar = window.with_min_y(window.bottom() - 30.0);
+                ui.painter()
+                    .rect_filled(window, 0.0, s.palette.color("bg-0").expect("a color"));
+                let bar = egui::UiBuilder::new()
+                    .max_rect(bar.shrink2(egui::vec2(14.0, 0.0)))
+                    .layout(egui::Layout::right_to_left(egui::Align::Center));
+                ui.scope_builder(bar, |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    s.area.status_ui(ui, &ctx);
+                });
                 for t in s.requests.take_toasts() {
                     s.said.push(format!("{t:?}"));
                     s.toasts.push(t);
@@ -246,8 +288,21 @@ fn harness_at(engine: Fake, theme_id: &str, size: Vec2) -> Harness<'static, Stat
             },
             state,
         );
-    h.run_steps(4);
+    open(&mut h);
     h
+}
+
+/// The rail's press.
+fn open(h: &mut Harness<'static, State>) {
+    let ctx = AreaCtx::new(theme::lucid_dark(), &h.state().requests, &h.state().engine);
+    ctx.raise(ShellEvent::of(OpenShare));
+    h.run_steps(5);
+}
+
+/// The window comes to the front again.
+fn focus_window(h: &mut Harness<'static, State>) {
+    h.event(egui::Event::WindowFocused(true));
+    h.run_steps(3);
 }
 
 fn harness(engine: Fake) -> Harness<'static, State> {
@@ -318,8 +373,12 @@ fn saving_a_relay_makes_it_ready_to_share() {
         sent,
         serde_json::json!({"url": "wss://192.168.1.5:8790", "publicOptIn": false})
     );
-    assert!(has(&h, "Relay ready: 192.168.1.5:8790"));
+    assert!(has(&h, "Start sharing"));
+    // The relay is folded away once it is set.
+    assert!(!has(&h, "self-hosted relay"));
+    click(&mut h, "Relay");
     assert!(has(&h, "self-hosted relay"));
+    assert!(has(&h, "Relay ready: 192.168.1.5:8790"));
     click(&mut h, "Change relay");
     assert!(has(&h, "Save relay"));
     click(&mut h, "Keep current relay");
@@ -331,12 +390,15 @@ fn start_shows_the_links_and_copy_puts_each_on_the_clipboard() {
     let engine = Fake::configured();
     let mut h = harness(engine.clone());
     click(&mut h, "Start sharing");
-    assert_eq!(engine.sent("/api/collab/start"), [r#"{"allowEdit":false}"#]);
+    assert_eq!(
+        engine.sent("/api/collab/start"),
+        [r#"{"allowEdit":false,"favModels":[]}"#]
+    );
     assert!(said(&h, "Sharing started"));
     assert!(has(&h, "Live \u{b7} 192.168.1.5:8790"));
     assert!(has(&h, PHONE) && has(&h, DESKTOP));
     // The view-only invite is the view link, never the one that drives.
-    assert!(!has(&h, DRIVE));
+    assert!(!has(&h, DRIVE) && !has(&h, DESKTOP_DRIVE));
     // A LAN relay: the phone must be on the same network.
     assert!(has(
         &h,
@@ -356,17 +418,17 @@ fn start_shows_the_links_and_copy_puts_each_on_the_clipboard() {
         );
         h.run_steps(2);
     }
-    assert!(said(&h, "Invite link \u{b7} desktop link copied"));
+    assert!(said(&h, "Invite link + QR \u{b7} desktop link copied"));
 }
 
 #[test]
 fn the_roster_follows_the_engine() {
     let engine = Fake::live();
     let mut h = harness(engine.clone());
-    assert!(has(&h, "Participants (1)") && has(&h, "Priya \u{b7} view"));
+    assert!(has(&h, "Priya") && has(&h, "view") && has(&h, "Connected participants: 1"));
     lock(&engine.0).guests.clear();
     next_poll(&mut h);
-    assert!(has(&h, "Participants (0)"));
+    assert!(has(&h, "Connected participants: 0"));
     assert!(has(&h, "Waiting for someone to join\u{2026}"));
 }
 
@@ -495,6 +557,7 @@ fn hosting_here_binds_the_first_routable_address_and_becomes_the_relay() {
     );
     assert!(said(&h, "Relay hosting on this device"));
     assert!(said(&h, "Live on 192.168.1.5:8790 - new shares use it."));
+    click(&mut h, "Relay");
     assert!(has(&h, "Relay ready: this device (embedded relay)"));
     assert!(has(
         &h,
@@ -604,7 +667,7 @@ fn a_bad_port_does_not_block_turning_the_relay_off() {
     replace_text(&mut h, "Port", "70000");
     // Another window turned hosting on; the port field is gone.
     lock(&engine.0).hosting = true;
-    next_poll(&mut h);
+    focus_window(&mut h);
     click(&mut h, TOGGLE);
     let sent = engine.sent("/api/collab/relay/serve");
     assert!(
@@ -642,15 +705,232 @@ fn the_picker_offers_the_network_the_vpn_and_this_machine() {
 }
 
 #[test]
-fn stop_is_in_view_beside_the_live_line_on_a_narrow_window() {
+fn stop_stays_in_view_under_the_links_on_a_narrow_window() {
     let h = harness_at(Fake::live(), "lucid-dark", NARROW);
     let stop = h.get_by_label("Stop sharing").rect();
-    let live = h.get_by_label("Live \u{b7} 192.168.1.5:8790").rect();
-    assert!(stop.bottom() <= NARROW.y, "{stop:?}");
-    assert!(
-        stop.y_range().contains(live.center().y),
-        "{stop:?} {live:?}"
+    assert!(h.state().docks[0].contains_rect(stop), "{stop:?}");
+}
+
+const DRIVE_BOX: &str = "Let a guest drive this session (edit) - their prompts run here, through your approvals + security gate. Otherwise guests are view-only.";
+
+#[test]
+fn an_edit_share_hands_out_both_links_each_under_its_own_name() {
+    let engine = Fake::configured();
+    let prefs = MemPrefs::default();
+    lucid_ui::areas::UiPrefs::set(&prefs, "lucid.model-favs", r#"["a/one"]"#).expect("memory");
+    let mut h = harness_with(
+        engine.clone(),
+        "lucid-dark",
+        Vec2::new(1320.0, 1900.0),
+        prefs,
     );
+    click(&mut h, DRIVE_BOX);
+    click(&mut h, "Start sharing");
+    assert_eq!(
+        engine.sent("/api/collab/start"),
+        [r#"{"allowEdit":true,"favModels":["a/one"]}"#]
+    );
+    assert!(said(&h, "Sharing started (edit)"));
+    assert!(has(&h, "can edit"));
+    // Make the dock tall enough for both invites.
+    let grip = h.state().docks[0].right_top() + egui::vec2(-160.0, 20.0);
+    h.drag_at(grip);
+    h.hover_at(grip - egui::vec2(0.0, 2000.0));
+    h.run_steps(2);
+    h.drop_at(grip - egui::vec2(0.0, 2000.0));
+    h.run_steps(2);
+    let edge = h.state().docks[0].center_bottom() - egui::vec2(0.0, 2.0);
+    h.drag_at(edge);
+    h.hover_at(edge + egui::vec2(0.0, 1500.0));
+    h.run_steps(2);
+    h.drop_at(edge + egui::vec2(0.0, 1500.0));
+    h.run_steps(4);
+    dismiss(&mut h);
+    for (n, url, what) in [
+        (0, DRIVE, "Edit invite link \u{b7} phone link copied"),
+        (1, PHONE, "View-only invite link \u{b7} phone link copied"),
+    ] {
+        let mut copies: Vec<_> = h.query_all_by_label("Copy phone link").collect();
+        copies.sort_by(|a, b| a.rect().top().total_cmp(&b.rect().top()));
+        copies[n].click();
+        drop(copies);
+        h.step();
+        let commands = &h.output().platform_output.commands;
+        let holds = |t: &str| {
+            let want =
+                |c: &egui::OutputCommand| matches!(c, egui::OutputCommand::CopyText(x) if x == t);
+            commands.iter().any(want)
+        };
+        assert!(holds(url), "{what}");
+        h.run_steps(3);
+        assert!(said(&h, what), "{what}: {:?}", h.state().said);
+    }
+}
+
+#[test]
+fn the_box_alone_gives_no_edit_link_when_the_engine_shares_view_only() {
+    let engine = Fake::configured();
+    lock(&engine.0).hold = Some("/api/collab/start");
+    let mut h = harness(engine.clone());
+    click(&mut h, DRIVE_BOX);
+    click(&mut h, "Start sharing");
+    let Held(reply, body) = lock(&engine.0).held.pop().expect("a held start");
+    lock(&engine.0).edit = false;
+    reply(Ok(
+        body.replace(r#""allowEdit":true"#, r#""allowEdit":false"#)
+    ));
+    h.run_steps(4);
+    assert!(has(&h, "Stop sharing"));
+    assert!(!has(&h, DRIVE) && !has(&h, DESKTOP_DRIVE) && !has(&h, "can edit"));
+    next_poll(&mut h);
+    assert_eq!(engine.sent("/api/collab/guest-inbox"), Vec::<String>::new());
+}
+
+#[test]
+fn an_unanswered_start_says_so_and_a_late_answer_still_counts() {
+    let engine = Fake::configured();
+    lock(&engine.0).hold = Some("/api/collab/start");
+    let mut h = harness(engine.clone());
+    click(&mut h, "Start sharing");
+    let held = lock(&engine.0).held.pop().expect("a held start");
+    lock(&engine.0).live = false;
+    h.run_steps(610);
+    assert!(said(
+        &h,
+        "The engine has not answered yet. The share may be live."
+    ));
+    let Held(reply, body) = held;
+    lock(&engine.0).live = true;
+    reply(Ok(body));
+    h.run_steps(3);
+    assert!(has(&h, "Stop sharing"));
+}
+
+#[test]
+fn a_closed_dock_asks_the_engine_nothing_unless_guests_may_drive() {
+    let engine = Fake::live();
+    let mut h = harness(engine.clone());
+    click(&mut h, "Close Session Share");
+    assert_eq!(h.state().docks, []);
+    let before = lock(&engine.0).calls.len();
+    h.run_steps(200);
+    assert_eq!(lock(&engine.0).calls.len(), before);
+
+    lock(&engine.0).edit = true;
+    open(&mut h);
+    click(&mut h, "Close Session Share");
+    let before = engine.sent("/api/collab/guest-inbox").len();
+    h.run_steps(130);
+    let read = engine.sent("/api/collab/guest-inbox").len() - before;
+    assert!((2..=4).contains(&read), "{read} reads in 6.5 s");
+}
+
+#[test]
+fn an_idle_dock_reads_once_and_again_when_the_window_comes_back() {
+    let engine = Fake::configured();
+    let mut h = harness(engine.clone());
+    let before = engine.sent("/api/collab/status").len();
+    h.run_steps(200);
+    assert_eq!(engine.sent("/api/collab/status").len(), before);
+    focus_window(&mut h);
+    assert_eq!(engine.sent("/api/collab/status").len(), before + 1);
+}
+
+#[test]
+fn the_dock_moves_snaps_resizes_and_keeps_its_shape() {
+    let mut h = harness(Fake::configured());
+    let first = h.state().docks[0];
+    assert_eq!(first.size(), egui::vec2(372.0, 496.0));
+    let drag = |h: &mut Harness<'static, State>, from: egui::Pos2, by: Vec2| {
+        h.drag_at(from);
+        h.run_steps(1);
+        h.hover_at(from + by);
+        h.run_steps(2);
+        h.drop_at(from + by);
+        h.run_steps(3);
+    };
+    let grip = |h: &Harness<'static, State>| h.state().docks[0].min + egui::vec2(120.0, 20.0);
+    let from = grip(&h);
+    drag(&mut h, from, egui::vec2(-300.0, -100.0));
+    let moved = h.state().docks[0];
+    assert!(
+        (moved.left() - first.left() + 300.0).abs() < 8.0,
+        "{moved:?}"
+    );
+    // Near the rail it comes to lie beside it.
+    let from = grip(&h);
+    drag(&mut h, from, egui::vec2(80.0 - moved.left(), 0.0));
+    assert_eq!(h.state().docks[0].left(), 66.0);
+    let corner = h.state().docks[0].max - egui::vec2(3.0, 3.0);
+    drag(&mut h, corner, egui::vec2(100.0, -60.0));
+    let shaped = h.state().docks[0];
+    assert!((shaped.width() - 472.0).abs() < 8.0, "{shaped:?}");
+    click(&mut h, "Sharing options");
+    assert!(!has(&h, DRIVE_BOX));
+
+    // The next run of the app: the same place, the same section folded.
+    let prefs = MemPrefs::from_entries(h.state().prefs.entries());
+    let again = harness_with(Fake::configured(), "lucid-dark", WIDE, prefs);
+    assert_eq!(again.state().docks[0], shaped);
+    assert!(!has(&again, DRIVE_BOX) && has(&again, "Sharing options"));
+}
+
+#[test]
+fn the_pill_counts_the_guests_and_brings_the_dock_back() {
+    let mut h = harness(Fake::live());
+    click(&mut h, "Minimize Session Share");
+    assert_eq!(h.state().docks, []);
+    assert!(has(&h, "Restore Session Share"));
+    // A pill of the last run never hides a dock that was asked for.
+    let prefs = MemPrefs::from_entries(h.state().prefs.entries());
+    assert_eq!(
+        harness_with(Fake::live(), "lucid-dark", WIDE, prefs)
+            .state()
+            .docks
+            .len(),
+        1
+    );
+    click(&mut h, "Restore Session Share");
+    assert_eq!(h.state().docks.len(), 1);
+    assert!(!has(&h, "Restore Session Share"));
+}
+
+#[test]
+fn esc_closes_the_dock_only_while_it_has_the_keys() {
+    let mut h = harness(Fake::configured());
+    // A press on the page takes the keys away.
+    let page = egui::pos2(200.0, 200.0);
+    h.drag_at(page);
+    h.drop_at(page);
+    h.run_steps(2);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    assert_eq!(h.state().docks.len(), 1);
+    click(&mut h, "Connected participants: 0");
+    assert!(has(&h, "No one connected yet"));
+    // One Esc closes one thing: the list first.
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    assert!(!has(&h, "No one connected yet") && h.state().docks.len() == 1);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    assert_eq!(h.state().docks, []);
+}
+
+#[test]
+fn a_kept_relay_is_painted_at_once_but_starts_nothing_and_holds_no_address() {
+    let engine = Fake::configured();
+    let h = harness(engine);
+    let kept = h.state().prefs.entries();
+    let snapshot = &kept["lucid.shareDock.snapshot"];
+    assert!(snapshot.contains("192.168.1.5:8790") && !snapshot.contains("wss://"));
+    let slow = Fake::configured();
+    lock(&slow.0).hold = Some("/api/collab/status");
+    let prefs = MemPrefs::from_entries(kept);
+    let mut h = harness_with(slow.clone(), "lucid-dark", WIDE, prefs);
+    assert!(has(&h, "updating\u{2026}"));
+    click(&mut h, "Start sharing");
+    assert_eq!(slow.sent("/api/collab/start"), Vec::<String>::new());
 }
 
 #[test]
@@ -663,7 +943,7 @@ fn a_reply_that_has_not_landed_keeps_the_links_out_of_debug() {
         if path.ends_with("start") {
             click(&mut h, "Start sharing");
         } else {
-            next_poll(&mut h);
+            focus_window(&mut h);
         }
         let Held(reply, body) = lock(&engine.0).held.pop().expect("a held reply");
         assert!(body.contains("k3yk3y"));
@@ -717,6 +997,10 @@ fn stills(row: &str, engine: fn() -> Fake, arrange: fn(&mut Harness<'static, Sta
             arrange(&mut h);
             let report = audit_harness(&h);
             assert!(report.is_clean(), "{row} {theme_id} {tag}: {report:?}");
+            // An open menu lies over the page by design: after the audit.
+            if row == "COLLAB-117" {
+                open_picker(&mut h);
+            }
             let out = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../docs/parity/evidence");
             h.snapshot_options(
                 format!("{row}-after-{theme_id}-{tag}"),
@@ -746,7 +1030,6 @@ fn stills_of_a_live_share() {
 fn stills_of_hosting_here() {
     stills("COLLAB-117", Fake::default, |h| {
         open_host(h);
-        open_picker(h);
     });
 }
 
@@ -755,5 +1038,29 @@ fn stills_of_a_running_relay() {
     stills("APPD-097", Fake::default, |h| {
         open_host(h);
         click(h, TOGGLE);
+        dismiss(h);
+    });
+}
+
+#[test]
+fn stills_of_an_edit_share() {
+    fn engine() -> Fake {
+        let fake = Fake::live();
+        {
+            let mut w = lock(&fake.0);
+            w.edit = true;
+            w.guests = vec![("Priya", "edit"), ("sam@example.com", "view")];
+        }
+        fake
+    }
+    stills("COLLAB-078", engine, |h| {
+        click(h, "Connected participants: 2");
+    });
+}
+
+#[test]
+fn stills_of_the_pill() {
+    stills("COLLAB-047", Fake::live, |h| {
+        click(h, "Minimize Session Share");
     });
 }

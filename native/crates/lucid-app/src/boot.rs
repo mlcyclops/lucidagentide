@@ -10,7 +10,7 @@
 //! place; `LUCID_ENGINE_DIRECT=1` starts the engine itself.
 //!
 //! The UI token goes to the program that is started, on the line for its standard input (without the front door in its
-//! env), and to the [`lucid_api::Client`] and nowhere else. Neither prints it.
+//! env), to the [`lucid_api::Client`], and to the old window when that is on ([`crate::web`]). None of them prints it.
 //!
 //! Seams left to their owners (named so they can be found):
 //! - RUNTIME SEAM: omp and scanner provisioning (`ensureRuntimes`): only the bun lookup and a
@@ -57,6 +57,12 @@ use lucid_shell::os::run_ledger::{
 use lucid_ui::areas::RelaunchOutcome;
 
 use crate::packaged::{self, Package};
+use crate::prefs;
+use crate::web::OldEngine;
+use lucid_ui::old_window;
+
+/// `1` turns the old window on and `0` off, whatever the setting says.
+const OLD_WINDOW: &str = "LUCID_OLD_WINDOW";
 
 /// The supervisor the app runs.
 pub(crate) type Sup = Supervisor<StdSpawner, LoopbackNet, SystemProcesses>;
@@ -143,6 +149,8 @@ pub(crate) struct Launch {
     pub(crate) bun: PathBuf,
     /// This process's executable (`LUCID_HOST_EXE`).
     pub(crate) host_exe: PathBuf,
+    /// Whether what is not ported opens in the old window.
+    pub(crate) old_window: bool,
     /// The front door's program: beside the packaged engine, in a dev run beside this one. `None` starts the engine
     /// without it.
     pub(crate) front_door: Option<PathBuf>,
@@ -221,6 +229,11 @@ impl Launch {
             Some(p) => p.bun.clone(),
             None => resolve_bun(&home).unwrap_or_else(|| bun_fallback(&home, p)),
         };
+        let old_window = match get(OLD_WINDOW).as_deref() {
+            Some("1") => true,
+            Some("0") => false,
+            _ => prefs::read(&user_data, old_window::SETTING).as_deref() == Some("1"),
+        };
         let direct = get(front_door::DIRECT).as_deref() == Some("1");
         let programs = package
             .as_ref()
@@ -240,11 +253,21 @@ impl Launch {
             bun,
             host_exe,
             front_door,
+            old_window,
         })
     }
 
     /// The `ensureRuntimes` env (RUNTIME SEAM: no provisioning, only what already exists).
     pub(crate) fn runtime_env(&self) -> Vec<(String, String)> {
+        let mut env = self.programs_env();
+        if self.old_window {
+            // `desktop/dev.ts`: it takes frame tickets and tells every window of an answered question.
+            env.push(("LUCID_COMPANION".to_owned(), "1".to_owned()));
+        }
+        env
+    }
+
+    fn programs_env(&self) -> Vec<(String, String)> {
         let p = platform();
         let inherited_path = env_value(&self.inherited, EnvKeys::for_platform(p), "PATH");
         if let Some(package) = &self.package {
@@ -275,6 +298,15 @@ impl Launch {
             ),
         ));
         env
+    }
+
+    /// What the old window needs of the engine on `port`, when it is switched on.
+    fn old_engine(&self, port: u16, token: &Token) -> Option<OldEngine> {
+        self.old_window.then(|| OldEngine {
+            origin: format!("http://127.0.0.1:{port}"),
+            token: token.expose().to_owned(),
+            store: self.user_data.join("old-window"),
+        })
     }
 
     /// The program and arguments of the engine.
@@ -584,6 +616,8 @@ pub(crate) struct EngineRun {
     output: LatestOutput,
     product: &'static str,
     package: Option<Package>,
+    /// For the old window, until it is taken; `None` when that is off.
+    old: Option<OldEngine>,
     /// Where the helpers of this run's agents are.
     omp_helpers: Vec<PathBuf>,
 }
@@ -644,6 +678,7 @@ impl EngineRun {
         let client = lucid_api::Client::new(port, token.expose())
             .map_err(|e| io::Error::other(e.to_string()))?;
         let runtime_env = l.runtime_env();
+        let old = l.old_engine(port, &token);
         let inputs = EngineEnvInputs {
             inherited: &l.inherited,
             runtime_env: &runtime_env,
@@ -713,9 +748,15 @@ impl EngineRun {
             output,
             product: l.flavor.product_name,
             package: l.package.clone(),
+            old,
             omp_helpers: omp_helper::folders(|name| std::env::var_os(name), &l.home),
         };
         Ok((run, client))
+    }
+
+    /// Takes what the old window needs of this engine. It holds the token, so nothing else gets it.
+    pub(crate) fn take_old(&mut self) -> Option<OldEngine> {
+        self.old.take()
     }
 
     /// Writes down what the engine has started so far (see [`Supervisor::observe`]), and recovers from
@@ -1061,6 +1102,7 @@ mod tests {
             bun: resolve_bun(&real_home).expect("bun on PATH or in ~/.bun/bin"),
             host_exe: std::env::current_exe().expect("exe"),
             front_door: Some(built_front_door()),
+            old_window: false,
         }
     }
 
@@ -1237,9 +1279,15 @@ mod tests {
         until(&mut h, "Start sharing", |h| {
             h.query_by_label("Start sharing").is_some()
         });
+        // Folded, it leaves the options in view.
+        h.get_by_label("Host the relay here").click();
+        h.run_steps(5);
+        h.get_by_label("Let a guest drive this session (edit) - their prompts run here, through your approvals + security gate. Otherwise guests are view-only.")
+            .click();
+        h.run_steps(3);
         h.get_by_label("Start sharing").click();
         until(&mut h, "the live share", |h| {
-            h.query_by_label("Participants (0)").is_some()
+            h.query_by_label("can edit").is_some()
         });
 
         let status = call(EngineCall::get("/api/collab/status"));
@@ -1251,12 +1299,38 @@ mod tests {
         let mut heard = String::new();
         until(&mut h, "the guest in the roster", |h| {
             read(&guest, &mut heard);
-            h.query_by_label("Participants (1)").is_some()
+            h.query_by_label("Connected participants: 1").is_some()
         });
         until(&mut h, "the guest's welcome", |_| {
             read(&guest, &mut heard);
             heard.contains("welcome")
         });
+        // The view link never sends a prompt.
+        let refused = call(EngineCall::post(
+            "/api/collab/guest-prompt",
+            r#"{"text":"from a view link"}"#,
+        ));
+        assert_eq!(refused["ok"], serde_json::json!(false), "{refused}");
+
+        // An edit guest and a second one after a break, as a phone would (COLLAB-078, 092, 093,
+        // 096..098, 107): `guest.ts` checks every frame it gets, the window runs the prompt.
+        let edit = status["data"]["fullLink"].as_str().expect("edit link");
+        let script =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/lucid-app/share_guest.ts");
+        let bun = resolve_bun(&std::env::home_dir().expect("home")).expect("bun");
+        let mut phone = std::process::Command::new(bun)
+            .arg(script)
+            .env("LUCID_SHARE_LINK", edit)
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("the scripted guest");
+        until(&mut h, "the scripted guest", |_| {
+            phone.try_wait().expect("its status").is_some()
+        });
+        let out = phone.wait_with_output().expect("its words");
+        let words = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success(), "{words}");
+        assert!(words.contains("guest: all checks passed"), "{words}");
 
         h.get_by_label("Stop sharing").click();
         // The guest's reason is the host's bye or the relay's "room closed", whichever it reads
@@ -1289,6 +1363,7 @@ mod tests {
             bun: root.join("no-such-bun"),
             host_exe: root.join("lucid-app"),
             front_door: None,
+            old_window: false,
         };
         l.identity_port = f64::from(l.port);
         l

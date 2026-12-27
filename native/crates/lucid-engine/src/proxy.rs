@@ -28,6 +28,7 @@ use tokio::sync::{Semaphore, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::{Sleep, sleep, timeout};
 
+use crate::bundled::{self, Bundled};
 use crate::compare::Compare;
 use crate::engine::{Engine, EngineState, NOT_IT};
 use crate::incidents::{self, Incidents};
@@ -139,6 +140,8 @@ pub struct FrontDoor {
     /// The group `incidents`, for when the table gives it to this program.
     incidents: Option<Arc<Incidents>>,
     compare: Option<Arc<Compare>>,
+    /// The group `bundled`, for when the table gives it to this program.
+    bundled: Option<Arc<Bundled>>,
     kept: Arc<Kept>,
 }
 
@@ -159,6 +162,7 @@ impl FrontDoor {
             usage: None,
             incidents: None,
             compare: None,
+            bundled: None,
             kept: Arc::default(),
         }
     }
@@ -176,6 +180,14 @@ impl FrontDoor {
     #[must_use]
     pub fn with_incidents(mut self, incidents: Arc<Incidents>) -> Self {
         self.incidents = Some(incidents);
+        self
+    }
+
+    /// Answers the routes of the group `bundled` with `bundled` when the table gives the group to this program.
+    /// Without it they are answered with 501.
+    #[must_use]
+    pub fn with_bundled(mut self, bundled: Arc<Bundled>) -> Self {
+        self.bundled = Some(bundled);
         self
     }
 
@@ -314,6 +326,17 @@ impl FrontDoor {
             )));
         }
         if group.map(Group::owner) == Some(Owner::Rust) {
+            if let Some(files) = self
+                .bundled
+                .as_ref()
+                .filter(|_| group.is_some_and(|g| g.name() == "bundled"))
+            {
+                return Ok(Started::Own(answer_bundled(
+                    Arc::clone(files),
+                    &request,
+                    path,
+                )));
+            }
             let Some(usage) = self.usage.as_ref().filter(|_| is_usage) else {
                 return Err(Refusal::NotServed);
             };
@@ -563,6 +586,21 @@ enum Started {
 
 type Own = JoinHandle<Result<Response<Reply>, Refusal>>;
 
+/// This program's own answer to a request of the group `bundled`. The body of the request is not read.
+fn answer_bundled<B>(files: Arc<Bundled>, request: &Request<B>, path: String) -> Own {
+    let query = request.uri().query().map(str::to_owned);
+    let token = joined(request.headers(), "x-lucid-token");
+    tokio::spawn(async move {
+        let asked = bundled::Asked {
+            path: &path,
+            query: query.as_deref(),
+            token: token.as_deref(),
+        };
+        let answer = files.answer(asked).await.ok_or(Refusal::NotServed)?;
+        Ok(answer.map(Either::Left))
+    })
+}
+
 /// The parts of a request that decide what the group `usage` does with it.
 fn asked<'a, B>(request: &'a Request<B>, path: &'a str) -> Asked<'a> {
     Asked {
@@ -737,22 +775,24 @@ fn reply(status: StatusCode, content_type: &'static str, body: String) -> Respon
 
 /// What the guard reads of a request.
 fn shape<B>(request: &Request<B>) -> ReqShape {
-    // Several values for one name are joined, as `Headers.get` does; for Host and Origin that never matches.
-    let get = |name: HeaderName| {
-        let values: Vec<_> = request
-            .headers()
-            .get_all(name)
-            .iter()
-            .map(|v| String::from_utf8_lossy(v.as_bytes()))
-            .collect();
-        (!values.is_empty()).then(|| values.join(", "))
-    };
+    // For Host and Origin a joined value never matches.
+    let get = |name: HeaderName| joined(request.headers(), name);
     ReqShape {
         method: request.method().as_str().to_owned(),
         host: get(header::HOST),
         origin: get(header::ORIGIN),
         content_type: get(header::CONTENT_TYPE),
     }
+}
+
+/// The values of a header, joined as `Headers.get` does.
+fn joined(headers: &HeaderMap, name: impl header::AsHeaderName) -> Option<String> {
+    let values: Vec<_> = headers
+        .get_all(name)
+        .iter()
+        .map(|v| String::from_utf8_lossy(v.as_bytes()))
+        .collect();
+    (!values.is_empty()).then(|| values.join(", "))
 }
 
 /// Removes the headers that speak about one connection only. `Transfer-Encoding` stays: it says how the body that

@@ -160,7 +160,7 @@ fn ts_pwa_history_drops_malformed_unknown_seqless_or_newer_entries() {
     assert_eq!(back(&env.to_string()).items, settled());
 }
 
-// Not in the TS file: a lone surrogate (localStorage can hold one) must not lose the whole history,
+// A lone surrogate (localStorage can hold one) must not lose the whole history,
 // and Debug never prints the transcript.
 #[test]
 fn a_lone_surrogate_does_not_reject_the_envelope() {
@@ -171,7 +171,7 @@ fn a_lone_surrogate_does_not_reject_the_envelope() {
 }
 
 #[test]
-fn stricter_than_the_original_an_oversized_envelope_is_not_parsed() {
+fn char_an_oversized_envelope_is_not_parsed() {
     let body = r#"{"v":1,"roomId":"room-abc","since":1,"items":[]}"#;
     let at = format!("{body}{}", " ".repeat(HISTORY_MAX_BYTES - body.len()));
     assert!(parse_history(Some(&at), ROOM).is_some());

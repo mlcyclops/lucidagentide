@@ -61,7 +61,7 @@ pub fn decode_claims(id_token: Option<&str>) -> Option<RemoteClaims> {
     // `atob` yields one character per byte.
     let text: String = atob(&b64)?.into_iter().map(char::from).collect();
     let value = Js::parse(&text).ok()?;
-    // An array is an object to the TS and carries none of the claims.
+    // An array carries none of the claims.
     if !matches!(value, Js::Object(_) | Js::Array(_)) {
         return None;
     }

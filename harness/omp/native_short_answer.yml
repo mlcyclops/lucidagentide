@@ -1,0 +1,16 @@
+# harness/omp/native_short_answer.yml - for the process that writes short answers (Rust engine): text in, text out, by
+# the one model LUCID set.
+autolearn:
+  enabled: false
+memory:
+  backend: "off"
+retry:
+  modelFallback: false
+advisor:
+  enabled: false
+speechgen:
+  enabled: false
+mcp:
+  acpServers: []
+dev:
+  autoqa: false

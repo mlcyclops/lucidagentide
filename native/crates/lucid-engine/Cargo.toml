@@ -13,6 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 lucid-base.workspace = true
+lucid-skills.workspace = true
 # The group `usage` (`src/usage/`): the meter and the AI-written lines are ported in these two, omp's `agent.db` is
 # SQLite (compiled in, as in lucid-vault), and the month of the code activity is that of this machine's time zone.
 lucid-models.workspace = true
@@ -30,7 +31,7 @@ serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.10"
 thiserror.workspace = true
-tokio = { workspace = true, features = ["io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 url.workspace = true
 
 [target.'cfg(unix)'.dependencies]
