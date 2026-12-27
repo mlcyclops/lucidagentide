@@ -200,6 +200,8 @@ pub(super) struct WebPage {
     content: Option<PreviewContentSize>,
     grows: u8,
     pan: bool,
+    /// The page said it has loaded; what is posted before that is lost.
+    pub(super) loaded: bool,
     shots: VecDeque<For>,
     /// What went wrong in the page.
     pub(super) notice: Option<notice::Notice>,
@@ -218,6 +220,7 @@ impl WebPage {
             content: None,
             grows: 0,
             pan: false,
+            loaded: false,
             shots: VecDeque::new(),
             notice: None,
             still: None,
@@ -226,9 +229,13 @@ impl WebPage {
 
     /// Shows `source` in the web view that already runs.
     pub(super) fn load(self, source: Source) -> Self {
-        let mut view = self.view;
+        let (mut view, pan) = (self.view, self.pan);
         view.load(source);
-        Self::on(view)
+        // The view keeps its layer for moving across a load.
+        Self {
+            pan,
+            ..Self::on(view)
+        }
     }
 
     /// Asks for a photograph.

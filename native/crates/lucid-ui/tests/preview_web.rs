@@ -425,6 +425,8 @@ fn the_agents_tools_reach_its_page_and_every_answer_names_the_viewport() {
     click(&mut h, "Agent");
     let sent = commands(&h);
     let (id, _) = loaded(&sent);
+    page(&mut h, id, Event::Loaded);
+    commands(&h);
     let ask = json!({"id": "i1", "command": {"selector": "h1"}});
     h.state()
         .engine
@@ -516,4 +518,67 @@ fn a_file_can_be_shown_in_its_folder_and_opened_outside() {
     };
     assert_eq!(refused("Browser"), "Could not open it");
     assert_eq!(refused("Show in folder"), "Couldn't open the folder");
+}
+
+#[test]
+fn the_agents_command_waits_for_its_page_to_load_and_gives_up_on_one_that_never_does() {
+    let mut h = web();
+    agent(&mut h, "/tmp/page.html");
+    assert_eq!(commands(&h), [], "nobody has looked yet");
+    let ask = |h: &Panel, id: &str| {
+        let ask = json!({"id": id, "command": {"selector": "h1"}});
+        h.state()
+            .engine
+            .commands
+            .lock()
+            .expect("commands")
+            .push_back(ask);
+    };
+    let posted = |h: &Panel| std::mem::take(&mut *h.state().engine.posts.lock().expect("posts"));
+    let inspect = |id: &str| json!({"__lucid": "inspect", "id": id, "cmd": {"selector": "h1"}});
+    ask(&h, "i1");
+    h.run_steps(6);
+    let sent = commands(&h);
+    let (view, _) = loaded(&sent);
+    assert_eq!(
+        calls(&sent, "post"),
+        Vec::<&Value>::new(),
+        "nothing before the page loaded"
+    );
+    assert_eq!(posted(&h), [], "not refused while the page loads");
+    page(&mut h, view, Event::Loaded);
+    h.run_steps(2);
+    assert!(calls(&commands(&h), "post").contains(&&inspect("i1")));
+    says(
+        &mut h,
+        view,
+        &json!({"__lucid": "inspect-result", "id": "i1", "result": {}}),
+    );
+    assert_eq!(posted(&h).len(), 1);
+
+    // A reload starts the wait again; a page that never loads is given up on.
+    click(&mut h, "Agent");
+    click(&mut h, "Reload");
+    commands(&h);
+    ask(&h, "i2");
+    h.run_steps(8);
+    assert!(!calls(&commands(&h), "post").contains(&&inspect("i2")));
+    assert_eq!(posted(&h), []);
+    h.run_steps(40);
+    let got = posted(&h);
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].1["id"], "i2");
+    assert!(got[0].1["result"]["error"].is_string());
+}
+
+#[test]
+fn pan_turned_off_after_a_reload_reaches_the_page() {
+    let mut h = web();
+    let id = opened(&mut h, "/tmp/page.html");
+    click(&mut h, "Pan");
+    commands(&h);
+    // A reload turns Pan off; the web view is the same one and must drop its layer for moving.
+    click(&mut h, "Reload");
+    page(&mut h, id, Event::Loaded);
+    assert_eq!(calls(&commands(&h), "pan"), [&json!(false)]);
 }

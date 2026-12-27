@@ -624,6 +624,9 @@ impl PreviewArea {
         let shown = tab == self.tab;
         match signal {
             Signal::Loaded => {
+                if let Some(page) = self.doc_of(tab).page() {
+                    page.loaded = true;
+                }
                 let on = self.doc_of(tab).wheel_zoom;
                 self.wheel_mode(tab, on);
                 if tab == Tab::Agent {
@@ -709,10 +712,11 @@ impl PreviewArea {
                 self.agent.fetch(ctx);
             }
             match &self.agent.shown {
-                Shown::Web(page) => {
+                Shown::Web(page) if page.loaded => {
                     page.view.post("inspect", command.message());
                     self.relay.sent(command, now);
                 }
+                Shown::Web(_) | Shown::Loading(..) => self.relay.hold(command, now),
                 _ => self.relay.refuse(command, self.device, ctx),
             }
         }

@@ -18,6 +18,8 @@ use crate::areas::{AreaCtx, EngineCall};
 const EVERY_S: f64 = 0.45;
 /// How long a page has to answer.
 const ANSWER_S: f64 = 3.0;
+/// How long a command waits for its page to load.
+const LOAD_S: f64 = 10.0;
 /// `DEVICE_NOTE`.
 const NOTE: &str = "This preview can be viewed at device viewports (phone portrait/landscape, tablet landscape) via the phone icon in the preview toolbar. Use it when building or reviewing a PWA or a mobile/responsive layout.";
 const NO_ANSWER: &str = "the preview didn't respond (no inspect bridge, or it's still loading)";
@@ -56,6 +58,10 @@ pub(super) struct Relay {
     asked: Option<Arc<Mutex<Option<Option<Command>>>>>,
     /// The command the page works on, and when to give up on it.
     waiting: Option<(Command, f64)>,
+    /// A command that came while its page was still loading.
+    held: Option<Command>,
+    /// When to give up on the page of the command held or handed out again.
+    load_until: Option<f64>,
 }
 
 impl Relay {
@@ -68,6 +74,14 @@ impl Relay {
             .is_some_and(|(_, until)| now >= *until)
         {
             self.answer(&json!({ "error": NO_ANSWER }), device, ctx);
+        }
+        ui.ctx()
+            .request_repaint_after(Duration::from_secs_f64(EVERY_S));
+        if let Some(command) = self.held.take() {
+            if self.load_until.is_some_and(|until| now < until) {
+                return Some(command);
+            }
+            self.refuse(command, device, ctx);
         }
         let got = self
             .asked
@@ -89,13 +103,19 @@ impl Relay {
             );
             self.asked = Some(inbox);
         }
-        ui.ctx()
-            .request_repaint_after(Duration::from_secs_f64(EVERY_S));
         got.flatten()
+    }
+
+    /// Keeps `command` until its page has loaded; [`Self::poll`] hands it out again, and refuses
+    /// it when the page has not loaded in time.
+    pub(super) fn hold(&mut self, command: Command, now: f64) {
+        self.load_until.get_or_insert(now + LOAD_S);
+        self.held = Some(command);
     }
 
     /// The page has it.
     pub(super) fn sent(&mut self, command: Command, now: f64) {
+        self.load_until = None;
         self.waiting = Some((command, now + ANSWER_S));
     }
 
@@ -122,6 +142,7 @@ impl Relay {
 
     /// Answers `command` without a page.
     pub(super) fn refuse(&mut self, command: Command, device: Device, ctx: &AreaCtx<'_>) {
+        self.load_until = None;
         self.waiting = Some((command, 0.0));
         self.answer(&json!({ "error": NO_ANSWER }), device, ctx);
     }
