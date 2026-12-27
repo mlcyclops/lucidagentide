@@ -4,8 +4,8 @@
 //! Where the operating system keeps the master key of a vault: DPAPI (Windows), the login Keychain (macOS)
 //! and the Secret Service (Linux). The same records under the same names as the TypeScript engine's.
 //!
-//! The Keychain and the Secret Service are reached through `security` and `secret-tool`, as in the
-//! TypeScript: a Keychain item is bound to the program that made it, so another client would make macOS ask
+//! The Keychain and the Secret Service are reached through `security` and `secret-tool`: a Keychain item is
+//! bound to the program that made it, so another client would make macOS ask
 //! the user.
 
 use std::collections::HashMap;

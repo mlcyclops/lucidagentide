@@ -36,6 +36,7 @@ pub mod kgw;
 pub mod knowledge_flat;
 pub(crate) mod lucid_art;
 pub mod mascot;
+pub mod meetings;
 pub(crate) mod omp_lists;
 pub mod onboarding;
 pub mod orbit;
@@ -80,8 +81,10 @@ pub enum AreaId {
     KnowledgeFlat,
     /// Repository, git and sessions.
     RepoGit,
-    /// Remote agents, collaboration and meetings.
+    /// Remote agents and collaboration.
     Remote,
+    /// The Meetings panel.
+    Meetings,
     /// Preview browser; hosts a `lucid-webview` embedded view (ADR-R002).
     Preview,
     /// The Agent Builder, a side panel; its code is `fleet/builder`.
@@ -106,12 +109,13 @@ pub enum AreaId {
 
 impl AreaId {
     /// Every area, in rail order.
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 23] = [
         Self::Chat,
         Self::Fleet,
         Self::Orbit,
         Self::AskLucid,
         Self::KnowledgeFlat,
+        Self::Meetings,
         Self::Kgw,
         Self::Viz,
         Self::Remote,
@@ -146,6 +150,7 @@ impl AreaId {
             Self::KnowledgeFlat => "knowledge_flat",
             Self::RepoGit => "repo_git",
             Self::Remote => "remote",
+            Self::Meetings => "meetings",
             Self::Preview => "preview",
             Self::AgentBuilder => "fleet/builder",
             Self::Ide => "ide",
@@ -174,6 +179,7 @@ impl AreaId {
             Self::KnowledgeFlat => "Knowledge graph",
             Self::RepoGit => "Repository and sessions",
             Self::Remote => "Remote agents",
+            Self::Meetings => "Meetings",
             Self::Preview => "Preview",
             Self::AgentBuilder => "Agent Builder",
             Self::Ide => "Editor",
@@ -202,6 +208,7 @@ impl AreaId {
             Self::KnowledgeFlat => "graph",
             Self::RepoGit => "git",
             Self::Remote => "link",
+            Self::Meetings => "calendar",
             Self::Preview => "eye",
             Self::Ide => "terminal",
             Self::Onboarding => "info",
@@ -610,6 +617,7 @@ pub fn create(id: AreaId) -> Box<dyn Area> {
         AreaId::KnowledgeFlat => knowledge_flat::area(),
         AreaId::RepoGit => repo_git::area(),
         AreaId::Remote => remote::area(),
+        AreaId::Meetings => meetings::area(),
         AreaId::Preview => preview::area(),
         AreaId::AgentBuilder => fleet::builder::area(),
         AreaId::Ide => ide::area(),
@@ -1558,6 +1566,7 @@ mod tests {
             "knowledge_flat",
             "repo_git",
             "remote",
+            "meetings",
             "preview",
             "fleet/builder",
             "ide",

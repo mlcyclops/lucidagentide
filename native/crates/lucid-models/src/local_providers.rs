@@ -260,7 +260,7 @@ pub const RESERVED_PROVIDER_IDS: [&str; 24] = [
     "vertex",
 ];
 
-/// String-typed on purpose: `sanitize_model_compat` drops values outside omp's enum (TS passes `as never` junk).
+/// String-typed on purpose: `sanitize_model_compat` drops values outside omp's enum.
 /// `supports_reasoning_effort` is bool: a non-boolean is unrepresentable (PORTING.md).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct LocalModelCompat {

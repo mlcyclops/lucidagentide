@@ -365,7 +365,7 @@ pub(super) fn is_plain_sed(text: &str) -> bool {
     let Some(delimiter) = chars.next() else {
         return false;
     };
-    // A delimiter outside the 16-bit characters is not one, as in the TS.
+    // A delimiter outside the 16-bit characters is not one.
     if delimiter.len_utf16() > 1
         || delimiter == '\\'
         || delimiter == '_'

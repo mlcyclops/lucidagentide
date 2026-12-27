@@ -389,7 +389,7 @@ mod tests {
         let all = entries(old_places(&ctx), Vec::new(), &[]);
         for (title, at) in [
             ("Knowledge World", "world"),
-            ("Meetings", "meetings"),
+            ("Trainer", "trainer"),
             ("Plugin store", "plugins"),
         ] {
             assert_eq!(

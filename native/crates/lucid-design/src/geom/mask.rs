@@ -185,7 +185,7 @@ impl Canvas<'_> {
             let (a, b) = (pair[0], pair[1]);
             let length = hypot(b.x - a.x, b.y - a.y);
             if !length.is_finite() {
-                // the TypeScript never leaves this segment
+                // a segment this long has no sample positions: go to its end
                 (at, carry) = (b, 0.0);
                 continue;
             }

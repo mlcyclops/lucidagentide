@@ -79,7 +79,7 @@ const ITEMS: &[Item] = &[
     item(
         "calendar",
         "Meetings|What was decided, and what you owe - read live from your Lucid Meeting Hub. Nothing is stored here",
-        Press::Old("meetings"),
+        Press::Open(AreaId::Meetings),
     ),
     item(
         "eye",
