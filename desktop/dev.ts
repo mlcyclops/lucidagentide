@@ -15,7 +15,8 @@ import { join, dirname, basename } from "node:path";
 import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync } from "node:fs";
 import { ndjsonStream } from "./chat_stream.ts";
 import { ENGINE_EXIT_PORT_BUSY } from "./engine_boot.ts"; // P-PORTGUARD.2: the bind-failure exit code main classifies on
-import { discoveryDir, discoveryPath, nonceDir, noncePath, removeDiscovery, resolveNonceGroup, writeDiscovery, writeNonceRecord, type EngineNonceRecord } from "./engine_discovery.ts"; // P-TUI.0 (ADR-0419), ADR-0503
+import { discoveryDir, discoveryPath, nonceDir, noncePath, pidAlive, removeDiscovery, resolveNonceGroup, writeDiscovery, writeNonceRecord, type EngineNonceRecord } from "./engine_discovery.ts"; // P-TUI.0 (ADR-0419), ADR-0503
+import { TuiClients, tuiAttachRequestOk } from "./tui_attach.ts"; // P-TUI.1: `lucid tui` as a channel client
 import { parentAlive, parentWatchConfig } from "./parent_watch.ts"; // P-PORTGUARD.2: never outlive the Electron main
 import { buildEngineeringUpdate, mergeUpdates, renderEngineeringBrief, buildPodcastScript, renderScript, activityTotals, type EngineeringUpdate, type PodcastBackend, type BriefRole } from "../harness/brief/engineering_update.ts";
 import { buildComplianceRows, renderPoamCsv, renderCkl } from "../harness/brief/compliance.ts"; // P-REPORT.6/.8: POA&M + CKL
@@ -1988,6 +1989,18 @@ const fleet: FleetLaneManager = new FleetLaneManager({
   // Throws when the line cannot be written; the fleet then refuses the action instead of running it unaudited.
   remoteAudit: (laneId, v) => auditTierVerdict(controllerDeps, laneId, v),
 });
+// P-TUI.1: an attached `lucid tui` is a channel client of fleet.channels (tui-<random>), alive while its pid is.
+// Its env is read at attach time, after the LUCID_*_URL vars are set below. The key is never audited.
+const tuiClients = new TuiClients({
+  channels: fleet.channels,
+  pidAlive,
+  engineEnv: () => process.env,
+  endpointFile: () => (laneHolders && existsSync(laneHolders.endpointFile) ? laneHolders.endpointFile : null),
+  capabilities: () => ({ browser: HAS_MAIN, secretIntake: false, creator: BUILD.creatorBuild, codeGraphAgent: !!loadSettings().codeGraphAgent }),
+  audit: (event, clientId, pid) => { emitSecurityEvent({ category: "exec", type: `tui_${event}`, decision: event === "attach" ? "allow" : "block", severity: "info", tool: "tui_attach", reason: `${clientId} pid ${pid}` }); },
+  secrets: () => [AGENT_TOKEN, TOKEN],
+});
+setInterval(() => tuiClients.sweep(), 15_000).unref();
 // P-FLEET.L6: NEW lanes inherit the persisted full-auto default. The risk-ack gate lives in the
 // /api/fleet/auto route; by the time this flag is true, the user already accepted the warning once.
 fleet.setAutoDefault(!!loadSettings().fleetAutoApprove);
@@ -3108,7 +3121,7 @@ return Bun.serve({
   // LH-03 (ADR-0544 as amended): a request whose MAC verifies under a held lane's channel key (fresh time, new nonce)
   // is that lane's; its reply, whatever it is, carries the proof the lane's side checks. Every other reply passes
   // through untouched. The handler body below keeps its indentation (same reason as the bind wrapper).
-  async fetch(req, srv) { const channel = await fleet.channels.authenticate(req, new URL(req.url)); /* LH-03; ADR-0826 amendment 3: held lanes and contained child lanes */ const reply = await (async (): Promise<Response> => {
+  async fetch(req, srv) { let channel = await fleet.channels.authenticate(req, new URL(req.url)); if (channel && tuiClients.isTui(channel.laneId) && !tuiClients.alive(channel.laneId)) channel = null; /* P-TUI.1: a dead TUI's MACs are refused */ /* LH-03; ADR-0826 amendment 3: held lanes and contained child lanes */ const reply = await (async (): Promise<Response> => {
     const url = new URL(req.url);
     const p = url.pathname;
     let ctrlPairing: Pairing | null = null;
@@ -3116,6 +3129,18 @@ return Bun.serve({
     // the fixed local port (foreign Host/Origin, or a non-JSON state-changing body).
     // ADR-0538: PORT=0 binds an ephemeral port, so the Host a client must use is the bound one.
     if (!isAllowedRequest(reqShape(req), srv.port ?? PORT)) return new Response("forbidden", { status: 403 });
+    // P-TUI.1: /api/tui/attach takes the UI token in the x-lucid-token header ONLY (no ?t=, no agent token, no
+    // controller, no channel) and refuses anything a browser sent (Origin or Sec-Fetch-*), same-host included.
+    if (p === "/api/tui/attach") {
+      if (!tuiAttachRequestOk(req) || !tokenValid(req.headers.get("x-lucid-token"), TOKEN) || url.searchParams.has("t")) return new Response("forbidden", { status: 403 });
+      const body = await req.json().catch(() => null) as { pid?: unknown; clientId?: unknown } | null;
+      if (req.method === "POST") {
+        const r = tuiClients.attach(body?.pid);
+        return "error" in r ? Response.json({ ok: false, error: r.error }, { status: r.status }) : Response.json(r);
+      }
+      if (req.method === "DELETE") return tuiClients.detach(body?.clientId) ? new Response(null, { status: 204 }) : Response.json({ ok: false, error: "unknown client" }, { status: 404 });
+      return new Response("method not allowed", { status: 405 });
+    }
     // ADR-0024: the sensitive /api surface additionally requires the per-launch token (carried by
     // the renderer from the injected HTML). /api/health is exempt — main.ts polls it before the
     // page (and thus the token) exists, and it returns no data. Static assets/HTML aren't /api/*.

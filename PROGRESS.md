@@ -7241,3 +7241,8 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-25):** pages, issues and pull requests the agent opens with `read` or `grep` follow the list of allowed sites and the CUI lockdown, for sub-agents, lanes and built agents too, and the question shows on the website card; `make demo-P-EGRESS.3`.
 - **stubbed:** nothing.
 - **next:** nothing planned.
+
+## P-TUI.1: `lucid tui` attaches to the engine (ADR-0868)
+- **shipped (2026-12-26):** the terminal agent gets the engine-backed tools (knowledge, fleet, check-in, traces, memory) on its own channel key, never the agent token; one shared master extension list; `--no-engine` keeps the old launch; `make demo-P-TUI.1`.
+- **stubbed:** request_secret and sandbox_grant stay GUI-only; the beat is not sent from the terminal.
+- **next:** a secret dialog that does not need a master turn, so request_secret can reach the terminal.

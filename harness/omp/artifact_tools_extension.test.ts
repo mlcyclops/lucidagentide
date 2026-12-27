@@ -212,7 +212,9 @@ describe("registration", () => {
   });
   test("the tools are loaded for the master session and for every lane, and hold no hook", () => {
     const be = readFileSync(join(import.meta.dir, "..", "..", "desktop", "acp_backend.ts"), "utf8");
-    expect(be.split("...artifactToolArgs").length - 1).toBe(2);
+    expect(be).toContain("masterExtensionArgs("); // master: the table below
+    const table = readFileSync(join(import.meta.dir, "..", "..", "desktop", "master_extensions.ts"), "utf8");
+    expect(table).toContain('file: "artifact_tools_extension.ts"');
     const lane = be.slice(be.indexOf("function fleetLaneArgv("), be.indexOf("export function interjectChildEnv"));
     expect(lane).toContain("...artifactToolArgs");
     expect(lane.indexOf("...mcpGateArgs")).toBeLessThan(lane.indexOf("...artifactToolArgs")); // the gate is in the chain

@@ -35,6 +35,7 @@ import { _resetKbStoreForTest, kbStore, stopKb } from "../../desktop/kb_store.ts
 import { OMP_BUN_ISOLATION, ompHeadLength } from "../../desktop/omp_bin.ts";
 
 const okProbe = async () => ({ ok: true });
+const noAttach = async () => null; // P-TUI.1: never touch a real engine in unit tests
 const deadProbe = async () => ({ ok: false, reason: "scanner sidecar unavailable: exited code=1" });
 // P-SANDBOX.1 (ADR-0157): hermetic sandbox resolutions so spawn-shape assertions never depend on the
 // HOST platform/PATH (a Linux machine with bwrap installed would otherwise wrap the argv).
@@ -460,7 +461,7 @@ test("buildTuiArgs omits asksage when absent and needs no passthru", () => {
 test("runTui NEVER spawns omp when the scanner is down — returns 1, no ungated terminal agent", async () => {
   const spy = spawnSpy({ exit: 0 });
   let errOut = "";
-  const code = await runTui({ scannerProbe: deadProbe, spawnFn: spy.fn, stderr: (s) => (errOut += s) });
+  const code = await runTui({ attach: noAttach, scannerProbe: deadProbe, spawnFn: spy.fn, stderr: (s) => (errOut += s) });
   expect(code).toBe(1);
   expect(spy.calls.length).toBe(0); // omp was NOT launched
   expect(errOut).toMatch(/FAIL-CLOSED/);
@@ -469,7 +470,7 @@ test("runTui NEVER spawns omp when the scanner is down — returns 1, no ungated
 test("runTui fail-closes identically under managed require-isolation with no backend", async () => {
   const spy = spawnSpy({ exit: 0 });
   let errOut = "";
-  const code = await runTui({ scannerProbe: okProbe, spawnFn: spy.fn, env: {}, sandbox: REFUSED_SANDBOX, stderr: (s) => (errOut += s) });
+  const code = await runTui({ attach: noAttach, scannerProbe: okProbe, spawnFn: spy.fn, env: {}, sandbox: REFUSED_SANDBOX, stderr: (s) => (errOut += s) });
   expect(code).toBe(1);
   expect(spy.calls.length).toBe(0);
   expect(errOut).toMatch(/FAIL-CLOSED/);
@@ -477,7 +478,7 @@ test("runTui fail-closes identically under managed require-isolation with no bac
 
 test("runTui spawns the gated omp (native TUI, no acp) with passthru + workspace cwd", async () => {
   const spy = spawnSpy({ exit: 0 });
-  const code = await runTui({ scannerProbe: okProbe, spawnFn: spy.fn, cwd: "/work/dir", passthru: ["--model", "haiku"], env: {}, sandbox: NOOP_SANDBOX, stderr: () => {} });
+  const code = await runTui({ attach: noAttach, scannerProbe: okProbe, spawnFn: spy.fn, cwd: "/work/dir", passthru: ["--model", "haiku"], env: {}, sandbox: NOOP_SANDBOX, stderr: () => {} });
   expect(code).toBe(0);
   expect(spy.calls.length).toBe(1);
   const call = spy.calls[0]!;
@@ -491,9 +492,9 @@ test("runTui spawns the gated omp (native TUI, no acp) with passthru + workspace
 });
 
 test("runTui returns the child's exit code, and 127 on spawn error", async () => {
-  const exited = await runTui({ scannerProbe: okProbe, spawnFn: spawnSpy({ exit: 7 }).fn, env: {}, sandbox: NOOP_SANDBOX, stderr: () => {} });
+  const exited = await runTui({ attach: noAttach, scannerProbe: okProbe, spawnFn: spawnSpy({ exit: 7 }).fn, env: {}, sandbox: NOOP_SANDBOX, stderr: () => {} });
   expect(exited).toBe(7);
-  const errored = await runTui({ scannerProbe: okProbe, spawnFn: spawnSpy({ error: new Error("ENOENT") }).fn, stderr: () => {}, env: {}, sandbox: NOOP_SANDBOX });
+  const errored = await runTui({ attach: noAttach, scannerProbe: okProbe, spawnFn: spawnSpy({ error: new Error("ENOENT") }).fn, stderr: () => {}, env: {}, sandbox: NOOP_SANDBOX });
   expect(errored).toBe(127);
 });
 
@@ -526,7 +527,7 @@ test("assets exposes the theme extension beside the gates", () => {
 test("runTui loads the skin -e in the spawned argv (repo asset exists), gate still first", async () => {
   expect(existsSync(assets().lucidTheme)).toBe(true); // the bundled asset ships with the repo
   const spy = spawnSpy({ exit: 0 });
-  const code = await runTui({ scannerProbe: okProbe, spawnFn: spy.fn, env: {}, sandbox: NOOP_SANDBOX, stderr: () => {} });
+  const code = await runTui({ attach: noAttach, scannerProbe: okProbe, spawnFn: spy.fn, env: {}, sandbox: NOOP_SANDBOX, stderr: () => {} });
   expect(code).toBe(0);
   const call = spy.calls[0]!;
   expect(call.args[0]).toBe("-e");
@@ -616,7 +617,7 @@ test("runTui welcome ON: spawned argv includes welcome -e after theme and --conf
   expect(existsSync(assets().lucidWelcome)).toBe(true);
   expect(existsSync(assets().lucidTuiConfig)).toBe(true);
   const spy = spawnSpy({ exit: 0 });
-  const code = await runTui({
+  const code = await runTui({ attach: noAttach,
     scannerProbe: okProbe,
     spawnFn: spy.fn,
     env: {},
@@ -639,7 +640,7 @@ test("runTui welcome ON: spawned argv includes welcome -e after theme and --conf
 
 test("runTui welcome OFF (LUCID_WELCOME=off): no welcome -e, no quiet config, gate still first", async () => {
   const spy = spawnSpy({ exit: 0 });
-  const code = await runTui({
+  const code = await runTui({ attach: noAttach,
     scannerProbe: okProbe,
     spawnFn: spy.fn,
     env: { LUCID_WELCOME: "off" },

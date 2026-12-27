@@ -48,7 +48,8 @@ describe("drift guards against the production spawn (acp_backend.ts)", () => {
   });
 
   test("every measured extension is one acp_backend actually spawns", async () => {
-    const src = await Bun.file(ACP_BACKEND).text();
+    // P-TUI.1: the master's -e list lives in master_extensions.ts; lanes and util stay in acp_backend.ts.
+    const src = (await Bun.file(ACP_BACKEND).text()) + (await Bun.file(join(ACP_BACKEND, "..", "master_extensions.ts")).text());
     for (const file of MEASURED_EXTENSION_FILES) {
       expect(src).toContain(file);
     }

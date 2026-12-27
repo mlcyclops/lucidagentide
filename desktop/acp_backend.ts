@@ -36,6 +36,7 @@ import { learnFromTurn, recallPreamble } from "./personal.ts";
 import { buildUserTurnPreamble } from "./preamble.ts";
 import { flavorInfo, normalizeUiMode, resolveBuildFlavor, uiModePosture, type UiMode } from "./build_flavor.ts"; // CREATOR-0 (ADR-0279)
 import { creatorModePreamble } from "./creator_preamble.ts"; // CREATOR-0 (ADR-0284): Creator standing guidance
+import { masterExtensionArgs } from "./master_extensions.ts"; // P-TUI.1: the master's -e table
 import { replyMedium, spokenReplyGuidance } from "../harness/voice/spoken_reply.ts"; // P-VOICE.5 (ADR-0248)
 import { ChatGate } from "./chat_gate.ts";
 import { completionPath } from "./util_conn.ts";
@@ -186,22 +187,6 @@ const AZURE_ENTRA = repoAsset("harness", "omp", "azure_entra_extension.ts");
 // P-PREVIEW.3a (ADR-0096) — DRAFT: registers the agent-callable `preview_open` tool. Defensively wrapped so
 // a registration failure never breaks omp launch (see preview_extension.ts). Only added when the file exists.
 const PREVIEW_EXT = repoAsset("harness", "omp", "preview_extension.ts");
-const AGENT_BUILDER_EXT = repoAsset("harness", "omp", "agent_builder_extension.ts"); // P-AGENT.8.2: chat -> canvas handoff tool
-const SLASH_CMD_EXT = repoAsset("harness", "omp", "slash_command_extension.ts"); // P-CMD.1: slash_command_create tool
-// P-FLEET.L1: registers the read-tier `fleet_status` tool so the master agent's model can see the local
-// lane fleet (metadata only). Only added when the file exists - a missing extension never blocks omp launch.
-const FLEET_EXT = repoAsset("harness", "omp", "fleet_extension.ts");
-// P-SANDBOX.8: registers the `sandbox_grant_dir` tool so the agent can REQUEST standing access to a
-// user-named directory outside the AppContainer's grants. acp_config.yml forces the PROMPT; the dialog
-// below (askSandboxGrant) is the only path that parks an approval the loopback endpoint will honor.
-const SANDBOX_GRANT_EXT = repoAsset("harness", "omp", "sandbox_grant_extension.ts");
-// P-KG-SYM.1: registers the read-only `codegraph_query` tool. Added ONLY when the user opted in
-// (settings.codeGraphAgent) AND the file exists — so a bad/absent extension never blocks omp launch.
-const CODEGRAPH_EXT = repoAsset("harness", "omp", "codegraph_extension.ts");
-// ADR-0220: registers the read-only `knowledge_search` tool so ANY model can ground on the user's ingested
-// knowledge base (Obsidian/folders/chat history → compiled KB). Always added when present (self-describing when
-// empty); the non-AskSage RAG path, independent of the gov gateway.
-const KNOWLEDGE_EXT = repoAsset("harness", "omp", "knowledge_extension.ts");
 // P-CAP.1a (ADR-0589): registers the read-tier artifact_find / artifact_lookup / artifact_count /
 // artifact_slice tools, so a model searches a stored tool result in code instead of paging it into its
 // context. Loaded on the master AND on every lane (a small local lane model is who needs it most). It
@@ -219,54 +204,12 @@ const INTERJECT_EXT = repoAsset("harness", "omp", "interject_extension.ts");
 // uncommitted. Master AND lanes; AFTER the security gate (it is a coordination guard, never a substitute).
 const CHECKIN_EXT = repoAsset("harness", "omp", "checkin_extension.ts");
 const COMMIT_GATE_EXT = repoAsset("harness", "omp", "commit_gate_extension.ts");
-// P-BROWSER.1 (wave 2): the agent-controlled visible browser window's tools (browser_open /
-// browser_screenshot / browser_scroll / browser_close). MASTER ONLY - the window is a singleton and
-// lanes driving one shared window would fight over it (same rationale that keeps preview off lanes).
-// The extension self-skips when LUCID_BROWSER_URL is absent (no Electron main = no window executor).
-const BROWSER_EXT = repoAsset("harness", "omp", "browser_extension.ts");
-// P-SECRET-INTAKE.1 (ADR-0476): `request_secret` asks the USER for a secret through the LUCID dialog and
-// stores it in the engine vault; the model only ever gets {stored, ref, envName} or {stored:false, reason}.
-// MASTER ONLY: the dialog rides the master turn's event stream (requestSecretDialog), and only the master
-// spawn env carries its URL and master-only token (secret_routes.masterSecretRequestEnv). Self-skips
-// without them.
-const SECRET_INTAKE_EXT = repoAsset("harness", "omp", "secret_intake_extension.ts");
 // Security review SECRET-INTAKE-AGENT-ENV-READBACK: vault values are in the agent's own env (workspace
 // secrets, provider keys, credential env), so a `printenv` would hand them to the model. This tool_result
 // hook replaces each one (plain, JSON-escaped, base64, URL-encoded) with [vault:<NAME>]. The spawn env
 // names the variables (vault_env.vaultRedactEnv, names only). Master AND lanes, LAST of all extensions so
 // it rewrites what every gate and the interject drain produced. Self-skips without names.
 const VAULT_REDACT_EXT = repoAsset("harness", "omp", "vault_redact_extension.ts");
-// P-EVAL.4 (ADR-0318): reports the REAL tool name (+ pass/fail) of every tool call over a token'd
-// loopback URL, because omp's ACP tool_call update carries only a coarse `kind` and an intent-shadowed
-// title (ADR-0308) - so the chat's chips and the engineering report's per-tool breakdown had degraded to
-// "other". Observability only: it never blocks, so it is deliberately fail-SOFT (unlike the gate) and
-// self-skips when LUCID_TOOL_META_URL is absent.
-const TOOL_META_EXT = repoAsset("harness", "omp", "tool_meta_extension.ts");
-// P-JEV.2 (ADR-0377): reports EVERY typed judgment (question, answers, probabilities, which backend
-// answered, latency, error) over a token'd loopback URL, because omp records none of them and has no hook
-// for them: the extension wraps pi-ai's NativeJudge / TextJudge in-process. Observability only, fail-soft,
-// self-skips when LUCID_JUDGMENT_URL is absent.
-const JUDGMENT_EXT = repoAsset("harness", "omp", "judgment_extension.ts");
-// Design suite: design_read / design_apply / design_request let the agent read the Creator Design editor's
-// layer manifest and the user's traced hints, and QUEUE edits the renderer applies (requests need the user's
-// Allow). MASTER ONLY, like the browser tools: there is one editor. Self-skips when LUCID_DESIGN_OPS_URL is
-// absent, which is every non-Creator build (dev.ts sets the design URLs only in Creator builds).
-const DESIGN_EXT = repoAsset("harness", "omp", "design_extension.ts");
-// CREATOR-DRIFT: drift_status / drift_read / drift_apply / drift_export let the agent collaborate with the user in
-// CutWire Drift through the engine's /api/creator/drift/* routes (session, token, CUI gate, activity feed all live
-// in dev.ts). MASTER ONLY, like the Design suite: there is one editor. Self-skips when LUCID_DRIFT_CALL_URL is
-// absent, which is every non-Creator build.
-const DRIFT_EXT = repoAsset("harness", "omp", "drift_extension.ts");
-// CREATOR-OPENFILM (ADR-0457): openfilm_look / openfilm_render / openfilm_job run OpenFilm's look and render as
-// fixed-argv engine jobs through the /api/creator/openfilm/* routes (job ledger, artifact library, governor, CUI
-// gate all live in dev.ts). MASTER ONLY, like the Drift tools. Self-skips unless LUCID_OPENFILM_LOOK_URL,
-// LUCID_OPENFILM_RENDER_URL and LUCID_OPENFILM_JOB_URL are all set, which is every non-Creator build.
-const OPENFILM_EXT = repoAsset("harness", "omp", "openfilm_extension.ts");
-// CREATOR-IMG2THREEJS (ADR-0562): img2threejs_probe / _assess / _validate / _generate / _state, the pure TypeScript
-// port of img2threejs (image to procedural three.js) with its strict-quality, pass-lock and checklist gates. No
-// engine route: the tools are in-process and touch only files under the workspace. MASTER ONLY. Self-skips unless
-// LUCID_IMG2THREEJS=1, which dev.ts sets in Creator builds only.
-const IMG2THREEJS_EXT = repoAsset("harness", "omp", "img2threejs_extension.ts");
 // P-HEALTH.3: a liveness beat while the model streams a tool call's arguments, which omp's ACP mapper never
 // forwards, so the stall watchdog stops reading a long write as a wedged session. Master AND lanes; each
 // beat names its omp session id, so the engine credits the right one. Fail-soft, self-skips when
@@ -1289,28 +1232,6 @@ class Backend {
         // ADR-0033: also append the build / anti-over-refusal policy so the chat model doesn't decline
         // a buildable task (e.g. "make a game/graphics/music in one HTML file") by mis-reading its scope.
         const appendedPolicy = `${DELEGATION_POLICY}\n\n${BUILD_POLICY}\n\n${PREVIEW_POLICY}\n\n${ENGAGEMENT_POLICY}\n\n${AGENT_BUILDER_POLICY}\n\n${SLASH_COMMAND_POLICY}\n\n${DATA_INTEGRATION_POLICY}\n\n${JEV_POLICY}`;
-        const previewArgs = existsSync(PREVIEW_EXT) ? ["-e", PREVIEW_EXT] : []; // P-PREVIEW.3a (draft)
-        const codegraphArgs = loadSettings().codeGraphAgent && existsSync(CODEGRAPH_EXT) ? ["-e", CODEGRAPH_EXT] : []; // P-KG-SYM.1: opt-in
-        const agentBuilderArgs = existsSync(AGENT_BUILDER_EXT) ? ["-e", AGENT_BUILDER_EXT] : []; // P-AGENT.8.2: agent_builder_open
-        const slashCmdArgs = existsSync(SLASH_CMD_EXT) ? ["-e", SLASH_CMD_EXT] : []; // P-CMD.1: slash_command_create
-        const fleetArgs = existsSync(FLEET_EXT) ? ["-e", FLEET_EXT] : []; // P-FLEET.L1: fleet_status
-        const sandboxGrantArgs = existsSync(SANDBOX_GRANT_EXT) ? ["-e", SANDBOX_GRANT_EXT] : []; // P-SANDBOX.8: sandbox_grant_dir
-        const mcpGateArgs = existsSync(MCP_RESULT_GATE) ? ["-e", MCP_RESULT_GATE] : []; // P-MCP-GATE.1
-        const knowledgeArgs = existsSync(KNOWLEDGE_EXT) ? ["-e", KNOWLEDGE_EXT] : []; // ADR-0220: knowledge_search (non-AskSage RAG)
-        const artifactToolArgs = existsSync(ARTIFACT_TOOLS_EXT) ? ["-e", ARTIFACT_TOOLS_EXT] : []; // P-CAP.1a (ADR-0589): search a stored result in code
-        const interjectArgs = existsSync(INTERJECT_EXT) ? ["-e", INTERJECT_EXT] : []; // P-INTERJECT.1: after the gates, see comment at INTERJECT_EXT
-        const browserArgs = existsSync(BROWSER_EXT) ? ["-e", BROWSER_EXT] : []; // P-BROWSER.1: master-only, see BROWSER_EXT
-        const secretArgs = existsSync(SECRET_INTAKE_EXT) ? ["-e", SECRET_INTAKE_EXT] : []; // P-SECRET-INTAKE.1: master-only, see SECRET_INTAKE_EXT
-        const designArgs = existsSync(DESIGN_EXT) ? ["-e", DESIGN_EXT] : []; // Design suite: master-only, see DESIGN_EXT
-        const driftArgs = existsSync(DRIFT_EXT) ? ["-e", DRIFT_EXT] : []; // CREATOR-DRIFT: master-only, see DRIFT_EXT
-        const openfilmArgs = existsSync(OPENFILM_EXT) ? ["-e", OPENFILM_EXT] : []; // CREATOR-OPENFILM: master-only, see OPENFILM_EXT
-        const img2threejsArgs = existsSync(IMG2THREEJS_EXT) ? ["-e", IMG2THREEJS_EXT] : []; // CREATOR-IMG2THREEJS: master-only, see IMG2THREEJS_EXT
-        const ownArgs = [...(existsSync(CHECKIN_EXT) ? ["-e", CHECKIN_EXT] : []), ...(existsSync(COMMIT_GATE_EXT) ? ["-e", COMMIT_GATE_EXT] : [])]; // P-OWN.1
-        // P-EVAL.4 (ADR-0318): last of the observability extensions. Loaded AFTER the gates so its hooks
-        // see the same calls the gates already ruled on, and it can never sit between a tool and its gate.
-        const toolMetaArgs = existsSync(TOOL_META_EXT) ? ["-e", TOOL_META_EXT] : [];
-        const judgmentArgs = existsSync(JUDGMENT_EXT) ? ["-e", JUDGMENT_EXT] : []; // P-JEV.2: judgment trace, see JUDGMENT_EXT
-        const redactArgs = existsSync(VAULT_REDACT_EXT) ? ["-e", VAULT_REDACT_EXT] : []; // last: see VAULT_REDACT_EXT
         // P-SANDBOX.1 (ADR-0157): the runtime execution boundary, decided at THE spawn. On Linux with
         // bwrap the whole omp process tree (bash/eval/python/pip children included) is namespaced; on
         // platforms without a backend this is the DISCLOSED passthrough - unless managed policy
@@ -1323,7 +1244,9 @@ class Backend {
         // user sees the refusal in chat and `this.starting` is cleared for a retry after a repair.
         if (!GATE) throw new Error(gateRefusal());
         // P-BOOTPERF.1 (ADR-pending): probe omp off the event loop; the engine keeps serving meanwhile.
-        const ompArgv = [...ompLaunch(await ompBinAsync()), "acp", "-e", GATE, ...mcpGateArgs, "-e", ASKSAGE, "-e", AZURE_ENTRA, ...previewArgs, ...codegraphArgs, ...knowledgeArgs, ...artifactToolArgs, ...agentBuilderArgs, ...slashCmdArgs, ...fleetArgs, ...sandboxGrantArgs, ...interjectArgs, ...ownArgs, ...browserArgs, ...secretArgs, ...designArgs, ...driftArgs, ...openfilmArgs, ...img2threejsArgs, ...toolMetaArgs, ...judgmentArgs, ...STREAM_BEAT_ARGS, ...USAGE_CAPTURE_ARGS, ...redactArgs, ...(await ompConfigArgs()), ...ASK_ALL_ARGS, "--append-system-prompt", appendedPolicy];
+        // P-TUI.1: the master's -e list is the one table in master_extensions.ts (shared with `lucid tui`).
+        const masterExt = masterExtensionArgs({ gate: GATE, surface: "gui", hasMain: !!process.env.LUCID_MAIN_TOKEN, creator: BUILD_INFO.creatorBuild, codeGraphAgent: !!loadSettings().codeGraphAgent, asset: (f) => repoAsset("harness", "omp", f) }).args;
+        const ompArgv = [...ompLaunch(await ompBinAsync()), "acp", ...masterExt, ...(await ompConfigArgs()), ...ASK_ALL_ARGS, "--append-system-prompt", appendedPolicy];
         // P-VAULT-ENV.1 (ADR-0477): this workspace's scoped secrets, under everything the plan sets. The
         // request_secret URL + master-only token and the names the redaction hook hides ride this spawn only.
         // P-INTERJECT.1: the master session drains operator notes addressed to "master".

@@ -38,6 +38,7 @@ import { caps } from "../runs/profiles.ts";
 import { managedConfig, managedRequireIsolation } from "../../desktop/managed_config.ts";
 import { resolvedRepo } from "../../desktop/repo_root.ts"; // P-GATE-PATH.1 (ADR-0356): the ONE probed repo root
 import { programPath } from "../../desktop/exe_path.ts"; // P-SEC.SPAWNPATH1 (ADR-0833)
+import { attachEngine, tuiEngineWanted } from "./tui_attach.ts"; // P-TUI.1
 import { ompLaunch } from "../../desktop/omp_bin.ts"; // ADR-0838
 
 type Env = Record<string, string | undefined>;
@@ -226,16 +227,21 @@ export interface BuildTuiOpts {
   quietConfig?: string;
   /** omp args appended verbatim after the gated flags (initial prompt, --model, --continue, --resume, -p). */
   passthru?: string[];
+  /** P-TUI.1: the engine-attached master extension argv (gate first). When set it REPLACES the
+   *  gate/mcp/asksage/azure `-e` pairs; absent keeps the argv byte-identical to the unattached TUI. */
+  engineExtensions?: string[];
 }
 
 /** Assemble the omp argv for the gated INTERACTIVE terminal session. Same gated `-e` extensions (gate
  *  first) + byte-identical appended policy as `buildAcpArgs`, but WITHOUT the `acp` subcommand — so omp
  *  runs its native TUI. User passthru args come last (omp reads them as flags + the initial prompt). */
 export function buildTuiArgs(o: BuildTuiOpts): string[] {
-  const args = ["-e", o.gate];
-  if (o.mcpResultGate) args.push("-e", o.mcpResultGate);
-  if (o.asksage) args.push("-e", o.asksage);
-  if (o.azureEntra) args.push("-e", o.azureEntra);
+  const args = o.engineExtensions ? [...o.engineExtensions] : ["-e", o.gate];
+  if (!o.engineExtensions) {
+    if (o.mcpResultGate) args.push("-e", o.mcpResultGate);
+    if (o.asksage) args.push("-e", o.asksage);
+    if (o.azureEntra) args.push("-e", o.azureEntra);
+  }
   if (o.lucidTheme) args.push("-e", o.lucidTheme);
   if (o.lucidWelcome) args.push("-e", o.lucidWelcome);
   if (o.quietConfig) args.push("--config", o.quietConfig);
@@ -270,7 +276,7 @@ export async function preflight(o: { gate: string; scannerProbe?: () => Promise<
   return { ok: true };
 }
 
-interface SpawnedLike { on(ev: "exit" | "error", cb: (arg: any) => void): void }
+interface SpawnedLike { on(ev: "exit" | "error", cb: (arg: any) => void): void; kill?(sig?: NodeJS.Signals): unknown }
 export type SpawnFn = (cmd: string, args: string[], opts: { cwd: string; stdio: "inherit"; env: Env }) => SpawnedLike;
 
 export interface RunAcpOpts {
@@ -401,6 +407,8 @@ export interface RunTuiOpts {
   /** Injectable for tests; defaults to starting the real mediated-egress proxy (ADR-0166). */
   proxyStart?: ProxyStartFn;
   stderr?: (s: string) => void;
+  /** Injectable for tests; defaults to the real engine attach (P-TUI.1). */
+  attach?: typeof attachEngine;
 }
 
 /**
@@ -435,11 +443,33 @@ export async function runTui(o: RunTuiOpts = {}): Promise<number> {
   const wantWelcome = !/^(off|0|false)$/i.test((env.LUCID_WELCOME ?? "").trim());
   const lucidWelcome = wantWelcome && existsSync(a.lucidWelcome) ? a.lucidWelcome : undefined;
   const quietConfig = wantWelcome && existsSync(a.lucidTuiConfig) ? a.lucidTuiConfig : undefined;
-  const args = buildTuiArgs({ gate: a.gate, asksage, azureEntra, mcpResultGate, lucidTheme, lucidWelcome, quietConfig, passthru: o.passthru });
+  // P-TUI.1: attach AFTER the fail-closed preflight; --no-engine / LUCID_TUI_ENGINE=0 keeps today's argv and env.
+  const want = tuiEngineWanted(env, o.passthru ?? []);
+  const eng = want.wanted ? await (o.attach ?? attachEngine)({ env, repo: a.repo, gate: a.gate, stderr: err }) : null;
+  for (const n of eng?.notices ?? []) err(n);
+  const passthru = o.passthru ? want.passthru : undefined;
+  const args = buildTuiArgs({ gate: a.gate, asksage, azureEntra, mcpResultGate, lucidTheme, lucidWelcome, quietConfig, passthru, engineExtensions: eng?.extArgs });
   const cwd = o.cwd ?? env.LUCID_WORKSPACE ?? process.cwd();
-  const spawnFn = o.spawnFn ?? ((c, ar, op) => nodeSpawn(c, ar, op as never) as unknown as SpawnedLike);
+  const baseSpawn: SpawnFn = o.spawnFn ?? ((c, ar, op) => nodeSpawn(c, ar, op as never) as unknown as SpawnedLike);
+  if (!eng) return await execGated({ omp, args, cwd, env, spawnFn: baseSpawn, sandbox: o.sandbox ?? liveSandboxResolution(), proxyStart: o.proxyStart, err, label: "lucid tui" });
 
-  return await execGated({ omp, args, cwd, env, spawnFn, sandbox: o.sandbox ?? liveSandboxResolution(), proxyStart: o.proxyStart, err, label: "lucid tui" });
+  // SIGINT is omp's (Ctrl-C in the TUI must not drop the channel). A terminate/hangup is forwarded to omp so it
+  // never outlives the channel; its exit resolves execGated and the finally detaches. No child yet: detach, exit.
+  let child: SpawnedLike | null = null;
+  const spawnFn: SpawnFn = (c, ar, op) => (child = baseSpawn(c, ar, op));
+  const onTerm = (sig: NodeJS.Signals) => {
+    if (child?.kill) { child.kill(sig); return; }
+    void eng.detach().finally(() => process.exit(sig === "SIGHUP" ? 129 : 143));
+  };
+  process.on("SIGTERM", onTerm);
+  process.on("SIGHUP", onTerm);
+  try {
+    return await execGated({ omp, args, cwd, env: { ...env, ...eng.env }, spawnFn, sandbox: o.sandbox ?? liveSandboxResolution(), proxyStart: o.proxyStart, err, label: "lucid tui" });
+  } finally {
+    process.off("SIGTERM", onTerm);
+    process.off("SIGHUP", onTerm);
+    await eng.detach();
+  }
 }
 
 export interface RunRpcOpts extends Omit<RunAcpOpts, "isolate"> {
@@ -598,6 +628,8 @@ export async function main(argv: string[], env: Env = process.env, deps?: { tui?
         "  (default)       Bare `lucid` starts the gated TUI — same as `lucid tui`. Non-subcommand args pass through to omp (initial prompt, --model, -p, …).\n" +
         "  acp             Start the gated Lucid ACP agent (omp + the in-process security gate) for an IDE client.\n" +
         "  tui             Start the gated Lucid agent in omp's native terminal UI (explicit alias of the default).\n" +
+        "                  Attaches to the LUCID engine (starting a headless one if none runs) for its engine-backed tools;\n" +
+        "                  `--no-engine` or LUCID_TUI_ENGINE=0 starts without the engine.\n" +
         "  job wake        Wake an ARMED scheduled job (what an OS task or cloud agent runs): `lucid job wake <jobId> [--trigger <name>]`.\n" +
         "  herd            Herd, the optional free add-on: a hub server that outlives the terminal (Q detaches, `lucid herd` reattaches). Install it in the IDE: Plugins, Free, Herd.\n" +
         "  stats           Print session spend + KV-cache + context metrics (--json for editors; --budgets adds rate limits).\n" +

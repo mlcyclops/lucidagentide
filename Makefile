@@ -1545,6 +1545,11 @@ demo-P-TUI.0: ## P-TUI.0 (ADR-0419): the engine discovery seam. The engine publi
 	$(BUN) run desktop/scripts/demo_p_tui_0.ts
 	$(BUN) test $(TEST_IGNORES) desktop/engine_discovery.test.ts harness/adr_numbering.test.ts
 
+.PHONY: demo-P-TUI.1
+demo-P-TUI.1: ## P-TUI.1 (ADR-0868): `lucid tui` attaches to the engine. A real headless dev.ts engine, the real launcher (gate + scanner preflight), a scripted omp that loads the -e extensions and calls fleet_status: the answer comes from the engine over the TUI's own channel key, no engine token reaches the agent, the key is refused after exit, the engine stops.
+	$(BUN) run desktop/scripts/demo_p_tui_1.ts
+	$(BUN) test $(TEST_IGNORES) desktop/tui_attach_route.test.ts harness/launcher/tui_attach.test.ts desktop/master_extensions_parity.test.ts harness/adr_numbering.test.ts
+
 .PHONY: demo-P-HERD.1
 demo-P-HERD.1: ## P-HERD.1 (ADR-0490, ADR-0541): Herd, the optional add-on: a hub server that outlives its terminal, clients that attach, detach and reattach, named instances with their own layout files and snapshots, the `lucid herd` client and server list|start|stop, the runtime host's /healthz, and the staged package.
 	$(BUN) test $(TEST_IGNORES) plugins/herd/test/hub_server.test.ts plugins/herd/test/cli.test.ts plugins/herd/test/runtime_host.test.ts plugins/herd/test/stage.test.ts
