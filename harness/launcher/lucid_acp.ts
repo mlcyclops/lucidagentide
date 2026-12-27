@@ -131,7 +131,7 @@ export interface LaunchAssets {
   /** The security gate omp extension: MANDATORY (its absence is fail-closed). */
   gate: string;
   /** The `startup.quiet` config overlay that suppresses omp's own welcome box for the gated TUI. */
-  lucidTuiConfig: string;
+  lucidCliConfig: string;
   /** The settings overlay every ACP and RPC session gets (ADR-0028). */
   acpConfig: string;
   /** P-TUI.1 (ADR-0868): the prompt-cache and compaction overlay. Every LUCID omp session loads it; `lucid tui` loads
@@ -144,7 +144,7 @@ export interface LaunchAssets {
 
 export function assets(repo: string = repoRoot()): LaunchAssets {
   const omp = (f: string) => join(repo, "harness", "omp", f);
-  return { repo, gate: omp("security_extension.ts"), acpConfig: omp("acp_config.yml"), lucidTuiConfig: omp("lucid_tui.config.yml"), cacheConfig: omp("cache_config.yml"), browserApproval: omp("browser_approval.yml") };
+  return { repo, gate: omp("security_extension.ts"), acpConfig: omp("acp_config.yml"), lucidCliConfig: omp("lucid_cli.config.yml"), cacheConfig: omp("cache_config.yml"), browserApproval: omp("browser_approval.yml") };
 }
 
 /** Resolve the omp binary: explicit env → the bundled copy in the repo node_modules → the user's bun
@@ -221,11 +221,11 @@ function passthruEnd(args: readonly string[]): number {
  *  runs its native TUI. User passthru args come last (omp reads them as flags + the initial prompt); when they name
  *  settings files, LUCID's session settings follow them, because the last file wins.
  *
- *  P-TUI.1 (ADR-0868): `engine` is the engine-attached master session (desktop/master_extensions.ts tuiMasterSession);
+ *  P-TUI.1 (ADR-0868): `engine` is the engine-attached master session (desktop/master_extensions.ts cliMasterSession);
  *  it replaces TERMINAL_SESSION's extensions and the policy becomes MASTER_APPENDED_POLICY. cache_config.yml always
  *  loads (Ruling 3); browser_approval.yml only when browser_extension is in the session (Ruling 4). */
 export function buildTuiArgs(o: { repo: string; welcome?: boolean; passthru?: readonly string[]; engine?: EngineSession }): string[] {
-  const { lucidTuiConfig, cacheConfig, browserApproval } = assets(o.repo);
+  const { lucidCliConfig, cacheConfig, browserApproval } = assets(o.repo);
   const passthru = o.passthru ?? [];
   const end = passthruEnd(passthru);
   const kind = o.engine ?? TERMINAL_SESSION;
@@ -234,7 +234,7 @@ export function buildTuiArgs(o: { repo: string; welcome?: boolean; passthru?: re
     repo: o.repo,
     protects: kind.protects,
     convenience,
-    configs: [cacheConfig, ...(convenience.includes("browser_extension") ? [browserApproval] : []), ...(o.welcome && existsSync(lucidTuiConfig) ? [lucidTuiConfig] : [])],
+    configs: [cacheConfig, ...(convenience.includes("browser_extension") ? [browserApproval] : []), ...(o.welcome && existsSync(lucidCliConfig) ? [lucidCliConfig] : [])],
   });
   const ownSettings = passthru.slice(0, end).some((x) => /^--config(?:=|$)/.test(x)) ? session.slice(-2) : [];
   return [...session, "--append-system-prompt", o.engine ? MASTER_APPENDED_POLICY : APPENDED_POLICY, ...passthru.slice(0, end), ...ownSettings, ...passthru.slice(end)];

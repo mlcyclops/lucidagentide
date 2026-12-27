@@ -9,7 +9,7 @@
  */
 import { existsSync } from "node:fs";
 import type { AttachedEngine, findEngine } from "./hub_tui.ts";
-import { tuiMasterSession } from "../../desktop/master_extensions.ts";
+import { cliMasterSession } from "../../desktop/master_extensions.ts";
 import type { SessionStart } from "./omp_start.ts";
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -141,7 +141,7 @@ export async function attachEngine(o: {
   if (!reply) { killSpawned(); return fail("malformed attach reply"); }
 
   const { clientId, env, capabilities: caps } = reply;
-  const plan = tuiMasterSession({ hasMain: caps.browser, creator: caps.creator, codeGraph: caps.codeGraphAgent });
+  const plan = cliMasterSession({ hasMain: caps.browser, creator: caps.creator, codeGraph: caps.codeGraphAgent });
   const notices = caps.browser ? [] : ["[lucid tui] engine is headless: browser and request_secret tools are off\n"];
   const secretNotice = caps.browser ? "[lucid tui] request_secret is off in the terminal: its dialog shows only in a desktop chat turn\n" : null;
 
