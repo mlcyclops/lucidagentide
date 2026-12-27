@@ -222,7 +222,7 @@ import type { AuthStatus, ElevenVoiceView, EmbeddingsConfigView, JudgmentView, K
 import { changeGraphSvg, schemaSvg, type ChangeGraph, type ModuleChange, type GraphEdge, type StoreChange } from "../../harness/brief/change_graph.ts"; // P-REPORT.8: report annex graphs
 import { assumedCacheRate, priceFor } from "../model_pricing.ts";
 import { DIGEST_MIN_CHARS } from "../../harness/voice/spoken_digest.ts"; // P-VOICE.6: slow-engine spoken digest
-import { applyEditorTheme, closeIde, colorizeCode, guessLanguage, openIde, setIdeExclusivity, setIdeHooks } from "./ide_panel.ts";
+import { applyEditorTheme, closeIde, colorizeCode, guessLanguage, hasUnsavedEdits, openIde, setIdeExclusivity, setIdeHooks } from "./ide_panel.ts";
 // P-THEME.1: the theme registry (ids, labels, swatches, light/dark grouping). Pure + unit-tested.
 import { DEFAULT_THEME_ID, SYSTEM_THEME_ID, resolveTheme, themeAttr, themeGroups, THEMES, type ThemeDef } from "./theme.ts";
 // P-SEASON.1 (ADR-0525): special themes for U.S. holidays and event months, and their animated backdrops.
@@ -12309,11 +12309,40 @@ window.addEventListener("message", (ev) => {
   });
 });
 
-// Normal app anchors use the same OS-browser boundary, including links in rendered chat and hints.
+// P-CHATLINK.1 (ADR-0869): a delayed lookup must not replace a newer selection or an unsaved buffer.
+let chatLinkRequest = 0;
+async function openChatFile(href: string): Promise<void> {
+  const request = ++chatLinkRequest;
+  const target = state.composerTarget;
+  const folder = pushSource().cwd;
+  const current = () => request === chatLinkRequest && sameTarget(target, state.composerTarget) && folder === pushSource().cwd;
+  const warn = (desc?: string) => showToast({ tone: "warn", title: "Couldn't open the file", desc: desc || "The workspace is unavailable.", timeout: 4000 });
+  const link = await bridge.chatFileLink(href, isLaneTarget(target) ? target.laneId : undefined).catch(() => null);
+  if (!current()) return;
+  if (!link || "error" in link) { warn(link?.error); return; }
+  if (link.preview) {
+    if (hasUnsavedEdits()) { warn("Save or discard your editor changes first."); return; }
+    openPreviewFile(link.path);
+    return;
+  }
+  const file = await bridge.editorRead(link.path).catch(() => null);
+  if (!current()) return;
+  if (!file?.ok || typeof file.content !== "string") { warn(file?.error); return; }
+  if (hasUnsavedEdits()) { warn("Save or discard your editor changes first."); return; }
+  await openIde({ path: link.path, code: file.content, sha256: file.sha256, mtime: file.mtime });
+}
+
+// Read the original destination BEFORE the browser resolves it against the engine URL.
 function openAppLink(ev: MouseEvent): void {
   if (ev.defaultPrevented || (ev.type === "auxclick" ? ev.button !== 1 : ev.button !== 0)) return;
   const a = ev.target instanceof Element ? ev.target.closest("a[href]") : null;
   if (!(a instanceof HTMLAnchorElement) || a.hasAttribute("download")) return;
+  const href = a.getAttribute("href")!.trim();
+  if (a.closest("#thread .msg .text") && href && !/^(?:[#?]|[a-z][a-z\d+.-]*:)/i.test(href)) {
+    ev.preventDefault();
+    void openChatFile(href);
+    return;
+  }
   const url = externalHttpUrl(a.href);
   if (!url || new URL(url).origin === location.origin) return;
   ev.preventDefault();
@@ -21471,7 +21500,7 @@ function wire(): void {
 
   // P-IDE.4: "View in IDE" on chat code blocks → open the read-only Monaco panel (delegated, one
   // listener for all current + future blocks). Exclusivity: opening the IDE closes Settings + KG.
-  setIdeExclusivity(() => { closeSettings(); closeKnowledge(); closeAgentBuilder(); });
+  setIdeExclusivity(() => { closeSettings(); closeKnowledge(); closeAgentBuilder(); closePreview(); });
   // P-IDE.5: the IDE drops edited code into the chat composer ("Send to chat"), and resolves a
   // Save-As destination (folder pick → filename prompt) for snippets with no bound path.
   setIdeHooks({

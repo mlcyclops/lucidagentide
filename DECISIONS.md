@@ -30398,3 +30398,20 @@ A shim cannot pass Bun flags. `BUN_OPTIONS` can, but every program the agent sta
 **Proof.** `make demo-P-EGRESS.3`: `web_read_live.test.ts` runs the installed omp and the real backend with an offline model and counts what reaches the pages (a page that was not allowed is never asked for, by the agent, by `grep` or by a sub-agent; with the rule taken out of the gate its three tests about pages fail); `web_read_gate.test.ts` has the spellings and every answer that is not a yes; `web_read_policy.test.ts` the lockdown and the queue; `demo_p_egress_3.mjs` presses the buttons on the real engine, with a lane.
 
 **Consequences.** With the default setting (all sites but foreign ones allowed) ordinary pages open as before. Who keeps a list of allowed sites is now asked for pages the agent reads, not only for those it browses to. A tool of an MCP server that takes a `url` falls under the same rule.
+
+## ADR-0869: P-CHATLINK.1, a link to a workspace file in an answer opens that file in the app (2026-12-27)
+
+**Status:** accepted. Uses ADR-0036 (the editor) and ADR-0621 (Preview) as they are.
+
+**Context.** Agents link to the files they talk about: `[the policy](docs/policy.md)`. The window read such a link as an address of its own page and did nothing with it.
+
+**Decision.**
+1. A click on such a link in an answer opens the file: a document in Preview, anything else in the editor. A web address goes to the OS browser as before.
+2. The engine says which file is meant (`POST /api/chat/file-link`, UI token only). The window sends the link as it is written and, for an agent, the agent's id. The engine takes the folder from its own record, so neither the answer nor the window names it. An agent that is closed opens nothing: Main may have another copy of the same file.
+3. The file has to lie inside that folder, by its name before anything is looked up on disk (so a link to another drive or a share contacts nobody), and again once links on disk are followed.
+4. Text in the editor that is not saved stays: the click says so and opens nothing. An answer that comes late, after another link was pressed or the composer went elsewhere, opens nothing either.
+5. The editor and Preview share the right edge, so opening one closes the other.
+
+**Proof.** `make demo-P-CHATLINK.1`: `chat_link.test.ts` has the spellings and the ways out of the folder; `demo_p_chatlink_1.mjs` presses the links in a real window, wide and narrow, on Main and on an agent.
+
+**Consequences.** The editor still opens files of the user's home folder only (ADR-0023). In a project outside it, documents open and a link to source says why it does not. A line number in a link (`#L3`) is not used yet.

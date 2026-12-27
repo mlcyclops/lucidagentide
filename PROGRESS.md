@@ -7241,3 +7241,8 @@ Roadmap phases (each its own future increment + ADR for its frozen-contract delt
 - **shipped (2026-12-25):** pages, issues and pull requests the agent opens with `read` or `grep` follow the list of allowed sites and the CUI lockdown, for sub-agents, lanes and built agents too, and the question shows on the website card; `make demo-P-EGRESS.3`.
 - **stubbed:** nothing.
 - **next:** nothing planned.
+
+## P-CHATLINK.1: a link to a workspace file in an answer opens that file (ADR-0869)
+- **shipped (2026-12-27):** documents open in Preview and source in the editor, for Main and for an agent's own folder; a file that is gone, too large or outside the folder says why; unsaved text in the editor stays; `make demo-P-CHATLINK.1`.
+- **stubbed:** nothing.
+- **next:** go to the line a link names; source files of a project outside the home folder (the editor's limit, ADR-0023).
