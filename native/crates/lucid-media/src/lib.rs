@@ -31,6 +31,7 @@ pub mod timeline;
 pub mod tts_backend;
 pub mod voice_flags;
 pub mod whisper_binaries;
+pub mod whisper_binary_stage;
 pub mod whisper_capability;
 pub mod whisper_install;
 pub mod whisper_manager;

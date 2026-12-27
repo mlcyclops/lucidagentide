@@ -3076,6 +3076,7 @@ dependencies = [
  "jiff",
  "libc",
  "lucid-base",
+ "lucid-media",
  "lucid-models",
  "lucid-session",
  "lucid-shell",
