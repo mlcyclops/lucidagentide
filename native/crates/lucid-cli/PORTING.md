@@ -118,6 +118,7 @@ the TypeScript's verdict; Rust must refuse each one the TypeScript refuses, with
 `start_folders` is 73 data roots with something where the start folder goes, and whether the TypeScript keeps it,
 puts a new one there or starts nothing; Rust may answer more strictly, never less, and the 21 cases where it does
 are the data roots that someone else may write to.
+
 ## The check before a start (`src/preflight.rs`, `src/scanner_probe.rs`)
 
 `preflight::check` is `lucid check`, and `preflight::preflight` is what `session`, `acp` and `--mode rpc` ask before
