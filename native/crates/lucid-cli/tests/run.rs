@@ -1,0 +1,503 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! The built `lucid` starting omp, run as a user runs it. omp is `tests/fake_omp.sh`, which prints what it
+//! was started with, and the scanner's Python is `tests/fake_sidecar.sh`. The sandbox is the machine's: with
+//! a working bubblewrap omp runs inside it, without one it runs as it is, and the cases hold either way.
+#![cfg(unix)]
+
+use std::ffi::OsStr;
+use std::io::{BufRead, BufReader};
+use std::os::unix::ffi::OsStrExt;
+use std::path::PathBuf;
+use std::process::{Command, Output, Stdio};
+
+use rustix::process::{Pid, Signal, kill_process};
+
+const FAKE_OMP: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_omp.sh");
+const FAKE_SIDECAR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_sidecar.sh");
+
+/// A home folder, a data folder and a project of the test's own.
+struct World {
+    root: PathBuf,
+}
+
+impl World {
+    fn new(name: &str) -> Self {
+        // In the checkout's target folder, not the temp folder: a sandbox gives the child a temp folder of
+        // its own.
+        let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("run-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for dir in ["home", "data", "project"] {
+            std::fs::create_dir_all(root.join(dir)).expect("scratch folder");
+        }
+        Self {
+            root: root.canonicalize().expect("scratch folder"),
+        }
+    }
+
+    fn dir(&self, name: &str) -> String {
+        self.root.join(name).to_string_lossy().into_owned()
+    }
+
+    /// `lucid` with a scanner that answers, the fake omp, no engine and nothing else of this machine.
+    fn lucid(&self) -> Command {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_lucid"));
+        cmd.env_clear()
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .env("HOME", self.dir("home"))
+            .env("LUCID_DATA_ROOT", self.dir("data"))
+            .env("LUCID_OMP_ONLY", FAKE_OMP)
+            .env("SCANNER_PYTHON", FAKE_SIDECAR)
+            .env("SCANNER_FAKE", "ok")
+            .env("LUCID_TUI_ENGINE", "0")
+            .current_dir(self.root.join("project"));
+        cmd
+    }
+}
+
+impl Drop for World {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+/// The checkout this test was built in, which a dev build of `lucid` takes for its repo.
+fn repo() -> String {
+    let root = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../.."));
+    let root = root.canonicalize().expect("repo root");
+    root.to_string_lossy().into_owned()
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+/// What the fake omp printed: its arguments, its working folder and its environment.
+struct Seen {
+    args: Vec<String>,
+    cwd: String,
+    env: Vec<(String, String)>,
+}
+
+impl Seen {
+    fn of(out: &Output) -> Self {
+        let stdout = text(&out.stdout);
+        let (args, rest) = stdout
+            .rsplit_once("\ncwd=")
+            .unwrap_or_else(|| panic!("omp did not run: {stdout}\n{}", text(&out.stderr)));
+        let args = args
+            .strip_prefix("arg=")
+            .map(|a| a.split("\narg=").map(str::to_owned).collect())
+            .unwrap_or_default();
+        let (cwd, env) = rest.split_once('\n').expect("the environment");
+        let env = env
+            .lines()
+            .filter_map(|l| l.split_once('='))
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect();
+        Self {
+            args,
+            cwd: cwd.to_owned(),
+            env,
+        }
+    }
+
+    fn var(&self, name: &str) -> Option<&str> {
+        let found = self.env.iter().find(|(k, _)| k == name);
+        found.map(|(_, v)| v.as_str())
+    }
+
+    fn last(&self, n: usize) -> Vec<&str> {
+        self.args[self.args.len() - n..]
+            .iter()
+            .map(String::as_str)
+            .collect()
+    }
+}
+
+/// The lines on stderr that are not about this machine's sandbox.
+fn own_lines(out: &Output) -> Vec<String> {
+    text(&out.stderr)
+        .lines()
+        .filter(|l| !l.contains("[sandbox] exec is NOT runtime-isolated"))
+        .filter(|l| !l.contains("mediated egress proxy unavailable"))
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn the_session_starts_omp_in_the_start_folder_with_the_gate_first_and_the_users_arguments_last() {
+    let world = World::new("session");
+    let (repo, project) = (repo(), world.dir("project"));
+    for word in [&[][..], &["session"], &["tui"]] {
+        let out = world
+            .lucid()
+            .args(word)
+            .args(["--model", "haiku", "-p", "two words"])
+            .env("BUN_OPTIONS", "--preload ./x.ts")
+            .env("LUCID_CLI_RAW", OsStr::from_bytes(b"not \xff text"))
+            .output()
+            .expect("run lucid");
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+        assert_eq!(own_lines(&out), Vec::<String>::new());
+        let seen = Seen::of(&out);
+        assert_eq!(
+            seen.args[..4],
+            [
+                "--cwd".to_owned(),
+                project.clone(),
+                "--trusted-extension".to_owned(),
+                format!("{repo}/harness/omp/security_extension.ts")
+            ]
+        );
+        assert_eq!(seen.last(4), ["--model", "haiku", "-p", "two words"]);
+        assert_eq!(seen.cwd, format!("{}/omp-start", world.dir("data")));
+        assert_eq!(seen.var("LUCID_WEB_UNATTENDED"), Some("1"));
+        assert_eq!(
+            seen.var("LUCID_SCANNER_DIR"),
+            Some(format!("{repo}/scanner-sidecar").as_str())
+        );
+        assert_eq!(seen.var("SCANNER_PYTHON"), Some(FAKE_SIDECAR));
+        assert_eq!(seen.var("BUN_OPTIONS"), None, "not passed on to omp");
+        // omp gets the variables this program read, and no other: one that is not text was not read.
+        assert_eq!(seen.var("LUCID_CLI_RAW"), None);
+        assert!(!text(&out.stdout).contains("LUCID_CLI_RAW"));
+    }
+}
+
+#[test]
+fn acp_and_rpc_start_omp_in_their_mode_and_return_its_exit_code() {
+    let world = World::new("acp-rpc");
+    let out = world
+        .lucid()
+        .args(["acp", "--isolate"])
+        .env("FAKE_OMP_EXIT", "42")
+        .output()
+        .expect("run lucid");
+    assert_eq!(out.status.code(), Some(42), "{}", text(&out.stderr));
+    let seen = Seen::of(&out);
+    assert_eq!(seen.args[..3], ["acp", "--cwd", &world.dir("project")]);
+    let overlay = format!("{}/harness/omp/acp_config.yml", repo());
+    let at = seen.args.iter().position(|a| a == "--isolate");
+    assert_eq!(
+        at.map(|i| seen.args[i + 1].as_str()),
+        Some(overlay.as_str())
+    );
+    assert_eq!(seen.var("LUCID_WEB_UNATTENDED"), None);
+
+    let out = world
+        .lucid()
+        .args(["--mode", "rpc", "--resume", "s1"])
+        .env("LUCID_WORKSPACE", "/elsewhere")
+        .output()
+        .expect("run lucid");
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let seen = Seen::of(&out);
+    // The panel's session works where it is started, whatever the workspace variable says.
+    assert_eq!(seen.args[..2], ["--cwd", &world.dir("project")]);
+    assert_eq!(seen.last(4), ["--mode", "rpc", "--resume", "s1"]);
+}
+
+#[test]
+fn a_scanner_that_fails_refuses_every_run_with_exit_1_and_check_says_why() {
+    let world = World::new("dead-scanner");
+    let why = "scanner sidecar unreachable: scanner sidecar unavailable: exited code=3 signal=null";
+    let gate = "the Lucid security gate must be loaded (never an ungated agent).";
+    for (args, label, joint) in [
+        (&["-p", "hi"][..], "lucid", " \u{2014}"),
+        (&["acp"], "lucid acp", " \u{2014}"),
+        (&["--mode", "rpc"], "lucid rpc", ":"),
+    ] {
+        let out = world
+            .lucid()
+            .args(args)
+            .env("SCANNER_FAKE", "exit3")
+            .output()
+            .expect("run lucid");
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        assert_eq!(text(&out.stdout), "", "omp was not started");
+        assert_eq!(
+            text(&out.stderr),
+            format!("[{label}] FAIL-CLOSED: {why}\n[{label}] refusing to start{joint} {gate}\n")
+        );
+    }
+    let check = |mode: &str| {
+        let out = world
+            .lucid()
+            .arg("check")
+            .env("SCANNER_FAKE", mode)
+            .output();
+        let out = out.expect("run lucid");
+        (out.status.code(), text(&out.stdout), text(&out.stderr))
+    };
+    assert_eq!(
+        check("exit3"),
+        (
+            Some(1),
+            format!("[lucid check] FAIL-CLOSED: {why}\n"),
+            String::new()
+        )
+    );
+    assert_eq!(
+        check("ok"),
+        (
+            Some(0),
+            "[lucid check] OK: gate + scanner ready\n".to_owned(),
+            String::new()
+        )
+    );
+}
+
+#[test]
+fn the_refusals_that_need_no_scanner_failure_exit_1_2_and_127() {
+    let world = World::new("refusals");
+    let run = |cmd: &mut Command| {
+        let out = cmd.output().expect("run lucid");
+        (out.status.code(), text(&out.stdout), own_lines(&out))
+    };
+    // No omp: exit 1.
+    let no_omp = run(world
+        .lucid()
+        .env("LUCID_OMP_ONLY", "/nonexistent/lucid-cli/omp"));
+    assert_eq!(
+        no_omp,
+        (
+            Some(1),
+            String::new(),
+            vec!["[lucid] omp is not installed (LUCID looked at LUCID_OMP_BIN, the bundled copy, ~/.bun/bin and the folders on PATH). Install it with: bun add -g @oh-my-pi/pi-coding-agent".to_owned()]
+        )
+    );
+    // An extension of the user's: exit 2.
+    let foreign = run(world.lucid().args(["--hook=/mine.ts", "-p", "hi"]));
+    assert_eq!(
+        foreign,
+        (
+            Some(2),
+            String::new(),
+            vec!["[lucid] LUCID loads only its own extensions, so it does not take --hook. In omp itself the option works as before.".to_owned()]
+        )
+    );
+    // An omp that cannot be run: exit 127 with this program's line. Inside a sandbox it is the sandbox
+    // program that cannot run it, and says so with its own exit code.
+    let unusable = world.root.join("omp-not-a-program");
+    std::fs::write(&unusable, "").expect("file");
+    let (code, stdout, lines) = run(world.lucid().env("LUCID_OMP_ONLY", &unusable));
+    assert_eq!(stdout, "");
+    let line = lines.last().expect("a line");
+    if line.starts_with("bwrap: ") || line.starts_with("sandbox-exec: ") {
+        assert_eq!(code, Some(1), "{lines:?}");
+    } else {
+        assert_eq!(code, Some(127), "{lines:?}");
+        assert!(
+            line.starts_with("[lucid] failed to launch omp: "),
+            "{lines:?}"
+        );
+    }
+}
+
+#[test]
+fn attended_takes_the_flag_away_and_tells_omp_a_person_is_there() {
+    let world = World::new("attended");
+    let out = world
+        .lucid()
+        .args(["--attended", "--no-engine", "-p", "x", "--", "--attended"])
+        .env_remove("LUCID_TUI_ENGINE")
+        .output()
+        .expect("run lucid");
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(own_lines(&out), Vec::<String>::new(), "no engine was asked");
+    let seen = Seen::of(&out);
+    assert_eq!(seen.last(4), ["-p", "x", "--", "--attended"]);
+    assert!(!seen.args.contains(&"--no-engine".to_owned()));
+    assert_eq!(seen.var("LUCID_WEB_UNATTENDED"), Some("0"));
+}
+
+// ---- harness/launcher/tui_unattended.test.ts: the web gate inside omp, with the environment this program
+// hands omp. The gate is TypeScript, so these cases need a Bun and the checkout's packages. ----
+
+const BOUND_MS: u64 = 3_000;
+
+/// What the gate answered: `null` (through), `"waited"` or a block with its reason; and how often it asked.
+struct GateRun {
+    result: serde_json::Value,
+    asked: u64,
+}
+
+impl GateRun {
+    fn reason(&self) -> &str {
+        self.result["reason"].as_str().unwrap_or("")
+    }
+}
+
+/// A home folder with the user's lists, the gate runner, and the Bun that runs it. `None` with a line
+/// that says why when this machine cannot run the gate.
+struct Gate {
+    world: World,
+    bun: String,
+}
+
+impl Gate {
+    fn new(name: &str) -> Option<Self> {
+        let path = std::env::var("PATH").unwrap_or_default();
+        let bun = path
+            .split(':')
+            .map(|dir| format!("{dir}/bun"))
+            .find(|bun| bun.starts_with('/') && std::path::Path::new(bun).exists());
+        let packages = format!("{}/node_modules", repo());
+        let Some(bun) = bun.filter(|_| std::path::Path::new(&packages).exists()) else {
+            println!("skipped: the web gate needs a Bun on PATH and {packages}");
+            return None;
+        };
+        let world = World::new(name);
+        let omp = world.root.join("home").join(".omp");
+        std::fs::create_dir_all(&omp).expect("folder");
+        std::fs::write(
+            omp.join("lucid-egress.json"),
+            r#"{"allowHosts":["allowed.example"]}"#,
+        )
+        .expect("egress file");
+        // Allowing everything is the default; these cases are about the hosts that leaves to a person.
+        std::fs::write(
+            omp.join("lucid-whitelist.json"),
+            r#"{"posture":{"allowAll":false,"allowWebSearch":false}}"#,
+        )
+        .expect("whitelist file");
+        let gate = format!("{}/harness/omp/web_read_gate.ts", repo());
+        let runner = format!(
+            r#"
+import {{ webReadGate }} from {gate:?};
+const [url, answer] = process.argv.slice(2);
+let asked = 0;
+const ctx = {{ hasUI: true, ui: {{ confirm: () => {{ asked++; return answer === "never" ? new Promise<boolean>(() => {{}}) : Promise.resolve(true); }} }} }};
+const late = new Promise<"waited">((r) => setTimeout(() => r("waited"), {BOUND_MS}));
+const result = await Promise.race([webReadGate("find", {{ path: url }}, ctx, process.env), late]);
+console.log(JSON.stringify({{ result: result ?? null, asked }}));
+process.exit(0);
+"#
+        );
+        std::fs::write(world.root.join("gate_runner.ts"), runner).expect("runner");
+        Some(Self { world, bun })
+    }
+
+    /// The `LUCID_*` variables `lucid` hands omp for `args` and `env`.
+    fn launch(&self, env: &[(&str, &str)], args: &[&str]) -> (Vec<(String, String)>, Seen) {
+        let out = self
+            .world
+            .lucid()
+            .args(args)
+            .envs(env.iter().copied())
+            .output()
+            .expect("run lucid");
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+        let seen = Seen::of(&out);
+        let own = seen.env.iter().filter(|(k, _)| k.starts_with("LUCID_"));
+        (own.cloned().collect(), seen)
+    }
+
+    /// The gate's answer for `url` in a process with `env`; the dialog answers yes or never.
+    fn ask(&self, url: &str, env: &[(String, String)], answer: &str) -> GateRun {
+        let out = Command::new(&self.bun)
+            .arg(self.world.root.join("gate_runner.ts"))
+            .args([url, answer])
+            .env_clear()
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .envs(env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+            .env("HOME", self.world.dir("home"))
+            .env("LUCID_AUDIT_PATH", self.world.dir("audit.jsonl"))
+            .current_dir(repo())
+            .output()
+            .expect("run the gate");
+        let stdout = text(&out.stdout);
+        let line = stdout.trim().lines().last().unwrap_or("");
+        let v: serde_json::Value = serde_json::from_str(line)
+            .unwrap_or_else(|_| panic!("the gate runner failed: {}", text(&out.stderr)));
+        GateRun {
+            asked: v["asked"].as_u64().expect("asked"),
+            result: v["result"].clone(),
+        }
+    }
+}
+
+#[test]
+fn unattended_by_default_a_host_nobody_allowed_is_refused_at_once_and_audited() {
+    let Some(gate) = Gate::new("unattended") else {
+        return;
+    };
+    let (env, _) = gate.launch(&[], &[]);
+    let refused = gate.ask("https://blocked.example/page", &env, "never");
+    assert_eq!(refused.result["block"], true, "{}", refused.result);
+    assert_eq!(refused.asked, 0, "nobody was asked");
+    assert!(refused.reason().contains("blocked.example"));
+    let how = ["allowHosts", "lucid-egress.json", "lucid-whitelist.json"];
+    assert!(
+        how.iter().any(|w| refused.reason().contains(w)),
+        "{}",
+        refused.reason()
+    );
+    // The refusal is in the audit file, with the host.
+    let audit = std::fs::read_to_string(gate.world.dir("audit.jsonl")).unwrap_or_default();
+    assert!(audit.contains("blocked.example"), "{audit}");
+    // A host the user allowed passes, unattended, without a question.
+    let allowed = gate.ask("https://allowed.example/x", &env, "never");
+    assert!(allowed.result.is_null(), "{}", allowed.result);
+    assert_eq!(allowed.asked, 0);
+}
+
+#[test]
+fn attended_the_gate_asks_the_person_again() {
+    let Some(gate) = Gate::new("attended-gate") else {
+        return;
+    };
+    // By the variable: the person's yes lets the call through.
+    let (env, _) = gate.launch(&[("LUCID_ATTENDED", "1")], &[]);
+    let asked = gate.ask("https://ask.example/x", &env, "yes");
+    assert!(asked.result.is_null(), "{}", asked.result);
+    assert_eq!(asked.asked, 1);
+    // Nobody answers: the gate waits, it does not refuse.
+    let waits = gate.ask("https://ask.example/z", &env, "never");
+    assert_eq!(waits.result, "waited");
+    assert_eq!(waits.asked, 1);
+    // By the flag, which omp never sees.
+    let (env, seen) = gate.launch(&[], &["--attended", "-p", "hi"]);
+    assert!(!seen.args.contains(&"--attended".to_owned()));
+    assert_eq!(seen.last(2), ["-p", "hi"]);
+    let asked = gate.ask("https://ask.example/y", &env, "yes");
+    assert!(asked.result.is_null(), "{}", asked.result);
+    assert_eq!(asked.asked, 1);
+    // An omp without this program's variables, the desktop chat's, still asks.
+    let desktop = gate.ask("https://gui.example/x", &[], "yes");
+    assert!(desktop.result.is_null(), "{}", desktop.result);
+    assert_eq!(desktop.asked, 1);
+}
+
+#[test]
+fn sigterm_and_sighup_are_passed_on_to_omp() {
+    let world = World::new("signals");
+    for (signal, exit) in [(Signal::TERM, 42), (Signal::HUP, 43)] {
+        let mut child = world
+            .lucid()
+            .env("FAKE_OMP_WAIT", "1")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("run lucid");
+        let mut line = String::new();
+        BufReader::new(child.stdout.take().expect("stdout"))
+            .read_line(&mut line)
+            .expect("read");
+        assert_eq!(line, "ready\n", "omp waits with its traps set");
+        let pid = Pid::from_raw(i32::try_from(child.id()).expect("pid")).expect("pid");
+        kill_process(pid, signal).expect("signal lucid");
+        let status = child.wait().expect("wait");
+        // The signal reached what was started: omp, which exits with its own code, or the sandbox program
+        // around it, which the signal ends, and that reports 0. Never this program alone, which would have
+        // no exit code.
+        let code = status.code();
+        assert!(
+            code == Some(exit) || code == Some(0),
+            "{signal:?}: {code:?}"
+        );
+    }
+}

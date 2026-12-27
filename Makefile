@@ -1557,11 +1557,14 @@ demo-P-TUI.0: ## P-TUI.0 (ADR-0419): the engine discovery seam. The engine publi
 	$(BUN) run desktop/scripts/demo_p_tui_0.ts
 	$(BUN) test $(TEST_IGNORES) desktop/engine_discovery.test.ts harness/adr_numbering.test.ts
 
-.PHONY: demo-P-TUI.1
-demo-P-TUI.1: ## P-TUI.1 (ADR-0868): `lucid tui` attaches to the engine. A real headless dev.ts engine, the real launcher (gate + scanner preflight), a scripted omp that loads the -e extensions and calls fleet_status: the answer comes from the engine over the TUI's own channel key, no engine token reaches the agent, the key is refused after exit, the engine stops. Addendum 1: with LUCID_TUI_CACHE_DEMO=1 two real turns through the launcher show cacheRead > 0 on turn 2 and no keepalive request (skipped otherwise: needs an omp sign-in).
-	$(BUN) run desktop/scripts/demo_p_tui_1.ts
-	$(BUN) run desktop/scripts/demo_p_tui_1_cache.ts
+.PHONY: demo-P-CLI.1
+demo-P-CLI.1: ## P-CLI.1 (ADR-0868, ADR-R012; was P-TUI.1): lucid in a terminal attaches to the engine. A real headless dev.ts engine, the real launcher (gate + scanner preflight), a scripted omp that loads the -e extensions and calls fleet_status: the answer comes from the engine over the session's own channel key, no engine token reaches the agent, the key is refused after exit, the engine stops. LUCID_LAUNCHER_BIN=<repo>/bin/lucid runs it against that program (the Rust launcher) in place of the TypeScript one. Addendum 1: with LUCID_CLI_CACHE_DEMO=1 two real turns through the launcher show cacheRead > 0 on turn 2 and no keepalive request (skipped otherwise: needs an omp sign-in).
+	$(BUN) run desktop/scripts/demo_p_cli_1.ts
+	$(BUN) run desktop/scripts/demo_p_cli_1_cache.ts
 	$(BUN) test $(TEST_IGNORES) desktop/tui_attach_route.test.ts harness/launcher/tui_attach.test.ts desktop/master_extensions_parity.test.ts desktop/master_extensions.test.ts desktop/tui_attach.test.ts harness/launcher/tui_cache_bytes.test.ts harness/adr_numbering.test.ts
+
+.PHONY: demo-P-TUI.1
+demo-P-TUI.1: demo-P-CLI.1 ## The earlier name of demo-P-CLI.1, kept for one release (ADR-R012 point 10).
 
 .PHONY: demo-P-HERD.1
 demo-P-HERD.1: ## P-HERD.1 (ADR-0490, ADR-0541): Herd, the optional add-on: a hub server that outlives its terminal, clients that attach, detach and reattach, named instances with their own layout files and snapshots, the `lucid herd` client and server list|start|stop, the runtime host's /healthz, and the staged package.

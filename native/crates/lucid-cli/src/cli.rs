@@ -1,13 +1,15 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Which mode an argv is, and the modes answered without a child (port of `main` in
-//! `harness/launcher/lucid_acp.ts`).
+//! Which mode an argv is (port of `main` in `harness/launcher/lucid_acp.ts`). The session, `acp`,
+//! `--mode rpc`, `check`, `stats`, `hub` and the help are run here; `job`, `herd`, `kb`, `agent-firewall`
+//! and `browser-relay native-host` are passed on to the TypeScript launcher.
 
 use std::ffi::OsString;
 use std::io::Write;
 
-use crate::{delegate, stats};
+use crate::repo::{process_env, repo_root};
+use crate::{delegate, preflight, stats};
 
 /// The usage text of `-h`, `--help` and `help`. It goes to stderr and the exit code is 0.
 ///
@@ -42,15 +44,6 @@ pub const AGENT_FIREWALL_USAGE: &str = "usage: lucid agent-firewall --conn <id>\
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Delegated {
-    /// The gated session in a terminal: `lucid [omp args]` with the whole argv passed through to omp, or
-    /// `lucid session [omp args]`.
-    Session,
-    /// `lucid acp [--isolate]`.
-    Acp,
-    /// `lucid --mode rpc [..]`.
-    Rpc,
-    /// `lucid check`.
-    Check,
     /// `lucid job ..`.
     Job,
     /// `lucid herd [args]`.
@@ -75,6 +68,15 @@ pub enum Mode {
     Stats,
     /// `agent-firewall` without `--conn <id>`.
     AgentFirewallUsage,
+    /// The gated session in a terminal: `lucid [omp args]` with the whole argv passed through to omp, or
+    /// `lucid session [omp args]`.
+    Session,
+    /// `lucid acp [--isolate]`.
+    Acp,
+    /// `lucid --mode rpc [..]`.
+    Rpc,
+    /// `lucid check`.
+    Check,
     /// Run by the TypeScript launcher.
     Delegate(Delegated),
 }
@@ -83,10 +85,10 @@ pub enum Mode {
 pub fn mode<S: AsRef<str>>(argv: &[S]) -> Mode {
     let arg = |i: usize| argv.get(i).map(AsRef::as_ref);
     let Some(sub) = arg(0) else {
-        return Mode::Delegate(Delegated::Session);
+        return Mode::Session;
     };
     let delegated = match sub {
-        "check" => Delegated::Check,
+        "check" => return Mode::Check,
         "agent-firewall" => {
             // The argument after the first `--conn`, and it must not be empty.
             let conn = argv
@@ -105,12 +107,12 @@ pub fn mode<S: AsRef<str>>(argv: &[S]) -> Mode {
         "job" => Delegated::Job,
         "herd" => Delegated::Herd,
         // The second is the launcher's older word for it, still accepted.
-        "session" | OLD_SESSION => Delegated::Session,
-        "acp" => Delegated::Acp,
+        "session" | OLD_SESSION => return Mode::Session,
+        "acp" => return Mode::Acp,
         "browser-relay" if arg(1) == Some("native-host") => Delegated::RelayHost,
-        "--mode" if arg(1) == Some("rpc") => Delegated::Rpc,
+        "--mode" if arg(1) == Some("rpc") => return Mode::Rpc,
         "-h" | "--help" | "help" => return Mode::Help,
-        _ => Delegated::Session,
+        _ => return Mode::Session,
     };
     Mode::Delegate(delegated)
 }
@@ -136,14 +138,52 @@ pub fn run(argv: &[OsString], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
             );
             say(out, &printed, 0)
         }
-        // The TypeScript launcher takes `session` for a prompt: it gets its own word.
-        Mode::Delegate(Delegated::Session) if text.first().is_some_and(|a| a == "session") => {
-            let mut argv = argv.to_vec();
-            argv[0] = OsString::from(OLD_SESSION);
-            delegate::run(&argv, err)
+        Mode::Check => {
+            let home = std::env::home_dir().unwrap_or_default();
+            preflight::check(
+                &mut process_env(),
+                repo_root(),
+                &home.to_string_lossy(),
+                out,
+            )
         }
+        Mode::Session | Mode::Acp | Mode::Rpc => start(&text, argv, err),
         Mode::Delegate(_) => delegate::run(argv, err),
     }
+}
+
+/// The session, `acp` or `--mode rpc` of `text`, which is `argv` as text.
+#[cfg(unix)]
+fn start<S: AsRef<str>>(text: &[S], _argv: &[OsString], err: &mut dyn Write) -> i32 {
+    use crate::run::{Isolate, acp_here, rpc_here, session_here};
+
+    let words: Vec<String> = text.iter().map(|a| a.as_ref().to_owned()).collect();
+    match mode(text) {
+        Mode::Acp if words[1..].iter().any(|a| a == "--isolate") => acp_here(Isolate::Yes, err),
+        Mode::Acp => acp_here(Isolate::No, err),
+        Mode::Rpc => rpc_here(&words, err),
+        // The word that names the session is not omp's.
+        _ if matches!(
+            text.first().map(AsRef::as_ref),
+            Some("session" | OLD_SESSION)
+        ) =>
+        {
+            session_here(&words[1..], err)
+        }
+        _ => session_here(&words, err),
+    }
+}
+
+/// Windows keeps the TypeScript launcher for the runs that start omp (ADR-R012 point 1).
+#[cfg(not(unix))]
+fn start<S: AsRef<str>>(text: &[S], argv: &[OsString], err: &mut dyn Write) -> i32 {
+    // The TypeScript launcher takes `session` for a prompt: it gets its own word.
+    if text.first().is_some_and(|a| a.as_ref() == "session") {
+        let mut argv = argv.to_vec();
+        argv[0] = OsString::from(OLD_SESSION);
+        return delegate::run(&argv, err);
+    }
+    delegate::run(argv, err)
 }
 
 fn say(to: &mut dyn Write, text: &str, code: i32) -> i32 {
@@ -213,23 +253,20 @@ mod tests {
 
     #[test]
     fn bare_lucid_and_non_subcommand_args_default_to_the_gated_session() {
-        assert_eq!(mode::<&str>(&[]), D(Delegated::Session));
-        assert_eq!(
-            mode(&["--model", "haiku", "-p", "hi"]),
-            D(Delegated::Session)
-        );
-        assert_eq!(mode(&["explain src/auth.ts"]), D(Delegated::Session));
-        assert_eq!(mode(&["session", "--continue"]), D(Delegated::Session));
-        assert_eq!(mode(&[OLD_SESSION, "--continue"]), D(Delegated::Session));
+        assert_eq!(mode::<&str>(&[]), Mode::Session);
+        assert_eq!(mode(&["--model", "haiku", "-p", "hi"]), Mode::Session);
+        assert_eq!(mode(&["explain src/auth.ts"]), Mode::Session);
+        assert_eq!(mode(&["session", "--continue"]), Mode::Session);
+        assert_eq!(mode(&[OLD_SESSION, "--continue"]), Mode::Session);
         // There is no `rpc` subcommand, and help is only the first argument.
-        assert_eq!(mode(&["rpc"]), D(Delegated::Session));
-        assert_eq!(mode(&["-p", "--help"]), D(Delegated::Session));
+        assert_eq!(mode(&["rpc"]), Mode::Session);
+        assert_eq!(mode(&["-p", "--help"]), Mode::Session);
     }
 
     #[test]
     fn acp_routes_to_the_acp_runner_never_the_session_in_a_terminal() {
-        assert_eq!(mode(&["acp"]), D(Delegated::Acp));
-        assert_eq!(mode(&["acp", "--isolate"]), D(Delegated::Acp));
+        assert_eq!(mode(&["acp"]), Mode::Acp);
+        assert_eq!(mode(&["acp", "--isolate"]), Mode::Acp);
     }
 
     #[test]
@@ -238,20 +275,17 @@ mod tests {
             mode(&["browser-relay", "native-host"]),
             D(Delegated::RelayHost)
         );
-        assert_eq!(
-            mode(&["--mode", "rpc", "--resume", "s1"]),
-            D(Delegated::Rpc)
-        );
+        assert_eq!(mode(&["--mode", "rpc", "--resume", "s1"]), Mode::Rpc);
         // Other modes stay arguments passed through to omp.
-        assert_eq!(mode(&["--mode", "json", "-p", "hi"]), D(Delegated::Session));
-        assert_eq!(mode(&["browser-relay", "install"]), D(Delegated::Session));
-        assert_eq!(mode(&["browser-relay"]), D(Delegated::Session));
-        assert_eq!(mode(&["--mode"]), D(Delegated::Session));
+        assert_eq!(mode(&["--mode", "json", "-p", "hi"]), Mode::Session);
+        assert_eq!(mode(&["browser-relay", "install"]), Mode::Session);
+        assert_eq!(mode(&["browser-relay"]), Mode::Session);
+        assert_eq!(mode(&["--mode"]), Mode::Session);
     }
 
     #[test]
     fn the_other_subcommands_route_to_their_handlers() {
-        assert_eq!(mode(&["check"]), D(Delegated::Check));
+        assert_eq!(mode(&["check"]), Mode::Check);
         assert_eq!(mode(&["kb", "list", "--json"]), D(Delegated::Kb));
         assert_eq!(mode(&["job", "wake", "j1"]), D(Delegated::Job));
         assert_eq!(mode(&["herd"]), D(Delegated::Herd));

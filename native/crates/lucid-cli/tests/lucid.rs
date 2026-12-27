@@ -45,18 +45,11 @@ fn code(out: &Output) -> Option<i32> {
 fn a_mode_not_ported_runs_the_typescript_launcher_with_the_same_arguments_environment_and_folder() {
     let repo = repo();
     let cwd = scratch("delegate");
-    // The word the TypeScript launcher knows the explicit session by: still accepted, and what it is handed.
-    let old = "tui";
-    let modes: [&[&str]; 10] = [
-        &[],
-        &["session", "--model", "haiku", "two words"],
-        &[old, "--continue"],
-        &["--model", "haiku", "-p", "hi"],
-        &["acp", "--isolate"],
-        &["--mode", "rpc", "--resume", "s1"],
-        &["check"],
+    let modes: [&[&str]; 5] = [
         &["job", "wake", "j1"],
-        &["herd"],
+        &["herd", "two words"],
+        &["kb", "list", "--json"],
+        &["agent-firewall", "--conn", "c1"],
         &["browser-relay", "native-host"],
     ];
     for argv in modes {
@@ -74,7 +67,7 @@ fn a_mode_not_ported_runs_the_typescript_launcher_with_the_same_arguments_enviro
             format!("--tsconfig-override={repo}/harness/omp/empty_tsconfig.json"),
             format!("{repo}/harness/launcher/lucid_acp.ts"),
         ];
-        expected.extend(argv.iter().map(|a| (*a).replace("session", old)));
+        expected.extend(argv.iter().map(|a| (*a).to_owned()));
         expected.push("mark=kept".to_owned());
         // Bun reads flags from this variable too, so the child does not get it.
         expected.push("bun_options=unset".to_owned());
@@ -91,7 +84,7 @@ fn a_mode_not_ported_runs_the_typescript_launcher_with_the_same_arguments_enviro
 fn without_bun_a_mode_not_ported_refuses_with_one_line_and_exits_1() {
     let empty = scratch("no-bun");
     let out = lucid()
-        .arg("session")
+        .arg("herd")
         .env("PATH", &empty)
         .output()
         .expect("run lucid");
@@ -107,7 +100,7 @@ fn without_bun_a_mode_not_ported_refuses_with_one_line_and_exits_1() {
 #[test]
 fn a_bun_that_cannot_start_exits_127() {
     let out = lucid()
-        .arg("session")
+        .arg("herd")
         .env("LUCID_BUN_BIN", "/nonexistent/lucid-cli/bun")
         .output()
         .expect("run lucid");
@@ -123,7 +116,7 @@ fn a_bun_that_cannot_start_exits_127() {
 fn sigterm_and_sighup_are_passed_on_to_the_child() {
     for (signal, exit) in [(Signal::TERM, 42), (Signal::HUP, 43)] {
         let mut child = lucid()
-            .arg("session")
+            .arg("herd")
             .env("LUCID_BUN_BIN", FAKE_BUN)
             .env("FAKE_BUN_WAIT", "1")
             .stdout(Stdio::piped())

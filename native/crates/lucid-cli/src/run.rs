@@ -1,0 +1,468 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! The runs that start omp: the session in a terminal, `acp` and `--mode rpc` (`runTui`, `runAcp`, `runRpc`
+//! and `execGated` of `harness/launcher/lucid_acp.ts`).
+//!
+//! Each one checks first and starts omp last: the check before a start, the omp to run, then for the
+//! session the refusal of an extension option, LUCID's settings files, the welcome, whether a person is
+//! there and the engine; then omp's arguments, the sandbox and the start with this program's terminal.
+//! Whatever fails on the way refuses with one line on stderr and omp is not started.
+//!
+//! What touches the machine comes in through [`Host`], so the order and every refusal are tested without
+//! a scanner, a sandbox or an omp.
+
+use std::io::{self, Write};
+use std::path::Path;
+
+use crate::argv::{
+    AcpArgv, SessionArgv, UNATTENDED_ENV, attended, build_acp_args, build_rpc_args,
+    build_session_args, engine_wanted, foreign_extension_flag, foreign_extension_refusal,
+};
+use crate::omp_launch::omp_session_launch;
+use crate::policy::MASTER_ENGINE_ENV;
+use crate::preflight::preflight;
+use crate::repo::{Env, assets, launcher_bun, resolve_omp};
+use crate::sandbox::folders::{install_folders, path_covered};
+use crate::sandbox::{
+    BackendResolution, ProfileCaps, SandboxCtx, SandboxDecision, SandboxProxy, host_platform,
+    sandbox_disclosure, wrap_for_profile,
+};
+use crate::session_args::{SessionKind, SessionRefusal, on_disk};
+use crate::signals::Ended;
+use crate::start_folder::{in_workspace, is_js_space, lucid_start, resolve};
+
+mod live;
+
+pub use live::{acp_here, rpc_here, session_here};
+
+/// What the user reads when there is no omp, without the program's prefix.
+pub const NO_OMP: &str = "omp is not installed (LUCID looked at LUCID_OMP_BIN, the bundled copy, ~/.bun/bin and the folders on PATH). Install it with: bun add -g @oh-my-pi/pi-coding-agent\n";
+
+/// The prefix of the session's lines on stderr.
+pub const SESSION: &str = "lucid";
+/// The prefix of the lines of `lucid acp`.
+pub const ACP: &str = "lucid acp";
+/// The prefix of the lines of `lucid --mode rpc`.
+pub const RPC: &str = "lucid rpc";
+
+/// One start of a program: omp, or the sandbox around it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(clippy::exhaustive_structs, reason = "what a start is made of")]
+pub struct Launch {
+    /// The program.
+    pub cmd: String,
+    /// Its arguments.
+    pub args: Vec<String>,
+    /// The folder it starts in: LUCID's start folder, never the project.
+    pub cwd: String,
+    /// Its whole environment.
+    pub env: Env,
+}
+
+/// A session's place at an engine.
+#[expect(
+    missing_debug_implementations,
+    reason = "holds a closure, which has no Debug"
+)]
+#[expect(
+    clippy::exhaustive_structs,
+    reason = "built field by field by callers and tests"
+)]
+pub struct Engine<'a> {
+    /// The variables the engine hands the session.
+    pub env: Env,
+    /// What the session loads ([`crate::policy::cli_master_session`]).
+    pub session: SessionKind,
+    /// Lines for the user about what this engine cannot do, each with its prefix and line end.
+    pub notices: Vec<String>,
+    /// Leaves the engine. Called once, after omp ended or when it is not started.
+    pub detach: Box<dyn FnMut() + 'a>,
+}
+
+/// What a run asks of the machine. A test hands in its own.
+#[expect(
+    missing_debug_implementations,
+    reason = "holds closures, which have no Debug"
+)]
+#[expect(
+    clippy::exhaustive_structs,
+    reason = "built field by field by callers and tests"
+)]
+pub struct Host<'a> {
+    /// The repo root.
+    pub repo: &'a str,
+    /// The user's home folder.
+    pub home: &'a str,
+    /// The folder the user is in.
+    pub cwd: &'a str,
+    /// The data root the start folder is made in. `None`: the one the environment names.
+    pub data_root: Option<&'a str>,
+    /// Asks the scanner once. It may name the scanner in the environment, which omp then gets.
+    pub probe: &'a dyn Fn(&mut Env) -> Result<(), String>,
+    /// Attaches to an engine, after one line on stderr when it cannot.
+    pub attach: &'a dyn Fn(&Env, &mut dyn Write) -> Option<Engine<'a>>,
+    /// Starts watching the signals: called once the checks passed, before anything is started.
+    pub watch: &'a dyn Fn(),
+    /// The sandbox of this machine.
+    pub sandbox: &'a dyn Fn(&Env) -> BackendResolution,
+    /// The absolute path of the sandbox program with this name, `None` when it is in no absolute folder
+    /// of the environment's PATH.
+    pub program: &'a dyn Fn(&str, &Env) -> Option<String>,
+    /// Starts the egress proxy. `None`: it cannot be started.
+    pub proxy: &'a dyn Fn() -> Option<SandboxProxy>,
+    /// Starts the program with this program's terminal and waits for its end.
+    pub spawn: &'a dyn Fn(&Launch) -> io::Result<Ended>,
+}
+
+fn say(err: &mut dyn Write, text: &str) {
+    // A closed stderr does not change what happens.
+    let _ = err.write_all(text.as_bytes());
+}
+
+/// The two lines of a failed check before a start. `joint` is what follows `refusing to start`: the
+/// session and `acp` have a dash there, `--mode rpc` a colon.
+fn gate_refusal(label: &str, reason: &str, joint: &str) -> String {
+    format!(
+        "[{label}] FAIL-CLOSED: {reason}\n[{label}] refusing to start{joint} the Lucid security gate must be loaded (never an ungated agent).\n"
+    )
+}
+
+const DASH: &str = " \u{2014}";
+const COLON: &str = ":";
+
+fn fail_closed(err: &mut dyn Write, label: &str, refusal: &SessionRefusal) -> i32 {
+    say(err, &format!("[{label}] FAIL-CLOSED: {refusal}\n"));
+    1
+}
+
+/// The check before a start and the omp to run, or the exit code after the refusal was said.
+fn checked(
+    label: &str,
+    joint: &str,
+    env: &mut Env,
+    host: &Host<'_>,
+    err: &mut dyn Write,
+) -> Result<String, i32> {
+    if let Err(reason) = preflight(&assets(host.repo).gate, || (host.probe)(env)) {
+        say(err, &gate_refusal(label, &reason, joint));
+        return Err(1);
+    }
+    resolve_omp(env, host.repo, host.home).ok_or_else(|| {
+        say(err, &format!("[{label}] {NO_OMP}"));
+        1
+    })
+}
+
+/// The folder the agent works in: `LUCID_WORKSPACE`, else the folder the user is in.
+fn workspace(env: &Env, host: &Host<'_>) -> String {
+    env.get("LUCID_WORKSPACE")
+        .map_or_else(|| host.cwd.to_owned(), Clone::clone)
+}
+
+/// Whether `lucid acp` was asked for omp's isolation overlay.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(clippy::exhaustive_enums, reason = "asked or not")]
+pub enum Isolate {
+    /// Not asked.
+    No,
+    /// `--isolate`.
+    Yes,
+}
+
+/// The folders of the programs the next start trusts: where each of `programs` lies, by its name and by
+/// its real path, and `sidecar`. The sandbox makes them read-only, so a session cannot put another
+/// program in their place. One that is not absolute, that is not there, or that is the home folder or
+/// holds it, is left out.
+fn trusted_folders(programs: &[&str], sidecar: Option<&str>, home: &str) -> Vec<String> {
+    let real = |p: &Path| std::fs::canonicalize(p).ok();
+    let parent = |p: &Path| p.parent().map(Path::to_path_buf);
+    let mut folders = Vec::new();
+    for program in programs.iter().map(Path::new) {
+        folders.extend(parent(program));
+        folders.extend(real(program).as_deref().and_then(parent));
+    }
+    for dir in sidecar.iter().map(Path::new) {
+        folders.push(dir.to_path_buf());
+        folders.extend(real(dir));
+    }
+    let mut out: Vec<String> = Vec::new();
+    for folder in folders {
+        let text = folder.to_string_lossy().into_owned();
+        let usable = folder.is_absolute() && folder.is_dir() && !path_covered(home, &[&text]);
+        if usable && !out.contains(&text) {
+            out.push(text);
+        }
+    }
+    out
+}
+
+/// What [`exec_gated`] starts.
+struct Gated<'a> {
+    label: &'a str,
+    omp: &'a str,
+    /// omp's arguments.
+    args: &'a [String],
+    /// The folder the agent works in, as given.
+    cwd: &'a str,
+    env: &'a Env,
+}
+
+/// LUCID's own folders for the sandbox: the install, and the folders of the programs this start trusted.
+fn own_folders(g: &Gated<'_>, host: &Host<'_>, bun: Option<&str>) -> Vec<String> {
+    let var = |name: &str| g.env.get(name).map(String::as_str);
+    let mut roots = install_folders(host.repo, var("LUCID_BUN_BIN"), None, g.env, host.home);
+    let programs: Vec<&str> = [Some(g.omp), bun, var("SCANNER_PYTHON")]
+        .into_iter()
+        .flatten()
+        .collect();
+    for folder in trusted_folders(&programs, var("LUCID_SCANNER_DIR"), host.home) {
+        if !roots.contains(&folder) {
+            roots.push(folder);
+        }
+    }
+    roots
+}
+
+/// What to start for `g`, after the lines the user reads about the sandbox were said (`execGated` up to
+/// the spawn): the proxy when the sandbox contains and the session may use the network, LUCID's start
+/// folder, the launch on LUCID's Bun, then the sandbox's decision.
+///
+/// # Errors
+/// The lines of the refusal.
+fn plan_start(g: &Gated<'_>, host: &Host<'_>, err: &mut dyn Write) -> Result<Launch, String> {
+    let label = g.label;
+    let caps = ProfileCaps::TRUSTED_LOCAL;
+    let resolution = (host.sandbox)(g.env);
+    let contained = resolution.as_ref().is_ok_and(|r| r.backend.isolates());
+    let mut proxy = None;
+    if contained && caps.can_network {
+        proxy = (host.proxy)();
+        if proxy.is_none() {
+            say(err, &format!("[{label}] {}\n", crate::egress::NETWORK_OFF));
+        }
+    }
+    let (home, project) = (host.home, resolve(host.cwd, &[g.cwd]));
+    if !Path::new(home).is_absolute() || !Path::new(&project).is_absolute() {
+        return Err(format!(
+            "[{label}] FAIL-CLOSED: the home folder ({home}) and the workspace ({project}) must be absolute paths\n"
+        ));
+    }
+    let bun = launcher_bun(g.env, host.repo).ok();
+    let bun = bun.as_deref();
+    let start = lucid_start(g.env, host.data_root).map_err(|e| format!("[{label}] {e}\n"))?;
+    let mut argv = omp_session_launch(g.omp, &project, g.env, bun, host.repo, &start.cwd)
+        .map_err(|e| format!("[{label}] {e}\n"))?;
+    argv.extend(in_workspace(g.args, g.cwd, host.cwd));
+    let ctx = SandboxCtx {
+        workspace: project,
+        start_folder: Some(start.cwd.clone()),
+        home: home.to_owned(),
+        proxy,
+        install_roots: own_folders(g, host, bun),
+    };
+    let not_contained = |reason: &str| {
+        format!(
+            "[{label}] FAIL-CLOSED: {reason}\n[{label}] refusing to start{DASH} exec must be runtime-isolated under this org's policy (ADR-0157).\n"
+        )
+    };
+    let (mut plan, disclosed) = match wrap_for_profile(&argv, caps, &ctx, &resolution) {
+        SandboxDecision::Spawn {
+            plan, disclosed, ..
+        } => (plan, disclosed),
+        SandboxDecision::Refuse { reason } => return Err(not_contained(&reason)),
+    };
+    // The start folder is the working folder, and a program is never looked up from there: a sandbox
+    // program named bare is started by its path in an absolute folder of PATH, or not at all.
+    if contained && !Path::new(&plan.cmd).is_absolute() {
+        let name = &plan.cmd;
+        plan.cmd = (host.program)(name, g.env).ok_or_else(|| {
+            not_contained(&format!(
+                "the sandbox program {name} is in no absolute folder of PATH"
+            ))
+        })?;
+    }
+    if disclosed {
+        let line = sandbox_disclosure(host_platform());
+        say(err, &format!("[{label}] {line}\n"));
+    }
+    let mut env = start.env;
+    env.extend(plan.env);
+    Ok(Launch {
+        cmd: plan.cmd,
+        args: plan.args,
+        cwd: start.cwd,
+        env,
+    })
+}
+
+/// Starts omp in the sandbox and returns its exit code (`execGated`): 1 when something refuses, 127 when
+/// the program does not start.
+fn exec_gated(g: &Gated<'_>, host: &Host<'_>, err: &mut dyn Write) -> i32 {
+    (host.watch)();
+    let launch = match plan_start(g, host, err) {
+        Ok(launch) => launch,
+        Err(refusal) => {
+            say(err, &refusal);
+            return 1;
+        }
+    };
+    match (host.spawn)(&launch) {
+        Ok(Ended::Code(code)) => code,
+        Ok(Ended::Before(signal)) => signal.exit_code(),
+        Err(e) => {
+            let label = g.label;
+            say(err, &format!("[{label}] failed to launch omp: {e}\n"));
+            127
+        }
+    }
+}
+
+/// Whether LUCID's welcome takes the place of omp's: yes unless `LUCID_WELCOME` is `off`, `0` or `false`.
+fn welcome(env: &Env) -> bool {
+    let value = env.get("LUCID_WELCOME").map_or("", String::as_str);
+    let value = value.trim_matches(is_js_space);
+    !["off", "0", "false"]
+        .iter()
+        .any(|w| value.eq_ignore_ascii_case(w))
+}
+
+/// The session in a terminal with the user's arguments `passthru` (`runTui`). Returns the exit code:
+/// omp's, 1 for a refusal, 2 for an extension option, 127 when omp does not start.
+pub fn run_session(passthru: &[String], mut env: Env, host: &Host<'_>, err: &mut dyn Write) -> i32 {
+    let a = assets(host.repo);
+    let omp = match checked(SESSION, DASH, &mut env, host, err) {
+        Ok(omp) => omp,
+        Err(code) => return code,
+    };
+    if let Some(flag) = foreign_extension_flag(passthru) {
+        let line = foreign_extension_refusal(flag);
+        say(err, &format!("[{SESSION}] {line}\n"));
+        return 2;
+    }
+    // The prompt cache settings are not optional: a checkout without them is broken.
+    for file in [&a.cache_config, &a.browser_approval] {
+        if !on_disk(file) {
+            say(
+                err,
+                &format!(
+                    "[{SESSION}] missing {file}; refusing to start without LUCID's settings overlays.\n"
+                ),
+            );
+            return 1;
+        }
+    }
+    let welcome = welcome(&env);
+    let (attended, rest) = attended(&env, passthru);
+    let (wanted, rest) = engine_wanted(&env, &rest);
+    // Only after the check before a start passed.
+    let mut engine = if wanted {
+        (host.attach)(&env, err)
+    } else {
+        None
+    };
+    for notice in engine.iter().flat_map(|e| &e.notices) {
+        say(err, notice);
+    }
+    let built = build_session_args(
+        &SessionArgv {
+            repo: host.repo,
+            welcome,
+            passthru: &rest,
+            engine: engine.as_ref().map(|e| &e.session),
+        },
+        &on_disk,
+    );
+    let args = match built {
+        Ok(args) => args,
+        Err(refusal) => {
+            if let Some(e) = engine.as_mut() {
+                (e.detach)();
+            }
+            return fail_closed(err, SESSION, &refusal);
+        }
+    };
+    let cwd = workspace(&env, host);
+    if let Some(e) = &engine {
+        // A `lucid` started from an agent's shell inherits that session's engine addresses. This session
+        // has its own from the engine; one it was not given stays absent.
+        env.retain(|name, _| !MASTER_ENGINE_ENV.contains(&name.as_str()));
+        env.extend(e.env.clone());
+    }
+    // Unattended unless asked: the web gate inside omp then refuses what would wait for a person.
+    let unattended = if attended { "0" } else { "1" };
+    env.insert(UNATTENDED_ENV.to_owned(), unattended.to_owned());
+    let gated = Gated {
+        label: SESSION,
+        omp: &omp,
+        args: &args,
+        cwd: &cwd,
+        env: &env,
+    };
+    let code = exec_gated(&gated, host, err);
+    if let Some(e) = engine.as_mut() {
+        (e.detach)();
+    }
+    code
+}
+
+/// `lucid acp [--isolate]` (`runAcp`): the gated omp as an ACP agent for an editor, on this program's
+/// standard streams. Returns the exit code: omp's, 1 for a refusal, 127 when omp does not start.
+pub fn run_acp(isolate: Isolate, mut env: Env, host: &Host<'_>, err: &mut dyn Write) -> i32 {
+    let isolate = isolate == Isolate::Yes;
+    let a = assets(host.repo);
+    let omp = match checked(ACP, DASH, &mut env, host, err) {
+        Ok(omp) => omp,
+        Err(code) => return code,
+    };
+    // An isolation that was asked for and cannot be had refuses; it never runs without.
+    if isolate && !on_disk(&a.acp_config) {
+        let file = &a.acp_config;
+        say(
+            err,
+            &format!("[{ACP}] FAIL-CLOSED: --isolate needs {file}, which is missing\n"),
+        );
+        return 1;
+    }
+    let asked = AcpArgv {
+        repo: host.repo,
+        isolate,
+    };
+    let args = match build_acp_args(&asked, &on_disk) {
+        Ok(args) => args,
+        Err(refusal) => return fail_closed(err, ACP, &refusal),
+    };
+    let cwd = workspace(&env, host);
+    let gated = Gated {
+        label: ACP,
+        omp: &omp,
+        args: &args,
+        cwd: &cwd,
+        env: &env,
+    };
+    exec_gated(&gated, host, err)
+}
+
+/// `lucid --mode rpc [..]` (`runRpc`): the gated session the browser panel's host starts, with the whole
+/// argv as `passthru`. It works in the folder it is started in. Returns the exit code as [`run_acp`].
+pub fn run_rpc(passthru: &[String], mut env: Env, host: &Host<'_>, err: &mut dyn Write) -> i32 {
+    let omp = match checked(RPC, COLON, &mut env, host, err) {
+        Ok(omp) => omp,
+        Err(code) => return code,
+    };
+    let args = match build_rpc_args(host.repo, passthru, &on_disk) {
+        Ok(args) => args,
+        Err(refusal) => return fail_closed(err, RPC, &refusal),
+    };
+    let gated = Gated {
+        label: RPC,
+        omp: &omp,
+        args: &args,
+        cwd: host.cwd,
+        env: &env,
+    };
+    exec_gated(&gated, host, err)
+}
+
+#[cfg(test)]
+mod tests;
