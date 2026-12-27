@@ -992,6 +992,7 @@ impl ChatArea {
         }
     }
 
+    /// Sends `text` with what the composer holds.
     fn send(&mut self, text: String, ctx: &AreaCtx<'_>, now: f64) {
         // "/" commands run here, so a staged or retried prompt gets them too (app.ts send()).
         let wire = match self.composer.prepare(&text, ctx) {
@@ -1006,16 +1007,31 @@ impl ChatArea {
                 return;
             }
         };
+        // The last turn's files, if it ended before its stream said so.
+        self.settle_files(false);
+        let out = self.composer.take_outgoing();
+        self.send_out(text, wire, out, None, ctx, now);
+    }
+
+    /// Shows `text` and sends `wire` with `out`; `from` is the guest who wrote it, if it was not
+    /// the user.
+    fn send_out(
+        &mut self,
+        text: String,
+        wire: String,
+        out: composer::Outgoing,
+        from: Option<String>,
+        ctx: &AreaCtx<'_>,
+        now: f64,
+    ) {
         // With no engine the prompt never leaves: the thread is still unused.
         if ctx.engine().is_running() {
             ctx.recovery_moved_on();
         }
         self.recovering = false;
-        // The last turn's files, if it ended before its stream said so.
         self.settle_files(false);
-        let out = self.composer.take_outgoing();
         let ids: Vec<String> = out.files.into_iter().map(|a| a.id).collect();
-        let prompt = SendPrompt::new(wire)
+        let mut prompt = SendPrompt::new(wire)
             .with_images(
                 out.images
                     .into_iter()
@@ -1023,6 +1039,7 @@ impl ChatArea {
                     .collect(),
             )
             .with_attachments(ids.clone());
+        prompt.from = from;
         self.seq += 1;
         self.turn_id = None;
         self.banner = None;

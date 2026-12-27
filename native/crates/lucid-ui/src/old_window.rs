@@ -126,7 +126,6 @@ pub const MORE: &[(&str, &str, &str)] = &[
         "plugins",
         "worlds/marketplace/purchases/sign in",
     ),
-    ("Share session (live)", "share", "invite/relay/guest"),
     ("Role KG Packs", "kgpacks", "marketplace/knowledge"),
     ("System resources", "resources", "gpu/cpu/memory"),
 ];

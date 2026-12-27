@@ -72,8 +72,8 @@ impl Engine for FakeEngine {
         if call.path == "/api/attachments/policy" {
             return reply(Ok(POLICY_ON.to_owned()));
         }
-        // Nor the shell's own reads (the bell, What's new, startup recovery, the frame, the sessions sidebar), which
-        // get no answer here.
+        // Nor the shell's own reads (the bell, What's new, startup recovery, the frame, the sessions
+        // sidebar, the share), which get no answer here.
         if [
             "/api/attention?names=app",
             "/api/build-info",
@@ -89,6 +89,7 @@ impl Engine for FakeEngine {
             // The vault area asks for a waiting secret request on every screen.
             "/api/secret/pending",
             "/api/recovery/state",
+            "/api/collab/status",
             "/api/asksage",
             "/api/managed",
         ]
