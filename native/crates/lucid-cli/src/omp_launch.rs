@@ -17,7 +17,6 @@ use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
-use lucid_base::exe_path::is_executable;
 use lucid_base::repo_root::join_path;
 
 use crate::repo::Env;
@@ -57,12 +56,44 @@ fn shim_script(bin: &str) -> Option<String> {
         .take(64)
         .read_to_end(&mut head)
         .ok()?;
-    let after = head.strip_prefix(SHEBANG)?;
+    // A byte order mark before the shebang does not count, as the TypeScript's decoder drops it.
+    let text = head.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&head);
+    let after = text.strip_prefix(SHEBANG)?;
     String::from_utf8_lossy(after)
         .chars()
         .next()
         .is_some_and(is_js_space)
         .then_some(target)
+}
+
+/// May this user run `path`? The answer of `access(X_OK)`, from the file's owner, group and mode.
+#[cfg(unix)]
+fn may_run(path: &str) -> bool {
+    use std::os::unix::fs::MetadataExt;
+
+    use rustix::process::{getgid, getgroups, getuid};
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    let in_group = |gid: u32| {
+        getgid().as_raw() == gid
+            || getgroups().is_ok_and(|all| all.iter().any(|g| g.as_raw() == gid))
+    };
+    let bits = if getuid().is_root() {
+        0o111
+    } else if meta.uid() == getuid().as_raw() {
+        0o100
+    } else if in_group(meta.gid()) {
+        0o010
+    } else {
+        0o001
+    };
+    meta.mode() & bits != 0
+}
+
+#[cfg(not(unix))]
+fn may_run(_path: &str) -> bool {
+    true
 }
 
 /// The argv that starts omp; its own arguments follow. With an absolute `bun` that is there and a `bin`
@@ -110,7 +141,7 @@ pub fn omp_launch(
         let program = own("omp_bun");
         let unusable = if File::open(&preload).is_err() {
             Some(preload)
-        } else if platform() != "win32" && !is_executable(&program, platform()) {
+        } else if !may_run(&program) {
             Some(program)
         } else {
             None
@@ -269,7 +300,7 @@ mod tests {
         let i = Install::new();
         let golden = golden(&i.dir.root());
         let want = &golden["launch"];
-        assert_eq!(want.as_object().expect("cases").len(), 10);
+        assert_eq!(want.as_object().expect("cases").len(), 12);
         let bun = Some(i.bun.as_str());
         let acp = ["acp", "-e", "x"];
         assert_eq!(i.whole(bun, &acp), want["with_bun"]);
@@ -283,6 +314,10 @@ mod tests {
             want["bun_not_there"]
         );
         assert_eq!(i.session(&i.plain, &i.env, bun), want["not_a_shim"]);
+        let with_bom = i
+            .dir
+            .file("bin/omp-with-bom", "\u{feff}#!/usr/bin/env bun\n", 0o755);
+        assert_eq!(i.session(&with_bom, &i.env, bun), want["script_with_bom"]);
 
         i.dir.file("ws/.env", "OMP_SHELL_PREFIX=theirs\n", 0o644);
         assert_eq!(
@@ -299,6 +334,12 @@ mod tests {
         assert_eq!(
             i.session(&i.shim, &i.env, bun),
             want["program_not_executable"]
+        );
+        // The owner may not run it, though others may.
+        chmod(&program, 0o677);
+        assert_eq!(
+            i.session(&i.shim, &i.env, bun),
+            want["program_not_executable_by_its_owner"]
         );
         std::fs::remove_file(join_path(&[&i.repo, "harness", "omp", "start_preload.ts"]))
             .expect("remove");

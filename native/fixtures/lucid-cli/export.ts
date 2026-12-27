@@ -81,12 +81,16 @@ import { parseEnv } from "node:util";
       bun_not_there: ompSessionLaunch(shim, ws, env, at("runtimes", "none")),
       not_a_shim: ompSessionLaunch(plain, ws, env, bun),
     };
+    put(at("bin", "omp-with-bom"), "\uFEFF#!/usr/bin/env bun\n", 0o755);
+    launch.script_with_bom = ompSessionLaunch(at("bin", "omp-with-bom"), ws, env, bun);
     put(join(ws, ".env"), "OMP_SHELL_PREFIX=theirs\n");
     launch.project_names_the_shell = said(() => ompSessionLaunch(shim, ws, env, ""));
     launch.project_with_bun = ompSessionLaunch(shim, ws, env, bun);
     launch.user_named_it = ompSessionLaunch(shim, ws, { ...env, PI_SHELL_PREFIX: "mine" }, "");
     fs.chmodSync(program, 0o644);
     launch.program_not_executable = said(() => ompSessionLaunch(shim, ws, env, bun));
+    fs.chmodSync(program, 0o677);
+    launch.program_not_executable_by_its_owner = said(() => ompSessionLaunch(shim, ws, env, bun));
     fs.rmSync(preload);
     launch.no_preload = said(() => ompSessionLaunch(shim, ws, env, bun));
 
