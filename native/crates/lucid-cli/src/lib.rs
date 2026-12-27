@@ -10,6 +10,8 @@
 pub mod cli;
 pub mod delegate;
 pub mod omp_launch;
+pub mod preflight;
 pub mod repo;
+pub mod scanner_probe;
 pub mod start_folder;
 pub mod stats;

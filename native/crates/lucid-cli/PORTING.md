@@ -12,6 +12,9 @@ on.
 | `desktop/omp_bin.ts` (`bunIsolation`, `bunFlags`: the flags, not the folder they name) | `477365f2c94e7014bfb13a8ef624f7c5c09c75d8` | `2aa3af25` |
 | `desktop/start_folder.ts` (`src/start_folder.rs`: `startRoot`, `startFolder` and its check, `startBunfig`, `startTsconfig`, `userHome`, the env file reader, `ompFolders`, the user's own names, `assertNoProjectValues`, `startEnv`, `lucidStart`, `headLength`, `inWorkspace`) | `2a78495f8eb7a7bf669db4cba658eb6fb75e308e` | `fd19459c` |
 | `desktop/omp_bin.ts` (`src/omp_launch.rs`: `bunIsolation`, `bunFlags` with the start folder's files, the POSIX half of the shim reader, `ompLaunchArgv`, `ompLaunch`, `ompSessionLaunch`, `ompEntryOf`, `ompHeadLength`) | `477365f2c94e7014bfb13a8ef624f7c5c09c75d8` | `fd19459c` |
+| `harness/launcher/lucid_acp.ts` (`userDataDir`, `scannerPythonCandidates`, `resolveScannerEnv`, `probeScanner`, `preflight`, the `check` branch of `main`) | `1874330c11ff0e5cabf6ca1d62393cec70e70fcc` | `fd19459c` |
+| `harness/security/scanner_client.ts` (`chooseSidecarDir`, `resolveSidecarDir`, `resolvePython`, `scannerSpawnSpec`, and of `ScannerClient` what one `start`, `scan`, `stop` does) | `fb9c0d3b5deac26fa1c5ff101ff6700483a078b9` | `fd19459c` |
+| `harness/omp/protection_refusal.ts` (the one sentence for a missing security gate) | `7ad4ad693257976771a844e27f2934cc249a7670` | `fd19459c` |
 
 Sources that a module header names and that this crate does not port:
 
@@ -48,6 +51,8 @@ The help text, and what `stats` prints for one session, are compared with files 
 - The Bun flags of the TypeScript launcher's start name `harness/omp/empty_bunfig.toml` and
   `harness/omp/empty_tsconfig.json`, the files `harness/omp/omp_bun` names, where `bunFlags` names the two files of
   LUCID's start folder. The start folder (`desktop/start_folder.ts`) comes with the slice that ports the start of omp.
+- The TypeScript launcher is started without `BUN_OPTIONS`, as `startEnv` of `desktop/start_folder.ts` starts every
+  program of LUCID's.
 - While the child runs, SIGTERM and SIGHUP are passed on to it, and SIGINT is left to the terminal, which sends it
   to the child as well. A child that a signal ended gives exit code 128 plus the signal.
 - `stats`: the numbers print as `JSON.stringify` prints them (`121984`, not `121984.0`). The home folder and the
@@ -97,3 +102,46 @@ files and `tsconfig.json` paths. From `harness/launcher/launch_env.test.ts`: a s
 `.env`; the part about omp's packages loading in the launcher has no counterpart. `start.json` holds what the
 TypeScript gives for a made-up install: the launch argv with a Bun, without one, with a launcher that is no Bun
 script, the refusals, and the tables for `inWorkspace`, `headLength`, `startRoot`, `parseEnv` and `startEnv`.
+## The check before a start (`src/preflight.rs`, `src/scanner_probe.rs`)
+
+`preflight::check` is `lucid check`, and `preflight::preflight` is what `session`, `acp` and `--mode rpc` ask before
+they start omp. Neither has a caller in `src/cli.rs` yet: those modes still run the TypeScript launcher.
+
+The probe starts the Python sidecar (`scanner-sidecar/server.py`), the one the gate inside omp asks, and not
+`native/lucid-scanner` (ADR-R012 point 6).
+
+Deviations from the TypeScript:
+
+- `resolve_scanner_env`, `probe_scanner` and `check` take the environment, the repo and the home folder as
+  arguments; nothing is written to the process environment. The caller hands the changed map to the omp child.
+- `preflight` takes the probe as a closure and returns the reason as an `Err`. For a missing gate the reason is one
+  fixed sentence, the TypeScript's for `security_extension.ts`; the TypeScript builds it from the file's name, which
+  is always that one. A test reads the pieces of the sentence out of `harness/omp/protection_refusal.ts`.
+- One probe is one start, one request (id `s1`) and one kill. The client's respawn, backoff, exit reports and the
+  Rust scanner beside it (`LUCID_SCANNER_BESIDE`) are for a client that lives on, and are not here.
+- The sidecar's stderr goes nowhere; the TypeScript keeps its tail for an exit report the probe never reads.
+- A sidecar that is gone before the request is written: the reason is always how it ended
+  (`scanner sidecar unavailable: exited code=3 signal=null`). The TypeScript gives that or `pipe error: ...`,
+  whichever event comes first.
+- The output ends and the sidecar lives on: the probe waits for its exit until the time is up, then
+  `scan timeout after 4000ms`, as the TypeScript does.
+- A line over 1 MiB is passed over like a line that is not JSON. The TypeScript has no limit.
+- A line that `JSON.parse` takes and `serde_json` does not (a lone surrogate escape, nesting over 128) is passed
+  over, so the probe refuses with the timeout where the TypeScript would read the answer.
+- The signal in `exited code=null signal=<name>` has Node's name for the numbers Linux and macOS share (HUP, INT,
+  QUIT, ILL, TRAP, ABRT, FPE, KILL, SEGV, PIPE, ALRM, TERM) and `SIG<number>` for any other.
+- `String(error)` of an `error` that is a number with a fraction or an exponent prints as `serde_json` prints it.
+
+Tests:
+
+- `harness/launcher/lucid_acp.test.ts`: the four `resolveScannerEnv` cases and the three `preflight` cases
+  (`src/preflight.rs`), plus the whole lookup order as one list.
+- `harness/security/scanner_client.test.ts`: the four `chooseSidecarDir` cases, with the notes compared in full;
+  the stale `LUCID_SCANNER_DIR` and the no-folder cases run against a started sidecar in `tests/preflight.rs`.
+  `harness/security/scanner_process.test.ts`: the three `scannerSpawnSpec` cases (`src/scanner_probe.rs`).
+- `tests/preflight.rs` starts sidecars. `tests/fake_sidecar.sh` stands in for Python and answers as `SCANNER_FAKE`
+  says: a good answer, an `error`, a malformed answer, an exit before or after the request, a kill, no answer,
+  garbage, an answer for another id. `native/fixtures/lucid-cli/check.json` holds what the TypeScript launcher's
+  `lucid check` prints and returns for the same fake, and `check` is compared with it, the 4000 ms refusal included.
+  One test runs `scanner-sidecar/server.py` on the checkout's Python, or `python3` of PATH, and prints why it is
+  skipped when there is none.
