@@ -114,12 +114,24 @@ export async function attachEngine(o: {
   }
   if (!attached) return fail("no engine running and a headless one did not start");
   const killSpawned = () => { if (attached?.spawned) try { attached.child?.kill(); } catch { /* already gone */ } };
-  const url = `http://127.0.0.1:${attached.engine.port}/api/tui/attach`;
-  const headers = { "content-type": "application/json", "x-lucid-token": attached.engine.token };
+  let url = `http://127.0.0.1:${attached.engine.port}/api/tui/attach`;
+  let headers: Record<string, string> = { "content-type": "application/json", "x-lucid-token": attached.engine.token };
 
   let reply: AttachReply | null;
   try {
-    const res = await fetchFn(url, { method: "POST", headers, body: JSON.stringify({ pid: o.pid ?? process.pid }), signal: AbortSignal.timeout(5000) });
+    const post = (u: string, h: Record<string, string>) =>
+      fetchFn(u, { method: "POST", headers: h, body: JSON.stringify({ pid: o.pid ?? process.pid }), signal: AbortSignal.timeout(5000) });
+    let res = await post(url, headers);
+    // A running engine without the attach route (an older install, e.g. a desktop app from before P-TUI.1) answers
+    // 404: start our own headless engine instead of going without engine-backed tools. Any other refusal stands.
+    if (res.status === 404 && !attached.spawned) {
+      const own = await (o.spawnEngine ?? spawnHeadless)(o.env);
+      if (!own) return fail("the running engine has no attach route and a headless one did not start");
+      attached = own;
+      url = `http://127.0.0.1:${own.engine.port}/api/tui/attach`;
+      headers = { "content-type": "application/json", "x-lucid-token": own.engine.token };
+      res = await post(url, headers);
+    }
     if (!res.ok) { killSpawned(); return fail(`attach refused: HTTP ${res.status}`); }
     reply = parseReply(await res.json());
   } catch (e) {

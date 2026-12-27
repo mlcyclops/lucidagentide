@@ -184,4 +184,36 @@ describe("A7: a headless engine gets no browser and no secret intake, with one s
     expect(r).toBeNull();
     expect(err.split("\n").filter((l) => l.trim()).length).toBe(1);
   });
+
+  test("a running engine without the attach route (404): our own headless engine is started and attached", async () => {
+    const own = { ...disc, port: 6111, token: "own-token-0123456789abcdef0123456789ab" } as EngineDiscovery;
+    const eng = engineFake({ browser: false, secretIntake: false, creator: false, codeGraphAgent: false });
+    const fetchFn = (async (url: string | URL | Request, init: RequestInit = {}) =>
+      new URL(String(url)).port === "5999" ? new Response("not found", { status: 404 }) : eng.fetchFn(url, init)) as unknown as typeof fetch;
+    let spawned = 0;
+    let err = "";
+    const r = await attachEngine({
+      env: { HOME: emptyRoot() }, pid: process.pid, stderr: (s) => (err += s), find: async () => disc, fetchFn,
+      spawnEngine: async () => { spawned++; return { engine: own, spawned: true, child: null }; },
+    });
+    expect(spawned).toBe(1);
+    expect(r).not.toBeNull();
+    const post = eng.calls.find((c) => c.method === "POST")!;
+    expect(new URL(post.url).port).toBe("6111");
+    expect(post.headers.get("x-lucid-token")).toBe(own.token);
+    expect(err).not.toMatch(/unavailable/);
+    await r!.detach();
+    expect(eng.calls.some((c) => c.method === "DELETE" && new URL(c.url).port === "6111")).toBe(true);
+  });
+
+  test("a refusal other than 404 starts no second engine", async () => {
+    let spawned = 0;
+    const fetchFn = (async () => new Response("no", { status: 403 })) as unknown as typeof fetch;
+    const r = await attachEngine({
+      env: { HOME: emptyRoot() }, pid: process.pid, stderr: () => {}, find: async () => disc, fetchFn,
+      spawnEngine: async () => { spawned++; return null; },
+    });
+    expect(r).toBeNull();
+    expect(spawned).toBe(0);
+  });
 });
