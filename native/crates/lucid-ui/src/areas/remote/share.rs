@@ -84,6 +84,8 @@ pub(super) struct Share {
     /// Why the last status read failed; `status` may then be out of date.
     pub(super) unread: Option<String>,
     pub(super) busy: Option<Busy>,
+    /// A Stop got no answer or failed: `status` may be out of date until it is read again.
+    pub(super) stop_unsure: bool,
     pub(super) form: RelayForm,
     /// "Let a guest drive this session" for the next share.
     pub(super) allow_edit: bool,
@@ -201,6 +203,7 @@ impl Share {
                 Busy::Stopping => "Couldn't stop sharing",
                 Busy::Saving => "Couldn't save the relay",
             };
+            self.stop_unsure = busy == Busy::Stopping;
             failed(ctx, title, format!("{NO_ANSWER} The share may be live."));
         }
         let asked = self.asked_at.unwrap_or(f64::NEG_INFINITY);
@@ -305,6 +308,7 @@ impl Share {
                             self.status = Some(status);
                             self.cached = false;
                             self.unread = None;
+                            self.stop_unsure = false;
                             self.inbox_due = self.drives();
                         }
                         Err(why) => self.unread = Some(why),
@@ -341,6 +345,7 @@ impl Share {
                     self.done();
                     match a {
                         Ok(status) if !status.active => {
+                            self.stop_unsure = false;
                             self.apply(status);
                             ctx.toast(
                                 ToastOpts::new(
@@ -350,16 +355,22 @@ impl Share {
                                 .timeout(2000.0),
                             );
                         }
-                        Ok(_) => failed(
-                            ctx,
-                            "Couldn't stop sharing",
-                            "The share is still live.".into(),
-                        ),
-                        Err(why) => failed(
-                            ctx,
-                            "Couldn't stop sharing",
-                            format!("The share may still be live. {why}"),
-                        ),
+                        Ok(_) => {
+                            self.stop_unsure = false;
+                            failed(
+                                ctx,
+                                "Couldn't stop sharing",
+                                "The share is still live.".into(),
+                            );
+                        }
+                        Err(why) => {
+                            self.stop_unsure = true;
+                            failed(
+                                ctx,
+                                "Couldn't stop sharing",
+                                format!("The share may still be live. {why}"),
+                            );
+                        }
                     }
                 }
                 Reply::RelaySaved(a) => {

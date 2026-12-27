@@ -142,10 +142,12 @@ impl RemoteArea {
             let drives = self.share.drives();
             if self.drove && !drives {
                 ctx.raise(ShellEvent::of(GuestsGone));
-            } else if self.holding {
+                self.holding = false;
+            } else if self.holding && !self.share.stop_unsure {
+                // The engine said the share is still live: what waits may run again.
                 ctx.raise(ShellEvent::of(GuestsHold(false)));
+                self.holding = false;
             }
-            self.holding = false;
             self.drove = drives;
         }
     }

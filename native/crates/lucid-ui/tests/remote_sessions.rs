@@ -44,6 +44,8 @@ struct World {
     refuse: Option<(&'static str, &'static str)>,
     /// Never answer this path, unless [`Fake::answer_held`] does.
     silent: Option<&'static str>,
+    /// Never answer this path either.
+    silent_too: Option<&'static str>,
     held: Held,
     /// The folder the engine works in.
     folder: String,
@@ -169,7 +171,7 @@ impl Engine for Fake {
         let answer = {
             let mut w = lock(&self.0);
             w.calls.push((call.path.clone(), body.clone()));
-            if w.silent == Some(call.path.as_str()) {
+            if [w.silent, w.silent_too].contains(&Some(call.path.as_str())) {
                 w.held.0.push(reply);
                 return;
             }
@@ -370,6 +372,26 @@ fn a_waiting_prompt_waits_while_the_share_stops() {
     h.run_steps(20);
     assert_eq!(engine.prompts().len(), 1);
     assert!(!has(&h, "Run now"));
+}
+
+#[test]
+fn a_waiting_prompt_still_waits_when_the_stop_got_no_answer() {
+    let engine = driven();
+    let mut h = window(&engine);
+    let ask = |text: &str| asks(&json!({"text": text, "from": "Priya"}));
+    lock(&engine.0).inbox.push_back(ask("first"));
+    next_read(&mut h);
+    lock(&engine.0).inbox.push_back(ask("second"));
+    next_read(&mut h);
+    lock(&engine.0).silent = Some("/api/collab/stop");
+    click(&mut h, "Share session (live)");
+    click(&mut h, "Stop sharing");
+    engine.finish_turn();
+    // Nothing answers: the share may or may not have ended.
+    lock(&engine.0).silent_too = Some("/api/collab/status");
+    // Past the 30 s the stop may take.
+    h.run_steps(660);
+    assert_eq!(engine.prompts().len(), 1, "the second prompt never ran");
 }
 
 #[test]
