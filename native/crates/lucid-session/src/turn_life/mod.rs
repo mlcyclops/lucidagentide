@@ -1001,7 +1001,7 @@ impl Chat {
             alive
         };
         // The last turn was of the other session.
-        locked(&inner.state).turn = None;
+        locked(&inner.state).turn.take_if(|t| !t.running());
         if alive {
             self.close_session();
             let omp = inner.omp()?;
@@ -1026,7 +1026,7 @@ impl Chat {
     pub fn new_session(&self) {
         self.stop_and_wait();
         let _work = locked(&self.inner.work);
-        locked(&self.inner.state).turn = None;
+        locked(&self.inner.state).turn.take_if(|t| !t.running());
         self.close_session();
     }
 
