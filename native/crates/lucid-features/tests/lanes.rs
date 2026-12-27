@@ -106,6 +106,8 @@ impl Judge for Rule {
                 program: None,
                 reason: "the test always asks".into(),
                 always_ask: true,
+                programs: Vec::new(),
+                reach: 0,
             };
             Verdict::AskCommand(command)
         } else if self.ask.load(Ordering::SeqCst) {
