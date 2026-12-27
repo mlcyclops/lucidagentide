@@ -95,7 +95,7 @@ pub fn profile(argv: &[String], caps: ProfileCaps, ctx: &SandboxCtx) -> String {
         ));
         lines.extend(rules(&after_workspace));
     }
-    if let Some(start) = ctx.start_folder.as_deref() {
+    if let Some(start) = ctx.start_folder.as_deref().filter(|s| !s.is_empty()) {
         lines.push(format!("(deny file-write* (subpath {}))", quoted(start)));
     }
     lines.join("\n")

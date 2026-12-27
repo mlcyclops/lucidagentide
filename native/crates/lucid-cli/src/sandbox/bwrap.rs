@@ -110,7 +110,7 @@ pub fn wrap(program: &str, argv: &[String], caps: ProfileCaps, ctx: &SandboxCtx)
     opts.extend(own(&after_home));
     opts.extend(["--bind", workspace, workspace].map(str::to_owned));
     opts.extend(own(&after_workspace));
-    if let Some(start) = ctx.start_folder.as_deref() {
+    if let Some(start) = ctx.start_folder.as_deref().filter(|s| !s.is_empty()) {
         opts.extend(["--ro-bind", start, start, "--chdir", start].map(str::to_owned));
     }
     // No network for a profile without it, and none without a proxy to mediate it.
@@ -119,7 +119,7 @@ pub fn wrap(program: &str, argv: &[String], caps: ProfileCaps, ctx: &SandboxCtx)
         Some(proxy) => {
             env = proxy_child_env(&proxy.http_proxy_url);
             // The proxy answers DNS on port 53: the later mount wins over /etc above.
-            if let Some(resolv) = proxy.resolv_conf_path.as_deref() {
+            if let Some(resolv) = proxy.resolv_conf_path.as_deref().filter(|p| !p.is_empty()) {
                 opts.extend(["--ro-bind", resolv, "/etc/resolv.conf"].map(str::to_owned));
             }
         }

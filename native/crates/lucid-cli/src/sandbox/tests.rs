@@ -662,3 +662,26 @@ fn every_refusal_disclosure_and_proxy_variable_equals_the_typescripts() {
     let want: Vec<(String, String)> = env.iter().map(|(k, v)| (k.clone(), text(v))).collect();
     assert_eq!(proxy_child_env(URL), want);
 }
+
+// The TypeScript leaves an empty path out; so does the Rust.
+#[test]
+fn an_empty_start_folder_or_resolv_conf_path_is_left_out() {
+    let empty = SandboxCtx {
+        start_folder: Some(String::new()),
+        proxy: Some(proxy(Some(""))),
+        ..ctx()
+    };
+    let none = SandboxCtx {
+        proxy: Some(proxy(None)),
+        ..ctx()
+    };
+    let caps = ProfileCaps::TRUSTED_LOCAL;
+    assert_eq!(
+        bwrap::wrap(BWRAP_BIN, &argv(), caps, &empty),
+        bwrap::wrap(BWRAP_BIN, &argv(), caps, &none)
+    );
+    assert_eq!(
+        seatbelt::profile(&argv(), caps, &empty),
+        seatbelt::profile(&argv(), caps, &none)
+    );
+}
