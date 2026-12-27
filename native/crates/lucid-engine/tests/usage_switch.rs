@@ -16,6 +16,7 @@ use std::process::Stdio;
 
 use common::{Folder, connect_when_up, free_port, repo, soon};
 use serde_json::{Value, json};
+use tokio::io::AsyncWriteExt as _;
 use tokio::process::{Child, Command};
 
 const TOKEN: &str = "ui-token-ui-token-ui-token-ui-to";
@@ -25,7 +26,7 @@ Bun.plugin({ name: "no-duckdb", setup(b) { b.module("@duckdb/node-api", () => ({
 const { join } = await import("node:path");
 const { homedir } = await import("node:os");
 const root = process.env.REPO;
-const { takeHandoff } = await import(join(root, "desktop/engine_handoff.ts"));
+const { takeHandoff, engineProof } = await import(join(root, "desktop/engine_handoff.ts"));
 const { parentWatchConfig, parentAlive } = await import(join(root, "desktop/parent_watch.ts"));
 const line = await takeHandoff();
 const watch = parentWatchConfig(process.env, process.pid);
@@ -36,7 +37,7 @@ md.setUsageLedgerStore(join(homedir(), ".omp", "agent", "lucid-usage-ledger.json
 Bun.serve({ unix: line.engineSocket, async fetch(req) {
   const url = new URL(req.url);
   const json = (data) => Response.json({ ok: true, data });
-  if (url.pathname === "/api/health") return Response.json({ ok: true, nonce: process.env.LUCID_ENGINE_NONCE });
+  if (url.pathname === "/api/health") return Response.json({ ok: true, nonce: process.env.LUCID_ENGINE_NONCE, proof: engineProof(line.engineSecret, req.headers.get("x-lucid-challenge")) });
   if (req.headers.get("x-lucid-token") !== line.mainToken) return new Response("forbidden", { status: 403 });
   if (url.pathname === "/api/usage") return json({ ...await md.usageLedger(), by: "typescript" });
   if (url.pathname === "/api/code-activity") return json({ ...await md.codeActivity(), by: "typescript" });
@@ -108,7 +109,7 @@ impl App {
     fn start(&self, owner: &str) -> Child {
         let owners = self.dir.0.join(format!("{owner}.json"));
         std::fs::write(&owners, json!({ "usage": owner }).to_string()).expect("written");
-        Command::new(env!("CARGO_BIN_EXE_lucid-engine-rs"))
+        let mut child = Command::new(env!("CARGO_BIN_EXE_lucid-engine-rs"))
             .args(["--port", &self.addr.port().to_string(), "--owners"])
             .arg(&owners)
             .arg("--engine-folder")
@@ -119,7 +120,8 @@ impl App {
             .env("HOME", &self.home)
             .env("USERPROFILE", &self.home)
             .env("LUCID_DATA_ROOT", self.dir.0.join("data"))
-            .env("LUCID_MAIN_TOKEN", TOKEN)
+            .env("LUCID_ENGINE_HANDOFF", "stdin")
+            .stdin(Stdio::piped())
             .env("GIT_CONFIG_GLOBAL", self.dir.0.join("none"))
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env_remove("LUCID_MAIN_PID")
@@ -127,7 +129,11 @@ impl App {
             .stdout(Stdio::null())
             .kill_on_drop(true)
             .spawn()
-            .expect("starts")
+            .expect("starts");
+        let line = format!("{}\n", json!({ "v": 1, "mainToken": TOKEN }));
+        let mut input = child.stdin.take().expect("piped");
+        tokio::spawn(async move { input.write_all(line.as_bytes()).await });
+        child
     }
 
     async fn ask(&self, target: &str) -> Value {

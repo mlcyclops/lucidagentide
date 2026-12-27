@@ -6,6 +6,7 @@
 //! Esc, resizes, follows the theme and gives way to the other right-edge surfaces.
 
 mod chat_fake;
+mod lockdown_off;
 
 use std::sync::Arc;
 
@@ -33,6 +34,9 @@ struct Fake;
 
 impl Engine for Fake {
     fn call(&self, call: EngineCall, reply: EngineReply) {
+        if let Some(body) = lockdown_off::answer(&call.path) {
+            return reply(Ok(body.to_owned()));
+        }
         if call.path != "/api/chat" {
             return reply(Ok(r#"{"ok":true}"#.to_owned()));
         }
@@ -220,7 +224,8 @@ fn esc_and_the_close_button_close_and_the_rail_page_reopens() {
     h.get_by_label("Close (Esc)").click();
     h.run();
     assert!(!is_open(&h), "close button");
-    h.get_by_role_and_label(Role::Button, "Editor").click();
+    // Not on the rail, as in the original; search opens it.
+    h.state_mut().set_nav(Nav::default().open(AreaId::Ide));
     h.run();
     h.get_by_label("Show snippet").click();
     h.run();
@@ -230,7 +235,8 @@ fn esc_and_the_close_button_close_and_the_rail_page_reopens() {
 #[test]
 fn rail_page_without_a_snippet_says_how_to_open_one() {
     let mut h = chat("lucid-dark", WIDE, Shared::default());
-    h.get_by_role_and_label(Role::Button, "Editor").click();
+    // Not on the rail, as in the original; search opens it.
+    h.state_mut().set_nav(Nav::default().open(AreaId::Ide));
     h.run();
     assert!(h.query_by_label_contains("Nothing open yet").is_some());
     assert!(!is_open(&h));
@@ -287,7 +293,12 @@ fn colors_follow_the_app_theme_while_open() {
 
 #[test]
 fn other_right_edge_surfaces_close_it_and_it_closes_them() {
-    for id in [AreaId::Settings, AreaId::KnowledgeFlat, AreaId::Preview] {
+    for id in [
+        AreaId::Settings,
+        AreaId::KnowledgeFlat,
+        AreaId::Preview,
+        AreaId::AgentBuilder,
+    ] {
         let mut h = opened("lucid-dark", WIDE);
         h.state_mut().set_nav(Nav::default().open(id));
         h.run();
@@ -301,6 +312,18 @@ fn other_right_edge_surfaces_close_it_and_it_closes_them() {
     h.key_press(Key::Escape);
     h.run();
     assert!(h.state().main_rect().is_some());
+}
+
+#[test]
+fn opening_it_closes_the_agent_builder() {
+    let mut h = chat("lucid-dark", WIDE, Shared::default());
+    h.state_mut()
+        .set_nav(Nav::default().open(AreaId::AgentBuilder));
+    h.run();
+    h.run();
+    view(&mut h);
+    assert!(is_open(&h));
+    assert_eq!(h.state().nav().main(), AreaId::Chat);
 }
 
 #[test]

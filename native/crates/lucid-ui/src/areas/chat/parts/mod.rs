@@ -46,13 +46,19 @@ use super::ChatArea;
 use super::events::ChatEvent;
 use crate::areas::{AreaCtx, ShellEvent};
 
+mod palette;
+pub(crate) mod retry_released;
 pub(crate) mod send_to_chat;
+mod slash_commands;
 mod view_code;
 
 /// A fresh instance of every part. Hooks run in this order.
 pub(super) fn all() -> Vec<Box<dyn ChatPart>> {
     vec![
+        Box::new(palette::Part::default()),
+        Box::new(retry_released::Part::default()),
         Box::new(send_to_chat::Part::default()),
+        Box::new(slash_commands::Part::default()),
         Box::new(view_code::Part),
     ]
 }
@@ -86,7 +92,7 @@ pub(super) trait ChatPart: fmt::Debug {
     /// Under the thread, after it drew.
     fn thread_ui(&mut self, _chat: &mut ChatArea, _ui: &mut Ui, _ctx: &AreaCtx<'_>) {}
 
-    /// In the tools row over the composer, right of the Timeline button.
+    /// At the end of the tools row under the composer.
     fn tools_ui(&mut self, _chat: &mut ChatArea, _ui: &mut Ui, _ctx: &AreaCtx<'_>) {}
 
     /// Just before the composer field draws.
@@ -258,7 +264,7 @@ mod tests {
         });
         assert_eq!(
             *log.borrow(),
-            ["reset", "background", "thread", "tools", "composer"]
+            ["reset", "background", "thread", "composer", "tools"]
         );
         assert_eq!(chat.parts.len(), registered + 1, "the parts came back");
     }

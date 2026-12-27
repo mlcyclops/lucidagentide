@@ -36,7 +36,7 @@ lucid-scene = { path = "crates/lucid-scene" }
 lucid-ui-kit = { path = "crates/lucid-ui-kit" }
 lucid-ui = { path = "crates/lucid-ui" }
 egui = { version = "0.38", default-features = false, features = ["default_fonts"] }
-egui_extras = { version = "0.38", default-features = false }
+egui_extras = { version = "0.38", default-features = false, features = ["svg"] }
 egui_kittest = { version = "0.38", features = ["snapshot", "wgpu"] }
 png = "0.18"
 pulldown-cmark = { version = "0.13", default-features = false }
@@ -55,6 +55,11 @@ tokio = { version = "1.55", default-features = false }
 tokio-util = { version = "0.7", default-features = false }
 url = "2.5"
 uuid = { version = "1", features = ["v4"] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+strip = true
 
 # Copied from ~/.agents/skills/rust/lints/lints.toml.
 [workspace.lints.rust]
@@ -119,3 +124,11 @@ enum_glob_use = "allow"                  # use Enum::* inside a function that ma
 [workspace.lints.cargo]
 # Empty crates declare their ADR-R001 dependencies now, so a wrong-direction import fails to compile.
 unused_dependencies = "allow"
+
+# Tests draw screens, compare pictures and hash passwords at their real cost, all in dependencies: unoptimized that
+# was most of their time (the UI test programs ran 3 to 5 times as long). The workspace's own crates stay
+# unoptimized, so a change to them builds as fast as before; a build from nothing takes longer. lucid-relay-client is
+# the exception: it instantiates the generic PBKDF2 itself.
+[profile.dev.package]
+"*".opt-level = 2
+lucid-relay-client.opt-level = 3

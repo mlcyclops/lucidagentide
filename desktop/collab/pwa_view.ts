@@ -314,7 +314,7 @@ export function renderLaneCard(lane: FleetLaneStatus): string {
   const status = escapeHtml(displayStatus(lane)); // P-STUCK-SHOW.3 (ADR-0521): a likely-stuck lane is red, not "working"
   const pend = lane.pendingApproval
     ? `<div class="lane-pend"><span class="lane-pend-sum">${escapeHtml(lane.pendingApproval.kind)}: ${escapeHtml(lane.pendingApproval.summary)}</span></div>` +
-      `<div class="lane-approve">` +
+      `<div class="lane-approve" data-ask="${escapeHtml(lane.pendingApproval.id ?? "")}">` +
       `<button type="button" class="lane-btn allow" data-lane="${id}" data-fleet-answer="once">Allow once</button>` +
       `<button type="button" class="lane-btn allow" data-lane="${id}" data-fleet-answer="session">Allow session</button>` +
       `<button type="button" class="lane-btn deny" data-lane="${id}" data-fleet-answer="deny">Deny</button>` +

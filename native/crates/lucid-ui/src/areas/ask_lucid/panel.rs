@@ -431,7 +431,11 @@ impl AskLucid {
             .show(ui, |ui| {
                 let line = self.status_line(now).to_owned();
                 let figure = self.figure(now);
-                super::window::head(self, ui, now, figure, |ui| {
+                let share = match self.status {
+                    Status::Done(t) | Status::Error(t) => super::window::flash_share(t, now),
+                    Status::Idle | Status::Working => 0.0,
+                };
+                super::window::head(self, ui, now, (figure, share), |ui| {
                     ui.label(RichText::new("Ask Lucid").strong().size(16.0));
                     one_line_label(ui, &line);
                 });
@@ -492,6 +496,7 @@ impl AskLucid {
             .frame(Frame::new().inner_margin(Margin::symmetric(0, 8)))
             .show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.y = 6.0;
                     let brief = tooltip(
                         button(ui, "Brief me"),
                         "What needs you, what is running, what finished, and what Lucid would do next",
@@ -717,9 +722,19 @@ impl Area for AskLucid {
         super::window::show(self, ui, ctx);
     }
 
+    fn floating_rect(&mut self, window: egui::Rect, ctx: &AreaCtx<'_>) -> Option<egui::Rect> {
+        Some(super::window::float_rect(self, window, ctx))
+    }
+
+    fn floating_ui(&mut self, ui: &mut Ui, ctx: &AreaCtx<'_>) -> bool {
+        self.egui.get_or_insert_with(|| ui.ctx().clone());
+        super::window::float(self, ui, ctx)
+    }
+
     fn background(&mut self, ctx: &AreaCtx<'_>) {
         if let Some(egui) = self.egui.clone() {
             let now = egui.input(|i| i.time);
+            super::window::drop_float(self, egui.cumulative_pass_nr());
             self.poll_screen(ctx, now);
             // Sampled whether or not the panel is shown (`followScreenForLucid`).
             if let Some(surfaces) = super::screen::rec_surfaces(&egui) {

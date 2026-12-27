@@ -908,4 +908,14 @@
 //            LUCID is closed through OS wake tasks; model endpoint files land in Local Providers (ADR-0832); Meet
 //            relay continuity and release checks. Quiet in What's new. PRERELEASE: never marked Latest; stable
 //            stays on 2.8.1.
-export const APP_VERSION = "2.8.2-beta.4";
+// v2.8.2-beta.5 = 2.8.2-beta.4 plus: a scheduled Agent runs on the model the user picks, keeps its last 50 runs in view
+//            and can write an HTML report (ADR-0860); Fleet Side by Side comes back from Minimize as it was, the lane
+//            mic sits in the prompt box, plugin apps show at desktop width in Preview or open in the browser, and the
+//            Preview can be muted (ADR-0861); an answer to a Fleet request names the request (ADR-0862); a git token
+//            stays with the host it was typed or saved for (ADR-0846); the administrator's policy comes first and one
+//            that cannot be read is the strictest (ADR-0844); hosting a share follows the approved relay list
+//            (ADR-0847); loop files stay plain files in the workspace (ADR-0845); every git LUCID starts goes through
+//            host git (ADR-0851); omp starts with the workspace's bunfig and dotenv unread (ADR-0838); multi-line
+//            commands and host lists follow the policy in every posture (ADR-0840); the scanner's Python runs with
+//            its own environment. Quiet in What's new. PRERELEASE: never marked Latest; stable stays on 2.8.1.
+export const APP_VERSION = "2.8.2-beta.5";

@@ -11,7 +11,6 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::{LaunchError, locked};
-use crate::engine_discovery::pid_alive;
 
 /// `omp-start-<pid>-<n>`.
 const PREFIX: &str = "omp-start-";
@@ -205,7 +204,7 @@ fn remove_left(parent: &Path) {
             if !made.contains(&n) {
                 remove(&entry.path());
             }
-        } else if !pid_alive(pid) {
+        } else if !lucid_base::processes::pid_alive(pid.into()) {
             remove(&entry.path());
         }
     }

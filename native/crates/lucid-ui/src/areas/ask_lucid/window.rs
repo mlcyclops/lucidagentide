@@ -6,15 +6,17 @@
 //! buttons, resize handles, header drag with the snap preview, Alt+Arrow keys, the minimized pill
 //! with its unread dot and working state, the header figure, and the warm-up call on open.
 //!
-//! No shell seam lets an area draw over the others yet, so the area's own rect stands in for the
-//! window viewport and a strip at its top stands in for the title bar with the "Ask Lucid" chip.
+//! The shell floats it over the window (`float_rect`, `float`). Drawn as an area (`show`) the
+//! area's own rect stands in for the window viewport and a strip at its top for the title bar.
 
 use std::time::Duration;
 
 use egui::{
     Align, Color32, CornerRadius, Frame, Key, Layout, Margin, Modifiers, PointerButton, Pos2, Rect,
-    Response, Sense, Stroke, StrokeKind, Ui, UiBuilder, WidgetInfo, pos2, vec2,
+    Response, Sense, Stroke, StrokeKind, Ui, UiBuilder, WidgetInfo, vec2,
 };
+use lucid_ui_kit::look::reduced_motion;
+use lucid_ui_kit::paint::{BoxShadow, alpha, box_shadows, mix};
 use lucid_ui_kit::widgets::{ToastOpts, ToastTone, button, tooltip};
 
 use super::dock::{
@@ -23,6 +25,8 @@ use super::dock::{
     place_float, resize_float, serialize_dock_state, snap_zone,
 };
 use super::panel::AskLucid;
+use crate::areas::fleet::{Theme, theme_palette};
+use crate::areas::lucid_art::{Doing, EASE_IN_OUT, Lucid, frames, turn};
 use crate::areas::{AreaCtx, EngineCall, PrefsWriteError};
 
 /// The warm-up route the panel posts to when it opens (`bridge.askLucidWarm`, dev.ts:7576).
@@ -41,10 +45,14 @@ const EDGE: f32 = 6.0;
 const TOOL: f32 = 28.0;
 /// Height of the pill.
 const PILL_H: f32 = 38.0;
+/// Room for the pill's text in any font.
+const PILL_ROOM: f32 = 130.0;
 /// Pixels a docked header is pulled before it undocks.
 const PULL: f32 = 8.0;
 /// How often an animated figure or pill repaints.
 const FRAME: Duration = Duration::from_millis(66);
+/// `.al-fig`.
+const FIGURE: f32 = 40.0;
 /// Header drag id, relative to the window.
 const HEAD_ID: &str = "ask-lucid-dock-head";
 /// The eight floating handles (`HANDLES`).
@@ -133,6 +141,8 @@ pub struct DockWindow {
     was_working: bool,
     /// The header's height last frame.
     head_h: f32,
+    /// The pass the shell last floated it over the window, if it does.
+    floated: Option<u64>,
     /// A widget in the dock or on its edge had focus at the end of last frame.
     focus_in: bool,
     /// The question field takes the focus the next time the panel is drawn (set by `open`).
@@ -251,6 +261,16 @@ impl DockWindow {
         s.mode = mode;
         s.minimized = false;
         self.dirty = true;
+    }
+
+    /// Where a pill `width` wide sits in the viewport.
+    fn pill_at(&self, width: f32) -> egui::Vec2 {
+        let (w, h) = (pt(self.vp.w), pt(self.vp.h));
+        if self.laid == DockMode::Bottom {
+            vec2((w - width) / 2.0, h - 14.0 - PILL_H)
+        } else {
+            vec2(w - 18.0 - width, h - 22.0 - PILL_H)
+        }
     }
 
     /// The free area under the title strip, in viewport coordinates.
@@ -451,9 +471,6 @@ impl DockWindow {
 /// rest. This is the area's `ui`.
 pub(super) fn show(p: &mut AskLucid, ui: &mut Ui, ctx: &AreaCtx<'_>) {
     let full = ui.max_rect();
-    let now = ui.input(|i| i.time);
-    let pal = ctx.palette();
-    let color = |t: &str, fallback: Color32| pal.color(t).unwrap_or(fallback);
     let w = &mut p.window;
     w.origin = full.min;
     w.vp = Viewport {
@@ -493,7 +510,58 @@ pub(super) fn show(p: &mut AskLucid, ui: &mut Ui, ctx: &AreaCtx<'_>) {
     if toggle || chip {
         p.toggle_dock(ctx);
     }
+    // The area is the viewport: it fills its rect even with only the pill on it.
+    ui.expand_to_include_rect(full);
+    draw(p, ui, ctx);
+}
 
+/// Where the dock lies over the app's window, whose part under the title bar is `window`: the
+/// panel with the half of its handles that sticks out, or the pill. Showing it is opening it.
+pub(super) fn float_rect(p: &mut AskLucid, window: Rect, ctx: &AreaCtx<'_>) -> Rect {
+    let w = &mut p.window;
+    w.origin = window.min - vec2(0.0, BAR_H);
+    w.vp = Viewport {
+        w: f64::from(window.width()),
+        h: f64::from(window.height() + BAR_H),
+    };
+    if w.state.is_none() {
+        let stored = ctx.prefs().get(STORAGE_KEY);
+        w.state = Some(parse_dock_state(stored.as_deref(), w.vp));
+    }
+    if !w.open {
+        p.open_dock(ctx);
+    }
+    let w = &mut p.window;
+    let shown = w.lay_out();
+    if p.dock_minimized() {
+        let size = vec2(PILL_ROOM, PILL_H);
+        return Rect::from_min_size(p.window.origin + p.window.pill_at(size.x), size);
+    }
+    p.window.screen(shown).expand(EDGE / 2.0)
+}
+
+/// Draws the dock or its pill where [`float_rect`] put it. True once it is closed.
+pub(super) fn float(p: &mut AskLucid, ui: &mut Ui, ctx: &AreaCtx<'_>) -> bool {
+    p.window.floated = Some(ui.ctx().cumulative_pass_nr());
+    ui.expand_to_include_rect(ui.max_rect());
+    draw(p, ui, ctx);
+    !p.window.open
+}
+
+/// The window stopped drawing the dock without closing it (its title bar button, the shortcut):
+/// an answer that lands from here on is unread.
+pub(super) fn drop_float(p: &mut AskLucid, pass: u64) {
+    if p.window.floated.is_some_and(|at| pass > at + 2) {
+        p.window.floated = None;
+        p.close_dock();
+    }
+}
+
+/// The dock or its pill, and what goes on behind them.
+fn draw(p: &mut AskLucid, ui: &mut Ui, ctx: &AreaCtx<'_>) {
+    let now = ui.input(|i| i.time);
+    let pal = ctx.palette();
+    let color = |t: &str, fallback: Color32| pal.color(t).unwrap_or(fallback);
     p.poll(now);
     let working = p.is_working();
     let w = &mut p.window;
@@ -503,8 +571,6 @@ pub(super) fn show(p: &mut AskLucid, ui: &mut Ui, ctx: &AreaCtx<'_>) {
     w.was_working = working;
     p.window.dot |= p.is_unread();
 
-    // The area is the viewport: it fills its rect even with only the pill on it.
-    ui.expand_to_include_rect(full);
     let shown = p.window.open && !p.dock_minimized();
     if shown {
         // Fitted to the viewport only while shown, as `dock.ts` does: a closed dock keeps its
@@ -749,7 +815,6 @@ fn handle_cursor(dir: &str) -> egui::CursorIcon {
 
 /// The minimized pill: "Ask Lucid", the unread dot, and a breathing border while working.
 fn pill_ui(p: &mut AskLucid, ui: &mut Ui, now: f64, color: &dyn Fn(&str, Color32) -> Color32) {
-    let vp = p.window.vp;
     let font = egui::TextStyle::Button.resolve(ui.style());
     let text = ui.painter().layout_no_wrap(
         "Ask Lucid".to_owned(),
@@ -757,13 +822,7 @@ fn pill_ui(p: &mut AskLucid, ui: &mut Ui, now: f64, color: &dyn Fn(&str, Color32
         color("txt", ui.visuals().text_color()),
     );
     let size = vec2(text.size().x + 26.0, PILL_H);
-    let bottom = p.window.laid == DockMode::Bottom;
-    let min = if bottom {
-        pos2((pt(vp.w) - size.x) / 2.0, pt(vp.h) - 14.0 - size.y)
-    } else {
-        pos2(pt(vp.w) - 18.0 - size.x, pt(vp.h) - 22.0 - size.y)
-    };
-    let rect = Rect::from_min_size(p.window.origin + min.to_vec2(), size);
+    let rect = Rect::from_min_size(p.window.origin + p.window.pill_at(size.x), size);
     let resp = ui.interact(rect, ui.scope_id().with("ask-lucid-pill"), Sense::click());
     let working = p.is_working();
     let dot = p.window.dot;
@@ -908,7 +967,7 @@ pub(super) fn head(
     p: &mut AskLucid,
     ui: &mut Ui,
     now: f64,
-    figure: Figure,
+    figure: (Figure, f32),
     content: impl FnOnce(&mut Ui),
 ) {
     if !p.window.active {
@@ -948,7 +1007,7 @@ pub(super) fn head(
             }
             ui.add_space(4.0);
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                figure_ui(ui, figure, now);
+                figure_ui(ui, figure.0, figure.1, now);
                 ui.vertical(content);
             });
         });
@@ -982,54 +1041,57 @@ pub(super) fn head(
     }
 }
 
-/// The header figure (ASK-013): a drawn Lucid-green mark whose state is its accessible text.
-/// Idle breathes, working shows three typing dots, done flashes a check, error flashes red.
-fn figure_ui(ui: &mut Ui, figure: Figure, now: f64) {
-    let (rect, resp) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::hover());
+/// How much of a flash that began at `since` is over, 0 to 1.
+pub(super) fn flash_share(since: f64, now: f64) -> f32 {
+    turn((now - since).clamp(0.0, FLASH_S - 0.001), FLASH_S)
+}
+
+/// The header figure (ASK-013, `.al-fig`): the mini Lucid, typing while a question is out, with a glow that
+/// swells green for an answer and red for a failure. `share` is how much of that flash is over, 0 to 1.
+fn figure_ui(ui: &mut Ui, figure: Figure, share: f32, now: f64) {
+    let (rect, resp) = ui.allocate_exact_size(vec2(FIGURE, FIGURE), Sense::hover());
     resp.widget_info(|| WidgetInfo::labeled(egui::Role::Image, true, figure.label()));
-    let green = Color32::from_rgb(0x3d, 0xd6, 0x8c);
+    let still = reduced_motion(ui.ctx());
+    let pal = theme_palette(Theme::Lucid);
     let red = ui.visuals().error_fg_color;
-    let c = rect.center();
-    let phase = pt((now % 1.6) / 1.6 * std::f64::consts::TAU);
-    let painter = ui.painter();
-    match figure {
-        Figure::Idle => {
-            let r = 11.0 + 1.2 * phase.sin();
-            painter.circle_filled(c, r, green.gamma_multiply(0.85));
-            painter.circle_filled(c + vec2(-4.0, -2.0), 1.6, Color32::BLACK);
-            painter.circle_filled(c + vec2(4.0, -2.0), 1.6, Color32::BLACK);
-        }
-        Figure::Working => {
-            painter.circle_filled(c, 12.0, green.gamma_multiply(0.85));
-            for i in 0..3_u8 {
-                let k = f32::from(i);
-                let lift = 2.0 * (phase - k * 0.9).sin().max(0.0);
-                painter.circle_filled(c + vec2(-5.0 + 5.0 * k, 1.0 - lift), 1.8, Color32::BLACK);
-            }
-        }
-        Figure::Done => {
-            painter.circle_filled(c, 12.0, green);
-            painter.add(egui::Shape::line(
-                vec![
-                    c + vec2(-5.0, 0.0),
-                    c + vec2(-1.5, 4.0),
-                    c + vec2(5.5, -4.0),
-                ],
-                Stroke::new(2.0, Color32::BLACK),
-            ));
-        }
-        Figure::Error => {
-            painter.circle_filled(c, 12.0, green.gamma_multiply(0.5));
-            painter.circle_stroke(c, 12.0, Stroke::new(2.0, red));
-            painter.line_segment(
-                [c + vec2(0.0, -6.0), c + vec2(0.0, 2.0)],
-                Stroke::new(2.0, red),
-            );
-            painter.circle_filled(c + vec2(0.0, 6.0), 1.3, red);
-        }
+    // `alFigOk`, `alFigErr`: up to a quarter of the way, then back.
+    let swell = if still {
+        1.0
+    } else {
+        frames(share, EASE_IN_OUT, &[(0.0, 0.0), (0.25, 1.0), (1.0, 0.0)])
+    };
+    let (color, blur, opacity) = match figure {
+        Figure::Done => (pal.g, 12.0 + 16.0 * swell, 0.35 + 0.65 * swell),
+        Figure::Error => (
+            mix(red, swell, pal.g),
+            12.0 + 8.0 * swell,
+            0.35 + 0.65 * swell,
+        ),
+        Figure::Idle | Figure::Working => (pal.g, 12.0, 0.35),
+    };
+    let halo = [BoxShadow {
+        offset: egui::Vec2::ZERO,
+        blur,
+        spread: -6.0,
+        color: alpha(color, opacity),
+        inset: false,
+    }];
+    box_shadows(ui.painter(), rect.shrink(5.0), FIGURE / 2.0, halo.iter());
+    let doing = if figure == Figure::Working {
+        Doing::Work
+    } else {
+        Doing::Idle
+    };
+    Lucid {
+        id: egui::Id::unique("ask-lucid-figure"),
+        suit: &pal.suit(),
+        doing,
+        t: now,
+        still,
     }
-    // Paused while hidden: only a drawn figure asks for frames, and only while it moves.
-    if matches!(figure, Figure::Idle | Figure::Working) {
+    .alone(ui.painter(), rect);
+    // Only a drawn figure asks for frames, and only while it moves.
+    if matches!(figure, Figure::Done | Figure::Error) {
         ui.ctx().request_repaint_after(FRAME);
     }
 }

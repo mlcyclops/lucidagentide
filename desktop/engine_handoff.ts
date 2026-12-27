@@ -7,6 +7,7 @@
 // engine_handoff_cases.json holds examples for every program that writes or reads it. An engine started without the
 // announcement does not read standard input. Node-safe: settings_store.ts, which Electron main bundles, imports it.
 
+import { createHmac } from "node:crypto";
 import { isAbsolute } from "node:path";
 
 export const HANDOFF_ENV = "LUCID_ENGINE_HANDOFF";
@@ -28,9 +29,16 @@ export interface EngineHandoff {
   settingsToken?: string;
   /** The socket file the engine listens on instead of a port. Only with a publicPort. */
   engineSocket?: string;
+  /** What the engine proves itself with to the program in front (engineProof). Only with a publicPort. */
+  engineSecret?: string;
+  /** Stop omp after this many milliseconds without use, and start it when it is needed (docs/parity/lean-start.md).
+   *  Without it omp runs all the time. */
+  ompIdleMs?: number;
+  /** The same for whisper-server. */
+  whisperIdleMs?: number;
 }
 
-export type HandoffRefusal = "announcement" | "none" | "size" | "json" | "version" | "mainToken" | "vaultToken" | "credentials" | "publicPort" | "settingsToken" | "engineSocket";
+export type HandoffRefusal = "announcement" | "none" | "size" | "json" | "version" | "mainToken" | "vaultToken" | "credentials" | "publicPort" | "settingsToken" | "engineSocket" | "engineSecret" | "ompIdleMs" | "whisperIdleMs";
 const WHY: Record<HandoffRefusal, string> = {
   announcement: `${HANDOFF_ENV} names a way this engine does not know (it knows "stdin")`,
   none: "the program that started it announced a line on standard input and none came",
@@ -43,6 +51,9 @@ const WHY: Record<HandoffRefusal, string> = {
   publicPort: "publicPort in the line on standard input is not a port",
   settingsToken: "settingsToken in the line on standard input is not a token",
   engineSocket: "engineSocket in the line on standard input is not a full path, or there is no publicPort with it",
+  engineSecret: "engineSecret in the line on standard input is not a token, or there is no publicPort with it",
+  ompIdleMs: "ompIdleMs in the line on standard input is not a time in milliseconds",
+  whisperIdleMs: "whisperIdleMs in the line on standard input is not a time in milliseconds",
 };
 /** The message never holds any part of the line. */
 export class HandoffError extends Error {
@@ -56,6 +67,8 @@ const TOKEN_RE = /^[\x21-\x7e]{32,512}$/;
 const CREDENTIAL_NAME_RE = /^LUCID_[A-Z0-9_]+$/;
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const isPort = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 65535;
+/** A time a timer can wait. */
+const isTime = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 0x7fff_ffff;
 const isToken = (v: unknown): v is string => typeof v === "string" && TOKEN_RE.test(v);
 
 /** The line, its newline included. */
@@ -76,6 +89,9 @@ export function parseHandoff(line: string): EngineHandoff {
   if (o.publicPort !== undefined && !isPort(o.publicPort)) throw new HandoffError("publicPort");
   if (o.settingsToken !== undefined && !isToken(o.settingsToken)) throw new HandoffError("settingsToken");
   if (o.engineSocket !== undefined && !(typeof o.engineSocket === "string" && isAbsolute(o.engineSocket) && !o.engineSocket.includes("\0") && o.publicPort)) throw new HandoffError("engineSocket");
+  if (o.engineSecret !== undefined && !(isToken(o.engineSecret) && o.publicPort)) throw new HandoffError("engineSecret");
+  if (o.ompIdleMs !== undefined && !isTime(o.ompIdleMs)) throw new HandoffError("ompIdleMs");
+  if (o.whisperIdleMs !== undefined && !isTime(o.whisperIdleMs)) throw new HandoffError("whisperIdleMs");
   const credentials: Record<string, string> = {};
   for (const [name, value] of Object.entries(o.credentials ?? {})) {
     if (CREDENTIAL_NAME_RE.test(name) && typeof value === "string" && value && !value.includes("\0")) credentials[name] = value;
@@ -85,7 +101,17 @@ export function parseHandoff(line: string): EngineHandoff {
     ...(o.publicPort === undefined ? {} : { publicPort: o.publicPort }),
     ...(o.settingsToken === undefined ? {} : { settingsToken: o.settingsToken }),
     ...(o.engineSocket === undefined ? {} : { engineSocket: o.engineSocket as string }),
+    ...(o.engineSecret === undefined ? {} : { engineSecret: o.engineSecret as string }),
+    ...(o.ompIdleMs === undefined ? {} : { ompIdleMs: o.ompIdleMs }),
+    ...(o.whisperIdleMs === undefined ? {} : { whisperIdleMs: o.whisperIdleMs }),
   };
+}
+
+/** The header beside a health question in which the program in front asks for the engine's proof. */
+export const CHALLENGE_HEADER = "x-lucid-challenge";
+/** The engine's answer to a challenge, or null when there is none to answer. Rust: src/proof.rs in the crate lucid-engine. */
+export function engineProof(secret: string | undefined, challenge: string | null): string | null {
+  return secret && challenge && /^[0-9a-f]{64}$/.test(challenge) ? createHmac("sha256", secret).update(challenge).digest("hex") : null;
 }
 
 /** The first line of `input`, without its newline. What follows it is not read as anything. */

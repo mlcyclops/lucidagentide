@@ -6,6 +6,8 @@
 //! Light, wide and narrow, for the cards, the risk modal, the Check in card and the More menu;
 //! and the exact bodies each control sends.
 
+mod double_press;
+
 use std::sync::{Arc, Mutex};
 
 use egui::{Key, Vec2};
@@ -69,6 +71,11 @@ impl FakeEngine {
 }
 
 impl Engine for FakeEngine {
+    /// A lane watch that stays silent; the live turn has its own tests in `fleet_lane.rs`.
+    fn stream(&self, _: lucid_ui::areas::StreamCall) -> lucid_ui::areas::EngineStream {
+        lucid_ui::areas::EngineStream::new().0
+    }
+
     fn call(&self, call: EngineCall, reply: EngineReply) {
         let body = match (call.method, call.path.as_str()) {
             (Method::Get, "/api/fleet/status") if self.count_poll() => unreachable!(),
@@ -116,7 +123,7 @@ impl Engine for FakeEngine {
                         r#"{"ok":true,"data":{"ok":false,"reason":"the lane is held elsewhere"}}"#.to_owned()
                     }
                     "/api/fleet/queue/take" => {
-                        r#"{"ok":true,"data":{"ok":true,"item":{"text":"","images":[{"mimeType":"image/png","data":"iVBORw0KGgo="}]}}}"#.to_owned()
+                        r#"{"ok":true,"data":{"ok":true,"item":{"text":"","images":[{"mimeType":"image/png","data":"iVBORw0KGgo="},{"mimeType":"image/png","data":"iVBORw0KGgo="}]}}}"#.to_owned()
                     }
                     "/api/fleet/prompt" | "/api/fleet/drain" | "/api/fleet/retry" => {
                         "{\"type\":\"done\"}\n".to_owned()
@@ -177,26 +184,40 @@ fn harness_with(
         palette,
         applied: false,
     };
-    let mut h = Harness::builder().with_size(size).build_ui_state(
-        |ui, s: &mut State| {
-            let requests = Requests::default();
-            if !s.applied {
-                theme::apply(ui.ctx(), s.palette);
-                s.applied = true;
-            }
-            let ctx = AreaCtx::new(s.palette, &requests, &s.engine).with_prefs(&s.prefs);
-            egui::Frame::new()
-                .fill(s.palette.color("bg-1").unwrap_or_default())
-                .inner_margin(12)
-                .show(ui, |ui| {
-                    ui.set_min_size(ui.available_size());
-                    s.area.ui(ui, &ctx);
-                });
-        },
-        state,
-    );
+    let mut h = Harness::builder()
+        .with_size(size)
+        .with_max_steps(8)
+        .build_ui_state(
+            |ui, s: &mut State| {
+                let requests = Requests::default();
+                if !lucid_ui_kit::look::enabled(ui.ctx()) {
+                    lucid_ui_kit::look::enable(ui.ctx());
+                    ui.ctx().request_repaint();
+                    return;
+                }
+                if !s.applied {
+                    theme::apply(ui.ctx(), s.palette);
+                    s.applied = true;
+                }
+                let ctx = AreaCtx::new(s.palette, &requests, &s.engine).with_prefs(&s.prefs);
+                egui::Frame::new()
+                    .fill(s.palette.color("bg-1").unwrap_or_default())
+                    .inner_margin(12)
+                    .show(ui, |ui| {
+                        ui.set_min_size(ui.available_size());
+                        s.area.ui(ui, &ctx);
+                    });
+            },
+            state,
+        );
     h.run();
     h
+}
+
+/// Runs until a request or a dialog that just came up takes input.
+fn settle(h: &mut Harness<'static, State>) {
+    h.run_steps(4);
+    h.run();
 }
 
 fn posts(h: &Harness<'_, State>) -> Vec<(String, Json)> {
@@ -228,7 +249,7 @@ fn evidence(row: &str, theme_id: &str, tag: &str, screen: Screen) {
     };
     if let Some(l) = label {
         h.get_all_by_label(l).next().expect(l).click();
-        h.run();
+        settle(&mut h);
     }
     let out = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../docs/parity/evidence");
     h.snapshot_options(&name, &SnapshotOptions::new().output_path(out));
@@ -365,7 +386,9 @@ fn actions_allow_session_deny_post_answers() {
     ] {
         let mut h = harness("lucid-dark", WIDE, one_lane("needs-approval", &json!([])));
         h.get_by_label(button).click();
-        h.run();
+        // Read before the next poll brings the engine's own state back.
+        h.step();
+        h.step();
         assert_eq!(posts(&h), [("/api/fleet/answer".to_owned(), want)]);
         assert!(
             h.query_by_label(button).is_none(),
@@ -378,7 +401,7 @@ fn actions_allow_session_deny_post_answers() {
 fn actions_auto_goes_through_the_risk_modal() {
     let mut h = harness("lucid-dark", WIDE, one_lane("awaiting-input", &json!([])));
     h.get_by_label("Full auto-mode").click();
-    h.run();
+    settle(&mut h);
     h.get_by_label("Enable full auto-mode?");
     assert_eq!(
         posts(&h),
@@ -393,12 +416,13 @@ fn actions_auto_goes_through_the_risk_modal() {
     );
     assert_eq!(posts(&h), Vec::<(String, Json)>::new());
     h.get_by_label("Full auto-mode").click();
-    h.run();
+    settle(&mut h);
     h.get_by_label("Apply to all agents, including new ones")
         .click();
     h.run();
     h.get_by_label("Accept risk and enable").click();
-    h.run();
+    h.step();
+    h.step();
     assert_eq!(
         posts(&h),
         [(
@@ -436,6 +460,8 @@ fn actions_send_on_idle_stages_on_busy() {
     let p = posts(&h);
     assert_eq!(p[0].0, "/api/fleet/queue");
     assert_eq!(p[0].1["text"], "later");
+    // The poll that answers the send may still move the bar.
+    h.run_steps(2);
     h.get_by_label("\u{d7} Cancel").click();
     h.run();
     assert_eq!(
@@ -760,4 +786,26 @@ fn actions_more_menu_and_next() {
     // The card it brings up scrolls into view, which takes a few frames.
     h.run_steps(10);
     assert_eq!(h.get_all_by_label("Check in").count(), 6);
+}
+
+/// Stop turns into Dismiss in place, and Dismiss takes the card out of the grid.
+#[test]
+fn a_second_press_on_stop_is_not_a_dismiss() {
+    let mut h = harness("lucid-dark", WIDE, one_lane("working", &json!([])));
+    let stop = "Stop the agent. The card stays so you can read it, and Respawn revives it in place. Click again once stopped to dismiss it.";
+    double_press::one_each(&mut h, stop, |h| posts(h).len());
+}
+
+/// Two images an Update brought back: the strip closes up when one is taken off.
+#[test]
+fn a_second_press_takes_no_second_pasted_image() {
+    let q = json!([{"text": "", "images": 1}]);
+    let mut h = harness("lucid-dark", WIDE, one_lane("working", &q));
+    h.get_by_label("Update staged prompt 1").click();
+    h.state_mut().engine.status = one_lane("working", &json!([]));
+    h.run_steps(4);
+    double_press::one_each(&mut h, "Remove pasted image 1", |h| {
+        2 - usize::from(h.query_by_label("Remove pasted image 1").is_some())
+            - usize::from(h.query_by_label("Remove pasted image 2").is_some())
+    });
 }

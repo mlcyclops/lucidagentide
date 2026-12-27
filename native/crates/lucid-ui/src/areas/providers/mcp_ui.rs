@@ -7,9 +7,11 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
+use crate::areas::settings::form::clicked_once;
 use egui::{
     Align, Color32, CornerRadius, Frame, Key, Margin, RichText, Role, ScrollArea, Stroke, Ui, vec2,
 };
+use lucid_ui_kit::parts::keyed;
 use lucid_ui_kit::widgets::{
     ToastOpts, ToastTone, button, one_line_label, secret_field, text_field,
 };
@@ -733,7 +735,7 @@ impl McpScreen {
             }
             Load::Ready(list) => {
                 for m in list {
-                    server_row(ui, ctx, m, act);
+                    keyed(ui, ("mcp", &m.name), |ui| server_row(ui, ctx, m, act));
                     ui.add_space(6.0);
                 }
             }
@@ -826,7 +828,7 @@ fn named(resp: egui::Response, role: Role, name: &str) -> egui::Response {
 fn hint(ui: &Ui, r: &egui::Response, value: &str, text: &str, c: Color32) {
     if value.is_empty() {
         ui.painter().text(
-            r.rect.left_center() + vec2(6.0, 0.0),
+            r.rect.left_center() + vec2(lucid_ui_kit::widgets::field_inset(ui), 0.0),
             egui::Align2::LEFT_CENTER,
             text,
             egui::FontId::proportional(12.5),
@@ -896,13 +898,11 @@ fn server_row(ui: &mut Ui, ctx: &AreaCtx<'_>, m: &McpServer, act: &mut Option<Ac
                 {
                     *act = Some(Action::Toggle(m.id.clone(), !m.enabled));
                 }
-                if named(
+                if clicked_once(&named(
                     button(ui, "Remove"),
                     Role::Button,
                     &format!("Remove {}", m.name),
-                )
-                .clicked()
-                {
+                )) {
                     *act = Some(Action::Remove(m.id.clone()));
                 }
             });

@@ -61,13 +61,16 @@
     },
     {
       "name": "a program in front that has the engine listen on a socket file",
-      "line": "{\"v\":1,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"publicPort\":65535,\"settingsToken\":\"c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3\",\"engineSocket\":\"/data/engine-socket/0a1b.sock\"}",
+      "line": "{\"v\":1,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"publicPort\":65535,\"settingsToken\":\"c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3\",\"engineSocket\":\"/data/engine-socket/0a1b.sock\",\"engineSecret\":\"d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4\",\"ompIdleMs\":600000,\"whisperIdleMs\":600000}",
       "accept": {
         "mainToken": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
         "credentials": {},
         "publicPort": 65535,
         "settingsToken": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
-        "engineSocket": "/data/engine-socket/0a1b.sock"
+        "engineSocket": "/data/engine-socket/0a1b.sock",
+        "engineSecret": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
+        "ompIdleMs": 600000,
+        "whisperIdleMs": 600000
       }
     },
     {
@@ -174,6 +177,31 @@
       "name": "an empty socket file",
       "line": "{\"v\":1,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"publicPort\":5319,\"engineSocket\":\"\"}",
       "refuse": "engineSocket"
+    },
+    {
+      "name": "an idle time of 0",
+      "line": "{\"v\":1,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"ompIdleMs\":0}",
+      "refuse": "ompIdleMs"
+    },
+    {
+      "name": "an idle time written as text",
+      "line": "{\"v\":1,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"ompIdleMs\":\"600000\"}",
+      "refuse": "ompIdleMs"
+    },
+    {
+      "name": "an idle time no timer can wait",
+      "line": "{\"v\":1,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"whisperIdleMs\":2147483648}",
+      "refuse": "whisperIdleMs"
+    },
+    {
+      "name": "a secret without a public port",
+      "line": "{\"v\":1,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"engineSecret\":\"d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4\"}",
+      "refuse": "engineSecret"
+    },
+    {
+      "name": "a secret of 31 characters",
+      "line": "{\"v\":1,\"mainToken\":\"a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1\",\"publicPort\":5319,\"engineSecret\":\"ddddddddddddddddddddddddddddddd\"}",
+      "refuse": "engineSecret"
     }
   ]
 }
