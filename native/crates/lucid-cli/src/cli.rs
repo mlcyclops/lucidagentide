@@ -10,11 +10,14 @@ use std::io::Write;
 use crate::{delegate, stats};
 
 /// The usage text of `-h`, `--help` and `help`. It goes to stderr and the exit code is 0.
+///
+/// It is the text of the TypeScript launcher but for the four lines that name the session in a terminal: the
+/// usage line, `(default)`, `session` and `Fail-closed`.
 pub const HELP: &str = concat!(
-    "usage: lucid [omp args\u{2026}] | lucid acp [--isolate] | lucid tui [omp args\u{2026}] | lucid herd [args\u{2026}] | lucid kb [list|pages|show|search] | lucid stats [--json] | lucid check | lucid agent-firewall --conn <id>\n",
-    "  (default)       Bare `lucid` starts the gated TUI \u{2014} same as `lucid tui`. Non-subcommand args pass through to omp (initial prompt, --model, -p, \u{2026}).\n",
+    "usage: lucid [omp args\u{2026}] | lucid acp [--isolate] | lucid session [omp args\u{2026}] | lucid herd [args\u{2026}] | lucid kb [list|pages|show|search] | lucid stats [--json] | lucid check | lucid agent-firewall --conn <id>\n",
+    "  (default)       Bare `lucid` starts the gated session in a terminal \u{2014} same as `lucid session`. Non-subcommand args pass through to omp (initial prompt, --model, -p, \u{2026}).\n",
     "  acp             Start the gated Lucid ACP agent (omp + the in-process security gate) for an IDE client.\n",
-    "  tui             Start the gated Lucid agent in omp's native terminal UI (explicit alias of the default).\n",
+    "  session         Start the gated Lucid agent in omp's native terminal UI (explicit spelling of the default).\n",
     "                  Attaches to the LUCID engine (starting a headless one if none runs) for its engine-backed tools;\n",
     "                  `--no-engine` or LUCID_TUI_ENGINE=0 starts without the engine.\n",
     "                  Unattended by default: a website not on the allowed list is refused at once, never asked about;\n",
@@ -25,7 +28,7 @@ pub const HELP: &str = concat!(
     "  kb              Browse the knowledge graph(s): list | pages | show <id|slug> | search <query> (--json for editors, --kg <id> to target a KG).\n",
     "  check           Run the fail-closed preflight (gate + scanner) and exit 0 (ready) / 1 (unavailable).\n",
     "  agent-firewall  Serve the stdio MCP firewall proxy to a remote ACP agent (hermes/openclaw) \u{2014} ADR-0147.\n",
-    "  Fail-closed: the TUI and `acp` refuse to start if the gate or scanner sidecar is unavailable.\n",
+    "  Fail-closed: `lucid` in a terminal and `acp` refuse to start if the gate or scanner sidecar is unavailable.\n",
 );
 
 /// What `lucid hub` prints on stderr before it exits 2.
@@ -39,10 +42,9 @@ pub const AGENT_FIREWALL_USAGE: &str = "usage: lucid agent-firewall --conn <id>\
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Delegated {
-    /// `lucid tui [omp args]`.
-    Tui,
-    /// `lucid [omp args]`: the gated TUI with the whole argv passed through.
-    Bare,
+    /// The gated session in a terminal: `lucid [omp args]` with the whole argv passed through to omp, or
+    /// `lucid session [omp args]`.
+    Session,
     /// `lucid acp [--isolate]`.
     Acp,
     /// `lucid --mode rpc [..]`.
@@ -81,7 +83,7 @@ pub enum Mode {
 pub fn mode<S: AsRef<str>>(argv: &[S]) -> Mode {
     let arg = |i: usize| argv.get(i).map(AsRef::as_ref);
     let Some(sub) = arg(0) else {
-        return Mode::Delegate(Delegated::Bare);
+        return Mode::Delegate(Delegated::Session);
     };
     let delegated = match sub {
         "check" => Delegated::Check,
@@ -102,15 +104,19 @@ pub fn mode<S: AsRef<str>>(argv: &[S]) -> Mode {
         "hub" => return Mode::Hub,
         "job" => Delegated::Job,
         "herd" => Delegated::Herd,
-        "tui" => Delegated::Tui,
+        // The second is the launcher's older word for it, still accepted.
+        "session" | OLD_SESSION => Delegated::Session,
         "acp" => Delegated::Acp,
         "browser-relay" if arg(1) == Some("native-host") => Delegated::RelayHost,
         "--mode" if arg(1) == Some("rpc") => Delegated::Rpc,
         "-h" | "--help" | "help" => return Mode::Help,
-        _ => Delegated::Bare,
+        _ => Delegated::Session,
     };
     Mode::Delegate(delegated)
 }
+
+/// The word the TypeScript launcher knows the explicit session by.
+const OLD_SESSION: &str = "tui";
 
 /// Run `lucid` with `argv` (the arguments after the program name) and return its exit code.
 ///
@@ -130,6 +136,12 @@ pub fn run(argv: &[OsString], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
             );
             say(out, &printed, 0)
         }
+        // The TypeScript launcher takes `session` for a prompt: it gets its own word.
+        Mode::Delegate(Delegated::Session) if text.first().is_some_and(|a| a == "session") => {
+            let mut argv = argv.to_vec();
+            argv[0] = OsString::from(OLD_SESSION);
+            delegate::run(&argv, err)
+        }
         Mode::Delegate(_) => delegate::run(argv, err),
     }
 }
@@ -147,12 +159,45 @@ mod tests {
     const D: fn(Delegated) -> Mode = Mode::Delegate;
 
     #[test]
-    fn help_is_the_text_of_the_typescript_launcher() {
+    fn help_is_the_text_of_the_typescript_launcher_but_for_the_name_of_the_session() {
+        let theirs = include_str!("../../../fixtures/lucid-cli/help.txt");
+        let differing: Vec<(usize, &str)> = HELP
+            .lines()
+            .zip(theirs.lines())
+            .enumerate()
+            .filter(|(_, (ours, theirs))| ours != theirs)
+            .map(|(i, (ours, _))| (i, ours))
+            .collect();
+        assert_eq!(HELP.lines().count(), theirs.lines().count());
         assert_eq!(
-            HELP,
-            include_str!("../../../fixtures/lucid-cli/help.txt"),
-            "regenerate with native/fixtures/lucid-cli/export.ts"
+            differing,
+            [
+                (
+                    0,
+                    "usage: lucid [omp args\u{2026}] | lucid acp [--isolate] | lucid session [omp args\u{2026}] | lucid herd [args\u{2026}] | lucid kb [list|pages|show|search] | lucid stats [--json] | lucid check | lucid agent-firewall --conn <id>"
+                ),
+                (
+                    1,
+                    "  (default)       Bare `lucid` starts the gated session in a terminal \u{2014} same as `lucid session`. Non-subcommand args pass through to omp (initial prompt, --model, -p, \u{2026})."
+                ),
+                (
+                    3,
+                    "  session         Start the gated Lucid agent in omp's native terminal UI (explicit spelling of the default)."
+                ),
+                (
+                    14,
+                    "  Fail-closed: `lucid` in a terminal and `acp` refuse to start if the gate or scanner sidecar is unavailable."
+                ),
+            ],
+            "regenerate the other lines with native/fixtures/lucid-cli/export.ts"
         );
+        // The only place the older word is left is the name of a variable the launcher reads.
+        assert_eq!(
+            HELP.to_lowercase().matches(OLD_SESSION).count(),
+            1,
+            "{HELP}"
+        );
+        assert!(HELP.contains("LUCID_TUI_ENGINE=0"), "{HELP}");
     }
 
     #[test]
@@ -167,18 +212,22 @@ mod tests {
     }
 
     #[test]
-    fn bare_lucid_and_non_subcommand_args_default_to_the_gated_tui() {
-        assert_eq!(mode::<&str>(&[]), D(Delegated::Bare));
-        assert_eq!(mode(&["--model", "haiku", "-p", "hi"]), D(Delegated::Bare));
-        assert_eq!(mode(&["explain src/auth.ts"]), D(Delegated::Bare));
-        assert_eq!(mode(&["tui", "--continue"]), D(Delegated::Tui));
+    fn bare_lucid_and_non_subcommand_args_default_to_the_gated_session() {
+        assert_eq!(mode::<&str>(&[]), D(Delegated::Session));
+        assert_eq!(
+            mode(&["--model", "haiku", "-p", "hi"]),
+            D(Delegated::Session)
+        );
+        assert_eq!(mode(&["explain src/auth.ts"]), D(Delegated::Session));
+        assert_eq!(mode(&["session", "--continue"]), D(Delegated::Session));
+        assert_eq!(mode(&[OLD_SESSION, "--continue"]), D(Delegated::Session));
         // There is no `rpc` subcommand, and help is only the first argument.
-        assert_eq!(mode(&["rpc"]), D(Delegated::Bare));
-        assert_eq!(mode(&["-p", "--help"]), D(Delegated::Bare));
+        assert_eq!(mode(&["rpc"]), D(Delegated::Session));
+        assert_eq!(mode(&["-p", "--help"]), D(Delegated::Session));
     }
 
     #[test]
-    fn acp_routes_to_the_acp_runner_never_the_tui() {
+    fn acp_routes_to_the_acp_runner_never_the_session_in_a_terminal() {
         assert_eq!(mode(&["acp"]), D(Delegated::Acp));
         assert_eq!(mode(&["acp", "--isolate"]), D(Delegated::Acp));
     }
@@ -193,11 +242,11 @@ mod tests {
             mode(&["--mode", "rpc", "--resume", "s1"]),
             D(Delegated::Rpc)
         );
-        // Other modes stay the TUI passthru.
-        assert_eq!(mode(&["--mode", "json", "-p", "hi"]), D(Delegated::Bare));
-        assert_eq!(mode(&["browser-relay", "install"]), D(Delegated::Bare));
-        assert_eq!(mode(&["browser-relay"]), D(Delegated::Bare));
-        assert_eq!(mode(&["--mode"]), D(Delegated::Bare));
+        // Other modes stay arguments passed through to omp.
+        assert_eq!(mode(&["--mode", "json", "-p", "hi"]), D(Delegated::Session));
+        assert_eq!(mode(&["browser-relay", "install"]), D(Delegated::Session));
+        assert_eq!(mode(&["browser-relay"]), D(Delegated::Session));
+        assert_eq!(mode(&["--mode"]), D(Delegated::Session));
     }
 
     #[test]

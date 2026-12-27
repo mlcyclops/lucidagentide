@@ -51,8 +51,8 @@ pub struct LaunchAssets {
     pub gate: String,
     /// The settings of an ACP or RPC session.
     pub acp_config: String,
-    /// The settings of the terminal UI.
-    pub lucid_tui_config: String,
+    /// The settings of a session in a terminal.
+    pub terminal_config: String,
     /// The prompt cache settings.
     pub cache_config: String,
     /// The settings that make opening a browser ask first.
@@ -66,7 +66,7 @@ pub fn assets(repo: &str) -> LaunchAssets {
         repo: repo.to_owned(),
         gate: omp("security_extension.ts"),
         acp_config: omp("acp_config.yml"),
-        lucid_tui_config: omp("lucid_tui.config.yml"),
+        terminal_config: omp("lucid_tui.config.yml"),
         cache_config: omp("cache_config.yml"),
         browser_approval: omp("browser_approval.yml"),
     }

@@ -29,13 +29,17 @@ port in `lucid_features::session_metrics`; that crate's `PORTING.md` holds the b
 | `hub` | here: one line on stderr, exit 2 |
 | `agent-firewall` without `--conn <id>` | here: the usage line on stderr, exit 2 |
 | `stats [--json] [--budgets] [--session <file>]` | here (`src/stats.rs`) |
-| bare `lucid`, `tui`, `acp`, `--mode rpc`, `check`, `job`, `herd`, `kb`, `agent-firewall --conn <id>`, `browser-relay native-host` | the TypeScript launcher on Bun (`src/delegate.rs`) |
+| bare `lucid`, `session`, `acp`, `--mode rpc`, `check`, `job`, `herd`, `kb`, `agent-firewall --conn <id>`, `browser-relay native-host` | the TypeScript launcher on Bun (`src/delegate.rs`) |
 
 The help text, and what `stats` prints for one session, are compared with files the TypeScript wrote:
 `native/fixtures/lucid-cli/`, made again with `bun native/fixtures/lucid-cli/export.ts`.
 
 ## Deviations from the TypeScript
 
+- The session in a terminal is `lucid` or `lucid session`. The TypeScript launcher's word for the explicit spelling
+  is still accepted and is what the launcher is handed, but the help text does not show it: four lines of the help
+  (the usage line, `(default)`, `session`, `Fail-closed`) differ from the TypeScript's, and a test holds the rest
+  equal.
 - Bun: `LUCID_BUN_BIN`, else `<repo>/../runtimes/bun`, else the `bun` in an absolute folder of PATH. The TypeScript's
   last choice is the Bun it runs on, which this program does not have. Without a Bun a mode that is not ported
   refuses with one line and exit 1. A `LUCID_BUN_BIN` that is not an absolute path refuses too.
@@ -53,7 +57,7 @@ The help text, and what `stats` prints for one session, are compared with files 
 
 ## Tests
 
-From `harness/launcher/lucid_acp.test.ts`: the help flags, the default to the TUI, `acp`, the relay host and
+From `harness/launcher/lucid_acp.test.ts`: the help flags, the default to the session, `acp`, the relay host and
 `--mode rpc`, `hub`, `assets`, `resolveOmp` (in `src/cli.rs` and `src/repo.rs`). The TypeScript tests pass runners
 in and check which one ran; here `cli::mode` returns the mode. `tests/lucid.rs` runs the built program against
 `tests/fake_bun.sh`: arguments, environment, working folder, exit code, the two signals, and the refusal without Bun.

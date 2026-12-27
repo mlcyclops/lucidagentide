@@ -45,9 +45,12 @@ fn code(out: &Output) -> Option<i32> {
 fn a_mode_not_ported_runs_the_typescript_launcher_with_the_same_arguments_environment_and_folder() {
     let repo = repo();
     let cwd = scratch("delegate");
-    let modes: [&[&str]; 9] = [
+    // The word the TypeScript launcher knows the explicit session by: still accepted, and what it is handed.
+    let old = "tui";
+    let modes: [&[&str]; 10] = [
         &[],
-        &["tui", "--model", "haiku", "two words"],
+        &["session", "--model", "haiku", "two words"],
+        &[old, "--continue"],
         &["--model", "haiku", "-p", "hi"],
         &["acp", "--isolate"],
         &["--mode", "rpc", "--resume", "s1"],
@@ -70,7 +73,7 @@ fn a_mode_not_ported_runs_the_typescript_launcher_with_the_same_arguments_enviro
             format!("--tsconfig-override={repo}/harness/omp/empty_tsconfig.json"),
             format!("{repo}/harness/launcher/lucid_acp.ts"),
         ];
-        expected.extend(argv.iter().map(|a| (*a).to_owned()));
+        expected.extend(argv.iter().map(|a| (*a).replace("session", old)));
         expected.push("mark=kept".to_owned());
         expected.push(format!("cwd={}", cwd.display()));
         let stdout = text(&out.stdout);
@@ -85,7 +88,7 @@ fn a_mode_not_ported_runs_the_typescript_launcher_with_the_same_arguments_enviro
 fn without_bun_a_mode_not_ported_refuses_with_one_line_and_exits_1() {
     let empty = scratch("no-bun");
     let out = lucid()
-        .arg("tui")
+        .arg("session")
         .env("PATH", &empty)
         .output()
         .expect("run lucid");
@@ -101,7 +104,7 @@ fn without_bun_a_mode_not_ported_refuses_with_one_line_and_exits_1() {
 #[test]
 fn a_bun_that_cannot_start_exits_127() {
     let out = lucid()
-        .arg("tui")
+        .arg("session")
         .env("LUCID_BUN_BIN", "/nonexistent/lucid-cli/bun")
         .output()
         .expect("run lucid");
@@ -117,7 +120,7 @@ fn a_bun_that_cannot_start_exits_127() {
 fn sigterm_and_sighup_are_passed_on_to_the_child() {
     for (signal, exit) in [(Signal::TERM, 42), (Signal::HUP, 43)] {
         let mut child = lucid()
-            .arg("tui")
+            .arg("session")
             .env("LUCID_BUN_BIN", FAKE_BUN)
             .env("FAKE_BUN_WAIT", "1")
             .stdout(Stdio::piped())
@@ -148,10 +151,7 @@ fn help_hub_and_stats_need_no_bun() {
     };
     for flag in ["-h", "--help", "help"] {
         let out = run(&[flag]);
-        assert_eq!(
-            text(&out.stderr),
-            include_str!("../../../fixtures/lucid-cli/help.txt")
-        );
+        assert_eq!(text(&out.stderr), lucid_cli::cli::HELP);
         assert_eq!((text(&out.stdout).as_str(), code(&out)), ("", Some(0)));
     }
     let out = run(&["hub", "status"]);

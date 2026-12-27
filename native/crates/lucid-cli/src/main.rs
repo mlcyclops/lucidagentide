@@ -1,7 +1,7 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 
-//! `lucid [omp args] | lucid tui | lucid acp | lucid stats | lucid check | ...`: the terminal program.
+//! `lucid [omp args] | lucid session | lucid acp | lucid stats | lucid check | ...`: the terminal program.
 
 use std::process::ExitCode;
 
