@@ -9,15 +9,17 @@
 
 import { afterAll, expect, test } from "bun:test";
 import { spawn, type ChildProcess } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const REPO = join(import.meta.dir, "..");
 const ROOT = mkdtempSync(join(tmpdir(), "lucid-master-main-"));
 const ARGV_OUT = join(ROOT, "argv.txt");
-// The stand-in omp is a Bun script behind a native launcher (sh on POSIX, .cmd on Windows, which cannot run a sh
-// script). It answers the version probe; any other call records its argv (one per line) and fails the handshake.
+// The stand-in omp is a real executable compiled from a Bun script: the engine probes and spawns LUCID_OMP_BIN
+// directly by path, with no shell (desktop/acp_backend.ts ompProbeAsync, ACPClient), so Windows can run neither a sh
+// script nor a .cmd there. It answers the version probe; any other call records its argv (one per line) and fails the
+// handshake.
 const RECORDER = join(ROOT, "omp_recorder.ts");
 writeFileSync(RECORDER, `
 const args = process.argv.slice(2);
@@ -25,11 +27,9 @@ if (args[0] === "--version") { console.log("omp 99.0.0"); process.exit(0); }
 require("node:fs").writeFileSync(${JSON.stringify(ARGV_OUT)}, args.map((a) => a + "\\n").join(""));
 process.exit(1);
 `);
-const FAKE_OMP = join(ROOT, process.platform === "win32" ? "omp.cmd" : "omp");
-writeFileSync(FAKE_OMP, process.platform === "win32"
-  ? `@"${process.execPath}" "${RECORDER}" %*\r\n`
-  : `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(RECORDER)} "$@"\n`);
-chmodSync(FAKE_OMP, 0o755);
+const FAKE_OMP = join(ROOT, process.platform === "win32" ? "omp.exe" : "omp");
+const built = Bun.spawnSync([process.execPath, "build", "--compile", RECORDER, "--outfile", FAKE_OMP], { stdout: "pipe", stderr: "pipe" });
+if (built.exitCode !== 0) throw new Error(`could not build the stand-in omp: ${built.stderr.toString().slice(-1500)}`);
 
 const MAIN_TOKEN = "f".repeat(64);
 let engine: ChildProcess | null = null;

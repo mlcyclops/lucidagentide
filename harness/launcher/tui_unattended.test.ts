@@ -58,7 +58,10 @@ async function launch(env: Record<string, string>, passthru: string[] = []): Pro
 interface GateRun { result: "waited" | null | { block: true; reason: string }; asked: number; ms: number }
 /** The gate's verdict in an omp-like process with `env` (plus the temp HOME and audit file); the dialog answers yes or never. */
 function gate(url: string, env: Record<string, string | undefined>, answer: "yes" | "never"): GateRun {
-  const childEnv: Record<string, string | undefined> = { PATH: process.env.PATH, ...env, HOME, LUCID_AUDIT_PATH: AUDIT };
+  // homedir() reads HOME on POSIX and USERPROFILE on Windows, so both point at the scratch home. The rest of the
+  // runner's env is ours minus LUCID_* (Windows needs SystemRoot and friends; a LUCID_* here must not decide a case).
+  const base = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^LUCID_/i.test(k)));
+  const childEnv: Record<string, string | undefined> = { ...base, ...env, HOME, USERPROFILE: HOME, LUCID_AUDIT_PATH: AUDIT };
   const r = Bun.spawnSync([process.execPath, RUNNER, url, answer], { env: childEnv, stdout: "pipe", stderr: "pipe", timeout: BOUND_MS + 10_000 });
   const line = r.stdout.toString().trim().split("\n").at(-1) ?? "";
   if (!line.startsWith("{")) throw new Error(`gate runner failed (${r.exitCode}): ${r.stderr.toString().slice(-1500)}`);
