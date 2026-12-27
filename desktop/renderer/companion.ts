@@ -30,7 +30,7 @@ export interface Leaving {
  *  ("push"), or that is on its way to an agent of its own (`busy`), stays behind. With the message box on a Fleet agent
  *  (`toLane`) `queued` waits for that agent's turn, as `demoteLane` knows, so none of it goes to Main: Main's own
  *  prompts are then the stack kept for it (`parkedForMain`, app.ts `parkedStacks`), and those go. */
-export function unsentPrompts<Q extends { text: string; mode: "hold" | "push"; atts?: readonly UnsentPicture[] }>(queued: readonly Q[], filesOf: (q: Q) => readonly unknown[], busy: (q: Q) => boolean, toLane: boolean, parkedForMain: readonly Q[] = []): UnsentPrompt[] {
+export function unsentPrompts<Q extends { text: string; mode: "hold" | "push"; atts?: readonly UnsentPicture[] }>(queued: readonly Q[], filesOf: (q: Q) => readonly unknown[], busy: (q: Q) => boolean, toLane: boolean, parkedForMain: readonly Q[]): UnsentPrompt[] {
   return (toLane ? parkedForMain : queued).filter((q) => q.mode === "hold" && !busy(q)).map((q) => ({ text: q.text, pictures: (q.atts ?? []).map(({ dataUrl, name }) => ({ dataUrl, name })), files: filesOf(q) }));
 }
 
