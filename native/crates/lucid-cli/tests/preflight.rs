@@ -114,7 +114,7 @@ fn check_refuses_when_scanner_python_names_no_file() {
 
 #[test]
 fn no_answer_in_time_refuses() {
-    for mode in ["hang", "garbage_hang", "wrong_id_hang"] {
+    for mode in ["hang", "garbage_hang", "wrong_id_hang", "flood"] {
         let start = Instant::now();
         assert_eq!(
             probe(mode, SHORT),

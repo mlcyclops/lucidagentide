@@ -35,6 +35,7 @@ case "$SCANNER_FAKE" in
   killed) kill -9 $$ ;;
   hang) exec sleep 30 ;;
   garbage_hang) printf 'not json\n'; exec sleep 30 ;;
+  flood) yes 'not json' | head -c 100000000 ;;
   wrong_id_hang) printf '%s\n' "$other"; exec sleep 30 ;;
   *) exit 64 ;;
 esac
