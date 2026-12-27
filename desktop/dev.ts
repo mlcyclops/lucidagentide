@@ -683,8 +683,12 @@ import { pickFolderNative } from "./native_dialog.ts"; // P-FS.2 (ADR-0265): rea
 import { DIAL_TYPES, type LoopDial } from "./exec_policy.ts";
 import { audit } from "./audit_export.ts";
 import { handleComplianceRoutes } from "./compliance_routes.ts"; // P-COMPLY.1 (ADR-0479)
-import { isRiskTier, managedWorkspaceRoots } from "./managed_config.ts";
+import { dangerModeAllowed, isRiskTier, managedWorkspaceRoots } from "./managed_config.ts";
 import { apiAuthorized, isAllowedRequest, reqShape, tokenValid } from "./origin_guard.ts";
+
+/** P-AUTO.FULL2 (ADR-0865): the organization may forbid "allow everything" for commands or for sites; full auto is both. */
+const fullAutoAllowed = (): boolean => dangerModeAllowed("exec") && dangerModeAllowed("egress");
+const fullAutoView = (): { allowed: boolean; accepted: boolean; guests: boolean } => ({ allowed: fullAutoAllowed(), accepted: !!loadSettings().fleetAutoRiskAcceptedAt, guests: loadSettings().guestFullAuto !== false });
 
 /** Sanitize an untrusted /api/goal `dial` payload into a LoopDial — only known command types + valid
  *  risk tiers survive; everything else is dropped (the backend clamps it by the managed ceiling anyway). */
@@ -993,7 +997,10 @@ const collabManager = new CollabManager({
   onGuestFleetAnswer: (laneId, askId, allow, scope) => (fleet.answer(laneId, askId, allow, scope).changed ? ASK_CHANGED : undefined),
   // Target is "master" or a laneId; the store trims/caps the note (8 per target, 4000 chars). Delivery
   // to the omp child lands OUTSIDE untrusted-content delimiters, marked operator-origin (AGENTS.md #5).
-  onGuestInterject: (target, text) => { addInterject(String(target).slice(0, 64), String(text)); },
+  onGuestInterject: (target, text) => {
+    if (target === "master") backend.guestSpoke(); // P-AUTO.FULL2 (ADR-0865): before the note can reach the agent
+    addInterject(String(target).slice(0, 64), String(text));
+  },
   // P-PWA-FOCUS.1: catch-up for a guest that taps a lane - the host answers its `watch` with the lane's
   // conversation so far, so the phone opens a populated transcript instead of an empty pane awaiting the
   // next token. The lane manager already returns a COPY; the explicit per-turn map is the deliberate part.
@@ -1909,6 +1916,7 @@ const QUERY_TOKEN_ROUTES: ReadonlySet<string> = new Set([
   "/api/tool/meta",          // P-EVAL.4 (ADR-0318): the tool_meta extension reports real tool names
   "/api/agent/beat",         // P-HEALTH.3: the stream_beat extension says a tool call is still being written
   "/api/agent/web-read",     // P-EGRESS.3 (ADR-0864): the security gate asks before a tool opens a web address
+  "/api/agent/tool-approval", // P-AUTO.FULL2 (ADR-0865): the security gate asks for a sub-agent's command
   "/api/usage/limits/report", // P-USAGE.1 (ADR-0790): the usage_capture extension forwards rate-limit headers
   "/api/judgment/trace",     // P-JEV.2 (ADR-0377): the judgment extension reports each typed judgment
   "/api/kg/recall", "/api/kg/retain", // P-KG.3: the memory_recall / memory_retain tools
@@ -1991,6 +1999,7 @@ const fleet: FleetLaneManager = new FleetLaneManager({
 // P-FLEET.L6: NEW lanes inherit the persisted full-auto default. The risk-ack gate lives in the
 // /api/fleet/auto route; by the time this flag is true, the user already accepted the warning once.
 fleet.setAutoDefault(!!loadSettings().fleetAutoApprove);
+backend.restoreFullAuto(loadSettings().mainFullAuto === true && fullAutoAllowed()); // P-AUTO.FULL2 (ADR-0865)
 // P-FLEET-BOARDS.1 (ADR-0601): boards live in the engine, in fleet-boards.json under the data root, so every
 // window of this engine shows the same boards.
 const fleetBoards = openBoards(process.env.LUCID_DATA_ROOT || join(homedir(), ".omp"));
@@ -4308,6 +4317,14 @@ return Bun.serve({
         if (!targets) return json({ ok: false, error: "no web address given" });
         const lane = target !== "" && target !== "master";
         return json({ ok: true, data: await (lane ? fleet.webRead(target, tool, targets, req.signal) : backend.webRead(tool, targets, target === "master", req.signal)) });
+      }
+      // P-AUTO.FULL2 (ADR-0865): what omp cannot ask about itself: a sub-agent's command, and every web search.
+      if (p === "/api/agent/tool-approval" && req.method === "POST") {
+        srv.timeout(req, 0); // open until the user answered
+        const b = await readBody<{ target?: unknown; tool?: unknown; input?: unknown }>(req);
+        const target = String(b.target ?? ""), tool = String(b.tool ?? "").slice(0, 80);
+        const lane = target !== "" && target !== "master";
+        return json({ ok: true, data: await (lane ? fleet.approveCall(target, tool, b.input) : backend.approveCall(tool, b.input, target === "master")) });
       }
       if (p === "/api/judgment/trace" && req.method === "POST") {
         const report = parseJudgmentReport(await readBody<unknown>(req));
@@ -7269,15 +7286,35 @@ return Bun.serve({
       // POST {modeId} switches via session/set_mode.
       if (p === "/api/modes") {
         if (req.method === "POST") { const b = await readBody<{ modeId?: unknown }>(req); return json({ ok: true, data: await backend.setMode(String(b.modeId ?? "default")) }); }
-        return json({ ok: true, data: await backend.getModes() });
+        return json({ ok: true, data: { ...await backend.getModes(), fullAuto: fullAutoView() } });
       }
       // P-ACP.3: the composer's 3-way Plan/Ask/Agent. Ask = omp `default` + per-tool approval prompts.
       if (p === "/api/uimode" && req.method === "POST") {
-        const b = await readBody<{ uiMode?: unknown }>(req);
+        const b = await readBody<{ uiMode?: unknown; acceptRisk?: unknown }>(req);
         // CREATOR-0 (ADR-0279): `creator` is accepted only in a Creator build; anywhere else it folds to
         // `agent`, so a forged POST cannot light up a surface this build does not ship.
         const m: UiMode = normalizeUiMode(b.uiMode, BUILD.creatorBuild);
-        return json({ ok: true, data: await backend.setUiMode(m) });
+        // P-AUTO.FULL2 (ADR-0865): full auto needs the risk accepted once, the acceptance Fleet's full auto-mode asks for.
+        if (m === "auto") {
+          if (!fullAutoAllowed()) return json({ ok: false, error: "your organization turned full auto off" });
+          if (!loadSettings().fleetAutoRiskAcceptedAt && b.acceptRisk !== true) return json({ ok: false, error: "full auto needs an explicit risk acceptance first" });
+        } else if (loadSettings().mainFullAuto) {
+          const s = loadSettings(); s.mainFullAuto = false; saveSettings(s); // off is kept before the session answers, on after
+        }
+        const modes = await backend.setUiMode(m);
+        if (m === "auto") {
+          const s = loadSettings();
+          s.mainFullAuto = true;
+          s.fleetAutoRiskAcceptedAt ??= Date.now();
+          saveSettings(s);
+        }
+        return json({ ok: true, data: { ...modes, fullAuto: fullAutoView() } });
+      }
+      // P-AUTO.FULL2 (ADR-0865): Share's switch, whether prompts from an edit link follow the main chat's full auto.
+      if (p === "/api/collab/guest-auto" && req.method === "POST") {
+        const b = await readBody<{ on?: unknown }>(req);
+        const s = loadSettings(); s.guestFullAuto = b.on === true; saveSettings(s);
+        return json({ ok: true, data: fullAutoView() });
       }
       // P-ACP.3: the renderer's answer to a forwarded tool-permission request (Ask mode). optionId
       // empty/absent ⇒ deny (fail-closed).
@@ -8066,9 +8103,10 @@ return Bun.serve({
       // is not running, because a push parked on an idle target is read by nothing until some later turn.
       // Every refusal carries `code` + `error`; the renderer shows the reason and keeps the text.
       if (p === "/api/interject" && req.method === "POST") {
-        const b = await readBody<{ target?: unknown; text?: unknown; live?: unknown }>(req);
+        const b = await readBody<{ target?: unknown; text?: unknown; live?: unknown; guest?: unknown }>(req);
         const target = String(b.target ?? "").trim();
         const running = target === "master" ? backend.turnStatus()?.running === true : fleet.laneRunning(target);
+        if (b.guest === true && target === "master" && running) backend.guestSpoke(); // P-AUTO.FULL2 (ADR-0865)
         const r = addInterject(target, String(b.text ?? ""), { running, live: b.live === true });
         return r.ok ? json({ ok: true, data: { pending: pendingInterjectCount(target) } }) : json({ ok: false, code: r.code, error: r.reason });
       }
@@ -8203,7 +8241,7 @@ return Bun.serve({
         // interject store (delivered into the turn at its next tool boundary). Attach BEFORE queueing:
         // if the turn ended in the race, fall through to a normal prompt and no orphan note is left.
         const runPrompt = async (emit: (e: unknown) => void, connectionAbort: AbortSignal) => {
-          const execution = backend.prompt(modelPrompt, emit, imgs, { signal: connectionAbort, prompt, requestId });
+          const execution = backend.prompt(modelPrompt, emit, imgs, { signal: connectionAbort, prompt, requestId, guest: turnFrom !== undefined });
           // Sharing observes execution independently of the originating browser connection.
           const shared = collabManager.active ? backend.attachTurn((event) => {
             try { collabManager.tapEvent(event as unknown as Parameters<typeof collabManager.tapEvent>[0]); } catch { /* non-fatal */ }
@@ -8225,6 +8263,7 @@ return Bun.serve({
           return ndjsonStream("chat-interject", async (emit, connectionAbort) => {
             const attachment = backend.attachTurn(emit, activeTurn.turnId, connectionAbort);
             if (!attachment.attached || !attachment.running) { attachment.detach(); await runPrompt(emit, connectionAbort); return; }
+            if (noteText && turnFrom !== undefined) backend.guestSpoke(); // P-AUTO.FULL2 (ADR-0865)
             if (noteText) addInterject("master", noteText);
             try { await attachment.ended; } finally { attachment.detach(); }
           }, req.signal);
@@ -8625,6 +8664,7 @@ process.env.LUCID_TOOL_META_URL = `http://127.0.0.1:${server.port}/api/tool/meta
 process.env.LUCID_STREAM_BEAT_URL = `http://127.0.0.1:${server.port}/api/agent/beat?t=${AGENT_TOKEN}`;
 // P-USAGE.1 (ADR-0790): usage_capture_extension (master and lanes) POSTs each response's rate-limit headers here.
 process.env.LUCID_WEB_READ_URL = `http://127.0.0.1:${server.port}/api/agent/web-read?t=${AGENT_TOKEN}`; // P-EGRESS.3: harness/omp/web_read_gate.ts
+process.env.LUCID_TOOL_APPROVAL_URL = `http://127.0.0.1:${server.port}/api/agent/tool-approval?t=${AGENT_TOKEN}`; // P-AUTO.FULL2: harness/omp/call_gate.ts
 process.env.LUCID_USAGE_REPORT_URL = `http://127.0.0.1:${server.port}/api/usage/limits/report?t=${AGENT_TOKEN}`;
 process.env.LUCID_JUDGMENT_URL = `http://127.0.0.1:${server.port}/api/judgment/trace?t=${AGENT_TOKEN}`;
 // P-KG.3: the agent's memory_recall / memory_retain tools reach the UNLOCKED personal knowledge graph
