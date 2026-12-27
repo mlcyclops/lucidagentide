@@ -19,6 +19,8 @@ on.
 | `desktop/master_extensions.ts` (`MASTER_APPENDED_POLICY`, `MASTER_ENGINE_ENV`, `cliMasterSession` and its three lists: `src/policy.rs`) | `6e3c06b7271f80f7fdbda157e75a14c815d28a87` | `fd19459c`, with the rename |
 | `harness/omp/protection_refusal.ts` (`REPAIR`, the labels, `partLabel`, `protectionRefusal`: `src/refusal.rs`) | `7ad4ad693257976771a844e27f2934cc249a7670` | `fd19459c` |
 | `harness/prompt/assembler.ts` (the eight policy texts, copied to `policy/appended.txt` and `policy/master.txt`) | `4c416b7022e6913ff53d6f336dde1c3b9b6d4140` | `fd19459c` |
+| `desktop/start_folder.ts` (`src/start_folder.rs`: `startRoot`, `startFolder` and its check, `startBunfig`, `startTsconfig`, `userHome`, the env file reader, `ompFolders`, the user's own names, `assertNoProjectValues`, `startEnv`, `lucidStart`, `headLength`, `inWorkspace`) | `2a78495f8eb7a7bf669db4cba658eb6fb75e308e` | `fd19459c` |
+| `desktop/omp_bin.ts` (`src/omp_launch.rs`: `bunIsolation`, `bunFlags` with the start folder's files, the POSIX half of the shim reader, `ompLaunchArgv`, `ompLaunch`, `ompSessionLaunch`, `ompEntryOf`, `ompHeadLength`) | `477365f2c94e7014bfb13a8ef624f7c5c09c75d8` | `fd19459c` |
 
 Sources that a module header names and that this crate does not port:
 
@@ -77,6 +79,27 @@ The help text, and what `stats` prints for one session, are compared with files 
   which the engine does and this program does not.
 - The policy texts are files (`policy/appended.txt`, `policy/master.txt`) that `export.ts` writes from the TypeScript
   constants. A test reads the template literals out of `harness/prompt/assembler.ts` and fails when a file differs.
+- The start of omp (`src/start_folder.rs`, `src/omp_launch.rs`) has no caller yet: the session modes still run the
+  TypeScript launcher. The slice that starts omp calls `lucid_start`, `omp_session_launch` and `in_workspace`.
+- The start folder is an argument: `bun_flags(start)`, `omp_launch(bin, bun, repo, start)`. The TypeScript checks the
+  folder again each time it names one of its files; here the caller checks it once (`lucid_start`) and passes it on.
+  The repo and Bun are arguments too; no Bun (`None`, or a name that is not an absolute path of a file that is there)
+  starts omp as `[omp]`.
+- `in_workspace` takes the folder the user is in as an argument, where the TypeScript reads the process's working
+  folder.
+- `lucid_start` without a data root takes the start root from the environment it is given (`LUCID_DATA_ROOT`,
+  `XDG_CONFIG_HOME`) and the system's home folder. The TypeScript reads the process's environment for it. The
+  temp folders the TypeScript uses under `bun test` (`defaultRoot`, `userHome`) are not ported.
+- The text in brackets after "so nothing was started" is the system's error as Rust words it (`File exists (os error
+  17)`), not as Node words it (`EEXIST: file already exists, mkdir ...`). The sentence before it is the same.
+- The new folder that is renamed into place is named `omp-start-<pid>-<time>-<count>`, not with six random letters.
+  It is made with `mkdir`, which fails when the name is taken, and is set to mode 0700 whatever the umask is.
+- Env files are read as Bun 1.4.4 and 1.5.0 read them (`util.parseEnv`, Bun's `src/dotenv/env_loader.rs`); the cases
+  in `start.json` hold the two equal. A name in a value that is a property of every JavaScript object
+  (`$constructor`) is filled with nothing here.
+- The Windows half is not ported, as the program is for Linux and macOS: the `omp.exe` and `omp.bunx` shim is not
+  read (omp starts as `[omp]` there), and paths are resolved by the POSIX rules. `start_root` and
+  `assert_no_project_values` keep their platform argument.
 
 ## Tests
 
@@ -137,3 +160,15 @@ read by their keys and not merged. `tests/args.rs` compares, for the session wit
 without a window and with one, with the user's own `--config`, `acp`, `acp --isolate` and `--mode rpc`, the whole
 argument list with `native/fixtures/lucid-cli/argv.json`, the refusal words with `refusal.json`, and the policy texts
 and the lists of `desktop/master_extensions.ts` with the TypeScript sources of the checkout.
+The start of omp, in `src/start_folder.rs` and `src/omp_launch.rs`. From `desktop/start_folder.test.ts`: the project's
+env file that names a shell prefix, the user's own values, the launch on LUCID's Bun and by omp's own launcher, the
+relative workspace, the start folder that cannot be made (both ways), LUCID's own file that is missing or not
+executable, and the start folder that holds anything else. Its tests of the engine's ACP client and of jobs are not
+this program's. From `desktop/omp_bin.test.ts`: the POSIX cases of `ompLaunchArgv`, with real files where the
+TypeScript passes readers in, and the entry and head of an argv; the Windows cases are not ported. From
+`harness/launcher/lucid_acp.test.ts`: the first nine entries of a Bun shim's launch, a relative workspace, a `--cwd`
+the user passes, and the run of a real Bun (the `bun` on PATH) with the flags in a project that plants a preload, env
+files and `tsconfig.json` paths. From `harness/launcher/launch_env.test.ts`: a start takes nothing from the project's
+`.env`; the part about omp's packages loading in the launcher has no counterpart. `start.json` holds what the
+TypeScript gives for a made-up install: the launch argv with a Bun, without one, with a launcher that is no Bun
+script, the refusals, and the tables for `inWorkspace`, `headLength`, `startRoot`, `parseEnv` and `startEnv`.

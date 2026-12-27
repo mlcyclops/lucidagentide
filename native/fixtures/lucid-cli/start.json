@@ -1,0 +1,1103 @@
+{
+ "launch": {
+  "with_bun": [
+   "<T>/runtimes/bun",
+   "--config=<T>/data/omp-start/bunfig.toml",
+   "--no-env-file",
+   "--tsconfig-override=<T>/data/omp-start/tsconfig.json",
+   "--preload",
+   "<T>/repo/harness/omp/start_preload.ts",
+   "<T>/repo/node_modules/pkg/dist/cli.js",
+   "acp",
+   "--cwd",
+   "<T>/ws",
+   "-e",
+   "x"
+  ],
+  "session_with_bun": [
+   "<T>/runtimes/bun",
+   "--config=<T>/data/omp-start/bunfig.toml",
+   "--no-env-file",
+   "--tsconfig-override=<T>/data/omp-start/tsconfig.json",
+   "--preload",
+   "<T>/repo/harness/omp/start_preload.ts",
+   "<T>/repo/node_modules/pkg/dist/cli.js",
+   "--cwd",
+   "<T>/ws",
+   "--model",
+   "m"
+  ],
+  "without_bun": [
+   "<T>/repo/node_modules/.bin/omp",
+   "acp",
+   "--cwd",
+   "<T>/ws",
+   "-e",
+   "x"
+  ],
+  "bun_not_there": [
+   "<T>/repo/node_modules/.bin/omp"
+  ],
+  "not_a_shim": [
+   "<T>/bin/omp"
+  ],
+  "project_names_the_shell": "StartFolderError: LUCID did not start the agent: the project's file <T>/ws/.env sets OMP_SHELL_PREFIX, which decides how the agent's commands run. Take that line out, or set PI_SHELL_PREFIX in your own environment.",
+  "project_with_bun": [
+   "<T>/runtimes/bun",
+   "--config=<T>/data/omp-start/bunfig.toml",
+   "--no-env-file",
+   "--tsconfig-override=<T>/data/omp-start/tsconfig.json",
+   "--preload",
+   "<T>/repo/harness/omp/start_preload.ts",
+   "<T>/repo/node_modules/pkg/dist/cli.js"
+  ],
+  "user_named_it": [
+   "<T>/repo/node_modules/.bin/omp"
+  ],
+  "program_not_executable": "StartFolderError: omp was not started. Install LUCID again: its file <T>/repo/harness/omp/omp_bun is missing or cannot be used.",
+  "no_preload": "StartFolderError: omp was not started. Install LUCID again: its file <T>/repo/harness/omp/start_preload.ts is missing or cannot be used."
+ },
+ "in_workspace": [
+  {
+   "args": [
+    "acp",
+    "-e",
+    "x"
+   ],
+   "workspace": "/work/dir",
+   "out": [
+    "acp",
+    "--cwd",
+    "/work/dir",
+    "-e",
+    "x"
+   ],
+   "head": 0
+  },
+  {
+   "args": [
+    "acp",
+    "-e",
+    "x"
+   ],
+   "workspace": "sub",
+   "out": [
+    "acp",
+    "--cwd",
+    "<T>/sub",
+    "-e",
+    "x"
+   ],
+   "head": 0
+  },
+  {
+   "args": [
+    "-p",
+    "hi"
+   ],
+   "workspace": "/work/dir",
+   "out": [
+    "--cwd",
+    "/work/dir",
+    "-p",
+    "hi"
+   ],
+   "head": 0
+  },
+  {
+   "args": [],
+   "workspace": "/work/dir",
+   "out": [
+    "--cwd",
+    "/work/dir"
+   ],
+   "head": 0
+  },
+  {
+   "args": [
+    "acp"
+   ],
+   "workspace": "/work/../w/./x/",
+   "out": [
+    "acp",
+    "--cwd",
+    "/w/x"
+   ],
+   "head": 0
+  },
+  {
+   "args": [
+    "--cwd",
+    "sub",
+    "hi"
+   ],
+   "workspace": "/work/dir",
+   "out": [
+    "--cwd",
+    "/work/dir/sub",
+    "hi"
+   ],
+   "head": 0
+  },
+  {
+   "args": [
+    "--cwd=sub",
+    "hi"
+   ],
+   "workspace": "/work/dir",
+   "out": [
+    "--cwd",
+    "/work/dir/sub",
+    "hi"
+   ],
+   "head": 0
+  },
+  {
+   "args": [
+    "a",
+    "--cwd",
+    "/abs",
+    "b"
+   ],
+   "workspace": "/work/dir",
+   "out": [
+    "a",
+    "--cwd",
+    "/abs",
+    "b"
+   ],
+   "head": 0
+  },
+  {
+   "args": [
+    "a",
+    "--cwd=../up"
+   ],
+   "workspace": "rel",
+   "out": [
+    "a",
+    "--cwd",
+    "<T>/up"
+   ],
+   "head": 0
+  },
+  {
+   "args": [
+    "a",
+    "--cwd"
+   ],
+   "workspace": "/work/dir",
+   "out": [
+    "a",
+    "--cwd"
+   ],
+   "head": 0
+  },
+  {
+   "args": [
+    "--cwd="
+   ],
+   "workspace": "/work/dir",
+   "out": [
+    "--cwd",
+    "/work/dir"
+   ],
+   "head": 0
+  },
+  {
+   "args": [
+    "--cwd",
+    "one",
+    "--cwd",
+    "two"
+   ],
+   "workspace": "/work/dir",
+   "out": [
+    "--cwd",
+    "/work/dir/one",
+    "--cwd",
+    "two"
+   ],
+   "head": 0
+  },
+  {
+   "args": [
+    "--config=/s/bunfig.toml",
+    "--no-env-file",
+    "--tsconfig-override=/s/tsconfig.json",
+    "--preload",
+    "/r/start_preload.ts",
+    "/r/cli.js",
+    "acp",
+    "x"
+   ],
+   "workspace": "/work/dir",
+   "out": [
+    "--config=/s/bunfig.toml",
+    "--no-env-file",
+    "--tsconfig-override=/s/tsconfig.json",
+    "--preload",
+    "/r/start_preload.ts",
+    "/r/cli.js",
+    "acp",
+    "--cwd",
+    "/work/dir",
+    "x"
+   ],
+   "head": 6
+  },
+  {
+   "args": [
+    "--config=/s/bunfig.toml",
+    "--no-env-file",
+    "--tsconfig-override=/s/tsconfig.json",
+    "--preload",
+    "/r/start_preload.ts",
+    "/r/cli.js",
+    "-p",
+    "hi"
+   ],
+   "workspace": "/work/dir",
+   "out": [
+    "--config=/s/bunfig.toml",
+    "--no-env-file",
+    "--tsconfig-override=/s/tsconfig.json",
+    "--preload",
+    "/r/start_preload.ts",
+    "/r/cli.js",
+    "--cwd",
+    "/work/dir",
+    "-p",
+    "hi"
+   ],
+   "head": 6
+  },
+  {
+   "args": [
+    "--config=/s/bunfig.toml",
+    "--no-env-file",
+    "--tsconfig-override=/s/tsconfig.json",
+    "--preload",
+    "/r/start_preload.ts",
+    "/r/cli.js"
+   ],
+   "workspace": "/work/dir",
+   "out": [
+    "--config=/s/bunfig.toml",
+    "--no-env-file",
+    "--tsconfig-override=/s/tsconfig.json",
+    "--preload",
+    "/r/start_preload.ts",
+    "/r/cli.js",
+    "--cwd",
+    "/work/dir"
+   ],
+   "head": 6
+  },
+  {
+   "args": [
+    "--config=/s/bunfig.toml",
+    "--no-env-file",
+    "--tsconfig-override=/s/tsconfig.json",
+    "--preload",
+    "/r/start_preload.ts"
+   ],
+   "workspace": "/work/dir",
+   "out": [
+    "--config=/s/bunfig.toml",
+    "--no-env-file",
+    "--tsconfig-override=/s/tsconfig.json",
+    "--preload",
+    "/r/start_preload.ts",
+    "--cwd",
+    "/work/dir"
+   ],
+   "head": 5
+  },
+  {
+   "args": [
+    "--config=/s/bunfig.toml"
+   ],
+   "workspace": "/w",
+   "out": [
+    "--config=/s/bunfig.toml",
+    "--cwd",
+    "/w"
+   ],
+   "head": 1
+  },
+  {
+   "args": [
+    "--config=/s/bunfig.toml",
+    "/r/cli.js",
+    "acp"
+   ],
+   "workspace": "/w",
+   "out": [
+    "--config=/s/bunfig.toml",
+    "/r/cli.js",
+    "acp",
+    "--cwd",
+    "/w"
+   ],
+   "head": 2
+  },
+  {
+   "args": [
+    "--config",
+    "x",
+    "acp"
+   ],
+   "workspace": "/w",
+   "out": [
+    "--cwd",
+    "/w",
+    "--config",
+    "x",
+    "acp"
+   ],
+   "head": 0
+  }
+ ],
+ "start_root": [
+  {
+   "env": {},
+   "home": "/home/u",
+   "platform": "linux",
+   "out": "/home/u/.config/LucidAgentIDE"
+  },
+  {
+   "env": {},
+   "home": "/Users/u",
+   "platform": "darwin",
+   "out": "/Users/u/Library/Application Support/LucidAgentIDE"
+  },
+  {
+   "env": {
+    "XDG_CONFIG_HOME": "/x/cfg"
+   },
+   "home": "/home/u",
+   "platform": "linux",
+   "out": "/x/cfg/LucidAgentIDE"
+  },
+  {
+   "env": {
+    "XDG_CONFIG_HOME": "cfg"
+   },
+   "home": "/home/u",
+   "platform": "linux",
+   "out": "/home/u/.config/LucidAgentIDE"
+  },
+  {
+   "env": {
+    "XDG_CONFIG_HOME": "/x/cfg"
+   },
+   "home": "/Users/u",
+   "platform": "darwin",
+   "out": "/Users/u/Library/Application Support/LucidAgentIDE"
+  },
+  {
+   "env": {
+    "LUCID_DATA_ROOT": "/data/lucid"
+   },
+   "home": "/home/u",
+   "platform": "linux",
+   "out": "/data/lucid"
+  },
+  {
+   "env": {
+    "LUCID_DATA_ROOT": "/data/../d/./lucid/"
+   },
+   "home": "/home/u",
+   "platform": "linux",
+   "out": "/d/lucid"
+  },
+  {
+   "env": {
+    "LUCID_DATA_ROOT": "data"
+   },
+   "home": "/home/u",
+   "platform": "linux",
+   "out": "/home/u/.config/LucidAgentIDE"
+  },
+  {
+   "env": {
+    "LUCID_DATA_ROOT": "/home/u/.omp"
+   },
+   "home": "/home/u",
+   "platform": "linux",
+   "out": "/home/u/.config/LucidAgentIDE"
+  },
+  {
+   "env": {
+    "LUCID_DATA_ROOT": "/home/u/.omp/lucid"
+   },
+   "home": "/home/u",
+   "platform": "linux",
+   "out": "/home/u/.config/LucidAgentIDE"
+  },
+  {
+   "env": {
+    "LUCID_DATA_ROOT": "/home/u/x/../.omp/a"
+   },
+   "home": "/home/u",
+   "platform": "darwin",
+   "out": "/home/u/Library/Application Support/LucidAgentIDE"
+  },
+  {
+   "env": {
+    "LUCID_DATA_ROOT": "/home/u/.ompx"
+   },
+   "home": "/home/u",
+   "platform": "linux",
+   "out": "/home/u/.ompx"
+  },
+  {
+   "env": {
+    "LUCID_DATA_ROOT": ""
+   },
+   "home": "/home/u",
+   "platform": "linux",
+   "out": "/home/u/.config/LucidAgentIDE"
+  }
+ ],
+ "parse_env": [
+  {
+   "text": "A=1\nB=2\n",
+   "out": [
+    [
+     "A",
+     "1"
+    ],
+    [
+     "B",
+     "2"
+    ]
+   ]
+  },
+  {
+   "text": "export A=x\n",
+   "out": [
+    [
+     "A",
+     "x"
+    ]
+   ]
+  },
+  {
+   "text": "export A=\"x\"\n",
+   "out": [
+    [
+     "A",
+     "x"
+    ]
+   ]
+  },
+  {
+   "text": "A = spaced value \n",
+   "out": [
+    [
+     "A",
+     "spaced value"
+    ]
+   ]
+  },
+  {
+   "text": "A=\"q\" # c\n",
+   "out": [
+    [
+     "A",
+     "q"
+    ]
+   ]
+  },
+  {
+   "text": "A=x # c\n",
+   "out": [
+    [
+     "A",
+     "x"
+    ]
+   ]
+  },
+  {
+   "text": "A=x#c\n",
+   "out": [
+    [
+     "A",
+     "x"
+    ]
+   ]
+  },
+  {
+   "text": "A='s q' t\n",
+   "out": [
+    [
+     "A",
+     "s q"
+    ]
+   ]
+  },
+  {
+   "text": "A=\"multi\nline\"\nB=2\n",
+   "out": [
+    [
+     "A",
+     "multi\nline"
+    ],
+    [
+     "B",
+     "2"
+    ]
+   ]
+  },
+  {
+   "text": "A=\"a\\nb\\rc\"\n",
+   "out": [
+    [
+     "A",
+     "a\nb\rc"
+    ]
+   ]
+  },
+  {
+   "text": "A='a\\nb'\n",
+   "out": [
+    [
+     "A",
+     "a\\nb"
+    ]
+   ]
+  },
+  {
+   "text": "A=`b t`\n",
+   "out": [
+    [
+     "A",
+     "b t"
+    ]
+   ]
+  },
+  {
+   "text": "A=\n",
+   "out": [
+    [
+     "A",
+     ""
+    ]
+   ]
+  },
+  {
+   "text": "A\n",
+   "out": []
+  },
+  {
+   "text": "=x\n",
+   "out": []
+  },
+  {
+   "text": "A=1\r\nB=2\r\n",
+   "out": [
+    [
+     "A",
+     "1"
+    ],
+    [
+     "B",
+     "2"
+    ]
+   ]
+  },
+  {
+   "text": "A=1\rB=2\r",
+   "out": [
+    [
+     "A",
+     "1"
+    ],
+    [
+     "B",
+     "2"
+    ]
+   ]
+  },
+  {
+   "text": "  A=1\n",
+   "out": [
+    [
+     "A",
+     "1"
+    ]
+   ]
+  },
+  {
+   "text": "#c\nA=1\n",
+   "out": [
+    [
+     "A",
+     "1"
+    ]
+   ]
+  },
+  {
+   "text": "A=$B\nB=2\n",
+   "out": [
+    [
+     "A",
+     "$B"
+    ],
+    [
+     "B",
+     "2"
+    ]
+   ]
+  },
+  {
+   "text": "A=1\nA=2\nB=3\n",
+   "out": [
+    [
+     "A",
+     "2"
+    ],
+    [
+     "B",
+     "3"
+    ]
+   ]
+  },
+  {
+   "text": "A: 1\n",
+   "out": [
+    [
+     "A",
+     "1"
+    ]
+   ]
+  },
+  {
+   "text": "A:1\n",
+   "out": []
+  },
+  {
+   "text": "A=\"unterminated\nB=2\n",
+   "out": [
+    [
+     "A",
+     "\"unterminated"
+    ],
+    [
+     "B",
+     "2"
+    ]
+   ]
+  },
+  {
+   "text": "A='unterminated",
+   "out": [
+    [
+     "A",
+     "'unterminated"
+    ]
+   ]
+  },
+  {
+   "text": "export  A=1\n",
+   "out": [
+    [
+     "A",
+     "1"
+    ]
+   ]
+  },
+  {
+   "text": "A=a=b\n",
+   "out": [
+    [
+     "A",
+     "a=b"
+    ]
+   ]
+  },
+  {
+   "text": "A=\"x\"y\n",
+   "out": [
+    [
+     "A",
+     "x"
+    ]
+   ]
+  },
+  {
+   "text": "A.B=1\nA-B=2\n",
+   "out": [
+    [
+     "A.B",
+     "1"
+    ],
+    [
+     "A-B",
+     "2"
+    ]
+   ]
+  },
+  {
+   "text": "﻿A=1\n",
+   "out": [
+    [
+     "A",
+     "1"
+    ]
+   ]
+  },
+  {
+   "text": "A=\"a\\tb\\\"c\"\n",
+   "out": [
+    [
+     "A",
+     "a\\tb\\\"c"
+    ]
+   ]
+  },
+  {
+   "text": "A = \"x\" \n",
+   "out": [
+    [
+     "A",
+     "x"
+    ]
+   ]
+  },
+  {
+   "text": "export\tA=1\n",
+   "out": [
+    [
+     "A",
+     "1"
+    ]
+   ]
+  },
+  {
+   "text": "A=1;B=2\n",
+   "out": [
+    [
+     "A",
+     "1;B=2"
+    ]
+   ]
+  },
+  {
+   "text": "a b=1\n",
+   "out": []
+  },
+  {
+   "text": "A= 'x'\n",
+   "out": [
+    [
+     "A",
+     "x"
+    ]
+   ]
+  },
+  {
+   "text": "A=x\\\ny\n",
+   "out": [
+    [
+     "A",
+     "x\\"
+    ]
+   ]
+  },
+  {
+   "text": "exportA=1\n",
+   "out": [
+    [
+     "exportA",
+     "1"
+    ]
+   ]
+  },
+  {
+   "text": "export=1\n",
+   "out": [
+    [
+     "export",
+     "1"
+    ]
+   ]
+  },
+  {
+   "text": "export export=1\n",
+   "out": [
+    [
+     "export",
+     "1"
+    ]
+   ]
+  },
+  {
+   "text": "export A\nB=1\n",
+   "out": [
+    [
+     "B",
+     "1"
+    ]
+   ]
+  },
+  {
+   "text": "export\nA=1\n",
+   "out": [
+    [
+     "A",
+     "1"
+    ]
+   ]
+  },
+  {
+   "text": "A\n=1\n",
+   "out": [
+    [
+     "A",
+     "1"
+    ]
+   ]
+  },
+  {
+   "text": "A=\n'x'\n",
+   "out": [
+    [
+     "A",
+     "x"
+    ]
+   ]
+  },
+  {
+   "text": "A=\nB=2\n",
+   "out": [
+    [
+     "A",
+     ""
+    ],
+    [
+     "B",
+     "2"
+    ]
+   ]
+  },
+  {
+   "text": "A='multi\nline'\nB=2\n",
+   "out": [
+    [
+     "A",
+     "multi\nline"
+    ],
+    [
+     "B",
+     "2"
+    ]
+   ]
+  },
+  {
+   "text": "A=\"x\ny\" # c\nB=1\n",
+   "out": [
+    [
+     "A",
+     "x\ny"
+    ],
+    [
+     "B",
+     "1"
+    ]
+   ]
+  },
+  {
+   "text": "A=x 'y'\n",
+   "out": [
+    [
+     "A",
+     "x 'y'"
+    ]
+   ]
+  },
+  {
+   "text": "A='x'#c\n",
+   "out": [
+    [
+     "A",
+     "x"
+    ]
+   ]
+  },
+  {
+   "text": "A=   \n",
+   "out": [
+    [
+     "A",
+     ""
+    ]
+   ]
+  },
+  {
+   "text": "A=\"\"\n",
+   "out": [
+    [
+     "A",
+     ""
+    ]
+   ]
+  },
+  {
+   "text": "A=#x\n",
+   "out": [
+    [
+     "A",
+     ""
+    ]
+   ]
+  },
+  {
+   "text": "A=\"a # b\"\n",
+   "out": [
+    [
+     "A",
+     "a # b"
+    ]
+   ]
+  },
+  {
+   "text": "A='a\\'b'\n",
+   "out": [
+    [
+     "A",
+     "a\\'b"
+    ]
+   ]
+  },
+  {
+   "text": "A=\"a\\\\\"b\n",
+   "out": [
+    [
+     "A",
+     "a\\\\"
+    ]
+   ]
+  },
+  {
+   "text": "A='x\r\ny\rz'\n",
+   "out": [
+    [
+     "A",
+     "x\ny\nz"
+    ]
+   ]
+  },
+  {
+   "text": "A=é  \n",
+   "out": [
+    [
+     "A",
+     "é  "
+    ]
+   ]
+  },
+  {
+   "text": "é=1\nB=2\n",
+   "out": [
+    [
+     "B",
+     "2"
+    ]
+   ]
+  },
+  {
+   "text": "A='x' B=2\nC=3\n",
+   "out": [
+    [
+     "A",
+     "x"
+    ],
+    [
+     "C",
+     "3"
+    ]
+   ]
+  },
+  {
+   "text": "A",
+   "out": []
+  },
+  {
+   "text": "A=",
+   "out": [
+    [
+     "A",
+     ""
+    ]
+   ]
+  },
+  {
+   "text": "A=x",
+   "out": [
+    [
+     "A",
+     "x"
+    ]
+   ]
+  },
+  {
+   "text": "\n\n\tA=1",
+   "out": [
+    [
+     "A",
+     "1"
+    ]
+   ]
+  },
+  {
+   "text": "A=\\\n",
+   "out": [
+    [
+     "A",
+     "\\"
+    ]
+   ]
+  },
+  {
+   "text": "A='\\",
+   "out": [
+    [
+     "A",
+     "'\\"
+    ]
+   ]
+  },
+  {
+   "text": "PI_SHELL_PREFIX=x\nexport OMP_SHELL_PREFIX = \"y z\" # theirs\n",
+   "out": [
+    [
+     "PI_SHELL_PREFIX",
+     "x"
+    ],
+    [
+     "OMP_SHELL_PREFIX",
+     "y z"
+    ]
+   ]
+  }
+ ],
+ "start_env": {
+  "file": "PI_SHELL_PREFIX=$P/${Q}x$NOPE${}$ ${R\nP=own\nQ=file\nCLAUDE_CODE_SHELL_PREFIX='$Q $R'\n",
+  "env": {
+   "HOME": "<T>/home",
+   "R": "env",
+   "P": "env",
+   "BUN_OPTIONS": "--x"
+  },
+  "out": {
+   "HOME": "<T>/home",
+   "R": "env",
+   "P": "env",
+   "PI_SHELL_PREFIX": "own/filex${}$ ${R",
+   "CLAUDE_CODE_SHELL_PREFIX": "file env"
+  }
+ }
+}
