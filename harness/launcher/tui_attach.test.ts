@@ -51,6 +51,9 @@ function todayArgs(env: Record<string, string | undefined>, passthru: string[]):
     lucidTheme: existsSync(a.lucidTheme) ? a.lucidTheme : undefined,
     lucidWelcome: wantWelcome && existsSync(a.lucidWelcome) ? a.lucidWelcome : undefined,
     quietConfig: wantWelcome && existsSync(a.lucidTuiConfig) ? a.lucidTuiConfig : undefined,
+    // Addendum C1 (Lead Ruling, round 5): the two cache overlays are on every `lucid tui`, engine or not.
+    acpConfig: a.acpConfig,
+    tuiSession: a.lucidTuiSession,
     passthru,
   });
 }
