@@ -61,14 +61,15 @@ fn build(home: &Path, tree: &[Value]) {
                 fs::write(&p, text).expect("file");
             }
             "link" => std::os::unix::fs::symlink(str_of(e, "target"), &p).expect("link"),
-            "fifo" => rustix::fs::mknodat(
-                rustix::fs::CWD,
-                &p,
-                rustix::fs::FileType::Fifo,
-                rustix::fs::Mode::from_raw_mode(0o644),
-                0,
-            )
-            .expect("fifo"),
+            // `mkfifo` as the generator makes it: rustix has no `mknodat` on macOS.
+            "fifo" => assert!(
+                std::process::Command::new("mkfifo")
+                    .arg(&p)
+                    .status()
+                    .expect("mkfifo runs")
+                    .success(),
+                "mkfifo"
+            ),
             other => panic!("unknown kind {other}"),
         }
     }
