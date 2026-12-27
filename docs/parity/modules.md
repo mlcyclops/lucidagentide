@@ -24,6 +24,7 @@ Generated from `staging/rust-integration` @ 83896e85 by a static import scan of 
 | `lucid-session` | 17 | 1489 | lucid-base, lucid-policy, lucid-models, lucid-workspace, lucid-skills | session ownership/steps/transfer, turns log/recovery, chat gate/stream, tool input/failure, ailoc logs |
 | `lucid-relay-client` | 42 | 8832 | lucid-base, lucid-policy, lucid-skills | collab relay client, signaling, WebRTC session, controller store/routes, remote spokes |
 | `lucid-features` | 53 | 11376 | lucid-base, lucid-attach, lucid-policy, lucid-vault, lucid-models, lucid-jobs, lucid-workspace, lucid-skills, lucid-session, lucid-relay-client | app glue that ties several crates together (ask_lucid, attention, agent run, fleet lanes, *_routes): port last |
+| `lucid-cli` | 1 | 103 | lucid-base, lucid-features | the terminal program `lucid` (ADR-R012): which mode an argv is, help, `stats`, and the start of omp with its gate; a mode that is not ported yet runs `harness/launcher/lucid_acp.ts` on Bun |
 
 The crate graph is acyclic. To get there, modules that import upward (for example `fleet_lanes.ts`, `sessions.ts`, `vault_env.ts`, every `*_routes.ts` that wires stores together) moved into `lucid-features`, which is ported last.
 
@@ -67,6 +68,8 @@ flowchart BT
   lucid_features --> lucid_skills
   lucid_features --> lucid_vault
   lucid_features --> lucid_workspace
+  lucid_cli --> lucid_base
+  lucid_cli --> lucid_features
 ```
 
 ## Port order
@@ -457,6 +460,14 @@ Plan: `lucid-relay-client` shares wire types with `lucid-relay` by extracting th
 | `secret_routes.ts` | 201 | 10 | none | addon_seam, origin_guard, secret_fallback, secret_intake, secret_intake_view | acp_backend, dev |
 | `job_wake.ts` | 160 | 4 | 17 in job_wake.test.ts | os_schedule, scheduled_jobs | dev, job_scheduler |
 
+### lucid-cli
+
+The binary `lucid` (`native/crates/lucid-cli`, ADR-R012). Most of `harness/launcher/` is in the "Moves last" list below, so it has no row here; what the crate holds of each source is in its `PORTING.md`.
+
+| Module | Lines | Level | Tests | Imports (desktop) | Imported by |
+|---|---|---|---|---|---|
+| `harness/launcher/herd_cli.ts` | 103 | 2 | 6 in herd_cli.test.ts | exe_path, omp_bin, plugins/installed, start_folder | ../harness/launcher/job_cli, ../harness/launcher/lucid_acp |
+
 ## Kept in TypeScript (ADR-R010)
 
 These are not ported. A crate row, a folder row or a "Moves last" row for one of them records where it would belong
@@ -492,7 +503,7 @@ a row here, or `bun tools/parity_owners.ts` fails. These are targets: a row does
 | `harness/judgment/` | `lucid-features` |
 | `harness/kb/` | `lucid-skills` |
 | `harness/knowledge/` | `lucid-skills` |
-| `harness/launcher/` | `lucid-features` |
+| `harness/launcher/` | `lucid-cli` |
 | `harness/maintainer/` | `lucid-jobs` |
 | `harness/market/` | `lucid-skills` |
 | `harness/mcp/` | `lucid-features` |
