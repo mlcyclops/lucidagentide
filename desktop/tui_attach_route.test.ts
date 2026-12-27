@@ -206,4 +206,14 @@ describe("A2/A3: the minted channel key, its replay, its revocation and its pid"
       expect([400, 403, 409, 410, 422]).toContain(res.status);
     }
   });
+  test("A3: a pid that is alive but owned by another user is refused", async () => {
+    // A root-owned process above pid 1 (pid 1 is refused on its own): kill(pid, 0) is EPERM for a non-root run, so
+    // it is alive, but it is not a process this user's TUI could be.
+    expect(process.getuid?.()).not.toBe(0);
+    const ps = Bun.spawnSync(["ps", "-axo", "pid=,uid="]).stdout.toString();
+    const pid = ps.split("\n").map((l) => l.trim().split(/\s+/).map(Number)).find(([p, u]) => p! > 1 && u === 0)?.[0];
+    expect(pid).toBeGreaterThan(1);
+    const res = await attach(pid!);
+    expect([400, 403, 409, 410, 422]).toContain(res.status);
+  });
 });
