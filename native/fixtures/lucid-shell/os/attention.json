@@ -1,0 +1,3353 @@
+{
+ "prefs": [
+  {
+   "raw": null,
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   }
+  },
+  {
+   "raw": null,
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   }
+  },
+  {
+   "raw": "",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   }
+  },
+  {
+   "raw": "{bad",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   }
+  },
+  {
+   "raw": "[]",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   }
+  },
+  {
+   "raw": "{}",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   }
+  },
+  {
+   "raw": "{\"enabled\":false}",
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   }
+  },
+  {
+   "raw": {
+    "sound": true
+   },
+   "prefs": {
+    "enabled": true,
+    "sound": true,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   }
+  },
+  {
+   "raw": {
+    "enabled": 1,
+    "sound": "yes"
+   },
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   }
+  },
+  {
+   "raw": {
+    "kinds": []
+   },
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   }
+  },
+  {
+   "raw": {
+    "kinds": {
+     "done": false,
+     "stuck": 0,
+     "failed": true
+    }
+   },
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": false
+    }
+   }
+  },
+  {
+   "raw": "{\"enabled\":true,\"sound\":true,\"kinds\":{\"needs-approval\":false}}",
+   "prefs": {
+    "enabled": true,
+    "sound": true,
+    "kinds": {
+     "needs-approval": false,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   }
+  },
+  {
+   "raw": 42,
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   }
+  },
+  {
+   "raw": true,
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   }
+  }
+ ],
+ "text": [
+  {
+   "kind": "needs-approval",
+   "name": "An agent",
+   "title": "An agent needs your approval",
+   "body": "Open it to allow or deny the request."
+  },
+  {
+   "kind": "needs-approval",
+   "name": "Bob",
+   "title": "Agent \"Bob\" needs your approval",
+   "body": "Open it to allow or deny the request."
+  },
+  {
+   "kind": "needs-approval",
+   "name": "q\"t",
+   "title": "Agent \"q\"t\" needs your approval",
+   "body": "Open it to allow or deny the request."
+  },
+  {
+   "kind": "needs-input",
+   "name": "An agent",
+   "title": "An agent is waiting on you",
+   "body": "Open it to send the next prompt."
+  },
+  {
+   "kind": "needs-input",
+   "name": "Bob",
+   "title": "Agent \"Bob\" is waiting on you",
+   "body": "Open it to send the next prompt."
+  },
+  {
+   "kind": "needs-input",
+   "name": "q\"t",
+   "title": "Agent \"q\"t\" is waiting on you",
+   "body": "Open it to send the next prompt."
+  },
+  {
+   "kind": "stuck",
+   "name": "An agent",
+   "title": "An agent is likely stuck",
+   "body": "A running tool call shows no activity. Open it to stop the turn or restart the agent."
+  },
+  {
+   "kind": "stuck",
+   "name": "Bob",
+   "title": "Agent \"Bob\" is likely stuck",
+   "body": "A running tool call shows no activity. Open it to stop the turn or restart the agent."
+  },
+  {
+   "kind": "stuck",
+   "name": "q\"t",
+   "title": "Agent \"q\"t\" is likely stuck",
+   "body": "A running tool call shows no activity. Open it to stop the turn or restart the agent."
+  },
+  {
+   "kind": "done",
+   "name": "An agent",
+   "title": "An agent finished its turn",
+   "body": "Open it to review the result."
+  },
+  {
+   "kind": "done",
+   "name": "Bob",
+   "title": "Agent \"Bob\" finished its turn",
+   "body": "Open it to review the result."
+  },
+  {
+   "kind": "done",
+   "name": "q\"t",
+   "title": "Agent \"q\"t\" finished its turn",
+   "body": "Open it to review the result."
+  },
+  {
+   "kind": "failed",
+   "name": "An agent",
+   "title": "An agent stopped with an error",
+   "body": "Open it to see what went wrong."
+  },
+  {
+   "kind": "failed",
+   "name": "Bob",
+   "title": "Agent \"Bob\" stopped with an error",
+   "body": "Open it to see what went wrong."
+  },
+  {
+   "kind": "failed",
+   "name": "q\"t",
+   "title": "Agent \"q\"t\" stopped with an error",
+   "body": "Open it to see what went wrong."
+  }
+ ],
+ "wants": [
+  {
+   "kind": "needs-approval",
+   "notify": true,
+   "focused": false,
+   "viewing": null,
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": true
+  },
+  {
+   "kind": "needs-approval",
+   "notify": true,
+   "focused": false,
+   "viewing": null,
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-approval",
+   "notify": true,
+   "focused": false,
+   "viewing": null,
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": false,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-approval",
+   "notify": true,
+   "focused": false,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": true
+  },
+  {
+   "kind": "needs-approval",
+   "notify": true,
+   "focused": false,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-approval",
+   "notify": true,
+   "focused": false,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": false,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-approval",
+   "notify": true,
+   "focused": false,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": true
+  },
+  {
+   "kind": "needs-approval",
+   "notify": true,
+   "focused": false,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-approval",
+   "notify": true,
+   "focused": false,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": false,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-approval",
+   "notify": true,
+   "focused": true,
+   "viewing": null,
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": true
+  },
+  {
+   "kind": "needs-approval",
+   "notify": true,
+   "focused": true,
+   "viewing": null,
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-approval",
+   "notify": true,
+   "focused": true,
+   "viewing": null,
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": false,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-approval",
+   "notify": true,
+   "focused": true,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-approval",
+   "notify": true,
+   "focused": true,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-approval",
+   "notify": true,
+   "focused": true,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": false,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-approval",
+   "notify": true,
+   "focused": true,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": true
+  },
+  {
+   "kind": "needs-approval",
+   "notify": true,
+   "focused": true,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-approval",
+   "notify": true,
+   "focused": true,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": false,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-approval",
+   "notify": false,
+   "focused": false,
+   "viewing": null,
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-approval",
+   "notify": false,
+   "focused": false,
+   "viewing": null,
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-approval",
+   "notify": false,
+   "focused": false,
+   "viewing": null,
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": false,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-approval",
+   "notify": false,
+   "focused": false,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-approval",
+   "notify": false,
+   "focused": false,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-approval",
+   "notify": false,
+   "focused": false,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": false,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-approval",
+   "notify": false,
+   "focused": false,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-approval",
+   "notify": false,
+   "focused": false,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-approval",
+   "notify": false,
+   "focused": false,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": false,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-approval",
+   "notify": false,
+   "focused": true,
+   "viewing": null,
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-approval",
+   "notify": false,
+   "focused": true,
+   "viewing": null,
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-approval",
+   "notify": false,
+   "focused": true,
+   "viewing": null,
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": false,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-approval",
+   "notify": false,
+   "focused": true,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-approval",
+   "notify": false,
+   "focused": true,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-approval",
+   "notify": false,
+   "focused": true,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": false,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-approval",
+   "notify": false,
+   "focused": true,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-approval",
+   "notify": false,
+   "focused": true,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-approval",
+   "notify": false,
+   "focused": true,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": false,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-input",
+   "notify": true,
+   "focused": false,
+   "viewing": null,
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": true
+  },
+  {
+   "kind": "needs-input",
+   "notify": true,
+   "focused": false,
+   "viewing": null,
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-input",
+   "notify": true,
+   "focused": false,
+   "viewing": null,
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": false,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-input",
+   "notify": true,
+   "focused": false,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": true
+  },
+  {
+   "kind": "needs-input",
+   "notify": true,
+   "focused": false,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-input",
+   "notify": true,
+   "focused": false,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": false,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-input",
+   "notify": true,
+   "focused": false,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": true
+  },
+  {
+   "kind": "needs-input",
+   "notify": true,
+   "focused": false,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-input",
+   "notify": true,
+   "focused": false,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": false,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-input",
+   "notify": true,
+   "focused": true,
+   "viewing": null,
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": true
+  },
+  {
+   "kind": "needs-input",
+   "notify": true,
+   "focused": true,
+   "viewing": null,
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-input",
+   "notify": true,
+   "focused": true,
+   "viewing": null,
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": false,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-input",
+   "notify": true,
+   "focused": true,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-input",
+   "notify": true,
+   "focused": true,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-input",
+   "notify": true,
+   "focused": true,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": false,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-input",
+   "notify": true,
+   "focused": true,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": true
+  },
+  {
+   "kind": "needs-input",
+   "notify": true,
+   "focused": true,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-input",
+   "notify": true,
+   "focused": true,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": false,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-input",
+   "notify": false,
+   "focused": false,
+   "viewing": null,
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-input",
+   "notify": false,
+   "focused": false,
+   "viewing": null,
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-input",
+   "notify": false,
+   "focused": false,
+   "viewing": null,
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": false,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-input",
+   "notify": false,
+   "focused": false,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-input",
+   "notify": false,
+   "focused": false,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-input",
+   "notify": false,
+   "focused": false,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": false,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-input",
+   "notify": false,
+   "focused": false,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-input",
+   "notify": false,
+   "focused": false,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-input",
+   "notify": false,
+   "focused": false,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": false,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-input",
+   "notify": false,
+   "focused": true,
+   "viewing": null,
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-input",
+   "notify": false,
+   "focused": true,
+   "viewing": null,
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-input",
+   "notify": false,
+   "focused": true,
+   "viewing": null,
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": false,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-input",
+   "notify": false,
+   "focused": true,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-input",
+   "notify": false,
+   "focused": true,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-input",
+   "notify": false,
+   "focused": true,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": false,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-input",
+   "notify": false,
+   "focused": true,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-input",
+   "notify": false,
+   "focused": true,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "needs-input",
+   "notify": false,
+   "focused": true,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": false,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "stuck",
+   "notify": true,
+   "focused": false,
+   "viewing": null,
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": true
+  },
+  {
+   "kind": "stuck",
+   "notify": true,
+   "focused": false,
+   "viewing": null,
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "stuck",
+   "notify": true,
+   "focused": false,
+   "viewing": null,
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": false,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "stuck",
+   "notify": true,
+   "focused": false,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": true
+  },
+  {
+   "kind": "stuck",
+   "notify": true,
+   "focused": false,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "stuck",
+   "notify": true,
+   "focused": false,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": false,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "stuck",
+   "notify": true,
+   "focused": false,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": true
+  },
+  {
+   "kind": "stuck",
+   "notify": true,
+   "focused": false,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "stuck",
+   "notify": true,
+   "focused": false,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": false,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "stuck",
+   "notify": true,
+   "focused": true,
+   "viewing": null,
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": true
+  },
+  {
+   "kind": "stuck",
+   "notify": true,
+   "focused": true,
+   "viewing": null,
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "stuck",
+   "notify": true,
+   "focused": true,
+   "viewing": null,
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": false,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "stuck",
+   "notify": true,
+   "focused": true,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "stuck",
+   "notify": true,
+   "focused": true,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "stuck",
+   "notify": true,
+   "focused": true,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": false,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "stuck",
+   "notify": true,
+   "focused": true,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": true
+  },
+  {
+   "kind": "stuck",
+   "notify": true,
+   "focused": true,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "stuck",
+   "notify": true,
+   "focused": true,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": false,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "stuck",
+   "notify": false,
+   "focused": false,
+   "viewing": null,
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "stuck",
+   "notify": false,
+   "focused": false,
+   "viewing": null,
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "stuck",
+   "notify": false,
+   "focused": false,
+   "viewing": null,
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": false,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "stuck",
+   "notify": false,
+   "focused": false,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "stuck",
+   "notify": false,
+   "focused": false,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "stuck",
+   "notify": false,
+   "focused": false,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": false,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "stuck",
+   "notify": false,
+   "focused": false,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "stuck",
+   "notify": false,
+   "focused": false,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "stuck",
+   "notify": false,
+   "focused": false,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": false,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "stuck",
+   "notify": false,
+   "focused": true,
+   "viewing": null,
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "stuck",
+   "notify": false,
+   "focused": true,
+   "viewing": null,
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "stuck",
+   "notify": false,
+   "focused": true,
+   "viewing": null,
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": false,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "stuck",
+   "notify": false,
+   "focused": true,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "stuck",
+   "notify": false,
+   "focused": true,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "stuck",
+   "notify": false,
+   "focused": true,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": false,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "stuck",
+   "notify": false,
+   "focused": true,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "stuck",
+   "notify": false,
+   "focused": true,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "stuck",
+   "notify": false,
+   "focused": true,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": false,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "done",
+   "notify": true,
+   "focused": false,
+   "viewing": null,
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": true
+  },
+  {
+   "kind": "done",
+   "notify": true,
+   "focused": false,
+   "viewing": null,
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "done",
+   "notify": true,
+   "focused": false,
+   "viewing": null,
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": false
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "done",
+   "notify": true,
+   "focused": false,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": true
+  },
+  {
+   "kind": "done",
+   "notify": true,
+   "focused": false,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "done",
+   "notify": true,
+   "focused": false,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": false
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "done",
+   "notify": true,
+   "focused": false,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": true
+  },
+  {
+   "kind": "done",
+   "notify": true,
+   "focused": false,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "done",
+   "notify": true,
+   "focused": false,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": false
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "done",
+   "notify": true,
+   "focused": true,
+   "viewing": null,
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": true
+  },
+  {
+   "kind": "done",
+   "notify": true,
+   "focused": true,
+   "viewing": null,
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "done",
+   "notify": true,
+   "focused": true,
+   "viewing": null,
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": false
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "done",
+   "notify": true,
+   "focused": true,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "done",
+   "notify": true,
+   "focused": true,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "done",
+   "notify": true,
+   "focused": true,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": false
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "done",
+   "notify": true,
+   "focused": true,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": true
+  },
+  {
+   "kind": "done",
+   "notify": true,
+   "focused": true,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "done",
+   "notify": true,
+   "focused": true,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": false
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "done",
+   "notify": false,
+   "focused": false,
+   "viewing": null,
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "done",
+   "notify": false,
+   "focused": false,
+   "viewing": null,
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "done",
+   "notify": false,
+   "focused": false,
+   "viewing": null,
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": false
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "done",
+   "notify": false,
+   "focused": false,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "done",
+   "notify": false,
+   "focused": false,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "done",
+   "notify": false,
+   "focused": false,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": false
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "done",
+   "notify": false,
+   "focused": false,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "done",
+   "notify": false,
+   "focused": false,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "done",
+   "notify": false,
+   "focused": false,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": false
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "done",
+   "notify": false,
+   "focused": true,
+   "viewing": null,
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "done",
+   "notify": false,
+   "focused": true,
+   "viewing": null,
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "done",
+   "notify": false,
+   "focused": true,
+   "viewing": null,
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": false
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "done",
+   "notify": false,
+   "focused": true,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "done",
+   "notify": false,
+   "focused": true,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "done",
+   "notify": false,
+   "focused": true,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": false
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "done",
+   "notify": false,
+   "focused": true,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "done",
+   "notify": false,
+   "focused": true,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "done",
+   "notify": false,
+   "focused": true,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": false
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "failed",
+   "notify": true,
+   "focused": false,
+   "viewing": null,
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "failed",
+   "notify": true,
+   "focused": false,
+   "viewing": null,
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "failed",
+   "notify": true,
+   "focused": false,
+   "viewing": null,
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "failed",
+   "notify": true,
+   "focused": false,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "failed",
+   "notify": true,
+   "focused": false,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "failed",
+   "notify": true,
+   "focused": false,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "failed",
+   "notify": true,
+   "focused": false,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "failed",
+   "notify": true,
+   "focused": false,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "failed",
+   "notify": true,
+   "focused": false,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "failed",
+   "notify": true,
+   "focused": true,
+   "viewing": null,
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "failed",
+   "notify": true,
+   "focused": true,
+   "viewing": null,
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "failed",
+   "notify": true,
+   "focused": true,
+   "viewing": null,
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "failed",
+   "notify": true,
+   "focused": true,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "failed",
+   "notify": true,
+   "focused": true,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "failed",
+   "notify": true,
+   "focused": true,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "failed",
+   "notify": true,
+   "focused": true,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "failed",
+   "notify": true,
+   "focused": true,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "failed",
+   "notify": true,
+   "focused": true,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "failed",
+   "notify": false,
+   "focused": false,
+   "viewing": null,
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "failed",
+   "notify": false,
+   "focused": false,
+   "viewing": null,
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "failed",
+   "notify": false,
+   "focused": false,
+   "viewing": null,
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "failed",
+   "notify": false,
+   "focused": false,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "failed",
+   "notify": false,
+   "focused": false,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "failed",
+   "notify": false,
+   "focused": false,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "failed",
+   "notify": false,
+   "focused": false,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "failed",
+   "notify": false,
+   "focused": false,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "failed",
+   "notify": false,
+   "focused": false,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "failed",
+   "notify": false,
+   "focused": true,
+   "viewing": null,
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "failed",
+   "notify": false,
+   "focused": true,
+   "viewing": null,
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "failed",
+   "notify": false,
+   "focused": true,
+   "viewing": null,
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "failed",
+   "notify": false,
+   "focused": true,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "failed",
+   "notify": false,
+   "focused": true,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "failed",
+   "notify": false,
+   "focused": true,
+   "viewing": "L1",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "failed",
+   "notify": false,
+   "focused": true,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "failed",
+   "notify": false,
+   "focused": true,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": false,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  },
+  {
+   "kind": "failed",
+   "notify": false,
+   "focused": true,
+   "viewing": "L2",
+   "prefs": {
+    "enabled": true,
+    "sound": false,
+    "kinds": {
+     "needs-approval": true,
+     "needs-input": true,
+     "stuck": true,
+     "done": true
+    }
+   },
+   "wants": false
+  }
+ ]
+}

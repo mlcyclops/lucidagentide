@@ -1,0 +1,5 @@
+{"ok":true,"data":[
+{"id":"a1","goal":"Sweep for new TODOs and open one issue per cluster of findings in the backlog","condition":"rg TODO","command":"rg TODO","maxIters":6,"cadence":{"kind":"interval","everyMin":120},"enabled":true,"createdAt":1766300000000,"lastRunAt":1766303600000,"lastResult":"met: no new TODOs since the last sweep, nothing filed"},
+{"id":"a2","goal":"Run agent: crm-logger","condition":"Run agent: crm-logger","maxIters":6,"cadence":{"kind":"daily","hhmm":"08:30"},"enabled":false,"createdAt":1766300000000,"lastResult":"suspended: the agent is untrusted. Review + approve it in the Agent Builder, then re-arm","kind":"agent","agentSpecId":"agent_1","agentPrompt":"log new opportunities"},
+{"id":"a3","goal":"Keep the docs build green","condition":"bun run docs","maxIters":6,"cadence":{"kind":"interval","everyMin":15},"enabled":false,"createdAt":1766300000000}
+]}

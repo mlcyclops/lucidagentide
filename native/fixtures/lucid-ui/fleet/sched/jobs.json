@@ -1,0 +1,12 @@
+{"ok":true,"data":{"jobs":[
+{"id":"j1","name":"Nightly ticket triage","prompt":"Triage the new tickets in the portal queue, label each one and draft a reply for anything marked urgent.","cron":"0 2 * * *","armed":true,"autoApprove":false,"maxMinutes":60,"missed":"run-once","createdAt":1791381600000,"lastRunAt":1791338400000,"lastOutcome":"ok","nextFireAt":1791511200000,
+ "history":[{"startedAt":1791338400000,"endedAt":1791338820000,"outcome":"ok","laneId":"l1"},{"startedAt":1791252000000,"endedAt":1791255600000,"outcome":"timeout","note":"canceled after 60 min"},{"startedAt":1791165600000,"outcome":"waiting","note":"the agent is busy; the run starts when it is idle"}],
+ "target":{"laneId":"l1","name":"Customer Portal","cwd":"C:\\work\\portal","model":"anthropic/claude-haiku-5-5","repo":"https://github.com/acme/portal.git"},
+ "osTask":{"platform":"win32","registered":true}},
+{"id":"j2","name":"Weekly dependency sweep","prompt":"Update dependencies and open a PR.","cron":"30 18 * * 1-5","armed":true,"autoApprove":true,"maxMinutes":120,"missed":"skip","createdAt":1791381600000,"nextFireAt":1791491400000,"history":[],
+ "target":{"laneId":"l2","name":"Docs site","cwd":"/home/ana/docs"},
+ "osTask":{"platform":"win32","registered":false,"reason":"the schedule fires more than 48 times a day; LUCID must stay open for this job"}},
+{"id":"j3","name":"Release notes draft","prompt":"Draft release notes.","cron":"*/15 9-17 * * 1-5","armed":false,"autoApprove":false,"maxMinutes":60,"missed":"run-once","createdAt":1791381600000,"suspended":"the agent's folder no longer exists: /home/ana/old","nextFireAt":null,"history":[],
+ "target":{"laneId":"l9","name":"Old lane","cwd":"/home/ana/old"}}
+],"running":["j2"],"upcoming":[],"uiAttached":true,
+"externalWake":{"userOn":true,"on":true,"managed":null,"platform":"win32"}}}

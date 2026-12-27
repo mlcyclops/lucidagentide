@@ -2,7 +2,7 @@
 #
 # P-TUI.1 (ADR-0868, Ruling 4): the approval key of an extension tool whose ask exists only because of this overlay.
 # browser_extension.ts registers browser_open at the "exec" tier, and omp's default approval mode (yolo) runs every
-# tier unasked, so this key is what makes omp ask. Loaded by every acp_config.yml consumer (acp_backend ompConfigArgs,
+# tier unasked, so this key is what makes omp ask. Loaded by every acp_config.yml consumer (acp_backend ompConfigs,
 # `lucid acp`, `lucid rpc`) and by `lucid tui` whenever browser_extension.ts is on its argv (an engine with a GUI window).
 # Moved here from acp_config.yml unchanged.
 tools:

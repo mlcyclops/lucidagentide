@@ -12,8 +12,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   discoveryDir, discoveryPath, listDiscoveries, listNonceRecords, nonceDir, noncePath, parseDiscovery,
-  parseNonceRecord, pidAlive, pruneStaleDiscovery, readDiscovery, readNonceRecord, removeDiscovery,
-  resolveNonceGroup, verifyDiscovery, writeDiscovery, writeNonceRecord,
+  parseNonceRecord, pidAlive, pruneStaleDiscovery, readDiscovery, readNonceRecord, removeDiscovery, removeOwnDiscovery,
+  resolveNonceGroup, takeOwnPort, verifyDiscovery, writeDiscovery, writeNonceRecord,
 } from "./engine_discovery.ts";
 import type { EngineDiscovery } from "./engine_discovery.ts";
 
@@ -218,4 +218,40 @@ describe.skipIf(process.platform === "win32")("discovery trust on POSIX (P-WAKE.
       expect(listDiscoveries(dir)).toEqual([]);
     } finally { chmodSync(dir, 0o700); }
   });
+});
+
+describe("the own port of an engine behind a public one", () => {
+  test("is the one PORT names, and children get the public one as PORT", () => {
+    for (const own of ["41000", "0"]) {
+      const env: Record<string, string | undefined> = { PORT: own };
+      expect(takeOwnPort(env, 5319, false)).toBe(Number(own));
+      expect(env).toEqual({ PORT: "5319" });
+    }
+  });
+
+  test("on a socket file there is none, and children get the public one all the same", () => {
+    for (const env of [{ PORT: "0" }, {}] as Record<string, string | undefined>[]) {
+      expect(takeOwnPort(env, 5319, true)).toBeNull();
+      expect(env).toEqual({ PORT: "5319" });
+    }
+  });
+
+  test("without one, or with the public one, the start stops", () => {
+    for (const own of [undefined, ""]) expect(() => takeOwnPort({ PORT: own }, 5319, false)).toThrow("needs PORT");
+    for (const own of ["5319", "05319"]) expect(() => takeOwnPort({ PORT: own }, 5319, false)).toThrow("must differ");
+  });
+});
+
+test("an exit removes a discovery or nonce file only while it names that process", () => {
+  const dir = mkdtempSync(join(tmpdir(), "lucid-own-"));
+  try {
+    const d: EngineDiscovery = { v: 1, pid: 4242, port: 5319, nonce: "n", token: "t", version: "1", flavor: "agent", startedAt: "2026-01-01T00:00:00.000Z" };
+    const path = discoveryPath(dir, 5319);
+    writeDiscovery(path, d);
+    removeOwnDiscovery(path, 4243);
+    expect(readDiscovery(path)?.pid).toBe(4242);
+    removeOwnDiscovery(path, 4242);
+    expect(existsSync(path)).toBe(false);
+    removeOwnDiscovery(path, 4242); // gone already
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

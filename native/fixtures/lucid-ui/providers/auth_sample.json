@@ -1,0 +1,24 @@
+{
+  "ok": true,
+  "data": {
+    "gateway": [
+      { "id": "asksage", "name": "AskSage", "env": "ASKSAGE_API_KEY", "oauthId": "", "canOauth": false, "oauthActive": false, "keySet": false,
+        "fields": [{ "env": "ASKSAGE_BASE_URL", "label": "Base URL", "placeholder": "https://api.asksage.ai", "set": false }] }
+    ],
+    "majors": [
+      { "id": "anthropic", "name": "Anthropic \u00b7 Claude", "env": "ANTHROPIC_API_KEY", "oauthId": "anthropic", "canOauth": true, "oauthActive": true, "oauthIdentity": "alex@example.com", "keySet": false },
+      { "id": "openai", "name": "OpenAI \u00b7 ChatGPT", "env": "OPENAI_API_KEY", "oauthId": "openai-codex", "canOauth": true, "deviceOauthId": "openai-codex-device", "oauthActive": false, "keySet": true, "keyLast4": "9xQa" },
+      { "id": "google", "name": "Google \u00b7 Gemini", "env": "GEMINI_API_KEY", "oauthId": "google-gemini-cli", "canOauth": true, "oauthActive": false, "keySet": false,
+        "relogin": { "reason": "expired", "detail": "refresh failed" }, "restoreModel": "google-gemini-cli/gemini-3-pro" }
+    ],
+    "others": [
+      { "id": "deepseek", "name": "DeepSeek", "env": "DEEPSEEK_API_KEY", "oauthId": "", "canOauth": false, "oauthActive": false, "keySet": false },
+      { "id": "openrouter", "name": "OpenRouter", "env": "OPENROUTER_API_KEY", "oauthId": "", "canOauth": false, "oauthActive": false, "keySet": true, "keyLast4": "r0ut" },
+      { "id": "qwen-portal", "name": "Alibaba \u00b7 Qwen", "env": "", "oauthId": "qwen-portal", "canOauth": true, "oauthActive": false, "keySet": false },
+      { "id": "elevenlabs", "name": "ElevenLabs", "env": "ELEVENLABS_API_KEY", "oauthId": "", "canOauth": false, "oauthActive": false, "keySet": true, "keyLast4": "ab12" },
+      { "id": "typesafe", "name": "TypeSafe", "env": "TYPESAFE_API_KEY", "oauthId": "", "canOauth": false, "oauthActive": false, "keySet": false }
+    ],
+    "vault": { "custody": "libsecret", "state": "ok" },
+    "upgradedFrom": "2.5.4-beta.7"
+  }
+}

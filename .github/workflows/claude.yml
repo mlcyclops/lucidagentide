@@ -50,6 +50,10 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v7
 
+      # ADR-R008: harness/security/scanner_beside.test.ts runs the real program (and fails under CI when it is missing).
+      - name: Build lucid-scanner (Rust)
+        run: cargo build --release --locked --manifest-path native/lucid-scanner/Cargo.toml
+
       - name: Run Claude Code
         uses: anthropics/claude-code-action@v1
         with:

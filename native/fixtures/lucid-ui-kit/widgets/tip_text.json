@@ -1,0 +1,127 @@
+{
+ "parse": [
+  {
+   "raw": "",
+   "title": "",
+   "desc": "",
+   "name": "",
+   "esc": ""
+  },
+  {
+   "raw": "Edit this file",
+   "title": "",
+   "desc": "Edit this file",
+   "name": "Edit this file",
+   "esc": "Edit this file"
+  },
+  {
+   "raw": "Ask Lucid|A side conversation",
+   "title": "Ask Lucid",
+   "desc": "A side conversation",
+   "name": "Ask Lucid",
+   "esc": "Ask Lucid\\|A side conversation"
+  },
+  {
+   "raw": "T|a|b",
+   "title": "T",
+   "desc": "a|b",
+   "name": "T",
+   "esc": "T\\|a\\|b"
+  },
+  {
+   "raw": "a\\|b",
+   "title": "",
+   "desc": "a|b",
+   "name": "a|b",
+   "esc": "a\\\\|b"
+  },
+  {
+   "raw": "A \\| B|desc",
+   "title": "A | B",
+   "desc": "desc",
+   "name": "A | B",
+   "esc": "A \\\\| B\\|desc"
+  },
+  {
+   "raw": "   |  ",
+   "title": "   ",
+   "desc": "  ",
+   "name": "",
+   "esc": "   \\|  "
+  },
+  {
+   "raw": "  Send  ",
+   "title": "",
+   "desc": "  Send  ",
+   "name": "Send",
+   "esc": "  Send  "
+  },
+  {
+   "raw": "|x",
+   "title": "",
+   "desc": "x",
+   "name": "x",
+   "esc": "\\|x"
+  },
+  {
+   "raw": "x|",
+   "title": "x",
+   "desc": "",
+   "name": "x",
+   "esc": "x\\|"
+  },
+  {
+   "raw": "\\\\|y",
+   "title": "",
+   "desc": "\\|y",
+   "name": "\\|y",
+   "esc": "\\\\\\|y"
+  },
+  {
+   "raw": "C:\\Users\\me\\repo",
+   "title": "",
+   "desc": "C:\\Users\\me\\repo",
+   "name": "C:\\Users\\me\\repo",
+   "esc": "C:\\Users\\me\\repo"
+  },
+  {
+   "raw": "été|😀",
+   "title": "été",
+   "desc": "😀",
+   "name": "été",
+   "esc": "été\\|😀"
+  }
+ ],
+ "value": [
+  {
+   "title": "x|y",
+   "desc": "p|q",
+   "value": "x\\|y|p\\|q"
+  },
+  {
+   "title": "only|one",
+   "desc": null,
+   "value": "only\\|one"
+  },
+  {
+   "title": "Label",
+   "desc": "",
+   "value": "Label"
+  },
+  {
+   "title": "",
+   "desc": null,
+   "value": ""
+  },
+  {
+   "title": "a",
+   "desc": "b",
+   "value": "a|b"
+  },
+  {
+   "title": "C:\\path",
+   "desc": null,
+   "value": "C:\\path"
+  }
+ ]
+}

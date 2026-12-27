@@ -9,11 +9,12 @@
 // recordBlock is injected (a spy) so unit runs never touch the real ~/.omp/lucid-blocks.jsonl.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { GateDecision } from "../harness/security/gate.ts";
 import { inspectSkill, listSkills, removeSkill, rescanSkill, type SkillInfo } from "./skills_data.ts";
+import { trustEnableable } from "./skills_gov.ts";
 import { _resetScanVerdictsForTest, scanVerdicts } from "./skills_scan_log.ts";
 
 const skillMd = (name: string) =>
@@ -47,6 +48,7 @@ describe("listSkills — classify + trust + removable", () => {
     expect(alpha!.trust).toBe("untrusted");
     expect(alpha!.removable).toBe(true);
     expect(alpha!.invocation).toBe("/skill:sk-test-alpha");
+    expect(alpha!.enableable).toBe(true);
   });
   test("a .agents/skills skill is agents/trusted/immutable", async () => {
     const bravo = byName(await listSkills(ws), "sk-test-bravo");
@@ -54,6 +56,18 @@ describe("listSkills — classify + trust + removable", () => {
     expect(bravo!.root).toBe("agents");
     expect(bravo!.trust).toBe("trusted");
     expect(bravo!.removable).toBe(false);
+    expect(bravo!.enableable).toBe(true);
+  });
+
+  // The Rust app draws a switch only for `enableable: true` (skills_plugins/dir.rs) and its tests replay this
+  // fixture, so the fixture must not carry a field the engine does not send.
+  test("the Rust app's /api/skills fixture has the fields and the switch rule listSkills sends", async () => {
+    const sent = byName(await listSkills(ws), "sk-test-alpha")!;
+    const fixture = JSON.parse(readFileSync(new URL("../native/fixtures/lucid-ui/skills_plugins/replies/skills.json", import.meta.url), "utf8")) as { data: SkillInfo[] };
+    for (const row of fixture.data) {
+      expect(Object.keys(row).sort()).toEqual(Object.keys(sent).sort());
+      expect(row.enableable).toBe(trustEnableable(row.trust));
+    }
   });
 });
 
@@ -85,6 +99,12 @@ describe("rescanSkill — fail-closed + verdict recording", () => {
     const alpha = byName(await listSkills(ws), "sk-test-alpha");
     expect(alpha!.trust).toBe("quarantined");
     expect(alpha!.scanned?.findings).toBe(1);
+    expect(alpha!.enableable).toBe(false);
+  });
+
+  test("a SUSPICIOUS scan makes the skill non-enableable", async () => {
+    await rescanSkill("sk-test-alpha", ws, async () => decision({ trustLabel: "suspicious" }), noRecord);
+    expect(byName(await listSkills(ws), "sk-test-alpha")!.enableable).toBe(false);
   });
 
   test("a missing skill is not-found (no verdict recorded)", async () => {

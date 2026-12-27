@@ -1,0 +1,52 @@
+name: Scanner
+
+# The Python scanner and the Rust one (ADR-R008) must give the same replies. ci.yml runs for master only, so
+# this compares them on every base branch. On GitHub's own runner, so fork pull requests may run it too.
+
+on:
+  pull_request:
+    paths: &scanner-paths
+      - "scanner-sidecar/**"
+      - "native/lucid-scanner/**"
+      - "harness/security/scanner_*.ts"
+      - ".github/workflows/scanner.yml"
+  push:
+    branches: [staging/rust-integration]
+    paths: *scanner-paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scanner-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compare:
+    name: Python and Rust scanner agree
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - name: Build lucid-scanner
+        run: cargo build --release --locked --manifest-path native/lucid-scanner/Cargo.toml
+      - name: Scanner tests, and the two compared reply for reply
+        working-directory: scanner-sidecar
+        env:
+          LUCID_SCANNER_BIN: ${{ github.workspace }}/native/lucid-scanner/target/release/lucid-scanner
+        run: |
+          python -m pip install --upgrade pip pytest
+          python -m pytest
+      # A test there plants a unicodedata.py, which proves nothing with a Python that has the module built in.
+      - name: This Python loads unicodedata from a file
+        run: python -c "import sys; assert 'unicodedata' not in sys.builtin_module_names"
+      - name: The scanner client, with the built program
+        run: |
+          bun install --frozen-lockfile
+          bun test harness/security

@@ -1,0 +1,1 @@
+{"ok":true,"data":{"targets":[{"laneId":"l1","name":"Customer Portal","cwd":"C:\\work\\portal","model":"anthropic/claude-haiku-5-5","live":true,"repo":"https://github.com/acme/portal.git"},{"laneId":"l2","name":"Docs site","cwd":"/home/ana/docs","live":true},{"laneId":"l7","name":"Archive","cwd":"/home/ana/archive","live":false}]}}

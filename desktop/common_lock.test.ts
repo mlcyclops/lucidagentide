@@ -1,0 +1,153 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+// The TypeScript side alone, between real Bun and Node processes in a temporary folder. The tests against the Rust side,
+// and the 200 rounds of two starts at once, are in native/crates/lucid-base/tests/common_lock.rs.
+
+import { afterAll, expect, test } from "bun:test";
+import { type ChildProcessWithoutNullStreams, spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createServer } from "node:net";
+import { createInterface } from "node:readline";
+import { APP_ENDPOINT, APP_LOCK, appLock, groupLock, tryFileLock } from "./common_lock.ts";
+
+const CHILD = join(import.meta.dir, "scripts", "common_lock_child.ts");
+const node = spawnSync("node", ["-e", "process.exit(process.features.typescript && process.getBuiltinModule('node:sqlite') ? 0 : 1)"]).status === 0;
+const runtimes = node ? ["bun", "node"] : ["bun"];
+console.log(`common lock on ${process.platform}: ${runtimes.join(", ")}`);
+const pairs = runtimes.flatMap((a) => runtimes.map((b) => [a, b] as const));
+
+const dirs: string[] = [], children: ChildProcessWithoutNullStreams[] = [];
+const tempDir = () => { const d = mkdtempSync(join(tmpdir(), "lucid-common-lock-")); dirs.push(d); return d; };
+afterAll(async () => {
+  await Promise.all(children.map(end));
+  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+});
+
+/** Ends our own child hard and waits until it is gone. */
+const end = (c: ChildProcessWithoutNullStreams) => c.exitCode !== null || c.signalCode !== null
+  ? Promise.resolve()
+  : new Promise<void>((r) => { c.once("exit", () => r()); c.kill("SIGKILL"); });
+
+async function start(runtime: string, mode: string, dir: string, waitMs: number, value: string) {
+  const child = spawn(runtime, [CHILD, mode, dir, String(waitMs), value]);
+  children.push(child);
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  const hear = async () => (await lines.next()).value as string;
+  const say = (s: string) => child.stdin.write(`${s}\n`);
+  expect(await hear()).toBe("@@ready");
+  say("go");
+  return { child, hear, say, answer: await hear() };
+}
+
+for (const [a, b] of pairs) {
+  test(`${a} holds, ${b} hands over, then takes over from the killed holder`, async () => {
+    const dir = tempDir();
+    const first = await start(a, "app", dir, 20_000, "first");
+    expect(first.answer).toBe("@@primary");
+    expect((await start(b, "app", dir, 20_000, "lucid://auth?token=é😀")).answer).toBe("@@handed-over");
+    expect(await first.hear()).toBe("@@second lucid://auth?token=é😀");
+    await end(first.child);
+    expect(existsSync(join(dir, APP_ENDPOINT))).toBe(true);
+    expect((await start(b, "app", dir, 0, "next")).answer).toBe("@@primary");
+  }, 60_000);
+
+  test(`${a} writes a group, ${b} is refused until it is released`, async () => {
+    const dir = tempDir();
+    const first = await start(a, "group", dir, 0, "run-state");
+    expect(first.answer).toBe("@@primary");
+    const second = await start(b, "group", dir, 100, "run-state");
+    expect(second.answer).toBe("@@held");
+    first.say("release");
+    expect(await first.hear()).toBe("@@released");
+    second.say("go");
+    expect(await second.hear()).toBe("@@primary");
+  }, 60_000);
+}
+
+test("garbage collection does not drop a lock whose result nobody kept", async () => {
+  const dir = tempDir();
+  await (async () => { expect(await groupLock(dir, "x", 0)).not.toBeNull(); })();
+  Bun.gc(true);
+  await Bun.sleep(0);
+  Bun.gc(true);
+  for (const r of runtimes) expect((await start(r, "group", dir, 0, "x")).answer).toBe("@@held");
+}, 60_000);
+
+test("a second try in the same process is refused and does not drop the lock", async () => {
+  const dir = tempDir(), path = join(dir, "x.lock");
+  const lock = (await tryFileLock(path))!;
+  expect(await tryFileLock(path)).toBeNull();
+  lock.release();
+  lock.release(); // harmless
+  const again = await tryFileLock(path);
+  expect(again).not.toBeNull();
+  lock.release(); // an old handle has no say over the new lock
+  expect(await tryFileLock(path)).toBeNull();
+  again!.release();
+});
+
+test("the files are owner-only and nothing is written to the lock file", async () => {
+  const dir = tempDir();
+  const lock = await appLock(dir, [], () => true);
+  if (process.platform !== "win32") for (const f of [APP_LOCK, APP_ENDPOINT]) expect(statSync(join(dir, f)).mode & 0o777).toBe(0o600);
+  expect(statSync(join(dir, APP_LOCK)).size).toBe(0);
+  if (lock.kind !== "primary") throw new Error(lock.kind);
+  lock.release();
+  expect(existsSync(join(dir, APP_ENDPOINT))).toBe(false);
+  expect(existsSync(join(dir, APP_LOCK))).toBe(true);
+});
+
+test("bad input and an unusable lock file are errors, never a won lock", async () => {
+  const dir = tempDir();
+  for (const g of ["", "../x", "A", "a/b", "a\n", "a".repeat(65)]) await expect(groupLock(dir, g, 0)).rejects.toThrow("bad lock group name");
+  writeFileSync(join(dir, "bad.lock"), "x".repeat(4096));
+  await expect(tryFileLock(join(dir, "bad.lock"))).rejects.toThrow();
+  await expect(tryFileLock(join(dir, "missing", "x.lock"))).rejects.toThrow();
+});
+
+test("long arguments stop a start only when there is somebody to hand them to", async () => {
+  const dir = tempDir(), long = ["x".repeat(64 * 1024)];
+  const first = await appLock(dir, long, () => true, 0);
+  if (first.kind !== "primary") throw new Error(first.kind);
+  await expect(appLock(dir, long, () => true, 0)).rejects.toThrow("too long");
+  first.release();
+});
+
+test("a clock that is set back does not make the wait longer", async () => {
+  const dir = tempDir(), now = Date.now;
+  const lock = await groupLock(dir, "x", 0);
+  const start = performance.now();
+  try {
+    const second = groupLock(dir, "x", 100);
+    Date.now = () => now() - 10_000;
+    expect(await second).toBeNull();
+  } finally { Date.now = now; }
+  expect(performance.now() - start).toBeLessThan(5_000);
+  lock!.release();
+});
+
+for (const answers of [false, true]) {
+  test(`the same for the app lock, with a holder that ${answers ? "greets and then says nothing" : "is not reachable"}`, async () => {
+    const dir = tempDir(), now = Date.now;
+    const lock = (await tryFileLock(join(dir, APP_LOCK)))!;
+    let heard = "";
+    const holder = createServer((s) => { s.on("data", (d) => { heard += d; }); s.on("error", () => { /* the caller left */ }); s.write("h\n"); });
+    if (answers) {
+      await new Promise<void>((ok) => holder.listen(0, "127.0.0.1", ok));
+      const { port } = holder.address() as { port: number };
+      writeFileSync(join(dir, APP_ENDPOINT), JSON.stringify({ v: 1, port, hello: "h", key: "k" }));
+    }
+    const start = performance.now();
+    try {
+      const second = appLock(dir, ["x"], () => true, 200);
+      Date.now = () => now() - 10_000;
+      expect((await second).kind).toBe("held");
+    } finally { Date.now = now; holder.close(); }
+    expect(performance.now() - start).toBeLessThan(5_000);
+    expect(heard).toBe(answers ? 'k\n{"argv":["x"]}\n' : "");
+    lock.release();
+  }, 30_000);
+}

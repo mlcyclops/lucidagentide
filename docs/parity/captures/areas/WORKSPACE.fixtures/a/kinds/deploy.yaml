@@ -1,0 +1,8 @@
+service: checkout
+replicas: 3
+resources:
+  cpu: 500m
+  memory: 512Mi
+env:
+  - name: LOG_LEVEL
+    value: info

@@ -1,0 +1,47 @@
+[
+ {
+  "from": "http://localhost:47200/home",
+  "to": "http://localhost:47200/settings",
+  "allowed": true
+ },
+ {
+  "from": "http://localhost:47200/home",
+  "to": "https://example.com/",
+  "allowed": false
+ },
+ {
+  "from": "http://localhost:5319/preview",
+  "to": "http://localhost:5319/preview/next",
+  "allowed": false
+ },
+ {
+  "from": "http://localhost:47200/",
+  "to": "http://127.0.0.1:47200/",
+  "allowed": false
+ },
+ {
+  "from": "http://localhost:47200/",
+  "to": "http://localhost:47201/",
+  "allowed": false
+ },
+ {
+  "from": "",
+  "to": "http://localhost:47200/",
+  "allowed": false
+ },
+ {
+  "from": "http://127.0.0.1:47899/a",
+  "to": "http://127.0.0.1:47899/b?c",
+  "allowed": true
+ },
+ {
+  "from": "about:blank",
+  "to": "about:blank",
+  "allowed": false
+ },
+ {
+  "from": "http://localhost:47200/",
+  "to": "HTTP://LOCALHOST:47200/x",
+  "allowed": true
+ }
+]

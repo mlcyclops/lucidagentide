@@ -1,0 +1,116 @@
+nextRun	1795510800000	0 9 * * 1-5
+describe	Every weekday at 9:00 AM	0 9 * * 1-5	0
+describe	Once on Tue, Nov 24, 9:00 AM	0 9 * * 1-5	1
+nextRun	1795428900000	*/15 * * * *
+describe	*/15 * * * *	*/15 * * * *	0
+describe	*/15 * * * *	*/15 * * * *	1
+nextRun	1795428300000	5 */2 * * *
+describe	5 */2 * * *	5 */2 * * *	0
+describe	5 */2 * * *	5 */2 * * *	1
+nextRun	1796115600000	0 9 1,15 * *
+describe	Every Sun, Mon, Tue, Wed, Thu, Fri, Sat at 9:00 AM	0 9 1,15 * *	0
+describe	Once on Tue, Dec 1, 9:00 AM	0 9 1,15 * *	1
+nextRun	1795856400000	0 9 * * 0,6
+describe	Every Sun, Sat at 9:00 AM	0 9 * * 0,6	0
+describe	Once on Sat, Nov 28, 9:00 AM	0 9 * * 0,6	1
+nextRun	none	0 0 29 2 *
+describe	Monthly on the 29th at 12:00 AM	0 0 29 2 *	0
+describe	Once at 12:00 AM	0 0 29 2 *	1
+nextRun	1798707600000	0 9 31 * *
+describe	Monthly on the 31st at 9:00 AM	0 9 31 * *	0
+describe	Once on Thu, Dec 31, 9:00 AM	0 9 31 * *	1
+nextRun	1795937400000	30 7 * * 7
+describe	Every Sun at 7:30 AM	30 7 * * 7	0
+describe	Once on Sun, Nov 29, 7:30 AM	30 7 * * 7	1
+nextRun	1796029200000	0 9 1 * 1
+describe	Every Mon at 9:00 AM	0 9 1 * 1	0
+describe	Once on Mon, Nov 30, 9:00 AM	0 9 1 * 1	1
+nextRun	1795478400000	@daily
+describe	Every day at 12:00 AM	@daily	0
+describe	Once on Tue, Nov 24, 12:00 AM	@daily	1
+nextRun	1795431600000	@hourly
+describe	@hourly	@hourly	0
+describe	@hourly	@hourly	1
+nextRun	1795910400000	@weekly
+describe	Every Sun at 12:00 AM	@weekly	0
+describe	Once on Sun, Nov 29, 12:00 AM	@weekly	1
+nextRun	1801472400000	0 9 * 2-4 *
+describe	Every day at 9:00 AM	0 9 * 2-4 *	0
+describe	Once on Mon, Feb 1, 9:00 AM	0 9 * 2-4 *	1
+nextRun	1795489800000	10-20/5 3 * * *
+describe	10-20/5 3 * * *	10-20/5 3 * * *	0
+describe	10-20/5 3 * * *	10-20/5 3 * * *	1
+nextRun	none	0 25 * * *
+describe	0 25 * * *	0 25 * * *	0
+describe	0 25 * * *	0 25 * * *	1
+nextRun	none	bad
+describe	bad	bad	0
+describe	bad	bad	1
+nextRun	1795597200000	0 9 * * 1-5/2
+describe	Every Mon, Wed, Fri at 9:00 AM	0 9 * * 1-5/2	0
+describe	Once on Wed, Nov 25, 9:00 AM	0 9 * * 1-5/2	1
+nextRun	1798761540000	59 23 31 12 *
+describe	Monthly on the 31st at 11:59 PM	59 23 31 12 *	0
+describe	Once on Thu, Dec 31, 11:59 PM	59 23 31 12 *	1
+nextRun	1795478400000	0 0 * * *
+describe	Every day at 12:00 AM	0 0 * * *	0
+describe	Once on Tue, Nov 24, 12:00 AM	0 0 * * *	1
+nextRun	1796220000000	0 14 2 12 *
+describe	Monthly on the 2nd at 2:00 PM	0 14 2 12 *	0
+describe	Once on Wed, Dec 2, 2:00 PM	0 14 2 12 *	1
+tier	anthropic/claude-opus-5-5	anthropic/claude-opus-4-8	regular
+tier	anthropic/claude-fable-5.1	anthropic/claude-opus-4-8	max
+tier	anthropic/claude-opus-5-5	anthropic/claude-opus-5	regular
+tier	anthropic/claude-fable-5.1	anthropic/claude-opus-5	max
+tier	none	anthropic/claude-opus-5-5	regular
+tier	anthropic/claude-fable-5.1	anthropic/claude-opus-5-5	max
+tier	anthropic/claude-opus-5-5	anthropic/claude-fable-5.1	regular
+tier	none	anthropic/claude-fable-5.1	max
+tier	anthropic/claude-opus-5-5	anthropic/claude-fable-5-2026-09-20	regular
+tier	anthropic/claude-fable-5.1	anthropic/claude-fable-5-2026-09-20	max
+tier	anthropic/claude-opus-5-5	anthropic/claude-sonnet-5	regular
+tier	anthropic/claude-fable-5.1	anthropic/claude-sonnet-5	max
+tier	anthropic/claude-opus-5-5	anthropic/claude-haiku-10	regular
+tier	anthropic/claude-fable-5.1	anthropic/claude-haiku-10	max
+tier	anthropic/claude-opus-5-5	anthropic/claude-mythos-6	regular
+tier	anthropic/claude-fable-5.1	anthropic/claude-mythos-6	max
+tier	none	openai-codex/gpt-5.6-luna	regular
+tier	openai-codex/gpt-6-astra	openai-codex/gpt-5.6-luna	max
+tier	openai-codex/gpt-5.6-luna	openai-codex/gpt-6-astra	regular
+tier	none	openai-codex/gpt-6-astra	max
+tier	openai-codex/gpt-5.6-luna	openai-codex/gpt-6-sol	regular
+tier	openai-codex/gpt-6-astra	openai-codex/gpt-6-sol	max
+tier	none	openai/gpt-6	regular
+tier	none	openai/gpt-6	max
+tier	none	openai/gpt-10-mini	regular
+tier	openai/gpt-6	openai/gpt-10-mini	max
+tier	none	openai/gpt-11-fast	regular
+tier	openai/gpt-6	openai/gpt-11-fast	max
+tier	none	openai/gpt-o3	regular
+tier	none	openai/gpt-o3	max
+tier	none	openai/o4-mini	regular
+tier	none	openai/o4-mini	max
+tier	none	google/gemini-4-pro	regular
+tier	none	google/gemini-4-pro	max
+tier	none	google/gemini-4-argon	regular
+tier	none	google/gemini-4-argon	max
+tier	none	google/gemini-3.5-flash	regular
+tier	google/gemini-4-pro	google/gemini-3.5-flash	max
+tier	none	google/gemini-4-hydrogen	regular
+tier	google/gemini-4-pro	google/gemini-4-hydrogen	max
+tier	none	xai/grok-4.7	regular
+tier	none	xai/grok-4.7	max
+tier	none	openrouter/anthropic/claude-opus-5	regular
+tier	none	openrouter/anthropic/claude-opus-5	max
+tier	none	asksage-google/google-claude-opus-5	regular
+tier	none	asksage-google/google-claude-opus-5	max
+tier	none	openai/text-embed-3	regular
+tier	none	openai/text-embed-3	max
+tier	none	openai/codex-auto-review	regular
+tier	none	openai/codex-auto-review	max
+tier	none	local/claude-opus-5	regular
+tier	none	local/claude-opus-5	max
+tier	anthropic/claude-opus-5-5	anthropic/claude-opus-5-fast	regular
+tier	anthropic/claude-fable-5.1	anthropic/claude-opus-5-fast	max
+tier	none	openai/gpt-5-nano	regular
+tier	openai/gpt-6	openai/gpt-5-nano	max

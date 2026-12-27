@@ -1,0 +1,13 @@
+EV 0.000 start
+EV 0.050 gtk backend Some("GdkWaylandDisplay")
+EV 0.634 create-failed A the window handle kind is not supported
+EV 0.634 create-failed B the window handle kind is not supported
+EV 0.634 create-failed C the window handle kind is not supported
+EV 0.634 create-failed D the window handle kind is not supported
+EV 0.634 create-failed E the window handle kind is not supported
+EV 0.634 create-failed F the window handle kind is not supported
+EV 3.013 reload readers
+EV 6.013 probe sent
+EV 12.513 scroll 220
+EV 24.013 exit rss_kb=216896 views=0
+exit=0

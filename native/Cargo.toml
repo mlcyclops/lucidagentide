@@ -1,0 +1,134 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "xtask"]
+# Own lock files, profiles and workflows (ADR-R001 item 7).
+exclude = ["lucid-relay", "lucid-holder", "lucid-scanner"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+# eframe 0.38 needs 1.95.
+rust-version = "1.95"
+license = "BUSL-1.1"
+publish = false
+
+[workspace.dependencies]
+lucid-base = { path = "crates/lucid-base" }
+lucid-attach = { path = "crates/lucid-attach" }
+lucid-policy = { path = "crates/lucid-policy" }
+lucid-vault = { path = "crates/lucid-vault" }
+lucid-settings = { path = "crates/lucid-settings" }
+lucid-models = { path = "crates/lucid-models" }
+lucid-jobs = { path = "crates/lucid-jobs" }
+lucid-workspace = { path = "crates/lucid-workspace" }
+lucid-skills = { path = "crates/lucid-skills" }
+lucid-media = { path = "crates/lucid-media" }
+lucid-design = { path = "crates/lucid-design" }
+lucid-session = { path = "crates/lucid-session" }
+lucid-relay-client = { path = "crates/lucid-relay-client" }
+lucid-api = { path = "crates/lucid-api" }
+lucid-features = { path = "crates/lucid-features" }
+lucid-shell = { path = "crates/lucid-shell" }
+lucid-updater = { path = "crates/lucid-updater" }
+lucid-webview = { path = "crates/lucid-webview" }
+lucid-audio = { path = "crates/lucid-audio" }
+lucid-scene = { path = "crates/lucid-scene" }
+lucid-ui-kit = { path = "crates/lucid-ui-kit" }
+lucid-ui = { path = "crates/lucid-ui" }
+egui = { version = "0.38", default-features = false, features = ["default_fonts"] }
+egui_extras = { version = "0.38", default-features = false, features = ["svg"] }
+egui_kittest = { version = "0.38", features = ["snapshot", "wgpu"] }
+png = "0.18"
+pulldown-cmark = { version = "0.13", default-features = false }
+syntect = { version = "5.3", default-features = false, features = ["default-syntaxes", "regex-fancy"] }
+two-face = { version = "0.5", default-features = false, features = ["syntect-fancy"] }
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "links", "system_fonts", "wayland", "x11"] }
+getrandom = { version = "0.3", features = ["std"] }
+reqwest = { version = "0.13", default-features = false }
+# SQLite compiled in: omp writes agent.db too, and a system library can carry the WAL-reset bug.
+rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+thiserror = "2"
+tokio = { version = "1.55", default-features = false }
+tokio-util = { version = "0.7", default-features = false }
+url = "2.5"
+uuid = { version = "1", features = ["v4"] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+strip = true
+
+# Copied from ~/.agents/skills/rust/lints/lints.toml.
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "warn"          # each unsafe op needs its own unsafe block
+missing_debug_implementations = "warn"   # every public type implements Debug
+missing_docs = "warn"                    # [lib] document every public item
+unreachable_pub = "warn"                 # pub items that aren't actually exported
+rust_2018_idioms = { level = "warn", priority = -1 } # 2018-edition idioms, e.g. Formatter<'_>
+
+[workspace.lints.clippy]
+# Groups first, at lower priority so the individual settings below win.
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+
+# Panics: return errors, and give every intentional panic a reason.
+unwrap_used = "warn"                     # use ?, or expect("why this cannot fail")
+expect_used = "allow"                    # expect with a reason is the sanctioned form
+panic_in_result_fn = "warn"              # a fn returning Result shouldn't also panic
+missing_panics_doc = "warn"              # [lib] document reachable panics under # Panics
+missing_errors_doc = "warn"              # [lib] document failures under # Errors
+missing_assert_message = "warn"          # assert! says what went wrong (quiet inside #[test])
+
+# Suppressions must explain themselves and expire when no longer needed.
+allow_attributes = "warn"                # prefer #[expect] over #[allow] (needs rust-version 1.81+)
+allow_attributes_without_reason = "warn" # every suppression says why (needs rust-version 1.81+)
+
+# Unsafe must be justified.
+undocumented_unsafe_blocks = "warn"      # // SAFETY: comment on every unsafe block
+multiple_unsafe_ops_per_block = "warn"   # one unsafe operation per block
+
+# API shape.
+fn_params_excessive_bools = "warn"       # bool parameters: use an enum or two methods
+struct_excessive_bools = "warn"          # many bool fields: use an enum or bitflags
+clone_on_ref_ptr = "warn"                # write Rc::clone(&x) so cheap clones are visible
+redundant_clone = "warn"                 # a clone whose original is never used again
+rc_buffer = "warn"                       # Rc<String> / Rc<Vec<T>>: use Rc<str> / Rc<[T]>
+
+# Evolution.
+exhaustive_enums = "warn"                # [lib] exported enums are #[non_exhaustive] (quiet in binaries)
+
+# Idioms.
+string_add = "warn"                      # build strings with format! or push_str, not +
+wildcard_imports = "warn"                # no glob imports (use super::* in tests is allowed)
+
+# Output and debugging leftovers.
+dbg_macro = "warn"
+todo = "warn"
+print_stdout = "warn"                    # [lib] libraries log, they don't print
+print_stderr = "warn"                    # [lib] libraries log, they don't print
+
+# Casts that silently lose information.
+as_conversions = "warn"                  # prefer From / TryFrom
+cast_possible_truncation = "warn"
+cast_sign_loss = "warn"
+
+# Pedantic lints that are mostly noise in practice, or that the skill disagrees with.
+module_name_repetitions = "allow"
+must_use_candidate = "allow"
+module_inception = "allow"               # a leaf module named after its main item is fine
+enum_glob_use = "allow"                  # use Enum::* inside a function that matches on it
+
+[workspace.lints.cargo]
+# Empty crates declare their ADR-R001 dependencies now, so a wrong-direction import fails to compile.
+unused_dependencies = "allow"
+
+# Tests draw screens, compare pictures and hash passwords at their real cost, all in dependencies: unoptimized that
+# was most of their time (the UI test programs ran 3 to 5 times as long). The workspace's own crates stay
+# unoptimized, so a change to them builds as fast as before; a build from nothing takes longer. lucid-relay-client is
+# the exception: it instantiates the generic PBKDF2 itself.
+[profile.dev.package]
+"*".opt-level = 2
+lucid-relay-client.opt-level = 3

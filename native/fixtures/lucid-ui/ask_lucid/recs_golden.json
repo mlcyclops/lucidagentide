@@ -1,0 +1,6077 @@
+{
+ "limits": {
+  "label": 46,
+  "shown": 3,
+  "welcome": 4,
+  "trail": 12,
+  "missedIds": 40
+ },
+ "base": {
+  "approval": 100,
+  "failure": 90,
+  "followup": 85,
+  "screen": 70,
+  "preview": 65,
+  "orbit": 60,
+  "lane": 55,
+  "session": 50,
+  "sessions": 42,
+  "knowledge": 40,
+  "trail": 38,
+  "feature": 20
+ },
+ "weight": {
+  "min": 0.4,
+  "max": 1.6,
+  "used": 0.15,
+  "missed": 0.1,
+  "closeScreen": 1.8
+ },
+ "key": "lucid.asklucid.recs.v1",
+ "signals": {
+  "empty": {
+   "surfaces": [],
+   "previewTitle": null,
+   "lanes": [],
+   "orbit": null,
+   "sessionTitle": "",
+   "streaming": false,
+   "otherSessions": 0,
+   "knowledge": false
+  },
+  "busy": {
+   "surfaces": [
+    {
+     "kind": "Title bar",
+     "title": ""
+    },
+    {
+     "kind": "Dialog",
+     "title": "Connect a provider"
+    },
+    {
+     "kind": "Settings",
+     "title": "Settings"
+    },
+    {
+     "kind": "Fleet grid",
+     "title": "Agents  and   lanes"
+    }
+   ],
+   "previewTitle": "index.html",
+   "lanes": [
+    {
+     "name": "api",
+     "status": "waiting for approval",
+     "waiting": true
+    },
+    {
+     "name": "Builder Ü",
+     "status": "Error: exited",
+     "waiting": false
+    },
+    {
+     "name": "tests",
+     "status": "working",
+     "waiting": false
+    },
+    {
+     "name": "docs",
+     "status": "Running",
+     "waiting": false
+    },
+    {
+     "name": "idle one",
+     "status": "idle",
+     "waiting": false
+    }
+   ],
+   "orbit": {
+    "title": "Ship the release",
+    "status": "active",
+    "blocked": false,
+    "tasks": 3
+   },
+   "sessionTitle": "Port the dock",
+   "streaming": false,
+   "otherSessions": 2,
+   "knowledge": true
+  },
+  "streaming": {
+   "surfaces": [],
+   "previewTitle": null,
+   "lanes": [
+    {
+     "name": "solo",
+     "status": "busy",
+     "waiting": false
+    }
+   ],
+   "orbit": {
+    "title": "Blocked goal",
+    "status": "blocked",
+    "blocked": true,
+    "tasks": 0
+   },
+   "sessionTitle": "ignored while streaming",
+   "streaming": true,
+   "otherSessions": 0,
+   "knowledge": true
+  },
+  "knowledgeOnly": {
+   "surfaces": [
+    {
+     "kind": "Chat",
+     "title": ""
+    },
+    {
+     "kind": "Panel with a very long name that will need to be cut short",
+     "title": "x"
+    }
+   ],
+   "previewTitle": null,
+   "lanes": [],
+   "orbit": null,
+   "sessionTitle": "",
+   "streaming": false,
+   "otherSessions": 0,
+   "knowledge": true
+  },
+  "dupLanes": {
+   "surfaces": [],
+   "previewTitle": null,
+   "lanes": [
+    {
+     "name": "twin",
+     "status": "dead",
+     "waiting": false
+    },
+    {
+     "name": "twin",
+     "status": "stuck",
+     "waiting": false
+    },
+    {
+     "name": "x",
+     "status": "fail",
+     "waiting": false
+    },
+    {
+     "name": "y",
+     "status": "failed",
+     "waiting": false
+    }
+   ],
+   "orbit": null,
+   "sessionTitle": "",
+   "streaming": false,
+   "otherSessions": 0,
+   "knowledge": false
+  }
+ },
+ "memories": {
+  "fresh": {
+   "weights": {},
+   "misses": 0,
+   "missedIds": []
+  },
+  "close": {
+   "weights": {},
+   "misses": 1,
+   "missedIds": [
+    "approval:api",
+    "screen:dialog-connect-a-provider"
+   ]
+  },
+  "lost": {
+   "weights": {
+    "approval": 0.4,
+    "failure": 1.6
+   },
+   "misses": 3,
+   "missedIds": []
+  },
+  "tuned": {
+   "weights": {
+    "orbit": 1.6,
+    "session": 1.5,
+    "approval": 0.5
+   },
+   "misses": 0,
+   "missedIds": []
+  }
+ },
+ "fallback": [
+  {
+   "id": "feature:orbit",
+   "kind": "feature",
+   "label": "Try: Fleet Orbit",
+   "question": "What is Fleet Orbit for?"
+  },
+  {
+   "id": "feature:kg",
+   "kind": "feature",
+   "label": "Try: Knowledge graph",
+   "question": "How do I use the knowledge graph?"
+  }
+ ],
+ "trail": [
+  "Settings",
+  "Fleet grid",
+  "Usage",
+  "Usage",
+  "Fleet grid",
+  "Usage"
+ ],
+ "candidates": [
+  {
+   "sig": "empty",
+   "close": false,
+   "out": []
+  },
+  {
+   "sig": "empty",
+   "close": true,
+   "out": []
+  },
+  {
+   "sig": "busy",
+   "close": false,
+   "out": [
+    {
+     "id": "approval:api",
+     "kind": "approval",
+     "label": "What is api waiting on?",
+     "question": "What is agent \"api\" waiting for, and should I approve it?"
+    },
+    {
+     "id": "failure:builder",
+     "kind": "failure",
+     "label": "Why did Builder Ü fail?",
+     "question": "Why did agent \"Builder Ü\" fail, and what would you do about it?"
+    },
+    {
+     "id": "screen:dialog-connect-a-provider",
+     "kind": "screen",
+     "label": "Explain: Connect a provider",
+     "question": "Explain what I am looking at in the Dialog \"Connect a provider\": what it shows, and what I can do here."
+    },
+    {
+     "id": "preview:index-html",
+     "kind": "preview",
+     "label": "Review what the preview shows",
+     "question": "Look at the page in the Preview panel and tell me what stands out, including any script errors."
+    },
+    {
+     "id": "orbit:ship-the-release",
+     "kind": "orbit",
+     "label": "Where does the orbit goal stand?",
+     "question": "Where does the Fleet Orbit goal \"Ship the release\" stand, and which task should move next?"
+    },
+    {
+     "id": "lane:working",
+     "kind": "lane",
+     "label": "What are my 2 agents working on?",
+     "question": "What is each working agent doing right now, in one line each?"
+    },
+    {
+     "id": "session:port-the-dock",
+     "kind": "session",
+     "label": "Where does \"Port the dock\" stand?",
+     "question": "Summarize where the session \"Port the dock\" stands and what the next step is."
+    },
+    {
+     "id": "sessions:others",
+     "kind": "sessions",
+     "label": "Catch me up on my other sessions",
+     "question": "Catch me up on my other recent sessions: what each was about and where it stopped."
+    },
+    {
+     "id": "knowledge:port-the-dock",
+     "kind": "knowledge",
+     "label": "What does the graph know about this?",
+     "question": "What does the knowledge graph hold that is relevant to \"Port the dock\"?"
+    }
+   ]
+  },
+  {
+   "sig": "busy",
+   "close": true,
+   "out": [
+    {
+     "id": "approval:api",
+     "kind": "approval",
+     "label": "What is api waiting on?",
+     "question": "What is agent \"api\" waiting for, and should I approve it?"
+    },
+    {
+     "id": "failure:builder",
+     "kind": "failure",
+     "label": "Why did Builder Ü fail?",
+     "question": "Why did agent \"Builder Ü\" fail, and what would you do about it?"
+    },
+    {
+     "id": "screen:dialog-connect-a-provider",
+     "kind": "screen",
+     "label": "Explain: Connect a provider",
+     "question": "Explain what I am looking at in the Dialog \"Connect a provider\": what it shows, and what I can do here."
+    },
+    {
+     "id": "screen:settings-settings",
+     "kind": "screen",
+     "label": "Explain: Settings",
+     "question": "Explain what I am looking at in the Settings: what it shows, and what I can do here."
+    },
+    {
+     "id": "screen:fleet-grid-agents-and-lanes",
+     "kind": "screen",
+     "label": "Explain: Fleet grid",
+     "question": "Explain what I am looking at in the Fleet grid \"Agents and lanes\": what it shows, and what I can do here."
+    },
+    {
+     "id": "preview:index-html",
+     "kind": "preview",
+     "label": "Review what the preview shows",
+     "question": "Look at the page in the Preview panel and tell me what stands out, including any script errors."
+    },
+    {
+     "id": "orbit:ship-the-release",
+     "kind": "orbit",
+     "label": "Where does the orbit goal stand?",
+     "question": "Where does the Fleet Orbit goal \"Ship the release\" stand, and which task should move next?"
+    },
+    {
+     "id": "lane:working",
+     "kind": "lane",
+     "label": "What are my 2 agents working on?",
+     "question": "What is each working agent doing right now, in one line each?"
+    },
+    {
+     "id": "session:port-the-dock",
+     "kind": "session",
+     "label": "Where does \"Port the dock\" stand?",
+     "question": "Summarize where the session \"Port the dock\" stands and what the next step is."
+    },
+    {
+     "id": "sessions:others",
+     "kind": "sessions",
+     "label": "Catch me up on my other sessions",
+     "question": "Catch me up on my other recent sessions: what each was about and where it stopped."
+    },
+    {
+     "id": "knowledge:port-the-dock",
+     "kind": "knowledge",
+     "label": "What does the graph know about this?",
+     "question": "What does the knowledge graph hold that is relevant to \"Port the dock\"?"
+    }
+   ]
+  },
+  {
+   "sig": "streaming",
+   "close": false,
+   "out": [
+    {
+     "id": "orbit:blocked-blocked-goal",
+     "kind": "orbit",
+     "label": "What is blocking the orbit goal?",
+     "question": "What is blocking the Fleet Orbit goal \"Blocked goal\", and what would unblock it?"
+    },
+    {
+     "id": "lane:working",
+     "kind": "lane",
+     "label": "What is my agent working on?",
+     "question": "What is each working agent doing right now, in one line each?"
+    },
+    {
+     "id": "session:streaming",
+     "kind": "session",
+     "label": "What is the main session doing?",
+     "question": "What is the main session working on right now, judging by what is on my screen?"
+    },
+    {
+     "id": "knowledge:ignored-while-streaming",
+     "kind": "knowledge",
+     "label": "What does the graph know about this?",
+     "question": "What does the knowledge graph hold that is relevant to \"ignored while streaming\"?"
+    }
+   ]
+  },
+  {
+   "sig": "streaming",
+   "close": true,
+   "out": [
+    {
+     "id": "orbit:blocked-blocked-goal",
+     "kind": "orbit",
+     "label": "What is blocking the orbit goal?",
+     "question": "What is blocking the Fleet Orbit goal \"Blocked goal\", and what would unblock it?"
+    },
+    {
+     "id": "lane:working",
+     "kind": "lane",
+     "label": "What is my agent working on?",
+     "question": "What is each working agent doing right now, in one line each?"
+    },
+    {
+     "id": "session:streaming",
+     "kind": "session",
+     "label": "What is the main session doing?",
+     "question": "What is the main session working on right now, judging by what is on my screen?"
+    },
+    {
+     "id": "knowledge:ignored-while-streaming",
+     "kind": "knowledge",
+     "label": "What does the graph know about this?",
+     "question": "What does the knowledge graph hold that is relevant to \"ignored while streaming\"?"
+    }
+   ]
+  },
+  {
+   "sig": "knowledgeOnly",
+   "close": false,
+   "out": [
+    {
+     "id": "screen:panel-with-a-very-long-name-that-will-ne",
+     "kind": "screen",
+     "label": "Explain: Panel with a very long name that wil…",
+     "question": "Explain what I am looking at in the Panel with a very long name that will need to be cut short \"x\": what it shows, and what I can do here."
+    },
+    {
+     "id": "knowledge:project",
+     "kind": "knowledge",
+     "label": "What does the knowledge graph hold?",
+     "question": "What does the knowledge graph hold about this project?"
+    }
+   ]
+  },
+  {
+   "sig": "knowledgeOnly",
+   "close": true,
+   "out": [
+    {
+     "id": "screen:panel-with-a-very-long-name-that-will-ne",
+     "kind": "screen",
+     "label": "Explain: Panel with a very long name that wil…",
+     "question": "Explain what I am looking at in the Panel with a very long name that will need to be cut short \"x\": what it shows, and what I can do here."
+    },
+    {
+     "id": "knowledge:project",
+     "kind": "knowledge",
+     "label": "What does the knowledge graph hold?",
+     "question": "What does the knowledge graph hold about this project?"
+    }
+   ]
+  },
+  {
+   "sig": "dupLanes",
+   "close": false,
+   "out": [
+    {
+     "id": "failure:twin",
+     "kind": "failure",
+     "label": "Why did twin fail?",
+     "question": "Why did agent \"twin\" fail, and what would you do about it?"
+    },
+    {
+     "id": "failure:twin",
+     "kind": "failure",
+     "label": "Why did twin fail?",
+     "question": "Why did agent \"twin\" fail, and what would you do about it?"
+    },
+    {
+     "id": "failure:x",
+     "kind": "failure",
+     "label": "Why did x fail?",
+     "question": "Why did agent \"x\" fail, and what would you do about it?"
+    },
+    {
+     "id": "failure:y",
+     "kind": "failure",
+     "label": "Why did y fail?",
+     "question": "Why did agent \"y\" fail, and what would you do about it?"
+    }
+   ]
+  },
+  {
+   "sig": "dupLanes",
+   "close": true,
+   "out": [
+    {
+     "id": "failure:twin",
+     "kind": "failure",
+     "label": "Why did twin fail?",
+     "question": "Why did agent \"twin\" fail, and what would you do about it?"
+    },
+    {
+     "id": "failure:twin",
+     "kind": "failure",
+     "label": "Why did twin fail?",
+     "question": "Why did agent \"twin\" fail, and what would you do about it?"
+    },
+    {
+     "id": "failure:x",
+     "kind": "failure",
+     "label": "Why did x fail?",
+     "question": "Why did agent \"x\" fail, and what would you do about it?"
+    },
+    {
+     "id": "failure:y",
+     "kind": "failure",
+     "label": "Why did y fail?",
+     "question": "Why did agent \"y\" fail, and what would you do about it?"
+    }
+   ]
+  }
+ ],
+ "rank": [
+  {
+   "sig": "empty",
+   "memory": "fresh",
+   "opts": "none",
+   "out": []
+  },
+  {
+   "sig": "empty",
+   "memory": "fresh",
+   "opts": "fallback",
+   "out": [
+    {
+     "id": "feature:orbit",
+     "kind": "feature",
+     "label": "Try: Fleet Orbit",
+     "question": "What is Fleet Orbit for?"
+    },
+    {
+     "id": "feature:kg",
+     "kind": "feature",
+     "label": "Try: Knowledge graph",
+     "question": "How do I use the knowledge graph?"
+    }
+   ]
+  },
+  {
+   "sig": "empty",
+   "memory": "fresh",
+   "opts": "trail",
+   "out": [
+    {
+     "id": "feature:orbit",
+     "kind": "feature",
+     "label": "Try: Fleet Orbit",
+     "question": "What is Fleet Orbit for?"
+    },
+    {
+     "id": "feature:kg",
+     "kind": "feature",
+     "label": "Try: Knowledge graph",
+     "question": "How do I use the knowledge graph?"
+    }
+   ]
+  },
+  {
+   "sig": "empty",
+   "memory": "fresh",
+   "opts": "max5",
+   "out": []
+  },
+  {
+   "sig": "empty",
+   "memory": "close",
+   "opts": "none",
+   "out": []
+  },
+  {
+   "sig": "empty",
+   "memory": "close",
+   "opts": "fallback",
+   "out": [
+    {
+     "id": "feature:orbit",
+     "kind": "feature",
+     "label": "Try: Fleet Orbit",
+     "question": "What is Fleet Orbit for?"
+    },
+    {
+     "id": "feature:kg",
+     "kind": "feature",
+     "label": "Try: Knowledge graph",
+     "question": "How do I use the knowledge graph?"
+    }
+   ]
+  },
+  {
+   "sig": "empty",
+   "memory": "close",
+   "opts": "trail",
+   "out": [
+    {
+     "id": "trail:usage",
+     "kind": "trail",
+     "label": "A walkthrough of Usage?",
+     "question": "I keep coming back to the Usage. Walk me through what it is for and the two or three things most worth doing there."
+    },
+    {
+     "id": "feature:orbit",
+     "kind": "feature",
+     "label": "Try: Fleet Orbit",
+     "question": "What is Fleet Orbit for?"
+    },
+    {
+     "id": "feature:kg",
+     "kind": "feature",
+     "label": "Try: Knowledge graph",
+     "question": "How do I use the knowledge graph?"
+    }
+   ]
+  },
+  {
+   "sig": "empty",
+   "memory": "close",
+   "opts": "max5",
+   "out": [
+    {
+     "id": "trail:usage",
+     "kind": "trail",
+     "label": "A walkthrough of Usage?",
+     "question": "I keep coming back to the Usage. Walk me through what it is for and the two or three things most worth doing there."
+    }
+   ]
+  },
+  {
+   "sig": "empty",
+   "memory": "lost",
+   "opts": "none",
+   "out": []
+  },
+  {
+   "sig": "empty",
+   "memory": "lost",
+   "opts": "fallback",
+   "out": [
+    {
+     "id": "feature:orbit",
+     "kind": "feature",
+     "label": "Try: Fleet Orbit",
+     "question": "What is Fleet Orbit for?"
+    }
+   ]
+  },
+  {
+   "sig": "empty",
+   "memory": "lost",
+   "opts": "trail",
+   "out": [
+    {
+     "id": "feature:orbit",
+     "kind": "feature",
+     "label": "Try: Fleet Orbit",
+     "question": "What is Fleet Orbit for?"
+    },
+    {
+     "id": "trail:usage",
+     "kind": "trail",
+     "label": "A walkthrough of Usage?",
+     "question": "I keep coming back to the Usage. Walk me through what it is for and the two or three things most worth doing there."
+    }
+   ]
+  },
+  {
+   "sig": "empty",
+   "memory": "lost",
+   "opts": "max5",
+   "out": [
+    {
+     "id": "trail:usage",
+     "kind": "trail",
+     "label": "A walkthrough of Usage?",
+     "question": "I keep coming back to the Usage. Walk me through what it is for and the two or three things most worth doing there."
+    }
+   ]
+  },
+  {
+   "sig": "empty",
+   "memory": "tuned",
+   "opts": "none",
+   "out": []
+  },
+  {
+   "sig": "empty",
+   "memory": "tuned",
+   "opts": "fallback",
+   "out": [
+    {
+     "id": "feature:orbit",
+     "kind": "feature",
+     "label": "Try: Fleet Orbit",
+     "question": "What is Fleet Orbit for?"
+    },
+    {
+     "id": "feature:kg",
+     "kind": "feature",
+     "label": "Try: Knowledge graph",
+     "question": "How do I use the knowledge graph?"
+    }
+   ]
+  },
+  {
+   "sig": "empty",
+   "memory": "tuned",
+   "opts": "trail",
+   "out": [
+    {
+     "id": "feature:orbit",
+     "kind": "feature",
+     "label": "Try: Fleet Orbit",
+     "question": "What is Fleet Orbit for?"
+    },
+    {
+     "id": "feature:kg",
+     "kind": "feature",
+     "label": "Try: Knowledge graph",
+     "question": "How do I use the knowledge graph?"
+    }
+   ]
+  },
+  {
+   "sig": "empty",
+   "memory": "tuned",
+   "opts": "max5",
+   "out": []
+  },
+  {
+   "sig": "busy",
+   "memory": "fresh",
+   "opts": "none",
+   "out": [
+    {
+     "id": "approval:api",
+     "kind": "approval",
+     "label": "What is api waiting on?",
+     "question": "What is agent \"api\" waiting for, and should I approve it?"
+    },
+    {
+     "id": "failure:builder",
+     "kind": "failure",
+     "label": "Why did Builder Ü fail?",
+     "question": "Why did agent \"Builder Ü\" fail, and what would you do about it?"
+    },
+    {
+     "id": "screen:dialog-connect-a-provider",
+     "kind": "screen",
+     "label": "Explain: Connect a provider",
+     "question": "Explain what I am looking at in the Dialog \"Connect a provider\": what it shows, and what I can do here."
+    }
+   ]
+  },
+  {
+   "sig": "busy",
+   "memory": "fresh",
+   "opts": "fallback",
+   "out": [
+    {
+     "id": "approval:api",
+     "kind": "approval",
+     "label": "What is api waiting on?",
+     "question": "What is agent \"api\" waiting for, and should I approve it?"
+    },
+    {
+     "id": "failure:builder",
+     "kind": "failure",
+     "label": "Why did Builder Ü fail?",
+     "question": "Why did agent \"Builder Ü\" fail, and what would you do about it?"
+    },
+    {
+     "id": "screen:dialog-connect-a-provider",
+     "kind": "screen",
+     "label": "Explain: Connect a provider",
+     "question": "Explain what I am looking at in the Dialog \"Connect a provider\": what it shows, and what I can do here."
+    }
+   ]
+  },
+  {
+   "sig": "busy",
+   "memory": "fresh",
+   "opts": "trail",
+   "out": [
+    {
+     "id": "approval:api",
+     "kind": "approval",
+     "label": "What is api waiting on?",
+     "question": "What is agent \"api\" waiting for, and should I approve it?"
+    },
+    {
+     "id": "failure:builder",
+     "kind": "failure",
+     "label": "Why did Builder Ü fail?",
+     "question": "Why did agent \"Builder Ü\" fail, and what would you do about it?"
+    },
+    {
+     "id": "screen:dialog-connect-a-provider",
+     "kind": "screen",
+     "label": "Explain: Connect a provider",
+     "question": "Explain what I am looking at in the Dialog \"Connect a provider\": what it shows, and what I can do here."
+    }
+   ]
+  },
+  {
+   "sig": "busy",
+   "memory": "fresh",
+   "opts": "max5",
+   "out": [
+    {
+     "id": "approval:api",
+     "kind": "approval",
+     "label": "What is api waiting on?",
+     "question": "What is agent \"api\" waiting for, and should I approve it?"
+    },
+    {
+     "id": "failure:builder",
+     "kind": "failure",
+     "label": "Why did Builder Ü fail?",
+     "question": "Why did agent \"Builder Ü\" fail, and what would you do about it?"
+    },
+    {
+     "id": "screen:dialog-connect-a-provider",
+     "kind": "screen",
+     "label": "Explain: Connect a provider",
+     "question": "Explain what I am looking at in the Dialog \"Connect a provider\": what it shows, and what I can do here."
+    },
+    {
+     "id": "preview:index-html",
+     "kind": "preview",
+     "label": "Review what the preview shows",
+     "question": "Look at the page in the Preview panel and tell me what stands out, including any script errors."
+    },
+    {
+     "id": "orbit:ship-the-release",
+     "kind": "orbit",
+     "label": "Where does the orbit goal stand?",
+     "question": "Where does the Fleet Orbit goal \"Ship the release\" stand, and which task should move next?"
+    }
+   ]
+  },
+  {
+   "sig": "busy",
+   "memory": "close",
+   "opts": "none",
+   "out": [
+    {
+     "id": "screen:settings-settings",
+     "kind": "screen",
+     "label": "Explain: Settings",
+     "question": "Explain what I am looking at in the Settings: what it shows, and what I can do here."
+    },
+    {
+     "id": "preview:index-html",
+     "kind": "preview",
+     "label": "Review what the preview shows",
+     "question": "Look at the page in the Preview panel and tell me what stands out, including any script errors."
+    },
+    {
+     "id": "failure:builder",
+     "kind": "failure",
+     "label": "Why did Builder Ü fail?",
+     "question": "Why did agent \"Builder Ü\" fail, and what would you do about it?"
+    }
+   ]
+  },
+  {
+   "sig": "busy",
+   "memory": "close",
+   "opts": "fallback",
+   "out": [
+    {
+     "id": "screen:settings-settings",
+     "kind": "screen",
+     "label": "Explain: Settings",
+     "question": "Explain what I am looking at in the Settings: what it shows, and what I can do here."
+    },
+    {
+     "id": "preview:index-html",
+     "kind": "preview",
+     "label": "Review what the preview shows",
+     "question": "Look at the page in the Preview panel and tell me what stands out, including any script errors."
+    },
+    {
+     "id": "failure:builder",
+     "kind": "failure",
+     "label": "Why did Builder Ü fail?",
+     "question": "Why did agent \"Builder Ü\" fail, and what would you do about it?"
+    }
+   ]
+  },
+  {
+   "sig": "busy",
+   "memory": "close",
+   "opts": "trail",
+   "out": [
+    {
+     "id": "screen:settings-settings",
+     "kind": "screen",
+     "label": "Explain: Settings",
+     "question": "Explain what I am looking at in the Settings: what it shows, and what I can do here."
+    },
+    {
+     "id": "preview:index-html",
+     "kind": "preview",
+     "label": "Review what the preview shows",
+     "question": "Look at the page in the Preview panel and tell me what stands out, including any script errors."
+    },
+    {
+     "id": "failure:builder",
+     "kind": "failure",
+     "label": "Why did Builder Ü fail?",
+     "question": "Why did agent \"Builder Ü\" fail, and what would you do about it?"
+    }
+   ]
+  },
+  {
+   "sig": "busy",
+   "memory": "close",
+   "opts": "max5",
+   "out": [
+    {
+     "id": "screen:settings-settings",
+     "kind": "screen",
+     "label": "Explain: Settings",
+     "question": "Explain what I am looking at in the Settings: what it shows, and what I can do here."
+    },
+    {
+     "id": "preview:index-html",
+     "kind": "preview",
+     "label": "Review what the preview shows",
+     "question": "Look at the page in the Preview panel and tell me what stands out, including any script errors."
+    },
+    {
+     "id": "failure:builder",
+     "kind": "failure",
+     "label": "Why did Builder Ü fail?",
+     "question": "Why did agent \"Builder Ü\" fail, and what would you do about it?"
+    },
+    {
+     "id": "trail:usage",
+     "kind": "trail",
+     "label": "A walkthrough of Usage?",
+     "question": "I keep coming back to the Usage. Walk me through what it is for and the two or three things most worth doing there."
+    },
+    {
+     "id": "orbit:ship-the-release",
+     "kind": "orbit",
+     "label": "Where does the orbit goal stand?",
+     "question": "Where does the Fleet Orbit goal \"Ship the release\" stand, and which task should move next?"
+    }
+   ]
+  },
+  {
+   "sig": "busy",
+   "memory": "lost",
+   "opts": "none",
+   "out": [
+    {
+     "id": "failure:builder",
+     "kind": "failure",
+     "label": "Why did Builder Ü fail?",
+     "question": "Why did agent \"Builder Ü\" fail, and what would you do about it?"
+    },
+    {
+     "id": "screen:dialog-connect-a-provider",
+     "kind": "screen",
+     "label": "Explain: Connect a provider",
+     "question": "Explain what I am looking at in the Dialog \"Connect a provider\": what it shows, and what I can do here."
+    },
+    {
+     "id": "preview:index-html",
+     "kind": "preview",
+     "label": "Review what the preview shows",
+     "question": "Look at the page in the Preview panel and tell me what stands out, including any script errors."
+    }
+   ]
+  },
+  {
+   "sig": "busy",
+   "memory": "lost",
+   "opts": "fallback",
+   "out": [
+    {
+     "id": "feature:orbit",
+     "kind": "feature",
+     "label": "Try: Fleet Orbit",
+     "question": "What is Fleet Orbit for?"
+    },
+    {
+     "id": "failure:builder",
+     "kind": "failure",
+     "label": "Why did Builder Ü fail?",
+     "question": "Why did agent \"Builder Ü\" fail, and what would you do about it?"
+    },
+    {
+     "id": "screen:dialog-connect-a-provider",
+     "kind": "screen",
+     "label": "Explain: Connect a provider",
+     "question": "Explain what I am looking at in the Dialog \"Connect a provider\": what it shows, and what I can do here."
+    }
+   ]
+  },
+  {
+   "sig": "busy",
+   "memory": "lost",
+   "opts": "trail",
+   "out": [
+    {
+     "id": "feature:orbit",
+     "kind": "feature",
+     "label": "Try: Fleet Orbit",
+     "question": "What is Fleet Orbit for?"
+    },
+    {
+     "id": "failure:builder",
+     "kind": "failure",
+     "label": "Why did Builder Ü fail?",
+     "question": "Why did agent \"Builder Ü\" fail, and what would you do about it?"
+    },
+    {
+     "id": "screen:dialog-connect-a-provider",
+     "kind": "screen",
+     "label": "Explain: Connect a provider",
+     "question": "Explain what I am looking at in the Dialog \"Connect a provider\": what it shows, and what I can do here."
+    }
+   ]
+  },
+  {
+   "sig": "busy",
+   "memory": "lost",
+   "opts": "max5",
+   "out": [
+    {
+     "id": "failure:builder",
+     "kind": "failure",
+     "label": "Why did Builder Ü fail?",
+     "question": "Why did agent \"Builder Ü\" fail, and what would you do about it?"
+    },
+    {
+     "id": "screen:dialog-connect-a-provider",
+     "kind": "screen",
+     "label": "Explain: Connect a provider",
+     "question": "Explain what I am looking at in the Dialog \"Connect a provider\": what it shows, and what I can do here."
+    },
+    {
+     "id": "preview:index-html",
+     "kind": "preview",
+     "label": "Review what the preview shows",
+     "question": "Look at the page in the Preview panel and tell me what stands out, including any script errors."
+    },
+    {
+     "id": "trail:usage",
+     "kind": "trail",
+     "label": "A walkthrough of Usage?",
+     "question": "I keep coming back to the Usage. Walk me through what it is for and the two or three things most worth doing there."
+    },
+    {
+     "id": "orbit:ship-the-release",
+     "kind": "orbit",
+     "label": "Where does the orbit goal stand?",
+     "question": "Where does the Fleet Orbit goal \"Ship the release\" stand, and which task should move next?"
+    }
+   ]
+  },
+  {
+   "sig": "busy",
+   "memory": "tuned",
+   "opts": "none",
+   "out": [
+    {
+     "id": "orbit:ship-the-release",
+     "kind": "orbit",
+     "label": "Where does the orbit goal stand?",
+     "question": "Where does the Fleet Orbit goal \"Ship the release\" stand, and which task should move next?"
+    },
+    {
+     "id": "failure:builder",
+     "kind": "failure",
+     "label": "Why did Builder Ü fail?",
+     "question": "Why did agent \"Builder Ü\" fail, and what would you do about it?"
+    },
+    {
+     "id": "session:port-the-dock",
+     "kind": "session",
+     "label": "Where does \"Port the dock\" stand?",
+     "question": "Summarize where the session \"Port the dock\" stands and what the next step is."
+    }
+   ]
+  },
+  {
+   "sig": "busy",
+   "memory": "tuned",
+   "opts": "fallback",
+   "out": [
+    {
+     "id": "orbit:ship-the-release",
+     "kind": "orbit",
+     "label": "Where does the orbit goal stand?",
+     "question": "Where does the Fleet Orbit goal \"Ship the release\" stand, and which task should move next?"
+    },
+    {
+     "id": "failure:builder",
+     "kind": "failure",
+     "label": "Why did Builder Ü fail?",
+     "question": "Why did agent \"Builder Ü\" fail, and what would you do about it?"
+    },
+    {
+     "id": "session:port-the-dock",
+     "kind": "session",
+     "label": "Where does \"Port the dock\" stand?",
+     "question": "Summarize where the session \"Port the dock\" stands and what the next step is."
+    }
+   ]
+  },
+  {
+   "sig": "busy",
+   "memory": "tuned",
+   "opts": "trail",
+   "out": [
+    {
+     "id": "orbit:ship-the-release",
+     "kind": "orbit",
+     "label": "Where does the orbit goal stand?",
+     "question": "Where does the Fleet Orbit goal \"Ship the release\" stand, and which task should move next?"
+    },
+    {
+     "id": "failure:builder",
+     "kind": "failure",
+     "label": "Why did Builder Ü fail?",
+     "question": "Why did agent \"Builder Ü\" fail, and what would you do about it?"
+    },
+    {
+     "id": "session:port-the-dock",
+     "kind": "session",
+     "label": "Where does \"Port the dock\" stand?",
+     "question": "Summarize where the session \"Port the dock\" stands and what the next step is."
+    }
+   ]
+  },
+  {
+   "sig": "busy",
+   "memory": "tuned",
+   "opts": "max5",
+   "out": [
+    {
+     "id": "orbit:ship-the-release",
+     "kind": "orbit",
+     "label": "Where does the orbit goal stand?",
+     "question": "Where does the Fleet Orbit goal \"Ship the release\" stand, and which task should move next?"
+    },
+    {
+     "id": "failure:builder",
+     "kind": "failure",
+     "label": "Why did Builder Ü fail?",
+     "question": "Why did agent \"Builder Ü\" fail, and what would you do about it?"
+    },
+    {
+     "id": "session:port-the-dock",
+     "kind": "session",
+     "label": "Where does \"Port the dock\" stand?",
+     "question": "Summarize where the session \"Port the dock\" stands and what the next step is."
+    },
+    {
+     "id": "screen:dialog-connect-a-provider",
+     "kind": "screen",
+     "label": "Explain: Connect a provider",
+     "question": "Explain what I am looking at in the Dialog \"Connect a provider\": what it shows, and what I can do here."
+    },
+    {
+     "id": "preview:index-html",
+     "kind": "preview",
+     "label": "Review what the preview shows",
+     "question": "Look at the page in the Preview panel and tell me what stands out, including any script errors."
+    }
+   ]
+  },
+  {
+   "sig": "streaming",
+   "memory": "fresh",
+   "opts": "none",
+   "out": [
+    {
+     "id": "orbit:blocked-blocked-goal",
+     "kind": "orbit",
+     "label": "What is blocking the orbit goal?",
+     "question": "What is blocking the Fleet Orbit goal \"Blocked goal\", and what would unblock it?"
+    },
+    {
+     "id": "lane:working",
+     "kind": "lane",
+     "label": "What is my agent working on?",
+     "question": "What is each working agent doing right now, in one line each?"
+    },
+    {
+     "id": "session:streaming",
+     "kind": "session",
+     "label": "What is the main session doing?",
+     "question": "What is the main session working on right now, judging by what is on my screen?"
+    }
+   ]
+  },
+  {
+   "sig": "streaming",
+   "memory": "fresh",
+   "opts": "fallback",
+   "out": [
+    {
+     "id": "orbit:blocked-blocked-goal",
+     "kind": "orbit",
+     "label": "What is blocking the orbit goal?",
+     "question": "What is blocking the Fleet Orbit goal \"Blocked goal\", and what would unblock it?"
+    },
+    {
+     "id": "lane:working",
+     "kind": "lane",
+     "label": "What is my agent working on?",
+     "question": "What is each working agent doing right now, in one line each?"
+    },
+    {
+     "id": "session:streaming",
+     "kind": "session",
+     "label": "What is the main session doing?",
+     "question": "What is the main session working on right now, judging by what is on my screen?"
+    }
+   ]
+  },
+  {
+   "sig": "streaming",
+   "memory": "fresh",
+   "opts": "trail",
+   "out": [
+    {
+     "id": "orbit:blocked-blocked-goal",
+     "kind": "orbit",
+     "label": "What is blocking the orbit goal?",
+     "question": "What is blocking the Fleet Orbit goal \"Blocked goal\", and what would unblock it?"
+    },
+    {
+     "id": "lane:working",
+     "kind": "lane",
+     "label": "What is my agent working on?",
+     "question": "What is each working agent doing right now, in one line each?"
+    },
+    {
+     "id": "session:streaming",
+     "kind": "session",
+     "label": "What is the main session doing?",
+     "question": "What is the main session working on right now, judging by what is on my screen?"
+    }
+   ]
+  },
+  {
+   "sig": "streaming",
+   "memory": "fresh",
+   "opts": "max5",
+   "out": [
+    {
+     "id": "orbit:blocked-blocked-goal",
+     "kind": "orbit",
+     "label": "What is blocking the orbit goal?",
+     "question": "What is blocking the Fleet Orbit goal \"Blocked goal\", and what would unblock it?"
+    },
+    {
+     "id": "lane:working",
+     "kind": "lane",
+     "label": "What is my agent working on?",
+     "question": "What is each working agent doing right now, in one line each?"
+    },
+    {
+     "id": "session:streaming",
+     "kind": "session",
+     "label": "What is the main session doing?",
+     "question": "What is the main session working on right now, judging by what is on my screen?"
+    },
+    {
+     "id": "knowledge:ignored-while-streaming",
+     "kind": "knowledge",
+     "label": "What does the graph know about this?",
+     "question": "What does the knowledge graph hold that is relevant to \"ignored while streaming\"?"
+    }
+   ]
+  },
+  {
+   "sig": "streaming",
+   "memory": "close",
+   "opts": "none",
+   "out": [
+    {
+     "id": "orbit:blocked-blocked-goal",
+     "kind": "orbit",
+     "label": "What is blocking the orbit goal?",
+     "question": "What is blocking the Fleet Orbit goal \"Blocked goal\", and what would unblock it?"
+    },
+    {
+     "id": "lane:working",
+     "kind": "lane",
+     "label": "What is my agent working on?",
+     "question": "What is each working agent doing right now, in one line each?"
+    },
+    {
+     "id": "session:streaming",
+     "kind": "session",
+     "label": "What is the main session doing?",
+     "question": "What is the main session working on right now, judging by what is on my screen?"
+    }
+   ]
+  },
+  {
+   "sig": "streaming",
+   "memory": "close",
+   "opts": "fallback",
+   "out": [
+    {
+     "id": "orbit:blocked-blocked-goal",
+     "kind": "orbit",
+     "label": "What is blocking the orbit goal?",
+     "question": "What is blocking the Fleet Orbit goal \"Blocked goal\", and what would unblock it?"
+    },
+    {
+     "id": "lane:working",
+     "kind": "lane",
+     "label": "What is my agent working on?",
+     "question": "What is each working agent doing right now, in one line each?"
+    },
+    {
+     "id": "session:streaming",
+     "kind": "session",
+     "label": "What is the main session doing?",
+     "question": "What is the main session working on right now, judging by what is on my screen?"
+    }
+   ]
+  },
+  {
+   "sig": "streaming",
+   "memory": "close",
+   "opts": "trail",
+   "out": [
+    {
+     "id": "trail:usage",
+     "kind": "trail",
+     "label": "A walkthrough of Usage?",
+     "question": "I keep coming back to the Usage. Walk me through what it is for and the two or three things most worth doing there."
+    },
+    {
+     "id": "orbit:blocked-blocked-goal",
+     "kind": "orbit",
+     "label": "What is blocking the orbit goal?",
+     "question": "What is blocking the Fleet Orbit goal \"Blocked goal\", and what would unblock it?"
+    },
+    {
+     "id": "lane:working",
+     "kind": "lane",
+     "label": "What is my agent working on?",
+     "question": "What is each working agent doing right now, in one line each?"
+    }
+   ]
+  },
+  {
+   "sig": "streaming",
+   "memory": "close",
+   "opts": "max5",
+   "out": [
+    {
+     "id": "trail:usage",
+     "kind": "trail",
+     "label": "A walkthrough of Usage?",
+     "question": "I keep coming back to the Usage. Walk me through what it is for and the two or three things most worth doing there."
+    },
+    {
+     "id": "orbit:blocked-blocked-goal",
+     "kind": "orbit",
+     "label": "What is blocking the orbit goal?",
+     "question": "What is blocking the Fleet Orbit goal \"Blocked goal\", and what would unblock it?"
+    },
+    {
+     "id": "lane:working",
+     "kind": "lane",
+     "label": "What is my agent working on?",
+     "question": "What is each working agent doing right now, in one line each?"
+    },
+    {
+     "id": "session:streaming",
+     "kind": "session",
+     "label": "What is the main session doing?",
+     "question": "What is the main session working on right now, judging by what is on my screen?"
+    },
+    {
+     "id": "knowledge:ignored-while-streaming",
+     "kind": "knowledge",
+     "label": "What does the graph know about this?",
+     "question": "What does the knowledge graph hold that is relevant to \"ignored while streaming\"?"
+    }
+   ]
+  },
+  {
+   "sig": "streaming",
+   "memory": "lost",
+   "opts": "none",
+   "out": [
+    {
+     "id": "orbit:blocked-blocked-goal",
+     "kind": "orbit",
+     "label": "What is blocking the orbit goal?",
+     "question": "What is blocking the Fleet Orbit goal \"Blocked goal\", and what would unblock it?"
+    },
+    {
+     "id": "lane:working",
+     "kind": "lane",
+     "label": "What is my agent working on?",
+     "question": "What is each working agent doing right now, in one line each?"
+    },
+    {
+     "id": "session:streaming",
+     "kind": "session",
+     "label": "What is the main session doing?",
+     "question": "What is the main session working on right now, judging by what is on my screen?"
+    }
+   ]
+  },
+  {
+   "sig": "streaming",
+   "memory": "lost",
+   "opts": "fallback",
+   "out": [
+    {
+     "id": "feature:orbit",
+     "kind": "feature",
+     "label": "Try: Fleet Orbit",
+     "question": "What is Fleet Orbit for?"
+    },
+    {
+     "id": "orbit:blocked-blocked-goal",
+     "kind": "orbit",
+     "label": "What is blocking the orbit goal?",
+     "question": "What is blocking the Fleet Orbit goal \"Blocked goal\", and what would unblock it?"
+    },
+    {
+     "id": "lane:working",
+     "kind": "lane",
+     "label": "What is my agent working on?",
+     "question": "What is each working agent doing right now, in one line each?"
+    }
+   ]
+  },
+  {
+   "sig": "streaming",
+   "memory": "lost",
+   "opts": "trail",
+   "out": [
+    {
+     "id": "feature:orbit",
+     "kind": "feature",
+     "label": "Try: Fleet Orbit",
+     "question": "What is Fleet Orbit for?"
+    },
+    {
+     "id": "trail:usage",
+     "kind": "trail",
+     "label": "A walkthrough of Usage?",
+     "question": "I keep coming back to the Usage. Walk me through what it is for and the two or three things most worth doing there."
+    },
+    {
+     "id": "orbit:blocked-blocked-goal",
+     "kind": "orbit",
+     "label": "What is blocking the orbit goal?",
+     "question": "What is blocking the Fleet Orbit goal \"Blocked goal\", and what would unblock it?"
+    }
+   ]
+  },
+  {
+   "sig": "streaming",
+   "memory": "lost",
+   "opts": "max5",
+   "out": [
+    {
+     "id": "trail:usage",
+     "kind": "trail",
+     "label": "A walkthrough of Usage?",
+     "question": "I keep coming back to the Usage. Walk me through what it is for and the two or three things most worth doing there."
+    },
+    {
+     "id": "orbit:blocked-blocked-goal",
+     "kind": "orbit",
+     "label": "What is blocking the orbit goal?",
+     "question": "What is blocking the Fleet Orbit goal \"Blocked goal\", and what would unblock it?"
+    },
+    {
+     "id": "lane:working",
+     "kind": "lane",
+     "label": "What is my agent working on?",
+     "question": "What is each working agent doing right now, in one line each?"
+    },
+    {
+     "id": "session:streaming",
+     "kind": "session",
+     "label": "What is the main session doing?",
+     "question": "What is the main session working on right now, judging by what is on my screen?"
+    },
+    {
+     "id": "knowledge:ignored-while-streaming",
+     "kind": "knowledge",
+     "label": "What does the graph know about this?",
+     "question": "What does the knowledge graph hold that is relevant to \"ignored while streaming\"?"
+    }
+   ]
+  },
+  {
+   "sig": "streaming",
+   "memory": "tuned",
+   "opts": "none",
+   "out": [
+    {
+     "id": "orbit:blocked-blocked-goal",
+     "kind": "orbit",
+     "label": "What is blocking the orbit goal?",
+     "question": "What is blocking the Fleet Orbit goal \"Blocked goal\", and what would unblock it?"
+    },
+    {
+     "id": "session:streaming",
+     "kind": "session",
+     "label": "What is the main session doing?",
+     "question": "What is the main session working on right now, judging by what is on my screen?"
+    },
+    {
+     "id": "lane:working",
+     "kind": "lane",
+     "label": "What is my agent working on?",
+     "question": "What is each working agent doing right now, in one line each?"
+    }
+   ]
+  },
+  {
+   "sig": "streaming",
+   "memory": "tuned",
+   "opts": "fallback",
+   "out": [
+    {
+     "id": "orbit:blocked-blocked-goal",
+     "kind": "orbit",
+     "label": "What is blocking the orbit goal?",
+     "question": "What is blocking the Fleet Orbit goal \"Blocked goal\", and what would unblock it?"
+    },
+    {
+     "id": "session:streaming",
+     "kind": "session",
+     "label": "What is the main session doing?",
+     "question": "What is the main session working on right now, judging by what is on my screen?"
+    },
+    {
+     "id": "lane:working",
+     "kind": "lane",
+     "label": "What is my agent working on?",
+     "question": "What is each working agent doing right now, in one line each?"
+    }
+   ]
+  },
+  {
+   "sig": "streaming",
+   "memory": "tuned",
+   "opts": "trail",
+   "out": [
+    {
+     "id": "orbit:blocked-blocked-goal",
+     "kind": "orbit",
+     "label": "What is blocking the orbit goal?",
+     "question": "What is blocking the Fleet Orbit goal \"Blocked goal\", and what would unblock it?"
+    },
+    {
+     "id": "session:streaming",
+     "kind": "session",
+     "label": "What is the main session doing?",
+     "question": "What is the main session working on right now, judging by what is on my screen?"
+    },
+    {
+     "id": "lane:working",
+     "kind": "lane",
+     "label": "What is my agent working on?",
+     "question": "What is each working agent doing right now, in one line each?"
+    }
+   ]
+  },
+  {
+   "sig": "streaming",
+   "memory": "tuned",
+   "opts": "max5",
+   "out": [
+    {
+     "id": "orbit:blocked-blocked-goal",
+     "kind": "orbit",
+     "label": "What is blocking the orbit goal?",
+     "question": "What is blocking the Fleet Orbit goal \"Blocked goal\", and what would unblock it?"
+    },
+    {
+     "id": "session:streaming",
+     "kind": "session",
+     "label": "What is the main session doing?",
+     "question": "What is the main session working on right now, judging by what is on my screen?"
+    },
+    {
+     "id": "lane:working",
+     "kind": "lane",
+     "label": "What is my agent working on?",
+     "question": "What is each working agent doing right now, in one line each?"
+    },
+    {
+     "id": "knowledge:ignored-while-streaming",
+     "kind": "knowledge",
+     "label": "What does the graph know about this?",
+     "question": "What does the knowledge graph hold that is relevant to \"ignored while streaming\"?"
+    }
+   ]
+  },
+  {
+   "sig": "knowledgeOnly",
+   "memory": "fresh",
+   "opts": "none",
+   "out": [
+    {
+     "id": "screen:panel-with-a-very-long-name-that-will-ne",
+     "kind": "screen",
+     "label": "Explain: Panel with a very long name that wil…",
+     "question": "Explain what I am looking at in the Panel with a very long name that will need to be cut short \"x\": what it shows, and what I can do here."
+    },
+    {
+     "id": "knowledge:project",
+     "kind": "knowledge",
+     "label": "What does the knowledge graph hold?",
+     "question": "What does the knowledge graph hold about this project?"
+    }
+   ]
+  },
+  {
+   "sig": "knowledgeOnly",
+   "memory": "fresh",
+   "opts": "fallback",
+   "out": [
+    {
+     "id": "screen:panel-with-a-very-long-name-that-will-ne",
+     "kind": "screen",
+     "label": "Explain: Panel with a very long name that wil…",
+     "question": "Explain what I am looking at in the Panel with a very long name that will need to be cut short \"x\": what it shows, and what I can do here."
+    },
+    {
+     "id": "knowledge:project",
+     "kind": "knowledge",
+     "label": "What does the knowledge graph hold?",
+     "question": "What does the knowledge graph hold about this project?"
+    },
+    {
+     "id": "feature:orbit",
+     "kind": "feature",
+     "label": "Try: Fleet Orbit",
+     "question": "What is Fleet Orbit for?"
+    }
+   ]
+  },
+  {
+   "sig": "knowledgeOnly",
+   "memory": "fresh",
+   "opts": "trail",
+   "out": [
+    {
+     "id": "screen:panel-with-a-very-long-name-that-will-ne",
+     "kind": "screen",
+     "label": "Explain: Panel with a very long name that wil…",
+     "question": "Explain what I am looking at in the Panel with a very long name that will need to be cut short \"x\": what it shows, and what I can do here."
+    },
+    {
+     "id": "knowledge:project",
+     "kind": "knowledge",
+     "label": "What does the knowledge graph hold?",
+     "question": "What does the knowledge graph hold about this project?"
+    },
+    {
+     "id": "feature:orbit",
+     "kind": "feature",
+     "label": "Try: Fleet Orbit",
+     "question": "What is Fleet Orbit for?"
+    }
+   ]
+  },
+  {
+   "sig": "knowledgeOnly",
+   "memory": "fresh",
+   "opts": "max5",
+   "out": [
+    {
+     "id": "screen:panel-with-a-very-long-name-that-will-ne",
+     "kind": "screen",
+     "label": "Explain: Panel with a very long name that wil…",
+     "question": "Explain what I am looking at in the Panel with a very long name that will need to be cut short \"x\": what it shows, and what I can do here."
+    },
+    {
+     "id": "knowledge:project",
+     "kind": "knowledge",
+     "label": "What does the knowledge graph hold?",
+     "question": "What does the knowledge graph hold about this project?"
+    }
+   ]
+  },
+  {
+   "sig": "knowledgeOnly",
+   "memory": "close",
+   "opts": "none",
+   "out": [
+    {
+     "id": "screen:panel-with-a-very-long-name-that-will-ne",
+     "kind": "screen",
+     "label": "Explain: Panel with a very long name that wil…",
+     "question": "Explain what I am looking at in the Panel with a very long name that will need to be cut short \"x\": what it shows, and what I can do here."
+    },
+    {
+     "id": "knowledge:project",
+     "kind": "knowledge",
+     "label": "What does the knowledge graph hold?",
+     "question": "What does the knowledge graph hold about this project?"
+    }
+   ]
+  },
+  {
+   "sig": "knowledgeOnly",
+   "memory": "close",
+   "opts": "fallback",
+   "out": [
+    {
+     "id": "screen:panel-with-a-very-long-name-that-will-ne",
+     "kind": "screen",
+     "label": "Explain: Panel with a very long name that wil…",
+     "question": "Explain what I am looking at in the Panel with a very long name that will need to be cut short \"x\": what it shows, and what I can do here."
+    },
+    {
+     "id": "knowledge:project",
+     "kind": "knowledge",
+     "label": "What does the knowledge graph hold?",
+     "question": "What does the knowledge graph hold about this project?"
+    },
+    {
+     "id": "feature:orbit",
+     "kind": "feature",
+     "label": "Try: Fleet Orbit",
+     "question": "What is Fleet Orbit for?"
+    }
+   ]
+  },
+  {
+   "sig": "knowledgeOnly",
+   "memory": "close",
+   "opts": "trail",
+   "out": [
+    {
+     "id": "screen:panel-with-a-very-long-name-that-will-ne",
+     "kind": "screen",
+     "label": "Explain: Panel with a very long name that wil…",
+     "question": "Explain what I am looking at in the Panel with a very long name that will need to be cut short \"x\": what it shows, and what I can do here."
+    },
+    {
+     "id": "trail:usage",
+     "kind": "trail",
+     "label": "A walkthrough of Usage?",
+     "question": "I keep coming back to the Usage. Walk me through what it is for and the two or three things most worth doing there."
+    },
+    {
+     "id": "knowledge:project",
+     "kind": "knowledge",
+     "label": "What does the knowledge graph hold?",
+     "question": "What does the knowledge graph hold about this project?"
+    }
+   ]
+  },
+  {
+   "sig": "knowledgeOnly",
+   "memory": "close",
+   "opts": "max5",
+   "out": [
+    {
+     "id": "screen:panel-with-a-very-long-name-that-will-ne",
+     "kind": "screen",
+     "label": "Explain: Panel with a very long name that wil…",
+     "question": "Explain what I am looking at in the Panel with a very long name that will need to be cut short \"x\": what it shows, and what I can do here."
+    },
+    {
+     "id": "trail:usage",
+     "kind": "trail",
+     "label": "A walkthrough of Usage?",
+     "question": "I keep coming back to the Usage. Walk me through what it is for and the two or three things most worth doing there."
+    },
+    {
+     "id": "knowledge:project",
+     "kind": "knowledge",
+     "label": "What does the knowledge graph hold?",
+     "question": "What does the knowledge graph hold about this project?"
+    }
+   ]
+  },
+  {
+   "sig": "knowledgeOnly",
+   "memory": "lost",
+   "opts": "none",
+   "out": [
+    {
+     "id": "screen:panel-with-a-very-long-name-that-will-ne",
+     "kind": "screen",
+     "label": "Explain: Panel with a very long name that wil…",
+     "question": "Explain what I am looking at in the Panel with a very long name that will need to be cut short \"x\": what it shows, and what I can do here."
+    },
+    {
+     "id": "knowledge:project",
+     "kind": "knowledge",
+     "label": "What does the knowledge graph hold?",
+     "question": "What does the knowledge graph hold about this project?"
+    }
+   ]
+  },
+  {
+   "sig": "knowledgeOnly",
+   "memory": "lost",
+   "opts": "fallback",
+   "out": [
+    {
+     "id": "feature:orbit",
+     "kind": "feature",
+     "label": "Try: Fleet Orbit",
+     "question": "What is Fleet Orbit for?"
+    },
+    {
+     "id": "screen:panel-with-a-very-long-name-that-will-ne",
+     "kind": "screen",
+     "label": "Explain: Panel with a very long name that wil…",
+     "question": "Explain what I am looking at in the Panel with a very long name that will need to be cut short \"x\": what it shows, and what I can do here."
+    },
+    {
+     "id": "knowledge:project",
+     "kind": "knowledge",
+     "label": "What does the knowledge graph hold?",
+     "question": "What does the knowledge graph hold about this project?"
+    }
+   ]
+  },
+  {
+   "sig": "knowledgeOnly",
+   "memory": "lost",
+   "opts": "trail",
+   "out": [
+    {
+     "id": "feature:orbit",
+     "kind": "feature",
+     "label": "Try: Fleet Orbit",
+     "question": "What is Fleet Orbit for?"
+    },
+    {
+     "id": "screen:panel-with-a-very-long-name-that-will-ne",
+     "kind": "screen",
+     "label": "Explain: Panel with a very long name that wil…",
+     "question": "Explain what I am looking at in the Panel with a very long name that will need to be cut short \"x\": what it shows, and what I can do here."
+    },
+    {
+     "id": "trail:usage",
+     "kind": "trail",
+     "label": "A walkthrough of Usage?",
+     "question": "I keep coming back to the Usage. Walk me through what it is for and the two or three things most worth doing there."
+    }
+   ]
+  },
+  {
+   "sig": "knowledgeOnly",
+   "memory": "lost",
+   "opts": "max5",
+   "out": [
+    {
+     "id": "screen:panel-with-a-very-long-name-that-will-ne",
+     "kind": "screen",
+     "label": "Explain: Panel with a very long name that wil…",
+     "question": "Explain what I am looking at in the Panel with a very long name that will need to be cut short \"x\": what it shows, and what I can do here."
+    },
+    {
+     "id": "trail:usage",
+     "kind": "trail",
+     "label": "A walkthrough of Usage?",
+     "question": "I keep coming back to the Usage. Walk me through what it is for and the two or three things most worth doing there."
+    },
+    {
+     "id": "knowledge:project",
+     "kind": "knowledge",
+     "label": "What does the knowledge graph hold?",
+     "question": "What does the knowledge graph hold about this project?"
+    }
+   ]
+  },
+  {
+   "sig": "knowledgeOnly",
+   "memory": "tuned",
+   "opts": "none",
+   "out": [
+    {
+     "id": "screen:panel-with-a-very-long-name-that-will-ne",
+     "kind": "screen",
+     "label": "Explain: Panel with a very long name that wil…",
+     "question": "Explain what I am looking at in the Panel with a very long name that will need to be cut short \"x\": what it shows, and what I can do here."
+    },
+    {
+     "id": "knowledge:project",
+     "kind": "knowledge",
+     "label": "What does the knowledge graph hold?",
+     "question": "What does the knowledge graph hold about this project?"
+    }
+   ]
+  },
+  {
+   "sig": "knowledgeOnly",
+   "memory": "tuned",
+   "opts": "fallback",
+   "out": [
+    {
+     "id": "screen:panel-with-a-very-long-name-that-will-ne",
+     "kind": "screen",
+     "label": "Explain: Panel with a very long name that wil…",
+     "question": "Explain what I am looking at in the Panel with a very long name that will need to be cut short \"x\": what it shows, and what I can do here."
+    },
+    {
+     "id": "knowledge:project",
+     "kind": "knowledge",
+     "label": "What does the knowledge graph hold?",
+     "question": "What does the knowledge graph hold about this project?"
+    },
+    {
+     "id": "feature:orbit",
+     "kind": "feature",
+     "label": "Try: Fleet Orbit",
+     "question": "What is Fleet Orbit for?"
+    }
+   ]
+  },
+  {
+   "sig": "knowledgeOnly",
+   "memory": "tuned",
+   "opts": "trail",
+   "out": [
+    {
+     "id": "screen:panel-with-a-very-long-name-that-will-ne",
+     "kind": "screen",
+     "label": "Explain: Panel with a very long name that wil…",
+     "question": "Explain what I am looking at in the Panel with a very long name that will need to be cut short \"x\": what it shows, and what I can do here."
+    },
+    {
+     "id": "knowledge:project",
+     "kind": "knowledge",
+     "label": "What does the knowledge graph hold?",
+     "question": "What does the knowledge graph hold about this project?"
+    },
+    {
+     "id": "feature:orbit",
+     "kind": "feature",
+     "label": "Try: Fleet Orbit",
+     "question": "What is Fleet Orbit for?"
+    }
+   ]
+  },
+  {
+   "sig": "knowledgeOnly",
+   "memory": "tuned",
+   "opts": "max5",
+   "out": [
+    {
+     "id": "screen:panel-with-a-very-long-name-that-will-ne",
+     "kind": "screen",
+     "label": "Explain: Panel with a very long name that wil…",
+     "question": "Explain what I am looking at in the Panel with a very long name that will need to be cut short \"x\": what it shows, and what I can do here."
+    },
+    {
+     "id": "knowledge:project",
+     "kind": "knowledge",
+     "label": "What does the knowledge graph hold?",
+     "question": "What does the knowledge graph hold about this project?"
+    }
+   ]
+  },
+  {
+   "sig": "dupLanes",
+   "memory": "fresh",
+   "opts": "none",
+   "out": [
+    {
+     "id": "failure:twin",
+     "kind": "failure",
+     "label": "Why did twin fail?",
+     "question": "Why did agent \"twin\" fail, and what would you do about it?"
+    },
+    {
+     "id": "failure:twin",
+     "kind": "failure",
+     "label": "Why did twin fail?",
+     "question": "Why did agent \"twin\" fail, and what would you do about it?"
+    },
+    {
+     "id": "failure:x",
+     "kind": "failure",
+     "label": "Why did x fail?",
+     "question": "Why did agent \"x\" fail, and what would you do about it?"
+    }
+   ]
+  },
+  {
+   "sig": "dupLanes",
+   "memory": "fresh",
+   "opts": "fallback",
+   "out": [
+    {
+     "id": "failure:twin",
+     "kind": "failure",
+     "label": "Why did twin fail?",
+     "question": "Why did agent \"twin\" fail, and what would you do about it?"
+    },
+    {
+     "id": "failure:twin",
+     "kind": "failure",
+     "label": "Why did twin fail?",
+     "question": "Why did agent \"twin\" fail, and what would you do about it?"
+    },
+    {
+     "id": "failure:x",
+     "kind": "failure",
+     "label": "Why did x fail?",
+     "question": "Why did agent \"x\" fail, and what would you do about it?"
+    }
+   ]
+  },
+  {
+   "sig": "dupLanes",
+   "memory": "fresh",
+   "opts": "trail",
+   "out": [
+    {
+     "id": "failure:twin",
+     "kind": "failure",
+     "label": "Why did twin fail?",
+     "question": "Why did agent \"twin\" fail, and what would you do about it?"
+    },
+    {
+     "id": "failure:twin",
+     "kind": "failure",
+     "label": "Why did twin fail?",
+     "question": "Why did agent \"twin\" fail, and what would you do about it?"
+    },
+    {
+     "id": "failure:x",
+     "kind": "failure",
+     "label": "Why did x fail?",
+     "question": "Why did agent \"x\" fail, and what would you do about it?"
+    }
+   ]
+  },
+  {
+   "sig": "dupLanes",
+   "memory": "fresh",
+   "opts": "max5",
+   "out": [
+    {
+     "id": "failure:twin",
+     "kind": "failure",
+     "label": "Why did twin fail?",
+     "question": "Why did agent \"twin\" fail, and what would you do about it?"
+    },
+    {
+     "id": "failure:twin",
+     "kind": "failure",
+     "label": "Why did twin fail?",
+     "question": "Why did agent \"twin\" fail, and what would you do about it?"
+    },
+    {
+     "id": "failure:x",
+     "kind": "failure",
+     "label": "Why did x fail?",
+     "question": "Why did agent \"x\" fail, and what would you do about it?"
+    },
+    {
+     "id": "failure:y",
+     "kind": "failure",
+     "label": "Why did y fail?",
+     "question": "Why did agent \"y\" fail, and what would you do about it?"
+    }
+   ]
+  },
+  {
+   "sig": "dupLanes",
+   "memory": "close",
+   "opts": "none",
+   "out": [
+    {
+     "id": "failure:twin",
+     "kind": "failure",
+     "label": "Why did twin fail?",
+     "question": "Why did agent \"twin\" fail, and what would you do about it?"
+    },
+    {
+     "id": "failure:twin",
+     "kind": "failure",
+     "label": "Why did twin fail?",
+     "question": "Why did agent \"twin\" fail, and what would you do about it?"
+    },
+    {
+     "id": "failure:x",
+     "kind": "failure",
+     "label": "Why did x fail?",
+     "question": "Why did agent \"x\" fail, and what would you do about it?"
+    }
+   ]
+  },
+  {
+   "sig": "dupLanes",
+   "memory": "close",
+   "opts": "fallback",
+   "out": [
+    {
+     "id": "failure:twin",
+     "kind": "failure",
+     "label": "Why did twin fail?",
+     "question": "Why did agent \"twin\" fail, and what would you do about it?"
+    },
+    {
+     "id": "failure:twin",
+     "kind": "failure",
+     "label": "Why did twin fail?",
+     "question": "Why did agent \"twin\" fail, and what would you do about it?"
+    },
+    {
+     "id": "failure:x",
+     "kind": "failure",
+     "label": "Why did x fail?",
+     "question": "Why did agent \"x\" fail, and what would you do about it?"
+    }
+   ]
+  },
+  {
+   "sig": "dupLanes",
+   "memory": "close",
+   "opts": "trail",
+   "out": [
+    {
+     "id": "failure:twin",
+     "kind": "failure",
+     "label": "Why did twin fail?",
+     "question": "Why did agent \"twin\" fail, and what would you do about it?"
+    },
+    {
+     "id": "trail:usage",
+     "kind": "trail",
+     "label": "A walkthrough of Usage?",
+     "question": "I keep coming back to the Usage. Walk me through what it is for and the two or three things most worth doing there."
+    },
+    {
+     "id": "failure:twin",
+     "kind": "failure",
+     "label": "Why did twin fail?",
+     "question": "Why did agent \"twin\" fail, and what would you do about it?"
+    }
+   ]
+  },
+  {
+   "sig": "dupLanes",
+   "memory": "close",
+   "opts": "max5",
+   "out": [
+    {
+     "id": "failure:twin",
+     "kind": "failure",
+     "label": "Why did twin fail?",
+     "question": "Why did agent \"twin\" fail, and what would you do about it?"
+    },
+    {
+     "id": "trail:usage",
+     "kind": "trail",
+     "label": "A walkthrough of Usage?",
+     "question": "I keep coming back to the Usage. Walk me through what it is for and the two or three things most worth doing there."
+    },
+    {
+     "id": "failure:twin",
+     "kind": "failure",
+     "label": "Why did twin fail?",
+     "question": "Why did agent \"twin\" fail, and what would you do about it?"
+    },
+    {
+     "id": "failure:x",
+     "kind": "failure",
+     "label": "Why did x fail?",
+     "question": "Why did agent \"x\" fail, and what would you do about it?"
+    },
+    {
+     "id": "failure:y",
+     "kind": "failure",
+     "label": "Why did y fail?",
+     "question": "Why did agent \"y\" fail, and what would you do about it?"
+    }
+   ]
+  },
+  {
+   "sig": "dupLanes",
+   "memory": "lost",
+   "opts": "none",
+   "out": [
+    {
+     "id": "failure:twin",
+     "kind": "failure",
+     "label": "Why did twin fail?",
+     "question": "Why did agent \"twin\" fail, and what would you do about it?"
+    },
+    {
+     "id": "failure:twin",
+     "kind": "failure",
+     "label": "Why did twin fail?",
+     "question": "Why did agent \"twin\" fail, and what would you do about it?"
+    },
+    {
+     "id": "failure:x",
+     "kind": "failure",
+     "label": "Why did x fail?",
+     "question": "Why did agent \"x\" fail, and what would you do about it?"
+    }
+   ]
+  },
+  {
+   "sig": "dupLanes",
+   "memory": "lost",
+   "opts": "fallback",
+   "out": [
+    {
+     "id": "feature:orbit",
+     "kind": "feature",
+     "label": "Try: Fleet Orbit",
+     "question": "What is Fleet Orbit for?"
+    },
+    {
+     "id": "failure:twin",
+     "kind": "failure",
+     "label": "Why did twin fail?",
+     "question": "Why did agent \"twin\" fail, and what would you do about it?"
+    },
+    {
+     "id": "failure:twin",
+     "kind": "failure",
+     "label": "Why did twin fail?",
+     "question": "Why did agent \"twin\" fail, and what would you do about it?"
+    }
+   ]
+  },
+  {
+   "sig": "dupLanes",
+   "memory": "lost",
+   "opts": "trail",
+   "out": [
+    {
+     "id": "feature:orbit",
+     "kind": "feature",
+     "label": "Try: Fleet Orbit",
+     "question": "What is Fleet Orbit for?"
+    },
+    {
+     "id": "failure:twin",
+     "kind": "failure",
+     "label": "Why did twin fail?",
+     "question": "Why did agent \"twin\" fail, and what would you do about it?"
+    },
+    {
+     "id": "trail:usage",
+     "kind": "trail",
+     "label": "A walkthrough of Usage?",
+     "question": "I keep coming back to the Usage. Walk me through what it is for and the two or three things most worth doing there."
+    }
+   ]
+  },
+  {
+   "sig": "dupLanes",
+   "memory": "lost",
+   "opts": "max5",
+   "out": [
+    {
+     "id": "failure:twin",
+     "kind": "failure",
+     "label": "Why did twin fail?",
+     "question": "Why did agent \"twin\" fail, and what would you do about it?"
+    },
+    {
+     "id": "trail:usage",
+     "kind": "trail",
+     "label": "A walkthrough of Usage?",
+     "question": "I keep coming back to the Usage. Walk me through what it is for and the two or three things most worth doing there."
+    },
+    {
+     "id": "failure:twin",
+     "kind": "failure",
+     "label": "Why did twin fail?",
+     "question": "Why did agent \"twin\" fail, and what would you do about it?"
+    },
+    {
+     "id": "failure:x",
+     "kind": "failure",
+     "label": "Why did x fail?",
+     "question": "Why did agent \"x\" fail, and what would you do about it?"
+    },
+    {
+     "id": "failure:y",
+     "kind": "failure",
+     "label": "Why did y fail?",
+     "question": "Why did agent \"y\" fail, and what would you do about it?"
+    }
+   ]
+  },
+  {
+   "sig": "dupLanes",
+   "memory": "tuned",
+   "opts": "none",
+   "out": [
+    {
+     "id": "failure:twin",
+     "kind": "failure",
+     "label": "Why did twin fail?",
+     "question": "Why did agent \"twin\" fail, and what would you do about it?"
+    },
+    {
+     "id": "failure:twin",
+     "kind": "failure",
+     "label": "Why did twin fail?",
+     "question": "Why did agent \"twin\" fail, and what would you do about it?"
+    },
+    {
+     "id": "failure:x",
+     "kind": "failure",
+     "label": "Why did x fail?",
+     "question": "Why did agent \"x\" fail, and what would you do about it?"
+    }
+   ]
+  },
+  {
+   "sig": "dupLanes",
+   "memory": "tuned",
+   "opts": "fallback",
+   "out": [
+    {
+     "id": "failure:twin",
+     "kind": "failure",
+     "label": "Why did twin fail?",
+     "question": "Why did agent \"twin\" fail, and what would you do about it?"
+    },
+    {
+     "id": "failure:twin",
+     "kind": "failure",
+     "label": "Why did twin fail?",
+     "question": "Why did agent \"twin\" fail, and what would you do about it?"
+    },
+    {
+     "id": "failure:x",
+     "kind": "failure",
+     "label": "Why did x fail?",
+     "question": "Why did agent \"x\" fail, and what would you do about it?"
+    }
+   ]
+  },
+  {
+   "sig": "dupLanes",
+   "memory": "tuned",
+   "opts": "trail",
+   "out": [
+    {
+     "id": "failure:twin",
+     "kind": "failure",
+     "label": "Why did twin fail?",
+     "question": "Why did agent \"twin\" fail, and what would you do about it?"
+    },
+    {
+     "id": "failure:twin",
+     "kind": "failure",
+     "label": "Why did twin fail?",
+     "question": "Why did agent \"twin\" fail, and what would you do about it?"
+    },
+    {
+     "id": "failure:x",
+     "kind": "failure",
+     "label": "Why did x fail?",
+     "question": "Why did agent \"x\" fail, and what would you do about it?"
+    }
+   ]
+  },
+  {
+   "sig": "dupLanes",
+   "memory": "tuned",
+   "opts": "max5",
+   "out": [
+    {
+     "id": "failure:twin",
+     "kind": "failure",
+     "label": "Why did twin fail?",
+     "question": "Why did agent \"twin\" fail, and what would you do about it?"
+    },
+    {
+     "id": "failure:twin",
+     "kind": "failure",
+     "label": "Why did twin fail?",
+     "question": "Why did agent \"twin\" fail, and what would you do about it?"
+    },
+    {
+     "id": "failure:x",
+     "kind": "failure",
+     "label": "Why did x fail?",
+     "question": "Why did agent \"x\" fail, and what would you do about it?"
+    },
+    {
+     "id": "failure:y",
+     "kind": "failure",
+     "label": "Why did y fail?",
+     "question": "Why did agent \"y\" fail, and what would you do about it?"
+    }
+   ]
+  }
+ ],
+ "steps": [
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9,
+     "failure": 0.9,
+     "screen": 0.9
+    },
+    "misses": 1,
+    "missedIds": [
+     "approval:api",
+     "failure:builder",
+     "screen:dialog-connect-a-provider"
+    ]
+   },
+   "follow": "close"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9,
+     "failure": 0.9,
+     "screen": 0.8,
+     "preview": 0.9,
+     "orbit": 0.9
+    },
+    "misses": 2,
+    "missedIds": [
+     "approval:api",
+     "failure:builder",
+     "screen:dialog-connect-a-provider",
+     "preview:index-html",
+     "screen:settings-settings",
+     "orbit:ship-the-release"
+    ]
+   },
+   "follow": "close"
+  },
+  {
+   "op": "miss_empty",
+   "memory": {
+    "weights": {
+     "approval": 0.9,
+     "failure": 0.9,
+     "screen": 0.8,
+     "preview": 0.9,
+     "orbit": 0.9
+    },
+    "misses": 2,
+    "missedIds": [
+     "approval:api",
+     "failure:builder",
+     "screen:dialog-connect-a-provider",
+     "preview:index-html",
+     "screen:settings-settings",
+     "orbit:ship-the-release"
+    ]
+   },
+   "follow": "close"
+  },
+  {
+   "op": "own",
+   "memory": {
+    "weights": {
+     "approval": 0.9,
+     "failure": 0.9,
+     "screen": 0.8,
+     "preview": 0.9,
+     "orbit": 0.9
+    },
+    "misses": 0,
+    "missedIds": []
+   },
+   "follow": "normal"
+  },
+  {
+   "op": "own_again",
+   "memory": {
+    "weights": {
+     "approval": 0.9,
+     "failure": 0.9,
+     "screen": 0.8,
+     "preview": 0.9,
+     "orbit": 0.9
+    },
+    "misses": 0,
+    "missedIds": []
+   },
+   "follow": "normal"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.8,
+     "failure": 0.8,
+     "screen": 0.8,
+     "preview": 0.8,
+     "orbit": 0.9
+    },
+    "misses": 1,
+    "missedIds": [
+     "approval:api",
+     "failure:builder",
+     "preview:index-html"
+    ]
+   },
+   "follow": "close"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.8,
+     "failure": 0.8,
+     "screen": 0.7000000000000001,
+     "preview": 0.8,
+     "orbit": 0.8,
+     "lane": 0.9
+    },
+    "misses": 2,
+    "missedIds": [
+     "approval:api",
+     "failure:builder",
+     "preview:index-html",
+     "screen:dialog-connect-a-provider",
+     "lane:working",
+     "orbit:ship-the-release"
+    ]
+   },
+   "follow": "close"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.8,
+     "failure": 0.8,
+     "screen": 0.6000000000000001,
+     "preview": 0.8,
+     "orbit": 0.8,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9
+    },
+    "misses": 3,
+    "missedIds": [
+     "approval:api",
+     "failure:builder",
+     "preview:index-html",
+     "screen:dialog-connect-a-provider",
+     "lane:working",
+     "orbit:ship-the-release",
+     "screen:settings-settings",
+     "session:port-the-dock",
+     "sessions:others"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.8,
+     "failure": 0.8,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.8,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 4,
+    "missedIds": [
+     "approval:api",
+     "failure:builder",
+     "preview:index-html",
+     "screen:dialog-connect-a-provider",
+     "lane:working",
+     "orbit:ship-the-release",
+     "screen:settings-settings",
+     "session:port-the-dock",
+     "sessions:others",
+     "feature:orbit",
+     "screen:fleet-grid-agents-and-lanes",
+     "knowledge:port-the-dock"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "used",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 0.8,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.8,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 0,
+    "missedIds": []
+   },
+   "follow": "normal"
+  },
+  {
+   "op": "used",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 0.9500000000000001,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.8,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 0,
+    "missedIds": []
+   },
+   "follow": "normal"
+  },
+  {
+   "op": "used",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.1,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.8,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 0,
+    "missedIds": []
+   },
+   "follow": "normal"
+  },
+  {
+   "op": "used",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.25,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.8,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 0,
+    "missedIds": []
+   },
+   "follow": "normal"
+  },
+  {
+   "op": "used",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.4,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.8,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 0,
+    "missedIds": []
+   },
+   "follow": "normal"
+  },
+  {
+   "op": "used",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.5499999999999998,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.8,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 0,
+    "missedIds": []
+   },
+   "follow": "normal"
+  },
+  {
+   "op": "used",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.8,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 0,
+    "missedIds": []
+   },
+   "follow": "normal"
+  },
+  {
+   "op": "used",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.8,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 0,
+    "missedIds": []
+   },
+   "follow": "normal"
+  },
+  {
+   "op": "used",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.8,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 0,
+    "missedIds": []
+   },
+   "follow": "normal"
+  },
+  {
+   "op": "used",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.8,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 0,
+    "missedIds": []
+   },
+   "follow": "normal"
+  },
+  {
+   "op": "used",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.8,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 0,
+    "missedIds": []
+   },
+   "follow": "normal"
+  },
+  {
+   "op": "used",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.8,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 0,
+    "missedIds": []
+   },
+   "follow": "normal"
+  },
+  {
+   "op": "used",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.8,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 0,
+    "missedIds": []
+   },
+   "follow": "normal"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.7000000000000001,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 1,
+    "missedIds": [
+     "x:0"
+    ]
+   },
+   "follow": "close"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.6000000000000001,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 2,
+    "missedIds": [
+     "x:0",
+     "x:1"
+    ]
+   },
+   "follow": "close"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.5000000000000001,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 3,
+    "missedIds": [
+     "x:0",
+     "x:1",
+     "x:2"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.40000000000000013,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 4,
+    "missedIds": [
+     "x:0",
+     "x:1",
+     "x:2",
+     "x:3"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.4,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 5,
+    "missedIds": [
+     "x:0",
+     "x:1",
+     "x:2",
+     "x:3",
+     "x:4"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.4,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 6,
+    "missedIds": [
+     "x:0",
+     "x:1",
+     "x:2",
+     "x:3",
+     "x:4",
+     "x:5"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.4,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 7,
+    "missedIds": [
+     "x:0",
+     "x:1",
+     "x:2",
+     "x:3",
+     "x:4",
+     "x:5",
+     "x:6"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.4,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 8,
+    "missedIds": [
+     "x:0",
+     "x:1",
+     "x:2",
+     "x:3",
+     "x:4",
+     "x:5",
+     "x:6",
+     "x:7"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.4,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 9,
+    "missedIds": [
+     "x:0",
+     "x:1",
+     "x:2",
+     "x:3",
+     "x:4",
+     "x:5",
+     "x:6",
+     "x:7",
+     "x:8"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.4,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 10,
+    "missedIds": [
+     "x:0",
+     "x:1",
+     "x:2",
+     "x:3",
+     "x:4",
+     "x:5",
+     "x:6",
+     "x:7",
+     "x:8",
+     "x:9"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.4,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 11,
+    "missedIds": [
+     "x:0",
+     "x:1",
+     "x:2",
+     "x:3",
+     "x:4",
+     "x:5",
+     "x:6",
+     "x:7",
+     "x:8",
+     "x:9",
+     "x:10"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.4,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 12,
+    "missedIds": [
+     "x:0",
+     "x:1",
+     "x:2",
+     "x:3",
+     "x:4",
+     "x:5",
+     "x:6",
+     "x:7",
+     "x:8",
+     "x:9",
+     "x:10",
+     "x:11"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.4,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 13,
+    "missedIds": [
+     "x:0",
+     "x:1",
+     "x:2",
+     "x:3",
+     "x:4",
+     "x:5",
+     "x:6",
+     "x:7",
+     "x:8",
+     "x:9",
+     "x:10",
+     "x:11",
+     "x:12"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.4,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 14,
+    "missedIds": [
+     "x:0",
+     "x:1",
+     "x:2",
+     "x:3",
+     "x:4",
+     "x:5",
+     "x:6",
+     "x:7",
+     "x:8",
+     "x:9",
+     "x:10",
+     "x:11",
+     "x:12",
+     "x:13"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.4,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 15,
+    "missedIds": [
+     "x:0",
+     "x:1",
+     "x:2",
+     "x:3",
+     "x:4",
+     "x:5",
+     "x:6",
+     "x:7",
+     "x:8",
+     "x:9",
+     "x:10",
+     "x:11",
+     "x:12",
+     "x:13",
+     "x:14"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.4,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 16,
+    "missedIds": [
+     "x:0",
+     "x:1",
+     "x:2",
+     "x:3",
+     "x:4",
+     "x:5",
+     "x:6",
+     "x:7",
+     "x:8",
+     "x:9",
+     "x:10",
+     "x:11",
+     "x:12",
+     "x:13",
+     "x:14",
+     "x:15"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.4,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 17,
+    "missedIds": [
+     "x:0",
+     "x:1",
+     "x:2",
+     "x:3",
+     "x:4",
+     "x:5",
+     "x:6",
+     "x:7",
+     "x:8",
+     "x:9",
+     "x:10",
+     "x:11",
+     "x:12",
+     "x:13",
+     "x:14",
+     "x:15",
+     "x:16"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.4,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 18,
+    "missedIds": [
+     "x:0",
+     "x:1",
+     "x:2",
+     "x:3",
+     "x:4",
+     "x:5",
+     "x:6",
+     "x:7",
+     "x:8",
+     "x:9",
+     "x:10",
+     "x:11",
+     "x:12",
+     "x:13",
+     "x:14",
+     "x:15",
+     "x:16",
+     "x:17"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.4,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 19,
+    "missedIds": [
+     "x:0",
+     "x:1",
+     "x:2",
+     "x:3",
+     "x:4",
+     "x:5",
+     "x:6",
+     "x:7",
+     "x:8",
+     "x:9",
+     "x:10",
+     "x:11",
+     "x:12",
+     "x:13",
+     "x:14",
+     "x:15",
+     "x:16",
+     "x:17",
+     "x:18"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.4,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 20,
+    "missedIds": [
+     "x:0",
+     "x:1",
+     "x:2",
+     "x:3",
+     "x:4",
+     "x:5",
+     "x:6",
+     "x:7",
+     "x:8",
+     "x:9",
+     "x:10",
+     "x:11",
+     "x:12",
+     "x:13",
+     "x:14",
+     "x:15",
+     "x:16",
+     "x:17",
+     "x:18",
+     "x:19"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.4,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 21,
+    "missedIds": [
+     "x:0",
+     "x:1",
+     "x:2",
+     "x:3",
+     "x:4",
+     "x:5",
+     "x:6",
+     "x:7",
+     "x:8",
+     "x:9",
+     "x:10",
+     "x:11",
+     "x:12",
+     "x:13",
+     "x:14",
+     "x:15",
+     "x:16",
+     "x:17",
+     "x:18",
+     "x:19",
+     "x:20"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.4,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 22,
+    "missedIds": [
+     "x:0",
+     "x:1",
+     "x:2",
+     "x:3",
+     "x:4",
+     "x:5",
+     "x:6",
+     "x:7",
+     "x:8",
+     "x:9",
+     "x:10",
+     "x:11",
+     "x:12",
+     "x:13",
+     "x:14",
+     "x:15",
+     "x:16",
+     "x:17",
+     "x:18",
+     "x:19",
+     "x:20",
+     "x:21"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.4,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 23,
+    "missedIds": [
+     "x:0",
+     "x:1",
+     "x:2",
+     "x:3",
+     "x:4",
+     "x:5",
+     "x:6",
+     "x:7",
+     "x:8",
+     "x:9",
+     "x:10",
+     "x:11",
+     "x:12",
+     "x:13",
+     "x:14",
+     "x:15",
+     "x:16",
+     "x:17",
+     "x:18",
+     "x:19",
+     "x:20",
+     "x:21",
+     "x:22"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.4,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 24,
+    "missedIds": [
+     "x:0",
+     "x:1",
+     "x:2",
+     "x:3",
+     "x:4",
+     "x:5",
+     "x:6",
+     "x:7",
+     "x:8",
+     "x:9",
+     "x:10",
+     "x:11",
+     "x:12",
+     "x:13",
+     "x:14",
+     "x:15",
+     "x:16",
+     "x:17",
+     "x:18",
+     "x:19",
+     "x:20",
+     "x:21",
+     "x:22",
+     "x:23"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.4,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 25,
+    "missedIds": [
+     "x:0",
+     "x:1",
+     "x:2",
+     "x:3",
+     "x:4",
+     "x:5",
+     "x:6",
+     "x:7",
+     "x:8",
+     "x:9",
+     "x:10",
+     "x:11",
+     "x:12",
+     "x:13",
+     "x:14",
+     "x:15",
+     "x:16",
+     "x:17",
+     "x:18",
+     "x:19",
+     "x:20",
+     "x:21",
+     "x:22",
+     "x:23",
+     "x:24"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.4,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 26,
+    "missedIds": [
+     "x:0",
+     "x:1",
+     "x:2",
+     "x:3",
+     "x:4",
+     "x:5",
+     "x:6",
+     "x:7",
+     "x:8",
+     "x:9",
+     "x:10",
+     "x:11",
+     "x:12",
+     "x:13",
+     "x:14",
+     "x:15",
+     "x:16",
+     "x:17",
+     "x:18",
+     "x:19",
+     "x:20",
+     "x:21",
+     "x:22",
+     "x:23",
+     "x:24",
+     "x:25"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.4,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 27,
+    "missedIds": [
+     "x:0",
+     "x:1",
+     "x:2",
+     "x:3",
+     "x:4",
+     "x:5",
+     "x:6",
+     "x:7",
+     "x:8",
+     "x:9",
+     "x:10",
+     "x:11",
+     "x:12",
+     "x:13",
+     "x:14",
+     "x:15",
+     "x:16",
+     "x:17",
+     "x:18",
+     "x:19",
+     "x:20",
+     "x:21",
+     "x:22",
+     "x:23",
+     "x:24",
+     "x:25",
+     "x:26"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.4,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 28,
+    "missedIds": [
+     "x:0",
+     "x:1",
+     "x:2",
+     "x:3",
+     "x:4",
+     "x:5",
+     "x:6",
+     "x:7",
+     "x:8",
+     "x:9",
+     "x:10",
+     "x:11",
+     "x:12",
+     "x:13",
+     "x:14",
+     "x:15",
+     "x:16",
+     "x:17",
+     "x:18",
+     "x:19",
+     "x:20",
+     "x:21",
+     "x:22",
+     "x:23",
+     "x:24",
+     "x:25",
+     "x:26",
+     "x:27"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.4,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 29,
+    "missedIds": [
+     "x:0",
+     "x:1",
+     "x:2",
+     "x:3",
+     "x:4",
+     "x:5",
+     "x:6",
+     "x:7",
+     "x:8",
+     "x:9",
+     "x:10",
+     "x:11",
+     "x:12",
+     "x:13",
+     "x:14",
+     "x:15",
+     "x:16",
+     "x:17",
+     "x:18",
+     "x:19",
+     "x:20",
+     "x:21",
+     "x:22",
+     "x:23",
+     "x:24",
+     "x:25",
+     "x:26",
+     "x:27",
+     "x:28"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.4,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 30,
+    "missedIds": [
+     "x:0",
+     "x:1",
+     "x:2",
+     "x:3",
+     "x:4",
+     "x:5",
+     "x:6",
+     "x:7",
+     "x:8",
+     "x:9",
+     "x:10",
+     "x:11",
+     "x:12",
+     "x:13",
+     "x:14",
+     "x:15",
+     "x:16",
+     "x:17",
+     "x:18",
+     "x:19",
+     "x:20",
+     "x:21",
+     "x:22",
+     "x:23",
+     "x:24",
+     "x:25",
+     "x:26",
+     "x:27",
+     "x:28",
+     "x:29"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.4,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 31,
+    "missedIds": [
+     "x:0",
+     "x:1",
+     "x:2",
+     "x:3",
+     "x:4",
+     "x:5",
+     "x:6",
+     "x:7",
+     "x:8",
+     "x:9",
+     "x:10",
+     "x:11",
+     "x:12",
+     "x:13",
+     "x:14",
+     "x:15",
+     "x:16",
+     "x:17",
+     "x:18",
+     "x:19",
+     "x:20",
+     "x:21",
+     "x:22",
+     "x:23",
+     "x:24",
+     "x:25",
+     "x:26",
+     "x:27",
+     "x:28",
+     "x:29",
+     "x:30"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.4,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 32,
+    "missedIds": [
+     "x:0",
+     "x:1",
+     "x:2",
+     "x:3",
+     "x:4",
+     "x:5",
+     "x:6",
+     "x:7",
+     "x:8",
+     "x:9",
+     "x:10",
+     "x:11",
+     "x:12",
+     "x:13",
+     "x:14",
+     "x:15",
+     "x:16",
+     "x:17",
+     "x:18",
+     "x:19",
+     "x:20",
+     "x:21",
+     "x:22",
+     "x:23",
+     "x:24",
+     "x:25",
+     "x:26",
+     "x:27",
+     "x:28",
+     "x:29",
+     "x:30",
+     "x:31"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.4,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 33,
+    "missedIds": [
+     "x:0",
+     "x:1",
+     "x:2",
+     "x:3",
+     "x:4",
+     "x:5",
+     "x:6",
+     "x:7",
+     "x:8",
+     "x:9",
+     "x:10",
+     "x:11",
+     "x:12",
+     "x:13",
+     "x:14",
+     "x:15",
+     "x:16",
+     "x:17",
+     "x:18",
+     "x:19",
+     "x:20",
+     "x:21",
+     "x:22",
+     "x:23",
+     "x:24",
+     "x:25",
+     "x:26",
+     "x:27",
+     "x:28",
+     "x:29",
+     "x:30",
+     "x:31",
+     "x:32"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.4,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 34,
+    "missedIds": [
+     "x:0",
+     "x:1",
+     "x:2",
+     "x:3",
+     "x:4",
+     "x:5",
+     "x:6",
+     "x:7",
+     "x:8",
+     "x:9",
+     "x:10",
+     "x:11",
+     "x:12",
+     "x:13",
+     "x:14",
+     "x:15",
+     "x:16",
+     "x:17",
+     "x:18",
+     "x:19",
+     "x:20",
+     "x:21",
+     "x:22",
+     "x:23",
+     "x:24",
+     "x:25",
+     "x:26",
+     "x:27",
+     "x:28",
+     "x:29",
+     "x:30",
+     "x:31",
+     "x:32",
+     "x:33"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.4,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 35,
+    "missedIds": [
+     "x:0",
+     "x:1",
+     "x:2",
+     "x:3",
+     "x:4",
+     "x:5",
+     "x:6",
+     "x:7",
+     "x:8",
+     "x:9",
+     "x:10",
+     "x:11",
+     "x:12",
+     "x:13",
+     "x:14",
+     "x:15",
+     "x:16",
+     "x:17",
+     "x:18",
+     "x:19",
+     "x:20",
+     "x:21",
+     "x:22",
+     "x:23",
+     "x:24",
+     "x:25",
+     "x:26",
+     "x:27",
+     "x:28",
+     "x:29",
+     "x:30",
+     "x:31",
+     "x:32",
+     "x:33",
+     "x:34"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.4,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 36,
+    "missedIds": [
+     "x:0",
+     "x:1",
+     "x:2",
+     "x:3",
+     "x:4",
+     "x:5",
+     "x:6",
+     "x:7",
+     "x:8",
+     "x:9",
+     "x:10",
+     "x:11",
+     "x:12",
+     "x:13",
+     "x:14",
+     "x:15",
+     "x:16",
+     "x:17",
+     "x:18",
+     "x:19",
+     "x:20",
+     "x:21",
+     "x:22",
+     "x:23",
+     "x:24",
+     "x:25",
+     "x:26",
+     "x:27",
+     "x:28",
+     "x:29",
+     "x:30",
+     "x:31",
+     "x:32",
+     "x:33",
+     "x:34",
+     "x:35"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.4,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 37,
+    "missedIds": [
+     "x:0",
+     "x:1",
+     "x:2",
+     "x:3",
+     "x:4",
+     "x:5",
+     "x:6",
+     "x:7",
+     "x:8",
+     "x:9",
+     "x:10",
+     "x:11",
+     "x:12",
+     "x:13",
+     "x:14",
+     "x:15",
+     "x:16",
+     "x:17",
+     "x:18",
+     "x:19",
+     "x:20",
+     "x:21",
+     "x:22",
+     "x:23",
+     "x:24",
+     "x:25",
+     "x:26",
+     "x:27",
+     "x:28",
+     "x:29",
+     "x:30",
+     "x:31",
+     "x:32",
+     "x:33",
+     "x:34",
+     "x:35",
+     "x:36"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.4,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 38,
+    "missedIds": [
+     "x:0",
+     "x:1",
+     "x:2",
+     "x:3",
+     "x:4",
+     "x:5",
+     "x:6",
+     "x:7",
+     "x:8",
+     "x:9",
+     "x:10",
+     "x:11",
+     "x:12",
+     "x:13",
+     "x:14",
+     "x:15",
+     "x:16",
+     "x:17",
+     "x:18",
+     "x:19",
+     "x:20",
+     "x:21",
+     "x:22",
+     "x:23",
+     "x:24",
+     "x:25",
+     "x:26",
+     "x:27",
+     "x:28",
+     "x:29",
+     "x:30",
+     "x:31",
+     "x:32",
+     "x:33",
+     "x:34",
+     "x:35",
+     "x:36",
+     "x:37"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.4,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 39,
+    "missedIds": [
+     "x:0",
+     "x:1",
+     "x:2",
+     "x:3",
+     "x:4",
+     "x:5",
+     "x:6",
+     "x:7",
+     "x:8",
+     "x:9",
+     "x:10",
+     "x:11",
+     "x:12",
+     "x:13",
+     "x:14",
+     "x:15",
+     "x:16",
+     "x:17",
+     "x:18",
+     "x:19",
+     "x:20",
+     "x:21",
+     "x:22",
+     "x:23",
+     "x:24",
+     "x:25",
+     "x:26",
+     "x:27",
+     "x:28",
+     "x:29",
+     "x:30",
+     "x:31",
+     "x:32",
+     "x:33",
+     "x:34",
+     "x:35",
+     "x:36",
+     "x:37",
+     "x:38"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.4,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 40,
+    "missedIds": [
+     "x:0",
+     "x:1",
+     "x:2",
+     "x:3",
+     "x:4",
+     "x:5",
+     "x:6",
+     "x:7",
+     "x:8",
+     "x:9",
+     "x:10",
+     "x:11",
+     "x:12",
+     "x:13",
+     "x:14",
+     "x:15",
+     "x:16",
+     "x:17",
+     "x:18",
+     "x:19",
+     "x:20",
+     "x:21",
+     "x:22",
+     "x:23",
+     "x:24",
+     "x:25",
+     "x:26",
+     "x:27",
+     "x:28",
+     "x:29",
+     "x:30",
+     "x:31",
+     "x:32",
+     "x:33",
+     "x:34",
+     "x:35",
+     "x:36",
+     "x:37",
+     "x:38",
+     "x:39"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.4,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 41,
+    "missedIds": [
+     "x:1",
+     "x:2",
+     "x:3",
+     "x:4",
+     "x:5",
+     "x:6",
+     "x:7",
+     "x:8",
+     "x:9",
+     "x:10",
+     "x:11",
+     "x:12",
+     "x:13",
+     "x:14",
+     "x:15",
+     "x:16",
+     "x:17",
+     "x:18",
+     "x:19",
+     "x:20",
+     "x:21",
+     "x:22",
+     "x:23",
+     "x:24",
+     "x:25",
+     "x:26",
+     "x:27",
+     "x:28",
+     "x:29",
+     "x:30",
+     "x:31",
+     "x:32",
+     "x:33",
+     "x:34",
+     "x:35",
+     "x:36",
+     "x:37",
+     "x:38",
+     "x:39",
+     "x:40"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.4,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 42,
+    "missedIds": [
+     "x:2",
+     "x:3",
+     "x:4",
+     "x:5",
+     "x:6",
+     "x:7",
+     "x:8",
+     "x:9",
+     "x:10",
+     "x:11",
+     "x:12",
+     "x:13",
+     "x:14",
+     "x:15",
+     "x:16",
+     "x:17",
+     "x:18",
+     "x:19",
+     "x:20",
+     "x:21",
+     "x:22",
+     "x:23",
+     "x:24",
+     "x:25",
+     "x:26",
+     "x:27",
+     "x:28",
+     "x:29",
+     "x:30",
+     "x:31",
+     "x:32",
+     "x:33",
+     "x:34",
+     "x:35",
+     "x:36",
+     "x:37",
+     "x:38",
+     "x:39",
+     "x:40",
+     "x:41"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.4,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 43,
+    "missedIds": [
+     "x:3",
+     "x:4",
+     "x:5",
+     "x:6",
+     "x:7",
+     "x:8",
+     "x:9",
+     "x:10",
+     "x:11",
+     "x:12",
+     "x:13",
+     "x:14",
+     "x:15",
+     "x:16",
+     "x:17",
+     "x:18",
+     "x:19",
+     "x:20",
+     "x:21",
+     "x:22",
+     "x:23",
+     "x:24",
+     "x:25",
+     "x:26",
+     "x:27",
+     "x:28",
+     "x:29",
+     "x:30",
+     "x:31",
+     "x:32",
+     "x:33",
+     "x:34",
+     "x:35",
+     "x:36",
+     "x:37",
+     "x:38",
+     "x:39",
+     "x:40",
+     "x:41",
+     "x:42"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.4,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 44,
+    "missedIds": [
+     "x:4",
+     "x:5",
+     "x:6",
+     "x:7",
+     "x:8",
+     "x:9",
+     "x:10",
+     "x:11",
+     "x:12",
+     "x:13",
+     "x:14",
+     "x:15",
+     "x:16",
+     "x:17",
+     "x:18",
+     "x:19",
+     "x:20",
+     "x:21",
+     "x:22",
+     "x:23",
+     "x:24",
+     "x:25",
+     "x:26",
+     "x:27",
+     "x:28",
+     "x:29",
+     "x:30",
+     "x:31",
+     "x:32",
+     "x:33",
+     "x:34",
+     "x:35",
+     "x:36",
+     "x:37",
+     "x:38",
+     "x:39",
+     "x:40",
+     "x:41",
+     "x:42",
+     "x:43"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.4,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 45,
+    "missedIds": [
+     "x:5",
+     "x:6",
+     "x:7",
+     "x:8",
+     "x:9",
+     "x:10",
+     "x:11",
+     "x:12",
+     "x:13",
+     "x:14",
+     "x:15",
+     "x:16",
+     "x:17",
+     "x:18",
+     "x:19",
+     "x:20",
+     "x:21",
+     "x:22",
+     "x:23",
+     "x:24",
+     "x:25",
+     "x:26",
+     "x:27",
+     "x:28",
+     "x:29",
+     "x:30",
+     "x:31",
+     "x:32",
+     "x:33",
+     "x:34",
+     "x:35",
+     "x:36",
+     "x:37",
+     "x:38",
+     "x:39",
+     "x:40",
+     "x:41",
+     "x:42",
+     "x:43",
+     "x:44"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.4,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 46,
+    "missedIds": [
+     "x:6",
+     "x:7",
+     "x:8",
+     "x:9",
+     "x:10",
+     "x:11",
+     "x:12",
+     "x:13",
+     "x:14",
+     "x:15",
+     "x:16",
+     "x:17",
+     "x:18",
+     "x:19",
+     "x:20",
+     "x:21",
+     "x:22",
+     "x:23",
+     "x:24",
+     "x:25",
+     "x:26",
+     "x:27",
+     "x:28",
+     "x:29",
+     "x:30",
+     "x:31",
+     "x:32",
+     "x:33",
+     "x:34",
+     "x:35",
+     "x:36",
+     "x:37",
+     "x:38",
+     "x:39",
+     "x:40",
+     "x:41",
+     "x:42",
+     "x:43",
+     "x:44",
+     "x:45"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.4,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 47,
+    "missedIds": [
+     "x:7",
+     "x:8",
+     "x:9",
+     "x:10",
+     "x:11",
+     "x:12",
+     "x:13",
+     "x:14",
+     "x:15",
+     "x:16",
+     "x:17",
+     "x:18",
+     "x:19",
+     "x:20",
+     "x:21",
+     "x:22",
+     "x:23",
+     "x:24",
+     "x:25",
+     "x:26",
+     "x:27",
+     "x:28",
+     "x:29",
+     "x:30",
+     "x:31",
+     "x:32",
+     "x:33",
+     "x:34",
+     "x:35",
+     "x:36",
+     "x:37",
+     "x:38",
+     "x:39",
+     "x:40",
+     "x:41",
+     "x:42",
+     "x:43",
+     "x:44",
+     "x:45",
+     "x:46"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.4,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 48,
+    "missedIds": [
+     "x:8",
+     "x:9",
+     "x:10",
+     "x:11",
+     "x:12",
+     "x:13",
+     "x:14",
+     "x:15",
+     "x:16",
+     "x:17",
+     "x:18",
+     "x:19",
+     "x:20",
+     "x:21",
+     "x:22",
+     "x:23",
+     "x:24",
+     "x:25",
+     "x:26",
+     "x:27",
+     "x:28",
+     "x:29",
+     "x:30",
+     "x:31",
+     "x:32",
+     "x:33",
+     "x:34",
+     "x:35",
+     "x:36",
+     "x:37",
+     "x:38",
+     "x:39",
+     "x:40",
+     "x:41",
+     "x:42",
+     "x:43",
+     "x:44",
+     "x:45",
+     "x:46",
+     "x:47"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.4,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 49,
+    "missedIds": [
+     "x:9",
+     "x:10",
+     "x:11",
+     "x:12",
+     "x:13",
+     "x:14",
+     "x:15",
+     "x:16",
+     "x:17",
+     "x:18",
+     "x:19",
+     "x:20",
+     "x:21",
+     "x:22",
+     "x:23",
+     "x:24",
+     "x:25",
+     "x:26",
+     "x:27",
+     "x:28",
+     "x:29",
+     "x:30",
+     "x:31",
+     "x:32",
+     "x:33",
+     "x:34",
+     "x:35",
+     "x:36",
+     "x:37",
+     "x:38",
+     "x:39",
+     "x:40",
+     "x:41",
+     "x:42",
+     "x:43",
+     "x:44",
+     "x:45",
+     "x:46",
+     "x:47",
+     "x:48"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.4,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 50,
+    "missedIds": [
+     "x:10",
+     "x:11",
+     "x:12",
+     "x:13",
+     "x:14",
+     "x:15",
+     "x:16",
+     "x:17",
+     "x:18",
+     "x:19",
+     "x:20",
+     "x:21",
+     "x:22",
+     "x:23",
+     "x:24",
+     "x:25",
+     "x:26",
+     "x:27",
+     "x:28",
+     "x:29",
+     "x:30",
+     "x:31",
+     "x:32",
+     "x:33",
+     "x:34",
+     "x:35",
+     "x:36",
+     "x:37",
+     "x:38",
+     "x:39",
+     "x:40",
+     "x:41",
+     "x:42",
+     "x:43",
+     "x:44",
+     "x:45",
+     "x:46",
+     "x:47",
+     "x:48",
+     "x:49"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.4,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 50,
+    "missedIds": [
+     "x:11",
+     "x:12",
+     "x:13",
+     "x:14",
+     "x:15",
+     "x:16",
+     "x:17",
+     "x:18",
+     "x:19",
+     "x:20",
+     "x:21",
+     "x:22",
+     "x:23",
+     "x:24",
+     "x:25",
+     "x:26",
+     "x:27",
+     "x:28",
+     "x:29",
+     "x:30",
+     "x:31",
+     "x:32",
+     "x:33",
+     "x:34",
+     "x:35",
+     "x:36",
+     "x:37",
+     "x:38",
+     "x:39",
+     "x:40",
+     "x:41",
+     "x:42",
+     "x:43",
+     "x:44",
+     "x:45",
+     "x:46",
+     "x:47",
+     "x:48",
+     "x:49",
+     "x:50"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.4,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 50,
+    "missedIds": [
+     "x:12",
+     "x:13",
+     "x:14",
+     "x:15",
+     "x:16",
+     "x:17",
+     "x:18",
+     "x:19",
+     "x:20",
+     "x:21",
+     "x:22",
+     "x:23",
+     "x:24",
+     "x:25",
+     "x:26",
+     "x:27",
+     "x:28",
+     "x:29",
+     "x:30",
+     "x:31",
+     "x:32",
+     "x:33",
+     "x:34",
+     "x:35",
+     "x:36",
+     "x:37",
+     "x:38",
+     "x:39",
+     "x:40",
+     "x:41",
+     "x:42",
+     "x:43",
+     "x:44",
+     "x:45",
+     "x:46",
+     "x:47",
+     "x:48",
+     "x:49",
+     "x:50",
+     "x:51"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.4,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 50,
+    "missedIds": [
+     "x:13",
+     "x:14",
+     "x:15",
+     "x:16",
+     "x:17",
+     "x:18",
+     "x:19",
+     "x:20",
+     "x:21",
+     "x:22",
+     "x:23",
+     "x:24",
+     "x:25",
+     "x:26",
+     "x:27",
+     "x:28",
+     "x:29",
+     "x:30",
+     "x:31",
+     "x:32",
+     "x:33",
+     "x:34",
+     "x:35",
+     "x:36",
+     "x:37",
+     "x:38",
+     "x:39",
+     "x:40",
+     "x:41",
+     "x:42",
+     "x:43",
+     "x:44",
+     "x:45",
+     "x:46",
+     "x:47",
+     "x:48",
+     "x:49",
+     "x:50",
+     "x:51",
+     "x:52"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.4,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 50,
+    "missedIds": [
+     "x:14",
+     "x:15",
+     "x:16",
+     "x:17",
+     "x:18",
+     "x:19",
+     "x:20",
+     "x:21",
+     "x:22",
+     "x:23",
+     "x:24",
+     "x:25",
+     "x:26",
+     "x:27",
+     "x:28",
+     "x:29",
+     "x:30",
+     "x:31",
+     "x:32",
+     "x:33",
+     "x:34",
+     "x:35",
+     "x:36",
+     "x:37",
+     "x:38",
+     "x:39",
+     "x:40",
+     "x:41",
+     "x:42",
+     "x:43",
+     "x:44",
+     "x:45",
+     "x:46",
+     "x:47",
+     "x:48",
+     "x:49",
+     "x:50",
+     "x:51",
+     "x:52",
+     "x:53"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.4,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 50,
+    "missedIds": [
+     "x:15",
+     "x:16",
+     "x:17",
+     "x:18",
+     "x:19",
+     "x:20",
+     "x:21",
+     "x:22",
+     "x:23",
+     "x:24",
+     "x:25",
+     "x:26",
+     "x:27",
+     "x:28",
+     "x:29",
+     "x:30",
+     "x:31",
+     "x:32",
+     "x:33",
+     "x:34",
+     "x:35",
+     "x:36",
+     "x:37",
+     "x:38",
+     "x:39",
+     "x:40",
+     "x:41",
+     "x:42",
+     "x:43",
+     "x:44",
+     "x:45",
+     "x:46",
+     "x:47",
+     "x:48",
+     "x:49",
+     "x:50",
+     "x:51",
+     "x:52",
+     "x:53",
+     "x:54"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.4,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 50,
+    "missedIds": [
+     "x:16",
+     "x:17",
+     "x:18",
+     "x:19",
+     "x:20",
+     "x:21",
+     "x:22",
+     "x:23",
+     "x:24",
+     "x:25",
+     "x:26",
+     "x:27",
+     "x:28",
+     "x:29",
+     "x:30",
+     "x:31",
+     "x:32",
+     "x:33",
+     "x:34",
+     "x:35",
+     "x:36",
+     "x:37",
+     "x:38",
+     "x:39",
+     "x:40",
+     "x:41",
+     "x:42",
+     "x:43",
+     "x:44",
+     "x:45",
+     "x:46",
+     "x:47",
+     "x:48",
+     "x:49",
+     "x:50",
+     "x:51",
+     "x:52",
+     "x:53",
+     "x:54",
+     "x:55"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.4,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 50,
+    "missedIds": [
+     "x:17",
+     "x:18",
+     "x:19",
+     "x:20",
+     "x:21",
+     "x:22",
+     "x:23",
+     "x:24",
+     "x:25",
+     "x:26",
+     "x:27",
+     "x:28",
+     "x:29",
+     "x:30",
+     "x:31",
+     "x:32",
+     "x:33",
+     "x:34",
+     "x:35",
+     "x:36",
+     "x:37",
+     "x:38",
+     "x:39",
+     "x:40",
+     "x:41",
+     "x:42",
+     "x:43",
+     "x:44",
+     "x:45",
+     "x:46",
+     "x:47",
+     "x:48",
+     "x:49",
+     "x:50",
+     "x:51",
+     "x:52",
+     "x:53",
+     "x:54",
+     "x:55",
+     "x:56"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.4,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 50,
+    "missedIds": [
+     "x:18",
+     "x:19",
+     "x:20",
+     "x:21",
+     "x:22",
+     "x:23",
+     "x:24",
+     "x:25",
+     "x:26",
+     "x:27",
+     "x:28",
+     "x:29",
+     "x:30",
+     "x:31",
+     "x:32",
+     "x:33",
+     "x:34",
+     "x:35",
+     "x:36",
+     "x:37",
+     "x:38",
+     "x:39",
+     "x:40",
+     "x:41",
+     "x:42",
+     "x:43",
+     "x:44",
+     "x:45",
+     "x:46",
+     "x:47",
+     "x:48",
+     "x:49",
+     "x:50",
+     "x:51",
+     "x:52",
+     "x:53",
+     "x:54",
+     "x:55",
+     "x:56",
+     "x:57"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.4,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 50,
+    "missedIds": [
+     "x:19",
+     "x:20",
+     "x:21",
+     "x:22",
+     "x:23",
+     "x:24",
+     "x:25",
+     "x:26",
+     "x:27",
+     "x:28",
+     "x:29",
+     "x:30",
+     "x:31",
+     "x:32",
+     "x:33",
+     "x:34",
+     "x:35",
+     "x:36",
+     "x:37",
+     "x:38",
+     "x:39",
+     "x:40",
+     "x:41",
+     "x:42",
+     "x:43",
+     "x:44",
+     "x:45",
+     "x:46",
+     "x:47",
+     "x:48",
+     "x:49",
+     "x:50",
+     "x:51",
+     "x:52",
+     "x:53",
+     "x:54",
+     "x:55",
+     "x:56",
+     "x:57",
+     "x:58"
+    ]
+   },
+   "follow": "lost"
+  },
+  {
+   "op": "miss",
+   "memory": {
+    "weights": {
+     "approval": 0.9500000000000001,
+     "failure": 1.6,
+     "screen": 0.5000000000000001,
+     "preview": 0.8,
+     "orbit": 0.4,
+     "lane": 0.9,
+     "session": 0.9,
+     "sessions": 0.9,
+     "feature": 0.9,
+     "knowledge": 0.9
+    },
+    "misses": 50,
+    "missedIds": [
+     "x:20",
+     "x:21",
+     "x:22",
+     "x:23",
+     "x:24",
+     "x:25",
+     "x:26",
+     "x:27",
+     "x:28",
+     "x:29",
+     "x:30",
+     "x:31",
+     "x:32",
+     "x:33",
+     "x:34",
+     "x:35",
+     "x:36",
+     "x:37",
+     "x:38",
+     "x:39",
+     "x:40",
+     "x:41",
+     "x:42",
+     "x:43",
+     "x:44",
+     "x:45",
+     "x:46",
+     "x:47",
+     "x:48",
+     "x:49",
+     "x:50",
+     "x:51",
+     "x:52",
+     "x:53",
+     "x:54",
+     "x:55",
+     "x:56",
+     "x:57",
+     "x:58",
+     "x:59"
+    ]
+   },
+   "follow": "lost"
+  }
+ ],
+ "shown": [
+  {
+   "id": "approval:api",
+   "kind": "approval",
+   "label": "What is api waiting on?",
+   "question": "What is agent \"api\" waiting for, and should I approve it?"
+  },
+  {
+   "id": "failure:builder",
+   "kind": "failure",
+   "label": "Why did Builder Ü fail?",
+   "question": "Why did agent \"Builder Ü\" fail, and what would you do about it?"
+  },
+  {
+   "id": "screen:dialog-connect-a-provider",
+   "kind": "screen",
+   "label": "Explain: Connect a provider",
+   "question": "Explain what I am looking at in the Dialog \"Connect a provider\": what it shows, and what I can do here."
+  }
+ ],
+ "parse": [
+  {
+   "text": null,
+   "out": {
+    "weights": {},
+    "misses": 0,
+    "missedIds": []
+   }
+  },
+  {
+   "text": "",
+   "out": {
+    "weights": {},
+    "misses": 0,
+    "missedIds": []
+   }
+  },
+  {
+   "text": "not json",
+   "out": {
+    "weights": {},
+    "misses": 0,
+    "missedIds": []
+   }
+  },
+  {
+   "text": "[]",
+   "out": {
+    "weights": {},
+    "misses": 0,
+    "missedIds": []
+   }
+  },
+  {
+   "text": "42",
+   "out": {
+    "weights": {},
+    "misses": 0,
+    "missedIds": []
+   }
+  },
+  {
+   "text": "{\"weights\":null}",
+   "out": {
+    "weights": {},
+    "misses": 0,
+    "missedIds": []
+   }
+  },
+  {
+   "text": "{\"weights\":{\"approval\":9,\"failure\":0.1,\"screen\":1.25,\"bogus\":1,\"orbit\":\"1\"},\"misses\":2.5,\"missedIds\":[\"a\",1,\"b\"]}",
+   "out": {
+    "weights": {
+     "approval": 1.6,
+     "failure": 0.4,
+     "screen": 1.25
+    },
+    "misses": 3,
+    "missedIds": [
+     "a",
+     "b"
+    ]
+   }
+  },
+  {
+   "text": "{\"misses\":-3}",
+   "out": {
+    "weights": {},
+    "misses": 0,
+    "missedIds": []
+   }
+  },
+  {
+   "text": "{\"misses\":99}",
+   "out": {
+    "weights": {},
+    "misses": 50,
+    "missedIds": []
+   }
+  },
+  {
+   "text": "{\"misses\":1.49}",
+   "out": {
+    "weights": {},
+    "misses": 1,
+    "missedIds": []
+   }
+  },
+  {
+   "text": "{\"misses\":-0.5}",
+   "out": {
+    "weights": {},
+    "misses": 0,
+    "missedIds": []
+   }
+  },
+  {
+   "text": "{\"missedIds\":[\"id0\",\"id1\",\"id2\",\"id3\",\"id4\",\"id5\",\"id6\",\"id7\",\"id8\",\"id9\",\"id10\",\"id11\",\"id12\",\"id13\",\"id14\",\"id15\",\"id16\",\"id17\",\"id18\",\"id19\",\"id20\",\"id21\",\"id22\",\"id23\",\"id24\",\"id25\",\"id26\",\"id27\",\"id28\",\"id29\",\"id30\",\"id31\",\"id32\",\"id33\",\"id34\",\"id35\",\"id36\",\"id37\",\"id38\",\"id39\",\"id40\",\"id41\",\"id42\",\"id43\",\"id44\"]}",
+   "out": {
+    "weights": {},
+    "misses": 0,
+    "missedIds": [
+     "id5",
+     "id6",
+     "id7",
+     "id8",
+     "id9",
+     "id10",
+     "id11",
+     "id12",
+     "id13",
+     "id14",
+     "id15",
+     "id16",
+     "id17",
+     "id18",
+     "id19",
+     "id20",
+     "id21",
+     "id22",
+     "id23",
+     "id24",
+     "id25",
+     "id26",
+     "id27",
+     "id28",
+     "id29",
+     "id30",
+     "id31",
+     "id32",
+     "id33",
+     "id34",
+     "id35",
+     "id36",
+     "id37",
+     "id38",
+     "id39",
+     "id40",
+     "id41",
+     "id42",
+     "id43",
+     "id44"
+    ]
+   }
+  },
+  {
+   "text": "{\"weights\":{\"lane\":1e400},\"misses\":1}",
+   "out": {
+    "weights": {},
+    "misses": 1,
+    "missedIds": []
+   }
+  }
+ ],
+ "push": [
+  {
+   "trail": [],
+   "kind": "Settings",
+   "out": [
+    "Settings"
+   ]
+  },
+  {
+   "trail": [
+    "a"
+   ],
+   "kind": "",
+   "out": [
+    "a"
+   ]
+  },
+  {
+   "trail": [
+    "a"
+   ],
+   "kind": "Chat",
+   "out": [
+    "a"
+   ]
+  },
+  {
+   "trail": [
+    "s0",
+    "s1",
+    "s2",
+    "s3",
+    "s4",
+    "s5",
+    "s6",
+    "s7",
+    "s8",
+    "s9",
+    "s10",
+    "s11"
+   ],
+   "kind": "new",
+   "out": [
+    "s1",
+    "s2",
+    "s3",
+    "s4",
+    "s5",
+    "s6",
+    "s7",
+    "s8",
+    "s9",
+    "s10",
+    "s11",
+    "new"
+   ]
+  }
+ ],
+ "trailRecs": [
+  {
+   "trail": [
+    "Settings",
+    "Fleet grid",
+    "Usage",
+    "Usage",
+    "Fleet grid",
+    "Usage"
+   ],
+   "open": [],
+   "out": {
+    "id": "trail:usage",
+    "kind": "trail",
+    "label": "A walkthrough of Usage?",
+    "question": "I keep coming back to the Usage. Walk me through what it is for and the two or three things most worth doing there."
+   }
+  },
+  {
+   "trail": [
+    "Settings",
+    "Fleet grid",
+    "Usage",
+    "Usage",
+    "Fleet grid",
+    "Usage"
+   ],
+   "open": [
+    {
+     "kind": "Usage",
+     "title": ""
+    }
+   ],
+   "out": {
+    "id": "trail:fleet-grid",
+    "kind": "trail",
+    "label": "A walkthrough of Fleet grid?",
+    "question": "I keep coming back to the Fleet grid. Walk me through what it is for and the two or three things most worth doing there."
+   }
+  },
+  {
+   "trail": [
+    "A",
+    "B"
+   ],
+   "open": [],
+   "out": null
+  },
+  {
+   "trail": [
+    "A",
+    "B",
+    "B",
+    "A"
+   ],
+   "open": [],
+   "out": {
+    "id": "trail:a",
+    "kind": "trail",
+    "label": "A walkthrough of A?",
+    "question": "I keep coming back to the A. Walk me through what it is for and the two or three things most worth doing there."
+   }
+  },
+  {
+   "trail": [],
+   "open": [],
+   "out": null
+  }
+ ],
+ "followups": [
+  {
+   "id": "followup:why-did-lane-tests-fail",
+   "kind": "followup",
+   "label": "Why did lane tests fail?",
+   "question": "Why did lane tests fail?"
+  },
+  {
+   "id": "followup:what-should-builder-do-next-and-in-which",
+   "kind": "followup",
+   "label": "What should builder do next, and in which ord…",
+   "question": "What should builder do next, and in which order should the three of them run? Tell me all of it now"
+  }
+ ]
+}

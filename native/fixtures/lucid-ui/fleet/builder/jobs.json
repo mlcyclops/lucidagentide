@@ -1,0 +1,5 @@
+{"ok":true,"data":{"jobs":[
+ {"id":"j1","name":"Alpha: Run the tests","prompt":"Run the tests and fix what fails","cron":"0 9 * * 1-5","armed":true,"autoApprove":false,"maxMinutes":60,"missed":"run-once","createdAt":2,"nextFireAt":1900054800000,"history":[],"target":{"name":"Alpha","cwd":"C:\\Work\\Alpha"}},
+ {"id":"j2","name":"Alpha: Dependency report","prompt":"Write the dependency report","cron":"30 7 1 * *","armed":false,"autoApprove":false,"maxMinutes":60,"missed":"run-once","createdAt":1,"nextFireAt":null,"history":[],"target":{"name":"Alpha","cwd":"c:/work/alpha/"}},
+ {"id":"j3","name":"Beta: other","prompt":"Other folder","cron":"0 8 * * *","armed":true,"autoApprove":false,"maxMinutes":60,"missed":"run-once","createdAt":3,"nextFireAt":1900054800000,"history":[],"target":{"name":"Beta","cwd":"C:\\Work\\Beta"}}
+]}}

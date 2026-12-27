@@ -63,6 +63,7 @@ test("an engine started with LUCID_MAIN_TOKEN spawns its GUI master with the bro
   const argv = readFileSync(ARGV_OUT, "utf8").split("\n");
   expect(argv).toContain("acp");
   expect(argv.some((a) => a.endsWith("security_extension.ts"))).toBe(true); // the master argv was captured
-  expect(argv.some((a) => a.endsWith("browser_extension.ts"))).toBe(true);
-  expect(argv.some((a) => a.endsWith("secret_intake_extension.ts"))).toBe(true);
+  const loaded = (argv[argv.indexOf("--lucid-extensions") + 1] ?? "").split(","); // omp_start.ts sessionArgs (ADR-0853)
+  expect(loaded).toContain("browser_extension");
+  expect(loaded).toContain("secret_intake_extension");
 }, 90_000);

@@ -1,0 +1,43 @@
+[package]
+name = "lucid-app"
+description = "The LUCID desktop app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+# Windows snapshot test settings; see the script.
+build = "../lucid-ui-kit/build.rs"
+
+[dependencies]
+lucid-base.workspace = true
+lucid-ui.workspace = true
+lucid-api.workspace = true
+lucid-shell.workspace = true
+lucid-updater.workspace = true
+eframe.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+
+[target.'cfg(windows)'.dependencies]
+libloading = "0.8"
+rfd.workspace = true
+
+[dev-dependencies]
+egui_kittest.workspace = true
+lucid-ui-kit = { workspace = true, features = ["kittest"] }
+
+# The core smoke test's own desktop (tests/core_smoke): all three are in the app's tree already.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+png.workspace = true
+x11rb = { version = "0.13", features = ["xtest"] }
+zbus = "5"
+
+[[test]]
+name = "core_smoke"
+path = "tests/core_smoke/main.rs"
+harness = false
+
+[lints]
+workspace = true

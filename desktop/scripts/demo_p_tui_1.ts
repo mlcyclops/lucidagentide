@@ -5,7 +5,7 @@
 //
 // Boots the REAL headless desktop/dev.ts engine with a scratch data root, then runs the REAL launcher
 // (`bun harness/launcher/lucid_acp.ts tui -p ...`, gate + scanner preflight included). omp is a scripted stand-in
-// (LUCID_OMP_BIN) that does what omp does with `-e`: it imports each extension and lets it register its tools, then
+// (LUCID_OMP_BIN) that loads the extensions the session names: it imports fleet_extension and lets it register its tools, then
 // its one "turn" calls fleet_status. The extension calls the engine on the TUI's channel (engineFetch, MAC + proof),
 // so the printed answer can only come from the engine. Then:
 //   [1] the launcher attached (no spawn), gate first, sandbox_grant and the GUI-window tools absent, one notice line
@@ -37,13 +37,13 @@ const home = mkdtempSync(join(tmpdir(), "lucid-tui1-home-"));
 const workspace = mkdtempSync(join(tmpdir(), "lucid-tui1-ws-"));
 const out = join(dataRoot, "agent-report.json");
 
-// The scripted omp: load every -e extension the way omp does, run one turn that calls fleet_status.
+// The scripted omp: load every extension the session names (omp_start.ts sessionArgs: --trusted-extension paths, then --lucid-extensions names), run one turn that calls fleet_status.
 const ompBin = join(dataRoot, "bin", "omp");
 mkdirSync(join(dataRoot, "bin"), { recursive: true });
 writeFileSync(ompBin, `#!/usr/bin/env bun
 const argv = process.argv.slice(2);
 if (argv.includes("--version")) { console.log("fake-omp 0.0.0"); process.exit(0); }
-const exts = []; for (let i = 0; i < argv.length; i++) if (argv[i] === "-e") exts.push(argv[i + 1]);
+const exts = []; for (let i = 0; i < argv.length; i++) { if (argv[i] === "--trusted-extension") exts.push(argv[i + 1]); else if (argv[i] === "--lucid-extensions") exts.push(...argv[i + 1].split(",").map((n) => n + ".ts")); }
 const tools = new Map();
 const api = { registerTool: (d) => tools.set(d.name, d), on: () => {}, registerCommand: () => {}, registerProvider: () => {}, registerMessageRenderer: () => {}, typebox: { Type: { Object: (p) => ({ type: "object", properties: p }), String: (o) => ({ type: "string", ...o }), Array: (i, o) => ({ type: "array", items: i, ...o }), Optional: (s) => s, Number: (o) => ({ type: "number", ...o }), Boolean: (o) => ({ type: "boolean", ...o }) } }, logger: { warn() {}, error() {}, info() {}, debug() {} } };
 for (const e of exts) if (/fleet_extension\\.ts$/.test(e)) { const m = await import(${JSON.stringify(pathToFileURL(join(repo, "harness", "omp")).href)} + "/fleet_extension.ts"); m.default(api); }

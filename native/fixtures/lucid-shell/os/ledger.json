@@ -1,0 +1,255 @@
+[
+ {
+  "text": null,
+  "self_pid": 99,
+  "previous": {
+   "verdict": "none"
+  }
+ },
+ {
+  "text": "",
+  "self_pid": 99,
+  "previous": {
+   "verdict": "none"
+  }
+ },
+ {
+  "text": "garbage",
+  "self_pid": 99,
+  "previous": {
+   "verdict": "none"
+  }
+ },
+ {
+  "text": "null",
+  "self_pid": 99,
+  "previous": {
+   "verdict": "none"
+  }
+ },
+ {
+  "text": "[]",
+  "self_pid": 99,
+  "previous": {
+   "verdict": "none"
+  }
+ },
+ {
+  "text": "{\"version\":1,\"mainPid\":10,\"mainStartedAt\":1700000000000,\"port\":5319,\"appVersion\":\"1.2.3\",\"engine\":null,\"clean\":false}",
+  "self_pid": 99,
+  "previous": {
+   "verdict": "unclean",
+   "ledger": {
+    "version": 1,
+    "mainPid": 10,
+    "mainStartedAt": 1700000000000,
+    "port": 5319,
+    "appVersion": "1.2.3",
+    "engine": null,
+    "clean": false
+   }
+  }
+ },
+ {
+  "text": "{\"version\":1,\"mainPid\":10,\"mainStartedAt\":1700000000000,\"port\":5319,\"appVersion\":\"1.2.3\",\"engine\":null,\"clean\":true}",
+  "self_pid": 99,
+  "previous": {
+   "verdict": "clean",
+   "ledger": {
+    "version": 1,
+    "mainPid": 10,
+    "mainStartedAt": 1700000000000,
+    "port": 5319,
+    "appVersion": "1.2.3",
+    "engine": null,
+    "clean": true
+   }
+  }
+ },
+ {
+  "text": "{\"version\":1,\"mainPid\":99,\"mainStartedAt\":1700000000000,\"port\":5319,\"appVersion\":\"1.2.3\",\"engine\":null,\"clean\":false}",
+  "self_pid": 99,
+  "previous": {
+   "verdict": "none"
+  }
+ },
+ {
+  "text": "{\"version\":2,\"mainPid\":10,\"mainStartedAt\":1700000000000,\"port\":5319,\"appVersion\":\"1.2.3\",\"engine\":null,\"clean\":false}",
+  "self_pid": 99,
+  "previous": {
+   "verdict": "none"
+  }
+ },
+ {
+  "text": "{\"version\":1,\"mainPid\":0,\"mainStartedAt\":1700000000000,\"port\":5319,\"appVersion\":\"1.2.3\",\"engine\":null,\"clean\":false}",
+  "self_pid": 99,
+  "previous": {
+   "verdict": "none"
+  }
+ },
+ {
+  "text": "{\"version\":1,\"mainPid\":1.5,\"mainStartedAt\":1700000000000,\"port\":5319,\"appVersion\":\"1.2.3\",\"engine\":null,\"clean\":false}",
+  "self_pid": 99,
+  "previous": {
+   "verdict": "none"
+  }
+ },
+ {
+  "text": "{\"version\":1,\"mainPid\":10,\"mainStartedAt\":0,\"port\":5319,\"appVersion\":\"1.2.3\",\"engine\":null,\"clean\":false}",
+  "self_pid": 99,
+  "previous": {
+   "verdict": "none"
+  }
+ },
+ {
+  "text": "{\"version\":1,\"mainPid\":10,\"mainStartedAt\":1700000000000,\"port\":5319,\"appVersion\":\"1.2.3\",\"engine\":null,\"clean\":\"false\"}",
+  "self_pid": 99,
+  "previous": {
+   "verdict": "none"
+  }
+ },
+ {
+  "text": "{\"version\":1,\"mainPid\":10,\"mainStartedAt\":1700000000000,\"port\":0,\"appVersion\":\"1.2.3\",\"engine\":null,\"clean\":false}",
+  "self_pid": 99,
+  "previous": {
+   "verdict": "none"
+  }
+ },
+ {
+  "text": "{\"version\":1,\"mainPid\":10,\"mainStartedAt\":1700000000000,\"port\":65536,\"appVersion\":\"1.2.3\",\"engine\":null,\"clean\":false}",
+  "self_pid": 99,
+  "previous": {
+   "verdict": "none"
+  }
+ },
+ {
+  "text": "{\"version\":1,\"mainPid\":10,\"mainStartedAt\":1700000000000,\"port\":65535,\"appVersion\":\"1.2.3\",\"engine\":null,\"clean\":false}",
+  "self_pid": 99,
+  "previous": {
+   "verdict": "unclean",
+   "ledger": {
+    "version": 1,
+    "mainPid": 10,
+    "mainStartedAt": 1700000000000,
+    "port": 65535,
+    "appVersion": "1.2.3",
+    "engine": null,
+    "clean": false
+   }
+  }
+ },
+ {
+  "text": "{\"version\":1,\"mainPid\":10,\"mainStartedAt\":1700000000000,\"port\":80.5,\"appVersion\":\"1.2.3\",\"engine\":null,\"clean\":false}",
+  "self_pid": 99,
+  "previous": {
+   "verdict": "none"
+  }
+ },
+ {
+  "text": "{\"version\":1,\"mainPid\":10,\"mainStartedAt\":1700000000000,\"port\":5319,\"appVersion\":7,\"engine\":null,\"clean\":false}",
+  "self_pid": 99,
+  "previous": {
+   "verdict": "unclean",
+   "ledger": {
+    "version": 1,
+    "mainPid": 10,
+    "mainStartedAt": 1700000000000,
+    "port": 5319,
+    "appVersion": "",
+    "engine": null,
+    "clean": false
+   }
+  }
+ },
+ {
+  "text": "{\"version\":1,\"mainPid\":10,\"mainStartedAt\":1700000000000,\"port\":5319,\"engine\":null,\"clean\":false}",
+  "self_pid": 99,
+  "previous": {
+   "verdict": "unclean",
+   "ledger": {
+    "version": 1,
+    "mainPid": 10,
+    "mainStartedAt": 1700000000000,
+    "port": 5319,
+    "appVersion": "",
+    "engine": null,
+    "clean": false
+   }
+  }
+ },
+ {
+  "text": "{\"version\":1,\"mainPid\":10,\"mainStartedAt\":1700000000000,\"port\":5319,\"appVersion\":\"1.2.3\",\"engine\":{\"pid\":5,\"startedAt\":1.5,\"exe\":\"/bin/x\"},\"clean\":false}",
+  "self_pid": 99,
+  "previous": {
+   "verdict": "unclean",
+   "ledger": {
+    "version": 1,
+    "mainPid": 10,
+    "mainStartedAt": 1700000000000,
+    "port": 5319,
+    "appVersion": "1.2.3",
+    "engine": {
+     "pid": 5,
+     "startedAt": 1.5,
+     "exe": "/bin/x"
+    },
+    "clean": false
+   }
+  }
+ },
+ {
+  "text": "{\"version\":1,\"mainPid\":10,\"mainStartedAt\":1700000000000,\"port\":5319,\"appVersion\":\"1.2.3\",\"engine\":{\"pid\":5,\"startedAt\":1,\"exe\":\"\"},\"clean\":false}",
+  "self_pid": 99,
+  "previous": {
+   "verdict": "none"
+  }
+ },
+ {
+  "text": "{\"version\":1,\"mainPid\":10,\"mainStartedAt\":1700000000000,\"port\":5319,\"appVersion\":\"1.2.3\",\"engine\":{\"pid\":-5,\"startedAt\":1,\"exe\":\"x\"},\"clean\":false}",
+  "self_pid": 99,
+  "previous": {
+   "verdict": "none"
+  }
+ },
+ {
+  "text": "{\"version\":1,\"mainPid\":10,\"mainStartedAt\":1700000000000,\"port\":5319,\"appVersion\":\"1.2.3\",\"engine\":\"x\",\"clean\":false}",
+  "self_pid": 99,
+  "previous": {
+   "verdict": "none"
+  }
+ },
+ {
+  "text": "{\"version\":1,\"mainPid\":10,\"mainStartedAt\":1700000000000,\"port\":5319,\"appVersion\":\"1.2.3\",\"engine\":[],\"clean\":false}",
+  "self_pid": 99,
+  "previous": {
+   "verdict": "none"
+  }
+ },
+ {
+  "text": "{\"version\":1,\"mainPid\":10,\"mainStartedAt\":1700000000000,\"port\":5319,\"appVersion\":\"1.2.3\",\"clean\":false}",
+  "self_pid": 99,
+  "previous": {
+   "verdict": "none"
+  }
+ },
+ {
+  "text": "{\"version\":1,\"mainPid\":10,\"mainStartedAt\":1700000000000,\"port\":5319,\"appVersion\":\"1.2.3\",\"engine\":{\"pid\":5,\"startedAt\":2,\"exe\":\"e\",\"extra\":1},\"clean\":false}",
+  "self_pid": 99,
+  "previous": {
+   "verdict": "unclean",
+   "ledger": {
+    "version": 1,
+    "mainPid": 10,
+    "mainStartedAt": 1700000000000,
+    "port": 5319,
+    "appVersion": "1.2.3",
+    "engine": {
+     "pid": 5,
+     "startedAt": 2,
+     "exe": "e"
+    },
+    "clean": false
+   }
+  }
+ }
+]

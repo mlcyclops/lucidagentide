@@ -3,21 +3,23 @@
 /**
  * P-TUI.1: `lucid tui` attaches to the LUCID engine so the terminal gets the GUI master's engine-backed
  * omp extensions. The engine mints a per-client HMAC lane channel (POST /api/tui/attach); the launcher
- * computes the extension argv locally from the reply's capabilities (the engine never sends paths).
+ * picks the session's extensions locally from the reply's capabilities (the engine never sends paths).
  * Every failure degrades to today's TUI with one stderr line: the gate preflight already ran, so the
  * session stays gated either way (fail-closed on security, fail-soft on extras).
  */
 import { existsSync } from "node:fs";
-import { join } from "node:path";
 import type { AttachedEngine, findEngine } from "./hub_tui.ts";
-import { masterExtensionArgs } from "../../desktop/master_extensions.ts";
+import { tuiMasterSession } from "../../desktop/master_extensions.ts";
+import type { SessionStart } from "./omp_start.ts";
 
 type Env = Readonly<Record<string, string | undefined>>;
 
 /** `notices`: what the engine's kind turned off (headless: one line naming the browser and request_secret).
  *  `secretNotice`: on a GUI engine, the one line saying request_secret is not in the terminal (ADR-0868 item 5);
- *  null on a headless engine, whose notice already says so. The caller prints both. */
-export interface EngineAttach { env: Record<string, string>; extArgs: string[]; notices: string[]; secretNotice: string | null; detach: () => Promise<void> }
+ *  null on a headless engine, whose notice already says so. The caller prints both.
+ *  `session`: the extensions omp_start.ts sessionArgs loads for this TUI (the GUI master's, minus the TUI exclusions). */
+export type EngineSession = Pick<SessionStart, "protects" | "convenience">;
+export interface EngineAttach { env: Record<string, string>; session: EngineSession; notices: string[]; secretNotice: string | null; detach: () => Promise<void> }
 
 interface Capabilities { browser: boolean; secretIntake: boolean; creator: boolean; codeGraphAgent: boolean }
 
@@ -86,8 +88,6 @@ async function spawnHeadless(env: Env): Promise<AttachedEngine | null> {
  *  Null on any failure, after one stderr line. A spawned engine is killed by detach(). */
 export async function attachEngine(o: {
   env: Env;
-  repo: string;
-  gate: string;
   pid?: number;
   stderr: (s: string) => void;
   find?: typeof findEngine;
@@ -129,14 +129,7 @@ export async function attachEngine(o: {
   if (!reply) { killSpawned(); return fail("malformed attach reply"); }
 
   const { clientId, env, capabilities: caps } = reply;
-  const plan = masterExtensionArgs({
-    gate: o.gate,
-    surface: "tui",
-    hasMain: caps.browser,
-    creator: caps.creator,
-    codeGraphAgent: caps.codeGraphAgent,
-    asset: (f) => join(o.repo, "harness", "omp", f),
-  });
+  const plan = tuiMasterSession({ hasMain: caps.browser, creator: caps.creator, codeGraph: caps.codeGraphAgent });
   const notices = caps.browser ? [] : ["[lucid tui] engine is headless: browser and request_secret tools are off\n"];
   const secretNotice = caps.browser ? "[lucid tui] request_secret is off in the terminal: its dialog shows only in a desktop chat turn\n" : null;
 
@@ -153,5 +146,5 @@ export async function attachEngine(o: {
     } catch { /* engine gone: its dead-pid sweep forgets the client */ }
     if (remaining === 0) killSpawned();
   };
-  return { env, extArgs: plan.args, notices, secretNotice, detach };
+  return { env, session: { protects: plan.protects, convenience: plan.convenience }, notices, secretNotice, detach };
 }

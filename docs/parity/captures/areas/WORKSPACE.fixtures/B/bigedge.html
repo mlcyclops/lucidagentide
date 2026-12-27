@@ -1,0 +1,5 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Oversized canvas</title>
+<style>body{margin:0;background:#101320;color:#cfd6ff;font:14px system-ui}p{padding:12px}canvas{width:900px;height:200px;display:block}</style></head>
+<body><p>A 3000 x 600 canvas, over the 2048 px capture limit</p><canvas id="c" width="3000" height="600"></canvas>
+<script>var x=document.getElementById('c').getContext('2d');var g=x.createLinearGradient(0,0,3000,0);g.addColorStop(0,'#3b4cca');g.addColorStop(1,'#ff6b9a');x.fillStyle=g;x.fillRect(0,0,3000,600);</script></body></html>

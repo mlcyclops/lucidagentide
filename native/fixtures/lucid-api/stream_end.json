@@ -1,0 +1,154 @@
+{
+  "notice": "[connection to the engine dropped mid-turn - this turn may still be running in the background. Its output is saved to this session; reopen the session to see the rest.]",
+  "terminal": [
+    "done",
+    "error",
+    "lane-error"
+  ],
+  "cases": [
+    {
+      "state": {
+        "aborted": false,
+        "terminalDone": false
+      },
+      "out": {
+        "kind": "dropped",
+        "events": [
+          {
+            "type": "token",
+            "text": "[connection to the engine dropped mid-turn - this turn may still be running in the background. Its output is saved to this session; reopen the session to see the rest.]"
+          },
+          {
+            "type": "done"
+          }
+        ]
+      }
+    },
+    {
+      "state": {
+        "aborted": false,
+        "terminalDone": false,
+        "tail": false
+      },
+      "out": {
+        "kind": "dropped",
+        "events": [
+          {
+            "type": "token",
+            "text": "[connection to the engine dropped mid-turn - this turn may still be running in the background. Its output is saved to this session; reopen the session to see the rest.]"
+          },
+          {
+            "type": "done"
+          }
+        ]
+      }
+    },
+    {
+      "state": {
+        "aborted": false,
+        "terminalDone": false,
+        "tail": true
+      },
+      "out": {
+        "kind": "complete",
+        "events": []
+      }
+    },
+    {
+      "state": {
+        "aborted": false,
+        "terminalDone": true
+      },
+      "out": {
+        "kind": "complete",
+        "events": []
+      }
+    },
+    {
+      "state": {
+        "aborted": false,
+        "terminalDone": true,
+        "tail": false
+      },
+      "out": {
+        "kind": "complete",
+        "events": []
+      }
+    },
+    {
+      "state": {
+        "aborted": false,
+        "terminalDone": true,
+        "tail": true
+      },
+      "out": {
+        "kind": "complete",
+        "events": []
+      }
+    },
+    {
+      "state": {
+        "aborted": true,
+        "terminalDone": false
+      },
+      "out": {
+        "kind": "aborted",
+        "events": []
+      }
+    },
+    {
+      "state": {
+        "aborted": true,
+        "terminalDone": false,
+        "tail": false
+      },
+      "out": {
+        "kind": "aborted",
+        "events": []
+      }
+    },
+    {
+      "state": {
+        "aborted": true,
+        "terminalDone": false,
+        "tail": true
+      },
+      "out": {
+        "kind": "aborted",
+        "events": []
+      }
+    },
+    {
+      "state": {
+        "aborted": true,
+        "terminalDone": true
+      },
+      "out": {
+        "kind": "aborted",
+        "events": []
+      }
+    },
+    {
+      "state": {
+        "aborted": true,
+        "terminalDone": true,
+        "tail": false
+      },
+      "out": {
+        "kind": "aborted",
+        "events": []
+      }
+    },
+    {
+      "state": {
+        "aborted": true,
+        "terminalDone": true,
+        "tail": true
+      },
+      "out": {
+        "kind": "aborted",
+        "events": []
+      }
+    }
+  ]
+}

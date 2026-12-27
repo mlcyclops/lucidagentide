@@ -1,0 +1,1830 @@
+{
+  "consts": {
+    "csp": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'",
+    "sandbox": "allow-scripts",
+    "max_chars": 256000,
+    "ttl_ms": 1800000,
+    "keep": 24,
+    "gone_doc": "<!doctype html><html><head><meta charset=\"utf-8\"><title>Artifact gone</title></head><body><p>This artifact is no longer available.</p></body></html>"
+  },
+  "headers": [
+    [
+      "content-type",
+      "text/html; charset=utf-8"
+    ],
+    [
+      "cache-control",
+      "no-store"
+    ],
+    [
+      "content-security-policy",
+      "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
+    ],
+    [
+      "x-content-type-options",
+      "nosniff"
+    ],
+    [
+      "referrer-policy",
+      "no-referrer"
+    ]
+  ],
+  "gate_cases": [
+    {
+      "name": "clean",
+      "html": "<div>hi</div>",
+      "scan": "pass",
+      "shape": null,
+      "out": {
+        "ok": true
+      },
+      "scanned": 1
+    },
+    {
+      "name": "clean_body",
+      "html": "<html><body>x</body></html>",
+      "scan": "pass",
+      "shape": null,
+      "out": {
+        "ok": true
+      },
+      "scanned": 1
+    },
+    {
+      "name": "canvas",
+      "html": "<canvas id=c></canvas>",
+      "scan": "pass",
+      "shape": null,
+      "out": {
+        "ok": true
+      },
+      "scanned": 1
+    },
+    {
+      "name": "tag_case",
+      "html": "<BODY>x",
+      "scan": "pass",
+      "shape": null,
+      "out": {
+        "ok": true
+      },
+      "scanned": 1
+    },
+    {
+      "name": "tag_boundary_ok",
+      "html": "<div class=a>",
+      "scan": "pass",
+      "shape": null,
+      "out": {
+        "ok": true
+      },
+      "scanned": 1
+    },
+    {
+      "name": "tag_word_boundary_bad",
+      "html": "<divx>",
+      "scan": "pass",
+      "shape": "the file does not look like an HTML document",
+      "out": {
+        "ok": false,
+        "reason": "the file does not look like an HTML document"
+      },
+      "scanned": 0
+    },
+    {
+      "name": "tag_word_boundary_underscore",
+      "html": "<div_>",
+      "scan": "pass",
+      "shape": "the file does not look like an HTML document",
+      "out": {
+        "ok": false,
+        "reason": "the file does not look like an HTML document"
+      },
+      "scanned": 0
+    },
+    {
+      "name": "tag_end_of_input",
+      "html": "<svg",
+      "scan": "pass",
+      "shape": null,
+      "out": {
+        "ok": true
+      },
+      "scanned": 1
+    },
+    {
+      "name": "no_tag",
+      "html": "just some words",
+      "scan": "pass",
+      "shape": "the file does not look like an HTML document",
+      "out": {
+        "ok": false,
+        "reason": "the file does not look like an HTML document"
+      },
+      "scanned": 0
+    },
+    {
+      "name": "tag_unlisted",
+      "html": "<p>hello</p>",
+      "scan": "pass",
+      "shape": "the file does not look like an HTML document",
+      "out": {
+        "ok": false,
+        "reason": "the file does not look like an HTML document"
+      },
+      "scanned": 0
+    },
+    {
+      "name": "null_html",
+      "html": null,
+      "scan": "pass",
+      "shape": "the build produced no HTML file",
+      "out": {
+        "ok": false,
+        "reason": "the build produced no HTML file"
+      },
+      "scanned": 0
+    },
+    {
+      "name": "empty",
+      "html": "",
+      "scan": "pass",
+      "shape": "the build produced no HTML file",
+      "out": {
+        "ok": false,
+        "reason": "the build produced no HTML file"
+      },
+      "scanned": 0
+    },
+    {
+      "name": "whitespace",
+      "html": "  \n\t ",
+      "scan": "pass",
+      "shape": "the build produced no HTML file",
+      "out": {
+        "ok": false,
+        "reason": "the build produced no HTML file"
+      },
+      "scanned": 0
+    },
+    {
+      "name": "nbsp_only",
+      "html": "  ",
+      "scan": "pass",
+      "shape": "the build produced no HTML file",
+      "out": {
+        "ok": false,
+        "reason": "the build produced no HTML file"
+      },
+      "scanned": 0
+    },
+    {
+      "name": "ideographic_space_only",
+      "html": "　",
+      "scan": "pass",
+      "shape": "the build produced no HTML file",
+      "out": {
+        "ok": false,
+        "reason": "the build produced no HTML file"
+      },
+      "scanned": 0
+    },
+    {
+      "name": "exactly_max",
+      "html": {
+        "pre": "<div>",
+        "fill": "x",
+        "n": 255989,
+        "post": "</div>"
+      },
+      "scan": "pass",
+      "shape": null,
+      "out": {
+        "ok": true
+      },
+      "scanned": 1
+    },
+    {
+      "name": "one_over_max",
+      "html": {
+        "pre": "<div>",
+        "fill": "x",
+        "n": 255990,
+        "post": "</div>"
+      },
+      "scan": "pass",
+      "shape": "the file is over the 256 KB limit for a mini game",
+      "out": {
+        "ok": false,
+        "reason": "the file is over the 256 KB limit for a mini game"
+      },
+      "scanned": 0
+    },
+    {
+      "name": "emoji_units_over",
+      "html": {
+        "pre": "<div>",
+        "fill": "😀",
+        "n": 128000,
+        "post": "</div>"
+      },
+      "scan": "pass",
+      "shape": "the file is over the 256 KB limit for a mini game",
+      "out": {
+        "ok": false,
+        "reason": "the file is over the 256 KB limit for a mini game"
+      },
+      "scanned": 0
+    },
+    {
+      "name": "emoji_units_ok",
+      "html": {
+        "pre": "<div>",
+        "fill": "😀",
+        "n": 127990,
+        "post": "</div>"
+      },
+      "scan": "pass",
+      "shape": null,
+      "out": {
+        "ok": true
+      },
+      "scanned": 1
+    },
+    {
+      "name": "scan_block_reason",
+      "html": "<div>x</div>",
+      "scan": {
+        "block": true,
+        "reason": "bidi-control at 120"
+      },
+      "shape": null,
+      "out": {
+        "ok": false,
+        "reason": "the security scan blocked it: bidi-control at 120"
+      },
+      "scanned": 1
+    },
+    {
+      "name": "scan_block_no_reason",
+      "html": "<div>x</div>",
+      "scan": {
+        "block": true,
+        "reason": ""
+      },
+      "shape": null,
+      "out": {
+        "ok": false,
+        "reason": "the security scan blocked it"
+      },
+      "scanned": 1
+    },
+    {
+      "name": "scan_allow_with_reason",
+      "html": "<div>x</div>",
+      "scan": {
+        "block": false,
+        "reason": "note"
+      },
+      "shape": null,
+      "out": {
+        "ok": true
+      },
+      "scanned": 1
+    },
+    {
+      "name": "scan_throws",
+      "html": "<div>x</div>",
+      "scan": "throw",
+      "shape": null,
+      "out": {
+        "ok": false,
+        "reason": "fail-closed: the security scan could not run"
+      },
+      "scanned": 1
+    },
+    {
+      "name": "scan_none",
+      "html": "<div>x</div>",
+      "scan": "none",
+      "shape": null,
+      "out": {
+        "ok": false,
+        "reason": "fail-closed: the security scan gave no valid verdict"
+      },
+      "scanned": 1
+    },
+    {
+      "name": "shape_beats_scan_throw",
+      "html": "nope",
+      "scan": "throw",
+      "shape": "the file does not look like an HTML document",
+      "out": {
+        "ok": false,
+        "reason": "the file does not look like an HTML document"
+      },
+      "scanned": 0
+    },
+    {
+      "name": "padded_ok",
+      "html": "   <script>1</script>  ",
+      "scan": "pass",
+      "shape": null,
+      "out": {
+        "ok": true
+      },
+      "scanned": 1
+    }
+  ],
+  "store_scripts": [
+    {
+      "name": "basic",
+      "ops": [
+        {
+          "op": "put",
+          "html": "<div>a</div>"
+        },
+        {
+          "op": "get",
+          "id": "id-1"
+        },
+        {
+          "op": "get",
+          "id": "nope"
+        },
+        {
+          "op": "drop",
+          "id": "id-1"
+        },
+        {
+          "op": "get",
+          "id": "id-1"
+        },
+        {
+          "op": "drop",
+          "id": "id-1"
+        }
+      ],
+      "out": [
+        {
+          "id": "id-1"
+        },
+        {
+          "html": "<div>a</div>"
+        },
+        {
+          "html": null
+        },
+        {
+          "dropped": true
+        },
+        {
+          "html": null
+        },
+        {
+          "dropped": false
+        }
+      ]
+    },
+    {
+      "name": "ttl_exact_kept",
+      "ops": [
+        {
+          "op": "put",
+          "html": "a"
+        },
+        {
+          "op": "time",
+          "t": 1800000
+        },
+        {
+          "op": "get",
+          "id": "id-1"
+        }
+      ],
+      "out": [
+        {
+          "id": "id-1"
+        },
+        {},
+        {
+          "html": "a"
+        }
+      ]
+    },
+    {
+      "name": "ttl_plus_one_gone",
+      "ops": [
+        {
+          "op": "put",
+          "html": "a"
+        },
+        {
+          "op": "time",
+          "t": 1800001
+        },
+        {
+          "op": "get",
+          "id": "id-1"
+        }
+      ],
+      "out": [
+        {
+          "id": "id-1"
+        },
+        {},
+        {
+          "html": null
+        }
+      ]
+    },
+    {
+      "name": "ttl_sweep_on_put",
+      "ops": [
+        {
+          "op": "put",
+          "html": "a"
+        },
+        {
+          "op": "time",
+          "t": 1800001
+        },
+        {
+          "op": "put",
+          "html": "b"
+        },
+        {
+          "op": "get",
+          "id": "id-1"
+        },
+        {
+          "op": "get",
+          "id": "id-2"
+        }
+      ],
+      "out": [
+        {
+          "id": "id-1"
+        },
+        {},
+        {
+          "id": "id-2"
+        },
+        {
+          "html": null
+        },
+        {
+          "html": "b"
+        }
+      ]
+    },
+    {
+      "name": "ttl_staggered",
+      "ops": [
+        {
+          "op": "put",
+          "html": "a"
+        },
+        {
+          "op": "time",
+          "t": 1000
+        },
+        {
+          "op": "put",
+          "html": "b"
+        },
+        {
+          "op": "time",
+          "t": 1800500
+        },
+        {
+          "op": "get",
+          "id": "id-1"
+        },
+        {
+          "op": "get",
+          "id": "id-2"
+        },
+        {
+          "op": "time",
+          "t": 1801001
+        },
+        {
+          "op": "get",
+          "id": "id-2"
+        }
+      ],
+      "out": [
+        {
+          "id": "id-1"
+        },
+        {},
+        {
+          "id": "id-2"
+        },
+        {},
+        {
+          "html": null
+        },
+        {
+          "html": "b"
+        },
+        {},
+        {
+          "html": null
+        }
+      ]
+    },
+    {
+      "name": "now_before_ttl",
+      "ops": [
+        {
+          "op": "time",
+          "t": 5
+        },
+        {
+          "op": "put",
+          "html": "a"
+        },
+        {
+          "op": "get",
+          "id": "id-1"
+        }
+      ],
+      "out": [
+        {},
+        {
+          "id": "id-1"
+        },
+        {
+          "html": "a"
+        }
+      ]
+    },
+    {
+      "name": "drop_then_put",
+      "ops": [
+        {
+          "op": "put",
+          "html": "a"
+        },
+        {
+          "op": "drop",
+          "id": "id-1"
+        },
+        {
+          "op": "put",
+          "html": "b"
+        },
+        {
+          "op": "get",
+          "id": "id-2"
+        }
+      ],
+      "out": [
+        {
+          "id": "id-1"
+        },
+        {
+          "dropped": true
+        },
+        {
+          "id": "id-2"
+        },
+        {
+          "html": "b"
+        }
+      ]
+    },
+    {
+      "name": "empty_get",
+      "ops": [
+        {
+          "op": "get",
+          "id": ""
+        },
+        {
+          "op": "drop",
+          "id": ""
+        }
+      ],
+      "out": [
+        {
+          "html": null
+        },
+        {
+          "dropped": false
+        }
+      ]
+    },
+    {
+      "name": "cap_evicts_oldest",
+      "ops": [
+        {
+          "op": "put",
+          "html": "<div>1</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>2</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>3</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>4</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>5</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>6</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>7</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>8</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>9</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>10</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>11</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>12</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>13</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>14</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>15</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>16</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>17</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>18</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>19</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>20</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>21</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>22</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>23</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>24</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>25</div>"
+        },
+        {
+          "op": "get",
+          "id": "id-1"
+        },
+        {
+          "op": "get",
+          "id": "id-2"
+        },
+        {
+          "op": "get",
+          "id": "id-3"
+        },
+        {
+          "op": "get",
+          "id": "id-4"
+        },
+        {
+          "op": "get",
+          "id": "id-5"
+        },
+        {
+          "op": "get",
+          "id": "id-6"
+        },
+        {
+          "op": "get",
+          "id": "id-7"
+        },
+        {
+          "op": "get",
+          "id": "id-8"
+        },
+        {
+          "op": "get",
+          "id": "id-9"
+        },
+        {
+          "op": "get",
+          "id": "id-10"
+        },
+        {
+          "op": "get",
+          "id": "id-11"
+        },
+        {
+          "op": "get",
+          "id": "id-12"
+        },
+        {
+          "op": "get",
+          "id": "id-13"
+        },
+        {
+          "op": "get",
+          "id": "id-14"
+        },
+        {
+          "op": "get",
+          "id": "id-15"
+        },
+        {
+          "op": "get",
+          "id": "id-16"
+        },
+        {
+          "op": "get",
+          "id": "id-17"
+        },
+        {
+          "op": "get",
+          "id": "id-18"
+        },
+        {
+          "op": "get",
+          "id": "id-19"
+        },
+        {
+          "op": "get",
+          "id": "id-20"
+        },
+        {
+          "op": "get",
+          "id": "id-21"
+        },
+        {
+          "op": "get",
+          "id": "id-22"
+        },
+        {
+          "op": "get",
+          "id": "id-23"
+        },
+        {
+          "op": "get",
+          "id": "id-24"
+        },
+        {
+          "op": "get",
+          "id": "id-25"
+        }
+      ],
+      "out": [
+        {
+          "id": "id-1"
+        },
+        {
+          "id": "id-2"
+        },
+        {
+          "id": "id-3"
+        },
+        {
+          "id": "id-4"
+        },
+        {
+          "id": "id-5"
+        },
+        {
+          "id": "id-6"
+        },
+        {
+          "id": "id-7"
+        },
+        {
+          "id": "id-8"
+        },
+        {
+          "id": "id-9"
+        },
+        {
+          "id": "id-10"
+        },
+        {
+          "id": "id-11"
+        },
+        {
+          "id": "id-12"
+        },
+        {
+          "id": "id-13"
+        },
+        {
+          "id": "id-14"
+        },
+        {
+          "id": "id-15"
+        },
+        {
+          "id": "id-16"
+        },
+        {
+          "id": "id-17"
+        },
+        {
+          "id": "id-18"
+        },
+        {
+          "id": "id-19"
+        },
+        {
+          "id": "id-20"
+        },
+        {
+          "id": "id-21"
+        },
+        {
+          "id": "id-22"
+        },
+        {
+          "id": "id-23"
+        },
+        {
+          "id": "id-24"
+        },
+        {
+          "id": "id-25"
+        },
+        {
+          "html": null
+        },
+        {
+          "html": "<div>2</div>"
+        },
+        {
+          "html": "<div>3</div>"
+        },
+        {
+          "html": "<div>4</div>"
+        },
+        {
+          "html": "<div>5</div>"
+        },
+        {
+          "html": "<div>6</div>"
+        },
+        {
+          "html": "<div>7</div>"
+        },
+        {
+          "html": "<div>8</div>"
+        },
+        {
+          "html": "<div>9</div>"
+        },
+        {
+          "html": "<div>10</div>"
+        },
+        {
+          "html": "<div>11</div>"
+        },
+        {
+          "html": "<div>12</div>"
+        },
+        {
+          "html": "<div>13</div>"
+        },
+        {
+          "html": "<div>14</div>"
+        },
+        {
+          "html": "<div>15</div>"
+        },
+        {
+          "html": "<div>16</div>"
+        },
+        {
+          "html": "<div>17</div>"
+        },
+        {
+          "html": "<div>18</div>"
+        },
+        {
+          "html": "<div>19</div>"
+        },
+        {
+          "html": "<div>20</div>"
+        },
+        {
+          "html": "<div>21</div>"
+        },
+        {
+          "html": "<div>22</div>"
+        },
+        {
+          "html": "<div>23</div>"
+        },
+        {
+          "html": "<div>24</div>"
+        },
+        {
+          "html": "<div>25</div>"
+        }
+      ]
+    },
+    {
+      "name": "cap_exact",
+      "ops": [
+        {
+          "op": "put",
+          "html": "<div>1</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>2</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>3</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>4</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>5</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>6</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>7</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>8</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>9</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>10</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>11</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>12</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>13</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>14</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>15</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>16</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>17</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>18</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>19</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>20</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>21</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>22</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>23</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>24</div>"
+        },
+        {
+          "op": "get",
+          "id": "id-1"
+        },
+        {
+          "op": "get",
+          "id": "id-2"
+        },
+        {
+          "op": "get",
+          "id": "id-3"
+        },
+        {
+          "op": "get",
+          "id": "id-4"
+        },
+        {
+          "op": "get",
+          "id": "id-5"
+        },
+        {
+          "op": "get",
+          "id": "id-6"
+        },
+        {
+          "op": "get",
+          "id": "id-7"
+        },
+        {
+          "op": "get",
+          "id": "id-8"
+        },
+        {
+          "op": "get",
+          "id": "id-9"
+        },
+        {
+          "op": "get",
+          "id": "id-10"
+        },
+        {
+          "op": "get",
+          "id": "id-11"
+        },
+        {
+          "op": "get",
+          "id": "id-12"
+        },
+        {
+          "op": "get",
+          "id": "id-13"
+        },
+        {
+          "op": "get",
+          "id": "id-14"
+        },
+        {
+          "op": "get",
+          "id": "id-15"
+        },
+        {
+          "op": "get",
+          "id": "id-16"
+        },
+        {
+          "op": "get",
+          "id": "id-17"
+        },
+        {
+          "op": "get",
+          "id": "id-18"
+        },
+        {
+          "op": "get",
+          "id": "id-19"
+        },
+        {
+          "op": "get",
+          "id": "id-20"
+        },
+        {
+          "op": "get",
+          "id": "id-21"
+        },
+        {
+          "op": "get",
+          "id": "id-22"
+        },
+        {
+          "op": "get",
+          "id": "id-23"
+        },
+        {
+          "op": "get",
+          "id": "id-24"
+        }
+      ],
+      "out": [
+        {
+          "id": "id-1"
+        },
+        {
+          "id": "id-2"
+        },
+        {
+          "id": "id-3"
+        },
+        {
+          "id": "id-4"
+        },
+        {
+          "id": "id-5"
+        },
+        {
+          "id": "id-6"
+        },
+        {
+          "id": "id-7"
+        },
+        {
+          "id": "id-8"
+        },
+        {
+          "id": "id-9"
+        },
+        {
+          "id": "id-10"
+        },
+        {
+          "id": "id-11"
+        },
+        {
+          "id": "id-12"
+        },
+        {
+          "id": "id-13"
+        },
+        {
+          "id": "id-14"
+        },
+        {
+          "id": "id-15"
+        },
+        {
+          "id": "id-16"
+        },
+        {
+          "id": "id-17"
+        },
+        {
+          "id": "id-18"
+        },
+        {
+          "id": "id-19"
+        },
+        {
+          "id": "id-20"
+        },
+        {
+          "id": "id-21"
+        },
+        {
+          "id": "id-22"
+        },
+        {
+          "id": "id-23"
+        },
+        {
+          "id": "id-24"
+        },
+        {
+          "html": "<div>1</div>"
+        },
+        {
+          "html": "<div>2</div>"
+        },
+        {
+          "html": "<div>3</div>"
+        },
+        {
+          "html": "<div>4</div>"
+        },
+        {
+          "html": "<div>5</div>"
+        },
+        {
+          "html": "<div>6</div>"
+        },
+        {
+          "html": "<div>7</div>"
+        },
+        {
+          "html": "<div>8</div>"
+        },
+        {
+          "html": "<div>9</div>"
+        },
+        {
+          "html": "<div>10</div>"
+        },
+        {
+          "html": "<div>11</div>"
+        },
+        {
+          "html": "<div>12</div>"
+        },
+        {
+          "html": "<div>13</div>"
+        },
+        {
+          "html": "<div>14</div>"
+        },
+        {
+          "html": "<div>15</div>"
+        },
+        {
+          "html": "<div>16</div>"
+        },
+        {
+          "html": "<div>17</div>"
+        },
+        {
+          "html": "<div>18</div>"
+        },
+        {
+          "html": "<div>19</div>"
+        },
+        {
+          "html": "<div>20</div>"
+        },
+        {
+          "html": "<div>21</div>"
+        },
+        {
+          "html": "<div>22</div>"
+        },
+        {
+          "html": "<div>23</div>"
+        },
+        {
+          "html": "<div>24</div>"
+        }
+      ]
+    },
+    {
+      "name": "cap_after_drop",
+      "ops": [
+        {
+          "op": "put",
+          "html": "<div>1</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>2</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>3</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>4</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>5</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>6</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>7</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>8</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>9</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>10</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>11</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>12</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>13</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>14</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>15</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>16</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>17</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>18</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>19</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>20</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>21</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>22</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>23</div>"
+        },
+        {
+          "op": "put",
+          "html": "<div>24</div>"
+        },
+        {
+          "op": "drop",
+          "id": "id-3"
+        },
+        {
+          "op": "put",
+          "html": "<div>x</div>"
+        },
+        {
+          "op": "get",
+          "id": "id-1"
+        },
+        {
+          "op": "get",
+          "id": "id-2"
+        },
+        {
+          "op": "get",
+          "id": "id-3"
+        },
+        {
+          "op": "put",
+          "html": "<div>y</div>"
+        },
+        {
+          "op": "get",
+          "id": "id-1"
+        },
+        {
+          "op": "get",
+          "id": "id-2"
+        }
+      ],
+      "out": [
+        {
+          "id": "id-1"
+        },
+        {
+          "id": "id-2"
+        },
+        {
+          "id": "id-3"
+        },
+        {
+          "id": "id-4"
+        },
+        {
+          "id": "id-5"
+        },
+        {
+          "id": "id-6"
+        },
+        {
+          "id": "id-7"
+        },
+        {
+          "id": "id-8"
+        },
+        {
+          "id": "id-9"
+        },
+        {
+          "id": "id-10"
+        },
+        {
+          "id": "id-11"
+        },
+        {
+          "id": "id-12"
+        },
+        {
+          "id": "id-13"
+        },
+        {
+          "id": "id-14"
+        },
+        {
+          "id": "id-15"
+        },
+        {
+          "id": "id-16"
+        },
+        {
+          "id": "id-17"
+        },
+        {
+          "id": "id-18"
+        },
+        {
+          "id": "id-19"
+        },
+        {
+          "id": "id-20"
+        },
+        {
+          "id": "id-21"
+        },
+        {
+          "id": "id-22"
+        },
+        {
+          "id": "id-23"
+        },
+        {
+          "id": "id-24"
+        },
+        {
+          "dropped": true
+        },
+        {
+          "id": "id-25"
+        },
+        {
+          "html": "<div>1</div>"
+        },
+        {
+          "html": "<div>2</div>"
+        },
+        {
+          "html": null
+        },
+        {
+          "id": "id-26"
+        },
+        {
+          "html": null
+        },
+        {
+          "html": "<div>2</div>"
+        }
+      ]
+    },
+    {
+      "name": "cap_ttl_then_cap",
+      "ops": [
+        {
+          "op": "time",
+          "t": 1
+        },
+        {
+          "op": "put",
+          "html": "<div>1</div>"
+        },
+        {
+          "op": "time",
+          "t": 2
+        },
+        {
+          "op": "put",
+          "html": "<div>2</div>"
+        },
+        {
+          "op": "time",
+          "t": 3
+        },
+        {
+          "op": "put",
+          "html": "<div>3</div>"
+        },
+        {
+          "op": "time",
+          "t": 4
+        },
+        {
+          "op": "put",
+          "html": "<div>4</div>"
+        },
+        {
+          "op": "time",
+          "t": 5
+        },
+        {
+          "op": "put",
+          "html": "<div>5</div>"
+        },
+        {
+          "op": "time",
+          "t": 6
+        },
+        {
+          "op": "put",
+          "html": "<div>6</div>"
+        },
+        {
+          "op": "time",
+          "t": 7
+        },
+        {
+          "op": "put",
+          "html": "<div>7</div>"
+        },
+        {
+          "op": "time",
+          "t": 8
+        },
+        {
+          "op": "put",
+          "html": "<div>8</div>"
+        },
+        {
+          "op": "time",
+          "t": 9
+        },
+        {
+          "op": "put",
+          "html": "<div>9</div>"
+        },
+        {
+          "op": "time",
+          "t": 10
+        },
+        {
+          "op": "put",
+          "html": "<div>10</div>"
+        },
+        {
+          "op": "time",
+          "t": 1800005
+        },
+        {
+          "op": "put",
+          "html": "z"
+        },
+        {
+          "op": "get",
+          "id": "id-1"
+        },
+        {
+          "op": "get",
+          "id": "id-2"
+        },
+        {
+          "op": "get",
+          "id": "id-3"
+        },
+        {
+          "op": "get",
+          "id": "id-4"
+        },
+        {
+          "op": "get",
+          "id": "id-5"
+        },
+        {
+          "op": "get",
+          "id": "id-6"
+        },
+        {
+          "op": "get",
+          "id": "id-7"
+        },
+        {
+          "op": "get",
+          "id": "id-8"
+        },
+        {
+          "op": "get",
+          "id": "id-9"
+        },
+        {
+          "op": "get",
+          "id": "id-10"
+        },
+        {
+          "op": "get",
+          "id": "id-11"
+        }
+      ],
+      "out": [
+        {},
+        {
+          "id": "id-1"
+        },
+        {},
+        {
+          "id": "id-2"
+        },
+        {},
+        {
+          "id": "id-3"
+        },
+        {},
+        {
+          "id": "id-4"
+        },
+        {},
+        {
+          "id": "id-5"
+        },
+        {},
+        {
+          "id": "id-6"
+        },
+        {},
+        {
+          "id": "id-7"
+        },
+        {},
+        {
+          "id": "id-8"
+        },
+        {},
+        {
+          "id": "id-9"
+        },
+        {},
+        {
+          "id": "id-10"
+        },
+        {},
+        {
+          "id": "id-11"
+        },
+        {
+          "html": null
+        },
+        {
+          "html": null
+        },
+        {
+          "html": null
+        },
+        {
+          "html": null
+        },
+        {
+          "html": "<div>5</div>"
+        },
+        {
+          "html": "<div>6</div>"
+        },
+        {
+          "html": "<div>7</div>"
+        },
+        {
+          "html": "<div>8</div>"
+        },
+        {
+          "html": "<div>9</div>"
+        },
+        {
+          "html": "<div>10</div>"
+        },
+        {
+          "html": "z"
+        }
+      ]
+    }
+  ],
+  "frames": [
+    {
+      "html": "<div>hi</div>",
+      "out": "<!doctype html><html><head><meta charset=\"utf-8\"><title>Untrusted artifact</title><style>html,body{margin:0;height:100%;background:#fff}iframe{display:block;border:0;width:100%;height:100%}</style></head><body><iframe sandbox=\"allow-scripts\" referrerpolicy=\"no-referrer\" title=\"Untrusted artifact\" srcdoc=\"&lt;div&gt;hi&lt;/div&gt;\"></iframe></body></html>"
+    },
+    {
+      "html": "",
+      "out": "<!doctype html><html><head><meta charset=\"utf-8\"><title>Untrusted artifact</title><style>html,body{margin:0;height:100%;background:#fff}iframe{display:block;border:0;width:100%;height:100%}</style></head><body><iframe sandbox=\"allow-scripts\" referrerpolicy=\"no-referrer\" title=\"Untrusted artifact\" srcdoc=\"\"></iframe></body></html>"
+    },
+    {
+      "html": "<div>\"></iframe><script>parent.x=1</script>&amp;</div>",
+      "out": "<!doctype html><html><head><meta charset=\"utf-8\"><title>Untrusted artifact</title><style>html,body{margin:0;height:100%;background:#fff}iframe{display:block;border:0;width:100%;height:100%}</style></head><body><iframe sandbox=\"allow-scripts\" referrerpolicy=\"no-referrer\" title=\"Untrusted artifact\" srcdoc=\"&lt;div&gt;&quot;&gt;&lt;/iframe&gt;&lt;script&gt;parent.x=1&lt;/script&gt;&amp;amp;&lt;/div&gt;\"></iframe></body></html>"
+    },
+    {
+      "html": "a&b",
+      "out": "<!doctype html><html><head><meta charset=\"utf-8\"><title>Untrusted artifact</title><style>html,body{margin:0;height:100%;background:#fff}iframe{display:block;border:0;width:100%;height:100%}</style></head><body><iframe sandbox=\"allow-scripts\" referrerpolicy=\"no-referrer\" title=\"Untrusted artifact\" srcdoc=\"a&amp;b\"></iframe></body></html>"
+    },
+    {
+      "html": "a\"b",
+      "out": "<!doctype html><html><head><meta charset=\"utf-8\"><title>Untrusted artifact</title><style>html,body{margin:0;height:100%;background:#fff}iframe{display:block;border:0;width:100%;height:100%}</style></head><body><iframe sandbox=\"allow-scripts\" referrerpolicy=\"no-referrer\" title=\"Untrusted artifact\" srcdoc=\"a&quot;b\"></iframe></body></html>"
+    },
+    {
+      "html": "<<>>",
+      "out": "<!doctype html><html><head><meta charset=\"utf-8\"><title>Untrusted artifact</title><style>html,body{margin:0;height:100%;background:#fff}iframe{display:block;border:0;width:100%;height:100%}</style></head><body><iframe sandbox=\"allow-scripts\" referrerpolicy=\"no-referrer\" title=\"Untrusted artifact\" srcdoc=\"&lt;&lt;&gt;&gt;\"></iframe></body></html>"
+    },
+    {
+      "html": "&&&&",
+      "out": "<!doctype html><html><head><meta charset=\"utf-8\"><title>Untrusted artifact</title><style>html,body{margin:0;height:100%;background:#fff}iframe{display:block;border:0;width:100%;height:100%}</style></head><body><iframe sandbox=\"allow-scripts\" referrerpolicy=\"no-referrer\" title=\"Untrusted artifact\" srcdoc=\"&amp;&amp;&amp;&amp;\"></iframe></body></html>"
+    },
+    {
+      "html": "&amp;&lt;",
+      "out": "<!doctype html><html><head><meta charset=\"utf-8\"><title>Untrusted artifact</title><style>html,body{margin:0;height:100%;background:#fff}iframe{display:block;border:0;width:100%;height:100%}</style></head><body><iframe sandbox=\"allow-scripts\" referrerpolicy=\"no-referrer\" title=\"Untrusted artifact\" srcdoc=\"&amp;amp;&amp;lt;\"></iframe></body></html>"
+    },
+    {
+      "html": "it's",
+      "out": "<!doctype html><html><head><meta charset=\"utf-8\"><title>Untrusted artifact</title><style>html,body{margin:0;height:100%;background:#fff}iframe{display:block;border:0;width:100%;height:100%}</style></head><body><iframe sandbox=\"allow-scripts\" referrerpolicy=\"no-referrer\" title=\"Untrusted artifact\" srcdoc=\"it's\"></iframe></body></html>"
+    },
+    {
+      "html": "line1\nline2\ttab",
+      "out": "<!doctype html><html><head><meta charset=\"utf-8\"><title>Untrusted artifact</title><style>html,body{margin:0;height:100%;background:#fff}iframe{display:block;border:0;width:100%;height:100%}</style></head><body><iframe sandbox=\"allow-scripts\" referrerpolicy=\"no-referrer\" title=\"Untrusted artifact\" srcdoc=\"line1\nline2\ttab\"></iframe></body></html>"
+    },
+    {
+      "html": "é€😀",
+      "out": "<!doctype html><html><head><meta charset=\"utf-8\"><title>Untrusted artifact</title><style>html,body{margin:0;height:100%;background:#fff}iframe{display:block;border:0;width:100%;height:100%}</style></head><body><iframe sandbox=\"allow-scripts\" referrerpolicy=\"no-referrer\" title=\"Untrusted artifact\" srcdoc=\"é€😀\"></iframe></body></html>"
+    },
+    {
+      "html": "'single'",
+      "out": "<!doctype html><html><head><meta charset=\"utf-8\"><title>Untrusted artifact</title><style>html,body{margin:0;height:100%;background:#fff}iframe{display:block;border:0;width:100%;height:100%}</style></head><body><iframe sandbox=\"allow-scripts\" referrerpolicy=\"no-referrer\" title=\"Untrusted artifact\" srcdoc=\"'single'\"></iframe></body></html>"
+    },
+    {
+      "html": "<!-- c -->",
+      "out": "<!doctype html><html><head><meta charset=\"utf-8\"><title>Untrusted artifact</title><style>html,body{margin:0;height:100%;background:#fff}iframe{display:block;border:0;width:100%;height:100%}</style></head><body><iframe sandbox=\"allow-scripts\" referrerpolicy=\"no-referrer\" title=\"Untrusted artifact\" srcdoc=\"&lt;!-- c --&gt;\"></iframe></body></html>"
+    },
+    {
+      "html": "&quot;",
+      "out": "<!doctype html><html><head><meta charset=\"utf-8\"><title>Untrusted artifact</title><style>html,body{margin:0;height:100%;background:#fff}iframe{display:block;border:0;width:100%;height:100%}</style></head><body><iframe sandbox=\"allow-scripts\" referrerpolicy=\"no-referrer\" title=\"Untrusted artifact\" srcdoc=\"&amp;quot;\"></iframe></body></html>"
+    },
+    {
+      "html": "  ",
+      "out": "<!doctype html><html><head><meta charset=\"utf-8\"><title>Untrusted artifact</title><style>html,body{margin:0;height:100%;background:#fff}iframe{display:block;border:0;width:100%;height:100%}</style></head><body><iframe sandbox=\"allow-scripts\" referrerpolicy=\"no-referrer\" title=\"Untrusted artifact\" srcdoc=\"  \"></iframe></body></html>"
+    }
+  ]
+}

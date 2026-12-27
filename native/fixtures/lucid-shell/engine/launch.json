@@ -1,0 +1,316 @@
+{
+  "exeName": [
+    {
+      "platform": "win32",
+      "name": "lucid-engine.exe"
+    },
+    {
+      "platform": "linux",
+      "name": "lucid-engine"
+    },
+    {
+      "platform": "darwin",
+      "name": "lucid-engine"
+    }
+  ],
+  "desktopDir": [
+    {
+      "importMetaDir": "/r/desktop",
+      "execPath": "/r/bin/lucid-engine",
+      "existing": [
+        "/r/desktop/renderer"
+      ],
+      "dir": "/r/desktop"
+    },
+    {
+      "importMetaDir": "/$bunfs/root",
+      "execPath": "/r/bin/lucid-engine",
+      "existing": [],
+      "dir": "/r/desktop"
+    }
+  ],
+  "spawn": [
+    {
+      "packaged": true,
+      "repoRoot": "/r",
+      "bun": "/b/bun",
+      "platform": "linux",
+      "existing": [
+        "/r/bin/lucid-engine"
+      ],
+      "spawn": {
+        "cmd": "/r/bin/lucid-engine",
+        "args": [],
+        "compiled": true
+      }
+    },
+    {
+      "packaged": true,
+      "repoRoot": "/r",
+      "bun": "/b/bun",
+      "platform": "linux",
+      "existing": [],
+      "spawn": {
+        "cmd": "/b/bun",
+        "args": [
+          "run",
+          "desktop/dev.ts"
+        ],
+        "compiled": false
+      }
+    },
+    {
+      "packaged": false,
+      "repoRoot": "/r",
+      "bun": "/b/bun",
+      "platform": "linux",
+      "existing": [
+        "/r/bin/lucid-engine"
+      ],
+      "spawn": {
+        "cmd": "/b/bun",
+        "args": [
+          "run",
+          "desktop/dev.ts"
+        ],
+        "compiled": false
+      }
+    }
+  ],
+  "flavor": [
+    {
+      "env": "creator",
+      "pkg": null,
+      "flavor": "creator",
+      "info": {
+        "flavor": "creator",
+        "creatorBuild": true,
+        "appId": "com.lucidcreator.desktop",
+        "productName": "LucidCreator",
+        "displayName": "Lucid Creator",
+        "artifactStem": "LucidCreator",
+        "defaultPort": 5320,
+        "defaultRelayPort": 8791,
+        "defaultWhisperPort": 9112,
+        "authProtocol": "lucid-creator",
+        "features": {
+          "creatorMode": true,
+          "integrationRegistry": true,
+          "localMonitoring": true,
+          "cpuGpuOdometer": true,
+          "creatorLibrary": true
+        }
+      }
+    },
+    {
+      "env": " CREATOR ",
+      "pkg": null,
+      "flavor": "creator",
+      "info": {
+        "flavor": "creator",
+        "creatorBuild": true,
+        "appId": "com.lucidcreator.desktop",
+        "productName": "LucidCreator",
+        "displayName": "Lucid Creator",
+        "artifactStem": "LucidCreator",
+        "defaultPort": 5320,
+        "defaultRelayPort": 8791,
+        "defaultWhisperPort": 9112,
+        "authProtocol": "lucid-creator",
+        "features": {
+          "creatorMode": true,
+          "integrationRegistry": true,
+          "localMonitoring": true,
+          "cpuGpuOdometer": true,
+          "creatorLibrary": true
+        }
+      }
+    },
+    {
+      "env": "creatr",
+      "pkg": null,
+      "flavor": "agent",
+      "info": {
+        "flavor": "agent",
+        "creatorBuild": false,
+        "appId": "com.lucidagentide.desktop",
+        "productName": "LucidAgentIDE",
+        "displayName": "Lucid Agent",
+        "artifactStem": "LucidAgent",
+        "defaultPort": 5319,
+        "defaultRelayPort": 8790,
+        "defaultWhisperPort": 9111,
+        "authProtocol": "lucid",
+        "features": {
+          "creatorMode": false,
+          "integrationRegistry": false,
+          "localMonitoring": false,
+          "cpuGpuOdometer": false,
+          "creatorLibrary": false
+        }
+      }
+    },
+    {
+      "env": "",
+      "pkg": null,
+      "flavor": "agent",
+      "info": {
+        "flavor": "agent",
+        "creatorBuild": false,
+        "appId": "com.lucidagentide.desktop",
+        "productName": "LucidAgentIDE",
+        "displayName": "Lucid Agent",
+        "artifactStem": "LucidAgent",
+        "defaultPort": 5319,
+        "defaultRelayPort": 8790,
+        "defaultWhisperPort": 9111,
+        "authProtocol": "lucid",
+        "features": {
+          "creatorMode": false,
+          "integrationRegistry": false,
+          "localMonitoring": false,
+          "cpuGpuOdometer": false,
+          "creatorLibrary": false
+        }
+      }
+    },
+    {
+      "env": null,
+      "pkg": null,
+      "flavor": "agent",
+      "info": {
+        "flavor": "agent",
+        "creatorBuild": false,
+        "appId": "com.lucidagentide.desktop",
+        "productName": "LucidAgentIDE",
+        "displayName": "Lucid Agent",
+        "artifactStem": "LucidAgent",
+        "defaultPort": 5319,
+        "defaultRelayPort": 8790,
+        "defaultWhisperPort": 9111,
+        "authProtocol": "lucid",
+        "features": {
+          "creatorMode": false,
+          "integrationRegistry": false,
+          "localMonitoring": false,
+          "cpuGpuOdometer": false,
+          "creatorLibrary": false
+        }
+      }
+    },
+    {
+      "env": "agent",
+      "pkg": "creator",
+      "flavor": "creator",
+      "info": {
+        "flavor": "creator",
+        "creatorBuild": true,
+        "appId": "com.lucidcreator.desktop",
+        "productName": "LucidCreator",
+        "displayName": "Lucid Creator",
+        "artifactStem": "LucidCreator",
+        "defaultPort": 5320,
+        "defaultRelayPort": 8791,
+        "defaultWhisperPort": 9112,
+        "authProtocol": "lucid-creator",
+        "features": {
+          "creatorMode": true,
+          "integrationRegistry": true,
+          "localMonitoring": true,
+          "cpuGpuOdometer": true,
+          "creatorLibrary": true
+        }
+      }
+    },
+    {
+      "env": "creator",
+      "pkg": "  ",
+      "flavor": "creator",
+      "info": {
+        "flavor": "creator",
+        "creatorBuild": true,
+        "appId": "com.lucidcreator.desktop",
+        "productName": "LucidCreator",
+        "displayName": "Lucid Creator",
+        "artifactStem": "LucidCreator",
+        "defaultPort": 5320,
+        "defaultRelayPort": 8791,
+        "defaultWhisperPort": 9112,
+        "authProtocol": "lucid-creator",
+        "features": {
+          "creatorMode": true,
+          "integrationRegistry": true,
+          "localMonitoring": true,
+          "cpuGpuOdometer": true,
+          "creatorLibrary": true
+        }
+      }
+    },
+    {
+      "env": null,
+      "pkg": " Creator",
+      "flavor": "creator",
+      "info": {
+        "flavor": "creator",
+        "creatorBuild": true,
+        "appId": "com.lucidcreator.desktop",
+        "productName": "LucidCreator",
+        "displayName": "Lucid Creator",
+        "artifactStem": "LucidCreator",
+        "defaultPort": 5320,
+        "defaultRelayPort": 8791,
+        "defaultWhisperPort": 9112,
+        "authProtocol": "lucid-creator",
+        "features": {
+          "creatorMode": true,
+          "integrationRegistry": true,
+          "localMonitoring": true,
+          "cpuGpuOdometer": true,
+          "creatorLibrary": true
+        }
+      }
+    },
+    {
+      "env": null,
+      "pkg": 7,
+      "flavor": "agent",
+      "info": {
+        "flavor": "agent",
+        "creatorBuild": false,
+        "appId": "com.lucidagentide.desktop",
+        "productName": "LucidAgentIDE",
+        "displayName": "Lucid Agent",
+        "artifactStem": "LucidAgent",
+        "defaultPort": 5319,
+        "defaultRelayPort": 8790,
+        "defaultWhisperPort": 9111,
+        "authProtocol": "lucid",
+        "features": {
+          "creatorMode": false,
+          "integrationRegistry": false,
+          "localMonitoring": false,
+          "cpuGpuOdometer": false,
+          "creatorLibrary": false
+        }
+      }
+    }
+  ],
+  "normalize": [
+    {
+      "raw": "creator",
+      "flavor": "creator"
+    },
+    {
+      "raw": "Creator ",
+      "flavor": "creator"
+    },
+    {
+      "raw": "x",
+      "flavor": "agent"
+    },
+    {
+      "raw": "",
+      "flavor": "agent"
+    }
+  ]
+}

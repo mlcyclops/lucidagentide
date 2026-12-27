@@ -1,0 +1,321 @@
+// Copyright (c) 2026 TechLead 187 LLC
+// SPDX-License-Identifier: BUSL-1.1
+
+//! "Schedule this Agent" (`agents_rail.ts` schedHtml, paintSchedList, paintSchedNote,
+//! saveSchedule): the Agent's schedules, then the form that writes one engine scheduled job.
+
+use egui::{Button, Color32, Frame, Label, Margin, RichText, TextEdit, Ui, vec2};
+use lucid_ui_kit::theme::Palette;
+use lucid_ui_kit::widgets::{one_line_label, text_field, tooltip};
+use serde_json::{Value, json};
+
+use super::super::super::EngineCall;
+use super::Key2;
+use super::schedule::{self, Cron, DAY_NAMES, Job, PROMPT_MAX, REPEATS, Repeat, ScheduleForm};
+use crate::areas::settings::form::clicked_once;
+
+/// The form and the jobs it lists.
+#[derive(Debug, Default)]
+pub(super) struct Form {
+    /// The Agent's folder (the job's target).
+    pub folder: String,
+    draft: Option<ScheduleForm>,
+    prompt: String,
+    auto: bool,
+    jobs: Option<Result<Vec<Job>, String>>,
+    msg: Option<(String, bool)>,
+    saving: bool,
+    /// The (folder, instructions) of the save in flight.
+    sent: Option<(String, String)>,
+}
+
+fn c(p: &Palette, t: &str) -> Color32 {
+    p.color(t).unwrap_or(Color32::GRAY)
+}
+
+/// The Agent's name: the folder's last segment.
+// Deliberate: the rail names the job by the Agent's name (else its path); this form has only
+// the typed folder, so its last segment stands in.
+fn agent_name(folder: &str) -> &str {
+    folder
+        .trim_end_matches(['/', '\\'])
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(folder)
+}
+
+impl Form {
+    /// Takes a jobs reply: the list, a created job, or a pause, resume or delete answer.
+    pub(super) fn land(&mut self, key: Key2, r: Result<Value, String>, now: i64) {
+        match key {
+            Key2::Jobs => {
+                self.jobs = Some(r.map(|d| {
+                    d.get("jobs")
+                        .and_then(Value::as_array)
+                        .map_or(&[][..], Vec::as_slice)
+                        .iter()
+                        .filter_map(Job::from_value)
+                        .collect()
+                }));
+            }
+            Key2::JobCreate => {
+                self.saving = false;
+                self.msg = Some(match r {
+                    Ok(j) => {
+                        // Clear only the draft this answer is for; a newer one stays.
+                        let draft = (self.folder.trim().to_owned(), self.prompt.trim().to_owned());
+                        if self.sent.take().is_some_and(|sent| sent == draft) {
+                            self.prompt.clear();
+                        }
+                        let cron = Cron {
+                            cron: j
+                                .get("cron")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .to_owned(),
+                            once: j.get("once").and_then(Value::as_bool) == Some(true),
+                        };
+                        let line = schedule::describe_schedule(&cron, now);
+                        (format!("Scheduled: {line}."), true)
+                    }
+                    Err(_) => (
+                        "The engine did not accept that schedule. Check the time and try again."
+                            .into(),
+                        false,
+                    ),
+                });
+            }
+            _ => {}
+        }
+    }
+
+    /// Draws the screen; returns the engine calls to send.
+    pub(super) fn ui(&mut self, ui: &mut Ui, p: &Palette, now: i64) -> Vec<(Key2, EngineCall)> {
+        let mut calls = Vec::new();
+        self.draft.get_or_insert_with(|| ScheduleForm {
+            repeat: Repeat::Daily,
+            time: schedule::default_time(now),
+            date: schedule::iso_day(now, 1),
+            days: vec![1, 2, 3, 4, 5],
+            dom: schedule::day_of_month(now).min(28),
+        });
+        ui.horizontal(|ui| {
+            ui.label("Agent folder");
+            text_field(ui, &mut self.folder, "Agent folder");
+        });
+        let folder = self.folder.trim().to_owned();
+        let mine: Vec<&Job> = match &self.jobs {
+            Some(Ok(j)) => schedule::agent_jobs(j, &folder),
+            _ => Vec::new(),
+        };
+        let summary = match &self.jobs {
+            None => "Loading schedules...".to_owned(),
+            Some(Err(e)) => format!("Schedules unavailable: {e}"),
+            Some(Ok(_)) => schedule::schedule_summary(&mine, now),
+        };
+        ui.add(Label::new(RichText::new(summary).small().color(c(p, "txt-3"))).truncate());
+        for j in &mine {
+            // Each row's ids follow its job, not its position: after a delete the next row's
+            // button must not inherit the deleted one's focus.
+            ui.push_id(&j.id, |ui| job_row(ui, p, j, now, &mut calls));
+        }
+        let Some(f) = self.draft.as_mut() else {
+            return calls;
+        };
+        fields(ui, f);
+        let cron = schedule::schedule_cron(f, now);
+        self.details(ui, p, &cron, now);
+        self.save(ui, p, &cron, &folder, &mut calls);
+        calls
+    }
+
+    /// The instructions, the auto-approve box and the live preview note.
+    fn details(&mut self, ui: &mut Ui, p: &Palette, cron: &Result<Cron, &'static str>, now: i64) {
+        ui.label("Instructions or goal");
+        let r = ui.add(
+            TextEdit::multiline(&mut self.prompt)
+                .hint_text("What should it do, and what counts as done?")
+                .char_limit(PROMPT_MAX)
+                .desired_rows(4)
+                .desired_width(f32::INFINITY),
+        );
+        ui.ctx()
+            .accesskit_node_builder(r.id, |n| n.set_label("Instructions or goal"));
+        ui.checkbox(
+            &mut self.auto,
+            "Approve its tool calls on its own during the run",
+        );
+        let (note, warn) = match cron {
+            Err(why) => ((*why).to_owned(), true),
+            Ok(cr) => {
+                let next = schedule::next_run(&cr.cron, now)
+                    .filter(|_| !cr.once)
+                    .map(|t| format!(" Next: {} (date by UTC).", schedule::fmt_when(t)))
+                    .unwrap_or_default();
+                let line = schedule::describe_schedule(cr, now);
+                // Deliberate: the engine fires the cron on the local clock face, so the time is right;
+                // the area has no local zone yet, so the next date is found on the UTC calendar and
+                // says so until the shell provides the zone.
+                (
+                    format!("{line}.{next} LUCID must be open then (minimized is fine)."),
+                    false,
+                )
+            }
+        };
+        let color = c(p, if warn { "amber" } else { "txt-3" });
+        ui.add(
+            Label::new(RichText::new(note).small().color(color))
+                .truncate()
+                .show_tooltip_when_elided(true),
+        );
+    }
+
+    /// "Save schedule" and the message under it.
+    fn save(
+        &mut self,
+        ui: &mut Ui,
+        p: &Palette,
+        cron: &Result<Cron, &'static str>,
+        folder: &str,
+        calls: &mut Vec<(Key2, EngineCall)>,
+    ) {
+        if ui
+            .add_enabled(!self.saving, Button::new("Save schedule"))
+            .clicked()
+        {
+            let prompt = self.prompt.trim().to_owned();
+            self.msg = match cron {
+                Err(why) => Some(((*why).to_owned(), false)),
+                Ok(_) if prompt.is_empty() => Some((
+                    "Write what it should do: the instructions or the goal.".into(),
+                    false,
+                )),
+                // Deliberate: the rail always has an Agent; here the folder is typed, so say so.
+                Ok(_) if folder.is_empty() => {
+                    Some(("Pick the Agent's folder first.".into(), false))
+                }
+                Ok(cr) => {
+                    let name = agent_name(folder);
+                    let body = json!({
+                        "name": schedule::job_name(name, &prompt), "prompt": prompt,
+                        "target": { "name": name, "cwd": folder }, "cron": cr.cron, "once": cr.once,
+                        "armed": true, "autoApprove": self.auto, "missed": "run-once",
+                    });
+                    self.saving = true;
+                    self.sent = Some((folder.to_owned(), prompt));
+                    calls.push((
+                        Key2::JobCreate,
+                        EngineCall::post("/api/jobs", body.to_string()),
+                    ));
+                    None
+                }
+            };
+        }
+        if let Some((m, ok)) = &self.msg {
+            ui.add(
+                Label::new(RichText::new(m).color(c(p, if *ok { "green" } else { "red" })))
+                    .truncate()
+                    .show_tooltip_when_elided(true),
+            );
+        }
+    }
+}
+
+/// One of this Agent's schedules, with pause or resume and delete.
+fn job_row(ui: &mut Ui, p: &Palette, j: &Job, now: i64, calls: &mut Vec<(Key2, EngineCall)>) {
+    let live = j.armed && j.suspended.is_none();
+    Frame::new()
+        .stroke(egui::Stroke::new(1.0, c(p, "line")))
+        .corner_radius(4)
+        .inner_margin(Margin::same(6))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let room = ui.available_width() - 150.0;
+                ui.allocate_ui(vec2(room.max(60.0), 36.0), |ui| {
+                    ui.vertical(|ui| {
+                        let d = schedule::describe_schedule(&j.cron, now);
+                        tooltip(one_line_label(ui, &d), &j.prompt);
+                        let color = c(p, if live { "txt-2" } else { "txt-4" });
+                        ui.add(
+                            Label::new(RichText::new(j.when()).small().color(color))
+                                .truncate()
+                                .show_tooltip_when_elided(true),
+                        );
+                    });
+                });
+                if j.ran_once().is_none() {
+                    let label = if live { "Pause" } else { "Resume" };
+                    if tooltip(ui.button(label), &format!("{label} this schedule")).clicked() {
+                        let body = json!({ "id": j.id, "patch": { "armed": !live } });
+                        calls.push((
+                            Key2::JobChange,
+                            EngineCall::post("/api/jobs/update", body.to_string()),
+                        ));
+                    }
+                }
+                if clicked_once(&tooltip(ui.button("Delete"), "Delete this schedule")) {
+                    let body = json!({ "id": j.id });
+                    calls.push((
+                        Key2::JobChange,
+                        EngineCall::post("/api/jobs/delete", body.to_string()),
+                    ));
+                }
+            });
+        });
+}
+
+/// The repeat choice and the fields it needs, then the time of day.
+fn fields(ui: &mut Ui, f: &mut ScheduleForm) {
+    ui.horizontal_wrapped(|ui| {
+        // Deliberate: Once is left out until the shell provides the local zone. Its date check
+        // would compare on the UTC clock and the engine could then fire it a year later.
+        for (r, label) in REPEATS.into_iter().filter(|(r, _)| *r != Repeat::Once) {
+            if ui.selectable_label(f.repeat == r, label).clicked() {
+                f.repeat = r;
+            }
+        }
+    });
+    match f.repeat {
+        Repeat::Once => {
+            ui.horizontal(|ui| {
+                ui.label("Date");
+                text_field(ui, &mut f.date, "Date");
+                // Deliberate: a typed YYYY-MM-DD, no picker; past or over-a-year dates are refused
+                // by the preview note (scheduleCron), which the picker's min/max only hinted.
+            });
+        }
+        Repeat::Weekly => {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Days");
+                for (i, n) in (0u8..).zip(DAY_NAMES) {
+                    let on = f.days.contains(&i);
+                    if ui.add(Button::new(n).selected(on)).clicked() {
+                        if on {
+                            f.days.retain(|d| *d != i);
+                        } else {
+                            f.days.push(i);
+                        }
+                    }
+                }
+            });
+        }
+        Repeat::Monthly => {
+            ui.horizontal(|ui| {
+                ui.label("Day of the month");
+                let cb = egui::ComboBox::from_id_salt("sched-dom")
+                    .selected_text(f.dom.to_string())
+                    .show_ui(ui, |ui| {
+                        for d in 1..=28 {
+                            ui.selectable_value(&mut f.dom, d, d.to_string());
+                        }
+                    });
+                super::named(ui, &cb.response, "Day of the month");
+            });
+        }
+        Repeat::Daily | Repeat::Weekdays => {}
+    }
+    ui.horizontal(|ui| {
+        ui.label("Time of day");
+        text_field(ui, &mut f.time, "Time of day");
+    });
+}

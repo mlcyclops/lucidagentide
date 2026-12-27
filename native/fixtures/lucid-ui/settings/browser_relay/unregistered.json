@@ -1,0 +1,25 @@
+{
+ "ok": true,
+ "data": {
+  "supported": true,
+  "platform": "linux",
+  "hostName": "sh.omp.browser",
+  "registered": false,
+  "manifestPath": null,
+  "launcherTarget": null,
+  "launcherGated": null,
+  "allowedExtensionIds": [],
+  "extensionDir": "/home/ada/.omp/browser-relay/extension",
+  "extensionId": "abcdefghijklmnopabcdefghijklmnop",
+  "extensionIdAllowed": false,
+  "extensionInstalled": false,
+  "endpoints": [],
+  "policy": {
+   "mode": "user",
+   "extensionDir": null,
+   "managed": false
+  },
+  "state": "unregistered",
+  "problems": []
+ }
+}

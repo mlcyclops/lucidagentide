@@ -1,0 +1,8 @@
+{"type":"turn-snapshot","snapshot":{"turnId":"t-basic","requestId":"req-1","status":"running","prompt":"What is 2 + 2?","text":"","pending":[]}}
+{"type":"thinking","text":"Simple arithmetic."}
+{"type":"tool","id":"call-1","name":"other","detail":"calc 2 + 2","input":"2 + 2","intent":"Adding the numbers"}
+{"type":"tool-meta","id":"call-1","name":"calc","ok":true,"elapsedMs":12}
+{"type":"token","text":"The answer "}
+{"type":"token","text":"is **4**."}
+{"type":"usage","used":1200,"size":200000,"cost":0.0012}
+{"type":"done","text":"The answer is **4**.","model":"anthropic/claude-sonnet"}

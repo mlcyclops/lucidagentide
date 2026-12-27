@@ -47,7 +47,7 @@ process.exit(0);
 async function launch(env: Record<string, string>, passthru: string[] = []): Promise<{ env: Record<string, string | undefined>; args: string[] }> {
   let got: { env: Record<string, string | undefined>; args: string[] } | null = null;
   const fn: SpawnFn = (_cmd, args, o) => {
-    got = { env: o.env, args: args.slice(ompHeadLength(["omp", ...args], process.platform) - 1) };
+    got = { env: o.env, args: args.slice(ompHeadLength(["omp", ...args]) - 1) };
     return { on(ev: string, cb: (a: unknown) => void) { if (ev === "exit") queueMicrotask(() => cb(0)); } };
   };
   const code = await runTui({ scannerProbe: async () => ({ ok: true }), spawnFn: fn, env: { LUCID_TUI_ENGINE: "0", HOME, ...env }, passthru, sandbox: { ok: true, backend: new NoopBackend(), disclosed: true }, stderr: () => {} });

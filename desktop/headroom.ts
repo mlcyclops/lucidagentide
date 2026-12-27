@@ -21,7 +21,7 @@ import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { load, save } from "./settings_store.ts";
+import { load, save, settingsSaved } from "./settings_store.ts";
 import { requireProgram } from "./exe_path.ts";
 
 export const HEADROOM_PORT = 8787;
@@ -96,7 +96,8 @@ export function stopHeadroom(): HeadroomStatus {
 }
 
 /** Persist the toggle and (best-effort) start/stop the proxy to match. */
-export function setHeadroomEnabled(enabled: boolean): HeadroomStatus {
+export async function setHeadroomEnabled(enabled: boolean): Promise<HeadroomStatus> {
   const s = load(); s.headroomEnabled = enabled; save(s);
+  await settingsSaved();
   return enabled ? startHeadroom() : stopHeadroom();
 }

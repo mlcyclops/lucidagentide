@@ -1,0 +1,5001 @@
+{
+  "version": 1,
+  "defaults": {
+    "width": 1440,
+    "height": 900,
+    "fps": 30,
+    "theme": "dark",
+    "fixed_time": "2026-01-15T10:00:00Z"
+  },
+  "entries": [
+    {
+      "id": "SECURITY-SANDBOX",
+      "rows": [
+        "SECURITY-090",
+        "SECURITY-096",
+        "APPC-218",
+        "APPA-111",
+        "APPA-507"
+      ],
+      "title": "Security panel: Runtime sandbox section auto-opened on a host with no sandbox backend",
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Security"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "button",
+            "name": "Runtime sandbox",
+            "selector": "[data-acc-toggle=\"sec.sandbox\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Runtime sandbox",
+          "selector": "[data-acc-toggle=\"sec.sandbox\"]"
+        },
+        "caption": "Runtime sandbox: not isolated, disclosed passthrough on Linux"
+      }
+    },
+    {
+      "id": "SECURITY-REVIEW-QUEUES",
+      "rows": [
+        "SECURITY-269",
+        "APPC-216",
+        "APPC-217",
+        "APPC-224",
+        "APPC-225",
+        "APPC-226",
+        "APPA-012"
+      ],
+      "title": "Security panel: Quarantine review, Approval queue and Findings overview with nothing active",
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Security"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Runtime sandbox",
+            "selector": "[data-acc-toggle=\"sec.sandbox\"]"
+          },
+          "state": "visible",
+          "timeout_s": 60
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Runtime sandbox",
+            "selector": "[data-acc-toggle=\"sec.sandbox\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Findings overview",
+            "selector": "[data-acc-toggle=\"sec.findings\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Quarantine review",
+          "selector": "[data-acc-toggle=\"sec.quarantine\"]"
+        },
+        "caption": "Empty queues: Nothing awaiting review, No approvals waiting"
+      }
+    },
+    {
+      "id": "SECURITY-INFO-TIP",
+      "rows": [
+        "APPA-509",
+        "APPC-271",
+        "APPC-216"
+      ],
+      "title": "Security panel: the Active protection info dot shows where findings are stored (DuckDB)",
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Security"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "button",
+            "name": "How findings are stored",
+            "selector": "#secInfo"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "How findings are stored",
+          "selector": "#secInfo"
+        },
+        "caption": "Info dot: findings live in a local DuckDB store"
+      }
+    },
+    {
+      "id": "SECURITY-EXEC-DIALOG",
+      "rows": [
+        "SECURITY-034"
+      ],
+      "title": "A compound shell command shows the exec approval dialog with only once, this turn or block",
+      "steps": [
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "Write the release notes and changelog"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Send",
+            "exact": true
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Allow once (this command)",
+            "exact": true
+          },
+          "state": "visible",
+          "timeout_s": 120
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Allow once (this command)",
+          "exact": true
+        },
+        "caption": "Compound command: allow once, rest of turn or block only"
+      }
+    },
+    {
+      "id": "SECURITY-EXEC-ALLOW-ONCE",
+      "rows": [
+        "SECURITY-037"
+      ],
+      "title": "Allow once approves this one call and the agent runs it",
+      "steps": [
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "Write the release notes and changelog"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Send",
+            "exact": true
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Allow once (this command)",
+            "exact": true
+          },
+          "state": "visible",
+          "timeout_s": 120
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Allow once (this command)",
+            "exact": true
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "status",
+          "name": "Toast",
+          "selector": ".toast"
+        },
+        "caption": "Allow once: Allowed toast, the command runs, nothing is remembered"
+      }
+    },
+    {
+      "id": "SECURITY-EXEC-ALLOW-TURN",
+      "rows": [
+        "SECURITY-038"
+      ],
+      "title": "Allow for the rest of this turn approves the call and later risky calls of the same turn",
+      "steps": [
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "Write the release notes and changelog"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Send",
+            "exact": true
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Allow for the rest of this turn",
+            "exact": true
+          },
+          "state": "visible",
+          "timeout_s": 120
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Allow for the rest of this turn",
+            "exact": true
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "status",
+          "name": "Toast",
+          "selector": ".toast"
+        },
+        "caption": "Allow for the rest of this turn: Allowed toast"
+      }
+    },
+    {
+      "id": "SECURITY-EXEC-DIALOG-FULL",
+      "rows": [
+        "SECURITY-034",
+        "SECURITY-039",
+        "SECURITY-040"
+      ],
+      "title": "A single unknown program shows the full exec dialog, including always allow this program and every command",
+      "steps": [
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "Ship a PCI-safe checkout microservice"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Send",
+            "exact": true
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Always allow this program",
+            "exact": true
+          },
+          "state": "visible",
+          "timeout_s": 120
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Always allow this program",
+          "exact": true
+        },
+        "caption": "Single program: five choices incl. always allow program and every command"
+      }
+    },
+    {
+      "id": "SECURITY-EXEC-ALLOW-PROGRAM",
+      "rows": [
+        "SECURITY-039"
+      ],
+      "title": "Always allow this program approves the call and pins the program",
+      "steps": [
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "Ship a PCI-safe checkout microservice"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Send",
+            "exact": true
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Always allow this program",
+            "exact": true
+          },
+          "state": "visible",
+          "timeout_s": 120
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Always allow this program",
+            "exact": true
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        }
+      ],
+      "still_at": 4,
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Always allow this program",
+          "exact": true
+        },
+        "caption": "The dialog names program bun and offers Always allow this program"
+      },
+      "stills": [
+        {
+          "after_step": 6,
+          "name": "allowed",
+          "annotate": {
+            "target": {
+              "role": "status",
+              "name": "Toast",
+              "selector": ".toast"
+            },
+            "caption": "Chosen: only an Allowed toast; the app shows no list of pinned programs"
+          }
+        }
+      ]
+    },
+    {
+      "id": "SECURITY-EXEC-DANGER",
+      "rows": [
+        "SECURITY-040"
+      ],
+      "title": "Always allow every command turns on the exec danger mode",
+      "steps": [
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "Ship a PCI-safe checkout microservice"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Send",
+            "exact": true
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Always allow every command",
+            "exact": true
+          },
+          "state": "visible",
+          "timeout_s": 120
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "button",
+            "name": "Always allow every command",
+            "exact": true
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Always allow every command",
+            "exact": true
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        }
+      ],
+      "still_at": "end",
+      "stills": [
+        {
+          "after_step": 6,
+          "name": "choice",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Always allow every command",
+              "exact": true
+            },
+            "caption": "The danger choice is styled apart from the others"
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "status",
+          "name": "Toast",
+          "selector": ".toast"
+        },
+        "caption": "Always allow every command: Allowed toast"
+      }
+    },
+    {
+      "id": "SECURITY-EXEC-DENY",
+      "rows": [
+        "SECURITY-041"
+      ],
+      "title": "Block refuses the call; the agent takes its deny path",
+      "steps": [
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "Ship a PCI-safe checkout microservice"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Send",
+            "exact": true
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Block",
+            "exact": true
+          },
+          "state": "visible",
+          "timeout_s": 120
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Block",
+            "exact": true
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "alert",
+          "name": "Toast",
+          "selector": ".toast"
+        },
+        "caption": "Block: the agent won't run that command"
+      }
+    },
+    {
+      "id": "SECURITY-SIEM-LOGS",
+      "rows": [
+        "SECURITY-240",
+        "SECURITY-241",
+        "SECURITY-045",
+        "APPC-230",
+        "APPC-231",
+        "APPC-233",
+        "APPC-234",
+        "APPC-239",
+        "APPC-249",
+        "APPD-429",
+        "APPD-656"
+      ],
+      "title": "After an exec decision, Developer mode reveals Logs with gate decisions and the SIEM export",
+      "steps": [
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "Ship a PCI-safe checkout microservice"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Send",
+            "exact": true
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Allow once (this command)",
+            "exact": true
+          },
+          "state": "visible",
+          "timeout_s": 120
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Allow once (this command)",
+            "exact": true
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Developer"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "checkbox",
+            "name": "Developer mode - reveal a read-only Logs panel in the rail (telemetry, run lineage, transcripts, gate-block audit) and turn on AskSage tool-call diagnostics. Read-only, on this machine, off by default.",
+            "selector": "#devModeToggle"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Close settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Logs",
+            "selector": "#railLogs"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Exec / egress gate decisions",
+            "selector": "[data-acc-toggle=\"dev.gate\"]"
+          },
+          "state": "visible",
+          "timeout_s": 60
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Exec / egress gate decisions",
+            "selector": "[data-acc-toggle=\"dev.gate\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Security event export (SIEM)",
+            "selector": "[data-acc-toggle=\"dev.audit\"]"
+          },
+          "state": "visible",
+          "timeout_s": 60
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Security event export (SIEM)",
+            "selector": "[data-acc-toggle=\"dev.audit\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "stills": [
+        {
+          "after_step": 14,
+          "name": "dev-toggle",
+          "annotate": {
+            "target": {
+              "role": "checkbox",
+              "name": "Developer mode - reveal a read-only Logs panel in the rail (telemetry, run lineage, transcripts, gate-block audit) and turn on AskSage tool-call diagnostics. Read-only, on this machine, off by default.",
+              "selector": "#devModeToggle"
+            },
+            "caption": "Developer mode on: a read-only Logs panel joins the rail"
+          }
+        },
+        {
+          "after_step": 18,
+          "name": "logs",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Logs",
+              "selector": "#railLogs"
+            },
+            "caption": "Logs panel: chips, telemetry, transcripts, lineage, audits"
+          }
+        },
+        {
+          "after_step": 22,
+          "name": "gate",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Exec / egress gate decisions",
+              "selector": "[data-acc-toggle=\"dev.gate\"]"
+            },
+            "caption": "Exec / egress gate decisions: why each call was prompted"
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Security event export (SIEM)",
+          "selector": "[data-acc-toggle=\"dev.audit\"]"
+        },
+        "caption": "SIEM export: sink delivery counts and recent events with tier"
+      }
+    },
+    {
+      "id": "SECURITY-AILOC",
+      "rows": [
+        "SECURITY-243",
+        "SECURITY-244",
+        "SECURITY-248"
+      ],
+      "title": "Command palette opens the AI-authored code ledger in Memory (empty)",
+      "steps": [
+        {
+          "do": "key",
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Search views, settings, sessions, agents and commands"
+          },
+          "text": "AI-authored"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "AI-authored code",
+          "selector": "[data-acc-toggle=\"mem.ailoc\"]"
+        },
+        "caption": "AI-authored code ledger: none yet"
+      }
+    },
+    {
+      "id": "SECURITY-AILOC-DATA",
+      "rows": [
+        "SECURITY-242",
+        "SECURITY-243",
+        "SECURITY-245",
+        "SECURITY-246",
+        "SECURITY-247"
+      ],
+      "title": "After the agent edits files, the AI-authored code ledger shows lines per model and repo",
+      "steps": [
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "Ship a PCI-safe checkout microservice"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Send",
+            "exact": true
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Allow once (this command)",
+            "exact": true
+          },
+          "state": "visible",
+          "timeout_s": 120
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Allow once (this command)",
+            "exact": true
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "key",
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Search views, settings, sessions, agents and commands"
+          },
+          "text": "AI-authored"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "AI-authored code",
+          "selector": "[data-acc-toggle=\"mem.ailoc\"]"
+        },
+        "caption": "AI-authored code: lines added and removed per model and repo"
+      }
+    },
+    {
+      "id": "SECURITY-SETTINGS-NETWORK",
+      "rows": [
+        "SECURITY-062"
+      ],
+      "title": "Network whitelist card: the Allow all websites + local LAN posture, on by default",
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Network Whitelist"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "checkbox",
+            "name": "Allow all websites + local LAN - reach any site + your local network without asking.",
+            "selector": "#wlAllowAll"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "generic",
+          "name": "Allow all websites row",
+          "selector": "label.set-toggle:has(#wlAllowAll)"
+        },
+        "caption": "Allow all websites + local LAN posture, whitelist on standby"
+      }
+    },
+    {
+      "id": "SECURITY-SETTINGS-ASKSAGE",
+      "rows": [
+        "SECURITY-131",
+        "SECURITY-133",
+        "APPD-427"
+      ],
+      "title": "AskSage gov gateway card: CUI lockdown toggle refused without an AskSage or enclave route",
+      "steps": [
+        {
+          "do": "resize",
+          "width": 1920,
+          "height": 900
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "AskSage gov gateway"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "checkbox",
+            "name": "CUI lockdown - Only AskSage (CUI-authorized) and local DGX enclave services. Direct providers are hidden in the model picker.",
+            "selector": "#asksageOnly"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        }
+      ],
+      "still_at": "end",
+      "stills": [
+        {
+          "after_step": 8,
+          "name": "toast",
+          "annotate": {
+            "target": {
+              "role": "alert",
+              "name": "Toast",
+              "selector": ".toast"
+            },
+            "caption": "Lockdown refused: no AskSage key or enclave provider"
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "generic",
+          "name": "CUI lockdown row",
+          "selector": "label:has(#asksageOnly)"
+        },
+        "caption": "CUI lockdown label; the toggle stays off without a route"
+      }
+    },
+    {
+      "id": "SECURITY-LIVE-BLOCKS",
+      "rows": [
+        "SECURITY-271",
+        "APPC-219",
+        "APPC-220",
+        "APPC-221",
+        "APPC-217",
+        "APPC-291"
+      ],
+      "title": "Two imported notes with hidden Unicode are blocked; the Security panel lists live blocks",
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Add files and more"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Knowledge"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Add an Obsidian vault or folder",
+            "selector": "[data-kb-add]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Home",
+            "exact": true
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Up",
+            "exact": true
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Up",
+            "exact": true
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "vendor-notes"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Use this folder"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Security"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Approve & retry",
+            "nth": 0
+          },
+          "state": "visible",
+          "timeout_s": 60
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": "end",
+      "stills": [
+        {
+          "after_step": 21,
+          "name": "badge",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Security"
+            },
+            "caption": "Rail badge counts the blocks awaiting review"
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Live blocks",
+          "selector": "[data-acc-toggle=\"sec.live\"]"
+        },
+        "caption": "Live blocks: Approve & retry, Dismiss, Dismiss all 2"
+      }
+    },
+    {
+      "id": "SECURITY-LIVE-ACTIONS",
+      "rows": [
+        "SECURITY-127",
+        "APPD-477",
+        "APPD-478",
+        "APPC-222"
+      ],
+      "title": "Approve & retry releases one block (audited); Dismiss keeps the other blocked",
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Add files and more"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Knowledge"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Add an Obsidian vault or folder",
+            "selector": "[data-kb-add]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Home",
+            "exact": true
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Up",
+            "exact": true
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Up",
+            "exact": true
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "vendor-notes"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Use this folder"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Security"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Approve & retry",
+            "nth": 0
+          },
+          "state": "visible",
+          "timeout_s": 60
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Approve & retry",
+            "selector": "[data-approve]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Dismiss",
+            "exact": true,
+            "selector": "[data-dismiss]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        }
+      ],
+      "still_at": "end",
+      "stills": [
+        {
+          "after_step": 23,
+          "name": "approved",
+          "annotate": {
+            "target": {
+              "role": "status",
+              "name": "Toast",
+              "selector": ".toast"
+            },
+            "caption": "Approve & retry: released, audited"
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Live blocks",
+          "selector": "[data-acc-toggle=\"sec.live\"]"
+        },
+        "caption": "Dismissed block stays blocked; one released this session"
+      }
+    },
+    {
+      "id": "SECURITY-LIVE-DISMISS-ALL",
+      "rows": [
+        "SECURITY-129",
+        "APPD-479",
+        "APPC-222"
+      ],
+      "title": "Dismiss all N asks once more, then acknowledges every active block",
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Add files and more"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Knowledge"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Add an Obsidian vault or folder",
+            "selector": "[data-kb-add]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Home",
+            "exact": true
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Up",
+            "exact": true
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Up",
+            "exact": true
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "vendor-notes"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Use this folder"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Security"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Approve & retry",
+            "nth": 0
+          },
+          "state": "visible",
+          "timeout_s": 60
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Dismiss all",
+            "selector": "[data-dismiss-all]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Dismiss all",
+            "selector": "[data-dismiss-all]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "stills": [
+        {
+          "after_step": 23,
+          "name": "armed",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Dismiss all",
+              "selector": "[data-dismiss-all]"
+            },
+            "caption": "First click arms: Confirm dismiss 2?"
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Live blocks",
+          "selector": "[data-acc-toggle=\"sec.live\"]"
+        },
+        "caption": "Both blocks dismissed, still blocked and audited"
+      }
+    },
+    {
+      "id": "SECURITY-MANAGED-SANDBOX",
+      "rows": [
+        "SECURITY-001",
+        "SECURITY-016",
+        "SECURITY-090",
+        "SECURITY-093"
+      ],
+      "title": "Managed policy requires isolation; with no sandbox backend exec is blocked fail-closed",
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Security"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "button",
+            "name": "Runtime sandbox",
+            "selector": "[data-acc-toggle=\"sec.sandbox\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Runtime sandbox",
+          "selector": "[data-acc-toggle=\"sec.sandbox\"]"
+        },
+        "caption": "Org requires isolation: exec blocked, fail-closed"
+      },
+      "prerequisite": "Managed-policy run: docs/parity/captures/areas/SECURITY.fixtures/panel-run.sh managed. It runs the capture in a private user+mount namespace whose /etc is an overlay holding /etc/lucidagentide/managed-config.json (0644, from panel-managed-config.json); start_qa_fleet.mjs drops LUCID_MANAGED_CONFIG, so the env-var path cannot be used."
+    },
+    {
+      "id": "SECURITY-MANAGED-ASKSAGE",
+      "rows": [
+        "SECURITY-008",
+        "SECURITY-015",
+        "SECURITY-030",
+        "SECURITY-131"
+      ],
+      "title": "Managed AskSage-only policy: the CUI lockdown toggle is forced on, disabled, Managed by Acme Federal",
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "AskSage gov gateway"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "checkbox",
+          "name": "CUI lockdown - Only AskSage (CUI-authorized) and local DGX enclave services. Direct providers are hidden in the model picker.",
+          "selector": "#asksageOnly"
+        },
+        "caption": "Managed by Acme Federal: gov-gateway-only routing enforced"
+      },
+      "prerequisite": "Managed-policy run: docs/parity/captures/areas/SECURITY.fixtures/panel-run.sh managed. It runs the capture in a private user+mount namespace whose /etc is an overlay holding /etc/lucidagentide/managed-config.json (0644, from panel-managed-config.json); start_qa_fleet.mjs drops LUCID_MANAGED_CONFIG, so the env-var path cannot be used."
+    },
+    {
+      "id": "SECURITY-MANAGED-NETWORK",
+      "rows": [
+        "SECURITY-063",
+        "SECURITY-060",
+        "SECURITY-030"
+      ],
+      "title": "Managed egress allow-list: Allow all websites is locked, the curated whitelist is enforced",
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Network Whitelist"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "checkbox",
+            "name": "Allow all websites + local LAN - reach any site + your local network without asking.",
+            "selector": "#wlAllowAll"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "checkbox",
+          "name": "Allow all websites + local LAN - reach any site + your local network without asking.",
+          "selector": "#wlAllowAll"
+        },
+        "caption": "Allow all locked by policy: contact your Support Desk"
+      },
+      "prerequisite": "Managed-policy run: docs/parity/captures/areas/SECURITY.fixtures/panel-run.sh managed. It runs the capture in a private user+mount namespace whose /etc is an overlay holding /etc/lucidagentide/managed-config.json (0644, from panel-managed-config.json); start_qa_fleet.mjs drops LUCID_MANAGED_CONFIG, so the env-var path cannot be used."
+    },
+    {
+      "id": "SECURITY-MANAGED-PROFILE",
+      "rows": [
+        "SECURITY-008",
+        "SECURITY-010"
+      ],
+      "title": "Managed attribution: Profile shows Managed by Acme Federal and refuses an off-domain email",
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Profile"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Email",
+            "selector": "#setEmail"
+          },
+          "text": "ada@example.com"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Save",
+            "exact": true,
+            "selector": "#saveUsername"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Close settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Profile"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "stills": [
+        {
+          "after_step": 5,
+          "name": "managed",
+          "annotate": {
+            "target": {
+              "role": "note",
+              "name": "Managed by",
+              "selector": "[data-sec=\"profile\"] .set-note"
+            },
+            "caption": "Profile: Managed by Acme Federal (@acme.example)"
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "textbox",
+          "name": "Email",
+          "selector": "#setEmail"
+        },
+        "caption": "Off-domain email not stored: the field is empty on reopening (the app still toasts Saved)"
+      },
+      "prerequisite": "Managed-policy run: docs/parity/captures/areas/SECURITY.fixtures/panel-run.sh managed. It runs the capture in a private user+mount namespace whose /etc is an overlay holding /etc/lucidagentide/managed-config.json (0644, from panel-managed-config.json); start_qa_fleet.mjs drops LUCID_MANAGED_CONFIG, so the env-var path cannot be used."
+    },
+    {
+      "id": "SECURITY-MANAGED-ATTACH",
+      "rows": [
+        "SECURITY-021"
+      ],
+      "title": "Managed attachments off: the prompt bar has no + button",
+      "steps": [
+        {
+          "do": "hover",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "group",
+          "name": "Composer tools",
+          "selector": "#composerTools"
+        },
+        "caption": "Attachments off by policy: no + on the prompt bar"
+      },
+      "prerequisite": "Managed-policy run: docs/parity/captures/areas/SECURITY.fixtures/panel-run.sh managed. It runs the capture in a private user+mount namespace whose /etc is an overlay holding /etc/lucidagentide/managed-config.json (0644, from panel-managed-config.json); start_qa_fleet.mjs drops LUCID_MANAGED_CONFIG, so the env-var path cannot be used."
+    },
+    {
+      "id": "SECURITY-MANAGED-MCP",
+      "rows": [
+        "SECURITY-022"
+      ],
+      "title": "Managed MCP catalog replaces the community list in Settings Quick connect",
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Quick connect"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "region",
+          "name": "Quick connect card",
+          "selector": "[data-sec=\"mcpQuick\"]"
+        },
+        "caption": "Quick connect lists only the org's MCP servers"
+      },
+      "prerequisite": "Managed-policy run: docs/parity/captures/areas/SECURITY.fixtures/panel-run.sh managed. It runs the capture in a private user+mount namespace whose /etc is an overlay holding /etc/lucidagentide/managed-config.json (0644, from panel-managed-config.json); start_qa_fleet.mjs drops LUCID_MANAGED_CONFIG, so the env-var path cannot be used."
+    },
+    {
+      "id": "SECURITY-MANAGED-RELAY",
+      "rows": [
+        "SECURITY-024"
+      ],
+      "title": "Managed browserRelay off: the Chrome browser relay card says the organization switched it off",
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "Chrome browser relay"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Chrome browser relay"
+        },
+        "caption": "Browser relay switched off by the organization"
+      },
+      "prerequisite": "Managed-policy run: docs/parity/captures/areas/SECURITY.fixtures/panel-run.sh managed. It runs the capture in a private user+mount namespace whose /etc is an overlay holding /etc/lucidagentide/managed-config.json (0644, from panel-managed-config.json); start_qa_fleet.mjs drops LUCID_MANAGED_CONFIG, so the env-var path cannot be used."
+    },
+    {
+      "id": "SECURITY-MANAGED-COLLAB",
+      "rows": [
+        "SECURITY-027",
+        "SECURITY-030"
+      ],
+      "title": "Managed collab allowServe false: Host the relay here is disabled, Managed by Acme Federal",
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Share session (live)",
+            "selector": "#railShare"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Host the relay here",
+            "selector": "[data-sec=\"sec-serve\"] summary"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "generic",
+          "name": "relay hosting disabled",
+          "selector": ".share-serve-card.locked"
+        },
+        "caption": "Relay hosting disabled by Acme Federal: no toggle is offered"
+      },
+      "prerequisite": "Managed-policy run: docs/parity/captures/areas/SECURITY.fixtures/panel-run.sh managed. It runs the capture in a private user+mount namespace whose /etc is an overlay holding /etc/lucidagentide/managed-config.json (0644, from panel-managed-config.json); start_qa_fleet.mjs drops LUCID_MANAGED_CONFIG, so the env-var path cannot be used."
+    },
+    {
+      "id": "SECURITY-MANAGED-JOBS",
+      "rows": [
+        "SECURITY-025"
+      ],
+      "title": "Managed jobs allowExternalWake false: the wake switch is pinned off",
+      "steps": [
+        {
+          "do": "key",
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Search views, settings, sessions, agents and commands"
+          },
+          "text": "Scheduled jobs"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.6
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "dialog",
+            "name": "Scheduled jobs"
+          },
+          "state": "visible",
+          "timeout_s": 10
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "checkbox",
+          "name": "Run armed jobs while LUCID is closed"
+        },
+        "caption": "Your organization keeps scheduled jobs in-app"
+      },
+      "prerequisite": "Managed-policy run: docs/parity/captures/areas/SECURITY.fixtures/panel-run.sh managed. It runs the capture in a private user+mount namespace whose /etc is an overlay holding /etc/lucidagentide/managed-config.json (0644, from panel-managed-config.json); start_qa_fleet.mjs drops LUCID_MANAGED_CONFIG, so the env-var path cannot be used."
+    },
+    {
+      "id": "SECURITY-MANAGED-FLEET",
+      "rows": [
+        "SECURITY-026"
+      ],
+      "title": "Managed fleet.maxLanes 1: a second lane is refused",
+      "steps": [
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "LUCID Fleet - hub and agents"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Agent",
+            "exact": true,
+            "selector": "[data-fleet-add]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Spawn",
+            "selector": "[data-spawn-go]"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "textbox",
+            "name": "Prompt this agent"
+          },
+          "state": "visible",
+          "timeout_s": 60
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Agent",
+            "exact": true,
+            "selector": "[data-fleet-add]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Spawn",
+            "selector": "[data-spawn-go]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "generic",
+          "name": "lane cap refusal",
+          "selector": "[data-spawn-err]"
+        },
+        "caption": "Lane cap: the org allows one Fleet lane"
+      },
+      "prerequisite": "Managed-policy run with SECURITY.fixtures/panel-fleet-managed-config.json (maxLanes 1 only; the main managed policy requires isolation, which refuses every spawn without bwrap), in a private user+mount namespace with an overlay on /etc."
+    },
+    {
+      "still_at": "end",
+      "id": "SECURITY-NOTIFICATIONS-SETTINGS",
+      "rows": [
+        "SECURITY-199",
+        "SECURITY-200",
+        "SECURITY-201",
+        "SECURITY-202",
+        "SECURITY-203",
+        "SECURITY-204",
+        "SECURITY-205",
+        "SECURITY-206",
+        "SECURITY-207",
+        "APPD-367"
+      ],
+      "title": "Settings > Appearance > Notifications card, switches and both notes",
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Appearance"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Notifications needs you · sound · per kind",
+            "selector": "[data-setcard=\"notifications\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "checkbox",
+            "name": "Show system notifications - LUCID tells you when an agent needs you, even while its window is in the background. Nothing is shown for the agent you are looking at.",
+            "selector": "#attnOn"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "scroll",
+          "dy": 220,
+          "container": {
+            "role": "checkbox",
+            "name": "Show system notifications - LUCID tells you when an agent needs you, even while its window is in the background. Nothing is shown for the agent you are looking at.",
+            "selector": "#attnOn"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "stills": [
+        {
+          "after_step": 7,
+          "name": "switches",
+          "annotate": {
+            "target": {
+              "role": "checkbox",
+              "name": "Show system notifications - LUCID tells you when an agent needs you, even while its window is in the background. Nothing is shown for the agent you are looking at.",
+              "selector": "#attnOn"
+            },
+            "caption": "Notifications card: system notifications on, sound off, four per-kind switches on"
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "generic",
+          "name": "System notifications come from the LUCID desktop app",
+          "selector": "[data-sec=\"notifications\"] .set-coll-body > .set-note:last-child"
+        },
+        "caption": "Browser-view note: OS notifications come from the desktop app; here the bell shows them"
+      },
+      "setup": []
+    },
+    {
+      "still_at": "end",
+      "id": "SECURITY-NOTIFICATIONS-TOGGLE",
+      "rows": [
+        "SECURITY-200",
+        "SECURITY-208",
+        "APPD-367"
+      ],
+      "title": "Switching system notifications off disables the other switches",
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Appearance"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Notifications needs you · sound · per kind",
+            "selector": "[data-setcard=\"notifications\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "checkbox",
+            "name": "Show system notifications - LUCID tells you when an agent needs you, even while its window is in the background. Nothing is shown for the agent you are looking at.",
+            "selector": "#attnOn"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "checkbox",
+          "name": "Play a sound - the system's notification sound.",
+          "selector": "#attnSound"
+        },
+        "caption": "Switching system notifications off disables the sound and per-kind switches"
+      },
+      "setup": []
+    },
+    {
+      "still_at": "end",
+      "id": "SECURITY-NOTIFICATIONS-SEARCH",
+      "rows": [
+        "SECURITY-199"
+      ],
+      "title": "Settings search for \"bell\" finds the Notifications card",
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "searchbox",
+            "name": "Search settings"
+          },
+          "text": "bell"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Notifications needs you · sound · per kind",
+          "selector": "[data-setcard=\"notifications\"]"
+        },
+        "caption": "Settings search \"bell\" lists the Notifications card"
+      },
+      "setup": []
+    },
+    {
+      "still_at": "end",
+      "id": "SECURITY-BELL-OPEN",
+      "rows": [
+        "SECURITY-165",
+        "SECURITY-167",
+        "SECURITY-168",
+        "SECURITY-169",
+        "SECURITY-170",
+        "SECURITY-172",
+        "SECURITY-183",
+        "APPA-032",
+        "APPD-348"
+      ],
+      "title": "A spawned agent waiting for its first prompt shows the bell; the dropdown lists it",
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "LUCID Fleet - hub and agents"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Agent",
+            "selector": "[data-fleet-add]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Spawn",
+            "selector": "[data-spawn-go]"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Needs you: 1 open"
+          },
+          "state": "visible",
+          "timeout_s": 90
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent",
+            "selector": "#input"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Needs you: 1 open",
+            "selector": "#tbAttn"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "stills": [
+        {
+          "after_step": 9,
+          "name": "bell",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Needs you: 1 open",
+              "selector": "#tbAttn"
+            },
+            "caption": "Needs you bell appears in the title bar with a count of 1"
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "menu",
+          "name": "Needs you",
+          "selector": ".attn-menu"
+        },
+        "caption": "Dropdown: Needs you, 1 open, the agent row reads Waiting on you · now"
+      }
+    },
+    {
+      "still_at": "end",
+      "id": "SECURITY-BELL-KEYS",
+      "rows": [
+        "SECURITY-175",
+        "SECURITY-176"
+      ],
+      "title": "Dropdown keys: first row focused, arrows move, Esc closes and focus returns to the bell",
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "LUCID Fleet - hub and agents"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Agent",
+            "selector": "[data-fleet-add]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Spawn",
+            "selector": "[data-spawn-go]"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Needs you: 1 open"
+          },
+          "state": "visible",
+          "timeout_s": 90
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent",
+            "selector": "#input"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Needs you: 1 open",
+            "selector": "#tbAttn"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "ArrowDown"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "stills": [
+        {
+          "after_step": 12,
+          "name": "row-focused",
+          "annotate": {
+            "target": {
+              "role": "menuitem",
+              "name": "sample-platform",
+              "selector": "[data-attn-lane]"
+            },
+            "caption": "Dropdown open: the row has keyboard focus (arrows cycle rows)"
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Needs you: 1 open",
+          "selector": "#tbAttn"
+        },
+        "caption": "Esc closes the dropdown and focus returns to the bell"
+      }
+    },
+    {
+      "still_at": "end",
+      "id": "SECURITY-BELL-CLEAR",
+      "rows": [
+        "SECURITY-166",
+        "SECURITY-171",
+        "SECURITY-174"
+      ],
+      "title": "Clear all ends every item; the empty bell stays while focused, then leaves",
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "LUCID Fleet - hub and agents"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Agent",
+            "selector": "[data-fleet-add]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Spawn",
+            "selector": "[data-spawn-go]"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Needs you: 1 open"
+          },
+          "state": "visible",
+          "timeout_s": 90
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent",
+            "selector": "#input"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Needs you: 1 open",
+            "selector": "#tbAttn"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Clear all",
+            "selector": ".attn-clear"
+          }
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent",
+            "selector": "#input"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent",
+            "selector": "#input"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "stills": [
+        {
+          "after_step": 13,
+          "name": "all-clear",
+          "annotate": {
+            "target": {
+              "role": "menu",
+              "name": "Needs you",
+              "selector": ".attn-menu"
+            },
+            "caption": "Clear all: the dropdown reads all clear, Nothing needs you right now"
+          }
+        },
+        {
+          "after_step": 15,
+          "name": "focused-empty",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Needs you: nothing open",
+              "selector": "#tbAttn"
+            },
+            "caption": "Esc: the empty bell stays while it holds focus (Needs you: nothing open)"
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Ask Lucid",
+          "nth": 0
+        },
+        "caption": "Focus moved on: the empty bell is gone from the title bar (it sat left of Ask Lucid)"
+      }
+    },
+    {
+      "still_at": "end",
+      "id": "SECURITY-BELL-ROW",
+      "rows": [
+        "SECURITY-173"
+      ],
+      "title": "Choosing a dropdown row opens that agent and ends its item",
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "LUCID Fleet - hub and agents"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Agent",
+            "selector": "[data-fleet-add]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Spawn",
+            "selector": "[data-spawn-go]"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Needs you: 1 open"
+          },
+          "state": "visible",
+          "timeout_s": 90
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent",
+            "selector": "#input"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Needs you: 1 open",
+            "selector": "#tbAttn"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "sample-platform",
+            "selector": "[data-attn-lane]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "textbox",
+          "name": "Message the agent",
+          "selector": "#input"
+        },
+        "caption": "Row choice closes the menu, attaches the composer to the agent and ends its item"
+      }
+    },
+    {
+      "still_at": "end",
+      "id": "SECURITY-BELL-VIEW-ENDS",
+      "rows": [
+        "SECURITY-179"
+      ],
+      "title": "Looking at the agent in a focused window ends its open item",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "LUCID Fleet - hub and agents"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Agent",
+            "selector": "[data-fleet-add]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Spawn",
+            "selector": "[data-spawn-go]"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Needs you: 1 open",
+            "selector": "#tbAttn"
+          },
+          "state": "visible",
+          "timeout_s": 90
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent",
+            "selector": "#input"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Needs you: 1 open",
+            "selector": "#tbAttn"
+          },
+          "state": "visible",
+          "timeout_s": 15
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Talk to this agent from the main chat"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 4.5
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "textbox",
+          "name": "Message the agent",
+          "selector": "#input"
+        },
+        "caption": "Composer attached to the waiting agent: its item ends and the bell leaves the title bar"
+      }
+    },
+    {
+      "still_at": "end",
+      "id": "SECURITY-BELL-APPROVAL",
+      "rows": [
+        "SECURITY-181",
+        "SECURITY-172"
+      ],
+      "title": "An agent asking for approval raises a Needs approval item",
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "LUCID Fleet - hub and agents"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Agent",
+            "selector": "[data-fleet-add]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Spawn",
+            "selector": "[data-spawn-go]"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Needs you: 1 open"
+          },
+          "state": "visible",
+          "timeout_s": 90
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent",
+            "selector": "#input"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Prompt this agent…",
+            "selector": "#fleetDock textarea, #fleetDock input[type=text]"
+          },
+          "text": "Write the release notes and changelog"
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Allow",
+            "exact": true
+          },
+          "state": "visible",
+          "timeout_s": 120
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Needs you: 1 open",
+            "selector": "#tbAttn"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "menu",
+          "name": "Needs you",
+          "selector": ".attn-menu"
+        },
+        "caption": "Bell row reads Needs approval for the agent asking to run a command"
+      }
+    },
+    {
+      "still_at": "end",
+      "id": "SECURITY-BELL-FINISHED",
+      "rows": [
+        "SECURITY-184",
+        "SECURITY-172"
+      ],
+      "title": "An agent finishing a turn raises a Finished item",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "LUCID Fleet - hub and agents"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Agent",
+            "selector": "[data-fleet-add]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Spawn",
+            "selector": "[data-spawn-go]"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Needs you: 1 open",
+            "selector": "#tbAttn"
+          },
+          "state": "visible",
+          "timeout_s": 90
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent",
+            "selector": "#input"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Needs you: 1 open",
+            "selector": "#tbAttn"
+          },
+          "state": "visible",
+          "timeout_s": 15
+        }
+      ],
+      "steps": [
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Prompt this agent…",
+            "selector": "#fleetDock textarea, #fleetDock input[type=text]"
+          },
+          "text": "Suggest next steps that a second agent could do in parallel"
+        },
+        {
+          "do": "key",
+          "keys": "Enter"
+        },
+        {
+          "do": "settle",
+          "seconds": 15
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Needs you: 1 open",
+            "selector": "#tbAttn"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "menu",
+          "name": "Needs you",
+          "selector": ".attn-menu"
+        },
+        "caption": "Bell row reads Finished once the agent's turn ends"
+      }
+    },
+    {
+      "still_at": "end",
+      "id": "SECURITY-GOAL-FORM",
+      "rows": [
+        "SECURITY-138"
+      ],
+      "title": "Start goal with no title is refused with a reason",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "LUCID Fleet - hub and agents"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More",
+            "selector": "[data-fleet-more]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Orbit view"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Goal",
+            "selector": "[data-orbit-goal]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Start goal",
+            "selector": "[data-goal-start]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Start goal",
+          "selector": "[data-goal-start]"
+        },
+        "caption": "Start goal refuses an empty goal: The goal needs a title."
+      }
+    },
+    {
+      "still_at": "end",
+      "id": "SECURITY-GOAL-SET",
+      "rows": [
+        "SECURITY-138",
+        "SECURITY-139",
+        "SECURITY-140"
+      ],
+      "title": "Start a goal, then tick a criterion and watch progress",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "LUCID Fleet - hub and agents"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More",
+            "selector": "[data-fleet-more]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Orbit view"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Goal",
+            "selector": "[data-orbit-goal]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "steps": [
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "goal",
+            "selector": "[data-goal-title]",
+            "exact": true
+          },
+          "text": "Ship release 2.4 safely"
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "success criteria one per line",
+            "selector": "[data-goal-criteria]"
+          },
+          "text": "Every test passes on CI\nThe release notes name each change"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Start goal",
+            "selector": "[data-goal-start]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "checkbox",
+            "name": "Every test passes on CI",
+            "selector": "[data-goal-crit]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "stills": [
+        {
+          "after_step": 4,
+          "name": "started",
+          "annotate": {
+            "target": {
+              "role": "generic",
+              "name": "Ship release 2.4 safely",
+              "selector": ".orbit-goal-title"
+            },
+            "caption": "Goal started: title, active pill, 0 of 2 criteria, spend and time against the caps"
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "checkbox",
+          "name": "Every test passes on CI",
+          "selector": "[data-goal-crit]"
+        },
+        "caption": "Ticked criterion: progress reads 1 of 2 criteria met"
+      }
+    },
+    {
+      "still_at": "end",
+      "id": "SECURITY-GOAL-CONTROLS",
+      "rows": [
+        "SECURITY-141",
+        "SECURITY-142",
+        "SECURITY-143",
+        "SECURITY-144"
+      ],
+      "title": "Goal Pause, Resume, Cancel goal, Dismiss",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "LUCID Fleet - hub and agents"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More",
+            "selector": "[data-fleet-more]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Orbit view"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Goal",
+            "selector": "[data-orbit-goal]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "steps": [
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "goal",
+            "selector": "[data-goal-title]",
+            "exact": true
+          },
+          "text": "Ship release 2.4 safely"
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "success criteria one per line",
+            "selector": "[data-goal-criteria]"
+          },
+          "text": "Every test passes on CI\nThe release notes name each change"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Start goal",
+            "selector": "[data-goal-start]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Pause",
+            "selector": "[data-goal-control=\"pause\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Resume",
+            "selector": "[data-goal-control=\"resume\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Cancel goal",
+            "selector": "[data-goal-control=\"cancel\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Dismiss",
+            "selector": "[data-goal-control=\"dismiss\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "stills": [
+        {
+          "after_step": 6,
+          "name": "paused",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Resume",
+              "selector": "[data-goal-control=\"resume\"]"
+            },
+            "caption": "Pause: the pill reads paused and Pause becomes Resume"
+          }
+        },
+        {
+          "after_step": 8,
+          "name": "resumed",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Pause",
+              "selector": "[data-goal-control=\"pause\"]"
+            },
+            "caption": "Resume: the goal is active again"
+          }
+        },
+        {
+          "after_step": 10,
+          "name": "cancelled",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Dismiss",
+              "selector": "[data-goal-control=\"dismiss\"]"
+            },
+            "caption": "Cancel goal: the goal is cancelled and only Dismiss is left"
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Start goal",
+          "selector": "[data-goal-start]"
+        },
+        "caption": "Dismiss clears the cancelled goal; the empty goal form is back"
+      }
+    },
+    {
+      "still_at": "end",
+      "id": "SECURITY-GOAL-BLOCKED",
+      "rows": [
+        "SECURITY-139",
+        "SECURITY-146"
+      ],
+      "title": "A goal past its time cap is blocked by the heartbeat",
+      "setup": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "LUCID Fleet - hub and agents"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More",
+            "selector": "[data-fleet-more]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Orbit view"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Goal",
+            "selector": "[data-orbit-goal]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "steps": [
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "goal",
+            "selector": "[data-goal-title]",
+            "exact": true
+          },
+          "text": "Ship release 2.4 safely"
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "success criteria one per line",
+            "selector": "[data-goal-criteria]"
+          },
+          "text": "Every test passes on CI"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "spinbutton",
+            "name": "time cap (hours)",
+            "selector": "[data-goal-hours]"
+          }
+        },
+        {
+          "do": "key",
+          "keys": "Control+A"
+        },
+        {
+          "do": "key",
+          "keys": "Backspace"
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "spinbutton",
+            "name": "time cap (hours)",
+            "selector": "[data-goal-hours]"
+          },
+          "text": "0.01"
+        },
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Start goal",
+            "selector": "[data-goal-start]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "settle",
+          "seconds": 55
+        }
+      ],
+      "stills": [
+        {
+          "after_step": 8,
+          "name": "started",
+          "annotate": {
+            "target": {
+              "role": "generic",
+              "name": "Ship release 2.4 safely",
+              "selector": ".orbit-goal-title"
+            },
+            "caption": "Goal started with a 36 s time cap (0.01 h)"
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "generic",
+          "name": "Blocked, time cap reached",
+          "selector": ".orbit-goal-why"
+        },
+        "caption": "Heartbeat blocks the goal: time cap reached, with what to do next"
+      }
+    },
+    {
+      "still_at": "end",
+      "id": "SECURITY-GOAL-TASKS",
+      "rows": [
+        "SECURITY-148",
+        "SECURITY-150",
+        "SECURITY-151",
+        "SECURITY-154",
+        "SECURITY-155"
+      ],
+      "title": "Goal task board: add a task (refused without a check, then accepted), review and pass it",
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "LUCID Fleet - hub and agents"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More",
+            "selector": "[data-fleet-more]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Orbit view"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Agent",
+            "selector": "[data-orbit-spawn]",
+            "exact": true
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Create agent",
+            "selector": "[data-spawnp-go]"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Needs you: 1 open"
+          },
+          "state": "visible",
+          "timeout_s": 90
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Goal",
+            "selector": "[data-orbit-goal]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "goal",
+            "selector": "[data-goal-title]",
+            "exact": true
+          },
+          "text": "Ship release 2.4 safely"
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "success criteria one per line",
+            "selector": "[data-goal-criteria]"
+          },
+          "text": "Every test passes on CI\nThe release notes name each change"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Start goal",
+            "selector": "[data-goal-start]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "DisclosureTriangle",
+            "name": "Add a task"
+          },
+          "state": "visible",
+          "timeout_s": 60
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "DisclosureTriangle",
+            "name": "Add a task",
+            "selector": ".orbit-task-new summary"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "task",
+            "selector": "[data-task-title]",
+            "exact": true
+          },
+          "text": "Plan follow-up work"
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "instructions",
+            "selector": "[data-task-prompt]",
+            "exact": true
+          },
+          "text": "Suggest next steps that a second agent could do in parallel"
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "deliver",
+            "selector": "[data-task-contract]",
+            "exact": true
+          },
+          "text": "A short list of next steps"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Add task",
+            "selector": "[data-task-add]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "acceptance checks one per line; \"$ \" runs a command",
+            "selector": "[data-task-checks]"
+          },
+          "text": "Each next step names the file it touches"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Add task",
+            "selector": "[data-task-add]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Passes",
+            "nth": 0
+          },
+          "state": "visible",
+          "timeout_s": 120
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Passes",
+            "selector": "[data-task-pass][data-pass=\"1\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        }
+      ],
+      "stills": [
+        {
+          "after_step": 25,
+          "name": "no-check",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Add task",
+              "selector": "[data-task-add]"
+            },
+            "caption": "Add task refuses a task without an acceptance check (AOS-1)"
+          }
+        },
+        {
+          "after_step": 28,
+          "name": "running",
+          "annotate": {
+            "target": {
+              "role": "generic",
+              "name": "t-1 Plan follow-up work",
+              "selector": ".orbit-task[data-task-status]"
+            },
+            "caption": "Task t-1 dispatched to the agent: status working, attempt 1 of 2"
+          }
+        },
+        {
+          "after_step": 30,
+          "name": "needs-review",
+          "annotate": {
+            "target": {
+              "role": "generic",
+              "name": "t-1 Plan follow-up work",
+              "selector": ".orbit-task[data-task-status=\"needs_review\"]"
+            },
+            "caption": "Work turn done: needs your review, with Passes and Reject on the person's check"
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "generic",
+          "name": "t-1 Plan follow-up work",
+          "selector": ".orbit-task[data-task-status]"
+        },
+        "caption": "Passes ticked: the task is done and the board reads 1/1 done"
+      }
+    },
+    {
+      "still_at": "end",
+      "id": "SECURITY-GOAL-TASK-CANCEL",
+      "rows": [
+        "SECURITY-154",
+        "SECURITY-156"
+      ],
+      "title": "Cancel a goal task from its row",
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "LUCID Fleet - hub and agents"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "More",
+            "selector": "[data-fleet-more]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "menuitem",
+            "name": "Orbit view"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Agent",
+            "selector": "[data-orbit-spawn]",
+            "exact": true
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Create agent",
+            "selector": "[data-spawnp-go]"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Needs you: 1 open"
+          },
+          "state": "visible",
+          "timeout_s": 90
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Goal",
+            "selector": "[data-orbit-goal]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "goal",
+            "selector": "[data-goal-title]",
+            "exact": true
+          },
+          "text": "Ship release 2.4 safely"
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "success criteria one per line",
+            "selector": "[data-goal-criteria]"
+          },
+          "text": "Every test passes on CI\nThe release notes name each change"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Start goal",
+            "selector": "[data-goal-start]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "DisclosureTriangle",
+            "name": "Add a task"
+          },
+          "state": "visible",
+          "timeout_s": 60
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "DisclosureTriangle",
+            "name": "Add a task",
+            "selector": ".orbit-task-new summary"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "task",
+            "selector": "[data-task-title]",
+            "exact": true
+          },
+          "text": "Draft release notes"
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "instructions",
+            "selector": "[data-task-prompt]",
+            "exact": true
+          },
+          "text": "Write the release notes and changelog for 2.4"
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "deliver",
+            "selector": "[data-task-contract]",
+            "exact": true
+          },
+          "text": "Draft CHANGELOG entry for 2.4"
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "acceptance checks one per line; \"$ \" runs a command",
+            "selector": "[data-task-checks]"
+          },
+          "text": "Each change in CHANGELOG.md is named"
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Add task",
+            "selector": "[data-task-add]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Cancel task",
+            "selector": "[data-task-cancel]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "stills": [
+        {
+          "after_step": 26,
+          "name": "running",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Cancel task",
+              "selector": "[data-task-cancel]"
+            },
+            "caption": "A running task offers its cancel (x) on the row"
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "generic",
+          "name": "t-1 Draft release notes",
+          "selector": ".orbit-task[data-task-status=\"cancelled\"]"
+        },
+        "caption": "Cancelled task: the row reads canceled and loses its cancel button"
+      }
+    },
+    {
+      "still_at": "end",
+      "id": "SECURITY-DEVICE-LOGIN",
+      "rows": [
+        "SECURITY-162"
+      ],
+      "title": "OpenAI card offers Connect with a device code",
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Models & providers"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "PROVIDERS U.S. frontier · key or OAuth"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "DisclosureTriangle",
+            "name": "OpenAI · ChatGPT"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 0.8
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "button",
+            "name": "Connect with a device code"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Connect with a device code"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "generic",
+            "name": "device sign-in result",
+            "selector": ".oauth-showcode-box b"
+          },
+          "state": "visible",
+          "timeout_s": 120
+        },
+        {
+          "do": "settle",
+          "seconds": 9.5
+        }
+      ],
+      "stills": [
+        {
+          "after_step": 9,
+          "name": "control",
+          "annotate": {
+            "target": {
+              "role": "button",
+              "name": "Connect with a device code"
+            },
+            "caption": "OpenAI card: Connect with a device code, beside Connect via OAuth"
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "generic",
+          "name": "device sign-in",
+          "selector": ".oauth-showcode-box"
+        },
+        "caption": "Device sign-in did not start against the QA broker (no code): the card says why"
+      },
+      "setup": []
+    },
+    {
+      "still_at": "end",
+      "id": "SECURITY-INCIDENT-NOTICES",
+      "rows": [
+        "SECURITY-209",
+        "SECURITY-212",
+        "SECURITY-214",
+        "SECURITY-217",
+        "APPC-197"
+      ],
+      "title": "Launch after an unclean exit with unseen incidents: startup notice plus one notice per incident",
+      "steps": [
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "status",
+          "name": "incident notice",
+          "selector": "#recoveryNotice"
+        },
+        "caption": "Startup notice, then one notice per unseen incident, each with Submit report and Dismiss"
+      },
+      "setup": []
+    },
+    {
+      "still_at": "end",
+      "id": "SECURITY-INCIDENT-MORE",
+      "rows": [
+        "SECURITY-212",
+        "SECURITY-217"
+      ],
+      "title": "A reload shows the next unseen incidents (agent failed, recovery exhausted, engine not restarted)",
+      "steps": [
+        {
+          "do": "navigate",
+          "to": "/"
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "No - standard use",
+            "selector": "[data-gov=\"no\"]"
+          },
+          "state": "visible",
+          "timeout_s": 60
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "No - standard use",
+            "selector": "[data-gov=\"no\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 10
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "status",
+          "name": "incident notice",
+          "selector": ".recovery-note"
+        },
+        "caption": "Next three unseen incidents: agent process, recovery out of attempts, engine not restarted"
+      },
+      "setup": []
+    },
+    {
+      "still_at": 1,
+      "id": "SECURITY-INCIDENT-SUBMIT",
+      "rows": [
+        "SECURITY-218",
+        "SECURITY-219",
+        "SECURITY-220",
+        "SECURITY-225",
+        "SECURITY-227",
+        "SECURITY-231"
+      ],
+      "title": "Submit report opens the redacted, summary-only Submit dialog; Esc closes it",
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Submit report",
+            "selector": "#incidentNotice-20260115T085000Z-i000 .btn-mini.ok",
+            "nth": 2
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "key",
+          "keys": "Escape"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "stills": [
+        {
+          "after_step": 3,
+          "name": "closed",
+          "annotate": {
+            "target": {
+              "role": "status",
+              "name": "incident notice",
+              "selector": "#incidentNotice-20260115T085000Z-i000"
+            },
+            "caption": "Esc closes the Submit dialog; the notice stays"
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "dialog",
+          "name": "Submit an incident report",
+          "selector": "#incidentSubmit .modal"
+        },
+        "caption": "Submit dialog: redaction note, GitHub is public, summary-only preview, Open issue focused"
+      },
+      "setup": []
+    },
+    {
+      "still_at": "end",
+      "id": "SECURITY-INCIDENT-COPY",
+      "rows": [
+        "SECURITY-223"
+      ],
+      "title": "Copy full report copies the redacted markdown",
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Submit report",
+            "selector": "#incidentNotice-20260115T085000Z-i000 .btn-mini.ok",
+            "nth": 2
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Copy full report",
+            "selector": "[data-inc=\"copy\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "generic",
+          "name": "Report copied",
+          "selector": ".toast"
+        },
+        "caption": "Copy full report: toast tells the user to review it before pasting it anywhere"
+      },
+      "setup": []
+    },
+    {
+      "still_at": "end",
+      "id": "SECURITY-INCIDENT-DISMISS",
+      "rows": [
+        "SECURITY-210"
+      ],
+      "title": "Dismiss removes an incident notice",
+      "steps": [
+        {
+          "do": "settle",
+          "seconds": 0.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Dismiss",
+            "selector": "#incidentNotice-20260115T090000Z-llll .recovery-note-acts button:last-child",
+            "exact": true,
+            "nth": 1
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "stills": [
+        {
+          "after_step": 0,
+          "name": "before",
+          "annotate": {
+            "target": {
+              "role": "status",
+              "name": "incident notice",
+              "selector": "#incidentNotice-20260115T090000Z-llll"
+            },
+            "caption": "Before: the session-restore incident notice with Dismiss"
+          }
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "status",
+          "name": "incident notice",
+          "selector": ".recovery-note"
+        },
+        "caption": "Dismiss removed that notice; the others stay"
+      },
+      "setup": []
+    },
+    {
+      "still_at": "end",
+      "id": "SECURITY-CUI-GOV-ASK",
+      "rows": [
+        "SECURITY-254"
+      ],
+      "title": "First run asks: Do you handle Government CUI?",
+      "steps": [
+        {
+          "do": "navigate",
+          "to": "/"
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "dialog",
+            "name": "Do you handle Government CUI?",
+            "selector": "#govGate .modal"
+          },
+          "state": "visible",
+          "timeout_s": 30
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "dialog",
+          "name": "Do you handle Government CUI?",
+          "selector": "#govGate .modal"
+        },
+        "caption": "First-run question: Government CUI, with Yes (gov mode) and No (standard use)"
+      },
+      "setup": []
+    },
+    {
+      "still_at": "end",
+      "id": "SECURITY-CUI-GOV-NO",
+      "rows": [
+        "SECURITY-256"
+      ],
+      "title": "No - standard use closes the question with a Standard mode toast",
+      "steps": [
+        {
+          "do": "navigate",
+          "to": "/"
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "dialog",
+            "name": "Do you handle Government CUI?",
+            "selector": "#govGate .modal"
+          },
+          "state": "visible",
+          "timeout_s": 30
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "No - standard use",
+            "selector": "[data-gov=\"no\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "generic",
+          "name": "Standard mode",
+          "selector": ".toast"
+        },
+        "caption": "No: toast Standard mode, gov lockdown can be enabled later in Settings"
+      },
+      "setup": []
+    },
+    {
+      "still_at": "end",
+      "id": "SECURITY-CUI-SETUP",
+      "rows": [
+        "SECURITY-255",
+        "SECURITY-258",
+        "SECURITY-259",
+        "SECURITY-260",
+        "SECURITY-261",
+        "SECURITY-262"
+      ],
+      "title": "Yes opens the CUI setup dialog with token steps, key field and prefilled CIV endpoint",
+      "steps": [
+        {
+          "do": "navigate",
+          "to": "/"
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "dialog",
+            "name": "Do you handle Government CUI?",
+            "selector": "#govGate .modal"
+          },
+          "state": "visible",
+          "timeout_s": 30
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Yes - set up CUI (gov) mode",
+            "selector": "[data-gov=\"yes\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "dialog",
+          "name": "Set up CUI (gov) mode",
+          "selector": "#govSetup .modal"
+        },
+        "caption": "CUI setup: token steps, AskSage API key (focused), CIV endpoint prefilled, where it lives"
+      },
+      "setup": []
+    },
+    {
+      "still_at": "end",
+      "id": "SECURITY-CUI-SETUP-EMPTY",
+      "rows": [
+        "SECURITY-264"
+      ],
+      "title": "Save & turn on Lockdown with no key is refused",
+      "steps": [
+        {
+          "do": "navigate",
+          "to": "/"
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "dialog",
+            "name": "Do you handle Government CUI?",
+            "selector": "#govGate .modal"
+          },
+          "state": "visible",
+          "timeout_s": 30
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Yes - set up CUI (gov) mode",
+            "selector": "[data-gov=\"yes\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Save & turn on Lockdown",
+            "selector": "#govSetupSave"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "generic",
+          "name": "Paste your AskSage API key to turn on lockdown",
+          "selector": "#govSetupErr"
+        },
+        "caption": "No key: lockdown is refused with a pointer to I'll add it later"
+      },
+      "setup": []
+    },
+    {
+      "still_at": "end",
+      "id": "SECURITY-CUI-SETUP-LATER",
+      "rows": [
+        "SECURITY-265"
+      ],
+      "title": "I'll add it later keeps the endpoint, leaves lockdown off and opens Settings on AskSage",
+      "steps": [
+        {
+          "do": "navigate",
+          "to": "/"
+        },
+        {
+          "do": "settle",
+          "seconds": 4
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "dialog",
+            "name": "Do you handle Government CUI?",
+            "selector": "#govGate .modal"
+          },
+          "state": "visible",
+          "timeout_s": 30
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Yes - set up CUI (gov) mode",
+            "selector": "[data-gov=\"yes\"]"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "I'll add it later",
+            "selector": "#govSetupLater"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "annotate": {
+        "target": {
+          "role": "generic",
+          "name": "Finish CUI setup in Settings",
+          "selector": ".toast"
+        },
+        "caption": "Later: toast Finish CUI setup in Settings, Settings opened on the AskSage gov gateway"
+      },
+      "setup": []
+    }
+  ]
+}

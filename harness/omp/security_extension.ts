@@ -3,10 +3,8 @@
 
 // harness/omp/security_extension.ts
 //
-// Load this into a real omp session to put the Lucid Agent IDE security gate in
-// front of every tool call:
-//
-//   omp -e harness/omp/security_extension.ts --model <model> "..."
+// The security gate in front of every tool call of an omp session. LUCID starts omp with it through
+// harness/launcher/omp_start.ts; in a terminal, `lucid tui` does the same.
 //
 // It scans every string in each tool_call (bash command, write content, custom
 // tool args, …) through the Python Unicode scanner and BLOCKS the call when the
@@ -25,6 +23,7 @@ import { buildNotification, summarizeNotification } from "../security/notificati
 import { writeHarnessMirror } from "../memory/obs_mirror.ts"; // fs-only (no DuckDB addon), safe to load statically
 import { obsDbPath } from "../memory/obs_path.ts"; // P-UPDATE.2 (ADR-0742)
 import { webReadGate } from "./web_read_gate.ts"; // P-EGRESS.3 (ADR-0864)
+import { markLoaded } from "./loaded_marks.ts"; // P-GATE.2 (ADR-0853)
 import { writeStderrNotice } from "./stderr_notice.ts"; // P-RECOVER.1 (ADR-0385): a closed stderr never crashes omp
 import type { Db } from "../memory/db.ts";
 
@@ -248,4 +247,5 @@ export default function securityExtension(pi: any): void {
       /* best-effort memory gating; never affects the tool result */
     }
   });
+  markLoaded(pi, "security_extension");
 }

@@ -1,0 +1,68 @@
+{
+ "id": "S13",
+ "title": "Provider Hub dialog",
+ "old": {
+  "manifest": "SETTINGS",
+  "entry": "SETTINGS-HUB"
+ },
+ "new": {
+  "steps": [
+   {
+    "click": {
+     "label": "Providers and models",
+     "role": "Button"
+    }
+   }
+  ]
+ },
+ "elements": [
+  {
+   "name": "hub.dialog",
+   "old": {
+    "css": ".provhub"
+   },
+   "new": {
+    "contains": "Connect a provider"
+   }
+  },
+  {
+   "name": "hub.title",
+   "old": {
+    "css": "#provHubTitle"
+   },
+   "new": {
+    "label": "Connect a provider"
+   }
+  },
+  {
+   "name": "hub.close",
+   "old": {
+    "css": "#provHubClose"
+   },
+   "new": {
+    "label": "Close",
+    "role": "Button"
+   }
+  },
+  {
+   "name": "hub.tile.openai",
+   "old": {
+    "css": ".provhub-tile",
+    "text": "OpenAI"
+   },
+   "new": {
+    "contains": "OpenAI"
+   }
+  },
+  {
+   "name": "hub.tile.anthropic",
+   "old": {
+    "css": ".provhub-tile",
+    "text": "Anthropic"
+   },
+   "new": {
+    "contains": "Anthropic"
+   }
+  }
+ ]
+}

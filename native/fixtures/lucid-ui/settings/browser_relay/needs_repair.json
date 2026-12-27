@@ -1,0 +1,33 @@
+{
+ "ok": true,
+ "data": {
+  "supported": true,
+  "platform": "linux",
+  "hostName": "sh.omp.browser",
+  "registered": true,
+  "manifestPath": "/home/ada/.config/google-chrome/NativeMessagingHosts/sh.omp.browser.json",
+  "launcherTarget": [
+   "/usr/bin/omp"
+  ],
+  "launcherGated": false,
+  "allowedExtensionIds": [
+   "pppppppppppppppppppppppppppppppp",
+   "oooooooooooooooooooooooooooooooo"
+  ],
+  "extensionDir": "/home/ada/.omp/browser-relay/extension",
+  "extensionId": "abcdefghijklmnopabcdefghijklmnop",
+  "extensionIdAllowed": false,
+  "extensionInstalled": true,
+  "endpoints": [],
+  "policy": {
+   "mode": "user",
+   "extensionDir": null,
+   "managed": false
+  },
+  "state": "needs-repair",
+  "problems": [
+   "The host launcher does not run LUCID's gated launcher, so side-panel sessions would skip the security gate.",
+   "The host does not admit the extension in the extension folder."
+  ]
+ }
+}

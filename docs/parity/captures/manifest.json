@@ -1,0 +1,461 @@
+{
+  "version": 1,
+  "defaults": {
+    "width": 1440,
+    "height": 900,
+    "fps": 30,
+    "theme": "dark",
+    "fixed_time": "2026-01-15T10:00:00Z"
+  },
+  "entries": [
+    {
+      "id": "SHELL-BOOT",
+      "rows": [
+        "SHELL-001",
+        "SHELL-003",
+        "SHELL-004",
+        "SHELL-005",
+        "SHELL-011",
+        "APPA-040",
+        "APPA-042",
+        "APPA-054"
+      ],
+      "title": "App boots to the main window",
+      "setup": [],
+      "steps": [
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "timeout_s": 10
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "textbox",
+          "name": "Message the agent"
+        },
+        "caption": "Main window: rail, title bar and the message composer are ready"
+      }
+    },
+    {
+      "id": "CHAT-SEND",
+      "rows": [
+        "CHAT-033"
+      ],
+      "title": "Send a prompt from the main composer and see the reply",
+      "rows_pending": "Send and reply row ids are not in the CHAT fragments yet (only attachment-send rows match)",
+      "setup": [],
+      "steps": [
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Message the agent"
+          },
+          "text": "Write the release notes and changelog"
+        },
+        {
+          "do": "settle",
+          "seconds": 1
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Send"
+          }
+        },
+        {
+          "do": "wait_for",
+          "target": {
+            "role": "button",
+            "name": "Allow once"
+          },
+          "state": "visible",
+          "timeout_s": 90
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Allow once"
+        },
+        "caption": "The scripted agent streams its reply, then stops at the command approval card"
+      }
+    },
+    {
+      "id": "SETTINGS-CATEGORY",
+      "rows": [
+        "SETTINGS-161",
+        "SETTINGS-174",
+        "SETTINGS-182",
+        "SETTINGS-358",
+        "APPB-267"
+      ],
+      "title": "Settings opens and switches category",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Settings"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Appearance"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Voice"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Voice"
+        },
+        "caption": "Settings switches category from the left list"
+      }
+    },
+    {
+      "id": "FLEET-OPEN",
+      "rows": [
+        "FLEET-001",
+        "FLEET-003"
+      ],
+      "title": "Fleet grid opens from the composer toolbar",
+      "prerequisite": "Optional off-camera seed for populated lanes: bun desktop/scripts/fleet_demo/seed_fleet.mjs <engine url> --every 150. Without it the dock shows its empty state.",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "LUCID Fleet - hub and agents"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "LUCID Fleet - hub and agents"
+        },
+        "caption": "Fleet grid dock opens over the chat"
+      }
+    },
+    {
+      "id": "ASK-QUESTION",
+      "rows": [
+        "ASK-001",
+        "ASK-002",
+        "ASK-018",
+        "ASK-036"
+      ],
+      "title": "Ask Lucid opens and takes a question",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Ask Lucid"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Ask Lucid"
+          },
+          "text": "What are my fleet agents doing right now?"
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "textbox",
+          "name": "Ask Lucid"
+        },
+        "caption": "Ask Lucid panel with a question typed in its box"
+      }
+    },
+    {
+      "id": "SEARCH-PALETTE",
+      "rows": [
+        "SHELL-249",
+        "SHELL-250"
+      ],
+      "title": "Command palette opens by shortcut, takes a query, lists results",
+      "setup": [],
+      "steps": [
+        {
+          "do": "key",
+          "keys": "Control+K"
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        },
+        {
+          "do": "type",
+          "target": {
+            "role": "textbox",
+            "name": "Search views, settings, sessions, agents and commands"
+          },
+          "text": "fleet"
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "textbox",
+          "name": "Search views, settings, sessions, agents and commands"
+        },
+        "caption": "Ctrl+K search lists matching views and commands"
+      }
+    },
+    {
+      "id": "DIALOG-ABOUT",
+      "rows": [
+        "APPA-054",
+        "SHELL-133",
+        "SHELL-166"
+      ],
+      "title": "About dialog",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "About LUCID Agent IDE"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2.5
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "button",
+            "name": "What's new"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "What's new"
+        },
+        "caption": "About dialog with version, license and What's new"
+      }
+    },
+    {
+      "id": "VIZ-3D",
+      "rows": [
+        "VIZ-001"
+      ],
+      "title": "Visualize 3D scene",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Visualize agents and token flow"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Worlds"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 2
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Worlds"
+        },
+        "caption": "Visualize shows the 3D agent stage with the Worlds menu open"
+      }
+    },
+    {
+      "id": "SECURITY-VIEW",
+      "rows": [
+        "APPA-040",
+        "SECURITY-090"
+      ],
+      "title": "Security panel",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Security",
+            "nth": 0
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "button",
+            "name": "Memory & context"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Security",
+          "nth": 0
+        },
+        "caption": "Security panel: active protection, quarantine and approval queues"
+      }
+    },
+    {
+      "id": "KNOWLEDGE-VIEW",
+      "rows": [
+        "KNOWLEDGE-001",
+        "APPA-042"
+      ],
+      "title": "Knowledge graph view",
+      "setup": [],
+      "steps": [
+        {
+          "do": "click",
+          "target": {
+            "role": "button",
+            "name": "Knowledge graph"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 3
+        },
+        {
+          "do": "hover",
+          "target": {
+            "role": "button",
+            "name": "Packs"
+          }
+        },
+        {
+          "do": "settle",
+          "seconds": 1.5
+        }
+      ],
+      "still_at": "end",
+      "annotate": {
+        "target": {
+          "role": "button",
+          "name": "Knowledge graph"
+        },
+        "caption": "Knowledge graph view opens from the rail"
+      }
+    }
+  ]
+}

@@ -28,7 +28,7 @@ import { currentWorkspace } from "./workspace.ts";
 import { pathWithin } from "./path_guard.ts";
 import { recordBlock } from "./security_log.ts";
 import { recordScanVerdict, type ScanVerdict, scanVerdicts } from "./skills_scan_log.ts";
-import { REGISTRY_MARKER, rootRemovable, rootTrust, type SkillRoot, skillKey } from "./skills_gov.ts";
+import { REGISTRY_MARKER, rootRemovable, rootTrust, type SkillRoot, skillKey, trustEnableable } from "./skills_gov.ts";
 import { BUILTIN_SKILLS, builtinSkillRoot, builtinSkillsDir, designSkillsDir, shoppingSkillSettings } from "./shopping_skills.ts";
 
 // The directory row for a DISCOVERED (on-disk) skill. Bundled skills are composed in the renderer and
@@ -41,6 +41,9 @@ export interface SkillInfo {
   trust: TrustLabel;
   invocation: string;
   removable: boolean;
+  /** `trustEnableable(trust)`, the rule the Electron renderer applies itself. The Rust app reads this field
+   *  and draws a switch only for `true`. */
+  enableable: boolean;
   scanned?: ScanVerdict | null;
 }
 
@@ -114,14 +117,16 @@ export async function listSkills(workspace: string = currentWorkspace()): Promis
   return (await discoverRaw(workspace)).map((s) => {
     const root = classifySkillRoot(s.baseDir, workspace, home);
     const scanned = verdicts[skillKey(root, s.name)] ?? null;
+    const trust = rootTrust(root, scanned?.trust);
     return {
       name: String(s.name),
       description: String(s.description ?? ""),
       source: String(s.source ?? ""),
       root,
-      trust: rootTrust(root, scanned?.trust),
+      trust,
       invocation: s.nativeInvocation ?? `/skill:${s.name}`,
       removable: rootRemovable(root),
+      enableable: trustEnableable(trust),
       scanned,
     };
   });

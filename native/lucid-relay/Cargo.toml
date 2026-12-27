@@ -80,6 +80,8 @@ unicode-normalization = "0.1"
 webpki-roots = "1"
 
 [dev-dependencies]
+# Paused-clock tests (the collab broker's idle timeout).
+tokio = { version = "1", features = ["test-util"] }
 # Tests sign certificates, tokens and passkey answers with fixed P-256 keys; the relay itself only verifies, on AWS-LC.
 p256 = { version = "0.14", features = ["ecdsa"] }
 

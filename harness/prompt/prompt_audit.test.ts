@@ -17,6 +17,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { chatSession } from "../launcher/omp_start.ts";
 import {
   buildReport,
   captureAssembly,
@@ -47,12 +48,9 @@ describe("drift guards against the production spawn (acp_backend.ts)", () => {
     expect(policyParts()).toHaveLength(8);
   });
 
-  test("every measured extension is one acp_backend actually spawns", async () => {
-    // P-TUI.1: the master's -e list lives in master_extensions.ts; lanes and util stay in acp_backend.ts.
-    const src = (await Bun.file(ACP_BACKEND).text()) + (await Bun.file(join(ACP_BACKEND, "..", "master_extensions.ts")).text());
-    for (const file of MEASURED_EXTENSION_FILES) {
-      expect(src).toContain(file);
-    }
+  test("every measured extension is one the chat session has",  () => {
+    const { convenience } = chatSession({ codeGraph: true });
+    for (const file of MEASURED_EXTENSION_FILES) expect(convenience).toContain(file.replace(/\.ts$/, ""));
   });
 });
 

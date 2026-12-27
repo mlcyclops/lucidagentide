@@ -1,0 +1,207 @@
+{
+ "sections": [
+  {
+   "md": "## C#\nbody",
+   "out": [
+    {
+     "title": "C",
+     "level": 2,
+     "body": "body"
+    }
+   ]
+  },
+  {
+   "md": "#### four\nx",
+   "out": [
+    {
+     "title": null,
+     "level": 0,
+     "body": "#### four\nx"
+    }
+   ]
+  },
+  {
+   "md": "##\n",
+   "out": [
+    {
+     "title": null,
+     "level": 0,
+     "body": "##"
+    }
+   ]
+  },
+  {
+   "md": "##   \nx",
+   "out": [
+    {
+     "title": "",
+     "level": 2,
+     "body": "x"
+    }
+   ]
+  },
+  {
+   "md": "## #\nx",
+   "out": [
+    {
+     "title": "#",
+     "level": 2,
+     "body": "x"
+    }
+   ]
+  },
+  {
+   "md": "# A ##  \n---\n***\n___\n───\nb",
+   "out": [
+    {
+     "title": "A",
+     "level": 1,
+     "body": ""
+    },
+    {
+     "title": null,
+     "level": 0,
+     "body": "b"
+    }
+   ]
+  },
+  {
+   "md": "intro\r\n## T\r\n```\n## no\n```\nend",
+   "out": [
+    {
+     "title": null,
+     "level": 0,
+     "body": "intro"
+    },
+    {
+     "title": "T",
+     "level": 2,
+     "body": "```\n## no\n```\nend"
+    }
+   ]
+  },
+  {
+   "md": "  ## indented\nx",
+   "out": [
+    {
+     "title": null,
+     "level": 0,
+     "body": "## indented\nx"
+    }
+   ]
+  },
+  {
+   "md": "### x ### y\nz",
+   "out": [
+    {
+     "title": "x ### y",
+     "level": 3,
+     "body": "z"
+    }
+   ]
+  },
+  {
+   "md": "\t#tab\n",
+   "out": [
+    {
+     "title": null,
+     "level": 0,
+     "body": "#tab"
+    }
+   ]
+  }
+ ],
+ "tools": [
+  {
+   "name": "Read",
+   "kind": "read",
+   "k": "Read"
+  },
+  {
+   "name": "lsp",
+   "kind": "search",
+   "k": "lsp"
+  },
+  {
+   "name": "LS",
+   "kind": "search",
+   "k": "LS"
+  },
+  {
+   "name": "list_dir",
+   "kind": "search",
+   "k": "list_dir"
+  },
+  {
+   "name": "web_fetch",
+   "kind": "fetch",
+   "k": "web_fetch"
+  },
+  {
+   "name": "create_file",
+   "kind": "write",
+   "k": "create_file"
+  },
+  {
+   "name": "subagent",
+   "kind": "task",
+   "k": "subagent"
+  },
+  {
+   "name": "",
+   "kind": "other",
+   "k": "tool"
+  },
+  {
+   "name": "  ",
+   "kind": "other",
+   "k": ""
+  },
+  {
+   "name": "Delegate",
+   "kind": "task",
+   "k": "Delegate"
+  }
+ ],
+ "interleave": [
+  {
+   "md": "a\n\nb\n\nc",
+   "offsets": [
+    3,
+    1,
+    7
+   ],
+   "out": [
+    "a",
+    1,
+    0,
+    "b\n\nc",
+    2
+   ]
+  },
+  {
+   "md": "x\n\n```\n\ny\n```\n\nz",
+   "offsets": [
+    4,
+    0
+   ],
+   "out": [
+    1,
+    "x\n\n```\n\ny\n```",
+    0,
+    "z"
+   ]
+  },
+  {
+   "md": "p\n\n\n\nq",
+   "offsets": [
+    2
+   ],
+   "out": [
+    "p",
+    0,
+    "q"
+   ]
+  }
+ ]
+}

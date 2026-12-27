@@ -1,7 +1,7 @@
 # harness/omp/cache_config.yml
 #
 # P-TUI.1 (ADR-0868, Ruling 3): the ONE source of LUCID's prompt-cache and compaction settings. Every omp session LUCID
-# starts loads it: the GUI master, util sessions and lanes (acp_backend ompConfigArgs, after acp_config.yml), `lucid acp`
+# starts loads it: the GUI master, util sessions and lanes (acp_backend ompConfigs, after acp_config.yml), `lucid acp`
 # (buildAcpArgs) and `lucid tui` (alone, so the terminal keeps omp's own approvals, ask tool and edit mode).
 # Moved here from acp_config.yml unchanged; the merged settings of acp_config.yml + this file equal the old acp_config.yml.
 

@@ -1,0 +1,5493 @@
+{
+ "labels": {
+  "cloud": "Cloud",
+  "developer": "Developer tools",
+  "productivity": "Productivity",
+  "email": "Email and calendar",
+  "saas": "Business apps",
+  "social": "Social media",
+  "design": "Design and web",
+  "data": "Data and AI",
+  "payments": "Payments"
+ },
+ "oauthHint": "To sign in to an OAuth server, type /mcp reauth followed by the server name in chat; omp opens the vendor's sign-in page in your browser.",
+ "community": [
+  {
+   "id": "aws-knowledge",
+   "name": "AWS Knowledge",
+   "vendor": "Amazon Web Services, Inc.",
+   "category": "cloud",
+   "url": "https://knowledge-mcp.global.api.aws",
+   "transport": "http",
+   "auth": "none",
+   "docsUrl": "https://awslabs.github.io/mcp/servers/aws-knowledge-mcp-server",
+   "officialDomains": [
+    "api.aws",
+    "awslabs.github.io"
+   ],
+   "note": "AWS docs, API references and guidance; no AWS account needed.",
+   "verifiedOn": "2026-11-20",
+   "source": "community",
+   "official": true
+  },
+  {
+   "id": "microsoft-learn",
+   "name": "Microsoft Learn",
+   "vendor": "Microsoft Corporation",
+   "category": "cloud",
+   "url": "https://learn.microsoft.com/api/mcp",
+   "transport": "http",
+   "auth": "none",
+   "docsUrl": "https://learn.microsoft.com/en-us/training/support/mcp",
+   "officialDomains": [
+    "microsoft.com"
+   ],
+   "note": "Microsoft and Azure documentation; no sign-in required.",
+   "verifiedOn": "2026-11-20",
+   "source": "community",
+   "official": true
+  },
+  {
+   "id": "google-bigquery",
+   "name": "Google BigQuery",
+   "vendor": "Google LLC",
+   "category": "cloud",
+   "url": "https://bigquery.googleapis.com/mcp",
+   "transport": "http",
+   "auth": "token",
+   "docsUrl": "https://docs.cloud.google.com/mcp/configure-mcp-ai-application",
+   "officialDomains": [
+    "google.com",
+    "googleapis.com"
+   ],
+   "note": "Uses a Google Cloud access token, which expires and must be refreshed.",
+   "verifiedOn": "2026-11-20",
+   "source": "community",
+   "official": true
+  },
+  {
+   "id": "cloudflare",
+   "name": "Cloudflare",
+   "vendor": "Cloudflare, Inc.",
+   "category": "cloud",
+   "url": "https://mcp.cloudflare.com/mcp",
+   "transport": "http",
+   "auth": "oauth",
+   "docsUrl": "https://developers.cloudflare.com/agents/model-context-protocol/mcp-servers-for-cloudflare/",
+   "officialDomains": [
+    "cloudflare.com"
+   ],
+   "note": "The whole Cloudflare API; a Cloudflare API token also works.",
+   "verifiedOn": "2026-11-20",
+   "source": "community",
+   "official": true
+  },
+  {
+   "id": "vercel",
+   "name": "Vercel",
+   "vendor": "Vercel Inc.",
+   "category": "cloud",
+   "url": "https://mcp.vercel.com",
+   "transport": "http",
+   "auth": "oauth",
+   "docsUrl": "https://vercel.com/docs/mcp/vercel-mcp",
+   "officialDomains": [
+    "vercel.com"
+   ],
+   "note": "Projects, deployments, logs and Vercel docs.",
+   "verifiedOn": "2026-11-20",
+   "source": "community",
+   "official": true
+  },
+  {
+   "id": "netlify",
+   "name": "Netlify",
+   "vendor": "Netlify, Inc.",
+   "category": "cloud",
+   "url": "https://mcp.netlify.com/mcp",
+   "transport": "http",
+   "auth": "oauth",
+   "docsUrl": "https://docs.netlify.com/build/build-with-ai/netlify-mcp-server/",
+   "officialDomains": [
+    "netlify.com"
+   ],
+   "note": "Create, build and deploy Netlify sites.",
+   "verifiedOn": "2026-11-20",
+   "source": "community",
+   "official": true
+  },
+  {
+   "id": "supabase",
+   "name": "Supabase",
+   "vendor": "Supabase, Inc.",
+   "category": "data",
+   "url": "https://mcp.supabase.com/mcp",
+   "transport": "http",
+   "auth": "oauth",
+   "docsUrl": "https://supabase.com/docs/guides/getting-started/mcp",
+   "officialDomains": [
+    "supabase.com"
+   ],
+   "note": "A Supabase personal access token also works.",
+   "verifiedOn": "2026-11-20",
+   "source": "community",
+   "official": true
+  },
+  {
+   "id": "huggingface",
+   "name": "Hugging Face",
+   "vendor": "Hugging Face, Inc.",
+   "category": "data",
+   "url": "https://huggingface.co/mcp",
+   "transport": "http",
+   "auth": "token",
+   "docsUrl": "https://huggingface.co/docs/hub/hf-mcp-server",
+   "officialDomains": [
+    "huggingface.co"
+   ],
+   "note": "Your Hugging Face MCP settings page shows the token and tools to use.",
+   "verifiedOn": "2026-11-20",
+   "source": "community",
+   "official": true
+  },
+  {
+   "id": "github",
+   "name": "GitHub",
+   "vendor": "GitHub, Inc.",
+   "category": "developer",
+   "url": "https://api.githubcopilot.com/mcp/",
+   "transport": "http",
+   "auth": "token",
+   "docsUrl": "https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/customize-copilot/extend-copilot-with-tools-and-context/set-up-the-github-mcp-server",
+   "officialDomains": [
+    "github.com",
+    "githubcopilot.com"
+   ],
+   "note": "Paste a GitHub personal access token; GitHub OAuth works only in clients GitHub approves.",
+   "verifiedOn": "2026-11-20",
+   "source": "community",
+   "official": true
+  },
+  {
+   "id": "gitlab",
+   "name": "GitLab",
+   "vendor": "GitLab Inc.",
+   "category": "developer",
+   "url": "https://gitlab.com/api/v4/mcp",
+   "transport": "http",
+   "auth": "oauth",
+   "docsUrl": "https://docs.gitlab.com/user/gitlab_duo/model_context_protocol/mcp_server/",
+   "officialDomains": [
+    "gitlab.com"
+   ],
+   "note": "Self-managed GitLab uses /api/v4/mcp on your own host.",
+   "verifiedOn": "2026-11-20",
+   "source": "community",
+   "official": true
+  },
+  {
+   "id": "linear",
+   "name": "Linear",
+   "vendor": "Linear Orbit, Inc.",
+   "category": "developer",
+   "url": "https://mcp.linear.app/mcp",
+   "transport": "http",
+   "auth": "oauth",
+   "docsUrl": "https://linear.app/docs/mcp",
+   "officialDomains": [
+    "linear.app"
+   ],
+   "note": "A Linear API key also works as the token.",
+   "verifiedOn": "2026-11-20",
+   "source": "community",
+   "official": true
+  },
+  {
+   "id": "sentry",
+   "name": "Sentry",
+   "vendor": "Functional Software, Inc. (Sentry)",
+   "category": "developer",
+   "url": "https://mcp.sentry.dev/mcp",
+   "transport": "http",
+   "auth": "oauth",
+   "docsUrl": "https://docs.sentry.io/product/sentry-mcp/",
+   "officialDomains": [
+    "sentry.dev",
+    "sentry.io"
+   ],
+   "note": "Append /<org>/<project> to scope it to one project.",
+   "verifiedOn": "2026-11-20",
+   "source": "community",
+   "official": true
+  },
+  {
+   "id": "atlassian",
+   "name": "Atlassian (Jira, Confluence)",
+   "vendor": "Atlassian Corporation",
+   "category": "productivity",
+   "url": "https://mcp.atlassian.com/v2/mcp",
+   "transport": "http",
+   "auth": "oauth",
+   "docsUrl": "https://support.atlassian.com/atlassian-rovo-mcp-server/docs/getting-started-with-the-atlassian-remote-mcp-server/",
+   "officialDomains": [
+    "atlassian.com"
+   ],
+   "verifiedOn": "2026-11-20",
+   "source": "community",
+   "official": true
+  },
+  {
+   "id": "notion",
+   "name": "Notion",
+   "vendor": "Notion Labs, Inc.",
+   "category": "productivity",
+   "url": "https://mcp.notion.com/mcp",
+   "transport": "http",
+   "auth": "oauth",
+   "docsUrl": "https://developers.notion.com/docs/get-started-with-mcp",
+   "officialDomains": [
+    "notion.com"
+   ],
+   "note": "Business and Enterprise owners can issue an MCP token instead.",
+   "verifiedOn": "2026-11-20",
+   "source": "community",
+   "official": true
+  },
+  {
+   "id": "asana",
+   "name": "Asana",
+   "vendor": "Asana, Inc.",
+   "category": "productivity",
+   "url": "https://mcp.asana.com/v2/mcp",
+   "transport": "http",
+   "auth": "oauth",
+   "docsUrl": "https://developers.asana.com/docs/using-asanas-mcp-server",
+   "officialDomains": [
+    "asana.com"
+   ],
+   "verifiedOn": "2026-11-20",
+   "source": "community",
+   "official": true
+  },
+  {
+   "id": "gmail",
+   "name": "Gmail",
+   "vendor": "Google LLC",
+   "category": "email",
+   "url": "https://gmailmcp.googleapis.com/mcp/v1",
+   "transport": "http",
+   "auth": "oauth",
+   "docsUrl": "https://developers.google.com/workspace/gmail/api/guides/configure-mcp-server",
+   "officialDomains": [
+    "google.com",
+    "googleapis.com"
+   ],
+   "note": "Developer Preview: join Google's preview program and create your own Google Cloud OAuth client.",
+   "verifiedOn": "2026-11-20",
+   "source": "community",
+   "official": true
+  },
+  {
+   "id": "google-calendar",
+   "name": "Google Calendar",
+   "vendor": "Google LLC",
+   "category": "email",
+   "url": "https://calendarmcp.googleapis.com/mcp/v1",
+   "transport": "http",
+   "auth": "oauth",
+   "docsUrl": "https://developers.google.com/workspace/calendar/api/guides/configure-mcp-server",
+   "officialDomains": [
+    "google.com",
+    "googleapis.com"
+   ],
+   "note": "Developer Preview: join Google's preview program and create your own Google Cloud OAuth client.",
+   "verifiedOn": "2026-11-20",
+   "source": "community",
+   "official": true
+  },
+  {
+   "id": "microsoft-365",
+   "name": "Microsoft 365 (Outlook mail, calendar)",
+   "vendor": "Microsoft Corporation",
+   "category": "email",
+   "url": "https://workiq.svc.cloud.microsoft/mcp",
+   "transport": "http",
+   "auth": "oauth",
+   "docsUrl": "https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/work-iq/mcp/quickstart/github-copilot-cli",
+   "officialDomains": [
+    "microsoft.com",
+    "cloud.microsoft"
+   ],
+   "note": "Work IQ MCP: work or school accounts only, and a tenant admin must enable Work IQ first.",
+   "verifiedOn": "2026-11-20",
+   "source": "community",
+   "official": true
+  },
+  {
+   "id": "fastmail",
+   "name": "Fastmail",
+   "vendor": "Fastmail Pty Ltd",
+   "category": "email",
+   "url": "https://api.fastmail.com/mcp",
+   "transport": "http",
+   "auth": "oauth",
+   "docsUrl": "https://www.fastmail.help/hc/en-us/articles/15869557281295-Connecting-AI-tools-via-Fastmail-s-MCP-server",
+   "officialDomains": [
+    "fastmail.com",
+    "fastmail.help"
+   ],
+   "note": "Mail, contacts and calendars; pick read, write or send access at sign-in.",
+   "verifiedOn": "2026-11-20",
+   "source": "community",
+   "official": true
+  },
+  {
+   "id": "superhuman-mail",
+   "name": "Superhuman Mail",
+   "vendor": "Superhuman Platform Inc.",
+   "category": "email",
+   "url": "https://mcp.mail.superhuman.com/mcp",
+   "transport": "http",
+   "auth": "oauth",
+   "docsUrl": "https://help.superhuman.com/hc/en-us/articles/46005696690317-Superhuman-Mail-MCP-Server",
+   "officialDomains": [
+    "superhuman.com"
+   ],
+   "note": "Business plan or higher; covers the Gmail and Outlook inboxes on your seat.",
+   "verifiedOn": "2026-11-20",
+   "source": "community",
+   "official": true
+  },
+  {
+   "id": "nylas",
+   "name": "Nylas (email, calendar, contacts)",
+   "vendor": "Nylas, Inc.",
+   "category": "email",
+   "url": "https://mcp.us.nylas.com",
+   "transport": "http",
+   "auth": "oauth",
+   "docsUrl": "https://developer.nylas.com/docs/dev-guide/mcp/",
+   "officialDomains": [
+    "nylas.com"
+   ],
+   "note": "EU data uses https://mcp.eu.nylas.com; a Nylas API key also works as the token.",
+   "verifiedOn": "2026-11-20",
+   "source": "community",
+   "official": true
+  },
+  {
+   "id": "calendly",
+   "name": "Calendly",
+   "vendor": "Calendly LLC",
+   "category": "email",
+   "url": "https://mcp.calendly.com",
+   "transport": "http",
+   "auth": "oauth",
+   "docsUrl": "https://developer.calendly.com/calendly-mcp-server",
+   "officialDomains": [
+    "calendly.com"
+   ],
+   "note": "OAuth sign-in only; Calendly personal access tokens are not accepted.",
+   "verifiedOn": "2026-11-20",
+   "source": "community",
+   "official": true
+  },
+  {
+   "id": "cal-com",
+   "name": "Cal.com",
+   "vendor": "Cal.com, Inc.",
+   "category": "email",
+   "url": "https://mcp.cal.com/mcp",
+   "transport": "http",
+   "auth": "oauth",
+   "docsUrl": "https://cal.com/docs/mcp-server",
+   "officialDomains": [
+    "cal.com"
+   ],
+   "note": "Add ?toolsets=bookings,availability to the URL to limit the tools.",
+   "verifiedOn": "2026-11-20",
+   "source": "community",
+   "official": true
+  },
+  {
+   "id": "intercom",
+   "name": "Intercom",
+   "vendor": "Intercom, Inc.",
+   "category": "saas",
+   "url": "https://mcp.intercom.com/mcp",
+   "transport": "http",
+   "auth": "oauth",
+   "docsUrl": "https://developers.intercom.com/docs/guides/mcp",
+   "officialDomains": [
+    "intercom.com"
+   ],
+   "note": "EU workspaces use https://mcp.eu.intercom.com/mcp instead.",
+   "verifiedOn": "2026-11-20",
+   "source": "community",
+   "official": true
+  },
+  {
+   "id": "stripe",
+   "name": "Stripe",
+   "vendor": "Stripe, Inc.",
+   "category": "payments",
+   "url": "https://mcp.stripe.com",
+   "transport": "http",
+   "auth": "oauth",
+   "docsUrl": "https://docs.stripe.com/mcp",
+   "officialDomains": [
+    "stripe.com"
+   ],
+   "note": "A Stripe agent API key also works as the token.",
+   "verifiedOn": "2026-11-20",
+   "source": "community",
+   "official": true
+  },
+  {
+   "id": "paypal",
+   "name": "PayPal",
+   "vendor": "PayPal, Inc.",
+   "category": "payments",
+   "url": "https://mcp.paypal.com/http",
+   "transport": "http",
+   "auth": "token",
+   "docsUrl": "https://developer.paypal.com/tools/mcp-server/",
+   "officialDomains": [
+    "paypal.com"
+   ],
+   "note": "Uses a PayPal access token; the sandbox is https://mcp.sandbox.paypal.com/http.",
+   "verifiedOn": "2026-11-20",
+   "source": "community",
+   "official": true
+  },
+  {
+   "id": "square",
+   "name": "Square",
+   "vendor": "Block, Inc.",
+   "category": "payments",
+   "url": "https://mcp.squareup.com/mcp",
+   "transport": "http",
+   "auth": "oauth",
+   "docsUrl": "https://developer.squareup.com/docs/mcp",
+   "officialDomains": [
+    "squareup.com"
+   ],
+   "verifiedOn": "2026-11-20",
+   "source": "community",
+   "official": true
+  },
+  {
+   "id": "figma",
+   "name": "Figma",
+   "vendor": "Figma, Inc.",
+   "category": "design",
+   "url": "https://mcp.figma.com/mcp",
+   "transport": "http",
+   "auth": "oauth",
+   "docsUrl": "https://developers.figma.com/docs/figma-mcp-server/remote-server-installation/",
+   "officialDomains": [
+    "figma.com"
+   ],
+   "note": "Figma signs in only the clients on its supported list.",
+   "verifiedOn": "2026-11-20",
+   "source": "community",
+   "official": true
+  },
+  {
+   "id": "webflow",
+   "name": "Webflow",
+   "vendor": "Webflow, Inc.",
+   "category": "design",
+   "url": "https://mcp.webflow.com/mcp",
+   "transport": "http",
+   "auth": "oauth",
+   "docsUrl": "https://developers.webflow.com/mcp/v1.0.0/reference/getting-started",
+   "officialDomains": [
+    "webflow.com"
+   ],
+   "verifiedOn": "2026-11-20",
+   "source": "community",
+   "official": true
+  },
+  {
+   "id": "wix",
+   "name": "Wix",
+   "vendor": "Wix.com Ltd.",
+   "category": "design",
+   "url": "https://mcp.wix.com/mcp",
+   "transport": "http",
+   "auth": "oauth",
+   "docsUrl": "https://dev.wix.com/docs/sdk/articles/use-the-wix-mcp/about-the-wix-mcp",
+   "officialDomains": [
+    "wix.com"
+   ],
+   "verifiedOn": "2026-11-20",
+   "source": "community",
+   "official": true
+  },
+  {
+   "id": "x",
+   "name": "X",
+   "vendor": "X Corp.",
+   "category": "social",
+   "url": "https://api.x.com/mcp",
+   "transport": "http",
+   "auth": "token",
+   "docsUrl": "https://docs.x.com/tools/mcp",
+   "officialDomains": [
+    "x.com"
+   ],
+   "note": "An app-only Bearer token gives read-only access.",
+   "verifiedOn": "2026-11-20",
+   "source": "community",
+   "official": true
+  },
+  {
+   "id": "meta-ads",
+   "name": "Meta Ads (Facebook, Instagram)",
+   "vendor": "Meta Platforms, Inc.",
+   "category": "social",
+   "url": "https://mcp.facebook.com/ads",
+   "transport": "http",
+   "auth": "oauth",
+   "docsUrl": "https://developers.facebook.com/documentation/ads-commerce/ads-ai-connectors/ads-mcp-server/ads-mcp-server-overview",
+   "officialDomains": [
+    "facebook.com"
+   ],
+   "note": "Meta signs in only the clients it lists; other clients need a Meta app ID.",
+   "verifiedOn": "2026-11-20",
+   "source": "community",
+   "official": true
+  },
+  {
+   "id": "whatsapp-business",
+   "name": "WhatsApp Business",
+   "vendor": "Meta Platforms, Inc.",
+   "category": "social",
+   "url": "https://mcp.facebook.com/whatsapp_business_tools",
+   "transport": "http",
+   "auth": "oauth",
+   "docsUrl": "https://developers.facebook.com/documentation/mcp/whatsapp-business-tools-mcp",
+   "officialDomains": [
+    "facebook.com"
+   ],
+   "note": "Meta signs in only the clients it lists; other clients need a Meta app ID.",
+   "verifiedOn": "2026-11-20",
+   "source": "community",
+   "official": true
+  },
+  {
+   "id": "buffer",
+   "name": "Buffer",
+   "vendor": "Buffer, Inc.",
+   "category": "social",
+   "url": "https://mcp.buffer.com/mcp",
+   "transport": "http",
+   "auth": "oauth",
+   "docsUrl": "https://developers.buffer.com/guides/integrations/mcp.html",
+   "officialDomains": [
+    "buffer.com"
+   ],
+   "note": "Schedule and manage posts across your connected social channels.",
+   "verifiedOn": "2026-11-20",
+   "source": "community",
+   "official": true
+  }
+ ],
+ "official": [
+  {
+   "name": "base",
+   "entry": {
+    "id": "github",
+    "name": "GitHub",
+    "vendor": "GitHub, Inc.",
+    "category": "developer",
+    "url": "https://api.githubcopilot.com/mcp/",
+    "transport": "http",
+    "auth": "token",
+    "docsUrl": "https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/customize-copilot/extend-copilot-with-tools-and-context/set-up-the-github-mcp-server",
+    "officialDomains": [
+     "github.com",
+     "githubcopilot.com"
+    ],
+    "note": "Paste a GitHub personal access token; GitHub OAuth works only in clients GitHub approves.",
+    "verifiedOn": "2026-11-20",
+    "source": "community"
+   },
+   "output": true
+  },
+  {
+   "name": "http_url",
+   "entry": {
+    "id": "github",
+    "name": "GitHub",
+    "vendor": "GitHub, Inc.",
+    "category": "developer",
+    "url": "http://api.githubcopilot.com/mcp/",
+    "transport": "http",
+    "auth": "token",
+    "docsUrl": "https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/customize-copilot/extend-copilot-with-tools-and-context/set-up-the-github-mcp-server",
+    "officialDomains": [
+     "github.com",
+     "githubcopilot.com"
+    ],
+    "note": "Paste a GitHub personal access token; GitHub OAuth works only in clients GitHub approves.",
+    "verifiedOn": "2026-11-20",
+    "source": "community"
+   },
+   "output": false
+  },
+  {
+   "name": "lookalike_host",
+   "entry": {
+    "id": "github",
+    "name": "GitHub",
+    "vendor": "GitHub, Inc.",
+    "category": "developer",
+    "url": "https://githubcopilot.com.evil.io/mcp",
+    "transport": "http",
+    "auth": "token",
+    "docsUrl": "https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/customize-copilot/extend-copilot-with-tools-and-context/set-up-the-github-mcp-server",
+    "officialDomains": [
+     "github.com",
+     "githubcopilot.com"
+    ],
+    "note": "Paste a GitHub personal access token; GitHub OAuth works only in clients GitHub approves.",
+    "verifiedOn": "2026-11-20",
+    "source": "community"
+   },
+   "output": false
+  },
+  {
+   "name": "suffix_not_dot",
+   "entry": {
+    "id": "github",
+    "name": "GitHub",
+    "vendor": "GitHub, Inc.",
+    "category": "developer",
+    "url": "https://evilgithubcopilot.com/mcp",
+    "transport": "http",
+    "auth": "token",
+    "docsUrl": "https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/customize-copilot/extend-copilot-with-tools-and-context/set-up-the-github-mcp-server",
+    "officialDomains": [
+     "github.com",
+     "githubcopilot.com"
+    ],
+    "note": "Paste a GitHub personal access token; GitHub OAuth works only in clients GitHub approves.",
+    "verifiedOn": "2026-11-20",
+    "source": "community"
+   },
+   "output": false
+  },
+  {
+   "name": "docs_offsite",
+   "entry": {
+    "id": "github",
+    "name": "GitHub",
+    "vendor": "GitHub, Inc.",
+    "category": "developer",
+    "url": "https://api.githubcopilot.com/mcp/",
+    "transport": "http",
+    "auth": "token",
+    "docsUrl": "https://example.com/docs",
+    "officialDomains": [
+     "github.com",
+     "githubcopilot.com"
+    ],
+    "note": "Paste a GitHub personal access token; GitHub OAuth works only in clients GitHub approves.",
+    "verifiedOn": "2026-11-20",
+    "source": "community"
+   },
+   "output": false
+  },
+  {
+   "name": "creds_in_url",
+   "entry": {
+    "id": "github",
+    "name": "GitHub",
+    "vendor": "GitHub, Inc.",
+    "category": "developer",
+    "url": "https://user:pw@api.githubcopilot.com/mcp/",
+    "transport": "http",
+    "auth": "token",
+    "docsUrl": "https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/customize-copilot/extend-copilot-with-tools-and-context/set-up-the-github-mcp-server",
+    "officialDomains": [
+     "github.com",
+     "githubcopilot.com"
+    ],
+    "note": "Paste a GitHub personal access token; GitHub OAuth works only in clients GitHub approves.",
+    "verifiedOn": "2026-11-20",
+    "source": "community"
+   },
+   "output": false
+  },
+  {
+   "name": "user_only",
+   "entry": {
+    "id": "github",
+    "name": "GitHub",
+    "vendor": "GitHub, Inc.",
+    "category": "developer",
+    "url": "https://user@api.githubcopilot.com/mcp/",
+    "transport": "http",
+    "auth": "token",
+    "docsUrl": "https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/customize-copilot/extend-copilot-with-tools-and-context/set-up-the-github-mcp-server",
+    "officialDomains": [
+     "github.com",
+     "githubcopilot.com"
+    ],
+    "note": "Paste a GitHub personal access token; GitHub OAuth works only in clients GitHub approves.",
+    "verifiedOn": "2026-11-20",
+    "source": "community"
+   },
+   "output": false
+  },
+  {
+   "name": "empty_at",
+   "entry": {
+    "id": "github",
+    "name": "GitHub",
+    "vendor": "GitHub, Inc.",
+    "category": "developer",
+    "url": "https://@api.githubcopilot.com/mcp/",
+    "transport": "http",
+    "auth": "token",
+    "docsUrl": "https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/customize-copilot/extend-copilot-with-tools-and-context/set-up-the-github-mcp-server",
+    "officialDomains": [
+     "github.com",
+     "githubcopilot.com"
+    ],
+    "note": "Paste a GitHub personal access token; GitHub OAuth works only in clients GitHub approves.",
+    "verifiedOn": "2026-11-20",
+    "source": "community"
+   },
+   "output": true
+  },
+  {
+   "name": "upper_host",
+   "entry": {
+    "id": "github",
+    "name": "GitHub",
+    "vendor": "GitHub, Inc.",
+    "category": "developer",
+    "url": "HTTPS://API.GitHubCopilot.COM/mcp",
+    "transport": "http",
+    "auth": "token",
+    "docsUrl": "https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/customize-copilot/extend-copilot-with-tools-and-context/set-up-the-github-mcp-server",
+    "officialDomains": [
+     "github.com",
+     "githubcopilot.com"
+    ],
+    "note": "Paste a GitHub personal access token; GitHub OAuth works only in clients GitHub approves.",
+    "verifiedOn": "2026-11-20",
+    "source": "community"
+   },
+   "output": true
+  },
+  {
+   "name": "trailing_dot",
+   "entry": {
+    "id": "github",
+    "name": "GitHub",
+    "vendor": "GitHub, Inc.",
+    "category": "developer",
+    "url": "https://api.githubcopilot.com./mcp",
+    "transport": "http",
+    "auth": "token",
+    "docsUrl": "https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/customize-copilot/extend-copilot-with-tools-and-context/set-up-the-github-mcp-server",
+    "officialDomains": [
+     "github.com",
+     "githubcopilot.com"
+    ],
+    "note": "Paste a GitHub personal access token; GitHub OAuth works only in clients GitHub approves.",
+    "verifiedOn": "2026-11-20",
+    "source": "community"
+   },
+   "output": true
+  },
+  {
+   "name": "with_port",
+   "entry": {
+    "id": "github",
+    "name": "GitHub",
+    "vendor": "GitHub, Inc.",
+    "category": "developer",
+    "url": "https://api.githubcopilot.com:8443/mcp",
+    "transport": "http",
+    "auth": "token",
+    "docsUrl": "https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/customize-copilot/extend-copilot-with-tools-and-context/set-up-the-github-mcp-server",
+    "officialDomains": [
+     "github.com",
+     "githubcopilot.com"
+    ],
+    "note": "Paste a GitHub personal access token; GitHub OAuth works only in clients GitHub approves.",
+    "verifiedOn": "2026-11-20",
+    "source": "community"
+   },
+   "output": true
+  },
+  {
+   "name": "bare_tld_domain",
+   "entry": {
+    "id": "github",
+    "name": "GitHub",
+    "vendor": "GitHub, Inc.",
+    "category": "developer",
+    "url": "https://api.githubcopilot.com/mcp/",
+    "transport": "http",
+    "auth": "token",
+    "docsUrl": "https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/customize-copilot/extend-copilot-with-tools-and-context/set-up-the-github-mcp-server",
+    "officialDomains": [
+     "com"
+    ],
+    "note": "Paste a GitHub personal access token; GitHub OAuth works only in clients GitHub approves.",
+    "verifiedOn": "2026-11-20",
+    "source": "community"
+   },
+   "output": false
+  },
+  {
+   "name": "dotted_domain",
+   "entry": {
+    "id": "github",
+    "name": "GitHub",
+    "vendor": "GitHub, Inc.",
+    "category": "developer",
+    "url": "https://api.githubcopilot.com/mcp/",
+    "transport": "http",
+    "auth": "token",
+    "docsUrl": "https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/customize-copilot/extend-copilot-with-tools-and-context/set-up-the-github-mcp-server",
+    "officialDomains": [
+     ".github.com.",
+     "githubcopilot.com"
+    ],
+    "note": "Paste a GitHub personal access token; GitHub OAuth works only in clients GitHub approves.",
+    "verifiedOn": "2026-11-20",
+    "source": "community"
+   },
+   "output": true
+  },
+  {
+   "name": "upper_domain",
+   "entry": {
+    "id": "github",
+    "name": "GitHub",
+    "vendor": "GitHub, Inc.",
+    "category": "developer",
+    "url": "https://api.githubcopilot.com/mcp/",
+    "transport": "http",
+    "auth": "token",
+    "docsUrl": "https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/customize-copilot/extend-copilot-with-tools-and-context/set-up-the-github-mcp-server",
+    "officialDomains": [
+     "GitHub.com",
+     " GITHUBCOPILOT.COM "
+    ],
+    "note": "Paste a GitHub personal access token; GitHub OAuth works only in clients GitHub approves.",
+    "verifiedOn": "2026-11-20",
+    "source": "community"
+   },
+   "output": true
+  },
+  {
+   "name": "no_domains",
+   "entry": {
+    "id": "github",
+    "name": "GitHub",
+    "vendor": "GitHub, Inc.",
+    "category": "developer",
+    "url": "https://api.githubcopilot.com/mcp/",
+    "transport": "http",
+    "auth": "token",
+    "docsUrl": "https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/customize-copilot/extend-copilot-with-tools-and-context/set-up-the-github-mcp-server",
+    "officialDomains": [],
+    "note": "Paste a GitHub personal access token; GitHub OAuth works only in clients GitHub approves.",
+    "verifiedOn": "2026-11-20",
+    "source": "community"
+   },
+   "output": false
+  },
+  {
+   "name": "not_url",
+   "entry": {
+    "id": "github",
+    "name": "GitHub",
+    "vendor": "GitHub, Inc.",
+    "category": "developer",
+    "url": "not a url",
+    "transport": "http",
+    "auth": "token",
+    "docsUrl": "https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/customize-copilot/extend-copilot-with-tools-and-context/set-up-the-github-mcp-server",
+    "officialDomains": [
+     "github.com",
+     "githubcopilot.com"
+    ],
+    "note": "Paste a GitHub personal access token; GitHub OAuth works only in clients GitHub approves.",
+    "verifiedOn": "2026-11-20",
+    "source": "community"
+   },
+   "output": false
+  },
+  {
+   "name": "empty_docs",
+   "entry": {
+    "id": "github",
+    "name": "GitHub",
+    "vendor": "GitHub, Inc.",
+    "category": "developer",
+    "url": "https://api.githubcopilot.com/mcp/",
+    "transport": "http",
+    "auth": "token",
+    "docsUrl": "",
+    "officialDomains": [
+     "github.com",
+     "githubcopilot.com"
+    ],
+    "note": "Paste a GitHub personal access token; GitHub OAuth works only in clients GitHub approves.",
+    "verifiedOn": "2026-11-20",
+    "source": "community"
+   },
+   "output": false
+  },
+  {
+   "name": "exact_host",
+   "entry": {
+    "id": "github",
+    "name": "GitHub",
+    "vendor": "GitHub, Inc.",
+    "category": "developer",
+    "url": "https://githubcopilot.com",
+    "transport": "http",
+    "auth": "token",
+    "docsUrl": "https://github.com",
+    "officialDomains": [
+     "github.com",
+     "githubcopilot.com"
+    ],
+    "note": "Paste a GitHub personal access token; GitHub OAuth works only in clients GitHub approves.",
+    "verifiedOn": "2026-11-20",
+    "source": "community"
+   },
+   "output": true
+  },
+  {
+   "name": "query_frag",
+   "entry": {
+    "id": "github",
+    "name": "GitHub",
+    "vendor": "GitHub, Inc.",
+    "category": "developer",
+    "url": "https://api.githubcopilot.com/mcp?x=1#y",
+    "transport": "http",
+    "auth": "token",
+    "docsUrl": "https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/customize-copilot/extend-copilot-with-tools-and-context/set-up-the-github-mcp-server",
+    "officialDomains": [
+     "github.com",
+     "githubcopilot.com"
+    ],
+    "note": "Paste a GitHub personal access token; GitHub OAuth works only in clients GitHub approves.",
+    "verifiedOn": "2026-11-20",
+    "source": "community"
+   },
+   "output": true
+  }
+ ],
+ "configured": [
+  {
+   "id": "aws-knowledge",
+   "match": null
+  },
+  {
+   "id": "microsoft-learn",
+   "match": null
+  },
+  {
+   "id": "google-bigquery",
+   "match": null
+  },
+  {
+   "id": "cloudflare",
+   "match": null
+  },
+  {
+   "id": "vercel",
+   "match": "d"
+  },
+  {
+   "id": "netlify",
+   "match": null
+  },
+  {
+   "id": "supabase",
+   "match": null
+  },
+  {
+   "id": "huggingface",
+   "match": null
+  },
+  {
+   "id": "github",
+   "match": "a"
+  },
+  {
+   "id": "gitlab",
+   "match": null
+  },
+  {
+   "id": "linear",
+   "match": "b"
+  },
+  {
+   "id": "sentry",
+   "match": null
+  },
+  {
+   "id": "atlassian",
+   "match": null
+  },
+  {
+   "id": "notion",
+   "match": "e"
+  },
+  {
+   "id": "asana",
+   "match": null
+  },
+  {
+   "id": "gmail",
+   "match": null
+  },
+  {
+   "id": "google-calendar",
+   "match": null
+  },
+  {
+   "id": "microsoft-365",
+   "match": null
+  },
+  {
+   "id": "fastmail",
+   "match": null
+  },
+  {
+   "id": "superhuman-mail",
+   "match": null
+  },
+  {
+   "id": "nylas",
+   "match": null
+  },
+  {
+   "id": "calendly",
+   "match": null
+  },
+  {
+   "id": "cal-com",
+   "match": null
+  },
+  {
+   "id": "intercom",
+   "match": null
+  },
+  {
+   "id": "stripe",
+   "match": "c"
+  },
+  {
+   "id": "paypal",
+   "match": null
+  },
+  {
+   "id": "square",
+   "match": null
+  },
+  {
+   "id": "figma",
+   "match": null
+  },
+  {
+   "id": "webflow",
+   "match": null
+  },
+  {
+   "id": "wix",
+   "match": null
+  },
+  {
+   "id": "x",
+   "match": null
+  },
+  {
+   "id": "meta-ads",
+   "match": null
+  },
+  {
+   "id": "whatsapp-business",
+   "match": null
+  },
+  {
+   "id": "buffer",
+   "match": null
+  }
+ ],
+ "configuredExtra": [
+  {
+   "name": "trailing_dot",
+   "url": "https://mcp.figma.com./mcp",
+   "servers": [
+    {
+     "id": "x",
+     "url": "https://mcp.figma.com/mcp"
+    }
+   ],
+   "match": "x"
+  },
+  {
+   "name": "query_differs",
+   "url": "https://mcp.sentry.dev/mcp?x=2",
+   "servers": [
+    {
+     "id": "x",
+     "url": "https://mcp.sentry.dev/mcp?x=1"
+    }
+   ],
+   "match": null
+  },
+  {
+   "name": "query_same",
+   "url": "https://mcp.sentry.dev/mcp?x=1",
+   "servers": [
+    {
+     "id": "x",
+     "url": "https://mcp.sentry.dev/mcp?x=1"
+    }
+   ],
+   "match": "x"
+  },
+  {
+   "name": "fragment_ignored",
+   "url": "https://mcp.sentry.dev/mcp#a",
+   "servers": [
+    {
+     "id": "x",
+     "url": "https://mcp.sentry.dev/mcp"
+    }
+   ],
+   "match": "x"
+  },
+  {
+   "name": "unparsable_both",
+   "url": "Not A URL/",
+   "servers": [
+    {
+     "id": "x",
+     "url": "not a url"
+    }
+   ],
+   "match": "x"
+  },
+  {
+   "name": "http_port_80",
+   "url": "http://h.example.com:80/m",
+   "servers": [
+    {
+     "id": "x",
+     "url": "http://h.example.com/m/"
+    }
+   ],
+   "match": "x"
+  },
+  {
+   "name": "other_port",
+   "url": "https://h.example.com:8443/m",
+   "servers": [
+    {
+     "id": "x",
+     "url": "https://h.example.com/m"
+    }
+   ],
+   "match": null
+  },
+  {
+   "name": "root_slash",
+   "url": "https://h.example.com",
+   "servers": [
+    {
+     "id": "x",
+     "url": "https://h.example.com///"
+    }
+   ],
+   "match": "x"
+  },
+  {
+   "name": "none",
+   "url": "https://h.example.com/a",
+   "servers": [],
+   "match": null
+  }
+ ],
+ "org": [
+  {
+   "name": "not_array",
+   "input": {
+    "a": 1
+   },
+   "output": [],
+   "official": []
+  },
+  {
+   "name": "null",
+   "input": null,
+   "output": [],
+   "official": []
+  },
+  {
+   "name": "empty",
+   "input": [],
+   "output": [],
+   "official": []
+  },
+  {
+   "name": "mixed",
+   "input": [
+    null,
+    5,
+    "x",
+    [
+     1
+    ],
+    {
+     "name": "Internal Tools",
+     "url": "https://tools.corp.example.com/mcp",
+     "docsUrl": "https://tools.corp.example.com/docs",
+     "category": "developer",
+     "auth": "token",
+     "transport": "sse",
+     "vendor": "Corp IT",
+     "verifiedOn": "2026-10-01",
+     "note": "  Our tools.  "
+    },
+    {
+     "name": "Dup",
+     "id": "internal-tools",
+     "url": "https://other.example.com/mcp"
+    },
+    {
+     "name": "No url"
+    },
+    {
+     "name": "Http only",
+     "url": "http://plain.example.com/mcp"
+    },
+    {
+     "name": "Creds",
+     "url": "https://u:p@x.example.com/mcp"
+    },
+    {
+     "name": "",
+     "url": "https://anon.example.com/mcp"
+    },
+    {
+     "name": "Bad Cat",
+     "url": "https://cat.example.com/mcp",
+     "category": "weird",
+     "auth": "weird",
+     "transport": "ws",
+     "verifiedOn": "2026-1-1",
+     "docsUrl": "http://cat.example.com/docs"
+    },
+    {
+     "name": "  Spaced Name!!  ",
+     "id": "  ##My ID## ",
+     "url": " https://spaced.example.com/x ",
+     "docsUrl": "https://docs.other.com/x"
+    },
+    {
+     "name": "Proto",
+     "url": "https://proto.example.com/mcp",
+     "category": "toString",
+     "auth": "constructor"
+    },
+    {
+     "name": "!!!",
+     "url": "https://bang.example.com/mcp"
+    },
+    {
+     "name": 42,
+     "url": "https://num.example.com/mcp"
+    },
+    {
+     "name": "Long",
+     "url": "https://long.example.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+     "name": "NNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNN",
+     "vendor": "VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV",
+     "note": "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+     "url": "https://caps.example.com/mcp",
+     "verifiedOn": "2026-10-01T00:00"
+    }
+   ],
+   "output": [
+    {
+     "id": "internal-tools",
+     "name": "Internal Tools",
+     "vendor": "Corp IT",
+     "category": "developer",
+     "url": "https://tools.corp.example.com/mcp",
+     "transport": "sse",
+     "auth": "token",
+     "docsUrl": "https://tools.corp.example.com/docs",
+     "officialDomains": [
+      "tools.corp.example.com"
+     ],
+     "verifiedOn": "2026-10-01",
+     "note": "Our tools.",
+     "source": "org"
+    },
+    {
+     "id": "bad-cat",
+     "name": "Bad Cat",
+     "vendor": "Bad Cat",
+     "category": "saas",
+     "url": "https://cat.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "cat.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "my-id",
+     "name": "Spaced Name!!",
+     "vendor": "Spaced Name!!",
+     "category": "saas",
+     "url": "https://spaced.example.com/x",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "https://docs.other.com/x",
+     "officialDomains": [
+      "spaced.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "proto",
+     "name": "Proto",
+     "vendor": "Proto",
+     "category": "saas",
+     "url": "https://proto.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "proto.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "bang-example-com",
+     "name": "!!!",
+     "vendor": "!!!",
+     "category": "saas",
+     "url": "https://bang.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "bang.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
+     "name": "NNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNN",
+     "vendor": "VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV",
+     "category": "saas",
+     "url": "https://caps.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "caps.example.com"
+     ],
+     "verifiedOn": "2026-10-01",
+     "note": "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+     "source": "org"
+    }
+   ],
+   "official": [
+    true,
+    false,
+    false,
+    false,
+    false,
+    false
+   ]
+  },
+  {
+   "name": "idn",
+   "input": [
+    {
+     "name": "Bücher",
+     "url": "https://bücher.example.com/mcp",
+     "docsUrl": "https://bücher.example.com/docs"
+    }
+   ],
+   "output": [
+    {
+     "id": "b-cher",
+     "name": "Bücher",
+     "vendor": "Bücher",
+     "category": "saas",
+     "url": "https://bücher.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "https://bücher.example.com/docs",
+     "officialDomains": [
+      "xn--bcher-kva.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    }
+   ],
+   "official": [
+    true
+   ]
+  },
+  {
+   "name": "over_cap",
+   "input": [
+    {
+     "name": "S0",
+     "url": "https://s0.example.com/mcp"
+    },
+    {
+     "name": "S1",
+     "url": "https://s1.example.com/mcp"
+    },
+    {
+     "name": "S2",
+     "url": "https://s2.example.com/mcp"
+    },
+    {
+     "name": "S3",
+     "url": "https://s3.example.com/mcp"
+    },
+    {
+     "name": "S4",
+     "url": "https://s4.example.com/mcp"
+    },
+    {
+     "name": "S5",
+     "url": "https://s5.example.com/mcp"
+    },
+    {
+     "name": "S6",
+     "url": "https://s6.example.com/mcp"
+    },
+    {
+     "name": "S7",
+     "url": "https://s7.example.com/mcp"
+    },
+    {
+     "name": "S8",
+     "url": "https://s8.example.com/mcp"
+    },
+    {
+     "name": "S9",
+     "url": "https://s9.example.com/mcp"
+    },
+    {
+     "name": "S10",
+     "url": "https://s10.example.com/mcp"
+    },
+    {
+     "name": "S11",
+     "url": "https://s11.example.com/mcp"
+    },
+    {
+     "name": "S12",
+     "url": "https://s12.example.com/mcp"
+    },
+    {
+     "name": "S13",
+     "url": "https://s13.example.com/mcp"
+    },
+    {
+     "name": "S14",
+     "url": "https://s14.example.com/mcp"
+    },
+    {
+     "name": "S15",
+     "url": "https://s15.example.com/mcp"
+    },
+    {
+     "name": "S16",
+     "url": "https://s16.example.com/mcp"
+    },
+    {
+     "name": "S17",
+     "url": "https://s17.example.com/mcp"
+    },
+    {
+     "name": "S18",
+     "url": "https://s18.example.com/mcp"
+    },
+    {
+     "name": "S19",
+     "url": "https://s19.example.com/mcp"
+    },
+    {
+     "name": "S20",
+     "url": "https://s20.example.com/mcp"
+    },
+    {
+     "name": "S21",
+     "url": "https://s21.example.com/mcp"
+    },
+    {
+     "name": "S22",
+     "url": "https://s22.example.com/mcp"
+    },
+    {
+     "name": "S23",
+     "url": "https://s23.example.com/mcp"
+    },
+    {
+     "name": "S24",
+     "url": "https://s24.example.com/mcp"
+    },
+    {
+     "name": "S25",
+     "url": "https://s25.example.com/mcp"
+    },
+    {
+     "name": "S26",
+     "url": "https://s26.example.com/mcp"
+    },
+    {
+     "name": "S27",
+     "url": "https://s27.example.com/mcp"
+    },
+    {
+     "name": "S28",
+     "url": "https://s28.example.com/mcp"
+    },
+    {
+     "name": "S29",
+     "url": "https://s29.example.com/mcp"
+    },
+    {
+     "name": "S30",
+     "url": "https://s30.example.com/mcp"
+    },
+    {
+     "name": "S31",
+     "url": "https://s31.example.com/mcp"
+    },
+    {
+     "name": "S32",
+     "url": "https://s32.example.com/mcp"
+    },
+    {
+     "name": "S33",
+     "url": "https://s33.example.com/mcp"
+    },
+    {
+     "name": "S34",
+     "url": "https://s34.example.com/mcp"
+    },
+    {
+     "name": "S35",
+     "url": "https://s35.example.com/mcp"
+    },
+    {
+     "name": "S36",
+     "url": "https://s36.example.com/mcp"
+    },
+    {
+     "name": "S37",
+     "url": "https://s37.example.com/mcp"
+    },
+    {
+     "name": "S38",
+     "url": "https://s38.example.com/mcp"
+    },
+    {
+     "name": "S39",
+     "url": "https://s39.example.com/mcp"
+    },
+    {
+     "name": "S40",
+     "url": "https://s40.example.com/mcp"
+    },
+    {
+     "name": "S41",
+     "url": "https://s41.example.com/mcp"
+    },
+    {
+     "name": "S42",
+     "url": "https://s42.example.com/mcp"
+    },
+    {
+     "name": "S43",
+     "url": "https://s43.example.com/mcp"
+    },
+    {
+     "name": "S44",
+     "url": "https://s44.example.com/mcp"
+    },
+    {
+     "name": "S45",
+     "url": "https://s45.example.com/mcp"
+    },
+    {
+     "name": "S46",
+     "url": "https://s46.example.com/mcp"
+    },
+    {
+     "name": "S47",
+     "url": "https://s47.example.com/mcp"
+    },
+    {
+     "name": "S48",
+     "url": "https://s48.example.com/mcp"
+    },
+    {
+     "name": "S49",
+     "url": "https://s49.example.com/mcp"
+    },
+    {
+     "name": "S50",
+     "url": "https://s50.example.com/mcp"
+    },
+    {
+     "name": "S51",
+     "url": "https://s51.example.com/mcp"
+    },
+    {
+     "name": "S52",
+     "url": "https://s52.example.com/mcp"
+    },
+    {
+     "name": "S53",
+     "url": "https://s53.example.com/mcp"
+    },
+    {
+     "name": "S54",
+     "url": "https://s54.example.com/mcp"
+    },
+    {
+     "name": "S55",
+     "url": "https://s55.example.com/mcp"
+    },
+    {
+     "name": "S56",
+     "url": "https://s56.example.com/mcp"
+    },
+    {
+     "name": "S57",
+     "url": "https://s57.example.com/mcp"
+    },
+    {
+     "name": "S58",
+     "url": "https://s58.example.com/mcp"
+    },
+    {
+     "name": "S59",
+     "url": "https://s59.example.com/mcp"
+    },
+    {
+     "name": "S60",
+     "url": "https://s60.example.com/mcp"
+    },
+    {
+     "name": "S61",
+     "url": "https://s61.example.com/mcp"
+    },
+    {
+     "name": "S62",
+     "url": "https://s62.example.com/mcp"
+    },
+    {
+     "name": "S63",
+     "url": "https://s63.example.com/mcp"
+    },
+    {
+     "name": "S64",
+     "url": "https://s64.example.com/mcp"
+    },
+    {
+     "name": "S65",
+     "url": "https://s65.example.com/mcp"
+    },
+    {
+     "name": "S66",
+     "url": "https://s66.example.com/mcp"
+    },
+    {
+     "name": "S67",
+     "url": "https://s67.example.com/mcp"
+    },
+    {
+     "name": "S68",
+     "url": "https://s68.example.com/mcp"
+    },
+    {
+     "name": "S69",
+     "url": "https://s69.example.com/mcp"
+    },
+    {
+     "name": "S70",
+     "url": "https://s70.example.com/mcp"
+    },
+    {
+     "name": "S71",
+     "url": "https://s71.example.com/mcp"
+    },
+    {
+     "name": "S72",
+     "url": "https://s72.example.com/mcp"
+    },
+    {
+     "name": "S73",
+     "url": "https://s73.example.com/mcp"
+    },
+    {
+     "name": "S74",
+     "url": "https://s74.example.com/mcp"
+    },
+    {
+     "name": "S75",
+     "url": "https://s75.example.com/mcp"
+    },
+    {
+     "name": "S76",
+     "url": "https://s76.example.com/mcp"
+    },
+    {
+     "name": "S77",
+     "url": "https://s77.example.com/mcp"
+    },
+    {
+     "name": "S78",
+     "url": "https://s78.example.com/mcp"
+    },
+    {
+     "name": "S79",
+     "url": "https://s79.example.com/mcp"
+    },
+    {
+     "name": "S80",
+     "url": "https://s80.example.com/mcp"
+    },
+    {
+     "name": "S81",
+     "url": "https://s81.example.com/mcp"
+    },
+    {
+     "name": "S82",
+     "url": "https://s82.example.com/mcp"
+    },
+    {
+     "name": "S83",
+     "url": "https://s83.example.com/mcp"
+    },
+    {
+     "name": "S84",
+     "url": "https://s84.example.com/mcp"
+    },
+    {
+     "name": "S85",
+     "url": "https://s85.example.com/mcp"
+    },
+    {
+     "name": "S86",
+     "url": "https://s86.example.com/mcp"
+    },
+    {
+     "name": "S87",
+     "url": "https://s87.example.com/mcp"
+    },
+    {
+     "name": "S88",
+     "url": "https://s88.example.com/mcp"
+    },
+    {
+     "name": "S89",
+     "url": "https://s89.example.com/mcp"
+    },
+    {
+     "name": "S90",
+     "url": "https://s90.example.com/mcp"
+    },
+    {
+     "name": "S91",
+     "url": "https://s91.example.com/mcp"
+    },
+    {
+     "name": "S92",
+     "url": "https://s92.example.com/mcp"
+    },
+    {
+     "name": "S93",
+     "url": "https://s93.example.com/mcp"
+    },
+    {
+     "name": "S94",
+     "url": "https://s94.example.com/mcp"
+    },
+    {
+     "name": "S95",
+     "url": "https://s95.example.com/mcp"
+    },
+    {
+     "name": "S96",
+     "url": "https://s96.example.com/mcp"
+    },
+    {
+     "name": "S97",
+     "url": "https://s97.example.com/mcp"
+    },
+    {
+     "name": "S98",
+     "url": "https://s98.example.com/mcp"
+    },
+    {
+     "name": "S99",
+     "url": "https://s99.example.com/mcp"
+    },
+    {
+     "name": "S100",
+     "url": "https://s100.example.com/mcp"
+    },
+    {
+     "name": "S101",
+     "url": "https://s101.example.com/mcp"
+    },
+    {
+     "name": "S102",
+     "url": "https://s102.example.com/mcp"
+    },
+    {
+     "name": "S103",
+     "url": "https://s103.example.com/mcp"
+    },
+    {
+     "name": "S104",
+     "url": "https://s104.example.com/mcp"
+    },
+    {
+     "name": "S105",
+     "url": "https://s105.example.com/mcp"
+    },
+    {
+     "name": "S106",
+     "url": "https://s106.example.com/mcp"
+    },
+    {
+     "name": "S107",
+     "url": "https://s107.example.com/mcp"
+    },
+    {
+     "name": "S108",
+     "url": "https://s108.example.com/mcp"
+    },
+    {
+     "name": "S109",
+     "url": "https://s109.example.com/mcp"
+    },
+    {
+     "name": "S110",
+     "url": "https://s110.example.com/mcp"
+    },
+    {
+     "name": "S111",
+     "url": "https://s111.example.com/mcp"
+    },
+    {
+     "name": "S112",
+     "url": "https://s112.example.com/mcp"
+    },
+    {
+     "name": "S113",
+     "url": "https://s113.example.com/mcp"
+    },
+    {
+     "name": "S114",
+     "url": "https://s114.example.com/mcp"
+    },
+    {
+     "name": "S115",
+     "url": "https://s115.example.com/mcp"
+    },
+    {
+     "name": "S116",
+     "url": "https://s116.example.com/mcp"
+    },
+    {
+     "name": "S117",
+     "url": "https://s117.example.com/mcp"
+    },
+    {
+     "name": "S118",
+     "url": "https://s118.example.com/mcp"
+    },
+    {
+     "name": "S119",
+     "url": "https://s119.example.com/mcp"
+    },
+    {
+     "name": "S120",
+     "url": "https://s120.example.com/mcp"
+    },
+    {
+     "name": "S121",
+     "url": "https://s121.example.com/mcp"
+    },
+    {
+     "name": "S122",
+     "url": "https://s122.example.com/mcp"
+    },
+    {
+     "name": "S123",
+     "url": "https://s123.example.com/mcp"
+    },
+    {
+     "name": "S124",
+     "url": "https://s124.example.com/mcp"
+    },
+    {
+     "name": "S125",
+     "url": "https://s125.example.com/mcp"
+    },
+    {
+     "name": "S126",
+     "url": "https://s126.example.com/mcp"
+    },
+    {
+     "name": "S127",
+     "url": "https://s127.example.com/mcp"
+    },
+    {
+     "name": "S128",
+     "url": "https://s128.example.com/mcp"
+    },
+    {
+     "name": "S129",
+     "url": "https://s129.example.com/mcp"
+    },
+    {
+     "name": "S130",
+     "url": "https://s130.example.com/mcp"
+    },
+    {
+     "name": "S131",
+     "url": "https://s131.example.com/mcp"
+    },
+    {
+     "name": "S132",
+     "url": "https://s132.example.com/mcp"
+    },
+    {
+     "name": "S133",
+     "url": "https://s133.example.com/mcp"
+    },
+    {
+     "name": "S134",
+     "url": "https://s134.example.com/mcp"
+    },
+    {
+     "name": "S135",
+     "url": "https://s135.example.com/mcp"
+    },
+    {
+     "name": "S136",
+     "url": "https://s136.example.com/mcp"
+    },
+    {
+     "name": "S137",
+     "url": "https://s137.example.com/mcp"
+    },
+    {
+     "name": "S138",
+     "url": "https://s138.example.com/mcp"
+    },
+    {
+     "name": "S139",
+     "url": "https://s139.example.com/mcp"
+    },
+    {
+     "name": "S140",
+     "url": "https://s140.example.com/mcp"
+    },
+    {
+     "name": "S141",
+     "url": "https://s141.example.com/mcp"
+    },
+    {
+     "name": "S142",
+     "url": "https://s142.example.com/mcp"
+    },
+    {
+     "name": "S143",
+     "url": "https://s143.example.com/mcp"
+    },
+    {
+     "name": "S144",
+     "url": "https://s144.example.com/mcp"
+    },
+    {
+     "name": "S145",
+     "url": "https://s145.example.com/mcp"
+    },
+    {
+     "name": "S146",
+     "url": "https://s146.example.com/mcp"
+    },
+    {
+     "name": "S147",
+     "url": "https://s147.example.com/mcp"
+    },
+    {
+     "name": "S148",
+     "url": "https://s148.example.com/mcp"
+    },
+    {
+     "name": "S149",
+     "url": "https://s149.example.com/mcp"
+    },
+    {
+     "name": "S150",
+     "url": "https://s150.example.com/mcp"
+    },
+    {
+     "name": "S151",
+     "url": "https://s151.example.com/mcp"
+    },
+    {
+     "name": "S152",
+     "url": "https://s152.example.com/mcp"
+    },
+    {
+     "name": "S153",
+     "url": "https://s153.example.com/mcp"
+    },
+    {
+     "name": "S154",
+     "url": "https://s154.example.com/mcp"
+    },
+    {
+     "name": "S155",
+     "url": "https://s155.example.com/mcp"
+    },
+    {
+     "name": "S156",
+     "url": "https://s156.example.com/mcp"
+    },
+    {
+     "name": "S157",
+     "url": "https://s157.example.com/mcp"
+    },
+    {
+     "name": "S158",
+     "url": "https://s158.example.com/mcp"
+    },
+    {
+     "name": "S159",
+     "url": "https://s159.example.com/mcp"
+    },
+    {
+     "name": "S160",
+     "url": "https://s160.example.com/mcp"
+    },
+    {
+     "name": "S161",
+     "url": "https://s161.example.com/mcp"
+    },
+    {
+     "name": "S162",
+     "url": "https://s162.example.com/mcp"
+    },
+    {
+     "name": "S163",
+     "url": "https://s163.example.com/mcp"
+    },
+    {
+     "name": "S164",
+     "url": "https://s164.example.com/mcp"
+    },
+    {
+     "name": "S165",
+     "url": "https://s165.example.com/mcp"
+    },
+    {
+     "name": "S166",
+     "url": "https://s166.example.com/mcp"
+    },
+    {
+     "name": "S167",
+     "url": "https://s167.example.com/mcp"
+    },
+    {
+     "name": "S168",
+     "url": "https://s168.example.com/mcp"
+    },
+    {
+     "name": "S169",
+     "url": "https://s169.example.com/mcp"
+    },
+    {
+     "name": "S170",
+     "url": "https://s170.example.com/mcp"
+    },
+    {
+     "name": "S171",
+     "url": "https://s171.example.com/mcp"
+    },
+    {
+     "name": "S172",
+     "url": "https://s172.example.com/mcp"
+    },
+    {
+     "name": "S173",
+     "url": "https://s173.example.com/mcp"
+    },
+    {
+     "name": "S174",
+     "url": "https://s174.example.com/mcp"
+    },
+    {
+     "name": "S175",
+     "url": "https://s175.example.com/mcp"
+    },
+    {
+     "name": "S176",
+     "url": "https://s176.example.com/mcp"
+    },
+    {
+     "name": "S177",
+     "url": "https://s177.example.com/mcp"
+    },
+    {
+     "name": "S178",
+     "url": "https://s178.example.com/mcp"
+    },
+    {
+     "name": "S179",
+     "url": "https://s179.example.com/mcp"
+    },
+    {
+     "name": "S180",
+     "url": "https://s180.example.com/mcp"
+    },
+    {
+     "name": "S181",
+     "url": "https://s181.example.com/mcp"
+    },
+    {
+     "name": "S182",
+     "url": "https://s182.example.com/mcp"
+    },
+    {
+     "name": "S183",
+     "url": "https://s183.example.com/mcp"
+    },
+    {
+     "name": "S184",
+     "url": "https://s184.example.com/mcp"
+    },
+    {
+     "name": "S185",
+     "url": "https://s185.example.com/mcp"
+    },
+    {
+     "name": "S186",
+     "url": "https://s186.example.com/mcp"
+    },
+    {
+     "name": "S187",
+     "url": "https://s187.example.com/mcp"
+    },
+    {
+     "name": "S188",
+     "url": "https://s188.example.com/mcp"
+    },
+    {
+     "name": "S189",
+     "url": "https://s189.example.com/mcp"
+    },
+    {
+     "name": "S190",
+     "url": "https://s190.example.com/mcp"
+    },
+    {
+     "name": "S191",
+     "url": "https://s191.example.com/mcp"
+    },
+    {
+     "name": "S192",
+     "url": "https://s192.example.com/mcp"
+    },
+    {
+     "name": "S193",
+     "url": "https://s193.example.com/mcp"
+    },
+    {
+     "name": "S194",
+     "url": "https://s194.example.com/mcp"
+    },
+    {
+     "name": "S195",
+     "url": "https://s195.example.com/mcp"
+    },
+    {
+     "name": "S196",
+     "url": "https://s196.example.com/mcp"
+    },
+    {
+     "name": "S197",
+     "url": "https://s197.example.com/mcp"
+    },
+    {
+     "name": "S198",
+     "url": "https://s198.example.com/mcp"
+    },
+    {
+     "name": "S199",
+     "url": "https://s199.example.com/mcp"
+    },
+    {
+     "name": "S200",
+     "url": "https://s200.example.com/mcp"
+    },
+    {
+     "name": "S201",
+     "url": "https://s201.example.com/mcp"
+    },
+    {
+     "name": "S202",
+     "url": "https://s202.example.com/mcp"
+    },
+    {
+     "name": "S203",
+     "url": "https://s203.example.com/mcp"
+    },
+    {
+     "name": "S204",
+     "url": "https://s204.example.com/mcp"
+    }
+   ],
+   "output": [
+    {
+     "id": "s0",
+     "name": "S0",
+     "vendor": "S0",
+     "category": "saas",
+     "url": "https://s0.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s0.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s1",
+     "name": "S1",
+     "vendor": "S1",
+     "category": "saas",
+     "url": "https://s1.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s1.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s2",
+     "name": "S2",
+     "vendor": "S2",
+     "category": "saas",
+     "url": "https://s2.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s2.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s3",
+     "name": "S3",
+     "vendor": "S3",
+     "category": "saas",
+     "url": "https://s3.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s3.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s4",
+     "name": "S4",
+     "vendor": "S4",
+     "category": "saas",
+     "url": "https://s4.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s4.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s5",
+     "name": "S5",
+     "vendor": "S5",
+     "category": "saas",
+     "url": "https://s5.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s5.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s6",
+     "name": "S6",
+     "vendor": "S6",
+     "category": "saas",
+     "url": "https://s6.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s6.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s7",
+     "name": "S7",
+     "vendor": "S7",
+     "category": "saas",
+     "url": "https://s7.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s7.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s8",
+     "name": "S8",
+     "vendor": "S8",
+     "category": "saas",
+     "url": "https://s8.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s8.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s9",
+     "name": "S9",
+     "vendor": "S9",
+     "category": "saas",
+     "url": "https://s9.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s9.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s10",
+     "name": "S10",
+     "vendor": "S10",
+     "category": "saas",
+     "url": "https://s10.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s10.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s11",
+     "name": "S11",
+     "vendor": "S11",
+     "category": "saas",
+     "url": "https://s11.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s11.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s12",
+     "name": "S12",
+     "vendor": "S12",
+     "category": "saas",
+     "url": "https://s12.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s12.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s13",
+     "name": "S13",
+     "vendor": "S13",
+     "category": "saas",
+     "url": "https://s13.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s13.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s14",
+     "name": "S14",
+     "vendor": "S14",
+     "category": "saas",
+     "url": "https://s14.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s14.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s15",
+     "name": "S15",
+     "vendor": "S15",
+     "category": "saas",
+     "url": "https://s15.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s15.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s16",
+     "name": "S16",
+     "vendor": "S16",
+     "category": "saas",
+     "url": "https://s16.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s16.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s17",
+     "name": "S17",
+     "vendor": "S17",
+     "category": "saas",
+     "url": "https://s17.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s17.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s18",
+     "name": "S18",
+     "vendor": "S18",
+     "category": "saas",
+     "url": "https://s18.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s18.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s19",
+     "name": "S19",
+     "vendor": "S19",
+     "category": "saas",
+     "url": "https://s19.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s19.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s20",
+     "name": "S20",
+     "vendor": "S20",
+     "category": "saas",
+     "url": "https://s20.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s20.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s21",
+     "name": "S21",
+     "vendor": "S21",
+     "category": "saas",
+     "url": "https://s21.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s21.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s22",
+     "name": "S22",
+     "vendor": "S22",
+     "category": "saas",
+     "url": "https://s22.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s22.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s23",
+     "name": "S23",
+     "vendor": "S23",
+     "category": "saas",
+     "url": "https://s23.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s23.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s24",
+     "name": "S24",
+     "vendor": "S24",
+     "category": "saas",
+     "url": "https://s24.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s24.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s25",
+     "name": "S25",
+     "vendor": "S25",
+     "category": "saas",
+     "url": "https://s25.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s25.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s26",
+     "name": "S26",
+     "vendor": "S26",
+     "category": "saas",
+     "url": "https://s26.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s26.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s27",
+     "name": "S27",
+     "vendor": "S27",
+     "category": "saas",
+     "url": "https://s27.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s27.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s28",
+     "name": "S28",
+     "vendor": "S28",
+     "category": "saas",
+     "url": "https://s28.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s28.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s29",
+     "name": "S29",
+     "vendor": "S29",
+     "category": "saas",
+     "url": "https://s29.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s29.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s30",
+     "name": "S30",
+     "vendor": "S30",
+     "category": "saas",
+     "url": "https://s30.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s30.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s31",
+     "name": "S31",
+     "vendor": "S31",
+     "category": "saas",
+     "url": "https://s31.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s31.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s32",
+     "name": "S32",
+     "vendor": "S32",
+     "category": "saas",
+     "url": "https://s32.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s32.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s33",
+     "name": "S33",
+     "vendor": "S33",
+     "category": "saas",
+     "url": "https://s33.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s33.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s34",
+     "name": "S34",
+     "vendor": "S34",
+     "category": "saas",
+     "url": "https://s34.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s34.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s35",
+     "name": "S35",
+     "vendor": "S35",
+     "category": "saas",
+     "url": "https://s35.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s35.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s36",
+     "name": "S36",
+     "vendor": "S36",
+     "category": "saas",
+     "url": "https://s36.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s36.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s37",
+     "name": "S37",
+     "vendor": "S37",
+     "category": "saas",
+     "url": "https://s37.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s37.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s38",
+     "name": "S38",
+     "vendor": "S38",
+     "category": "saas",
+     "url": "https://s38.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s38.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s39",
+     "name": "S39",
+     "vendor": "S39",
+     "category": "saas",
+     "url": "https://s39.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s39.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s40",
+     "name": "S40",
+     "vendor": "S40",
+     "category": "saas",
+     "url": "https://s40.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s40.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s41",
+     "name": "S41",
+     "vendor": "S41",
+     "category": "saas",
+     "url": "https://s41.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s41.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s42",
+     "name": "S42",
+     "vendor": "S42",
+     "category": "saas",
+     "url": "https://s42.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s42.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s43",
+     "name": "S43",
+     "vendor": "S43",
+     "category": "saas",
+     "url": "https://s43.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s43.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s44",
+     "name": "S44",
+     "vendor": "S44",
+     "category": "saas",
+     "url": "https://s44.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s44.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s45",
+     "name": "S45",
+     "vendor": "S45",
+     "category": "saas",
+     "url": "https://s45.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s45.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s46",
+     "name": "S46",
+     "vendor": "S46",
+     "category": "saas",
+     "url": "https://s46.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s46.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s47",
+     "name": "S47",
+     "vendor": "S47",
+     "category": "saas",
+     "url": "https://s47.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s47.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s48",
+     "name": "S48",
+     "vendor": "S48",
+     "category": "saas",
+     "url": "https://s48.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s48.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s49",
+     "name": "S49",
+     "vendor": "S49",
+     "category": "saas",
+     "url": "https://s49.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s49.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s50",
+     "name": "S50",
+     "vendor": "S50",
+     "category": "saas",
+     "url": "https://s50.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s50.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s51",
+     "name": "S51",
+     "vendor": "S51",
+     "category": "saas",
+     "url": "https://s51.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s51.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s52",
+     "name": "S52",
+     "vendor": "S52",
+     "category": "saas",
+     "url": "https://s52.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s52.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s53",
+     "name": "S53",
+     "vendor": "S53",
+     "category": "saas",
+     "url": "https://s53.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s53.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s54",
+     "name": "S54",
+     "vendor": "S54",
+     "category": "saas",
+     "url": "https://s54.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s54.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s55",
+     "name": "S55",
+     "vendor": "S55",
+     "category": "saas",
+     "url": "https://s55.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s55.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s56",
+     "name": "S56",
+     "vendor": "S56",
+     "category": "saas",
+     "url": "https://s56.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s56.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s57",
+     "name": "S57",
+     "vendor": "S57",
+     "category": "saas",
+     "url": "https://s57.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s57.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s58",
+     "name": "S58",
+     "vendor": "S58",
+     "category": "saas",
+     "url": "https://s58.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s58.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s59",
+     "name": "S59",
+     "vendor": "S59",
+     "category": "saas",
+     "url": "https://s59.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s59.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s60",
+     "name": "S60",
+     "vendor": "S60",
+     "category": "saas",
+     "url": "https://s60.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s60.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s61",
+     "name": "S61",
+     "vendor": "S61",
+     "category": "saas",
+     "url": "https://s61.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s61.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s62",
+     "name": "S62",
+     "vendor": "S62",
+     "category": "saas",
+     "url": "https://s62.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s62.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s63",
+     "name": "S63",
+     "vendor": "S63",
+     "category": "saas",
+     "url": "https://s63.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s63.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s64",
+     "name": "S64",
+     "vendor": "S64",
+     "category": "saas",
+     "url": "https://s64.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s64.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s65",
+     "name": "S65",
+     "vendor": "S65",
+     "category": "saas",
+     "url": "https://s65.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s65.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s66",
+     "name": "S66",
+     "vendor": "S66",
+     "category": "saas",
+     "url": "https://s66.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s66.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s67",
+     "name": "S67",
+     "vendor": "S67",
+     "category": "saas",
+     "url": "https://s67.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s67.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s68",
+     "name": "S68",
+     "vendor": "S68",
+     "category": "saas",
+     "url": "https://s68.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s68.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s69",
+     "name": "S69",
+     "vendor": "S69",
+     "category": "saas",
+     "url": "https://s69.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s69.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s70",
+     "name": "S70",
+     "vendor": "S70",
+     "category": "saas",
+     "url": "https://s70.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s70.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s71",
+     "name": "S71",
+     "vendor": "S71",
+     "category": "saas",
+     "url": "https://s71.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s71.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s72",
+     "name": "S72",
+     "vendor": "S72",
+     "category": "saas",
+     "url": "https://s72.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s72.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s73",
+     "name": "S73",
+     "vendor": "S73",
+     "category": "saas",
+     "url": "https://s73.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s73.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s74",
+     "name": "S74",
+     "vendor": "S74",
+     "category": "saas",
+     "url": "https://s74.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s74.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s75",
+     "name": "S75",
+     "vendor": "S75",
+     "category": "saas",
+     "url": "https://s75.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s75.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s76",
+     "name": "S76",
+     "vendor": "S76",
+     "category": "saas",
+     "url": "https://s76.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s76.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s77",
+     "name": "S77",
+     "vendor": "S77",
+     "category": "saas",
+     "url": "https://s77.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s77.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s78",
+     "name": "S78",
+     "vendor": "S78",
+     "category": "saas",
+     "url": "https://s78.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s78.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s79",
+     "name": "S79",
+     "vendor": "S79",
+     "category": "saas",
+     "url": "https://s79.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s79.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s80",
+     "name": "S80",
+     "vendor": "S80",
+     "category": "saas",
+     "url": "https://s80.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s80.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s81",
+     "name": "S81",
+     "vendor": "S81",
+     "category": "saas",
+     "url": "https://s81.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s81.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s82",
+     "name": "S82",
+     "vendor": "S82",
+     "category": "saas",
+     "url": "https://s82.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s82.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s83",
+     "name": "S83",
+     "vendor": "S83",
+     "category": "saas",
+     "url": "https://s83.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s83.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s84",
+     "name": "S84",
+     "vendor": "S84",
+     "category": "saas",
+     "url": "https://s84.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s84.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s85",
+     "name": "S85",
+     "vendor": "S85",
+     "category": "saas",
+     "url": "https://s85.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s85.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s86",
+     "name": "S86",
+     "vendor": "S86",
+     "category": "saas",
+     "url": "https://s86.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s86.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s87",
+     "name": "S87",
+     "vendor": "S87",
+     "category": "saas",
+     "url": "https://s87.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s87.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s88",
+     "name": "S88",
+     "vendor": "S88",
+     "category": "saas",
+     "url": "https://s88.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s88.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s89",
+     "name": "S89",
+     "vendor": "S89",
+     "category": "saas",
+     "url": "https://s89.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s89.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s90",
+     "name": "S90",
+     "vendor": "S90",
+     "category": "saas",
+     "url": "https://s90.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s90.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s91",
+     "name": "S91",
+     "vendor": "S91",
+     "category": "saas",
+     "url": "https://s91.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s91.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s92",
+     "name": "S92",
+     "vendor": "S92",
+     "category": "saas",
+     "url": "https://s92.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s92.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s93",
+     "name": "S93",
+     "vendor": "S93",
+     "category": "saas",
+     "url": "https://s93.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s93.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s94",
+     "name": "S94",
+     "vendor": "S94",
+     "category": "saas",
+     "url": "https://s94.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s94.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s95",
+     "name": "S95",
+     "vendor": "S95",
+     "category": "saas",
+     "url": "https://s95.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s95.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s96",
+     "name": "S96",
+     "vendor": "S96",
+     "category": "saas",
+     "url": "https://s96.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s96.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s97",
+     "name": "S97",
+     "vendor": "S97",
+     "category": "saas",
+     "url": "https://s97.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s97.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s98",
+     "name": "S98",
+     "vendor": "S98",
+     "category": "saas",
+     "url": "https://s98.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s98.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s99",
+     "name": "S99",
+     "vendor": "S99",
+     "category": "saas",
+     "url": "https://s99.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s99.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s100",
+     "name": "S100",
+     "vendor": "S100",
+     "category": "saas",
+     "url": "https://s100.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s100.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s101",
+     "name": "S101",
+     "vendor": "S101",
+     "category": "saas",
+     "url": "https://s101.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s101.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s102",
+     "name": "S102",
+     "vendor": "S102",
+     "category": "saas",
+     "url": "https://s102.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s102.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s103",
+     "name": "S103",
+     "vendor": "S103",
+     "category": "saas",
+     "url": "https://s103.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s103.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s104",
+     "name": "S104",
+     "vendor": "S104",
+     "category": "saas",
+     "url": "https://s104.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s104.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s105",
+     "name": "S105",
+     "vendor": "S105",
+     "category": "saas",
+     "url": "https://s105.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s105.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s106",
+     "name": "S106",
+     "vendor": "S106",
+     "category": "saas",
+     "url": "https://s106.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s106.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s107",
+     "name": "S107",
+     "vendor": "S107",
+     "category": "saas",
+     "url": "https://s107.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s107.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s108",
+     "name": "S108",
+     "vendor": "S108",
+     "category": "saas",
+     "url": "https://s108.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s108.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s109",
+     "name": "S109",
+     "vendor": "S109",
+     "category": "saas",
+     "url": "https://s109.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s109.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s110",
+     "name": "S110",
+     "vendor": "S110",
+     "category": "saas",
+     "url": "https://s110.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s110.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s111",
+     "name": "S111",
+     "vendor": "S111",
+     "category": "saas",
+     "url": "https://s111.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s111.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s112",
+     "name": "S112",
+     "vendor": "S112",
+     "category": "saas",
+     "url": "https://s112.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s112.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s113",
+     "name": "S113",
+     "vendor": "S113",
+     "category": "saas",
+     "url": "https://s113.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s113.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s114",
+     "name": "S114",
+     "vendor": "S114",
+     "category": "saas",
+     "url": "https://s114.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s114.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s115",
+     "name": "S115",
+     "vendor": "S115",
+     "category": "saas",
+     "url": "https://s115.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s115.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s116",
+     "name": "S116",
+     "vendor": "S116",
+     "category": "saas",
+     "url": "https://s116.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s116.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s117",
+     "name": "S117",
+     "vendor": "S117",
+     "category": "saas",
+     "url": "https://s117.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s117.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s118",
+     "name": "S118",
+     "vendor": "S118",
+     "category": "saas",
+     "url": "https://s118.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s118.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s119",
+     "name": "S119",
+     "vendor": "S119",
+     "category": "saas",
+     "url": "https://s119.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s119.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s120",
+     "name": "S120",
+     "vendor": "S120",
+     "category": "saas",
+     "url": "https://s120.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s120.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s121",
+     "name": "S121",
+     "vendor": "S121",
+     "category": "saas",
+     "url": "https://s121.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s121.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s122",
+     "name": "S122",
+     "vendor": "S122",
+     "category": "saas",
+     "url": "https://s122.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s122.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s123",
+     "name": "S123",
+     "vendor": "S123",
+     "category": "saas",
+     "url": "https://s123.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s123.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s124",
+     "name": "S124",
+     "vendor": "S124",
+     "category": "saas",
+     "url": "https://s124.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s124.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s125",
+     "name": "S125",
+     "vendor": "S125",
+     "category": "saas",
+     "url": "https://s125.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s125.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s126",
+     "name": "S126",
+     "vendor": "S126",
+     "category": "saas",
+     "url": "https://s126.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s126.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s127",
+     "name": "S127",
+     "vendor": "S127",
+     "category": "saas",
+     "url": "https://s127.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s127.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s128",
+     "name": "S128",
+     "vendor": "S128",
+     "category": "saas",
+     "url": "https://s128.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s128.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s129",
+     "name": "S129",
+     "vendor": "S129",
+     "category": "saas",
+     "url": "https://s129.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s129.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s130",
+     "name": "S130",
+     "vendor": "S130",
+     "category": "saas",
+     "url": "https://s130.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s130.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s131",
+     "name": "S131",
+     "vendor": "S131",
+     "category": "saas",
+     "url": "https://s131.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s131.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s132",
+     "name": "S132",
+     "vendor": "S132",
+     "category": "saas",
+     "url": "https://s132.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s132.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s133",
+     "name": "S133",
+     "vendor": "S133",
+     "category": "saas",
+     "url": "https://s133.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s133.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s134",
+     "name": "S134",
+     "vendor": "S134",
+     "category": "saas",
+     "url": "https://s134.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s134.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s135",
+     "name": "S135",
+     "vendor": "S135",
+     "category": "saas",
+     "url": "https://s135.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s135.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s136",
+     "name": "S136",
+     "vendor": "S136",
+     "category": "saas",
+     "url": "https://s136.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s136.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s137",
+     "name": "S137",
+     "vendor": "S137",
+     "category": "saas",
+     "url": "https://s137.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s137.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s138",
+     "name": "S138",
+     "vendor": "S138",
+     "category": "saas",
+     "url": "https://s138.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s138.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s139",
+     "name": "S139",
+     "vendor": "S139",
+     "category": "saas",
+     "url": "https://s139.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s139.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s140",
+     "name": "S140",
+     "vendor": "S140",
+     "category": "saas",
+     "url": "https://s140.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s140.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s141",
+     "name": "S141",
+     "vendor": "S141",
+     "category": "saas",
+     "url": "https://s141.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s141.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s142",
+     "name": "S142",
+     "vendor": "S142",
+     "category": "saas",
+     "url": "https://s142.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s142.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s143",
+     "name": "S143",
+     "vendor": "S143",
+     "category": "saas",
+     "url": "https://s143.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s143.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s144",
+     "name": "S144",
+     "vendor": "S144",
+     "category": "saas",
+     "url": "https://s144.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s144.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s145",
+     "name": "S145",
+     "vendor": "S145",
+     "category": "saas",
+     "url": "https://s145.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s145.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s146",
+     "name": "S146",
+     "vendor": "S146",
+     "category": "saas",
+     "url": "https://s146.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s146.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s147",
+     "name": "S147",
+     "vendor": "S147",
+     "category": "saas",
+     "url": "https://s147.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s147.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s148",
+     "name": "S148",
+     "vendor": "S148",
+     "category": "saas",
+     "url": "https://s148.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s148.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s149",
+     "name": "S149",
+     "vendor": "S149",
+     "category": "saas",
+     "url": "https://s149.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s149.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s150",
+     "name": "S150",
+     "vendor": "S150",
+     "category": "saas",
+     "url": "https://s150.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s150.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s151",
+     "name": "S151",
+     "vendor": "S151",
+     "category": "saas",
+     "url": "https://s151.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s151.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s152",
+     "name": "S152",
+     "vendor": "S152",
+     "category": "saas",
+     "url": "https://s152.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s152.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s153",
+     "name": "S153",
+     "vendor": "S153",
+     "category": "saas",
+     "url": "https://s153.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s153.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s154",
+     "name": "S154",
+     "vendor": "S154",
+     "category": "saas",
+     "url": "https://s154.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s154.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s155",
+     "name": "S155",
+     "vendor": "S155",
+     "category": "saas",
+     "url": "https://s155.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s155.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s156",
+     "name": "S156",
+     "vendor": "S156",
+     "category": "saas",
+     "url": "https://s156.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s156.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s157",
+     "name": "S157",
+     "vendor": "S157",
+     "category": "saas",
+     "url": "https://s157.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s157.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s158",
+     "name": "S158",
+     "vendor": "S158",
+     "category": "saas",
+     "url": "https://s158.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s158.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s159",
+     "name": "S159",
+     "vendor": "S159",
+     "category": "saas",
+     "url": "https://s159.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s159.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s160",
+     "name": "S160",
+     "vendor": "S160",
+     "category": "saas",
+     "url": "https://s160.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s160.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s161",
+     "name": "S161",
+     "vendor": "S161",
+     "category": "saas",
+     "url": "https://s161.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s161.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s162",
+     "name": "S162",
+     "vendor": "S162",
+     "category": "saas",
+     "url": "https://s162.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s162.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s163",
+     "name": "S163",
+     "vendor": "S163",
+     "category": "saas",
+     "url": "https://s163.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s163.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s164",
+     "name": "S164",
+     "vendor": "S164",
+     "category": "saas",
+     "url": "https://s164.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s164.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s165",
+     "name": "S165",
+     "vendor": "S165",
+     "category": "saas",
+     "url": "https://s165.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s165.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s166",
+     "name": "S166",
+     "vendor": "S166",
+     "category": "saas",
+     "url": "https://s166.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s166.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s167",
+     "name": "S167",
+     "vendor": "S167",
+     "category": "saas",
+     "url": "https://s167.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s167.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s168",
+     "name": "S168",
+     "vendor": "S168",
+     "category": "saas",
+     "url": "https://s168.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s168.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s169",
+     "name": "S169",
+     "vendor": "S169",
+     "category": "saas",
+     "url": "https://s169.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s169.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s170",
+     "name": "S170",
+     "vendor": "S170",
+     "category": "saas",
+     "url": "https://s170.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s170.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s171",
+     "name": "S171",
+     "vendor": "S171",
+     "category": "saas",
+     "url": "https://s171.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s171.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s172",
+     "name": "S172",
+     "vendor": "S172",
+     "category": "saas",
+     "url": "https://s172.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s172.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s173",
+     "name": "S173",
+     "vendor": "S173",
+     "category": "saas",
+     "url": "https://s173.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s173.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s174",
+     "name": "S174",
+     "vendor": "S174",
+     "category": "saas",
+     "url": "https://s174.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s174.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s175",
+     "name": "S175",
+     "vendor": "S175",
+     "category": "saas",
+     "url": "https://s175.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s175.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s176",
+     "name": "S176",
+     "vendor": "S176",
+     "category": "saas",
+     "url": "https://s176.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s176.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s177",
+     "name": "S177",
+     "vendor": "S177",
+     "category": "saas",
+     "url": "https://s177.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s177.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s178",
+     "name": "S178",
+     "vendor": "S178",
+     "category": "saas",
+     "url": "https://s178.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s178.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s179",
+     "name": "S179",
+     "vendor": "S179",
+     "category": "saas",
+     "url": "https://s179.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s179.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s180",
+     "name": "S180",
+     "vendor": "S180",
+     "category": "saas",
+     "url": "https://s180.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s180.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s181",
+     "name": "S181",
+     "vendor": "S181",
+     "category": "saas",
+     "url": "https://s181.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s181.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s182",
+     "name": "S182",
+     "vendor": "S182",
+     "category": "saas",
+     "url": "https://s182.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s182.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s183",
+     "name": "S183",
+     "vendor": "S183",
+     "category": "saas",
+     "url": "https://s183.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s183.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s184",
+     "name": "S184",
+     "vendor": "S184",
+     "category": "saas",
+     "url": "https://s184.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s184.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s185",
+     "name": "S185",
+     "vendor": "S185",
+     "category": "saas",
+     "url": "https://s185.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s185.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s186",
+     "name": "S186",
+     "vendor": "S186",
+     "category": "saas",
+     "url": "https://s186.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s186.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s187",
+     "name": "S187",
+     "vendor": "S187",
+     "category": "saas",
+     "url": "https://s187.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s187.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s188",
+     "name": "S188",
+     "vendor": "S188",
+     "category": "saas",
+     "url": "https://s188.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s188.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s189",
+     "name": "S189",
+     "vendor": "S189",
+     "category": "saas",
+     "url": "https://s189.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s189.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s190",
+     "name": "S190",
+     "vendor": "S190",
+     "category": "saas",
+     "url": "https://s190.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s190.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s191",
+     "name": "S191",
+     "vendor": "S191",
+     "category": "saas",
+     "url": "https://s191.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s191.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s192",
+     "name": "S192",
+     "vendor": "S192",
+     "category": "saas",
+     "url": "https://s192.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s192.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s193",
+     "name": "S193",
+     "vendor": "S193",
+     "category": "saas",
+     "url": "https://s193.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s193.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s194",
+     "name": "S194",
+     "vendor": "S194",
+     "category": "saas",
+     "url": "https://s194.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s194.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s195",
+     "name": "S195",
+     "vendor": "S195",
+     "category": "saas",
+     "url": "https://s195.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s195.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s196",
+     "name": "S196",
+     "vendor": "S196",
+     "category": "saas",
+     "url": "https://s196.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s196.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s197",
+     "name": "S197",
+     "vendor": "S197",
+     "category": "saas",
+     "url": "https://s197.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s197.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s198",
+     "name": "S198",
+     "vendor": "S198",
+     "category": "saas",
+     "url": "https://s198.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s198.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    },
+    {
+     "id": "s199",
+     "name": "S199",
+     "vendor": "S199",
+     "category": "saas",
+     "url": "https://s199.example.com/mcp",
+     "transport": "http",
+     "auth": "oauth",
+     "docsUrl": "",
+     "officialDomains": [
+      "s199.example.com"
+     ],
+     "verifiedOn": "",
+     "source": "org"
+    }
+   ],
+   "official": [
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false
+   ]
+  }
+ ]
+}

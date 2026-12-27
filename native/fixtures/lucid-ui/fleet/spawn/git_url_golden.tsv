@@ -1,0 +1,38 @@
+https://github.com/acme/widgets.git	github.com|https|GitHub|widgets|acme|Private repo? A GitHub personal access token (classic: repo; fine-grained: Contents read).
+http://gitlab.com/g/s/t	gitlab.com|https|GitLab|t|g/s|Private repo? A GitLab personal access token with read_repository.
+HTTPS://GitHub.com/A/B.GIT	github.com|https|GitHub|B|A|Private repo? A GitHub personal access token (classic: repo; fine-grained: Contents read).
+https://u:p@github.com/a/b	github.com|https|GitHub|b|a|Private repo? A GitHub personal access token (classic: repo; fine-grained: Contents read).
+https://github.com:8443/a/b	github.com|https|GitHub|b|a|Private repo? A GitHub personal access token (classic: repo; fine-grained: Contents read).
+https://github.com:/a/b	null
+https://x/a	x|https|Git|a||Private repo? A personal access token for x.
+https://github.com/a/.git	null
+https://github.com//a//b//	github.com|https|GitHub|b|a|Private repo? A GitHub personal access token (classic: repo; fine-grained: Contents read).
+ssh://git@host.example:22/x/y.git	host.example|ssh|Git|y|x|SSH: authenticated by the ssh keys already on this machine - no token needed.
+ssh://host/x	host|ssh|Git|x||SSH: authenticated by the ssh keys already on this machine - no token needed.
+git@github.com:acme/widgets.git	github.com|ssh|GitHub|widgets|acme|SSH: authenticated by the ssh keys already on this machine - no token needed.
+github.com:acme/w	github.com|ssh|GitHub|w|acme|SSH: authenticated by the ssh keys already on this machine - no token needed.
+git@gitlab.example.com:2222:team/app	gitlab.example.com|ssh|GitLab|app|team|SSH: authenticated by the ssh keys already on this machine - no token needed.
+git@gitlab.example.com:2222/team/app	gitlab.example.com|ssh|GitLab|app|2222/team|SSH: authenticated by the ssh keys already on this machine - no token needed.
+git@a.b:/abs	null
+a.b:c	a.b|ssh|Git|c||SSH: authenticated by the ssh keys already on this machine - no token needed.
+a..b:c	null
+user@a.b:x?y#z	a.b|ssh|Git|x||SSH: authenticated by the ssh keys already on this machine - no token needed.
+x@@a.b:c	null
+ https://bitbucket.org/t/a 	bitbucket.org|https|Bitbucket|a|t|Private repo? A Bitbucket app password with Repositories read.
+https://dev.azure.com/o/p/_git/r	dev.azure.com|https|Azure DevOps|r|o/p/_git|Private repo? An Azure DevOps personal access token with Code (Read).
+https://foo.visualstudio.com/p/_git/r	foo.visualstudio.com|https|Azure DevOps|r|p/_git|Private repo? An Azure DevOps personal access token with Code (Read).
+https://code.example/t/a	code.example|https|Git|a|t|Private repo? A personal access token for code.example.
+https://mygithub.com/a/b	mygithub.com|https|Git|b|a|Private repo? A personal access token for mygithub.com.
+https://a.github.io/x/y	a.github.io|https|GitHub|y|x|Private repo? A GitHub personal access token (classic: repo; fine-grained: Contents read).
+https://gitlab/x/y	gitlab|https|Git|y|x|Private repo? A personal access token for gitlab.
+C:\src\repo	null
+D:/work/repo	null
+/home/me/r	null
+localhost:repo.git	null
+	null
+words here	null
+https://github.com/	null
+https://github.com/a?b/c	github.com|https|GitHub|a||Private repo? A GitHub personal access token (classic: repo; fine-grained: Contents read).
+ssh://git@ssh.dev.azure.com/v3/org/project/repo	ssh.dev.azure.com|ssh|Azure DevOps|repo|v3/org/project|SSH: authenticated by the ssh keys already on this machine - no token needed.
+git@a.b:12	a.b|ssh|Git|12||SSH: authenticated by the ssh keys already on this machine - no token needed.
+git@a.b:12:	a.b|ssh|Git|12:||SSH: authenticated by the ssh keys already on this machine - no token needed.

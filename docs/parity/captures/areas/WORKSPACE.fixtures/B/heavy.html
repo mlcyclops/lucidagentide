@@ -1,0 +1,10 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Heavy frames</title>
+<style>body{margin:0;background:#101320;color:#cfd6ff;font:14px system-ui}canvas{display:block;margin:12px auto;width:420px;height:420px}p{text-align:center}</style></head>
+<body><p>Driven noise at 760 x 760: every frame is about 1.7 MB, so 60 frames pass the 64 MB limit</p><canvas id="c" width="760" height="760"></canvas>
+<script>
+var c=document.getElementById('c'),x=c.getContext('2d'),W=760,H=760;
+function seeded(s){return function(){s=(s*1664525+1013904223)>>>0;return s/4294967296;};}
+window.lucidRenderAt=function(t){var r=seeded(1+Math.floor(t)),img=x.createImageData(W,H),d=img.data;for(var i=0;i<d.length;i+=4){d[i]=r()*256;d[i+1]=r()*256;d[i+2]=r()*256;d[i+3]=255;}x.putImageData(img,0,0);};
+window.lucidRenderAt(0);
+</script></body></html>

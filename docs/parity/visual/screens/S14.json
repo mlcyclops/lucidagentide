@@ -1,0 +1,58 @@
+{
+ "id": "S14",
+ "title": "Skills and Plugins drawer",
+ "old": {
+  "manifest": "PLUGINS",
+  "entry": "PLUGINS-FREE",
+  "upto": 3
+ },
+ "new": {
+  "steps": [
+   {
+    "click": {
+     "label": "Skills and plugins",
+     "role": "Button"
+    }
+   }
+  ]
+ },
+ "elements": [
+  {
+   "name": "drawer",
+   "old": {
+    "css": "#plgDrawer"
+   },
+   "new": {
+    "contains": "Plugins"
+   }
+  },
+  {
+   "name": "drawer.tabs",
+   "old": {
+    "css": ".plg-seg"
+   },
+   "new": {
+    "contains": "Premium"
+   }
+  },
+  {
+   "name": "drawer.search",
+   "old": {
+    "css": "#plgSearch"
+   },
+   "new": {
+    "contains": "Search plugins"
+   }
+  },
+  {
+   "name": "drawer.close",
+   "old": {
+    "css": "#plgDrawer .set-close"
+   },
+   "new": {
+    "label": "Close plugins",
+    "role": "Button"
+   }
+  }
+ ]
+}

@@ -7,10 +7,10 @@
 // A7: on a headless engine the TUI loads no browser and no secret intake extension, and says so in ONE stderr line.
 
 import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { assets, buildTuiArgs, preflight, runTui, type SpawnFn } from "./lucid_acp.ts";
+import { basename, join } from "node:path";
+import { APPENDED_POLICY, assets, buildTuiArgs, preflight, runTui, type SpawnFn } from "./lucid_acp.ts";
 import { attachEngine, tuiEngineWanted } from "./tui_attach.ts";
 import { NoopBackend, type BackendResolution } from "../runs/sandbox_exec.ts";
 import { ompHeadLength } from "../../desktop/omp_bin.ts";
@@ -19,7 +19,7 @@ import type { EngineDiscovery } from "../../desktop/engine_discovery.ts";
 const okProbe = async () => ({ ok: true });
 const deadProbe = async () => ({ ok: false, reason: "scanner sidecar unavailable: exited code=1" });
 const NOOP_SANDBOX: BackendResolution = { ok: true, backend: new NoopBackend(), disclosed: true };
-const ompArgs = (args: string[]): string[] => args.slice(ompHeadLength(["omp", ...args], process.platform) - 1);
+const ompArgs = (args: string[]): string[] => args.slice(ompHeadLength(["omp", ...args]) - 1);
 
 const dirs: string[] = [];
 afterAll(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
@@ -39,20 +39,9 @@ function spawnSpy() {
   return { fn, calls };
 }
 
-/** Today's argv (pre-P-TUI.1 buildTuiArgs, no engine) for this checkout, as runTui assembles it. */
+/** Today's argv (no engine) for this checkout, as runTui assembles it. */
 function todayArgs(env: Record<string, string | undefined>, passthru: string[]): string[] {
-  const a = assets();
-  const wantWelcome = !/^(off|0|false)$/i.test((env.LUCID_WELCOME ?? "").trim());
-  return buildTuiArgs({
-    gate: a.gate,
-    asksage: existsSync(a.asksage) ? a.asksage : undefined,
-    azureEntra: existsSync(a.azureEntra) ? a.azureEntra : undefined,
-    mcpResultGate: existsSync(a.mcpResultGate) ? a.mcpResultGate : undefined,
-    lucidTheme: existsSync(a.lucidTheme) ? a.lucidTheme : undefined,
-    lucidWelcome: wantWelcome && existsSync(a.lucidWelcome) ? a.lucidWelcome : undefined,
-    quietConfig: wantWelcome && existsSync(a.lucidTuiConfig) ? a.lucidTuiConfig : undefined,
-    passthru,
-  });
+  return buildTuiArgs({ repo: assets().repo, welcome: !/^(off|0|false)$/i.test((env.LUCID_WELCOME ?? "").trim()), passthru });
 }
 
 describe("A5: --no-engine / LUCID_TUI_ENGINE=0 keep today's behavior", () => {
@@ -62,11 +51,14 @@ describe("A5: --no-engine / LUCID_TUI_ENGINE=0 keep today's behavior", () => {
     expect(tuiEngineWanted({}, ["--no-engine", "-p", "hi"])).toEqual({ wanted: false, passthru: ["-p", "hi"] });
   });
 
-  test("buildTuiArgs without engineExtensions is byte-identical to today", () => {
-    const a = assets("/repo");
-    const o = { gate: a.gate, asksage: a.asksage, mcpResultGate: a.mcpResultGate, lucidTheme: a.lucidTheme, passthru: ["--model", "haiku"] };
-    expect(buildTuiArgs(o)).toEqual(buildTuiArgs({ ...o, engineExtensions: undefined }));
-    expect(buildTuiArgs(o).slice(0, 2)).toEqual(["-e", a.gate]);
+  test("buildTuiArgs without an engine session: the terminal session's extensions and the launcher policy", () => {
+    const repo = assets().repo;
+    const args = buildTuiArgs({ repo, passthru: ["--model", "haiku"] });
+    expect(args).toEqual(buildTuiArgs({ repo, passthru: ["--model", "haiku"], engine: undefined }));
+    const trusted = args.flatMap((x, i) => (x === "--trusted-extension" ? [basename(args[i + 1]!)] : []));
+    expect(trusted[0]).toBe("security_extension.ts");
+    expect(trusted).not.toContain("vault_redact_extension.ts");
+    expect(args[args.indexOf("--append-system-prompt") + 1]).toBe(APPENDED_POLICY);
   });
 
   for (const [label, env, passthru] of [
@@ -81,12 +73,13 @@ describe("A5: --no-engine / LUCID_TUI_ENGINE=0 keep today's behavior", () => {
       const code = await runTui({ scannerProbe: okProbe, spawnFn: spy.fn, env: e, passthru: [...passthru], sandbox: NOOP_SANDBOX, stderr: () => {} });
       expect(code).toBe(0);
       expect(spy.calls.length).toBe(1);
-      // Ruling 3: today's argv plus exactly one `--config harness/omp/cache_config.yml`, nothing else.
+      // Ruling 3: today's argv, with exactly one `--config harness/omp/cache_config.yml`.
       const got = spy.calls[0]!.args;
       const cache = join(assets().repo, "harness", "omp", "cache_config.yml");
       const at = got.flatMap((v, i) => (v === "--config" && got[i + 1] === cache ? [i] : []));
       expect(at.length).toBe(1);
-      expect([...got.slice(0, at[0]), ...got.slice(at[0]! + 2)]).toEqual(todayArgs(e, ["--model", "haiku"]));
+      expect(got.slice(0, 2)).toEqual(["--cwd", process.cwd()]); // ADR-0858: omp starts in LUCID's folder, then goes to the workspace
+      expect(got.slice(2)).toEqual(todayArgs(e, ["--model", "haiku"]));
       expect(spy.calls[0]!.env.LUCID_LANE_CHANNEL).toBeUndefined();
       for (const k of Object.keys(spy.calls[0]!.env)) if (/^LUCID_.*_URL$/.test(k)) throw new Error(`engine URL ${k} leaked into no-engine mode`);
       expect(e).toEqual(before);
@@ -110,7 +103,7 @@ describe("A6: attach mode stays fail-closed", () => {
   test("missing gate: preflight refuses before any attach", async () => {
     const pf = await preflight({ gate: join(emptyRoot(), "no_such_gate.ts"), scannerProbe: okProbe });
     expect(pf.ok).toBe(false);
-    expect(pf.reason).toMatch(/security gate extension missing/);
+    expect(pf.reason).toMatch(/did not load: no_such_gate/);
   });
 });
 
@@ -133,19 +126,18 @@ describe("A7: a headless engine gets no browser and no secret intake, with one s
     return { fetchFn, calls };
   }
 
-  test("headless: extArgs carry no browser or secret intake, engine-backed ones load, exactly one notice", async () => {
+  test("headless: the session carries no browser or secret intake, engine-backed ones load, exactly one notice", async () => {
     const eng = engineFake({ browser: false, secretIntake: false, creator: false, codeGraphAgent: false });
     let err = "";
-    const r = await attachEngine({ env: { HOME: emptyRoot() }, repo: join(import.meta.dir, "..", ".."), gate: assets().gate, pid: process.pid, stderr: (s) => (err += s), find: async () => disc, fetchFn: eng.fetchFn });
+    const r = await attachEngine({ env: { HOME: emptyRoot() }, pid: process.pid, stderr: (s) => (err += s), find: async () => disc, fetchFn: eng.fetchFn });
     expect(r).not.toBeNull();
-    const paths = r!.extArgs.filter((_, i) => i % 2 === 1);
-    expect(r!.extArgs.filter((_, i) => i % 2 === 0).every((f) => f === "-e")).toBe(true);
-    expect(paths[0]!.endsWith("security_extension.ts")).toBe(true);
-    expect(paths.some((p) => p.endsWith("browser_extension.ts"))).toBe(false);
-    expect(paths.some((p) => p.endsWith("secret_intake_extension.ts"))).toBe(false);
-    expect(paths.some((p) => p.endsWith("sandbox_grant_extension.ts"))).toBe(false);
-    expect(paths.some((p) => p.endsWith("knowledge_extension.ts"))).toBe(true);
-    expect(paths.some((p) => p.endsWith("fleet_extension.ts"))).toBe(true);
+    const paths = r!.session.convenience;
+    expect(r!.session.protects).toContain("mcp_result_gate");
+    expect(paths.some((p) => p === "browser_extension")).toBe(false);
+    expect(paths.some((p) => p === "secret_intake_extension")).toBe(false);
+    expect(paths.some((p) => p === "sandbox_grant_extension")).toBe(false);
+    expect(paths.some((p) => p === "knowledge_extension")).toBe(true);
+    expect(paths.some((p) => p === "fleet_extension")).toBe(true);
     // The one notice reaches stderr here or comes back in `notices` for runTui to print: one line in total.
     const lines = [...err.split("\n").filter((l) => l.trim()), ...r!.notices];
     expect(lines.length).toBe(1);
@@ -166,10 +158,10 @@ describe("A7: a headless engine gets no browser and no secret intake, with one s
   test("GUI engine: browser loads, secret intake stays out (documented TUI exclusion), no notice", async () => {
     const eng = engineFake({ browser: true, secretIntake: true, creator: false, codeGraphAgent: false });
     let err = "";
-    const r = await attachEngine({ env: { HOME: emptyRoot() }, repo: join(import.meta.dir, "..", ".."), gate: assets().gate, pid: process.pid, stderr: (s) => (err += s), find: async () => disc, fetchFn: eng.fetchFn });
-    const paths = r!.extArgs.filter((_, i) => i % 2 === 1);
-    expect(paths.some((p) => p.endsWith("browser_extension.ts"))).toBe(true);
-    expect(paths.some((p) => p.endsWith("secret_intake_extension.ts"))).toBe(false);
+    const r = await attachEngine({ env: { HOME: emptyRoot() }, pid: process.pid, stderr: (s) => (err += s), find: async () => disc, fetchFn: eng.fetchFn });
+    const paths = r!.session.convenience;
+    expect(paths.some((p) => p === "browser_extension")).toBe(true);
+    expect(paths.some((p) => p === "secret_intake_extension")).toBe(false);
     expect(err).toBe("");
     expect(r!.notices).toEqual([]);
     await r!.detach();
@@ -178,7 +170,7 @@ describe("A7: a headless engine gets no browser and no secret intake, with one s
   test("engine refuses the attach: null and one stderr line (the TUI then starts as today)", async () => {
     let err = "";
     const fetchFn = (async () => new Response("no", { status: 403 })) as unknown as typeof fetch;
-    const r = await attachEngine({ env: { HOME: emptyRoot() }, repo: join(import.meta.dir, "..", ".."), gate: assets().gate, pid: process.pid, stderr: (s) => (err += s), find: async () => disc, fetchFn });
+    const r = await attachEngine({ env: { HOME: emptyRoot() }, pid: process.pid, stderr: (s) => (err += s), find: async () => disc, fetchFn });
     expect(r).toBeNull();
     expect(err.split("\n").filter((l) => l.trim()).length).toBe(1);
   });

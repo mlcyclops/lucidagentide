@@ -4,10 +4,10 @@ name: Meet relay checks
 
 on:
   push:
-    branches: [master]
+    branches: [master, staging/rust-integration]
     paths: ["native/lucid-relay/**", ".github/workflows/meet-relay-conformance.yml"]
   pull_request:
-    branches: [master]
+    branches: [master, staging/rust-integration]
     paths: ["native/lucid-relay/**", ".github/workflows/meet-relay-conformance.yml"]
   workflow_dispatch:
 

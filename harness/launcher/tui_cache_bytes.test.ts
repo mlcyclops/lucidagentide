@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // harness/launcher/tui_cache_bytes.test.ts - P-TUI.1 Addendum 1 (KV cache in `lucid tui`).
-// C1: the gated terminal loads the same cache overlay file the GUI master's ompConfigArgs loads
+// C1: the gated terminal loads the same cache overlay file the GUI master's ompConfigs loads
 //     (harness/omp/acp_config.yml), so providers.anthropic.cacheKeepalive and compaction.idleEnabled are false
 //     after omp merges every --config file in order.
 // C3: no per-launch bytes in the appended policy or the overlays: two launches in different working folders and
@@ -24,7 +24,7 @@ const BASE_ENV = { LUCID_TUI_ENGINE: "0" };
 async function launchArgv(cwd: string, env: Record<string, string>, attach?: RunTuiOpts["attach"]): Promise<string[]> {
   let argv: string[] = [];
   const fn: SpawnFn = (_cmd, args) => {
-    argv = args.slice(ompHeadLength(["omp", ...args], process.platform) - 1);
+    argv = args.slice(ompHeadLength(["omp", ...args]) - 1);
     return { on(ev: string, cb: (a: unknown) => void) { if (ev === "exit") queueMicrotask(() => cb(0)); } };
   };
   expect(await runTui({ scannerProbe: async () => ({ ok: true }), spawnFn: fn, cwd, env: { ...BASE_ENV, ...env }, sandbox: NOOP_SANDBOX, stderr: () => {}, ...(attach ? { attach } : {}) })).toBe(0);
@@ -60,7 +60,7 @@ describe("C1 (Ruling 3): lucid tui carries the cache settings from cache_config.
 
   test("an unattached lucid tui gets no approval, tools.commands, edit.mode, task.isolation or ask setting from any --config", async () => {
     const argv = await launchArgv(process.cwd(), {});
-    for (const f of flagValues(argv, "--config")) {
+    for (const f of flagValues(argv, "--config").filter((c) => !c.endsWith("session_config.yml"))) { // every session's sub-agent settings (ADR-0853)
       const y = (Bun.YAML.parse(readFileSync(f, "utf8")) ?? {}) as Record<string, Record<string, unknown> | undefined>;
       expect(y.tools?.approval, `${f}: tools.approval`).toBeUndefined();
       expect(y.tools?.commands, `${f}: tools.commands`).toBeUndefined();
@@ -76,18 +76,17 @@ describe("Ruling 4: an attached TUI that loads the browser extension gets the GU
   // The browser_* approval keys acp_config.yml set before Ruling 4 (base 0708ccb58: browser_open is the one gated,
   // exec-tier browser tool, harness/omp/browser_extension.ts:15-20; the iterate tools are read-tier and unprompted).
   const BROWSER_APPROVALS = ["browser_open"];
-  const omp = join(assets().repo, "harness", "omp");
-  const browserExt = join(omp, "browser_extension.ts");
-  /** An engine attach whose extension list is the gate plus `extra`, without a real engine. */
+  const loaded = (argv: string[]): string[] => (argv[argv.indexOf("--lucid-extensions") + 1] ?? "").split(",");
+  /** An engine attach whose session loads `extra` (extension names), without a real engine. */
   const fakeAttach = (extra: string[]): RunTuiOpts["attach"] => (async () => ({
-    env: {}, extArgs: ["-e", assets().gate, ...extra.flatMap((p) => ["-e", p])], notices: [], secretNotice: null, detach: async () => {},
+    env: {}, session: { protects: ["mcp_result_gate"], convenience: extra }, notices: [], secretNotice: null, detach: async () => {},
   })) as unknown as RunTuiOpts["attach"];
   const mergedSettings = (argv: string[]) => flagValues(argv, "--config").reduce<Record<string, unknown>>((m, f) => merge(m, (Bun.YAML.parse(readFileSync(f, "utf8")) ?? {}) as Record<string, unknown>), {});
   const approvals = (argv: string[]) => ((mergedSettings(argv).tools as Record<string, unknown> | undefined)?.approval ?? {}) as Record<string, unknown>;
 
   test("with browser_extension.ts on the argv, every browser approval the GUI has is prompt", async () => {
-    const argv = await launchArgv(process.cwd(), { LUCID_TUI_ENGINE: "1" }, fakeAttach([browserExt]));
-    expect(argv).toContain(browserExt);
+    const argv = await launchArgv(process.cwd(), { LUCID_TUI_ENGINE: "1" }, fakeAttach(["browser_extension"]));
+    expect(loaded(argv)).toContain("browser_extension");
     const got = approvals(argv);
     for (const k of BROWSER_APPROVALS) expect(got[k], `tools.approval.${k}`).toBe("prompt");
     // only browser keys: the non-browser approvals stay off the TUI
@@ -95,8 +94,8 @@ describe("Ruling 4: an attached TUI that loads the browser extension gets the GU
   });
 
   test("without browser_extension.ts the attached argv has no approval keys", async () => {
-    const argv = await launchArgv(process.cwd(), { LUCID_TUI_ENGINE: "1" }, fakeAttach([join(omp, "knowledge_extension.ts")]));
-    expect(argv).not.toContain(browserExt);
+    const argv = await launchArgv(process.cwd(), { LUCID_TUI_ENGINE: "1" }, fakeAttach(["knowledge_extension"]));
+    expect(loaded(argv)).not.toContain("browser_extension");
     expect(Object.keys(approvals(argv))).toEqual([]);
   });
 });

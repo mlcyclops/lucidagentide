@@ -1,0 +1,18 @@
+{"ok":true,"data":{
+ "gateway":[{"id":"asksage","name":"AskSage · Gov gateway","env":"ASKSAGE_API_KEY","oauthId":"","canOauth":false,"oauthActive":false,"keySet":false}],
+ "majors":[
+  {"id":"openai","name":"OpenAI · ChatGPT","env":"OPENAI_API_KEY","oauthId":"openai-codex","canOauth":true,"deviceOauthId":"openai-codex-device","oauthActive":true,"oauthIdentity":"alex@example.com","keySet":false},
+  {"id":"google","name":"Google · Gemini","env":"GEMINI_API_KEY","oauthId":"","canOauth":false,"oauthActive":false,"keySet":true,"keyLast4":"9xQz"},
+  {"id":"anthropic","name":"Anthropic · Claude","env":"ANTHROPIC_API_KEY","oauthId":"anthropic","canOauth":true,"oauthActive":true,"keySet":true,"keyLast4":"AbCd"},
+  {"id":"google-vertex","name":"Google Cloud · Gemini Enterprise","env":"GOOGLE_CLOUD_API_KEY","oauthId":"","canOauth":false,"oauthActive":false,"keySet":false,
+   "fields":[{"env":"GOOGLE_CLOUD_PROJECT","label":"GCP project ID","set":true,"value":"my-project-123"},{"env":"GOOGLE_CLOUD_LOCATION","label":"Location","set":false}]},
+  {"id":"perplexity","name":"Perplexity · Sonar","env":"PERPLEXITY_API_KEY","oauthId":"perplexity","canOauth":false,"oauthActive":false,"keySet":false}
+ ],
+ "others":[
+  {"id":"openrouter","name":"OpenRouter","env":"OPENROUTER_API_KEY","oauthId":"openrouter","canOauth":true,"oauthActive":false,"keySet":true,"keyLast4":"r0ut"},
+  {"id":"deepseek","name":"DeepSeek","env":"DEEPSEEK_API_KEY","oauthId":"deepseek","canOauth":false,"oauthActive":false,"keySet":false},
+  {"id":"elevenlabs","name":"ElevenLabs · Voice","env":"ELEVENLABS_API_KEY","oauthId":"","canOauth":false,"oauthActive":false,"keySet":false},
+  {"id":"typesafe","name":"TypeSafe · Jev judgment","env":"TYPESAFE_API_KEY","oauthId":"","canOauth":false,"oauthActive":false,"keySet":false}
+ ],
+ "vault":{"custody":"libsecret","state":"ok"}
+}}

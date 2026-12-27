@@ -1,101 +1,56 @@
 // Copyright (c) 2026 TechLead 187 LLC
 // SPDX-License-Identifier: BUSL-1.1
 //
-// P-TUI.1: the ONE ordered table of the master omp session's `-e` extensions. The GUI master
-// (acp_backend start()) and an engine-attached `lucid tui` both build their argv from it, so the two
-// cannot drift. Pure: no dev.ts / acp_backend imports. Per-extension rationale lives with each extension
-// in harness/omp/; the rules here are only "who gets it".
-//
-// The gate is a required string and always first: a caller with no gate path REFUSES the spawn
-// (invariant 3, fail-closed, ADR-0356) instead of calling this. Every other entry is fail-soft.
-import { existsSync } from "node:fs";
-import { AGENT_BUILDER_POLICY, BUILD_POLICY, DATA_INTEGRATION_POLICY, DELEGATION_POLICY, ENGAGEMENT_POLICY, JEV_POLICY, PREVIEW_POLICY, SLASH_COMMAND_POLICY } from "../harness/prompt/assembler.ts";
+// P-TUI.1 (ADR-0868): what an engine-attached `lucid tui` shares with the GUI master omp session. Which extensions a
+// session has is harness/launcher/omp_start.ts (P-GATE.2, ADR-0853); the GUI master is its chatSession and an attached
+// TUI is that same session minus the documented exclusions, so the two cannot drift. Pure: no dev.ts / acp_backend
+// imports.
+import { DELEGATION_POLICY, AGENT_BUILDER_POLICY, BUILD_POLICY, DATA_INTEGRATION_POLICY, ENGAGEMENT_POLICY, JEV_POLICY, PREVIEW_POLICY, SLASH_COMMAND_POLICY } from "../harness/prompt/assembler.ts";
+import { chatSession, type SessionStart } from "../harness/launcher/omp_start.ts";
 
 /** The master session's `--append-system-prompt` text: byte-stable layer-3 policy, no per-session bytes (no time,
  *  folder, session id or agent name), so it caches. The GUI master and an engine-attached `lucid tui` pass this one
  *  constant. It starts with the launcher's APPENDED_POLICY (DELEGATION then BUILD), which an unattached TUI passes. */
 export const MASTER_APPENDED_POLICY = `${DELEGATION_POLICY}\n\n${BUILD_POLICY}\n\n${PREVIEW_POLICY}\n\n${ENGAGEMENT_POLICY}\n\n${AGENT_BUILDER_POLICY}\n\n${SLASH_COMMAND_POLICY}\n\n${DATA_INTEGRATION_POLICY}\n\n${JEV_POLICY}`;
 
-export type ExtSurface = "gui" | "tui";
-export type ExtId = "gate" | "mcp_result_gate" | "asksage" | "azure_entra" | "preview" | "codegraph" | "knowledge"
-  | "artifact_tools" | "agent_builder" | "slash_command" | "fleet" | "sandbox_grant" | "interject" | "checkin"
-  | "commit_gate" | "browser" | "secret_intake" | "design" | "drift" | "openfilm" | "img2threejs" | "tool_meta"
-  | "judgment" | "stream_beat" | "usage_capture" | "vault_redact";
-
-export interface MasterExtOpts {
-  gate: string;
-  surface: ExtSurface;
-  hasMain: boolean;
-  creator: boolean;
-  codeGraphAgent: boolean;
-  asset: (file: string) => string | null;
-  exists?: (p: string) => boolean;
-}
-export interface MasterExtPlan { args: string[]; ids: ExtId[]; omitted: { id: ExtId; reason: string }[] }
-
-/** Never loaded by a TUI master:
+/** Never loaded by a TUI master, whatever the engine:
  *  - sandbox_grant: sandbox_grant_dir widens the GUI master's OWN sandbox through the engine's grant dialog
  *    (acp_backend askSandboxGrant); a TUI omp is not that sandboxed child, so the grant would land nowhere.
  *  - secret_intake: request_secret's dialog rides the master turn's event stream (acp_backend
  *    requestSecretDialog, fed by secret_routes `emit`), and its URL + master-only token ride only the GUI
- *    master's spawn env (secret_routes masterSecretRequestEnv). The engine runs no session for a TUI. */
-export const TUI_EXCLUDED: readonly ExtId[] = ["sandbox_grant", "secret_intake"];
-
-type Need = "codegraph" | "main" | "creator";
-// Order is the master argv order (gate first, vault_redact last: it rewrites what every hook produced).
-const TABLE: readonly { id: ExtId; file: string; needs?: readonly Need[]; always?: true }[] = [
-  { id: "gate", file: "" },
-  { id: "mcp_result_gate", file: "mcp_result_gate.ts" },
-  // `always`: the GUI master passed these two without an existence check (fail-soft providers); kept so.
-  { id: "asksage", file: "asksage_extension.ts", always: true },
-  { id: "azure_entra", file: "azure_entra_extension.ts", always: true },
-  { id: "preview", file: "preview_extension.ts" },
-  { id: "codegraph", file: "codegraph_extension.ts", needs: ["codegraph"] },
-  { id: "knowledge", file: "knowledge_extension.ts" },
-  { id: "artifact_tools", file: "artifact_tools_extension.ts" },
-  { id: "agent_builder", file: "agent_builder_extension.ts" },
-  { id: "slash_command", file: "slash_command_extension.ts" },
-  { id: "fleet", file: "fleet_extension.ts" },
-  { id: "sandbox_grant", file: "sandbox_grant_extension.ts" },
-  { id: "interject", file: "interject_extension.ts" },
-  { id: "checkin", file: "checkin_extension.ts" },
-  { id: "commit_gate", file: "commit_gate_extension.ts" },
-  { id: "browser", file: "browser_extension.ts", needs: ["main"] },
-  { id: "secret_intake", file: "secret_intake_extension.ts", needs: ["main"] },
-  { id: "design", file: "design_extension.ts", needs: ["creator"] },
-  { id: "drift", file: "drift_extension.ts", needs: ["creator"] },
-  { id: "openfilm", file: "openfilm_extension.ts", needs: ["creator"] },
-  { id: "img2threejs", file: "img2threejs_extension.ts", needs: ["creator"] },
-  { id: "tool_meta", file: "tool_meta_extension.ts" },
-  { id: "judgment", file: "judgment_extension.ts" },
-  { id: "stream_beat", file: "stream_beat_extension.ts" },
-  { id: "usage_capture", file: "usage_capture_extension.ts" },
-  { id: "vault_redact", file: "vault_redact_extension.ts" },
-];
-
-const TUI_WHY: Partial<Record<ExtId, string>> = {
-  sandbox_grant: "tui: grants widen the GUI master's own sandbox",
-  secret_intake: "tui: the dialog rides the GUI master turn's event stream",
+ *    master's spawn env (secret_routes masterSecretRequestEnv). The engine runs no session for a TUI.
+ *  - open_work: it tells the engine what the chat's omp still has open, so the engine can stop an idle chat omp
+ *    (docs/parity/lean-start.md). A TUI's omp is the terminal's, not the engine's to stop. */
+export const TUI_EXCLUDED: Readonly<Record<string, string>> = {
+  sandbox_grant_extension: "tui: grants widen the GUI master's own sandbox",
+  secret_intake_extension: "tui: the dialog rides the GUI master turn's event stream",
+  open_work_extension: "tui: the engine stops only its own chat omp",
 };
+/** Need the GUI window (Electron main): off on a headless engine. */
+const NEEDS_MAIN = ["browser_extension", "secret_intake_extension"];
+/** Need a Creator build. */
+const NEEDS_CREATOR = ["design_extension", "drift_extension", "openfilm_extension", "img2threejs_extension"];
 
-export function masterExtensionArgs(o: MasterExtOpts): MasterExtPlan {
-  const exists = o.exists ?? existsSync;
-  const args = ["-e", o.gate];
-  const ids: ExtId[] = ["gate"];
-  const omitted: { id: ExtId; reason: string }[] = [];
-  for (const e of TABLE.slice(1)) {
-    let reason: string | null = null;
-    if (e.needs?.includes("codegraph") && !o.codeGraphAgent) reason = "codegraph agent off";
-    else if (e.needs?.includes("main") && !o.hasMain) reason = "headless engine (no GUI window)";
-    else if (e.needs?.includes("creator") && !o.creator) reason = "not a Creator build";
-    else if (o.surface === "tui" && TUI_EXCLUDED.includes(e.id)) reason = TUI_WHY[e.id]!;
-    const p = reason ? null : o.asset(e.file);
-    if (!reason && (!p || (!exists(p) && !(e.always && o.surface === "gui")))) reason = "missing file";
-    if (reason) { omitted.push({ id: e.id, reason }); continue; }
-    args.push("-e", p!);
-    ids.push(e.id);
+export interface TuiMasterOpts { hasMain: boolean; creator: boolean; codeGraph: boolean }
+export interface TuiMasterSession {
+  protects: SessionStart["protects"];
+  convenience: string[];
+  /** The chat session's extensions this TUI does not load, each with why. */
+  omitted: { name: string; reason: string }[];
+}
+
+/** The engine-attached TUI's session: the GUI master's chatSession, minus TUI_EXCLUDED and what the engine lacks. */
+export function tuiMasterSession(o: TuiMasterOpts): TuiMasterSession {
+  const chat = chatSession({ codeGraph: o.codeGraph });
+  const convenience: string[] = [];
+  const omitted: { name: string; reason: string }[] = [];
+  for (const name of chat.convenience) {
+    const reason = NEEDS_MAIN.includes(name) && !o.hasMain ? "headless engine (no GUI window)"
+      : NEEDS_CREATOR.includes(name) && !o.creator ? "not a Creator build"
+      : TUI_EXCLUDED[name] ?? null;
+    if (reason) omitted.push({ name, reason }); else convenience.push(name);
   }
-  return { args, ids, omitted };
+  return { protects: chat.protects, convenience, omitted };
 }
 
 /** The engine env vars dev.ts sets for the master child after it binds (the extensions' loopback URLs and the

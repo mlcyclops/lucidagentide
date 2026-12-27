@@ -1,0 +1,4 @@
+FROM docker.io/library/archlinux:latest
+RUN pacman -Syu --noconfirm --needed webkit2gtk-4.1 gtk3 xorg-server-xvfb xorg-xwd imagemagick weston gcc pkgconf xdotool mesa xorg-xdpyinfo procps-ng python && pacman -Scc --noconfirm
+RUN pacman -Sy --noconfirm --needed openbox && pacman -Scc --noconfirm
+RUN pacman -Sy --noconfirm --needed xorg-xwayland && pacman -Scc --noconfirm

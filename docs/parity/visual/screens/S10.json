@@ -1,0 +1,61 @@
+{
+ "id": "S10",
+ "title": "Agents rail on the right (one agent: no fixture has three)",
+ "old": {
+  "manifest": "CHAT",
+  "entry": "CHAT-IDLE-COMPOSER",
+  "upto": 0
+ },
+ "new": {
+  "steps": []
+ },
+ "elements": [
+  {
+   "name": "agents.rail",
+   "old": {
+    "css": "#inspector"
+   },
+   "new": {
+    "panel": "lucid-inspector"
+   }
+  },
+  {
+   "name": "agents.expand",
+   "old": {
+    "css": "#railExpand"
+   },
+   "new": {
+    "label": "Expand panel",
+    "role": "Button"
+   }
+  },
+  {
+   "name": "agents.toggle",
+   "old": {
+    "css": "#railAgents"
+   },
+   "new": {
+    "label": "Show metrics",
+    "role": "Button"
+   }
+  },
+  {
+   "name": "agents.tile",
+   "old": {
+    "css": ".agr-tile:not(.agr-add)"
+   },
+   "new": {
+    "contains": "sample-platform"
+   }
+  },
+  {
+   "name": "agents.add",
+   "old": {
+    "css": ".agr-add"
+   },
+   "new": {
+    "contains": "Add agent"
+   }
+  }
+ ]
+}
