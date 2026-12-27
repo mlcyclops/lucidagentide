@@ -168,44 +168,48 @@ pub(super) fn card(
     let id = Id::NULL.with(("plg-card", c.id));
     let natural = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(height);
     let filler = (height - natural).max(0.0);
-    let out = ui.vertical(|ui| {
-        ui.set_width(w);
-        ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
-        art(ui, ctx, pictures, w, c.art, c.name);
-        Frame::new()
-            .inner_margin(Margin {
-                left: 15,
-                right: 15,
-                top: 13,
-                bottom: 14,
-            })
-            .show(ui, |ui| {
-                ui.set_width(w - 30.0);
-                SUBTITLE
-                    .weight(700.0)
-                    .line_label(ui, c.name, tok(ctx, "txt"));
-                ui.add_space(3.0);
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
-                    let mono = lucid_ui_kit::type_scale::MICRO.mono().spacing(1.26);
-                    upper(ui, mono, c.kind, tok(ctx, "cyan"));
-                    if let Some((text, colour)) = c.chip {
-                        chip(ui, text, colour);
+    // The list is filtered and read again while it shows: a press stays with the plugin it began on.
+    let out = lucid_ui_kit::parts::keyed(ui, ("plg-card", c.id), |ui| {
+        ui.vertical(|ui| {
+            ui.set_width(w);
+            ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
+            art(ui, ctx, pictures, w, c.art, c.name);
+            Frame::new()
+                .inner_margin(Margin {
+                    left: 15,
+                    right: 15,
+                    top: 13,
+                    bottom: 14,
+                })
+                .show(ui, |ui| {
+                    ui.set_width(w - 30.0);
+                    SUBTITLE
+                        .weight(700.0)
+                        .line_label(ui, c.name, tok(ctx, "txt"));
+                    ui.add_space(3.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
+                        let mono = lucid_ui_kit::type_scale::MICRO.mono().spacing(1.26);
+                        upper(ui, mono, c.kind, tok(ctx, "cyan"));
+                        if let Some((text, colour)) = c.chip {
+                            chip(ui, text, colour);
+                        }
+                    });
+                    ui.add_space(9.0);
+                    NOTE.line(1.5).label(ui, c.pitch, tok(ctx, "txt-2"));
+                    if !c.lucid.is_empty() {
+                        ui.add_space(10.0);
+                        lucid_line(ui, ctx, c.lucid);
                     }
+                    ui.add_space(filler + 12.0);
+                    let line =
+                        ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+                    ui.painter().rect_filled(line.0, 0.0, tok(ctx, "line-soft"));
+                    ui.add_space(12.0);
+                    ui.spacing_mut().item_spacing = vec2(10.0, 8.0);
+                    foot(ui);
                 });
-                ui.add_space(9.0);
-                NOTE.line(1.5).label(ui, c.pitch, tok(ctx, "txt-2"));
-                if !c.lucid.is_empty() {
-                    ui.add_space(10.0);
-                    lucid_line(ui, ctx, c.lucid);
-                }
-                ui.add_space(filler + 12.0);
-                let line = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
-                ui.painter().rect_filled(line.0, 0.0, tok(ctx, "line-soft"));
-                ui.add_space(12.0);
-                ui.spacing_mut().item_spacing = vec2(10.0, 8.0);
-                foot(ui);
-            });
+        })
     });
     let rect = out.response.rect;
     let border = if ui.rect_contains_pointer(rect) {
