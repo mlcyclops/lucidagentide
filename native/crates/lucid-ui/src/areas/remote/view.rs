@@ -24,6 +24,7 @@ use super::links::{self, Invite};
 use super::share::{Busy, Share};
 use crate::areas::chat::parts::guest::GuestsHold;
 use crate::areas::{AreaCtx, ShellEvent};
+use crate::old_window::{Place, button_to};
 
 const UNREACHABLE: &str = "Couldn't reach the backend. Is the GUI server running?";
 
@@ -428,6 +429,8 @@ fn ready(
                 ui,
                 "This relay needs a signed-in account, and signing in is not in this app yet. Change to a self-hosted relay, or share from the Electron app.",
             );
+            let place = Place::new("Share session (live)", "share");
+            button_to(ui, ctx, "Sign in and share", place);
         }
     });
     let idle = share.busy.is_none() && !share.cached;

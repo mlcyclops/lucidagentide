@@ -47,6 +47,7 @@ use super::events::ChatEvent;
 use crate::areas::{AreaCtx, ShellEvent};
 
 pub(crate) mod guest;
+mod old_window;
 mod open_in_editor;
 mod palette;
 pub(crate) mod retry_released;
@@ -58,6 +59,7 @@ mod view_code;
 pub(super) fn all() -> Vec<Box<dyn ChatPart>> {
     vec![
         Box::new(guest::Part::default()),
+        Box::new(old_window::Part),
         Box::new(palette::Part::default()),
         Box::new(retry_released::Part::default()),
         Box::new(open_in_editor::Part::default()),

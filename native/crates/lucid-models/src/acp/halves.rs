@@ -47,6 +47,47 @@ impl Halves {
     }
 }
 
+/// Joins the pieces of one text without ever showing half of an emoji that goes on in the next piece.
+#[derive(Debug, Default)]
+pub struct PieceJoiner {
+    half: Option<u16>,
+}
+
+impl PieceJoiner {
+    /// The piece as it can be shown: without the half it ends in, which comes with the next piece.
+    pub fn push(&mut self, piece: &str, halves: Option<Halves>) -> String {
+        if piece.is_empty() {
+            return String::new();
+        }
+        let mut out = String::with_capacity(piece.len() + 4);
+        let mut rest = piece;
+        if let Some(last) = self.half.take() {
+            let first = halves.and_then(|h| h.first);
+            let whole = first.and_then(|first| Halves::join(last, first));
+            match (whole, piece.strip_prefix('\u{fffd}')) {
+                (Some(emoji), Some(after)) => {
+                    out.push(emoji);
+                    rest = after;
+                }
+                _ => out.push('\u{fffd}'),
+            }
+        }
+        if let Some(last) = halves.and_then(|h| h.last)
+            && let Some(before) = rest.strip_suffix('\u{fffd}')
+        {
+            self.half = Some(last);
+            rest = before;
+        }
+        out.push_str(rest);
+        out
+    }
+
+    /// What the text ends in, when a half never went on.
+    pub fn finish(&mut self) -> Option<String> {
+        self.half.take().map(|_| '\u{fffd}'.to_string())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -71,5 +112,27 @@ mod tests {
         }
         assert_eq!(Halves::join(0xD83E, 0xDD80), Some('🦀'));
         assert_eq!(Halves::join(0xDD80, 0xD83E), None);
+    }
+
+    #[test]
+    fn a_half_waits_for_the_next_piece() {
+        let first = |unit| Halves {
+            first: Some(unit),
+            last: None,
+        };
+        let last = |unit| Halves {
+            first: None,
+            last: Some(unit),
+        };
+        let mut joiner = PieceJoiner::default();
+        assert_eq!(joiner.push("crab \u{fffd}", Some(last(0xD83E))), "crab ");
+        assert_eq!(joiner.push("", None), "");
+        assert_eq!(joiner.push("\u{fffd}!", Some(first(0xDD80))), "🦀!");
+        assert_eq!(joiner.finish(), None);
+        assert_eq!(joiner.push("a\u{fffd}", Some(last(0xD83E))), "a");
+        assert_eq!(joiner.push("b", None), "\u{fffd}b");
+        assert_eq!(joiner.push("a real \u{fffd}", None), "a real \u{fffd}");
+        assert_eq!(joiner.push("c\u{fffd}", Some(last(0xD83E))), "c");
+        assert_eq!(joiner.finish().as_deref(), Some("\u{fffd}"));
     }
 }

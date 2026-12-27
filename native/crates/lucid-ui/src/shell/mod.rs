@@ -46,6 +46,7 @@ use crate::areas::{
     self, Area, AreaCtx, AreaId, Engine, FileDialogs, MemPrefs, NoDialogs, PressArea, Relaunch,
     RelaunchOutcome, RelaunchTicket, Requests, ShellEvent, UiPrefs,
 };
+use crate::old_window::{self, OldPage, Place};
 
 /// The window title, `BUILD.displayName` of the Lucid Agent flavor (`desktop/build_flavor.ts`).
 pub const WINDOW_TITLE: &str = "Lucid Agent";
@@ -190,6 +191,8 @@ pub struct Shell {
     zoom_shown: bool,
     /// Where the model chip is, for what hangs from it.
     model_chip: Option<Rect>,
+    /// The old window, while a place that is not ported is open.
+    old: Option<OldPage>,
     /// The layer that had the keyboard focus last frame: egui drops the focus on Escape before
     /// anything is drawn.
     focus_layer: Option<LayerId>,
@@ -248,6 +251,7 @@ impl Shell {
             bar_end_w: 260.0,
             zoom_shown: false,
             model_chip: None,
+            old: None,
             focus_layer: None,
         }
     }
@@ -356,8 +360,39 @@ impl Shell {
         theme::palette(self.theme.id).unwrap_or_else(theme::lucid_dark)
     }
 
+    /// Opens the old window for an area that is not ported. `false`: the area opens here.
+    fn instead(&self, id: AreaId) -> bool {
+        let place = old_window::of_area(id).filter(|_| self.requests.has_old_window());
+        let opens = place.is_some();
+        if let Some(place) = place {
+            self.requests.raise(ShellEvent::of(place));
+        }
+        opens
+    }
+
+    /// Shows `place` in the old window, over everything under the title bar.
+    fn open_old(&mut self, ctx: &egui::Context, place: Place) {
+        // A dialog would lie over the page, and hide it.
+        self.nav = self.nav.back();
+        if let Some(old) = &mut self.old {
+            old.go(place);
+        } else {
+            self.old = OldPage::open(ctx, place);
+            if self.old.is_none() {
+                self.toasts.push(ToastOpts::new(
+                    "The engine is not ready",
+                    "Try again in a moment.",
+                ));
+            }
+        }
+        ctx.request_repaint();
+    }
+
     /// Shows `id` in its place, or closes it when it already shows: a press on its button.
     fn open_area(&mut self, ctx: &egui::Context, id: AreaId) {
+        if self.instead(id) {
+            return;
+        }
         match id {
             // Ask Lucid docks or floats over whatever is open; it never replaces it.
             AreaId::AskLucid => self.floating = (self.floating != Some(id)).then_some(id),
@@ -370,6 +405,9 @@ impl Shell {
 
     /// Shows `id` in its place.
     fn show_area(&mut self, id: AreaId) {
+        if self.instead(id) {
+            return;
+        }
         match id {
             AreaId::AskLucid => self.floating = Some(id),
             _ if form(id) == Form::Sidebar => {
@@ -411,6 +449,7 @@ impl Shell {
             ui.ctx().options_mut(|o| o.zoom_with_keyboard = false);
             self.applied = Some(self.theme.id);
         }
+        self.requests.set_old_window(old_window::offered(ui.ctx()));
         self.frame.load(self.prefs.as_ref());
     }
 
@@ -438,6 +477,10 @@ impl Shell {
         self.shortcuts(ui);
         self.run_background(ui, palette, time);
 
+        // A tooltip of the bar would lie over the old window, and hide it.
+        if self.old.is_some() {
+            ui.style_mut().interaction.tooltip_delay = f32::INFINITY;
+        }
         // Under a dialog the bar is drawn last instead: the window has no other frame to move,
         // minimize or close it by.
         let bar_on_top = self.nav.overlay();
@@ -459,16 +502,7 @@ impl Shell {
         // First, so that Esc in a dock does not reach what lies under it.
         let docks = self.docks(ui, palette, window, time);
         let mut avoid = docks.clone();
-        let rect = if form(self.nav.main()) == Form::Full {
-            CentralPanel::default()
-                .frame(Frame::NONE.fill(color(palette, "bg-0")))
-                .show(ui, |ui| self.full_view(ui, palette))
-                .inner
-        } else {
-            let r = self.body(ui, palette, now_ms, &mut avoid);
-            surfaces.extend(regions(self.nav.main(), &r, titlebar));
-            r.main
-        };
+        let rect = self.center(ui, palette, now_ms, titlebar, &mut avoid, &mut surfaces);
         if surfaces.is_empty() {
             surfaces.push(surface(self.nav.main().title(), "", rect));
         }
@@ -555,6 +589,33 @@ impl Shell {
             .iter_mut()
             .flat_map(|a| a.docks_ui(ui, window, &ctx))
             .collect()
+    }
+
+    /// Under the title bar: the old window, a full view, or the conversation with what is around it.
+    fn center(
+        &mut self,
+        ui: &mut Ui,
+        palette: &'static Palette,
+        now_ms: i64,
+        titlebar: Rect,
+        avoid: &mut Vec<Rect>,
+        surfaces: &mut Vec<Surface>,
+    ) -> Rect {
+        if self.old.is_some() {
+            CentralPanel::default()
+                .frame(Frame::NONE.fill(color(palette, "bg-0")))
+                .show(ui, |ui| self.old_page(ui, palette))
+                .inner
+        } else if form(self.nav.main()) == Form::Full {
+            CentralPanel::default()
+                .frame(Frame::NONE.fill(color(palette, "bg-0")))
+                .show(ui, |ui| self.full_view(ui, palette))
+                .inner
+        } else {
+            let r = self.body(ui, palette, now_ms, avoid);
+            surfaces.extend(regions(self.nav.main(), &r, titlebar));
+            r.main
+        }
     }
 
     /// `liveDockEscapes`: Escape in the page or in the side panel is not the dock's.
@@ -786,8 +847,9 @@ impl Shell {
         for url in self.requests.take_external() {
             ui.ctx().open_url(egui::OpenUrl::new_tab(url));
         }
-        // A toast must not end up in a picture sent to a phone (`.lucid-capturing`).
-        if !areas::remote::phone::capturing(ui.ctx()) {
+        // Over the old window a toast would hide the page. It waits for the way back; the page has its own.
+        // Nor must a toast end up in a picture sent to a phone (`.lucid-capturing`).
+        if self.old.is_none() && !areas::remote::phone::capturing(ui.ctx()) {
             self.toasts.show(ui.ctx(), palette);
         }
     }
@@ -815,6 +877,9 @@ impl Shell {
                 self.nav = self.nav.open(AreaId::Chat);
             }
             self.last_nav = self.nav;
+        }
+        if let Some(place) = events.iter().rev().find_map(|e| e.get::<Place>()) {
+            self.open_old(egui, place.clone());
         }
         let ctx = AreaCtx::new(palette, &self.requests, self.engine.as_ref())
             .with_prefs(self.prefs.as_ref())

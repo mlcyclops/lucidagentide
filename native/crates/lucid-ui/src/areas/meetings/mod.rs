@@ -278,12 +278,17 @@ impl Meetings {
                             self.read_list(ui, ctx, now);
                             self.read_detail(ui, ctx, now);
                         }
-                        Ok(refused) => Self::mark_failed(
-                            ctx,
-                            refused
-                                .error
-                                .unwrap_or_else(|| "The Meeting Hub did not answer.".to_owned()),
-                        ),
+                        Ok(refused) => {
+                            Self::mark_failed(
+                                ctx,
+                                refused.error.unwrap_or_else(|| {
+                                    "The Meeting Hub did not answer.".to_owned()
+                                }),
+                            );
+                            // A refusal can mean the Hub locked: reread, so open notes go with it.
+                            self.read_list(ui, ctx, now);
+                            self.read_detail(ui, ctx, now);
+                        }
                         Err(why) => Self::mark_failed(ctx, why),
                     }
                 }

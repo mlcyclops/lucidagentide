@@ -76357,6 +76357,46 @@
     "output": null
    },
    {
+    "input": "build01:443x",
+    "output": null
+   },
+   {
+    "input": "name:",
+    "output": null
+   },
+   {
+    "input": "name:80",
+    "output": {
+     "host": "name",
+     "sub": false
+    }
+   },
+   {
+    "input": "https:/exa mple.org",
+    "output": null
+   },
+   {
+    "input": "metadata",
+    "output": {
+     "host": "metadata",
+     "sub": false
+    }
+   },
+   {
+    "input": "fd00:42::42",
+    "output": {
+     "host": "fd00:42::42",
+     "sub": false
+    }
+   },
+   {
+    "input": "169.254.42.42",
+    "output": {
+     "host": "169.254.42.42",
+     "sub": false
+    }
+   },
+   {
     "input": "example.com",
     "output": {
      "host": "example.com",
@@ -80463,19 +80503,18 @@
     },
     "output": {
      "version": 1,
-     "entries": [
-      {
-       "id": "a",
-       "kind": "domain",
-       "pattern": "example.com",
-       "zone": "external",
-       "scope": "always"
-      }
-     ],
+     "entries": [],
      "posture": {
       "allowAll": true,
       "allowWebSearch": true
-     }
+     },
+     "dropped": [
+      " example.com ",
+      "no-id",
+      "(no name)",
+      "(no name)",
+      "(no name)"
+     ]
     }
    },
    {
@@ -80604,26 +80643,95 @@
     },
     "output": {
      "version": 1,
+     "entries": [],
+     "posture": {
+      "allowAll": true,
+      "allowWebSearch": true
+     },
+     "dropped": [
+      "x",
+      "y",
+      "z"
+     ]
+    }
+   },
+   {
+    "input": {
+     "entries": [
+      {
+       "id": "a",
+       "pattern": "x",
+       "scope": "projct"
+      },
+      {
+       "id": "b",
+       "pattern": "y",
+       "callBudget": "5"
+      },
+      {
+       "id": "c",
+       "pattern": "z",
+       "callBudget": null,
+       "scope": null
+      }
+     ]
+    },
+    "output": {
+     "version": 1,
+     "entries": [],
+     "posture": {
+      "allowAll": true,
+      "allowWebSearch": true
+     },
+     "dropped": [
+      "x",
+      "y",
+      "z"
+     ]
+    }
+   },
+   {
+    "input": {
+     "entries": [
+      {
+       "id": "a",
+       "pattern": "x",
+       "localAddress": true,
+       "loopbackAddress": false,
+       "noLookup": "true"
+      },
+      {
+       "id": "b",
+       "pattern": "  ",
+       "scope": 5
+      },
+      {
+       "id": "d",
+       "pattern": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+       "scope": "nope"
+      }
+     ]
+    },
+    "output": {
+     "version": 1,
      "entries": [
       {
        "id": "a",
        "kind": "domain",
        "pattern": "x",
        "zone": "external",
-       "scope": "always"
-      },
-      {
-       "id": "b",
-       "kind": "domain",
-       "pattern": "y",
-       "zone": "external",
-       "scope": "always"
+       "scope": "always",
+       "localAddress": true
       }
      ],
      "posture": {
       "allowAll": true,
       "allowWebSearch": true
-     }
+     },
+     "dropped": [
+      "(no name)",
+      "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+     ]
     }
    },
    {
