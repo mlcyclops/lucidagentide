@@ -3,13 +3,14 @@
 
 //! The front door: the program on the port the app knows, in front of the TypeScript engine
 //! (`desktop/dev.ts`) on a socket file. It passes every request on except those of a group the owner table gives to
-//! it.
+//! it: the groups `usage` ([`usage`]) and, in part, `reports` ([`reports`]).
 //!
 //! [`owners`] says which engine answers a request, [`proxy`] passes requests on, over connections it keeps, and
 //! [`engine`] starts the TypeScript engine and starts it again when it ends. [`link`] is the way to it, [`proof`] how it
 //! proves itself, and [`start_line`] what each program is told at its start. [`old_engine`] keeps two engines off one
 //! data folder and port, and [`parent`] ends this program with the one that started it. [`usage`] is the group `usage`,
-//! [`incidents`] the group `incidents`, and [`compare`] runs a group beside its owner before it changes hands.
+//! [`voice`] the Whisper part of the group `voice`, [`incidents`] the group `incidents`, and [`compare`] runs a
+//! group beside its owner before it changes hands.
 //!
 //! What it keeps to:
 //! - A request goes to the engine at most once, on a connection that no other request uses meanwhile. Nothing is retried
@@ -36,7 +37,9 @@ pub mod owners;
 pub mod parent;
 pub mod proof;
 pub mod proxy;
+pub mod reports;
 pub mod start_line;
 pub mod usage;
+pub mod voice;
 
 use log::log;

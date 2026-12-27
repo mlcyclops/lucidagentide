@@ -15,15 +15,14 @@ use super::text::{Text, visible_line};
 pub enum Meaning {
     /// This call.
     Once,
-    /// Every further call of this program, or of commands without one, until the turn ends. For a
-    /// command that is always asked about: this call.
+    /// Until the turn ends: every further command that starts only programs of this one and reaches
+    /// no further. When its programs cannot be told: this very call again. For a command that is
+    /// always asked about: this call.
     Turn,
     /// This program from now on, kept by [`Judge::remember`](super::Judge::remember).
     Program,
     /// Every command from now on, kept by [`Judge::remember`](super::Judge::remember).
     Everything,
-    /// omp allows this and keeps it itself.
-    OmpKeeps,
     /// No.
     Refuse,
 }
@@ -57,12 +56,17 @@ impl Choice {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[expect(clippy::exhaustive_structs, reason = "the rule builds it")]
 pub struct Command {
-    /// The program that can be allowed by name; None for a compound command.
+    /// The program that can be allowed by name; None for a compound command, and for one that
+    /// starts a program an option or a script names.
     pub program: Option<String>,
     /// Why it asks.
     pub reason: String,
     /// Asked every time, whatever was allowed before, and never allowed by name.
     pub always_ask: bool,
+    /// Every program it starts; empty when they cannot all be told.
+    pub programs: Vec<String>,
+    /// How far it reaches, as a rank: a higher one changes more.
+    pub reach: u8,
 }
 
 /// One argument of a call, or one variable of its environment.

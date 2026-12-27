@@ -35,7 +35,10 @@ import { isEngineWorktree, type EngineWorktree, type LaneGitScope } from "./git_
 import { ACP_INTERACTIVE_CLIENT_CAPS } from "./acp_client_caps.ts";
 // P-FLEET.L15 (ADR-0338): the SHARED answerer for omp's form elicitation. The lane used to hand-roll this
 // and got both the options path and the response shape wrong, denying every gated tool call.
-import { elicitationAnswer, execFloor, execManagedDeny, execStore } from "./exec_policy.ts";
+import { execFloor, execManagedDeny, execStore } from "./exec_policy.ts";
+import { RULED_TOOLS, type WebTarget } from "../harness/omp/web_targets.ts";
+import { ALLOWED_ONCE, remoteRequest, shownPart, toolApproval } from "./tool_approval.ts"; // P-ASK.2 (ADR-0863)
+import { type WebAnswer, WebReads, webReadRule, type WebRule } from "./web_read_policy.ts"; // P-EGRESS.3 (ADR-0864)
 import { askDigest, canonical, classifyAsk, MAX_REMOTE_INPUT, type RemoteAsk } from "./controller/remote_policy.ts";
 import { FLEET_PRESSURE_PCT, FLEET_SUSTAIN_MS, laneAdmission, pressureOf, pushSample, type LaneAdmission, type PressureSample } from "./fleet_resources.ts";
 import { sampleSystem, type SystemSnapshot } from "./system_profile.ts";
@@ -355,6 +358,11 @@ export interface FleetLaneDeps {
   /** P-REPO.1 (ADR-0406): the repo tracker (repo_probe.ts). `observe` sees every tool_call, `peek` is a
    *  synchronous cached read for the status view. Optional: without it a lane simply reports no repo. */
   repo?: RepoTracker;
+  /** P-ASK.2 (ADR-0863): the user's web search setting and the CUI lockdown, as the main session applies them. Absent:
+   *  every search asks. */
+  webSearch?: (sessionId: string | null) => "allow" | "ask" | "block";
+  /** P-EGRESS.3 (ADR-0864): the rule for a web address a lane wants to open. Default: the user's own (webReadRule). */
+  webReadRule?: typeof webReadRule;
   /** P-CTRL-REMOTE.1 (ADR-0531): does `action` belong to the lane's assignment? Asked before a T0/T1 action
    *  runs on its own in a remote lane whose pairing turned the check on. Tighten only: anything but "on"
    *  (including a missing checker or a failure) sends the action to a remote human instead. */
@@ -440,6 +448,7 @@ interface Lane {
   supervised: boolean;
   /** P-FLEET.L6: ask kinds the user granted for this lane's lifetime via scope "session". */
   sessionAllow: Set<string>;
+  webReads: WebReads;
   /** A prompt turn is in flight (one at a time per lane). */
   busy: boolean;
   // -- P-HEALTH.1 self-watch state -------------------------------------------------------------------
@@ -531,7 +540,7 @@ export class FleetLaneManager {
   /** LH-04: lane ids whose holder is alive but did not answer a reattach, with why. Its agent may still run, so no
    *  lane is started under such an id until a reattach reaches the holder or finds it gone. */
   readonly #unreached = new Map<string, string>();
-  readonly #deps: Required<Pick<FleetLaneDeps, "argv" | "masterModel">> & Pick<FleetLaneDeps, "contain" | "recordLaneSession" | "env" | "interject" | "carriedNotes" | "onWrite" | "preface" | "repo" | "offTask" | "remoteAudit"> & { masterSessionId?: () => string | null; sample: () => Promise<SystemSnapshot>; statDir: (path: string) => Promise<boolean>; statDirMs?: number; now: () => number };
+  readonly #deps: Required<Pick<FleetLaneDeps, "argv" | "masterModel">> & Pick<FleetLaneDeps, "contain" | "recordLaneSession" | "env" | "interject" | "carriedNotes" | "onWrite" | "preface" | "repo" | "offTask" | "webSearch" | "webReadRule" | "remoteAudit"> & { masterSessionId?: () => string | null; sample: () => Promise<SystemSnapshot>; statDir: (path: string) => Promise<boolean>; statDirMs?: number; now: () => number };
   /** The rolling pressure window admission reads. Fed by #sampler (and by any status poll that arrives
    *  between ticks), trimmed by pushSample - never a full session's history. */
   #history: PressureSample[] = [];
@@ -550,7 +559,7 @@ export class FleetLaneManager {
     this.#mono = deps.tick ?? (() => performance.now());
     this.#durations = deps.history ?? new DurationHistory();
     if (deps.maxLanes) this.#maxLanes = deps.maxLanes;
-    this.#deps = { argv: deps.argv, masterModel: deps.masterModel, ...(deps.contain ? { contain: deps.contain } : {}), ...(deps.masterSessionId ? { masterSessionId: deps.masterSessionId } : {}), sample: deps.sample ?? (() => sampleSystem()), statDir: deps.statDir ?? (async (p) => (await stat(p)).isDirectory()), ...(deps.statDirMs ? { statDirMs: deps.statDirMs } : {}), now: deps.now ?? Date.now, ...(deps.recordLaneSession ? { recordLaneSession: deps.recordLaneSession } : {}), ...(deps.env ? { env: deps.env } : {}), ...(deps.interject ? { interject: deps.interject } : {}), ...(deps.carriedNotes ? { carriedNotes: deps.carriedNotes } : {}), ...(deps.onWrite ? { onWrite: deps.onWrite } : {}), ...(deps.preface ? { preface: deps.preface } : {}), ...(deps.repo ? { repo: deps.repo } : {}), ...(deps.offTask ? { offTask: deps.offTask } : {}), ...(deps.remoteAudit ? { remoteAudit: deps.remoteAudit } : {}) };
+    this.#deps = { argv: deps.argv, masterModel: deps.masterModel, ...(deps.contain ? { contain: deps.contain } : {}), ...(deps.masterSessionId ? { masterSessionId: deps.masterSessionId } : {}), sample: deps.sample ?? (() => sampleSystem()), statDir: deps.statDir ?? (async (p) => (await stat(p)).isDirectory()), ...(deps.statDirMs ? { statDirMs: deps.statDirMs } : {}), now: deps.now ?? Date.now, ...(deps.recordLaneSession ? { recordLaneSession: deps.recordLaneSession } : {}), ...(deps.env ? { env: deps.env } : {}), ...(deps.interject ? { interject: deps.interject } : {}), ...(deps.carriedNotes ? { carriedNotes: deps.carriedNotes } : {}), ...(deps.onWrite ? { onWrite: deps.onWrite } : {}), ...(deps.preface ? { preface: deps.preface } : {}), ...(deps.repo ? { repo: deps.repo } : {}), ...(deps.offTask ? { offTask: deps.offTask } : {}), ...(deps.webSearch ? { webSearch: deps.webSearch } : {}), ...(deps.webReadRule ? { webReadRule: deps.webReadRule } : {}), ...(deps.remoteAudit ? { remoteAudit: deps.remoteAudit } : {}) };
   }
 
   /** P-SWITCH.3 (ADR-0410): the hub right now. A throwing or absent dep is a nameless hub, never a crash. */
@@ -628,7 +637,7 @@ export class FleetLaneManager {
       autoApprove: opts.supervised ? false : this.#autoDefault,
       supervised: opts.supervised === true,
       remote: opts.supervised && opts.remote ? { approvalMs: opts.remote.approvalHours * 3_600_000, offTask: opts.remote.offTask } : null,
-      sessionAllow: new Set(),
+      sessionAllow: new Set(), webReads: new WebReads(),
       busy: false,
       openCalls: new Map(),
       health: newEpisode(t), compaction: new CompactionWatch(),
@@ -725,7 +734,7 @@ export class FleetLaneManager {
       // Auto only when the lane had it on AND this engine's fleet default is on: the open ask a replay brings back
       // reaches a human unless both said otherwise (a record without the field counts as off).
       autoApprove: !rec.supervised && rec.autoApprove === true && this.#autoDefault, supervised: rec.supervised, remote: rec.remote,
-      sessionAllow: new Set(), busy: false, openCalls: new Map(), health: newEpisode(t), compaction: new CompactionWatch(), lastHealth: null, lastUsage: null,
+      sessionAllow: new Set(), webReads: new WebReads(), busy: false, openCalls: new Map(), health: newEpisode(t), compaction: new CompactionWatch(), lastHealth: null, lastUsage: null,
       promoted: false, transcript: [], liveText: "", stepText: new StepTextJoiner(), liveTools: [], liveThinking: "",
       liveToolRecords: [], lastPrompt: null, lastImages: [], turnStartedAt: null, stepsDone: 0, waiting: null,
       pulse: new PulseTracker(), canLoadSession: rec.canLoadSession, resumeContext: null, respawns: 0, queue: [], stageIds: [],
@@ -825,6 +834,7 @@ export class FleetLaneManager {
    *  already has them in its recovered transcript). */
   #openTurn(lane: Lane, text: string, images: LaneImage[], sink: (e: LaneEvent) => void, recordUser: boolean): void {
     lane.busy = true;
+    lane.webReads.clear();
     lane.sinks.add(sink);
     lane.lastPrompt = text;
     lane.lastImages = images;
@@ -1424,6 +1434,25 @@ export class FleetLaneManager {
    *  neither started again nor retired by this engine: its agent may still run in the lane's folder. */
   unreachedHolder(laneId: string): string | null { return this.#unreached.get(laneId) ?? null; }
 
+  /** P-EGRESS.3 (ADR-0864): a lane's omp, or a sub-agent of it, wants to open web addresses. What the user allowed
+   *  before goes on, the rest is asked like any other call of the lane. A remote lane's pairing decides about each. */
+  webRead(laneId: string, tool: string, targets: readonly WebTarget[], signal?: AbortSignal): Promise<WebAnswer> {
+    const lane = this.#lanes.get(laneId);
+    if (!lane) return Promise.resolve({ allow: false, reason: "LUCID does not know this lane" });
+    const rule = (t: WebTarget): WebRule => {
+      const r = (this.#deps.webReadRule ?? webReadRule)(t, lane.sessionId, { project: lane.cwd });
+      if (r.verdict === "block") this.#emit(lane, { type: "policy", verdict: "blocked", summary: shownPart(`${tool}: ${t.url}`, 300), tier: "T2", reason: r.reason });
+      return r.verdict === "allow" && lane.remote ? { ...r, verdict: "ask" } : r;
+    };
+    return lane.webReads.decide(targets, rule, async (t) => {
+      const allow = { optionId: "allow", kind: "allow_once" };
+      const reply = await lane.client.onRequest("session/request_permission", {
+        tool, detail: `Open ${t.url}`, toolCall: { kind: "fetch", rawInput: { url: t.url } }, options: [allow, { optionId: "reject", kind: "reject_once" }],
+      }) as { outcome?: { outcome?: string; optionId?: string } } | undefined;
+      return reply?.outcome?.outcome === "selected" && reply.outcome.optionId === allow.optionId;
+    }, signal);
+  }
+
   laneRunning(laneId: string): boolean | null {
     const lane = this.#lanes.get(laneId);
     return lane ? lane.busy : null;
@@ -1615,7 +1644,7 @@ export class FleetLaneManager {
       // There are TWO approval gates in front of a tool call, and answering one is not enough:
       //   1. ACP `session/request_permission` - ours. The lane answers it below, and P-FLEET.L6
       //      auto-approve / session grants resolve it without a human.
-      //   2. omp's own `ExtensionToolWrapper` - an INNER gate. `acp_config.yml` sets
+      //   2. omp's own `ExtensionToolWrapper`: the only gate that asks for a tool without the first (P-ASK.2). `acp_config.yml` sets
       //      `tools.approval.bash: prompt` (P-EXEC.1, ADR-0066) and omp honors per-tool overrides in
       //      EVERY approval mode, including its default `yolo`. So bash ALWAYS reaches gate 2.
       //
@@ -1886,7 +1915,7 @@ export class FleetLaneManager {
       if (method === "session/request_permission") {
         const opts: { optionId?: string; kind?: string }[] = params?.options ?? [];
         const tc = params?.toolCall ?? params?.tool_call ?? {};
-        const summary = String(tc.title ?? tc.kind ?? params?.tool ?? "a privileged action").slice(0, 300);
+        const summary = shownPart(String(params?.detail ?? tc.title ?? tc.kind ?? params?.tool ?? "a privileged action"), 300);
         const kind = String(tc.kind ?? params?.tool ?? "action").slice(0, 80);
         const pick = () => {
           const a = opts.find((o) => /allow/i.test(o.kind ?? o.optionId ?? "")) ?? opts[0];
@@ -1906,21 +1935,27 @@ export class FleetLaneManager {
           this.#emit(lane, { type: "auto-approved", summary, mode: lane.autoApprove ? "auto" : "session" });
           return pick();
         }
-        const allow = await this.#askUser(lane, floor ? `${summary} (always asks: ${floor})`.slice(0, 300) : summary, kind, undefined, managed !== null);
+        const allow = await this.#askUser(lane, floor ? `${shownPart(summary, 200)} (always asks: ${floor})`.slice(0, 300) : summary, kind, undefined, managed !== null);
         if (!allow) return { outcome: { outcome: "cancelled" } };
         return pick();
       }
-      // omp's redundant INNER elicitation gate: it only fires AFTER the permission ask above was allowed,
-      // so accept the affirmative option; a custom question gets no synthesized answer.
-      //
-      // P-FLEET.L15 (ADR-0338): this now calls the SHARED answerer. The hand-rolled version it replaces
-      // read the options from `params.options ?? params.schema.options` and answered with a bare
-      // `{ value }`. Both were wrong: omp puts the choices in the form schema at
-      // `requestedSchema.properties.value.enum`, and wants `{ action: "accept", content: { value } }`. So it
-      // found no options, returned `{}`, and omp read that as "denied by user" -- for EVERY bash and eval
-      // call, with no prompt shown to anyone. ADR-0337 made omp start asking the lane; this makes the
-      // lane's answer mean something.
-      if (method === "elicitation/create") return elicitationAnswer(params);
+      // P-ASK.2 (ADR-0863): every approval that is not bash, a delete or a move comes as a form. A lane works like
+      // Agent mode: what only changes something goes on, a tool with a rule (eval, web search) asks as above. A
+      // remote lane's pairing decides about each call. A form that is no tool approval is declined.
+      if (method === "elicitation/create") {
+        const call = toolApproval(params);
+        if (!call) return { action: "decline" };
+        // A remote person sees the whole action or it does not run (as with MAX_REMOTE_INPUT).
+        if (lane.remote && call.cut) {
+          this.#emit(lane, { type: "policy", verdict: "blocked", summary: shownPart(`${call.tool}: ${call.details}`, 300), tier: "T2", reason: "too large to show for a remote decision" });
+          return { action: "decline" };
+        }
+        if (lane.remote) return call.answer(await lane.client.onRequest("session/request_permission", remoteRequest(call)));
+        const search = call.tool === "web_search" ? this.#deps.webSearch?.(lane.sessionId) ?? "ask" : "ask";
+        if (search === "block") return { action: "decline" };
+        if (search === "allow" || !RULED_TOOLS.has(call.tool)) return call.answer(ALLOWED_ONCE);
+        return call.answer(await lane.client.onRequest("session/request_permission", call.request));
+      }
       return {};
     };
     lane.client.onExit = () => {
