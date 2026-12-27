@@ -539,7 +539,15 @@ impl Build {
                 .ok_or("bundle.json has no inputs")?;
             self.bundled
                 .extend(inputs.keys().filter_map(|f| folder_of_package(f)));
-            out.join(file).with_extension("js")
+            let made = out.join(file).with_extension("js");
+            // A source map inside makes the old window's script six times as large, and it opens in twice the time.
+            if std::fs::read_to_string(&made)
+                .map_err(|e| e.to_string())?
+                .contains("sourceMappingURL=data:")
+            {
+                return Err(format!("{} has its source map inside", made.display()));
+            }
+            made
         } else {
             let script = strings(&part["script"]);
             if !script.is_empty() {

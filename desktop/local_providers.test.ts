@@ -322,6 +322,11 @@ describe("vaultBindingReasons", () => {
     const other = def({ id: "lp_other", name: "Other", baseUrl: "https://10.9.9.9/v1" });
     expect(vaultBindingReasons(def(), [other], no)).toEqual(["cred_apikey_1_abc is already sent to https://10.9.9.9 by Other"]);
     expect(vaultBindingReasons(def(), [def({ id: "lp_twin" })], no)).toEqual([]); // same origin: no new host learns the key
+    // The provider's own key going along to another host is a rebind too.
+    const own = def({ vaultRef: "lpkey_lp_dgx_x" });
+    expect(vaultBindingReasons(def({ vaultRef: "lpkey_lp_dgx_x", baseUrl: "https://10.20.30.41/v1" }), [own], no)).toEqual(["DGX Spark · Vienna VA sent vault entry lpkey_lp_dgx_x to https://10.20.30.40:8000; this save sends vault entry lpkey_lp_dgx_x to https://10.20.30.41"]);
+    expect(vaultBindingReasons(def({ vaultRef: "lpkey_lp_dgx_x", baseUrl: "https://10.20.30.40:8000/other" }), [own], () => true)).toEqual([]); // the same host
+    expect(vaultBindingReasons(own, [def()], () => true)).toEqual([]); // a key of its own in place of a shared entry
   });
 });
 

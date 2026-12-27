@@ -36,9 +36,12 @@ pub(crate) fn read_bounded(path: &Path) -> FileRead {
     read_text(path, MAX_STATE_BYTES)
 }
 
-/// Reads a store file as large as a policy, as described in the module docs.
-pub(crate) fn read_policy(path: &Path) -> FileRead {
-    read_text(path, MAX_POLICY_BYTES)
+/// The largest network list file that is read.
+const MAX_STORE_BYTES: u64 = 4 << 20;
+
+/// Reads a network list file (`readStoreFile`), as described in the module docs.
+pub(crate) fn read_store(path: &Path) -> FileRead {
+    read_text(path, MAX_STORE_BYTES)
 }
 
 fn read_text(path: &Path, cap: u64) -> FileRead {
