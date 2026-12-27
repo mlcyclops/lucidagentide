@@ -3090,6 +3090,7 @@ dependencies = [
  "lucid-jobs",
  "lucid-media",
  "lucid-models",
+ "lucid-policy",
  "lucid-session",
  "lucid-settings",
  "lucid-shell",
