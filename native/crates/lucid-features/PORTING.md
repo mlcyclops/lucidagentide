@@ -34,6 +34,27 @@ commit in the last column, the one that brought the port in.
 - Lengths count UTF-16 units as in TS.
 - `attention_center` reads its file with `lucid_policy::json`, which keeps an unpaired surrogate (as U+FFFD) and an endless number.
 
+## session_metrics (`tools/session_metrics.ts`, P-NVIM.3, ADR-0155)
+
+The DuckDB-FREE session/KV-cache/spend numbers behind the fail-closed `lucid` launcher's `lucid stats`
+(`harness/launcher/lucid_acp.ts` imports them from `tools/session_metrics.ts`; `tools/memory_data.ts`
+re-exports the same functions for the GUI). The module owns: the `CTX_WINDOW` table (kept in sync with
+`desktop/renderer/app.ts` `MODEL_CTX`), the `.jsonl` transcript parser, `findSession`'s cwd match and
+`sessionPathById`'s filename match, `liveBudgets` (the 2026-08-25 stale-quota fix), `sessionStats` and
+`formatStats`. Its tests are inside the source file, like `ask_lucid_screen`.
+
+Deviations from the TypeScript:
+
+- The workspace `cwd` is a parameter. TS reads `process.cwd()`; the Rust engine passes the workspace.
+- The omp sessions root is a parameter, not `~/.omp/agent/sessions` hard-wired.
+- The shared incremental index (`tools/session_files.ts`) is reduced to the one synchronous walk those
+  two lookups need. The async batched walk, the OS watcher and the hot-file re-stat serve callers that
+  poll every few seconds; the CLI runs `lucid stats` once. Porting `session_files.ts` itself stays with
+  its polling consumers (the sidebar, the usage ledger, the memory snapshot).
+- `rateLimits()` becomes `rate_limits(home)`, uncached: the GUI's 8 s TTL cache serves its poll clock,
+  which a one-shot CLI does not have. The sqlite read is `rusqlite`, readonly, over omp's `agent.db`.
+- The mtime parse cache (TS `_parseCache`) is not ported: one parse per process run, nothing to reuse.
+
 ## ask_lucid_actions (`desktop/ask_lucid_actions.ts`)
 
 - An `AskAction` is an enum of parameters plus `id`, `label`, `why` and `risk`. It serializes to the TS shape and has no `Deserialize`, so `validate_action` is the only way the engine builds one.
