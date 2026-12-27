@@ -16,6 +16,7 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync } from "
 import { ndjsonStream } from "./chat_stream.ts";
 import { ENGINE_EXIT_PORT_BUSY } from "./engine_boot.ts"; // P-PORTGUARD.2: the bind-failure exit code main classifies on
 import { discoveryDir, discoveryPath, nonceDir, noncePath, removeOwnDiscovery, resolveNonceGroup, takeOwnPort, writeDiscovery, writeNonceRecord, type EngineNonceRecord } from "./engine_discovery.ts"; // P-TUI.0 (ADR-0419), ADR-0503
+import { ownPidAlive, TuiClients, tuiAttachRequestOk } from "./tui_attach.ts"; // P-TUI.1: `lucid tui` as a channel client
 import { parentAlive, parentWatchConfig } from "./parent_watch.ts"; // P-PORTGUARD.2: never outlive the Electron main
 import { buildEngineeringUpdate, mergeUpdates, renderEngineeringBrief, buildPodcastScript, renderScript, activityTotals, type EngineeringUpdate, type PodcastBackend, type BriefRole } from "../harness/brief/engineering_update.ts";
 import { buildComplianceRows, renderPoamCsv, renderCkl } from "../harness/brief/compliance.ts"; // P-REPORT.6/.8: POA&M + CKL
@@ -83,7 +84,7 @@ import { ProbeCache, probeProvider, type ProbeDeps, type ProbeResult, type Whist
 import { DriftActivityLog, DriftClient, defaultDriftExePaths, driftSessionEndpointDef, driftSessionPath, driftSessionStatus, parseDriftSession, planDriftLibraryImport, type DriftActivityEntry, type DriftSessionState } from "./creator_drift.ts"; // CREATOR-DRIFT: CutWire Drift over its localhost agent protocol
 import { driftOpPolicy, isDriftMutation, summarizeDriftCall } from "../harness/creator/drift_policy.ts"; // CREATOR-DRIFT: the shared CUI / mutation policy
 import {
-  createJob, finishJob, jobStats, listJobs, recordJobArtifact, requestJobCancel, startJob,
+  closeLeftJobs, createJob, finishJob, jobStats, listJobs, recordJobArtifact, requestJobCancel, startJob,
   type CreatorJobKind, type JobAdmissionSnapshot, type JobIo,
 } from "./creator_jobs.ts"; // CREATOR-1 (ADR-0292): the durable job ledger
 import { saveSpecFile, loadSpecFile, listSpecFiles, deleteSpecFile, saveSpecTrust, loadSpecTrust, listSpecHistory, loadSpecRevision } from "../harness/agent/file_store.ts"; // P-AGENT.2b/.9/.17: spec persistence + trust sidecar + revisions
@@ -133,11 +134,11 @@ import { deleteSteps, readTurnSteps, syncStepTurns } from "./session_steps.ts"; 
 import { probeRateLimits } from "./ratelimit_probe.ts";
 import { UsageMeterStore } from "./usage_meter.ts"; // P-USAGE.1 (ADR-0790): status-bar usage meter from captured rate-limit headers
 import { OBS_DB_PATH, obsKey, cachedCodeActivity, codeActivity, setCodeActivityStore, setUsageLedgerStore, memorySnapshot, rateLimits, sessionPathById, usageLedger, type CodeActivity, type UsageLedger } from "../tools/memory_data.ts";
-import { backend, containLaneSpawn, enforceOneActiveAccounts, fleetLaneArgv, interjectChildEnv, judgePlan, perCallModelView, TURN_ALREADY_RUNNING, type JudgePlan } from "./acp_backend.ts";
+import { backend, containLaneSpawn, enforceOneActiveAccounts, fleetLaneArgv, laneWebSearch, interjectChildEnv, judgePlan, perCallModelView, TURN_ALREADY_RUNNING, type JudgePlan } from "./acp_backend.ts";
 import { incidentView, lastSessionPath, parseIncidentIdBody, parseIncidentUpdate, parseResumeBody, readLastSession, writeLastSession } from "./engine_recovery.ts"; // P-RECOVER.1 (ADR-0385)
 import { engineDataRoot, incidentReport, listIncidents, markIncidentSeen, updateIncident } from "./incident_store.ts"; // P-RECOVER.1 (ADR-0385)
 import { FleetLaneManager, parseStageId, TRANSCRIPT_MAX_TURNS, type LaneTurnRecord } from "./fleet_lanes.ts"; // P-FLEET.L1: local lanes + the fleet grid
-import { HolderPool } from "./lane_holder.ts"; // P-HOLDER.1 (ADR-0534): lanes outlive the engine
+import { heldLaneAlive, HolderPool, processStartIdAsync } from "./lane_holder.ts"; // P-HOLDER.1 (ADR-0534): lanes outlive the engine
 import { stopForUpdate, updateCheck } from "./update_lanes.ts"; // P-HOLDER.2 (ADR-0574): the lanes an update meets
 import { answerChannel, CHANNEL_ROUTES, channelAdmits } from "./lane_channel.ts"; // LH-03 (ADR-0544): a held lane's channel
 import { ASK_CHANGED, displayStatus } from "./collab/fleet_status.ts"; // P-STUCK-SHOW.3 (ADR-0521): phone guests see likely-stuck spokes too
@@ -174,6 +175,7 @@ import { cloneRepo, cloneWithToken, type CloneResult, CLONE_ROOT, generalTokenHo
 import { FOLDER_MODES, FolderChanges, readFolderJournal, recoverFolderChange, writeFolderJournal, type FolderRunDeps } from "./agent_folder.ts"; // P-AGENT.FOLDER1 (ADR-0806)
 import { ompSessionDirName } from "./session_transfer.ts"; // P-AGENT.FOLDER1: a moved folder's chats go where omp keeps the new folder's
 import { ghToken, githubRepoChoices, localRepoChoices, observeToolCall, peekRepoContext, repoContext, type RepoChoiceSource } from "./repo_probe.ts"; // P-REPO.1 (ADR-0406)
+import { parseWebTargets } from "./web_read_policy.ts"; // P-EGRESS.3 (ADR-0864)
 import { egressAllowAllManaged, egressDecision, egressDecisionDetailed, egressPosture } from "./egress_policy.ts"; // P-PREVIEW.3b + P-NETWL.5; P-ASKLUCID.9: image edits
 import { loadWhitelist, removeEntry, saveWhitelist, setPosture, upsertEntry, type WhitelistEntry } from "./network_whitelist.ts"; // P-NETWL.2/.5: whitelist CRUD + posture
 import { probePreviewFile, readPreviewFile, toFsPath } from "./preview_file.ts";
@@ -213,7 +215,7 @@ import { HeadedBrowserRevealer } from "./headed_browser_reveal.ts"; // P-BROWSER
 import { lucidStart, startEnv, startFolder, StartFolderError } from "./start_folder.ts"; // P-SEC.STARTFOLDER1 (ADR-0858)
 import { bunFlags, bunProbeVerdict, isOmpSpawnFailure, OMP_PROBE_TIMEOUT_MS, ompLaunch, ompUnavailableReport, resolveOmpBin } from "./omp_bin.ts"; // the omp binary, PROVEN runnable (fixes the v2.0.0 OAuth EPERM)
 import { listLocalProviders, upsertLocalProvider, removeLocalProvider, setLocalProviderEnabled, vaultHoldsRef } from "./settings_store.ts";
-import { keyVaultStatus, onSettingsChanged, reloadEnv, savedKeysReady, settingsRoute, settingsSaved, takeSettingsToken, undoSettings, withSettingsSaved } from "./settings_store.ts";
+import { keyVaultStatus, onSettingsChanged, reloadEnv, savedKeysReady, settingsRoute, settingsSaved, takeSettingsToken, undoSettings, withSettingsSaved, writesSettings } from "./settings_store.ts";
 import { SETTINGS_CHANGE_ROUTE, SettingsNotSaved } from "./settings_path.ts";
 import { oauthMemory, setOauthMemory } from "./settings_store.ts"; // P-AUTH.RELOGIN1 (ADR-0640)
 import { setWorldUpdatesAnnounced, worldUpdatesAnnounced } from "./settings_store.ts"; // P-WORLDS.UPDATE1 (ADR-0685)
@@ -253,6 +255,12 @@ import { applyEnv, attribution, chinaModelsAcknowledged, chosenModel, govconCui,
 // CREATOR-0: Creator endpoint + remote-target declarations, and the personalization root the build-info
 // route reports (both flavors resolve it through the same seam).
 import { listCreatorEndpoints, listCreatorTargets, personalBaseDir, removeCreatorEndpoint, removeCreatorTarget, upsertCreatorEndpoint, upsertCreatorTarget, type CreatorRemoteTargetDef } from "./settings_store.ts";
+import { migrateLegacySettings, settingsFile } from "./settings_store.ts"; // ADR-0837
+
+// ADR-0837: the settings file lives in the data root. Electron main copies it there before spawning this engine;
+// an engine `lucid job wake` started (no main) copies it here, before anything below reads a setting. The Creator
+// build never kept settings in ~/.omp.
+if (!flavorInfo(resolveBuildFlavor(process.env)).creatorBuild) migrateLegacySettings();
 
 // ADR-0088/0089: the /api/settings payload — profile + attribution + the cosmetic role/tour state.
 // `role` is null until the user has EXPLICITLY chosen one (so the renderer can fire the first-run role
@@ -467,19 +475,19 @@ async function ensureWhisperBinary(): Promise<string | null> {
 }
 function whisperDeps(): WhisperRuntimeDeps {
   const dir = whisperModelDir();
-  try { mkdirSync(dir, { recursive: true }); } catch { /* best-effort */ }
+  if (owns("voice")) try { mkdirSync(dir, { recursive: true }); } catch { /* best-effort */ }
   return {
     specs: () => ({ arch: process.arch, platform: process.platform, totalRamGB: totalmem() / 1e9, cpuCores: cpus().length, accel: process.platform === "darwin" ? "metal" : "cpu" }),
     modelDir: dir,
     listModels: () => { try { return readdirSync(dir); } catch { return []; } },
     resolveBin: () => resolveWhisperBin({ env: process.env, exists: existsSync, which: (n) => Bun.which(n), resourcesPath: process.env.LUCID_RESOURCES || engineDesktopDir(import.meta.dir, process.execPath, existsSync), stagedDir: join(dir, "bin"), platform: process.platform }),
-    download: (model, dest, onProgress) => downloadWhisperModel(model, dest, {
+    download: async (model, dest, onProgress) => { mustOwn("voice"); return downloadWhisperModel(model, dest, {
       fetch: globalThis.fetch,
       writeStream: async (path, body, onBytes) => { const w = Bun.file(path).writer(); const rd = body.getReader(); let tot = 0; for (;;) { const { done, value } = await rd.read(); if (done) break; if (value) { w.write(value); tot += value.length; onBytes(value.length); } } await w.end(); return tot; },
       readHead: async (path, n) => new Uint8Array(await Bun.file(path).slice(0, n).arrayBuffer()),
       rename: async (a, b) => renameSync(a, b),
       remove: async (path) => { try { rmSync(path); } catch { /* best-effort */ } },
-    }, onProgress),
+    }, onProgress); },
     spawn: spawnWhisperServer,
     health: async (port) => {
       try {
@@ -490,7 +498,7 @@ function whisperDeps(): WhisperRuntimeDeps {
     setSttUrl: (url) => { setVoiceSettings({ sttProvider: "whisper", sttUrl: url }); },
     sleep: (ms) => { const { promise, resolve } = Promise.withResolvers<void>(); setTimeout(resolve, ms); return promise; },
     // P-STT.6 (ADR-0267): deletion + on-disk size for the installed-models list in the Voice card.
-    removeModel: (f) => { try { rmSync(join(dir, f)); return true; } catch { return false; } },
+    removeModel: (f) => { mustOwn("voice"); try { rmSync(join(dir, f)); return true; } catch { return false; } },
     modelSizeMB: (f) => { try { return statSync(join(dir, f)).size / (1024 * 1024); } catch { return null; } },
     // P-STT.5: kill whatever LISTENs on the managed port (an orphan whisper-server from a previous run).
     // whisper.cpp binds SO_REUSEPORT, so a duplicate would otherwise co-bind and silently split requests
@@ -652,6 +660,9 @@ import { resolveApiEmbedder } from "../harness/knowledge/embed_config.ts" // ADR
 import { probeEmbeddings } from "../harness/knowledge/api_embedder.ts" // ADR-0221: "Test endpoint" probe
 import type { Embedder } from "../harness/knowledge/embedder.ts"
 import { recordBlock } from "./security_log.ts"
+import { mustOwn, noGroupHeld, notOwnerReply, NotOwner, OwnersError, owns, readOwnerTable, refusedRequest, sharesGroups, takeGroups, takenGroups, takeOwners } from "./engine_owners.ts";
+import { programsRunning, runProgram } from "./owned_program.ts";
+import { handleInternal, INTERNAL_HEADER, type InternalCalls } from "./internal_routes.ts";
 import { importSkill } from "./skills_import.ts";
 import { createUserCommand, deleteUserCommand, listUserCommands } from "./user_commands.ts"; // P-CMD.1
 import { archiveGoalReport, deleteGoalReport, listResumableLoops, listGoalReports, readGoalReport, recoverHalfMoves, restoreGoalReport } from "./goal_memory.ts";
@@ -671,7 +682,8 @@ function markWorkspaceSetupAsked(path: string): void {
   saveSettings(s);
 }
 import { EVENTS_LOG_PATH, recordSkillActivated } from "./skills_log.ts";
-import { auditTierVerdict, CONTROLLER_ROUTES, forgetControllerLane, handleController, restoreControllerLanes, type ControllerDeps } from "./controller/routes.ts"; // P-CTRL.2 (ADR-0438); lane lifecycle ADR-0500/0501
+import { groupLock } from "./common_lock.ts";
+import { auditTierVerdict, CONTROLLER_ROUTES, forgetControllerLane, handleController, ownControllerLanes, type ControllerDeps, type HeldLanes } from "./controller/routes.ts"; // P-CTRL.2 (ADR-0438); lane lifecycle ADR-0500/0501
 import { ControllerLaneStore } from "./controller/lane_store.ts"; // ADR-0501: controller lanes survive a restart
 import { OFF_TASK_SYSTEM, offTaskPrompt, parseOffTask } from "./controller/remote_policy.ts"; // P-CTRL-REMOTE.1 (ADR-0531)
 import { PairingStore, type Pairing } from "./controller/store.ts"; // P-CTRL.2: the hashed pairing store
@@ -713,18 +725,30 @@ import type { ImportVendor } from "../harness/personal/import_adapters.ts";
 import type { CuiDesignation } from "../harness/export/vault_export.ts";
 import { migrateLegacyObsDb } from "../harness/memory/obs_path.ts"; // P-UPDATE.2 (ADR-0742)
 
+/** An engine that has just been told to end may hold its groups a moment longer. */
+const GROUP_LOCK_WAIT_MS = 5_000;
 // The start line (ADR-0861, docs/parity/engine-start-line.md), before anything is started or listens. Null when none was
 // announced; the tokens then come from the environment.
-const HANDOFF = await takeHandoff().then((h) => {
+const HANDOFF = await takeHandoff().then(async (h) => {
+  if (!h?.owners) await noGroupHeld(discoveryDir(process.env), GROUP_LOCK_WAIT_MS, () => readOwnerTable(resolvedRepo().root));
   if (!h) return null;
   setMainVaultToken(h.vaultToken ?? "");
   const { [MEETING_HUB_ENV]: hub, ...credentials } = h.credentials ?? {};
   if (hub) setMeetingHubToken(hub);
   Object.assign(process.env, credentials);
   takeSettingsToken(h.settingsToken);
-  return { mainToken: h.mainToken, publicPort: h.publicPort, engineSocket: h.engineSocket, engineSecret: h.engineSecret, ompIdleMs: h.ompIdleMs, whisperIdleMs: h.whisperIdleMs };
+  if (h.owners) { // only lucid-engine-rs sends it; without it this engine owns every group
+    takeOwners(h.owners, readOwnerTable(resolvedRepo().root));
+    if (owns("settings") !== writesSettings()) throw new OwnersError(`the group "settings" and LUCID_SETTINGS_ROLE name two different writers of the settings file`);
+    await takeGroups(discoveryDir(process.env), h.publicPort ?? 0, GROUP_LOCK_WAIT_MS); // held until this process ends
+  }
+  return { mainToken: h.mainToken, publicPort: h.publicPort, engineSocket: h.engineSocket, engineSecret: h.engineSecret, internalToken: h.internalToken, ompIdleMs: h.ompIdleMs, whisperIdleMs: h.whisperIdleMs };
 }, (e: unknown) => {
   console.error(`[engine] error: not started: ${e instanceof HandoffError ? e.message : "standard input could not be read"}`);
+  process.exit(1);
+}).catch((e: unknown) => {
+  if (!(e instanceof OwnersError)) throw e;
+  console.error(`[engine] error: not started: ${e.message}`);
   process.exit(1);
 });
 // With a public port, another program listens on it and passes requests on to the engine: over a socket file, or on
@@ -762,7 +786,7 @@ applyVaultEnv(); // P-VAULT-V2.1 (ADR-0474): credentials the engine vault holds,
   if (damaged) console.error(`[policy] the company policy at ${damaged} cannot be read (${reason}); the strictest settings apply until the administrator repairs it and LUCID is restarted`);
   if (ignoredVariablePath) console.error(`[policy] ${ignoredVariablePath} (LUCID_MANAGED_CONFIG) is not used: the machine policy file or Group Policy is the policy on this computer`);
 }
-if (loadSettings().headroomEnabled) startHeadroom(); // resume the opt-in compression proxy
+if (owns("settings") && loadSettings().headroomEnabled) startHeadroom(); // resume the opt-in compression proxy
 
 // P-COLLAB.3 (ADR-0192): the one live-share host for this backend. Real deps: a CollabSocket over the
 // authorized relay (self-hosted default; public opt-in), the current session's metadata for the welcome
@@ -853,7 +877,7 @@ const whisperOnDemand = HANDOFF?.whisperIdleMs ? new WhisperOnDemand({
 // non-whisper STT, a user-pointed REMOTE sttUrl, incapable hardware, an already-running/adopted server,
 // and any machine with NO binary (a fresh dev checkout stays quiet until Install & start stages one).
 // First launch downloads the default tiny model (~78MB); fire-and-forget so the HTTP server never waits.
-void (async () => {
+if (owns("voice")) void (async () => {
   try {
     // One that a crashed engine left would be used by the first clip and never stopped.
     if (whisperOnDemand) for (const pid of leftWhisperServers()) { try { process.kill(pid, "SIGTERM"); } catch { /* gone */ } }
@@ -1097,7 +1121,7 @@ let lastFleetStamp = "";
 let lastFleetSent = "[]";
 let lastProcStamp = "";
 let lastProcSent = "[]";
-setInterval(() => {
+if (owns("sharing")) setInterval(() => {
   if (!collabManager.active) { lastFleetStamp = ""; lastFleetSent = "[]"; lastProcStamp = ""; lastProcSent = "[]"; return; }
   void (async () => {
     const count = collabManager.status().participantCount;
@@ -1206,12 +1230,12 @@ const gpuExec = (argv: readonly string[]): string =>
   execFileSync(absoluteProgram(argv[0]!), argv.slice(1), { encoding: "utf8", timeout: 4000, windowsHide: true, maxBuffer: 1024 * 1024 });
 
 const libraryIo: LibraryIo = {
-  ensureDir: (dir) => { try { mkdirSync(dir, { recursive: true }); } catch { /* best-effort */ } },
+  ensureDir: (dir) => { try { mustOwn("creator"); mkdirSync(dir, { recursive: true }); } catch { /* best-effort */ } },
   readText: (path) => { try { return readFileSync(path, "utf8"); } catch { return ""; } },
-  appendLine: (path, line) => { mkdirSync(dirname(path), { recursive: true }); appendFileSync(path, line + "\n", { mode: 0o600 }); },
-  copyIn: (src, dest) => { copyFileSync(src, dest); return statSync(dest).size; },
+  appendLine: (path, line) => { mustOwn("creator"); mkdirSync(dirname(path), { recursive: true }); appendFileSync(path, line + "\n", { mode: 0o600 }); },
+  copyIn: (src, dest) => { mustOwn("creator"); copyFileSync(src, dest); return statSync(dest).size; },
   readBase64: (path) => readFileSync(path).toString("base64"),
-  removeFile: (path) => { try { rmSync(path, { force: true }); } catch { /* the ledger is the truth */ } },
+  removeFile: (path) => { mustOwn("creator"); try { rmSync(path, { force: true }); } catch { /* the ledger is the truth */ } },
   exists: (path) => existsSync(path),
   now: () => Date.now(),
   id: () => `trk_${Date.now().toString(36)}_${randomBytes(4).toString("hex")}`,
@@ -1578,13 +1602,10 @@ async function visionJobView(jobId: string): Promise<VisionJobReply> {
 
 /** HyperFrames and OpenFilm run as a fixed argument vector with an explicit env (never the engine's). No shell. */
 const creatorChildSpawn: CreatorChildSpawn = async (argv, opts) => {
-  // P-SEC.SPAWNPATH1 (ADR-0833): cwd is the project folder, so argv[0] is resolved to an absolute path first.
-  const proc = Bun.spawn([absoluteProgram(argv[0]!), ...(/^bun(\.exe)?$/i.test(basename(argv[0]!)) ? bunFlags() : []), ...argv.slice(1)], { cwd: opts.cwd, env: opts.env, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
-  const timer = setTimeout(() => { try { proc.kill(); } catch { /* already exited */ } }, opts.timeoutMs);
-  try {
-    const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
-    return { code, stdout: stdout.slice(-20_000), stderr: stderr.slice(-20_000) };
-  } finally { clearTimeout(timer); }
+  // runProgram resolves argv[0] to an absolute path (P-SEC.SPAWNPATH1, ADR-0833).
+  const withFlags = /^bun(\.exe)?$/i.test(basename(argv[0]!)) ? [argv[0]!, ...bunFlags(), ...argv.slice(1)] : argv;
+  const { code, stdout, stderr } = await runProgram(withFlags, opts);
+  return { code, stdout: stdout.slice(-20_000), stderr: stderr.slice(-20_000) };
 };
 
 // CREATOR-OPENFILM (ADR-0457): the look verdicts this engine produced, keyed by job id. Bounded; the oldest goes
@@ -1611,8 +1632,8 @@ function openfilmDeps(): OpenfilmDeps {
     fileSize: (path) => statSync(path).size,
     listDir: (dir) => readdirSync(dir, { withFileTypes: true })
       .map((d): OpenfilmDirEntry => ({ name: d.name, kind: d.isDirectory() ? "dir" : d.isFile() ? "file" : "other" })),
-    writeText: (path, text) => writeFileSync(path, text),
-    ensureDir: (dir) => { mkdirSync(dir, { recursive: true }); },
+    writeText: (path, text) => { mustOwn("creator"); writeFileSync(path, text); },
+    ensureDir: (dir) => { mustOwn("creator"); mkdirSync(dir, { recursive: true }); },
     jobIo, artifactIo, env: process.env, now: () => Date.now(),
   };
 }
@@ -1620,9 +1641,9 @@ function openfilmDeps(): OpenfilmDeps {
 // ---- CREATOR-1: jobs ----
 
 const jobIo: JobIo = {
-  ensureDir: (dir) => { try { mkdirSync(dir, { recursive: true }); } catch { /* best-effort */ } },
+  ensureDir: (dir) => { try { mustOwn("creator"); mkdirSync(dir, { recursive: true }); } catch { /* best-effort */ } },
   readText: (path) => { try { return readFileSync(path, "utf8"); } catch { return ""; } },
-  appendLine: (path, line) => { mkdirSync(dirname(path), { recursive: true }); appendFileSync(path, line + "\n", { mode: 0o600 }); },
+  appendLine: (path, line) => { mustOwn("creator"); mkdirSync(dirname(path), { recursive: true }); appendFileSync(path, line + "\n", { mode: 0o600 }); },
   now: () => Date.now(),
   id: () => `job_${Date.now().toString(36)}_${randomBytes(3).toString("hex")}`,
 };
@@ -1646,23 +1667,11 @@ async function creatorAdmissionSnapshot(label: string, need: { gpu?: boolean; vr
  *  law as every other import path: a dead or slow scanner returns a BLOCKING decision, never a pass. */
 const creatorScan = (text: string): Promise<ScanVerdict> => scanAndDecide(agentScanner(), text);
 
-/** CREATOR-3: Blender runs as a fixed argument VECTOR through `Bun.spawn`. There is no shell here, and that
+/** CREATOR-3: Blender runs as a fixed argument VECTOR through `Bun.spawn` (owned_program.ts). There is no shell here, and that
  *  is load-bearing rather than incidental: `ARGV_UNSAFE_CHARS` in blender_cli.ts only refuses what cannot
  *  ride an argv slot (NUL, newlines, control characters) precisely because nothing re-parses these strings.
  *  Reintroduce a shell and that guard becomes too weak; creator_blender.test.ts fails if anyone tries. */
-const blenderSpawn: SpawnLike = async (argv, opts) => {
-  // P-SEC.SPAWNPATH1 (ADR-0833): cwd is the project folder, so argv[0] is resolved to an absolute path first.
-  const proc = Bun.spawn([absoluteProgram(argv[0]!), ...argv.slice(1)], { cwd: opts.cwd, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
-  const timer = setTimeout(() => { try { proc.kill(); } catch { /* already exited */ } }, opts.timeoutMs);
-  try {
-    const [stdout, stderr, code] = await Promise.all([
-      new Response(proc.stdout).text(),
-      new Response(proc.stderr).text(),
-      proc.exited,
-    ]);
-    return { code, stdout, stderr };
-  } finally { clearTimeout(timer); }
-};
+const blenderSpawn: SpawnLike = runProgram;
 
 /** Ask the governor, then record the answer as a job. A refusal becomes a `refused` job carrying the measured
  *  reason, so the user sees WHY nothing happened instead of a silent no-op. */
@@ -1733,10 +1742,10 @@ async function creatorResources(fresh: boolean): Promise<CreatorResourcesData> {
 // ---- CREATOR-IMG (ADR-0291): generation + artifact plumbing ----
 
 const artifactIo: ArtifactIo = {
-  ensureDir: (dir) => { try { mkdirSync(dir, { recursive: true }); } catch { /* best-effort */ } },
-  writeBytes: (path, bytes) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, bytes, { mode: 0o600 }); },
-  writeText: (path, text) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, text, { mode: 0o600 }); },
-  appendLine: (path, line) => { mkdirSync(dirname(path), { recursive: true }); appendFileSync(path, line + "\n", { mode: 0o600 }); },
+  ensureDir: (dir) => { try { mustOwn("creator"); mkdirSync(dir, { recursive: true }); } catch { /* best-effort */ } },
+  writeBytes: (path, bytes) => { mustOwn("creator"); mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, bytes, { mode: 0o600 }); },
+  writeText: (path, text) => { mustOwn("creator"); mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, text, { mode: 0o600 }); },
+  appendLine: (path, line) => { mustOwn("creator"); mkdirSync(dirname(path), { recursive: true }); appendFileSync(path, line + "\n", { mode: 0o600 }); },
   readText: (path) => { try { return readFileSync(path, "utf8"); } catch { return ""; } },
   now: () => Date.now(),
   id: () => `art_${Date.now().toString(36)}_${randomBytes(4).toString("hex")}`,
@@ -1901,6 +1910,11 @@ const PORT = OWN_PORT ?? Number(process.env.PORT ?? BUILD.defaultPort);
 // CREATOR-0: the Creator data root (library ledger, artifacts). Falls back beside the settings file so a
 // browser-only dev run still works without Electron having threaded LUCID_CREATOR_DIR.
 const CREATOR_DIR = process.env.LUCID_CREATOR_DIR || join(process.env.LUCID_DATA_ROOT || join(homedir(), ".omp"), "creator");
+/** The providers whose jobs run as a program of this engine, on this machine. */
+const LOCAL_RENDERERS = ["hyperframes", "openfilm", "blender"];
+if (sharesGroups() && owns("creator")) { // only then is no other engine's program at work
+  try { closeLeftJobs(jobIo, CREATOR_DIR, LOCAL_RENDERERS); } catch (e) { console.error("[creator] the jobs of the last engine could not be closed:", e); }
+}
 // ADR-0024: per-launch capability token. Minted once per server process, injected into the served
 // HTML (only a same-origin document can read it), and required on every sensitive /api call. A new
 // random value each launch means a token never outlives the process that issued it.
@@ -1975,6 +1989,7 @@ const QUERY_TOKEN_ROUTES: ReadonlySet<string> = new Set([
   "/api/checkout/write",     // P-WAIT.1: the checkout gate hook claims a write's file (waits only on the same file)
   "/api/tool/meta",          // P-EVAL.4 (ADR-0318): the tool_meta extension reports real tool names
   "/api/agent/beat",         // P-HEALTH.3: the stream_beat extension says a tool call is still being written
+  "/api/agent/web-read",     // P-EGRESS.3 (ADR-0864): the security gate asks before a tool opens a web address
   "/api/agent/open-work",    // docs/parity/lean-start.md: the open_work extension says what omp still has open
   "/api/usage/limits/report", // P-USAGE.1 (ADR-0790): the usage_capture extension forwards rate-limit headers
   "/api/judgment/trace",     // P-JEV.2 (ADR-0377): the judgment extension reports each typed judgment
@@ -2035,6 +2050,7 @@ const leftOutMemory = new LeftOutMemory();
 const fleet: FleetLaneManager = new FleetLaneManager({
   holders: laneHolders,
   maxLanes: () => managedFleetMaxLanes(), // P-WAKE.1 (ADR-0483 item 6)
+  webSearch: laneWebSearch, // P-ASK.2 (ADR-0863)
   argv: fleetLaneArgv, masterModel: () => backend.activeModelName() || chosenModel() || lastChatModel(), recordLaneSession: appendLaneLedger,
   contain: containLaneSpawn, // P-SANDBOX.21 (ADR-0826): lanes run in the main session's sandbox
   masterSessionId: () => backend.currentSessionId(), // P-SWITCH.2 (ADR-0404): one session, one owner
@@ -2055,6 +2071,43 @@ const fleet: FleetLaneManager = new FleetLaneManager({
   // Throws when the line cannot be written; the fleet then refuses the action instead of running it unaudited.
   remoteAudit: (laneId, v) => auditTierVerdict(controllerDeps, laneId, v),
 });
+// P-TUI.1: an attached `lucid tui` is a channel client of fleet.channels (tui-<random>), alive while its pid is.
+// Its env is read at attach time, after the LUCID_*_URL vars are set below. The key is never audited.
+// An engine `lucid tui` started for itself (LUCID_TUI_SPAWNED=1) lives while TUI clients do: it stops when the last
+// one leaves (detach, or its process is gone, a killed launcher included) unless a desktop window is attached, and
+// stops if none attaches within TUI_FIRST_ATTACH_MS. Another TUI attached to it keeps it running. An engine with a GUI
+// main ignores the variable: the window owns that engine. Once stopping, /api/tui/attach answers 503.
+const TUI_SPAWNED = process.env.LUCID_TUI_SPAWNED === "1" && !HAS_MAIN;
+delete process.env.LUCID_TUI_SPAWNED;
+const TUI_FIRST_ATTACH_MS = 60_000;
+let tuiStopping = false;
+const stopTuiSpawned = (why: string): void => {
+  if (!TUI_SPAWNED || tuiStopping || tuiClients.size > 0 || uiAttachedAt(uiSeenAt, Date.now())) return;
+  tuiStopping = true;
+  console.log(`[tui] ${why}; stopping the engine lucid tui started`);
+  setTimeout(() => { try { fleet.stopAll(); } catch { /* exiting anyway */ } process.exit(0); }, 50);
+};
+const tuiClients = new TuiClients({
+  channels: fleet.channels,
+  pidAlive: ownPidAlive,
+  startId: processStartIdAsync,
+  onEmpty: () => stopTuiSpawned("the last lucid tui left"),
+  engineEnv: () => process.env,
+  endpointFile: () => (laneHolders && existsSync(laneHolders.endpointFile) ? laneHolders.endpointFile : null),
+  capabilities: () => ({ browser: HAS_MAIN, secretIntake: false, creator: BUILD.creatorBuild, codeGraphAgent: !!loadSettings().codeGraphAgent }),
+  // A lifecycle record: attach, detach and reaped all describe a client coming or going, none is a refusal.
+  audit: (event, clientId, pid) => { emitSecurityEvent({ category: "exec", type: `tui_${event}`, decision: "allow", severity: "info", tool: "tui_attach", reason: `${clientId} pid ${pid}` }); },
+  secrets: () => [AGENT_TOKEN, TOKEN],
+});
+// Every 5 s: a gone pid, or a reused one (start time changed), ends its client. The start time is read here only, by an
+// awaited `ps` on macOS, never on a request. A sweep still running skips the next tick.
+let tuiSweeping = false;
+setInterval(() => {
+  if (tuiSweeping) return;
+  tuiSweeping = true;
+  void tuiClients.sweep().finally(() => { tuiSweeping = false; });
+}, 5_000).unref();
+if (TUI_SPAWNED) setTimeout(() => stopTuiSpawned("no lucid tui attached"), TUI_FIRST_ATTACH_MS).unref();
 // P-FLEET.L6: NEW lanes inherit the persisted full-auto default. The risk-ack gate lives in the
 // /api/fleet/auto route; by the time this flag is true, the user already accepted the warning once.
 fleet.setAutoDefault(!!loadSettings().fleetAutoApprove);
@@ -2909,6 +2962,9 @@ const controllerDeps: ControllerDeps = {
   scan: (text) => scanAndDecide(agentScanner(), text),
   sink: EVENTS_LOG_PATH,
   restoring: controllerRestore.promise,
+  // Holders off (another LUCID had them at this start): a lane whose agent an earlier engine's holder still runs is
+  // left to it, not started again.
+  ...(laneHolders || !process.env.LUCID_DATA_ROOT ? {} : { heldElsewhere: (id: string) => heldLaneAlive(join(process.env.LUCID_DATA_ROOT!, "lane-holders"), id) }),
 };
 
 // P-IDE-SPOKES.1 (ADR-0506): the remote-spokes hub plugin, reached over its /host/* routes with the token the
@@ -3166,7 +3222,7 @@ function sendOauthCode(oauthId: string, code: string): { sent: boolean; reason?:
 
 // lucid-creator-endpoint v1: import whatever the Private AI Platform dropped in the mailbox while LUCID was closed.
 // Per-file fail-soft; a scan failure never blocks the engine from starting.
-if (BUILD.creatorBuild) {
+if (BUILD.creatorBuild && owns("creator")) {
   void scanCreatorEndpointMailbox().then((r) => {
     if (r.imported.length || r.rejected.length) console.log(`[creator] mailbox: imported ${r.imported.join(", ") || "nothing"}; rejected ${r.rejected.map((x) => `${x.file} (${x.reason})`).join("; ") || "nothing"}`);
   }).catch((e) => { console.warn("[creator] mailbox scan failed:", e); });
@@ -3175,6 +3231,22 @@ if (BUILD.creatorBuild) {
 // P-ACCT.2 (ADR-0831): engine start leaves each provider ONE active OAuth account (a login that landed while LUCID
 // was closed, or under a broker that never exited, can leave two). acp_backend repeats this before every spawn.
 enforceOneActiveAccounts();
+
+/** What the Rust engine may ask for (internal_routes.ts); null without its token, and in every engine on a port. */
+const INTERNAL_CALLS: InternalCalls | null = SOCKET && HANDOFF?.internalToken ? {
+  token: HANDOFF.internalToken,
+  restartAgent: () => backend.restart(),
+  reloadCredentials: () => { reloadEnv(); applyVaultEnv(); },
+  recordBlock,
+  currentSession: () => backend.currentSessionId() ?? null,
+  cloneRepo: (url) => cloneRepo(url),
+  busy: () => backend.folderBusy()
+    ?? (fleet.sessionsView().some((l) => l.running) ? "an agent is working" : null)
+    ?? (jobScheduler.running().length ? "a scheduled job is running" : null)
+    ?? (importJobStatus()?.state === "running" || kbIngestJobStatus()?.state === "running" ? "an import is running" : null)
+    ?? (groomRunning() ? "a knowledge graph is being groomed" : null)
+    ?? (programsRunning() ? "a render is running" : null),
+} : null;
 
 // P-PORTGUARD.2: the bind is the engine's first load-bearing act, and it CAN fail - something else may
 // already hold the port (in the field: this app's own orphaned engine). Unguarded, Bun's throw escaped
@@ -3197,7 +3269,7 @@ return Bun.serve({
   // LH-03 (ADR-0544 as amended): a request whose MAC verifies under a held lane's channel key (fresh time, new nonce)
   // is that lane's; its reply, whatever it is, carries the proof the lane's side checks. Every other reply passes
   // through untouched. The handler body below keeps its indentation (same reason as the bind wrapper).
-  async fetch(req, srv) { const channel = await fleet.channels.authenticate(req, new URL(req.url)); /* LH-03; ADR-0826 amendment 3: held lanes and contained child lanes */ const reply = await withSettingsSaved(async (): Promise<Response> => {
+  async fetch(req, srv) { let channel = await fleet.channels.authenticate(req, new URL(req.url)); if (channel && tuiClients.isTui(channel.laneId) && !tuiClients.alive(channel.laneId)) channel = null; /* P-TUI.1: a dead TUI's MACs are refused */ /* LH-03; ADR-0826 amendment 3: held lanes and contained child lanes */ const reply = await withSettingsSaved(async (): Promise<Response> => {
     const url = new URL(req.url);
     const p = url.pathname;
     let ctrlPairing: Pairing | null = null;
@@ -3206,7 +3278,24 @@ return Bun.serve({
     // ADR-0538: PORT=0 binds an ephemeral port, so the Host a client must use is the bound one.
     // Behind a public port, Host and Origin must name that one.
     if (!isAllowedRequest(reqShape(req), PUBLIC_PORT ?? srv.port ?? PORT)) return new Response("forbidden", { status: 403 });
+    // P-TUI.1: /api/tui/attach takes the UI token in the x-lucid-token header ONLY (no ?t=, no agent token, no
+    // controller, no channel) and refuses anything a browser sent (Origin or Sec-Fetch-*), same-host included.
+    if (p === "/api/tui/attach") {
+      if (!tuiAttachRequestOk(req) || !tokenValid(req.headers.get("x-lucid-token"), TOKEN) || url.searchParams.has("t")) return new Response("forbidden", { status: 403 });
+      const body = await req.json().catch(() => null) as { pid?: unknown; clientId?: unknown } | null;
+      if (req.method === "POST") {
+        if (tuiStopping) return Response.json({ ok: false, error: "engine is stopping" }, { status: 503 });
+        const r = await tuiClients.attach(body?.pid);
+        if ("error" in r) return Response.json({ ok: false, error: r.error }, { status: r.status });
+        // The stop was decided while the start time was read: hand nothing out.
+        if (tuiStopping) { tuiClients.detach(r.clientId); return Response.json({ ok: false, error: "engine is stopping" }, { status: 503 }); }
+        return Response.json(r);
+      }
+      if (req.method === "DELETE") return tuiClients.detach(body?.clientId) ? Response.json({ ok: true, remaining: tuiClients.size }) : Response.json({ ok: false, error: "unknown client" }, { status: 404 });
+      return new Response("method not allowed", { status: 405 });
+    }
     if (p === SETTINGS_CHANGE_ROUTE) return await settingsRoute(req) ?? new Response("not found", { status: 404 }); // its own token
+    const internal = await handleInternal(req, p, INTERNAL_CALLS); if (internal) return internal; // its own token, on the socket file only
     // ADR-0024: the sensitive /api surface additionally requires the per-launch token (carried by
     // the renderer from the injected HTML). /api/health is exempt — main.ts polls it before the
     // page (and thus the token) exists, and it returns no data. Static assets/HTML aren't /api/*.
@@ -3241,6 +3330,7 @@ return Bun.serve({
       if (!authorized) return new Response("forbidden", { status: 403 });
       if (isUiHeartbeat(p, tokenValid(headerToken, TOKEN), req.headers.get(CLI_CLIENT_HEADER))) uiSeenAt = Date.now();
     }
+    const refused = refusedRequest(req.method, p, INTERNAL_CALLS !== null && tokenValid(req.headers.get(INTERNAL_HEADER), INTERNAL_CALLS.token)); if (refused) return notOwnerReply(refused);
     try {
       if (frameTickets && p === "/api/frame-ticket" && req.method === "POST") {
         const b = await readBody<{ ticket?: unknown; address?: unknown }>(req);
@@ -3641,7 +3731,9 @@ return Bun.serve({
       // To the program in front of it the engine proves itself with its start line's secret; without one nothing is added.
       if (p === "/api/health") {
         const proof = engineProof(HANDOFF?.engineSecret, req.headers.get(CHALLENGE_HEADER));
-        return json({ ok: true, nonce: process.env.LUCID_ENGINE_NONCE ?? null, ...(proof && { proof }) });
+        // Its groups, too: an engine of another release does not say that.
+        const groups = proof ? takenGroups() : null;
+        return json({ ok: true, nonce: process.env.LUCID_ENGINE_NONCE ?? null, ...(proof && { proof }), ...(groups && { owns: groups }) });
       }
       // P-ENT.2 (ADR-0069): the unified security-event stream (metadata-only, OCSF-ready) + per-sink
       // delivery status, for the in-app dashboard. Read-only; the file sink is the SIEM export source.
@@ -3756,6 +3848,7 @@ return Bun.serve({
       // an `evals` brief (so it lists + opens in Reports). An empty ledger -> a friendly report, never an error.
       if (p === "/api/eval/rollup" && req.method === "POST") {
         const scratch = mkdtempSync(join(tmpdir(), "lucid-evalrollup-"));
+        mustOwn("reports");
         const db = await Db.open(join(scratch, "rollup.duckdb"));
         try {
           if (existsSync(EVAL_METRICS_LOG_PATH)) await ingestEvalMetrics(db, EVAL_METRICS_LOG_PATH);
@@ -4404,6 +4497,16 @@ return Bun.serve({
       // P-JEV.5 (ADR-0416): a FAILED judgment by a local model counts against it; from the second failure the
       // model is banned (left out of the chain at the next spawn; the child skips it at once). P-JEV.6
       // (ADR-0421): a judge whose account says the model does not exist is banned from that one answer.
+      // P-EGRESS.3 (ADR-0864): `target` is "master" or the lane that asks; any other omp has nobody to ask.
+      if (p === "/api/agent/web-read" && req.method === "POST") {
+        srv.timeout(req, 0); // open until the user answered
+        const b = await readBody<{ target?: unknown; tool?: unknown; targets?: unknown }>(req);
+        const target = String(b.target ?? ""), tool = String(b.tool ?? "read").slice(0, 80);
+        const targets = parseWebTargets(b.targets);
+        if (!targets) return json({ ok: false, error: "no web address given" });
+        const lane = target !== "" && target !== "master";
+        return json({ ok: true, data: await (lane ? fleet.webRead(target, tool, targets, req.signal) : backend.webRead(tool, targets, target === "master", req.signal)) });
+      }
       if (p === "/api/judgment/trace" && req.method === "POST") {
         const report = parseJudgmentReport(await readBody<unknown>(req));
         if (report?.error) {
@@ -5089,7 +5192,7 @@ return Bun.serve({
           port: ENGINE_PORT,
           dataRoot: process.env.LUCID_DATA_ROOT || "",
           crashDumpDir: reportedCrashDumpDir(process.env.LUCID_CRASH_DUMP_DIR), // set by main only when its reporter started
-          settingsFile: process.env.LUCID_GUI_SETTINGS_FILE || join(homedir(), ".omp", "lucid-gui.json"),
+          settingsFile: settingsFile(),
           personalDir: personalBaseDir(),
           platform: process.platform,
           capabilities: buildCapabilities(), // P-CAPS.1 (ADR-0829): the renderer hides what this build lacks
@@ -8679,6 +8782,7 @@ return Bun.serve({
         else if (ompFailures % 100 === 0) console.error(`[dev] the omp agent still cannot be started (${ompFailures} requests affected)`);
         return json({ ok: false, error: "the omp agent cannot be started", detail: cannot });
       }
+      if (err instanceof NotOwner) return notOwnerReply(err);
       if (err instanceof SettingsNotSaved) return json({ ok: false, error: err.message }); // written for the user
       console.error(`[dev] ${p}:`, err);
       return json({ ok: false, error: "internal error" });
@@ -8778,6 +8882,7 @@ process.env.LUCID_TOOL_META_URL = `http://127.0.0.1:${ENGINE_PORT}/api/tool/meta
 // P-HEALTH.3: stream_beat_extension (master and lanes) POSTs { session } here while a tool call streams.
 process.env.LUCID_STREAM_BEAT_URL = `http://127.0.0.1:${ENGINE_PORT}/api/agent/beat?t=${AGENT_TOKEN}`;
 // P-USAGE.1 (ADR-0790): usage_capture_extension (master and lanes) POSTs each response's rate-limit headers here.
+process.env.LUCID_WEB_READ_URL = `http://127.0.0.1:${ENGINE_PORT}/api/agent/web-read?t=${AGENT_TOKEN}`; // P-EGRESS.3: harness/omp/web_read_gate.ts
 process.env.LUCID_USAGE_REPORT_URL = `http://127.0.0.1:${ENGINE_PORT}/api/usage/limits/report?t=${AGENT_TOKEN}`;
 process.env.LUCID_JUDGMENT_URL = `http://127.0.0.1:${ENGINE_PORT}/api/judgment/trace?t=${AGENT_TOKEN}`;
 // P-KG.3: the agent's memory_recall / memory_retain tools reach the UNLOCKED personal knowledge graph
@@ -8838,7 +8943,9 @@ await recoverFolderChange(folderDeps)
 
 // P-GOAL.5 (ADR-0047): arm the in-process automation scheduler. It only ticks while this dev server
 // (and thus the app) is running; nothing is registered with the OS, so closing the app stops it.
-backend.startAutomationScheduler();
+// P-TUI.1: not in an engine `lucid tui` started for itself. It ends with the terminal, and a run with it, half done; a
+// schedule is for the app, or for `lucid job wake`.
+if (!TUI_SPAWNED) backend.startAutomationScheduler();
 // P-SCHED.1 (ADR-0443): the scheduled LANE jobs tick beside it, same envelope (only while the app runs).
 // P-WAKE.1 (ADR-0483): before the first tick, reconcile the store with the OS tasks (job_os_task.ts): an armed job with no
 // arm record (armed before P-WAKE.1, or stripped by a store writer) is disarmed for the user to re-arm, never signed
@@ -8861,7 +8968,7 @@ async function startJobs(): Promise<void> {
       }
     }
   }
-  jobScheduler.start();
+  if (!TUI_SPAWNED) jobScheduler.start();
 }
 void startJobs().catch((e) => { console.error(`[jobs] the scheduler did not start: ${e instanceof Error ? e.message : String(e)}`); });
 // The omp Chrome browser relay: under the `browserRelay: "auto"` policy, register the per-user native-messaging host now.
@@ -8884,15 +8991,26 @@ void pluginHealer.startup().then(() => plugins.autostart()).catch((e) => console
 // controller routes do (the gate set with controllerDeps), and open when this settles, success or not.
 // P-HOLDER.1 (ADR-0534): first take back every lane a holder kept running (its turn, if any, carries on), so the
 // controller restore below finds those lanes running instead of respawning them and calling their turns interrupted.
-async function reattachHeldLanes(): Promise<void> {
+// A controller's lane (supervised) is taken back only by the LUCID that has the controller lanes (`ownControllerLanes`).
+async function reattachHeldLanes(which: HeldLanes): Promise<void> {
   if (!laneHolders) return;
   for (const rec of laneHolders.all()) {
+    if (which !== "all" && rec.supervised !== (which === "controller")) continue;
     // One record that throws must not keep the others (and the controller restore after them) from coming back.
     const r = await fleet.reattach(rec).catch((e) => ({ ok: false, reason: e instanceof Error ? e.message : String(e) }));
     console.log(r.ok ? `[fleet] reattached ${rec.laneId} (${rec.name})${rec.inFlight ? ", its turn carries on" : ""}` : `[fleet] ${rec.laneId} did not come back: ${r.reason}`);
   }
 }
-void reattachHeldLanes().catch((e) => console.warn("[fleet] reattach failed:", e)).then(() => restoreControllerLanes(controllerDeps)).then(
+// One LUCID on a data folder has the controller lanes. The lock goes with this process; until it is held, this engine
+// counts as the second one, which brings no lane back and starts none (a lock that cannot be asked for included).
+controllerDeps.lanesElsewhere = true;
+let firstAsk = true;
+const restoreOwnControllerLanes = (): Promise<string[]> => ownControllerLanes(controllerDeps, async () => {
+  const wait = firstAsk ? 2000 : 0;
+  firstAsk = false;
+  return (await groupLock(process.env.LUCID_DATA_ROOT || join(homedir(), ".omp"), "controller-lanes", wait)) !== null;
+}, 2000, (which) => reattachHeldLanes(which).catch((e) => console.warn("[fleet] reattach failed:", e)));
+void restoreOwnControllerLanes().then(
   (back) => { if (back.length) console.log(`[controller] restored ${back.length} lane(s): ${back.join(", ")}`); },
   (e) => console.warn("[controller] lane restore failed:", e),
 ).finally(() => { controllerDeps.restoring = null; controllerRestore.resolve(); fleetRestored(); });

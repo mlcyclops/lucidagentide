@@ -17,6 +17,7 @@
 // macOS publishes no prebuilt server: that stays the guided source-build path (`bun run whisper`).
 
 import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mustOwn } from "./engine_owners.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { keepWhisperMember, whisperBinarySpec } from "./whisper_binaries.ts";
@@ -35,6 +36,7 @@ export interface StageIO {
 /** Download + verify + extract the pinned whisper-server into `destDir`. Fail-closed: a hash or size
  *  mismatch discards the download and reports; nothing partial is ever left in `destDir`. */
 export async function stageWhisperBinary(destDir: string, io: StageIO = {}): Promise<StageResult> {
+  mustOwn("voice");
   const platform = io.platform ?? process.platform;
   const arch = io.arch ?? process.arch;
   const spec = whisperBinarySpec(platform, arch);

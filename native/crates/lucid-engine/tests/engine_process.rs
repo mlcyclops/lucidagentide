@@ -638,6 +638,19 @@ async fn an_engine_without_the_nonce_or_the_secret_of_its_start_gets_nothing() {
 }
 
 #[tokio::test]
+async fn an_engine_that_does_not_hold_its_groups_gets_nothing() {
+    let data = Folder::new();
+    let _held = lucid_base::common_lock::group_lock(&data.0, "center", Duration::ZERO)
+        .expect("a lock")
+        .expect("free");
+    let program = Program::start(&data.0, &[("TEST_NO_LOCKS", "1")]);
+    let (body, _) = program
+        .until(|code, error| code == 200 || error.contains("from different releases"))
+        .await;
+    assert_eq!(body["code"], "engine_down", "{body}");
+}
+
+#[tokio::test]
 async fn an_engine_that_cannot_start_is_named_as_the_reason() {
     let data = Folder::new();
     let program = Program::start_with(&data.0, &data.0, &["lucid-no-such-program"], &[]);
@@ -767,7 +780,20 @@ async fn an_app_is_told_when_the_first_start_fails() {
     let mut program = Program::start_told(&data.0, LINE, &[("TEST_FAIL", "1")]);
     let (code, log) = gives_up(&mut program).await;
     assert_eq!(code, Some(1), "{log}");
-    assert!(log.contains("a reason of its own"), "{log}");
+    // What the engine wrote is on the standard output, and the standard error holds the front door's own lines only.
+    let said = "a reason of its own";
+    let out = soon("the engine's line", async {
+        loop {
+            let out = String::from_utf8_lossy(&program.out.lock().await).into_owned();
+            if out.contains(said) {
+                return out;
+            }
+            tokio::time::sleep(AGAIN).await;
+        }
+    })
+    .await;
+    assert!(!log.contains(said), "{out}\n{log}");
+    assert!(log.lines().all(|l| l.starts_with("[front-door] ")), "{log}");
     assert!(
         log.contains("cannot start: it ended with") && log.contains('3'),
         "{log}"

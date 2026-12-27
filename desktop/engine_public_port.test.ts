@@ -147,9 +147,12 @@ function agentEnv(h: Home): Record<string, string> {
   return hit.env;
 }
 
-/** Every file the engine left, as path and text. */
+/** Every file the engine left, as path and text. A lock file without access rights is left out: it is empty and stays
+ *  shut while its holder runs (common_lock.ts). */
 function files(dir: string): { path: string; text: string }[] {
-  return readdirSync(dir, { recursive: true, encoding: "utf8" }).map((f) => join(dir, f)).filter((p) => { try { return statSync(p).isFile(); } catch { return false; } }).map((path) => ({ path, text: readFileSync(path, "latin1") }));
+  return readdirSync(dir, { recursive: true, encoding: "utf8" }).map((f) => join(dir, f))
+    .filter((p) => { try { const s = statSync(p); return s.isFile() && !(p.endsWith(".lock") && process.platform !== "win32" && (s.mode & 0o777) === 0); } catch { return false; } })
+    .map((path) => ({ path, text: readFileSync(path, "latin1") }));
 }
 
 /** The loopback addresses in `text`, as ports. */
@@ -159,7 +162,7 @@ const loopbackPorts = (text: string): number[] => [...text.matchAll(/(?:127\.0\.
 function expectEverythingNames(h: Home, port: number): void {
   const env = agentEnv(h);
   const urls = Object.entries(env).filter(([k, v]) => k.startsWith("LUCID_") && v.startsWith("http://127.0.0.1:"));
-  expect(urls.length).toBe(32);
+  expect(urls.length).toBe(33); // 32 on staging plus LUCID_WEB_READ_URL (P-EGRESS.3, from master)
   expect(urls.filter(([, v]) => new URL(v).port !== String(port))).toEqual([]);
   expect(env.LUCID_DEV_URL).toBe(`http://127.0.0.1:${port}`);
   expect(env.LUCID_SECRET_REQUEST_URL).toBe(`http://127.0.0.1:${port}/api/secret/request`);

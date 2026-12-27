@@ -28,6 +28,7 @@
 // value, not stored data). ADR-0454 records it as the exception.
 
 import { createCipheriv, createDecipheriv, timingSafeEqual } from "node:crypto";
+import { mustOwn } from "../../desktop/engine_owners.ts";
 import { closeSync, fsyncSync, openSync, readFileSync, renameSync, writeSync } from "node:fs";
 import { aesGcmDecrypt, aesGcmEncrypt, CryptoAuthError, hmacSha256, randomBytes } from "../crypto/fips_crypto.ts";
 import { deriveKey, KDF_ITERS, KEY_LEN } from "./crypto.ts";
@@ -215,6 +216,7 @@ export function readProtectors(path: string): ProtectorDoc | null {
 /** Write atomically and durably (temp + fsync + rename): this file holds every wrapping of the VMK, so a
  *  truncated write would cost the store. Owner-only mode. */
 export function writeProtectors(path: string, doc: ProtectorDoc): void {
+  mustOwn("personal");
   const tmp = `${path}.tmp`;
   const fd = openSync(tmp, "w", 0o600);
   try { writeSync(fd, `${JSON.stringify(doc, null, 2)}\n`); fsyncSync(fd); } finally { closeSync(fd); }

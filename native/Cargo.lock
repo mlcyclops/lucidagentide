@@ -3155,9 +3155,11 @@ dependencies = [
  "jiff",
  "libc",
  "lucid-base",
+ "lucid-jobs",
  "lucid-media",
  "lucid-models",
  "lucid-session",
+ "lucid-settings",
  "lucid-shell",
  "lucid-skills",
  "rusqlite",
@@ -3237,6 +3239,7 @@ dependencies = [
  "lucid-policy",
  "lucid-vault",
  "regex",
+ "rustix 1.1.6",
  "serde_json",
  "tokio",
  "url",
@@ -3292,6 +3295,7 @@ dependencies = [
  "lucid-models",
  "lucid-policy",
  "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]
@@ -3320,12 +3324,15 @@ dependencies = [
 name = "lucid-skills"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "encoding_rs",
  "getrandom 0.3.4",
+ "icu_normalizer",
  "lucid-base",
  "lucid-policy",
  "lucid-session",
  "regex",
+ "ring",
  "rustix 1.1.6",
  "serde",
  "serde_json",
@@ -3358,6 +3365,7 @@ dependencies = [
  "syntect",
  "tokio",
  "two-face",
+ "url",
 ]
 
 [[package]]

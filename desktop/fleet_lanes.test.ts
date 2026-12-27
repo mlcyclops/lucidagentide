@@ -287,6 +287,108 @@ test("a permission ask lands needs-approval and DENY resolves it fail-closed", a
   expect(events.some((e) => e.type === "permission")).toBe(true);
 }, TIMEOUT);
 
+// P-ASK.2 (ADR-0863): omp's approval form, for every tool it does not ask about with session/request_permission.
+async function approvalForm(tool: string, opts: { allow?: boolean; auto?: boolean; remote?: boolean; webSearch?: "allow" | "ask" | "block" } = {}): Promise<{ asked: string[]; reply: string }> {
+  live = new FleetLaneManager({
+    argv: () => ({ cmd: "bun", args: [FAKE] }), masterModel: () => "m", sample: async () => healthy,
+    ...(opts.webSearch ? { webSearch: () => opts.webSearch! } : {}),
+  });
+  const id = (await live.spawn({ cwd: import.meta.dir, ...(opts.remote ? { supervised: true, remote: { approvalHours: 1, offTask: false } } : {}) })).lane!.id;
+  if (opts.auto) live.setAuto(id, true);
+  const asked: string[] = [];
+  let reply = "";
+  await live.prompt(id, `[approve ${tool}]`, (e) => {
+    if (e.type === "token") reply += e.text;
+    if (e.type !== "permission") return;
+    asked.push(`${e.kind}: ${e.summary}`);
+    if (opts.remote) live!.stop(id); else setTimeout(() => live!.answer(id, e.id, opts.allow === true), 600); // an allow counts from 500 ms on
+  });
+  return { asked, reply };
+}
+
+test("a lane asks before eval, and what the user answers is what omp gets", async () => {
+  const no = await approvalForm("eval");
+  expect(no.asked).toEqual(["eval: Details of eval"]);
+  expect(no.reply).toContain("decline");
+  live?.stopAll();
+  const yes = await approvalForm("eval", { allow: true });
+  expect(yes.asked).toHaveLength(1);
+  expect(yes.reply).toContain('"value":"Approve"');
+}, TIMEOUT);
+
+test("a lane works like Agent mode: a write goes on, and full auto runs eval too", async () => {
+  expect(await approvalForm("write")).toMatchObject({ asked: [], reply: expect.stringContaining('"value":"Approve"') });
+  live?.stopAll();
+  expect(await approvalForm("eval", { auto: true })).toMatchObject({ asked: [], reply: expect.stringContaining('"value":"Approve"') });
+}, TIMEOUT);
+
+test("a lane's web search follows the main session's rules", async () => {
+  expect(await approvalForm("web_search", { webSearch: "allow" })).toMatchObject({ asked: [], reply: expect.stringContaining("Approve") });
+  live?.stopAll();
+  expect(await approvalForm("web_search", { webSearch: "block", auto: true })).toMatchObject({ asked: [], reply: expect.stringContaining("decline") });
+  live?.stopAll();
+  expect((await approvalForm("web_search")).asked).toHaveLength(1);
+}, TIMEOUT);
+
+test("a remote lane sends a write to a person, never through on its own", async () => {
+  expect((await approvalForm("write", { remote: true })).asked).toEqual(["tool:write: Details of write"]);
+}, TIMEOUT);
+
+// P-EGRESS.3 (ADR-0864): what the security gate of a lane's omp, or of a sub-agent of it, asks before opening an address.
+test("a lane's web read: listed sites go on, others ask on its card, lockdown and an unknown lane are a no", async () => {
+  let verdict: "allow" | "ask" | "block" = "allow";
+  live = new FleetLaneManager({
+    argv: () => ({ cmd: "bun", args: [FAKE] }), masterModel: () => "m", sample: async () => healthy,
+    webReadRule: () => (verdict === "block" ? { verdict, reason: "lockdown" } : { verdict, decision: { verdict: "prompt", via: "host" } }),
+  });
+  const id = (await live.spawn({ cwd: import.meta.dir })).lane!.id;
+  const read = (url: string) => live!.webRead(id, "read", [{ url, direct: false, reader: true }]);
+  const answer = async (allow: boolean) => {
+    for (;;) {
+      const open = (await live!.status()).lanes[0]!.pendingApproval;
+      if (open && live!.answer(id, open.id, allow).ok) return open.summary; // an allow counts from 500 ms on
+      await Bun.sleep(50);
+    }
+  };
+  expect(await read("https://a.test/1")).toMatchObject({ allow: true });
+  verdict = "ask";
+  const no = read("https://a.test/1");
+  expect(await answer(false)).toBe("Open https://a.test/1");
+  expect(await no).toMatchObject({ allow: false });
+  const yes = read("https://a.test/2");
+  await answer(true);
+  expect(await yes).toMatchObject({ allow: true });
+  verdict = "block";
+  expect(await read("https://a.test/2")).toEqual({ allow: false, reason: "lockdown" });
+  expect(await live.webRead("lane-nobody", "read", [{ url: "https://a.test", direct: false, reader: true }])).toMatchObject({ allow: false });
+}, TIMEOUT);
+
+test("a remote lane's web read waits for a person, also for a site the user listed", async () => {
+  live = new FleetLaneManager({
+    argv: () => ({ cmd: "bun", args: [FAKE] }), masterModel: () => "m", sample: async () => healthy,
+    webReadRule: () => ({ verdict: "allow", decision: { verdict: "allow", via: "whitelist" } }),
+  });
+  const id = (await live.spawn({ cwd: import.meta.dir, supervised: true, remote: { approvalHours: 1, offTask: false } })).lane!.id;
+  const read = live.webRead(id, "read", [{ url: "https://a.test/1", direct: false, reader: true }]);
+  while (!(await live.status()).lanes[0]!.pendingApproval) await Bun.sleep(20);
+  live.stop(id);
+  expect(await read).toMatchObject({ allow: false });
+}, TIMEOUT);
+
+test("a long request says it is cut on a lane's card, and a remote lane says why it was refused", async () => {
+  process.env.FAKE_ACP_LONG_FORM = "1";
+  try {
+    expect((await approvalForm("eval")).asked[0]).toMatch(/more characters, not shown here\)$/);
+    live?.stopAll();
+    const said: LaneEvent[] = [];
+    live = manager();
+    const id = (await live.spawn({ cwd: import.meta.dir, supervised: true, remote: { approvalHours: 1, offTask: false } })).lane!.id;
+    await live.prompt(id, "[approve write]", (e) => said.push(e));
+    expect(said.filter((e) => e.type === "permission")).toEqual([]);
+    expect(said).toContainEqual(expect.objectContaining({ type: "policy", verdict: "blocked", reason: "too large to show for a remote decision" }));
+  } finally { delete process.env.FAKE_ACP_LONG_FORM; }
+}, TIMEOUT);
+
 test("stop kills the lane and dies as a deny for any open ask; stopped lanes refuse prompts", async () => {
   live = manager();
   const r = await live.spawn({ cwd: import.meta.dir });

@@ -29,6 +29,7 @@ const fail = (m: string): never => { throw new DemoFailure(m); };
 const ok = (m: string): void => console.log(`   ok - ${m}`);
 
 const ACP_CONFIG = join(import.meta.dir, "..", "..", "harness", "omp", "acp_config.yml");
+const CACHE_CONFIG = join(import.meta.dir, "..", "..", "harness", "omp", "cache_config.yml"); // ADR-0868: cache keys moved here
 const work = mkdtempSync(join(tmpdir(), "lucid-model12-"));
 const agentDir = join(work, "agent");
 mkdirSync(agentDir);
@@ -42,7 +43,7 @@ const MODELS = [
 
 async function load(overlay: boolean): Promise<{ windows: Map<string, number | null | undefined>; idle: boolean; keepalive: boolean }> {
   const tag = overlay ? "on" : "off";
-  const settings = await Settings.loadReadOnly({ cwd: work, agentDir, configFiles: overlay ? [ACP_CONFIG] : [] });
+  const settings = await Settings.loadReadOnly({ cwd: work, agentDir, configFiles: overlay ? [ACP_CONFIG, CACHE_CONFIG] : [] });
   const auth = await AuthStorage.create(join(work, `auth-${tag}.db`));
   try {
     const registry = new ModelRegistry(auth, join(work, "models.yml"), { settings, cacheDbPath: join(work, `models-${tag}.db`), fetch: offline });
