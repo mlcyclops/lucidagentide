@@ -23,8 +23,8 @@ test("documents use Preview, source uses the editor, and URI components decode o
     ["./docs/../index.html?src=chat", "index.html", true],
     ["100%2520.md", "100%20.md", true],
     ["app.ts#L7", "app.ts", false],
-    [pathToFileURL(join(root, "app.ts")).href.replace(":", "%3A"), "app.ts", false],
-    [join(root, "app.ts").replace(":", "%3A"), "app.ts", false],
+    [pathToFileURL(join(root, "app.ts")).href.replace(/^([a-z]+):/i, "$1%3A"), "app.ts", false],
+    [join(root, "app.ts").replace(/^([a-z]+):/i, "$1%3A"), "app.ts", false],
   ] as const) {
     expect(await resolveChatLink(root, href)).toEqual({ path: realpathSync.native(join(root, name)), preview });
   }
